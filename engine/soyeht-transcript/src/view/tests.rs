@@ -200,3 +200,61 @@ fn a_turn_end_carries_its_reason() {
     assert_eq!(item.stop_reason, Some(TurnStopReason::MaxTokens));
     assert_eq!(item.at.as_deref(), Some("2026-12-01T00:00:00Z"));
 }
+
+#[test]
+fn a_rewind_drops_the_items_after_one_and_tells_a_client_that_holds_them() {
+    let mut view = View::default();
+    view.apply(
+        vec![user("a", "1"), user("b", "2"), user("c", "3")],
+        0,
+        false,
+        false,
+    );
+    let held = view.last_seq();
+    view.apply(
+        vec![Draft::Truncate {
+            after: Some("a".into()),
+        }],
+        0,
+        false,
+        false,
+    );
+
+    // A client that holds the three is told to take the page whole, and the page is what is left.
+    let page = view.page(Some(held), None);
+    assert!(page.reset);
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].local_id, "a");
+    assert!(page.items[0].seq.parse::<u64>().unwrap_or(0) > held);
+    // One that read after the rewind is not told again.
+    assert!(!view.page(Some(page.last_seq), None).reset);
+
+    // The conversation goes on from the rewind.
+    view.apply(vec![user("d", "4")], 0, false, false);
+    let ids: Vec<_> = view
+        .page(None, None)
+        .items
+        .iter()
+        .map(|i| i.local_id.clone())
+        .collect();
+    assert_eq!(ids, ["a", "d"]);
+}
+
+#[test]
+fn a_rewind_to_nothing_or_to_an_item_the_view_does_not_hold_empties_it() {
+    let mut view = View::default();
+    view.apply(vec![user("a", "1")], 0, false, false);
+    view.apply(vec![Draft::Truncate { after: None }], 0, false, false);
+    assert!(view.page(None, None).items.is_empty());
+    view.apply(vec![user("b", "2")], 0, false, false);
+    view.apply(
+        vec![Draft::Truncate {
+            after: Some("gone".into()),
+        }],
+        0,
+        false,
+        false,
+    );
+    let page = view.page(None, None);
+    assert!(page.items.is_empty() && page.earlier);
+}

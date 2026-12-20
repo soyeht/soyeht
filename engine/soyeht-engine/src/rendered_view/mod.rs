@@ -1,0 +1,391 @@
+//! The rendered view of a terminal pane (contract 28, ADR 0194).
+//!
+//! A harness that runs in a terminal pane keeps its own record of the conversation, and the pane's
+//! phone draws it from that record. This module binds a pane to its record, follows the record
+//! while a client reads it, and answers `pane.view.read`; `soyeht-transcript` does the reading
+//! and the decoding.
+//!
+//! **The binding is never guessed.** Soyeht chooses the session id of the harness it starts in a
+//! pane (`TerminalHarnessSession::record_session`), and the record is the file the harness names
+//! by that id. A pane with no such id (a harness the person started themselves in a shell, or a
+//! pane made before this existed) is `unbound`, and no record is looked for by its time or title.
+//!
+//! **Nothing here blocks under the Core lock** (ADR 0079). Looking for the record and reading
+//! its new bytes is a step that runs off the lock: the tail moves into the step and comes back with
+//! its result, which the lock then applies. A request for a pane reads when the last step is older
+//! than the poll interval and answers after it; while a client reads, the tick steps the record
+//! on that interval, and tells the clients (`pane.view.changed`) when there is more. A record
+//! nobody reads is not followed.
+
+use crate::{
+    core::Core,
+    dispatch::Outcome,
+    errors::{self, Result},
+    model,
+    offload::Offload,
+    tick_due::Next,
+};
+use serde_json::Value;
+use soyeht_platform::log::{self, Failure as _};
+use soyeht_protocol::{
+    PaneMode, PaneViewChangedEvent, PaneViewPage, PaneViewReadParams, RenderedViewState, event,
+    limits::{RENDERED_VIEW_POLL_MS, RENDERED_VIEW_WATCH_SEC},
+};
+use soyeht_transcript::{Harness, Step, Tail, View};
+use std::{collections::BTreeMap, io, path::PathBuf, time::Duration};
+
+/// The log event of a record that could not be read.
+const READ_FAILED: &str = "engine.rendered_view_failed";
+/// How long a request waits for a step of the record.
+const STEP_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// What the engine holds of the records of the panes.
+#[derive(Default)]
+pub(crate) struct Service {
+    entries: BTreeMap<String, Entry>,
+}
+
+/// One pane's record: what binds it, what has been read of it and what the clients are told.
+struct Entry {
+    harness: &'static Harness,
+    session: String,
+    /// The record, once it is found.
+    path: Option<PathBuf>,
+    /// The follower of the record. It is away while a step runs.
+    tail: Option<Tail>,
+    view: View,
+    state: RenderedViewState,
+    /// The last kind of failure the log was told of, so a repeating one is said once.
+    failure: Option<String>,
+    last_read_ms: i64,
+    next_step_ms: i64,
+    busy: bool,
+}
+
+impl Entry {
+    fn new(harness: &'static Harness, session: String, now: i64) -> Self {
+        Self {
+            harness,
+            session,
+            path: None,
+            tail: None,
+            view: View::default(),
+            state: RenderedViewState::Pending,
+            failure: None,
+            last_read_ms: now,
+            next_step_ms: now,
+            busy: false,
+        }
+    }
+}
+
+/// The inputs of one step: copied under the lock, used with none.
+struct Work {
+    harness: &'static Harness,
+    session: String,
+    home: Option<PathBuf>,
+    path: Option<PathBuf>,
+    tail: Option<Tail>,
+}
+
+/// What a step found.
+struct Done {
+    path: Option<PathBuf>,
+    tail: Option<Tail>,
+    found: Found,
+}
+
+enum Found {
+    /// The record is not there (yet).
+    Nothing,
+    Step(Step),
+    /// The record could not be read.
+    Failed(io::Error),
+}
+
+impl Work {
+    fn run(mut self) -> Result<Done> {
+        if self.path.is_none() {
+            self.path = self
+                .home
+                .as_deref()
+                .and_then(|home| (self.harness.locate)(home, &self.session));
+        }
+        let Some(path) = self.path.clone() else {
+            return Ok(Done {
+                path: None,
+                tail: None,
+                found: Found::Nothing,
+            });
+        };
+        let mut tail = self
+            .tail
+            .take()
+            .unwrap_or_else(|| Tail::new(path.clone(), self.harness.decoder));
+        Ok(match tail.poll() {
+            Ok(step) => Done {
+                path: Some(path),
+                tail: Some(tail),
+                found: Found::Step(step),
+            },
+            // A record that was there and is gone is looked for again, by its name.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Done {
+                path: None,
+                tail: None,
+                found: Found::Nothing,
+            },
+            Err(error) => Done {
+                path: None,
+                tail: None,
+                found: Found::Failed(error),
+            },
+        })
+    }
+}
+
+/// Where a harness keeps its records: the person's home folder (or the test's).
+fn record_home(core: &Core) -> Option<PathBuf> {
+    core.hooks
+        .record_home()
+        .or_else(std::env::home_dir)
+        .filter(|home| home.is_absolute())
+}
+
+/// The harness and the session id a terminal pane was started with, when Soyeht chose them.
+fn record_binding(core: &Core, pane_id: &str) -> Option<(&'static Harness, String)> {
+    let session = core.terminal_harnesses.get(pane_id)?;
+    let harness = soyeht_transcript::harness(session.harness.id()?)?;
+    Some((harness, session.record_session()?.to_owned()))
+}
+
+/// Takes the work of the next step of `pane_id`'s record, and marks the entry busy.
+fn begin_step(core: &mut Core, pane_id: &str) -> Option<Work> {
+    let home = record_home(core);
+    let now = core.now_ms();
+    let entry = core.rendered_views_mut().entries.get_mut(pane_id)?;
+    if entry.busy {
+        return None;
+    }
+    entry.busy = true;
+    entry.next_step_ms = now.saturating_add(RENDERED_VIEW_POLL_MS as i64);
+    Some(Work {
+        harness: entry.harness,
+        session: entry.session.clone(),
+        home,
+        path: entry.path.clone(),
+        tail: entry.tail.take(),
+    })
+}
+
+/// Puts a step's findings into the pane's view, and tells the clients when what they show
+/// changed.
+fn finish_step(core: &mut Core, pane_id: &str, session: &str, done: Result<Done>) -> Result<()> {
+    let now = core.now_ms();
+    let Some(entry) = core
+        .rendered_views_mut()
+        .entries
+        .get_mut(pane_id)
+        .filter(|entry| entry.session == session)
+    else {
+        return Ok(());
+    };
+    entry.busy = false;
+    let before = (entry.state.clone(), entry.view.last_seq());
+    // A step that did not run (it timed out) keeps what was known and tries again.
+    let Ok(done) = done else {
+        return Ok(());
+    };
+    entry.path = done.path;
+    entry.tail = done.tail;
+    match done.found {
+        Found::Nothing => entry.state = RenderedViewState::Pending,
+        Found::Failed(error) => {
+            entry.state = RenderedViewState::Unreadable;
+            let kind = error.failure_kind();
+            if entry.failure.as_deref() != Some(kind.as_str()) {
+                log::failure(READ_FAILED, &error);
+                entry.failure = Some(kind);
+            }
+        }
+        Found::Step(step) => {
+            entry.state = RenderedViewState::Live;
+            entry.failure = None;
+            if step.more {
+                entry.next_step_ms = now;
+            }
+            entry
+                .view
+                .apply(step.drafts, step.ignored, step.reset, step.earlier);
+        }
+    }
+    let after = (entry.state.clone(), entry.view.last_seq());
+    if before != after {
+        let changed = PaneViewChangedEvent {
+            pane_id: pane_id.to_owned(),
+            state: after.0,
+            last_seq: after.1.to_string(),
+        };
+        core.transient_event(event::PANE_VIEW_CHANGED, model::to_value(&changed)?)?;
+    }
+    Ok(())
+}
+
+/// The tick: follows the records clients read, at most once per poll interval, and forgets
+/// the panes that closed or no longer hold the session the entry was made for.
+pub(crate) fn advance(core: &mut Core) -> Result<()> {
+    let now = core.now_ms();
+    let live: Vec<String> = core.rendered_views().entries.keys().cloned().collect();
+    for id in live {
+        let current = record_binding(core, &id).map(|(_, session)| session);
+        let open = core.panes.get(&id).is_some_and(|pane| !pane.stored.closed);
+        let keep = open
+            && core
+                .rendered_views()
+                .entries
+                .get(&id)
+                .is_some_and(|entry| current.as_deref() == Some(entry.session.as_str()));
+        if !keep {
+            core.rendered_views_mut().entries.remove(&id);
+            continue;
+        }
+        if due(core, &id, now)
+            && let Some(work) = begin_step(core, &id)
+        {
+            let session = work.session.clone();
+            let pane_id = id.clone();
+            core.spawn_background(
+                format!("rendered.view:{id}"),
+                move || work.run(),
+                move |core, done| finish_step(core, &pane_id, &session, done),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether the record of `id` is read by a client and is due for a step.
+fn due(core: &Core, id: &str, now: i64) -> bool {
+    core.rendered_views().entries.get(id).is_some_and(|entry| {
+        !entry.busy
+            && now >= entry.next_step_ms
+            && now - entry.last_read_ms < (RENDERED_VIEW_WATCH_SEC as i64) * 1000
+    })
+}
+
+/// When the tick must run for the records: the soonest step of a record a client reads.
+pub(crate) fn dues(core: &Core, next: &mut Next, now: i64) {
+    for entry in core.rendered_views().entries.values() {
+        if !entry.busy && now - entry.last_read_ms < (RENDERED_VIEW_WATCH_SEC as i64) * 1000 {
+            next.at_ms(now, entry.next_step_ms);
+        }
+    }
+}
+
+/// `pane.view.read`.
+pub(crate) fn read(core: &mut Core, params: &Value) -> Result<Outcome> {
+    let read: PaneViewReadParams = model::typed_params(params)?;
+    let pane = core
+        .pane(&read.pane_id)
+        .map_err(|_| errors::invalid("Unknown pane"))?;
+    if pane.stored.closed || pane.stored.pane.mode != PaneMode::Terminal {
+        return Err(errors::invalid("Only a terminal pane has a rendered view"));
+    }
+    let after = read
+        .after_seq
+        .as_deref()
+        .map(|after| {
+            after
+                .parse::<u64>()
+                .map_err(|_| errors::invalid("afterSeq must be a number"))
+        })
+        .transpose()?;
+    let limit = read.limit.map(|limit| limit as usize);
+    let Some((harness, session)) = record_binding(core, &read.pane_id) else {
+        core.rendered_views_mut().entries.remove(&read.pane_id);
+        return Ok(Outcome::Reply(view_page(
+            core,
+            &read.pane_id,
+            after,
+            limit,
+        )?));
+    };
+    let now = core.now_ms();
+    let entry = core
+        .rendered_views_mut()
+        .entries
+        .entry(read.pane_id.clone())
+        .or_insert_with(|| Entry::new(harness, session.clone(), now));
+    if entry.session != session {
+        *entry = Entry::new(harness, session, now);
+    }
+    entry.last_read_ms = now;
+    let due = now >= entry.next_step_ms;
+    let work = if due {
+        begin_step(core, &read.pane_id)
+    } else {
+        None
+    };
+    let Some(work) = work else {
+        return Ok(Outcome::Reply(view_page(
+            core,
+            &read.pane_id,
+            after,
+            limit,
+        )?));
+    };
+    let (pane_id, session) = (read.pane_id, work.session.clone());
+    Ok(Outcome::Offload(
+        Offload::new(
+            "Reading the harness record timed out",
+            STEP_TIMEOUT,
+            move || work.run(),
+            move |core, done| {
+                finish_step(core, &pane_id, &session, done)?;
+                Ok(Outcome::Reply(view_page(core, &pane_id, after, limit)?))
+            },
+        )
+        .concurrent(),
+    ))
+}
+
+/// The page a client reads, from what the engine holds.
+fn view_page(
+    core: &Core,
+    pane_id: &str,
+    after: Option<u64>,
+    limit: Option<usize>,
+) -> Result<Value> {
+    let page = match core.rendered_views().entries.get(pane_id) {
+        Some(entry) => PaneViewPage {
+            pane_id: pane_id.to_owned(),
+            harness: Some(entry.harness.id.to_owned()),
+            state: entry.state.clone(),
+            ..filled(entry.view.page(after, limit))
+        },
+        None => PaneViewPage {
+            pane_id: pane_id.to_owned(),
+            harness: None,
+            state: RenderedViewState::Unbound,
+            ..filled(View::default().page(after, limit))
+        },
+    };
+    model::to_value(&page)
+}
+
+/// A page of the view as the wire has it; the caller sets the pane, the harness and the state.
+fn filled(page: soyeht_transcript::Page) -> PaneViewPage {
+    PaneViewPage {
+        pane_id: String::new(),
+        harness: None,
+        state: RenderedViewState::Pending,
+        items: page.items,
+        last_seq: page.last_seq.to_string(),
+        has_more: page.has_more,
+        earlier: page.earlier,
+        reset: page.reset,
+        ignored_records: page.ignored,
+    }
+}
+
+#[cfg(test)]
+mod tests;

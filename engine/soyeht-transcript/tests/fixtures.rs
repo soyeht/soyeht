@@ -4,6 +4,8 @@
 //! `<name>.expected.json`: `{"ignored": N, "items": [...]}`, the items of the whole page with
 //! their `seq`. Run with `UPDATE_FIXTURES=1` to write the expected files, and read the diff.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use serde_json::{Value, json};
 use soyeht_transcript::{HARNESSES, Tail, View};
 use std::{fs, path::PathBuf};

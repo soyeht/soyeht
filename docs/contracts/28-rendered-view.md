@@ -1,0 +1,191 @@
+# Contract 28 · The rendered view of a terminal pane
+
+Status: v1, the engine's part (binding, reader, wire). Decision: ADR 0194. Systems: macOS, Windows,
+Linux. The wire is in `contracts/protocol.json`: the method `pane.view.read`, the event
+`pane.view.changed`, the types `RenderedItem`, `PaneViewPage`, `RenderedViewState` and the limits
+`renderedView*`. The reader is `engine/soyeht-transcript`, and the engine's part is
+`engine/soyeht-engine/src/rendered_view`. No view draws it yet; the phone's screen is designed apart
+and lands on this contract.
+
+## 1. What the contract promises
+
+A person runs a harness (Claude Code, Codex, OpenCode, Antigravity, Cursor Agent, Gemini CLI) in a
+terminal pane on the computer. The computer shows the real terminal, always. A phone or an iPad
+that is paired with the computer shows the **same session** as a conversation: the words in a
+readable font the person chooses, the tools as one line each, a question as buttons. The raw
+terminal is one tap away. What the person does on the phone is typed into the computer's terminal,
+and the phone never makes the computer's window smaller (section 6).
+
+The terminal stays the truth. The rendered view is a projection of the harness's own record of the
+conversation; it never writes, and a harness that writes nothing has no view.
+
+## 2. The items
+
+`pane.view.read` answers `PaneViewPage`: a list of `RenderedItem`, oldest `seq` first. There are
+five kinds:
+
+| `kind` | What it is | Fields |
+| --- | --- | --- |
+| `user_message` | What the person typed. | `text` |
+| `assistant_text` | A piece of the harness's reply. | `text` |
+| `tool_call` | A call the harness made, one line, and how it ended. | `tool` (`title` the line, `kind` the harness's name for the tool, `status` `in_progress`, `completed` or `failed`) |
+| `permission_request` | The harness waits for the person to allow a call. | `tool` (`pending`), `options` |
+| `turn_end` | The harness stopped and waits. | `stopReason` (`end_turn`, `max_tokens`, `refusal`, `cancelled`) |
+
+- `localId` is the harness's own id of the record, the same on every read. `seq` is the **version**
+  of the item: `seq` goes up by one for every item that appears or changes in a pane's view. A tool
+  call that ends comes again with the same `localId`, the new `status` and a higher `seq`. A client
+  keeps what it holds, asks for the items above its newest `seq`, replaces by `localId`, and draws
+  by `order`, the `seq` the item had when it first appeared.
+- `text` is cut at `renderedViewItemBytes` at a character and marked `truncated`. A call's `title`
+  is one line of at most 200 characters.
+- The engine holds the newest `renderedViewWindowItems` items; `earlier` says there is history it
+  does not hold (the record is longer, or the window let items go). Reading earlier history is not
+  in this version.
+- `ignoredRecords` counts what the engine read and did not use: a line that is not JSON, a line
+  longer than `renderedViewLineBytes`, a kind of line the harness's decoder does not know. Bookkeeping
+  the decoder knows and has nothing to draw for (token counts, titles) is not counted. A client may
+  say "this view may be incomplete" when the number is above zero. The kinds a decoder knows are in
+  its source, and a new kind of line from a newer harness is the first thing a decoder is taught.
+- `reset` is true when the engine started the view again after the `afterSeq` a client sent (the
+  record was replaced or rewritten, for instance after the harness compacted or the person cleared
+  it): the client drops what it holds and takes the page whole.
+- An item no harness record can tell is never invented: the harness's own text for a question about
+  a tool is not in every record (section 3), and `permission_request` appears only for a harness
+  whose record, or whose hook, carries it.
+
+`state` of the page: `unbound` (the engine does not know which record is this pane's), `pending`
+(it knows the session and the harness has not written the record yet, or the record went away),
+`live`, `unreadable` (the record cannot be read). `pane.view.changed` carries `paneId`, `state`
+and `lastSeq`, is not stored, and is sent when `state` or `lastSeq` changed; a client reads
+`pane.view.read` after its newest `seq` when it hears it. A client that draws a view reads at
+least once in `renderedViewWatchSec`, or the engine stops following (section 4).
+
+## 3. How a terminal pane is bound to a record
+
+**The binding is never guessed.** The engine does not pick the newest file, the file in the pane's
+folder, or the file whose title looks right: two panes in one folder would swap conversations, and a
+wrong view is worse than none.
+
+1. **Soyeht chooses the session id.** When Soyeht starts Claude Code in a terminal pane
+   (`pane.create` with a harness), it passes `--session-id <uuid>`, which it made, and stores the id
+   with the pane's launch. The record is the file the harness names by that id,
+   `~/.claude/projects/<working directory>/<id>.jsonl`, found by the exact name. The id is checked as a
+   session id (letters, digits and dashes), so it cannot name a path, and the file is read only when,
+   with every link followed, it is inside the folder the harness keeps its records in.
+2. **The harness's hook reports the record** (`session_id` and `transcript_path` of the hook payload).
+   The terminal's own binding (ADR 0165) says which pane the hook speaks for. This is how a harness
+   the person started themselves, or a session the person resumed or cleared inside the pane, is
+   bound. It is the next slice (ADR 0194, "Slices"); until it lands, such a pane is `unbound`. A path
+   the hook reports is read only inside the harness's record folder, as above.
+3. Where a harness has a server that both the terminal and a second client talk to (OpenCode's API,
+   Codex's app server), the binding is that server's session id, by the same rule.
+
+A pane whose harness the engine does not know, or with no id of the first kind, is `unbound` and the
+engine looks for nothing.
+
+| Harness | Registry id | Where the record is | Found by | Decoder |
+| --- | --- | --- | --- | --- |
+| Claude Code | `registry.claude-acp` | `~/.claude/projects/<folder>/<session>.jsonl` | the session id | done |
+| Codex | `registry.codex-acp` | `~/.codex/sessions/<year>/<month>/<day>/rollout-<time>-<thread>.jsonl` | the thread id | done; binding needs the hook (a thread id is not chosen at launch) |
+| Antigravity | `registry.antigravity-acp` | `~/.gemini/antigravity/brain/<conversation>/.system_generated/logs/transcript.jsonl` | the conversation id | next |
+| Cursor Agent | `registry.cursor` | a line file per chat in the harness's own folder of the working directory | the chat id | next |
+| Gemini CLI | `registry.gemini` | `~/.gemini/tmp/<project>/chats/session-*.jsonl` | the session id | next |
+| OpenCode | `registry.opencode` | the server's API and its database, not a line file | the server's session id | next (the reader gets a second kind of source) |
+
+The ids are the harness registry's own. A harness that is added
+follows `engine/soyeht-transcript/src/harness/mod.rs`: one file, one line in the list, fixtures.
+
+**What a record does not say.** A question about a tool (Claude Code's "allow this?") has no line
+in the record until it is answered; Codex's exists only in its app server and hook. For these the
+hook of the harness, already installed for the pane (ADR 0165), is the source: the next slice adds
+`permission_request` items from it, with the answers of the harness's own dialog as `options`.
+Until then a call with no end is a `tool_call` that stays `in_progress`.
+
+## 4. How the record is read
+
+- **Off the Core lock** (ADR 0079). Looking for the record and reading its new bytes is work the
+  engine copies the inputs of, does with no lock, and applies under it. A request for a pane runs
+  such a step when the last one is older than `renderedViewPollMs`, and answers after it. While a
+  client reads, the tick runs the step on that interval and sends `pane.view.changed`. A record
+  nobody has read for `renderedViewWatchSec` is not followed, and an idle pane costs nothing.
+- **Bounded.** The first step reads the newest `renderedViewReadBytes` of the record, not its start
+  (a record can be hundreds of megabytes); each step reads at most that, and a step that stopped at
+  the limit is followed by another at once. A line longer than `renderedViewLineBytes` is skipped and
+  counted. A half-written last line waits for its newline.
+- **Tolerant.** A decoder never fails on a record it does not know: the line is counted and the
+  reader goes on. A record that became shorter was replaced, and the view starts again (`reset`).
+  A record that is gone is `pending` and looked for again by its name; one that cannot be read is
+  `unreadable`, logged once per kind of failure (the kind, never a path).
+- **Read-only.** The engine never writes a harness's record.
+
+## 5. How the phone's input returns
+
+The terminal is the one place input goes, so a harness sees the same bytes whoever typed them. A
+client sends them with `pane.input`, as it does for the raw terminal.
+
+- **A message.** Bracketed paste around the text, then Enter: `ESC [ 2 0 0 ~`, the text,
+  `ESC [ 2 0 1 ~`, then `CR`. The paste keeps a newline inside the text from sending it early.
+- **An answer to a question** (`permission_request`): the `optionId` of the option the person
+  chose is the text to type, a digit or a key name of the harness's own dialog, with the harness's
+  own terminator (Codex needs a `CR` after the digit; Claude Code takes the digit alone). The client
+  types `optionId` and nothing else it made up.
+- **Stop.** `ESC` (the harness's own interrupt).
+- The input is recorded and not repeated blindly like every typed input (ADR 0117). The sequences
+  and the terminator per harness are added to `x-clientPolicy` with the first client that sends
+  them, so no client types an escape sequence by hand.
+- What the phone sends while the harness is busy is held by the harness's own input line, as it is
+  for a person at the computer.
+
+## 6. The size of the terminal
+
+The rendered view is the phone's main mode. It has no grid, so it has no size, and **it never
+resizes the computer's terminal.** A paired device that opens a pane's rendered view changes nothing
+about the pane.
+
+The phone can show the raw terminal. It does not scale the computer's grid down (a small text the
+person scrolls sideways to read is rejected). While the phone is in terminal mode and the person is
+using it, **the pane is sized to the phone**: the phone says the columns and rows its screen
+holds at a readable font, and the engine resizes the pane to them.
+
+The engine records it, so it does not depend on the app that asked:
+
+- who sized it (the device) and the size the pane had before (columns and rows), and since when;
+- one record per pane. A second device that asks while the first holds the size is refused until the
+  first lets go or is taken back from;
+- it is kept across an engine restart, as the pane is.
+
+It ends, and the engine restores the previous size at once, when:
+
+- the person comes back to the computer: input or focus in that pane on the computer;
+- the phone leaves terminal mode for the rendered view, closes the pane, or disconnects;
+- the person presses **take back** on the computer.
+
+The computer shows a chip on the pane while it is sized by another device ("sized by <device> ·
+take back"). If the person resizes the computer's window while the phone holds the size, the new
+size is what the engine restores, not the old one it recorded. The methods of this part (the request,
+the release and the record's event) come with their implementation, in the slice that follows this
+one (ADR 0194); the rule above is the contract they follow.
+
+## 7. What is out of scope
+
+- A view for a program that is not a known harness (a shell, a log): there is no record to read.
+  The screen text of a pane, wrapped to the phone's width, is a different feature.
+- Writing to a harness's record, resuming a session, or starting a harness in a mode with a
+  second input channel: the terminal is the one input.
+- Reading earlier history than the engine's window, and the images and the tool outputs of a call
+  (the item says what ran and how it ended, not what it printed).
+- The phone's screen: its design, fonts and colours are the clients' and use the palette.
+- Agent panes (ACP), which are already conversations and have `pane.transcript`.
+
+## 8. What a test shows
+
+- `soyeht-transcript`: every listed harness has fixtures (synthetic records and the items they
+  must give), the lookup by session name finds the right file and no other, a link out of the
+  harness's folder is not read, and the reader starts at the newest bytes, waits for a half line,
+  skips a long line, and starts again when the record is replaced.
+- The view: versions, `order`, paging, the window, `reset`, the text limit, a question answered when
+  its call ends.
+- The engine: a pane with no id of Soyeht's is `unbound` whatever files exist, the record is found
+  and followed, a client that stops reading stops the following, the clients are told when the view
+  changes, and the same through a running engine (`tests/runtime/rendered_view.rs`).

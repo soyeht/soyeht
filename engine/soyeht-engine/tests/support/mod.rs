@@ -312,6 +312,12 @@ impl Rig {
         }
         generation
     }
+    /// Makes `session_id` the id Soyeht chose for the harness of the terminal `pane` (contract 28).
+    pub fn set_record_session(&self, pane: &str, session_id: &str) {
+        self.database_probe()
+            .set_terminal_harness_record_session(pane, session_id)
+            .unwrap();
+    }
     pub fn kill_engine(&mut self) {
         if let Some(mut child) = self.engine.take() {
             child.kill().unwrap();
