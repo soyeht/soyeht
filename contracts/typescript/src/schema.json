@@ -2141,6 +2141,163 @@
       ],
       "additionalProperties": true
     },
+    "RenderedViewState": {
+      "type": "string",
+      "enum": [
+        "unbound",
+        "pending",
+        "live",
+        "unreadable"
+      ]
+    },
+    "RenderedItemKind": {
+      "type": "string",
+      "enum": [
+        "user_message",
+        "assistant_text",
+        "tool_call",
+        "permission_request",
+        "turn_end"
+      ]
+    },
+    "RenderedItem": {
+      "description": "One thing a person sees in the rendered view of a terminal pane's harness (contract 28). `localId` is the harness's own id of the record (stable across reads), and `seq` is the version of the item: an item that changes (a tool call that finishes) comes again with the same `localId` and a higher `seq`, and a client replaces the item it holds and keeps its place. `order` is the `seq` the item had when it first appeared: a client draws its items by `order`. `text` is the message of a `user_message` or an `assistant_text`, cut at the limit with `truncated` set. `tool` is the call of a `tool_call` (`title` is the one-line summary, `kind` the harness's name of the tool, `status` follows it) and, for a `permission_request`, the call that asks. `options` are the answers of a `permission_request`: each `optionId` is the text the client types into the pane (`pane.input`) to choose it. `stopReason` is the reason of a `turn_end`. `at` is the time the harness wrote the record, when it says.",
+      "type": "object",
+      "properties": {
+        "localId": {
+          "$ref": "#/$defs/Id"
+        },
+        "seq": {
+          "$ref": "#/$defs/Decimal"
+        },
+        "order": {
+          "$ref": "#/$defs/Decimal"
+        },
+        "kind": {
+          "$ref": "#/$defs/RenderedItemKind"
+        },
+        "at": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "text": {
+          "type": "string"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "tool": {
+          "$ref": "#/$defs/ToolCall"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PermissionOption"
+          }
+        },
+        "stopReason": {
+          "$ref": "#/$defs/TurnStopReason"
+        }
+      },
+      "required": [
+        "localId",
+        "seq",
+        "order",
+        "kind"
+      ],
+      "additionalProperties": true
+    },
+    "PaneViewReadParams": {
+      "type": "object",
+      "properties": {
+        "paneId": {
+          "$ref": "#/$defs/Id"
+        },
+        "afterSeq": {
+          "$ref": "#/$defs/Decimal"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        }
+      },
+      "required": [
+        "paneId"
+      ],
+      "additionalProperties": true
+    },
+    "PaneViewPage": {
+      "description": "The rendered view of a terminal pane (contract 28): the items whose `seq` is above `afterSeq` (all the engine holds when absent), oldest `seq` first, at most `limit`. `harness` is the registry id of the harness whose record is read; `state` says why there may be no items: `unbound` (the engine does not know which record is this pane's, and never guesses), `pending` (it knows, and the harness has not written it yet), `live`, `unreadable` (the record is gone or is not where the harness keeps its records). `lastSeq` is the newest `seq` the engine holds; `hasMore` is true when the page stopped at `limit` and a read after the last item returns more. `earlier` is true when the record has history before the first item the engine holds. `reset` is true when the engine started the view again since `afterSeq` (the record was replaced or rewritten): a client drops what it holds and takes this page whole. `ignoredRecords` counts the records of the record the engine read and did not understand, so a client can say the view may be incomplete.",
+      "type": "object",
+      "properties": {
+        "paneId": {
+          "$ref": "#/$defs/Id"
+        },
+        "harness": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "state": {
+          "$ref": "#/$defs/RenderedViewState"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RenderedItem"
+          }
+        },
+        "lastSeq": {
+          "$ref": "#/$defs/Decimal"
+        },
+        "hasMore": {
+          "type": "boolean"
+        },
+        "earlier": {
+          "type": "boolean"
+        },
+        "reset": {
+          "type": "boolean"
+        },
+        "ignoredRecords": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        }
+      },
+      "required": [
+        "paneId",
+        "state",
+        "items",
+        "lastSeq",
+        "hasMore",
+        "earlier",
+        "reset",
+        "ignoredRecords"
+      ],
+      "additionalProperties": true
+    },
+    "PaneViewChangedEvent": {
+      "description": "The rendered view of a terminal pane has items a client does not hold, or changed its `state` (contract 28). Not stored. A client that shows the view reads `pane.view.read` after the last `seq` it holds.",
+      "type": "object",
+      "properties": {
+        "paneId": {
+          "$ref": "#/$defs/Id"
+        },
+        "state": {
+          "$ref": "#/$defs/RenderedViewState"
+        },
+        "lastSeq": {
+          "$ref": "#/$defs/Decimal"
+        }
+      },
+      "required": [
+        "paneId",
+        "state",
+        "lastSeq"
+      ],
+      "additionalProperties": true
+    },
     "AuthChallengeEvent": {
       "type": "object",
       "properties": {
@@ -15712,6 +15869,8 @@
     "PowerPauseReason",
     "PowerState",
     "PromptStatus",
+    "RenderedItemKind",
+    "RenderedViewState",
     "ReadinessSystem",
     "SnapshotSection",
     "SubagentStatus",
@@ -16106,6 +16265,15 @@
         "$ref": "#/$defs/PanePromptResult"
       },
       "mutation": true
+    },
+    "pane.view.read": {
+      "params": {
+        "$ref": "#/$defs/PaneViewReadParams"
+      },
+      "result": {
+        "$ref": "#/$defs/PaneViewPage"
+      },
+      "mutation": false
     },
     "agent.list": {
       "params": {
@@ -17662,6 +17830,12 @@
       },
       "durable": true
     },
+    "pane.view.changed": {
+      "params": {
+        "$ref": "#/$defs/PaneViewChangedEvent"
+      },
+      "durable": false
+    },
     "pane.commands_changed": {
       "params": {
         "$ref": "#/$defs/PaneCommandsChangedEvent"
@@ -17995,7 +18169,14 @@
     "moveIdleHours": "How long a `receiving` or `received` move waits for a request before the engine cancels it.",
     "moveStageDays": "How long an `arrived` move waits to be started before the engine cancels it.",
     "moveLeaseSec": "How long after the commit a source refuses a forced release, by its own clock.",
-    "moveKeepDays": "How long the references of a move stay in the source's repository."
+    "moveKeepDays": "How long the references of a move stay in the source's repository.",
+    "renderedViewPageItems": "The most items one `pane.view.read` answers with; the `maximum` of `limit`.",
+    "renderedViewWindowItems": "The items of a terminal pane's rendered view the engine holds; the oldest are let go first, and `earlier` says so.",
+    "renderedViewItemBytes": "The longest text (in UTF-8 bytes) of one rendered item; a longer one is cut at a character and marked `truncated`.",
+    "renderedViewLineBytes": "The longest line (in bytes) of a harness's record the engine decodes; a longer line is skipped and counted in `ignoredRecords`.",
+    "renderedViewReadBytes": "The most bytes the engine reads from a harness's record at one time: its newest bytes when the view starts, and each step after it.",
+    "renderedViewPollMs": "How often the engine looks for new lines in a record a client is reading, in milliseconds.",
+    "renderedViewWatchSec": "How long after its last `pane.view.read` the engine keeps looking for new lines in a pane's record."
   },
   "x-limits": {
     "jsonBytes": 1048576,
@@ -18153,7 +18334,14 @@
     "moveIdleHours": 24,
     "moveStageDays": 7,
     "moveLeaseSec": 300,
-    "moveKeepDays": 30
+    "moveKeepDays": 30,
+    "renderedViewPageItems": 200,
+    "renderedViewWindowItems": 2000,
+    "renderedViewItemBytes": 65536,
+    "renderedViewLineBytes": 2097152,
+    "renderedViewReadBytes": 4194304,
+    "renderedViewPollMs": 500,
+    "renderedViewWatchSec": 30
   },
   "x-settings": {
     "terminal.defaultCols": {
