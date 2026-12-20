@@ -10,5 +10,8 @@
 {"type":"user","uuid":"u4","isMeta":true,"message":{"role":"user","content":"<command-name>/clear</command-name>"}}
 {"type":"assistant","uuid":"side1","isSidechain":true,"message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"a subagent talking"}]}}
 {"type":"user","uuid":"u5","timestamp":"2026-12-01T10:01:00.000Z","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}
+{"type":"user","uuid":"u6","isCompactSummary":true,"message":{"role":"user","content":"This session is being continued from a previous conversation."}}
+{"type":"pr-link","prNumber":1}
+{"type":"file-history-delta","uuid":"h1"}
 {"type":"future-kind","uuid":"x1"}
 this line is not json

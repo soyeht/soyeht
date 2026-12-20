@@ -213,6 +213,8 @@ pub const MOVE_LEASE_SEC: usize = 300;
 pub const MOVE_KEEP_DAYS: usize = 30;
 /// The most items one `pane.view.read` answers with; the `maximum` of `limit`.
 pub const RENDERED_VIEW_PAGE_ITEMS: usize = 200;
+/// The most bytes of items one `pane.view.read` answers with (each item as it is sent); the page stops before an item that would pass it and says `hasMore`. A page holds at least one item.
+pub const RENDERED_VIEW_PAGE_BYTES: usize = 524288;
 /// The items of a terminal pane's rendered view the engine holds; the oldest are let go first, and `earlier` says so.
 pub const RENDERED_VIEW_WINDOW_ITEMS: usize = 2000;
 /// The longest text (in UTF-8 bytes) of one rendered item; a longer one is cut at a character and marked `truncated`.

@@ -19,6 +19,7 @@ use serde_json::Value;
 use soyeht_protocol::TurnStopReason;
 use std::{
     collections::{HashMap, VecDeque},
+    io,
     path::{Path, PathBuf},
 };
 
@@ -59,14 +60,14 @@ const DETAIL: &[&str] = &[
 /// never match cannot grow what is held.
 const HELD: usize = 500;
 
-fn find(home: &Path, session: &str) -> Option<PathBuf> {
+fn find(home: &Path, session: &str) -> io::Result<Option<PathBuf>> {
     let record = Path::new(".system_generated")
         .join("logs")
         .join("transcript.jsonl");
-    PRODUCTS.iter().find_map(|product| {
+    Ok(PRODUCTS.iter().find_map(|product| {
         let root = home.join(".gemini").join(product).join("brain");
         in_session_folder(&root, session, &record)
-    })
+    }))
 }
 
 #[derive(Default)]

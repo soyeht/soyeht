@@ -2,7 +2,7 @@
 
 use soyeht_platform::fs::canonicalize;
 use std::{
-    fs,
+    fs, io,
     path::{Path, PathBuf},
 };
 
@@ -22,36 +22,61 @@ pub fn is_session_id(id: &str) -> bool {
 
 /// The record of `session` under `root`: a file `depth` folders down (newest folder name first)
 /// whose name `accepts`. Found by the exact name the harness gives it, never by the time it was
-/// written or by a title; and read only when, with every link followed, it is inside `root`. A
-/// folder that is not there or cannot be read has no record, which the caller reports as such.
+/// written or by a title; and read only when, with every link followed, it is inside `root`.
+/// A folder that is not there has no record (`Ok(None)`: the harness has not written one); one
+/// that cannot be read is an error, which the caller reports as an unreadable record.
 pub(crate) fn find(
     root: &Path,
     session: &str,
     depth: usize,
     accepts: impl Fn(&str) -> bool,
-) -> Option<PathBuf> {
+) -> io::Result<Option<PathBuf>> {
     if !is_session_id(session) {
-        return None;
+        return Ok(None);
     }
     let mut budget = MAX_ENTRIES;
+    for folder in folders(root, depth, &mut budget)? {
+        let files = entries(&folder, &mut budget, false)?;
+        let named = files.into_iter().filter(|file| {
+            file.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(&accepts)
+        });
+        if let Some(found) = named.into_iter().find_map(|file| confined(root, &file)) {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
+}
+
+/// [`find`] for a harness that names the record `name` in a folder `depth` below `root`: the file
+/// is joined, not searched for among its neighbours.
+pub(crate) fn find_exact(
+    root: &Path,
+    session: &str,
+    depth: usize,
+    name: &str,
+) -> io::Result<Option<PathBuf>> {
+    if !is_session_id(session) {
+        return Ok(None);
+    }
+    let mut budget = MAX_ENTRIES;
+    Ok(folders(root, depth, &mut budget)?
+        .iter()
+        .find_map(|folder| confined(root, &folder.join(name))))
+}
+
+/// The folders `depth` levels below `root`, newest name first at each level.
+fn folders(root: &Path, depth: usize, budget: &mut usize) -> io::Result<Vec<PathBuf>> {
     let mut folders = vec![root.to_path_buf()];
     for _ in 0..depth {
         let mut next = Vec::new();
         for folder in &folders {
-            next.extend(entries(folder, &mut budget, true));
+            next.extend(entries(folder, budget, true)?);
         }
         folders = next;
     }
-    folders.iter().find_map(|folder| {
-        entries(folder, &mut budget, false)
-            .into_iter()
-            .filter(|file| {
-                file.file_name()
-                    .and_then(|name| name.to_str())
-                    .is_some_and(&accepts)
-            })
-            .find_map(|file| confined(root, &file))
-    })
+    Ok(folders)
 }
 
 /// The file `relative` inside the folder `session` of `root`, for a harness that keeps one folder
@@ -64,19 +89,24 @@ pub(crate) fn in_session_folder(root: &Path, session: &str, relative: &Path) -> 
     confined(root, &root.join(session).join(relative))
 }
 
-/// The folders (or files) of `folder`, newest name first, within the budget of one lookup.
-fn entries(folder: &Path, budget: &mut usize, folders: bool) -> Vec<PathBuf> {
-    let mut found: Vec<PathBuf> = fs::read_dir(folder)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .take(*budget)
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir() == folders))
-        .map(|entry| entry.path())
-        .collect();
+/// The folders (or files) of `folder`, newest name first, within the budget of one lookup. A
+/// folder that is not there has none; one that cannot be read is an error.
+fn entries(folder: &Path, budget: &mut usize, folders: bool) -> io::Result<Vec<PathBuf>> {
+    let listing = match fs::read_dir(folder) {
+        Ok(listing) => listing,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    let mut found = Vec::new();
+    for entry in listing.take(*budget) {
+        let entry = entry?;
+        if entry.file_type().is_ok_and(|kind| kind.is_dir() == folders) {
+            found.push(entry.path());
+        }
+    }
     *budget = budget.saturating_sub(found.len());
     found.sort_by(|a, b| b.cmp(a));
-    found
+    Ok(found)
 }
 
 /// `candidate` as a path under `root`, or none: the record is read only when, with every link
