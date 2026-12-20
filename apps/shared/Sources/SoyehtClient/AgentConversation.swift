@@ -159,6 +159,8 @@ extension AgentConversationView where HarnessControl == EmptyView {
   @State private var viewer = AgentPaneViewer()
   @State private var follow = AgentConversationFollow()
   @State private var bottomVisibleId: String?
+  /// Whether the transcript is at its bottom, which is what the newest message is followed from.
+  @State private var atBottom = true
   @State private var subagents = AgentSubagentDisclosure()
   @FocusState private var promptFocused: Bool
   @State private var placeCaretAtEnd = false
@@ -346,8 +348,14 @@ extension AgentConversationView where HarnessControl == EmptyView {
       }
       .task { await restoreScroll(proxy) }
       .onDisappear { view.scroll.isRestoring = true }
+      .keepsAtBottom(proxy, atBottom: $atBottom)
       .onChange(of: view.messages.count) { _, _ in
-        guard follow.messagesChanged(isVisible: isVisible) else { return }
+        // What the person sent is shown even from higher up; what the agent adds only to
+        // someone who is at the bottom.
+        let sentByPerson = view.messages.last?.role == .user
+        guard
+          follow.messagesChanged(isVisible: isVisible, staysAtBottom: atBottom || sentByPerson)
+        else { return }
         withAnimation(.easeOut(duration: 0.18)) {
           proxy.scrollTo(AgentConversationFollow.bottomAnchor, anchor: .bottom)
         }

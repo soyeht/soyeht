@@ -47,10 +47,34 @@ private func clock(_ text: String) throws -> Date {
   }
 }
 
+/// The waits of the chips, each one released by the test, so no assertion depends on how long the
+/// host takes to run a timer.
+@MainActor private final class HeldSleeps {
+  private var waiting: [CheckedContinuation<Void, Never>] = []
+  private(set) var returned = 0
+
+  var started: Int { waiting.count }
+
+  func sleep(_ hold: Duration) async {
+    await withCheckedContinuation { waiting.append($0) }
+    returned += 1
+  }
+
+  /// Ends the waits from `first` up to, not including, `end`, and returns once each has run on.
+  func release(from first: Int, to end: Int) async {
+    let before = returned
+    for index in first..<end { waiting[index].resume() }
+    await settle { returned == before + (end - first) }
+    await Task.yield()
+  }
+}
+
 @MainActor
 @Test func aMessageLightsBothPanesAndEachFlowEndsOnItsOwn() async throws {
+  let sleeps = HeldSleeps()
   let store = AgentMessageFlowStore(
-    hold: .milliseconds(40), now: { (try? clock("2026-12-14T10:00:00Z")) ?? .now })
+    hold: .seconds(1), now: { (try? clock("2026-12-14T10:00:00Z")) ?? .now },
+    sleep: { await sleeps.sleep($0) })
   let vector = try ContractVector.load("agent-message-flow")
   let first = try queuedEvent(ContractVector.cases(vector, "ends")[0]["event"])
   store.note(first)
@@ -59,13 +83,15 @@ private func clock(_ text: String) throws -> Date {
   #expect(store.flow(for: "pane-b")?.text == "← Planner")
   #expect(store.flow(for: "pane-b")?.direction == .received)
   #expect(store.flow(for: "pane-c") == nil)
+  await settle { sleeps.started == 2 }
 
   // A second message before the first ends: the first one's end does not clear the newer chip.
-  try await Task.sleep(for: .milliseconds(25))
   store.note(first)
-  try await Task.sleep(for: .milliseconds(25))
+  await settle { sleeps.started == 4 }
+  await sleeps.release(from: 0, to: 2)
   #expect(store.flow(for: "pane-a") != nil)
-  try await Task.sleep(for: .milliseconds(60))
+  #expect(store.flow(for: "pane-b") != nil)
+  await sleeps.release(from: 2, to: 4)
   #expect(store.flow(for: "pane-a") == nil)
   #expect(store.flow(for: "pane-b") == nil)
 }

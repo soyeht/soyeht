@@ -74,16 +74,26 @@ import Testing
     isVisible: true, permissionId: nil, elicitationId: nil)
   let hidden = AgentConversationFollow.RevealKey(
     isVisible: false, permissionId: nil, elicitationId: nil)
-  let followsWhileVisible = follow.messagesChanged(isVisible: true)
+  let followsWhileVisible = follow.messagesChanged(isVisible: true, staysAtBottom: true)
   #expect(followsWhileVisible)
   #expect(!follow.scrollsOnReveal(shown))
 
-  let followsWhileHidden = follow.messagesChanged(isVisible: false)
+  let followsWhileHidden = follow.messagesChanged(isVisible: false, staysAtBottom: true)
   #expect(!followsWhileHidden)
   #expect(!follow.scrollsOnReveal(hidden))
   #expect(follow.scrollsOnReveal(shown))
   follow.revealed()
   #expect(!follow.scrollsOnReveal(shown))
+}
+
+@Test func aPersonWhoScrolledUpIsNotTakenDownByWhatTheAgentAdds() {
+  var follow = AgentConversationFollow()
+  let whileReading = follow.messagesChanged(isVisible: true, staysAtBottom: false)
+  let whileFollowing = follow.messagesChanged(isVisible: true, staysAtBottom: true)
+  #expect(!whileReading)
+  #expect(whileFollowing)
+  // Nothing was missed: the person is looking at the transcript, where they chose to be.
+  #expect(!follow.scrollsOnReveal(.init(isVisible: true, permissionId: nil, elicitationId: nil)))
 }
 
 @Test func revealFollowsEachPendingRequestEvenWhenAnotherStaysPending() {
