@@ -280,21 +280,14 @@ fn a_move_arrives_in_a_worktree_with_its_work_and_nothing_runs_until_the_start()
     assert_eq!(started["state"], "starting");
     let done = updated(&mut pair.to, "arrive-one", "started");
     assert_eq!(done["continuation"], "package");
-    // The clients draw the arrival from this event: the pane carries no move once it has started
-    // (contract 26, section 9.3), so the event names the pane and the computer it came from.
+    // The pane carries no move once it has started (contract 26, section 9.3): the event names the
+    // pane and the computer it came from, and the card is on the pane.
     assert_eq!(done["side"], "target");
     assert_eq!(done["paneId"], pane);
     assert!(done["peer"]["name"].is_string() && done["at"].is_string());
     let view = pair.to.pane(&pane);
     assert!(view.get("move").is_none_or(Value::is_null));
-    // What the card says stays on the pane (section 10.2): where from and when, how the
-    // conversation continued and what the target warned of.
-    let kept = view["arrival"].clone();
-    assert_eq!(kept["moveId"], "arrive-one");
-    assert_eq!(kept["peer"], done["peer"]);
-    assert!(kept["at"].is_string());
-    assert_eq!(kept["continuation"], "package");
-    assert_eq!(kept["warnings"][0]["kind"], "branch_in_use");
+    let kept = arrival_kept(&mut pair, &pane, &done);
     wait_until("the agent of the arrival", || {
         pair.to.pane(&pane)["agent"]["sessionId"].is_string()
     });
@@ -302,12 +295,28 @@ fn a_move_arrives_in_a_worktree_with_its_work_and_nothing_runs_until_the_start()
     let row = pair.to.call("move.status", json!({"moveId":"arrive-one"}));
     assert_eq!(row["moves"][0]["state"], "started");
     assert_eq!(row["moves"][0]["continuation"], "package");
-    // A window that opens after the engine started again finds the same card.
+    arrival_survives_a_restart(&mut pair, &pane, &kept);
+    drop(pair.work);
+}
+
+/// What the card says stays on the pane (section 10.2): where from and when, how the conversation
+/// continued and what the target warned of. Returns it.
+fn arrival_kept(pair: &mut Pair, pane: &str, done: &Value) -> Value {
+    let kept = pair.to.pane(pane)["arrival"].clone();
+    assert_eq!(kept["moveId"], "arrive-one");
+    assert_eq!(kept["peer"], done["peer"]);
+    assert!(kept["at"].is_string());
+    assert_eq!(kept["continuation"], "package");
+    assert_eq!(kept["warnings"][0]["kind"], "branch_in_use");
+    kept
+}
+
+/// A window that opens after the engine started again finds the same card.
+fn arrival_survives_a_restart(pair: &mut Pair, pane: &str, kept: &Value) {
     pair.target.kill_engine();
     pair.target.start();
     let mut again = pair.target.subscribed_client();
-    assert_eq!(again.pane(&pane)["arrival"], kept);
-    drop(pair.work);
+    assert_eq!(&again.pane(pane)["arrival"], kept);
 }
 
 /// The kinds of the warnings an `arrived` event carries.
