@@ -1,5 +1,7 @@
 //! Finding a record by its session name, and following it while it grows.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use soyeht_protocol::limits::{RENDERED_VIEW_LINE_BYTES, RENDERED_VIEW_READ_BYTES};
 use soyeht_transcript::{Tail, View, harness};
 use std::{

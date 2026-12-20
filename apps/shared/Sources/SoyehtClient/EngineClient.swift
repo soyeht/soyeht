@@ -502,7 +502,9 @@ public final class EngineClient {
       // The carrier of a move (contract 26) reads these; nothing draws them before it exists.
       .moveUpdated, .moveProgress,
       // The switch that keeps the computer awake (contract 27) reads this once it exists.
-      .powerChanged:
+      .powerChanged,
+      // The rendered view of a terminal pane (contract 28) reads this once a client draws it.
+      .paneViewChanged:
       break
     case .writingChanged: try applyWritingEvent(params)
     }

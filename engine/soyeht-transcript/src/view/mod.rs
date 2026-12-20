@@ -152,11 +152,33 @@ impl View {
                     item.options = Some(choices.iter().map(option).collect());
                 });
             }
+            Draft::Truncate { after } => self.truncate(after.as_deref()),
             Draft::TurnEnd { id, at, reason } => {
                 self.put(id, RenderedItemKind::TurnEnd, at, |item| {
                     item.stop_reason = Some(reason.clone());
                 });
             }
+        }
+    }
+
+    /// Drops the items after `after` (all, when none) and starts the clients' copy again: no item
+    /// can be told gone by a newer version, so the view takes a `seq` for the reset and gives every
+    /// item that is left a newer one, and a client that read before it is told to take the page
+    /// whole.
+    fn truncate(&mut self, after: Option<&str>) {
+        let keep = after
+            .and_then(|id| self.held.iter().position(|held| held.item.local_id == id))
+            .map_or(0, |position| position + 1);
+        if after.is_some() && keep == 0 {
+            self.earlier = true;
+        }
+        self.held.truncate(keep);
+        self.next_seq += 1;
+        self.reset_seq = self.next_seq;
+        for held in &mut self.held {
+            self.next_seq += 1;
+            held.seq = self.next_seq;
+            held.item.seq = self.next_seq.to_string();
         }
     }
 
