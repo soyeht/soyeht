@@ -85,6 +85,26 @@ impl Rig {
             .collect()
     }
 
+    /// The pane held at 48 by 22 by the phone, which is connected, and the computer.
+    fn held() -> (Self, String, String) {
+        let mut rig = Self::new();
+        let phone = rig.connect(Role::HumanDevice, Some(PHONE));
+        rig.claim(&phone, 48, 22).unwrap();
+        let local = rig.local.clone();
+        (rig, phone, local)
+    }
+
+    /// What the phone leaving changes of the pane: the panes it said changed, and the sizes told.
+    fn leave(&mut self, phone: &str) -> (Vec<Value>, Vec<(u16, u16)>) {
+        self.updated();
+        let told = self.told();
+        self.core.disconnect(phone).unwrap();
+        let changed = self.updated();
+        let after = self.told();
+        assert_eq!(after.len(), told.len() + usize::from(!changed.is_empty()));
+        (changed, after)
+    }
+
     fn connect(&mut self, role: Role, device: Option<&str>) -> String {
         test_panes::connect_as(&mut self.core, role, device)
     }
@@ -285,38 +305,25 @@ fn a_restart_leaves_no_pane_sized_by_a_device_that_is_not_there() {
 
 #[test]
 fn a_closed_pane_keeps_no_claim_and_a_device_that_leaves_changes_nothing_of_it() {
-    let mut rig = Rig::new();
-    let phone = rig.connect(Role::HumanDevice, Some(PHONE));
-    let local = rig.local.clone();
-    rig.claim(&phone, 48, 22).unwrap();
+    let (mut rig, phone, local) = Rig::held();
     rig.call(&local, method::PANE_CLOSE, json!({})).unwrap();
     assert!(rig.pane().sized_by.is_none());
-    let (told, _) = (rig.told(), rig.updated());
-    rig.core.disconnect(&phone).unwrap();
     // No pane.updated for a pane that is gone, and no size sent for its process.
-    assert!(rig.updated().is_empty());
-    assert_eq!(rig.told(), told);
+    let (changed, told) = rig.leave(&phone);
+    assert!(changed.is_empty());
+    assert_eq!(told, rig.told());
     // The same when a workspace closes with the pane held.
-    let mut rig = Rig::new();
-    let phone = rig.connect(Role::HumanDevice, Some(PHONE));
-    rig.claim(&phone, 48, 22).unwrap();
-    let local = rig.local.clone();
+    let (mut rig, phone, local) = Rig::held();
     let closed = json!({"jsonrpc":"2.0","id":1,"method":"workspace.close","params":{
         "workspaceId":"workspace","idempotencyKey":"close-workspace"}});
     rig.core.dispatch_inline(&local, closed).unwrap();
     assert!(rig.pane().sized_by.is_none());
-    let (told, _) = (rig.told(), rig.updated());
-    rig.core.disconnect(&phone).unwrap();
-    assert!(rig.updated().is_empty());
-    assert_eq!(rig.told(), told);
+    assert!(rig.leave(&phone).0.is_empty());
 }
 
 #[test]
 fn focusing_the_pane_from_the_computer_takes_it_back_but_the_holder_focusing_does_not() {
-    let mut rig = Rig::new();
-    let phone = rig.connect(Role::HumanDevice, Some(PHONE));
-    let local = rig.local.clone();
-    rig.claim(&phone, 48, 22).unwrap();
+    let (mut rig, phone, local) = Rig::held();
     rig.call(&phone, method::PANE_FOCUS, json!({})).unwrap();
     assert_eq!(rig.size(), (48, 22));
     rig.call(&local, method::PANE_FOCUS, json!({})).unwrap();
@@ -325,10 +332,7 @@ fn focusing_the_pane_from_the_computer_takes_it_back_but_the_holder_focusing_doe
 
 #[test]
 fn taking_back_works_on_a_pane_a_move_fenced_but_a_new_claim_is_refused() {
-    let mut rig = Rig::new();
-    let phone = rig.connect(Role::HumanDevice, Some(PHONE));
-    let local = rig.local.clone();
-    rig.claim(&phone, 48, 22).unwrap();
+    let (mut rig, phone, local) = Rig::held();
     rig.core
         .panes
         .get_mut(&rig.pane)
