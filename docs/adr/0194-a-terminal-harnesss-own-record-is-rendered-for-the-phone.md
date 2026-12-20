@@ -41,7 +41,10 @@ same `Source` trait and the same `Draft`s: a `Listing`, which runs the harness's
 the bounded runner (`soyeht_process::run`, off the Core lock) to print the newest messages of the
 session, decodes only the messages that changed since the last step, and starts the view again when
 the listing does not follow from the last one (a rewind, or more new messages than one listing
-holds). It reads the page `{"data": [...]}` of the server's message route, never the database, so no
+holds), and also when a message other than the newest gains an item the view does not hold
+(a reply that goes on after a message queued behind it): items are drawn by the `seq` they first
+appeared with, so an item added later would draw after the messages that came after it, and the
+listing has them in their places. It reads the page `{"data": [...]}` of the server's message route, never the database, so no
 SQL is needed outside the store. A harness read this way is a `Served` entry, not a `Harness`: it has
 no record file to find.
 `opencode api` talks to the person's background service and starts it when it is not running, so

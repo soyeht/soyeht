@@ -144,6 +144,53 @@ fn a_listing_read_again_decodes_only_the_messages_that_changed() {
     );
 }
 
+/// The local ids of the page the view gives, in the order a client draws them.
+fn drawn(view: &View) -> Vec<String> {
+    let mut items = view.page(None, None).items;
+    items.sort_by_key(|item| item.order.parse::<u64>().unwrap());
+    items.into_iter().map(|item| item.local_id).collect()
+}
+
+#[test]
+fn a_reply_that_gains_a_block_after_a_later_message_is_drawn_in_its_place() {
+    let mut source = listing("unused");
+    let mut view = View::default();
+    let mut messages = vec![user("msg_1", "Start"), reply("msg_2", "running")];
+    let step = source.read(&page(&messages));
+    view.apply(step.drafts, step.ignored, step.reset, step.earlier);
+    // The reply grows while it is the newest message: the new block is added at the end.
+    messages[1]["content"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"type": "text", "text": "More."}));
+    let step = source.read(&page(&messages));
+    assert!(!step.reset);
+    view.apply(step.drafts, step.ignored, step.reset, step.earlier);
+
+    // A message queued while it streams, and then the reply goes on: its next block belongs before
+    // the queued message, which the listing has after it.
+    messages.push(user("msg_3", "Queued"));
+    let step = source.read(&page(&messages));
+    assert!(!step.reset);
+    view.apply(step.drafts, step.ignored, step.reset, step.earlier);
+    messages[1]["content"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"type": "text", "text": "And then."}));
+    let step = source.read(&page(&messages));
+    assert!(step.reset);
+    view.apply(step.drafts, step.ignored, step.reset, step.earlier);
+    assert_eq!(
+        drawn(&view),
+        [
+            "msg_1", "msg_2#0", "call_one", "msg_2#2", "msg_2#3", "msg_3"
+        ]
+    );
+    // Read again with nothing new: nothing moves.
+    let again = source.read(&page(&messages));
+    assert!(again.drafts.is_empty() && !again.reset);
+}
+
 #[test]
 fn a_message_that_went_away_or_a_window_that_moved_past_everything_starts_the_view_again() {
     let mut source = listing("unused");

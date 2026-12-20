@@ -42,6 +42,8 @@ pub struct Listing {
     decoder: Box<dyn Decoder>,
     /// The id and a fingerprint of each message of the last step, oldest first.
     seen: Vec<(String, u64)>,
+    /// The ids of the items each message gave the view.
+    items: BTreeMap<String, Vec<String>>,
     /// The last body was not a listing, and the step said so: it is said once, not at every poll.
     malformed: bool,
 }
@@ -61,6 +63,7 @@ impl Listing {
             make,
             decoder: make(),
             seen: Vec::new(),
+            items: BTreeMap::new(),
             malformed: false,
         }
     }
@@ -119,29 +122,69 @@ impl Listing {
                 (id, fingerprint(message))
             })
             .collect();
-        if !follows(&self.seen, &listed) {
-            step.reset = true;
-            self.decoder = (self.make)();
-            self.seen.clear();
+        let mut starts_again = !follows(&self.seen, &listed);
+        loop {
+            if starts_again {
+                step = Step {
+                    reset: true,
+                    ..Step::default()
+                };
+                self.decoder = (self.make)();
+                self.seen.clear();
+                self.items.clear();
+            }
+            if self.seen.is_empty() {
+                step.earlier = messages.len() >= self.limit;
+            }
+            // A message that is not the newest and gained an item the view does not have yet would
+            // draw it after the messages that came later: the view starts again from the listing,
+            // which has them in their places.
+            if self.decode_changed(&messages, &listed, &mut step) && !starts_again {
+                starts_again = true;
+                continue;
+            }
+            break;
         }
-        if self.seen.is_empty() {
-            step.earlier = messages.len() >= self.limit;
-        }
+        self.seen = listed;
+        step
+    }
+
+    /// Decodes the messages that are new or changed since the last step into `step`. True when a
+    /// message other than the newest gave an item it had not given before.
+    fn decode_changed(
+        &mut self,
+        messages: &[&Value],
+        listed: &[(String, u64)],
+        step: &mut Step,
+    ) -> bool {
         let known: BTreeMap<&str, u64> = self
             .seen
             .iter()
             .map(|(id, print)| (id.as_str(), *print))
             .collect();
-        for (message, (id, print)) in messages.iter().zip(&listed) {
+        let mut regrown = false;
+        let mut now = BTreeMap::new();
+        for (index, (message, (id, print))) in messages.iter().zip(listed).enumerate() {
             if known.get(id.as_str()) == Some(print) {
                 continue;
             }
+            let from = step.drafts.len();
             if !self.decoder.record(0, message, &mut step.drafts) {
                 step.ignored += 1;
             }
+            let given: Vec<String> = step.drafts[from..]
+                .iter()
+                .filter_map(|draft| draft.item_id().map(str::to_owned))
+                .collect();
+            let before = self.items.get(id);
+            regrown |= index + 1 < messages.len()
+                && before.is_some_and(|before| given.iter().any(|item| !before.contains(item)));
+            now.insert(id.clone(), given);
         }
-        self.seen = listed;
-        step
+        let listed_ids: Vec<&str> = listed.iter().map(|(id, _)| id.as_str()).collect();
+        self.items.retain(|id, _| listed_ids.contains(&id.as_str()));
+        self.items.extend(now);
+        regrown
     }
 }
 
