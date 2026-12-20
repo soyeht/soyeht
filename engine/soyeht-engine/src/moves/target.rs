@@ -305,8 +305,10 @@ pub(super) fn target_check(core: &Core, params: &serde_json::Value) -> Result<Ou
                     &found,
                     &probe,
                 );
+                let local = core.hooks.clone_local_origins();
                 let answer = MoveTargetCheckResult {
                     move_back: back,
+                    cloneable: super::clone::remote(&request.origin, local).then_some(true),
                     ..answer
                 };
                 Ok(Outcome::Reply(model::to_value(&answer)?))
@@ -361,7 +363,20 @@ fn answer(
         refusals,
         workspaces,
         other_origins,
+        cloneable: None,
     }
+}
+
+/// The refusal of a move that clones its project: there is no folder to be trusted or over another
+/// repository, so only the room decides here (the person's answer trusts the clone).
+pub(super) fn clone_refusal(probe: &Probe, total: u64) -> Result<()> {
+    if probe.available < total.saturating_mul(2) {
+        return Err(refused_by_target(
+            MoveRefusal::NoSpace,
+            "There is no room for the move",
+        ));
+    }
+    Ok(())
 }
 
 /// The refusal of a move to this machine that the repository, the trust and the room decide, in

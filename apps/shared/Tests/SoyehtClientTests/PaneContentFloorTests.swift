@@ -173,8 +173,15 @@
     static func wholeButtons(_ state: State, session: AvatarPaneSession) -> [CGRect] {
       var tall = state
       (tall.avatar, tall.taskRow, tall.banner) = (false, false, false)
-      return buttons(tall, body: 900, session: session)
+      // The rows are off, so states that differ only in them have the same reference: it is
+      // drawn once for each of the others (a drawing is half a second of the main actor).
+      let key = tall.description
+      if let known = wholeButtonsKnown[key] { return known }
+      let drawn = buttons(tall, body: 900, session: session)
+      wholeButtonsKnown[key] = drawn
+      return drawn
     }
+    private static var wholeButtonsKnown: [String: [CGRect]] = [:]
 
     /// Whether every button of `reference` is in `rects`, inside `body`, at its own size: a
     /// button cut by a clip or a scroll view is found smaller.

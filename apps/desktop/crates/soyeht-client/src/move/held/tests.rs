@@ -84,6 +84,7 @@ fn checked() -> Checked {
             workspaces: vec![workspace],
             other_origins: Vec::new(),
             move_back: None,
+            cloneable: None,
         },
     }
 }
