@@ -41,11 +41,16 @@ import Testing
   #expect(bytes("down", applicationCursor: true) == [0x1b, 0x4f, 0x42])
   #expect(bytes("right", applicationCursor: true) == [0x1b, 0x4f, 0x43])
   #expect(bytes("left", applicationCursor: true) == [0x1b, 0x4f, 0x44])
-  // F1 to F10 are the ten distinct sequences of the terminal, in order.
-  let functionKeys = try (1...10).map { try #require(bytes("f\($0)")) }
-  #expect(functionKeys.first == [0x1b, 0x4f, 0x50])
-  #expect(Set(functionKeys).count == 10)
-  #expect(functionKeys.allSatisfy { $0.first == 0x1b && $0.count >= 3 })
+  // F1 to F10, in order (the terminal's own table: SS3 P to S, then the tilde sequences).
+  let expected: [[UInt8]] = [
+    [0x1b, 0x4f, 0x50], [0x1b, 0x4f, 0x51], [0x1b, 0x4f, 0x52], [0x1b, 0x4f, 0x53],
+    [0x1b, 0x5b, 0x31, 0x35, 0x7e], [0x1b, 0x5b, 0x31, 0x37, 0x7e],
+    [0x1b, 0x5b, 0x31, 0x38, 0x7e], [0x1b, 0x5b, 0x31, 0x39, 0x7e],
+    [0x1b, 0x5b, 0x32, 0x30, 0x7e], [0x1b, 0x5b, 0x32, 0x31, 0x7e],
+  ]
+  for (index, sequence) in expected.enumerated() {
+    #expect(bytes("f\(index + 1)") == sequence, "F\(index + 1)")
+  }
 }
 
 @Test func theKeysThatSendNoBytesThemselvesChangeStateOrTypeText() throws {

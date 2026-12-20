@@ -242,6 +242,15 @@
       }
     }
 
+    /// Whether the prompt was drawn again after the last `marker`: the command that printed it
+    /// has finished and the shell is reading keys one at a time again. Until then the terminal
+    /// is still in line mode, where a DEL erases and a bare arrow is not an edit.
+    func promptReturned(after markers: String...) -> Bool {
+      let ends = markers.compactMap { text.range(of: $0, options: .backwards)?.upperBound }
+      guard ends.count == markers.count, let last = ends.max() else { return false }
+      return text[last...].contains("PHONE_READY>")
+    }
+
     /// Where each marker first shows, in the order they were given. Nil when one is missing.
     func order(of markers: [String]) -> [String]? {
       let positions = markers.compactMap { marker in
@@ -421,6 +430,14 @@
       #expect(macScreen.order(of: alternating) == alternating)
       #expect(phoneScreen.order(of: alternating) == alternating)
 
+      // Keystrokes that are not a whole line wait until the shell reads keys again.
+      try await phoneWait("the shell did not come back after the burst") {
+        [macScreen, phoneScreen].allSatisfy {
+          $0.promptReturned(
+            after: "MIRROR_B0M", "MIRROR_B1P", "MIRROR_B2M", "MIRROR_B3P", "MIRROR_B4M",
+            "MIRROR_B5P")
+        }
+      }
       // One line shared by two people: the Mac types the start, the phone sees it, and finishes it.
       local.input(Data("printf 'SHARED_%s\\n' ".utf8))
       try await phoneWait("phone screen did not show what the Mac typed") {
@@ -438,9 +455,11 @@
       let (local, macScreen, phoneScreen) = (rig.local, rig.macScreen, rig.phoneScreen)
       type(tag: "BEFORE", from: local)
       try await waitForTags(["BEFORE"], on: rig.screens)
-      let resetsBefore = phoneScreen.resets
 
       reader.stop()
+      // Disconnecting already tells the screen to start again; the reset counted after it is the
+      // one the new connection's snapshot brings.
+      let resetsBefore = phoneScreen.resets
       // The phone is away and the Mac keeps working in the same pane.
       type(tag: "AWAY", from: local)
       try await waitForTags(["AWAY"], on: [("Mac", macScreen)])
@@ -493,25 +512,26 @@
     try press("left", on: reader)
     reader.input(Data("B".utf8))
     reader.input(enter)
+    // The keys that are not a whole line go in only while the shell reads keys one at a time,
+    // that is after the prompt came back from the command before.
     try await phoneWait("Left arrow did not edit the line", details: screen.text.debugDescription) {
-      screen.text.contains("KEY_ABC\r\n")
+      screen.promptReturned(after: "KEY_ABC\r\n")
     }
     // Up arrow recalls that line, Backspace deletes its last character, Return runs it.
     try press("up", on: reader)
     reader.input(backspace)
     reader.input(enter)
     try await phoneWait("Up arrow and Backspace did not edit the recalled line") {
-      screen.text.contains("KEY_AB\r\n")
+      screen.promptReturned(after: "KEY_AB\r\n")
     }
     // Control-C (what the Ctrl key then C sends) stops a running command and returns the prompt.
     reader.input(Data("printf 'KEY_%s\\n' RUNNING; sleep 30\r".utf8))
     try await phoneWait("the long command did not start") {
       screen.text.contains("KEY_RUNNING\r\n")
     }
-    let prompts = screen.text.components(separatedBy: "PHONE_READY>").count
     reader.input(Data([0x03]))
     try await phoneWait("Control-C did not return the prompt") {
-      screen.text.components(separatedBy: "PHONE_READY>").count > prompts
+      screen.promptReturned(after: "KEY_RUNNING\r\n")
     }
     reader.input(Data("printf 'KEY_%s\\n' DONE\r".utf8))
     try await phoneWait("the shell did not take input after Control-C") {
