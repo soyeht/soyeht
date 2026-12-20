@@ -41,9 +41,13 @@ fn claude_code_is_found_in_the_folder_of_its_working_directory_by_the_exact_name
         "{}\n",
     );
     let claude = harness("registry.claude-acp").unwrap();
-    let found = (claude.locate)(&home, SESSION).unwrap();
+    let found = (claude.locate)(&home, SESSION).unwrap().unwrap();
     assert!(found.ends_with(format!("{SESSION}.jsonl")));
-    assert!((claude.locate)(&home, "0190aaaa-bbbb-cccc-dddd-000000000000").is_none());
+    assert!(
+        (claude.locate)(&home, "0190aaaa-bbbb-cccc-dddd-000000000000")
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]
@@ -60,8 +64,12 @@ fn codex_is_found_in_its_dated_folders_by_the_thread_id() {
         "{}\n",
     );
     let codex = harness("registry.codex-acp").unwrap();
-    assert!((codex.locate)(&home, SESSION).is_some());
-    assert!((codex.locate)(&home, "0190aaaa-bbbb-cccc-dddd-000000000000").is_none());
+    assert!((codex.locate)(&home, SESSION).unwrap().is_some());
+    assert!(
+        (codex.locate)(&home, "0190aaaa-bbbb-cccc-dddd-000000000000")
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]
@@ -96,7 +104,34 @@ fn a_record_that_is_a_link_out_of_the_harness_folder_is_not_read() {
     let folder = home.join(".claude/projects/-work-app");
     fs::create_dir_all(&folder).unwrap();
     std::os::unix::fs::symlink(&outside, folder.join(format!("{SESSION}.jsonl"))).unwrap();
-    assert!((harness("registry.claude-acp").unwrap().locate)(&home, SESSION).is_none());
+    assert!(
+        (harness("registry.claude-acp").unwrap().locate)(&home, SESSION)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_that_cannot_be_read_is_an_error_and_a_missing_one_is_not() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = folder("unreadable");
+    let claude = harness("registry.claude-acp").unwrap();
+    // No `.claude` at all: the harness has not run here.
+    assert!((claude.locate)(&home, SESSION).unwrap().is_none());
+    let projects = home.join(".claude/projects");
+    fs::create_dir_all(&projects).unwrap();
+    fs::set_permissions(&projects, fs::Permissions::from_mode(0o000)).unwrap();
+    let denied = (claude.locate)(&home, SESSION);
+    fs::set_permissions(&projects, fs::Permissions::from_mode(0o755)).unwrap();
+    // A process that is not stopped by the mode (root) reads it, and then there is nothing to say.
+    if fs::read_dir(&projects).is_ok() && denied.is_ok() {
+        return;
+    }
+    assert_eq!(
+        denied.unwrap_err().kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
 }
 
 fn claude_tail(path: PathBuf) -> Tail {

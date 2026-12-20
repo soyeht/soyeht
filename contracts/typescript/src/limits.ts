@@ -157,6 +157,7 @@ export const limits = {
   "moveLeaseSec": 300,
   "moveKeepDays": 30,
   "renderedViewPageItems": 200,
+  "renderedViewPageBytes": 524288,
   "renderedViewWindowItems": 2000,
   "renderedViewItemBytes": 65536,
   "renderedViewLineBytes": 2097152,

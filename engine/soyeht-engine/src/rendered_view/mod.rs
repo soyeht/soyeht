@@ -49,6 +49,8 @@ pub(crate) struct Service {
 struct Entry {
     harness: &'static Harness,
     session: String,
+    /// Names this view among the ones the engine had of the pane: a cursor from another is stale.
+    epoch: String,
     /// The record, once it is found.
     path: Option<PathBuf>,
     /// The follower of the record. It is away while a step runs.
@@ -60,6 +62,8 @@ struct Entry {
     last_read_ms: i64,
     next_step_ms: i64,
     busy: bool,
+    /// The record that was being read went away: what its next reading finds starts the view again.
+    restart: bool,
 }
 
 impl Entry {
@@ -67,6 +71,7 @@ impl Entry {
         Self {
             harness,
             session,
+            epoch: uuid::Uuid::new_v4().simple().to_string()[..16].to_owned(),
             path: None,
             tail: None,
             view: View::default(),
@@ -75,6 +80,7 @@ impl Entry {
             last_read_ms: now,
             next_step_ms: now,
             busy: false,
+            restart: false,
         }
     }
 }
@@ -95,6 +101,24 @@ struct Done {
     found: Found,
 }
 
+impl Done {
+    fn nothing() -> Self {
+        Self {
+            path: None,
+            tail: None,
+            found: Found::Nothing,
+        }
+    }
+
+    fn failed(error: io::Error) -> Self {
+        Self {
+            path: None,
+            tail: None,
+            found: Found::Failed(error),
+        }
+    }
+}
+
 enum Found {
     /// The record is not there (yet).
     Nothing,
@@ -106,17 +130,17 @@ enum Found {
 impl Work {
     fn run(mut self) -> Result<Done> {
         if self.path.is_none() {
-            self.path = self
-                .home
-                .as_deref()
-                .and_then(|home| (self.harness.locate)(home, &self.session));
+            let Some(home) = self.home.as_deref() else {
+                return Ok(Done::nothing());
+            };
+            match (self.harness.locate)(home, &self.session) {
+                Ok(path) => self.path = path,
+                // A folder of the harness that cannot be read: said, and tried again.
+                Err(error) => return Ok(Done::failed(error)),
+            }
         }
         let Some(path) = self.path.clone() else {
-            return Ok(Done {
-                path: None,
-                tail: None,
-                found: Found::Nothing,
-            });
+            return Ok(Done::nothing());
         };
         let mut tail = self
             .tail
@@ -129,16 +153,8 @@ impl Work {
                 found: Found::Step(step),
             },
             // A record that was there and is gone is looked for again, by its name.
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Done {
-                path: None,
-                tail: None,
-                found: Found::Nothing,
-            },
-            Err(error) => Done {
-                path: None,
-                tail: None,
-                found: Found::Failed(error),
-            },
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Done::nothing(),
+            Err(error) => Done::failed(error),
         })
     }
 }
@@ -195,6 +211,8 @@ fn finish_step(core: &mut Core, pane_id: &str, session: &str, done: Result<Done>
     let Ok(done) = done else {
         return Ok(());
     };
+    // A record that was there and is not any more: what comes under its name is another one.
+    entry.restart |= entry.path.is_some() && done.path.is_none();
     entry.path = done.path;
     entry.tail = done.tail;
     match done.found {
@@ -213,9 +231,10 @@ fn finish_step(core: &mut Core, pane_id: &str, session: &str, done: Result<Done>
             if step.more {
                 entry.next_step_ms = now;
             }
+            let reset = step.reset || std::mem::take(&mut entry.restart);
             entry
                 .view
-                .apply(step.drafts, step.ignored, step.reset, step.earlier);
+                .apply(step.drafts, step.ignored, reset, step.earlier);
         }
     }
     let after = (entry.state.clone(), entry.view.last_seq());
@@ -248,19 +267,43 @@ pub(crate) fn advance(core: &mut Core) -> Result<()> {
             core.rendered_views_mut().entries.remove(&id);
             continue;
         }
+        forget_idle(core, &id, now);
+        let key = format!("rendered.view:{id}");
         if due(core, &id, now)
+            && core.background.accepts(&key)
             && let Some(work) = begin_step(core, &id)
         {
             let session = work.session.clone();
             let pane_id = id.clone();
-            core.spawn_background(
-                format!("rendered.view:{id}"),
+            let spawned = core.spawn_background(
+                key,
                 move || work.run(),
                 move |core, done| finish_step(core, &pane_id, &session, done),
-            )?;
+            );
+            if let Err(error) = spawned {
+                // The step never ran: the entry is free to be stepped again.
+                if let Some(entry) = core.rendered_views_mut().entries.get_mut(&id) {
+                    entry.busy = false;
+                }
+                return Err(error);
+            }
         }
     }
     Ok(())
+}
+
+/// Lets go of what a record nobody reads any more holds in memory: its view and its follower. The
+/// view starts again (so the next client that reads is told to take the page whole), and the
+/// record is read again from its newest bytes.
+fn forget_idle(core: &mut Core, id: &str, now: i64) {
+    if let Some(entry) = core.rendered_views_mut().entries.get_mut(id)
+        && !entry.busy
+        && (entry.tail.is_some() || entry.view.holds())
+        && now - entry.last_read_ms >= (RENDERED_VIEW_WATCH_SEC as i64) * 1000
+    {
+        entry.tail = None;
+        entry.view.apply(Vec::new(), 0, true, false);
+    }
 }
 
 /// Whether the record of `id` is read by a client and is due for a step.
@@ -299,15 +342,14 @@ pub(crate) fn read(core: &mut Core, params: &Value) -> Result<Outcome> {
                 .map_err(|_| errors::invalid("afterSeq must be a number"))
         })
         .transpose()?;
-    let limit = read.limit.map(|limit| limit as usize);
+    let ask = Ask {
+        after,
+        epoch: read.epoch,
+        limit: read.limit.map(|limit| limit as usize),
+    };
     let Some((harness, session)) = record_binding(core, &read.pane_id) else {
         core.rendered_views_mut().entries.remove(&read.pane_id);
-        return Ok(Outcome::Reply(view_page(
-            core,
-            &read.pane_id,
-            after,
-            limit,
-        )?));
+        return Ok(Outcome::Reply(view_page(core, &read.pane_id, ask)?));
     };
     let now = core.now_ms();
     let entry = core
@@ -326,12 +368,7 @@ pub(crate) fn read(core: &mut Core, params: &Value) -> Result<Outcome> {
         None
     };
     let Some(work) = work else {
-        return Ok(Outcome::Reply(view_page(
-            core,
-            &read.pane_id,
-            after,
-            limit,
-        )?));
+        return Ok(Outcome::Reply(view_page(core, &read.pane_id, ask)?));
     };
     let (pane_id, session) = (read.pane_id, work.session.clone());
     Ok(Outcome::Offload(
@@ -341,32 +378,46 @@ pub(crate) fn read(core: &mut Core, params: &Value) -> Result<Outcome> {
             move || work.run(),
             move |core, done| {
                 finish_step(core, &pane_id, &session, done)?;
-                Ok(Outcome::Reply(view_page(core, &pane_id, after, limit)?))
+                Ok(Outcome::Reply(view_page(core, &pane_id, ask)?))
             },
         )
         .concurrent(),
     ))
 }
 
-/// The page a client reads, from what the engine holds.
-fn view_page(
-    core: &Core,
-    pane_id: &str,
+/// What a client asked of a page: its cursor (the `afterSeq` and the `epoch` of the page it came
+/// from) and how many items.
+struct Ask {
     after: Option<u64>,
+    epoch: Option<String>,
     limit: Option<usize>,
-) -> Result<Value> {
+}
+
+/// The `epoch` of a page of a pane the engine holds no view of.
+const NO_EPOCH: &str = "0";
+
+/// The page a client reads, from what the engine holds.
+fn view_page(core: &Core, pane_id: &str, ask: Ask) -> Result<Value> {
     let page = match core.rendered_views().entries.get(pane_id) {
-        Some(entry) => PaneViewPage {
-            pane_id: pane_id.to_owned(),
-            harness: Some(entry.harness.id.to_owned()),
-            state: entry.state.clone(),
-            ..filled(entry.view.page(after, limit))
-        },
+        Some(entry) => {
+            // A cursor is the pair: one from another view of this pane (the engine started it
+            // anew, so its numbers mean nothing here) takes the page whole.
+            let foreign = ask.after.is_some() && ask.epoch.as_deref() != Some(entry.epoch.as_str());
+            let held = entry.view.page(ask.after.filter(|_| !foreign), ask.limit);
+            PaneViewPage {
+                pane_id: pane_id.to_owned(),
+                harness: Some(entry.harness.id.to_owned()),
+                state: entry.state.clone(),
+                epoch: entry.epoch.clone(),
+                reset: foreign || held.reset,
+                ..filled(held)
+            }
+        }
         None => PaneViewPage {
             pane_id: pane_id.to_owned(),
             harness: None,
             state: RenderedViewState::Unbound,
-            ..filled(View::default().page(after, limit))
+            ..filled(View::default().page(ask.after, ask.limit))
         },
     };
     model::to_value(&page)
@@ -378,6 +429,7 @@ fn filled(page: soyeht_transcript::Page) -> PaneViewPage {
         pane_id: String::new(),
         harness: None,
         state: RenderedViewState::Pending,
+        epoch: NO_EPOCH.into(),
         items: page.items,
         last_seq: page.last_seq.to_string(),
         has_more: page.has_more,

@@ -31,6 +31,8 @@ struct Rig {
     clock: Arc<Manual>,
     home: PathBuf,
     pane: String,
+    /// The epoch of the last page a read got: the cursor a client holds is the two.
+    epoch: Option<String>,
     _folder: crate::test_paths::Folder,
 }
 
@@ -75,6 +77,7 @@ impl Rig {
             clock,
             home,
             pane,
+            epoch: None,
             _folder: crate::test_paths::Folder::new(directory),
         }
     }
@@ -120,11 +123,22 @@ impl Rig {
     }
 
     fn read(&mut self, after: Option<&str>) -> Result<Value> {
+        let epoch = self.epoch.clone();
+        self.read_with(after, epoch.as_deref())
+    }
+
+    /// A read whose cursor is `after` of the view `epoch` named.
+    fn read_with(&mut self, after: Option<&str>, epoch: Option<&str>) -> Result<Value> {
         let mut params = json!({"paneId": self.pane});
         if let Some(after) = after {
             params["afterSeq"] = json!(after);
         }
-        self.call("pane.view.read", params)
+        if let Some(epoch) = epoch {
+            params["epoch"] = json!(epoch);
+        }
+        let page = self.call("pane.view.read", params)?;
+        self.epoch = page["epoch"].as_str().map(str::to_owned);
+        Ok(page)
     }
 
     fn call(&mut self, method: &str, params: Value) -> Result<Value> {
@@ -244,9 +258,10 @@ fn a_record_nobody_reads_any_more_is_not_followed() {
     let now = rig.core.now_ms();
     dues(&rig.core, &mut next, now);
     assert!(next.soonest().is_none());
-    // A read takes it up again.
+    // A read takes it up again, and the view it let go is taken whole.
     let page = rig.read(Some("1")).unwrap();
-    assert_eq!(page["items"][0]["localId"], "b");
+    assert_eq!(page["reset"], true);
+    assert_eq!(page["items"][1]["localId"], "b");
 }
 
 #[test]
@@ -260,7 +275,11 @@ fn a_record_that_goes_away_is_pending_again_and_found_by_its_name_when_it_comes_
     assert_eq!(rig.read(None).unwrap()["state"], "pending");
     rig.append(&user_line("c"));
     rig.advance(interval());
-    assert_eq!(rig.live_items(), 2);
+    // What is under the name now is another record: the clients take the page whole.
+    let page = rig.read(Some("1")).unwrap();
+    assert_eq!(page["reset"], true);
+    assert_eq!(page["items"].as_array().map(Vec::len), Some(1));
+    assert_eq!(page["items"][0]["localId"], "c");
 }
 
 #[test]
@@ -276,4 +295,82 @@ fn a_view_is_for_a_terminal_pane_that_is_open_and_a_number_is_a_number() {
     // A closed pane's entry is forgotten by the tick.
     advance(&mut rig.core).unwrap();
     assert!(rig.core.rendered_views().entries.is_empty());
+}
+
+#[test]
+fn a_record_nobody_reads_is_let_go_and_the_next_read_takes_the_page_whole() {
+    let mut rig = Rig::read_once();
+    rig.advance(RENDERED_VIEW_WATCH_SEC as i64 * 1000 + 1);
+    advance(&mut rig.core).unwrap();
+    let held = rig.core.rendered_views().entries.get(&rig.pane);
+    assert!(
+        held.is_some_and(
+            |entry| entry.tail.is_none() && entry.view.page(None, None).items.is_empty()
+        )
+    );
+
+    let page = rig.read(Some("1")).unwrap();
+    assert_eq!(page["reset"], true);
+    assert_eq!(page["items"][0]["localId"], "a");
+    // Read again at once, nothing is reset.
+    let last = page["lastSeq"].as_str().unwrap().to_owned();
+    assert_eq!(rig.read(Some(&last)).unwrap()["reset"], false);
+}
+
+#[test]
+fn a_client_whose_view_the_engine_no_longer_holds_is_told_to_take_the_page_whole() {
+    let mut rig = Rig::new(true);
+    rig.append(&(user_line("a") + &user_line("b") + &user_line("c")));
+    rig.advance(interval());
+    // The engine began to hold this record when a client that read before asks after 57, a
+    // cursor this view never gave: it takes the page whole, items and all.
+    let page = rig.read(Some("57")).unwrap();
+    assert_eq!(page["reset"], true);
+    let ids: Vec<_> = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["localId"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(ids, ["a", "b", "c"]);
+    assert_eq!(page["lastSeq"], "3");
+    // A second device that holds an old cursor is told the same, whoever asked first.
+    let second = rig.read(Some("41")).unwrap();
+    assert_eq!(second["reset"], true);
+    assert_eq!(second["items"].as_array().map(Vec::len), Some(3));
+    // One that holds a cursor the view gave is not.
+    let current = rig.read(Some("3")).unwrap();
+    assert_eq!(current["reset"], false);
+    assert_eq!(current["items"], json!([]));
+}
+
+#[test]
+fn a_cursor_from_another_view_of_the_pane_takes_the_page_whole_whatever_its_number() {
+    let mut rig = Rig::new(true);
+    let lines: String = (0..100).map(|n| user_line(&format!("m{n}"))).collect();
+    rig.append(&lines);
+    rig.advance(interval());
+    // What a phone holds from before the engine restarted: a number that this view also has.
+    let page = rig
+        .read_with(Some("57"), Some("from-the-old-engine"))
+        .unwrap();
+    assert_eq!(page["reset"], true);
+    assert_eq!(page["items"].as_array().map(Vec::len), Some(100));
+    assert_eq!(page["items"][0]["localId"], "m0");
+    // No epoch at all is no cursor of this view either.
+    assert_eq!(rig.read_with(Some("57"), None).unwrap()["reset"], true);
+
+    // A cursor of this view (the page's own epoch) pages on, whatever the number.
+    let epoch = page["epoch"].as_str().unwrap().to_owned();
+    let after = rig.read_with(Some("57"), Some(&epoch)).unwrap();
+    assert_eq!(after["reset"], false);
+    assert_eq!(after["items"].as_array().map(Vec::len), Some(43));
+    assert_eq!(after["items"][0]["localId"], "m57");
+    assert_eq!(after["epoch"], epoch);
+
+    // The engine starts the view anew (the pane's session changes): the epoch is another.
+    rig.core.rendered_views_mut().entries.clear();
+    let again = rig.read_with(Some("100"), Some(&epoch)).unwrap();
+    assert_eq!(again["reset"], true);
+    assert_ne!(again["epoch"], epoch);
 }

@@ -10,7 +10,10 @@ mod codex;
 mod gemini;
 
 use crate::draft::Decoder;
-use std::path::{Path, PathBuf};
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
 
 /// One harness's way of keeping a conversation.
 pub struct Harness {
@@ -20,8 +23,9 @@ pub struct Harness {
     pub slug: &'static str,
     /// The record of the session `session`, with `home` as the person's home folder: found by the
     /// exact name the harness gives it, never by the time it was written or by a title. The path is
-    /// inside the folder the harness keeps its records in, or there is none.
-    pub locate: fn(home: &Path, session: &str) -> Option<PathBuf>,
+    /// inside the folder the harness keeps its records in, or there is none (`Ok(None)`); a folder
+    /// that cannot be read is an error, so the view says the record is unreadable.
+    pub locate: fn(home: &Path, session: &str) -> io::Result<Option<PathBuf>>,
     /// A decoder that starts at the beginning of a record.
     pub decoder: fn() -> Box<dyn Decoder>,
 }
