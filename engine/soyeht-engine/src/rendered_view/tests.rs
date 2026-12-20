@@ -31,6 +31,8 @@ struct Rig {
     clock: Arc<Manual>,
     home: PathBuf,
     pane: String,
+    /// The epoch of the last page a read got: the cursor a client holds is the two.
+    epoch: Option<String>,
     _folder: crate::test_paths::Folder,
 }
 
@@ -75,6 +77,7 @@ impl Rig {
             clock,
             home,
             pane,
+            epoch: None,
             _folder: crate::test_paths::Folder::new(directory),
         }
     }
@@ -120,11 +123,22 @@ impl Rig {
     }
 
     fn read(&mut self, after: Option<&str>) -> Result<Value> {
+        let epoch = self.epoch.clone();
+        self.read_with(after, epoch.as_deref())
+    }
+
+    /// A read whose cursor is `after` of the view `epoch` named.
+    fn read_with(&mut self, after: Option<&str>, epoch: Option<&str>) -> Result<Value> {
         let mut params = json!({"paneId": self.pane});
         if let Some(after) = after {
             params["afterSeq"] = json!(after);
         }
-        self.call("pane.view.read", params)
+        if let Some(epoch) = epoch {
+            params["epoch"] = json!(epoch);
+        }
+        let page = self.call("pane.view.read", params)?;
+        self.epoch = page["epoch"].as_str().map(str::to_owned);
+        Ok(page)
     }
 
     fn call(&mut self, method: &str, params: Value) -> Result<Value> {
@@ -328,4 +342,35 @@ fn a_client_whose_view_the_engine_no_longer_holds_is_told_to_take_the_page_whole
     let current = rig.read(Some("3")).unwrap();
     assert_eq!(current["reset"], false);
     assert_eq!(current["items"], json!([]));
+}
+
+#[test]
+fn a_cursor_from_another_view_of_the_pane_takes_the_page_whole_whatever_its_number() {
+    let mut rig = Rig::new(true);
+    let lines: String = (0..100).map(|n| user_line(&format!("m{n}"))).collect();
+    rig.append(&lines);
+    rig.advance(interval());
+    // What a phone holds from before the engine restarted: a number that this view also has.
+    let page = rig
+        .read_with(Some("57"), Some("from-the-old-engine"))
+        .unwrap();
+    assert_eq!(page["reset"], true);
+    assert_eq!(page["items"].as_array().map(Vec::len), Some(100));
+    assert_eq!(page["items"][0]["localId"], "m0");
+    // No epoch at all is no cursor of this view either.
+    assert_eq!(rig.read_with(Some("57"), None).unwrap()["reset"], true);
+
+    // A cursor of this view (the page's own epoch) pages on, whatever the number.
+    let epoch = page["epoch"].as_str().unwrap().to_owned();
+    let after = rig.read_with(Some("57"), Some(&epoch)).unwrap();
+    assert_eq!(after["reset"], false);
+    assert_eq!(after["items"].as_array().map(Vec::len), Some(43));
+    assert_eq!(after["items"][0]["localId"], "m57");
+    assert_eq!(after["epoch"], epoch);
+
+    // The engine starts the view anew (the pane's session changes): the epoch is another.
+    rig.core.rendered_views_mut().entries.clear();
+    let again = rig.read_with(Some("100"), Some(&epoch)).unwrap();
+    assert_eq!(again["reset"], true);
+    assert_ne!(again["epoch"], epoch);
 }

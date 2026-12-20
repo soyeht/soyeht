@@ -49,6 +49,8 @@ pub(crate) struct Service {
 struct Entry {
     harness: &'static Harness,
     session: String,
+    /// Names this view among the ones the engine had of the pane: a cursor from another is stale.
+    epoch: String,
     /// The record, once it is found.
     path: Option<PathBuf>,
     /// The follower of the record. It is away while a step runs.
@@ -69,6 +71,7 @@ impl Entry {
         Self {
             harness,
             session,
+            epoch: uuid::Uuid::new_v4().simple().to_string()[..16].to_owned(),
             path: None,
             tail: None,
             view: View::default(),
@@ -339,14 +342,14 @@ pub(crate) fn read(core: &mut Core, params: &Value) -> Result<Outcome> {
                 .map_err(|_| errors::invalid("afterSeq must be a number"))
         })
         .transpose()?;
-    let limit = read.limit.map(|limit| limit as usize);
+    let ask = Ask {
+        after,
+        epoch: read.epoch,
+        limit: read.limit.map(|limit| limit as usize),
+    };
     let Some((harness, session)) = record_binding(core, &read.pane_id) else {
         core.rendered_views_mut().entries.remove(&read.pane_id);
-        return Ok(Outcome::Reply(view_page(
-            core,
-            &read.pane_id,
-            (after, limit),
-        )?));
+        return Ok(Outcome::Reply(view_page(core, &read.pane_id, ask)?));
     };
     let now = core.now_ms();
     let entry = core
@@ -365,11 +368,7 @@ pub(crate) fn read(core: &mut Core, params: &Value) -> Result<Outcome> {
         None
     };
     let Some(work) = work else {
-        return Ok(Outcome::Reply(view_page(
-            core,
-            &read.pane_id,
-            (after, limit),
-        )?));
+        return Ok(Outcome::Reply(view_page(core, &read.pane_id, ask)?));
     };
     let (pane_id, session) = (read.pane_id, work.session.clone());
     Ok(Outcome::Offload(
@@ -379,26 +378,38 @@ pub(crate) fn read(core: &mut Core, params: &Value) -> Result<Outcome> {
             move || work.run(),
             move |core, done| {
                 finish_step(core, &pane_id, &session, done)?;
-                Ok(Outcome::Reply(view_page(core, &pane_id, (after, limit))?))
+                Ok(Outcome::Reply(view_page(core, &pane_id, ask)?))
             },
         )
         .concurrent(),
     ))
 }
 
+/// What a client asked of a page: its cursor (the `afterSeq` and the `epoch` of the page it came
+/// from) and how many items.
+struct Ask {
+    after: Option<u64>,
+    epoch: Option<String>,
+    limit: Option<usize>,
+}
+
+/// The `epoch` of a page of a pane the engine holds no view of.
+const NO_EPOCH: &str = "0";
+
 /// The page a client reads, from what the engine holds.
-fn view_page(
-    core: &Core,
-    pane_id: &str,
-    (after, limit): (Option<u64>, Option<usize>),
-) -> Result<Value> {
+fn view_page(core: &Core, pane_id: &str, ask: Ask) -> Result<Value> {
     let page = match core.rendered_views().entries.get(pane_id) {
         Some(entry) => {
-            let held = entry.view.page(after, limit);
+            // A cursor is the pair: one from another view of this pane (the engine started it
+            // anew, so its numbers mean nothing here) takes the page whole.
+            let foreign = ask.after.is_some() && ask.epoch.as_deref() != Some(entry.epoch.as_str());
+            let held = entry.view.page(ask.after.filter(|_| !foreign), ask.limit);
             PaneViewPage {
                 pane_id: pane_id.to_owned(),
                 harness: Some(entry.harness.id.to_owned()),
                 state: entry.state.clone(),
+                epoch: entry.epoch.clone(),
+                reset: foreign || held.reset,
                 ..filled(held)
             }
         }
@@ -406,7 +417,7 @@ fn view_page(
             pane_id: pane_id.to_owned(),
             harness: None,
             state: RenderedViewState::Unbound,
-            ..filled(View::default().page(after, limit))
+            ..filled(View::default().page(ask.after, ask.limit))
         },
     };
     model::to_value(&page)
@@ -418,6 +429,7 @@ fn filled(page: soyeht_transcript::Page) -> PaneViewPage {
         pane_id: String::new(),
         harness: None,
         state: RenderedViewState::Pending,
+        epoch: NO_EPOCH.into(),
         items: page.items,
         last_seq: page.last_seq.to_string(),
         has_more: page.has_more,
