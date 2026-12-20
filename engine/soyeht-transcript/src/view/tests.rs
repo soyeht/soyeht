@@ -200,3 +200,133 @@ fn a_turn_end_carries_its_reason() {
     assert_eq!(item.stop_reason, Some(TurnStopReason::MaxTokens));
     assert_eq!(item.at.as_deref(), Some("2026-12-01T00:00:00Z"));
 }
+
+#[test]
+fn a_rewind_drops_the_items_after_one_and_tells_a_client_that_holds_them() {
+    let mut view = View::default();
+    view.apply(
+        vec![user("a", "1"), user("b", "2"), user("c", "3")],
+        0,
+        false,
+        false,
+    );
+    let held = view.last_seq();
+    view.apply(
+        vec![Draft::Truncate {
+            after: Some("a".into()),
+        }],
+        0,
+        false,
+        false,
+    );
+
+    // A client that holds the three is told to take the page whole, and the page is what is left.
+    let page = view.page(Some(held), None);
+    assert!(page.reset);
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].local_id, "a");
+    assert!(page.items[0].seq.parse::<u64>().unwrap_or(0) > held);
+    // One that read after the rewind is not told again.
+    assert!(!view.page(Some(page.last_seq), None).reset);
+
+    // The conversation goes on from the rewind.
+    view.apply(vec![user("d", "4")], 0, false, false);
+    let ids: Vec<_> = view
+        .page(None, None)
+        .items
+        .iter()
+        .map(|i| i.local_id.clone())
+        .collect();
+    assert_eq!(ids, ["a", "d"]);
+}
+
+#[test]
+fn a_rewind_to_nothing_or_to_an_item_the_view_does_not_hold_empties_it() {
+    let mut view = View::default();
+    view.apply(vec![user("a", "1")], 0, false, false);
+    view.apply(vec![Draft::Truncate { after: None }], 0, false, false);
+    assert!(view.page(None, None).items.is_empty());
+    view.apply(vec![user("b", "2")], 0, false, false);
+    view.apply(
+        vec![Draft::Truncate {
+            after: Some("gone".into()),
+        }],
+        0,
+        false,
+        false,
+    );
+    let page = view.page(None, None);
+    assert!(page.items.is_empty() && page.earlier);
+}
+
+#[test]
+fn a_page_stops_at_its_byte_budget_and_the_last_item_is_the_cursor() {
+    let mut view = View::default();
+    let long = "x".repeat(60_000);
+    let drafts = (0..30).map(|n| user(&format!("m{n}"), &long)).collect();
+    view.apply(drafts, 0, false, false);
+
+    let mut after = None;
+    let mut seen = Vec::new();
+    loop {
+        let page = view.page(after, None);
+        let bytes = serde_json::to_vec(&page.items).map_or(usize::MAX, |raw| raw.len());
+        assert!(
+            bytes <= RENDERED_VIEW_PAGE_BYTES + page.items.len(),
+            "{bytes} bytes"
+        );
+        assert!(!page.items.is_empty());
+        seen.extend(page.items.iter().map(|item| item.local_id.clone()));
+        if !page.has_more {
+            break;
+        }
+        after = page.items.last().and_then(|item| item.seq.parse().ok());
+    }
+    assert_eq!(seen.len(), 30);
+    assert_eq!(seen.first().map(String::as_str), Some("m0"));
+    assert_eq!(seen.last().map(String::as_str), Some("m29"));
+    // The first page was cut: 30 of these are far over a frame.
+    assert!(view.page(None, None).has_more);
+}
+
+#[test]
+fn what_a_record_names_is_cut_to_what_the_wire_allows() {
+    let mut view = View::default();
+    let long = "z".repeat(1000);
+    view.apply(
+        vec![
+            Draft::Tool {
+                id: long.clone(),
+                at: Some(long.clone()),
+                name: long.clone(),
+                summary: "run".into(),
+            },
+            Draft::ToolResult {
+                call_id: long.clone(),
+                failed: false,
+            },
+        ],
+        0,
+        false,
+        false,
+    );
+    let page = view.page(None, None);
+    let item = &page.items[0];
+    assert_eq!(item.local_id.chars().count(), 128);
+    assert_eq!(item.at.as_deref().map(|at| at.chars().count()), Some(64));
+    let tool = item.tool.as_ref();
+    assert_eq!(
+        tool.map(|tool| tool.tool_call_id.chars().count()),
+        Some(128)
+    );
+    assert_eq!(
+        tool.and_then(|tool| tool.kind.as_deref())
+            .map(|kind| kind.chars().count()),
+        Some(64)
+    );
+    // The result found the call under the cut id.
+    assert_eq!(
+        tool.map(|tool| tool.status.clone()),
+        Some(soyeht_protocol::ToolStatus::Completed)
+    );
+}

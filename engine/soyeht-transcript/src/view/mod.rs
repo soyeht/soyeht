@@ -3,12 +3,19 @@
 use crate::draft::{Draft, PermissionChoice};
 use soyeht_protocol::{
     PermissionOption, RenderedItem, RenderedItemKind, ToolCall, ToolStatus,
-    limits::{RENDERED_VIEW_ITEM_BYTES, RENDERED_VIEW_PAGE_ITEMS, RENDERED_VIEW_WINDOW_ITEMS},
+    limits::{
+        RENDERED_VIEW_ITEM_BYTES, RENDERED_VIEW_PAGE_BYTES, RENDERED_VIEW_PAGE_ITEMS,
+        RENDERED_VIEW_WINDOW_ITEMS,
+    },
 };
 use std::collections::VecDeque;
 
 /// The longest tool summary kept, in characters: it is one line.
 const SUMMARY_CHARS: usize = 200;
+/// The longest id (the wire's `Id`), time and tool name kept, in characters.
+const ID_CHARS: usize = 128;
+const AT_CHARS: usize = 64;
+const NAME_CHARS: usize = 64;
 
 struct Held {
     seq: u64,
@@ -62,36 +69,56 @@ impl View {
         }
     }
 
+    /// Whether the view holds any item.
+    pub fn holds(&self) -> bool {
+        !self.held.is_empty()
+    }
+
     /// The newest `seq`: 0 for a view that holds nothing yet.
     pub fn last_seq(&self) -> u64 {
         self.next_seq
     }
 
     /// The items above `after` (all, when none), by `seq`, at most `limit` (and
-    /// [`RENDERED_VIEW_PAGE_ITEMS`]).
+    /// [`RENDERED_VIEW_PAGE_ITEMS`]) and at most [`RENDERED_VIEW_PAGE_BYTES`] as they are sent,
+    /// but one at least. `has_more` says the page stopped before the last item above `after`.
     pub fn page(&self, after: Option<u64>, limit: Option<usize>) -> Page {
+        // A cursor the view never issued (it is above the newest `seq`) belongs to a copy of a
+        // view the engine no longer has: the client takes the page whole.
+        let unissued = after.is_some_and(|after| after > self.next_seq);
+        let after = after.filter(|_| !unissued);
         let floor = after.unwrap_or(0);
         let mut newer: Vec<&Held> = self.held.iter().filter(|held| held.seq > floor).collect();
         newer.sort_by_key(|held| held.seq);
         let limit = limit
             .unwrap_or(RENDERED_VIEW_PAGE_ITEMS)
             .clamp(1, RENDERED_VIEW_PAGE_ITEMS);
-        let has_more = newer.len() > limit;
+        let mut bytes = 0;
+        let mut items = Vec::new();
+        for held in &newer {
+            // An item that cannot be measured is counted as the most one can hold.
+            let size = serde_json::to_vec(&held.item)
+                .map_or(RENDERED_VIEW_ITEM_BYTES, |raw| raw.len() + 1);
+            if items.len() == limit
+                || (!items.is_empty() && bytes + size > RENDERED_VIEW_PAGE_BYTES)
+            {
+                break;
+            }
+            bytes += size;
+            items.push(held.item.clone());
+        }
         Page {
-            items: newer
-                .into_iter()
-                .take(limit)
-                .map(|held| held.item.clone())
-                .collect(),
+            has_more: items.len() < newer.len(),
+            items,
             last_seq: self.next_seq,
-            has_more,
             earlier: self.earlier,
-            reset: after.is_some_and(|after| after < self.reset_seq),
+            reset: unissued || after.is_some_and(|after| after < self.reset_seq),
             ignored: self.ignored,
         }
     }
 
-    fn draft(&mut self, draft: Draft) {
+    fn draft(&mut self, mut draft: Draft) {
+        bound(&mut draft);
         match draft {
             Draft::User { id, at, text } => {
                 self.put(id, RenderedItemKind::UserMessage, at, |item| {
@@ -152,11 +179,33 @@ impl View {
                     item.options = Some(choices.iter().map(option).collect());
                 });
             }
+            Draft::Truncate { after } => self.truncate(after.as_deref()),
             Draft::TurnEnd { id, at, reason } => {
                 self.put(id, RenderedItemKind::TurnEnd, at, |item| {
                     item.stop_reason = Some(reason.clone());
                 });
             }
+        }
+    }
+
+    /// Drops the items after `after` (all, when none) and starts the clients' copy again: no item
+    /// can be told gone by a newer version, so the view takes a `seq` for the reset and gives every
+    /// item that is left a newer one, and a client that read before it is told to take the page
+    /// whole.
+    fn truncate(&mut self, after: Option<&str>) {
+        let keep = after
+            .and_then(|id| self.held.iter().position(|held| held.item.local_id == id))
+            .map_or(0, |position| position + 1);
+        if after.is_some() && keep == 0 {
+            self.earlier = true;
+        }
+        self.held.truncate(keep);
+        self.next_seq += 1;
+        self.reset_seq = self.next_seq;
+        for held in &mut self.held {
+            self.next_seq += 1;
+            held.seq = self.next_seq;
+            held.item.seq = self.next_seq.to_string();
         }
     }
 
@@ -242,6 +291,53 @@ impl View {
         }
         fill(&mut held.item);
     }
+}
+
+/// Cuts what a harness names (ids, times, a tool's name) to what the wire allows, so that no one
+/// item can pass the schema or the frame whatever a record says.
+fn bound(draft: &mut Draft) {
+    let clip_id = |id: &mut String| *id = clip(id, ID_CHARS);
+    let clip_at = |at: &mut Option<String>| {
+        if let Some(at) = at {
+            *at = clip(at, AT_CHARS);
+        }
+    };
+    match draft {
+        Draft::User { id, at, .. }
+        | Draft::Assistant { id, at, .. }
+        | Draft::TurnEnd { id, at, .. } => {
+            clip_id(id);
+            clip_at(at);
+        }
+        Draft::Tool { id, at, name, .. } => {
+            clip_id(id);
+            clip_at(at);
+            *name = clip(name, NAME_CHARS);
+        }
+        Draft::ToolResult { call_id, .. } => clip_id(call_id),
+        Draft::Permission {
+            id,
+            at,
+            call_id,
+            name,
+            ..
+        } => {
+            clip_id(id);
+            clip_at(at);
+            clip_id(call_id);
+            *name = clip(name, NAME_CHARS);
+        }
+        Draft::Truncate { after } => {
+            if let Some(after) = after {
+                clip_id(after);
+            }
+        }
+    }
+}
+
+/// `text` as its first `limit` characters.
+fn clip(text: &str, limit: usize) -> String {
+    text.chars().take(limit).collect()
 }
 
 fn option(choice: &PermissionChoice) -> PermissionOption {

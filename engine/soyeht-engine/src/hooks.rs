@@ -39,6 +39,12 @@ pub trait Hooks: Send + Sync {
         Ok(())
     }
 
+    /// The folder a harness's records are looked for in, in place of the person's home folder
+    /// (contract 28). A test points it at a folder with records it wrote.
+    fn record_home(&self) -> Option<std::path::PathBuf> {
+        None
+    }
+
     /// Whether closing the process a harness switch retired fails.
     fn fail_old_close(&self) -> bool {
         false

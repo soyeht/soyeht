@@ -49,6 +49,12 @@ pub enum Draft {
         summary: String,
         choices: Vec<PermissionChoice>,
     },
+    /// The conversation was rewound: every item after the one with id `after` is gone (`None`: all
+    /// of them). An `after` the view does not hold (it is older than the window) leaves nothing, and
+    /// the view says it has earlier history. A harness that rewinds or rewrites its record to a
+    /// shorter conversation says this, so the view keeps no stale item; the clients are told by
+    /// `reset` and take the page whole.
+    Truncate { after: Option<String> },
     TurnEnd {
         id: String,
         at: Option<String>,

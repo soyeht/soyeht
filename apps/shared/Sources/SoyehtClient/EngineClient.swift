@@ -501,8 +501,8 @@ public final class EngineClient {
       .ptydReconnected, .ptydLost, .paneConfigChanging, .paneConfigChanged,
       // The carrier of a move (contract 26) reads these; nothing draws them before it exists.
       .moveUpdated, .moveProgress,
-      // The switch that keeps the computer awake (contract 27) reads this once it exists.
-      .powerChanged:
+      // The keep-awake switch (contract 27) and the rendered view (contract 28) read these later.
+      .powerChanged, .paneViewChanged:
       break
     case .writingChanged: try applyWritingEvent(params)
     }

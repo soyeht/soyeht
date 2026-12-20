@@ -12,7 +12,10 @@ use crate::{
 };
 use serde_json::Value;
 use soyeht_protocol::TurnStopReason;
-use std::path::{Path, PathBuf};
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
 
 pub(super) const HARNESS: Harness = Harness {
     id: "registry.claude-acp",
@@ -41,16 +44,26 @@ const BOOKKEEPING: &[&str] = &[
     "api-request",
     "api-request-shape",
     "api-request-blob",
+    "data-flow-records",
+    "pr-link",
+    "bridge-session",
+    "api-request-route",
+    "session-owner",
+    "artifact-autoreact-ledger",
+    "file-history-delta",
 ];
 
 /// What the harness writes for a request the person interrupted.
 const INTERRUPTED: &str = "[Request interrupted by user";
 
-fn find(home: &Path, session: &str) -> Option<PathBuf> {
-    let name = format!("{session}.jsonl");
-    locate::find(&home.join(".claude").join("projects"), session, 1, |file| {
-        file == name
-    })
+fn find(home: &Path, session: &str) -> io::Result<Option<PathBuf>> {
+    // One folder per working directory, and the record in it under the exact name.
+    locate::find_exact(
+        &home.join(".claude").join("projects"),
+        session,
+        1,
+        &format!("{session}.jsonl"),
+    )
 }
 
 struct Claude;
@@ -60,9 +73,14 @@ impl Decoder for Claude {
         let kind = record["type"].as_str().unwrap_or("");
         match kind {
             "user" | "assistant" => {
-                // A subagent's own turns and the harness's own notes are not the conversation.
-                if record["isSidechain"].as_bool() == Some(true)
-                    || record["isMeta"].as_bool() == Some(true)
+                // A subagent's own turns, the harness's own notes and the summary it writes in place
+                // of a compacted conversation are not what the person or the model said.
+                if [
+                    record["isSidechain"].as_bool(),
+                    record["isMeta"].as_bool(),
+                    record["isCompactSummary"].as_bool(),
+                ]
+                .contains(&Some(true))
                 {
                     return true;
                 }

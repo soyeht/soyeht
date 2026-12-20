@@ -4,6 +4,8 @@
 //! `<name>.expected.json`: `{"ignored": N, "items": [...]}`, the items of the whole page with
 //! their `seq`. Run with `UPDATE_FIXTURES=1` to write the expected files, and read the diff.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use serde_json::{Value, json};
 use soyeht_transcript::{HARNESSES, Tail, View};
 use std::{fs, path::PathBuf};
@@ -70,7 +72,15 @@ fn every_harness_is_found_by_its_session_name_only() {
             harness.slug
         ));
         // Not there at all, and a name that would leave the folder: no record, no error.
-        assert!((harness.locate)(&home, "11111111-2222-3333-4444-555555555555").is_none());
-        assert!((harness.locate)(&home, "../../etc/passwd").is_none());
+        assert!(
+            (harness.locate)(&home, "11111111-2222-3333-4444-555555555555")
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            (harness.locate)(&home, "../../etc/passwd")
+                .unwrap()
+                .is_none()
+        );
     }
 }

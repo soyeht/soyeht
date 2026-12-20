@@ -69,6 +69,8 @@ const MOVE_CLONE_DELAY: &str = "test-move-clone-delay-ms";
 const MOVE_PUSH_DELAY: &str = "test-move-push-delay-ms";
 /// Where the test agent keeps its sessions: the declaration `session_layout::of` reads.
 const SESSION_LAYOUT: &str = "test-session-layout";
+/// The folder the harnesses' records are looked for in: the path this file holds.
+const RECORD_HOME: &str = "test-record-home";
 /// Recording what an arrival's step made fails when this file holds the step's name (`branch` or
 /// `worktree`).
 const FAIL_MOVE_RECORD: &str = "test-fail-move-record";
@@ -304,6 +306,14 @@ impl Hooks for FileHooks {
 
     fn session_layout(&self, harness: &str) -> Option<crate::Layout> {
         session_layout::of(&self.marker(SESSION_LAYOUT), harness)
+    }
+
+    fn record_home(&self) -> Option<PathBuf> {
+        // A marker with no path, or one that does not read, is no marker: the hook then does nothing.
+        let Ok(text) = std::fs::read_to_string(self.marker(RECORD_HOME)) else {
+            return None;
+        };
+        Some(PathBuf::from(text.trim())).filter(|home| home.is_absolute())
     }
 
     fn fail_move_arrival(&self) -> bool {
