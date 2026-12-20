@@ -279,6 +279,8 @@ pub const MOVE_WAITING_TARGET: &str = "Waiting for {machine} to finish.";
 pub const MOVE_UNREACHABLE: &str = "{machine} is not answering. Soyeht keeps trying.";
 pub const MOVE_CLONE_IT: &str = "Clone it there";
 pub const MOVE_PUSH_IT: &str = "Push the branch";
+pub const MOVE_PUSHING: &str = "Pushing the branch to its origin";
+pub const MOVE_PUSH_BUSY: &str = "The branch is still being pushed. Try again in a moment.";
 pub const MOVE_REFUSAL_ENGINE_TOO_OLD: &str =
     "{machine} runs a version of Soyeht that can't receive a session. Update it there.";
 pub const MOVE_REFUSAL_REPOSITORY_NOT_FOUND: &str =
