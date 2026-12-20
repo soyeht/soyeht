@@ -219,6 +219,9 @@ never read the wire.
   of, replaces the items. A page of another `epoch` that is not a `reset` is not merged: the client
   drops what it holds and reads from the start, and gives a read up after three such restarts, which
   the next beat takes up.
+- **A stale answer.** A page is applied against the cursor its read was sent with. When the view was
+  hidden and shown again, or its pane was forgotten, while a read was in flight, the answer is dropped
+  (a tail is not the new view) and the view is read from the start.
 - **The items.** The replica replaces an item by its `localId` (never with an older `seq`), keeps
   them by `order`, and holds at most `renderedViewWindowItems`: it lets the oldest go and says
   `earlier`, as the engine does.
@@ -231,3 +234,5 @@ never read the wire.
   `live`, `unreadable`, `unknown` (a state a later engine sends) or `unavailable` (the engine could not
   be asked and there is nothing to show); `mayBeIncomplete` is true when the engine ignored records.
   A failed read is the view's status and a log line by its kind, never an alert, and the beat asks again.
+  A pane the engine refuses (`invalid_params`: not a terminal pane, or not a pane) is `unavailable`
+  and its beat stops; only a new connection or a view shown again reads it.

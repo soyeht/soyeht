@@ -231,7 +231,7 @@ public final class RenderedViewReplica: ClientReplica {
   }
 
   /// The engine refused to read `paneId`'s view (it has none: not a terminal pane, or not a pane).
-  /// Asking again would be refused again: the beat ends, and a change or a connection reads again.
+  /// Asking again would be refused again: the beat ends, and only a new connection or a view shown again reads it.
   func noteRefused(_ paneId: String) {
     noteFailure(of: paneId)
     beats.removeValue(forKey: paneId)?.cancel()
