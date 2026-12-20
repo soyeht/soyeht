@@ -1,0 +1,278 @@
+import Foundation
+import Observation
+import SoyehtProtocol
+
+/// What a client says about a terminal pane's rendered view while it shows it (contract 28).
+public enum RenderedViewStatus: Equatable, Sendable {
+  /// Nothing has been read yet.
+  case loading
+  /// The engine does not know which record is this pane's, and never guesses: there is no view.
+  case unbound
+  /// The engine knows the session and the harness has not written its record yet.
+  case pending
+  case live
+  /// A folder of the harness, or its record, cannot be read.
+  case unreadable
+  /// A state a later engine sends.
+  case unknown(String)
+  /// The engine could not be asked (a connection that ended, an engine that does not know the
+  /// method), and there is nothing from before to show.
+  case unavailable
+}
+
+/// What a client holds of the rendered view of one terminal pane: the items, in the order the
+/// harness wrote them, and what the engine said about the view itself.
+public struct RenderedView: Sendable {
+  /// The items oldest first (by `order`), at most `ProtocolLimits.renderedViewWindowItems`. An item
+  /// that changed (a tool call that ended) is in its first place with its newest version.
+  public internal(set) var items: [RenderedItem] = []
+  /// What the engine last said of the view; `nil` until it answered.
+  public internal(set) var state: RenderedViewState?
+  /// The registry id of the harness whose record is read.
+  public internal(set) var harness: String?
+  /// There is history before the first item: the record is longer than the window the engine
+  /// holds, or this client let the oldest go to stay within the same window.
+  public internal(set) var earlier = false
+  /// What the engine read of the record and did not understand; above zero a view may say it may
+  /// be incomplete.
+  public internal(set) var ignoredRecords: UInt32 = 0
+  /// The last read failed. The items and the state are those of the last one that did not.
+  public internal(set) var readFailed = false
+
+  /// The cursor of the next read: the opaque pair of the `afterSeq` and the `epoch` of the page it
+  /// came from. `nil` reads the whole view.
+  fileprivate var cursor: Cursor?
+  /// The newest `seq` the engine said it holds.
+  fileprivate var lastSeq: UInt64 = 0
+  /// What each held item's `seq` and `order` are, in step with `items`.
+  fileprivate var versions: [Version] = []
+
+  public var mayBeIncomplete: Bool { ignoredRecords > 0 }
+
+  public var status: RenderedViewStatus {
+    switch state {
+    case nil: readFailed ? .unavailable : .loading
+    case .unbound: .unbound
+    case .pending: .pending
+    case .live: .live
+    case .unreadable: .unreadable
+    case .unknown(let value): .unknown(value)
+    }
+  }
+
+  fileprivate struct Cursor: Equatable {
+    var afterSeq: UInt64
+    var epoch: String
+  }
+
+  fileprivate struct Version {
+    var localId: String
+    var seq: UInt64
+    var order: UInt64
+  }
+}
+
+/// What a page asks the reader to do next.
+enum RenderedViewStep: Equatable {
+  /// The view is up to date with what the engine held when it answered.
+  case done
+  /// The page stopped early; the next read goes on from its last item.
+  case more
+  /// What the client held belongs to another view: it was dropped and the next read starts over.
+  case restart
+  /// Nobody reads this pane's view any more: the page was dropped.
+  case dropped
+}
+
+/// The rendered views of the terminal panes a client shows, and the rules that keep each one in
+/// step with the engine: the cursor, the order, the bound, and who is reading. It owns no
+/// connection: `EngineClient` asks the engine and hands it the pages and the events.
+///
+/// A view is kept only while a view of the app shows it. The engine follows a record only while
+/// somebody reads it (`ProtocolLimits.renderedViewWatchSec`), so the replica reads while it has an
+/// owner, again at least every `ClientPolicy.renderedViewKeepAliveMs`, and lets the view go with
+/// the last owner: what the screen does not show costs nothing, however long the session is.
+@MainActor @Observable
+public final class RenderedViewReplica: ClientReplica {
+  /// The views of the panes some view shows.
+  public private(set) var views: [String: RenderedView] = [:]
+  /// Who shows each pane. Two views of one pane (a card rebuilt before the old one is taken down)
+  /// never end each other's reading.
+  @ObservationIgnored private var owners: [String: Set<ObjectIdentifier>] = [:]
+  @ObservationIgnored private var beats: [String: Task<Void, Never>] = [:]
+  /// Not private: a test of the client lengthens it so that no beat runs under a loaded host.
+  @ObservationIgnored var beatInterval: Duration
+
+  init(
+    beatInterval: Duration = .milliseconds(ClientPolicy.renderedViewKeepAliveMs)
+  ) {
+    self.beatInterval = beatInterval
+  }
+
+  /// What the pane's view holds; empty and `loading` for a pane nobody has shown yet.
+  public func view(of paneId: String) -> RenderedView { views[paneId] ?? RenderedView() }
+
+  /// The panes some view shows now.
+  var shownPaneIds: [String] { owners.keys.sorted() }
+
+  func isShown(_ paneId: String) -> Bool { owners[paneId]?.isEmpty == false }
+
+  // MARK: Who reads
+
+  /// A view shows `paneId`. True for the first one, which starts the reading.
+  func attach(_ owner: AnyObject, paneId: String) -> Bool {
+    let first = owners[paneId]?.isEmpty ?? true
+    owners[paneId, default: []].insert(ObjectIdentifier(owner))
+    if first { views[paneId] = RenderedView() }
+    return first
+  }
+
+  /// A view stopped showing `paneId`. True for the last one: the view goes, and so does the beat.
+  func detach(_ owner: AnyObject, paneId: String) -> Bool {
+    guard owners[paneId]?.remove(ObjectIdentifier(owner)) != nil, owners[paneId]?.isEmpty == true
+    else { return false }
+    forget(paneId)
+    return true
+  }
+
+  /// A pane that is gone, or a view that nothing shows.
+  func forget(_ paneId: String) {
+    owners.removeValue(forKey: paneId)
+    views.removeValue(forKey: paneId)
+    beats.removeValue(forKey: paneId)?.cancel()
+  }
+
+  // MARK: The beat
+
+  /// Runs `fire` every beat while `paneId` is shown. The engine stops following a record that
+  /// nobody has read for `renderedViewWatchSec`, and the events say only when the view changed:
+  /// the beat is the read of a view that does not.
+  func startBeat(_ paneId: String, fire: @escaping @MainActor () -> Void) {
+    beats.removeValue(forKey: paneId)?.cancel()
+    guard isShown(paneId) else { return }
+    let interval = beatInterval
+    beats[paneId] = Task { [weak self] in
+      while !Task.isCancelled {
+        do { try await Task.sleep(for: interval) } catch { return }
+        guard let self, self.isShown(paneId) else { return }
+        fire()
+      }
+    }
+  }
+
+  // MARK: What to ask, and what the engine answered
+
+  /// The parameters of the next read of `paneId`'s view, or nil when nobody shows it.
+  func nextRead(of paneId: String) -> PaneViewReadParams? {
+    guard let view = views[paneId], isShown(paneId) else { return nil }
+    return PaneViewReadParams(
+      paneId: paneId,
+      afterSeq: view.cursor.map { String($0.afterSeq) },
+      epoch: view.cursor?.epoch,
+      limit: UInt32(ProtocolLimits.renderedViewPageItems))
+  }
+
+  /// Takes the engine's page. A page that does not follow the cursor it was read with starts the
+  /// view over instead of being merged into it.
+  func apply(_ page: PaneViewPage) throws -> RenderedViewStep {
+    guard var view = views[page.paneId], isShown(page.paneId) else { return .dropped }
+    let incoming = try Self.versions(of: page)
+    guard let lastSeq = UInt64(page.lastSeq) else { throw ClientFailure.invalidFrame }
+    let foreign = view.cursor.map { $0.epoch != page.epoch } ?? false
+    if foreign && !page.reset {
+      // Items above an `afterSeq` of another view are not the rest of this one.
+      view = RenderedView()
+      views[page.paneId] = view
+      return .restart
+    }
+    if page.reset { view = RenderedView() }
+    view.readFailed = false
+    view.state = page.state
+    view.harness = page.harness
+    view.ignoredRecords = page.ignoredRecords
+    view.lastSeq = lastSeq
+    Self.merge(page.items, incoming, into: &view)
+    view.earlier = page.earlier || view.earlier
+    // The page's last item is the cursor while it says there are more, and `lastSeq` when it does
+    // not: `lastSeq` would skip what the page left out.
+    var step = RenderedViewStep.done
+    if page.hasMore, let last = incoming.last {
+      view.cursor = .init(afterSeq: last.seq, epoch: page.epoch)
+      step = .more
+    } else {
+      view.cursor = .init(afterSeq: lastSeq, epoch: page.epoch)
+    }
+    views[page.paneId] = view
+    return step
+  }
+
+  /// Takes what the engine said about a view it changed. True when the view has to be read again.
+  func noteChange(_ event: PaneViewChangedEvent) -> Bool {
+    guard var view = views[event.paneId], isShown(event.paneId) else { return false }
+    let changed =
+      view.cursor == nil || view.state != event.state || UInt64(event.lastSeq) != view.lastSeq
+    if view.state != event.state {
+      view.state = event.state
+      views[event.paneId] = view
+    }
+    return changed
+  }
+
+  /// The read of `paneId` failed: what was held stays, marked.
+  func noteFailure(of paneId: String) {
+    guard var view = views[paneId], !view.readFailed else { return }
+    view.readFailed = true
+    views[paneId] = view
+  }
+
+  // MARK: ClientReplica
+
+  /// A disconnect ends the beats; the views stay where they are, and `resume` starts them again.
+  func cancelInFlight() {
+    for beat in beats.values { beat.cancel() }
+    beats.removeAll()
+  }
+
+  /// A paired device forgets what the engine said; the views that are shown start empty and are
+  /// read again with the next connection.
+  func reset() {
+    for paneId in views.keys { views[paneId] = RenderedView() }
+  }
+
+  // MARK: Merging
+
+  private static func versions(of page: PaneViewPage) throws -> [RenderedView.Version] {
+    try page.items.map { item in
+      guard let seq = UInt64(item.seq), let order = UInt64(item.order) else {
+        throw ClientFailure.invalidFrame
+      }
+      return RenderedView.Version(localId: item.localId, seq: seq, order: order)
+    }
+  }
+
+  /// Replaces the items `incoming` names by their `localId` (never with an older version), adds
+  /// the others, keeps them by `order`, and lets the oldest go beyond the window.
+  private static func merge(
+    _ items: [RenderedItem], _ incoming: [RenderedView.Version], into view: inout RenderedView
+  ) {
+    var places: [String: Int] = [:]
+    for (index, version) in view.versions.enumerated() { places[version.localId] = index }
+    var held = Array(zip(view.versions, view.items))
+    for (version, item) in zip(incoming, items) {
+      if let place = places[version.localId] {
+        if version.seq >= held[place].0.seq { held[place] = (version, item) }
+      } else {
+        places[version.localId] = held.count
+        held.append((version, item))
+      }
+    }
+    held.sort { $0.0.order < $1.0.order }
+    let window = ProtocolLimits.renderedViewWindowItems
+    if held.count > window {
+      held.removeFirst(held.count - window)
+      view.earlier = true
+    }
+    view.versions = held.map(\.0)
+    view.items = held.map(\.1)
+  }
+}

@@ -32,6 +32,8 @@ public enum ClientPolicy {
     public static let bridgeGreetingSeconds: Double = 45.0
     public static let machineProbeMs = 3000
     public static let machineProbeSeconds: Double = 3.0
+    public static let renderedViewKeepAliveMs = 10000
+    public static let renderedViewKeepAliveSeconds: Double = 10.0
     public static let webReadSettlePollMs = 80
     public static let webReadSettlePollSeconds: Double = 0.08
     public static let webReadDeadlineShare: Double = 0.8

@@ -143,6 +143,7 @@ extension EngineClient: TerminalStreamControl {
     connectionRevision &+= 1
     connected = true
     connectionText = ActiveProfile.values.connectedText
+    resumeRenderedViews()
     if selectedPaneId == nil { selectedPaneId = panes.first?.paneId }
     guard followsEveryTerminal else {
       // A paired device follows its selected terminal and the terminals its views show.

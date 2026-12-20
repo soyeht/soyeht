@@ -2,7 +2,7 @@
   "central_objects": {
     "core_impl_files": 101,
     "core_open_fields": 42,
-    "engine_client_extension_files": 44,
+    "engine_client_extension_files": 45,
     "workbench_impl_files": 76
   },
   "duplication": {
