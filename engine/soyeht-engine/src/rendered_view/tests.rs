@@ -306,10 +306,26 @@ fn a_record_nobody_reads_is_let_go_and_the_next_read_takes_the_page_whole() {
 #[test]
 fn a_client_whose_view_the_engine_no_longer_holds_is_told_to_take_the_page_whole() {
     let mut rig = Rig::new(true);
-    rig.append(&user_line("a"));
+    rig.append(&(user_line("a") + &user_line("b") + &user_line("c")));
     rig.advance(interval());
-    // The engine began to hold this record when this client, which read before, asks after 57.
+    // The engine began to hold this record when a client that read before asks after 57, a
+    // cursor this view never gave: it takes the page whole, items and all.
     let page = rig.read(Some("57")).unwrap();
     assert_eq!(page["reset"], true);
-    assert_eq!(rig.read(Some("57")).unwrap()["reset"], false);
+    let ids: Vec<_> = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["localId"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(ids, ["a", "b", "c"]);
+    assert_eq!(page["lastSeq"], "3");
+    // A second device that holds an old cursor is told the same, whoever asked first.
+    let second = rig.read(Some("41")).unwrap();
+    assert_eq!(second["reset"], true);
+    assert_eq!(second["items"].as_array().map(Vec::len), Some(3));
+    // One that holds a cursor the view gave is not.
+    let current = rig.read(Some("3")).unwrap();
+    assert_eq!(current["reset"], false);
+    assert_eq!(current["items"], json!([]));
 }

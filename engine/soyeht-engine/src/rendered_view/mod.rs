@@ -72,9 +72,6 @@ struct Entry {
     busy: bool,
     /// The record that was being read went away: what its next reading finds starts the view again.
     restart: bool,
-    /// No client has read since the engine began to hold this entry, so a client that sends an
-    /// `afterSeq` holds a copy of a view the engine no longer has.
-    fresh: bool,
 }
 
 impl Entry {
@@ -92,7 +89,6 @@ impl Entry {
             next_step_ms: now,
             busy: false,
             restart: false,
-            fresh: true,
         }
     }
 }
@@ -340,7 +336,7 @@ pub(crate) fn advance(core: &mut Core) -> Result<()> {
 fn forget_idle(core: &mut Core, id: &str, now: i64) {
     if let Some(entry) = core.rendered_views_mut().entries.get_mut(id)
         && !entry.busy
-        && entry.tail.is_some()
+        && (entry.tail.is_some() || entry.view.holds())
         && now - entry.last_read_ms >= (RENDERED_VIEW_WATCH_SEC as i64) * 1000
     {
         entry.tail = None;
@@ -391,7 +387,6 @@ pub(crate) fn read(core: &mut Core, params: &Value) -> Result<Outcome> {
             core,
             &read.pane_id,
             (after, limit),
-            false,
         )?));
     };
     let now = core.now_ms();
@@ -407,7 +402,6 @@ pub(crate) fn read(core: &mut Core, params: &Value) -> Result<Outcome> {
         *entry = Entry::new(binding, now);
     }
     entry.last_read_ms = now;
-    let stale = std::mem::take(&mut entry.fresh) && after.is_some();
     let due = now >= entry.next_step_ms;
     let work = if due {
         begin_step(core, &read.pane_id)
@@ -419,7 +413,6 @@ pub(crate) fn read(core: &mut Core, params: &Value) -> Result<Outcome> {
             core,
             &read.pane_id,
             (after, limit),
-            stale,
         )?));
     };
     let (pane_id, session) = (read.pane_id, work.session.clone());
@@ -430,12 +423,7 @@ pub(crate) fn read(core: &mut Core, params: &Value) -> Result<Outcome> {
             move || work.run(),
             move |core, done| {
                 finish_step(core, &pane_id, &session, done)?;
-                Ok(Outcome::Reply(view_page(
-                    core,
-                    &pane_id,
-                    (after, limit),
-                    stale,
-                )?))
+                Ok(Outcome::Reply(view_page(core, &pane_id, (after, limit))?))
             },
         )
         .concurrent(),
@@ -443,12 +431,10 @@ pub(crate) fn read(core: &mut Core, params: &Value) -> Result<Outcome> {
 }
 
 /// The page a client reads, from what the engine holds.
-/// `stale`: the engine has started the view again since the client's `afterSeq` was handed out.
 fn view_page(
     core: &Core,
     pane_id: &str,
     (after, limit): (Option<u64>, Option<usize>),
-    stale: bool,
 ) -> Result<Value> {
     let page = match core.rendered_views().entries.get(pane_id) {
         Some(entry) => {
@@ -457,7 +443,6 @@ fn view_page(
                 pane_id: pane_id.to_owned(),
                 harness: Some(entry.harness.id.to_owned()),
                 state: entry.state.clone(),
-                reset: stale || held.reset,
                 ..filled(held)
             }
         }

@@ -288,3 +288,45 @@ fn a_page_stops_at_its_byte_budget_and_the_last_item_is_the_cursor() {
     // The first page was cut: 30 of these are far over a frame.
     assert!(view.page(None, None).has_more);
 }
+
+#[test]
+fn what_a_record_names_is_cut_to_what_the_wire_allows() {
+    let mut view = View::default();
+    let long = "z".repeat(1000);
+    view.apply(
+        vec![
+            Draft::Tool {
+                id: long.clone(),
+                at: Some(long.clone()),
+                name: long.clone(),
+                summary: "run".into(),
+            },
+            Draft::ToolResult {
+                call_id: long.clone(),
+                failed: false,
+            },
+        ],
+        0,
+        false,
+        false,
+    );
+    let page = view.page(None, None);
+    let item = &page.items[0];
+    assert_eq!(item.local_id.chars().count(), 128);
+    assert_eq!(item.at.as_deref().map(|at| at.chars().count()), Some(64));
+    let tool = item.tool.as_ref();
+    assert_eq!(
+        tool.map(|tool| tool.tool_call_id.chars().count()),
+        Some(128)
+    );
+    assert_eq!(
+        tool.and_then(|tool| tool.kind.as_deref())
+            .map(|kind| kind.chars().count()),
+        Some(64)
+    );
+    // The result found the call under the cut id.
+    assert_eq!(
+        tool.map(|tool| tool.status.clone()),
+        Some(soyeht_protocol::ToolStatus::Completed)
+    );
+}
