@@ -428,6 +428,9 @@ impl Core {
             }
             method::PANE_CREATE => return self.pane_create(connection, params),
             method if crate::panes::edits(method) => self.pane_edit(connection, method, params)?,
+            method::PANE_SIZE_CLAIM | method::PANE_SIZE_RELEASE => {
+                crate::pane_size::request(self, connection, method, params)?
+            }
             method::PANE_EXPERIMENT_SET => return self.pane_experiment_set(connection, params),
             method::PANE_EXPERIMENT_EXPORT => self.export_experiment(connection, params)?,
             method::PANE_EXPERIMENT_HOOK => return self.pane_experiment_hook(connection, params),

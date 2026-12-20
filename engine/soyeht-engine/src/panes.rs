@@ -38,8 +38,6 @@ pub(crate) fn edits(method: &str) -> bool {
             | method::PANE_RESIZE
             | method::PANE_RECORD_SET
             | method::PANE_EXPERIMENT_DELETE
-            | method::PANE_SIZE_CLAIM
-            | method::PANE_SIZE_RELEASE
     )
 }
 
@@ -439,9 +437,6 @@ impl Core {
         if method == method::PANE_EXPERIMENT_DELETE {
             return self.delete_experiment_capture_data(connection, params);
         }
-        if matches!(method, method::PANE_SIZE_CLAIM | method::PANE_SIZE_RELEASE) {
-            return crate::pane_size::request(self, connection, method, params);
-        }
         let id = errors::param_str(params, "paneId")?;
         if method == method::PANE_CLOSE && self.agents.has(id) {
             crate::moves::refuse_close(&self.pane(id)?.stored.pane)?;
@@ -492,13 +487,7 @@ impl Core {
                 json!({"pane":saved.pane})
             }
             method::PANE_RESIZE => {
-                let cols = u32::try_from(errors::param_u64(params, "cols")?)
-                    .map_err(|_| errors::invalid("Pane columns exceed the supported range"))?;
-                let rows = u32::try_from(errors::param_u64(params, "rows")?)
-                    .map_err(|_| errors::invalid("Pane rows exceed the supported range"))?;
-                let asker = crate::pane_size::device_of(self, connection);
-                crate::pane_size::resized(&mut saved.pane, asker.as_deref(), (cols, rows));
-                json!({"cols":saved.pane.cols,"rows":saved.pane.rows})
+                crate::pane_size::resize(self, connection, &mut saved.pane, params)?
             }
             method::PANE_RECORD_SET => {
                 if saved.pane.mode == soyeht_protocol::PaneMode::Agent {

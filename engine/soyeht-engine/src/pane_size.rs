@@ -10,7 +10,7 @@ use crate::{
     model::{self, Connected, StoredPane},
     ports::StorePort,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use soyeht_protocol::{
     Device, Pane, PaneMode, PaneSizeClaimResult, PaneSizeReleaseResult, PaneSizedBy, method,
 };
@@ -19,12 +19,21 @@ use soyeht_protocol::{
 const NAME_CHARS: usize = 64;
 const MOST_CELLS: u64 = 1000;
 
-/// A pane resized by `asker` (the paired device that asked, none for the computer): while a
-/// device holds the size, anyone else's size is the one to go back to, and the pane keeps the
-/// holder's.
-pub(crate) fn resized(pane: &mut Pane, asker: Option<&str>, (cols, rows): (u32, u32)) {
+/// `pane.resize` of a pane: while a device holds the size, anyone else's size is the one to go
+/// back to, and the pane keeps the holder's. The answer is the size the pane has.
+pub(crate) fn resize(
+    core: &Core,
+    connection: &str,
+    pane: &mut Pane,
+    params: &Value,
+) -> Result<Value> {
+    let cols = u32::try_from(errors::param_u64(params, "cols")?)
+        .map_err(|_| errors::invalid("Pane columns exceed the supported range"))?;
+    let rows = u32::try_from(errors::param_u64(params, "rows")?)
+        .map_err(|_| errors::invalid("Pane rows exceed the supported range"))?;
+    let asker = device_of(core, connection);
     match pane.sized_by.as_mut() {
-        Some(held) if asker != Some(held.device_id.as_str()) => {
+        Some(held) if asker.as_deref() != Some(held.device_id.as_str()) => {
             held.cols = cols;
             held.rows = rows;
         }
@@ -33,6 +42,7 @@ pub(crate) fn resized(pane: &mut Pane, asker: Option<&str>, (cols, rows): (u32, 
             pane.rows = rows;
         }
     }
+    Ok(json!({"cols":pane.cols,"rows":pane.rows}))
 }
 
 /// Gives a pane its own size back. False when nobody held it.
