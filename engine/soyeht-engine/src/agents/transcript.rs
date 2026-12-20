@@ -133,8 +133,10 @@ pub fn user_prompt(
     changes: &mut Changes,
 ) -> Result<()> {
     // The engine's own continuation package is not something the person said: the marker of a
-    // handover stands in its place, as it does for a harness switch.
-    if super::continuation::is_package(&prompt.prompt_id) {
+    // handover stands in its place, as it does for a harness switch. What a move says after its
+    // package (the note of a native resume, the prompt that says to continue) carries no messages
+    // and is shown as the turn it is.
+    if super::continuation::is_waiting_package(&prompt.prompt_id) {
         changes.messages.push(handover(state, generation)?);
         return Ok(());
     }

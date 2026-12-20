@@ -60,6 +60,12 @@ pub enum Pause {
     TooSoon,
     /// An engine did not answer the cancel: the move is not undone there yet.
     Cancelling,
+    /// This computer, the source, did not answer the cancel that releases it after the target was
+    /// cancelled: the session is not released here yet, and "Cancel the move" asks again.
+    CancellingHere,
+    /// The cancel of a source that was still committing waited as long as `commitWaitMs` and the
+    /// commit did not end. The target is cancelled; "Cancel the move" asks the source again.
+    Committing,
 }
 
 /// How a run, a resume or a cancel ended.
@@ -86,4 +92,7 @@ pub enum Report {
     Unreachable(End),
     /// The engine answers again.
     Reached(End),
+    /// An engine is finishing something the carrier waits for (a source that is still committing
+    /// holds a cancel until the commit ends); the carrier keeps asking.
+    Waiting(End),
 }
