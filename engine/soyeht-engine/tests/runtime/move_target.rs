@@ -96,7 +96,7 @@ fn receive_error(target: &mut Target, params: Value) -> Value {
     response["error"].clone()
 }
 
-fn put_params(id: &str, kind: &str, index: usize, bytes: &[u8], key: &str) -> Value {
+pub(super) fn put_params(id: &str, kind: &str, index: usize, bytes: &[u8], key: &str) -> Value {
     json!({"moveId":id,"artifact":kind,"index":index,"sha256":hash(bytes),
         "data":{"attachmentId":Uuid::new_v4().to_string(),"mimeType":"application/octet-stream",
             "name":"part","bytes":bytes.len().to_string()},
@@ -104,7 +104,7 @@ fn put_params(id: &str, kind: &str, index: usize, bytes: &[u8], key: &str) -> Va
 }
 
 /// Sends a part: its bytes as frames, then the request that names them.
-fn send_part(client: &mut Client, params: &Value, bytes: &[u8]) -> Value {
+pub(super) fn send_part(client: &mut Client, params: &Value, bytes: &[u8]) -> Value {
     let reference: AttachmentRef = serde_json::from_value(params["data"].clone()).unwrap();
     for frame in attachment_frames(&reference, bytes).unwrap() {
         frame.write_to(&mut client.socket).unwrap();
@@ -139,7 +139,11 @@ fn error_of(response: &Value) -> &Value {
 }
 
 fn staged(target: &Target, id: &str) -> Vec<String> {
-    let folder = target.rig.path.join("moves").join(id);
+    names_in(&target.rig.path.join("moves").join(id))
+}
+
+/// The names in a folder, sorted; none when it is not there.
+pub(crate) fn names_in(folder: &Path) -> Vec<String> {
     let mut names: Vec<String> = fs::read_dir(folder)
         .map(|entries| {
             entries
