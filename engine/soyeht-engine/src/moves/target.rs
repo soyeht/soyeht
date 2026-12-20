@@ -66,18 +66,31 @@ pub(super) struct Wanted {
 /// What this engine says of the harness of the move: its setup, and why it cannot run the agent,
 /// if it cannot. A harness the catalogue does not list is one this machine cannot start.
 pub(super) fn harness_of(core: &Core, probe: &Probe) -> (HarnessSetupState, Option<MoveRefusal>) {
-    let state = probe
-        .harness
-        .as_ref()
+    let state = setup_of(core, probe.harness.as_ref());
+    let refusal = refusal_of(&state);
+    (state, refusal)
+}
+
+fn setup_of(core: &Core, found: Option<&SetupProbe>) -> HarnessSetupState {
+    found
         // ignored: a setup that cannot be read is one this machine cannot start the harness from
         .and_then(|found| core.setup_state_of(found).ok())
-        .unwrap_or(HarnessSetupState::NotInstalled);
-    let refusal = match state {
+        .unwrap_or(HarnessSetupState::NotInstalled)
+}
+
+fn refusal_of(state: &HarnessSetupState) -> Option<MoveRefusal> {
+    match state {
         HarnessSetupState::Ready => None,
         HarnessSetupState::NotInstalled => Some(MoveRefusal::HarnessNotInstalled),
         _ => Some(MoveRefusal::HarnessNeedsLogin),
-    };
-    (state, refusal)
+    }
+}
+
+/// Why the harness cannot run the agent of a move that has arrived, looked at when it starts.
+pub(super) fn harness_refusal(core: &Core, harness: &str) -> Option<MoveRefusal> {
+    // ignored: a harness the catalogue does not list is one this machine cannot start
+    let found = probe_setup(&core.directory, harness).ok();
+    refusal_of(&setup_of(core, found.as_ref()))
 }
 
 /// The moves this engine has open: a committed source no longer counts (section 8.4).
@@ -292,8 +305,10 @@ pub(super) fn target_check(core: &Core, params: &serde_json::Value) -> Result<Ou
                     &found,
                     &probe,
                 );
+                let local = core.hooks.clone_local_origins();
                 let answer = MoveTargetCheckResult {
                     move_back: back,
+                    cloneable: super::clone::remote(&request.origin, local).then_some(true),
                     ..answer
                 };
                 Ok(Outcome::Reply(model::to_value(&answer)?))
@@ -348,7 +363,20 @@ fn answer(
         refusals,
         workspaces,
         other_origins,
+        cloneable: None,
     }
+}
+
+/// The refusal of a move that clones its project: there is no folder to be trusted or over another
+/// repository, so only the room decides here (the person's answer trusts the clone).
+pub(super) fn clone_refusal(probe: &Probe, total: u64) -> Result<()> {
+    if probe.available < total.saturating_mul(2) {
+        return Err(refused_by_target(
+            MoveRefusal::NoSpace,
+            "There is no room for the move",
+        ));
+    }
+    Ok(())
 }
 
 /// The refusal of a move to this machine that the repository, the trust and the room decide, in

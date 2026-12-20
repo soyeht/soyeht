@@ -9,11 +9,11 @@
 use super::{
     artifacts,
     check::{self, Known},
-    commit, refused, rules,
+    commit, native, refused, rules,
     status::{self, pane_move},
 };
 use crate::{
-    agents::{Changes, failures::Fence, state::Phase},
+    agents::{failures::Fence, state::Phase},
     core::Core,
     dispatch::Outcome,
     errors::{self, Result},
@@ -45,6 +45,8 @@ struct Job {
     pane: MovePaneSpec,
     harness_version: String,
     harness_fingerprint: String,
+    /// Where the harness keeps the session, and the session's id, when its adapter declares it.
+    native: Option<(native::Layout, String)>,
     source_name: String,
     at: String,
     /// What a test asks the packing to wait before it reads the folder.
@@ -112,6 +114,8 @@ pub(super) fn prepare(core: &mut Core, connection: &str, params: &Value) -> Resu
         },
         reason: None,
         branch: None,
+        repository: None,
+        worktree: None,
         head: None,
         manifest: None,
         commit_seq: None,
@@ -175,11 +179,7 @@ fn stop_the_turn(
     let mut state = core.agent_state(&pane)?;
     let mut saved = core.pane(&pane)?.stored.clone();
     saved.pane.r#move = Some(pane_move(&row));
-    let mut changes = Changes {
-        moves: Some(row.clone()),
-        events: vec![status::updated(&row, false)?],
-        ..Changes::default()
-    };
+    let mut changes = status::row_changes(&row, status::updated(&row, false)?);
     let (now_ms, timestamp) = (core.now_ms(), core.timestamp());
     crate::agents::methods::cancel(
         &core.store,
@@ -284,6 +284,7 @@ fn start_packing(core: &mut Core, row: &MoveRow) -> Result<()> {
         },
         harness_version: public.version,
         harness_fingerprint: public.fingerprint,
+        native: native::source_of(&core.hooks, &state.launch.id, state.session_id.as_deref()),
         source_name: text_reduction::name(
             &soyeht_platform::hostname::get().unwrap_or_else(|| "this computer".into()),
         ),
@@ -327,6 +328,15 @@ fn pack(job: Job) -> Result<Packed> {
         described.push(artifacts::describe(&folder, MoveArtifactKind::Git)?);
     }
     described.push(artifacts::describe(&folder, MoveArtifactKind::Transcript)?);
+    if let Some((layout, session)) = &job.native {
+        match native::pack(layout, session, &folder.join(artifacts::NATIVE_FILE)) {
+            Ok(()) => described.push(artifacts::describe(&folder, MoveArtifactKind::Native)?),
+            // The move goes on from the package, and the log says why, by kind.
+            Err(left) => {
+                soyeht_platform::log::event("engine.move_native_left_out", &[("kind", left.kind())])
+            }
+        }
+    }
     let total: u64 = described.iter().fold(0u64, |sum, artifact| {
         sum.saturating_add(artifact.bytes.parse::<u64>().unwrap_or(u64::MAX))
     });
@@ -401,28 +411,12 @@ pub(super) fn write(
             .is_some_and(|running| !running.stored.closed)
     });
     let Some(pane) = open_pane.map(str::to_owned) else {
-        let saved = row.clone();
-        let mutation = crate::ports::StorePort::mutate(
-            &mut core.store,
-            "engine-move",
-            &uuid::Uuid::new_v4().to_string(),
-            "transition",
-            |tx| {
-                soyeht_store::moves::save(tx, &saved)?;
-                Ok((result, vec![event]))
-            },
-        )
-        .map_err(errors::storage)?;
-        return core.publish(&mutation.events);
+        return super::stage::save_engine_row(core, row, result, vec![event]);
     };
     let state = core.agent_state(&pane)?;
     let mut saved = core.pane(&pane)?.stored.clone();
     saved.pane.r#move = (!row.is_final()).then(|| pane_move(row));
-    let changes = Changes {
-        moves: Some(row.clone()),
-        events: vec![event],
-        ..Changes::default()
-    };
+    let changes = status::row_changes(row, event);
     core.commit_agent(saved, state, changes, user, result)
         .map(drop)
 }

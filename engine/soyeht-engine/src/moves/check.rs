@@ -37,6 +37,8 @@ pub(super) struct Facts {
     pub(super) refusals: Vec<MoveFinding>,
     /// The folders other open panes work in (see [`works_in`]).
     neighbours: Vec<PathBuf>,
+    /// Where the harness keeps the pane's session, when its adapter declares it.
+    native: Option<(super::native::Layout, String)>,
 }
 
 /// What is known of a pane before its folder is read.
@@ -126,11 +128,19 @@ struct Read {
     inspection: Inspection,
     repo_key: String,
     origin: String,
+    /// The harness's own session can travel: its files are where its adapter says (stats of
+    /// four names, which the lock does not wait for).
+    native_likely: bool,
 }
 
-fn read(folder: &std::path::Path) -> carry::Result<Read> {
+fn read(
+    folder: &std::path::Path,
+    native: Option<&(super::native::Layout, String)>,
+) -> carry::Result<Read> {
     let inspection = carry::inspect(folder, &super::rules())?;
     Ok(Read {
+        native_likely: native
+            .is_some_and(|(layout, session)| super::native::likely(layout, session)),
         repo_key: repo_key::of(&inspection.origin),
         origin: repo_key::without_credentials(&inspection.origin),
         inspection,
@@ -142,6 +152,7 @@ fn summary(facts: &Facts, read: Read) -> MoveSummary {
         inspection,
         repo_key,
         origin,
+        native_likely,
     } = read;
     MoveSummary {
         branch: inspection.branch.clone(),
@@ -158,9 +169,7 @@ fn summary(facts: &Facts, read: Read) -> MoveSummary {
         effort: facts.effort.clone(),
         mode: facts.mode.clone(),
         turn_running: facts.turn_running,
-        // The harness's own session moves only where its adapter says how it is stored, and no
-        // adapter does yet (contract 26, section 13, slice M10).
-        native_likely: false,
+        native_likely,
     }
 }
 
@@ -256,6 +265,11 @@ pub(super) fn facts(core: &Core, pane_id: &str) -> Result<Known> {
         turn_running,
         refusals,
         neighbours,
+        native: super::native::source_of(
+            &core.hooks,
+            &state.launch.id,
+            state.session_id.as_deref(),
+        ),
     })))
 }
 
@@ -275,12 +289,12 @@ pub(super) fn check(core: &Core, params: &Value) -> Result<Outcome> {
             return Ok(Outcome::Reply(model::to_value(&answer)?));
         }
     };
-    let folder = facts.folder.clone();
+    let (folder, native) = (facts.folder.clone(), facts.native.clone());
     Ok(Outcome::Offload(
         Offload::new(
             "Move check timed out",
             Duration::from_millis(REQUEST_TIMEOUT_MS),
-            move || Ok(read(&folder)),
+            move || Ok(read(&folder, native.as_ref())),
             move |_, inspected| {
                 let answer = answer(facts, inspected?)?;
                 Ok(Outcome::Reply(model::to_value(&answer)?))
