@@ -125,6 +125,8 @@ no wire handling. Alternatives:
 2. The decoders of Antigravity, Cursor Agent and Gemini CLI (one file each); OpenCode's source.
 3. The hook's `session_id` and `transcript_path` (`pane.view.bind`, done: the command, the engine's
    binding and Claude Code's `SessionStart`); its question: `permission_request` items.
-4. The size rule's engine part: the record, the request, the release and the restore.
+4. The size rule's engine part (done: `pane.size.claim` and `pane.size.release`, `sizedBy` on the
+   pane, the restore when the person acts on the computer, when the device's last connection closes
+   and when the engine starts).
 5. The clients: the phone's conversation screen and the terminal/rendered switch, the chip on the
    computer, the input sequences in `x-clientPolicy`.

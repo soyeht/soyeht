@@ -28,6 +28,21 @@ enum PreparedExperimentCapture {
     Agent(crate::agent_capture::AgentCapture),
 }
 
+/// The methods `pane_edit` answers.
+pub(crate) fn edits(method: &str) -> bool {
+    matches!(
+        method,
+        method::PANE_CLOSE
+            | method::PANE_FOCUS
+            | method::PANE_RENAME
+            | method::PANE_RESIZE
+            | method::PANE_RECORD_SET
+            | method::PANE_EXPERIMENT_DELETE
+            | method::PANE_SIZE_CLAIM
+            | method::PANE_SIZE_RELEASE
+    )
+}
+
 fn pane_defaults(store: &impl StorePort) -> Result<PaneDefaults> {
     let cols = settings::read(store, setting::TERMINAL_DEFAULT_COLS)?
         .as_u64()
@@ -424,6 +439,9 @@ impl Core {
         if method == method::PANE_EXPERIMENT_DELETE {
             return self.delete_experiment_capture_data(connection, params);
         }
+        if matches!(method, method::PANE_SIZE_CLAIM | method::PANE_SIZE_RELEASE) {
+            return crate::pane_size::request(self, connection, method, params);
+        }
         let id = errors::param_str(params, "paneId")?;
         if method == method::PANE_CLOSE && self.agents.has(id) {
             crate::moves::refuse_close(&self.pane(id)?.stored.pane)?;
@@ -474,10 +492,12 @@ impl Core {
                 json!({"pane":saved.pane})
             }
             method::PANE_RESIZE => {
-                saved.pane.cols = u32::try_from(errors::param_u64(params, "cols")?)
+                let cols = u32::try_from(errors::param_u64(params, "cols")?)
                     .map_err(|_| errors::invalid("Pane columns exceed the supported range"))?;
-                saved.pane.rows = u32::try_from(errors::param_u64(params, "rows")?)
+                let rows = u32::try_from(errors::param_u64(params, "rows")?)
                     .map_err(|_| errors::invalid("Pane rows exceed the supported range"))?;
+                let asker = crate::pane_size::device_of(self, connection);
+                crate::pane_size::resized(&mut saved.pane, asker.as_deref(), (cols, rows));
                 json!({"cols":saved.pane.cols,"rows":saved.pane.rows})
             }
             method::PANE_RECORD_SET => {
@@ -503,6 +523,7 @@ impl Core {
                 json!({"capture":saved.pane.experiment_capture})
             }
             method::PANE_FOCUS => {
+                crate::pane_size::computer_acted(self, connection, id);
                 let scope =
                     errors::invariant(self.clients.get(connection), "Pane connection disappeared")?
                         .scope
@@ -580,17 +601,26 @@ impl Core {
         if saved.closed {
             self.finish_close(id)?;
         }
-        if method == method::PANE_RESIZE && saved.pane.mode == PaneMode::Terminal {
-            self.resize_terminal_capture(id)?;
-            if let Some(instance_id) = saved.instance_id {
-                // Best effort: the size is already durable, and a lost supervisor is
-                // recorded when the request is sent.
-                self.send_later(Request::Resize {
-                    instance_id,
-                    cols: saved.pane.cols as u16,
-                    rows: saved.pane.rows as u16,
-                });
-            }
+        if method == method::PANE_RESIZE {
+            self.apply_terminal_size(id, &saved)?;
+        }
+        Ok(())
+    }
+
+    /// Tells what holds a terminal pane's process the size the pane has now.
+    pub(crate) fn apply_terminal_size(&mut self, id: &str, saved: &StoredPane) -> Result<()> {
+        if saved.pane.mode != PaneMode::Terminal {
+            return Ok(());
+        }
+        self.resize_terminal_capture(id)?;
+        if let Some(instance_id) = saved.instance_id.clone() {
+            // Best effort: the size is already durable, and a lost supervisor is
+            // recorded when the request is sent.
+            self.send_later(Request::Resize {
+                instance_id,
+                cols: saved.pane.cols as u16,
+                rows: saved.pane.rows as u16,
+            });
         }
         Ok(())
     }

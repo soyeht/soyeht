@@ -118,7 +118,8 @@ impl Core {
     /// detaching its web host fails; that failure is returned for the log.
     pub fn disconnect(&mut self, id: &str) -> Result<()> {
         let web_result = self.disconnect_web_host(id);
-        self.clients.remove(id);
+        let gone = self.clients.remove(id);
+        crate::pane_size::device_left(self, gone.as_ref());
         self.pairing.windows.release(id);
         self.agents.forget_connection(id);
         self.language_waiters.retain(|_, waiters| {
@@ -426,12 +427,7 @@ impl Core {
                 self.workspace_request(connection, method, params)?
             }
             method::PANE_CREATE => return self.pane_create(connection, params),
-            method::PANE_CLOSE
-            | method::PANE_FOCUS
-            | method::PANE_RENAME
-            | method::PANE_RESIZE
-            | method::PANE_RECORD_SET
-            | method::PANE_EXPERIMENT_DELETE => self.pane_edit(connection, method, params)?,
+            method if crate::panes::edits(method) => self.pane_edit(connection, method, params)?,
             method::PANE_EXPERIMENT_SET => return self.pane_experiment_set(connection, params),
             method::PANE_EXPERIMENT_EXPORT => self.export_experiment(connection, params)?,
             method::PANE_EXPERIMENT_HOOK => return self.pane_experiment_hook(connection, params),

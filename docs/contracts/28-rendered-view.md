@@ -175,24 +175,35 @@ person scrolls sideways to read is rejected). While the phone is in terminal mod
 using it, **the pane is sized to the phone**: the phone says the columns and rows its screen
 holds at a readable font, and the engine resizes the pane to them.
 
-The engine records it, so it does not depend on the app that asked:
+The engine records it, so it does not depend on the app that asked. The record is `sizedBy` of
+the pane (`PaneSizedBy`), carried by the snapshot and by `pane.updated`:
 
-- who sized it (the device) and the size the pane had before (columns and rows), and since when;
-- one record per pane. A second device that asks while the first holds the size is refused until the
-  first lets go or is taken back from;
-- it is kept across an engine restart, as the pane is.
+- who sized it (`deviceId` and `name`), since when, and the size the pane had before (`cols`, `rows`);
+- one record per pane. A second device that asks while the first holds the size is refused
+  (`pane_busy`) until the first lets go or is taken back from. The same device asking again changes
+  the size and keeps what the pane goes back to;
+- only a paired device holds a size, and only on a terminal pane.
 
-It ends, and the engine restores the previous size at once, when:
+`pane.size.claim {paneId, cols, rows, idempotencyKey}` sizes the pane to the phone (columns and rows
+from 1 to 1000) and answers the size and the record. `pane.size.release {paneId, idempotencyKey}`
+gives the size back and answers it; it is also what **take back** on the computer calls, so any
+human client may release, and releasing a pane nobody holds changes nothing.
 
-- the person comes back to the computer: input or focus in that pane on the computer;
-- the phone leaves terminal mode for the rendered view, closes the pane, or disconnects;
-- the person presses **take back** on the computer.
+It ends, and the engine restores the previous size at once (to the process too), when:
 
-The computer shows a chip on the pane while it is sized by another device ("sized by <device> ·
-take back"). If the person resizes the computer's window while the phone holds the size, the new
-size is what the engine restores, not the old one it recorded. The methods of this part (the request,
-the release and the record's event) come with their implementation, in the slice that follows this
-one (ADR 0194); the rule above is the contract they follow.
+- the person comes back to the computer: `pane.input` or `pane.focus` on that pane from a client
+  that is not the device that holds it;
+- the phone leaves terminal mode for the rendered view or closes the pane, which it says with
+  `pane.size.release`;
+- the last connection of the device closes (the engine does not wait for the phone to say so);
+- the engine starts: no device is connected then, so no claim outlives the engine.
+
+While a device holds the size, a `pane.resize` from another client is the size the pane goes back
+to: the pane keeps the holder's size, the answer says so, and `sizedBy.cols` and `sizedBy.rows`
+become the new size. A `pane.resize` from the holder (a rotation) is the pane's size.
+
+The computer shows a chip on the pane while `sizedBy` is present ("sized by <device> · take back").
+It never scales the grid: the pane changes size and the program draws for the screen that shows it.
 
 ## 7. What is out of scope
 

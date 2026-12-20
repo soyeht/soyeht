@@ -78,7 +78,7 @@ fn run_claude_hook_command(rig: &Rig, capability: &str) {
 }
 
 #[cfg(unix)]
-fn wait_for_terminal_text(client: &mut Client, pane: &str, expected: &str) {
+pub(super) fn wait_for_terminal_text(client: &mut Client, pane: &str, expected: &str) {
     let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
     loop {
         let (_, frames) = client.tail(pane);

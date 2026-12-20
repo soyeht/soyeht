@@ -67,6 +67,7 @@ impl Core {
         if saved.pane.mode != soyeht_protocol::PaneMode::Terminal {
             return Err(errors::invalid("Raw input requires a terminal pane"));
         }
+        crate::pane_size::computer_acted(self, connection, id);
         let instance = saved
             .instance_id
             .ok_or_else(|| errors::pane_busy("Pane is recovering"))?;
