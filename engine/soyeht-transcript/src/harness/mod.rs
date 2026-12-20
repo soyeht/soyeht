@@ -7,6 +7,7 @@
 
 mod claude;
 mod codex;
+mod gemini;
 
 use crate::draft::Decoder;
 use std::path::{Path, PathBuf};
@@ -26,7 +27,7 @@ pub struct Harness {
 }
 
 /// Every harness that has a decoder.
-pub const HARNESSES: &[Harness] = &[claude::HARNESS, codex::HARNESS];
+pub const HARNESSES: &[Harness] = &[claude::HARNESS, codex::HARNESS, gemini::HARNESS];
 
 /// The harness with this registry id, when it has a decoder.
 pub fn harness(id: &str) -> Option<&'static Harness> {

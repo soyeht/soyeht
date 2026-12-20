@@ -1,0 +1,65 @@
+{
+  "ignored": 1,
+  "items": [
+    {
+      "at": "2026-12-02T10:00:01.000Z",
+      "kind": "user_message",
+      "localId": "u1",
+      "order": "1",
+      "seq": "3",
+      "text": "Run the tests."
+    },
+    {
+      "at": "2026-12-02T10:00:02.000Z",
+      "kind": "assistant_text",
+      "localId": "g1",
+      "order": "2",
+      "seq": "4",
+      "text": "Running them."
+    },
+    {
+      "at": "2026-12-02T10:00:02.000Z",
+      "kind": "tool_call",
+      "localId": "call_a",
+      "order": "5",
+      "seq": "7",
+      "tool": {
+        "kind": "run_shell_command",
+        "locations": [],
+        "status": "completed",
+        "title": "run_shell_command cargo test",
+        "toolCallId": "call_a"
+      }
+    },
+    {
+      "at": "2026-12-02T10:00:02.000Z",
+      "kind": "tool_call",
+      "localId": "call_b",
+      "order": "6",
+      "seq": "8",
+      "tool": {
+        "kind": "run_shell_command",
+        "locations": [],
+        "status": "failed",
+        "title": "run_shell_command false",
+        "toolCallId": "call_b"
+      }
+    },
+    {
+      "at": "2026-12-02T10:00:04.000Z",
+      "kind": "assistant_text",
+      "localId": "g2",
+      "order": "9",
+      "seq": "9",
+      "text": "One test failed."
+    },
+    {
+      "at": "2026-12-02T10:00:05.000Z",
+      "kind": "assistant_text",
+      "localId": "g3",
+      "order": "10",
+      "seq": "10",
+      "text": "Retrying."
+    }
+  ]
+}
