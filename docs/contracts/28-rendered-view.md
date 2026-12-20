@@ -53,9 +53,11 @@ five kinds:
   item, not `lastSeq` (which would skip what the page left out). Without `hasMore`, `lastSeq` is
   the cursor.
 - **A cursor is the pair `afterSeq` and `epoch`, and a client treats the two as opaque.** The `epoch`
-  of a page names the instance of the view that numbered its items. The engine starts a view
-  anew when it restarts, when the pane's session changes, or when it let a record nobody read go,
-  and numbers from 1 again, so a number alone from before could look valid. A client sends back
+  of a page names the instance of the view that numbered its items. A new view (the engine
+  restarted, or the pane's session changed) gets a new `epoch` and numbers from 1, so a number
+  alone from before could look valid. A view the engine lets go because nobody read it keeps its
+  `epoch` and its numbers and says `reset`: a cursor from before it is told to take the page whole.
+  A client sends back
   the `epoch` of the page its `afterSeq` came from; a read whose `epoch` is another, or absent, or
   whose `afterSeq` is above the newest `seq`, gets `reset` and the page from the start.
 - `reset` is true when the engine started the view again after the `afterSeq` a client sent (the

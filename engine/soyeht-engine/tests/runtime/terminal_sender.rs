@@ -429,7 +429,7 @@ fn exchange(mut child: std::process::Child, requests: &[Value]) -> Vec<Value> {
 }
 
 /// `soyeht ARGS` as a program in a terminal pane runs it, with `binding` as the pane's variable.
-pub(super) fn soyeht(rig: &Rig, binding: Option<&str>, args: &[&str]) -> std::process::Output {
+pub(super) fn soyeht_command(rig: &Rig, binding: Option<&str>, args: &[&str]) -> Command {
     let mut command = Command::new(sibling_binary("soyeht"));
     command
         .args(["--profile", "dev", "--data-dir"])
@@ -439,7 +439,11 @@ pub(super) fn soyeht(rig: &Rig, binding: Option<&str>, args: &[&str]) -> std::pr
     if let Some(binding) = binding {
         command.env("SOYEHT_PANE_BINDING", binding);
     }
-    command.output().unwrap()
+    command
+}
+
+pub(super) fn soyeht(rig: &Rig, binding: Option<&str>, args: &[&str]) -> std::process::Output {
+    soyeht_command(rig, binding, args).output().unwrap()
 }
 
 pub(super) fn stderr(output: &std::process::Output) -> String {
