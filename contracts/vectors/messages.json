@@ -2772,7 +2772,7 @@
       "jsonrpc": "2.0",
       "id": "request-1",
       "method": "pane.view.read",
-      "params": {"paneId": "pane-1", "afterSeq": "4", "limit": 50}
+      "params": {"paneId": "pane-1", "afterSeq": "4", "epoch": "9f3c1a07b2d4e568", "limit": 50}
     }
   },
   {
@@ -2801,6 +2801,7 @@
             }
           }
         ],
+        "epoch": "9f3c1a07b2d4e568",
         "lastSeq": "6",
         "hasMore": false,
         "earlier": true,
@@ -2863,6 +2864,7 @@
       "paneId": "pane-1",
       "state": "unbound",
       "items": [],
+      "epoch": "0",
       "lastSeq": "0",
       "hasMore": false,
       "earlier": false,
