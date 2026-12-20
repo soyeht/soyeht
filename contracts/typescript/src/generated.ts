@@ -3970,7 +3970,7 @@ export type MoveState = "preparing" | "prepared" | "committing" | "committed" | 
 
 export type MoveSide = "source" | "target";
 
-export type MoveRefusal = "engine_too_old" | "repository_not_found" | "no_origin" | "base_missing" | "harness_not_installed" | "harness_needs_login" | "folder_not_trusted" | "no_space" | "unsafe_path" | "too_many_moves" | "not_an_agent_pane" | "no_repository" | "detached_head" | "no_commits" | "git_busy" | "conflicts" | "nested_repository" | "submodule_unpushed" | "lfs_unpushed" | "too_large" | "turn_running" | "owns_task" | "has_helpers" | "changed_since_prepare" | "already_moving" | "already_moved" | "lease_running" | "clone_failed" | (string & {});
+export type MoveRefusal = "engine_too_old" | "repository_not_found" | "no_origin" | "base_missing" | "harness_not_installed" | "harness_needs_login" | "folder_not_trusted" | "no_space" | "unsafe_path" | "too_many_moves" | "not_an_agent_pane" | "no_repository" | "detached_head" | "no_commits" | "git_busy" | "conflicts" | "nested_repository" | "submodule_unpushed" | "lfs_unpushed" | "too_large" | "turn_running" | "owns_task" | "has_helpers" | "changed_since_prepare" | "already_moving" | "already_moved" | "lease_running" | "clone_failed" | "push_failed" | (string & {});
 
 export type MoveWarningKind = "folder_shared" | "model_not_offered" | "effort_not_offered" | "mode_not_carried" | "worktree_untrusted" | "branch_in_use" | "lfs_pointers" | (string & {});
 
@@ -4210,6 +4210,16 @@ export interface MoveCancelParams {
   "idempotencyKey": Id;
 }
 
+export interface MovePushParams {
+  "paneId": Id;
+  "idempotencyKey": Id;
+}
+
+export interface MovePushResult {
+  "branch": string;
+  "head": string;
+}
+
 export interface MoveWorktreeCleanParams {
   "moveId": Id;
   "idempotencyKey": Id;
@@ -4432,6 +4442,7 @@ export interface Methods {
   "move.commit": { params: MoveCommitParams; result: MoveStateResult };
   "move.start": { params: MoveStartParams; result: MoveStateResult };
   "move.cancel": { params: MoveCancelParams; result: MoveStateResult };
+  "move.push": { params: MovePushParams; result: MovePushResult };
   "move.worktree.clean": { params: MoveWorktreeCleanParams; result: MoveWorktreeCleanResult };
   "move.status": { params: MoveStatusParams; result: MoveStatusResult };
   "avatar.frames.generate": { params: AvatarFramesGenerateParams; result: AvatarBuildResult };

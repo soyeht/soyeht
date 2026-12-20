@@ -85,6 +85,18 @@ impl Source {
     }
 }
 
+/// The repository of `folder` with its branch and head, for what needs no copy of the index: the
+/// refusals that say there is nothing to push (no repository, git in the middle of something, no
+/// branch, no origin).
+pub(super) fn open_branch(folder: &Path, rules: &Rules) -> Result<(Git, String, String)> {
+    let (git, _) = discover(folder, rules)?;
+    check_busy(&git)?;
+    let branch = current_branch(&git)?;
+    let head = head_commit(&git)?;
+    origin_of(&git)?;
+    Ok((git, branch, head))
+}
+
 /// The repository's root, hardened git on it, and the folder's place under the root.
 pub(super) fn discover(folder: &Path, rules: &Rules) -> Result<(Git, PathBuf)> {
     let folder = soyeht_platform::fs::canonicalize(folder).map_err(|_| Refusal::NoRepository)?;

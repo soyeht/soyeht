@@ -7331,6 +7331,8 @@ pub enum MoveRefusal {
     LeaseRunning,
     #[serde(rename = "clone_failed")]
     CloneFailed,
+    #[serde(rename = "push_failed")]
+    PushFailed,
     /// A value this build does not know (ADR 0161).
     #[cfg(feature = "open-enums")]
     #[serde(other, skip_serializing)]
@@ -7774,6 +7776,20 @@ pub struct MoveCancelParams {
     pub idempotency_key: Id,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MovePushParams {
+    #[serde(rename = "paneId")]
+    pub pane_id: Id,
+    #[serde(rename = "idempotencyKey")]
+    pub idempotency_key: Id,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MovePushResult {
+    #[serde(rename = "branch")]
+    pub branch: String,
+    #[serde(rename = "head")]
+    pub head: String,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct MoveWorktreeCleanParams {
     #[serde(rename = "moveId")]
     pub move_id: Id,
@@ -8202,6 +8218,8 @@ pub enum Request {
     MoveStart(MoveStartParams),
     #[serde(rename = "move.cancel")]
     MoveCancel(MoveCancelParams),
+    #[serde(rename = "move.push")]
+    MovePush(MovePushParams),
     #[serde(rename = "move.worktree.clean")]
     MoveWorktreeClean(MoveWorktreeCleanParams),
     #[serde(rename = "move.status")]
@@ -8978,6 +8996,7 @@ pub const METHODS: &[(&str, &str, &str, bool)] = &[
     ("move.commit", "MoveCommitParams", "MoveStateResult", true),
     ("move.start", "MoveStartParams", "MoveStateResult", true),
     ("move.cancel", "MoveCancelParams", "MoveStateResult", true),
+    ("move.push", "MovePushParams", "MovePushResult", true),
     (
         "move.worktree.clean",
         "MoveWorktreeCleanParams",
@@ -9053,6 +9072,7 @@ pub const PANE_ROUTE_METHODS: &[(&str, &str)] = &[
     ("writing.variant.request", "agentPaneId"),
     ("move.check", "paneId"),
     ("move.prepare", "paneId"),
+    ("move.push", "paneId"),
 ];
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum EventName {
@@ -10786,6 +10806,7 @@ pub mod method {
     pub const MOVE_COMMIT: &str = "move.commit";
     pub const MOVE_START: &str = "move.start";
     pub const MOVE_CANCEL: &str = "move.cancel";
+    pub const MOVE_PUSH: &str = "move.push";
     pub const MOVE_WORKTREE_CLEAN: &str = "move.worktree.clean";
     pub const MOVE_STATUS: &str = "move.status";
     pub const AVATAR_FRAMES_GENERATE: &str = "avatar.frames.generate";
