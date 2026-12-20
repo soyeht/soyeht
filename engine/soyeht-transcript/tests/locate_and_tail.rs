@@ -85,7 +85,11 @@ fn gemini_is_found_by_the_short_id_of_its_name_and_the_whole_id_of_its_header() 
     let found = (gemini.locate)(&home, SESSION).unwrap().unwrap();
     assert!(found.ends_with(name));
     // Another session with no file, and a record whose header names another session.
-    assert!((gemini.locate)(&home, "0190bbbb-0000-0000-0000-000000000000").unwrap().is_none());
+    assert!(
+        (gemini.locate)(&home, "0190bbbb-0000-0000-0000-000000000000")
+            .unwrap()
+            .is_none()
+    );
     let twin = "0190aaaa-0000-0000-0000-000000000000";
     assert!((gemini.locate)(&home, twin).unwrap().is_none());
     // A session that shares the 8 characters is not found through the other's file; when the two
