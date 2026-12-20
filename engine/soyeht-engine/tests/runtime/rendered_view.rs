@@ -138,23 +138,16 @@ fn a_harness_the_person_started_tells_its_session_through_the_command_in_its_pan
     }
 }
 
-/// Runs `soyeht __session-hook` with `payload` on its standard input.
+/// Runs `soyeht __session-hook` with `payload` on its standard input (a file the command reads).
 #[cfg(unix)]
 fn hook(rig: &Rig, binding: Option<&str>, payload: &Value) -> std::process::Output {
     use super::terminal_sender::soyeht_command;
-    let mut child = soyeht_command(rig, binding, &["__session-hook", "registry.claude-acp"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
+    let input = rig.path.join("hook-payload.json");
+    std::fs::write(&input, payload.to_string()).unwrap();
+    soyeht_command(rig, binding, &["__session-hook", "registry.claude-acp"])
+        .stdin(std::fs::File::open(&input).unwrap())
+        .output()
         .unwrap()
-        .write_all(payload.to_string().as_bytes())
-        .unwrap();
-    child.wait_with_output().unwrap()
 }
 
 #[cfg(unix)]
