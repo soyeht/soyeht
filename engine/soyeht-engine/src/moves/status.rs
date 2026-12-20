@@ -9,8 +9,8 @@ use crate::{
 };
 use serde_json::Value;
 use soyeht_protocol::{
-    MoveInfo, MovePhase, MoveProgressEvent, MoveStatusParams, MoveStatusResult, MoveUpdatedDraft,
-    PaneMove, event,
+    MoveContinuation, MoveInfo, MovePhase, MoveProgressEvent, MoveSide, MoveState,
+    MoveStatusParams, MoveStatusResult, MoveUpdatedDraft, MoveWarning, PaneMove, event,
 };
 use soyeht_store::moves::{self, MoveRow};
 
@@ -33,6 +33,24 @@ pub(super) fn rfc3339(unix: i64) -> Option<String> {
 /// The `move.updated` event of the move as its row says it now. The manifest travels once, with
 /// `prepared`.
 pub(super) fn updated(row: &MoveRow, with_manifest: bool) -> Result<(String, Value)> {
+    updated_with(row, with_manifest, None)
+}
+
+/// The change that saves `row` with its `event`, as one commit with the pane's.
+pub(super) fn row_changes(row: &MoveRow, event: (String, Value)) -> crate::agents::Changes {
+    crate::agents::Changes {
+        moves: Some(row.clone()),
+        events: vec![event],
+        ..crate::agents::Changes::default()
+    }
+}
+
+/// [`updated`] with the warnings the arrival ends with.
+pub(super) fn updated_with(
+    row: &MoveRow,
+    with_manifest: bool,
+    warnings: Option<Vec<MoveWarning>>,
+) -> Result<(String, Value)> {
     let MoveInfo {
         move_id,
         side,
@@ -43,6 +61,7 @@ pub(super) fn updated(row: &MoveRow, with_manifest: bool) -> Result<(String, Val
         reason,
         commit_seq,
         branch,
+        continuation,
         ..
     } = info(row, false);
     model::pending(&MoveUpdatedDraft {
@@ -54,8 +73,8 @@ pub(super) fn updated(row: &MoveRow, with_manifest: bool) -> Result<(String, Val
         peer,
         reason,
         manifest: row.manifest.clone().filter(|_| with_manifest),
-        warnings: None,
-        continuation: None,
+        warnings,
+        continuation,
         commit_seq,
         branch,
     })
@@ -74,7 +93,23 @@ fn info(row: &MoveRow, with_manifest: bool) -> MoveInfo {
         reason: row.reason.clone(),
         commit_seq: row.commit_seq.map(|seq| seq.to_string()),
         branch: row.branch.clone(),
-        continuation: None,
+        // The session continues with the harness's own memory when the source sent its files
+        // and the target placed them: the move has no reason for the package (section 6.2).
+        continuation: (row.side == MoveSide::Target && row.state == MoveState::Started).then(
+            || {
+                let carried = row.manifest.as_ref().is_some_and(|manifest| {
+                    manifest
+                        .artifacts
+                        .iter()
+                        .any(|artifact| artifact.kind == soyeht_protocol::MoveArtifactKind::Native)
+                });
+                if carried && row.reason.is_none() {
+                    MoveContinuation::Native
+                } else {
+                    MoveContinuation::Package
+                }
+            },
+        ),
         manifest: row
             .manifest
             .clone()

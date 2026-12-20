@@ -294,6 +294,42 @@ impl Core {
         self.agent_to_start(connection, create).map(drop)
     }
 
+    /// The pane and the agent `create` describes with no process to start for them, and the
+    /// screen storage opened for it: what a move's arrival is made of (contract 26). Nothing is
+    /// stored or started; [`Core::adopt_unstarted_pane`] takes the pane once its change is made.
+    pub(crate) fn unstarted_agent_pane(
+        &self,
+        create: &PaneCreateParams,
+    ) -> Result<(StoredPane, crate::agents::state::State, Screen)> {
+        let defaults = pane_defaults(&self.store)?;
+        let (agent, _) = self.agent_to_start("", create)?;
+        let agent = errors::required(agent, "An agent pane needs a harness")?;
+        let (saved, _) = self.prepare_process_pane(create, &defaults, Some(&agent))?;
+        let screen = Screen::open(
+            &self.directory.join("sessions").join(&saved.pane.pane_id),
+            saved.pane.record,
+        )?;
+        Ok((saved, agent, screen))
+    }
+
+    /// Takes a pane [`Core::unstarted_agent_pane`] made, once the change that stores it is made.
+    pub(crate) fn adopt_unstarted_pane(
+        &mut self,
+        saved: StoredPane,
+        agent: crate::agents::state::State,
+        screen: Screen,
+    ) {
+        let id = saved.pane.pane_id.clone();
+        self.panes.insert(
+            id.clone(),
+            RunningPane {
+                stored: saved,
+                screen,
+            },
+        );
+        self.agents.track(id, agent);
+    }
+
     /// Creates the process pane `create` describes, in one change with whatever `extras` adds. The
     /// request that asked for it is `(method, params)`, whose idempotency key makes a repeat answer
     /// with the stored reply and start nothing.
