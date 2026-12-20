@@ -78,13 +78,27 @@ wrong view is worse than none.
    `~/.claude/projects/<working directory>/<id>.jsonl`, found by the exact name. The id is checked as a
    session id (letters, digits and dashes), so it cannot name a path, and the file is read only when,
    with every link followed, it is inside the folder the harness keeps its records in.
-2. **The harness's hook reports the record** (`session_id` and `transcript_path` of the hook payload).
-   The terminal's own binding (ADR 0165) says which pane the hook speaks for. This is how a harness
-   the person started themselves, or a session the person resumed or cleared inside the pane, is
-   bound. It is the next slice (ADR 0194, "Slices"). Until it lands, a harness the person started
-   themselves is `unbound`, and a session the person clears or resumes inside a pane Soyeht started
-   keeps showing the record Soyeht named, which stops growing; the hook slice rebinds it. A path
-   the hook reports is read only inside the harness's record folder, as above.
+2. **The harness's hook says which session it is** (`pane.view.bind`). A harness that names its own
+   session (one Soyeht cannot give an id to), one the person started in a shell, and a session the
+   person resumes or clears inside the pane say it from one of their hooks, by the command
+   `soyeht __session-hook <registry id> [payload]`: the payload is the hook's JSON, on standard input or as the
+   last argument, and carries the id of the session (`session_id`, `conversation_id`, `thread-id`...)
+   and, when the harness says it, the path of its record (`transcript_path`). The command speaks
+   for the pane whose binding is in its environment (ADR 0165), so a process of another pane cannot
+   bind this one, and the engine refuses the method to every other connection.
+   - The engine checks the harness is one it has a decoder for and the id is a session id. It finds
+     the record by that id exactly as in 1, and **never reads the reported path**: when it has both,
+     it only checks they are the same file, and the view is `unreadable` when they are not (a
+     harness whose layout the engine does not know yet says so, and shows nothing of another file).
+   - What it was told is kept in memory, for as long as the pane runs the process that told it. The
+     harness tells again at its next hook (a start, a resume, a clear), so a restart of the engine
+     is only a gap until then; a restart of the pane's process drops it.
+   - A new session replaces the old one at once: the view starts again for it, and the clients are
+     told with `pane.view.changed`.
+   - Soyeht installs this hook for Claude Code in a terminal pane it starts (`SessionStart`, which
+     runs at the start, on resume and on clear). For another harness it is the person's, or a later
+     "connect the harnesses" step's (ADR 0165), to configure its hook or notify command with the
+     command above; this part of the contract is what that configuration calls.
 3. Where a harness has a server that both the terminal and a second client talk to (OpenCode's API,
    Codex's app server), the binding is that server's session id, by the same rule.
 
@@ -94,7 +108,7 @@ engine looks for nothing.
 | Harness | Registry id | Where the record is | Found by | Decoder |
 | --- | --- | --- | --- | --- |
 | Claude Code | `registry.claude-acp` | `~/.claude/projects/<folder>/<session>.jsonl` | the session id | done |
-| Codex | `registry.codex-acp` | `~/.codex/sessions/<year>/<month>/<day>/rollout-<time>-<thread>.jsonl` | the thread id | done; binding needs the hook (a thread id is not chosen at launch) |
+| Codex | `registry.codex-acp` | `~/.codex/sessions/<year>/<month>/<day>/rollout-<time>-<thread>.jsonl` | the thread id | done; binding is the hook's (a thread id is not chosen at launch) |
 | Antigravity | `registry.antigravity-acp` | `~/.gemini/antigravity/brain/<conversation>/.system_generated/logs/transcript.jsonl` | the conversation id | next |
 | Cursor Agent | `registry.cursor` | a line file per chat in the harness's own folder of the working directory | the chat id | next |
 | Gemini CLI | `registry.gemini` | `~/.gemini/tmp/<project>/chats/session-*.jsonl` | the session id | next |

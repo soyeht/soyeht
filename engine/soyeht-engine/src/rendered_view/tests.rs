@@ -128,11 +128,39 @@ impl Rig {
     }
 
     fn call(&mut self, method: &str, params: Value) -> Result<Value> {
+        let connection = self.connection.clone();
+        self.call_as(&connection, method, params)
+    }
+
+    fn call_as(&mut self, connection: &str, method: &str, params: Value) -> Result<Value> {
         let request = json!({"jsonrpc":"2.0","id":2,"method":method,"params":params});
-        match self.core.dispatch_inline(&self.connection, request)? {
+        match self.core.dispatch_inline(connection, request)? {
             Outcome::Reply(value) => Ok(value),
             _ => panic!("{method} did not reply with a value"),
         }
+    }
+
+    /// A connection of the process the pane runs: it presents the pane's binding (ADR 0165), as a
+    /// hook a harness in the pane runs does.
+    fn pane_connection(&mut self) -> String {
+        let binding = crate::pane_binding::binding_of(
+            &self.core.engine_key,
+            &self.core.panes[&self.pane].stored,
+        );
+        let (sender, _receiver) = outbox::channel();
+        let connection = self.core.connect(true, true, sender).unwrap();
+        let hello = json!({"jsonrpc":"2.0","id":1,"method":"hello","params":{
+            "client":"hook","clientVersion":"1","protocolVersion":1,"binding":binding}});
+        self.core.dispatch(&connection, hello).unwrap();
+        connection
+    }
+
+    fn bind(&mut self, connection: &str, harness: &str, session: &str) -> Result<Value> {
+        self.call_as(
+            connection,
+            "pane.view.bind",
+            json!({"harness": harness, "sessionId": session}),
+        )
     }
 
     /// The names of the notifications the connection was sent since the last call.
@@ -328,4 +356,110 @@ fn a_client_whose_view_the_engine_no_longer_holds_is_told_to_take_the_page_whole
     let current = rig.read(Some("3")).unwrap();
     assert_eq!(current["reset"], false);
     assert_eq!(current["items"], json!([]));
+}
+
+const OTHER: &str = "0190aaaa-bbbb-cccc-dddd-eeeeffff0002";
+
+#[test]
+fn a_harness_that_says_its_session_binds_a_pane_nothing_else_bound() {
+    let mut rig = Rig::new(false);
+    assert_eq!(rig.read(None).unwrap()["state"], "unbound");
+    let hook = rig.pane_connection();
+    let told = rig.bind(&hook, "registry.claude-acp", SESSION).unwrap();
+    assert_eq!(told["paneId"], rig.pane);
+    assert_eq!(told["harness"], "registry.claude-acp");
+    // The clients that watch are told the pane has a record to look for.
+    assert_eq!(
+        rig.changes(),
+        vec![json!({"paneId": rig.pane, "state": "pending", "lastSeq": "0"})]
+    );
+    assert_eq!(rig.read(None).unwrap()["state"], "pending");
+    rig.append(&user_line("a"));
+    rig.advance(interval());
+    assert_eq!(rig.live_items(), 1);
+    // The same thing said again changes nothing and tells nobody.
+    rig.changes();
+    rig.bind(&hook, "registry.claude-acp", SESSION).unwrap();
+    assert!(rig.changes().is_empty());
+}
+
+#[test]
+fn a_session_the_person_resumes_replaces_the_one_the_pane_was_started_with() {
+    let mut rig = Rig::read_once();
+    let hook = rig.pane_connection();
+    rig.bind(&hook, "registry.claude-acp", OTHER).unwrap();
+    // Nothing of the old record is in the view of the new session.
+    let page = rig.read(None).unwrap();
+    assert_eq!(page["state"], "pending");
+    assert_eq!(page["items"], json!([]));
+    let other = rig
+        .home
+        .join(format!(".claude/projects/-work/{OTHER}.jsonl"));
+    std::fs::write(other, user_line("z")).unwrap();
+    rig.advance(interval());
+    let page = rig.read(None).unwrap();
+    assert_eq!(page["state"], "live");
+    assert_eq!(page["items"][0]["localId"], "z");
+}
+
+#[test]
+fn only_the_process_of_a_terminal_pane_may_tell_a_session_and_only_what_it_may_tell() {
+    let mut rig = Rig::new(false);
+    // The person's own connection is not a pane's.
+    let own = rig.connection.clone();
+    assert!(rig.bind(&own, "registry.claude-acp", SESSION).is_err());
+    let hook = rig.pane_connection();
+    assert!(rig.bind(&hook, "registry.unknown", SESSION).is_err());
+    assert!(rig.bind(&hook, "registry.claude-acp", "../../etc").is_err());
+    let relative = rig.call_as(
+        &hook,
+        "pane.view.bind",
+        json!({"harness": "registry.claude-acp", "sessionId": SESSION, "transcriptPath": "a/b"}),
+    );
+    assert!(relative.is_err());
+    assert_eq!(rig.read(None).unwrap()["state"], "unbound");
+}
+
+#[test]
+fn the_path_a_harness_reports_must_be_the_record_its_session_names() {
+    let mut rig = Rig::new(false);
+    rig.append(&user_line("a"));
+    let hook = rig.pane_connection();
+    let right = std::fs::canonicalize(rig.record()).unwrap();
+    let told = |path: &std::path::Path| {
+        json!({"harness": "registry.claude-acp", "sessionId": SESSION,
+               "transcriptPath": path.to_string_lossy()})
+    };
+    rig.call_as(&hook, "pane.view.bind", told(&right)).unwrap();
+    rig.advance(interval());
+    assert_eq!(rig.live_items(), 1);
+
+    // Another file is not the record: the view says it cannot read it, and shows nothing of it.
+    let elsewhere = rig.home.join("elsewhere.jsonl");
+    std::fs::write(&elsewhere, user_line("x")).unwrap();
+    rig.call_as(&hook, "pane.view.bind", told(&elsewhere))
+        .unwrap();
+    rig.advance(interval());
+    let page = rig.read(None).unwrap();
+    assert_eq!(page["state"], "unreadable");
+    assert_eq!(page["items"], json!([]));
+}
+
+#[test]
+fn what_a_pane_was_told_ends_with_the_process_that_told_it() {
+    let mut rig = Rig::new(false);
+    let hook = rig.pane_connection();
+    rig.bind(&hook, "registry.claude-acp", SESSION).unwrap();
+    assert_eq!(rig.read(None).unwrap()["state"], "pending");
+    // The pane's process is replaced (a restart, a recovery): the new one has said nothing.
+    rig.core
+        .panes
+        .get_mut(&rig.pane)
+        .unwrap()
+        .stored
+        .pane
+        .generation += 1;
+    advance(&mut rig.core).unwrap();
+    assert_eq!(rig.read(None).unwrap()["state"], "unbound");
+    assert!(rig.core.rendered_views().bound.is_empty());
 }

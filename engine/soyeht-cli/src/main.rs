@@ -9,6 +9,7 @@ mod crash_commands;
 mod diagnostics_commands;
 mod editor_commands;
 mod service_commands;
+mod session_hook;
 mod task_commands;
 mod uninstall_commands;
 
@@ -102,7 +103,10 @@ fn run() -> Result<Output> {
     } else if bound {
         let binding = std::env::var("SOYEHT_MCP_BINDING").map_err(|_| Error::MissingBinding)?;
         Client::connect_bound(&directory, &binding)
-    } else if args.first().is_some_and(|arg| arg == "message") {
+    } else if args
+        .first()
+        .is_some_and(|arg| arg == "message" || arg == "__session-hook")
+    {
         // Sent from a terminal pane, which speaks for itself through the binding in its
         // environment (ADR 0165); an empty variable is no binding.
         let binding = match std::env::var(PANE_BINDING_ENV) {

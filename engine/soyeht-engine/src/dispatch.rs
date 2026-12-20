@@ -332,7 +332,10 @@ impl Core {
             // A terminal pane's binding speaks for the process it was made for, and for
             // messaging only (ADR 0165); the task and web families stay with the agent panes.
             require_current(&self.panes, bound)?;
-            if !matches!(method, method::AGENT_LIST | method::AGENT_MESSAGE) {
+            if !matches!(
+                method,
+                method::AGENT_LIST | method::AGENT_MESSAGE | method::PANE_VIEW_BIND
+            ) {
                 return Err(errors::forbidden_role(
                     "Agent binding method is not allowed",
                 ));
@@ -344,8 +347,12 @@ impl Core {
             && !method_family::WEB.contains(&method)
             && !matches!(
                 method,
-                method::AGENT_LIST | method::AGENT_MESSAGE | method::AGENT_REPORT_PROBLEM
+                method::AGENT_LIST
+                    | method::AGENT_MESSAGE
+                    | method::AGENT_REPORT_PROBLEM
             )
+            // The harness of a terminal pane tells which session it is (contract 28).
+            && !(method == method::PANE_VIEW_BIND && client.terminal_instance.is_some())
             && !matches!(
                 method,
                 method::WRITING_STRUCTURE | method::WRITING_VARIANT_ADD
@@ -430,6 +437,7 @@ impl Core {
             method::PANE_EXPERIMENT_HOOK => return self.pane_experiment_hook(connection, params),
             method::PANE_INPUT => return self.pane_input(connection, params),
             method::PANE_VIEW_READ => return rendered_view::read(self, params),
+            method::PANE_VIEW_BIND => rendered_view::bind(self, connection, params)?,
             method::PANE_HARNESS_SWITCH => self.agent_harness_switch(connection, params)?,
             method::PANE_ROLE_SET => self.pane_role_set(connection, params)?,
             method::PANE_AUTH_START | method::PANE_AUTH_CANCEL | method::PANE_AUTH_LOGOUT => {

@@ -144,7 +144,8 @@ impl Work {
             };
             match (self.harness.locate)(home, &self.session) {
                 Ok(path) => {
-                    if let Some(error) = bind::disagreement(self.reported.as_deref(), path.as_deref())
+                    if let Some(error) =
+                        bind::disagreement(self.reported.as_deref(), path.as_deref())
                     {
                         return Ok(Done::failed(error));
                     }
@@ -284,23 +285,20 @@ fn finish_step(core: &mut Core, pane_id: &str, session: &str, done: Result<Done>
 /// The tick: follows the records clients read, at most once per poll interval, and forgets
 /// the panes that closed or no longer hold the session the entry was made for.
 pub(crate) fn advance(core: &mut Core) -> Result<()> {
+    bind::forget_stale(core);
     let now = core.now_ms();
     let live: Vec<String> = core.rendered_views().entries.keys().cloned().collect();
     for id in live {
         let current = record_binding(core, &id);
         let open = core.panes.get(&id).is_some_and(|pane| !pane.stored.closed);
         let keep = open
-            && core
-                .rendered_views()
-                .entries
-                .get(&id)
-                .is_some_and(|entry| {
-                    current.as_ref().is_some_and(|binding| {
-                        binding.session == entry.session
-                            && binding.harness.id == entry.harness.id
-                            && binding.reported == entry.reported
-                    })
-                });
+            && core.rendered_views().entries.get(&id).is_some_and(|entry| {
+                current.as_ref().is_some_and(|binding| {
+                    binding.session == entry.session
+                        && binding.harness.id == entry.harness.id
+                        && binding.reported == entry.reported
+                })
+            });
         if !keep {
             core.rendered_views_mut().entries.remove(&id);
             continue;

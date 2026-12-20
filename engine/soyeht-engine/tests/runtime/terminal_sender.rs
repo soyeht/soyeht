@@ -21,7 +21,7 @@ fn hold(human: &mut Client, pane: &str) {
 }
 
 /// A second workspace on its own folder.
-fn other_workspace(rig: &Rig, human: &mut Client, name: &str) -> String {
+pub(super) fn other_workspace(rig: &Rig, human: &mut Client, name: &str) -> String {
     let folder = rig.path.join(name);
     fs::create_dir_all(&folder).unwrap();
     create_workspace(human, name, &folder, &format!("workspace-{name}"))
@@ -30,7 +30,7 @@ fn other_workspace(rig: &Rig, human: &mut Client, name: &str) -> String {
 /// What the shell of the terminal pane `pane` has in `SOYEHT_PANE_BINDING`, read through the
 /// pane the way a program in it would. The command is typed once, when the shell has drawn its
 /// prompt (what a starting shell is sent before that, it drops), and the file it writes is polled.
-fn pane_binding(rig: &Rig, human: &mut Client, pane: &str, file: &str) -> String {
+pub(super) fn pane_binding(rig: &Rig, human: &mut Client, pane: &str, file: &str) -> String {
     let path = rig.path.join(file);
     eventually("the shell drew its prompt", || {
         let (_, frames) = human.tail(pane);
@@ -71,7 +71,7 @@ fn bound_client(rig: &Rig, binding: &str) -> Client {
     }
 }
 
-fn create_terminal(human: &mut Client, workspace: &str, key: &str) -> String {
+pub(super) fn create_terminal(human: &mut Client, workspace: &str, key: &str) -> String {
     let pane = human.call(
         "pane.create",
         json!({"workspaceId":workspace,"mode":"terminal","idempotencyKey":key}),
@@ -302,9 +302,12 @@ fn a_terminal_binding_speaks_for_messaging_only_and_for_its_own_process() {
     let vectors: Vec<Value> =
         serde_json::from_str(include_str!("../../../../contracts/vectors/messages.json")).unwrap();
     for (method, params_type, _, _) in soyeht_protocol::METHODS {
+        // Its own harness may also tell which session it is (contract 28).
         if matches!(
             *method,
-            soyeht_protocol::method::AGENT_LIST | soyeht_protocol::method::AGENT_MESSAGE
+            soyeht_protocol::method::AGENT_LIST
+                | soyeht_protocol::method::AGENT_MESSAGE
+                | soyeht_protocol::method::PANE_VIEW_BIND
         ) {
             continue;
         }
@@ -426,7 +429,7 @@ fn exchange(mut child: std::process::Child, requests: &[Value]) -> Vec<Value> {
 }
 
 /// `soyeht ARGS` as a program in a terminal pane runs it, with `binding` as the pane's variable.
-fn soyeht(rig: &Rig, binding: Option<&str>, args: &[&str]) -> std::process::Output {
+pub(super) fn soyeht(rig: &Rig, binding: Option<&str>, args: &[&str]) -> std::process::Output {
     let mut command = Command::new(sibling_binary("soyeht"));
     command
         .args(["--profile", "dev", "--data-dir"])
@@ -439,7 +442,7 @@ fn soyeht(rig: &Rig, binding: Option<&str>, args: &[&str]) -> std::process::Outp
     command.output().unwrap()
 }
 
-fn stderr(output: &std::process::Output) -> String {
+pub(super) fn stderr(output: &std::process::Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 

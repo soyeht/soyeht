@@ -97,6 +97,27 @@ pub(crate) fn terminal_hook_settings(
     }))
 }
 
+/// Adds to the hooks of a Claude Code in a terminal pane the one that says which session it is, at
+/// its start and when the person resumes or clears it (`pane.view.bind`, contract 28). The command
+/// speaks for the pane by the binding in its environment, so a harness in an agent pane, which has
+/// none, does not get it.
+pub(crate) fn add_session_hook(settings: &mut Value, data_directory: &Path) -> Result<()> {
+    let executable = super::mcp::sibling_executable("soyeht")?;
+    let handler = json!({
+        "type":"command",
+        "command":path_text(&executable)?,
+        "args":[
+            "--data-dir",
+            path_text(data_directory)?,
+            "__session-hook",
+            CLAUDE_HARNESS_ID
+        ],
+        "timeout":HOOK_TIMEOUT_SECONDS
+    });
+    settings["hooks"]["SessionStart"] = json!([{"hooks":[handler]}]);
+    Ok(())
+}
+
 fn path_text(path: &Path) -> Result<String> {
     path.to_str()
         .map(str::to_owned)

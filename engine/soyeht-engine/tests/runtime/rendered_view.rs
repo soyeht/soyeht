@@ -80,3 +80,62 @@ fn a_terminal_harness_is_read_from_the_record_its_session_id_names() {
         page["items"][0]["text"] == "again"
     });
 }
+
+#[cfg(unix)]
+#[test]
+fn a_harness_the_person_started_tells_its_session_through_the_command_in_its_pane() {
+    use super::terminal_sender::{create_terminal, pane_binding, soyeht, stderr};
+    let rig = Rig::new();
+    let mut client = rig.client();
+    let workspace = create_workspace(&mut client, "Bind", &rig.path, "bind-workspace");
+    let pane = create_terminal(&mut client, &workspace, "bind-pane");
+    let binding = pane_binding(&rig, &mut client, &pane, "binding.txt");
+    // A shell the person started a harness in: Soyeht chose no session for it.
+    assert_eq!(
+        client.call("pane.view.read", json!({"paneId":pane}))["state"],
+        "unbound"
+    );
+
+    let home = rig.path.join("record-home");
+    fs::write(
+        rig.path.join("test-record-home"),
+        home.to_string_lossy().as_bytes(),
+    )
+    .unwrap();
+    let record = home.join(format!(".claude/projects/-work/{SESSION}.jsonl"));
+    fs::create_dir_all(record.parent().unwrap()).unwrap();
+    fs::write(&record, line("u1", "user", "hello")).unwrap();
+
+    // The hook's payload, as the harness gives it: the session and the path of its record.
+    let payload = json!({
+        "hook_event_name": "SessionStart",
+        "session_id": SESSION,
+        "transcript_path": fs::canonicalize(&record).unwrap(),
+    });
+    let said = soyeht(
+        &rig,
+        Some(&binding),
+        &[
+            "__session-hook",
+            "registry.claude-acp",
+            &payload.to_string(),
+        ],
+    );
+    assert!(said.status.success(), "{}", stderr(&said));
+
+    wait_until("the record of the session it told was not read", || {
+        let page = client.call("pane.view.read", json!({"paneId":pane}));
+        page["state"] == "live" && page["items"][0]["text"] == "hello"
+    });
+    // Outside a pane the command has no binding, so it says nothing for any pane.
+    let outside = soyeht(
+        &rig,
+        None,
+        &[
+            "__session-hook",
+            "registry.claude-acp",
+            &payload.to_string(),
+        ],
+    );
+    assert!(!outside.status.success());
+}
