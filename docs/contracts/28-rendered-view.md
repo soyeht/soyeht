@@ -47,6 +47,11 @@ five kinds:
   the decoder knows and has nothing to draw for (token counts, titles) is not counted. A client may
   say "this view may be incomplete" when the number is above zero. The kinds a decoder knows are in
   its source, and a new kind of line from a newer harness is the first thing a decoder is taught.
+- A page holds at most `limit` items (and `renderedViewPageItems`) and at most `renderedViewPageBytes`
+  of items as they are sent, so one answer always fits a frame; it holds at least one. When it
+  stops early `hasMore` is true, and the next read's `afterSeq` is the `seq` of the page's last
+  item, not `lastSeq` (which would skip what the page left out). Without `hasMore`, `lastSeq` is
+  the cursor.
 - `reset` is true when the engine started the view again after the `afterSeq` a client sent (the
   record was replaced or rewritten, for instance after the harness compacted or the person cleared
   it): the client drops what it holds and takes the page whole.
@@ -56,7 +61,7 @@ five kinds:
 
 `state` of the page: `unbound` (the engine does not know which record is this pane's), `pending`
 (it knows the session and the harness has not written the record yet, or the record went away),
-`live`, `unreadable` (the record cannot be read). `pane.view.changed` carries `paneId`, `state`
+`live`, `unreadable` (a folder of the harness or its record cannot be read). `pane.view.changed` carries `paneId`, `state`
 and `lastSeq`, is not stored, and is sent when `state` or `lastSeq` changed; a client reads
 `pane.view.read` after its newest `seq` when it hears it. A client that draws a view reads at
 least once in `renderedViewWatchSec`, or the engine stops following (section 4).
@@ -76,7 +81,9 @@ wrong view is worse than none.
 2. **The harness's hook reports the record** (`session_id` and `transcript_path` of the hook payload).
    The terminal's own binding (ADR 0165) says which pane the hook speaks for. This is how a harness
    the person started themselves, or a session the person resumed or cleared inside the pane, is
-   bound. It is the next slice (ADR 0194, "Slices"); until it lands, such a pane is `unbound`. A path
+   bound. It is the next slice (ADR 0194, "Slices"). Until it lands, a harness the person started
+   themselves is `unbound`, and a session the person clears or resumes inside a pane Soyeht started
+   keeps showing the record Soyeht named, which stops growing; the hook slice rebinds it. A path
    the hook reports is read only inside the harness's record folder, as above.
 3. Where a harness has a server that both the terminal and a second client talk to (OpenCode's API,
    Codex's app server), the binding is that server's session id, by the same rule.

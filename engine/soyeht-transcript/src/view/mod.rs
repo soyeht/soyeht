@@ -3,7 +3,10 @@
 use crate::draft::{Draft, PermissionChoice};
 use soyeht_protocol::{
     PermissionOption, RenderedItem, RenderedItemKind, ToolCall, ToolStatus,
-    limits::{RENDERED_VIEW_ITEM_BYTES, RENDERED_VIEW_PAGE_ITEMS, RENDERED_VIEW_WINDOW_ITEMS},
+    limits::{
+        RENDERED_VIEW_ITEM_BYTES, RENDERED_VIEW_PAGE_BYTES, RENDERED_VIEW_PAGE_ITEMS,
+        RENDERED_VIEW_WINDOW_ITEMS,
+    },
 };
 use std::collections::VecDeque;
 
@@ -68,7 +71,8 @@ impl View {
     }
 
     /// The items above `after` (all, when none), by `seq`, at most `limit` (and
-    /// [`RENDERED_VIEW_PAGE_ITEMS`]).
+    /// [`RENDERED_VIEW_PAGE_ITEMS`]) and at most [`RENDERED_VIEW_PAGE_BYTES`] as they are sent,
+    /// but one at least. `has_more` says the page stopped before the last item above `after`.
     pub fn page(&self, after: Option<u64>, limit: Option<usize>) -> Page {
         let floor = after.unwrap_or(0);
         let mut newer: Vec<&Held> = self.held.iter().filter(|held| held.seq > floor).collect();
@@ -76,15 +80,24 @@ impl View {
         let limit = limit
             .unwrap_or(RENDERED_VIEW_PAGE_ITEMS)
             .clamp(1, RENDERED_VIEW_PAGE_ITEMS);
-        let has_more = newer.len() > limit;
+        let mut bytes = 0;
+        let mut items = Vec::new();
+        for held in &newer {
+            // An item that cannot be measured is counted as the most one can hold.
+            let size = serde_json::to_vec(&held.item)
+                .map_or(RENDERED_VIEW_ITEM_BYTES, |raw| raw.len() + 1);
+            if items.len() == limit
+                || (!items.is_empty() && bytes + size > RENDERED_VIEW_PAGE_BYTES)
+            {
+                break;
+            }
+            bytes += size;
+            items.push(held.item.clone());
+        }
         Page {
-            items: newer
-                .into_iter()
-                .take(limit)
-                .map(|held| held.item.clone())
-                .collect(),
+            has_more: items.len() < newer.len(),
+            items,
             last_seq: self.next_seq,
-            has_more,
             earlier: self.earlier,
             reset: after.is_some_and(|after| after < self.reset_seq),
             ignored: self.ignored,

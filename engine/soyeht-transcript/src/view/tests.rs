@@ -258,3 +258,33 @@ fn a_rewind_to_nothing_or_to_an_item_the_view_does_not_hold_empties_it() {
     let page = view.page(None, None);
     assert!(page.items.is_empty() && page.earlier);
 }
+
+#[test]
+fn a_page_stops_at_its_byte_budget_and_the_last_item_is_the_cursor() {
+    let mut view = View::default();
+    let long = "x".repeat(60_000);
+    let drafts = (0..30).map(|n| user(&format!("m{n}"), &long)).collect();
+    view.apply(drafts, 0, false, false);
+
+    let mut after = None;
+    let mut seen = Vec::new();
+    loop {
+        let page = view.page(after, None);
+        let bytes = serde_json::to_vec(&page.items).map_or(usize::MAX, |raw| raw.len());
+        assert!(
+            bytes <= RENDERED_VIEW_PAGE_BYTES + page.items.len(),
+            "{bytes} bytes"
+        );
+        assert!(!page.items.is_empty());
+        seen.extend(page.items.iter().map(|item| item.local_id.clone()));
+        if !page.has_more {
+            break;
+        }
+        after = page.items.last().and_then(|item| item.seq.parse().ok());
+    }
+    assert_eq!(seen.len(), 30);
+    assert_eq!(seen.first().map(String::as_str), Some("m0"));
+    assert_eq!(seen.last().map(String::as_str), Some("m29"));
+    // The first page was cut: 30 of these are far over a frame.
+    assert!(view.page(None, None).has_more);
+}

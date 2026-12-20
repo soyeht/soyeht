@@ -212,6 +212,8 @@ public enum ProtocolLimits {
     public static let moveKeepDays = 30
     /// The most items one `pane.view.read` answers with; the `maximum` of `limit`.
     public static let renderedViewPageItems = 200
+    /// The most bytes of items one `pane.view.read` answers with (each item as it is sent); the page stops before an item that would pass it and says `hasMore`. A page holds at least one item.
+    public static let renderedViewPageBytes = 524288
     /// The items of a terminal pane's rendered view the engine holds; the oldest are let go first, and `earlier` says so.
     public static let renderedViewWindowItems = 2000
     /// The longest text (in UTF-8 bytes) of one rendered item; a longer one is cut at a character and marked `truncated`.

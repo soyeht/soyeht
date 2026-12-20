@@ -244,9 +244,10 @@ fn a_record_nobody_reads_any_more_is_not_followed() {
     let now = rig.core.now_ms();
     dues(&rig.core, &mut next, now);
     assert!(next.soonest().is_none());
-    // A read takes it up again.
+    // A read takes it up again, and the view it let go is taken whole.
     let page = rig.read(Some("1")).unwrap();
-    assert_eq!(page["items"][0]["localId"], "b");
+    assert_eq!(page["reset"], true);
+    assert_eq!(page["items"][1]["localId"], "b");
 }
 
 #[test]
@@ -260,7 +261,11 @@ fn a_record_that_goes_away_is_pending_again_and_found_by_its_name_when_it_comes_
     assert_eq!(rig.read(None).unwrap()["state"], "pending");
     rig.append(&user_line("c"));
     rig.advance(interval());
-    assert_eq!(rig.live_items(), 2);
+    // What is under the name now is another record: the clients take the page whole.
+    let page = rig.read(Some("1")).unwrap();
+    assert_eq!(page["reset"], true);
+    assert_eq!(page["items"].as_array().map(Vec::len), Some(1));
+    assert_eq!(page["items"][0]["localId"], "c");
 }
 
 #[test]
@@ -276,4 +281,35 @@ fn a_view_is_for_a_terminal_pane_that_is_open_and_a_number_is_a_number() {
     // A closed pane's entry is forgotten by the tick.
     advance(&mut rig.core).unwrap();
     assert!(rig.core.rendered_views().entries.is_empty());
+}
+
+#[test]
+fn a_record_nobody_reads_is_let_go_and_the_next_read_takes_the_page_whole() {
+    let mut rig = Rig::read_once();
+    rig.advance(RENDERED_VIEW_WATCH_SEC as i64 * 1000 + 1);
+    advance(&mut rig.core).unwrap();
+    let held = rig.core.rendered_views().entries.get(&rig.pane);
+    assert!(
+        held.is_some_and(
+            |entry| entry.tail.is_none() && entry.view.page(None, None).items.is_empty()
+        )
+    );
+
+    let page = rig.read(Some("1")).unwrap();
+    assert_eq!(page["reset"], true);
+    assert_eq!(page["items"][0]["localId"], "a");
+    // Read again at once, nothing is reset.
+    let last = page["lastSeq"].as_str().unwrap().to_owned();
+    assert_eq!(rig.read(Some(&last)).unwrap()["reset"], false);
+}
+
+#[test]
+fn a_client_whose_view_the_engine_no_longer_holds_is_told_to_take_the_page_whole() {
+    let mut rig = Rig::new(true);
+    rig.append(&user_line("a"));
+    rig.advance(interval());
+    // The engine began to hold this record when this client, which read before, asks after 57.
+    let page = rig.read(Some("57")).unwrap();
+    assert_eq!(page["reset"], true);
+    assert_eq!(rig.read(Some("57")).unwrap()["reset"], false);
 }
