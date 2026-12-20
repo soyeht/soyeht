@@ -116,7 +116,7 @@ fn supervisor_dues(core: &Core, next: &mut Next, now: i64) {
     core.retries_due(next, now);
     core.output_due(next, now);
     core.foreground_due(next, now);
-    core.rendered_view_dues(next, now);
+    crate::rendered_view::dues(core, next, now);
     crate::languages::watching::due(core, next);
     if core.agents.has_switches()
         || !core.terminal_captures.is_empty()

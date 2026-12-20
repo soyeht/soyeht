@@ -6,7 +6,6 @@ use crate::{
     moves,
     outbox::Outbox,
     pane_binding::{Bound, identify, require_current},
-    ports::StorePort,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
@@ -429,7 +428,7 @@ impl Core {
             method::PANE_EXPERIMENT_EXPORT => self.export_experiment(connection, params)?,
             method::PANE_EXPERIMENT_HOOK => return self.pane_experiment_hook(connection, params),
             method::PANE_INPUT => return self.pane_input(connection, params),
-            method::PANE_VIEW_READ => return self.pane_view_read(params),
+            method::PANE_VIEW_READ => return crate::rendered_view::read(self, params),
             method::PANE_HARNESS_SWITCH => self.agent_harness_switch(connection, params)?,
             method::PANE_ROLE_SET => self.pane_role_set(connection, params)?,
             method::PANE_AUTH_START | method::PANE_AUTH_CANCEL | method::PANE_AUTH_LOGOUT => {
@@ -523,23 +522,6 @@ impl Core {
             return self.native_rpc_result(connection, request_id, method, params, result);
         }
         Ok(Outcome::Reply(result))
-    }
-
-    fn permission_answer(
-        &mut self,
-        connection: &str,
-        method: &str,
-        params: &Value,
-    ) -> Result<Value> {
-        let request_id = errors::param_str(params, "requestId")?;
-        if StorePort::web_permission_request(&self.store, request_id)
-            .map_err(errors::storage)?
-            .is_some()
-        {
-            self.web_permission_answer(connection, params)
-        } else {
-            self.agent_answer(connection, method, params)
-        }
     }
 
     fn snapshot_section(&mut self, section: &str) -> Result<Value> {

@@ -688,7 +688,7 @@ impl Core {
         self.isolated("experiment_captures", Self::reconcile_experiment_captures);
         let drained = self.drain_panes();
         self.isolated("foreground", Self::advance_foreground);
-        self.isolated("rendered_views", Self::advance_rendered_views);
+        self.isolated("rendered_views", crate::rendered_view::advance);
         self.advance_language_servers();
         self.isolated("task_reviews", Self::advance_task_reviews);
         self.isolated("task_feedback", Self::advance_task_feedback);

@@ -213,13 +213,13 @@ fn the_tick_follows_a_record_a_client_reads_and_tells_the_clients() {
 
     rig.append(&user_line("b"));
     rig.advance(interval());
-    rig.core.advance_rendered_views().unwrap();
+    advance(&mut rig.core).unwrap();
     let told = rig.changes();
     assert_eq!(told.len(), 1);
     assert_eq!(told[0]["lastSeq"], "2");
     // Nothing new: nothing is said.
     rig.advance(interval());
-    rig.core.advance_rendered_views().unwrap();
+    advance(&mut rig.core).unwrap();
     assert!(rig.changes().is_empty());
 }
 
@@ -232,11 +232,11 @@ fn a_record_nobody_reads_any_more_is_not_followed() {
     rig.changes();
     rig.append(&user_line("b"));
     rig.advance(RENDERED_VIEW_WATCH_SEC as i64 * 1000 + 1);
-    rig.core.advance_rendered_views().unwrap();
+    advance(&mut rig.core).unwrap();
     assert!(rig.changes().is_empty());
     let mut next = crate::tick_due::Next::default();
     let now = rig.core.now_ms();
-    rig.core.rendered_view_dues(&mut next, now);
+    dues(&rig.core, &mut next, now);
     assert!(next.soonest().is_none());
     // A read takes it up again.
     let page = rig.read(Some("1")).unwrap();
@@ -270,6 +270,6 @@ fn a_view_is_for_a_terminal_pane_that_is_open_and_a_number_is_a_number() {
     rig.core.panes.get_mut(&rig.pane).unwrap().stored.closed = true;
     assert!(rig.read(None).is_err());
     // A closed pane's entry is forgotten by the tick.
-    rig.core.advance_rendered_views().unwrap();
+    advance(&mut rig.core).unwrap();
     assert!(rig.core.rendered_views().entries.is_empty());
 }
