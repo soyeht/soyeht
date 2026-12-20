@@ -6,7 +6,7 @@
       "kind": "user_message",
       "localId": "u1",
       "order": "1",
-      "seq": "3",
+      "seq": "11",
       "text": "Run the tests."
     },
     {
@@ -14,7 +14,7 @@
       "kind": "assistant_text",
       "localId": "g1",
       "order": "2",
-      "seq": "4",
+      "seq": "12",
       "text": "Running them."
     },
     {
@@ -22,7 +22,7 @@
       "kind": "tool_call",
       "localId": "call_a",
       "order": "5",
-      "seq": "7",
+      "seq": "13",
       "tool": {
         "kind": "run_shell_command",
         "locations": [],
@@ -36,7 +36,7 @@
       "kind": "tool_call",
       "localId": "call_b",
       "order": "6",
-      "seq": "8",
+      "seq": "14",
       "tool": {
         "kind": "run_shell_command",
         "locations": [],
@@ -46,19 +46,11 @@
       }
     },
     {
-      "at": "2026-12-02T10:00:04.000Z",
-      "kind": "assistant_text",
-      "localId": "g2",
-      "order": "9",
-      "seq": "9",
-      "text": "One test failed."
-    },
-    {
       "at": "2026-12-02T10:00:05.000Z",
       "kind": "assistant_text",
       "localId": "g3",
-      "order": "10",
-      "seq": "10",
+      "order": "15",
+      "seq": "15",
       "text": "Retrying."
     }
   ]

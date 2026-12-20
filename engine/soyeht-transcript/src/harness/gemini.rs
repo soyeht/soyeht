@@ -12,8 +12,9 @@
 //!
 //! The first line is the header (`sessionId`, `projectHash`). The record does not carry a
 //! question about a tool (a call is written when it ends), so none is shown from it; it does not
-//! carry the end of a turn either, so none is drawn. A rewind and a `messages` that is shorter than
-//! the view cannot take items away: the [`Draft`] model has no removal (see the pull request).
+//! carry the end of a turn either, so none is drawn. A rewind, and a `messages` that no longer starts
+//! with the conversation the decoder holds, say [`Draft::Truncate`] after the last item of the
+//! message that stays; so the decoder keeps, for each message, the ids of the items it gave.
 
 use serde_json::Value;
 use std::{
@@ -27,13 +28,13 @@ use crate::{
     draft::{Decoder, Draft},
     locate,
 };
-use soyeht_protocol::limits::RENDERED_VIEW_LINE_BYTES;
+use soyeht_protocol::limits::{RENDERED_VIEW_LINE_BYTES, RENDERED_VIEW_WINDOW_ITEMS};
 
 pub(super) const HARNESS: Harness = Harness {
     id: "registry.gemini",
     slug: "gemini",
     locate: find,
-    decoder: || Box::new(Gemini),
+    decoder: || Box::new(Gemini::default()),
 };
 
 /// Message kinds that are the harness's notes to the person (an update notice, a sign-in wait),
@@ -79,26 +80,108 @@ fn find(home: &Path, session: &str) -> Option<PathBuf> {
     (header["sessionId"].as_str() == Some(session)).then_some(found)
 }
 
-struct Gemini;
+/// A message the decoder has read, and the ids of the items it gave the view.
+struct Held {
+    id: String,
+    items: Vec<String>,
+}
+
+/// The conversation as the record says it now, oldest first, bounded as the view is.
+#[derive(Default)]
+struct Gemini {
+    held: Vec<Held>,
+}
 
 impl Decoder for Gemini {
     fn record(&mut self, _offset: u64, record: &Value, out: &mut Vec<Draft>) -> bool {
         if let Some(update) = record.get("$set") {
             if let Some(messages) = update["messages"].as_array() {
-                for message in messages {
-                    self::message(message, out);
-                }
+                self.replace(messages, out);
             }
             return update.is_object();
         }
-        if record["$rewindTo"].is_string() {
+        if let Some(target) = record["$rewindTo"].as_str() {
+            // A message that is not held is older than what was read: the harness drops the whole
+            // conversation then, and so does the view.
+            let at = self.held.iter().position(|held| held.id == target);
+            self.cut(at.unwrap_or(0), out);
             return true;
         }
         if record["id"].is_string() {
-            return message(record, out);
+            return self.read(record, out);
         }
         // The header.
         record["sessionId"].is_string() && record["projectHash"].is_string()
+    }
+}
+
+impl Gemini {
+    /// Reads one message and remembers the items it gave. A message held already is the same message
+    /// written again, and keeps its place.
+    fn read(&mut self, record: &Value, out: &mut Vec<Draft>) -> bool {
+        let from = out.len();
+        let known = message(record, out);
+        let Some(id) = record["id"].as_str().filter(|_| known) else {
+            return known;
+        };
+        let items: Vec<String> = out[from..].iter().filter_map(item_id).collect();
+        match self.held.iter_mut().find(|held| held.id == id) {
+            Some(held) => held.items = items,
+            None => {
+                self.held.push(Held {
+                    id: id.to_owned(),
+                    items,
+                });
+                if self.held.len() > RENDERED_VIEW_WINDOW_ITEMS {
+                    self.held.remove(0);
+                }
+            }
+        }
+        true
+    }
+
+    /// The conversation is now `messages`. What the decoder holds and the new list share, from the
+    /// start, stays; the rest of what it holds goes, and every message of the list is read again
+    /// (a message with the same id is replaced, so this changes nothing the view already shows).
+    fn replace(&mut self, messages: &[Value], out: &mut Vec<Draft>) {
+        let ids: Vec<&str> = messages
+            .iter()
+            .filter_map(|message| message["id"].as_str())
+            .collect();
+        let shared = self
+            .held
+            .iter()
+            .zip(&ids)
+            .take_while(|(held, id)| held.id == **id)
+            .count();
+        if shared < self.held.len() {
+            self.cut(shared, out);
+        }
+        for message in messages {
+            self.read(message, out);
+        }
+    }
+
+    /// Drops the messages from `keep` on, and tells the view to drop their items: everything after
+    /// the last item of the messages that stay.
+    fn cut(&mut self, keep: usize, out: &mut Vec<Draft>) {
+        self.held.truncate(keep);
+        let after = self
+            .held
+            .iter()
+            .rev()
+            .find_map(|held| held.items.last().cloned());
+        out.push(Draft::Truncate { after });
+    }
+}
+
+/// The id of the item a draft makes, when it makes one.
+fn item_id(draft: &Draft) -> Option<String> {
+    match draft {
+        Draft::User { id, .. } | Draft::Assistant { id, .. } | Draft::Tool { id, .. } => {
+            Some(id.clone())
+        }
+        _ => None,
     }
 }
 
