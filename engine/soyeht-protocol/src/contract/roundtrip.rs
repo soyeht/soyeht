@@ -692,6 +692,7 @@ pub(super) fn roundtrip(name: &str, value: &Value) -> Result<Value, Mismatch> {
         "MovePart" => decode_encode::<MovePart>(name, value),
         "MoveInfo" => decode_encode::<MoveInfo>(name, value),
         "PaneMove" => decode_encode::<PaneMove>(name, value),
+        "PaneArrival" => decode_encode::<PaneArrival>(name, value),
         "MoveCheckParams" => decode_encode::<MoveCheckParams>(name, value),
         "MoveCheckResult" => decode_encode::<MoveCheckResult>(name, value),
         "MoveTargetCheckParams" => decode_encode::<MoveTargetCheckParams>(name, value),

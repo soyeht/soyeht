@@ -390,6 +390,8 @@ pub struct Pane {
     pub terminal_harness: Option<TerminalHarness>,
     #[serde(rename = "move", skip_serializing_if = "Option::is_none")]
     pub r#move: Option<PaneMove>,
+    #[serde(rename = "arrival", skip_serializing_if = "Option::is_none")]
+    pub arrival: Option<PaneArrival>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Device {
@@ -7603,6 +7605,21 @@ pub struct PaneMove {
     pub peer: MovePeer,
     #[serde(rename = "at", skip_serializing_if = "Option::is_none")]
     pub at: Option<String>,
+    #[serde(rename = "warnings", skip_serializing_if = "Option::is_none")]
+    pub warnings: Option<Vec<MoveWarning>>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PaneArrival {
+    #[serde(rename = "moveId")]
+    pub move_id: Id,
+    #[serde(rename = "peer")]
+    pub peer: MovePeer,
+    #[serde(rename = "at", skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+    #[serde(rename = "continuation")]
+    pub continuation: MoveContinuation,
+    #[serde(rename = "warnings", skip_serializing_if = "Option::is_none")]
+    pub warnings: Option<Vec<MoveWarning>>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct MoveCheckParams {

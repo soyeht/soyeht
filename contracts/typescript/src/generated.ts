@@ -113,6 +113,7 @@ export interface Pane {
   "writingSection"?: WritingSection;
   "terminalHarness"?: TerminalHarness;
   "move"?: PaneMove;
+  "arrival"?: PaneArrival;
 }
 
 export interface Device {
@@ -4100,6 +4101,15 @@ export interface PaneMove {
   "state": MoveState;
   "peer": MovePeer;
   "at"?: string;
+  "warnings"?: Array<MoveWarning>;
+}
+
+export interface PaneArrival {
+  "moveId": Id;
+  "peer": MovePeer;
+  "at"?: string;
+  "continuation": MoveContinuation;
+  "warnings"?: Array<MoveWarning>;
 }
 
 export interface MoveCheckParams {

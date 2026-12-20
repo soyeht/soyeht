@@ -675,6 +675,7 @@ func roundtrip(_ name: String, _ data: Data) throws -> Data {
         case "MovePart": return try codec(SoyehtProtocol.MovePart.self, data)
         case "MoveInfo": return try codec(SoyehtProtocol.MoveInfo.self, data)
         case "PaneMove": return try codec(SoyehtProtocol.PaneMove.self, data)
+        case "PaneArrival": return try codec(SoyehtProtocol.PaneArrival.self, data)
         case "MoveCheckParams": return try codec(SoyehtProtocol.MoveCheckParams.self, data)
         case "MoveCheckResult": return try codec(SoyehtProtocol.MoveCheckResult.self, data)
         case "MoveTargetCheckParams": return try codec(SoyehtProtocol.MoveTargetCheckParams.self, data)
