@@ -62,6 +62,34 @@ fn codex_is_found_in_its_dated_folders_by_the_thread_id() {
     assert!((codex.locate)(&home, "0190aaaa-bbbb-cccc-dddd-000000000000").is_none());
 }
 
+#[test]
+fn the_antigravity_cli_is_found_in_either_product_folder_by_the_conversation_id() {
+    let home = folder("agy");
+    let record = ".system_generated/logs/transcript.jsonl";
+    // The record of the newer product folder, a conversation of the older one, and the other
+    // file of a conversation that is not the record.
+    write(
+        &home.join(format!(".gemini/antigravity/brain/{SESSION}/{record}")),
+        "{}\n",
+    );
+    let older = "0190aaaa-bbbb-cccc-dddd-eeeeffff0002";
+    write(
+        &home.join(format!(".gemini/antigravity-cli/brain/{older}/{record}")),
+        "{}\n",
+    );
+    let other = "0190aaaa-bbbb-cccc-dddd-eeeeffff0003";
+    write(
+        &home.join(format!(
+            ".gemini/antigravity/brain/{other}/.system_generated/logs/transcript_full.jsonl"
+        )),
+        "{}\n",
+    );
+    let agy = harness("registry.antigravity-acp").unwrap();
+    assert!((agy.locate)(&home, SESSION).is_some());
+    assert!((agy.locate)(&home, older).is_some());
+    assert!((agy.locate)(&home, other).is_none());
+}
+
 #[cfg(unix)]
 #[test]
 fn a_record_that_is_a_link_out_of_the_harness_folder_is_not_read() {
