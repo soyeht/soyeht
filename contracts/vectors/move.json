@@ -418,6 +418,20 @@
         "machine": "Linux box"
       },
       "text": "It is too soon to release this session by force: Linux box may still be starting it. Try again in a few minutes."
+    },
+    {
+      "reason": "clone_failed",
+      "key": "moveRefusalCloneFailed",
+      "fills": {
+        "machine": "Linux box"
+      },
+      "text": "Linux box couldn't clone the project. Check that it can reach the origin with its own access, then move."
+    },
+    {
+      "reason": "push_failed",
+      "key": "moveRefusalPushFailed",
+      "fills": {},
+      "text": "The branch could not be pushed. Check that this computer can reach the origin with its own access, and that origin has not moved the branch elsewhere, then try again."
     }
   ],
   "carrier": {
@@ -1710,6 +1724,196 @@
         ]
       },
       {
+        "name": "the person cancels the wait for the target after Finish: the commit stands and the pause stays",
+        "section": "10.5",
+        "start": {
+          "source": "committed",
+          "target": "arrived"
+        },
+        "faults": [
+          {
+            "on": "target move.status",
+            "do": "disconnect",
+            "times": 99
+          }
+        ],
+        "person": {
+          "cancelAfter": {
+            "call": "target move.status",
+            "count": 2
+          }
+        },
+        "actions": [
+          "finish"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "nowhere"
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "target move.status"
+        ],
+        "states": {
+          "source": "committed"
+        }
+      },
+      {
+        "name": "the person cancels the wait for the target after Cancel the move: the commit stands and the pause stays",
+        "section": "10.5",
+        "start": {
+          "source": "committed",
+          "target": "arrived"
+        },
+        "faults": [
+          {
+            "on": "target move.status",
+            "do": "disconnect",
+            "times": 99
+          }
+        ],
+        "person": {
+          "cancelAfter": {
+            "call": "target move.status",
+            "count": 2
+          }
+        },
+        "actions": [
+          "cancel"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "nowhere"
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "target move.status"
+        ],
+        "states": {
+          "source": "committed"
+        }
+      },
+      {
+        "name": "the person cancels the wait for the target of a move not yet committed: it waits at its copy",
+        "section": "10.5",
+        "start": {
+          "source": "prepared",
+          "target": "arrived"
+        },
+        "faults": [
+          {
+            "on": "target move.status",
+            "do": "disconnect",
+            "times": 99
+          }
+        ],
+        "person": {
+          "cancelAfter": {
+            "call": "target move.status",
+            "count": 2
+          }
+        },
+        "actions": [
+          "finish"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "copying"
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "target move.status"
+        ],
+        "states": {
+          "source": "prepared"
+        }
+      },
+      {
+        "name": "the person cancels the wait for the target of a move whose source released: the move is cancelled",
+        "section": "10.5",
+        "start": {
+          "source": "released",
+          "target": "arrived"
+        },
+        "faults": [
+          {
+            "on": "target move.status",
+            "do": "disconnect",
+            "times": 99
+          }
+        ],
+        "person": {
+          "cancelAfter": {
+            "call": "target move.status",
+            "count": 2
+          }
+        },
+        "actions": [
+          "finish"
+        ],
+        "outcomes": [
+          {
+            "kind": "stopped",
+            "cause": "cancelled",
+            "tryAgain": false
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "target move.status"
+        ],
+        "states": {
+          "source": "released"
+        }
+      },
+      {
+        "name": "the person cancels the wait for the source: the move waits at its copy",
+        "section": "10.5",
+        "start": {
+          "source": "prepared",
+          "target": "arrived"
+        },
+        "faults": [
+          {
+            "on": "source move.status",
+            "do": "disconnect",
+            "times": 99
+          }
+        ],
+        "person": {
+          "cancelAfter": {
+            "call": "source move.status",
+            "count": 2
+          }
+        },
+        "actions": [
+          "finish"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "copying"
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "source move.status"
+        ],
+        "states": {
+          "source": "prepared"
+        }
+      },
+      {
         "name": "a move whose source was released cancels the arrival",
         "section": "8.3",
         "start": {
@@ -1785,6 +1989,42 @@
         }
       },
       {
+        "name": "the person cancels a move before the commit while the target does not answer: the source is released alone",
+        "section": "8.3",
+        "start": {
+          "source": "prepared",
+          "target": "arrived"
+        },
+        "faults": [
+          {
+            "on": "target move.status",
+            "do": "disconnect",
+            "times": 99
+          }
+        ],
+        "actions": [
+          "cancel"
+        ],
+        "outcomes": [
+          {
+            "kind": "stopped",
+            "cause": "cancelled",
+            "tryAgain": false
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "target move.status",
+          "target move.status",
+          "target move.status",
+          "source move.cancel"
+        ],
+        "states": {
+          "source": "released"
+        }
+      },
+      {
         "name": "bringing it back after the commit asks the target first and releases the source on its answer",
         "section": "8.3",
         "start": {
@@ -1809,6 +2049,281 @@
         ],
         "states": {
           "source": "released",
+          "target": "cancelled"
+        }
+      },
+      {
+        "name": "bringing it back waits for a source that is still committing, which answers pane_busy",
+        "section": "8.3",
+        "start": {
+          "source": "committed",
+          "target": "arrived"
+        },
+        "faults": [
+          {
+            "on": "source move.cancel",
+            "do": "busy",
+            "times": 2
+          }
+        ],
+        "actions": [
+          "cancel"
+        ],
+        "outcomes": [
+          {
+            "kind": "stopped",
+            "cause": "cancelled",
+            "tryAgain": false
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "target move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel"
+        ],
+        "states": {
+          "source": "released",
+          "target": "cancelled"
+        }
+      },
+      {
+        "name": "bringing it back leaves the pause that says this computer is still committing when the source is busy for longer than the wait",
+        "section": "8.3",
+        "start": {
+          "source": "committed",
+          "target": "arrived"
+        },
+        "faults": [
+          {
+            "on": "source move.cancel",
+            "do": "busy",
+            "times": 99
+          }
+        ],
+        "actions": [
+          "cancel"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "committing"
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "target move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel"
+        ],
+        "states": {
+          "source": "committed",
+          "target": "cancelled"
+        }
+      },
+      {
+        "name": "cancelling a move whose source is still committing brings it back and waits for the commit",
+        "section": "8.3",
+        "start": {
+          "source": "committing",
+          "target": "arrived"
+        },
+        "faults": [
+          {
+            "on": "source move.cancel",
+            "do": "busy",
+            "times": 2
+          }
+        ],
+        "actions": [
+          "cancel"
+        ],
+        "outcomes": [
+          {
+            "kind": "stopped",
+            "cause": "cancelled",
+            "tryAgain": false
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "target move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel"
+        ],
+        "states": {
+          "source": "released",
+          "target": "cancelled"
+        }
+      },
+      {
+        "name": "bringing it back waits for a target that answers pane_busy to the cancel",
+        "section": "8.3",
+        "start": {
+          "source": "committed",
+          "target": "arrived"
+        },
+        "faults": [
+          {
+            "on": "target move.cancel",
+            "do": "busy",
+            "times": 2
+          }
+        ],
+        "actions": [
+          "cancel"
+        ],
+        "outcomes": [
+          {
+            "kind": "stopped",
+            "cause": "cancelled",
+            "tryAgain": false
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "source move.cancel"
+        ],
+        "states": {
+          "source": "released",
+          "target": "cancelled"
+        }
+      },
+      {
+        "name": "bringing it back leaves the cancelling pause when the target is busy for longer than the wait",
+        "section": "8.3",
+        "start": {
+          "source": "committed",
+          "target": "arrived"
+        },
+        "faults": [
+          {
+            "on": "target move.cancel",
+            "do": "busy",
+            "times": 99
+          }
+        ],
+        "actions": [
+          "cancel"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "cancelling"
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel"
+        ],
+        "states": {
+          "source": "committed",
+          "target": "arrived"
+        }
+      },
+      {
+        "name": "bringing it back leaves the pause that says this computer did not answer when the source is lost after the target cancelled",
+        "section": "8.3",
+        "start": {
+          "source": "committed",
+          "target": "arrived"
+        },
+        "faults": [
+          {
+            "on": "source move.cancel",
+            "do": "disconnect",
+            "times": 99
+          }
+        ],
+        "actions": [
+          "cancel"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "cancelling_here"
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "target move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel"
+        ],
+        "states": {
+          "source": "committed",
           "target": "cancelled"
         }
       },
@@ -2294,6 +2809,52 @@
         "states": {
           "source": "released",
           "target": "cancelled"
+        }
+      },
+      {
+        "name": "a step fails before the commit and the target's cancel is lost: the source is released alone",
+        "section": "8.3",
+        "faults": [
+          {
+            "on": "target move.part.put git 1",
+            "do": "gone",
+            "times": 1
+          },
+          {
+            "on": "target move.cancel",
+            "do": "disconnect",
+            "times": 99
+          }
+        ],
+        "actions": [
+          "run"
+        ],
+        "outcomes": [
+          {
+            "kind": "stopped",
+            "cause": "failed",
+            "tryAgain": true
+          }
+        ],
+        "calls": [
+          "source move.prepare",
+          "target move.receive",
+          "parts",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "source move.cancel"
+        ],
+        "parts": {
+          "git 1": [
+            "get",
+            "put!"
+          ]
+        },
+        "onlyTheseParts": true,
+        "states": {
+          "source": "released"
         }
       },
       {

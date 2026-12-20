@@ -78,6 +78,18 @@ pub(super) fn store_part(
     Ok(folder)
 }
 
+/// The bytes of an artifact whose parts are all there, in order. The manifest has bounded the
+/// artifact by its kind's limit, so it fits in memory.
+pub(super) fn read_whole(folder: &Path, artifact: &MoveArtifact) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    for index in 0..artifact.parts {
+        File::open(part_path(folder, &artifact.kind, index))
+            .and_then(|mut part| part.read_to_end(&mut bytes))
+            .map_err(errors::io)?;
+    }
+    Ok(bytes)
+}
+
 /// The hash of an artifact whose parts are all there, read part by part.
 fn whole_hash(folder: &Path, artifact: &MoveArtifact) -> Result<String> {
     let mut whole = Sha256::new();
@@ -218,6 +230,7 @@ pub(super) fn cancel_row(
     if let Some(worktree) = worktree {
         super::clean::after_cancel(core, &row, worktree)?;
     }
+    super::clone::after_cancel(core, &row)?;
     Ok(result)
 }
 

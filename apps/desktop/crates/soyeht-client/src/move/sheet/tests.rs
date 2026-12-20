@@ -30,6 +30,7 @@ fn checked(turn_running: bool) -> Checked {
             workspaces: vec![workspace("one"), workspace("two")],
             other_origins: vec![workspace("elsewhere")],
             move_back: None,
+            cloneable: None,
         },
     }
 }
@@ -199,6 +200,43 @@ fn a_report_about_another_computer_is_not_this_moves() {
         report: Report::Phase(MovePhase::Packing),
     });
     assert_eq!(sheet.progress(), None);
+}
+
+#[test]
+fn the_sheet_says_what_a_cancel_waits_for_and_the_pauses_of_a_commit_and_of_this_computer() {
+    let mut sheet = sheet();
+    ready(&mut sheet, 0, false);
+    sheet.begin();
+    let say = |sheet: &mut Sheet, report| sheet.apply(Update::Report { index: 0, report });
+    say(&mut sheet, Report::Waiting(End::Source));
+    assert_eq!(
+        sheet.waiting().as_deref(),
+        Some("Waiting for this computer to finish the move.")
+    );
+    assert_eq!(sheet.silent(), None);
+    say(&mut sheet, Report::Waiting(End::Target));
+    assert_eq!(
+        sheet.waiting().as_deref(),
+        Some("Waiting for Linux box to finish.")
+    );
+    say(&mut sheet, Report::Reached(End::Target));
+    assert_eq!(sheet.waiting(), None);
+    for (pause, text) in [
+        (
+            Pause::Committing,
+            "This computer is still finishing the move to Linux box",
+        ),
+        (
+            Pause::CancellingHere,
+            "This computer did not answer the cancel",
+        ),
+    ] {
+        let Ended::Paused { lines, actions, .. } = ended(&mut sheet, Outcome::Paused(pause)) else {
+            panic!("not paused")
+        };
+        assert!(lines[0].starts_with(text), "{}", lines[0]);
+        assert_eq!(actions, [Action::CancelMove]);
+    }
 }
 
 fn ended(sheet: &mut Sheet, outcome: Outcome) -> Ended {

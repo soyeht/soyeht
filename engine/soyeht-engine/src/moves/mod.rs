@@ -9,6 +9,7 @@
 //! - `check`: `move.check`, the read-only question of the sheet;
 //! - `prepare`: `move.prepare`, the fence, the packing and the tick that carries them on;
 //! - `artifacts`: what is packed, split into parts and hashed, and read back by `move.part.get`;
+//! - `native`: the harness's own session files, which travel when its adapter says where they are;
 //! - `commit`: `move.commit`, `move.cancel` and the release that lifts the fence;
 //! - `status`: `move.status`, the `moves` section of the snapshot, and the events;
 //! - `guard`: the answers of a fenced pane (contract 26, section 8.1).
@@ -26,11 +27,14 @@ mod arrival;
 mod artifacts;
 mod check;
 mod clean;
+mod clone;
 mod commit;
 mod guard;
 mod manifest;
 mod materialize;
+pub(crate) mod native;
 mod prepare;
+mod push;
 mod put;
 mod receive;
 mod repo_key;
@@ -114,6 +118,7 @@ pub(crate) fn handles(method: &str) -> bool {
             | method::MOVE_MATERIALIZE
             | method::MOVE_START
             | method::MOVE_WORKTREE_CLEAN
+            | method::MOVE_PUSH
             | method::MOVE_COMMIT
             | method::MOVE_CANCEL
             | method::MOVE_STATUS
@@ -124,6 +129,7 @@ pub(crate) fn handles(method: &str) -> bool {
 /// the moves nobody carries on.
 pub(crate) fn advance(core: &mut Core) -> Result<()> {
     prepare::advance(core)?;
+    native::settle::settle(core)?;
     stage::expire(core)
 }
 
@@ -142,6 +148,7 @@ pub(crate) fn request(
         method::MOVE_MATERIALIZE => materialize::materialize(core, connection, params),
         method::MOVE_START => start::start(core, connection, params),
         method::MOVE_WORKTREE_CLEAN => clean::worktree_clean(core, connection, params),
+        method::MOVE_PUSH => push::push(core, connection, params),
         method::MOVE_PREPARE => prepare::prepare(core, connection, params),
         method::MOVE_PART_GET => artifacts::part_get(core, params),
         method::MOVE_COMMIT => commit::commit(core, connection, params),

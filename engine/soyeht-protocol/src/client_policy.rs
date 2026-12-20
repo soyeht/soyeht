@@ -228,6 +228,7 @@ pub const MOVE_BUTTON: &str = "Move";
 pub const MOVE_PROGRESS_STOPPING: &str = "Stopping the agent";
 pub const MOVE_PROGRESS_PACKING: &str = "Packing the work";
 pub const MOVE_PROGRESS_SENDING: &str = "Sending {done} of {total}";
+pub const MOVE_PROGRESS_CLONING: &str = "Cloning the project on {machine}";
 pub const MOVE_PROGRESS_UNPACKING: &str = "Setting it up on {machine}";
 pub const MOVE_PROGRESS_STARTING: &str = "Starting the agent";
 pub const MOVE_DONE: &str = "Moved to {machine}.";
@@ -262,7 +263,15 @@ pub const MOVE_PAUSED_CANNOT_FINISH: &str =
     "This move cannot be finished from here. You can cancel it.";
 pub const MOVE_PAUSED_CANCELLING: &str =
     "{machine} did not answer the cancel, so the move is not undone there yet.";
+pub const MOVE_PAUSED_CANCELLING_HERE: &str =
+    "This computer did not answer the cancel, so the move is not undone here yet.";
+pub const MOVE_PAUSED_COMMITTING: &str =
+    "This computer is still finishing the move to {machine}. Cancel the move again in a moment.";
+pub const MOVE_WAITING_SOURCE: &str = "Waiting for this computer to finish the move.";
+pub const MOVE_WAITING_TARGET: &str = "Waiting for {machine} to finish.";
 pub const MOVE_UNREACHABLE: &str = "{machine} is not answering. Soyeht keeps trying.";
+pub const MOVE_CLONE_IT: &str = "Clone it there";
+pub const MOVE_PUSH_IT: &str = "Push the branch";
 pub const MOVE_REFUSAL_ENGINE_TOO_OLD: &str =
     "{machine} runs a version of Soyeht that can't receive a session. Update it there.";
 pub const MOVE_REFUSAL_REPOSITORY_NOT_FOUND: &str =
@@ -309,6 +318,8 @@ pub const MOVE_REFUSAL_CHANGED_SINCE_PREPARE: &str =
     "Files changed while the session was moving, so it stayed here. Try again.";
 pub const MOVE_REFUSAL_ALREADY_MOVING: &str = "This session is already being moved.";
 pub const MOVE_REFUSAL_ALREADY_MOVED: &str = "This session already moved to {machine}.";
+pub const MOVE_REFUSAL_PUSH_FAILED: &str = "The branch could not be pushed. Check that this computer can reach the origin with its own access, and that origin has not moved the branch elsewhere, then try again.";
+pub const MOVE_REFUSAL_CLONE_FAILED: &str = "{machine} couldn't clone the project. Check that it can reach the origin with its own access, then move.";
 pub const MOVE_REFUSAL_LEASE_RUNNING: &str = "It is too soon to release this session by force: {machine} may still be starting it. Try again in a few minutes.";
 pub const MOVE_REFUSAL_OTHER: &str = "This session can't be moved right now.";
 pub const MOVE_WARNING_FOLDER_SHARED: &str =
@@ -451,6 +462,7 @@ pub const MOVE_PARTS_IN_FLIGHT: u64 = 2;
 pub const MOVE_PART_RETRIES: u64 = 3;
 pub const MOVE_PROGRESS_MS: u64 = 250;
 pub const MOVE_FORCE_RELEASE_AFTER_MS: u64 = 120000;
+pub const MOVE_COMMIT_WAIT_MS: u64 = 30000;
 /// Image types that claude-agent-acp and codex-acp forward as model input and that both
 /// providers accept; any other image is linked.
 pub const INLINE_IMAGE_TYPES: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/webp"];

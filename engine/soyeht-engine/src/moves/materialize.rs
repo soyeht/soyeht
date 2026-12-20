@@ -34,12 +34,12 @@ use soyeht_store::moves::{self, MoveRow};
 use soyeht_vcs::carry::{self, BranchPlan};
 use std::{
     fs::File,
-    io::{self, Read as _},
+    io,
     path::{Path, PathBuf},
     sync::Arc,
 };
 
-fn work_key(move_id: &str, step: &str) -> String {
+pub(super) fn work_key(move_id: &str, step: &str) -> String {
     format!("move-materialize:{move_id}:{step}")
 }
 
@@ -73,23 +73,34 @@ pub(super) fn materialize(core: &mut Core, connection: &str, params: &Value) -> 
         }
         _ => return Err(errors::not_found("Move not found")),
     }
-    let workspace = model::workspace(
-        &core.store,
-        &errors::required(row.workspace_id.clone(), "The move has no workspace")?,
-    )?;
-    // A day can pass between the sheet and this call: the trust of the folder is read again.
-    let folder = project_trust::project_trust(&core.store, &workspace.path)?;
-    if folder != ProjectTrust::Trusted {
-        return Err(refused_by_target(
-            MoveRefusal::FolderNotTrusted,
-            "The folder is not trusted here",
-        ));
-    }
-    // The answer is a parameter and only a person's: the role of the request decides.
-    let trust =
-        request.trust_worktree == Some(true) && core.authorize_project_trust(connection).is_ok();
+    // A project this machine has: its folder must be trusted, read again, for a day can pass
+    // between the sheet and this call. One it does not have is cloned first, and the person's
+    // answer is what trusts it.
+    let (repository, trust) = match row.workspace_id.clone() {
+        Some(workspace_id) => {
+            let workspace = model::workspace(&core.store, &workspace_id)?;
+            let folder = project_trust::project_trust(&core.store, &workspace.path)?;
+            if folder != ProjectTrust::Trusted {
+                return Err(refused_by_target(
+                    MoveRefusal::FolderNotTrusted,
+                    "The folder is not trusted here",
+                ));
+            }
+            // The answer is a parameter and only a person's: the role of the request decides.
+            let trust = super::clone::decided(core, connection, request.trust_worktree);
+            (Some(PathBuf::from(workspace.path)), trust)
+        }
+        None => {
+            if !super::clone::decided(core, connection, request.trust_worktree) {
+                return Err(super::clone::refuse_untrusted());
+            }
+            (None, true)
+        }
+    };
     row.state = MoveState::Materializing;
-    row.repository = Some(workspace.path.clone());
+    row.repository = repository
+        .as_ref()
+        .map(|folder| folder.to_string_lossy().into_owned());
     row.updated_unix = core.now_unix();
     let result = model::to_value(&MoveStateResult {
         state: MoveState::Materializing,
@@ -102,7 +113,10 @@ pub(super) fn materialize(core: &mut Core, connection: &str, params: &Value) -> 
         result.clone(),
         vec![event],
     )?;
-    begin(core, &row, PathBuf::from(workspace.path), trust)?;
+    match repository {
+        Some(folder) => begin(core, &row, folder, trust)?,
+        None => super::clone::begin(core, &row, trust)?,
+    }
     Ok(Outcome::Reply(result))
 }
 
@@ -123,7 +137,12 @@ struct Planned {
     document: Document,
 }
 
-fn begin(core: &mut Core, row: &MoveRow, repository: PathBuf, trust: bool) -> Result<()> {
+pub(super) fn begin(
+    core: &mut Core,
+    row: &MoveRow,
+    repository: PathBuf,
+    trust: bool,
+) -> Result<()> {
     let job = Arc::new(Job {
         data: core.directory.clone(),
         move_id: row.move_id.clone(),
@@ -230,7 +249,7 @@ fn write(
 /// The row of a move that is still materializing. A move that is not was ended meanwhile, and
 /// that end removed what the steps had recorded (the engine runs one step of a move at a time,
 /// and only the recovery of a stopped engine or the cancel of a finished one ends it).
-fn materializing(core: &Core, move_id: &str) -> Result<Option<MoveRow>> {
+pub(super) fn materializing(core: &Core, move_id: &str) -> Result<Option<MoveRow>> {
     Ok(moves::get(&core.store, move_id)
         .map_err(errors::storage)?
         .filter(|row| row.state == MoveState::Materializing))
@@ -246,7 +265,7 @@ fn record(core: &mut Core, row: &mut MoveRow, step: &str) -> Result<()> {
 }
 
 /// Ends the move with the reason `error` gives. What the steps made is removed from the row.
-fn fail(core: &mut Core, row: MoveRow, error: &errors::Error) -> Result<()> {
+pub(super) fn fail(core: &mut Core, row: MoveRow, error: &errors::Error) -> Result<()> {
     soyeht_platform::log::failure("engine.move_materialize_failed", error);
     stage::cancel_row(core, row, &reason_of(error), None).map(drop)
 }
@@ -370,12 +389,7 @@ fn document(folder: &Path, manifest: &MoveManifest) -> Result<Document> {
         .iter()
         .find(|artifact| artifact.kind == MoveArtifactKind::Transcript)
         .ok_or_else(|| errors::invalid("The move has no transcript"))?;
-    let mut bytes = Vec::new();
-    for index in 0..artifact.parts {
-        let part = stage::part_path(folder, &artifact.kind, index);
-        let mut file = File::open(part).map_err(errors::io)?;
-        file.read_to_end(&mut bytes).map_err(errors::io)?;
-    }
+    let bytes = stage::read_whole(folder, artifact)?;
     Document::parse(&bytes)
 }
 

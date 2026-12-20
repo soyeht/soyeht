@@ -93,10 +93,23 @@ fn info(row: &MoveRow, with_manifest: bool) -> MoveInfo {
         reason: row.reason.clone(),
         commit_seq: row.commit_seq.map(|seq| seq.to_string()),
         branch: row.branch.clone(),
-        // Every session this engine starts for a move continues from the package: no harness
-        // declares how its own session files are placed yet (contract 26, section 6.2).
-        continuation: (row.side == MoveSide::Target && row.state == MoveState::Started)
-            .then_some(MoveContinuation::Package),
+        // The session continues with the harness's own memory when the source sent its files
+        // and the target placed them: the move has no reason for the package (section 6.2).
+        continuation: (row.side == MoveSide::Target && row.state == MoveState::Started).then(
+            || {
+                let carried = row.manifest.as_ref().is_some_and(|manifest| {
+                    manifest
+                        .artifacts
+                        .iter()
+                        .any(|artifact| artifact.kind == soyeht_protocol::MoveArtifactKind::Native)
+                });
+                if carried && row.reason.is_none() {
+                    MoveContinuation::Native
+                } else {
+                    MoveContinuation::Package
+                }
+            },
+        ),
         manifest: row
             .manifest
             .clone()
