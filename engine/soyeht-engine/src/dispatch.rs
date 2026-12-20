@@ -6,6 +6,7 @@ use crate::{
     moves,
     outbox::Outbox,
     pane_binding::{Bound, identify, require_current},
+    project_folder, rendered_view,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
@@ -428,7 +429,7 @@ impl Core {
             method::PANE_EXPERIMENT_EXPORT => self.export_experiment(connection, params)?,
             method::PANE_EXPERIMENT_HOOK => return self.pane_experiment_hook(connection, params),
             method::PANE_INPUT => return self.pane_input(connection, params),
-            method::PANE_VIEW_READ => return crate::rendered_view::read(self, params),
+            method::PANE_VIEW_READ => return rendered_view::read(self, params),
             method::PANE_HARNESS_SWITCH => self.agent_harness_switch(connection, params)?,
             method::PANE_ROLE_SET => self.pane_role_set(connection, params)?,
             method::PANE_AUTH_START | method::PANE_AUTH_CANCEL | method::PANE_AUTH_LOGOUT => {
@@ -477,9 +478,7 @@ impl Core {
             method::WRITING_SECTION_LIST => return self.writing_section_list(params),
             method::FILE_SEARCH => return self.file_search(connection, params),
             method::PROJECT_TREE_WATCH => return self.project_tree_watch(connection, params),
-            method::PROJECT_FOLDER_CREATE => {
-                crate::project_folder::create(self, connection, params)?
-            }
+            method::PROJECT_FOLDER_CREATE => project_folder::create(self, connection, params)?,
             method::PROJECT_ENTRY_RENAME | method::PROJECT_ENTRY_DELETE => {
                 return self.project_entry_request(connection, method, params, None);
             }
