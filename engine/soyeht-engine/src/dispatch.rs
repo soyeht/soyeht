@@ -3,9 +3,10 @@ use crate::{
     core::Core,
     errors::{self, Result},
     model::{self, Connected},
+    moves,
     outbox::Outbox,
     pane_binding::{Bound, identify, require_current},
-    ports::StorePort,
+    project_folder, rendered_view,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
@@ -331,7 +332,10 @@ impl Core {
             // A terminal pane's binding speaks for the process it was made for, and for
             // messaging only (ADR 0165); the task and web families stay with the agent panes.
             require_current(&self.panes, bound)?;
-            if !matches!(method, method::AGENT_LIST | method::AGENT_MESSAGE) {
+            if !matches!(
+                method,
+                method::AGENT_LIST | method::AGENT_MESSAGE | method::PANE_VIEW_BIND
+            ) {
                 return Err(errors::forbidden_role(
                     "Agent binding method is not allowed",
                 ));
@@ -343,8 +347,12 @@ impl Core {
             && !method_family::WEB.contains(&method)
             && !matches!(
                 method,
-                method::AGENT_LIST | method::AGENT_MESSAGE | method::AGENT_REPORT_PROBLEM
+                method::AGENT_LIST
+                    | method::AGENT_MESSAGE
+                    | method::AGENT_REPORT_PROBLEM
             )
+            // The harness of a terminal pane tells which session it is (contract 28).
+            && !(method == method::PANE_VIEW_BIND && client.terminal_instance.is_some())
             && !matches!(
                 method,
                 method::WRITING_STRUCTURE | method::WRITING_VARIANT_ADD
@@ -428,6 +436,8 @@ impl Core {
             method::PANE_EXPERIMENT_EXPORT => self.export_experiment(connection, params)?,
             method::PANE_EXPERIMENT_HOOK => return self.pane_experiment_hook(connection, params),
             method::PANE_INPUT => return self.pane_input(connection, params),
+            method::PANE_VIEW_READ => return rendered_view::read(self, params),
+            method::PANE_VIEW_BIND => rendered_view::bind(self, connection, params)?,
             method::PANE_HARNESS_SWITCH => self.agent_harness_switch(connection, params)?,
             method::PANE_ROLE_SET => self.pane_role_set(connection, params)?,
             method::PANE_AUTH_START | method::PANE_AUTH_CANCEL | method::PANE_AUTH_LOGOUT => {
@@ -476,9 +486,7 @@ impl Core {
             method::WRITING_SECTION_LIST => return self.writing_section_list(params),
             method::FILE_SEARCH => return self.file_search(connection, params),
             method::PROJECT_TREE_WATCH => return self.project_tree_watch(connection, params),
-            method::PROJECT_FOLDER_CREATE => {
-                crate::project_folder::create(self, connection, params)?
-            }
+            method::PROJECT_FOLDER_CREATE => project_folder::create(self, connection, params)?,
             method::PROJECT_ENTRY_RENAME | method::PROJECT_ENTRY_DELETE => {
                 return self.project_entry_request(connection, method, params, None);
             }
@@ -503,11 +511,11 @@ impl Core {
             method::PANE_STREAM_SUBSCRIBE | method::PANE_STREAM_UNSUBSCRIBE => {
                 return self.stream_request(connection, request_id, method, params);
             }
-            method::ENGINE_STATUS => {
-                self.host.in_status(json!({"version":env!("CARGO_PKG_VERSION"),"generation":self.generation,"ptyd":{"connected":self.ptyd.is_some(),"version":soyeht_ptyd::wire::VERSION,"generation":self.ptyd.as_ref().map_or(0,|p|p.supervisor_generation())},"db":{"id":self.store.db_id,"schemaVersion":soyeht_store::database::SCHEMA_VERSION},"reachability":self.host.reachability()}))
-            }
+            method::ENGINE_STATUS => self.engine_status(),
             method::SETTINGS_GET => self.setting_get(params)?,
-            method::SETTINGS_SET => self.setting_set(connection, params)?,
+            m if moves::handles(m) => return moves::request(self, connection, m, params),
+            method::SETTINGS_SET => return self.setting_set(connection, params),
+            method::POWER_STATUS => crate::keep_awake::status(self)?,
             method::DEVICE_LIST => json!({"items":self.snapshot_section("devices")?}),
             method if crate::pairing::handles_device_method(method) => {
                 self.device_request(connection, method, params)?
@@ -521,28 +529,6 @@ impl Core {
             return self.native_rpc_result(connection, request_id, method, params, result);
         }
         Ok(Outcome::Reply(result))
-    }
-
-    fn setting_get(&self, params: &Value) -> Result<Value> {
-        let key = errors::param_str(params, "key")?;
-        Ok(json!({"key":params["key"],"value":self.setting(key)?}))
-    }
-
-    fn permission_answer(
-        &mut self,
-        connection: &str,
-        method: &str,
-        params: &Value,
-    ) -> Result<Value> {
-        let request_id = errors::param_str(params, "requestId")?;
-        if StorePort::web_permission_request(&self.store, request_id)
-            .map_err(errors::storage)?
-            .is_some()
-        {
-            self.web_permission_answer(connection, params)
-        } else {
-            self.agent_answer(connection, method, params)
-        }
     }
 
     fn snapshot_section(&mut self, section: &str) -> Result<Value> {
@@ -606,6 +592,9 @@ impl Core {
                 params,
             });
         }
+        if method == method::MOVE_PART_PUT {
+            return moves::part_put(self, connection, &params, attachments.move_part);
+        }
         if crate::avatars::handles(method) {
             return crate::avatars::avatar_request(
                 self,
@@ -642,6 +631,7 @@ impl Core {
         sections.push(("capabilities".into(), json!(self.capabilities())));
         sections.push(("writing".into(), self.writing_snapshot()?));
         sections.push(("trust".into(), self.project_trust_snapshot()?));
+        sections.push(("moves".into(), moves::snapshot(self)?));
         let streams:Vec<_>=self.panes.values().filter(|p|!p.stored.closed && p.stored.pane.mode == soyeht_protocol::PaneMode::Terminal).map(|p|json!({"paneId":p.stored.pane.pane_id,"streamId":p.stored.pane.stream_id,"generation":p.stored.pane.generation,"firstRetainedOffset":p.screen.first_offset().to_string(),"nextOffset":p.screen.next_offset().to_string(),"binaryPaneRef":0})).collect();
         sections.push(("streams".into(), json!(streams)));
         let snapshot_id = Uuid::new_v4().to_string();

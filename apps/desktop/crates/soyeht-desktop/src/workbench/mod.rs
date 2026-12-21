@@ -5,6 +5,7 @@
 use crate::{
     alerts::Alerts,
     destination::Destination,
+    inbox_flow::Inbox,
     open_menu::OpenMenu,
     pairing_ui::PairingUi,
     pane_ui::{PaneUis, ProjectPanels},
@@ -40,11 +41,14 @@ mod text_input;
 mod web;
 pub(crate) use pane_keys::{
     ClosePane, FocusDown, FocusLeft, FocusNext, FocusPrevious, FocusRight, FocusUp, OpenNewPane,
-    SplitDown, SplitRight, bindings as pane_key_bindings, handlers as pane_key_handlers,
+    SplitDown, SplitRight, ZoomPane, bindings as pane_key_bindings, handlers as pane_key_handlers,
 };
 pub(crate) use text_input::input_surface;
 
-actions!(soyeht, [Quit, NewTerminal, Paste, CopySelection]);
+actions!(
+    soyeht,
+    [Quit, NewTerminal, Paste, CopySelection, ToggleInbox]
+);
 
 /// Engine events applied per frame at most, so a burst of output cannot starve painting.
 const EVENTS_PER_BATCH: usize = 256;
@@ -66,6 +70,8 @@ pub struct Workbench {
     pub(crate) menus: OpenMenu,
     /// What the open harness switch popover has chosen so far.
     pub(crate) switch: Option<SwitchDraft>,
+    /// What the open needs-you picker holds: its search, its filter and its choice.
+    pub(crate) inbox: Option<Inbox>,
     /// The size of the window as the last frame saw it, for popovers that fit inside it.
     pub(crate) window: WindowSize,
     /// Which Preferences panel is open and what is half done in it.
@@ -156,6 +162,10 @@ impl Workbench {
                     if this.state.shown_turn_running() {
                         cx.notify();
                     }
+                    // A message between agents leaves the headers at the beat after it ends.
+                    if this.state.settle_message_flows() {
+                        cx.notify();
+                    }
                 });
                 if repaint.is_err() {
                     break;
@@ -181,6 +191,7 @@ impl Workbench {
             rail_open: true,
             menus: OpenMenu::default(),
             switch: None,
+            inbox: None,
             window: WindowSize::default(),
             prefs: Prefs::default(),
             panes: PaneUis::default(),

@@ -4,10 +4,13 @@ use crate::{
     core::Core,
     errors::{self, Result},
     model::{self, RunningPane, StoredPane},
+    ports::StorePort,
     screen::Screen,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
+use soyeht_platform::log;
 use std::path::Path;
+use uuid::Uuid;
 
 /// The screen of a pane read from the database. Nobody reads the output of a closed pane, so its
 /// segment files are not opened.
@@ -22,6 +25,50 @@ fn restored_screen(directory: &Path, stored: &StoredPane) -> Result<Screen> {
 }
 
 impl Core {
+    pub(crate) fn restore_agent(
+        &mut self,
+        stored: &StoredPane,
+    ) -> Result<crate::agents::state::State> {
+        let pane = &stored.pane.pane_id;
+        let mut state: crate::agents::state::State = self
+            .store
+            .agent_runtime(pane)
+            .map_err(errors::storage)?
+            .ok_or_else(|| errors::internal("Agent pane has no checkpoint"))?;
+        // Older checkpoints encoded sign-in solely in the phase.
+        let repaired_auth =
+            state.phase == crate::agents::state::Phase::NeedsLogin && !state.auth_required;
+        state.auth_required |= repaired_auth;
+        // A pane saved under an older pin of a locked adapter starts the catalogue's now (the
+        // saved package would be started through `npx`, unlocked), and saves it.
+        let moved = crate::agents::launch_refresh::refreshed_launch(&self.directory, &state.launch);
+        let refreshed = moved.is_some();
+        if let Some(launch) = moved {
+            log::event("engine.agent_launch_refreshed", &[("harness", &launch.id)]);
+            state.launch = launch;
+        }
+        if state.ensure_binding()? || repaired_auth || refreshed {
+            StorePort::mutate(
+                &mut self.store,
+                "engine-agent",
+                &Uuid::new_v4().to_string(),
+                "agent.binding.repair",
+                |change| {
+                    soyeht_store::agents::save_runtime(
+                        change,
+                        pane,
+                        stored.pane.generation,
+                        &state,
+                    )?;
+                    Ok((json!({}), Vec::new()))
+                },
+            )
+            .map_err(errors::storage)?;
+        }
+        state.restore_queue(self.store.agent_queue(pane).map_err(errors::storage)?);
+        Ok(state)
+    }
+
     pub(crate) fn restore_panes(&mut self, directory: &Path) -> Result<()> {
         for stored in model::panes(&self.store)? {
             if stored.pane.mode == soyeht_protocol::PaneMode::Agent {

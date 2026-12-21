@@ -13,7 +13,7 @@ use crate::{
 use ed25519_dalek::SigningKey;
 use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
-use soyeht_protocol::{ErrorKind, frame::Frame};
+use soyeht_protocol::{ErrorKind, Role, frame::Frame};
 use std::{net::IpAddr, sync::Arc, time::Duration};
 
 pub(super) struct Mode(Approval, Arc<FixturePeers>);

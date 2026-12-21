@@ -31,6 +31,7 @@ pub mod kind {
     pub const NEW_AGENT_REFUSED: &str = "new_agent_refused";
     pub const PERMISSION_UNREADABLE: &str = "permission_unreadable";
     pub const PROJECT_TRUST_NOT_SAVED: &str = "project_trust_not_saved";
+    pub const PROJECT_TRUST_REFUSED: &str = "project_trust_refused";
     pub const QUESTION_UNREADABLE: &str = "question_unreadable";
     pub const REQUEST_FAILED: &str = "request_failed";
     pub const SUPERVISOR_LOST: &str = "supervisor_lost";

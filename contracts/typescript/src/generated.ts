@@ -593,6 +593,76 @@ export interface SettingsSetResult {
   "value": JsonValue;
 }
 
+export interface PowerStatusParams {
+
+}
+
+export type PowerState = "off" | "held" | "paused" | "unsupported" | "failed" | (string & {});
+
+export type PowerPauseReason = "battery_floor" | "battery_only" | (string & {});
+
+export interface PowerStatus {
+  "keepAwake": boolean;
+  "state": PowerState;
+  "pausedReason"?: PowerPauseReason;
+  "lidCovered": boolean;
+  "batteryPercent"?: number;
+}
+
+export type RenderedViewState = "unbound" | "pending" | "live" | "unreadable" | (string & {});
+
+export type RenderedItemKind = "user_message" | "assistant_text" | "tool_call" | "permission_request" | "turn_end" | (string & {});
+
+export interface RenderedItem {
+  "localId": Id;
+  "seq": Decimal;
+  "order": Decimal;
+  "kind": RenderedItemKind;
+  "at"?: string;
+  "text"?: string;
+  "truncated"?: boolean;
+  "tool"?: ToolCall;
+  "options"?: Array<PermissionOption>;
+  "stopReason"?: TurnStopReason;
+}
+
+export interface PaneViewReadParams {
+  "paneId": Id;
+  "afterSeq"?: Decimal;
+  "epoch"?: string;
+  "limit"?: number;
+}
+
+export interface PaneViewBindParams {
+  "harness": string;
+  "sessionId": string;
+  "transcriptPath"?: string;
+}
+
+export interface PaneViewBindResult {
+  "paneId": Id;
+  "harness": string;
+}
+
+export interface PaneViewPage {
+  "paneId": Id;
+  "harness"?: string;
+  "state": RenderedViewState;
+  "items": Array<RenderedItem>;
+  "epoch": string;
+  "lastSeq": Decimal;
+  "hasMore": boolean;
+  "earlier": boolean;
+  "reset": boolean;
+  "ignoredRecords": number;
+}
+
+export interface PaneViewChangedEvent {
+  "paneId": Id;
+  "state": RenderedViewState;
+  "lastSeq": Decimal;
+}
+
 export interface AuthChallengeEvent {
   "nonce": ByteString;
   "engineId": Id;
@@ -1548,6 +1618,8 @@ export interface PaneQueuedEvent {
   "n": number;
   "promptIds": Array<Id>;
   "draft": boolean;
+  "agentMessage"?: AgentMessageSource;
+  "paneName"?: string;
 }
 
 export interface PanePermissionRequestedEvent {
@@ -3952,13 +4024,13 @@ export type MoveState = "preparing" | "prepared" | "committing" | "committed" | 
 
 export type MoveSide = "source" | "target";
 
-export type MoveRefusal = "engine_too_old" | "repository_not_found" | "no_origin" | "base_missing" | "harness_not_installed" | "harness_needs_login" | "folder_not_trusted" | "no_space" | "unsafe_path" | "too_many_moves" | "not_an_agent_pane" | "no_repository" | "detached_head" | "no_commits" | "git_busy" | "conflicts" | "nested_repository" | "submodule_unpushed" | "lfs_unpushed" | "too_large" | "turn_running" | "owns_task" | "has_helpers" | "changed_since_prepare" | "already_moving" | "already_moved" | "lease_running" | (string & {});
+export type MoveRefusal = "engine_too_old" | "repository_not_found" | "no_origin" | "base_missing" | "harness_not_installed" | "harness_needs_login" | "folder_not_trusted" | "no_space" | "unsafe_path" | "too_many_moves" | "not_an_agent_pane" | "no_repository" | "detached_head" | "no_commits" | "git_busy" | "conflicts" | "nested_repository" | "submodule_unpushed" | "lfs_unpushed" | "too_large" | "turn_running" | "owns_task" | "has_helpers" | "changed_since_prepare" | "already_moving" | "already_moved" | "lease_running" | "clone_failed" | "push_failed" | (string & {});
 
 export type MoveWarningKind = "folder_shared" | "model_not_offered" | "effort_not_offered" | "mode_not_carried" | "worktree_untrusted" | "branch_in_use" | "lfs_pointers" | (string & {});
 
 export type MoveArtifactKind = "git" | "transcript" | "native" | (string & {});
 
-export type MovePhase = "stopping" | "packing" | "sending" | "unpacking" | "starting" | (string & {});
+export type MovePhase = "stopping" | "packing" | "sending" | "cloning" | "unpacking" | "starting" | (string & {});
 
 export type MoveContinuation = "native" | "package" | (string & {});
 
@@ -4016,6 +4088,7 @@ export interface MoveWorkspace {
   "trust": ProjectTrust;
   "harness": HarnessSetupState;
   "origin"?: string;
+  "arrivesOn"?: string;
 }
 
 export interface MoveArtifact {
@@ -4073,12 +4146,14 @@ export interface MoveInfo {
   "commitSeq"?: Decimal;
   "branch"?: string;
   "continuation"?: MoveContinuation;
+  "manifest"?: MoveManifest;
 }
 
 export interface PaneMove {
   "moveId": Id;
   "state": MoveState;
   "peer": MovePeer;
+  "at"?: string;
 }
 
 export interface MoveCheckParams {
@@ -4097,6 +4172,10 @@ export interface MoveTargetCheckParams {
   "origin": string;
   "harness": Id;
   "estimatedBytes": Decimal;
+  "branch"?: string;
+  "head"?: string;
+  "moveId"?: Id;
+  "sourceEngineId"?: Id;
 }
 
 export interface MoveTargetCheckResult {
@@ -4104,6 +4183,8 @@ export interface MoveTargetCheckResult {
   "refusals": Array<MoveFinding>;
   "workspaces": Array<MoveWorkspace>;
   "otherOrigins": Array<MoveWorkspace>;
+  "moveBack"?: boolean;
+  "cloneable"?: boolean;
 }
 
 export interface MovePrepareParams {
@@ -4129,7 +4210,8 @@ export interface MoveReceiveParams {
   "moveId": Id;
   "manifest": MoveManifest;
   "peer": MovePeer;
-  "workspaceId": Id;
+  "workspaceId"?: Id;
+  "clone"?: boolean;
   "confirmSameRepository"?: boolean;
   "idempotencyKey": Id;
 }
@@ -4180,6 +4262,16 @@ export interface MoveCancelParams {
   "targetCancelled"?: boolean;
   "force"?: boolean;
   "idempotencyKey": Id;
+}
+
+export interface MovePushParams {
+  "paneId": Id;
+  "idempotencyKey": Id;
+}
+
+export interface MovePushResult {
+  "branch": string;
+  "head": string;
 }
 
 export interface MoveWorktreeCleanParams {
@@ -4263,7 +4355,10 @@ export interface Methods {
   "engine.readiness": { params: EngineReadinessParams; result: EngineReadinessResult };
   "settings.get": { params: SettingsGetParams; result: SettingsGetResult };
   "settings.set": { params: SettingsSetParams; result: SettingsSetResult };
+  "power.status": { params: PowerStatusParams; result: PowerStatus };
   "pane.prompt": { params: PanePromptParams; result: PanePromptResult };
+  "pane.view.read": { params: PaneViewReadParams; result: PaneViewPage };
+  "pane.view.bind": { params: PaneViewBindParams; result: PaneViewBindResult };
   "agent.list": { params: AgentListParams; result: AgentListResult };
   "agent.message": { params: AgentMessageParams; result: AgentMessageResult };
   "agent.report_problem": { params: AgentReportProblemParams; result: AgentReportProblemResult };
@@ -4403,6 +4498,7 @@ export interface Methods {
   "move.commit": { params: MoveCommitParams; result: MoveStateResult };
   "move.start": { params: MoveStartParams; result: MoveStateResult };
   "move.cancel": { params: MoveCancelParams; result: MoveStateResult };
+  "move.push": { params: MovePushParams; result: MovePushResult };
   "move.worktree.clean": { params: MoveWorktreeCleanParams; result: MoveWorktreeCleanResult };
   "move.status": { params: MoveStatusParams; result: MoveStatusResult };
   "avatar.frames.generate": { params: AvatarFramesGenerateParams; result: AvatarBuildResult };
@@ -4434,6 +4530,7 @@ export interface Events {
   "ptyd.lost": PtydLostEvent;
   "pane.updated": PaneUpdatedEvent;
   "settings.changed": SettingsChangedEvent;
+  "power.changed": PowerStatus;
   "project.trust_changed": ProjectTrustChangedEvent;
   "pane.session_started": PaneSessionStartedEvent;
   "pane.turn_ended": PaneTurnEndedEvent;
@@ -4452,6 +4549,7 @@ export interface Events {
   "pane.needs_login": PaneNeedsLoginEvent;
   "pane.auth_finished": PaneAuthFinishedEvent;
   "pane.update": PaneUpdateEvent;
+  "pane.view.changed": PaneViewChangedEvent;
   "pane.commands_changed": PaneCommandsChangedEvent;
   "skills.changed": SkillsChangedEvent;
   "attention.changed": AttentionChangedEvent;
@@ -4524,6 +4622,7 @@ export const eventRegistry = {
   "ptyd.lost": { paramsType: "PtydLostEvent", durable: true },
   "pane.updated": { paramsType: "PaneUpdatedEvent", durable: true },
   "settings.changed": { paramsType: "SettingsChangedEvent", durable: true },
+  "power.changed": { paramsType: "PowerStatus", durable: false },
   "project.trust_changed": { paramsType: "ProjectTrustChangedEvent", durable: true },
   "pane.session_started": { paramsType: "PaneSessionStartedEvent", durable: true },
   "pane.turn_ended": { paramsType: "PaneTurnEndedEvent", durable: true },
@@ -4542,6 +4641,7 @@ export const eventRegistry = {
   "pane.needs_login": { paramsType: "PaneNeedsLoginEvent", durable: true },
   "pane.auth_finished": { paramsType: "PaneAuthFinishedEvent", durable: true },
   "pane.update": { paramsType: "PaneUpdateEvent", durable: true },
+  "pane.view.changed": { paramsType: "PaneViewChangedEvent", durable: false },
   "pane.commands_changed": { paramsType: "PaneCommandsChangedEvent", durable: true },
   "skills.changed": { paramsType: "SkillsChangedEvent", durable: false },
   "attention.changed": { paramsType: "AttentionChangedEvent", durable: true },

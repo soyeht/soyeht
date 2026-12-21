@@ -2,7 +2,7 @@
 //! raised; then, grouped at the bottom, the usage rings with their percentages above settings.
 
 use super::{
-    ui::{column, hint, icon, id, waiting_badge, working_dot},
+    ui::{column, corner_badge, hint, icon, id, working_dot},
     usage_ring,
 };
 use crate::{
@@ -112,13 +112,7 @@ impl Workbench {
                 },
             ))
             .when(waiting > 0, |button| {
-                button.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .right_0()
-                        .child(waiting_badge(waiting, palette)),
-                )
+                button.child(corner_badge(waiting, palette))
             })
             .when(waiting == 0 && working, |button| {
                 button.child(corner_dot(palette))

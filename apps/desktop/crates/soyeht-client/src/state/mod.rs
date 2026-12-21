@@ -67,6 +67,8 @@ pub struct State {
     screens: HashMap<String, TerminalScreen>,
     gaps: HashSet<String>,
     pub(crate) agents: HashMap<String, AgentView>,
+    /// The message each pane sent or received a moment ago, for its header.
+    pub(crate) message_flows: crate::message_flow::MessageFlows,
     /// The question an agent put to the person about a web pane (may it use the signed-in
     /// session of this site?), by pane: a web pane has no agent view to hold it.
     pub(crate) web_permissions: HashMap<String, soyeht_protocol::PermissionRequest>,
@@ -105,6 +107,8 @@ pub struct State {
     trust: Trusts,
     /// The pairing sheet, the requests that come in on its window and the paired devices.
     pub pairing: Pairing,
+    /// The moves of this engine's sessions that are not final, and the phase of the one that runs.
+    pub(crate) moves: moves::Moves,
     pub(crate) expected: Vec<Expected>,
     /// The arrangement a divider is being dragged to, shown in place of the stored one.
     pub(crate) layout_draft: Option<layout_draft::LayoutDraft>,
@@ -138,6 +142,7 @@ impl Default for State {
             screens: HashMap::new(),
             gaps: HashSet::new(),
             agents: HashMap::new(),
+            message_flows: crate::message_flow::MessageFlows::default(),
             web_permissions: HashMap::new(),
             loops: HashMap::new(),
             tasks: Vec::new(),
@@ -159,6 +164,7 @@ impl Default for State {
             writings: Writings::default(),
             trust: Trusts::default(),
             pairing: Pairing::default(),
+            moves: moves::Moves::default(),
             expected: Vec::new(),
             layout_draft: None,
             confirmed_layouts: HashMap::new(),
@@ -416,7 +422,7 @@ impl State {
                 Vec::new()
             }
             Event::Avatar(event) => self.avatar_event(event),
-            event @ (Event::ProjectTrust { .. } | Event::ProjectTrustFailed) => {
+            event @ (Event::ProjectTrust { .. } | Event::ProjectTrustFailed { .. }) => {
                 self.trust_event(event)
             }
         }
@@ -473,6 +479,7 @@ impl State {
         ));
         effects.extend(self.adopt_slash_sources());
         self.adopt_loops(&snapshot.loops);
+        self.adopt_moves(snapshot.moves);
         self.adopt_tasks(&snapshot.tasks, &snapshot.attention);
         effects.extend(self.editors.adopt(snapshot.files, &self.panes));
         self.writings.adopt(snapshot.writing);
@@ -597,6 +604,14 @@ impl State {
                 self.change_pane_state(serde_json::from_value(params)?);
                 Vec::new()
             }
+            EventName::MoveUpdated => {
+                self.move_updated(params)?;
+                Vec::new()
+            }
+            EventName::MoveProgress => {
+                self.move_progress(params)?;
+                Vec::new()
+            }
             EventName::WebNavigated => {
                 self.web_navigated(serde_json::from_value::<WebNavigatedEvent>(params)?);
                 Vec::new()
@@ -635,6 +650,8 @@ mod panes;
 pub use effect::Effect;
 use panes::{is_terminal, screen_for};
 mod layout_draft;
+mod moves;
+pub use moves::{Arrival as MoveArrival, Record as MoveRecord, Unfinished};
 pub mod problem;
 mod trust;
 mod writing;

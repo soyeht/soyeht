@@ -5,14 +5,15 @@
 
 use super::{
     cards::{Role, button},
+    controls::flat_block,
+    form_fields::single_line,
     places::{
-        entry_mark, entry_words, field_line, make_pill, place_card, place_heading, place_page,
-        scrolling_list, well_card,
+        entry_mark, entry_words, make_pill, place_card, place_heading, place_page, scrolling_list,
     },
     prelude::*,
     sheet,
     trust_prompt::sheet_extent,
-    ui::{caption, chrome_text, empty_state, pressable},
+    ui::{caption, empty_state, pressable, ui_text},
 };
 use crate::{
     pairing_ui as ui,
@@ -257,10 +258,10 @@ fn notice_card(
     if added.is_empty() && failure.is_none() {
         return None;
     }
-    let mut card = well_card(palette);
+    let mut card = flat_block(palette);
     if !added.is_empty() {
         card = card
-            .child(chrome_text(FontWeight::BOLD, type_scale::SUBHEADING).child(copy::NOTICE_TITLE));
+            .child(ui_text(FontWeight::SEMIBOLD, type_scale::SUBHEADING).child(copy::NOTICE_TITLE));
         for device in &added {
             let line = copy::added_line(device.added_at.as_deref(), device.node.as_deref());
             card = card.child(entry_words(
@@ -304,7 +305,7 @@ fn revoke_question(
     if asked.is_none() && failure.is_none() {
         return None;
     }
-    let mut card = well_card(palette);
+    let mut card = flat_block(palette);
     if let Some(name) = asked {
         let open_panes = match &panes {
             DevicePanes::Listed(panes) => panes.clone(),
@@ -341,7 +342,7 @@ fn revoke_question(
         ));
         card = card
             .child(
-                chrome_text(FontWeight::BOLD, type_scale::SUBHEADING)
+                ui_text(FontWeight::SEMIBOLD, type_scale::SUBHEADING)
                     .child(format!("{} {name}", copy::REVOKE_QUESTION)),
             )
             .child(caption(palette).child(copy::REVOKE_NOTE));
@@ -413,7 +414,7 @@ pub(super) fn pairing_sheet(
         .children(window_body(wb, &phase, remaining, palette, cx))
         .child(row().justify_end().child(done));
     Some(
-        sheet::centered_layer()
+        sheet::centered_layer(palette)
             .id("pairing-overlay")
             .occlude()
             .child(card)
@@ -431,7 +432,7 @@ fn tailnet_notice(
 ) -> Option<AnyElement> {
     shown.map(|(change, enabled)| {
         let seen = change.name.as_deref().map(copy::tailnet_seen);
-        well_card(palette)
+        flat_block(palette)
             .child(warning(palette, copy::TAILNET_CHANGED))
             .children(seen.map(|seen| caption(palette).child(seen)))
             .child(action(
@@ -540,8 +541,8 @@ fn request_card(
             .child(SharedString::from(code.clone()))
     });
     let mut card =
-        well_card(palette)
-            .child(chrome_text(FontWeight::BOLD, type_scale::SUBHEADING).child(
+        flat_block(palette)
+            .child(ui_text(FontWeight::SEMIBOLD, type_scale::SUBHEADING).child(
                 copy::allow_question(&request.device_name, request.kind.as_ref()),
             ))
             .children(code);
@@ -569,7 +570,7 @@ fn request_card(
         field.update(cx, |field, _| field.style(palette, copy::CODE_PLACEHOLDER));
         card = card
             .child(caption(palette).child(copy::TYPE_THE_CODE))
-            .child(field_line(field, palette));
+            .child(single_line(palette, &field, cx));
     }
     let allow_id = id.clone();
     let buttons = row()

@@ -6,9 +6,10 @@ use super::{
     harness_menu::{Pick, Picker},
     machines::status_dot,
     menus,
+    top_bar_popup::{inbox_button, popup_button, with_body},
     ui::{
-        ChromeBold, HoverFill, OwnPress, Typeface, edge_fades, hidden_ends, hint, icon, id, row,
-        spacer, text_width, top_bar_button, waiting_badge, working_dot,
+        ChromeBold, HoverFill, OwnPress, Typeface, chrome_text, edge_fades, hidden_ends, hint,
+        icon, id, row, spacer, text_width, top_bar_button, waiting_badge, working_dot,
     },
     window_controls,
 };
@@ -17,7 +18,7 @@ use crate::{
     open_menu::Menu,
     rename::RenameTarget,
     shortcuts,
-    theme::{Palette, desktop, glyph, layout, pane_interior, radius, space, type_scale},
+    theme::{Palette, desktop, glyph, layout, radius, space, type_scale},
     workbench::Workbench,
 };
 use gpui::{
@@ -25,7 +26,7 @@ use gpui::{
     ObjectFit, ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage,
     Window, div, img, point, prelude::FluentBuilder, px, rgb,
 };
-use soyeht_client::{Connection, avatar_settings::initial};
+use soyeht_client::{Connection, avatar_settings::initial, safe_defaults::TrustChip};
 use soyeht_protocol::client_policy::PaneShortcut;
 use std::rc::Rc;
 
@@ -74,9 +75,10 @@ impl Workbench {
             .children((!hidden.is_empty()).then(|| self.overflow(&hidden, palette, cx)))
             .children(
                 self.state
-                    .trust_marker()
-                    .map(|note| self.trust_shield(note, palette, cx)),
+                    .trust_chip()
+                    .map(|chip| self.trust_shield(&chip, palette, cx)),
             )
+            .child(inbox_button(self, palette, cx))
             .child(self.new_pane_button(connected, palette, cx))
             .children(reconnecting.then(|| reconnecting_note(palette)))
             .children((!shown.is_empty()).then(|| window_controls::controls(&shown, palette, cx)))
@@ -225,21 +227,38 @@ impl Workbench {
         self.stage.revealed_tab = selected;
     }
 
-    /// While the selected workspace's folder is restricted or undecided: a shield that says what
-    /// that means and asks the question again. The rule is the client state's (`trust_marker`).
+    /// Whether the selected workspace's folder is trusted or restricted, in words, with what that
+    /// means in the tooltip; a click asks the question again. The rule is the client state's
+    /// (`trust_chip`), the Mac's chip says the same.
     fn trust_shield(
         &self,
-        note: &'static str,
+        chip: &TrustChip,
         palette: &'static Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         top_bar_button(radius::PILL, layout::TOP_BAR_CONTROL_HEIGHT)
             .id("trust-marker")
+            .w_auto()
+            .px(px(space::X10))
+            .gap(px(space::X6))
             .cursor_pointer()
             .hover_fill(palette)
-            .tooltip(hint(note, palette))
+            .tooltip(hint(chip.help.clone(), palette))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.reopen_trust_prompt(cx)))
-            .child(icon(Icon::Shield, glyph::TOP_BAR_NEW_PANE, palette.ink))
+            .child(icon(
+                if chip.restricted {
+                    Icon::Shield
+                } else {
+                    Icon::ShieldCheck
+                },
+                glyph::TOP_BAR_NEW_PANE,
+                palette.ink,
+            ))
+            .child(
+                chrome_text(FontWeight::SEMIBOLD, type_scale::SMALL)
+                    .text_color(rgb(palette.ink))
+                    .child(chip.label),
+            )
             .into_any_element()
     }
 
@@ -405,7 +424,7 @@ impl Workbench {
             .map(|(workspace_id, name)| {
                 let picked = workspace_id.clone();
                 menus::on_pick(
-                    menus::item(palette, workspace_id, name.clone(), false),
+                    menus::item(palette, workspace_id, name.clone()),
                     cx,
                     move |this, cx| {
                         this.select_workspace(&picked, cx);
@@ -456,6 +475,12 @@ impl Workbench {
             "Open a terminal, editor or agent pane",
             PaneShortcut::NewPane,
         );
+        let button = popup_button(
+            palette,
+            ("new-pane", Menu::NewPane, Icon::Plus),
+            (connected, open, new_pane_tip),
+            cx,
+        );
         // The agents are in this menu: it grows to what the window has room for.
         with_list(
             palette,
@@ -467,21 +492,7 @@ impl Workbench {
             ),
             rows,
             cx,
-            top_bar_button(radius::PILL, layout::TOP_BAR_CONTROL_HEIGHT)
-                .id("new-pane")
-                .hover_fill(palette)
-                .when(!connected, |button| {
-                    button.opacity(pane_interior::DISABLED_OPACITY)
-                })
-                .when(connected, |button| button.cursor_pointer())
-                // The tooltip of a button whose menu is open stays under the menu's rows: no tooltip then.
-                .when(!open, |button| button.tooltip(hint(new_pane_tip, palette)))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    if connected {
-                        this.toggle_menu(Menu::NewPane, cx);
-                    }
-                }))
-                .child(icon(Icon::Plus, glyph::TOP_BAR_NEW_PANE, palette.ink)),
+            button,
         )
     }
 }
@@ -524,12 +535,12 @@ impl Workbench {
             return Vec::new();
         }
         let folder = menus::on_pick(
-            menus::item(palette, "folder", "Folder\u{2026}", false),
+            menus::item(palette, "folder", "Folder\u{2026}"),
             cx,
             Workbench::choose_folder,
         );
         let start = menus::on_pick(
-            menus::item(palette, "start-agent", "Start with an agent\u{2026}", false),
+            menus::item(palette, "start-agent", "Start with an agent\u{2026}"),
             cx,
             Workbench::open_start,
         );
@@ -555,11 +566,7 @@ impl Workbench {
         let pick: Pick = Rc::new(|this, harness, cx| this.open_pane(Some(harness.to_owned()), cx));
         rows.push(menus::heading(palette, "Open a pane").into_any_element());
         for (id, label, open) in open_pane_entries() {
-            rows.push(menus::on_pick(
-                menus::item(palette, id, label, false),
-                cx,
-                open,
-            ));
+            rows.push(menus::on_pick(menus::item(palette, id, label), cx, open));
         }
         rows.extend(self.harness_rows(Picker::default(), palette, &pick, cx));
         // The avatar of the workspace, from an engine that has avatars: a workspace with none has no
@@ -571,7 +578,6 @@ impl Workbench {
                     palette,
                     "avatar-settings",
                     "Avatar of This Workspace\u{2026}",
-                    false,
                 ),
                 cx,
                 |this, cx| {
@@ -595,26 +601,19 @@ pub(super) fn with_list(
     palette: &'static Palette,
     open: bool,
     anchor: Anchor,
-    (width, max_height): (f32, f32),
+    size: (f32, f32),
     rows: Vec<AnyElement>,
     cx: &mut Context<Workbench>,
     button: impl IntoElement,
 ) -> AnyElement {
-    div()
-        .relative()
-        .flex_none()
-        .child(button)
-        .when(open, |slot| {
-            slot.child(menus::popup_up_to(
-                palette,
-                anchor,
-                (width, layout::TOP_BAR_CONTROL_HEIGHT + space::X6),
-                max_height,
-                menus::list(rows),
-                cx,
-            ))
-        })
-        .into_any_element()
+    with_body(
+        palette,
+        open.then(|| menus::list(rows)),
+        anchor,
+        size,
+        cx,
+        button,
+    )
 }
 
 /// The strip of tabs and the workspaces whose tabs are not wholly in view.
