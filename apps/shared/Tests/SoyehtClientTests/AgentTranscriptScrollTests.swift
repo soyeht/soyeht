@@ -185,6 +185,18 @@ import Testing
       post(NSScrollView.didEndLiveScrollNotification, from: scrollView)
     }
 
+    private func walk(toFraction fraction: CGFloat) async throws {
+      guard let scrollView = transcript, let document = scrollView.documentView else { return }
+      for _ in 0..<200 {
+        // Rows are laid out as they scroll in, so the travel changes while it is walked.
+        let travel = max(0, document.frame.height - scrollView.contentView.bounds.height)
+        let remaining = travel * fraction - offset
+        if abs(remaining) < 8 || (fraction == 1 && isAtBottom) { break }
+        move(scrollView, down: max(-600, min(600, remaining)))
+        try await Task.sleep(for: .milliseconds(20))
+      }
+    }
+
     private func post(_ name: NSNotification.Name, from scrollView: NSScrollView) {
       NotificationCenter.default.post(name: name, object: scrollView)
     }
@@ -196,14 +208,12 @@ import Testing
 
     /// Scrolls in steps, as a wheel does, until the offset reaches `fraction` of the travel.
     func scroll(toFraction fraction: CGFloat) async throws {
-      guard let scrollView = transcript, let document = scrollView.documentView else { return }
-      for _ in 0..<200 {
-        // Rows are laid out as they scroll in, so the travel changes while it is walked.
-        let travel = max(0, document.frame.height - scrollView.contentView.bounds.height)
-        let remaining = travel * fraction - offset
-        if abs(remaining) < 8 || (fraction == 1 && isAtBottom) { break }
-        move(scrollView, down: max(-600, min(600, remaining)))
-        try await Task.sleep(for: .milliseconds(20))
+      // Rows laid out after the viewport stopped make the transcript taller, which can leave a
+      // scroll to the end short of it: it goes on from there, a few times.
+      for _ in 0..<10 {
+        try await walk(toFraction: fraction)
+        try await settle()
+        if fraction != 1 || isAtBottom { break }
       }
       // The scroll view reports where it stopped on a turn of its own; wait for the pane to
       // hold that place, as the view records it, before the test reads it.
