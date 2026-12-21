@@ -229,6 +229,14 @@ pub const RENDERED_VIEW_POLL_MS: usize = 500;
 pub const RENDERED_VIEW_IDLE_POLL_MS: usize = 2000;
 /// How long after its last `pane.view.read` the engine keeps looking for new lines in a pane's record.
 pub const RENDERED_VIEW_WATCH_SEC: usize = 30;
+/// The most answers one `permission_request` of the rendered view offers; the ones after it are dropped.
+pub const RENDERED_VIEW_CHOICES: usize = 8;
+/// The most bytes (UTF-8) of the text one answer types into the pane (its `optionId`). An answer with more is dropped whole, never cut, because cut keys would type something else.
+pub const RENDERED_VIEW_CHOICE_KEYS_BYTES: usize = 16;
+/// The most characters of the name of one answer of a `permission_request`; a longer name is cut.
+pub const RENDERED_VIEW_CHOICE_LABEL_CHARS: usize = 80;
+/// The most characters of the one line that says what a tool call or a `permission_request` of the rendered view does (a command, a path). A longer line is cut, and a `permission_request` whose line was cut, or is not one plain line, is shown with no answers and `truncated` set: a person never answers a question about a command they were not shown as it runs.
+pub const RENDERED_VIEW_SUMMARY_CHARS: usize = 200;
 /// The most columns, and the most rows, a terminal pane is sized to (`pane.resize` and `pane.size.claim`).
 pub const PANE_MAX_CELLS: usize = 1000;
 /// The most characters of a device's name that `sizedBy` of a pane carries.

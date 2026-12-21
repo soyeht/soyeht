@@ -85,13 +85,11 @@ pub(crate) fn bind(core: &mut Core, connection: &str, params: &Value) -> Result<
 
 fn take(core: &mut Core, connection: &str, params: &Value) -> Result<Value> {
     let told: PaneViewBindParams = model::typed_params(params)?;
-    let terminal = core
-        .clients
-        .get(connection)
-        .and_then(|client| client.terminal_instance.clone())
-        .ok_or_else(|| {
-            errors::forbidden_role("Only the harness of a terminal pane tells its session")
-        })?;
+    let terminal = super::terminal_of(
+        core,
+        connection,
+        "Only the harness of a terminal pane tells its session",
+    )?;
     let harness = soyeht_transcript::harness(&told.harness)
         .ok_or_else(|| errors::invalid("No rendered view for this harness"))?;
     if !is_session_id(&told.session_id) {
@@ -183,6 +181,12 @@ pub(super) fn told(core: &Core, pane_id: &str) -> Option<Binding> {
         session: bound.session.clone(),
         reported: bound.reported.clone(),
     })
+}
+
+/// The registry id of the harness the process of `pane_id` told the engine it is.
+pub(super) fn told_harness<'a>(core: &'a Core, pane_id: &str) -> Option<&'a str> {
+    let bound = core.rendered_views().bound.get(pane_id)?;
+    current(core, bound).then_some(bound.harness.id)
 }
 
 /// Lets go of what the panes that closed, or that run another process now, were told.

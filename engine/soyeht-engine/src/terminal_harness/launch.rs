@@ -8,7 +8,7 @@
 
 use crate::{
     agents::{
-        hooks::{CLAUDE_HARNESS_ID, add_session_hook, session_hook_line, terminal_hook_settings},
+        hooks::{CLAUDE_HARNESS_ID, add_view_hooks, session_hook_line, terminal_hook_settings},
         state::Binding,
     },
     errors::{self, Result},
@@ -18,7 +18,6 @@ use soyeht_platform::fs::{WriteMode, ensure_private_dir, write_atomic};
 use soyeht_ptyd::wire::GEMINI_SYSTEM_DEFAULTS_ENV;
 use std::{
     collections::BTreeMap,
-    ffi::OsString,
     path::{Path, PathBuf},
 };
 
@@ -31,7 +30,7 @@ const ANTIGRAVITY: &str = "registry.antigravity-acp";
 /// The folder of Soyeht's own files that a harness reads at its start: hook settings and plugins.
 const HOOK_FILES: &str = "harness-hooks";
 /// The folder of the logs of the harnesses that name their conversation in one.
-const LOG_FILES: &str = "harness-logs";
+pub(super) const LOG_FILES: &str = "harness-logs";
 /// Whether the harnesses whose hook is one command line (they have no argument list to give) are
 /// given it. The line is quoted for the shell each of them runs it through, which is proven on Unix
 /// only: on Windows these panes start with no hook and are `unbound` until it is.
@@ -75,7 +74,7 @@ pub(super) fn start(
 fn claude(data_directory: &Path, hook_binding: &Binding) -> Result<Start> {
     let session_id = uuid::Uuid::new_v4().to_string();
     let mut settings = terminal_hook_settings(data_directory, hook_binding)?;
-    add_session_hook(&mut settings, data_directory)?;
+    add_view_hooks(&mut settings, data_directory)?;
     let settings = serde_json::to_string(&settings)
         .map_err(|_| errors::internal("Terminal hook settings could not be encoded"))?;
     Ok(Start {
@@ -90,20 +89,35 @@ fn claude(data_directory: &Path, hook_binding: &Binding) -> Result<Start> {
     })
 }
 
-/// `-c` overrides one value of the configuration for this launch. Its hooks run only once the
-/// person has trusted them: the first prompt of a session asks, once, and Codex keeps the answer.
-/// Its `SessionStart` runs when the session's first prompt is sent.
+/// The events of Codex's hooks that tell Soyeht the session and the state of its question dialog.
+const CODEX_HOOK_EVENTS: [&str; 5] = [
+    "SessionStart",
+    "PermissionRequest",
+    "PostToolUse",
+    "UserPromptSubmit",
+    "Stop",
+];
+
+/// `-c` overrides one value of the configuration for this launch, and the hooks it gives are added
+/// to the person's own (they are all run). Its hooks run only once the person has trusted them: the
+/// first prompt of a session asks, once, and Codex keeps the answer. Its `SessionStart` runs when
+/// the session's first prompt is sent.
 fn codex(data_directory: &Path) -> Result<Start> {
     if !LINE_HOOKS {
         return Ok(Start::default());
     }
-    let line = session_hook_line(data_directory, CODEX)?;
-    let hooks = format!(
-        "hooks.SessionStart=[{{hooks=[{{type=\"command\",command={}}}]}}]",
-        toml_string(&line)
-    );
+    let line = toml_string(&session_hook_line(data_directory, CODEX)?);
+    let args = CODEX_HOOK_EVENTS
+        .iter()
+        .flat_map(|event| {
+            [
+                "-c".to_owned(),
+                format!("hooks.{event}=[{{hooks=[{{type=\"command\",command={line}}}]}}]"),
+            ]
+        })
+        .collect();
     Ok(Start {
-        args: vec!["-c".into(), hooks],
+        args,
         ..Start::default()
     })
 }
@@ -130,32 +144,26 @@ fn gemini(data_directory: &Path) -> Result<Start> {
     })
 }
 
-/// Whether the machine already has Gemini's system-defaults variable or file: the variable is set
-/// for the engine, or the file sits where Gemini looks for it (beside the system settings, which
-/// the other variable can move).
+/// Whether the machine already has a Gemini system-defaults file at the place the program looks for
+/// it. The pane's process starts with a cleared environment, so the program never sees a variable
+/// that moves that place: it is always the default one, whatever the engine was started with.
 fn gemini_defaults_taken() -> bool {
-    defaults_taken(
-        std::env::var_os(GEMINI_SYSTEM_DEFAULTS_ENV),
-        std::env::var_os("GEMINI_CLI_SYSTEM_SETTINGS_PATH"),
-    )
+    defaults_taken(&default_defaults_file())
 }
 
-fn defaults_taken(defaults: Option<OsString>, settings: Option<OsString>) -> bool {
-    if defaults.is_some() {
-        return true;
+fn defaults_taken(file: &Path) -> bool {
+    file.exists()
+}
+
+/// Where Gemini CLI keeps its system defaults on this system, beside its system settings.
+fn default_defaults_file() -> PathBuf {
+    if cfg!(target_os = "macos") {
+        "/Library/Application Support/GeminiCli/system-defaults.json".into()
+    } else if cfg!(windows) {
+        "C:\\ProgramData\\gemini-cli\\system-defaults.json".into()
+    } else {
+        "/etc/gemini-cli/system-defaults.json".into()
     }
-    let settings = settings.map(PathBuf::from).unwrap_or_else(|| {
-        if cfg!(target_os = "macos") {
-            "/Library/Application Support/GeminiCli/settings.json".into()
-        } else if cfg!(windows) {
-            "C:\\ProgramData\\gemini-cli\\settings.json".into()
-        } else {
-            "/etc/gemini-cli/settings.json".into()
-        }
-    });
-    settings
-        .parent()
-        .is_some_and(|folder| folder.join("system-defaults.json").exists())
 }
 
 /// `--plugin-dir` loads a plugin for this launch only, and a plugin carries hooks.
@@ -294,20 +302,38 @@ mod tests {
             settings["hooks"]["SessionStart"][0]["hooks"][0]["args"][3],
             CLAUDE_HARNESS_ID
         );
+        // The events of its question dialog tell the same command, beside the experiment's hook.
+        for event in [
+            "PermissionRequest",
+            "PostToolUse",
+            "Stop",
+            "UserPromptSubmit",
+        ] {
+            let hooks = settings["hooks"][event][0]["hooks"].as_array().unwrap();
+            assert_eq!(hooks.len(), 2, "{event}");
+            assert_eq!(hooks[0]["args"][2], "__experiment-hook");
+            assert_eq!(hooks[1]["args"][2], "__session-hook");
+        }
         assert!(start.env.is_empty() && start.log.is_empty());
     }
 
     #[cfg(unix)]
     #[test]
-    fn codex_gets_one_override_of_its_configuration_and_no_file() {
+    fn codex_gets_an_override_of_its_configuration_for_each_event_and_no_file() {
         let directory = folder();
         let start = started(CODEX, &directory);
-        assert_eq!(start.args.len(), 2);
-        assert_eq!(start.args[0], "-c");
-        assert!(
-            start.args[1].starts_with("hooks.SessionStart=[{hooks=[{type=\"command\",command=\"")
-        );
-        assert!(start.args[1].contains("__session-hook"));
+        assert_eq!(start.args.len(), 2 * CODEX_HOOK_EVENTS.len());
+        for (pair, event) in start.args.chunks(2).zip(CODEX_HOOK_EVENTS) {
+            assert_eq!(pair[0], "-c");
+            assert!(
+                pair[1].starts_with(&format!(
+                    "hooks.{event}=[{{hooks=[{{type=\"command\",command=\""
+                )),
+                "{}",
+                pair[1]
+            );
+            assert!(pair[1].contains("__session-hook"));
+        }
         assert!(start.session_id.is_empty());
         assert!(!directory.join(HOOK_FILES).exists());
     }
@@ -315,20 +341,12 @@ mod tests {
     #[test]
     fn a_machine_that_has_gemini_defaults_leaves_the_pane_untold() {
         let folder = folder();
-        let settings = folder.join("settings.json");
         let defaults = folder.join("system-defaults.json");
-        let taken = |defaults: Option<&str>, settings: Option<&Path>| {
-            defaults_taken(
-                defaults.map(OsString::from),
-                settings.map(|path| path.as_os_str().to_owned()),
-            )
-        };
-        // The variable of the file itself is set, or the file is beside the system settings
-        // the other variable names: neither is replaced.
-        assert!(taken(Some("/somewhere.json"), None));
-        assert!(!taken(None, Some(&settings)));
+        assert!(!defaults_taken(&defaults));
         std::fs::write(&defaults, "{}").unwrap();
-        assert!(taken(None, Some(&settings)));
+        assert!(defaults_taken(&defaults));
+        // The place is the program's own, never one an environment of the engine moves.
+        assert!(default_defaults_file().ends_with("system-defaults.json"));
     }
 
     #[cfg(unix)]
