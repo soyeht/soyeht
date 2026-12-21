@@ -107,6 +107,7 @@ impl ModeCeiling {
             checked: false,
             corrected: false,
             ranked_only: true,
+            across_harnesses: false,
         }
     }
 

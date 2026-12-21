@@ -486,7 +486,7 @@ impl Core {
     /// Refuses a `harness.list` that asks for a rescan when a chief asks: a rescan reads the
     /// computer's environment again, which is the person's to ask; the chief reads the answer
     /// the engine already holds.
-    pub(crate) fn refuse_chief_rescan(&self, connection: &str, params: &Value) -> Result<()> {
+    fn refuse_chief_rescan(&self, connection: &str, params: &Value) -> Result<()> {
         let chief = self
             .clients
             .get(connection)
