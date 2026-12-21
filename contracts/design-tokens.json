@@ -619,7 +619,6 @@
     "dropBorder": 2,
     "dropZoneOpacity": 0.24,
     "dragGhostOpacity": 0.92,
-    "sheetScrimOpacity": 0.55,
     "loopPanelContentWidth": 372,
     "loopPanelTitleSize": 14,
     "loopToggleWidth": 40,
