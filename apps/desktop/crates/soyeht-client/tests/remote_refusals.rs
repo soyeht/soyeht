@@ -166,7 +166,9 @@ fn what_only_the_signed_app_of_a_machine_may_do_is_said_so_when_a_remote_engine_
     let asked = remote.request();
     assert_eq!(asked["method"], method::PROJECT_TRUST_SET, "{asked}");
     forbidden(&mut remote, &asked);
-    wait_for(&inbox, |event| matches!(event, Event::ProjectTrustFailed));
+    wait_for(&inbox, |event| {
+        matches!(event, Event::ProjectTrustFailed { .. })
+    });
     assert_eq!(problem(&inbox), client_policy::MACHINE_SIGNED_APP_ONLY);
     finish(engine, remote, &ssh);
 }
@@ -178,7 +180,9 @@ fn refusal_keeps_the_engines_own_words(name: &str, system: Option<&str>) {
     engine.send(trust()).unwrap();
     let asked = remote.request();
     forbidden(&mut remote, &asked);
-    wait_for(&inbox, |event| matches!(event, Event::ProjectTrustFailed));
+    wait_for(&inbox, |event| {
+        matches!(event, Event::ProjectTrustFailed { .. })
+    });
     told_in_place(&inbox);
     finish(engine, remote, &ssh);
 }
@@ -202,7 +206,9 @@ fn a_paired_machine_keeps_the_engines_own_refusal_even_when_it_is_a_mac() {
     let (engine, inbox) = Engine::start_device(paired.credential, "desktop", None);
     wait_for(&inbox, |event| matches!(event, Event::Connected(_)));
     engine.send(trust()).unwrap();
-    wait_for(&inbox, |event| matches!(event, Event::ProjectTrustFailed));
+    wait_for(&inbox, |event| {
+        matches!(event, Event::ProjectTrustFailed { .. })
+    });
     told_in_place(&inbox);
     engine.stop();
 }
@@ -216,7 +222,9 @@ fn the_local_engine_that_refuses_the_same_is_not_told_as_another_machines() {
     engine.send(trust()).unwrap();
     let asked = local.request();
     forbidden(&mut local, &asked);
-    wait_for(&inbox, |event| matches!(event, Event::ProjectTrustFailed));
+    wait_for(&inbox, |event| {
+        matches!(event, Event::ProjectTrustFailed { .. })
+    });
     told_in_place(&inbox);
     engine.stop();
 }
