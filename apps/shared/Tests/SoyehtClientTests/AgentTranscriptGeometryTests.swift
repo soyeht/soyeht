@@ -1,4 +1,5 @@
 import CoreGraphics
+import SwiftUI
 import Testing
 
 @testable import SoyehtClient
@@ -16,21 +17,31 @@ private struct Scroller {
   var now: AgentTranscriptGeometry
   /// How many times the transcript was taken to its end.
   var followed = 0
+  /// How far short of its end each next scroll to the bottom lands (rows not laid out have
+  /// estimated heights); none left, it lands on the end.
+  var landsShort: [CGFloat] = []
 
   init(content: CGFloat, container: CGFloat = 400, offset: CGFloat) {
     now = geometry(content: content, container: container, offset: offset)
   }
 
-  /// The scroll view reports `next`; when the pin says to follow, the view scrolls to its end.
-  mutating func report(content: CGFloat? = nil, container: CGFloat? = nil, offset: CGFloat? = nil) {
-    let next = geometry(
+  /// The scroll view reports `next`; when the pin says to follow, the view scrolls to its end and
+  /// reports where it landed. `byPerson` is whether a finger or a wheel is driving it.
+  mutating func report(
+    content: CGFloat? = nil, container: CGFloat? = nil, offset: CGFloat? = nil,
+    byPerson: Bool = false
+  ) {
+    var next = geometry(
       content: content ?? now.contentHeight, container: container ?? now.containerHeight,
       offset: offset ?? now.offsetY)
-    let follows = pin.observe(from: now, to: next)
-    now = next
-    if follows {
+    for _ in 0..<10 {
+      let follows = pin.observe(from: now, to: next, byPerson: byPerson)
+      now = next
+      guard follows else { return }
       followed += 1
-      now.offsetY = now.maxOffsetY
+      next = now
+      next.offsetY = now.maxOffsetY - (landsShort.isEmpty ? 0 : landsShort.removeFirst())
+      if next == now { return }
     }
   }
 
@@ -107,7 +118,7 @@ private struct Scroller {
 
 @Test func aHarnessSwitchPinsATranscriptThePersonHadLeftHigherUp() {
   var view = Scroller(content: 2000, offset: 600)
-  view.report(offset: 500)
+  view.report(offset: 500, byPerson: true)
   #expect(!view.pin.isPinned)
   // The switch is done: the conversation is read from its end.
   view.pin.repin()
@@ -117,7 +128,7 @@ private struct Scroller {
 
 @Test func whatThePersonSendsPinsTheTranscriptFromHigherUp() {
   var view = Scroller(content: 2000, offset: 600)
-  view.report(offset: 400)
+  view.report(offset: 400, byPerson: true)
   view.report(content: 2040)
   #expect(!view.showsTheLastLine)
   view.pin.repin()
@@ -129,7 +140,7 @@ private struct Scroller {
 
 @Test func scrollingUpStopsTheFollow() {
   var view = Scroller(content: 1000, offset: 600)
-  view.report(offset: 560)
+  view.report(offset: 560, byPerson: true)
   #expect(!view.pin.isPinned)
   view.report(content: 1060)
   view.report(content: 1120)
@@ -139,19 +150,19 @@ private struct Scroller {
 
 @Test func scrollingUpWhileTheReplyGrowsInTheSameReportStopsTheFollow() {
   var view = Scroller(content: 1000, offset: 600)
-  view.report(content: 1060, offset: 540)
+  view.report(content: 1060, offset: 540, byPerson: true)
   #expect(!view.pin.isPinned)
   #expect(view.followed == 0)
 }
 
 @Test func comingBackToTheBottomResumesTheFollow() {
   var view = Scroller(content: 1000, offset: 600)
-  view.report(offset: 300)
+  view.report(offset: 300, byPerson: true)
   view.report(content: 1040)
   #expect(!view.pin.isPinned)
-  view.report(offset: 450)
+  view.report(offset: 450, byPerson: true)
   #expect(!view.pin.isPinned)
-  view.report(offset: 636)
+  view.report(offset: 636, byPerson: true)
   #expect(view.pin.isPinned)
   view.report(content: 1100)
   #expect(view.showsTheLastLine)
@@ -166,15 +177,115 @@ private struct Scroller {
 
 @Test func theBounceAtTheEndIsNotTheLeavingOfIt() {
   var view = Scroller(content: 1000, offset: 600)
-  view.report(offset: 620)
-  view.report(offset: 608)
-  view.report(offset: 600)
+  view.report(offset: 620, byPerson: true)
+  view.report(offset: 608, byPerson: true)
+  view.report(offset: 600, byPerson: true)
   #expect(view.pin.isPinned)
 }
 
 @Test func aScrollDownThatStopsShortOfTheEndDoesNotPin() {
   var view = Scroller(content: 1000, offset: 600)
-  view.report(offset: 400)
-  view.report(offset: 500)
+  view.report(offset: 400, byPerson: true)
+  view.report(offset: 500, byPerson: true)
   #expect(!view.pin.isPinned)
+}
+
+// MARK: Only a person releases the pin (replays of the recorded failures)
+
+@Test func theFirstLayoutAtOffsetZeroWithGrowingContentFollowsTheNewestLine() {
+  // A pane made from the new-pane draft: the view reports an empty transcript at offset 0, then
+  // the prompt, the thought, the tools and the answer arrive while it stays at the top.
+  var view = Scroller(content: 0, offset: 0)
+  for content: CGFloat in [120, 380, 520, 760, 1100, 1400] {
+    view.report(content: content)
+    #expect(view.pin.isPinned)
+  }
+  #expect(view.showsTheLastLine)
+}
+
+@Test func aScrollToTheBottomThatLandsShortIsAskedAgainByTheReportOfWhereItLanded() {
+  var view = Scroller(content: 300, offset: 0)
+  // Estimated row heights: the scroll lands 180 pt short, then 60 pt short, then on the end.
+  view.landsShort = [180, 60]
+  view.report(content: 1400)
+  #expect(view.showsTheLastLine)
+  #expect(view.pin.isPinned)
+}
+
+@Test func theFinalAnswerThatLandsShortAtIdleStillEndsOnTheLastLine() {
+  var view = Scroller(content: 1000, offset: 600)
+  view.landsShort = [150]
+  // The last report before idle is the answer's last chunk; no other change follows it.
+  view.report(content: 1180)
+  #expect(view.showsTheLastLine)
+}
+
+@Test func aThoughtRowCollapsingAboveTheViewportKeepsThePinWhateverTheOffsetDoes() {
+  var view = Scroller(content: 1800, offset: 1000)
+  view.landsShort = [400]
+  view.report(content: 1900)
+  // The view is 400 pt short of the end when a "Thought" row above it collapses by 200 pt and the
+  // scroll view moves its own offset up with it (not a person: `byPerson` is false).
+  view.report(content: 1700)
+  view.report(offset: 900)
+  #expect(view.pin.isPinned)
+  #expect(view.showsTheLastLine)
+}
+
+@Test func contentShrinkingThenTheOffsetMovingInALaterReportKeepsThePin() {
+  var view = Scroller(content: 1000, offset: 600)
+  view.report(content: 700)
+  view.report(offset: 250)
+  #expect(view.pin.isPinned)
+  view.report(content: 760)
+  #expect(view.showsTheLastLine)
+}
+
+@Test func theViewportShrinkingWhileTheReplyStreamsKeepsTheLastLineAboveIt() {
+  var view = Scroller(content: 1000, container: 400, offset: 600)
+  for step in 1...8 {
+    // The composer grows with a long draft and the reply grows with it.
+    view.report(content: 1000 + CGFloat(step) * 30, container: 400 - CGFloat(step) * 15)
+    #expect(view.pin.isPinned)
+    #expect(view.showsTheLastLine)
+  }
+  // The offset the view adjusts for the new room, in a report of its own.
+  view.report(offset: view.now.offsetY - 90)
+  #expect(view.pin.isPinned)
+  #expect(view.showsTheLastLine)
+}
+
+@Test func aNarrowPaneWhoseRowsWrapIntoMoreLinesIsFollowedToTheEnd() {
+  var view = Scroller(content: 600, container: 260, offset: 340)
+  // The pane is made narrower: every row wraps, the content doubles and the room does not change.
+  view.landsShort = [220]
+  view.report(content: 1250)
+  view.report(content: 1260)
+  #expect(view.showsTheLastLine)
+  #expect(view.pin.isPinned)
+}
+
+@Test func aPersonScrollingUpWhileTheReplyStreamsStillReleasesThePin() {
+  var view = Scroller(content: 1000, offset: 600)
+  view.report(content: 1030)
+  view.report(content: 1030, offset: 560, byPerson: true)
+  #expect(!view.pin.isPinned)
+  view.report(content: 1060)
+  #expect(view.now.offsetY == 560)
+}
+
+@Test func aLayoutMoveOfTheOffsetIsNotAPersonScrollingUp() {
+  var view = Scroller(content: 1000, offset: 600)
+  view.report(offset: 560)
+  #expect(view.pin.isPinned)
+  #expect(view.showsTheLastLine)
+}
+
+@available(macOS 15, iOS 18, *)
+@Test func onlyAFingerOrAWheelCountsAsAPersonScrolling() {
+  #expect(ScrollPhase.tracking.isPerson)
+  #expect(ScrollPhase.interacting.isPerson)
+  #expect(ScrollPhase.decelerating.isPerson)
+  #expect(!ScrollPhase.idle.isPerson)
+  #expect(!ScrollPhase.animating.isPerson)
 }

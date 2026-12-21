@@ -17,15 +17,20 @@ struct AgentTranscriptGeometry: Equatable, Sendable {
 /// A transcript is pinned until the person scrolls up, and stays pinned however the content
 /// changes: it does not ask where the scroll view happens to be. A reply streams in, rows are
 /// measured after the scroll to the bottom already ran (rows not laid out have estimated
-/// heights), a harness switch replaces the rows, and the composer grows with a long draft; in
-/// each, the scroll view is for a moment short of its end, and a pin that was read from that
-/// position would be lost and never taken back. Pinned, every change of the content or the room
-/// takes the transcript to its end.
+/// heights), a "Thought" row collapses, a harness switch replaces the rows, the composer grows
+/// with a long draft, a pane is added beside it; in each, the scroll view is for a moment short
+/// of its end, and often moves its own offset (it keeps a row in place while the rows around it
+/// change size). A pin read from that position, or released by an offset that went down, would
+/// be lost and never taken back, which left the answer under the composer.
 ///
-/// The pin is released by the person scrolling up, which is an offset below the one the scroll
-/// view held, once what a change of size forces on it (the clamp when the room grows) is
-/// allowed for. It is taken back when the person scrolls down to the end, or by what the person
-/// sends, or by a harness switch (`repin`).
+/// So the pin is released only by what the scroll view says is a person (`byPerson`: a finger or
+/// a wheel driving it, not a layout pass or the scroll the transcript asked for), whatever the
+/// offset does otherwise. And pinned, the transcript is taken to its end whenever a report finds
+/// it short of it, not only when the content or the room changed: a scroll to the bottom that
+/// lands short (estimated row heights) is asked again by the report of where it landed.
+///
+/// It is taken back when the person scrolls down to the end, or by what the person sends, or by
+/// a harness switch (`repin`).
 struct AgentTranscriptPin: Equatable, Sendable {
   /// How near the end counts as reaching it when the person scrolls down to it: a rounding, and a
   /// line the person stops just short of.
@@ -39,21 +44,20 @@ struct AgentTranscriptPin: Equatable, Sendable {
   mutating func repin() { isPinned = true }
 
   /// Records what the scroll view reported; returns whether the transcript must be taken to its
-  /// end now.
-  mutating func observe(from old: AgentTranscriptGeometry, to new: AgentTranscriptGeometry) -> Bool
-  {
-    let resized =
-      old.contentHeight != new.contentHeight || old.containerHeight != new.containerHeight
+  /// end now. `byPerson` is whether a person is driving the scroll view as it reports.
+  mutating func observe(
+    from old: AgentTranscriptGeometry, to new: AgentTranscriptGeometry, byPerson: Bool
+  ) -> Bool {
     // Where the scroll view stays when the content or the room changes under it.
     let held = min(old.offsetY, new.maxOffsetY)
-    if new.offsetY < held - Self.settledDistance {
+    if byPerson, new.offsetY < held - Self.settledDistance {
       isPinned = false
     } else if new.offsetY > old.offsetY + Self.settledDistance,
       new.distanceFromBottom <= Self.reachedDistance
     {
       isPinned = true
     }
-    return resized && isPinned && new.distanceFromBottom > Self.settledDistance
+    return isPinned && new.distanceFromBottom > Self.settledDistance
   }
 }
 
@@ -65,9 +69,10 @@ struct AgentTranscriptNewest: Equatable, Sendable {
 }
 
 extension View {
-  /// Takes the transcript to its end while it is pinned and its content or room changes
-  /// (`AgentTranscriptPin`). Before macOS 15 and iOS 18 the scroll view does not say where it
-  /// is, and the transcript follows only a new message.
+  /// Takes the transcript to its end whenever it is pinned and a report finds it short of it
+  /// (`AgentTranscriptPin`); a person's scroll, told by the scroll phase, releases the pin.
+  /// Before macOS 15 and iOS 18 the scroll view does not say where it is, and the transcript
+  /// follows only a new message.
   @ViewBuilder func keepsAtBottom(_ proxy: ScrollViewProxy, pin: Binding<AgentTranscriptPin>)
     -> some View
   {
@@ -80,18 +85,34 @@ extension View {
 }
 
 @available(macOS 15, iOS 18, *)
+extension ScrollPhase {
+  /// A person is driving the scroll view: a finger down or moving, a wheel, the momentum after
+  /// either. Not the scroll the transcript asked for (`animating`), and not a layout pass.
+  var isPerson: Bool {
+    switch self {
+    case .tracking, .interacting, .decelerating: true
+    case .idle, .animating: false
+    @unknown default: false
+    }
+  }
+}
+
+@available(macOS 15, iOS 18, *)
 private struct TranscriptBottomKeeper: ViewModifier {
   let proxy: ScrollViewProxy
   @Binding var pin: AgentTranscriptPin
+  @State private var byPerson = false
 
   func body(content: Content) -> some View {
-    content.onScrollGeometryChange(for: AgentTranscriptGeometry.self) { geometry in
+    content.onScrollPhaseChange { _, phase in
+      byPerson = phase.isPerson
+    }.onScrollGeometryChange(for: AgentTranscriptGeometry.self) { geometry in
       AgentTranscriptGeometry(
         contentHeight: geometry.contentSize.height, containerHeight: geometry.containerSize.height,
         offsetY: geometry.contentOffset.y)
     } action: { old, new in
       var next = pin
-      let follow = next.observe(from: old, to: new)
+      let follow = next.observe(from: old, to: new, byPerson: byPerson)
       if next != pin { pin = next }
       if follow { proxy.scrollTo(AgentConversationFollow.bottomAnchor, anchor: .bottom) }
     }
