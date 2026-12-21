@@ -799,8 +799,8 @@ starts in the harness's own model and effort) and `lfs_pointers`.
 | `move.progress` | no | `moveId`, `phase` (`stopping`, `packing`, `sending`, `cloning`, `unpacking`, `starting`), `done` and `total` in bytes. Sent by the engine that does the work, at most every `x-clientPolicy.move.progressMs`. The carrier's own `sending` count is what it draws; the engine's is for the other clients watching |
 
 The pane carries the move into the snapshot: `Pane.move` is `{moveId, state, peer, at?}` while a move is
-open or finished on this pane (`at` is when it committed, on the source, or arrived, on the target, by that engine's clock, so a client that reconnects can still say "Moved to {machine} at {time}"), which is how the record, a fenced pane and an arrival are drawn by a
-client that was not there. The `moves` section of the snapshot lists the moves that are not final,
+open on this pane (`at` is when it committed, on the source, or arrived, on the target, by that engine's clock, so a client that reconnects can still say "Moved to {machine} at {time}"), which is how the record and a fenced pane are drawn by a
+client that was not there. The engine clears it when the move ends (`released`, `cancelled`, or `started`, when the agent starts and the arrival pane is an ordinary one), so the arrival after `started` is not read from the pane: its marker is the transcript's own line, "Moved here from {machine}", which the engine stores with the arrival, and the card that says how the conversation continued and what the target warned of is drawn from the `move.updated` events the window saw (`arrived` carries `warnings`; `started` carries `continuation`, `paneId`, `peer` and `at`). The `moves` section of the snapshot lists the moves that are not final,
 so a client that connects after a crash finds them.
 
 ### 9.4 Errors
@@ -818,7 +818,10 @@ words of `moveRefusalOther`, never as a failure to decode.
 `x-clientPolicy.texts` gains the keys named in this file (`moveTitle`, `moveSheetMachine`,
 `moveSheetProject`, `moveDataNotice`, `moveContinueAfter`, `moveContinue`, `moveWait`,
 `moveStopTurn`, `moveButton`, `moveProgress<Phase>`, `moveDone`, `moveRecord`, `moveOpenThere`,
-`moveBringBack`, `moveArrived`, `moveUnfinished`, `moveFinish`, `moveCancelled`, `moveNothingLost`,
+`moveBringBack`, `moveArrived` (and `moveArrivedNoTime`, for an arrival whose time is not known),
+`moveAgoNow` and `moveAgo` (how long before now a record or an arrival happened, `{duration}` being
+the usage detail's span: "5m", "1h 30m"), `moveUnfinished`, `moveFinish`, `moveCancelled`,
+`moveNothingLost`, `moveForced` (the release by force, which does not say that nothing was lost),
 `moveRefusal<Reason>`, and the ones section 9.6 adds: `moveWarning<Kind>`, `moveCancelMove`,
 `moveDifferentOrigin` and `moveSameProject`), and `x-clientPolicy.move` holds the rules both carriers share:
 `partsInFlight` (2), `partRetries` (3), `progressMs` (250), `forceReleaseAfterMs` (120000: the
@@ -897,6 +900,9 @@ One piece of the shared client for each stack runs a move (`MoveCarrier` in `app
 that the vector fixes:
 
 1. `move.check` on the source and `move.target.check` on the target; stop on a refusal and show it.
+   The one exception is the source's `turn_running`: it is the refusal the sheet can lift (its
+   "Stop the turn and move" is `stopTurn` of `move.prepare`), so the carrier keeps the check going
+   and the sheet shows the facts with the choice.
 2. Wait for the person's **Move**.
 3. `move.prepare`, with the `peer` it knows for the target; wait for `prepared`; on a failure stop (the
    source released itself).

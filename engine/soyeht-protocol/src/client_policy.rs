@@ -236,13 +236,40 @@ pub const MOVE_RECORD: &str = "Moved to {machine}, {time}";
 pub const MOVE_OPEN_THERE: &str = "Open there";
 pub const MOVE_BRING_BACK: &str = "Bring it back";
 pub const MOVE_ARRIVED: &str = "Moved here from {machine}, {time}";
+pub const MOVE_ARRIVED_NO_TIME: &str = "Moved here from {machine}";
+pub const MOVE_AGO_NOW: &str = "just now";
+pub const MOVE_AGO: &str = "{duration} ago";
 pub const MOVE_UNFINISHED: &str = "A move to {machine} didn't finish.";
 pub const MOVE_FINISH: &str = "Finish";
 pub const MOVE_CANCEL_MOVE: &str = "Cancel the move";
 pub const MOVE_CANCELLED: &str = "The move was cancelled.";
 pub const MOVE_NOTHING_LOST: &str = "Nothing was lost: the session is still here.";
+pub const MOVE_FORCED: &str =
+    "The session was released here. If {machine} had started it, it is still running there.";
 pub const MOVE_DIFFERENT_ORIGIN: &str = "{machine} has a project with a different origin: {origin}. If it is the same project, choose it.";
 pub const MOVE_SAME_PROJECT: &str = "This is the same project";
+pub const MOVE_FACTS: &str = "{changed} changed files, {new} new files, {size}";
+pub const MOVE_MEMORY_NATIVE: &str = "The conversation continues with its own memory";
+pub const MOVE_MEMORY_PACKAGE: &str = "The last {count} messages are handed over";
+pub const MOVE_STAYS_IGNORED: &str = "{count} ignored files stay here";
+pub const MOVE_STAYS_LARGE: &str = "{name} is too large and stays here";
+pub const MOVE_STAYS_SECRET: &str = "{name} may hold a secret and stays here";
+pub const MOVE_TRY_AGAIN: &str = "Try again";
+pub const MOVE_FORCE: &str = "Release it here anyway";
+pub const MOVE_PAUSED_COPYING: &str = "The move to {machine} stopped part of the way.";
+pub const MOVE_PAUSED_NOWHERE: &str =
+    "The session left this computer, but {machine} did not start it.";
+pub const MOVE_PAUSED_CANNOT_FINISH: &str =
+    "This move cannot be finished from here. You can cancel it.";
+pub const MOVE_PAUSED_CANCELLING: &str =
+    "{machine} did not answer the cancel, so the move is not undone there yet.";
+pub const MOVE_PAUSED_CANCELLING_HERE: &str =
+    "This computer did not answer the cancel, so the move is not undone here yet.";
+pub const MOVE_PAUSED_COMMITTING: &str =
+    "This computer is still finishing the move to {machine}. Cancel the move again in a moment.";
+pub const MOVE_WAITING_SOURCE: &str = "Waiting for this computer to finish the move.";
+pub const MOVE_WAITING_TARGET: &str = "Waiting for {machine} to finish.";
+pub const MOVE_UNREACHABLE: &str = "{machine} is not answering. Soyeht keeps trying.";
 pub const MOVE_CLONE_IT: &str = "Clone it there";
 pub const MOVE_PUSH_IT: &str = "Push the branch";
 pub const MOVE_REFUSAL_ENGINE_TOO_OLD: &str =

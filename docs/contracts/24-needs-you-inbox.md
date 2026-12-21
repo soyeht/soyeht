@@ -50,8 +50,9 @@ one line:
 
 1. a pending request's title (a permission's, else a question's);
 2. for a working pane or an error: the pane's phrase, the engine's own words for what it is doing;
-3. the last non-empty line of the newest message of the agent, a reply and not a thought, a tool call
-   or the person's message;
+3. the last line of the newest message of the agent that says something, a reply and not a thought,
+   a tool call or the person's message, as a plain line: its Markdown markers are off
+   (`plain-line.json`, ADR 0087);
 4. the pane's phrase;
 5. the state's word.
 

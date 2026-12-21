@@ -5,6 +5,7 @@
 //! lines and the `<name>.expected.json` of the items it must give). `tests/fixtures.rs` runs every
 //! fixture of every listed harness, so a decoder without fixtures fails.
 
+mod agy;
 mod claude;
 mod codex;
 mod gemini;
@@ -31,7 +32,12 @@ pub struct Harness {
 }
 
 /// Every harness that has a decoder.
-pub const HARNESSES: &[Harness] = &[claude::HARNESS, codex::HARNESS, gemini::HARNESS];
+pub const HARNESSES: &[Harness] = &[
+    claude::HARNESS,
+    codex::HARNESS,
+    gemini::HARNESS,
+    agy::HARNESS,
+];
 
 /// The harness with this registry id, when it has a decoder.
 pub fn harness(id: &str) -> Option<&'static Harness> {
