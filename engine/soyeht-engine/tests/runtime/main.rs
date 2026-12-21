@@ -80,6 +80,7 @@ mod native_permissions_and_modes;
 mod pane_size;
 mod permissions_and_queue;
 mod rendered_view;
+mod rendered_view_questions;
 mod report_problem;
 mod task_attempts;
 mod task_dispatch;

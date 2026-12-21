@@ -86,13 +86,61 @@ pub(crate) fn terminal_hook_settings(
     }))
 }
 
+/// The events of Claude Code's question dialog (contract 28, section 7): the one that shows it, and
+/// the ones after which it is over. They are the events the settings of a pane already hook.
+const DIALOG_EVENTS: [&str; 5] = [
+    "PermissionRequest",
+    "PostToolUse",
+    "PostToolUseFailure",
+    "Stop",
+    "UserPromptSubmit",
+];
+
 /// Adds to the hooks of a Claude Code in a terminal pane the one that says which session it is, at
-/// its start and when the person resumes or clears it (`pane.view.bind`, contract 28). The command
-/// speaks for the pane by the binding in its environment, so a harness in an agent pane, which has
-/// none, does not get it.
-pub(crate) fn add_session_hook(settings: &mut Value, data_directory: &Path) -> Result<()> {
+/// its start and when the person resumes or clears it (`pane.view.bind`, contract 28), and the same
+/// command on the events of its question dialog (`pane.view.ask`). The command speaks for the pane
+/// by the binding in its environment, so a harness in an agent pane, which has none, does not get
+/// it.
+pub(crate) fn add_view_hooks(settings: &mut Value, data_directory: &Path) -> Result<()> {
     let handler = hook_handler(data_directory, ["__session-hook", CLAUDE_HARNESS_ID])?;
-    settings["hooks"]["SessionStart"] = json!([{"hooks":[handler]}]);
+    set_hook_event(
+        settings,
+        "SessionStart",
+        json!([{"hooks":[handler.clone()]}]),
+    )?;
+    for event in DIALOG_EVENTS {
+        // The group of the event holds the hook of the experiment already; this one runs beside it.
+        let group = settings
+            .get_mut("hooks")
+            .and_then(|hooks| hooks.get_mut(event))
+            .and_then(|groups| groups.get_mut(0))
+            .and_then(|first| first.get_mut("hooks"))
+            .and_then(Value::as_array_mut);
+        match group {
+            Some(group) => group.push(handler.clone()),
+            None => set_hook_event(settings, event, json!([{"hooks":[handler.clone()]}]))?,
+        }
+    }
+    Ok(())
+}
+
+/// Sets the hooks of `event` in `settings`, making the `hooks` object when there is none (or it
+/// is null). Settings
+/// that are not an object, or whose `hooks` is not one, are refused: indexing into them would
+/// panic.
+fn set_hook_event(settings: &mut Value, event: &str, groups: Value) -> Result<()> {
+    let entry = settings
+        .as_object_mut()
+        .ok_or_else(|| errors::internal("Hook settings are not an object"))?
+        .entry("hooks")
+        .or_insert(Value::Null);
+    if entry.is_null() {
+        *entry = json!({});
+    }
+    let hooks = entry
+        .as_object_mut()
+        .ok_or_else(|| errors::internal("Hook settings have hooks that are not an object"))?;
+    hooks.insert(event.to_owned(), groups);
     Ok(())
 }
 
@@ -285,6 +333,37 @@ pub(crate) mod tests {
             None,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn the_view_hooks_go_beside_the_ones_settings_have_and_in_the_shape_it_has_none() {
+        let own = json!({"type":"command","command":"/own"});
+        // Whatever the settings hold of an event (nothing, no list, an empty list, a group with no
+        // hooks, a list of hooks) is joined or replaced, never indexed into and never a panic.
+        for (held, hooks) in [
+            (json!({}), 1),
+            (json!({"hooks":null}), 1),
+            (json!({"hooks":{"PermissionRequest":null}}), 1),
+            (json!({"hooks":{"PermissionRequest":[]}}), 1),
+            (json!({"hooks":{"PermissionRequest":[{}]}}), 1),
+            (
+                json!({"hooks":{"PermissionRequest":[{"hooks":[own.clone()]}]}}),
+                2,
+            ),
+        ] {
+            let mut settings = held;
+            add_view_hooks(&mut settings, Path::new("/data")).unwrap();
+            let group = &settings["hooks"]["PermissionRequest"][0]["hooks"];
+            assert_eq!(group.as_array().map(Vec::len), Some(hooks), "{settings}");
+            assert!(settings["hooks"]["SessionStart"][0]["hooks"][0]["args"].is_array());
+        }
+    }
+
+    #[test]
+    fn view_hooks_are_refused_for_settings_they_cannot_be_put_in_not_panicked_at() {
+        for mut settings in [json!(5), json!([]), json!({"hooks":5}), json!({"hooks":[]})] {
+            assert!(add_view_hooks(&mut settings, Path::new("/data")).is_err());
+        }
     }
 
     #[test]

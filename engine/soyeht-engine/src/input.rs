@@ -106,6 +106,8 @@ impl Core {
             },
         )?;
         self.confirm_inputs(recorded);
+        // Whatever question the harness of the pane showed is over once input reaches it.
+        crate::rendered_view::input_sent(self, id, &bytes);
         let link = self.supervisor()?;
         let used = link.clone();
         // The input reaches the supervisor after every send to this process that was made

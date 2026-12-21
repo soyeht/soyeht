@@ -319,6 +319,7 @@ fn a_terminal_binding_speaks_for_messaging_only_and_for_its_own_process() {
             soyeht_protocol::method::AGENT_LIST
                 | soyeht_protocol::method::AGENT_MESSAGE
                 | soyeht_protocol::method::PANE_VIEW_BIND
+                | soyeht_protocol::method::PANE_VIEW_ASK
         ) {
             continue;
         }
