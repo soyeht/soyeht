@@ -38,7 +38,8 @@ public final class PaneSizeClaims: ClientReplica {
   @ObservationIgnored var settleDelay: Duration = .milliseconds(ClientPolicy.terminalSizeSettleMs)
   /// The first wait before a release that failed is asked again; it doubles up to the reconnect
   /// ceiling.
-  @ObservationIgnored var releaseRetryDelay: Duration = .milliseconds(ClientPolicy.reconnectDelayMs)
+  @ObservationIgnored
+  var releaseRetryDelay: Duration = .milliseconds(ClientPolicy.reconnectDelayMs)
   @ObservationIgnored private var retries: [String: (delay: Duration, task: Task<Void, Never>)] = [:]
 
   init(control: any PaneSizeControl) {
