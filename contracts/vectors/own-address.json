@@ -1,5 +1,5 @@
 {
-  "description": "Which web addresses name the machine an engine runs on, so that a click on one in a remote machine's terminal or agent reply is not opened on this computer (contract 22, section 7, rule 5). `own` is true when the client says where the address is and opens nothing. The host is read the way a browser reads it (the WHATWG URL rules): short, decimal, hexadecimal and octal IPv4, percent-encoding, IDNA, a backslash as a slash, and the host after the last @. Own are `localhost` and `*.localhost`, 127.0.0.0/8, 0.0.0.0/8, 169.254.0.0/16, `::`, `::1`, fe80::/10 and an IPv4 address of those carried in IPv6. Every client passes every row.",
+  "description": "Which web addresses name the machine an engine runs on, so that a click on one in a remote machine's terminal or agent reply is not opened on this computer (contract 22, section 7, rule 5). `own` is true when the client says where the address is and opens nothing. The host is read the way a browser reads it (the WHATWG URL rules): short, decimal, hexadecimal and octal IPv4, percent-encoding, IDNA, a backslash as a slash, and the host after the last @. Own are `localhost` and `*.localhost`, 127.0.0.0/8, 0.0.0.0/8, 169.254.0.0/16, `::`, `::1`, fe80::/10 and an IPv4 address of those carried in IPv6. What cannot be read that way is not taken for another machine's, so it is own too: text the URL rules reject, and a host of a scheme whose host they keep as written (every scheme but http, https, ws, wss, ftp and file). Every client passes every row.",
   "addresses": [
     {"address": "http://localhost:3000/app", "own": true, "why": "the usual dev server"},
     {"address": "http://LOCALHOST/", "own": true, "why": "the name in capitals"},
@@ -39,6 +39,16 @@
     {"address": "http://169.254.169.254/", "own": true, "why": "link-local IPv4 is the machine's own link"},
     {"address": "http://169.255.0.1/", "own": false, "why": "just above the link-local range"},
     {"address": "http://[fd7a:115c:a1e0::1]/", "own": false, "why": "a tailnet address is another machine, not this one's own"},
-    {"address": "http://100.64.0.1/", "own": false, "why": "a tailnet address is another machine"}
+    {"address": "http://100.64.0.1/", "own": false, "why": "a tailnet address is another machine"},
+    {"address": "http://[::1", "own": true, "why": "text the URL rules reject names no host that could be checked"},
+    {"address": "http://256.0.0.1/", "own": true, "why": "a numeric host the rules reject, which the system that opens it may read its own way"},
+    {"address": "http://exa mple.com/", "own": true, "why": "a name the rules reject"},
+    {"address": "ssh://127.0.0.1", "own": true, "why": "the host of this scheme is kept as written and not read"},
+    {"address": "vnc://LOCALHOST", "own": true, "why": "a name of an unread host keeps its capitals"},
+    {"address": "smb://localhost", "own": true, "why": "localhost in any scheme"},
+    {"address": "ssh://127.1", "own": true, "why": "a short address the rules do not read in this scheme"},
+    {"address": "ssh://gpu-box/", "own": true, "why": "an unread host is not taken for another machine's"},
+    {"address": "ws://127.0.0.1:9/", "own": true, "why": "a web socket address is read like a web address"},
+    {"address": "wss://example.com/", "own": false, "why": "another machine's web socket"}
   ]
 }

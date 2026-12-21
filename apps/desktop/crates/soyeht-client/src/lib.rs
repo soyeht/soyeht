@@ -74,7 +74,7 @@ pub mod web_host;
 pub mod writing;
 
 pub use commands::Command;
-pub use engine::{CLIENT_NAME, Engine, ServiceChange};
+pub use engine::{CLIENT_NAME, Engine, PackageFolder, ServiceChange};
 pub use error::{Error, Result};
 pub use event::{Event, PackageOutcome, PackageReport};
 pub use session::Session;

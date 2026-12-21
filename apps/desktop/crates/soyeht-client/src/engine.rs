@@ -2,17 +2,19 @@
 //! alive, and a worker thread that carries out commands in the order they were issued.
 
 mod connect;
+mod packages;
 mod remote;
 mod supervise;
 
 use self::connect::Target;
+pub use self::packages::PackageFolder;
 use self::supervise::supervise;
 #[cfg(test)]
 use self::supervise::{connection_opened, note_connection, settle_service_change};
 use crate::{
     Error, Result,
     autostart::Autostart,
-    avatar_package::{Kept, Packages},
+    avatar_package::Kept,
     avatar_settings, catalogue,
     commands::{self, Command, INPUT_CHUNK_BYTES},
     device::Credential,
@@ -94,26 +96,22 @@ struct Shared {
     /// The engine of the last connection offered `pairing-code`: it asks for the person's code, and
     /// applies the rules that come with it (ADR 0164).
     asks_for_code: AtomicBool,
-    /// The engine is on another machine (`ssh` or paired): the window's own browser, the avatar
-    /// packages of this computer and its signed app are not that engine's (contract 22, section 7).
+    /// The engine is on another machine (`ssh` or paired): the window's own browser, its data
+    /// folder and its signed app are not that engine's (contract 22, section 7).
     remote: bool,
     /// The connection is `ssh` to a Mac, where the engine runs as the unsigned local program: what
     /// only the signed app may do is refused for the role, and said so (contract 22, section 3).
+    /// It comes from the `system` the remote engine's own welcome names, so it is that engine's
+    /// word: it chooses the words of a refusal and nothing else.
     signed_app_machine: AtomicBool,
-    /// The folder of avatar packages these commands work in, when it is not the profile's own:
-    /// for a client that keeps its data elsewhere, and for a test, which must never prune or
-    /// forget the packages of the profile it runs as.
-    package_root: Mutex<Option<std::path::PathBuf>>,
+    /// The folder of avatar packages these commands work in.
+    packages: PackageFolder,
+    /// The set of machines is removing this one: the connection's end is its doing, and nothing is
+    /// dialled or told after it.
+    retired: AtomicBool,
 }
 
 impl Shared {
-    fn package_root(&self) -> Option<std::path::PathBuf> {
-        self.package_root
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-
     fn rpc(&self) -> Option<Arc<Rpc>> {
         self.rpc
             .lock()
@@ -210,16 +208,25 @@ impl Engine {
         host: Option<Arc<Host>>,
         gate: Option<Gate>,
     ) -> (Self, async_channel::Receiver<Event>) {
-        Self::spawn(Target::Local(socket), autostart, host, CLIENT_NAME, gate)
+        Self::spawn(
+            Target::Local(socket),
+            autostart,
+            host,
+            CLIENT_NAME,
+            gate,
+            PackageFolder::Profile,
+        )
     }
 
     /// Starts connecting as a paired device (ADR 0134) to the engine the credential names, as the
     /// client `client`. Access the engine refuses ends the reconnecting: the application is told
-    /// (`Event::Problem`, with the engine's kind as its cause) and pairs again.
+    /// (`Event::Problem`, with the engine's kind as its cause) and pairs again. `packages` is
+    /// where its avatar packages are kept: the profile's folder for a client with this one engine.
     pub fn start_device(
         credential: Credential,
         client: &'static str,
         gate: Option<Gate>,
+        packages: PackageFolder,
     ) -> (Self, async_channel::Receiver<Event>) {
         Self::spawn(
             Target::Device(credential),
@@ -227,17 +234,20 @@ impl Engine {
             None,
             client,
             gate,
+            packages,
         )
     }
 
     /// Starts connecting to the engine of the machine `target` names, through the program `program`
     /// (the system's `ssh`, see [`machines::program`]) (contract 22, section 4). The window's
     /// browser is never offered on this route. A route that needs the person (a sign-in, a host
-    /// key, an install) is not dialled again until [`try_again`](Self::try_again).
+    /// key, an install) is not dialled again until [`try_again`](Self::try_again). `packages` is
+    /// as for [`start_device`](Self::start_device).
     pub fn start_ssh(
         program: PathBuf,
         target: machines::Target,
         gate: Option<Gate>,
+        packages: PackageFolder,
     ) -> (Self, async_channel::Receiver<Event>) {
         Self::spawn(
             Target::Ssh { program, target },
@@ -245,6 +255,7 @@ impl Engine {
             None,
             CLIENT_NAME,
             gate,
+            packages,
         )
     }
 
@@ -254,6 +265,7 @@ impl Engine {
         host: Option<Arc<Host>>,
         client: &'static str,
         gate: Option<Gate>,
+        packages: PackageFolder,
     ) -> (Self, async_channel::Receiver<Event>) {
         let (events, inbox) = async_channel::bounded(EVENT_QUEUE);
         let (commands, queue) = mpsc::sync_channel(COMMAND_QUEUE);
@@ -262,6 +274,7 @@ impl Engine {
             host,
             gate,
             remote: !target.is_local(),
+            packages,
             ..Shared::default()
         });
         {
@@ -296,17 +309,6 @@ impl Engine {
             mpsc::TrySendError::Full(_) => Error::Busy,
             mpsc::TrySendError::Disconnected(_) => Error::Disconnected,
         })
-    }
-
-    /// Keeps and prunes avatar packages in `root` and not in the profile's folder. Only the
-    /// integration tests of the package commands call it, first, so that none of them can reach
-    /// the profile it runs as; it is `pub` because they are outside the crate.
-    pub fn keep_avatar_packages_in(&self, root: std::path::PathBuf) {
-        *self
-            .shared
-            .package_root
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(root);
     }
 
     /// Drops the current connection so the supervisor reconnects and starts again from a fresh
@@ -371,6 +373,17 @@ impl Engine {
     pub fn service_change(&self) -> ServiceChange {
         self.shared.service_changing.store(true, Ordering::Relaxed);
         ServiceChange(Arc::clone(&self.shared))
+    }
+
+    /// Stops dialling and telling, ahead of a request that ends the connection for good: the set of
+    /// machines removes this one, and the refusal its next `hello` would get is not news.
+    pub(crate) fn retire(&self) {
+        self.shared.retired.store(true, Ordering::Release);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn packages(&self) -> &PackageFolder {
+        &self.shared.packages
     }
 
     /// Ends the connection and stops reconnecting.
@@ -445,36 +458,10 @@ fn work(queue: &mpsc::Receiver<Command>, events: &EventSink, shared: &Shared) {
         } else {
             command
         };
-        // The packages take turns on a lock that a fetch holds for the whole download, so none of
-        // their commands runs on the thread that carries the person's typing: each has one of its own.
-        if shared.remote && remote::is_avatar_package(&command) {
-            // A fetch is answered as one that did not bring the package.
-            let told = command
-                .failure(&Error::Invalid(
-                    "avatar packages are kept for this computer only",
-                ))
-                .is_none_or(|event| events.send_blocking(event).is_ok());
-            if told {
-                continue;
-            }
-            return;
-        }
-        match &command {
-            Command::FetchAvatarPackage(avatar) => {
-                fetch_package(shared.rpc(), avatar, events);
-                continue;
-            }
-            Command::KeepAvatarPackages(ids) => {
-                let ids: std::collections::HashSet<String> = ids.iter().cloned().collect();
-                on_package_thread(shared.package_root(), move |packages| packages.prune(&ids));
-                continue;
-            }
-            Command::ForgetAvatarPackage(id) => {
-                let id = id.clone();
-                on_package_thread(shared.package_root(), move |packages| packages.forget(&id));
-                continue;
-            }
-            _ => {}
+        match packages::run(shared, &command, events) {
+            Some(true) => continue,
+            Some(false) => return,
+            None => {}
         }
         let refused = shared
             .remote
@@ -532,32 +519,19 @@ fn report_as<E: Failure>(events: &EventSink, error: &E, words: &str) -> bool {
         .is_ok()
 }
 
-/// Runs a change of the kept packages on a thread of its own.
-fn on_package_thread(
-    root: Option<std::path::PathBuf>,
-    change: impl FnOnce(&Packages) + Send + 'static,
-) {
-    std::thread::spawn(move || {
-        match root
-            .map(|root| Ok(Packages::new(root)))
-            .unwrap_or_else(Packages::of_profile)
-        {
-            Ok(packages) => change(&packages),
-            Err(error) => {
-                soyeht_platform::log::failure("desktop.avatar_packages_unreachable", &error);
-            }
-        }
-    });
-}
-
 /// Brings the package of `avatar` here on a thread of its own and says what became of it. The
 /// threads take turns (`avatar_package`), so one package is read at a time. A failure that may pass
 /// (the disk) is tried again after a wait that doubles, a few times.
-fn fetch_package(rpc: Option<Arc<Rpc>>, avatar: &soyeht_protocol::Avatar, events: &EventSink) {
+fn fetch_package(
+    rpc: Option<Arc<Rpc>>,
+    root: Option<PathBuf>,
+    avatar: &soyeht_protocol::Avatar,
+    events: &EventSink,
+) {
     let (avatar, events) = (avatar.clone(), events.clone());
     std::thread::spawn(move || {
         let outcome = match rpc {
-            Some(rpc) => fetch_with_retries(&rpc, &avatar),
+            Some(rpc) => fetch_with_retries(&rpc, &root, &avatar),
             None => PackageOutcome::Failed,
         };
         // The window quit while the package came: nobody is told.
@@ -573,10 +547,15 @@ fn fetch_package(rpc: Option<Arc<Rpc>>, avatar: &soyeht_protocol::Avatar, events
     });
 }
 
-fn fetch_with_retries(rpc: &Rpc, avatar: &soyeht_protocol::Avatar) -> PackageOutcome {
+fn fetch_with_retries(
+    rpc: &Rpc,
+    root: &Option<PathBuf>,
+    avatar: &soyeht_protocol::Avatar,
+) -> PackageOutcome {
     let mut wait = Duration::from_millis(client_policy::PACKAGE_FETCH_RETRY_BASE_MS);
     for attempt in 1..=client_policy::PACKAGE_FETCH_ATTEMPTS {
-        let fetched = Packages::of_profile().and_then(|packages| packages.fetch(avatar, rpc));
+        let fetched =
+            packages::packages_at(root.clone()).and_then(|packages| packages.fetch(avatar, rpc));
         let error = match fetched {
             Ok(Kept::Newly) => return PackageOutcome::Kept,
             Ok(Kept::Already) => return PackageOutcome::Unchanged,

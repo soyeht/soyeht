@@ -6,7 +6,7 @@
 
 use serde_json::json;
 use soyeht_client::{
-    Command, Engine, Event, PackageOutcome, autostart::Autostart, machines::Target,
+    Command, Engine, Event, PackageFolder, PackageOutcome, autostart::Autostart, machines::Target,
 };
 use soyeht_protocol::{ErrorKind, ProjectTrustChoice, client_policy, error_code, method};
 use std::{
@@ -49,7 +49,8 @@ fn remote_on(
 ) {
     let (ssh, pipes) = bridge(name);
     let target = Target::parse("ana@gpu-box").unwrap();
-    let (engine, inbox) = Engine::start_ssh(ssh.program.clone(), target, None);
+    let (engine, inbox) =
+        Engine::start_ssh(ssh.program.clone(), target, None, PackageFolder::Elsewhere);
     let mut remote = FakeEngine::greeting(pipes.open(), "remote-1");
     match system {
         Some(system) => remote.handshake_on_system(system),
@@ -108,10 +109,8 @@ fn a_web_pane_is_asked_of_no_remote_engine_and_the_words_say_why() {
         })
         .unwrap();
     assert_eq!(problem(&inbox), client_policy::MACHINE_NO_WEB_PANE);
-    // Neither reached the engine: the next request it reads is the one sent after them.
-    let next = nothing_but(&engine, &mut remote);
-    assert_eq!(next["method"], method::PANE_CLOSE, "{next}");
-    finish(engine, remote, &ssh);
+    // Neither reached the engine.
+    nothing_reached_then_finish(engine, remote, &ssh);
 }
 
 #[test]
@@ -131,6 +130,25 @@ fn the_local_engine_is_asked_for_a_web_pane() {
     let asked = local.request();
     assert_eq!(asked["method"], method::PANE_CREATE, "{asked}");
     engine.stop();
+}
+
+/// Checks that the engine reads nothing before the request sent now, and ends both.
+fn nothing_reached_then_finish<S: Read + Write>(
+    engine: Engine,
+    mut remote: FakeEngine<S>,
+    ssh: &fake_ssh::Fake,
+) {
+    let next = nothing_but(&engine, &mut remote);
+    assert_eq!(next["method"], method::PANE_CLOSE, "{next}");
+    finish(engine, remote, ssh);
+}
+
+/// A connected engine of a paired machine, with `folder` for its avatar packages.
+fn paired(folder: PackageFolder) -> (Engine, async_channel::Receiver<Event>) {
+    let paired = paired_engine::paired_engine("mac");
+    let (engine, inbox) = Engine::start_device(paired.credential, "desktop", None, folder);
+    wait_for(&inbox, |event| matches!(event, Event::Connected(_)));
+    (engine, inbox)
 }
 
 /// The refusal a Mac's engine gives a client that is not its signed app.
@@ -198,9 +216,7 @@ fn an_engine_that_names_no_machine_keeps_the_engines_own_refusal_for_the_same_de
 fn a_paired_machine_keeps_the_engines_own_refusal_even_when_it_is_a_mac() {
     // Only a Mac reached by `ssh` runs as an unsigned program beside its signed app; a paired
     // machine is a device the engine knows, and what it refuses it refuses in its own words.
-    let paired = paired_engine::paired_engine("mac");
-    let (engine, inbox) = Engine::start_device(paired.credential, "desktop", None);
-    wait_for(&inbox, |event| matches!(event, Event::Connected(_)));
+    let (engine, inbox) = paired(PackageFolder::Elsewhere);
     engine.send(trust()).unwrap();
     wait_for(&inbox, |event| matches!(event, Event::ProjectTrustFailed));
     told_in_place(&inbox);
@@ -230,23 +246,9 @@ fn scratch_packages(name: &str) -> std::path::PathBuf {
     root
 }
 
-/// Whether the package folder is still there after `wait`.
-fn survives(root: &std::path::Path, wait: Duration) -> bool {
-    let deadline = std::time::Instant::now() + wait;
-    while std::time::Instant::now() < deadline {
-        if !root.join("local-face").exists() {
-            return false;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    root.join("local-face").exists()
-}
-
 #[test]
-fn a_remote_engines_avatars_are_not_kept_here_and_cannot_prune_this_computers() {
+fn an_engine_that_does_not_keep_the_package_folder_is_asked_for_no_package() {
     let (engine, inbox, mut remote, ssh) = remote("avatars");
-    let root = scratch_packages("remote");
-    engine.keep_avatar_packages_in(root.clone());
     let avatar: soyeht_protocol::Avatar = serde_json::from_value(json!({
         "avatarId": "face-1", "name": "Ana", "kind": "person", "sourceHash": "h",
         "createdAt": "2030-01-01T00:00:00Z", "updatedAt": "2030-01-01T00:00:00Z"
@@ -262,46 +264,32 @@ fn a_remote_engines_avatars_are_not_kept_here_and_cannot_prune_this_computers() 
     };
     assert_eq!(report.avatar_id, "face-1");
     assert_eq!(report.outcome, PackageOutcome::Failed);
-    // The list of the engine's avatars decides what is kept: this engine's list keeps none of
-    // this computer's, so it is not applied. The same engine cannot make this computer forget one.
     engine
-        .send(Command::KeepAvatarPackages(Vec::new()))
+        .send(Command::ForgetAvatarPackage("no-such-face".to_owned()))
         .unwrap();
-    engine
-        .send(Command::ForgetAvatarPackage("local-face".to_owned()))
-        .unwrap();
-    let next = nothing_but(&engine, &mut remote);
-    assert_eq!(next["method"], method::PANE_CLOSE, "{next}");
-    assert!(
-        survives(&root, Duration::from_secs(1)),
-        "the package of this computer was removed"
-    );
-    finish(engine, remote, &ssh);
-    std::fs::remove_dir_all(&root).unwrap();
+    nothing_reached_then_finish(engine, remote, &ssh);
 }
 
 #[test]
-fn the_same_commands_from_the_local_engine_do_prune_and_forget_which_is_what_the_guard_stops() {
-    // The control of the test above: the folder it watches is one these commands do remove.
-    let (listener, path) = listen("local-packages");
-    let (engine, inbox) = Engine::start_with(path.clone(), Autostart::Off);
-    let mut local = FakeEngine::accept(&listener);
-    local.complete(&inbox);
-    let root = scratch_packages("local");
-    engine.keep_avatar_packages_in(root.clone());
+fn a_client_with_one_paired_engine_keeps_that_engines_packages_as_the_phone_does() {
+    let root = scratch_packages("phone");
+    let (engine, _inbox) = paired(PackageFolder::At(root.clone()));
+    // The engine's list of avatars is empty, so nothing is kept.
     engine
         .send(Command::KeepAvatarPackages(Vec::new()))
         .unwrap();
-    assert!(!survives(&root, Duration::from_secs(10)));
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while root.join("local-face").exists() {
+        assert!(std::time::Instant::now() < deadline, "not pruned");
+        std::thread::sleep(Duration::from_millis(20));
+    }
     engine.stop();
     std::fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
 fn a_paired_machine_is_refused_a_web_pane_too() {
-    let paired = paired_engine::paired_engine("mac");
-    let (engine, inbox) = Engine::start_device(paired.credential, "desktop", None);
-    wait_for(&inbox, |event| matches!(event, Event::Connected(_)));
+    let (engine, inbox) = paired(PackageFolder::Elsewhere);
     engine
         .send(Command::OpenWeb {
             workspace_id: "w1".to_owned(),

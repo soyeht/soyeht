@@ -6,6 +6,10 @@
 //! spellings a browser accepts for the same host are the same host here: `127.1`, `2130706433`,
 //! `0x7f.0.0.1`, `0177.0.0.1`, `0`, `%6c%6f%63%61%6c%68%6f%73%74`, a full-width `ｌｏｃａｌｈｏｓｔ`,
 //! `\` read as `/`, and credentials before the last `@`.
+//!
+//! What cannot be read that way is not taken for another machine's: the rules read the host of the
+//! web's schemes only and keep any other as it is written (`ssh://127.0.0.1`, `vnc://LOCALHOST`),
+//! and text they reject may still be read by whatever the system hands it to.
 
 use soyeht_protocol::client_policy;
 use std::net::{Ipv4Addr, Ipv6Addr};
@@ -14,15 +18,29 @@ use url::{Host, Url};
 /// What a click on `address` does in a pane of a machine that is not this computer: the words for
 /// where the address is when it is the machine's own, none when it can open here.
 pub fn remote_own_address(address: &str) -> Option<&'static str> {
-    // Text the URL rules reject names no host, so it is no address of the machine's own; nothing
-    // opens it either, so there is no link here to refuse.
-    let url = Url::parse(address).ok()?;
-    let own = match url.host()? {
-        Host::Domain(name) => is_own_name(name),
-        Host::Ipv4(address) => is_own_v4(address),
-        Host::Ipv6(address) => is_own_v6(address),
+    let own = match Url::parse(address) {
+        Ok(url) => is_own_host(&url),
+        // ignored: which rule the text broke changes nothing, and it names no host to check.
+        Err(_) => true,
     };
     own.then_some(client_policy::MACHINE_LOCAL_ADDRESS)
+}
+
+/// Whether the host of `url` is the machine's own, or one that cannot be told apart from it. An
+/// address with no host (`mailto:`, `file:///`) names no machine.
+fn is_own_host(url: &Url) -> bool {
+    match url.host() {
+        None => false,
+        Some(_) if !reads_host(url.scheme()) => true,
+        Some(Host::Domain(name)) => is_own_name(name),
+        Some(Host::Ipv4(address)) => is_own_v4(address),
+        Some(Host::Ipv6(address)) => is_own_v6(address),
+    }
+}
+
+/// The schemes whose host the URL rules read (the special schemes of the WHATWG standard).
+fn reads_host(scheme: &str) -> bool {
+    matches!(scheme, "http" | "https" | "ws" | "wss" | "ftp" | "file")
 }
 
 /// `localhost` and every name under it name the machine. The parser has lower-cased the name and

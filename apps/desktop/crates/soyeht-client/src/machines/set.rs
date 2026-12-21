@@ -6,7 +6,7 @@
 use super::{Gate, Held, MachineId, Route, Saved, registry::Registry, revoke};
 use crate::{
     autostart::Autostart,
-    engine::{CLIENT_NAME, Engine, Holder},
+    engine::{CLIENT_NAME, Engine, Holder, PackageFolder},
     event::Event,
     web_host::Host,
 };
@@ -98,6 +98,42 @@ pub enum Removal {
     StillListed,
 }
 
+/// A pairing of this computer from a session of machines ([`Set::pairing`]).
+pub struct Pairing(Arc<Shared>);
+
+impl Pairing {
+    /// Pairs this computer with the engine a pairing link names, as a computer: the engine's
+    /// owner is asked to allow it, and what they see says it is a computer with full control
+    /// (contract 22, section 5; the questions of #387). It blocks until the person there decides,
+    /// the window expires, the attempt fails or `cancel` stops it, so it is not for the
+    /// interface's own thread. The answer is the credential, which the caller keeps with
+    /// [`Set::keep_paired`].
+    ///
+    /// A link that names this computer's own engine, or a machine it is paired with already, is
+    /// refused before anything is sent (`machineSameEngine`): the other side would keep a device
+    /// that this computer cannot use. An id that only an `ssh` route claims is not refused: a
+    /// paired route wins over it (section 3).
+    pub fn pair(
+        &self,
+        link: &str,
+        device_name: &str,
+        progress: &mut dyn FnMut(crate::device::Progress),
+        cancel: &crate::device::Cancel,
+    ) -> crate::Result<crate::device::Credential> {
+        let named = crate::device::parse_link(link).map_err(crate::Error::Pairing)?;
+        if lock(&self.0.registry).holds_as_own_or_paired(&named.engine_id) {
+            return Err(crate::Error::NotOffered(client_policy::MACHINE_SAME_ENGINE));
+        }
+        crate::device::pair(
+            link,
+            device_name,
+            Some(soyeht_protocol::DeviceKind::Computer),
+            progress,
+            cancel,
+        )
+    }
+}
+
 pub struct Set {
     shared: Arc<Shared>,
     machines: Vec<Machine>,
@@ -160,25 +196,10 @@ impl Set {
         lock(&self.shared.registry).saved().cloned().collect()
     }
 
-    /// Pairs this computer with the engine a pairing link names, as a computer: the engine's
-    /// owner is asked to allow it, and what they see says it is a computer with full control
-    /// (contract 22, section 5; the questions of #387). It blocks until the person there decides,
-    /// the window expires, the attempt fails or `cancel` stops it, so it is not for the
-    /// interface's own thread, and it needs no set: the answer is the credential, which the caller
-    /// keeps with [`Set::add`] and a [`Route::Paired`].
-    pub fn pair(
-        link: &str,
-        device_name: &str,
-        progress: &mut dyn FnMut(crate::device::Progress),
-        cancel: &crate::device::Cancel,
-    ) -> crate::Result<crate::device::Credential> {
-        crate::device::pair(
-            link,
-            device_name,
-            Some(soyeht_protocol::DeviceKind::Computer),
-            progress,
-            cancel,
-        )
+    /// What a pairing from this session is made with. It is owned, so that the pairing, which
+    /// waits for the person, runs off the interface's thread.
+    pub fn pairing(&self) -> Pairing {
+        Pairing(Arc::clone(&self.shared))
     }
 
     /// Keeps a machine the person adds and starts its route. When the machine could not be written
@@ -224,6 +245,11 @@ impl Set {
     pub fn remove(&mut self, id: &MachineId) -> Removal {
         if id == &MachineId::local() {
             return Removal::NotRemovable;
+        }
+        // The revocation ends the connection, and a new one would be refused: the route is not
+        // dialled again, and says nothing of it.
+        if let Some(machine) = self.machine(id) {
+            machine.engine.retire();
         }
         let revoked = self.revoke_own_device(id);
         if let Some(position) = self.machines.iter().position(|machine| &machine.id == id) {
@@ -283,10 +309,14 @@ impl Set {
 
     fn start(&mut self, record: &Saved) {
         let gate = Some(self.gate(&record.id));
+        // The folder of avatar packages is the local engine's.
+        let packages = PackageFolder::Elsewhere;
         let (engine, events) = match &record.route {
-            Route::Ssh { target } => Engine::start_ssh(self.ssh.clone(), target.clone(), gate),
+            Route::Ssh { target } => {
+                Engine::start_ssh(self.ssh.clone(), target.clone(), gate, packages)
+            }
             Route::Paired { credential } => {
-                Engine::start_device(credential.clone(), CLIENT_NAME, gate)
+                Engine::start_device(credential.clone(), CLIENT_NAME, gate, packages)
             }
         };
         self.attach(record.id.clone(), &record.name, engine, events);
@@ -328,5 +358,42 @@ impl Drop for Set {
         let mut holders = lock(&self.shared.holders);
         holders.live.clear();
         holders.pending.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_local_engine_of_a_set_keeps_the_avatar_packages() {
+        let directory = crate::testing::scratch("set-packages");
+        std::fs::create_dir_all(&directory).unwrap();
+        let none = directory.join("no-ssh");
+        let mut set = Set::open_with(directory.join("e.sock"), Autostart::Off, None, none);
+        let target = super::super::Target::parse("ana@box").unwrap();
+        set.add("box", Route::Ssh { target }).unwrap();
+        let credential = crate::device::Credential::from_json(
+            &serde_json::json!({"engine_id": "e", "device_id": "d", "address": "127.0.0.1:9",
+                "token": "t", "key": "k", "engine_key": "k"})
+            .to_string(),
+        )
+        .unwrap();
+        set.add("mac", Route::Paired { credential }).unwrap();
+        let kept: Vec<&PackageFolder> = set
+            .machines()
+            .iter()
+            .map(|machine| machine.engine.packages())
+            .collect();
+        assert_eq!(
+            kept,
+            [
+                &PackageFolder::Profile,
+                &PackageFolder::Elsewhere,
+                &PackageFolder::Elsewhere
+            ]
+        );
+        drop(set);
+        std::fs::remove_dir_all(&directory).unwrap();
     }
 }
