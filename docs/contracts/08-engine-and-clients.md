@@ -444,7 +444,8 @@ model?, effort?, permission?, cwd|worktree?, taskId?, name?}` →
 `{paneId, binding?}`; `pane.close`, `pane.rename`, `pane.arrange
 {workspaceId, layout}` (layout is shared and changes only through this request),
 `pane.focus` (per client), `pane.resize {cols, rows}` (policy: the engine uses
-size from the last human client to resize), `pane.input {bytes}` (raw terminal),
+size from the last human client to resize; a phone that shows the raw terminal holds the size
+with `pane.size.claim` and `pane.size.release`, contract 28), `pane.input {bytes}` (raw terminal),
 `pane.prompt {text, attachments?, idempotencyKey}` → `{promptId, queued}`
 (each `PromptAttachment` has `kind`, `name`, `mimeType`, `bytes` and one source:
 `attachmentId` for type 3 chunks, inline base64 `data`, or a `path` on the

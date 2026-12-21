@@ -4,14 +4,13 @@ use crate::draft::{Draft, PermissionChoice};
 use soyeht_protocol::{
     PermissionOption, RenderedItem, RenderedItemKind, ToolCall, ToolStatus,
     limits::{
+        RENDERED_VIEW_CHOICE_KEYS_BYTES, RENDERED_VIEW_CHOICE_LABEL_CHARS, RENDERED_VIEW_CHOICES,
         RENDERED_VIEW_ITEM_BYTES, RENDERED_VIEW_PAGE_BYTES, RENDERED_VIEW_PAGE_ITEMS,
-        RENDERED_VIEW_WINDOW_ITEMS,
+        RENDERED_VIEW_SUMMARY_CHARS, RENDERED_VIEW_WINDOW_ITEMS,
     },
 };
 use std::collections::VecDeque;
 
-/// The longest tool summary kept, in characters: it is one line.
-const SUMMARY_CHARS: usize = 200;
 /// The longest id (the wire's `Id`), time and tool name kept, in characters.
 const ID_CHARS: usize = 128;
 const AT_CHARS: usize = 64;
@@ -74,6 +73,11 @@ impl View {
     /// Whether the view holds any item.
     pub fn holds(&self) -> bool {
         !self.held.is_empty()
+    }
+
+    /// Whether the view holds the item `local_id`.
+    pub fn holds_item(&self, local_id: &str) -> bool {
+        self.held.iter().any(|held| held.item.local_id == local_id)
     }
 
     /// The newest `seq`: 0 for a view that holds nothing yet.
@@ -140,7 +144,7 @@ impl View {
             } => {
                 let tool = ToolCall {
                     tool_call_id: id.clone(),
-                    title: cut_chars(&summary, SUMMARY_CHARS),
+                    title: cut_chars(&summary, RENDERED_VIEW_SUMMARY_CHARS),
                     kind: Some(name),
                     status: ToolStatus::InProgress,
                     content: None,
@@ -164,11 +168,12 @@ impl View {
                 call_id,
                 name,
                 summary,
+                truncated,
                 choices,
             } => {
                 let tool = ToolCall {
                     tool_call_id: call_id,
-                    title: cut_chars(&summary, SUMMARY_CHARS),
+                    title: cut_chars(&summary, RENDERED_VIEW_SUMMARY_CHARS),
                     kind: Some(name),
                     status: ToolStatus::Pending,
                     content: None,
@@ -176,9 +181,12 @@ impl View {
                     raw_input: None,
                     raw_output: None,
                 };
+                // A question about a line the person was not shown whole offers no answer.
+                let shown = if truncated { &[][..] } else { &choices[..] };
                 self.put(id, RenderedItemKind::PermissionRequest, at, |item| {
                     item.tool = Some(tool.clone());
-                    item.options = Some(choices.iter().map(option).collect());
+                    item.options = Some(shown.iter().map(option).collect());
+                    item.truncated = truncated.then_some(true);
                 });
             }
             Draft::Truncate { after } => self.truncate(after.as_deref()),
@@ -322,18 +330,33 @@ fn bound(draft: &mut Draft) {
             at,
             call_id,
             name,
+            choices,
             ..
         } => {
             clip_id(id);
             clip_at(at);
             clip_id(call_id);
             *name = clip(name, NAME_CHARS);
+            bound_choices(choices);
         }
         Draft::Truncate { after } => {
             if let Some(after) = after {
                 clip_id(after);
             }
         }
+    }
+}
+
+/// Keeps the answers a client may be given: an answer whose keys are empty or longer than the wire
+/// allows is dropped whole, never cut (cut keys would type something else), and so is every answer
+/// past the most one question offers; a name is cut to what the wire allows.
+fn bound_choices(choices: &mut Vec<PermissionChoice>) {
+    choices.retain(|choice| {
+        !choice.keys.is_empty() && choice.keys.len() <= RENDERED_VIEW_CHOICE_KEYS_BYTES
+    });
+    choices.truncate(RENDERED_VIEW_CHOICES);
+    for choice in choices {
+        choice.label = clip(&choice.label, RENDERED_VIEW_CHOICE_LABEL_CHARS);
     }
 }
 
@@ -368,9 +391,35 @@ fn cut_bytes(text: &str, limit: usize) -> (String, bool) {
     (text[..end].to_owned(), true)
 }
 
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 fn cut_chars(text: &str, limit: usize) -> String {
-    let one_line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    one_line.chars().take(limit).collect()
+    one_line(text).chars().take(limit).collect()
+}
+
+/// Whether `summary` is not all there is to see of it on one line, which a question about it
+/// must not offer a yes for: it is longer than the line the view shows, or it is not one plain
+/// line (a line break, a control character, an invisible or direction-changing one, a blank that
+/// is not a space or a tab). What a person reads there is then not what runs: `echo ok #`, a line
+/// break and a command after it read as a comment.
+pub fn summary_cut(summary: &str) -> bool {
+    one_line(summary).chars().count() > RENDERED_VIEW_SUMMARY_CHARS
+        || summary.chars().any(hides_something)
+}
+
+/// Whether `character` can make a line read other than it runs.
+fn hides_something(character: char) -> bool {
+    match character {
+        ' ' | '\t' => false,
+        character if character.is_control() || character.is_whitespace() => true,
+        // The format characters of Unicode that draw nothing or change the direction of the text.
+        '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{feff}' => true,
+        '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' => true,
+        '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}' => true,
+        _ => false,
+    }
 }
 
 #[cfg(test)]

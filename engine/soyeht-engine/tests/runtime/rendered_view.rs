@@ -3,11 +3,11 @@
 
 use super::*;
 
-const SESSION: &str = "0190aaaa-bbbb-cccc-dddd-eeeeffff0001";
+pub(super) const SESSION: &str = "0190aaaa-bbbb-cccc-dddd-eeeeffff0001";
 
 /// The folder the engine looks for records in, in place of the person's home, and the record of
 /// `SESSION` in it (its folder made).
-fn record_in_home(rig: &Rig) -> (PathBuf, PathBuf) {
+pub(super) fn record_in_home(rig: &Rig) -> (PathBuf, PathBuf) {
     let home = rig.path.join("record-home");
     fs::write(
         rig.path.join("test-record-home"),
@@ -19,7 +19,7 @@ fn record_in_home(rig: &Rig) -> (PathBuf, PathBuf) {
     (home, record)
 }
 
-fn line(id: &str, role: &str, text: &str) -> String {
+pub(super) fn line(id: &str, role: &str, text: &str) -> String {
     format!(
         "{{\"type\":\"{role}\",\"uuid\":\"{id}\",\"message\":{{\"role\":\"{role}\",\"content\":\"{text}\"}}}}\n"
     )
@@ -114,7 +114,7 @@ fn a_harness_the_person_started_tells_its_session_through_the_command_in_its_pan
     let payload = json!({
         "hook_event_name": "SessionStart",
         "session_id": SESSION,
-        "transcript_path": fs::canonicalize(&record).unwrap(),
+        "transcript_path": soyeht_platform::fs::canonicalize(&record).unwrap(),
     });
     // The hook command takes the payload on standard input, as the hook Soyeht installs does.
     let said = hook(&rig, Some(&binding), &payload);
