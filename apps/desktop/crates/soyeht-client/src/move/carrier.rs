@@ -205,7 +205,14 @@ impl<'a> Carrier<'a> {
                 pane_id: pane_id.to_owned(),
             }),
         )?;
-        let Some(summary) = source.summary.filter(|_| source.movable) else {
+        // A turn that runs is the one refusal the sheet can lift (it stops the turn and moves), so
+        // its facts are shown with it: `stopTurn` of `move.prepare` is the person's answer.
+        let only_the_turn = !source.refusals.is_empty()
+            && source
+                .refusals
+                .iter()
+                .all(|finding| finding.reason == MoveRefusal::TurnRunning);
+        let Some(summary) = source.summary.filter(|_| source.movable || only_the_turn) else {
             return Err(Box::new(Outcome::Refused(Refused {
                 side: MoveSide::Source,
                 findings: source.refusals,
