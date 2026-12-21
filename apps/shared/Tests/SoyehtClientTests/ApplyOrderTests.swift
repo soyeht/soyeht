@@ -80,7 +80,8 @@
     /// The apply loop leaves an answer until its caller says it is back (`Acknowledgement`), and
     /// not for a turn of the scheduler: the caller here is a request built by hand, whose
     /// acknowledgement the test fires.
-    @Test func theApplyLoopWaitsForTheCallerToBeBackBeforeItAppliesTheFrameBehind() async throws {
+    @Test(.timeLimit(.minutes(10)))
+    func theApplyLoopWaitsForTheCallerToBeBackBeforeItAppliesTheFrameBehind() async throws {
       let setup = try await Setup()
       defer { setup.stop() }
       let client = setup.client
@@ -95,7 +96,7 @@
               acknowledged: acknowledged))
         }
       }
-      let request = try await entry.value()
+      let request = await entry.value()
       #expect(
         setup.queue.push(
           .reply(
@@ -163,17 +164,35 @@
     }
   }
 
-  /// The request a test builds by hand, handed from the task that waits on it.
+  /// The request a test builds by hand, handed from the task that waits on it. The receiver waits on
+  /// the state, with no deadline of its own: the task that sets it runs on the main actor, which
+  /// other tests can hold for longer than any wall-clock bound a poll could carry.
   private final class EntryBox: @unchecked Sendable {
+    private struct State {
+      var stored: PendingRequests.Entry?
+      var waiter: CheckedContinuation<PendingRequests.Entry, Never>?
+    }
+
     private let lock = NSLock()
-    private var stored: PendingRequests.Entry?
-    func set(_ entry: PendingRequests.Entry) { lock.withLock { stored = entry } }
-    func value() async throws -> PendingRequests.Entry {
-      for _ in 0..<500 {
-        if let entry = lock.withLock({ stored }) { return entry }
-        try await Task.sleep(for: .milliseconds(10))
+    private var state = State()
+
+    func set(_ entry: PendingRequests.Entry) {
+      let waiter = lock.withLock { () -> CheckedContinuation<PendingRequests.Entry, Never>? in
+        defer { state.waiter = nil }
+        if state.waiter == nil { state.stored = entry }
+        return state.waiter
       }
-      throw ClientFailure.timeout
+      waiter?.resume(returning: entry)
+    }
+
+    func value() async -> PendingRequests.Entry {
+      await withCheckedContinuation { continuation in
+        let stored = lock.withLock { () -> PendingRequests.Entry? in
+          if state.stored == nil { state.waiter = continuation }
+          return state.stored
+        }
+        if let stored { continuation.resume(returning: stored) }
+      }
     }
   }
 
