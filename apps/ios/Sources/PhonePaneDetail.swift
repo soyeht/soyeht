@@ -31,7 +31,8 @@ private struct PhonePane: View {
   /// A wide layout or an attached hardware keyboard means typing is the next thing to do,
   /// so the terminal takes the keyboard; on a bare iPhone a tap still brings it up.
   private var terminalClaimsKeyboard: Bool {
-    sizeClass == .regular || GCKeyboard.coalesced != nil
+    TerminalKeyboardFocusPolicy.claimsKeyboard(
+      regularWidth: sizeClass == .regular, hardwareKeyboardAttached: GCKeyboard.coalesced != nil)
   }
 
   var body: some View {
