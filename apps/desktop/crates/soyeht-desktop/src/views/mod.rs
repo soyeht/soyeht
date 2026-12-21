@@ -8,6 +8,7 @@ mod agent;
 mod attachments;
 mod avatar;
 mod cards;
+mod chip_menu;
 mod composer;
 mod controls;
 mod copy_button;
@@ -23,15 +24,18 @@ mod form_fields;
 mod ground;
 mod harness_menu;
 mod hint;
+mod inbox_popover;
 #[cfg(test)]
 mod layout_tests;
 mod login_start;
 mod loop_panel;
 mod markdown;
+mod message_flow;
 pub(crate) use markdown::Replies;
 mod avatar_face;
 mod avatar_settings;
 mod avatar_voice_sections;
+mod machines;
 pub(crate) mod menus;
 mod option_row;
 pub(crate) mod overlay;
@@ -42,6 +46,7 @@ mod permission;
 mod places;
 mod preferences;
 mod prefs_harnesses;
+mod prefs_privacy;
 mod prefs_skills;
 mod prefs_usage;
 mod prefs_voice;
@@ -69,6 +74,7 @@ pub(crate) use tiles::sizing;
 pub(crate) use ui::is_turn_down;
 
 mod top_bar;
+mod top_bar_popup;
 mod ui;
 mod updates;
 mod usage_ring;
@@ -80,7 +86,7 @@ use crate::{
     assets::Icon,
     avatar_settings_ui::{self, OpenAvatarSettings},
     theme::{desktop, fonts, glyph, pane_layout, space, type_scale},
-    workbench::Workbench,
+    workbench::{ToggleInbox, Workbench},
 };
 use gpui::{
     AnyElement, ClickEvent, Context, Div, InteractiveElement, IntoElement, MouseButton,
@@ -98,6 +104,7 @@ impl Render for Workbench {
                 .map(|workspace| workspace.workspace_id.as_str()),
         );
         self.hold_trust_keys(window, cx);
+        crate::inbox_flow::settle(self, window, cx);
         self.apply_focus_request(window, cx);
         self.settle_preedit(window, cx);
         self.settle_rename(window, cx);
@@ -119,6 +126,9 @@ impl Render for Workbench {
             .on_mouse_up_out(MouseButton::Left, pane_drag::ended(cx))
             .on_action(cx.listener(Self::new_terminal))
             .on_action(cx.listener(Self::open_folder_action))
+            .on_action(cx.listener(|this, _: &ToggleInbox, _, cx| {
+                crate::inbox_flow::toggle(this, cx);
+            }))
             .on_action(
                 cx.listener(|this, action: &OpenAvatarSettings, window, cx| {
                     avatar_settings_ui::open_action(this, action, window, cx);

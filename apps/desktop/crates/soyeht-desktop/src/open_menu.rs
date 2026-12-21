@@ -10,12 +10,18 @@ use std::time::{Duration, Instant};
 pub enum Menu {
     /// "+" in the top bar: what to open in the workspace.
     NewPane,
+    /// The machine button of the top bar: the machines and their workspaces.
+    Machines,
+    /// The tray in the top bar: the needs-you picker (contract 24).
+    Inbox,
     /// "+N" in the top bar: the workspaces that did not fit.
     Overflow,
     /// The harness chip of an agent pane's composer.
     Harness(String),
     /// A model, effort or permission chip: the pane and the option.
     Config { pane_id: String, config_id: String },
+    /// The permission mode chip of an agent pane's header: the pane and the option.
+    PaneMode { pane_id: String, config_id: String },
     /// The loop button of an agent pane's header: the pane.
     Loop(String),
     /// The "..." button of a pane's header: the pane.

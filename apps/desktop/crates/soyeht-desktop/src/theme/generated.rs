@@ -380,6 +380,8 @@ pub mod pane_shell {
     pub const CORNER_RADIUS: f32 = 20.0;
     pub const SHADOW_OFFSET: f32 = 5.0;
     pub const SHADOW_BLUR: f32 = 10.0;
+    pub const FLOW_RIM_WIDTH: f32 = 2.0;
+    pub const FLOW_RIM_FADE_SECONDS: f32 = 0.3;
 }
 pub mod pane_layout {
     pub const PANE_GAP: f32 = 18.0;
@@ -392,6 +394,14 @@ pub mod pane_layout {
     pub const HEADER_ACTION_WIDTH: f32 = 24.0;
     pub const HEADER_MODE_CHIP_WIDTH: f32 = 112.0;
     pub const HEADER_TICKER_MINIMUM_WIDTH: f32 = 80.0;
+    pub const WEB_ADDRESS_MINIMUM: f32 = 180.0;
+    pub const WEB_ADDRESS_WITH_SERVER_LABEL: f32 = 320.0;
+    pub const WEB_BAR_CONTROL_WIDTH: f32 = 20.0;
+    pub const WEB_BAR_ZOOM_WIDTH: f32 = 40.0;
+    pub const WEB_BAR_PICK_LABEL_WIDTH: f32 = 120.0;
+    pub const WEB_BAR_PICK_ICON_WIDTH: f32 = 34.0;
+    pub const WEB_STATUS_CHARACTER_WIDTH: f32 = 7.0;
+    pub const WEB_STATUS_ICON_WIDTH: f32 = 18.0;
     pub const TERMINAL_FONT_SIZE: f32 = 13.0;
     pub const TERMINAL_FONT_SIZE_MINIMUM: f32 = 8.0;
     pub const TERMINAL_FONT_SIZE_MAXIMUM: f32 = 32.0;
@@ -584,6 +594,7 @@ pub mod floating {
     pub const DARK_MENU_OPACITY: f32 = 0.5;
     pub const DARK_SHEET_OPACITY: f32 = 0.6;
     pub const DARK_SCRIM_OPACITY: f32 = 0.5;
+    pub const HAIRLINE_WIDTH: f32 = 1.0;
 }
 pub mod menu {
     pub const ROW_HEIGHT: f32 = 32.0;
@@ -596,11 +607,17 @@ pub mod menu {
     pub const ICON_SIZE: f32 = 16.0;
     pub const CHECK_SIZE: f32 = 16.0;
     pub const CHEVRON_SIZE: f32 = 14.0;
+    pub const MAX_HEIGHT: f32 = 340.0;
+    pub const ICON_GLYPH_SIZE: f32 = 14.0;
+    pub const CHECK_GLYPH_SIZE: f32 = 12.0;
 }
 pub mod control {
     pub const HEIGHT: f32 = 32.0;
     pub const RADIUS: f32 = 8.0;
     pub const FOCUS_WIDTH: f32 = 1.5;
+    pub const TOGGLE_WIDTH: f32 = 40.0;
+    pub const TOGGLE_HEIGHT: f32 = 22.0;
+    pub const TOGGLE_KNOB_SIZE: f32 = 16.0;
 }
 pub mod sheet {
     pub const WIDTH: f32 = 560.0;

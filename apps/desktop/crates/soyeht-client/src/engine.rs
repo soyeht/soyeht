@@ -3,11 +3,13 @@
 
 mod connect;
 mod supervise;
+mod wire;
 
 use self::connect::Target;
 use self::supervise::supervise;
 #[cfg(test)]
 use self::supervise::{connection_opened, note_connection, settle_service_change};
+pub use self::wire::Wire;
 use crate::{
     Error, Result,
     autostart::Autostart,
@@ -18,6 +20,7 @@ use crate::{
     editor,
     event::{Event, PackageOutcome, PackageReport},
     machines::{self, Gate, Held},
+    r#move::Inbox,
     paging, pairing, preferences,
     rpc::Rpc,
     session::EventSink,
@@ -60,7 +63,7 @@ const COMMAND_QUEUE: usize = 1024;
 #[derive(Default)]
 struct Shared {
     rpc: Mutex<Option<Arc<Rpc>>>,
-    stopped: AtomicBool,
+    stopped: Arc<AtomicBool>,
     /// The browser of this window, which answers the engine's `web.command`; none when the window
     /// has no web view.
     host: Option<Arc<Host>>,
@@ -82,6 +85,10 @@ struct Shared {
     /// The person asked to dial again: the wait for the next try ends, whatever it waits for, and
     /// its waits start over.
     again: AtomicBool,
+    /// The `move.updated` events of the connections, which the carrier of a move reads.
+    moves: Arc<Inbox>,
+    /// What the engine offered in the snapshot of the connection that is up.
+    capabilities: Mutex<Vec<serde_json::Value>>,
     /// The system woke: only a wait for a timer ends. A route that waits for the person is not
     /// dialled by it (contract 22, section 4.5).
     nudged: AtomicBool,
@@ -102,6 +109,13 @@ impl Shared {
 
     fn set(&self, rpc: Option<Arc<Rpc>>) {
         *self.rpc.lock().unwrap_or_else(PoisonError::into_inner) = rpc;
+    }
+
+    fn set_capabilities(&self, capabilities: Vec<serde_json::Value>) {
+        *self
+            .capabilities
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = capabilities;
     }
 
     /// Makes `rpc` the connection a hold closes. A hold that came before is acted on now: the
@@ -262,6 +276,11 @@ impl Engine {
         )
     }
 
+    /// This engine as the carrier of a move reads it (contract 26, section 10.1).
+    pub fn wire(&self) -> Wire {
+        Wire::new(Arc::clone(&self.shared))
+    }
+
     /// Queues a command. It runs after the ones before it. Never blocks the interface: when the
     /// queue is full the command is refused and the caller tells the user.
     pub fn send(&self, command: Command) -> Result<()> {
@@ -308,6 +327,15 @@ impl Engine {
         };
         let shared = Arc::clone(&self.shared);
         std::thread::spawn(move || probe(&rpc, &shared));
+    }
+
+    /// One request on the connection that is open, answered within `deadline`; none is open is
+    /// [`Error::Disconnected`]. It waits, so it is not for the interface's own thread.
+    pub fn ask(&self, request: &Request, deadline: Duration) -> Result<serde_json::Value> {
+        self.shared
+            .rpc()
+            .ok_or(Error::Disconnected)?
+            .call_within(request, deadline)
     }
 
     /// The way for the set of machines to close this engine's connection from outside.

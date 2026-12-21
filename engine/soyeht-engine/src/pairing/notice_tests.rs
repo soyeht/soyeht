@@ -9,7 +9,7 @@ use crate::{
     ports::{Clock, SystemClock},
     test_hooks::{FIXTURE_PHONE_NODE, fixture_node_name},
 };
-use soyeht_protocol::{Actor, ErrorKind};
+use soyeht_protocol::{Actor, ErrorKind, Role};
 use std::sync::{
     Arc,
     atomic::{AtomicI64, Ordering},

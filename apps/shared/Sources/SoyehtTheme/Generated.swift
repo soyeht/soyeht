@@ -211,6 +211,8 @@ public enum DesignTokens {
     public static let cornerRadius: CGFloat = 20
     public static let shadowOffset: CGFloat = 5
     public static let shadowBlur: CGFloat = 10
+    public static let flowRimWidth: CGFloat = 2
+    public static let flowRimFadeSeconds: CGFloat = 0.3
   }
 
   public enum PaneLayout {
@@ -224,6 +226,14 @@ public enum DesignTokens {
     public static let headerActionWidth: CGFloat = 24
     public static let headerModeChipWidth: CGFloat = 112
     public static let headerTickerMinimumWidth: CGFloat = 80
+    public static let webAddressMinimum: CGFloat = 180
+    public static let webAddressWithServerLabel: CGFloat = 320
+    public static let webBarControlWidth: CGFloat = 20
+    public static let webBarZoomWidth: CGFloat = 40
+    public static let webBarPickLabelWidth: CGFloat = 120
+    public static let webBarPickIconWidth: CGFloat = 34
+    public static let webStatusCharacterWidth: CGFloat = 7
+    public static let webStatusIconWidth: CGFloat = 18
     public static let terminalFontSize: CGFloat = 13
     public static let terminalFontSizeMinimum: CGFloat = 8
     public static let terminalFontSizeMaximum: CGFloat = 32
@@ -423,6 +433,7 @@ public enum DesignTokens {
     public static let darkMenuOpacity: CGFloat = 0.5
     public static let darkSheetOpacity: CGFloat = 0.6
     public static let darkScrimOpacity: CGFloat = 0.5
+    public static let hairlineWidth: CGFloat = 1
   }
 
   public enum Menu {
@@ -436,12 +447,18 @@ public enum DesignTokens {
     public static let iconSize: CGFloat = 16
     public static let checkSize: CGFloat = 16
     public static let chevronSize: CGFloat = 14
+    public static let maxHeight: CGFloat = 340
+    public static let iconGlyphSize: CGFloat = 14
+    public static let checkGlyphSize: CGFloat = 12
   }
 
   public enum Control {
     public static let height: CGFloat = 32
     public static let radius: CGFloat = 8
     public static let focusWidth: CGFloat = 1.5
+    public static let toggleWidth: CGFloat = 40
+    public static let toggleHeight: CGFloat = 22
+    public static let toggleKnobSize: CGFloat = 16
   }
 
   public enum Sheet {

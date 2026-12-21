@@ -11,7 +11,8 @@ use crate::{
     window_size::{self, opening_size},
     workbench::{
         ClosePane, CopySelection, FocusDown, FocusLeft, FocusNext, FocusPrevious, FocusRight,
-        FocusUp, NewTerminal, OpenNewPane, Paste, Quit, SplitDown, SplitRight, Workbench, ZoomPane,
+        FocusUp, NewTerminal, OpenNewPane, Paste, Quit, SplitDown, SplitRight, ToggleInbox,
+        Workbench, ZoomPane,
     },
 };
 use gpui::{
@@ -20,9 +21,9 @@ use gpui::{
 };
 use gpui_platform::application;
 use soyeht_client::{
-    Engine, Event,
     autostart::Autostart,
     local_preferences::{self, LocalPreferences},
+    machines::Set,
     profile,
 };
 use std::{
@@ -48,8 +49,8 @@ pub(crate) struct Setup {
     /// window managers group windows by. Without it a compositor shows the window as nameless
     /// and cannot match a rule or an icon to it. It is the profile's application id.
     pub app_id: &'static str,
-    pub engine: Engine,
-    pub inbox: async_channel::Receiver<Event>,
+    /// The engine of this computer and the machines beside it.
+    pub set: Set,
     pub theme: ThemeName,
     /// Where the person's own choices (the theme) are kept; `None` keeps none, for a replay.
     pub preferences: Option<std::path::PathBuf>,
@@ -119,11 +120,10 @@ pub fn run(notice: Notice) {
         });
         let autostart = Autostart::resolve();
         let login_start = matches!(autostart, Autostart::On(_));
-        let (engine, inbox) = Engine::start_hosted(socket.clone(), autostart, host);
+        let set = Set::open(socket.clone(), autostart, host);
         Setup {
             app_id,
-            engine,
-            inbox,
+            set,
             theme,
             preferences: Some(preferences),
             menu: None,
@@ -160,6 +160,11 @@ pub(crate) fn launch(notice: Notice, setup: impl FnOnce() -> Setup + 'static) {
                 NewTerminal,
                 Some("Workbench"),
             ),
+            KeyBinding::new(
+                &shortcuts::NEEDS_YOU.binding(),
+                ToggleInbox,
+                Some("Workbench"),
+            ),
             KeyBinding::new(&shortcuts::PASTE.binding(), Paste, Some("Workbench")),
             KeyBinding::new(&shortcuts::COPY.binding(), CopySelection, Some("Workbench")),
             KeyBinding::new(
@@ -177,10 +182,10 @@ pub(crate) fn launch(notice: Notice, setup: impl FnOnce() -> Setup + 'static) {
         cx.set_menus([
             Menu::new("Soyeht").items([MenuItem::action("Quit Soyeht", Quit)]),
             Menu::new("File").items([MenuItem::action("Open Folder\u{2026}", OpenFolder)]),
-            Menu::new("View").items([MenuItem::action(
-                "Avatar of This Workspace\u{2026}",
-                OpenAvatarSettings,
-            )]),
+            Menu::new("View").items([
+                MenuItem::action("Needs You", ToggleInbox),
+                MenuItem::action("Avatar of This Workspace\u{2026}", OpenAvatarSettings),
+            ]),
             Menu::new("Pane").items([
                 MenuItem::action("New Pane", OpenNewPane),
                 MenuItem::separator(),
@@ -280,7 +285,7 @@ pub(crate) fn build_workbench(
     cx: &mut App,
 ) -> Entity<Workbench> {
     let workbench = cx.new(|cx| {
-        let mut workbench = Workbench::new(setup.engine, setup.inbox, cx);
+        let mut workbench = Workbench::new(setup.set, cx);
         workbench.theme = setup.theme;
         workbench.voice_models = setup
             .preferences

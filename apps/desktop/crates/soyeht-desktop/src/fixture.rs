@@ -20,6 +20,7 @@ use soyeht_client::{
     attachments::{Draft, Rejection, Source, Staged, decode_base64},
     catalogue::Catalogue,
     editor::EditorEvent,
+    machines::Set,
     preferences::Preferences,
     streams::StreamOutput,
     tasks::TaskUpdate,
@@ -65,8 +66,7 @@ pub fn events(fixture: &Value) -> Result<Vec<Event>, String> {
         _ => Vec::new(),
     };
     let snapshot = Snapshot {
-        workspaces: serde_json::from_value(Value::Array(list("workspaces")))
-            .map_err(describe("workspaces"))?,
+        workspaces: typed(list("workspaces"), "workspaces")?,
         panes: serde_json::from_value(Value::Array(list("panes"))).map_err(describe("panes"))?,
         focus: match section("focus") {
             Value::Null => None,
@@ -77,11 +77,10 @@ pub fn events(fixture: &Value) -> Result<Vec<Event>, String> {
         tasks: list("tasks"),
         attention: list("attention"),
         files: serde_json::from_value(Value::Array(list("files"))).map_err(describe("files"))?,
-        writing: serde_json::from_value(Value::Array(list("writing")))
-            .map_err(describe("writing"))?,
+        writing: typed(list("writing"), "writing")?,
         trust: serde_json::from_value(Value::Array(list("trust"))).map_err(describe("trust"))?,
-        devices: serde_json::from_value(Value::Array(list("devices")))
-            .map_err(describe("devices"))?,
+        devices: typed(list("devices"), "devices")?,
+        moves: serde_json::from_value(Value::Array(list("moves"))).map_err(describe("moves"))?,
         capabilities: list("capabilities"),
         cursor: 1,
     };
@@ -282,17 +281,23 @@ pub fn drafts(fixture: &Value) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The items of a section of the fixture, as the wire's type of that section.
+fn typed<T: serde::de::DeserializeOwned>(items: Vec<Value>, section: &str) -> Result<T, String> {
+    serde_json::from_value(Value::Array(items)).map_err(describe(section))
+}
+
 fn describe(section: &str) -> impl Fn(serde_json::Error) -> String + '_ {
     move |error| format!("the fixture's {section} are not the wire's shapes: {error}")
 }
 
-/// The menu a spec names: `new-pane`, `overflow`, `settings` or `settings:<panel>`,
+/// The menu a spec names: `new-pane`, `overflow`, `inbox`, `settings` or `settings:<panel>`,
 /// `harness:<pane>`, `loop:<pane>` or `config:<pane>:<option>`.
 pub fn menu(spec: &str) -> Option<Menu> {
     let mut parts = spec.splitn(3, ':');
     match (parts.next()?, parts.next(), parts.next()) {
         ("new-pane", None, None) => Some(Menu::NewPane),
         ("overflow", None, None) => Some(Menu::Overflow),
+        ("inbox", None, None) => Some(Menu::Inbox),
         ("settings", None, None) => Some(Menu::Settings),
         ("settings", Some(panel), None) => section(panel).map(|_| Menu::Settings),
         ("harness", Some(pane), None) => Some(Menu::Harness(pane.to_owned())),
@@ -427,8 +432,7 @@ impl Replay {
         }
         app::Setup {
             app_id: soyeht_protocol::profile::DEV.linux_app_id,
-            engine,
-            inbox,
+            set: Set::replay(engine, inbox),
             theme: self.theme,
             preferences: None,
             menu: self.menu,
@@ -492,6 +496,7 @@ mod tests {
         assert_eq!(panel("settings:agents"), Some(Section::Harnesses));
         assert_eq!(panel("settings:harnesses"), None);
         assert_eq!(panel("settings:Skills"), Some(Section::Skills));
+        assert_eq!(panel("settings:privacy"), Some(Section::Privacy));
         assert_eq!(panel("settings:shortcuts"), None);
         assert_eq!(panel("usage"), None);
     }
@@ -588,6 +593,7 @@ mod tests {
     #[test]
     fn menus_are_named_by_a_short_spec() {
         assert_eq!(menu("new-pane"), Some(Menu::NewPane));
+        assert_eq!(menu("inbox"), Some(Menu::Inbox));
         assert_eq!(menu("harness:p1"), Some(Menu::Harness("p1".into())));
         assert_eq!(
             menu("config:p1:model"),

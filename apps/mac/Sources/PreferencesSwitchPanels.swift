@@ -48,20 +48,20 @@ struct PreferenceSwitchPanel: View {
       Button(action: toggle) {
         HStack(spacing: MacTheme.Space.x14) {
           VStack(alignment: .leading, spacing: MacTheme.Space.x2) {
-            Text(label).font(MacTheme.chrome(PreferenceMetrics.rowTitleSize, weight: .bold))
+            Text(label).font(MacTheme.ui(PreferenceMetrics.rowTitleSize, weight: .semibold))
             Text(detail)
-              .font(MacTheme.chrome(MacTheme.TypeScale.control))
+              .font(MacTheme.ui(MacTheme.TypeScale.control))
               .foregroundStyle(MacTheme.secondary)
           }
           Spacer()
           PreferenceToggle(isOn: isOn)
         }
-        .padding(.horizontal, MacTheme.Space.x16).frame(height: PreferenceMetrics.rowHeight)
-        .neoRaised(radius: MacTheme.Radius.control, elevation: .taskCard)
+        .frame(height: PreferenceMetrics.rowHeight)
+        .preferenceRowSurface(minHeight: PreferenceMetrics.rowHeight)
       }
       .buttonStyle(.plain)
       Text(footnote)
-        .font(MacTheme.chrome(MacTheme.TypeScale.small)).foregroundStyle(MacTheme.muted)
+        .font(MacTheme.ui(MacTheme.TypeScale.small)).foregroundStyle(MacTheme.muted)
     }
   }
 }
@@ -81,9 +81,9 @@ struct PreferencePage<Content: View>: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x16) {
-      Text(title).font(MacTheme.chrome(MacTheme.TypeScale.subheading, weight: .bold))
+      Text(title).font(MacTheme.ui(MacTheme.TypeScale.body, weight: .semibold))
       Text(summary)
-        .font(MacTheme.chrome(MacTheme.TypeScale.caption))
+        .font(MacTheme.ui(MacTheme.TypeScale.caption))
         .foregroundStyle(MacTheme.secondary)
       content
       Spacer()

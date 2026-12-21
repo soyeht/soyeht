@@ -3,8 +3,10 @@
 
 use super::{
     cards::{Role, button},
+    chip_menu::header_mode_chip,
     editor::strip,
     menus,
+    message_flow::{message_chip, message_rim},
     ui::{
         OwnPress, Typeface, column, grow, header_bar, hint, icon, id, pane_card_shell, pressable,
         row, rule,
@@ -27,8 +29,10 @@ use gpui::{
 };
 use soyeht_client::{
     agent::{TICKER_SEPARATOR, elapsed_text, status_word},
+    message_flow::Direction,
     pane_close::Closing,
     pane_header::cwd_label,
+    safe_defaults::permission_chip,
     terminal_state::{self, Severity},
 };
 use soyeht_protocol::{
@@ -156,8 +160,13 @@ impl Workbench {
             .get(&pane.pane_id)
             .and_then(|ui| ui.closing.clone())
             .map(|closing| self.close_question(&pane.pane_id, &closing, palette, cx));
+        let received = self
+            .state
+            .message_flow(&pane.pane_id)
+            .is_some_and(|flow| flow.end.direction == Direction::Received);
         let card = pane_card_shell(palette)
             .id(id("pane", &pane.pane_id))
+            .relative()
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, window, cx| this.focus_pane(&pane_id, window, cx)),
@@ -165,7 +174,8 @@ impl Workbench {
             .child(header)
             .child(rule(palette.well, desktop::HAIRLINE))
             .children(question)
-            .child(body);
+            .child(body)
+            .when(received, |card| card.child(message_rim(palette)));
         self.drop_target(card, &pane.pane_id, palette, cx)
             .into_any_element()
     }
@@ -232,6 +242,13 @@ impl Workbench {
             .filter(|_| pane.state.is_turn_running())
             .and_then(|view| view.turn.elapsed(Instant::now()))
             .map(elapsed_text);
+        let mode_chip = session.and_then(|agent| {
+            let option = agent
+                .options
+                .iter()
+                .find(|option| option.is_permission_mode());
+            permission_chip(option?, agent.operation.as_ref())
+        });
         let buttons: Vec<AnyElement> = HEADER_ACTIONS
             .into_iter()
             .map(|action| self.header_button(pane, action, palette, cx))
@@ -252,7 +269,12 @@ impl Workbench {
                     .bg(rgb(state_color(&pane.state, palette))),
             )
             .child(self.pane_title(palette, cx, pane))
+            .children(message_chip(
+                self.state.message_flow(&pane.pane_id),
+                palette,
+            ))
             .child(doing)
+            .children(mode_chip.map(|chip| header_mode_chip(self, pane, &chip, palette, cx)))
             .when(is_agent, |header| {
                 header.child(
                     div()
@@ -663,7 +685,12 @@ fn mode_notice(pane: &Pane) -> String {
 /// The color of the state dot: the palette role the contract gives the state (`x-clientPolicy`,
 /// `paneStates`, which the Mac's pane header resolves too).
 fn state_color(state: &PaneState, palette: &Palette) -> u32 {
-    match state.dot() {
+    dot_color(state.dot(), palette)
+}
+
+/// The palette color of the role of a dot.
+pub(super) fn dot_color(dot: StateDot, palette: &Palette) -> u32 {
+    match dot {
         StateDot::Success => palette.success(),
         StateDot::Accent => palette.accent,
         StateDot::Warning => palette.warning(),

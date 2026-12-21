@@ -16,6 +16,7 @@ from pathlib import Path
 
 from e2e_platform import (
     MACOS,
+    WINDOWS,
     connect_endpoint,
     executable,
     make_launcher,
@@ -203,6 +204,23 @@ def stage_programs(binaries, names=PRODUCT_EXECUTABLES):
     return directory
 
 
+def empty_home_variables(home):
+    """The variables that point a program at `home`, so it finds none of the person's files.
+
+    Rust's `home_dir()` reads `USERPROFILE` on Windows, and the Cursor usage source reads
+    `%APPDATA%`; the engine's own data directory (`%LOCALAPPDATA%`) is always given with
+    `--data-dir`, so pointing both at the empty home changes nothing else. Elsewhere `HOME` is
+    enough, unless the person's own environment sets an `XDG_*` directory (not isolated).
+    """
+    variables = {"HOME": str(home)}
+    if WINDOWS:
+        roaming, local = home / "AppData/Roaming", home / "AppData/Local"
+        for directory in (roaming, local):
+            directory.mkdir(mode=0o700, parents=True)
+        variables.update(USERPROFILE=str(home), APPDATA=str(roaming), LOCALAPPDATA=str(local))
+    return variables
+
+
 class Services:
     def __init__(self, binaries, engine="soyeht-engine", home=None):
         """`home` is the services' home directory: by default an empty one of this run.
@@ -221,6 +239,9 @@ class Services:
         if home is None:
             home = self.data / "home"
             home.mkdir(mode=0o700)
+            home_variables = empty_home_variables(home)
+        else:
+            home_variables = {"HOME": str(home), **({"USERPROFILE": str(home)} if WINDOWS else {})}
         shell_config=self.data/"shell-config"
         shell_config.mkdir(mode=0o700)
         (shell_config/".zshrc").write_text("PROMPT='E2E_READY> '\nRPROMPT=''\nHISTFILE=''\nSAVEHIST=0\n")
@@ -243,7 +264,7 @@ class Services:
             if component == "engine":
                 argv.extend(["--listen", "127.0.0.1:0"])
             self.definitions[component] = (
-                argv, {"HOME": str(home), "ZDOTDIR": str(shell_config)})
+                argv, {**home_variables, "ZDOTDIR": str(shell_config)})
             self.set_environment(component)
 
     def set_environment(self, component, **values):

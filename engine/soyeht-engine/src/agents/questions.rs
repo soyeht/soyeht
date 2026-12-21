@@ -622,6 +622,23 @@ pub fn decision(
 }
 
 impl Core {
+    pub(crate) fn permission_answer(
+        &mut self,
+        connection: &str,
+        method: &str,
+        params: &Value,
+    ) -> Result<Value> {
+        let request_id = errors::param_str(params, "requestId")?;
+        if StorePort::web_permission_request(&self.store, request_id)
+            .map_err(errors::storage)?
+            .is_some()
+        {
+            self.web_permission_answer(connection, params)
+        } else {
+            self.agent_answer(connection, method, params)
+        }
+    }
+
     pub fn agent_answer(
         &mut self,
         connection: &str,
