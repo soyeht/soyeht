@@ -63,6 +63,15 @@ pub struct Dialog {
     pub answers: &'static [Answer],
 }
 
+impl Dialog {
+    /// A harness whose dialog the engine has not seen: every question it asks is shown with no
+    /// answers.
+    pub const UNSEEN: Dialog = Dialog {
+        tools: &[],
+        answers: &[],
+    };
+}
+
 impl Harness {
     /// The answers the dialog of `tool` takes, none when the engine does not know that dialog.
     pub fn answers(&self, tool: &str) -> Vec<PermissionChoice> {
