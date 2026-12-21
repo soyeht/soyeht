@@ -16,7 +16,9 @@ private func question(
   var item = Fixture.item(localId, seq: seq, kind: .permission_request, text: nil)
   item.tool = ToolCall(
     toolCallId: localId, title: "rm -rf build", kind: "Bash", status: status, locations: [])
-  item.options = options.map { PermissionOption(optionId: $0, kind: .allow_once, name: "Key \($0)") }
+  item.options = options.map {
+    PermissionOption(optionId: $0, kind: .allow_once, name: "Key \($0)")
+  }
   item.truncated = truncated ? true : nil
   return item
 }
@@ -353,7 +355,7 @@ private func grid(_ cols: Int, _ rows: Int) -> TerminalGrid { TerminalGrid(cols:
   #expect(engine.asked.map(\.method) == [.paneSizeClaim, .paneSizeRelease])
 }
 
-@MainActor @Test func aSizeTheComputerTookBackIsAskedAgainOnlyWhenThePersonTypesHere() async throws {
+@MainActor @Test func aSizeTheComputerTookBackIsClaimedAgainOnlyWhenTyping() async throws {
   let engine = PhoneEngine()
   let client = try phone(engine)
   let terminal = RenderedViewOwner()
