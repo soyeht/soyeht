@@ -225,6 +225,8 @@ pub const RENDERED_VIEW_LINE_BYTES: usize = 2097152;
 pub const RENDERED_VIEW_READ_BYTES: usize = 4194304;
 /// How often the engine looks for new lines in a record a client is reading, in milliseconds.
 pub const RENDERED_VIEW_POLL_MS: usize = 500;
+/// How often it looks once a record has given nothing new for a few looks, in milliseconds; the first new line takes it back to `renderedViewPollMs`.
+pub const RENDERED_VIEW_IDLE_POLL_MS: usize = 2000;
 /// How long after its last `pane.view.read` the engine keeps looking for new lines in a pane's record.
 pub const RENDERED_VIEW_WATCH_SEC: usize = 30;
 pub const FRAME_KIND_JSON: u8 = 1;

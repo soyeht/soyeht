@@ -52,7 +52,9 @@ Each layer depends only on the layers listed above it.
      canonical paths, and `soyeht-process`).
    - `soyeht-skills`: the skill folders (`SKILL.md`) shared by every harness.
    - `soyeht-transcript`: the rendered view of a terminal pane (ADR 0194): a bounded reader of a
-     harness's own record, one decoder per harness, and the versioned view of its items.
+     harness's own record, one decoder per harness, and the versioned view of its items. It also runs
+     a harness's own program through `soyeht-process` for a harness that keeps its conversation in a
+     server, not in a file.
    - `soyeht-ink`: handwriting recognition (ADR 0158): limits, the rasterizer and the recognizer
      trait, with Apple Vision on the Mac and a typed refusal elsewhere. It depends on
      `soyeht-protocol` and `soyeht-process` only.

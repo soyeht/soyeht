@@ -224,6 +224,8 @@ public enum ProtocolLimits {
     public static let renderedViewReadBytes = 4194304
     /// How often the engine looks for new lines in a record a client is reading, in milliseconds.
     public static let renderedViewPollMs = 500
+    /// How often it looks once a record has given nothing new for a few looks, in milliseconds; the first new line takes it back to `renderedViewPollMs`.
+    public static let renderedViewIdlePollMs = 2000
     /// How long after its last `pane.view.read` the engine keeps looking for new lines in a pane's record.
     public static let renderedViewWatchSec = 30
 }
