@@ -5,6 +5,7 @@ use crate::{
     Error, Result,
     device::Credential,
     event::Event,
+    r#move::Inbox,
     response_attachments::ResponseAttachments,
     rpc::{Answer, Kind, Rpc},
     snapshot::Snapshot,
@@ -54,8 +55,15 @@ pub struct Session {
 
 impl Session {
     /// Waits for the engine's greeting and starts routing its frames into `events`. A `host`
-    /// answers the engine's `web.command` requests; `handshake` then claims the web host role.
-    pub fn open(link: Link, events: EventSink, host: Option<Arc<Host>>) -> Result<Self> {
+    /// answers the engine's `web.command` requests; `handshake` then claims the web host role. The
+    /// `move.updated` events the connection receives are also put in `moves`, which the carrier of
+    /// a move reads (contract 26, section 10.1).
+    pub fn open(
+        link: Link,
+        events: EventSink,
+        host: Option<Arc<Host>>,
+        moves: Arc<Inbox>,
+    ) -> Result<Self> {
         let Link {
             mut reader,
             writer,
@@ -87,6 +95,7 @@ impl Session {
             streams: TerminalStreams::default(),
             attachments: ResponseAttachments::default(),
             host,
+            moves,
         };
         let thread = std::thread::spawn(move || routing.run(reader));
         Ok(Self {
@@ -197,6 +206,8 @@ struct Router {
     /// The attachments that come before the answers that name them (`Kind::Download`).
     attachments: ResponseAttachments,
     host: Option<Arc<Host>>,
+    /// The carrier's view of the `move.updated` events of this connection.
+    moves: Arc<Inbox>,
 }
 
 impl Router {
@@ -383,6 +394,7 @@ impl Router {
             }
             self.cursor.store(next, Ordering::Relaxed);
         }
+        self.moves.accept(name, &params);
         match name {
             EventName::StateSnapshotPart => {
                 let part = serde_json::from_value(params)?;
