@@ -444,6 +444,11 @@ pub(crate) fn dues(core: &Core, next: &mut Next, now: i64) {
     }
 }
 
+/// What the view service holds of a pane that closed: the last refusal its hook was logged for.
+pub(crate) fn forget_pane(core: &mut Core, pane_id: &str) {
+    core.rendered_views_mut().refused.remove(pane_id);
+}
+
 /// `pane.view.read`.
 pub(crate) fn read(core: &mut Core, params: &Value) -> Result<Outcome> {
     let read: PaneViewReadParams = model::typed_params(params)?;

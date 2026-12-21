@@ -419,7 +419,7 @@ fn the_path_a_harness_reports_must_be_the_record_its_session_names() {
     let mut rig = Rig::new(false);
     rig.append(&user_line("a"));
     let hook = rig.pane_connection();
-    let right = std::fs::canonicalize(rig.record()).unwrap();
+    let right = soyeht_platform::fs::canonicalize(&rig.record()).unwrap();
     let told = |path: &std::path::Path| {
         json!({"harness": "registry.claude-acp", "sessionId": SESSION,
                "transcriptPath": path.to_string_lossy()})
@@ -578,4 +578,26 @@ fn a_step_that_comes_back_to_an_entry_made_again_is_let_go() {
     // Nothing of the old step's path or tail reached the new entry.
     let entry = &rig.core.rendered_views().entries[&rig.pane];
     assert!(entry.path.is_none() && entry.tail.is_none());
+}
+
+#[test]
+fn what_is_kept_of_a_refused_hook_goes_with_its_pane() {
+    let mut rig = Rig::new(false);
+    let hook = rig.pane_connection();
+    let error = rig
+        .call_as(
+            &hook,
+            "pane.view.bind",
+            json!({"harness": "registry.nothing", "sessionId": SESSION}),
+        )
+        .unwrap_err();
+    assert_eq!(
+        errors::kind(&error),
+        soyeht_protocol::ErrorKind::InvalidParams
+    );
+    assert!(rig.core.rendered_views().refused.contains_key(&rig.pane));
+    let pane = rig.pane.clone();
+    rig.core.panes.get_mut(&pane).unwrap().stored.closed = true;
+    rig.core.release_closed_pane(&pane).unwrap();
+    assert!(!rig.core.rendered_views().refused.contains_key(&pane));
 }

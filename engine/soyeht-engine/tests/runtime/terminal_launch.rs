@@ -149,10 +149,20 @@ fn codex_is_given_a_session_start_hook_for_its_launch_only() {
 
 #[cfg(unix)]
 #[test]
-fn gemini_reads_its_hook_from_the_system_settings_file_the_environment_names() {
+fn gemini_reads_its_hook_from_the_system_defaults_file_the_environment_names() {
     let rig = Rig::with_own_search_path();
     let mut client = rig.client();
     let (pane, started) = start(&rig, &mut client, "registry.gemini", "gemini");
+    // A machine that has Gemini defaults of its own is left alone: no hook, nothing replaced.
+    let own = if cfg!(target_os = "macos") {
+        "/Library/Application Support/GeminiCli/system-defaults.json"
+    } else {
+        "/etc/gemini-cli/system-defaults.json"
+    };
+    if Path::new(own).exists() {
+        assert!(started.env.is_empty());
+        return;
+    }
     assert!(started.args.is_empty());
     let file = rig.path.join("harness-hooks/gemini-system-defaults.json");
     assert_eq!(started.env, file.to_string_lossy());

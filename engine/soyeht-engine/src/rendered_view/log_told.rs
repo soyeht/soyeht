@@ -6,6 +6,7 @@
 //! switches to. The conversation is the id in the newest line that says so. Nothing else is read
 //! from the log, and the id is checked as a session id, so it can name no path.
 
+use soyeht_platform::fs::OpenOptionsPrivateExt as _;
 use soyeht_transcript::is_session_id;
 use std::{
     fs::{File, OpenOptions},
@@ -32,18 +33,14 @@ const MARKERS: &[&str] = &[
     "Sending user message to conversation ",
 ];
 
-/// Opens `log` for what the engine does with it, as a file and nothing else: a link is not
-/// followed, and a pipe or a device is refused after it is opened without waiting for a writer (a
-/// pipe at the log's path would otherwise hold the step for ever).
-fn open(log: &Path, write: bool) -> io::Result<File> {
-    let mut options = OpenOptions::new();
-    options.read(!write).write(write);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    let file = options.open(log)?;
+/// Opens `log` to read, and to empty it when it has grown too much, as a file and nothing else: a
+/// link is not followed, and a pipe or a device is refused after it is opened without waiting for a
+/// writer (a pipe at the log's path would otherwise hold the step for ever).
+fn open(log: &Path) -> io::Result<File> {
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open_no_follow(log)?;
     if !file.metadata()?.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -54,9 +51,10 @@ fn open(log: &Path, write: bool) -> io::Result<File> {
 }
 
 /// The conversation the newest message of the log that names one is about. A log that is not there
-/// yet, or says none, gives `None`. A log grown past its cap is emptied after it is read.
+/// yet, or says none, gives `None`. A log grown past its cap is emptied after it is read, through
+/// the handle it was read with.
 pub(super) fn conversation(log: &Path) -> io::Result<Option<String>> {
-    let mut file = match open(log, false) {
+    let mut file = match open(log) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
@@ -64,10 +62,10 @@ pub(super) fn conversation(log: &Path) -> io::Result<Option<String>> {
     let length = file.metadata()?.len();
     file.seek(SeekFrom::Start(length.saturating_sub(TAIL_BYTES)))?;
     let mut bytes = Vec::new();
-    file.take(TAIL_BYTES).read_to_end(&mut bytes)?;
+    (&file).take(TAIL_BYTES).read_to_end(&mut bytes)?;
     let found = newest(&String::from_utf8_lossy(&bytes));
     if length > LOG_CAP_BYTES {
-        open(log, true)?.set_len(0)?;
+        file.set_len(0)?;
     }
     Ok(found)
 }

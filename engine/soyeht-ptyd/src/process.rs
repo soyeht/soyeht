@@ -197,7 +197,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_terminal_is_given_the_settings_file_of_its_harness() {
+    fn only_a_terminal_is_given_geminis_system_defaults_file() {
         let settings = |kind| command(&spawn_of(kind, GEMINI_SYSTEM_DEFAULTS_ENV)).map(|_| ());
         assert!(settings(ProcessKind::Pty).is_ok());
         for kind in [ProcessKind::PipesAcp, ProcessKind::PipesLsp] {

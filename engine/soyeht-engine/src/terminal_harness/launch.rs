@@ -18,7 +18,6 @@ use soyeht_platform::fs::{WriteMode, ensure_private_dir, write_atomic};
 use soyeht_ptyd::wire::GEMINI_SYSTEM_DEFAULTS_ENV;
 use std::{
     collections::BTreeMap,
-    ffi::OsString,
     path::{Path, PathBuf},
 };
 
@@ -31,7 +30,7 @@ const ANTIGRAVITY: &str = "registry.antigravity-acp";
 /// The folder of Soyeht's own files that a harness reads at its start: hook settings and plugins.
 const HOOK_FILES: &str = "harness-hooks";
 /// The folder of the logs of the harnesses that name their conversation in one.
-const LOG_FILES: &str = "harness-logs";
+pub(super) const LOG_FILES: &str = "harness-logs";
 /// Whether the harnesses whose hook is one command line (they have no argument list to give) are
 /// given it. The line is quoted for the shell each of them runs it through, which is proven on Unix
 /// only: on Windows these panes start with no hook and are `unbound` until it is.
@@ -130,32 +129,26 @@ fn gemini(data_directory: &Path) -> Result<Start> {
     })
 }
 
-/// Whether the machine already has Gemini's system-defaults variable or file: the variable is set
-/// for the engine, or the file sits where Gemini looks for it (beside the system settings, which
-/// the other variable can move).
+/// Whether the machine already has a Gemini system-defaults file at the place the program looks for
+/// it. The pane's process starts with a cleared environment, so the program never sees a variable
+/// that moves that place: it is always the default one, whatever the engine was started with.
 fn gemini_defaults_taken() -> bool {
-    defaults_taken(
-        std::env::var_os(GEMINI_SYSTEM_DEFAULTS_ENV),
-        std::env::var_os("GEMINI_CLI_SYSTEM_SETTINGS_PATH"),
-    )
+    defaults_taken(&default_defaults_file())
 }
 
-fn defaults_taken(defaults: Option<OsString>, settings: Option<OsString>) -> bool {
-    if defaults.is_some() {
-        return true;
+fn defaults_taken(file: &Path) -> bool {
+    file.exists()
+}
+
+/// Where Gemini CLI keeps its system defaults on this system, beside its system settings.
+fn default_defaults_file() -> PathBuf {
+    if cfg!(target_os = "macos") {
+        "/Library/Application Support/GeminiCli/system-defaults.json".into()
+    } else if cfg!(windows) {
+        "C:\\ProgramData\\gemini-cli\\system-defaults.json".into()
+    } else {
+        "/etc/gemini-cli/system-defaults.json".into()
     }
-    let settings = settings.map(PathBuf::from).unwrap_or_else(|| {
-        if cfg!(target_os = "macos") {
-            "/Library/Application Support/GeminiCli/settings.json".into()
-        } else if cfg!(windows) {
-            "C:\\ProgramData\\gemini-cli\\settings.json".into()
-        } else {
-            "/etc/gemini-cli/settings.json".into()
-        }
-    });
-    settings
-        .parent()
-        .is_some_and(|folder| folder.join("system-defaults.json").exists())
 }
 
 /// `--plugin-dir` loads a plugin for this launch only, and a plugin carries hooks.
@@ -315,20 +308,12 @@ mod tests {
     #[test]
     fn a_machine_that_has_gemini_defaults_leaves_the_pane_untold() {
         let folder = folder();
-        let settings = folder.join("settings.json");
         let defaults = folder.join("system-defaults.json");
-        let taken = |defaults: Option<&str>, settings: Option<&Path>| {
-            defaults_taken(
-                defaults.map(OsString::from),
-                settings.map(|path| path.as_os_str().to_owned()),
-            )
-        };
-        // The variable of the file itself is set, or the file is beside the system settings
-        // the other variable names: neither is replaced.
-        assert!(taken(Some("/somewhere.json"), None));
-        assert!(!taken(None, Some(&settings)));
+        assert!(!defaults_taken(&defaults));
         std::fs::write(&defaults, "{}").unwrap();
-        assert!(taken(None, Some(&settings)));
+        assert!(defaults_taken(&defaults));
+        // The place is the program's own, never one an environment of the engine moves.
+        assert!(default_defaults_file().ends_with("system-defaults.json"));
     }
 
     #[cfg(unix)]
