@@ -12,6 +12,8 @@
 mod agy;
 mod claude;
 mod codex;
+mod cursor;
+mod gemini;
 mod opencode;
 
 use crate::{draft::Decoder, listing::Listing, locate::is_session_id};
@@ -36,7 +38,13 @@ pub struct Harness {
 }
 
 /// Every harness that has a decoder.
-pub const HARNESSES: &[Harness] = &[claude::HARNESS, codex::HARNESS, agy::HARNESS];
+pub const HARNESSES: &[Harness] = &[
+    claude::HARNESS,
+    codex::HARNESS,
+    gemini::HARNESS,
+    agy::HARNESS,
+    cursor::HARNESS,
+];
 
 /// The harness with this registry id, when it has a decoder.
 pub fn harness(id: &str) -> Option<&'static Harness> {

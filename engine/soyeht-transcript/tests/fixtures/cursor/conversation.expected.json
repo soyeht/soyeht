@@ -1,0 +1,112 @@
+{
+  "ignored": 2,
+  "items": [
+    {
+      "kind": "user_message",
+      "localId": "o0#0",
+      "order": "1",
+      "seq": "1",
+      "text": "List the files here."
+    },
+    {
+      "kind": "assistant_text",
+      "localId": "o177#0",
+      "order": "2",
+      "seq": "2",
+      "text": "I will list them."
+    },
+    {
+      "kind": "assistant_text",
+      "localId": "o563#0",
+      "order": "6",
+      "seq": "6",
+      "text": "There are two files."
+    },
+    {
+      "kind": "tool_call",
+      "localId": "o177#1",
+      "order": "3",
+      "seq": "7",
+      "tool": {
+        "kind": "Shell",
+        "locations": [],
+        "status": "completed",
+        "title": "Shell ls -la",
+        "toolCallId": "o177#1"
+      }
+    },
+    {
+      "kind": "tool_call",
+      "localId": "o356#0",
+      "order": "4",
+      "seq": "8",
+      "tool": {
+        "kind": "Read",
+        "locations": [],
+        "status": "completed",
+        "title": "Read /work/notes.txt",
+        "toolCallId": "o356#0"
+      }
+    },
+    {
+      "kind": "tool_call",
+      "localId": "o356#1",
+      "order": "5",
+      "seq": "9",
+      "tool": {
+        "kind": "Glob",
+        "locations": [],
+        "status": "completed",
+        "title": "Glob *.rs",
+        "toolCallId": "o356#1"
+      }
+    },
+    {
+      "kind": "turn_end",
+      "localId": "o654",
+      "order": "10",
+      "seq": "10",
+      "stopReason": "end_turn"
+    },
+    {
+      "kind": "user_message",
+      "localId": "o695#0",
+      "order": "11",
+      "seq": "11",
+      "text": "Fix the title."
+    },
+    {
+      "kind": "tool_call",
+      "localId": "o882#0",
+      "order": "12",
+      "seq": "14",
+      "tool": {
+        "kind": "StrReplace",
+        "locations": [],
+        "status": "failed",
+        "title": "StrReplace /work/notes.txt",
+        "toolCallId": "o882#0"
+      }
+    },
+    {
+      "kind": "tool_call",
+      "localId": "o882#1",
+      "order": "13",
+      "seq": "15",
+      "tool": {
+        "kind": "Unnamed",
+        "locations": [],
+        "status": "failed",
+        "title": "Unnamed",
+        "toolCallId": "o882#1"
+      }
+    },
+    {
+      "kind": "turn_end",
+      "localId": "o1084",
+      "order": "16",
+      "seq": "16",
+      "stopReason": "cancelled"
+    }
+  ]
+}
