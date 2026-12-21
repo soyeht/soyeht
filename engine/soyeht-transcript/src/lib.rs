@@ -22,7 +22,7 @@ mod tail;
 mod view;
 
 pub use draft::{Decoder, Draft, PermissionChoice};
-pub use harness::{HARNESSES, Harness, harness};
+pub use harness::{Answer, Dialog, HARNESSES, Harness, harness};
 pub use locate::is_session_id;
 pub use tail::{Step, Tail};
 pub use view::{Page, View};

@@ -6,11 +6,14 @@ use crate::{
     hooks::Hooks, outbox, supervisor_link::tests::Manual, terminal_harness::TerminalHarnessSession,
     test_panes::insert_terminal_pane,
 };
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::json;
 use std::{
     io::Write,
     sync::{Arc, atomic::AtomicI64},
 };
+
+mod prompt;
 
 const SESSION: &str = "0190aaaa-bbbb-cccc-dddd-eeeeffff0001";
 

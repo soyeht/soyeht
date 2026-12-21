@@ -645,6 +645,27 @@ export interface PaneViewBindResult {
   "harness": string;
 }
 
+export type PaneViewAskEvent = "asked" | "settled";
+
+export interface PaneViewAskParams {
+  "harness": string;
+  "event": PaneViewAskEvent;
+  "tool"?: string;
+  "summary"?: string;
+}
+
+export interface PaneViewAskResult {
+  "paneId": Id;
+  "shown": boolean;
+}
+
+export interface PaneViewAnswerParams {
+  "paneId": Id;
+  "itemId": Id;
+  "optionId": string;
+  "idempotencyKey": Id;
+}
+
 export interface PaneViewPage {
   "paneId": Id;
   "harness"?: string;
@@ -4393,6 +4414,8 @@ export interface Methods {
   "pane.prompt": { params: PanePromptParams; result: PanePromptResult };
   "pane.view.read": { params: PaneViewReadParams; result: PaneViewPage };
   "pane.view.bind": { params: PaneViewBindParams; result: PaneViewBindResult };
+  "pane.view.ask": { params: PaneViewAskParams; result: PaneViewAskResult };
+  "pane.view.answer": { params: PaneViewAnswerParams; result: PaneInputResult };
   "agent.list": { params: AgentListParams; result: AgentListResult };
   "agent.message": { params: AgentMessageParams; result: AgentMessageResult };
   "agent.report_problem": { params: AgentReportProblemParams; result: AgentReportProblemResult };

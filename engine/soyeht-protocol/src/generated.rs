@@ -1279,6 +1279,42 @@ pub struct PaneViewBindResult {
     pub harness: String,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum PaneViewAskEvent {
+    #[serde(rename = "asked")]
+    Asked,
+    #[serde(rename = "settled")]
+    Settled,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PaneViewAskParams {
+    #[serde(rename = "harness")]
+    pub harness: String,
+    #[serde(rename = "event")]
+    pub event: PaneViewAskEvent,
+    #[serde(rename = "tool", skip_serializing_if = "Option::is_none")]
+    pub tool: Option<String>,
+    #[serde(rename = "summary", skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PaneViewAskResult {
+    #[serde(rename = "paneId")]
+    pub pane_id: Id,
+    #[serde(rename = "shown")]
+    pub shown: bool,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PaneViewAnswerParams {
+    #[serde(rename = "paneId")]
+    pub pane_id: Id,
+    #[serde(rename = "itemId")]
+    pub item_id: Id,
+    #[serde(rename = "optionId")]
+    pub option_id: String,
+    #[serde(rename = "idempotencyKey")]
+    pub idempotency_key: Id,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PaneViewPage {
     #[serde(rename = "paneId")]
     pub pane_id: Id,
@@ -8111,6 +8147,10 @@ pub enum Request {
     PaneViewRead(PaneViewReadParams),
     #[serde(rename = "pane.view.bind")]
     PaneViewBind(PaneViewBindParams),
+    #[serde(rename = "pane.view.ask")]
+    PaneViewAsk(PaneViewAskParams),
+    #[serde(rename = "pane.view.answer")]
+    PaneViewAnswer(PaneViewAnswerParams),
     #[serde(rename = "agent.list")]
     AgentList(AgentListParams),
     #[serde(rename = "agent.message")]
@@ -8596,6 +8636,18 @@ pub const METHODS: &[(&str, &str, &str, bool)] = &[
         "PaneViewBindParams",
         "PaneViewBindResult",
         false,
+    ),
+    (
+        "pane.view.ask",
+        "PaneViewAskParams",
+        "PaneViewAskResult",
+        false,
+    ),
+    (
+        "pane.view.answer",
+        "PaneViewAnswerParams",
+        "PaneInputResult",
+        true,
     ),
     ("agent.list", "AgentListParams", "AgentListResult", false),
     (
@@ -9222,6 +9274,7 @@ pub const PANE_ROUTE_METHODS: &[(&str, &str)] = &[
     ("pane.experiment.delete", "paneId"),
     ("pane.prompt", "paneId"),
     ("pane.view.read", "paneId"),
+    ("pane.view.answer", "paneId"),
     ("agent.message", "targetPaneId"),
     ("pane.queue.list", "paneId"),
     ("pane.queue.remove", "paneId"),
@@ -10880,6 +10933,8 @@ pub mod method {
     pub const PANE_PROMPT: &str = "pane.prompt";
     pub const PANE_VIEW_READ: &str = "pane.view.read";
     pub const PANE_VIEW_BIND: &str = "pane.view.bind";
+    pub const PANE_VIEW_ASK: &str = "pane.view.ask";
+    pub const PANE_VIEW_ANSWER: &str = "pane.view.answer";
     pub const AGENT_LIST: &str = "agent.list";
     pub const AGENT_MESSAGE: &str = "agent.message";
     pub const AGENT_REPORT_PROBLEM: &str = "agent.report_problem";

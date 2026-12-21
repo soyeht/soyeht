@@ -8,6 +8,7 @@
 //! the environment the pane's process has. The hook payloads are the ones the real programs were
 //! seen to send; no program here needs a login.
 
+use super::rendered_view_questions::question_of;
 use super::terminal_sender::{create_terminal_with, soyeht_command, stderr};
 use super::*;
 
@@ -26,7 +27,10 @@ fn start(rig: &Rig, client: &mut Client, harness: &str, program: &str) -> (Strin
     write_script(
         &rig.path.join("bin").join(program),
         &format!(
-            "#!/bin/sh\n{{ for a in \"$@\"; do printf '%s\\n' \"$a\"; done; }} > '{0}.args'\n\
+            // The engine runs a harness with `--version` to learn it is there, and that run must
+            // not write over what the start of the pane recorded.
+            "#!/bin/sh\ncase \"$1\" in --version) echo stand-in; exit 0;; esac\n\
+             {{ for a in \"$@\"; do printf '%s\\n' \"$a\"; done; }} > '{0}.args'\n\
              printf '%s' \"$SOYEHT_PANE_BINDING\" > '{0}.binding'\n\
              printf '%s' \"$GEMINI_CLI_SYSTEM_DEFAULTS_PATH\" > '{0}.env'\n\
              : > '{0}.done'\nwhile IFS= read -r line; do :; done\n",
@@ -53,7 +57,11 @@ fn start(rig: &Rig, client: &mut Client, harness: &str, program: &str) -> (Strin
 
 /// The text after `--flag` in the arguments.
 fn after<'a>(started: &'a Started, flag: &str) -> &'a str {
-    let position = started.args.iter().position(|arg| arg == flag).unwrap();
+    let position = started
+        .args
+        .iter()
+        .position(|arg| arg == flag)
+        .unwrap_or_else(|| panic!("no {flag} in {:?}", started.args));
     &started.args[position + 1]
 }
 
@@ -111,6 +119,9 @@ fn claude_is_given_the_session_id_and_the_hook_in_its_arguments() {
     let hook = &settings["hooks"]["SessionStart"][0]["hooks"][0];
     assert_eq!(hook["args"][2], "__session-hook");
     assert_eq!(hook["args"][3], "registry.claude-acp");
+    // Its dialog events tell the same command, beside the hook of the experiment.
+    let asking = &settings["hooks"]["PermissionRequest"][0]["hooks"][1];
+    assert_eq!(asking["args"][2], "__session-hook");
     let chosen = after(&started, "--session-id");
     assert!(chosen.len() == 36 && soyeht_transcript::is_session_id(chosen));
     // The id Soyeht chose is the pane's record before the harness says a word.
@@ -118,33 +129,87 @@ fn claude_is_given_the_session_id_and_the_hook_in_its_arguments() {
         bound_harness(&mut client, &pane).as_deref(),
         Some("registry.claude-acp")
     );
+    // What it sends when its dialog is shown (read from the program's own hook): the phone gets
+    // the keys of that dialog, and the hook that says the tool ran settles it.
+    let words: Vec<&str> = asking["args"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|arg| arg.as_str().unwrap())
+        .collect();
+    let line = format!(
+        "'{}' '{}'",
+        asking["command"].as_str().unwrap(),
+        words.join("' '")
+    );
+    let run = |payload: Value| {
+        let said = run_hook(&rig, &started, &line, &payload);
+        assert!(said.status.success(), "{}", stderr(&said));
+    };
+    run(
+        json!({"session_id":chosen,"hook_event_name":"PermissionRequest","permission_mode":"default",
+        "tool_name":"Bash","tool_input":{"command":"touch ./probe-file","description":"probe"},
+        "permission_suggestions":[{"type":"setMode","mode":"acceptEdits","destination":"session"}]}),
+    );
+    assert_eq!(question_options(&mut client, &pane), ["1", "\u{1b}"]);
+    run(json!({"session_id":chosen,"hook_event_name":"PostToolUse","tool_name":"Bash"}));
+    assert!(question_options(&mut client, &pane).is_empty());
+}
+
+/// The command line the `-c` override of `event` gives Codex as its hook.
+fn codex_line(started: &Started, event: &str) -> String {
+    let prefix = format!("hooks.{event}=[{{hooks=[{{type=\"command\",command=\"");
+    let suffix = "\"}]}]";
+    started
+        .args
+        .iter()
+        .find_map(|arg| arg.strip_prefix(&prefix)?.strip_suffix(suffix))
+        .unwrap_or_else(|| panic!("no hook for {event}: {:?}", started.args))
+        .replace("\\\"", "\"")
+        .replace("\\\\", "\\")
+}
+
+/// The question a hook told, as the phone reads it: the keys of the newest `permission_request`.
+fn question_options(client: &mut Client, pane: &str) -> Vec<String> {
+    let item = question_of(client, pane).expect("no question was shown");
+    let item: soyeht_protocol::RenderedItem = serde_json::from_value(item).unwrap();
+    let options = item.options.unwrap_or_default();
+    options.into_iter().map(|option| option.option_id).collect()
 }
 
 #[cfg(unix)]
 #[test]
-fn codex_is_given_a_session_start_hook_for_its_launch_only() {
+fn codex_is_given_its_hooks_for_its_launch_only() {
     let rig = Rig::with_own_search_path();
     let mut client = rig.client();
     let (pane, started) = start(&rig, &mut client, "registry.codex-acp", "codex");
     assert_eq!(started.args[0], "-c");
-    let setting = after(&started, "-c");
-    let prefix = "hooks.SessionStart=[{hooks=[{type=\"command\",command=\"";
-    let suffix = "\"}]}]";
-    let line = setting
-        .strip_prefix(prefix)
-        .and_then(|rest| rest.strip_suffix(suffix))
-        .unwrap()
-        .replace("\\\"", "\"")
-        .replace("\\\\", "\\");
+    let line = codex_line(&started, "SessionStart");
     assert!(line.contains("__session-hook") && line.ends_with("registry.codex-acp'"));
-    // Nothing of the person's own configuration is written by the launch.
-    assert_eq!(started.args.len(), 2);
+    // One override for each event, and nothing of the person's own configuration is written.
+    assert_eq!(started.args.len(), 10);
     assert_eq!(bound_harness(&mut client, &pane), None);
     // What Codex sends at the first prompt of a session, with the path of its record.
     let payload = json!({"session_id":SESSION,"transcript_path":null,"cwd":"/w",
         "hook_event_name":"SessionStart","model":"m","permission_mode":"default","source":"startup"});
     let said = run_hook(&rig, &started, &line, &payload);
     assert_told(&rig, &mut client, &pane, "registry.codex-acp", said);
+    // What it sends when its dialog is shown (read from the program's own hook): the phone gets
+    // the keys of that dialog.
+    let ask = json!({"session_id":SESSION,"turn_id":"t","transcript_path":null,"cwd":"/w",
+        "hook_event_name":"PermissionRequest","model":"m","permission_mode":"default",
+        "tool_name":"Bash","tool_input":{"command":"touch probe-file","description":"probe"}});
+    let said = run_hook(
+        &rig,
+        &started,
+        &codex_line(&started, "PermissionRequest"),
+        &ask,
+    );
+    assert!(said.status.success(), "{}", stderr(&said));
+    assert_eq!(question_options(&mut client, &pane), ["y", "\u{1b}"]);
+    let over = json!({"session_id":SESSION,"hook_event_name":"PostToolUse","tool_name":"Bash"});
+    run_hook(&rig, &started, &codex_line(&started, "PostToolUse"), &over);
+    assert!(question_options(&mut client, &pane).is_empty());
 }
 
 #[cfg(unix)]

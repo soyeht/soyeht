@@ -85,13 +85,11 @@ pub(crate) fn bind(core: &mut Core, connection: &str, params: &Value) -> Result<
 
 fn take(core: &mut Core, connection: &str, params: &Value) -> Result<Value> {
     let told: PaneViewBindParams = model::typed_params(params)?;
-    let terminal = core
-        .clients
-        .get(connection)
-        .and_then(|client| client.terminal_instance.clone())
-        .ok_or_else(|| {
-            errors::forbidden_role("Only the harness of a terminal pane tells its session")
-        })?;
+    let terminal = super::terminal_of(
+        core,
+        connection,
+        "Only the harness of a terminal pane tells its session",
+    )?;
     let harness = soyeht_transcript::harness(&told.harness)
         .ok_or_else(|| errors::invalid("No rendered view for this harness"))?;
     if !is_session_id(&told.session_id) {

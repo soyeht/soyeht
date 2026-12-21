@@ -2855,6 +2855,48 @@
       "result": {"paneId": "pane-1", "harness": "registry.codex-acp"}
     }
   },
+  {
+    "name": "request:pane.view.ask",
+    "type": "RequestEnvelope",
+    "value": {
+      "jsonrpc": "2.0",
+      "id": "request-1",
+      "method": "pane.view.ask",
+      "params": {"harness": "registry.claude-acp", "event": "asked", "tool": "Bash", "summary": "touch ./probe-file"}
+    }
+  },
+  {
+    "name": "response:pane.view.ask",
+    "type": "SuccessEnvelope",
+    "value": {
+      "jsonrpc": "2.0",
+      "id": "request-1",
+      "result": {"paneId": "pane-1", "shown": true}
+    }
+  },
+  {
+    "name": "request:pane.view.answer",
+    "type": "RequestEnvelope",
+    "value": {
+      "jsonrpc": "2.0",
+      "id": "request-1",
+      "method": "pane.view.answer",
+      "params": {"paneId": "pane-1", "itemId": "ask-1", "optionId": "1", "idempotencyKey": "answer-1"}
+    }
+  },
+  {
+    "name": "response:pane.view.answer",
+    "type": "SuccessEnvelope",
+    "value": {
+      "jsonrpc": "2.0",
+      "id": "request-1",
+      "result": {"acceptedBytes": 1}
+    }
+  },
+  {"name": "PaneViewAskParams", "type": "PaneViewAskParams", "value": {"harness": "registry.codex-acp", "event": "settled"}},
+  {"name": "PaneViewAskResult", "type": "PaneViewAskResult", "value": {"paneId": "pane-1", "shown": false}},
+  {"name": "PaneViewAskEvent", "type": "PaneViewAskEvent", "value": "asked"},
+  {"name": "PaneViewAnswerParams", "type": "PaneViewAnswerParams", "value": {"paneId": "pane-1", "itemId": "ask-1", "optionId": "\u001b", "idempotencyKey": "answer-2"}},
   {"name": "PaneViewBindResult", "type": "PaneViewBindResult", "value": {"paneId": "pane-1", "harness": "registry.claude-acp"}},
   {"name": "PaneViewBindParams", "type": "PaneViewBindParams", "value": {"harness": "registry.claude-acp", "sessionId": "s-1"}},
   {"name": "RenderedViewState", "type": "RenderedViewState", "value": "pending"},

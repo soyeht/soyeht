@@ -1745,6 +1745,46 @@ public struct PaneViewBindResult: Codable, Sendable {
     }
 }
 
+public enum PaneViewAskEvent: String, Codable, Sendable, CaseIterable {
+    case `asked` = "asked"
+    case `settled` = "settled"
+}
+
+public struct PaneViewAskParams: Codable, Sendable {
+    public var `harness`: String
+    public var `event`: PaneViewAskEvent
+    public var `tool`: String?
+    public var `summary`: String?
+    public init(`harness`: String, `event`: PaneViewAskEvent, `tool`: String? = nil, `summary`: String? = nil) {
+        self.`harness` = `harness`
+        self.`event` = `event`
+        self.`tool` = `tool`
+        self.`summary` = `summary`
+    }
+}
+
+public struct PaneViewAskResult: Codable, Sendable {
+    public var `paneId`: Id
+    public var `shown`: Bool
+    public init(`paneId`: Id, `shown`: Bool) {
+        self.`paneId` = `paneId`
+        self.`shown` = `shown`
+    }
+}
+
+public struct PaneViewAnswerParams: Codable, Sendable {
+    public var `paneId`: Id
+    public var `itemId`: Id
+    public var `optionId`: String
+    public var `idempotencyKey`: Id
+    public init(`paneId`: Id, `itemId`: Id, `optionId`: String, `idempotencyKey`: Id) {
+        self.`paneId` = `paneId`
+        self.`itemId` = `itemId`
+        self.`optionId` = `optionId`
+        self.`idempotencyKey` = `idempotencyKey`
+    }
+}
+
 public struct PaneViewPage: Codable, Sendable {
     public var `paneId`: Id
     public var `harness`: String?
@@ -9900,6 +9940,8 @@ public enum RequestMethod: String, Codable, Sendable, CaseIterable {
     case panePrompt = "pane.prompt"
     case paneViewRead = "pane.view.read"
     case paneViewBind = "pane.view.bind"
+    case paneViewAsk = "pane.view.ask"
+    case paneViewAnswer = "pane.view.answer"
     case agentList = "agent.list"
     case agentMessage = "agent.message"
     case agentReportProblem = "agent.report_problem"

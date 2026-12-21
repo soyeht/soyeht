@@ -86,13 +86,31 @@ pub(crate) fn terminal_hook_settings(
     }))
 }
 
+/// The events of Claude Code's question dialog (contract 28, section 7): the one that shows it, and
+/// the ones after which it is over. They are the events the settings of a pane already hook.
+const DIALOG_EVENTS: [&str; 5] = [
+    "PermissionRequest",
+    "PostToolUse",
+    "PostToolUseFailure",
+    "Stop",
+    "UserPromptSubmit",
+];
+
 /// Adds to the hooks of a Claude Code in a terminal pane the one that says which session it is, at
-/// its start and when the person resumes or clears it (`pane.view.bind`, contract 28). The command
-/// speaks for the pane by the binding in its environment, so a harness in an agent pane, which has
-/// none, does not get it.
-pub(crate) fn add_session_hook(settings: &mut Value, data_directory: &Path) -> Result<()> {
+/// its start and when the person resumes or clears it (`pane.view.bind`, contract 28), and the same
+/// command on the events of its question dialog (`pane.view.ask`). The command speaks for the pane
+/// by the binding in its environment, so a harness in an agent pane, which has none, does not get
+/// it.
+pub(crate) fn add_view_hooks(settings: &mut Value, data_directory: &Path) -> Result<()> {
     let handler = hook_handler(data_directory, ["__session-hook", CLAUDE_HARNESS_ID])?;
-    settings["hooks"]["SessionStart"] = json!([{"hooks":[handler]}]);
+    settings["hooks"]["SessionStart"] = json!([{"hooks":[handler.clone()]}]);
+    for event in DIALOG_EVENTS {
+        // The group of the event holds the hook of the experiment already; this one runs beside it.
+        match settings["hooks"][event][0]["hooks"].as_array_mut() {
+            Some(group) => group.push(handler.clone()),
+            None => settings["hooks"][event] = json!([{"hooks":[handler.clone()]}]),
+        }
+    }
     Ok(())
 }
 

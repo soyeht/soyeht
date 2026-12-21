@@ -4,6 +4,7 @@ use crate::draft::{Draft, PermissionChoice};
 use soyeht_protocol::{
     PermissionOption, RenderedItem, RenderedItemKind, ToolCall, ToolStatus,
     limits::{
+        RENDERED_VIEW_CHOICE_KEYS_BYTES, RENDERED_VIEW_CHOICE_LABEL_CHARS, RENDERED_VIEW_CHOICES,
         RENDERED_VIEW_ITEM_BYTES, RENDERED_VIEW_PAGE_BYTES, RENDERED_VIEW_PAGE_ITEMS,
         RENDERED_VIEW_WINDOW_ITEMS,
     },
@@ -74,6 +75,11 @@ impl View {
     /// Whether the view holds any item.
     pub fn holds(&self) -> bool {
         !self.held.is_empty()
+    }
+
+    /// Whether the view holds the item `local_id`.
+    pub fn holds_item(&self, local_id: &str) -> bool {
+        self.held.iter().any(|held| held.item.local_id == local_id)
     }
 
     /// The newest `seq`: 0 for a view that holds nothing yet.
@@ -322,18 +328,33 @@ fn bound(draft: &mut Draft) {
             at,
             call_id,
             name,
+            choices,
             ..
         } => {
             clip_id(id);
             clip_at(at);
             clip_id(call_id);
             *name = clip(name, NAME_CHARS);
+            bound_choices(choices);
         }
         Draft::Truncate { after } => {
             if let Some(after) = after {
                 clip_id(after);
             }
         }
+    }
+}
+
+/// Keeps the answers a client may be given: an answer whose keys are empty or longer than the wire
+/// allows is dropped whole, never cut (cut keys would type something else), and so is every answer
+/// past the most one question offers; a name is cut to what the wire allows.
+fn bound_choices(choices: &mut Vec<PermissionChoice>) {
+    choices.retain(|choice| {
+        !choice.keys.is_empty() && choice.keys.len() <= RENDERED_VIEW_CHOICE_KEYS_BYTES
+    });
+    choices.truncate(RENDERED_VIEW_CHOICES);
+    for choice in choices {
+        choice.label = clip(&choice.label, RENDERED_VIEW_CHOICE_LABEL_CHARS);
     }
 }
 
