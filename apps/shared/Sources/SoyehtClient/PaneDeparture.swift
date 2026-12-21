@@ -68,6 +68,7 @@ extension EngineClient {
     closedPaneIds.insert(paneId)
     avatarPanes.close(paneId)
     renderedViews.forget(paneId)
+    paneSizes.forget(paneId)
     let closing = pane(paneId)
     let workspaceId = closing?.workspaceId
     paneStore.remove(paneId)

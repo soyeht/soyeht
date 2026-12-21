@@ -32,6 +32,12 @@ export const clientPolicy = {
     "interactiveWindowMs": 150,
     "outputFlushBytes": 1048576
   },
+  "renderedInput": {
+    "pasteStart": "\u001b[200~",
+    "pasteEnd": "\u001b[201~",
+    "submit": "\r",
+    "interrupt": "\u001b"
+  },
   "caps": {
     "waitingMessages": 1000,
     "fileLinks": 128,

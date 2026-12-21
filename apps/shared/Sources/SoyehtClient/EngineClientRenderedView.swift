@@ -22,6 +22,54 @@ extension EngineClient {
     _ = renderedViews.detach(owner, paneId: paneId)
   }
 
+  /// Types a message into the pane as a harness reads it (contract 28, section 5): a bracketed
+  /// paste and Enter, on the terminal's own input path. False, with nothing typed, for an empty
+  /// message, a pane that has ended or one whose harness waits on a question: its dialog would take
+  /// the keys of the message as its answer.
+  @discardableResult
+  public func sendRenderedMessage(_ text: String, to paneId: String) -> Bool {
+    guard pane(paneId)?.state != .dead, renderedViews.view(of: paneId).waitingQuestion == nil,
+      let bytes = RenderedInput.message(text)
+    else { return false }
+    return type(bytes, into: paneId)
+  }
+
+  /// The harness's own interrupt.
+  public func interruptRenderedTurn(_ paneId: String) {
+    type(Data(ClientPolicy.renderedInputInterrupt.utf8), into: paneId)
+  }
+
+  /// Answers the harness's question with the option the person chose (contract 28, section 7). The
+  /// engine types the option's keys only while that question is the one it holds, so a question is
+  /// answered once: a second tap, or an answer to a question that is over, types nothing.
+  @discardableResult
+  public func answerRenderedQuestion(_ paneId: String, itemId: String, optionId: String) -> Bool {
+    guard connected, renderedViews.beginAnswer(paneId, itemId: itemId, optionId: optionId) else {
+      return false
+    }
+    Task { @MainActor in
+      var outcome = RenderedAnswer.answered
+      do {
+        _ = try await mutation(
+          .paneViewAnswer,
+          PaneViewAnswerParams(
+            paneId: paneId, itemId: itemId, optionId: optionId,
+            idempotencyKey: UUID().uuidString))
+      } catch ClientFailure.remote(let kind, _, _)
+        where kind == ErrorKind.stale_reference.rawValue
+        || kind == ErrorKind.invalid_params.rawValue
+      {
+        outcome = .over
+      } catch {
+        outcome = .failed
+        ClientDiagnostics.reportOnce("rendered_answer_failed", key: paneId, error: error)
+      }
+      renderedViews.finishAnswer(paneId, itemId: itemId, outcome)
+      readRenderedView(paneId)
+    }
+    return true
+  }
+
   func applyRenderedViewEvent(_ params: JsonValue) throws {
     let event = try params.decoded(PaneViewChangedEvent.self)
     if renderedViews.noteChange(event) { readRenderedView(event.paneId) }
@@ -82,5 +130,25 @@ extension EngineClient {
       case .done, .dropped: return
       }
     }
+  }
+}
+
+/// The bytes a message is typed as (contract 28, section 5).
+enum RenderedInput {
+  /// `nil` for a message of nothing but blanks. The control characters a person cannot see are
+  /// left out, so no text ends the paste early or types a key of its own; line breaks and tabs stay.
+  static func message(_ text: String) -> Data? {
+    let lines = text.replacingOccurrences(of: "\r\n", with: "\n")
+      .replacingOccurrences(of: "\r", with: "\n")
+    var clean = String.UnicodeScalarView()
+    clean.append(
+      contentsOf: lines.unicodeScalars.filter {
+        $0.properties.generalCategory != .control || $0 == "\n" || $0 == "\t"
+      })
+    let message = String(clean).trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !message.isEmpty else { return nil }
+    return Data(
+      (ClientPolicy.renderedInputPasteStart + message + ClientPolicy.renderedInputPasteEnd
+        + ClientPolicy.renderedInputSubmit).utf8)
   }
 }

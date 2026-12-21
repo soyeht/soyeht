@@ -177,8 +177,12 @@ client sends them with `pane.input`, as it does for the raw terminal.
   the question is still the one shown.
 - **Stop.** `ESC` (the harness's own interrupt).
 - The input is recorded and not repeated blindly like every typed input (ADR 0117). The sequences
-  and the terminator per harness are added to `x-clientPolicy` with the first client that sends
-  them, so no client types an escape sequence by hand.
+  are `renderedInput` of `x-clientPolicy` (`pasteStart`, `pasteEnd`, `submit`, `interrupt`), so no
+  client types an escape sequence by hand; the same ones serve the harnesses that have a view.
+  A client leaves the other control characters of a message out (all but line breaks and tabs), so
+  no text ends the paste or presses a key.
+- A client types no message while a question is shown, because the harness's dialog would take
+  the message's keys as its answer.
 - What the phone sends while the harness is busy is held by the harness's own input line, as it is
   for a person at the computer.
 
@@ -343,6 +347,21 @@ never read the wire.
   `x-clientPolicy` while a view shows the pane (the engine stops following a record nobody has read
   for `renderedViewWatchSec`, and it says nothing when nothing changed). Reads of one pane do not
   pile up: one runs and one more waits for it.
+- **Answers.** `answerRenderedQuestion` sends an option once per question: a second tap sends
+  nothing, a `stale_reference` or `invalid_params` refusal ends the question for this device, and
+  any other failure lets the person try again (the engine still types at most once). A question with
+  `truncated` set, or ended, offers no option. A view the engine numbers again forgets the answers
+  of the old one, which may name their questions alike.
+- **Which face.** `PaneFacePolicy` says what a terminal pane shows on a phone or an iPad: the
+  conversation when the engine knows the session (`live`, `pending`, or `unreadable` with items
+  held), unless the person chose the terminal for that pane (`PaneFaceStore`, kept on the device);
+  otherwise the terminal. A pane that runs a harness waits for the first answer before it shows
+  either.
+- **The size.** `PaneSizeClaims` (`EngineClient.paneSizes`) claims the screen's grid while a view
+  shows the terminal and releases it when the last one stops, one request at a time per pane. It
+  releases nothing another device holds, does not ask again for a size the computer took back until
+  the person types, turns the device or shows the terminal again, and asks again after a new
+  connection (the engine let the claim go with the old one).
 - **What a view shows.** `RenderedView.status` is `loading` (nothing read yet), `unbound`, `pending`,
   `live`, `unreadable`, `unknown` (a state a later engine sends) or `unavailable` (the engine could not
   be asked and there is nothing to show); `mayBeIncomplete` is true when the engine ignored records.

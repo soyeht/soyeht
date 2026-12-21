@@ -48,6 +48,10 @@ public enum ClientPolicy {
     public static let terminalInteractiveWindowMs = 150
     public static let terminalInteractiveWindowSeconds: Double = 0.15
     public static let terminalOutputFlushBytes = 1048576
+    public static let renderedInputPasteStart = "\u{001b}[200~"
+    public static let renderedInputPasteEnd = "\u{001b}[201~"
+    public static let renderedInputSubmit = "\r"
+    public static let renderedInputInterrupt = "\u{001b}"
     public static let capsWaitingMessages = 1000
     public static let capsFileLinks = 128
     public static let capsWebLinks = 128
