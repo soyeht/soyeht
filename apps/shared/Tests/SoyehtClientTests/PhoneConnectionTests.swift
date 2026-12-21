@@ -281,7 +281,8 @@
     _ message: String = "condition did not become true", details: @autoclosure () -> String = "",
     _ condition: () -> Bool
   ) async throws {
-    for _ in 0..<300 {
+    let deadline = ContinuousClock.now + TestDeadline.loadScaled(.seconds(30))
+    while ContinuousClock.now < deadline {
       if condition() { return }
       try await Task.sleep(for: .milliseconds(100))
     }

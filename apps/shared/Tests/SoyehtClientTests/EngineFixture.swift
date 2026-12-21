@@ -130,12 +130,13 @@
     return environment
   }
 
-  /// Waits for `condition`, polling every 100 ms, for up to `seconds`; a deadline, never an assertion.
+  /// Waits for `condition`, polling every 100 ms, for up to `seconds` grown with the host load;
+  /// a deadline, never an assertion.
   @MainActor func until(seconds: Int = 30, _ condition: () -> Bool) async throws {
-    for _ in 0..<(seconds * 10) {
-      if condition() { return }
+    let deadline = ContinuousClock.now + TestDeadline.loadScaled(.seconds(seconds))
+    while !condition() {
+      guard ContinuousClock.now < deadline else { throw ClientFailure.timeout }
       try await Task.sleep(for: .milliseconds(100))
     }
-    throw ClientFailure.timeout
   }
 #endif
