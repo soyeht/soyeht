@@ -381,9 +381,15 @@ fn a_lost_supervisor_is_said_until_the_engine_has_it_back() {
 fn a_window_that_connects_while_the_supervisor_is_down_says_so() {
     let mut state = State::default();
     state.apply(Event::Connected(Snapshot::default()));
-    state.apply(Event::Supervisor { connected: false });
+    state.apply(Event::Supervisor {
+        connected: false,
+        keeps_running_after_logout: None,
+    });
     assert_eq!(state.problem.as_deref(), Some("Supervisor disconnected"));
-    state.apply(Event::Supervisor { connected: true });
+    state.apply(Event::Supervisor {
+        connected: true,
+        keeps_running_after_logout: None,
+    });
     assert_eq!(state.problem, None);
 }
 

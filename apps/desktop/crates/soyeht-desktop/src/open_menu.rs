@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 pub enum Menu {
     /// "+" in the top bar: what to open in the workspace.
     NewPane,
+    /// The machine button of the top bar: the machines and their workspaces.
+    Machines,
     /// The tray in the top bar: the needs-you picker (contract 24).
     Inbox,
     /// "+N" in the top bar: the workspaces that did not fit.
