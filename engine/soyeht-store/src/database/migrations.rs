@@ -96,6 +96,15 @@ pub(super) fn apply_recent_migrations(tx: &Transaction<'_>, version: u32) -> Res
     if version < 41 {
         tx.execute_batch(include_str!("../../migrations/041-moves.sql"))?;
     }
+    if version < 42 {
+        // A database built by a test from a few tables has no moves to add the columns to, and one
+        // whose version was set back has them already.
+        if lacks_column(tx, "moves", "repository")? {
+            tx.execute_batch(include_str!("../../migrations/042-moves-arrival-work.sql"))?;
+        } else {
+            tx.execute_batch("PRAGMA user_version = 42;")?;
+        }
+    }
     Ok(())
 }
 

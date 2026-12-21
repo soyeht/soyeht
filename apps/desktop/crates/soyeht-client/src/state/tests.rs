@@ -382,9 +382,15 @@ fn a_lost_supervisor_is_said_until_the_engine_has_it_back() {
 fn a_window_that_connects_while_the_supervisor_is_down_says_so() {
     let mut state = State::default();
     state.apply(Event::Connected(Snapshot::default()));
-    state.apply(Event::Supervisor { connected: false });
+    state.apply(Event::Supervisor {
+        connected: false,
+        keeps_running_after_logout: None,
+    });
     assert_eq!(state.problem.as_deref(), Some("Supervisor disconnected"));
-    state.apply(Event::Supervisor { connected: true });
+    state.apply(Event::Supervisor {
+        connected: true,
+        keeps_running_after_logout: None,
+    });
     assert_eq!(state.problem, None);
 }
 
@@ -628,7 +634,7 @@ fn a_workspace_created_on_an_engine_with_no_trust_section_asks_nothing() {
     let (mut state, _) = connected(snapshot(&[], &[]));
     create_workspace(&mut state, "w1");
     assert_eq!(prompt_for(&state), None);
-    assert_eq!(state.trust_marker(), None);
+    assert_eq!(state.trust_chip(), None);
 }
 
 #[test]
@@ -640,18 +646,28 @@ fn a_restricted_or_undecided_workspace_is_marked_and_can_be_asked_about_again() 
             ("w2", ProjectTrust::Trusted),
         ],
     ));
-    let note = Some(soyeht_protocol::client_policy::PROJECT_TRUST_RESTRICTED_NOTE);
-    assert_eq!(state.trust_marker(), note);
+    let restricted = |state: &State| state.trust_chip().map(|chip| chip.restricted);
+    assert_eq!(restricted(&state), Some(true));
     assert_eq!(prompt_for(&state), None, "the person already answered");
     state.reopen_trust_prompt();
     assert_eq!(prompt_for(&state), Some("w1"));
     state.defer_trust_prompt();
     assert_eq!(prompt_for(&state), None);
-    assert_eq!(state.trust_marker(), note, "the marker stays");
+    assert_eq!(restricted(&state), Some(true), "the chip stays");
     state.apply(trust_changed(&["w1"], "trusted"));
-    assert_eq!(state.trust_marker(), None);
+    assert_eq!(restricted(&state), Some(false), "a trusted folder says so");
     state.select_workspace("w2");
-    assert_eq!(state.trust_marker(), None);
+    assert_eq!(restricted(&state), Some(false));
+}
+
+#[test]
+fn a_click_on_a_trusted_folder_asks_the_question_again() {
+    let (mut state, _) = connected(with_trust(&["w1"], &[("w1", ProjectTrust::Trusted)]));
+    assert_eq!(prompt_for(&state), None);
+    state.reopen_trust_prompt();
+    assert_eq!(prompt_for(&state), Some("w1"));
+    state.defer_trust_prompt();
+    assert_eq!(prompt_for(&state), None);
 }
 
 #[test]

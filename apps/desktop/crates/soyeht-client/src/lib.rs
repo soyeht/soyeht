@@ -56,6 +56,7 @@ pub mod readiness;
 mod reconnect;
 mod response_attachments;
 mod rpc;
+pub mod safe_defaults;
 pub mod screen;
 mod session;
 pub mod slash;
@@ -80,7 +81,7 @@ pub mod web_host;
 pub mod writing;
 
 pub use commands::Command;
-pub use engine::{CLIENT_NAME, Engine, ServiceChange};
+pub use engine::{CLIENT_NAME, Engine, ServiceChange, Wire};
 pub use error::{Error, Result};
 pub use event::{Event, PackageOutcome, PackageReport};
 pub use session::Session;

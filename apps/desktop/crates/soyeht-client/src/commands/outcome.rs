@@ -65,11 +65,13 @@ pub fn outcome(command: &Command, result: Value) -> Result<Option<Event>> {
         Command::LoadReadiness => Some(Event::Readiness(serde_json::from_value::<
             EngineReadinessResult,
         >(result)?)),
-        Command::LoadSupervisor => Some(Event::Supervisor {
-            connected: serde_json::from_value::<EngineStatusResult>(result)?
-                .ptyd
-                .connected,
-        }),
+        Command::LoadSupervisor => {
+            let status = serde_json::from_value::<EngineStatusResult>(result)?;
+            Some(Event::Supervisor {
+                connected: status.ptyd.connected,
+                keeps_running_after_logout: status.keeps_running_after_logout,
+            })
+        }
         Command::LoadSkills { workspace_id } => Some(Event::Skills {
             workspace_id: workspace_id.clone(),
             listing: serde_json::from_value::<SkillsListResult>(result)?,

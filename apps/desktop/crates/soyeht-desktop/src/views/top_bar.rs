@@ -4,11 +4,13 @@
 
 use super::{
     harness_menu::{Pick, Picker},
-    keep_awake, menus,
+    keep_awake,
+    machines::status_dot,
+    menus,
     top_bar_popup::{inbox_button, popup_button, with_body},
     ui::{
-        ChromeBold, HoverFill, OwnPress, Typeface, edge_fades, hidden_ends, hint, icon, id, row,
-        spacer, text_width, top_bar_button, waiting_badge, working_dot,
+        ChromeBold, HoverFill, OwnPress, Typeface, chrome_text, edge_fades, hidden_ends, hint,
+        icon, id, row, spacer, text_width, top_bar_button, waiting_badge, working_dot,
     },
     window_controls,
 };
@@ -21,11 +23,11 @@ use crate::{
     workbench::Workbench,
 };
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, FontWeight, InteractiveElement, IntoElement, ObjectFit,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage, Window, div, img,
-    point, prelude::FluentBuilder, px, rgb,
+    Anchor, AnyElement, ClickEvent, Context, Div, FontWeight, InteractiveElement, IntoElement,
+    ObjectFit, ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage,
+    Window, div, img, point, prelude::FluentBuilder, px, rgb,
 };
-use soyeht_client::{Connection, avatar_settings::initial};
+use soyeht_client::{Connection, avatar_settings::initial, safe_defaults::TrustChip};
 use soyeht_protocol::client_policy::PaneShortcut;
 use std::rc::Rc;
 
@@ -51,6 +53,7 @@ impl Workbench {
         } else {
             window_controls::visible(window)
         };
+        let machines = super::machines::machines_button(palette, self, cx);
         let strip = self.tab_strip(palette, window, cx);
         let hidden = strip.hidden;
         let connected = self.state.connection == Connection::Connected;
@@ -64,6 +67,7 @@ impl Workbench {
             .pl(px(leading))
             .pr(px(space::X12))
             .child(self.rail_toggle(palette, cx))
+            .children(machines)
             .child(strip.element)
             .child(window_controls::drag_area(
                 spacer().min_w(px(MINIMUM_DRAG)),
@@ -72,8 +76,8 @@ impl Workbench {
             .children((!hidden.is_empty()).then(|| self.overflow(&hidden, palette, cx)))
             .children(
                 self.state
-                    .trust_marker()
-                    .map(|note| self.trust_shield(note, palette, cx)),
+                    .trust_chip()
+                    .map(|chip| self.trust_shield(&chip, palette, cx)),
             )
             .child(inbox_button(self, palette, cx))
             .child(self.new_pane_button(connected, palette, cx))
@@ -225,21 +229,38 @@ impl Workbench {
         self.stage.revealed_tab = selected;
     }
 
-    /// While the selected workspace's folder is restricted or undecided: a shield that says what
-    /// that means and asks the question again. The rule is the client state's (`trust_marker`).
+    /// Whether the selected workspace's folder is trusted or restricted, in words, with what that
+    /// means in the tooltip; a click asks the question again. The rule is the client state's
+    /// (`trust_chip`), the Mac's chip says the same.
     fn trust_shield(
         &self,
-        note: &'static str,
+        chip: &TrustChip,
         palette: &'static Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         top_bar_button(radius::PILL, layout::TOP_BAR_CONTROL_HEIGHT)
             .id("trust-marker")
+            .w_auto()
+            .px(px(space::X10))
+            .gap(px(space::X6))
             .cursor_pointer()
             .hover_fill(palette)
-            .tooltip(hint(note, palette))
+            .tooltip(hint(chip.help.clone(), palette))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.reopen_trust_prompt(cx)))
-            .child(icon(Icon::Shield, glyph::TOP_BAR_NEW_PANE, palette.ink))
+            .child(icon(
+                if chip.restricted {
+                    Icon::Shield
+                } else {
+                    Icon::ShieldCheck
+                },
+                glyph::TOP_BAR_NEW_PANE,
+                palette.ink,
+            ))
+            .child(
+                chrome_text(FontWeight::SEMIBOLD, type_scale::SMALL)
+                    .text_color(rgb(palette.ink))
+                    .child(chip.label),
+            )
             .into_any_element()
     }
 
@@ -417,6 +438,7 @@ impl Workbench {
         with_list(
             palette,
             open,
+            Anchor::TopRight,
             (
                 layout::WORKSPACE_OVERFLOW_BUTTON_WIDTH,
                 layout::WORKSPACE_OVERFLOW_POPOVER_MAXIMUM_HEIGHT,
@@ -465,6 +487,7 @@ impl Workbench {
         with_list(
             palette,
             open,
+            Anchor::TopRight,
             (
                 layout::TOP_BAR_CONTROL_HEIGHT,
                 desktop::SWITCH_POPOVER_MAXIMUM_HEIGHT,
@@ -572,16 +595,25 @@ impl Workbench {
 }
 
 /// A button of the top bar and, while `open`, the list of `rows` under its right edge, as tall as
-/// `max_height` at most. `width` is the button's width, which puts the list's corner under it.
-fn with_list(
+/// `max_height` at most. `width` is the button's width, which puts a right-anchored list's corner
+/// under it.
+pub(super) fn with_list(
     palette: &'static Palette,
     open: bool,
+    anchor: Anchor,
     size: (f32, f32),
     rows: Vec<AnyElement>,
     cx: &mut Context<Workbench>,
     button: impl IntoElement,
 ) -> AnyElement {
-    with_body(palette, open.then(|| menus::list(rows)), size, cx, button)
+    with_body(
+        palette,
+        open.then(|| menus::list(rows)),
+        anchor,
+        size,
+        cx,
+        button,
+    )
 }
 
 /// The strip of tabs and the workspaces whose tabs are not wholly in view.
@@ -707,12 +739,7 @@ fn reconnecting_note(palette: &Palette) -> AnyElement {
     row()
         .flex_none()
         .gap(px(space::X6))
-        .child(
-            div()
-                .size(px(desktop::STATUS_DOT))
-                .rounded_full()
-                .bg(rgb(palette.warning())),
-        )
+        .child(status_dot(palette))
         .child(
             div()
                 .mono()

@@ -1,0 +1,342 @@
+use super::*;
+use soyeht_protocol::{MoveSummary, MoveTargetCheckResult};
+
+fn summary(turn_running: bool, native_likely: bool) -> MoveSummary {
+    serde_json::from_value(serde_json::json!({
+        "branch": "feat/x", "head": "abc", "repoKey": "host/a/b", "origin": "https://host/a/b",
+        "changedFiles": 3, "newFiles": 1, "estimatedBytes": "2048", "harness": "claude",
+        "leftBehind": {"ignored": 2, "large": {"names": [], "count": 0},
+                       "secret": {"names": [".env"], "count": 1}},
+        "turnRunning": turn_running, "nativeLikely": native_likely,
+    }))
+    .unwrap()
+}
+
+fn workspace(id: &str) -> MoveWorkspace {
+    serde_json::from_value(serde_json::json!({
+        "workspaceId": id, "name": id, "folder": format!("/work/{id}"),
+        "trust": "trusted", "harness": "ready",
+    }))
+    .unwrap()
+}
+
+fn checked(turn_running: bool) -> Checked {
+    Checked {
+        summary: summary(turn_running, true),
+        warnings: Vec::new(),
+        target: MoveTargetCheckResult {
+            ready: true,
+            refusals: Vec::new(),
+            workspaces: vec![workspace("one"), workspace("two")],
+            other_origins: vec![workspace("elsewhere")],
+            move_back: None,
+            cloneable: None,
+        },
+    }
+}
+
+fn sheet() -> Sheet {
+    Sheet::new(
+        "pane-1",
+        "Claude Code",
+        &[
+            ("e1".to_owned(), "Linux box".to_owned()),
+            ("e2".to_owned(), "Mac Studio".to_owned()),
+        ],
+    )
+}
+
+fn ready(sheet: &mut Sheet, index: usize, turn_running: bool) {
+    sheet.apply(Update::Checked {
+        index,
+        answer: Ok(Box::new(checked(turn_running))),
+    });
+}
+
+fn refusal(reason: &str) -> Box<Outcome> {
+    Box::new(Outcome::Refused(Refused {
+        side: soyeht_protocol::MoveSide::Target,
+        findings: vec![serde_json::from_value(serde_json::json!({"reason": reason})).unwrap()],
+    }))
+}
+
+#[test]
+fn the_first_computer_that_is_ready_is_chosen_with_its_first_project() {
+    let mut sheet = sheet();
+    assert!(
+        sheet
+            .candidates
+            .iter()
+            .all(|c| c.readiness == Readiness::Checking)
+    );
+    sheet.apply(Update::Checked {
+        index: 0,
+        answer: Err(refusal("repository_not_found")),
+    });
+    assert_eq!(sheet.chosen, None);
+    assert_eq!(
+        sheet.candidates[0].readiness,
+        Readiness::Refused(vec![
+            "Linux box doesn't have this project open. Open it there first, then move.".to_owned()
+        ])
+    );
+    ready(&mut sheet, 1, false);
+    assert_eq!(sheet.chosen, Some(1));
+    assert_eq!(sheet.project, Some(0));
+    assert_eq!(sheet.projects().len(), 3);
+    assert!(sheet.can_move());
+    let (index, choice) = sheet.choice().unwrap();
+    assert_eq!((index, choice.workspace_id.as_str()), (1, "one"));
+}
+
+#[test]
+fn a_project_of_another_origin_waits_for_the_person_to_say_it_is_the_same() {
+    let mut sheet = sheet();
+    ready(&mut sheet, 0, false);
+    sheet.choose_project(2);
+    assert!(sheet.needs_confirmation());
+    assert!(!sheet.can_move());
+    sheet.confirm_same_repository = true;
+    assert!(sheet.can_move());
+    assert!(sheet.choice().unwrap().1.confirm_same_repository);
+    // Another project is another question.
+    sheet.choose_project(1);
+    assert!(!sheet.confirm_same_repository && !sheet.needs_confirmation());
+}
+
+#[test]
+fn a_turn_that_runs_moves_only_when_the_person_stops_it() {
+    let mut sheet = sheet();
+    ready(&mut sheet, 0, true);
+    assert!(sheet.turn_running() && sheet.continue_work);
+    assert!(!sheet.can_move());
+    sheet.stop_turn = true;
+    assert!(sheet.choice().unwrap().1.stop_turn);
+    let mut idle = Sheet::new(
+        "pane-1",
+        "Claude Code",
+        &[("e1".into(), "Linux box".into())],
+    );
+    ready(&mut idle, 0, false);
+    assert!(
+        !idle.continue_work,
+        "an agent that waits continues only when asked"
+    );
+}
+
+#[test]
+fn a_computer_that_could_not_be_asked_can_be_asked_again() {
+    let mut sheet = sheet();
+    sheet.apply(Update::Checked {
+        index: 0,
+        answer: Err(Box::new(Outcome::Stopped {
+            cause: Cause::Failed("timeout".into()),
+            try_again: true,
+        })),
+    });
+    assert_eq!(sheet.candidates[0].readiness, Readiness::Failed);
+}
+
+#[test]
+fn the_progress_says_the_phase_and_the_bytes_and_who_does_not_answer() {
+    let mut sheet = sheet();
+    ready(&mut sheet, 0, false);
+    sheet.begin();
+    assert_eq!(
+        sheet.progress(),
+        None,
+        "nothing is said before the first phase: no turn runs, so no agent is stopped"
+    );
+    sheet.apply(Update::Report {
+        index: 0,
+        report: Report::Phase(MovePhase::Stopping),
+    });
+    assert_eq!(sheet.progress().as_deref(), Some("Stopping the agent"));
+    for (report, line) in [
+        (Report::Phase(MovePhase::Packing), "Packing the work"),
+        (Report::Phase(MovePhase::Sending), "Sending 0 of 40 MB"),
+    ] {
+        sheet.apply(Update::Report { index: 0, report });
+        if let Stage::Moving {
+            phase: Some(MovePhase::Sending),
+            sent,
+            ..
+        } = &mut sheet.stage
+        {
+            *sent = Some((0, 40_000_000));
+        }
+        assert_eq!(sheet.progress().as_deref(), Some(line));
+    }
+    sheet.apply(Update::Report {
+        index: 0,
+        report: Report::Sent {
+            done: 12_000_000,
+            total: 40_000_000,
+        },
+    });
+    assert_eq!(sheet.progress().as_deref(), Some("Sending 12 of 40 MB"));
+    sheet.apply(Update::Report {
+        index: 0,
+        report: Report::Unreachable(End::Target),
+    });
+    assert_eq!(
+        sheet.silent().as_deref(),
+        Some("Linux box is not answering. Soyeht keeps trying.")
+    );
+    sheet.apply(Update::Report {
+        index: 0,
+        report: Report::Reached(End::Target),
+    });
+    assert_eq!(sheet.silent(), None);
+}
+
+#[test]
+fn a_report_about_another_computer_is_not_this_moves() {
+    let mut sheet = sheet();
+    ready(&mut sheet, 0, false);
+    sheet.begin();
+    sheet.apply(Update::Report {
+        index: 1,
+        report: Report::Phase(MovePhase::Packing),
+    });
+    assert_eq!(sheet.progress(), None);
+}
+
+#[test]
+fn the_sheet_says_what_a_cancel_waits_for_and_the_pauses_of_a_commit_and_of_this_computer() {
+    let mut sheet = sheet();
+    ready(&mut sheet, 0, false);
+    sheet.begin();
+    let say = |sheet: &mut Sheet, report| sheet.apply(Update::Report { index: 0, report });
+    say(&mut sheet, Report::Waiting(End::Source));
+    assert_eq!(
+        sheet.waiting().as_deref(),
+        Some("Waiting for this computer to finish the move.")
+    );
+    assert_eq!(sheet.silent(), None);
+    say(&mut sheet, Report::Waiting(End::Target));
+    assert_eq!(
+        sheet.waiting().as_deref(),
+        Some("Waiting for Linux box to finish.")
+    );
+    say(&mut sheet, Report::Reached(End::Target));
+    assert_eq!(sheet.waiting(), None);
+    for (pause, text) in [
+        (
+            Pause::Committing,
+            "This computer is still finishing the move to Linux box",
+        ),
+        (
+            Pause::CancellingHere,
+            "This computer did not answer the cancel",
+        ),
+    ] {
+        let Ended::Paused { lines, actions, .. } = ended(&mut sheet, Outcome::Paused(pause)) else {
+            panic!("not paused")
+        };
+        assert!(lines[0].starts_with(text), "{}", lines[0]);
+        assert_eq!(actions, [Action::CancelMove]);
+    }
+}
+
+fn ended(sheet: &mut Sheet, outcome: Outcome) -> Ended {
+    sheet.apply(Update::Ended { index: 0, outcome });
+    match &sheet.stage {
+        Stage::Ended(ended) => ended.clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// What a sheet that is moving says when the move stops for `cause`.
+fn stopped(sheet: &mut Sheet, cause: Cause, try_again: bool) -> (Vec<String>, bool) {
+    sheet.begin();
+    let Ended::Stopped { lines, try_again } = ended(sheet, Outcome::Stopped { cause, try_again })
+    else {
+        panic!("not stopped")
+    };
+    (lines, try_again)
+}
+
+#[test]
+fn a_move_that_stopped_says_what_happened_and_that_nothing_was_lost() {
+    let mut sheet = sheet();
+    ready(&mut sheet, 0, false);
+    let (lines, try_again) = stopped(&mut sheet, Cause::ChangedSinceCapture, true);
+    assert!(try_again);
+    assert_eq!(
+        lines,
+        [
+            "Files changed while the session was moving, so it stayed here. Try again.",
+            "Nothing was lost: the session is still here."
+        ]
+    );
+    let (lines, _) = stopped(&mut sheet, Cause::Released("too_large".into()), false);
+    assert!(lines[0].starts_with("This move is"), "{lines:?}");
+    let (lines, _) = stopped(&mut sheet, Cause::Released("from_the_future".into()), false);
+    assert_eq!(lines[0], "This session can't be moved right now.");
+}
+
+#[test]
+fn a_move_released_by_force_does_not_say_that_nothing_was_lost() {
+    let mut sheet = sheet();
+    ready(&mut sheet, 0, false);
+    let (lines, try_again) = stopped(&mut sheet, Cause::Forced, false);
+    assert!(!try_again);
+    assert_eq!(
+        lines,
+        ["The session was released here. If Linux box had started it, it is still running there."]
+    );
+}
+
+#[test]
+fn a_paused_move_offers_what_the_person_can_do() {
+    let mut sheet = sheet();
+    ready(&mut sheet, 0, false);
+    sheet.begin();
+    sheet.apply(Update::Report {
+        index: 0,
+        report: Report::Move("m1".into()),
+    });
+    for (pause, actions) in [
+        (Pause::Copying, vec![Action::Finish, Action::CancelMove]),
+        (
+            Pause::Nowhere,
+            vec![Action::Finish, Action::CancelMove, Action::Force],
+        ),
+        (Pause::CannotFinish, vec![Action::CancelMove]),
+        (Pause::TooSoon, vec![Action::Force]),
+        (Pause::Cancelling, vec![Action::CancelMove]),
+    ] {
+        let Ended::Paused {
+            move_id,
+            lines,
+            actions: offered,
+        } = ended(&mut sheet, Outcome::Paused(pause))
+        else {
+            panic!("not paused")
+        };
+        assert_eq!(move_id.as_deref(), Some("m1"), "the actions name the move");
+        assert_eq!(offered, actions);
+        assert!(!lines[0].contains('{'), "{lines:?}");
+    }
+    assert_eq!(Action::Force.decision(), Decision::Force);
+}
+
+#[test]
+fn an_engine_refusal_while_moving_ends_the_sheet_with_its_words() {
+    let mut sheet = sheet();
+    ready(&mut sheet, 0, false);
+    sheet.begin();
+    let Ended::Refused(lines) = ended(
+        &mut sheet,
+        Outcome::Refused(Refused {
+            side: soyeht_protocol::MoveSide::Target,
+            findings: vec![
+                serde_json::from_value(serde_json::json!({"reason": "no_space"})).unwrap(),
+            ],
+        }),
+    ) else {
+        panic!("not refused")
+    };
+    assert_eq!(lines, ["Linux box doesn't have room for this move."]);
+}

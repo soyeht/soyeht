@@ -17,6 +17,7 @@
 
 mod budget;
 mod file_refs;
+mod plain_line;
 mod preview;
 mod streaming;
 mod surface;
@@ -26,6 +27,7 @@ pub use budget::{
     EARLIER_HIDDEN, PAGE_WEIGHT, SHOW_MORE, Shown, shown, shown_tail, text_weight, weight_of,
 };
 pub use file_refs::link_references;
+pub use plain_line::plain_line;
 pub use preview::{Preview, Refusal};
 pub use surface::Surface;
 pub use web_links::{bare_addresses, link_blocks};

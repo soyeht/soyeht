@@ -66,6 +66,17 @@ to the end) and a blank line ends every open span. The rule has its own vectors
 Each client keeps the parse of a reply until its text changes (`MarkdownReplyCache`,
 `markdown::Cache`), so a transcript that redraws does not parse the replies it already has.
 
+### A line of a reply
+
+A place that shows one line of what an agent wrote (the needs-you row, the plan step and the
+session title of a pane header's ticker) draws it as a plain line, never as raw Markdown. The
+line is parsed by the same parser as a reply that is still arriving, so a bold word or a code
+span the line was cut in is closed, and the text of the blocks is joined with every run of
+whitespace as one space: a bullet's marker, a link's address and an image's address are gone, an
+ordered item keeps its number. The rule is `contracts/vectors/plain-line.json`
+(`MarkdownReply.plainLine`, `markdown::plain_line`), not a second parser. A tool call's title is
+a command or a path, not prose, and stays as it is.
+
 ### Drawing
 
 Pane interiors stay flat and palette-only (ADR 0065): code sits in a `well` in the mono face,

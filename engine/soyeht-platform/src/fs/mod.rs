@@ -176,6 +176,12 @@ pub fn read_regular_range_under(
     Ok((size, bytes))
 }
 
+/// Whether another name leads to the file that `file` is open on (a hard link, which a path
+/// check does not see).
+pub fn has_other_links(file: &File) -> io::Result<bool> {
+    system::has_other_links(file)
+}
+
 /// The canonical form of `path`, as [`std::fs::canonicalize`] gives it, written the way a
 /// person and a client read it: Windows' extended `\\?\C:\...` form becomes `C:\...`.
 pub fn canonicalize(path: &Path) -> io::Result<std::path::PathBuf> {

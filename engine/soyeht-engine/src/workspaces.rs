@@ -33,6 +33,22 @@ fn workspace_for_action(
     Ok(workspace)
 }
 
+/// Stores `workspace`, and answers with it and the events that tell the clients of it and of the
+/// trust of its folder.
+pub(crate) fn insert(
+    tx: &soyeht_store::database::Change<'_>,
+    workspace: &Workspace,
+    trust_events: Vec<(String, Value)>,
+) -> soyeht_store::database::Result<(Value, Vec<(String, Value)>)> {
+    tx.insert_workspace(workspace)?;
+    let mut events = vec![(
+        event::WORKSPACE_CREATED.into(),
+        json!({"workspace":workspace}),
+    )];
+    events.extend(trust_events);
+    Ok((json!({"workspace":workspace}), events))
+}
+
 impl Core {
     pub(crate) fn workspace_after_closing_pane(
         &self,
@@ -81,13 +97,7 @@ impl Core {
         // A folder the person answered before is told to the clients with its new workspace.
         let trust_events = self.project_trust_event_for(&workspace.workspace_id, path)?;
         let mutation = self.mutate(connection, method::WORKSPACE_CREATE, params, |tx| {
-            tx.insert_workspace(&workspace)?;
-            let mut events = vec![(
-                event::WORKSPACE_CREATED.into(),
-                json!({"workspace":workspace}),
-            )];
-            events.extend(trust_events);
-            Ok((json!({"workspace":workspace}), events))
+            insert(tx, &workspace, trust_events)
         })?;
         Ok(mutation.result)
     }
