@@ -175,16 +175,16 @@ struct AgentPermissionCard: View {
   var body: some View {
     PermissionOptionsCard(
       title: request.title, options: request.options, style: style,
-      choose: { client.answerPermission(request, optionId: $0) }
-    ) {
-      if !request.detail.isEmpty {
-        Text(request.detail).font(style.bodyFont).foregroundStyle(style.secondary)
-          .textSelection(.enabled)
-      }
-      if let presentation = request.presentation {
-        PermissionPresentationView(presentation: presentation, style: style)
-      }
-    }
+      choose: { client.answerPermission(request, optionId: $0) },
+      asked: {
+        if !request.detail.isEmpty {
+          Text(request.detail).font(style.bodyFont).foregroundStyle(style.secondary)
+            .textSelection(.enabled)
+        }
+        if let presentation = request.presentation {
+          PermissionPresentationView(presentation: presentation, style: style)
+        }
+      })
   }
 }
 
