@@ -390,6 +390,8 @@ pub struct Pane {
     pub terminal_harness: Option<TerminalHarness>,
     #[serde(rename = "move", skip_serializing_if = "Option::is_none")]
     pub r#move: Option<PaneMove>,
+    #[serde(rename = "sizedBy", skip_serializing_if = "Option::is_none")]
+    pub sized_by: Option<PaneSizedBy>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Device {
@@ -7708,6 +7710,53 @@ pub struct MoveInfo {
     pub manifest: Option<MoveManifest>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PaneSizedBy {
+    #[serde(rename = "deviceId")]
+    pub device_id: Id,
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "since")]
+    pub since: String,
+    #[serde(rename = "cols")]
+    pub cols: u32,
+    #[serde(rename = "rows")]
+    pub rows: u32,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PaneSizeClaimParams {
+    #[serde(rename = "paneId")]
+    pub pane_id: Id,
+    #[serde(rename = "cols")]
+    pub cols: u32,
+    #[serde(rename = "rows")]
+    pub rows: u32,
+    #[serde(rename = "idempotencyKey")]
+    pub idempotency_key: Id,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PaneSizeClaimResult {
+    #[serde(rename = "cols")]
+    pub cols: u32,
+    #[serde(rename = "rows")]
+    pub rows: u32,
+    #[serde(rename = "sizedBy")]
+    pub sized_by: PaneSizedBy,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PaneSizeReleaseParams {
+    #[serde(rename = "paneId")]
+    pub pane_id: Id,
+    #[serde(rename = "idempotencyKey")]
+    pub idempotency_key: Id,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PaneSizeReleaseResult {
+    #[serde(rename = "cols")]
+    pub cols: u32,
+    #[serde(rename = "rows")]
+    pub rows: u32,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PaneMove {
     #[serde(rename = "moveId")]
     pub move_id: Id,
@@ -8004,6 +8053,10 @@ pub enum Request {
     PaneFocus(PaneFocusParams),
     #[serde(rename = "pane.rename")]
     PaneRename(PaneRenameParams),
+    #[serde(rename = "pane.size.claim")]
+    PaneSizeClaim(PaneSizeClaimParams),
+    #[serde(rename = "pane.size.release")]
+    PaneSizeRelease(PaneSizeReleaseParams),
     #[serde(rename = "pane.resize")]
     PaneResize(PaneResizeParams),
     #[serde(rename = "pane.input")]
@@ -8405,6 +8458,18 @@ pub const METHODS: &[(&str, &str, &str, bool)] = &[
     ("pane.close", "PaneCloseParams", "PaneCloseResult", true),
     ("pane.focus", "PaneFocusParams", "PaneFocusResult", true),
     ("pane.rename", "PaneRenameParams", "PaneRenameResult", true),
+    (
+        "pane.size.claim",
+        "PaneSizeClaimParams",
+        "PaneSizeClaimResult",
+        true,
+    ),
+    (
+        "pane.size.release",
+        "PaneSizeReleaseParams",
+        "PaneSizeReleaseResult",
+        true,
+    ),
     ("pane.resize", "PaneResizeParams", "PaneResizeResult", true),
     ("pane.input", "PaneInputParams", "PaneInputResult", true),
     (
@@ -9146,6 +9211,8 @@ pub const PANE_ROUTE_METHODS: &[(&str, &str)] = &[
     ("pane.close", "paneId"),
     ("pane.focus", "paneId"),
     ("pane.rename", "paneId"),
+    ("pane.size.claim", "paneId"),
+    ("pane.size.release", "paneId"),
     ("pane.resize", "paneId"),
     ("pane.input", "paneId"),
     ("pane.stream.subscribe", "paneId"),
@@ -10784,6 +10851,8 @@ pub mod method {
     pub const PANE_CLOSE: &str = "pane.close";
     pub const PANE_FOCUS: &str = "pane.focus";
     pub const PANE_RENAME: &str = "pane.rename";
+    pub const PANE_SIZE_CLAIM: &str = "pane.size.claim";
+    pub const PANE_SIZE_RELEASE: &str = "pane.size.release";
     pub const PANE_RESIZE: &str = "pane.resize";
     pub const PANE_INPUT: &str = "pane.input";
     pub const PANE_STREAM_SUBSCRIBE: &str = "pane.stream.subscribe";
