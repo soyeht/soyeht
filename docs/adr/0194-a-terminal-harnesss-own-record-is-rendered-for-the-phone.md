@@ -1,7 +1,7 @@
 # ADR 0194: A terminal harness's own record is rendered for the phone
 
 - Status: accepted (the engine's part: binding by the session id Soyeht chooses, the reader, the
-  wire and two decoders; the rest is in "Slices")
+  wire and the decoders; the rest is in "Slices")
 - Date: 2026-12-20
 - Builds on ADR 0165 (the pane's binding and the harness a terminal runs), ADR 0079 (nothing blocks
   under the Core lock), ADR 0161 (the protocol only grows), ADR 0091 (no test backdoors) and contract
@@ -34,8 +34,8 @@ bound by the time a file was written, a title or a working directory.
 id, how a session id finds the record, a `Decoder`), a `Draft` the decoder gives for each line, a
 `Tail` that reads a record in bounded steps and a `View` that turns drafts into items with a
 version. A new harness is one file in `harness/`, one line in the list and its fixtures; the fixture
-test runs every listed harness, so a decoder without fixtures fails. Claude Code and Codex are in;
-Antigravity, Cursor Agent and Gemini CLI are line files of the same kind and follow; OpenCode keeps
+test runs every listed harness, so a decoder without fixtures fails. Claude Code, Codex,
+Antigravity, Cursor Agent and Gemini CLI are line files and are in; OpenCode keeps
 its conversation in a server and a database, so its source is a second kind of source behind the
 same `Source` trait and the same `Draft`s: a `Listing`, which runs the harness's own program through
 the bounded runner (`soyeht_process::run`, off the Core lock) to print the newest messages of the
@@ -129,7 +129,7 @@ Why these choices:
 
 Slice 3 shows the question a harness waits on (contract 28, section 7). The hook of a harness says
 a dialog is shown, and the engine, not the hook, knows the keys that dialog takes, so a hook with a
-dialog event is all that is needed per harness. Each row was run, not read: the real program, in a
+dialog event is all that is needed per harness. Each row with answers was run, not read: the real program, in a
 scratch home with no login and a dummy key, against a stand-in model server on the loopback
 address that asks for one tool call, in a pseudo-terminal; the payload is what the hook received
 and the keys are what was typed at the dialog.
@@ -138,10 +138,10 @@ and the keys are what was typed at the dialog.
 | --- | --- | --- | --- |
 | Claude Code 2.1.353 | `PermissionRequest` in `--settings`, beside the experiment's hook; settled by `PostToolUse`, `PostToolUseFailure`, `Stop`, `UserPromptSubmit`. Payload: `session_id`, `transcript_path`, `tool_name`, `tool_input`, `permission_suggestions`. | `1` Yes, Esc No, for `Bash` | The dialogs of a command ("Do you want to proceed?") and of a file written ("Do you want to create ...?") list Yes first and No last; `1` ran the tool and Esc ended it ("Interrupted"). Its other options (always allow, switch mode) vary with the tool and are not offered. The dialog of a file written takes the same keys, but its hook says only the path and never what is written, so it is shown with no answers (the person opens the terminal). Two tool calls in one reply (run, with the stand-in server answering two `Bash` calls at once): the dialogs came one at a time, and the second `PermissionRequest` fired after the first call's `PostToolUse` (45 ms later in the run), so the question held is the one on the screen. `PermissionRequest` has no `tool_use_id`; `PostToolUse` has one. |
 | Codex 0.169.0 | `PermissionRequest`, `PostToolUse`, `UserPromptSubmit`, `Stop` as `-c hooks.<Event>=...`, added to the person's own hooks (checked: all fire). Payload: `session_id`, `turn_id`, `transcript_path`, `tool_name` (`Bash`), `tool_input`. | `y` proceeds, Esc declines, for `Bash`; no Enter | The dialog names its hotkeys ("Yes, proceed (y)", "No, and tell Codex what to do differently (esc)"); `y` ran the command and Esc cancelled it. Codex asks the person once to trust hooks it has not seen: the new events ask again, once. |
-| Gemini CLI 0.46.0 | A `Notification` hook (`notification_type` `ToolPermission`, `details.command`); `AfterTool` and `AfterAgent` settle it, and a cancel sends neither. | `1` allow once, Esc declines (shell dialog) | Verified as above. **Not wired:** Gemini has no decoder yet, so its pane is `unbound` and there is no view to carry the item. The decoder's change adds the two events to the defaults file and a `dialog` to its descriptor. |
-| Cursor Agent | None: its hooks run before a shell command, which does not say that a dialog is shown (a command may run unasked). | none | Not run (it needs a login). The person opens the terminal. |
+| Gemini CLI 0.46.0 | `Notification` in the system-defaults file (beside `SessionStart`): `notification_type` `ToolPermission`, `details.type` `exec` and `details.command` for the shell tool; settled by `AfterTool` and `AfterAgent`, and a cancel sends neither. The payload names no tool: the engine takes `exec` for `run_shell_command` and any other kind (`edit`, `mcp`, `info`, ...) by its own name, which has no answers. | `1` allow once, Esc declines, for `run_shell_command`; no Enter | Verified as above. The shell dialog lists "Allow once" first and "No, suggest changes (esc)" last; `1` ran the command and Esc cancelled it. **Two calls in one reply**: both `Notification` hooks ran together (0 to 12 ms apart over five runs, in either order) while the screen showed the first ("1 of 2"), and the second dialog told nothing again, so a question told while one is held has no answers. Calls made to wait for the one before (`wait_for_previous`) are told one at a time. A command with a `dir_path` shows that folder neither in the dialog nor in the payload. |
+| Cursor Agent 2026.09.02 | None: its hooks run before a shell command, which does not say that a dialog is shown (a command may run unasked). The program maps another harness's `PermissionRequest` and `Notification` hooks to none of its own, and its hook documentation lists no such event. | none | **Read, not run** (it needs a login): the hook names in the installed program, and the documentation. The person opens the terminal. |
 | OpenCode | None per launch: its questions are in its server's API, the source of its own slice. | none | Not run. The person opens the terminal. |
-| Antigravity | None: its hooks have no per-launch place, and none says a dialog is shown. | none | Not run (it needs a login). The person opens the terminal. |
+| Antigravity 1.6.1 | None: its hook events are `SessionStart`, `PreToolUse`, `PostToolUse`, `PreInvocation`, `PostInvocation` and `Stop`. None says a dialog is shown, and `PreToolUse` runs for a call whether or not the person is asked. | none | **Read, not run** (it needs a login): the program's help and the event names in it, and the hook documentation. The person opens the terminal. |
 
 The item and the answer, whatever the harness:
 
@@ -234,11 +234,12 @@ no wire handling. Alternatives:
 
 1. This change: the contract, the wire, `soyeht-transcript` with Claude Code and Codex, the
    engine's binding by session id, the read and the event, with tests.
-2. The decoders of Antigravity, Cursor Agent and Gemini CLI (one file each); OpenCode's source.
+2. The decoders of Antigravity, Cursor Agent and Gemini CLI (one file each, done); OpenCode's
+   source.
 3. The hook's `session_id` and `transcript_path` (`pane.view.bind`, done: the command, the engine's
    binding, and the launch of every harness of the registry above).
-   Its question (`pane.view.ask`, `pane.view.answer`: done for Claude Code and Codex, the rest as
-   their decoders land).
+   Its question (`pane.view.ask`, `pane.view.answer`: done for Claude Code, Codex and Gemini CLI;
+   the others have no hook that says a dialog is shown).
 4. The size rule's engine part (done: `pane.size.claim` and `pane.size.release`, `sizedBy` on the
    pane, the restore when the person acts on the computer, when the device's last connection closes
    and when the engine starts).

@@ -123,9 +123,9 @@ engine looks for nothing.
 | --- | --- | --- | --- | --- |
 | Claude Code | `registry.claude-acp` | `~/.claude/projects/<folder>/<session>.jsonl` | the session id | done; binding: `--session-id` and a `SessionStart` hook given as `--settings` |
 | Codex | `registry.codex-acp` | `~/.codex/sessions/<year>/<month>/<day>/rollout-<time>-<thread>.jsonl` | the thread id | done; binding: a `SessionStart` hook given as `-c hooks.SessionStart=...` for the launch (Codex asks the person once to trust it) |
-| Antigravity | `registry.antigravity-acp` | `~/.gemini/antigravity-cli/brain/<conversation>/.system_generated/logs/transcript.jsonl` | the conversation id | next; binding: the log of the process (3) |
-| Cursor Agent | `registry.cursor` | a line file per chat in the harness's own folder of the working directory | the chat id | next; binding: a `sessionStart` hook of a plugin given as `--plugin-dir` for the launch |
-| Gemini CLI | `registry.gemini` | `~/.gemini/tmp/<project>/chats/session-*.jsonl` | the session id | next; binding: a `SessionStart` hook in a system-defaults file named by `GEMINI_CLI_SYSTEM_DEFAULTS_PATH` (the lowest-precedence scope; a machine with its own is left unbound) |
+| Antigravity | `registry.antigravity-acp` | `~/.gemini/antigravity/brain/<conversation>/.system_generated/logs/transcript.jsonl`, else the same under `~/.gemini/antigravity-cli/` | the conversation id | done; binding: the log of the process (3) |
+| Cursor Agent | `registry.cursor` | a line file per chat in the harness's own folder of the working directory | the chat id | done; binding: a `sessionStart` hook of a plugin given as `--plugin-dir` for the launch |
+| Gemini CLI | `registry.gemini` | `~/.gemini/tmp/<project>/chats/session-*.jsonl` | the session id | done; binding: a `SessionStart` hook in a system-defaults file named by `GEMINI_CLI_SYSTEM_DEFAULTS_PATH` (the lowest-precedence scope; a machine with its own is left unbound) |
 | OpenCode | `registry.opencode` | the server's API and its database, not a line file | the server's session id | reader done; binding: Soyeht chooses the id (`--session ses_...`) |
 
 A harness read through its own program (OpenCode) has a caution for the binding that follows.
@@ -171,7 +171,7 @@ client sends them with `pane.input`, as it does for the raw terminal.
   `ESC [ 2 0 1 ~`, then `CR`. The paste keeps a newline inside the text from sending it early.
 - **An answer to a question** (`permission_request`): `pane.view.answer` (section 7). The
   `optionId` of the option the person chose is the text typed into the pane: the hotkey the
-  harness's own dialog names or a digit of its list, with no terminator (the keys of both dialogs
+  harness's own dialog names or a digit of its list, with no terminator (the keys of the dialogs
   that have answers take effect as they are typed, see ADR 0194). The client sends `optionId` and
   nothing else it made up, and it does not send it with `pane.input`, which would not know whether
   the question is still the one shown.
@@ -234,8 +234,9 @@ a `permission_request` item, and the phone answers it.
 
 - **Telling.** The hooks of the harness's dialog run the same command as its session hook,
   `soyeht __session-hook <registry id>`: for the event that shows the dialog it calls
-  `pane.view.ask` with `event` `asked`, the harness's name of the tool and one line that says what
-  the tool is asked to do (a command, a path); for an event after which the dialog is over (the
+  `pane.view.ask` with `event` `asked`, the harness's name of the tool (a harness whose hook names
+  the kind of dialog and not the tool has it named from the kind, ADR 0194) and one line that says
+  what the tool is asked to do (a command, a path); for an event after which the dialog is over (the
   tool ran, the turn ended, the person sent a prompt) it calls it with `settled`. The method is the
   pane's own process's, as `pane.view.bind` is: the connection presents the pane's binding, and
   every other connection is refused.
@@ -284,8 +285,15 @@ a `permission_request` item, and the phone answers it.
   engine's socket unless the harness sandboxes it (checked: Claude Code's sandbox, when the person
   turns it on, and Codex's default one refuse the connection; ADR 0194). The hook must be the
   harness the pane runs: `pane.view.ask` with another harness's id is refused.
-- **Which harnesses.** Claude Code and Codex, the ones with a view and a dialog hook. The others
-  (ADR 0194, "How each harness tells its question") show no question until their decoder lands.
+- **Questions told together.** Gemini CLI tells the questions of all the calls of one reply at
+  once, in no order, and shows them one at a time. So a question of such a harness that is told
+  while another is held has no options: which of the two is on the screen is not known. When the
+  person answers the first in the terminal, the next one is not told again, and the view shows no
+  question for it.
+- **Which harnesses.** Claude Code, Codex and Gemini CLI, the ones with a view and a dialog hook.
+  Cursor Agent and Antigravity have their view and no hook that says a dialog is shown, and OpenCode
+  has no dialog hook for a launch: they show no question, and the person opens the terminal (ADR
+  0194, "How each harness tells its question").
 
 ## 8. What is out of scope
 
@@ -310,7 +318,8 @@ a `permission_request` item, and the phone answers it.
   and followed, a client that stops reading stops the following, the clients are told when the view
   changes, and the same through a running engine (`tests/runtime/rendered_view.rs`).
 - The question: the hook's events become the item with the answers of that harness's dialog
-  (Claude Code and Codex, from payloads the programs sent), an unknown tool gets none, an answer
+  (Claude Code, Codex and Gemini CLI, from payloads the programs sent), an unknown tool gets none,
+  as does a question Gemini tells while another is held, an answer
   types its keys once and only while the question is held, any input or a settling hook ends it,
   the keys of an answer are bounded and never cut, and the real `soyeht` command from a harness's
   own hook line does it through a running engine (`tests/runtime/rendered_view_questions.rs`,

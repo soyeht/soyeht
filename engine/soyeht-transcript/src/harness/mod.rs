@@ -61,6 +61,10 @@ pub struct Dialog {
     /// The names the harness gives these tools in its hooks.
     pub tools: &'static [&'static str],
     pub answers: &'static [Answer],
+    /// The harness's hook tells every question of one reply at once, in no order, while its screen
+    /// shows them one at a time: a question told while another is held may not be the one on the
+    /// screen, so it has no answers.
+    pub told_at_once: bool,
 }
 
 impl Dialog {
@@ -69,6 +73,7 @@ impl Dialog {
     pub const UNSEEN: Dialog = Dialog {
         tools: &[],
         answers: &[],
+        told_at_once: false,
     };
 }
 

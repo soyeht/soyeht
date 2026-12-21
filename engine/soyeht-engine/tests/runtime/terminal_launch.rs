@@ -244,6 +244,28 @@ fn gemini_reads_its_hook_from_the_system_defaults_file_the_environment_names() {
         "hook_event_name":"SessionStart","timestamp":"2026-12-21T00:09:41.217Z","source":"startup"});
     let said = run_hook(&rig, &started, hook["command"].as_str().unwrap(), &payload);
     assert_told(&rig, &mut client, &pane, "registry.gemini", said);
+    // What it sends when its dialog is shown (ADR 0194): the phone gets the keys of that dialog,
+    // and the hook that says the tool ran settles it.
+    let run = |event: &str, payload: Value| {
+        let line = settings["hooks"][event][0]["hooks"][0]["command"]
+            .as_str()
+            .unwrap();
+        let said = run_hook(&rig, &started, line, &payload);
+        assert!(said.status.success(), "{}", stderr(&said));
+    };
+    run(
+        "Notification",
+        json!({"session_id":SESSION,"hook_event_name":"Notification",
+        "notification_type":"ToolPermission","message":"m","details":{"type":"exec",
+        "title":"Confirm Shell Command","command":"touch ./probe-file","rootCommand":"touch"}}),
+    );
+    assert_eq!(question_options(&mut client, &pane), ["1", "\u{1b}"]);
+    run(
+        "AfterTool",
+        json!({"session_id":SESSION,"hook_event_name":"AfterTool",
+        "tool_name":"run_shell_command","tool_input":{"command":"touch ./probe-file"}}),
+    );
+    assert!(question_options(&mut client, &pane).is_empty());
 }
 
 #[cfg(unix)]

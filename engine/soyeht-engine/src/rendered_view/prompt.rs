@@ -78,7 +78,14 @@ pub(crate) fn ask(core: &mut Core, connection: &str, params: &Value) -> Result<V
     match told.event {
         PaneViewAskEvent::Settled => settle_told(core, &pane_id, &told)?,
         PaneViewAskEvent::Asked => {
-            let prompt = new_prompt(core, harness, terminal, &told);
+            // A harness that tells the questions of a reply all at once shows them one at a time, so
+            // a second one leaves no answers: which of them is on its screen is not known.
+            let unordered =
+                harness.dialog.told_at_once && core.rendered_views().prompts.contains_key(&pane_id);
+            let mut prompt = new_prompt(core, harness, terminal, &told);
+            if unordered {
+                prompt.choices.clear();
+            }
             // A question that is asked while another is held replaces it.
             settle(core, &pane_id)?;
             core.rendered_views_mut()

@@ -23,19 +23,41 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::{Dialog, Harness};
+use super::{Answer, Dialog, Harness};
 use crate::{
     draft::{Decoder, Draft},
     locate,
 };
-use soyeht_protocol::limits::{RENDERED_VIEW_LINE_BYTES, RENDERED_VIEW_WINDOW_ITEMS};
+use soyeht_protocol::{
+    PermissionOptionKind,
+    limits::{RENDERED_VIEW_LINE_BYTES, RENDERED_VIEW_WINDOW_ITEMS},
+};
 
 pub(super) const HARNESS: Harness = Harness {
     id: "registry.gemini",
     slug: "gemini",
     locate: find,
     decoder: || Box::new(Gemini::default()),
-    dialog: Dialog::UNSEEN,
+    dialog: Dialog {
+        // Seen in the program's own dialog (ADR 0194): `1` is "Allow once" and Esc "No", in the
+        // dialog of a shell command. The dialogs of an edit, a fetch, a tool of a server, a plan
+        // or a question to the person list other options. Gemini tells the questions of all the
+        // calls of one reply at once and shows them one at a time.
+        tools: &["run_shell_command"],
+        answers: &[
+            Answer {
+                keys: "1",
+                label: "Allow once",
+                kind: PermissionOptionKind::AllowOnce,
+            },
+            Answer {
+                keys: "\u{1b}",
+                label: "No",
+                kind: PermissionOptionKind::RejectOnce,
+            },
+        ],
+        told_at_once: true,
+    },
 };
 
 /// Message kinds that are the harness's notes to the person (an update notice, a sign-in wait),

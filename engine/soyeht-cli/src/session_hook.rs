@@ -66,6 +66,22 @@ const HOOKED_DIALOG: Dialog = Dialog {
 /// The fields of the payload that say what a tool is asked to do, the first present first.
 const SUMMARY_FIELDS: &[&str] = &["command", "file_path", "path", "url", "pattern", "query"];
 
+/// The same for the details of Gemini CLI's notification of its dialog.
+const NOTICE_FIELDS: &[&str] = &["command", "filePath", "toolName", "prompt", "title"];
+
+/// Gemini CLI says its dialog by a `Notification` (`notification_type` `ToolPermission`) with the
+/// details of the dialog and no tool name: the details of the kind `exec` are its shell tool's,
+/// the one whose dialog the engine knows, and another kind is told by its own name.
+const NOTIFICATION: &str = "Notification";
+const PERMISSION_NOTICE: &str = "ToolPermission";
+const SHELL_NOTICE: &str = "exec";
+const SHELL_TOOL: &str = "run_shell_command";
+
+const GEMINI_DIALOG: Dialog = Dialog {
+    asked: &[NOTIFICATION],
+    settled: &["AfterTool", "AfterAgent"],
+};
+
 /// The most characters of a summary and of a tool's name the command tells (the wire's bounds of
 /// 1024 and 128); the view keeps a line of the summary, and a longer one is told as `truncated`.
 const SUMMARY_CHARS: usize = 1024;
@@ -112,7 +128,7 @@ const FIELDS: &[(&str, Fields)] = &[
         Fields {
             session: &["session_id"],
             path: &["transcript_path"],
-            dialog: NO_DIALOG,
+            dialog: GEMINI_DIALOG,
         },
     ),
     (
@@ -211,14 +227,31 @@ fn question(harness: &str, payload: &Value) -> Option<PaneViewAskParams> {
     } else {
         return None;
     };
-    let input = &payload["tool_input"];
-    let summary = SUMMARY_FIELDS.iter().find_map(|key| input[*key].as_str());
+    let (tool, input, keys) = if payload["hook_event_name"] == NOTIFICATION {
+        if payload["notification_type"] != PERMISSION_NOTICE {
+            return None;
+        }
+        let details = &payload["details"];
+        let tool = details["type"].as_str().map(|kind| {
+            if kind == SHELL_NOTICE {
+                SHELL_TOOL
+            } else {
+                kind
+            }
+        });
+        (tool, details, NOTICE_FIELDS)
+    } else {
+        (
+            payload["tool_name"].as_str(),
+            &payload["tool_input"],
+            SUMMARY_FIELDS,
+        )
+    };
+    let summary = keys.iter().find_map(|key| input[*key].as_str());
     Some(PaneViewAskParams {
         harness: harness.to_owned(),
         event,
-        tool: payload["tool_name"]
-            .as_str()
-            .map(|name| name.chars().take(TOOL_CHARS).collect()),
+        tool: tool.map(|name| name.chars().take(TOOL_CHARS).collect()),
         summary: summary.map(|text| text.chars().take(SUMMARY_CHARS).collect()),
         // A summary the command cut is one the person is not shown whole.
         truncated: summary
@@ -362,10 +395,51 @@ mod tests {
         assert!(question("registry.claude-acp", &start).is_none());
         // A harness whose hook does not say the dialog is shown is never asked for one.
         let asked = json!({"hook_event_name":"PermissionRequest","tool_name":"Bash"});
-        for harness in ["registry.gemini", "registry.cursor", "registry.unknown"] {
+        for harness in [
+            "registry.gemini",
+            "registry.cursor",
+            "registry.antigravity-acp",
+            "registry.unknown",
+        ] {
             assert!(question(harness, &asked).is_none(), "{harness}");
         }
         assert!(question("registry.claude-acp", &json!({"session_id":"s1"})).is_none());
+    }
+
+    /// The payloads Gemini CLI 0.46.0 sent its hooks (ADR 0194), with the values replaced.
+    #[test]
+    fn gemini_asks_by_its_notification_and_settles_after_the_tool_and_the_turn() {
+        let notice = |details: Value| {
+            json!({"session_id":"g1","hook_event_name":"Notification",
+                "notification_type":"ToolPermission","message":"m","details":details})
+        };
+        let command = notice(json!({"type":"exec","title":"Confirm Shell Command",
+            "command":"touch ./probe-file","rootCommand":"touch"}));
+        let asked = question("registry.gemini", &command).unwrap();
+        assert_eq!(asked.event, PaneViewAskEvent::Asked);
+        assert_eq!(asked.tool.as_deref(), Some("run_shell_command"));
+        assert_eq!(asked.summary.as_deref(), Some("touch ./probe-file"));
+        // A dialog of another kind is told by its kind, which has no answers.
+        let edit = notice(json!({"type":"edit","title":"Confirm Write: w.txt",
+            "fileName":"w.txt","filePath":"/w/w.txt","newContent":"hello"}));
+        let asked = question("registry.gemini", &edit).unwrap();
+        assert_eq!(asked.tool.as_deref(), Some("edit"));
+        assert_eq!(asked.summary.as_deref(), Some("/w/w.txt"));
+        // The event after the tool ran names the tool and line of the question it ends.
+        let ran = json!({"hook_event_name":"AfterTool","tool_name":"run_shell_command",
+            "tool_input":{"command":"touch ./probe-file"}});
+        let settled = question("registry.gemini", &ran).unwrap();
+        assert_eq!(settled.event, PaneViewAskEvent::Settled);
+        assert_eq!(settled.tool.as_deref(), Some("run_shell_command"));
+        assert_eq!(settled.summary.as_deref(), Some("touch ./probe-file"));
+        let done = json!({"hook_event_name":"AfterAgent","prompt":"p","prompt_response":"r"});
+        let settled = question("registry.gemini", &done).unwrap();
+        assert_eq!(settled.event, PaneViewAskEvent::Settled);
+        assert!(settled.tool.is_none() && settled.summary.is_none());
+        // Another notification is not a dialog.
+        let other = json!({"hook_event_name":"Notification","notification_type":"other"});
+        assert!(question("registry.gemini", &other).is_none());
+        assert!(question("registry.claude-acp", &command).is_none());
     }
 
     #[test]
