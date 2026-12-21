@@ -18,6 +18,8 @@ pub enum Menu {
     Harness(String),
     /// A model, effort or permission chip: the pane and the option.
     Config { pane_id: String, config_id: String },
+    /// The permission mode chip of an agent pane's header: the pane and the option.
+    PaneMode { pane_id: String, config_id: String },
     /// The loop button of an agent pane's header: the pane.
     Loop(String),
     /// The "..." button of a pane's header: the pane.
