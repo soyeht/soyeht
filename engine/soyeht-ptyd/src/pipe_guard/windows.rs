@@ -4,7 +4,7 @@
 use crate::{
     Error, Result,
     child::Child,
-    io::{Output, input_without_waiting},
+    io::{Output, input_pipe, input_without_waiting},
     process::{self, Spawned},
     wire::Spawn,
 };
@@ -24,7 +24,7 @@ impl Guard {
 pub(crate) fn spawn(config: &Spawn, directory: &Path, id: &str) -> Result<Spawned> {
     let command = process::command(config)?;
     let stderr = super::open_diagnostic_log(directory, id).map_err(Error::guardian_setup)?;
-    let (child_input, input_write) = winproc::pipe()?;
+    let (child_input, input_write) = input_pipe()?;
     let (output_read, child_output) = winproc::pipe()?;
     let stderr = std::os::windows::io::OwnedHandle::from(stderr);
     let job = Job::new().map_err(Error::guardian_setup)?;
