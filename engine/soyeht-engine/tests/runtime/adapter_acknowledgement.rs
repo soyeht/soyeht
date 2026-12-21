@@ -5,6 +5,17 @@ use super::*;
 
 const PACKAGE: &str = "@google/gemini-cli@0.59.0";
 
+/// A rig whose engine finds the fake `npx` and no other. The engine asks the machine's login shell
+/// for the `PATH` it starts programs with, and that shell may put a real `npx` before the rig's
+/// (the hosted macOS runner's does, once it answers), which would download and start the real
+/// package instead of the fake agent: the start then fails to sign in or never ends.
+fn rig() -> Rig {
+    #[cfg(unix)]
+    return Rig::with_own_search_path();
+    #[cfg(not(unix))]
+    Rig::new()
+}
+
 /// An `npx` that starts the fake agent, as the runner of the registry's unchecked adapters would.
 fn install_runner(rig: &Rig) {
     write_script(
@@ -43,7 +54,7 @@ fn create(client: &mut Client, workspace: &str, key: &str, extra: Value) -> Valu
 
 #[test]
 fn an_unchecked_package_starts_only_for_a_person_who_acknowledged_it_and_only_that_version() {
-    let rig = Rig::new();
+    let rig = rig();
     install_runner(&rig);
     let mut client = rig.client();
     let workspace = create_workspace(&mut client, "Repository", &rig.path, "ack-workspace");
@@ -97,7 +108,7 @@ fn an_unchecked_package_starts_only_for_a_person_who_acknowledged_it_and_only_th
 
 #[test]
 fn a_switch_to_an_unchecked_package_needs_the_acknowledgement_too() {
-    let rig = Rig::new();
+    let rig = rig();
     install_runner(&rig);
     let mut client = rig.client();
     let workspace = client.call(
