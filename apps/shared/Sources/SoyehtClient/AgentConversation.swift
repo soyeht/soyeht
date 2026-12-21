@@ -159,8 +159,8 @@ extension AgentConversationView where HarnessControl == EmptyView {
   @State private var viewer = AgentPaneViewer()
   @State private var follow = AgentConversationFollow()
   @State private var bottomVisibleId: String?
-  /// Whether the transcript is at its bottom, which is what the newest message is followed from.
-  @State private var atBottom = true
+  /// Whether the transcript follows its newest line (`AgentTranscriptPin`).
+  @State private var pin = AgentTranscriptPin()
   @State private var subagents = AgentSubagentDisclosure()
   @FocusState private var promptFocused: Bool
   @State private var placeCaretAtEnd = false
@@ -336,10 +336,13 @@ extension AgentConversationView where HarnessControl == EmptyView {
             row: { transcriptEntry($0, in: snapshot) })
           if let newest = entries.last { transcriptEntry(newest, in: snapshot).id(newest.id) }
           AgentSubagentWaitingStatus(entries: entries, style: style)
-          Color.clear.frame(height: 1).id(AgentConversationFollow.bottomAnchor)
+          // The end of the content, padding included: a scroll to it leaves the last line whole
+          // above the composer, with the same room under it as above the first row.
+          Color.clear.frame(height: PaneInteriorMetrics.cardVerticalPadding)
+            .id(AgentConversationFollow.bottomAnchor)
         }.scrollTargetLayout()
           .padding(.horizontal, inset)
-          .padding(.vertical, PaneInteriorMetrics.cardVerticalPadding)
+          .padding(.top, PaneInteriorMetrics.cardVerticalPadding)
       }
       .defaultScrollAnchor(view.scroll.place == .bottom ? .bottom : nil)
       .scrollPosition(id: $bottomVisibleId, anchor: .bottom)
@@ -348,17 +351,24 @@ extension AgentConversationView where HarnessControl == EmptyView {
       }
       .task { await restoreScroll(proxy) }
       .onDisappear { view.scroll.isRestoring = true }
-      .keepsAtBottom(proxy, atBottom: $atBottom)
-      .onChange(of: view.messages.count) { _, _ in
+      .keepsAtBottom(proxy, pin: $pin)
+      .onChange(of: newestRow) { _, _ in
         // What the person sent is shown even from higher up; what the agent adds only to
-        // someone who is at the bottom.
-        let sentByPerson = view.messages.last?.role == .user
-        guard
-          follow.messagesChanged(isVisible: isVisible, staysAtBottom: atBottom || sentByPerson)
-        else { return }
+        // someone who is following it.
+        if view.messages.last?.role == .user { pin.repin() }
+        guard follow.messagesChanged(isVisible: isVisible, staysAtBottom: pin.isPinned) else {
+          return
+        }
         withAnimation(.easeOut(duration: 0.18)) {
           proxy.scrollTo(AgentConversationFollow.bottomAnchor, anchor: .bottom)
         }
+      }
+      .onChange(of: view.harnessSwitch?.phase) { _, phase in
+        // The conversation was handed to another harness and its rows are replaced: the person
+        // reads it from its end, wherever the old one was left.
+        guard phase == .restarted else { return }
+        pin.repin()
+        proxy.scrollTo(AgentConversationFollow.bottomAnchor, anchor: .bottom)
       }
       .task(id: revealKey) {
         let key = revealKey
@@ -408,6 +418,10 @@ extension AgentConversationView where HarnessControl == EmptyView {
           group: group, style: style, disclosure: $subagents,
           entry: { transcriptEntry($0, in: snapshot) }))
     }
+  }
+
+  private var newestRow: AgentTranscriptNewest {
+    AgentTranscriptNewest(count: view.messages.count, id: view.messages.last?.localId)
   }
 
   private var revealKey: AgentConversationFollow.RevealKey {
