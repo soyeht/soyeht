@@ -24,3 +24,10 @@ import Testing
   #expect(FloatingMenuDismissal.closes(clickAt: CGPoint(x: 99, y: 60), menuFrame: frame))
   #expect(FloatingMenuDismissal.closes(clickAt: CGPoint(x: 120, y: 200), menuFrame: frame))
 }
+
+@MainActor @Test func theFirstSelectedAndShownComposerTakesTheKeyboardAtLaunchOnce() {
+  let launch = InitialComposerFocus()
+  #expect(!launch.claim(selectedAndShown: false))
+  #expect(launch.claim(selectedAndShown: true))
+  #expect(!launch.claim(selectedAndShown: true), "the person's later choices are their own")
+}

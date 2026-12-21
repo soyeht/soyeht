@@ -241,6 +241,11 @@ extension AgentConversationView where HarnessControl == EmptyView {
       #endif
     }
     #if os(macOS)
+      .onChange(of: client.selectedPaneId == paneId && isVisible, initial: true) { _, selected in
+        if InitialComposerFocus.shared.claim(selectedAndShown: selected) {
+          Task { @MainActor in promptFocused = true }
+        }
+      }
       .onChange(of: promptFocused) { _, focused in
         // The field was drawn anew and took the keyboard: it selects what is typed, and the next
         // key would replace it. The cursor goes after the draft.

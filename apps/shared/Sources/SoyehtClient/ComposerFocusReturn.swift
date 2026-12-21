@@ -40,3 +40,19 @@ private struct ComposerFocusReturnModifier: ViewModifier {
     }
   }
 }
+
+/// The composer that holds the keyboard when the app opens. A window that opens with nothing
+/// focused hands the keyboard, and a system focus ring, to its first focusable control, the
+/// workspaces button; the person opens the app to talk to the agent, so the selected pane's
+/// composer takes it, once. Later changes of the selected pane are the person's own.
+@MainActor public final class InitialComposerFocus {
+  public static let shared = InitialComposerFocus()
+  private var claimed = false
+
+  /// Whether this composer takes the keyboard now: the first time one is selected and shown.
+  public func claim(selectedAndShown: Bool) -> Bool {
+    guard selectedAndShown, !claimed else { return false }
+    claimed = true
+    return true
+  }
+}
