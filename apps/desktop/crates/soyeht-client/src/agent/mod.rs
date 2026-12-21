@@ -4,7 +4,7 @@
 //! Every update the engine pushes carries the whole message it changes, so folding an update in
 //! replaces the message with the same `localId`.
 
-use crate::{Error, Result, cards::CardState, switch::HarnessSwitchView};
+use crate::{Error, Result, cards::CardState, markdown::plain_line, switch::HarnessSwitchView};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use soyeht_protocol::{
     AgentMessageUpdateKind, AgentThoughtUpdateKind, ConfigOption, ConfigValue, Pane, PaneState,
@@ -194,7 +194,7 @@ impl AgentView {
                     "Step {}/{}: {}",
                     step + 1,
                     plan.len(),
-                    plan[step].content
+                    plain_line(&plan[step].content)
                 ));
             }
         }
@@ -210,8 +210,9 @@ impl AgentView {
                 .take(CAPS_TICKER_HISTORY)
                 .map(|tool| action::describe(tool)),
         );
-        let title = title.map(str::trim).filter(|title| !title.is_empty());
-        items.extend(title.map(str::to_owned));
+        // The title is the agent's own words, in Markdown like its replies.
+        let title = title.map(plain_line).filter(|title| !title.is_empty());
+        items.extend(title);
         let mut told: Vec<String> = Vec::new();
         for item in items {
             if !told.contains(&item) {
@@ -478,6 +479,8 @@ pub struct Menu {
     pub config_id: String,
     pub title: String,
     pub choices: Vec<(String, String)>,
+    /// The values of the choices the harness marks as approving every action without asking.
+    pub full_access: Vec<String>,
     pub current: Option<String>,
 }
 
@@ -496,6 +499,15 @@ impl Menu {
                 .options
                 .iter()
                 .map(|choice| (choice.value.clone(), choice.name.clone()))
+                .collect(),
+            full_access: option
+                .options
+                .iter()
+                .filter(|choice| {
+                    choice.kind.as_deref()
+                        == Some(soyeht_protocol::client_policy::PERMISSION_FULL_ACCESS_KIND)
+                })
+                .map(|choice| choice.value.clone())
                 .collect(),
             current: Some(current.clone()),
         })
@@ -549,8 +561,6 @@ pub struct Controls {
     pub placeholder: String,
     pub action: Action,
     pub context: Option<f64>,
-    /// A change of configuration is being applied; the menus wait for it.
-    pub busy: bool,
 }
 
 impl Controls {
@@ -587,7 +597,6 @@ impl Controls {
                 }
             },
             context,
-            busy: agent.operation.is_some(),
             harness,
         })
     }

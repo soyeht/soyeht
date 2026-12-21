@@ -8,8 +8,9 @@
 //! The lock is the system's own call and can block, so nothing here makes it under the Core lock
 //! (ADR 0079):
 //!
-//! - turning the setting on or off answers through `Outcome::Offload`: the lock is made off the
-//!   lock, and the setting is stored, the state recorded and the event sent under it;
+//! - turning the setting on or off stores it under the lock when the request arrives, and answers
+//!   through `Outcome::Offload`: the lock is made off the lock, and the state is recorded and the
+//!   event sent under it;
 //! - [`watch`] runs beside the tick. It looks at the power source every minute, holds again
 //!   when mains power returns, lets go when the charge reaches the floor, and tries again a lock
 //!   the system refused. It is also what holds the lock at the start of an engine whose setting
@@ -47,7 +48,7 @@ use soyeht_protocol::{PowerState, PowerStatus, event, setting};
 use std::{
     sync::{
         Arc,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -61,6 +62,8 @@ const POLL: Duration = Duration::from_secs(60);
 /// How long the system may take to hold or let go before the request that asked is answered with
 /// an error.
 const SYSTEM_WAIT: Duration = Duration::from_secs(30);
+/// How long the engine waits for the lock to be let go when it ends.
+const RELEASE_WAIT: Duration = Duration::from_secs(5);
 
 /// What the Core holds of the wake lock: the port to the system, and what was last done.
 pub(crate) struct State {
@@ -68,6 +71,8 @@ pub(crate) struct State {
     status: PowerStatus,
     /// The number of the newest pass; a pass with another number has been overtaken.
     newest: Arc<AtomicU64>,
+    /// Set when the engine ends: no pass holds the lock after it.
+    closed: Arc<AtomicBool>,
     /// Wakes the watch before its minute is over.
     wake: Arc<Notify>,
 }
@@ -77,6 +82,7 @@ impl State {
         Self {
             port: SharedPort::new(port),
             newest: Arc::new(AtomicU64::new(0)),
+            closed: Arc::new(AtomicBool::new(false)),
             wake: Arc::new(Notify::new()),
             status: PowerStatus {
                 keep_awake: false,
@@ -117,6 +123,7 @@ impl State {
 struct Turn {
     port: SharedPort<dyn AwakePort>,
     newest: Arc<AtomicU64>,
+    closed: Arc<AtomicBool>,
     number: u64,
 }
 
@@ -126,6 +133,7 @@ impl Turn {
         Self {
             port: state.port.clone(),
             newest: Arc::clone(&state.newest),
+            closed: Arc::clone(&state.closed),
             number: state.issue(),
         }
     }
@@ -145,7 +153,7 @@ struct Pass {
 /// when the lock is not wanted, which is what keeps this cheap to make every minute.
 fn pass(turn: &Turn, wish: bool, floor: i64) -> Result<Option<Pass>> {
     turn.port.with(|port| {
-        if turn.newest.load(Ordering::SeqCst) != turn.number {
+        if turn.closed.load(Ordering::SeqCst) || turn.newest.load(Ordering::SeqCst) != turn.number {
             return Ok(None);
         }
         let source = if wish { port.source() } else { Source::MAINS };
@@ -234,49 +242,56 @@ pub(crate) fn status(core: &Core) -> Result<Value> {
     model::to_value(&core.host.power.status)
 }
 
-/// `settings.set power.keepAwake`: the lock is made or let go off the Core lock, then the setting
-/// is stored under it.
+/// `settings.set power.keepAwake`: the setting is stored under the Core lock when the request
+/// arrives, and only the system's lock is made or let go off it. So a pass that the watch makes
+/// from then on reads the new wish, and a request is never undone by a pass that read the old
+/// one.
 ///
-/// A request that was overtaken, by a later one or by its own lateness, stores nothing and answers
-/// with the setting as it is: the newest request stores its own wish. Every way a request does not
-/// get to record what it did wakes the watch, which then brings the lock to the setting.
+/// A request whose pass was overtaken, by a later one or by its own lateness, answers all the
+/// same: the setting is stored, and the watch is woken to bring the lock to it.
 pub(crate) fn set(
     core: &mut Core,
     connection: &str,
     params: &Value,
-    wish: bool,
+    asked: bool,
 ) -> Result<Outcome> {
-    let turn = Turn::issue(&core.host.power);
     let floor = floor(core)?;
-    let connection = connection.to_owned();
-    let params = params.clone();
+    let result =
+        core.store_setting(connection, params, setting::POWER_KEEP_AWAKE, &json!(asked))?;
+    // What the setting is now, not what this request said: a request that is replayed (the same
+    // idempotency key) gets its first answer and stores nothing, so it must not bring back the
+    // wish it had.
+    let wish = self::wish(core)?;
+    let turn = Turn::issue(&core.host.power);
     Ok(Outcome::Offload(Offload::new(
         "The system took too long to change the wake lock",
         SYSTEM_WAIT,
         move || pass(&turn, wish, floor),
         move |core, found| {
-            let pass = match found {
-                Ok(Some(pass)) if core.host.power.is_newest(pass.number) => pass,
-                Ok(_) => {
-                    core.host.power.reconcile_soon();
-                    return Ok(Outcome::Reply(json!({
-                        "key": setting::POWER_KEEP_AWAKE,
-                        "value": self::wish(core)?,
-                    })));
+            match found {
+                Ok(Some(pass)) if core.host.power.is_newest(pass.number) => {
+                    // The setting is stored, so the reply is the stored setting whatever happens
+                    // here; the state carries a failure.
+                    match record(core, &pass) {
+                        Ok(Recorded::Done) => (),
+                        Ok(Recorded::Failed(kind)) => {
+                            log::event("engine.keep_awake_failed", &[("kind", &kind)]);
+                        }
+                        Ok(Recorded::Dropped) => core.host.power.reconcile_soon(),
+                        Err(error) => {
+                            log::failure("engine.keep_awake_record_failed", &error);
+                            core.host.power.reconcile_soon();
+                        }
+                    }
                 }
+                Ok(_) => core.host.power.reconcile_soon(),
                 Err(error) => {
+                    log::event(
+                        "engine.keep_awake_failed",
+                        &[("kind", &error.failure_kind())],
+                    );
                     core.host.power.reconcile_soon();
-                    return Err(error);
                 }
-            };
-            let result = core.store_setting(
-                &connection,
-                &params,
-                setting::POWER_KEEP_AWAKE,
-                &json!(wish),
-            )?;
-            if let Recorded::Failed(kind) = record(core, &pass)? {
-                log::event("engine.keep_awake_failed", &[("kind", &kind)]);
             }
             Ok(Outcome::Reply(result))
         },
@@ -293,10 +308,36 @@ fn plan(core: &Core) -> Result<(Turn, bool, i64, Arc<Notify>)> {
     ))
 }
 
-/// One pass of the watch: looks, decides, asks the system off the Core lock, and records. Returns
-/// what to wait on before the next, and the kind of a failure that is to be logged.
-async fn reconcile(core: &Shared, failures: &mut Streak) -> Result<(Arc<Notify>, Option<String>)> {
+/// What one round of the watch came to.
+struct Round {
+    /// What to wait on before the next round, when the round got far enough to say.
+    wake: Option<Arc<Notify>>,
+    /// The kind of a failure that is to be logged.
+    to_log: Option<String>,
+    /// The engine is ending: there is no next round.
+    closed: bool,
+}
+
+/// One round of the watch: looks, decides, asks the system off the Core lock, and records. An
+/// error of the round is the round's failure, not the watch's end: the battery floor is still to
+/// be enforced when the store answers again.
+async fn round(core: &Shared, failures: &mut Streak) -> Round {
+    match reconcile(core, failures).await {
+        Ok(round) => round,
+        Err(error) => {
+            let kind = error.failure_kind();
+            Round {
+                wake: None,
+                to_log: failures.fail(&kind).then_some(kind),
+                closed: false,
+            }
+        }
+    }
+}
+
+async fn reconcile(core: &Shared, failures: &mut Streak) -> Result<Round> {
     let (turn, wish, floor, wake) = core_lock::with(core, "keep_awake", |core| plan(core)).await?;
+    let closed = Arc::clone(&turn.closed);
     let found = tokio::task::spawn_blocking(move || pass(&turn, wish, floor)).await;
     let recorded = core_lock::with(core, "keep_awake", move |core| {
         Ok(match found {
@@ -320,22 +361,74 @@ async fn reconcile(core: &Shared, failures: &mut Streak) -> Result<(Arc<Notify>,
         }
         Ok(Recorded::Failed(kind)) | Err(kind) => failures.fail(&kind).then_some(kind),
     };
-    Ok((wake, to_log))
+    Ok(Round {
+        wake: Some(wake),
+        to_log,
+        closed: closed.load(Ordering::SeqCst),
+    })
 }
 
-/// Keeps the lock in step with the setting and the power source for as long as the engine runs. A
-/// failure that repeats is logged at its first pass and when its kind changes (`Streak`).
-pub(crate) async fn watch(core: Shared) -> Result<()> {
+/// Keeps the lock in step with the setting and the power source until the engine ends. A failure
+/// that repeats is logged at its first round and when its kind changes (`Streak`), and no failure
+/// ends the watch.
+pub(crate) async fn watch(core: Shared) {
     let mut failures = Streak::once();
+    let mut wake: Option<Arc<Notify>> = None;
     loop {
-        let (wake, to_log) = reconcile(&core, &mut failures).await?;
-        if let Some(kind) = to_log {
+        let round = round(&core, &mut failures).await;
+        if let Some(kind) = round.to_log {
             log::event("engine.keep_awake_failed", &[("kind", &kind)]);
         }
-        tokio::select! {
-            () = tokio::time::sleep(POLL) => {}
-            () = wake.notified() => {}
+        if round.closed {
+            return;
         }
+        wake = round.wake.or(wake);
+        match &wake {
+            Some(wake) => {
+                tokio::select! {
+                    () = tokio::time::sleep(POLL) => {}
+                    () = wake.notified() => {}
+                }
+            }
+            None => tokio::time::sleep(POLL).await,
+        }
+    }
+}
+
+/// Lets go of the lock when the engine ends, within [`RELEASE_WAIT`]. The state is dropped with
+/// the last `Arc` of the Core, which is later than the end of the engine's tasks and not a thing to
+/// rely on for a lock that changed the system (the lid action of Windows is put back by the drop
+/// of the hold). The engine is marked closed first, so that no pass of the watch, which is
+/// detached and may be in its timer, holds the lock again.
+pub(crate) async fn release(core: &Shared) {
+    release_within(core, RELEASE_WAIT).await;
+}
+
+async fn release_within(core: &Shared, wait: Duration) {
+    let released = tokio::time::timeout(wait, async {
+        let port = core_lock::with(core, "keep_awake", |core| {
+            core.host.power.closed.store(true, Ordering::SeqCst);
+            Ok(core.host.power.port.clone())
+        })
+        .await?;
+        tokio::task::spawn_blocking(move || port.with(|port| Ok(port.apply(false))))
+            .await
+            .map_err(|error| {
+                errors::internal(if error.is_panic() {
+                    "The release panicked"
+                } else {
+                    "The release was cancelled"
+                })
+            })?
+    })
+    .await;
+    let Ok(released) = released else {
+        return log::event("engine.keep_awake_release_failed", &[("kind", "timeout")]);
+    };
+    match released {
+        Ok(Ok(_)) => {}
+        Ok(Err(error)) => log::failure("engine.keep_awake_release_failed", &error),
+        Err(error) => log::failure("engine.keep_awake_release_failed", &error),
     }
 }
 
