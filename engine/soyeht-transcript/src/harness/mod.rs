@@ -12,6 +12,7 @@
 mod agy;
 mod claude;
 mod codex;
+mod cursor;
 mod gemini;
 mod opencode;
 
@@ -42,6 +43,7 @@ pub const HARNESSES: &[Harness] = &[
     codex::HARNESS,
     gemini::HARNESS,
     agy::HARNESS,
+    cursor::HARNESS,
 ];
 
 /// The harness with this registry id, when it has a decoder.
