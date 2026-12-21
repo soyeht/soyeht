@@ -21,6 +21,14 @@ event `power.changed`. Contract 27 is the whole description. No new method chang
 `settings.set` does, and the engine answers it after the system took or let go of the lock, off the
 Core lock (ADR 0079).
 
+**Only while an agent works is a second setting, not a third value of the first.**
+`power.keepAwake` stays the person's on or off, so every client that knows the switch keeps working,
+and `power.keepAwakeOnlyWhileAgentsWork` narrows it (contract 27, section 7). An idle engine says
+so with a pause reason of its own, `no_agent_working`, rather than a new state, since `paused`
+already means asked, let go, and held again by itself. A harness in a terminal pane reports no
+turn: its hooks cover only some harnesses and say nothing when a turn is interrupted, so what it
+prints is its sign of work, with a grace after it (`powerAgentGraceSec`).
+
 **One seam, `soyeht_platform::power`,** with the same shape on every system:
 
 - macOS: `IOPMAssertionCreateWithName` with `PreventUserIdleSystemSleep`. The display is not

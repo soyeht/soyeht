@@ -2729,6 +2729,30 @@
     }
   },
   {
+    "name": "PowerStatus:idle",
+    "type": "PowerStatus",
+    "value": {
+      "keepAwake": true,
+      "state": "paused",
+      "pausedReason": "no_agent_working",
+      "lidCovered": false
+    }
+  },
+  {
+    "name": "request:settings.set power.keepAwakeOnlyWhileAgentsWork",
+    "type": "RequestEnvelope",
+    "value": {
+      "jsonrpc": "2.0",
+      "id": "request-1",
+      "method": "settings.set",
+      "params": {
+        "key": "power.keepAwakeOnlyWhileAgentsWork",
+        "value": true,
+        "idempotencyKey": "request-1"
+      }
+    }
+  },
+  {
     "name": "request:power.status",
     "type": "RequestEnvelope",
     "value": {

@@ -29,6 +29,7 @@ changes the same state.
 | What | Name | Meaning |
 | --- | --- | --- |
 | Setting | `power.keepAwake` | `true` when the person asked. Default `false`. Stored by the engine, so it survives a restart. |
+| Setting | `power.keepAwakeOnlyWhileAgentsWork` | `true` when the person asked for the lock only while an agent works (section 7). Default `false`. Stored by the engine. |
 | Setting | `power.batteryFloorPercent` | The charge at which a battery stops being drained, one of the choices of the contract: 10, 20 (default), 30, 50, or 100, which is "never on battery". |
 | Method | `power.status` | The state the engine is in (`PowerStatus`). |
 | Event | `power.changed` | The same, sent when it changes. Not stored: a client reads `power.status` when it connects. |
@@ -123,3 +124,47 @@ of the detached watch cannot hold again.
 - On macOS the test holds the assertion and finds it, then not, in `pmset -g assertions`.
 - The engine tests run the switch, the battery rule, the floor choices, the refusal and the restart
   against a fake port.
+
+## 7. Only while an agent works
+
+The person has three choices, made of two settings:
+
+| Choice | `power.keepAwake` | `power.keepAwakeOnlyWhileAgentsWork` |
+| --- | --- | --- |
+| Off (`keepAwakeModeOff`) | `false` | either |
+| Always (`keepAwakeModeAlways`) | `true` | `false` |
+| While an agent works (`keepAwakeModeWhileWorking`) | `true` | `true` |
+
+A client that only knows the switch keeps working: turning it off and on leaves the second setting
+as it was. A client with the three choices sets the second setting first and `power.keepAwake`
+after it, so that choosing a mode from off never passes through the other one. Both settings are
+changed by a human or a paired device, and the engine answers once the system has taken or let go of
+the lock.
+
+**When an agent is at work** (`engine/soyeht-engine/src/keep_awake/work.rs`), with no list of which
+pane or harness it is, so the helpers a chief started count like any other:
+
+- an agent pane that is `working` or `cancelling`, or `no_signal` with its turn still open;
+- an agent pane that is `idle` while subagents its harness reported go on;
+- a terminal pane that runs a harness the engine knows, from the moment it prints. A harness in a
+  terminal tells the engine of no turn: it draws while it works and is still at its prompt, so its
+  output is the sign. What a person types there, or a redraw after a resize, counts too and holds
+  the lock for the grace.
+
+A pane that waits for the person (`waiting_for_you`) is not at work, nor is a plain shell, whatever
+it prints.
+
+**The grace.** The lock is wanted until `powerAgentGraceSec` after the last sign of work, so the
+computer does not go to sleep between two turns, and a person has that long to answer a question
+from another device before it may. There is no timer of its own: the engine looks when a pane
+changes, and the end of the grace is one of the deadlines of its tick.
+
+**What the clients are told.** While an agent is at work, and in the grace, the state is `held`;
+with `power.keepAwakeOnlyWhileAgentsWork` on, a client says `keepAwakeAgentWorking`. With none, the
+state is `paused` with `pausedReason` `no_agent_working`, and a client says `keepAwakeAgentIdle`
+and reads it as quiet, not as a warning. The battery rule of section 3 applies first: at the floor
+the reason is the battery's, whether an agent works or not.
+
+**The lid note** (`keepAwakeLidNote`) speaks of the computer Soyeht's engine runs on, which is not
+always the device the person holds.
+

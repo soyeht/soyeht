@@ -78,10 +78,16 @@ pub const DIAGNOSTICS_WORKING: &str = "Collecting diagnostics";
 pub const DIAGNOSTICS_COPIED: &str = "Diagnostics copied. Paste them into your message.";
 pub const DIAGNOSTICS_FAILED: &str = "Soyeht could not collect the diagnostics.";
 pub const DIAGNOSTICS_UNAVAILABLE: &str = "This copy of Soyeht has no diagnostics program.";
+pub const KEEP_AWAKE_MODE_OFF: &str = "Off";
+pub const KEEP_AWAKE_MODE_ALWAYS: &str = "Always";
+pub const KEEP_AWAKE_MODE_WHILE_WORKING: &str = "While an agent works";
+pub const KEEP_AWAKE_AGENT_WORKING: &str = "Awake: an agent is working.";
+pub const KEEP_AWAKE_AGENT_IDLE: &str = "Idle: no agent is working.";
 pub const KEEP_AWAKE_TITLE: &str = "Keep awake";
 pub const KEEP_AWAKE_HELP: &str =
     "Keep the computer awake for agents. The screen can still turn off.";
-pub const KEEP_AWAKE_LID_NOTE: &str = "Closing the lid may still put this computer to sleep.";
+pub const KEEP_AWAKE_LID_NOTE: &str =
+    "Closing the lid of the computer Soyeht runs on may still put it to sleep.";
 pub const KEEP_AWAKE_BATTERY_NOTE: &str =
     "On battery, a closed lid drains the charge and can heat up a bag.";
 pub const KEEP_AWAKE_PAUSED_FLOOR: &str = "Paused: battery at {percent}%.";

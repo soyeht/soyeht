@@ -229,6 +229,8 @@ pub const RENDERED_VIEW_POLL_MS: usize = 500;
 pub const RENDERED_VIEW_IDLE_POLL_MS: usize = 2000;
 /// How long after its last `pane.view.read` the engine keeps looking for new lines in a pane's record.
 pub const RENDERED_VIEW_WATCH_SEC: usize = 30;
+/// With `power.keepAwakeOnlyWhileAgentsWork`, how long after the last sign of an agent at work the engine keeps the computer awake, so that it does not sleep between two turns (contract 27, section 7).
+pub const POWER_AGENT_GRACE_SEC: usize = 120;
 /// The most answers one `permission_request` of the rendered view offers; the ones after it are dropped.
 pub const RENDERED_VIEW_CHOICES: usize = 8;
 /// The most bytes (UTF-8) of the text one answer types into the pane (its `optionId`). An answer with more is dropped whole, never cut, because cut keys would type something else.

@@ -80,6 +80,7 @@ pub(crate) fn wait(core: &Core) -> Duration {
     let now = core.now_ms();
     let mut next = Next::default();
     file_and_service_dues(core, &mut next, now);
+    core.host.power.due(&mut next, now);
     core.link_due(&mut next, now);
     // The pump runs whether or not there is a link.
     if core.streams_behind() {

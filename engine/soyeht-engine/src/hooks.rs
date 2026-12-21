@@ -227,6 +227,13 @@ pub trait Hooks: Send + Sync {
         None
     }
 
+    /// How long after the last sign of an agent at work the lock is still wanted, in place of the
+    /// contract's `powerAgentGraceSec`; `None` is the shipped engine. A test shortens it to see the
+    /// lock let go.
+    fn keep_awake_grace(&self) -> Option<std::time::Duration> {
+        None
+    }
+
     /// A host that replaces the machine's files, commands and network for the usage sources.
     /// The background usage schedule does not run over it: the test drives refreshes itself.
     fn usage_host(&self) -> Option<Arc<dyn Host>> {

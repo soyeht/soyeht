@@ -600,7 +600,7 @@ export interface PowerStatusParams {
 
 export type PowerState = "off" | "held" | "paused" | "unsupported" | "failed" | (string & {});
 
-export type PowerPauseReason = "battery_floor" | "battery_only" | (string & {});
+export type PowerPauseReason = "battery_floor" | "battery_only" | "no_agent_working" | (string & {});
 
 export interface PowerStatus {
   "keepAwake": boolean;
