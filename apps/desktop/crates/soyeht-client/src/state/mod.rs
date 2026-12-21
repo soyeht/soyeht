@@ -110,6 +110,8 @@ pub struct State {
     trust: Trusts,
     /// The pairing sheet, the requests that come in on its window and the paired devices.
     pub pairing: Pairing,
+    /// The moves of this engine's sessions that are not final, and the phase of the one that runs.
+    pub(crate) moves: moves::Moves,
     pub(crate) expected: Vec<Expected>,
     /// The arrangement a divider is being dragged to, shown in place of the stored one.
     pub(crate) layout_draft: Option<layout_draft::LayoutDraft>,
@@ -166,6 +168,7 @@ impl Default for State {
             writings: Writings::default(),
             trust: Trusts::default(),
             pairing: Pairing::default(),
+            moves: moves::Moves::default(),
             expected: Vec::new(),
             layout_draft: None,
             confirmed_layouts: HashMap::new(),
@@ -329,7 +332,7 @@ impl State {
             }
             // The reason a machine's route ended is the machine's, shown with its name where the
             // machines are listed (contract 22, slice F4); this engine's state is the same.
-            Event::RouteEnded(_) | Event::Held(_) => Vec::new(),
+            Event::RouteEnded(_) | Event::Held(_) | Event::Machine(_) => Vec::new(),
             Event::Notification { name, params } => self.notify(name, params),
             Event::Terminal(output) => {
                 self.terminal_output(output);
@@ -397,7 +400,7 @@ impl State {
                 self.commands_listed(pane_id, items);
                 Vec::new()
             }
-            Event::Supervisor { connected } => self.supervisor_link(connected),
+            Event::Supervisor { connected, .. } => self.supervisor_link(connected),
             Event::Readiness(readiness) => {
                 self.readiness = Some(readiness);
                 Vec::new()
@@ -470,6 +473,7 @@ impl State {
         ));
         effects.extend(self.adopt_slash_sources());
         self.adopt_loops(&snapshot.loops);
+        self.adopt_moves(snapshot.moves);
         self.adopt_tasks(&snapshot.tasks, &snapshot.attention);
         effects.extend(self.editors.adopt(snapshot.files, &self.panes));
         self.writings.adopt(snapshot.writing);
@@ -594,6 +598,14 @@ impl State {
                 self.change_pane_state(serde_json::from_value(params)?);
                 Vec::new()
             }
+            EventName::MoveUpdated => {
+                self.move_updated(params)?;
+                Vec::new()
+            }
+            EventName::MoveProgress => {
+                self.move_progress(params)?;
+                Vec::new()
+            }
             EventName::WebNavigated => {
                 self.web_navigated(serde_json::from_value::<WebNavigatedEvent>(params)?);
                 Vec::new()
@@ -632,6 +644,8 @@ mod panes;
 pub use effect::Effect;
 use panes::{is_terminal, screen_for};
 mod layout_draft;
+mod moves;
+pub use moves::{Arrival as MoveArrival, Record as MoveRecord, Unfinished};
 pub mod problem;
 mod trust;
 mod writing;

@@ -2,7 +2,7 @@
   "central_objects": {
     "core_impl_files": 101,
     "core_open_fields": 42,
-    "engine_client_extension_files": 44,
+    "engine_client_extension_files": 45,
     "workbench_impl_files": 76
   },
   "duplication": {
@@ -20,7 +20,7 @@
     },
     "desktop_views": {
       "clones": 97,
-      "duplicated_lines": 443
+      "duplicated_lines": 442
     },
     "dictation": {
       "clones": 0,
@@ -28,7 +28,7 @@
     },
     "engine": {
       "clones": 261,
-      "duplicated_lines": 1958
+      "duplicated_lines": 1955
     },
     "ios": {
       "clones": 4,

@@ -5,6 +5,7 @@
 use super::{
     agent::notice_line,
     attachments::chip_view,
+    chip_menu::toggles_menu,
     menus,
     ui::{
         OwnPress, Typeface, chip_chevron, chip_label, column, hint, icon, id, logo, row,
@@ -124,6 +125,18 @@ impl Workbench {
         )
     }
 
+    /// Whether the model, effort and permission menus of the pane take a click: the engine is
+    /// connected and no change of configuration is waiting for the harness. The composer's chips
+    /// and the header's mode chip share this rule, so a second request is never sent while one
+    /// is pending.
+    pub(super) fn config_enabled(&self, pane: &Pane) -> bool {
+        self.state.connection == soyeht_client::Connection::Connected
+            && !pane
+                .agent
+                .as_ref()
+                .is_some_and(|agent| agent.operation.is_some())
+    }
+
     fn control_row(
         &mut self,
         pane: &Pane,
@@ -133,7 +146,7 @@ impl Workbench {
     ) -> AnyElement {
         let pane_id = pane.pane_id.clone();
         let connected = self.state.connection == soyeht_client::Connection::Connected;
-        let enabled = connected && !controls.busy;
+        let enabled = self.config_enabled(pane);
 
         let mut chips: Vec<AnyElement> = Vec::new();
         chips.push(self.harness_chip(pane, connected, palette, cx));
@@ -386,26 +399,25 @@ impl Workbench {
             config_id: menu.config_id.clone(),
         };
         let open = self.menus.is_open(&open_menu);
-        let rows: Vec<AnyElement> = menu
+        let choices: Vec<(String, String, bool)> = menu
             .choices
             .iter()
             .map(|(value, name)| {
-                let (pane_id, config_id, picked) =
-                    (pane_id.to_owned(), menu.config_id.clone(), value.clone());
-                let checked = menu.current.as_ref() == Some(value);
-                menus::on_pick(
-                    menus::choice(palette, value, name.clone(), checked),
-                    cx,
-                    move |this, cx| {
-                        if checked {
-                            this.close_menu(cx);
-                        } else {
-                            this.set_config(&pane_id, &config_id, &picked, cx);
-                        }
-                    },
+                (
+                    value.clone(),
+                    name.clone(),
+                    menu.full_access.contains(value),
                 )
             })
             .collect();
+        let rows = config_rows(
+            pane_id,
+            &menu.config_id,
+            &choices,
+            menu.current.as_deref(),
+            palette,
+            cx,
+        );
         ControlChip {
             key: id("config-chip", &format!("{pane_id}-{}", menu.config_id)),
             label,
@@ -424,6 +436,41 @@ impl Workbench {
         }
         .build(palette, cx)
     }
+}
+
+/// The rows of a menu of the harness's own choices `(value, name, approves every action)`: the
+/// current one is checked, and a choice that approves every action without asking is in the warning
+/// role, as the header's chip is (contract 25). The composer's chips and the header's mode chip
+/// draw their menus from this.
+pub(super) fn config_rows(
+    pane_id: &str,
+    config_id: &str,
+    choices: &[(String, String, bool)],
+    current: Option<&str>,
+    palette: &'static Palette,
+    cx: &mut Context<Workbench>,
+) -> Vec<AnyElement> {
+    choices
+        .iter()
+        .map(|(value, name, full_access)| {
+            let (pane_id, config_id, picked) =
+                (pane_id.to_owned(), config_id.to_owned(), value.clone());
+            let checked = current == Some(value.as_str());
+            let item = menus::choice(palette, value, name.clone(), checked);
+            let item = if *full_access {
+                item.text_color(rgb(palette.warning()))
+            } else {
+                item
+            };
+            menus::on_pick(item, cx, move |this, cx| {
+                if checked {
+                    this.close_menu(cx);
+                } else {
+                    this.set_config(&pane_id, &config_id, &picked, cx);
+                }
+            })
+        })
+        .collect()
 }
 
 /// The frame of a round 28-point icon button of the control row: a click does what its caller
@@ -517,42 +564,29 @@ impl ControlChip<'_> {
             menu,
             popup,
         } = self;
-        let toggled = menu;
+        let frame = row()
+            .id(key)
+            .min_w_0()
+            .h(px(composer::CONTROL_HEIGHT))
+            .px(px(composer::CHIP_HORIZONTAL_PADDING))
+            .gap(px(composer::CHIP_SPACING))
+            .rounded_full()
+            .text_size(px(pane_interior::CAPTION_POINT_SIZE))
+            .font_weight(if emphasized {
+                FontWeight::SEMIBOLD
+            } else {
+                FontWeight::MEDIUM
+            })
+            .text_color(rgb(if emphasized {
+                palette.ink
+            } else {
+                palette.secondary
+            }));
         div()
             .relative()
             .flex_none()
             .child(
-                row()
-                    .id(key)
-                    .min_w_0()
-                    .h(px(composer::CONTROL_HEIGHT))
-                    .px(px(composer::CHIP_HORIZONTAL_PADDING))
-                    .gap(px(composer::CHIP_SPACING))
-                    .rounded_full()
-                    .text_size(px(pane_interior::CAPTION_POINT_SIZE))
-                    .font_weight(if emphasized {
-                        FontWeight::SEMIBOLD
-                    } else {
-                        FontWeight::MEDIUM
-                    })
-                    .text_color(rgb(if emphasized {
-                        palette.ink
-                    } else {
-                        palette.secondary
-                    }))
-                    .when(enabled, |chip| {
-                        chip.cursor_pointer()
-                            .hover(|style| style.bg(rgb(palette.hover)))
-                    })
-                    .when(!enabled, |chip| {
-                        chip.opacity(pane_interior::DISABLED_OPACITY)
-                    })
-                    .own_press()
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        if enabled {
-                            this.toggle_menu(toggled.clone(), cx);
-                        }
-                    }))
+                toggles_menu(frame, enabled, palette, menu, cx)
                     .children(leading)
                     .child(chip_label(label))
                     .child(chip_chevron(palette)),

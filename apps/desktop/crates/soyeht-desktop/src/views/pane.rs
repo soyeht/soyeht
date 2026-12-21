@@ -3,6 +3,7 @@
 
 use super::{
     cards::{Role, button},
+    chip_menu::header_mode_chip,
     editor::strip,
     menus,
     message_flow::{message_chip, message_rim},
@@ -32,6 +33,7 @@ use soyeht_client::{
     message_flow::Direction,
     pane_close::Closing,
     pane_header::cwd_label,
+    safe_defaults::permission_chip,
     terminal_state::{self, Severity},
 };
 use soyeht_protocol::{
@@ -246,6 +248,13 @@ impl Workbench {
         let keep = is_agent
             .then(|| race_keep::button(self, pane, cx))
             .flatten();
+        let mode_chip = session.and_then(|agent| {
+            let option = agent
+                .options
+                .iter()
+                .find(|option| option.is_permission_mode());
+            permission_chip(option?, agent.operation.as_ref())
+        });
         let buttons: Vec<AnyElement> = HEADER_ACTIONS
             .into_iter()
             .map(|action| self.header_button(pane, action, palette, cx))
@@ -271,6 +280,7 @@ impl Workbench {
                 palette,
             ))
             .child(doing)
+            .children(mode_chip.map(|chip| header_mode_chip(self, pane, &chip, palette, cx)))
             .when(is_agent, |header| {
                 header.child(
                     div()

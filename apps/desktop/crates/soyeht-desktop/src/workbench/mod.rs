@@ -23,8 +23,8 @@ use crate::{
 };
 use gpui::{Context, FocusHandle, Task, actions};
 use soyeht_client::{
-    Command, Engine, Event, PackageOutcome, State, diagnostics, login_start::LoginStart, loops,
-    screen::TerminalScreen, state::problem::kind, update::Updates,
+    Command, Event, PackageOutcome, State, diagnostics, login_start::LoginStart, loops,
+    machines::Set, screen::TerminalScreen, state::problem::kind, update::Updates,
 };
 use soyeht_platform::log::Failure;
 
@@ -34,6 +34,7 @@ mod focus;
 mod input;
 mod lifecycle;
 mod login_start;
+pub(crate) mod machines;
 mod menus;
 mod pane_keys;
 mod text_input;
@@ -53,7 +54,8 @@ actions!(
 const EVENTS_PER_BATCH: usize = 256;
 
 pub struct Workbench {
-    engine: Engine,
+    /// The engine of this computer and the machines beside it, and which one is in view.
+    pub(crate) machines: machines::Roster,
     pub(crate) state: State,
     pub(crate) theme: ThemeName,
     /// Where the choices this device keeps for itself are written; `None` writes nowhere.
@@ -142,37 +144,17 @@ pub struct Workbench {
     /// screen (contract 16).
     pub(crate) crash_notice: Vec<String>,
     _web_signals: Option<Task<()>>,
-    _events: Task<()>,
     /// Repaints once a second while an agent runs a turn, so the time in its header counts.
     _clock: Task<()>,
 }
 
 impl Workbench {
-    pub fn new(
-        engine: Engine,
-        inbox: async_channel::Receiver<Event>,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let events = cx.spawn(async move |this, cx| {
-            while let Ok(first) = inbox.recv().await {
-                let mut batch = vec![first];
-                while batch.len() < EVENTS_PER_BATCH {
-                    match inbox.try_recv() {
-                        Ok(event) => batch.push(event),
-                        // ignored: nothing more is waiting, or the channel closed, which the next
-                        // `recv` above reports by ending the loop.
-                        Err(_) => break,
-                    }
-                }
-                if this.update(cx, |this, cx| this.apply(batch, cx)).is_err() {
-                    break;
-                }
-            }
-        });
+    pub fn new(set: Set, cx: &mut Context<Self>) -> Self {
         let clock = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(loops::CLOCK_BEAT).await;
                 let repaint = this.update(cx, |this, cx| {
+                    machines::check_wake(this);
                     this.beat_drafts(cx);
                     if this.state.pairing.counting() {
                         crate::pairing_ui::settle(this, cx);
@@ -200,8 +182,8 @@ impl Workbench {
                 }
             }
         });
-        Self {
-            engine,
+        let mut workbench = Self {
+            machines: machines::Roster::new(set),
             state: State::default().with_sizing(crate::views::sizing),
             theme: ThemeName::DEFAULT,
             preferences: None,
@@ -246,9 +228,10 @@ impl Workbench {
             pairing_ui: PairingUi::default(),
             crash_notice: Vec::new(),
             _web_signals: None,
-            _events: events,
             _clock: clock,
-        }
+        };
+        machines::listen(&mut workbench, cx);
+        workbench
     }
 
     /// What a voice session of an avatar pane calls, from any thread, when it has something the
@@ -307,7 +290,11 @@ impl Workbench {
     /// Queues a command for the engine. Typing and clicking never wait for the engine, so a
     /// command the queue cannot take is reported to the user instead; false means it was not taken.
     pub(crate) fn send(&mut self, command: Command) -> bool {
-        match self.engine.send(command) {
+        let sent = match self.machines.engine() {
+            Some(engine) => engine.send(command),
+            None => Err(soyeht_client::Error::Disconnected),
+        };
+        match sent {
             Ok(()) => true,
             Err(error) => {
                 self.state.report_failure(

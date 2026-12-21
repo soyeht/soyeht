@@ -2766,6 +2766,139 @@
     }
   },
   {
+    "name": "request:pane.view.read",
+    "type": "RequestEnvelope",
+    "value": {
+      "jsonrpc": "2.0",
+      "id": "request-1",
+      "method": "pane.view.read",
+      "params": {"paneId": "pane-1", "afterSeq": "4", "epoch": "9f3c1a07b2d4e568", "limit": 50}
+    }
+  },
+  {
+    "name": "response:pane.view.read",
+    "type": "SuccessEnvelope",
+    "value": {
+      "jsonrpc": "2.0",
+      "id": "request-1",
+      "result": {
+        "paneId": "pane-1",
+        "harness": "registry.claude-acp",
+        "state": "live",
+        "items": [
+          {
+            "localId": "toolu_1",
+            "seq": "6",
+            "order": "5",
+            "kind": "tool_call",
+            "at": "2026-12-01T10:00:04.000Z",
+            "tool": {
+              "toolCallId": "toolu_1",
+              "title": "Bash ls -la",
+              "kind": "Bash",
+              "status": "completed",
+              "locations": []
+            }
+          }
+        ],
+        "epoch": "9f3c1a07b2d4e568",
+        "lastSeq": "6",
+        "hasMore": false,
+        "earlier": true,
+        "reset": false,
+        "ignoredRecords": 2
+      }
+    }
+  },
+  {"name": "PaneViewReadParams", "type": "PaneViewReadParams", "value": {"paneId": "pane-1"}},
+  {
+    "name": "request:pane.view.bind",
+    "type": "RequestEnvelope",
+    "value": {
+      "jsonrpc": "2.0",
+      "id": "request-1",
+      "method": "pane.view.bind",
+      "params": {"harness": "registry.codex-acp", "sessionId": "0190aaaa-bbbb-cccc-dddd-111111111111", "transcriptPath": "/home/user/.codex/sessions/2026/12/20/rollout-2026-12-20T10-00-00-0190aaaa-bbbb-cccc-dddd-111111111111.jsonl"}
+    }
+  },
+  {
+    "name": "response:pane.view.bind",
+    "type": "SuccessEnvelope",
+    "value": {
+      "jsonrpc": "2.0",
+      "id": "request-1",
+      "result": {"paneId": "pane-1", "harness": "registry.codex-acp"}
+    }
+  },
+  {"name": "PaneViewBindResult", "type": "PaneViewBindResult", "value": {"paneId": "pane-1", "harness": "registry.claude-acp"}},
+  {"name": "PaneViewBindParams", "type": "PaneViewBindParams", "value": {"harness": "registry.claude-acp", "sessionId": "s-1"}},
+  {"name": "RenderedViewState", "type": "RenderedViewState", "value": "pending"},
+  {"name": "RenderedItemKind", "type": "RenderedItemKind", "value": "turn_end"},
+  {
+    "name": "RenderedItem:user_message",
+    "type": "RenderedItem",
+    "value": {
+      "localId": "u1",
+      "seq": "1",
+      "order": "1",
+      "kind": "user_message",
+      "text": "List the files here.",
+      "truncated": true
+    }
+  },
+  {
+    "name": "RenderedItem:permission_request",
+    "type": "RenderedItem",
+    "value": {
+      "localId": "q1",
+      "seq": "3",
+      "order": "3",
+      "kind": "permission_request",
+      "tool": {
+        "toolCallId": "toolu_2",
+        "title": "Bash rm -rf build",
+        "kind": "Bash",
+        "status": "pending",
+        "locations": []
+      },
+      "options": [
+        {"optionId": "1", "kind": "allow_once", "name": "Yes"},
+        {"optionId": "3", "kind": "reject_once", "name": "No"}
+      ]
+    }
+  },
+  {
+    "name": "RenderedItem:turn_end",
+    "type": "RenderedItem",
+    "value": {
+      "localId": "a5#end",
+      "seq": "9",
+      "order": "9",
+      "kind": "turn_end",
+      "stopReason": "end_turn"
+    }
+  },
+  {
+    "name": "PaneViewPage:unbound",
+    "type": "PaneViewPage",
+    "value": {
+      "paneId": "pane-1",
+      "state": "unbound",
+      "items": [],
+      "epoch": "0",
+      "lastSeq": "0",
+      "hasMore": false,
+      "earlier": false,
+      "reset": false,
+      "ignoredRecords": 0
+    }
+  },
+  {
+    "name": "PaneViewChangedEvent",
+    "type": "PaneViewChangedEvent",
+    "value": {"paneId": "pane-1", "state": "live", "lastSeq": "7"}
+  },
+  {
     "name": "request:settings.get",
     "type": "RequestEnvelope",
     "value": {
@@ -3330,6 +3463,15 @@
         "lidCovered": false,
         "batteryPercent": 80
       }
+    }
+  },
+  {
+    "name": "event:pane.view.changed",
+    "type": "NotificationEnvelope",
+    "value": {
+      "jsonrpc": "2.0",
+      "method": "pane.view.changed",
+      "params": {"paneId": "pane-1", "state": "live", "lastSeq": "7"}
     }
   },
   {
@@ -14426,6 +14568,8 @@
   {"name": "MoveCommitParams", "type": "MoveCommitParams", "value": {"moveId": "00000000-0000-4000-8000-000000000002", "idempotencyKey": "00000000-0000-4000-8000-000000000004"}},
   {"name": "MoveStartParams", "type": "MoveStartParams", "value": {"moveId": "00000000-0000-4000-8000-000000000002", "commitSeq": "42", "continue": true, "idempotencyKey": "00000000-0000-4000-8000-000000000004"}},
   {"name": "MoveCancelParams", "type": "MoveCancelParams", "value": {"moveId": "00000000-0000-4000-8000-000000000002", "targetCancelled": true, "force": false, "idempotencyKey": "00000000-0000-4000-8000-000000000004"}},
+  {"name": "MovePushParams", "type": "MovePushParams", "value": {"paneId": "00000000-0000-4000-8000-000000000001", "idempotencyKey": "00000000-0000-4000-8000-000000000004"}},
+  {"name": "MovePushResult", "type": "MovePushResult", "value": {"branch": "feature", "head": "0123456789abcdef0123456789abcdef01234567"}},
   {"name": "MoveWorktreeCleanParams", "type": "MoveWorktreeCleanParams", "value": {"moveId": "00000000-0000-4000-8000-000000000002", "idempotencyKey": "00000000-0000-4000-8000-000000000004"}},
   {"name": "MoveWorktreeCleanResult", "type": "MoveWorktreeCleanResult", "value": {"cleaned": false, "reason": "The worktree has changes."}},
   {"name": "MoveStatusParams", "type": "MoveStatusParams", "value": {"moveId": "00000000-0000-4000-8000-000000000002"}},
@@ -14460,6 +14604,8 @@
   {"name": "response:move.start", "type": "SuccessEnvelope", "value": {"jsonrpc": "2.0", "id": "move-start-1", "result": {"state": "starting"}}},
   {"name": "request:move.cancel", "type": "RequestEnvelope", "value": {"jsonrpc": "2.0", "id": "move-cancel-1", "method": "move.cancel", "params": {"moveId": "00000000-0000-4000-8000-000000000002", "targetCancelled": true, "force": false, "idempotencyKey": "00000000-0000-4000-8000-000000000004"}}},
   {"name": "response:move.cancel", "type": "SuccessEnvelope", "value": {"jsonrpc": "2.0", "id": "move-cancel-1", "result": {"state": "released"}}},
+  {"name": "request:move.push", "type": "RequestEnvelope", "value": {"jsonrpc": "2.0", "id": "move-push-1", "method": "move.push", "params": {"paneId": "00000000-0000-4000-8000-000000000001", "idempotencyKey": "00000000-0000-4000-8000-000000000004"}}},
+  {"name": "response:move.push", "type": "SuccessEnvelope", "value": {"jsonrpc": "2.0", "id": "move-push-1", "result": {"branch": "feature", "head": "0123456789abcdef0123456789abcdef01234567"}}},
   {"name": "request:move.worktree.clean", "type": "RequestEnvelope", "value": {"jsonrpc": "2.0", "id": "move-worktree-clean-1", "method": "move.worktree.clean", "params": {"moveId": "00000000-0000-4000-8000-000000000002", "idempotencyKey": "00000000-0000-4000-8000-000000000004"}}},
   {"name": "response:move.worktree.clean", "type": "SuccessEnvelope", "value": {"jsonrpc": "2.0", "id": "move-worktree-clean-1", "result": {"cleaned": true}}},
   {"name": "request:move.status", "type": "RequestEnvelope", "value": {"jsonrpc": "2.0", "id": "move-status-1", "method": "move.status", "params": {"moveId": "00000000-0000-4000-8000-000000000002"}}},
