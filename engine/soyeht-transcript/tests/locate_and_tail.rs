@@ -73,6 +73,27 @@ fn codex_is_found_in_its_dated_folders_by_the_thread_id() {
 }
 
 #[test]
+fn cursor_is_found_in_the_folder_of_its_chat_by_the_chat_id() {
+    let home = folder("cursor");
+    let chat = home
+        .join(".cursor")
+        .join("projects")
+        .join("work-app")
+        .join("agent-transcripts")
+        .join(SESSION);
+    write(&chat.join(format!("{SESSION}.jsonl")), "{}\n");
+    write(&chat.join("notes.jsonl"), "{}\n");
+    let cursor = harness("registry.cursor").unwrap();
+    let found = (cursor.locate)(&home, SESSION).unwrap().unwrap();
+    assert!(found.ends_with(format!("{SESSION}/{SESSION}.jsonl")));
+    assert!(
+        (cursor.locate)(&home, "0190aaaa-bbbb-cccc-dddd-000000000000")
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
 fn gemini_is_found_by_the_short_id_of_its_name_and_the_whole_id_of_its_header() {
     let home = folder("gemini");
     let header = |session: &str| format!("{{\"sessionId\":\"{session}\",\"projectHash\":\"h\"}}\n");

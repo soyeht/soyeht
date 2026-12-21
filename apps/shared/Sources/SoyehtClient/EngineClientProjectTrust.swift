@@ -18,11 +18,12 @@ extension EngineClient {
 
   /// The events of the domains that live in a replica (ADR 0146): `receive` hands them over in one
   /// case, so its length stays under the ratchet.
-  func applyReplicaEvent(_ eventName: EventName, _ params: JsonValue) throws {
+  func applyReplica(_ eventName: EventName, _ params: JsonValue) throws {
     switch eventName {
     case .usageChanged: try applyUsageEvent(params)
     case .projectTrustChanged: try applyProjectTrustEvent(params)
     case .powerChanged: try power.apply(params)
+    case .paneViewChanged: try applyRenderedViewEvent(params)
     default: break
     }
   }

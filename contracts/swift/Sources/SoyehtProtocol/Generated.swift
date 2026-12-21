@@ -460,7 +460,8 @@ public struct Pane: Codable, Sendable {
     public var `writingSection`: WritingSection?
     public var `terminalHarness`: TerminalHarness?
     public var `move`: PaneMove?
-    public init(`paneId`: Id, `workspaceId`: Id, `name`: String, `cwd`: String, `mode`: PaneMode, `state`: PaneState, `source`: StateSource, `confidence`: Double, `phrase`: String, `generation`: UInt32, `cols`: UInt32, `rows`: UInt32, `record`: Bool, `experimentCapture`: PaneExperimentCapture? = nil, `pid`: UInt32? = nil, `exitCode`: Int64? = nil, `streamId`: Id? = nil, `agent`: AgentSession? = nil, `url`: String? = nil, `title`: String? = nil, `viewport`: WebViewport? = nil, `projectPath`: String? = nil, `incognito`: Bool? = nil, `webSession`: WebSessionState? = nil, `writingKind`: WritingKind? = nil, `writingSection`: WritingSection? = nil, `terminalHarness`: TerminalHarness? = nil, `move`: PaneMove? = nil) {
+    public var `sizedBy`: PaneSizedBy?
+    public init(`paneId`: Id, `workspaceId`: Id, `name`: String, `cwd`: String, `mode`: PaneMode, `state`: PaneState, `source`: StateSource, `confidence`: Double, `phrase`: String, `generation`: UInt32, `cols`: UInt32, `rows`: UInt32, `record`: Bool, `experimentCapture`: PaneExperimentCapture? = nil, `pid`: UInt32? = nil, `exitCode`: Int64? = nil, `streamId`: Id? = nil, `agent`: AgentSession? = nil, `url`: String? = nil, `title`: String? = nil, `viewport`: WebViewport? = nil, `projectPath`: String? = nil, `incognito`: Bool? = nil, `webSession`: WebSessionState? = nil, `writingKind`: WritingKind? = nil, `writingSection`: WritingSection? = nil, `terminalHarness`: TerminalHarness? = nil, `move`: PaneMove? = nil, `sizedBy`: PaneSizedBy? = nil) {
         self.`paneId` = `paneId`
         self.`workspaceId` = `workspaceId`
         self.`name` = `name`
@@ -489,6 +490,7 @@ public struct Pane: Codable, Sendable {
         self.`writingSection` = `writingSection`
         self.`terminalHarness` = `terminalHarness`
         self.`move` = `move`
+        self.`sizedBy` = `sizedBy`
     }
 }
 
@@ -1743,6 +1745,48 @@ public struct PaneViewBindResult: Codable, Sendable {
     public init(`paneId`: Id, `harness`: String) {
         self.`paneId` = `paneId`
         self.`harness` = `harness`
+    }
+}
+
+public enum PaneViewAskEvent: String, Codable, Sendable, CaseIterable {
+    case `asked` = "asked"
+    case `settled` = "settled"
+}
+
+public struct PaneViewAskParams: Codable, Sendable {
+    public var `harness`: String
+    public var `event`: PaneViewAskEvent
+    public var `tool`: String?
+    public var `summary`: String?
+    public var `truncated`: Bool?
+    public init(`harness`: String, `event`: PaneViewAskEvent, `tool`: String? = nil, `summary`: String? = nil, `truncated`: Bool? = nil) {
+        self.`harness` = `harness`
+        self.`event` = `event`
+        self.`tool` = `tool`
+        self.`summary` = `summary`
+        self.`truncated` = `truncated`
+    }
+}
+
+public struct PaneViewAskResult: Codable, Sendable {
+    public var `paneId`: Id
+    public var `shown`: Bool
+    public init(`paneId`: Id, `shown`: Bool) {
+        self.`paneId` = `paneId`
+        self.`shown` = `shown`
+    }
+}
+
+public struct PaneViewAnswerParams: Codable, Sendable {
+    public var `paneId`: Id
+    public var `itemId`: Id
+    public var `optionId`: String
+    public var `idempotencyKey`: Id
+    public init(`paneId`: Id, `itemId`: Id, `optionId`: String, `idempotencyKey`: Id) {
+        self.`paneId` = `paneId`
+        self.`itemId` = `itemId`
+        self.`optionId` = `optionId`
+        self.`idempotencyKey` = `idempotencyKey`
     }
 }
 
@@ -9489,6 +9533,63 @@ public struct MoveInfo: Codable, Sendable {
     }
 }
 
+public struct PaneSizedBy: Codable, Sendable {
+    public var `deviceId`: Id
+    public var `name`: String
+    public var `since`: String
+    public var `cols`: UInt32
+    public var `rows`: UInt32
+    public init(`deviceId`: Id, `name`: String, `since`: String, `cols`: UInt32, `rows`: UInt32) {
+        self.`deviceId` = `deviceId`
+        self.`name` = `name`
+        self.`since` = `since`
+        self.`cols` = `cols`
+        self.`rows` = `rows`
+    }
+}
+
+public struct PaneSizeClaimParams: Codable, Sendable {
+    public var `paneId`: Id
+    public var `cols`: UInt32
+    public var `rows`: UInt32
+    public var `idempotencyKey`: Id
+    public init(`paneId`: Id, `cols`: UInt32, `rows`: UInt32, `idempotencyKey`: Id) {
+        self.`paneId` = `paneId`
+        self.`cols` = `cols`
+        self.`rows` = `rows`
+        self.`idempotencyKey` = `idempotencyKey`
+    }
+}
+
+public struct PaneSizeClaimResult: Codable, Sendable {
+    public var `cols`: UInt32
+    public var `rows`: UInt32
+    public var `sizedBy`: PaneSizedBy
+    public init(`cols`: UInt32, `rows`: UInt32, `sizedBy`: PaneSizedBy) {
+        self.`cols` = `cols`
+        self.`rows` = `rows`
+        self.`sizedBy` = `sizedBy`
+    }
+}
+
+public struct PaneSizeReleaseParams: Codable, Sendable {
+    public var `paneId`: Id
+    public var `idempotencyKey`: Id
+    public init(`paneId`: Id, `idempotencyKey`: Id) {
+        self.`paneId` = `paneId`
+        self.`idempotencyKey` = `idempotencyKey`
+    }
+}
+
+public struct PaneSizeReleaseResult: Codable, Sendable {
+    public var `cols`: UInt32
+    public var `rows`: UInt32
+    public init(`cols`: UInt32, `rows`: UInt32) {
+        self.`cols` = `cols`
+        self.`rows` = `rows`
+    }
+}
+
 public struct PaneMove: Codable, Sendable {
     public var `moveId`: Id
     public var `state`: MoveState
@@ -9815,6 +9916,8 @@ public enum RequestMethod: String, Codable, Sendable, CaseIterable {
     case paneClose = "pane.close"
     case paneFocus = "pane.focus"
     case paneRename = "pane.rename"
+    case paneSizeClaim = "pane.size.claim"
+    case paneSizeRelease = "pane.size.release"
     case paneResize = "pane.resize"
     case paneInput = "pane.input"
     case paneStreamSubscribe = "pane.stream.subscribe"
@@ -9842,6 +9945,8 @@ public enum RequestMethod: String, Codable, Sendable, CaseIterable {
     case panePrompt = "pane.prompt"
     case paneViewRead = "pane.view.read"
     case paneViewBind = "pane.view.bind"
+    case paneViewAsk = "pane.view.ask"
+    case paneViewAnswer = "pane.view.answer"
     case agentList = "agent.list"
     case agentMessage = "agent.message"
     case agentReportProblem = "agent.report_problem"

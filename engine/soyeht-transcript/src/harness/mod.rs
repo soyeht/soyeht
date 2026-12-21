@@ -12,10 +12,16 @@
 mod agy;
 mod claude;
 mod codex;
+mod cursor;
 mod gemini;
 mod opencode;
 
-use crate::{draft::Decoder, listing::Listing, locate::is_session_id};
+use crate::{
+    draft::{Decoder, PermissionChoice},
+    listing::Listing,
+    locate::is_session_id,
+};
+use soyeht_protocol::PermissionOptionKind;
 use std::{
     io,
     path::{Path, PathBuf},
@@ -34,6 +40,54 @@ pub struct Harness {
     pub locate: fn(home: &Path, session: &str) -> io::Result<Option<PathBuf>>,
     /// A decoder that starts at the beginning of a record.
     pub decoder: fn() -> Box<dyn Decoder>,
+    /// The harness's own question dialog, which the phone answers by typing into the pane.
+    pub dialog: Dialog,
+}
+
+/// One answer of a harness's question dialog, as the dialog takes it.
+pub struct Answer {
+    /// What is typed into the pane to choose it: a hotkey the dialog names or a digit of its list.
+    pub keys: &'static str,
+    pub label: &'static str,
+    pub kind: PermissionOptionKind,
+}
+
+/// The question dialog of a harness, for the tools whose dialog was seen to take these keys. A
+/// tool that is not listed has a dialog of its own, whose choices the engine does not know, so its
+/// question is shown with no answers and the person opens the terminal: the keys of one dialog
+/// typed into another would choose something else (a digit that is "Yes" in one is a different
+/// option of another).
+pub struct Dialog {
+    /// The names the harness gives these tools in its hooks.
+    pub tools: &'static [&'static str],
+    pub answers: &'static [Answer],
+}
+
+impl Dialog {
+    /// A harness whose dialog the engine has not seen: every question it asks is shown with no
+    /// answers.
+    pub const UNSEEN: Dialog = Dialog {
+        tools: &[],
+        answers: &[],
+    };
+}
+
+impl Harness {
+    /// The answers the dialog of `tool` takes, none when the engine does not know that dialog.
+    pub fn answers(&self, tool: &str) -> Vec<PermissionChoice> {
+        if !self.dialog.tools.contains(&tool) {
+            return Vec::new();
+        }
+        self.dialog
+            .answers
+            .iter()
+            .map(|answer| PermissionChoice {
+                keys: answer.keys.to_owned(),
+                label: answer.label.to_owned(),
+                kind: answer.kind.clone(),
+            })
+            .collect()
+    }
 }
 
 /// Every harness that has a decoder.
@@ -42,6 +96,7 @@ pub const HARNESSES: &[Harness] = &[
     codex::HARNESS,
     gemini::HARNESS,
     agy::HARNESS,
+    cursor::HARNESS,
 ];
 
 /// The harness with this registry id, when it has a decoder.
