@@ -4,7 +4,8 @@ import SoyehtProtocol
 import SwiftUI
 
 /// The full-size surface for one pane: the writing workspace for writing panes, otherwise
-/// the agent conversation, the terminal with input, or the web pane's "open on Mac" card.
+/// the agent conversation, the terminal pane's conversation or its terminal with input
+/// (contract 28), or the web pane's "open on Mac" card.
 struct PhonePaneDetail: View {
   let client: EngineClient
   let paneId: String
@@ -26,7 +27,20 @@ private struct PhonePane: View {
   @Environment(\.horizontalSizeClass) private var sizeClass
   private let fontStore = TerminalFontSizeStore.shared
   private let sizeModes = TerminalSizeModeStore.shared
+  private let faces = PaneFaceStore.shared
   private let copyNotice = TerminalCopyNotice.shared
+
+  private var offersConversation: Bool {
+    let view = client.renderedViews.view(of: paneId)
+    return PaneFacePolicy.offersConversation(status: view.status, hasItems: !view.items.isEmpty)
+  }
+
+  private func face(of pane: Pane) -> PaneFace {
+    let view = client.renderedViews.view(of: paneId)
+    return PaneFacePolicy.face(
+      status: view.status, hasItems: !view.items.isEmpty,
+      prefersTerminal: faces.prefersTerminal(paneId), runsHarness: pane.terminalHarness != nil)
+  }
 
   /// A wide layout or an attached hardware keyboard means typing is the next thing to do,
   /// so the terminal takes the keyboard; on a bare iPhone a tap still brings it up.
@@ -52,19 +66,9 @@ private struct PhonePane: View {
             client: client, paneId: paneId,
             harnessControl: { PhoneHarnessMenu(client: client, paneId: paneId) })
         } else {
-          HStack {
-            Text(pane.phrase)
-            if pane.generation > 1 { Text("· new shell") }
-            Spacer()
-          }.font(.caption).padding(12).foregroundStyle(PhonePalette.secondary)
-          PhoneTerminal(
-            client: client, claimsKeyboardFocus: terminalClaimsKeyboard, fontStore: fontStore,
-            sizeMode: sizeModes.mode(for: paneId))
-          if let gap = client.gapText(for: paneId) {
-            Label(gap, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(
-              PhonePalette.warning
-            ).padding(12)
-          }
+          PhoneTerminalPane(
+            client: client, pane: pane, face: face(of: pane),
+            claimsKeyboard: terminalClaimsKeyboard)
         }
       } else {
         ContentUnavailableView(
@@ -78,6 +82,7 @@ private struct PhonePane: View {
       .navigationTitle(client.pane(paneId)?.name ?? "Pane")
       .navigationBarTitleDisplayMode(.inline)
       .onAppear { client.select(paneId) }
+      .modifier(PhoneRenderedViewReading(client: client, paneId: paneId))
       .sheet(
         isPresented: Binding(
           get: { avatarWorkspaceId != nil }, set: { if !$0 { avatarWorkspaceId = nil } })
@@ -89,13 +94,134 @@ private struct PhonePane: View {
         }
       }
       .toolbar {
-        if client.pane(paneId)?.mode == .terminal {
-          ToolbarItem(placement: .primaryAction) {
-            PhoneTerminalMenu(
-              client: client, paneId: paneId, fontStore: fontStore, sizeModes: sizeModes)
+        if let pane = client.pane(paneId), pane.mode == .terminal {
+          let face = face(of: pane)
+          if offersConversation {
+            ToolbarItem(placement: .primaryAction) { faceButton(showsTerminal: face == .terminal) }
+          }
+          if face == .terminal {
+            ToolbarItem(placement: .primaryAction) {
+              PhoneTerminalMenu(
+                client: client, paneId: paneId, fontStore: fontStore, sizeModes: sizeModes,
+                claims: true)
+            }
           }
         }
       }
+  }
+
+  /// One tap between the conversation and the raw terminal, remembered for the pane.
+  private func faceButton(showsTerminal: Bool) -> some View {
+    Button {
+      faces.setPrefersTerminal(!showsTerminal, for: paneId)
+    } label: {
+      Label(
+        showsTerminal ? "Show conversation" : "Show terminal",
+        systemImage: showsTerminal ? "bubble.left.and.text.bubble.right" : "terminal")
+    }
+    .accessibilityIdentifier("pane-face")
+  }
+}
+
+/// A terminal pane on its own screen: the conversation its harness records, or the raw terminal
+/// sized to this screen (contract 28). The rules are `PaneFacePolicy` and `PaneSizeClaims`.
+struct PhoneTerminalPane: View {
+  let client: EngineClient
+  let pane: Pane
+  let face: PaneFace
+  let claimsKeyboard: Bool
+  private let fontStore = TerminalFontSizeStore.shared
+  private let sizeModes = TerminalSizeModeStore.shared
+  private let faces = PaneFaceStore.shared
+
+  private var claimsSize: Bool {
+    sizeModes.mode(for: pane.paneId, otherwise: .fitThisScreen) == .fitThisScreen
+  }
+
+  var body: some View {
+    HStack {
+      Text(pane.phrase)
+      if pane.generation > 1 { Text("· new shell") }
+      Spacer()
+    }.font(.caption).padding(PaneInteriorMetrics.phoneInset)
+      .foregroundStyle(PhonePalette.secondary)
+    switch face {
+    case .loading:
+      ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+    case .conversation:
+      RenderedConversationView(client: client, paneId: pane.paneId) {
+        faces.setPrefersTerminal(true, for: pane.paneId)
+      }
+    case .terminal:
+      terminal
+    }
+  }
+
+  @ViewBuilder private var terminal: some View {
+    if claimsSize, client.paneSizes.busy.contains(pane.paneId), let holder = pane.sizedBy {
+      Text("Sized by \(holder.name). This screen follows it.")
+        .font(.caption).foregroundStyle(PhonePalette.secondary)
+        .padding(.horizontal, PaneInteriorMetrics.phoneInset)
+    }
+    PhoneTerminal(
+      client: client, claimsKeyboardFocus: claimsKeyboard, fontStore: fontStore,
+      sizeMode: claimsSize ? .fitThisScreen : .followMac,
+      claimedPane: claimsSize ? pane.paneId : nil
+    )
+    .modifier(PhonePaneSizeHolding(client: client, paneId: pane.paneId, claims: claimsSize))
+    if let gap = client.gapText(for: pane.paneId) {
+      Label(gap, systemImage: "exclamationmark.triangle").font(.caption)
+        .foregroundStyle(PhonePalette.warning).padding(PaneInteriorMetrics.phoneInset)
+    }
+  }
+}
+
+/// Stands for one screen that reads a pane's view or holds its size.
+@MainActor private final class PhoneScreenOwner {}
+
+/// Reads a terminal pane's rendered view while its screen is up, whichever face it shows: the view
+/// is what says which face there is.
+struct PhoneRenderedViewReading: ViewModifier {
+  let client: EngineClient
+  let paneId: String
+  @State private var owner = PhoneScreenOwner()
+
+  private var isTerminal: Bool { client.pane(paneId)?.mode == .terminal }
+
+  func body(content: Content) -> some View {
+    content
+      .onAppear { if isTerminal { client.showRenderedView(paneId, owner: owner) } }
+      .onChange(of: isTerminal) { _, terminal in
+        // The pane list arrives after a new connection.
+        if terminal { client.showRenderedView(paneId, owner: owner) }
+      }
+      .onDisappear { client.hideRenderedView(paneId, owner: owner) }
+  }
+}
+
+/// Holds the pane's size for this screen while its terminal shows and the app is in front.
+private struct PhonePaneSizeHolding: ViewModifier {
+  let client: EngineClient
+  let paneId: String
+  let claims: Bool
+  @State private var owner = PhoneScreenOwner()
+  @Environment(\.scenePhase) private var phase
+
+  private var holds: Bool { claims && phase != .background }
+
+  func body(content: Content) -> some View {
+    content
+      .onAppear { apply(holds) }
+      .onChange(of: holds) { _, holds in apply(holds) }
+      .onDisappear { apply(false) }
+  }
+
+  private func apply(_ holds: Bool) {
+    if holds {
+      client.paneSizes.hold(paneId, owner: owner)
+    } else {
+      client.paneSizes.letGo(paneId, owner: owner)
+    }
   }
 }
 
@@ -105,9 +231,12 @@ struct PhoneTerminalMenu: View {
   let paneId: String
   let fontStore: TerminalFontSizeStore
   let sizeModes: TerminalSizeModeStore
+  /// The single-pane screen sizes the pane to itself by claim unless the person asks for the
+  /// computer's size; a card of the board follows the computer unless asked to fit.
+  var claims = false
 
   var body: some View {
-    let mode = sizeModes.mode(for: paneId)
+    let mode = sizeModes.mode(for: paneId, otherwise: claims ? .fitThisScreen : .followMac)
     Menu {
       Section("Text size \(Int(fontStore.size)) pt") {
         Button("Larger", systemImage: "plus.magnifyingglass") { fontStore.apply(.larger) }
@@ -121,15 +250,23 @@ struct PhoneTerminalMenu: View {
       Section("Pane size") {
         Button(
           "Use the Mac's size", systemImage: mode == .followMac ? "checkmark" : "macbook"
-        ) { sizeModes.choose(.followMac, for: paneId, client: client) }
+        ) { choose(.followMac) }
         Button(
           "Fit to this screen", systemImage: mode == .fitThisScreen ? "checkmark" : "ipad"
-        ) { sizeModes.choose(.fitThisScreen, for: paneId, client: client) }
+        ) { choose(.fitThisScreen) }
       }
     } label: {
       Label("Terminal", systemImage: "textformat.size")
     }
     .accessibilityIdentifier("terminal-menu")
+  }
+
+  private func choose(_ mode: TerminalSizeMode) {
+    if claims {
+      sizeModes.pick(mode, for: paneId)
+    } else {
+      sizeModes.choose(mode, for: paneId, client: client)
+    }
   }
 }
 

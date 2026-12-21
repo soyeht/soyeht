@@ -97,6 +97,18 @@ private func terminalPane(cols: UInt32, rows: UInt32) -> Pane {
     rows: rows, record: false)
 }
 
+@MainActor @Test func theSinglePaneScreenSizesItselfUnlessThePersonAsksForTheComputersSize() {
+  let modes = TerminalSizeModeStore()
+  #expect(modes.mode(for: "p", otherwise: .fitThisScreen) == .fitThisScreen)
+  modes.pick(.followMac, for: "p")
+  #expect(modes.mode(for: "p", otherwise: .fitThisScreen) == .followMac)
+  // Going back to fit is a choice too, and there is nothing for the client to restore: the engine
+  // gives the computer its size back.
+  modes.pick(.fitThisScreen, for: "p")
+  #expect(modes.mode(for: "p", otherwise: .followMac) == .fitThisScreen)
+  #expect(modes.choose(.followMac, for: "p", paneGrid: TerminalGrid(cols: 50, rows: 20)) == nil)
+}
+
 @MainActor @Test func showingAPaneWhileFollowingTheMacTakesItsSizeAndSendsNothing() {
   let client = EngineClient(socket: "/tmp/sn-render-only/engine.sock")
   var resizes: [(String?, Int, Int)] = []
