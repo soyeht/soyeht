@@ -176,11 +176,23 @@ pub fn read_regular_range_under(
     Ok((size, bytes))
 }
 
+/// Whether another name leads to the file that `file` is open on (a hard link, which a path
+/// check does not see).
+pub fn has_other_links(file: &File) -> io::Result<bool> {
+    system::has_other_links(file)
+}
+
 /// The canonical form of `path`, as [`std::fs::canonicalize`] gives it, written the way a
 /// person and a client read it: Windows' extended `\\?\C:\...` form becomes `C:\...`.
 pub fn canonicalize(path: &Path) -> io::Result<std::path::PathBuf> {
     let canonical = std::fs::canonicalize(path)?;
     Ok(system::readable(canonical))
+}
+
+/// The bytes a person's program may still write under `path`, as the system says for the volume
+/// that holds it (the space available to this user, not the free space of the whole disk).
+pub fn available_space(path: &Path) -> io::Result<u64> {
+    system::available_space(path)
 }
 
 /// Why a process could not become the only one holding a lock.
@@ -423,6 +435,14 @@ mod tests {
     use super::*;
 
     use crate::testing::scratch_dir as scratch;
+
+    #[test]
+    fn a_folder_that_exists_has_room_and_one_that_does_not_is_an_error() {
+        let directory = scratch("available-space");
+        std::fs::create_dir_all(&directory).unwrap();
+        assert!(available_space(&directory).unwrap() > 0);
+        assert!(available_space(&directory.join("missing")).is_err());
+    }
 
     #[test]
     fn a_file_is_locked_once_a_second_handle_finds_it_held_and_a_file_system_with_no_locks_is_told_apart()
