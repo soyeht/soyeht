@@ -119,7 +119,7 @@ fn machine_rows(
 
 /// The row that opens the sheet that adds a machine, in the machine list and in the "+" menu.
 pub(super) fn add_row(cx: &mut Context<Workbench>, palette: &Palette) -> AnyElement {
-    let item = menus::item(palette, "add-machine", "Add a machine\u{2026}", false);
+    let item = menus::item(palette, "add-machine", "Add a machine\u{2026}");
     menus::on_pick(item, cx, machines::form::open)
 }
 
@@ -192,7 +192,7 @@ fn machine_notes(row: &Row<'_>, cx: &mut Context<Workbench>, palette: &Palette) 
             "linger",
             row,
             "Check again",
-            false,
+            None,
             cx,
             check,
         ));
@@ -207,7 +207,7 @@ fn machine_notes(row: &Row<'_>, cx: &mut Context<Workbench>, palette: &Palette) 
             "remove",
             row,
             "Remove this machine",
-            false,
+            None,
             cx,
             remove,
         ));

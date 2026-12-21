@@ -11,10 +11,10 @@ use super::{
 };
 use crate::{
     composer_field::ComposerField,
-    theme::{Palette, desktop, pane_interior, space},
+    theme::{Palette, pane_interior, space},
     workbench::machines::form,
 };
-use gpui::{Entity, Hsla};
+use gpui::{App, Entity};
 
 const TITLE: &str = "Add a machine";
 const SUBTITLE: &str =
@@ -42,8 +42,8 @@ pub(super) fn machine_sheet(
     let hint = caption(palette).child("user@host, with :port when the port is not 22");
     let card = sheet::panel(palette, "machine-add", extent)
         .child(sheet::header(palette, TITLE, SUBTITLE, close))
-        .child(field(palette, "Address", &adding.target).child(hint))
-        .child(field(palette, "Name (optional)", &adding.name))
+        .child(field(palette, "Address", &adding.target, cx).child(hint))
+        .child(field(palette, "Name (optional)", &adding.name, cx))
         .children(adding.error.map(|error| {
             caption(palette)
                 .text_color(rgb(palette.danger()))
@@ -57,19 +57,18 @@ pub(super) fn machine_sheet(
                 .child(add),
         );
     Some(
-        sheet::centered_layer()
+        sheet::centered_layer(palette)
             .id("machine-add-overlay")
             .occlude()
-            .bg(Hsla::from(rgb(palette.canvas)).opacity(desktop::SHEET_SCRIM_OPACITY))
             .child(card)
             .into_any_element(),
     )
 }
 
 /// A labelled one-line field of the sheet.
-fn field(palette: &Palette, title: &str, field: &Entity<ComposerField>) -> Div {
+fn field(palette: &Palette, title: &str, field: &Entity<ComposerField>, cx: &App) -> Div {
     column()
         .gap(px(space::X8))
         .child(form_fields::label(palette, title))
-        .child(form_fields::single_line(palette, field))
+        .child(form_fields::single_line(palette, field, cx))
 }
