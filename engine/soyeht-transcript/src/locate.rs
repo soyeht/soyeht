@@ -80,6 +80,16 @@ fn folders(root: &Path, depth: usize, budget: &mut usize) -> io::Result<Vec<Path
     Ok(folders)
 }
 
+/// The file `relative` inside the folder `session` of `root`, for a harness that keeps one folder
+/// per session and names the record inside it the same way each time. Read only when, with every
+/// link followed, it is inside `root`.
+pub(crate) fn in_session_folder(root: &Path, session: &str, relative: &Path) -> Option<PathBuf> {
+    if !is_session_id(session) {
+        return None;
+    }
+    confined(root, &root.join(session).join(relative))
+}
+
 /// The folders (or files) of `folder`, newest name first, within the budget of one lookup. A
 /// folder that is not there has none; one that cannot be read is an error.
 fn entries(folder: &Path, budget: &mut usize, folders: bool) -> io::Result<Vec<PathBuf>> {

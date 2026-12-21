@@ -419,7 +419,7 @@ fn the_path_a_harness_reports_must_be_the_record_its_session_names() {
     let mut rig = Rig::new(false);
     rig.append(&user_line("a"));
     let hook = rig.pane_connection();
-    let right = std::fs::canonicalize(rig.record()).unwrap();
+    let right = soyeht_platform::fs::canonicalize(&rig.record()).unwrap();
     let told = |path: &std::path::Path| {
         json!({"harness": "registry.claude-acp", "sessionId": SESSION,
                "transcriptPath": path.to_string_lossy()})

@@ -1,0 +1,183 @@
+//! The Antigravity CLI (`agy`): `~/.gemini/<product>/brain/<conversation id>/.system_generated/logs/
+//! transcript.jsonl`, one JSON object per step, written as the steps happen. `<product>` is
+//! `antigravity` or, for the older command line, `antigravity-cli`; the conversation id is the
+//! name of the folder.
+//!
+//! A step is `{step_index, source, type, status, created_at, ...}`. The person's text is a
+//! `USER_INPUT` step. The model's turn is `PLANNER_RESPONSE` steps: one that carries `tool_calls`
+//! (calls have no id of their own) or one that carries the reply's `content` and so ends the turn.
+//! Each call is answered, in order, by the next step of the model that is not a planner step
+//! (whatever its type), with an `exit_code` for a command. The record carries no question about a
+//! call: it comes from the harness's hook (contract 28, section 3).
+
+use super::Harness;
+use crate::{
+    draft::{Decoder, Draft},
+    locate::in_session_folder,
+};
+use serde_json::Value;
+use soyeht_protocol::TurnStopReason;
+use std::{
+    collections::{HashMap, VecDeque},
+    io,
+    path::{Path, PathBuf},
+};
+
+pub(super) const HARNESS: Harness = Harness {
+    id: "registry.antigravity-acp",
+    slug: "agy",
+    locate: find,
+    decoder: || Box::<Agy>::default(),
+};
+
+/// The folders of `~/.gemini` that hold the conversations of the command line, newest product
+/// first.
+const PRODUCTS: &[&str] = &["antigravity", "antigravity-cli"];
+
+/// Steps the harness writes for itself: its notes to the model, and the summary it keeps in place
+/// of a long conversation. The view has nothing to draw for them.
+const NOTES: &[&str] = &["SYSTEM_MESSAGE", "CHECKPOINT", "CONVERSATION_HISTORY"];
+
+/// The statuses of a step that say its call did not succeed.
+const FAILED: &[&str] = &["ERROR", "CANCELED", "HALTED", "INTERRUPTED"];
+
+/// The statuses of a step that say its call has not ended: it runs in the background, or waits.
+const OPEN: &[&str] = &["PENDING", "QUEUED", "RUNNING", "WAITING", "GENERATING"];
+
+/// The arguments of a call, in the order the one line it is shown as is taken from.
+const DETAIL: &[&str] = &[
+    "CommandLine",
+    "toolSummary",
+    "AbsolutePath",
+    "TargetFile",
+    "Path",
+    "DirectoryPath",
+    "focus",
+    "intention",
+];
+
+/// The most calls waiting for an answer, and answered steps remembered, so a record whose steps
+/// never match cannot grow what is held.
+const HELD: usize = 500;
+
+fn find(home: &Path, session: &str) -> io::Result<Option<PathBuf>> {
+    let record = Path::new(".system_generated")
+        .join("logs")
+        .join("transcript.jsonl");
+    Ok(PRODUCTS.iter().find_map(|product| {
+        let root = home.join(".gemini").join(product).join("brain");
+        in_session_folder(&root, session, &record)
+    }))
+}
+
+#[derive(Default)]
+struct Agy {
+    /// The calls seen and not yet answered, oldest first.
+    waiting: VecDeque<String>,
+    /// The call each answering step stood for, so a step written again is the same answer.
+    answered: HashMap<u64, String>,
+}
+
+impl Decoder for Agy {
+    fn record(&mut self, _offset: u64, record: &Value, out: &mut Vec<Draft>) -> bool {
+        let Some(step) = record["step_index"].as_u64() else {
+            return false;
+        };
+        let at = record["created_at"].as_str().map(str::to_owned);
+        let kind = record["type"].as_str().unwrap_or("");
+        match kind {
+            "USER_INPUT" => out.push(Draft::User {
+                id: format!("s{step}"),
+                at,
+                text: record["content"].as_str().unwrap_or("").to_owned(),
+            }),
+            "PLANNER_RESPONSE" => self.planner(step, at, record, out),
+            other if NOTES.contains(&other) => {}
+            _ if record["source"].as_str() == Some("MODEL") => self.answer(step, record, out),
+            _ => return false,
+        }
+        true
+    }
+}
+
+impl Agy {
+    fn planner(&mut self, step: u64, at: Option<String>, record: &Value, out: &mut Vec<Draft>) {
+        for (index, call) in record["tool_calls"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            let id = format!("s{step}c{index}");
+            let name = call["name"].as_str().unwrap_or("tool");
+            out.push(Draft::Tool {
+                id: id.clone(),
+                at: at.clone(),
+                name: name.to_owned(),
+                summary: summary(name, &call["args"]),
+            });
+            // A call written again is not one more to answer.
+            if !self.waiting.contains(&id) && !self.answered.values().any(|held| *held == id) {
+                self.waiting.push_back(id);
+            }
+        }
+        while self.waiting.len() > HELD {
+            self.waiting.pop_front();
+        }
+        // A reply with no call is what the model says last: the turn is over.
+        if let Some(text) = record["content"].as_str().filter(|text| !text.is_empty()) {
+            out.push(Draft::Assistant {
+                id: format!("s{step}"),
+                at: at.clone(),
+                text: text.to_owned(),
+            });
+            if record["tool_calls"].as_array().is_none_or(Vec::is_empty) {
+                out.push(Draft::TurnEnd {
+                    id: format!("s{step}#end"),
+                    at,
+                    reason: TurnStopReason::EndTurn,
+                });
+            }
+        }
+    }
+
+    /// The step that answers the oldest call not yet answered. A call that has not ended (it runs
+    /// in the background) takes its answer's place and stays open.
+    fn answer(&mut self, step: u64, record: &Value, out: &mut Vec<Draft>) {
+        let call = match self.answered.get(&step) {
+            Some(call) => call.clone(),
+            None => {
+                let Some(call) = self.waiting.pop_front() else {
+                    return;
+                };
+                if self.answered.len() >= HELD {
+                    self.answered.clear();
+                }
+                self.answered.insert(step, call.clone());
+                call
+            }
+        };
+        let status = record["status"].as_str().unwrap_or("DONE");
+        if OPEN.contains(&status) {
+            return;
+        }
+        let failed =
+            FAILED.contains(&status) || record["exit_code"].as_i64().is_some_and(|code| code != 0);
+        out.push(Draft::ToolResult {
+            call_id: call,
+            failed,
+        });
+    }
+}
+
+/// The one line a call is shown as: its name and what it works on.
+fn summary(name: &str, args: &Value) -> String {
+    let detail = DETAIL
+        .iter()
+        .filter_map(|key| args[*key].as_str())
+        .find(|detail| !detail.is_empty());
+    match detail {
+        Some(detail) => format!("{name} {detail}"),
+        None => name.to_owned(),
+    }
+}

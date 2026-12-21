@@ -56,7 +56,13 @@ impl Workbench {
     /// Makes the page of each web pane that has none and drops the pages of closed panes. It runs
     /// after the events are applied: a pane the batch brought is in the state only by then.
     pub(super) fn sync_web(&mut self) {
-        let Some(registry) = &self.web else {
+        // The pages are this computer's: a machine that is not in view must not take them away, and
+        // a remote machine has no web pane here (contract 22, section 7).
+        let Some(registry) = self
+            .web
+            .as_ref()
+            .filter(|_| self.machines.in_view_is_local())
+        else {
             return;
         };
         registry.sync(
@@ -90,7 +96,11 @@ impl Workbench {
             return;
         };
         let url = page.state().url;
-        if let Some(ui) = self.panes.get_mut(pane_id)
+        // The page is this computer's: its pane is in the replica of the machine in view only while
+        // that is this computer.
+        let local = self.machines.in_view_is_local();
+        if local
+            && let Some(ui) = self.panes.get_mut(pane_id)
             && let Some(field) = ui.web.address.clone()
             && ui.web.shown != url
         {
@@ -101,13 +111,18 @@ impl Workbench {
                 ui.web.shown = url;
             }
         }
-        if let Some((generation, url, title)) = page.unreported() {
-            self.send(Command::ReportWebPage {
+        // Told to the engine of this computer, which asked for the page, whichever machine is in
+        // view: another machine's engine knows no such pane.
+        if let Some((generation, url, title)) = page.unreported()
+            && let Some(engine) = self.machines.local_engine()
+            && let Err(failure) = engine.send(Command::ReportWebPage {
                 pane_id: pane_id.to_owned(),
                 generation,
                 url,
                 title,
-            });
+            })
+        {
+            soyeht_platform::log::failure("desktop.web_report_failed", &failure);
         }
         cx.notify();
     }
