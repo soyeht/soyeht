@@ -6,6 +6,9 @@
 use crate::errors::{self, Result};
 use soyeht_protocol::{MoveState, Pane, PaneMove, method};
 
+/// A move that fences its pane. An arrival (`arrived`) is not one: the person may close its pane or
+/// its workspace, and the move can still be cancelled, because everything it made is recorded on
+/// its row (contract 26, section 9.2).
 fn open(held: &PaneMove) -> bool {
     matches!(
         held.state,
@@ -23,6 +26,10 @@ pub(crate) fn refuse_busy(pane: &Pane) -> Result<()> {
     match &pane.r#move {
         Some(held) if held.state == MoveState::Committed => Err(errors::pane_busy(format!(
             "This session moved to {}.",
+            machine(held)
+        ))),
+        Some(held) if held.state == MoveState::Arrived => Err(errors::pane_busy(format!(
+            "This session is arriving from {}.",
             machine(held)
         ))),
         _ => Ok(()),

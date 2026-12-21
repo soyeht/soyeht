@@ -1,15 +1,118 @@
+import AppKit
 import SoyehtClient
 import SoyehtProtocol
 import SwiftUI
 
+/// Opens and closes the details balloon of the rail's usage rings (`UsageHover`). It watches the
+/// pointer itself while a balloon is open: a report that the pointer left a ring can come late
+/// when the window is busy, and a balloon that waited for it stayed over the conversation.
+@MainActor @Observable final class UsageHoverController {
+  private(set) var state = UsageHover()
+  private var views: [UsageProvider: WeakView] = [:]
+  private var watchdog: Task<Void, Never>?
+  private var pending: Task<Void, Never>?
+
+  private struct WeakView { weak var view: NSView? }
+
+  var shown: UsageProvider? { state.shown }
+
+  func register(_ view: NSView, for provider: UsageProvider) {
+    views[provider] = WeakView(view: view)
+  }
+
+  func pointer(_ provider: UsageProvider, inside: Bool) {
+    apply(inside ? state.entered(provider) : state.left(provider))
+    watch()
+  }
+
+  func pressed() {
+    state.pointerGone()
+    watch()
+  }
+
+  /// Opens the balloon of `opening` after `delay`, or closes the one that is open when it is nil.
+  private func later(_ delay: Duration, opening: UsageProvider?) {
+    pending?.cancel()
+    pending = Task { [weak self] in
+      do { try await Task.sleep(for: delay) } catch { return }
+      guard let self else { return }
+      withAnimation(.easeOut(duration: Self.fade)) {
+        if let opening { state.openElapsed(on: opening) } else { state.graceElapsed() }
+      }
+      watch()
+    }
+  }
+
+  /// While a balloon is open, looks every moment at where the pointer is and corrects what the
+  /// reports missed, through the same steps as a report (`UsageHover.pointerSeen`).
+  private func watch() {
+    guard state.shown != nil else {
+      watchdog?.cancel()
+      watchdog = nil
+      return
+    }
+    guard watchdog == nil else { return }
+    watchdog = Task { [weak self] in
+      while !Task.isCancelled {
+        do { try await Task.sleep(for: Self.watchInterval) } catch { return }
+        guard let self else { return }
+        if state.shown == nil {
+          watchdog = nil
+          return
+        }
+        apply(state.pointerSeen(over: ringUnderPointer()))
+      }
+    }
+  }
+
+  private static let watchInterval = Duration.milliseconds(100)
+  /// The fade of a balloon in and out.
+  static let fade = 0.12
+
+  private func apply(_ step: UsageHover.Step) {
+    switch step {
+    case .none: break
+    case .openAfterDelay:
+      if let provider = state.hovered { later(UsageHover.openDelay, opening: provider) }
+    case .closeAfterGrace: later(UsageHover.closeGrace, opening: nil)
+    }
+  }
+
+  private func ringUnderPointer() -> UsageProvider? {
+    views.first { _, entry in
+      guard let view = entry.view, let window = view.window else { return false }
+      let point = view.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+      return view.bounds.contains(point)
+    }?.key
+  }
+}
+
+/// Hands the ring's AppKit view to the controller, which asks it where the pointer is.
+private struct RingViewReader: NSViewRepresentable {
+  let controller: UsageHoverController
+  let provider: UsageProvider
+
+  func makeNSView(context: Context) -> NSView {
+    let view = NSView()
+    controller.register(view, for: provider)
+    return view
+  }
+
+  func updateNSView(_ view: NSView, context: Context) {
+    controller.register(view, for: provider)
+  }
+}
+
 struct UsageRing: View {
   let reading: UsageReading
+  let hover: UsageHoverController
   let onDetails: (UsageProvider) -> Void
-  @State private var hovering = false
+
+  private var hovering: Bool { hover.shown == reading.provider }
 
   var body: some View {
     Button {
-      hovering = false
+      hover.pressed()
       onDetails(reading.provider)
     } label: {
       VStack(spacing: 0) {
@@ -40,8 +143,11 @@ struct UsageRing: View {
     .accessibilityLabel("\(reading.provider.displayName) usage \(presentation.percentage)")
     .accessibilityValue(presentation.isStale ? "Last known reading" : "")
     .accessibilityIdentifier("usage-ring-\(reading.provider.rawValue)")
+    .background(RingViewReader(controller: hover, provider: reading.provider))
     .onHover { value in
-      withAnimation(.easeOut(duration: 0.12)) { hovering = value }
+      withAnimation(.easeOut(duration: UsageHoverController.fade)) {
+        hover.pointer(reading.provider, inside: value)
+      }
     }
     .overlay(alignment: .topLeading) {
       if hovering {
@@ -80,10 +186,11 @@ struct UsageDetailBalloon: View {
             .fixedSize(horizontal: false, vertical: true)
         }
       }
+      // The source line is a sentence with a login's name in it: it wraps, it is never cut.
       Text(model.footer)
         .font(MacTheme.ui(MacTheme.TypeScale.micro))
         .foregroundStyle(MacTheme.muted)
-        .lineLimit(1)
+        .fixedSize(horizontal: false, vertical: true)
     }
     .padding(MacTheme.Space.x12)
     .frame(width: 250, alignment: .leading)

@@ -1,0 +1,24 @@
+{
+  "description": "A line of what an agent wrote, with its Markdown markers taken off (ADR 0087): the one line of an inbox row, the plan step and the session title of a pane header's ticker. The text is parsed as a reply that is still arriving (a bold word or a code span the line was cut in is closed), then the text of every block is joined and each run of whitespace, line breaks included, is one space. A bullet list's marker is dropped, an ordered list keeps its number, a link is its text, an image its alt text, code its text. The Mac's `MarkdownReply.plainLine` and the desktop's `soyeht_client::markdown::plain_line` both pass these cases.",
+  "cases": [
+    { "name": "plain text is as it is", "markdown": "Hello world", "line": "Hello world" },
+    { "name": "a bold span the line was cut in is closed", "markdown": "Next I will **run the full suit", "line": "Next I will run the full suit" },
+    { "name": "a code span the line was cut in is closed", "markdown": "Cut in `a code", "line": "Cut in a code" },
+    { "name": "bold, italic and struck text lose their markers", "markdown": "**All** green, *really*, ~~old~~ new", "line": "All green, really, old new" },
+    { "name": "inline code is its text", "markdown": "Done: `cargo test` passed", "line": "Done: cargo test passed" },
+    { "name": "a link is its text", "markdown": "see [the log](https://a.test/x) now", "line": "see the log now" },
+    { "name": "a link whose address is not kept is its text too", "markdown": "see [the log](javascript:alert(1))", "line": "see the log" },
+    { "name": "an image is its alt text", "markdown": "![chart](https://a.test/c.png) below", "line": "chart below" },
+    { "name": "a heading is its text", "markdown": "# Plan", "line": "Plan" },
+    { "name": "a bullet's marker goes", "markdown": "- ship it", "line": "ship it" },
+    { "name": "an ordered item keeps its number", "markdown": "3. Fix the tests", "line": "3. Fix the tests" },
+    { "name": "a quote is its text", "markdown": "> noted", "line": "noted" },
+    { "name": "an asterisk and an underscore that open nothing stay", "markdown": "snake_case_name and 2 * 3", "line": "snake_case_name and 2 * 3" },
+    { "name": "a line of code fence is nothing", "markdown": "```", "line": "" },
+    { "name": "a fenced block is its code", "markdown": "```sh\ncargo test\n```", "line": "cargo test" },
+    { "name": "line breaks and runs of blanks are one blank", "markdown": "a   b\n\n c ", "line": "a b c" },
+    { "name": "a table is the text of its cells", "markdown": "| a | b |\n|---|---|\n| 1 | 2 |", "line": "a b 1 2" },
+    { "name": "nothing is nothing", "markdown": "", "line": "" },
+    { "name": "blanks are nothing", "markdown": "  \n ", "line": "" }
+  ]
+}

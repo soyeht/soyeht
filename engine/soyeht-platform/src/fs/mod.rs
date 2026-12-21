@@ -176,6 +176,12 @@ pub fn read_regular_range_under(
     Ok((size, bytes))
 }
 
+/// Whether another name leads to the file that `file` is open on (a hard link, which a path
+/// check does not see).
+pub fn has_other_links(file: &File) -> io::Result<bool> {
+    system::has_other_links(file)
+}
+
 /// The canonical form of `path`, as [`std::fs::canonicalize`] gives it, written the way a
 /// person and a client read it: Windows' extended `\\?\C:\...` form becomes `C:\...`.
 pub fn canonicalize(path: &Path) -> io::Result<std::path::PathBuf> {
@@ -410,7 +416,7 @@ pub trait OpenOptionsPrivateExt {
     fn owner_only(&mut self) -> &mut Self;
 
     /// Opens `path`, failing instead of following a symbolic link or junction at its last
-    /// component.
+    /// component. On Unix it also does not wait for the other end of a pipe at that path.
     fn open_no_follow(&self, path: &Path) -> io::Result<File>;
 }
 

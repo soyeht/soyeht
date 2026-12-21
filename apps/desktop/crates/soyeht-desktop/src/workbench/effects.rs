@@ -24,7 +24,11 @@ impl Workbench {
             return;
         }
         match effect {
-            Effect::Resync => self.engine.resync(),
+            Effect::Resync => {
+                if let Some(engine) = self.machines.engine() {
+                    engine.resync();
+                }
+            }
             Effect::StoreLayout {
                 workspace_id,
                 layout,

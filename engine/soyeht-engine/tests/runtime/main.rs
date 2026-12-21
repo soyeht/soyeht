@@ -65,7 +65,11 @@ mod harness_switch;
 mod harness_switch_names_and_failures;
 mod ink_recognition;
 mod language_and_project_search;
+mod move_arrival;
 mod move_check;
+mod move_clone;
+mod move_native;
+mod move_push;
 mod move_source;
 mod move_source_states;
 mod move_target;
@@ -73,11 +77,15 @@ mod move_target;
 #[cfg(unix)]
 mod many_terminals_subscribed_at_once;
 mod native_permissions_and_modes;
+mod pane_size;
 mod permissions_and_queue;
+mod rendered_view;
+mod rendered_view_questions;
 mod report_problem;
 mod task_attempts;
 mod task_dispatch;
 mod terminal_hooks_and_phone;
+mod terminal_launch;
 mod terminal_replay_and_capture;
 #[cfg(unix)]
 mod terminal_sender;

@@ -1,0 +1,17 @@
+{"type":"queue-operation","operation":"enqueue","timestamp":"2026-12-01T10:00:00.000Z"}
+{"type":"user","uuid":"u1","timestamp":"2026-12-01T10:00:01.000Z","sessionId":"s1","message":{"role":"user","content":"List the files here."}}
+{"type":"assistant","uuid":"a1","timestamp":"2026-12-01T10:00:02.000Z","message":{"role":"assistant","stop_reason":null,"content":[{"type":"thinking","thinking":"hidden"}]}}
+{"type":"assistant","uuid":"a2","timestamp":"2026-12-01T10:00:03.000Z","message":{"role":"assistant","stop_reason":null,"content":[{"type":"text","text":"I will list them."}]}}
+{"type":"assistant","uuid":"a3","timestamp":"2026-12-01T10:00:04.000Z","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"ls -la","description":"List"}}]}}
+{"type":"user","uuid":"u2","timestamp":"2026-12-01T10:00:05.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"a.txt\nb.txt","is_error":false}]}}
+{"type":"assistant","uuid":"a4","timestamp":"2026-12-01T10:00:06.000Z","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"text","text":"Reading one."},{"type":"tool_use","id":"toolu_2","name":"Read","input":{"file_path":"/tmp/a.txt"}}]}}
+{"type":"user","uuid":"u3","timestamp":"2026-12-01T10:00:07.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_2","content":"nope","is_error":true}]}}
+{"type":"assistant","uuid":"a5","timestamp":"2026-12-01T10:00:08.000Z","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Two files: a.txt and b.txt."}]}}
+{"type":"user","uuid":"u4","isMeta":true,"message":{"role":"user","content":"<command-name>/clear</command-name>"}}
+{"type":"assistant","uuid":"side1","isSidechain":true,"message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"a subagent talking"}]}}
+{"type":"user","uuid":"u5","timestamp":"2026-12-01T10:01:00.000Z","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}
+{"type":"user","uuid":"u6","isCompactSummary":true,"message":{"role":"user","content":"This session is being continued from a previous conversation."}}
+{"type":"pr-link","prNumber":1}
+{"type":"file-history-delta","uuid":"h1"}
+{"type":"future-kind","uuid":"x1"}
+this line is not json

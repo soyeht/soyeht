@@ -152,7 +152,8 @@ view's own and exact.
   a page that moves while it is read and moves back to where the person had it.
 - Still visible by design: the actions of an agent (untrusted DOM events), `web.evaluate`, the
   capture on a development host, and, while a person picks an element, a highlight (an inline
-  `outline` on the hovered element) and capture-phase listeners from the isolated world.
+  `outline` on the hovered element, taken off before the element is read, so the html an agent
+  receives is the page's own) and capture-phase listeners from the isolated world.
 - The user agent names Safari (decided by the owner on 2026-10-25). The `WKWebView` default has no
   `Version/` and `Safari/` tokens, and sites treat a WebKit view without them as an embedded
   browser (Google sign-in refuses those). The pane sets `applicationNameForUserAgent` to
