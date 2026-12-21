@@ -286,6 +286,14 @@ provider keys (`macVoiceKeyService` of `contracts/profiles.json`, one service fo
 they go when the other profile has no data left). A Mac app that is running writes some of it back
 when it quits, so quit it first. On Linux and Windows the same things are inside the data directory.
 
+`defaults` and `security` work on the account's own settings and Keychain whatever `HOME` says, so
+they run only when the home folder of the run is the one the user database names for the account. A
+run with another `HOME` (a test, a script) leaves them alone and the report says so in `"skipped"`.
+The keys are deleted from the account's login keychain only, one item a call, until `security` exits
+with 44 (no item); its message is in the person's language and is never read. What could not be
+removed does not stop the rest: the report is printed with `"leftBehind"`, which names each thing and
+why, and the command exits with status 1. Running it again tries them again.
+
 **What `--delete-data` leaves on purpose:** the programs (the installer's); the dictation models the
 Mac downloads into `Library/Caches/qwen3-speech`, a folder that is not named after the app; what
 `npx` and `uvx` cache for the adapters; the records the agents keep in their own folders (`~/.claude`,
@@ -326,7 +334,7 @@ own (`soyeht_platform::process::detached`, with a log in the temporary folder) a
 program waits for `PID` to end, at most 60 seconds, so nothing writes the data back while it is
 deleted, and then runs the steps above. It has no terminal, so it asks nothing and shows a failure in
 a message of the system: a window that stayed open (nothing changed), an uninstall that did not
-finish, or app files that could not be removed.
+finish, data that stayed behind (`leftBehind`), or app files that could not be removed.
 
 `--remove-app` removes the app's own files last, after everything else worked:
 

@@ -43,10 +43,10 @@ fn ran(rig: &Rig, commands: &Yes, executable: &Path, ended: io::Result<bool>) ->
 /// Whether one of the commands run was an alert that said `text`.
 fn told(commands: &Yes, text: &str) -> bool {
     commands
-        .calls
+        .asked
         .borrow()
         .iter()
-        .any(|call| call.starts_with("/usr/bin/osascript") && call.ends_with(text))
+        .any(|call| call.starts_with("/usr/bin/osascript") && call.contains(text))
 }
 
 #[test]
@@ -117,7 +117,7 @@ fn a_window_that_stays_open_changes_nothing_and_the_person_is_told() {
     let (rig, commands, executable) = mac("open");
     assert!(ran(&rig, &commands, &executable, Ok(false)).is_err());
     assert!(told(&commands, UNINSTALL_STILL_OPEN));
-    assert_eq!(commands.calls.borrow().len(), 1);
+    assert_eq!(commands.asked.borrow().len(), 1);
     assert!(rig.layout.data.join("soyeht.db").is_file());
 }
 
@@ -128,13 +128,25 @@ fn after_the_window_ends_the_data_goes_and_the_app_goes_to_the_trash_last() {
     assert_eq!(result["dataDeleted"], json!(true));
     assert_eq!(result["appRemoved"], json!(true));
     assert!(!rig.layout.data.exists());
-    let calls = commands.calls.borrow();
+    let calls = commands.asked.borrow();
     assert!(calls.last().unwrap().starts_with("/usr/bin/trash "));
     assert!(
         !calls
             .iter()
             .any(|call| call.starts_with("/usr/bin/osascript"))
     );
+}
+
+#[test]
+fn what_stayed_of_the_data_is_said_and_the_app_still_goes() {
+    let (rig, mut commands, executable) = mac("left");
+    commands.account = Some(rig.layout.home.clone());
+    commands.locked = true;
+    ran(&rig, &commands, &executable, Ok(true)).unwrap();
+    assert!(told(&commands, UNINSTALL_LEFT_BEHIND));
+    assert!(told(&commands, "Keychain"));
+    let calls = commands.asked.borrow();
+    assert!(calls.iter().any(|call| call.starts_with("/usr/bin/trash ")));
 }
 
 #[test]

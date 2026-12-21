@@ -75,7 +75,9 @@ window state, and the voice provider keys in the Keychain. The Windows and Linux
 these inside the data directory, so the option already removed them there. It now removes them on a
 Mac as well (`soyeht_service::remove_mac_app_data`, contract 13 section 7), only when the data
 directory is the profile's own, so a test or a script with its own folder reaches none of the real
-app's. The keys are one Keychain service for both profiles and go with the last one. The dictation
+app's. `defaults` and `security` do not follow `HOME`, so they also need the home of the run to be
+the one the user database names; what stayed is named in the report, and the exit status says it. The
+keys are one Keychain service for both profiles and go with the last one. The dictation
 models stay: they are in a cache folder that is not named after the app, which another application
 may share. The question and the prompt now also name the project folders, which have always been
 inside the data directory. Not verified on a Mac: `defaults delete` and `security

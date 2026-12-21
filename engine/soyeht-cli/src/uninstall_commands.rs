@@ -14,7 +14,8 @@ use serde_json::{Value, json};
 use soyeht_cli::Result;
 use soyeht_protocol::profile::Profile;
 use soyeht_service::{
-    Commands, Component, Layout, Manager, Real, System, plan_removal, remove_mac_app_data,
+    Commands, Component, Layout, MacAppData, Manager, Real, System, plan_removal,
+    remove_mac_app_data,
 };
 use std::{
     ffi::OsStr,
@@ -26,6 +27,10 @@ use std::{
 /// How long the programs are given to end, after their services are unregistered, before the
 /// data they hold open is deleted.
 const STOP_WAIT: Duration = Duration::from_secs(15);
+
+/// The field of the report that names what could not be removed. A report that has it ends the
+/// command with a failure.
+pub const LEFT_BEHIND: &str = "leftBehind";
 
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Options {
@@ -170,12 +175,21 @@ fn uninstall(
         }
         None => false,
     };
-    // The Mac app keeps its settings and its web panes' storage outside the data directory.
-    if options.delete_data {
-        remove_mac_app_data(layout, base, commands)?;
-    }
+    // The Mac app keeps its settings and its web panes' storage outside the data directory. What
+    // stays of it goes in the report: the data is gone by now.
+    let app = if options.delete_data {
+        remove_mac_app_data(layout, base, commands)
+    } else {
+        MacAppData::default()
+    };
     let mut result = report(&manager, &Component::START_ORDER)?;
     result["dataDeleted"] = json!(deleted);
+    if let Some(skipped) = app.skipped {
+        result["skipped"] = json!(skipped);
+    }
+    if !app.left.is_empty() {
+        result[LEFT_BEHIND] = json!(app.left);
+    }
     Ok(result)
 }
 

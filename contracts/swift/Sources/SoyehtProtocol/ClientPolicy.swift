@@ -156,6 +156,7 @@ public enum ClientPolicy {
     public static let uninstallFailedTitle = "Soyeht was not fully uninstalled"
     public static let uninstallStillOpen = "Soyeht was still open, so nothing was changed. Quit it and try again."
     public static let uninstallFailed = "Soyeht could not finish uninstalling. Open Soyeht and try again."
+    public static let uninstallLeftBehind = "Soyeht was uninstalled, but some of what it kept could not be removed:"
     public static let uninstallAppLeft = "Soyeht was uninstalled, but its app could not be removed. Remove it yourself."
     public static let pushNeedsYouTitle = "An agent needs you"
     public static let pushNeedsYouBody = "Open Soyeht to see what it asks."

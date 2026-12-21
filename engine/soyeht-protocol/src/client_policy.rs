@@ -157,6 +157,8 @@ pub const UNINSTALL_STILL_OPEN: &str =
     "Soyeht was still open, so nothing was changed. Quit it and try again.";
 pub const UNINSTALL_FAILED: &str =
     "Soyeht could not finish uninstalling. Open Soyeht and try again.";
+pub const UNINSTALL_LEFT_BEHIND: &str =
+    "Soyeht was uninstalled, but some of what it kept could not be removed:";
 pub const UNINSTALL_APP_LEFT: &str =
     "Soyeht was uninstalled, but its app could not be removed. Remove it yourself.";
 pub const PUSH_NEEDS_YOU_TITLE: &str = "An agent needs you";

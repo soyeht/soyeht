@@ -3,11 +3,13 @@
 //! nothing writes the data back while it is deleted. Nobody reads that program's output, so a
 //! failure is shown in a message of the system.
 
-use super::{Failure, Options, app, complete, notice};
+use super::{Failure, LEFT_BEHIND, Options, app, complete, notice};
 use crate::args::invalid;
 use serde_json::{Value, json};
 use soyeht_cli::Result;
-use soyeht_protocol::client_policy::{UNINSTALL_APP_LEFT, UNINSTALL_FAILED, UNINSTALL_STILL_OPEN};
+use soyeht_protocol::client_policy::{
+    UNINSTALL_APP_LEFT, UNINSTALL_FAILED, UNINSTALL_LEFT_BEHIND, UNINSTALL_STILL_OPEN,
+};
 use soyeht_service::{Commands, Layout, plan_removal};
 use std::{
     ffi::{OsStr, OsString},
@@ -79,7 +81,7 @@ pub(super) fn run(
     let Some(after) = options.after else {
         return Err(invalid("--after needs a process id"));
     };
-    let tell = |text| notice::tell(commands, layout.system, text);
+    let tell = |text: &str| notice::tell(commands, layout.system, text);
     match ended(after, APP_WAIT) {
         Ok(true) => {}
         Ok(false) => {
@@ -94,6 +96,11 @@ pub(super) fn run(
     let no_question = |_: &Layout| Err(invalid("A detached uninstall asks nothing"));
     match complete(layout, commands, options, place, executable, no_question) {
         Ok(value) => {
+            // The data is gone, and this names what stayed of it.
+            if let Some(left) = value[LEFT_BEHIND].as_array() {
+                let left: Vec<&str> = left.iter().filter_map(Value::as_str).collect();
+                tell(&format!("{UNINSTALL_LEFT_BEHIND} {}", left.join("; ")));
+            }
             // The log of a run that worked says nothing anyone needs.
             match fs::remove_file(log_file(after)) {
                 Ok(()) => {}

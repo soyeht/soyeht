@@ -30,7 +30,7 @@ fn on_a_mac_only_the_app_of_this_profile_around_the_program_is_moved_to_the_tras
     assert!(bundle.ends_with("Applications/Soyeht Next.app"));
     app.remove(&commands).unwrap();
     assert_eq!(
-        commands.calls.borrow().last().unwrap(),
+        commands.asked.borrow().last().unwrap(),
         &format!("/usr/bin/trash {}", bundle.display())
     );
 
@@ -68,7 +68,7 @@ fn an_app_of_another_bundle_identifier_and_the_legacy_app_are_never_touched() {
         ..Yes::default()
     };
     assert!(planned(&rig, &commands, &inside).is_err());
-    assert!(commands.calls.borrow().is_empty());
+    assert!(commands.asked.borrow().is_empty());
 }
 
 #[test]
@@ -84,7 +84,7 @@ fn on_linux_the_programs_the_appimage_copied_go_and_a_packages_files_stay() {
     app.remove(&commands).unwrap();
     assert!(!rig.root.join("base/soyeht-next-appimage").exists());
     assert!(packaged.is_file());
-    assert!(commands.calls.borrow().is_empty());
+    assert!(commands.asked.borrow().is_empty());
 }
 
 #[test]

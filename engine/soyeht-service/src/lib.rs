@@ -31,7 +31,7 @@ mod system;
 #[cfg(test)]
 mod testing;
 
-pub use app_data::remove_mac_app_data;
+pub use app_data::{MacAppData, remove_mac_app_data};
 pub use commands::{CommandOutput, Commands, Real};
 pub use data::{Removal, plan_removal};
 pub use definition::Definition;

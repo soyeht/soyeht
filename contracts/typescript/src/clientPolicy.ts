@@ -296,6 +296,7 @@ export const clientPolicy = {
     "uninstallFailedTitle": "Soyeht was not fully uninstalled",
     "uninstallStillOpen": "Soyeht was still open, so nothing was changed. Quit it and try again.",
     "uninstallFailed": "Soyeht could not finish uninstalling. Open Soyeht and try again.",
+    "uninstallLeftBehind": "Soyeht was uninstalled, but some of what it kept could not be removed:",
     "uninstallAppLeft": "Soyeht was uninstalled, but its app could not be removed. Remove it yourself.",
     "pushNeedsYouTitle": "An agent needs you",
     "pushNeedsYouBody": "Open Soyeht to see what it asks.",
