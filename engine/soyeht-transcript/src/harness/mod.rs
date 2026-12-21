@@ -23,6 +23,8 @@ use crate::{
 };
 use soyeht_protocol::PermissionOptionKind;
 use std::{
+    collections::BTreeMap,
+    ffi::OsString,
     io,
     path::{Path, PathBuf},
 };
@@ -119,9 +121,16 @@ pub struct Served {
 
 impl Served {
     /// The follower of the session `session`, run with `program`, the harness's own program as the
-    /// engine found it. A session id that could not stand in a request path has none.
-    pub fn listing(&self, program: PathBuf, session: &str) -> Option<Listing> {
-        is_session_id(session).then(|| Listing::new(program, session, self.args, self.decoder))
+    /// engine found it, and only `environment`. A session id that could not stand in a request path
+    /// has none.
+    pub fn listing(
+        &self,
+        program: PathBuf,
+        environment: BTreeMap<OsString, OsString>,
+        session: &str,
+    ) -> Option<Listing> {
+        is_session_id(session)
+            .then(|| Listing::new(program, environment, session, self.args, self.decoder))
     }
 }
 

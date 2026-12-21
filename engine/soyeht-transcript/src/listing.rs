@@ -1,7 +1,8 @@
 //! A conversation a harness keeps in a server, read as a listing of its newest messages.
 //!
 //! The harness's own program prints the listing (`soyeht_process::run`: a deadline and a byte
-//! budget, and never under the Core lock). Each step reads the newest messages again, so a message
+//! budget, and never under the Core lock), started with only the environment the follower was
+//! given. Each step reads the newest messages again, so a message
 //! that grew (a call that ended) is seen again; only a message that changed since the last step is
 //! decoded. The listing is the server's page: `{"data": [...]}`, the newest message first. A page
 //! too big for the byte budget is asked again for half as many messages, and the smaller number is
@@ -16,6 +17,7 @@ use soyeht_process::{Error, Limits, Output};
 use soyeht_protocol::limits::RENDERED_VIEW_READ_BYTES;
 use std::{
     collections::{BTreeMap, hash_map::DefaultHasher},
+    ffi::OsString,
     hash::{Hash, Hasher},
     io,
     path::PathBuf,
@@ -33,6 +35,8 @@ const DEADLINE: Duration = Duration::from_secs(8);
 /// thread that steps it and comes back, as a [`Tail`](crate::Tail) does.
 pub struct Listing {
     program: PathBuf,
+    /// The whole environment the program starts with.
+    environment: BTreeMap<OsString, OsString>,
     session: String,
     /// The program's arguments that print the newest `limit` messages of `session`.
     args: fn(session: &str, limit: usize) -> Vec<String>,
@@ -51,12 +55,14 @@ pub struct Listing {
 impl Listing {
     pub(crate) fn new(
         program: PathBuf,
+        environment: BTreeMap<OsString, OsString>,
         session: &str,
         args: fn(session: &str, limit: usize) -> Vec<String>,
         make: fn() -> Box<dyn Decoder>,
     ) -> Self {
         Self {
             program,
+            environment,
             session: session.to_owned(),
             args,
             limit: NEWEST_MESSAGES,
@@ -68,16 +74,19 @@ impl Listing {
         }
     }
 
-    /// Runs the command and decodes what changed. A program that is not there, and a session the
-    /// server does not know yet (HTTP 404), are `io::ErrorKind::NotFound`, as a record that is not
-    /// there is. A server that cannot answer now (HTTP 429 or 5xx, as while it starts) gives an
+    /// Runs the command and decodes what changed. A session the server does not know yet (HTTP
+    /// 404) is `io::ErrorKind::NotFound`, as a record that is not there is, and a program that is
+    /// not there is `io::ErrorKind::Unsupported`: nothing can read the conversation. A server that cannot answer now (HTTP 429 or 5xx, as while it starts) gives an
     /// empty step, so the view keeps what it held and the next tick asks again. Any other failure
     /// is the caller's to report.
     pub fn poll(&mut self) -> io::Result<Step> {
         let deadline = Instant::now() + DEADLINE;
         loop {
             let mut command = Command::new(&self.program);
-            command.args((self.args)(&self.session, self.limit));
+            command
+                .args((self.args)(&self.session, self.limit))
+                .env_clear()
+                .envs(&self.environment);
             let left = deadline.saturating_duration_since(Instant::now());
             let limits = Limits::new(left, RENDERED_VIEW_READ_BYTES);
             match soyeht_process::run(command, limits) {
@@ -95,6 +104,12 @@ impl Listing {
                 }
                 // The page is too big for the budget: ask for half as many messages, and keep that.
                 Err(Error::OutputTooLarge { .. }) if self.limit > 1 => self.limit /= 2,
+                Err(Error::Spawn { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::Unsupported,
+                        "the program that reads the conversation is not there",
+                    ));
+                }
                 Err(Error::Spawn { source, .. }) => return Err(source),
                 Err(other) => return Err(io::Error::other(other)),
             }

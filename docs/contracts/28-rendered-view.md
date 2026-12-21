@@ -70,7 +70,8 @@ five kinds:
 
 `state` of the page: `unbound` (the engine does not know which record is this pane's), `pending`
 (it knows the session and the harness has not written the record yet, or the record went away),
-`live`, `unreadable` (a folder of the harness or its record cannot be read). `pane.view.changed` carries `paneId`, `state`
+`live`, `unreadable` (a folder of the harness or its record cannot be read, or the program that
+lists a served conversation is gone or fails). `pane.view.changed` carries `paneId`, `state`
 and `lastSeq`, is not stored, and is sent when `state` or `lastSeq` changed; a client reads
 `pane.view.read` after its newest `seq` when it hears it. A client that draws a view reads at
 least once in `renderedViewWatchSec`, or the engine stops following (section 4).
@@ -114,7 +115,8 @@ wrong view is worse than none.
    process works on is taken, as a whole word that is a session id; the newest such line wins, and
    a new one binds at once, as in 2.
 4. Where a harness has a server that both the terminal and a second client talk to (OpenCode's API,
-   Codex's app server), the binding is that server's session id, by the same rule.
+   Codex's app server), the binding is that server's session id, by the same rule. OpenCode's is
+   the id of 1 (`--session ses_...`, which creates the session under it).
 
 A pane whose harness the engine does not know, or with no id of the first kind, is `unbound` and the
 engine looks for nothing.
@@ -123,18 +125,33 @@ engine looks for nothing.
 | --- | --- | --- | --- | --- |
 | Claude Code | `registry.claude-acp` | `~/.claude/projects/<folder>/<session>.jsonl` | the session id | done; binding: `--session-id` and a `SessionStart` hook given as `--settings` |
 | Codex | `registry.codex-acp` | `~/.codex/sessions/<year>/<month>/<day>/rollout-<time>-<thread>.jsonl` | the thread id | done; binding: a `SessionStart` hook given as `-c hooks.SessionStart=...` for the launch (Codex asks the person once to trust it) |
-| Antigravity | `registry.antigravity-acp` | `~/.gemini/antigravity-cli/brain/<conversation>/.system_generated/logs/transcript.jsonl` | the conversation id | next; binding: the log of the process (3) |
-| Cursor Agent | `registry.cursor` | a line file per chat in the harness's own folder of the working directory | the chat id | next; binding: a `sessionStart` hook of a plugin given as `--plugin-dir` for the launch |
-| Gemini CLI | `registry.gemini` | `~/.gemini/tmp/<project>/chats/session-*.jsonl` | the session id | next; binding: a `SessionStart` hook in a system-defaults file named by `GEMINI_CLI_SYSTEM_DEFAULTS_PATH` (the lowest-precedence scope; a machine with its own is left unbound) |
-| OpenCode | `registry.opencode` | the server's API and its database, not a line file | the server's session id | reader done; binding: Soyeht chooses the id (`--session ses_...`) |
+| Antigravity | `registry.antigravity-acp` | `~/.gemini/antigravity-cli/brain/<conversation>/.system_generated/logs/transcript.jsonl` | the conversation id | done; binding: the log of the process (3) |
+| Cursor Agent | `registry.cursor` | a line file per chat in the harness's own folder of the working directory | the chat id | done; binding: a `sessionStart` hook of a plugin given as `--plugin-dir` for the launch |
+| Gemini CLI | `registry.gemini` | `~/.gemini/tmp/<project>/chats/session-*.jsonl` | the session id | done; binding: a `SessionStart` hook in a system-defaults file named by `GEMINI_CLI_SYSTEM_DEFAULTS_PATH` (the lowest-precedence scope; a machine with its own is left unbound) |
+| OpenCode | `registry.opencode` | the server's API and its database, not a line file | the server's session id | done; binding: `--session ses_...`, listed by the program of the pane |
 
-A harness read through its own program (OpenCode) has a caution for the binding that follows.
-`opencode api` talks to the person's background service and starts it when it is not running, so
-the engine must stop following the moment the pane's harness process is gone (a view no client
-reads, or a pane whose harness has ended, must not keep the service alive or start it again), and
-it must run the absolute path of the program it launched in the pane, never a name looked up on
-the `PATH`. A server that answers `404` has no such session yet (the view is `pending`), and one
-that answers `429` or `5xx` (it is starting) is asked again at the next tick.
+A harness read through its own program (OpenCode) is listed with
+`opencode api GET /api/session/<id>/message?limit=N&order=desc`, under these rules:
+
+- **The program of the pane.** The engine runs the absolute path it launched in the pane, never a
+  name looked up on the `PATH`, with the environment a pane's process gets (the names the
+  supervisor passes on, and the login shell's `PATH`), so that it reaches the same service as the
+  pane's harness.
+- **Only while the process runs.** `opencode api` talks to the person's background service and
+  starts it when it is not running. It runs only while a client reads, the engine has its
+  supervisor and the pane's process is alive: a pane whose harness ended is never listed, so a
+  look cannot keep the service alive or start it again. The items read stay while a client reads;
+  once the engine lets the view go it cannot read it again, and it is `pending`.
+- **Cadence.** A look is a process, so it starts at twice `renderedViewPollMs` and backs off to
+  `renderedViewIdlePollMs`. A failing program is also run less and less often, up to
+  `renderedViewWatchSec`, and logged once per kind of failure.
+- **Answers.** A server that answers `404` has no such session yet (the view is `pending`). One
+  that answers `429` or `5xx` (it is starting) is asked again at the next tick. A program that is
+  not there any more, one too old to have the command, or any other failure makes the view
+  `unreadable`.
+- **What it does not follow.** OpenCode has no hook, so a session the person starts or picks inside
+  the pane is not followed: the view stays on the session the pane was started with. Its questions
+  are not messages of the listing and are not shown (section 7).
 
 The ids are the harness registry's own. A harness that is added
 follows `engine/soyeht-transcript/src/harness/mod.rs`: one file, one line in the list, fixtures.
@@ -149,8 +166,8 @@ a `tool_call` that stays `in_progress`, whether or not a question about it is sh
 
 - **Off the Core lock** (ADR 0079). Looking for the record and reading its new bytes is work the
   engine copies the inputs of, does with no lock, and applies under it. A request for a pane runs
-  such a step when the last one is older than `renderedViewPollMs`, and answers after it. While a
-  client reads, the tick runs the step on that interval and sends `pane.view.changed`. A record
+  such a step when the last one is older than `renderedViewPollMs` (twice that for a served
+  conversation, section 3), and answers after it. While a client reads, the tick runs the step on that interval and sends `pane.view.changed`. A record
   nobody has read for `renderedViewWatchSec` is not followed, and an idle pane costs nothing.
 - **Bounded.** The first step reads the newest `renderedViewReadBytes` of the record, not its start
   (a record can be hundreds of megabytes); each step reads at most that, and a step that stopped at
@@ -309,6 +326,11 @@ a `permission_request` item, and the phone answers it.
 - The engine: a pane with no id of Soyeht's is `unbound` whatever files exist, the record is found
   and followed, a client that stops reading stops the following, the clients are told when the view
   changes, and the same through a running engine (`tests/runtime/rendered_view.rs`).
+- A served harness: its fixtures give what they say and only what changed is decoded
+  (`soyeht-transcript`, `tests/served.rs`); the engine runs the program of the pane with only the
+  environment it is given, never after the process ended or with no supervisor, backs off from a
+  failing one, and through a running engine with a script in the harness's place follows the
+  session until the process ends (`tests/runtime/rendered_view_served.rs`).
 - The question: the hook's events become the item with the answers of that harness's dialog
   (Claude Code and Codex, from payloads the programs sent), an unknown tool gets none, an answer
   types its keys once and only while the question is held, any input or a settling hook ends it,

@@ -81,6 +81,7 @@ mod pane_size;
 mod permissions_and_queue;
 mod rendered_view;
 mod rendered_view_questions;
+mod rendered_view_served;
 mod report_problem;
 mod task_attempts;
 mod task_dispatch;

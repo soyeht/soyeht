@@ -12,7 +12,7 @@
 //! (`soyeht-transcript`). The path the harness reports is never read: when the engine finds the
 //! record, it only checks that it is the same file, and the view is `unreadable` when it is not.
 
-use super::Binding;
+use super::{Binding, source::Record};
 use crate::{
     core::Core,
     errors::{self, Result},
@@ -177,7 +177,7 @@ fn set(core: &mut Core, bound: Bound) -> Result<()> {
 pub(super) fn told(core: &Core, pane_id: &str) -> Option<Binding> {
     let bound = core.rendered_views().bound.get(pane_id)?;
     current(core, bound).then(|| Binding {
-        harness: bound.harness,
+        source: Record::File(bound.harness),
         session: bound.session.clone(),
         reported: bound.reported.clone(),
     })

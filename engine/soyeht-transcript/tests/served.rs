@@ -12,6 +12,8 @@ use serde_json::{Value, json};
 use soyeht_protocol::{RenderedItemKind, ToolStatus};
 use soyeht_transcript::{Listing, SERVED, View, served};
 use std::{
+    collections::BTreeMap,
+    ffi::OsString,
     fs,
     path::{Path, PathBuf},
 };
@@ -21,8 +23,16 @@ const SESSION: &str = "ses_0190aaaabbbbccccddddeeeeff";
 fn listing(program: &str) -> Listing {
     served("registry.opencode")
         .unwrap()
-        .listing(PathBuf::from(program), SESSION)
+        .listing(PathBuf::from(program), search_path(), SESSION)
         .unwrap()
+}
+
+/// The environment the listing's program starts with here: only the search path its script needs.
+fn search_path() -> BTreeMap<OsString, OsString> {
+    std::env::var_os("PATH")
+        .map(|path| ("PATH".into(), path))
+        .into_iter()
+        .collect()
 }
 
 /// A page of the server: the messages given oldest first, listed newest first.
@@ -88,7 +98,9 @@ fn the_fixtures_of_every_served_harness_give_what_they_say() {
             harness.slug
         );
         for body in bodies {
-            let mut source = harness.listing(PathBuf::from("unused"), SESSION).unwrap();
+            let mut source = harness
+                .listing(PathBuf::from("unused"), BTreeMap::new(), SESSION)
+                .unwrap();
             let step = source.read(&fs::read(&body).unwrap());
             assert!(!step.reset && !step.more);
             let mut view = View::default();
@@ -236,7 +248,8 @@ fn what_is_not_a_listing_is_counted_once_until_a_listing_comes() {
 fn a_session_id_that_could_name_a_path_has_no_listing() {
     let opencode = served("registry.opencode").unwrap();
     for bad in ["", "../etc", "ses/1", "ses 1", "ses?limit=9"] {
-        assert!(opencode.listing(PathBuf::from("unused"), bad).is_none());
+        let listing = opencode.listing(PathBuf::from("unused"), BTreeMap::new(), bad);
+        assert!(listing.is_none());
     }
 }
 
@@ -277,11 +290,12 @@ fn poll_runs_the_program_and_reads_its_output() {
         format!("api GET /api/session/{SESSION}/message?limit=30&order=desc")
     );
 
-    // A program that is not there is not an error to report, it is a record that is not there.
+    // A program that is not there cannot read anything, which is not the same as a session that
+    // is not there yet.
     let missing = listing(folder.join("absent").to_str().unwrap())
         .poll()
         .unwrap_err();
-    assert_eq!(missing.kind(), std::io::ErrorKind::NotFound);
+    assert_eq!(missing.kind(), std::io::ErrorKind::Unsupported);
     // A program that fails is one the caller reports.
     let (_, failing) = fake_program("exit 3");
     assert!(listing(failing.to_str().unwrap()).poll().is_err());
@@ -308,6 +322,26 @@ fn a_page_too_big_is_asked_again_for_half_as_many_messages_and_the_smaller_numbe
             .unwrap()
             .contains("limit=7&")
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn the_program_starts_with_the_environment_it_is_given_and_nothing_else() {
+    let (folder, program) = fake_program(
+        "printf '%s|%s' \"$ONLY\" \"$CARGO_MANIFEST_DIR\" > \"$(dirname \"$0\")/environment\"; \
+         cat \"$(dirname \"$0\")/page.json\"",
+    );
+    let mut environment = search_path();
+    environment.insert("ONLY".into(), "this".into());
+    let mut source = served("registry.opencode")
+        .unwrap()
+        .listing(program, environment, SESSION)
+        .unwrap();
+    source.poll().unwrap();
+    // The variable this test's own process has is not handed on.
+    assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some());
+    let seen = fs::read_to_string(folder.join("environment")).unwrap();
+    assert_eq!(seen, "this|");
 }
 
 #[cfg(unix)]
