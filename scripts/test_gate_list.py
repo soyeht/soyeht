@@ -360,6 +360,9 @@ class StepListTests(unittest.TestCase):
         script = (ROOT / "scripts/e2e_swift_client.py").read_text()
         for name in ("nativeClientReconnectsAndDrivesItsOwnShellAndEditor",
                      "phonePairsByConsentReadsFreshStateAndLosesRevokedAccess",
+                     "macAndPhoneMirrorEachOtherLiveWhileBothAreSubscribed",
+                     "reconnectedPhoneGetsTheCurrentScreenAndKeepsTyping",
+                     "phoneKeysEditAndInterruptTheShellLikeTheMacKeyboard",
                      "manyLongTerminalsConnectOnceAndKeepTheirHistory"):
             self.assertIn(name, script)
             self.assertIn(name, e2e_swift_client.TEST_NAMES)
