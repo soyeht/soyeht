@@ -21,9 +21,18 @@ pub(crate) struct TerminalHarnessSession {
     pub(crate) spawn: Spawn,
     pub(crate) harness: HarnessIdentity,
     pub(crate) hook_binding: Binding,
+    /// The id Soyeht gave the harness's session when it started it (`--session-id`), by which the
+    /// harness names its record (contract 28). Empty for a session stored before there was one.
+    #[serde(default)]
+    session_id: String,
 }
 
 impl TerminalHarnessSession {
+    /// The session id of the harness's record, when Soyeht chose one.
+    pub(crate) fn record_session(&self) -> Option<&str> {
+        Some(self.session_id.as_str()).filter(|id| !id.is_empty())
+    }
+
     pub(crate) fn prepare(
         data_directory: &Path,
         harness_id: &str,
@@ -63,6 +72,7 @@ impl TerminalHarnessSession {
         rows: u16,
     ) -> Result<(Self, String)> {
         let hook_binding = Binding::generate()?;
+        let session_id = uuid::Uuid::new_v4().to_string();
         let settings = terminal_hook_settings(data_directory, &hook_binding)?;
         let settings = serde_json::to_string(&settings)
             .map_err(|_| errors::internal("Terminal hook settings could not be encoded"))?;
@@ -79,16 +89,45 @@ impl TerminalHarnessSession {
                     generation,
                     kind: ProcessKind::Pty,
                     cwd,
-                    argv: vec![command, "--settings".into(), settings],
+                    argv: vec![
+                        command,
+                        "--settings".into(),
+                        settings,
+                        "--session-id".into(),
+                        session_id.clone(),
+                    ],
                     env: Default::default(),
                     cols,
                     rows,
                 },
                 harness,
                 hook_binding,
+                session_id,
             },
             launch.name,
         ))
+    }
+
+    /// A session for a pane of a test, started with `session_id` as Soyeht's choice of the harness's
+    /// session (contract 28).
+    #[cfg(test)]
+    pub(crate) fn for_test(pane_instance: &str, generation: u32, session_id: &str) -> Self {
+        Self {
+            launch_type: LAUNCH_TYPE.into(),
+            spawn: Spawn {
+                instance_key: pane_instance.into(),
+                generation,
+                kind: ProcessKind::Pty,
+                cwd: "/".into(),
+                argv: vec!["claude".into()],
+                env: Default::default(),
+                cols: 80,
+                rows: 24,
+            },
+            harness: HarnessIdentity::known(CLAUDE_HARNESS_ID, None).unwrap(),
+            hook_binding: Binding::generate().unwrap(),
+            session_id: session_id.into(),
+        }
     }
 
     pub(crate) fn decode(value: serde_json::Value) -> Result<Option<Self>> {
@@ -151,6 +190,13 @@ mod tests {
         assert_eq!(name, "Claude Agent");
         assert_eq!(session.spawn.argv[0], "/test/bin/claude");
         assert_eq!(session.spawn.argv[1], "--settings");
+        // The session id is Soyeht's, so the record the harness writes is found by it.
+        assert_eq!(session.spawn.argv[3], "--session-id");
+        assert_eq!(
+            session.record_session(),
+            Some(session.spawn.argv[4].as_str())
+        );
+        assert_eq!(session.spawn.argv.len(), 5);
         let settings: Value = serde_json::from_str(&session.spawn.argv[2]).unwrap();
         let handler = &settings["hooks"]["PermissionRequest"][0]["hooks"][0];
         assert_eq!(handler["args"][0], "--data-dir");
