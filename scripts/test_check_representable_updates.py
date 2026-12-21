@@ -132,6 +132,90 @@ class RepresentableUpdateTests(unittest.TestCase):
         source = "struct Panel: View {\n  let controller: Hover\n  func prepare() { controller.register(1, for: \"a\") }\n}\n"
         self.assertEqual(violations({"Hover.swift": CONTROLLER, "Panel.swift": source}), [])
 
+COORDINATED = """
+struct Panel: NSViewRepresentable {
+  let controller: Hover
+  func makeCoordinator() -> Host { Host(controller: controller) }
+  func makeNSView(context: Context) -> NSView { NSView() }
+  func updateNSView(_ view: NSView, context: Context) {
+    context.coordinator.parent = self
+    %s
+  }
+  final class Host {
+    var parent: Panel?
+    let controller: Hover
+    init(controller: Hover) { self.controller = controller }
+    func apply() { controller.register(1, for: "a") }
+    func relay() { parent?.controller.register(1, for: "a") }
+    func later() { Task { controller.register(1, for: "a") } }
+  }
+}
+"""
+
+
+def coordinated(update: str) -> list[str]:
+    return violations({"Hover.swift": CONTROLLER, "Panel.swift": COORDINATED % update})
+
+
+class CoordinatorTests(unittest.TestCase):
+    def test_follows_a_call_to_the_coordinator(self) -> None:
+        found = coordinated("context.coordinator.apply()")
+        self.assertEqual(len(found), 1)
+        self.assertIn("Panel.updateNSView (in Panel.Host.apply)", found[0])
+
+    def test_follows_the_observable_a_coordinator_holds(self) -> None:
+        found = coordinated("context.coordinator.controller.register(1, for: \"a\")")
+        self.assertEqual(len(found), 1)
+        self.assertIn("Hover.register writes `views`", found[0])
+
+    def test_follows_the_representable_back_through_parent(self) -> None:
+        self.assertEqual(len(coordinated("context.coordinator.relay()")), 1)
+
+    def test_accepts_a_coordinator_that_defers_the_write(self) -> None:
+        self.assertEqual(coordinated("context.coordinator.later()"), [])
+        self.assertEqual(coordinated("context.coordinator.parent = self"), [])
+
+    def test_uses_the_nested_coordinator_by_default(self) -> None:
+        source = COORDINATED.replace("-> Host", "-> Coordinator").replace("Host", "Coordinator")
+        found = violations(
+            {"Hover.swift": CONTROLLER, "Panel.swift": source % "context.coordinator.apply()"}
+        )
+        self.assertEqual(len(found), 1)
+
+
+class ReadingTests(unittest.TestCase):
+    def test_a_condition_broken_before_an_operator_is_not_a_closure(self) -> None:
+        found = check("if view.isHidden\n      && view.alphaValue > 0 {\n  controller.register(1, for: \"a\")\n    }")
+        self.assertEqual(len(found), 1)
+
+    def test_a_closure_kept_in_a_constant_still_runs_later(self) -> None:
+        self.assertEqual(check("let task = Task { controller.register(1, for: \"a\") }"), [])
+        self.assertEqual(len(check("let all = [1].map { controller.register($0, for: \"a\") }")), 1)
+
+    def test_a_local_that_hides_a_property_is_not_a_write(self) -> None:
+        shadowed = CONTROLLER.replace(
+            "  func register(",
+            "  func peek(_ other: Int?) {\n    guard let state = other else { return }\n    let views = state\n"
+            "    print(views)\n  }\n  func register(",
+        )
+        self.assertEqual(len(check("controller.register(1, for: \"a\")", shadowed)), 1)
+        self.assertEqual(check("controller.peek(1)", shadowed), [])
+
+    def test_follows_a_chain_broken_over_lines(self) -> None:
+        self.assertEqual(len(check("controller\n      .register(1, for: \"a\")")), 1)
+
+    def test_reads_an_environment_attribute_on_its_own_line(self) -> None:
+        source = READER.replace("let controller: Hover", "@Environment(Hover.self)\n  var hover").replace(
+            "%s", "hover.register(1, for: \"a\")"
+        )
+        self.assertEqual(len(violations({"Hover.swift": CONTROLLER, "Reader.swift": source})), 1)
+
+    def test_checks_size_that_fits_and_make_coordinator(self) -> None:
+        for entry in ("func sizeThatFits() { controller.register(1, for: \"a\") }",
+                      "func makeCoordinator() -> Int { controller.register(1, for: \"a\"); return 1 }"):
+            source = READER.replace("%s", "").replace("func makeNSView", entry + "\n  func makeNSView")
+            self.assertEqual(len(violations({"Hover.swift": CONTROLLER, "Reader.swift": source})), 1, entry)
+
 
 if __name__ == "__main__":
     unittest.main()
