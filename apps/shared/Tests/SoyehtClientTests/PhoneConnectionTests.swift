@@ -273,11 +273,15 @@
       String(decoding: screen, as: UTF8.self).contains("PHONE_WRITER_OK")
     }
     let shell = try #require(reader.selectedPane?.paneId)
-    // A message of the conversation is pasted and entered into the same terminal.
-    #expect(reader.sendRenderedMessage("printf 'PHONE_MESSAGE_%s\\n' OK", to: shell))
-    try await phoneWait("the phone's message was not typed") {
+    // A shell has no live session, so the conversation types nothing into it: its Enter would run
+    // the message as a command. The terminal face is how a phone types there.
+    #expect(!reader.sendRenderedMessage("printf 'PHONE_REFUSED_%s\\n' RAN", to: shell))
+    #expect(reader.renderedInputBlock(shell) == .notLive)
+    reader.input(Data("printf 'PHONE_MESSAGE_%s\\n' OK\r".utf8), paneId: shell)
+    try await phoneWait("the phone's keys were not typed") {
       String(decoding: screen, as: UTF8.self).contains("PHONE_MESSAGE_OK")
     }
+    #expect(!String(decoding: screen, as: UTF8.self).contains("PHONE_REFUSED_RAN"))
     try await exerciseSizeClaim(local: local, reader: reader, paneId: shell)
     try await exerciseAgentPane(local: local, reader: reader, data: fixture.data)
     try await reconnectAndRevoke(

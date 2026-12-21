@@ -35,19 +35,25 @@ public final class PaneSizeClaims: ClientReplica {
   @ObservationIgnored private var tasks: [String: (id: UInt64, task: Task<Void, Never>)] = [:]
   @ObservationIgnored private var started: UInt64 = 0
   /// Lets a rotation or a keyboard settle before the pane is asked; a test sets it to zero.
-  @ObservationIgnored var settleDelay: Duration = .milliseconds(100)
+  @ObservationIgnored var settleDelay: Duration = .milliseconds(ClientPolicy.terminalSizeSettleMs)
+  /// The first wait before a release that failed is asked again; it doubles up to the reconnect
+  /// ceiling.
+  @ObservationIgnored var releaseRetryDelay: Duration = .milliseconds(ClientPolicy.reconnectDelayMs)
+  @ObservationIgnored private var retries: [String: (delay: Duration, task: Task<Void, Never>)] = [:]
 
   init(control: any PaneSizeControl) {
     self.control = control
   }
 
-  /// Nothing waits to be asked of the engine.
+  /// Nothing is being asked of the engine now.
   var isIdle: Bool { tasks.isEmpty }
 
   // MARK: What the screen says
 
   /// A view shows the terminal of `paneId`.
   public func hold(_ paneId: String, owner: AnyObject) {
+    // A release that failed may or may not have gone through: what is wanted now is claimed anew.
+    if stopRetrying(paneId) { claimed.removeValue(forKey: paneId) }
     owners[paneId, default: []].insert(ObjectIdentifier(owner))
     settle(paneId)
   }
@@ -73,8 +79,16 @@ public final class PaneSizeClaims: ClientReplica {
     settle(paneId)
   }
 
+  /// The engine told the pane again: a size another device no longer holds is not busy. It is not
+  /// asked for by itself, only at the person's next act.
+  func holderChanged(_ paneId: String) {
+    guard busy.contains(paneId), control?.paneSizeHeldElsewhere(paneId) == false else { return }
+    busy.remove(paneId)
+  }
+
   /// The pane closed: the engine holds no one's size of it.
   func forget(_ paneId: String) {
+    stopRetrying(paneId)
     tasks.removeValue(forKey: paneId)?.task.cancel()
     owners.removeValue(forKey: paneId)
     screens.removeValue(forKey: paneId)
@@ -93,6 +107,7 @@ public final class PaneSizeClaims: ClientReplica {
     for running in tasks.values { running.task.cancel() }
     tasks.removeAll()
     claimed.removeAll()
+    for paneId in Array(retries.keys) { stopRetrying(paneId) }
   }
 
   func reset() { busy.removeAll() }
@@ -140,17 +155,47 @@ public final class PaneSizeClaims: ClientReplica {
           return
         }
       } else {
-        guard claimed.removeValue(forKey: paneId) != nil,
-          !control.paneSizeHeldElsewhere(paneId)
-        else { return }
-        do { try await control.releasePaneSize(paneId) } catch {
-          if !Task.isCancelled {
-            ClientDiagnostics.reportOnce("pane_size_release_failed", key: paneId, error: error)
-          }
+        guard claimed[paneId] != nil else { return }
+        if control.paneSizeHeldElsewhere(paneId) {
+          claimed.removeValue(forKey: paneId)
           return
+        }
+        do {
+          try await control.releasePaneSize(paneId)
+          claimed.removeValue(forKey: paneId)
+          stopRetrying(paneId)
+        } catch {
+          if Task.isCancelled { return }
+          ClientDiagnostics.reportOnce("pane_size_release_failed", key: paneId, error: error)
+          // A view that came back meanwhile claims anew; else the release is asked again later.
+          if wanted(paneId) != nil {
+            claimed.removeValue(forKey: paneId)
+          } else {
+            retryRelease(paneId)
+            return
+          }
         }
       }
     }
+  }
+
+  private func retryRelease(_ paneId: String) {
+    let delay = retries.removeValue(forKey: paneId)?.delay ?? releaseRetryDelay
+    let ceiling = Duration.milliseconds(ClientPolicy.reconnectCeilingMs)
+    let task = Task { [weak self] in
+      // A sleep throws only when the retry is cancelled.
+      do { try await Task.sleep(for: delay) } catch { return }
+      self?.settle(paneId)
+    }
+    retries[paneId] = (min(delay * 2, ceiling), task)
+  }
+
+  /// True when a release was waiting to be asked again.
+  @discardableResult
+  private func stopRetrying(_ paneId: String) -> Bool {
+    guard let retry = retries.removeValue(forKey: paneId) else { return false }
+    retry.task.cancel()
+    return true
   }
 }
 

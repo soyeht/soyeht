@@ -27,6 +27,7 @@ extension EngineClient {
   @discardableResult func upsertPane(_ pane: Pane) -> Bool {
     guard !closedPaneIds.contains(pane.paneId) else { return false }
     paneStore.upsert(pane)
+    paneSizes.holderChanged(pane.paneId)
     return true
   }
 

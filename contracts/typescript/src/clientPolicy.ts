@@ -24,6 +24,7 @@ export const clientPolicy = {
   },
   "terminal": {
     "inputChunkBytes": 16384,
+    "sizeSettleMs": 100,
     "inputQueueBytes": 1048576,
     "inputRetryDelayMs": 50,
     "inputRetryCeilingMs": 400,
@@ -444,6 +445,10 @@ export const clientPolicy = {
     "moveWarningBranchInUse": "Arrived on the branch {branch} because {original} is in use here.",
     "moveWarningLfsPointers": "Some files are Git LFS pointers. Run git lfs pull here to fetch them."
   },
+  "renderedDialogHarnesses": [
+    "registry.claude-acp",
+    "registry.codex-acp"
+  ],
   "inlineImageTypes": [
     "image/png",
     "image/jpeg",

@@ -22,21 +22,33 @@ extension EngineClient {
     _ = renderedViews.detach(owner, paneId: paneId)
   }
 
+  /// Why the conversation of `paneId` does not type `message` into it now; `nil` when it does.
+  public func renderedInputBlock(_ paneId: String, message: String = "") -> RenderedInputBlock? {
+    if let block = RenderedInputPolicy.block(
+      connected: connected, pane: pane(paneId), view: renderedViews.view(of: paneId),
+      current: renderedViews.isCurrent(paneId))
+    {
+      return block
+    }
+    return RenderedInput.isTooLong(message) ? .tooLong : nil
+  }
+
   /// Types a message into the pane as a harness reads it (contract 28, section 5): a bracketed
   /// paste and Enter, on the terminal's own input path. False, with nothing typed, for an empty
-  /// message, a pane that has ended or one whose harness waits on a question: its dialog would take
-  /// the keys of the message as its answer.
+  /// message and for whatever `renderedInputBlock` names.
   @discardableResult
   public func sendRenderedMessage(_ text: String, to paneId: String) -> Bool {
-    guard pane(paneId)?.state != .dead, renderedViews.view(of: paneId).waitingQuestion == nil,
+    guard renderedInputBlock(paneId, message: text) == nil,
       let bytes = RenderedInput.message(text)
     else { return false }
     return type(bytes, into: paneId)
   }
 
-  /// The harness's own interrupt.
-  public func interruptRenderedTurn(_ paneId: String) {
-    type(Data(ClientPolicy.renderedInputInterrupt.utf8), into: paneId)
+  /// The harness's own interrupt, under the same rule as a message.
+  @discardableResult
+  public func interruptRenderedTurn(_ paneId: String) -> Bool {
+    guard renderedInputBlock(paneId) == nil else { return false }
+    return type(Data(ClientPolicy.renderedInputInterrupt.utf8), into: paneId)
   }
 
   /// Answers the harness's question with the option the person chose (contract 28, section 7). The
@@ -130,25 +142,5 @@ extension EngineClient {
       case .done, .dropped: return
       }
     }
-  }
-}
-
-/// The bytes a message is typed as (contract 28, section 5).
-enum RenderedInput {
-  /// `nil` for a message of nothing but blanks. The control characters a person cannot see are
-  /// left out, so no text ends the paste early or types a key of its own; line breaks and tabs stay.
-  static func message(_ text: String) -> Data? {
-    let lines = text.replacingOccurrences(of: "\r\n", with: "\n")
-      .replacingOccurrences(of: "\r", with: "\n")
-    var clean = String.UnicodeScalarView()
-    clean.append(
-      contentsOf: lines.unicodeScalars.filter {
-        $0.properties.generalCategory != .control || $0 == "\n" || $0 == "\t"
-      })
-    let message = String(clean).trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !message.isEmpty else { return nil }
-    return Data(
-      (ClientPolicy.renderedInputPasteStart + message + ClientPolicy.renderedInputPasteEnd
-        + ClientPolicy.renderedInputSubmit).utf8)
   }
 }

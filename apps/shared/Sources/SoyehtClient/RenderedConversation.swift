@@ -4,7 +4,7 @@ import SoyehtProtocol
 /// What a row of a terminal pane's rendered view is (contract 28, section 2). A message and a tool
 /// call are the rows the agent conversation already draws (`TranscriptMessage`), so a phone has one
 /// chat renderer; a question and the end of a turn are the view's own.
-enum RenderedRow: Identifiable {
+enum RenderedRow: Identifiable, Sendable {
   /// `truncated` says the engine cut the text: the terminal has all of it.
   case message(TranscriptMessage, revision: UInt64, truncated: Bool)
   case question(RenderedQuestion)
@@ -64,7 +64,7 @@ enum RenderedRow: Identifiable {
 /// A harness's question about a tool (contract 28, section 7). Its `options` are what a person may
 /// answer here, and there are none when the person has to read it in the terminal (the engine did
 /// not show the whole line) or when it is over.
-struct RenderedQuestion: Equatable {
+struct RenderedQuestion: Equatable, Sendable {
   let itemId: String
   /// The harness's name of the tool.
   let tool: String
@@ -92,15 +92,14 @@ struct RenderedQuestion: Equatable {
 }
 
 extension RenderedView {
-  /// The rows to draw, oldest first.
-  var rows: [RenderedRow] { items.compactMap(RenderedRow.init) }
-
-  /// The question the harness waits on now.
-  var waitingQuestion: RenderedQuestion? {
-    for item in items.reversed() where item.kind == .permission_request {
-      if let question = RenderedQuestion(item), question.waiting { return question }
+  /// Works out the rows and the waiting question of the items held, once per page: a screen asks
+  /// for them at every keystroke, and a view holds up to the window of items.
+  mutating func drawRows() {
+    rows = items.compactMap(RenderedRow.init)
+    waitingQuestion = nil
+    for case .question(let question) in rows.reversed() where question.waiting {
+      waitingQuestion = question
+      return
     }
-    return nil
   }
-
 }
