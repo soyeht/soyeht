@@ -13,6 +13,8 @@ public struct RemoteMachineState: Sendable, Equatable {
   /// The paired engine refused the signed `hello` as `unauthorized`: this computer's device is no
   /// longer on its list.
   var deviceRevoked = false
+  /// A dial or a connection has ended: until then the client is still making its first one.
+  var hasEnded = false
   /// The account the engine runs under, as the engine named it in `welcome`.
   public internal(set) var user: String?
   /// The system the engine said it runs on in `welcome`; `nil` while it has not said.

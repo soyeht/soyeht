@@ -165,10 +165,10 @@
       let handle = try registry.add(name: "A", target: "a")
       registry.stop()
       let client = EngineClient(socket: "")
-      #expect(!client.hasEnded)
+      #expect(!client.remote.hasEnded)
       // The state is what the client did, not what its text reads.
       handle.client.connectionText = ActiveProfile.values.connectingText
-      #expect(handle.client.hasEnded && handle.status.state == .notReachable)
+      #expect(handle.client.remote.hasEnded && handle.status.state == .notReachable)
     }
 
     @Test func eachMachineReconnectsOnItsOwnAndTheOthersAreLeftAlone() async throws {

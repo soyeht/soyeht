@@ -50,7 +50,7 @@ extension MachineHandle {
     if client.connected {
       return MachineStatus(state: .connected, text: displayName, command: nil)
     }
-    if !client.hasEnded {
+    if !client.remote.hasEnded {
       return MachineStatus(
         state: .connecting, text: ActiveProfile.values.connectingText, command: nil)
     }

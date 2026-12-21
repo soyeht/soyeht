@@ -75,8 +75,6 @@ public final class EngineClient {
   /// `nil` while it is connected, connecting, or dialled again by a timer.
   public internal(set) var routeProblem: ClientFailure?
   public internal(set) var connectionText = ActiveProfile.values.connectingText
-  /// A dial or a connection has ended: until then the client is still making its first one.
-  public private(set) var hasEnded = false
   public var problem: String?
   /// How many failures of loads nobody asked for were only logged (`settleUnrequested`).
   @ObservationIgnored var quietFailures = 0
@@ -235,7 +233,7 @@ public final class EngineClient {
     disconnect()
   }
   func disconnect() {
-    (connected, engineCapabilities, hasEnded) = (false, [], true)
+    (connected, engineCapabilities, remote.hasEnded) = (false, [], true)
     resetAgentSession()
     for task in editorWriteTasks.values { task.cancel() }
     editorWriteTasks.removeAll()
