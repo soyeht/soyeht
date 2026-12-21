@@ -207,10 +207,6 @@ private func subagentRow(_ paneId: String, status: SubagentStatus) throws -> Jso
   return (client, viewer)
 }
 
-@MainActor private func settle(_ done: @MainActor () -> Bool) async {
-  for _ in 0..<2000 where !done() { await Task.yield() }
-}
-
 @MainActor @Test func aLongRunInAHiddenPaneLeavesNoHoleWhenItIsShown() async throws {
   let (client, viewer) = shownPane("h")
   for index in 1...50 { try client.applyAgentEvent(.paneUpdate, update("h", index)) }
