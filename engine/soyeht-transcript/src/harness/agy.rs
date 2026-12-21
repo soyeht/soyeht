@@ -10,7 +10,7 @@
 //! (whatever its type), with an `exit_code` for a command. The record carries no question about a
 //! call: it comes from the harness's hook (contract 28, section 3).
 
-use super::Harness;
+use super::{Dialog, Harness};
 use crate::{
     draft::{Decoder, Draft},
     locate::in_session_folder,
@@ -28,6 +28,7 @@ pub(super) const HARNESS: Harness = Harness {
     slug: "agy",
     locate: find,
     decoder: || Box::<Agy>::default(),
+    dialog: Dialog::UNSEEN,
 };
 
 /// The folders of `~/.gemini` that hold the conversations of the command line, newest product

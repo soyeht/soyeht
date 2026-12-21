@@ -48,8 +48,8 @@ pub(super) fn address_of(window: &Value) -> String {
         .to_owned()
 }
 
-struct Window {
-    local: Client,
+pub(super) struct Window {
+    pub(super) local: Client,
     address: String,
     code: String,
 }
@@ -74,15 +74,15 @@ pub(super) fn begin(phone: &mut Phone, code: &str, key: &SigningKey, idempotency
     )
 }
 
-struct Paired {
+pub(super) struct Paired {
     address: String,
     key: SigningKey,
     token: String,
-    device: String,
-    window: Window,
+    pub(super) device: String,
+    pub(super) window: Window,
 }
 
-fn pair_device(rig: &Rig, seed: u8) -> Paired {
+pub(super) fn pair_device(rig: &Rig, seed: u8) -> Paired {
     let mut window = open_window(rig);
     let key = SigningKey::from_bytes(&[seed; 32]);
     let mut phone = Phone::connect(&window.address);
@@ -116,7 +116,7 @@ fn device_hello(token: &str, proof: &str, client_nonce: [u8; 32]) -> Value {
 }
 
 /// A connection of the paired device that has said `hello`.
-fn connected_device(paired: &Paired) -> Phone {
+pub(super) fn connected_device(paired: &Paired) -> Phone {
     let mut phone = Phone::connect(&paired.address);
     let welcome = phone.hello(&paired.key, &paired.token);
     assert_eq!(welcome["result"]["role"], "human_device", "{welcome}");

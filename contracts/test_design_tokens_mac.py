@@ -28,17 +28,6 @@ ADDED_AFTER_GENERATION = {
     ("paneLayout", "headerTickerMinimumWidth"),
     # The widest the permission mode chip of an agent pane header grows before its name truncates.
     ("paneLayout", "headerModeChipWidth"),
-    # What a web pane's navigation bar and status bar are drawn with: the address field's room and
-    # a conservative width of each control and of a character of the bar's small type, which the
-    # rule that moves controls into the "..." menu counts with (`WebToolbarPolicy`).
-    ("paneLayout", "webAddressMinimum"),
-    ("paneLayout", "webAddressWithServerLabel"),
-    ("paneLayout", "webBarControlWidth"),
-    ("paneLayout", "webBarZoomWidth"),
-    ("paneLayout", "webBarPickLabelWidth"),
-    ("paneLayout", "webBarPickIconWidth"),
-    ("paneLayout", "webStatusCharacterWidth"),
-    ("paneLayout", "webStatusIconWidth"),
     # The height of the avatar's stage above the conversation, which the Mac and the phone draw.
     ("layout", "avatarStageHeight"),
     # The side of the avatar's square at the left of, or above, its conversation, on the Mac and in
