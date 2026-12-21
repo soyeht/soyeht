@@ -13,6 +13,7 @@
 //! deleted) while the unit file stays in the person's home (ADR 0121).
 
 use crate::{definition::Definition, policy};
+use soyeht_platform::program::unit::CONDITION;
 
 /// `text` as one word of an `ExecStart=` line: quoted, with the characters systemd would
 /// otherwise read (`\`, `"`, the `%` specifiers and the `$` variables) escaped.
@@ -33,7 +34,7 @@ pub(super) fn render(definition: &Definition) -> String {
         definition.description.replace('%', "%%")
     );
     text.push_str(&format!(
-        "ConditionPathExists={}\n",
+        "{CONDITION}{}\n",
         definition.program.replace('%', "%%")
     ));
     if let Some(after) = &definition.after {

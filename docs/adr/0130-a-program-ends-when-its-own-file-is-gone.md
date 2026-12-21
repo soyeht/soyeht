@@ -89,9 +89,24 @@ restart is shown to bring the program back.
   gone) and the terminals with them. The app registers again from its new place at its next
   launch (ADR 0120, "A moved app does not leave a stale path"), so they start there. Before this,
   a moved app left programs running from the old place until the next logout.
-- Linux and Windows keep their behaviour (see "Why only macOS"): a program of theirs whose file
-  is removed runs on until it stops. ADR 0121 says so for a removed `.deb`.
+- Windows keeps its behaviour (see "Why only macOS"): a program of its whose file is removed runs
+  on until it stops. Linux does as the Mac since the amendment below.
 - The same applies to a Dev build run from a build folder that is deleted while it runs.
+
+## Amendment (2026-12-21): Linux too
+
+The owner asked that an uninstall leave nothing, and on Linux a removed package left the engine
+running and its units behind. The two reasons above do not hold as measured by how the files are
+replaced: `dpkg` renames each new program over the old one, so the path is never empty during an
+upgrade, and `AppRun` swaps its folder with two renames. `on_gone` now watches on Linux as well,
+and removes the units that named the missing programs before it ends them (ADR 0121).
+
+Linux does not look on a timer. It waits for the kernel (`inotify` on the file and on its
+folder) and only after a reported change looks three times, 10 seconds apart; where `inotify`
+cannot be had it looks every 10 seconds, as the Mac does. A move of a folder higher up is not
+reported.
+
+Windows still does not watch.
 
 ## Not verified
 

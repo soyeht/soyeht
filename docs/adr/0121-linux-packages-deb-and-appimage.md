@@ -125,10 +125,14 @@ not covered.
   `soyeht service start` now says plainly when the programs are not there.
 - Upgrading a package or an AppImage replaces the programs on disk but not a running engine or
   supervisor; `soyeht service stop` and `start` (or the next login) pick up the new build.
-- A `.deb` removed without `soyeht uninstall` leaves the engine running until it stops or the
-  person logs out (the Mac programs end themselves when their file is gone, ADR 0130; Linux and
-  Windows do not yet, because their upgrades remove the file for a while), and leaves inert unit files that `soyeht uninstall` (reinstalling the package
-  first, or `systemctl --user disable`) can remove.
+- A `.deb` removed without `soyeht uninstall` ends the engine and the supervisor of each person
+  who has them running, within about half a minute, and they remove their own units as they go
+  (ADR 0130, amendment). Units of a person whose programs were not running at the time stay,
+  inert (`ConditionPathExists`), until `systemctl --user disable` removes them. The data stays.
+- Deleting the AppImage file removes nothing: the programs run from the folder it copied them to
+  (`soyeht-next-appimage`), which is still there, so they neither end nor lose their units.
+  "Uninstall Soyeht…" in the window, or `soyeht uninstall` through the AppImage, removes that
+  folder.
 - The `.deb` copyright file names the project licence only; the licences of the statically linked
   Rust dependencies are not listed yet.
 - Not done: signing of packages or a repository, an update check (ADR 0122), RPM, Flatpak, a menu

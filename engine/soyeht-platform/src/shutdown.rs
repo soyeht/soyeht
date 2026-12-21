@@ -1,12 +1,12 @@
-//! When the person or the system asks the process to stop, or, on macOS, the program's own file
-//! is gone (`crate::program`).
+//! When the person or the system asks the process to stop, or, on macOS and Linux, the program's
+//! own file is gone (`crate::program`).
 
 use crate::{log, program};
 use std::{future::Future, io};
 
 /// Resolves when a stop is requested: interrupt or terminate on Unix; interrupt, break, console
-/// close or system shutdown on Windows; and, on macOS, when the file the process runs from is gone
-/// (an app moved to the Trash). Create it before the work it interrupts starts, so a
+/// close or system shutdown on Windows; and, on macOS and Linux, when the file the process runs
+/// from is gone (an app moved to the Trash, a package removed). Create it before the work it interrupts starts, so a
 /// request that arrives in between is not missed. Call it inside a tokio runtime.
 pub fn requested() -> io::Result<impl Future<Output = ()>> {
     stop_or(program_gone(program::on_gone))
@@ -111,7 +111,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_watch_that_does_nothing_stops_nothing() {
-        // What `program::on_gone` does off macOS: it returns Ok and drops the action.
+        // What `program::on_gone` does on Windows: it returns Ok and drops the action.
         let gone = program_gone(|action| {
             drop(action);
             Ok(())

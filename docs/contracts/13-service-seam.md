@@ -199,6 +199,12 @@ loading an agent that cannot run. `soyeht uninstall` is still the way to remove 
 On the Mac, a program that is already running when its file is deleted ends itself (ADR 0130): the engine and the
 supervisor look at the path they were started from every 10 seconds, and when it is missing three
 looks in a row they exit with code 0, so the agent stays loaded, idle and inert.
+On Linux they do the same when a package is removed or the folder deleted, and first remove the
+person's units that named the missing programs (`soyeht_platform::program::unit`: the unit and its
+`default.target.wants` link, only for a unit of the app whose program was in the same folder and
+is gone). They do not look on a timer there: the kernel reports the change (`inotify`) and only
+then do the three looks run, so a folder above the programs' folder moved away is not noticed.
+The removal does not reload the systemd manager: the unit it holds is skipped by its condition.
 An app update that replaces the bundle briefly removes the program. Whether launchd's `PathState`
 watch re-arms and starts the program again when the bundle is replaced by a rename (how an update
 or a drag over the old copy does it) is **untested**: it was not run, and this contract does not

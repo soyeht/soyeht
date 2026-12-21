@@ -194,12 +194,11 @@ impl Layout {
                 .home
                 .join("Library/LaunchAgents")
                 .join(format!("{name}.plist")),
-            System::Linux => self
-                .config_home
-                .clone()
-                .unwrap_or_else(|| self.home.join(".config"))
-                .join("systemd/user")
-                .join(name),
+            System::Linux => soyeht_platform::program::unit::user_directory(
+                &self.home,
+                self.config_home.as_deref(),
+            )
+            .join(name),
             System::Windows => self
                 .data
                 .join(policy::TASK_COPY_FOLDER)
