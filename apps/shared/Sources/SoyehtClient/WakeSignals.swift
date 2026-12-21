@@ -1,8 +1,8 @@
 import Foundation
-import Network
 
 #if os(macOS)
   import AppKit
+  import Network
   import os
 #endif
 
@@ -27,6 +27,8 @@ public protocol WakeSignals: Sendable {
     guard pending == nil else { return }
     pending = Task { [weak self, window] in
       do { try await Task.sleep(for: window) } catch { return }
+      // A cancel that came as the sleep ended: its wake is not one.
+      guard !Task.isCancelled else { return }
       self?.pending = nil
       wake()
     }

@@ -29,7 +29,7 @@ public enum NewPaneBlocker: Equatable, Sendable {
 
   public var explanation: String {
     switch self {
-    case .noFolder: "Choose a folder on the Mac."
+    case .noFolder: "Choose a folder on the computer."
     case .noAgent: "Choose an agent."
     case .agentUnavailable: "This agent is not ready. Choose another or check it again."
     case .promptTooLong: "The first message is too long."

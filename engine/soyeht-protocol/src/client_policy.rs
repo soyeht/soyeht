@@ -17,6 +17,7 @@ pub const SERVICE_COMMAND_MS: u64 = 60000;
 pub const BRIDGE_START_MS: u64 = 20000;
 pub const BRIDGE_GREETING_MS: u64 = 45000;
 pub const MACHINE_PROBE_MS: u64 = 3000;
+pub const WAKE_DIAL_FLOOR_MS: u64 = 5000;
 pub const WEB_READ_SETTLE_POLL_MS: u64 = 80;
 pub const WEB_READ_DEADLINE_SHARE: f64 = 0.8;
 pub const TERMINAL_INPUT_CHUNK_BYTES: usize = 16384;

@@ -93,6 +93,7 @@ struct SkillsPreferencesPanel: View {
         .scrollContentBackground(.hidden)
         .floatingField(textArea: true)
         .frame(minHeight: PreferenceMetrics.rowHeight)
+        .keepsHostPathsOut(of: $instructions, for: client)
       HStack {
         Spacer()
         Button("Cancel") { reset() }.buttonStyle(.floatingSecondary)

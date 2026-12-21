@@ -200,8 +200,8 @@ struct EngineVerification: Sendable {
   /// What is said of a greeting that names another engine than the paired one. The timer dials
   /// again (`ClientFailure.refusesCredential`), so it says so.
   static let anotherEngineText =
-    "Another Soyeht engine answered at your Mac's address, not the one this device paired with. "
-    + "Trying again. If you set Soyeht up again on your Mac, pair again."
+    "Another Soyeht engine answered at the computer's address, not the one this device paired "
+    + "with. Trying again. If you set Soyeht up again on that computer, pair again."
   static let notYourMacText =
     "This is not your Mac: the server at this address could not prove it holds the key this device "
     + "trusts. Trying again."

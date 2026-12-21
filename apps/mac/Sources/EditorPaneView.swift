@@ -451,7 +451,8 @@ struct EditorAgentReviewBar: View {
       .sheet(isPresented: $showComment) {
         EditorReviewCommentSheet(
           line: selectedPosition?.line, comment: $commentBody, isPresented: $showComment,
-          submit: submitComment)
+          submit: submitComment
+        ).keepsHostPathsOut(of: $commentBody, for: client)
       }
     }
   }

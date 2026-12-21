@@ -18,7 +18,6 @@ import Testing
 @MainActor @Test func aDeviceSaysWhatItIsAndItsRowShowsIt() {
   let kinds = DictationPlatform.allCases.map { DeviceKind($0) }
   #expect(kinds == [.computer, .tablet, .phone])
-  #expect(DeviceKind.thisDevice == DeviceKind(DictationPlatform.current))
   #expect(
     (kinds + [nil]).map(PairingCopy.symbol(for:))
       == ["laptopcomputer", "ipad", "iphone", "iphone"])

@@ -163,9 +163,9 @@
     @Test func aMachineIsConnectingUntilADialHasEnded() throws {
       let (registry, _) = try registry(["a": claiming("e1")])
       let handle = try registry.add(name: "A", target: "a")
+      // Nothing was awaited since the dial began, so it has not ended.
+      #expect(!handle.client.remote.hasEnded && handle.status.state == .connecting)
       registry.stop()
-      let client = EngineClient(socket: "")
-      #expect(!client.remote.hasEnded)
       // The state is what the client did, not what its text reads.
       handle.client.connectionText = ActiveProfile.values.connectingText
       #expect(handle.client.remote.hasEnded && handle.status.state == .notReachable)

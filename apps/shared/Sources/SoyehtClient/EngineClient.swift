@@ -161,8 +161,8 @@ public final class EngineClient {
   @ObservationIgnored let bridge: SSHBridge?
   /// Decides whether the engine id this connection claims may be used (`EngineGate`).
   @ObservationIgnored public var identityGate: EngineGate?
-  /// The system woke while the route was waiting to be dialled (`systemWoke`).
-  @ObservationIgnored var wakeRequested = false
+  /// What the client holds of the wakes it was told of (`systemWoke`).
+  @ObservationIgnored var wake = WakeState()
   /// True for a paired iPhone or iPad. A paired device is a full remote control of the Mac;
   /// this only selects its transport, handshake and background behavior, never fewer powers.
   public var pairedDevice: Bool { credential != nil }
@@ -282,7 +282,7 @@ public final class EngineClient {
     snapshot = SnapshotAssembly()
   }
   private func session() async throws {
-    wakeRequested = false
+    wake.requested = false
     let wire = makeWire()
     channel.dial(wire)
     // The wire ends with this session, attached or not: no `ssh` is left running (section 4.5).

@@ -395,6 +395,7 @@ private struct CustomHarnessEditor: View {
       Text(label).font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
         .foregroundStyle(MacTheme.secondary)
       TextField(prompt, text: text).textFieldStyle(.plain).floatingField()
+        .keepsHostPathsOut(of: text, for: client)
     }
   }
 
@@ -412,7 +413,7 @@ private struct CustomHarnessEditor: View {
             .allowsHitTesting(false)
         }
       }
-      .floatingField(textArea: true).frame(height: 72)
+      .floatingField(textArea: true).frame(height: 72).keepsHostPathsOut(of: text, for: client)
     }
   }
 

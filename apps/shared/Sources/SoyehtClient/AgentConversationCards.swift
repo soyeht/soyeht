@@ -217,15 +217,14 @@ struct AgentElicitationCard: View {
     VStack(alignment: .leading, spacing: PaneInteriorMetrics.rowSpacing) {
       Label(request.title, systemImage: "list.clipboard").font(style.headingFont)
       ForEach(fields, id: \.key) { field in
-        TextField(
-          field.title,
-          text: Binding(
-            get: { values[field.key, default: ""] }, set: { values[field.key] = $0 })
-        )
-        .textFieldStyle(.plain).font(style.bodyFont)
-        .padding(.horizontal, PaneInteriorMetrics.rowSpacing)
-        .padding(.vertical, PaneInteriorMetrics.rowVerticalPadding)
-        .paneInteriorFill(style.well, radius: PaneInteriorMetrics.wellRadius)
+        let value = Binding(
+          get: { values[field.key, default: ""] }, set: { values[field.key] = $0 })
+        TextField(field.title, text: value)
+          .keepsHostPathsOut(of: value, for: client)
+          .textFieldStyle(.plain).font(style.bodyFont)
+          .padding(.horizontal, PaneInteriorMetrics.rowSpacing)
+          .padding(.vertical, PaneInteriorMetrics.rowVerticalPadding)
+          .paneInteriorFill(style.well, radius: PaneInteriorMetrics.wellRadius)
       }
       HStack {
         Button(AgentElicitationFields.cancelTitle, role: .cancel) {

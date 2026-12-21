@@ -63,7 +63,9 @@ struct NewTaskSheet: View {
         accessoryAction: { showHowToVerify = true }
       )
       .popover(isPresented: $showHowToVerify, arrowEdge: .bottom) { verificationEditor }
+      .keepsHostPathsOut(of: $description, for: client)
       TaskEditor(title: "Must not change · required", text: $mustNotChange, showsAccessories: true)
+        .keepsHostPathsOut(of: $mustNotChange, for: client)
       runnerOptions
       taskOptions
       actions
@@ -196,6 +198,7 @@ struct NewTaskSheet: View {
       ).foregroundStyle(MacTheme.secondary)
       TextEditor(text: $howToVerify).font(MacTheme.ui(MacTheme.TypeScale.caption))
         .scrollContentBackground(.hidden).floatingField(textArea: true).frame(height: 112)
+        .keepsHostPathsOut(of: $howToVerify, for: client)
     }.padding(MacTheme.Space.x18).frame(width: 360).background(MacTheme.face)
   }
 

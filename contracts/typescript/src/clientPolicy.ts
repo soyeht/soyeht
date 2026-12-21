@@ -15,7 +15,8 @@ export const clientPolicy = {
     "serviceCommandMs": 60000,
     "bridgeStartMs": 20000,
     "bridgeGreetingMs": 45000,
-    "machineProbeMs": 3000
+    "machineProbeMs": 3000,
+    "wakeDialFloorMs": 5000
   },
   "webRead": {
     "settlePollMs": 80,

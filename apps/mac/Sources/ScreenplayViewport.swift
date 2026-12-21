@@ -354,6 +354,7 @@ struct ScreenplayViewport: WritingScrollViewport {
 
     private func configure(_ scroll: NSScrollView) {
       textView.configureWritingEditing(delegate: self)
+      textView.documentEngine = parent.client
       textView.textContainerInset = NSSize(
         width: PaneLayoutContentMetrics.screenplayPageHorizontalInset, height: 58)
       textView.isVerticallyResizable = true
@@ -368,7 +369,7 @@ struct ScreenplayViewport: WritingScrollViewport {
   }
 }
 
-@MainActor private final class ScreenplayTextView: NSTextView {
+@MainActor private final class ScreenplayTextView: HostFileTextView {
   var hoverHandler: ((NSPoint) -> Void)?
   private var hoverArea: NSTrackingArea?
 

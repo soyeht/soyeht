@@ -30,16 +30,15 @@ struct WritingAssetImage: View {
 
 /// The text view of a writing surface: Command-B and Command-I format the selection, and a
 /// pasted or dropped image goes to `imageHandler` first.
-@MainActor final class WritingImagePasteTextView: NSTextView {
+@MainActor final class WritingImagePasteTextView: HostFileTextView {
   var imageHandler: ((NSPasteboard) -> Bool)?
-  private weak var engine: EngineClient?
   var writingFormatShortcutHandler: ((WritingFormatKind) -> Void)?
 
   /// Accepts images pasted or dropped on a document of `engine`; `insert` returns whether it
   /// took them.
   func acceptImages(for engine: EngineClient, _ insert: @escaping (NSPasteboard) -> Bool) {
     registerForDraggedTypes([.png, .tiff, .fileURL])
-    self.engine = engine
+    documentEngine = engine
     imageHandler = insert
   }
 
@@ -63,7 +62,6 @@ struct WritingAssetImage: View {
 
   override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
     if imageHandler?(sender.draggingPasteboard) == true { return true }
-    if engine?.refuseFileDrop(sender.draggingPasteboard) == true { return false }
     return super.performDragOperation(sender)
   }
 }
