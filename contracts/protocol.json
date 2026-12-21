@@ -466,6 +466,9 @@
         },
         "move": {
           "$ref": "#/$defs/PaneMove"
+        },
+        "sizedBy": {
+          "$ref": "#/$defs/PaneSizedBy"
         }
       },
       "required": [
@@ -15107,6 +15110,129 @@
       ],
       "additionalProperties": true
     },
+    "PaneSizedBy": {
+      "type": "object",
+      "description": "The device that sized a terminal pane to itself (contract 28, part 6), present while it holds the size. `cols` and `rows` are the size the engine restores when the claim ends; a client that draws the pane on the computer shows \"sized by {name} - take back\" from it, and the size the pane has now is the pane's own `cols` and `rows`.",
+      "properties": {
+        "deviceId": {
+          "$ref": "#/$defs/Id"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "since": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "cols": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "rows": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        }
+      },
+      "required": [
+        "deviceId",
+        "name",
+        "since",
+        "cols",
+        "rows"
+      ],
+      "additionalProperties": true
+    },
+    "PaneSizeClaimParams": {
+      "type": "object",
+      "properties": {
+        "paneId": {
+          "$ref": "#/$defs/Id"
+        },
+        "cols": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "rows": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "paneId",
+        "cols",
+        "rows",
+        "idempotencyKey"
+      ],
+      "additionalProperties": true
+    },
+    "PaneSizeClaimResult": {
+      "type": "object",
+      "properties": {
+        "cols": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "rows": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "sizedBy": {
+          "$ref": "#/$defs/PaneSizedBy"
+        }
+      },
+      "required": [
+        "cols",
+        "rows",
+        "sizedBy"
+      ],
+      "additionalProperties": true
+    },
+    "PaneSizeReleaseParams": {
+      "type": "object",
+      "properties": {
+        "paneId": {
+          "$ref": "#/$defs/Id"
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "paneId",
+        "idempotencyKey"
+      ],
+      "additionalProperties": true
+    },
+    "PaneSizeReleaseResult": {
+      "type": "object",
+      "properties": {
+        "cols": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "rows": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        }
+      },
+      "required": [
+        "cols",
+        "rows"
+      ],
+      "additionalProperties": true
+    },
     "PaneMove": {
       "type": "object",
       "description": "The move a pane is part of while it is open: how a client that was not there draws the fenced pane, the record and the arrival that has not started. The engine clears it when the move ends, and the pane that started an arrival is an ordinary pane.",
@@ -15917,6 +16043,24 @@
       },
       "result": {
         "$ref": "#/$defs/PaneRenameResult"
+      },
+      "mutation": true
+    },
+    "pane.size.claim": {
+      "params": {
+        "$ref": "#/$defs/PaneSizeClaimParams"
+      },
+      "result": {
+        "$ref": "#/$defs/PaneSizeClaimResult"
+      },
+      "mutation": true
+    },
+    "pane.size.release": {
+      "params": {
+        "$ref": "#/$defs/PaneSizeReleaseParams"
+      },
+      "result": {
+        "$ref": "#/$defs/PaneSizeReleaseResult"
       },
       "mutation": true
     },
@@ -18051,7 +18195,9 @@
     "renderedViewReadBytes": "The most bytes the engine reads from a harness's record at one time: its newest bytes when the view starts, and each step after it.",
     "renderedViewPollMs": "How often the engine looks for new lines in a record a client is reading, in milliseconds.",
     "renderedViewIdlePollMs": "How often it looks once a record has given nothing new for a few looks, in milliseconds; the first new line takes it back to `renderedViewPollMs`.",
-    "renderedViewWatchSec": "How long after its last `pane.view.read` the engine keeps looking for new lines in a pane's record."
+    "renderedViewWatchSec": "How long after its last `pane.view.read` the engine keeps looking for new lines in a pane's record.",
+    "paneMaxCells": "The most columns, and the most rows, a terminal pane is sized to (`pane.resize` and `pane.size.claim`).",
+    "paneSizedByNameChars": "The most characters of a device's name that `sizedBy` of a pane carries."
   },
   "x-limits": {
     "jsonBytes": 1048576,
@@ -18218,7 +18364,9 @@
     "renderedViewReadBytes": 4194304,
     "renderedViewPollMs": 500,
     "renderedViewIdlePollMs": 2000,
-    "renderedViewWatchSec": 30
+    "renderedViewWatchSec": 30,
+    "paneMaxCells": 1000,
+    "paneSizedByNameChars": 64
   },
   "x-settings": {
     "terminal.defaultCols": {
@@ -18374,7 +18522,8 @@
       "serviceCommandMs": 60000,
       "bridgeStartMs": 20000,
       "bridgeGreetingMs": 45000,
-      "machineProbeMs": 3000
+      "machineProbeMs": 3000,
+      "renderedViewKeepAliveMs": 10000
     },
     "webRead": {
       "settlePollMs": 80,

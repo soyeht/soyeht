@@ -7,7 +7,6 @@ use crate::{
     test_panes::insert_terminal_pane,
 };
 use serde_json::json;
-use soyeht_protocol::frame::Frame;
 use std::{
     io::Write,
     sync::{Arc, atomic::AtomicI64},
@@ -177,28 +176,9 @@ impl Rig {
         )
     }
 
-    /// The names of the notifications the connection was sent since the last call.
+    /// The notifications the connection was sent since the last call.
     fn notifications(&mut self) -> Vec<(String, Value)> {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_time()
-            .build()
-            .unwrap();
-        let mut found = Vec::new();
-        loop {
-            let next = runtime.block_on(async {
-                tokio::time::timeout(Duration::from_millis(20), self.receiver.next()).await
-            });
-            let Ok(Ok(Some(packet))) = next else {
-                return found;
-            };
-            if let Frame::Json(bytes) = packet.frame {
-                let message: Value = serde_json::from_slice(&bytes).unwrap();
-                found.push((
-                    message["method"].as_str().unwrap_or("").to_owned(),
-                    message["params"].clone(),
-                ));
-            }
-        }
+        crate::test_panes::notifications(&mut self.receiver)
     }
 
     fn changes(&mut self) -> Vec<Value> {
@@ -439,7 +419,7 @@ fn the_path_a_harness_reports_must_be_the_record_its_session_names() {
     let mut rig = Rig::new(false);
     rig.append(&user_line("a"));
     let hook = rig.pane_connection();
-    let right = std::fs::canonicalize(rig.record()).unwrap();
+    let right = soyeht_platform::fs::canonicalize(&rig.record()).unwrap();
     let told = |path: &std::path::Path| {
         json!({"harness": "registry.claude-acp", "sessionId": SESSION,
                "transcriptPath": path.to_string_lossy()})

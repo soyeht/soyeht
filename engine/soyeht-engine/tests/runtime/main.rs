@@ -77,6 +77,7 @@ mod move_target;
 #[cfg(unix)]
 mod many_terminals_subscribed_at_once;
 mod native_permissions_and_modes;
+mod pane_size;
 mod permissions_and_queue;
 mod rendered_view;
 mod report_problem;
