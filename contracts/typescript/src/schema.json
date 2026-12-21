@@ -2164,7 +2164,7 @@
       ]
     },
     "RenderedItem": {
-      "description": "One thing a person sees in the rendered view of a terminal pane's harness (contract 28). `localId` is the harness's own id of the record (stable across reads), and `seq` is the version of the item: an item that changes (a tool call that finishes) comes again with the same `localId` and a higher `seq`, and a client replaces the item it holds and keeps its place. `order` is the `seq` the item had when it first appeared: a client draws its items by `order`. `text` is the message of a `user_message` or an `assistant_text`, cut at the limit with `truncated` set. `tool` is the call of a `tool_call` (`title` is the one-line summary, `kind` the harness's name of the tool, `status` follows it) and, for a `permission_request`, the call that asks. `options` are the answers of a `permission_request`: each `optionId` is the text the client types into the pane (`pane.input`) to choose it. `stopReason` is the reason of a `turn_end`. `at` is the time the harness wrote the record, when it says.",
+      "description": "One thing a person sees in the rendered view of a terminal pane's harness (contract 28). `localId` is the harness's own id of the record (stable across reads), and `seq` is the version of the item: an item that changes (a tool call that finishes) comes again with the same `localId` and a higher `seq`, and a client replaces the item it holds and keeps its place. `order` is the `seq` the item had when it first appeared: a client draws its items by `order`. `text` is the message of a `user_message` or an `assistant_text`, cut at the limit with `truncated` set; a `permission_request` has `truncated` set when the line of its `tool` was cut or is not one line, and then it has no `options`. `tool` is the call of a `tool_call` (`title` is the one-line summary, `kind` the harness's name of the tool, `status` follows it) and, for a `permission_request`, the call that asks. `options` are the answers of a `permission_request`: each `optionId` is the text the client types into the pane (`pane.input`) to choose it. `stopReason` is the reason of a `turn_end`. `at` is the time the harness wrote the record, when it says.",
       "type": "object",
       "properties": {
         "localId": {
@@ -2284,7 +2284,7 @@
       ]
     },
     "PaneViewAskParams": {
-      "description": "What a harness running in a terminal pane tells the engine about a question it waits on, from one of its hooks (contract 28, section 7). `harness` is the harness's registry id; `tool` is the name the harness gives the tool the question is about, and `summary` the one line that says what the tool is asked to do (a command, a path), both only for `asked`. The pane is the one whose binding the connection presented. The engine decides which answers the harness's own dialog has: the hook only says that the dialog is there, and a question about a tool whose dialog the engine does not know is shown with no answers.",
+      "description": "What a harness running in a terminal pane tells the engine about a question it waits on, from one of its hooks (contract 28, section 7). `harness` is the harness's registry id; `tool` is the name the harness gives the tool the question is about, and `summary` the one line that says what the tool is asked to do (a command, a path), both for `asked` and, when the harness's own event has them, for `settled` (a `settled` that names a tool and a line ends only the question about that tool and line). `truncated` says the hook cut `summary`: a question about a line that was cut is shown with no answers. The pane is the one whose binding the connection presented. The engine decides which answers the harness's own dialog has: the hook only says that the dialog is there, and a question about a tool whose dialog the engine does not know is shown with no answers.",
       "type": "object",
       "properties": {
         "harness": {
@@ -2301,6 +2301,9 @@
         "summary": {
           "type": "string",
           "maxLength": 1024
+        },
+        "truncated": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -18480,6 +18483,7 @@
     "renderedViewWatchSec": "How long after its last `pane.view.read` the engine keeps looking for new lines in a pane's record.",
     "renderedViewChoices": "The most answers one `permission_request` of the rendered view offers; the ones after it are dropped.",
     "renderedViewChoiceKeysBytes": "The most bytes (UTF-8) of the text one answer types into the pane (its `optionId`). An answer with more is dropped whole, never cut, because cut keys would type something else.",
+    "renderedViewSummaryChars": "The most characters of the one line that says what a tool call or a `permission_request` of the rendered view does (a command, a path). A longer line is cut, and a `permission_request` whose line was cut is shown with no answers and `truncated` set: a person never answers a question about a command whose end they were not shown.",
     "renderedViewChoiceLabelChars": "The most characters of the name of one answer of a `permission_request`; a longer name is cut.",
     "paneMaxCells": "The most columns, and the most rows, a terminal pane is sized to (`pane.resize` and `pane.size.claim`).",
     "paneSizedByNameChars": "The most characters of a device's name that `sizedBy` of a pane carries."
@@ -18653,6 +18657,7 @@
     "renderedViewChoices": 8,
     "renderedViewChoiceKeysBytes": 16,
     "renderedViewChoiceLabelChars": 80,
+    "renderedViewSummaryChars": 200,
     "paneMaxCells": 1000,
     "paneSizedByNameChars": 64
   },

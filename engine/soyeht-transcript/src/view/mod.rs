@@ -6,13 +6,11 @@ use soyeht_protocol::{
     limits::{
         RENDERED_VIEW_CHOICE_KEYS_BYTES, RENDERED_VIEW_CHOICE_LABEL_CHARS, RENDERED_VIEW_CHOICES,
         RENDERED_VIEW_ITEM_BYTES, RENDERED_VIEW_PAGE_BYTES, RENDERED_VIEW_PAGE_ITEMS,
-        RENDERED_VIEW_WINDOW_ITEMS,
+        RENDERED_VIEW_SUMMARY_CHARS, RENDERED_VIEW_WINDOW_ITEMS,
     },
 };
 use std::collections::VecDeque;
 
-/// The longest tool summary kept, in characters: it is one line.
-const SUMMARY_CHARS: usize = 200;
 /// The longest id (the wire's `Id`), time and tool name kept, in characters.
 const ID_CHARS: usize = 128;
 const AT_CHARS: usize = 64;
@@ -146,7 +144,7 @@ impl View {
             } => {
                 let tool = ToolCall {
                     tool_call_id: id.clone(),
-                    title: cut_chars(&summary, SUMMARY_CHARS),
+                    title: cut_chars(&summary, RENDERED_VIEW_SUMMARY_CHARS),
                     kind: Some(name),
                     status: ToolStatus::InProgress,
                     content: None,
@@ -170,11 +168,12 @@ impl View {
                 call_id,
                 name,
                 summary,
+                truncated,
                 choices,
             } => {
                 let tool = ToolCall {
                     tool_call_id: call_id,
-                    title: cut_chars(&summary, SUMMARY_CHARS),
+                    title: cut_chars(&summary, RENDERED_VIEW_SUMMARY_CHARS),
                     kind: Some(name),
                     status: ToolStatus::Pending,
                     content: None,
@@ -182,9 +181,12 @@ impl View {
                     raw_input: None,
                     raw_output: None,
                 };
+                // A question about a line the person was not shown whole offers no answer.
+                let shown = if truncated { &[][..] } else { &choices[..] };
                 self.put(id, RenderedItemKind::PermissionRequest, at, |item| {
                     item.tool = Some(tool.clone());
-                    item.options = Some(choices.iter().map(option).collect());
+                    item.options = Some(shown.iter().map(option).collect());
+                    item.truncated = truncated.then_some(true);
                 });
             }
             Draft::Truncate { after } => self.truncate(after.as_deref()),
@@ -389,9 +391,18 @@ fn cut_bytes(text: &str, limit: usize) -> (String, bool) {
     (text[..end].to_owned(), true)
 }
 
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 fn cut_chars(text: &str, limit: usize) -> String {
-    let one_line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    one_line.chars().take(limit).collect()
+    one_line(text).chars().take(limit).collect()
+}
+
+/// Whether the one line the view shows of `summary` is shorter than the summary: a question about
+/// it is shown with no answers, because what the person would allow is not all on the screen.
+pub fn summary_cut(summary: &str) -> bool {
+    one_line(summary).chars().count() > RENDERED_VIEW_SUMMARY_CHARS
 }
 
 #[cfg(test)]

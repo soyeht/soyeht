@@ -106,7 +106,13 @@ pub(crate) fn add_view_hooks(settings: &mut Value, data_directory: &Path) -> Res
     settings["hooks"]["SessionStart"] = json!([{"hooks":[handler.clone()]}]);
     for event in DIALOG_EVENTS {
         // The group of the event holds the hook of the experiment already; this one runs beside it.
-        match settings["hooks"][event][0]["hooks"].as_array_mut() {
+        let group = settings
+            .get_mut("hooks")
+            .and_then(|hooks| hooks.get_mut(event))
+            .and_then(|groups| groups.get_mut(0))
+            .and_then(|first| first.get_mut("hooks"))
+            .and_then(Value::as_array_mut);
+        match group {
             Some(group) => group.push(handler.clone()),
             None => settings["hooks"][event] = json!([{"hooks":[handler.clone()]}]),
         }
@@ -303,6 +309,30 @@ pub(crate) mod tests {
             None,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn the_view_hooks_go_beside_the_ones_settings_have_and_in_the_shape_it_has_none() {
+        let own = json!({"type":"command","command":"/own"});
+        // Whatever the settings hold of an event (nothing, no list, an empty list, a group with no
+        // hooks, a list of hooks) is joined or replaced, never indexed into and never a panic.
+        for (held, hooks) in [
+            (json!({}), 1),
+            (json!({"hooks":null}), 1),
+            (json!({"hooks":{"PermissionRequest":null}}), 1),
+            (json!({"hooks":{"PermissionRequest":[]}}), 1),
+            (json!({"hooks":{"PermissionRequest":[{}]}}), 1),
+            (
+                json!({"hooks":{"PermissionRequest":[{"hooks":[own.clone()]}]}}),
+                2,
+            ),
+        ] {
+            let mut settings = held;
+            add_view_hooks(&mut settings, Path::new("/data")).unwrap();
+            let group = &settings["hooks"]["PermissionRequest"][0]["hooks"];
+            assert_eq!(group.as_array().map(Vec::len), Some(hooks), "{settings}");
+            assert!(settings["hooks"]["SessionStart"][0]["hooks"][0]["args"].is_array());
+        }
     }
 
     #[test]

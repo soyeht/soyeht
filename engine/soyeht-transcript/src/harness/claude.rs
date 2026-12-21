@@ -24,9 +24,11 @@ pub(super) const HARNESS: Harness = Harness {
     decoder: || Box::new(Claude),
     dialog: Dialog {
         // Seen in the program's own dialog (ADR 0194): `1` is "Yes" and Esc declines, in the
-        // dialog of a command and in the one of a file written. The others (an edit, a fetch, a
-        // tool of a server, a plan, a question put to the person) list other options.
-        tools: &["Bash", "Write"],
+        // dialog of a command. The dialog of a file written has the same keys, but its hook says
+        // only the path and never what is written, so the phone could not show what it allows:
+        // that question is shown with no answers. The others (an edit, a fetch, a tool of a
+        // server, a plan, a question put to the person) list other options.
+        tools: &["Bash"],
         answers: &[
             Answer {
                 keys: "1",

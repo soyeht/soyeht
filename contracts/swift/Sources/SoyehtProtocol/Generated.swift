@@ -1755,11 +1755,13 @@ public struct PaneViewAskParams: Codable, Sendable {
     public var `event`: PaneViewAskEvent
     public var `tool`: String?
     public var `summary`: String?
-    public init(`harness`: String, `event`: PaneViewAskEvent, `tool`: String? = nil, `summary`: String? = nil) {
+    public var `truncated`: Bool?
+    public init(`harness`: String, `event`: PaneViewAskEvent, `tool`: String? = nil, `summary`: String? = nil, `truncated`: Bool? = nil) {
         self.`harness` = `harness`
         self.`event` = `event`
         self.`tool` = `tool`
         self.`summary` = `summary`
+        self.`truncated` = `truncated`
     }
 }
 

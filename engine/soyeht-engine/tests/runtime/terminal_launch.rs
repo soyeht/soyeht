@@ -152,7 +152,10 @@ fn claude_is_given_the_session_id_and_the_hook_in_its_arguments() {
         "permission_suggestions":[{"type":"setMode","mode":"acceptEdits","destination":"session"}]}),
     );
     assert_eq!(question_options(&mut client, &pane), ["1", "\u{1b}"]);
-    run(json!({"session_id":chosen,"hook_event_name":"PostToolUse","tool_name":"Bash"}));
+    run(
+        json!({"session_id":chosen,"hook_event_name":"PostToolUse","tool_name":"Bash",
+        "tool_input":{"command":"touch ./probe-file","description":"probe"},"tool_use_id":"toolu_01"}),
+    );
     assert!(question_options(&mut client, &pane).is_empty());
 }
 
@@ -207,7 +210,8 @@ fn codex_is_given_its_hooks_for_its_launch_only() {
     );
     assert!(said.status.success(), "{}", stderr(&said));
     assert_eq!(question_options(&mut client, &pane), ["y", "\u{1b}"]);
-    let over = json!({"session_id":SESSION,"hook_event_name":"PostToolUse","tool_name":"Bash"});
+    let over = json!({"session_id":SESSION,"hook_event_name":"PostToolUse","tool_name":"Bash",
+        "tool_input":{"command":"touch probe-file","description":"probe"}});
     run_hook(&rig, &started, &codex_line(&started, "PostToolUse"), &over);
     assert!(question_options(&mut client, &pane).is_empty());
 }

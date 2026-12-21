@@ -123,7 +123,7 @@ and the keys are what was typed at the dialog.
 
 | Harness | Detection (per launch) | Answer typed | Verified |
 | --- | --- | --- | --- |
-| Claude Code 2.1.353 | `PermissionRequest` in `--settings`, beside the experiment's hook; settled by `PostToolUse`, `PostToolUseFailure`, `Stop`, `UserPromptSubmit`. Payload: `session_id`, `transcript_path`, `tool_name`, `tool_input`, `permission_suggestions`. | `1` Yes, Esc No, for `Bash` and `Write` | The dialogs of a command ("Do you want to proceed?") and of a file written ("Do you want to create ...?") list Yes first and No last; `1` ran the tool and Esc ended it ("Interrupted"). Its other options (always allow, switch mode) vary with the tool and are not offered. |
+| Claude Code 2.1.353 | `PermissionRequest` in `--settings`, beside the experiment's hook; settled by `PostToolUse`, `PostToolUseFailure`, `Stop`, `UserPromptSubmit`. Payload: `session_id`, `transcript_path`, `tool_name`, `tool_input`, `permission_suggestions`. | `1` Yes, Esc No, for `Bash` | The dialogs of a command ("Do you want to proceed?") and of a file written ("Do you want to create ...?") list Yes first and No last; `1` ran the tool and Esc ended it ("Interrupted"). Its other options (always allow, switch mode) vary with the tool and are not offered. The dialog of a file written takes the same keys, but its hook says only the path and never what is written, so it is shown with no answers (the person opens the terminal). Two tool calls in one reply (run, with the stand-in server answering two `Bash` calls at once): the dialogs came one at a time, and the second `PermissionRequest` fired after the first call's `PostToolUse` (45 ms later in the run), so the question held is the one on the screen. `PermissionRequest` has no `tool_use_id`; `PostToolUse` has one. |
 | Codex 0.169.0 | `PermissionRequest`, `PostToolUse`, `UserPromptSubmit`, `Stop` as `-c hooks.<Event>=...`, added to the person's own hooks (checked: all fire). Payload: `session_id`, `turn_id`, `transcript_path`, `tool_name` (`Bash`), `tool_input`. | `y` proceeds, Esc declines, for `Bash`; no Enter | The dialog names its hotkeys ("Yes, proceed (y)", "No, and tell Codex what to do differently (esc)"); `y` ran the command and Esc cancelled it. Codex asks the person once to trust hooks it has not seen: the new events ask again, once. |
 | Gemini CLI 0.46.0 | A `Notification` hook (`notification_type` `ToolPermission`, `details.command`); `AfterTool` and `AfterAgent` settle it, and a cancel sends neither. | `1` allow once, Esc declines (shell dialog) | Verified as above. **Not wired:** Gemini has no decoder yet, so its pane is `unbound` and there is no view to carry the item. The decoder's change adds the two events to the defaults file and a `dialog` to its descriptor. |
 | Cursor Agent | None: its hooks run before a shell command, which does not say that a dialog is shown (a command may run unasked). | none | Not run (it needs a login). The person opens the terminal. |
@@ -141,9 +141,24 @@ The item and the answer, whatever the harness:
   nothing and showing the person's own terminal as the truth.
 - Only a person's client or a paired device answers (`pane.view.answer`); an agent, a chief, and the
   pane's own process cannot. The hook is the pane's own process, like `pane.view.bind`, and the same
-  trust: a command the harness runs holds the same binding and could tell a question that is not
-  there, the answers of which are the listed keys of the harness's own dialog typed into its own
-  pane.
+  trust: a command the harness runs holds the same binding (the variable is inherited, and the
+  harnesses' own filters do not drop it: checked in both) and **can replace the question held with
+  one of its own summary**: the phone would then show a command that is not the one on the
+  screen, and an answer types the listed keys of the harness's dialog into the pane. Whether such a
+  command reaches the engine's socket was run: a command of Claude Code runs with the engine's
+  socket reachable by default (its sandbox is off unless the person turns it on); with the sandbox
+  turned on it is refused (`Operation not permitted`), and so is a command of Codex in its default
+  `workspace-write` sandbox. A person who runs the harness unsandboxed has a harness that can
+  already do what the person can do in that pane, which the phone's yes does not add to. What the
+  engine does against it is what it can see: the summary the phone shows is never cut (a line that
+  was cut offers no answers), a `Write` offers none, and the hook says which call ended, so the
+  late end of an earlier call does not end the next question.
+- What is shown is all of what is allowed. A command is shown whole, as one line with the blanks
+  collapsed, or its question has no answers and says `truncated`. A file written is shown by its
+  path only, so it has no answers.
+- The terminal itself answers the harness's queries (the cursor position, the device attributes, a
+  colour query) through `pane.input` too, and a window gaining or losing focus sends its report.
+  None of these ends a question; any other byte does.
 
 ## Where the reader lives
 

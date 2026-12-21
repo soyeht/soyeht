@@ -652,6 +652,7 @@ export interface PaneViewAskParams {
   "event": PaneViewAskEvent;
   "tool"?: string;
   "summary"?: string;
+  "truncated"?: boolean;
 }
 
 export interface PaneViewAskResult {

@@ -25,4 +25,4 @@ pub use draft::{Decoder, Draft, PermissionChoice};
 pub use harness::{Answer, Dialog, HARNESSES, Harness, harness};
 pub use locate::is_session_id;
 pub use tail::{Step, Tail};
-pub use view::{Page, View};
+pub use view::{Page, View, summary_cut};

@@ -235,7 +235,11 @@ a `permission_request` item, and the phone answers it.
   knows (`engine/soyeht-transcript`, a harness's `dialog`): the hook says that a dialog is shown,
   never what keys it takes. A tool whose dialog the engine has not seen (an edit, a fetch, a tool of
   a server, a plan, a question put to the person) gets the item with **no options**: the person
-  opens the terminal. Keys of one dialog are never typed into another, because a digit that is "Yes"
+  opens the terminal. So does a file written (`Write`), whose hook says only the path and not what
+  is written, and so does **any question whose line was not shown whole**: the line is the one line
+  of at most `renderedViewSummaryChars` characters the view shows (the blanks collapsed); a longer
+  one, one the hook cut (`truncated`) and a missing one give an item with `truncated` set (for the
+  first two) and no options, because the person would be allowing what they did not read. Keys of one dialog are never typed into another, because a digit that is "Yes"
   in one is another option of the next. `options` has at most `renderedViewChoices` answers, each
   `optionId` at most `renderedViewChoiceKeysBytes` bytes and each name at most
   `renderedViewChoiceLabelChars` characters: an answer whose keys are too long is dropped whole,
@@ -253,12 +257,18 @@ a `permission_request` item, and the phone answers it.
   `invalid_params`. Nothing is typed in either case. Only the person's own client and a paired
   device may call it: an agent, a chief and a pane's own process are refused, so no program can
   answer a question for the person. A retry after the answer went in is refused as `stale_reference`
-  too (the client reads the view, which already says it is answered).
+  too, whatever its key, the very key of the answer included (the client reads the view, which
+  already says it is answered): the key of the answer is kept per question, so it is not a key of
+  `pane.input` and is not found as one.
 - **What the engine does not know.** It does not see the screen, so it cannot tell that a dialog
   was dismissed in a way that sends no input and no hook. The checks above are all it has, and
   they fail toward typing nothing. A process of the pane that is not the harness holds the same
-  binding and could tell a question that is not there; the answers it could cause are the listed
-  keys of the harness's dialog, typed into the pane it already runs in.
+  binding and **can replace the question held with its own summary** (the phone then shows a line
+  that is not the one on the screen); the answers it could cause are the listed keys of the
+  harness's dialog, typed into the pane it already runs in. A command a harness runs reaches the
+  engine's socket unless the harness sandboxes it (checked: Claude Code's sandbox, when the person
+  turns it on, and Codex's default one refuse the connection; ADR 0194). The hook must be the
+  harness the pane runs: `pane.view.ask` with another harness's id is refused.
 - **Which harnesses.** Claude Code and Codex, the ones with a view and a dialog hook. The others
   (ADR 0194, "How each harness tells its question") show no question until their decoder lands.
 

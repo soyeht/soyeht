@@ -235,6 +235,8 @@ pub const RENDERED_VIEW_CHOICES: usize = 8;
 pub const RENDERED_VIEW_CHOICE_KEYS_BYTES: usize = 16;
 /// The most characters of the name of one answer of a `permission_request`; a longer name is cut.
 pub const RENDERED_VIEW_CHOICE_LABEL_CHARS: usize = 80;
+/// The most characters of the one line that says what a tool call or a `permission_request` of the rendered view does (a command, a path). A longer line is cut, and a `permission_request` whose line was cut is shown with no answers and `truncated` set: a person never answers a question about a command whose end they were not shown.
+pub const RENDERED_VIEW_SUMMARY_CHARS: usize = 200;
 /// The most columns, and the most rows, a terminal pane is sized to (`pane.resize` and `pane.size.claim`).
 pub const PANE_MAX_CELLS: usize = 1000;
 /// The most characters of a device's name that `sizedBy` of a pane carries.

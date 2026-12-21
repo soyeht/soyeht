@@ -89,6 +89,7 @@ fn question(call_id: &str, choices: Vec<PermissionChoice>) -> Draft {
         call_id: call_id.into(),
         name: "Bash".into(),
         summary: "rm x".into(),
+        truncated: false,
         choices,
     }
 }
@@ -127,6 +128,28 @@ fn a_question_is_answered_when_its_call_ends() {
     );
     let answered = view.page(None, None);
     assert_eq!(answered.items[0].options.as_ref().map(Vec::len), Some(0));
+}
+
+#[test]
+fn a_question_whose_line_was_cut_has_no_answers_and_says_so() {
+    let choice = PermissionChoice {
+        keys: "1".into(),
+        label: "Yes".into(),
+        kind: PermissionOptionKind::AllowOnce,
+    };
+    let mut view = View::default();
+    let mut cut = question("t", vec![choice]);
+    if let Draft::Permission { truncated, .. } = &mut cut {
+        *truncated = true;
+    }
+    view.apply(vec![cut], 0, false, false);
+    let item = &view.page(None, None).items[0];
+    assert_eq!(item.options.as_ref().map(Vec::len), Some(0));
+    assert_eq!(item.truncated, Some(true));
+    // The line the view shows is one line of blanks collapsed, and it says when it is shorter.
+    assert!(!summary_cut(&format!("a{}b", " ".repeat(500))));
+    assert!(summary_cut(&"x".repeat(201)));
+    assert!(!summary_cut(&"x".repeat(200)));
 }
 
 #[test]

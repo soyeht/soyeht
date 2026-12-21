@@ -66,9 +66,9 @@ const HOOKED_DIALOG: Dialog = Dialog {
 /// The fields of the payload that say what a tool is asked to do, the first present first.
 const SUMMARY_FIELDS: &[&str] = &["command", "file_path", "path", "url", "pattern", "query"];
 
-/// The most characters of a summary and of a tool's name the command tells (at most 1024 and 128
-/// bytes, the wire's bounds); the view keeps a line of the summary.
-const SUMMARY_CHARS: usize = 256;
+/// The most characters of a summary and of a tool's name the command tells (the wire's bounds of
+/// 1024 and 128); the view keeps a line of the summary, and a longer one is told as `truncated`.
+const SUMMARY_CHARS: usize = 1024;
 const TOOL_CHARS: usize = 32;
 
 /// A harness that is not listed (one the person wired by hand, for instance) names its session
@@ -198,33 +198,32 @@ pub fn ended_quietly(error: &Error) {
 }
 
 /// The parameters of `pane.view.ask` a hook's payload gives, when the event is one of the
-/// harness's question dialog.
+/// harness's question dialog. A tool's own events carry the tool and what it was asked to do (the
+/// event after the tool ran does), which tells the engine which question is over; the others
+/// (a turn ended, a prompt was sent) end whatever is held.
 fn question(harness: &str, payload: &Value) -> Option<PaneViewAskParams> {
     let event = payload["hook_event_name"].as_str()?;
     let dialog = &fields(harness).dialog;
-    let (event, tool, summary) = if dialog.asked.contains(&event) {
-        let input = &payload["tool_input"];
-        let summary = SUMMARY_FIELDS
-            .iter()
-            .find_map(|key| input[*key].as_str())
-            .map(|text| text.chars().take(SUMMARY_CHARS).collect::<String>());
-        (
-            PaneViewAskEvent::Asked,
-            payload["tool_name"]
-                .as_str()
-                .map(|name| name.chars().take(TOOL_CHARS).collect()),
-            summary,
-        )
+    let event = if dialog.asked.contains(&event) {
+        PaneViewAskEvent::Asked
     } else if dialog.settled.contains(&event) {
-        (PaneViewAskEvent::Settled, None, None)
+        PaneViewAskEvent::Settled
     } else {
         return None;
     };
+    let input = &payload["tool_input"];
+    let summary = SUMMARY_FIELDS.iter().find_map(|key| input[*key].as_str());
     Some(PaneViewAskParams {
         harness: harness.to_owned(),
         event,
-        tool,
-        summary,
+        tool: payload["tool_name"]
+            .as_str()
+            .map(|name| name.chars().take(TOOL_CHARS).collect()),
+        summary: summary.map(|text| text.chars().take(SUMMARY_CHARS).collect()),
+        // A summary the command cut is one the person is not shown whole.
+        truncated: summary
+            .is_some_and(|text| text.chars().count() > SUMMARY_CHARS)
+            .then_some(true),
     })
 }
 
@@ -339,12 +338,22 @@ mod tests {
                 assert_eq!(settled.event, PaneViewAskEvent::Settled, "{event}");
                 assert!(settled.tool.is_none() && settled.summary.is_none());
             }
+            // The event after the tool ran says which tool and line it was.
+            let ran = json!({"hook_event_name":"PostToolUse","tool_name":"Bash",
+                "tool_input":{"command":"touch ./probe-file"},"tool_use_id":"t1"});
+            let settled = question(harness, &ran).unwrap();
+            assert_eq!(settled.event, PaneViewAskEvent::Settled);
+            assert_eq!(settled.tool.as_deref(), Some("Bash"));
+            assert_eq!(settled.summary.as_deref(), Some("touch ./probe-file"));
+            assert_eq!(settled.truncated, None);
         }
-        // What names a file, not a command, is the summary of a write; a long one is cut.
+        // What names a file, not a command, is the summary of a write; a long one is cut and said
+        // to be.
         let write = json!({"hook_event_name":"PermissionRequest","tool_name":"Write",
             "tool_input":{"file_path":"x".repeat(5000),"content":"c"}});
         let asked = question("registry.claude-acp", &write).unwrap();
         assert_eq!(asked.summary.unwrap().chars().count(), SUMMARY_CHARS);
+        assert_eq!(asked.truncated, Some(true));
     }
 
     #[test]

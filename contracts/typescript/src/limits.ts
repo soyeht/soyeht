@@ -168,6 +168,7 @@ export const limits = {
   "renderedViewChoices": 8,
   "renderedViewChoiceKeysBytes": 16,
   "renderedViewChoiceLabelChars": 80,
+  "renderedViewSummaryChars": 200,
   "paneMaxCells": 1000,
   "paneSizedByNameChars": 64
 } as const;

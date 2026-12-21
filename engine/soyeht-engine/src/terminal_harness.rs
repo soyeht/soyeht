@@ -18,10 +18,15 @@ const LAUNCH_TYPE: &str = "terminal_harness";
 const LOG_REMOVE_FAILED: &str = "engine.harness_log_remove_failed";
 
 /// Removes the logs in `directory` of harness processes no pane holds any more: a pane that closed
-/// while the engine was down, or whose removal failed. Run once, when the engine starts and holds
-/// no lock yet.
+/// while the engine was down, or whose removal failed. Run once, when the engine opens, before
+/// anything else shares it: it holds no lock, and it walks one folder. A log is the same file
+/// whatever way it was named (a data directory reached through a link), so the logs held and the
+/// ones found are compared by their canonical paths; only plain files are removed, and what is not
+/// one (a folder someone put there) is left alone.
 pub(crate) fn sweep_logs<'a>(directory: &Path, kept: impl Iterator<Item = &'a Path>) {
-    let kept: Vec<&Path> = kept.collect();
+    let kept: Vec<PathBuf> = kept
+        .map(|path| soyeht_platform::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()))
+        .collect();
     let folder = directory.join(launch::LOG_FILES);
     let entries = match std::fs::read_dir(&folder) {
         Ok(entries) => entries,
@@ -32,10 +37,14 @@ pub(crate) fn sweep_logs<'a>(directory: &Path, kept: impl Iterator<Item = &'a Pa
         }
     };
     for entry in entries.flatten() {
+        if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            continue;
+        }
         let path = entry.path();
-        if !kept.contains(&path.as_path())
-            && let Err(error) = std::fs::remove_file(&path)
-        {
+        // A file whose path cannot be resolved is not proven to be unheld: it stays.
+        let held = soyeht_platform::fs::canonicalize(&path)
+            .map_or(true, |canonical| kept.contains(&canonical));
+        if !held && let Err(error) = std::fs::remove_file(&path) {
             log::failure(LOG_REMOVE_FAILED, &error);
         }
     }
@@ -241,6 +250,29 @@ mod tests {
         assert!(kept.exists() && !gone.exists());
         // No folder yet is no sweep.
         sweep_logs(&directory.join("none"), std::iter::empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_log_a_pane_holds_is_kept_whatever_way_its_folder_is_named_and_a_folder_is_left_alone() {
+        let directory = crate::test_paths::scratch_folder("sweep-logs-linked");
+        let real = directory.join("real");
+        let logs = real.join(launch::LOG_FILES);
+        std::fs::create_dir_all(logs.join("a-folder")).unwrap();
+        let (kept, gone) = (logs.join("kept.log"), logs.join("gone.log"));
+        std::fs::write(&kept, "k").unwrap();
+        std::fs::write(&gone, "g").unwrap();
+        // The panes hold the log by the path the data directory had when it was recorded: a link.
+        let linked = directory.join("linked");
+        std::os::unix::fs::symlink(&real, &linked).unwrap();
+        let held = linked.join(launch::LOG_FILES).join("kept.log");
+        sweep_logs(&real, [held.as_path()].into_iter());
+        assert!(kept.exists() && !gone.exists());
+        assert!(logs.join("a-folder").is_dir());
+        // And the other way round: the sweep is told the link, the panes hold the real path.
+        std::fs::write(&gone, "g").unwrap();
+        sweep_logs(&linked, [kept.as_path()].into_iter());
+        assert!(kept.exists() && !gone.exists());
     }
 
     #[test]

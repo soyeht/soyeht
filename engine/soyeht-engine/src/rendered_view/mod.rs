@@ -241,6 +241,12 @@ fn terminal_of(core: &Core, connection: &str, refusal: &'static str) -> Result<T
         .ok_or_else(|| errors::forbidden_role(refusal))
 }
 
+/// The registry id of the harness a pane runs: the one its process told the engine, else the one
+/// Soyeht started in it.
+fn harness_of<'a>(core: &'a Core, pane_id: &str) -> Option<&'a str> {
+    bind::told_harness(core, pane_id).or_else(|| core.terminal_harnesses.get(pane_id)?.harness.id())
+}
+
 /// What a pane's rendered view reads: the harness, the id of its session and the path it said.
 #[derive(Clone)]
 struct Binding {

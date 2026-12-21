@@ -183,6 +183,12 @@ pub(super) fn told(core: &Core, pane_id: &str) -> Option<Binding> {
     })
 }
 
+/// The registry id of the harness the process of `pane_id` told the engine it is.
+pub(super) fn told_harness<'a>(core: &'a Core, pane_id: &str) -> Option<&'a str> {
+    let bound = core.rendered_views().bound.get(pane_id)?;
+    current(core, bound).then_some(bound.harness.id)
+}
+
 /// Lets go of what the panes that closed, or that run another process now, were told.
 pub(super) fn forget_stale(core: &mut Core) {
     let stale: Vec<String> = core
