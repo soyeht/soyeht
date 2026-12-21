@@ -399,10 +399,27 @@ fn cut_chars(text: &str, limit: usize) -> String {
     one_line(text).chars().take(limit).collect()
 }
 
-/// Whether the one line the view shows of `summary` is shorter than the summary: a question about
-/// it is shown with no answers, because what the person would allow is not all on the screen.
+/// Whether `summary` is not all there is to see of it on one line, which a question about it
+/// must not offer a yes for: it is longer than the line the view shows, or it is not one plain
+/// line (a line break, a control character, an invisible or direction-changing one, a blank that
+/// is not a space or a tab). What a person reads there is then not what runs: `echo ok #`, a line
+/// break and a command after it read as a comment.
 pub fn summary_cut(summary: &str) -> bool {
     one_line(summary).chars().count() > RENDERED_VIEW_SUMMARY_CHARS
+        || summary.chars().any(hides_something)
+}
+
+/// Whether `character` can make a line read other than it runs.
+fn hides_something(character: char) -> bool {
+    match character {
+        ' ' | '\t' => false,
+        character if character.is_control() || character.is_whitespace() => true,
+        // The format characters of Unicode that draw nothing or change the direction of the text.
+        '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{feff}' => true,
+        '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' => true,
+        '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}' => true,
+        _ => false,
+    }
 }
 
 #[cfg(test)]

@@ -150,6 +150,19 @@ fn a_question_whose_line_was_cut_has_no_answers_and_says_so() {
     assert!(!summary_cut(&format!("a{}b", " ".repeat(500))));
     assert!(summary_cut(&"x".repeat(201)));
     assert!(!summary_cut(&"x".repeat(200)));
+    // A line that is not one plain line is not what a person reads.
+    for hidden in [
+        "a\nb",
+        "a\rb",
+        "a\u{1b}b",
+        "a\u{202e}b",
+        "a\u{200b}b",
+        "a\u{2028}b",
+        "a\u{a0}b",
+    ] {
+        assert!(summary_cut(hidden), "{hidden:?}");
+    }
+    assert!(!summary_cut("echo 'héllo wörld'\t| wc"));
 }
 
 #[test]

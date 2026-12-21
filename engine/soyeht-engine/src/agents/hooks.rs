@@ -103,7 +103,11 @@ const DIALOG_EVENTS: [&str; 5] = [
 /// it.
 pub(crate) fn add_view_hooks(settings: &mut Value, data_directory: &Path) -> Result<()> {
     let handler = hook_handler(data_directory, ["__session-hook", CLAUDE_HARNESS_ID])?;
-    settings["hooks"]["SessionStart"] = json!([{"hooks":[handler.clone()]}]);
+    set_hook_event(
+        settings,
+        "SessionStart",
+        json!([{"hooks":[handler.clone()]}]),
+    )?;
     for event in DIALOG_EVENTS {
         // The group of the event holds the hook of the experiment already; this one runs beside it.
         let group = settings
@@ -114,9 +118,29 @@ pub(crate) fn add_view_hooks(settings: &mut Value, data_directory: &Path) -> Res
             .and_then(Value::as_array_mut);
         match group {
             Some(group) => group.push(handler.clone()),
-            None => settings["hooks"][event] = json!([{"hooks":[handler.clone()]}]),
+            None => set_hook_event(settings, event, json!([{"hooks":[handler.clone()]}]))?,
         }
     }
+    Ok(())
+}
+
+/// Sets the hooks of `event` in `settings`, making the `hooks` object when there is none (or it
+/// is null). Settings
+/// that are not an object, or whose `hooks` is not one, are refused: indexing into them would
+/// panic.
+fn set_hook_event(settings: &mut Value, event: &str, groups: Value) -> Result<()> {
+    let entry = settings
+        .as_object_mut()
+        .ok_or_else(|| errors::internal("Hook settings are not an object"))?
+        .entry("hooks")
+        .or_insert(Value::Null);
+    if entry.is_null() {
+        *entry = json!({});
+    }
+    let hooks = entry
+        .as_object_mut()
+        .ok_or_else(|| errors::internal("Hook settings have hooks that are not an object"))?;
+    hooks.insert(event.to_owned(), groups);
     Ok(())
 }
 
@@ -332,6 +356,13 @@ pub(crate) mod tests {
             let group = &settings["hooks"]["PermissionRequest"][0]["hooks"];
             assert_eq!(group.as_array().map(Vec::len), Some(hooks), "{settings}");
             assert!(settings["hooks"]["SessionStart"][0]["hooks"][0]["args"].is_array());
+        }
+    }
+
+    #[test]
+    fn view_hooks_are_refused_for_settings_they_cannot_be_put_in_not_panicked_at() {
+        for mut settings in [json!(5), json!([]), json!({"hooks":5}), json!({"hooks":[]})] {
+            assert!(add_view_hooks(&mut settings, Path::new("/data")).is_err());
         }
     }
 

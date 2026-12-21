@@ -22,11 +22,22 @@ const LOG_REMOVE_FAILED: &str = "engine.harness_log_remove_failed";
 /// anything else shares it: it holds no lock, and it walks one folder. A log is the same file
 /// whatever way it was named (a data directory reached through a link), so the logs held and the
 /// ones found are compared by their canonical paths; only plain files are removed, and what is not
-/// one (a folder someone put there) is left alone.
+/// one (a folder someone put there) is left alone. A log a pane holds that cannot be resolved
+/// for a reason other than being gone (a folder it cannot read) leaves the sweep unable to tell
+/// what is held, so it removes nothing.
 pub(crate) fn sweep_logs<'a>(directory: &Path, kept: impl Iterator<Item = &'a Path>) {
-    let kept: Vec<PathBuf> = kept
-        .map(|path| soyeht_platform::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()))
-        .collect();
+    let mut held_logs: Vec<PathBuf> = Vec::new();
+    for path in kept {
+        match soyeht_platform::fs::canonicalize(path) {
+            Ok(canonical) => held_logs.push(canonical),
+            // A log that is not there has nothing to keep.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                log::failure(LOG_REMOVE_FAILED, &error);
+                return;
+            }
+        }
+    }
     let folder = directory.join(launch::LOG_FILES);
     let entries = match std::fs::read_dir(&folder) {
         Ok(entries) => entries,
@@ -43,7 +54,7 @@ pub(crate) fn sweep_logs<'a>(directory: &Path, kept: impl Iterator<Item = &'a Pa
         let path = entry.path();
         // A file whose path cannot be resolved is not proven to be unheld: it stays.
         let held = soyeht_platform::fs::canonicalize(&path)
-            .map_or(true, |canonical| kept.contains(&canonical));
+            .map_or(true, |canonical| held_logs.contains(&canonical));
         if !held && let Err(error) = std::fs::remove_file(&path) {
             log::failure(LOG_REMOVE_FAILED, &error);
         }

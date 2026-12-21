@@ -295,6 +295,42 @@ fn a_command_the_person_is_not_shown_whole_is_not_offered_for_a_yes() {
         ),
         (String::new(), json!({}), "no line"),
         ("   ".to_owned(), json!({}), "a blank line"),
+        // What reads as one thing and runs as another: a comment, then a second command.
+        (
+            "echo \"ok\" #\nrm -rf ~/x".to_owned(),
+            json!({}),
+            "a line break",
+        ),
+        (
+            "echo ok #\rrm -rf ~/x".to_owned(),
+            json!({}),
+            "a carriage return",
+        ),
+        (
+            "echo ok\u{1b}[2K\u{1b}[1Arm x".to_owned(),
+            json!({}),
+            "an escape",
+        ),
+        (
+            "echo \u{202e}xr/ mr\u{202c}".to_owned(),
+            json!({}),
+            "a direction override",
+        ),
+        (
+            "echo ok\u{200b} #\u{200b}rm x".to_owned(),
+            json!({}),
+            "a zero-width space",
+        ),
+        (
+            "echo ok #\u{2028}rm x".to_owned(),
+            json!({}),
+            "a line separator",
+        ),
+        (
+            "echo\u{a0}ok".to_owned(),
+            json!({}),
+            "a blank that is not a space",
+        ),
     ] {
         let item = question_about(&mut rig, &summary, extra);
         assert_eq!(item["kind"], "permission_request", "{why}");
@@ -302,6 +338,7 @@ fn a_command_the_person_is_not_shown_whole_is_not_offered_for_a_yes() {
         if why != "no line" && why != "a blank line" {
             assert_eq!(item["truncated"], true, "{why}");
         }
+        // A hook that does not say the line was cut is no reason to offer it.
         let id = id_of(&item);
         assert_eq!(
             kind_of(answer(&mut rig, &id, "1")),
@@ -309,6 +346,9 @@ fn a_command_the_person_is_not_shown_whole_is_not_offered_for_a_yes() {
             "{why}"
         );
     }
+    // Plain blanks (a space, a horizontal tab) are no reason to refuse.
+    let plain = question_about(&mut rig, "echo\t ok", json!({}));
+    assert_eq!(option_ids(&plain), ["1", "\u{1b}"]);
     // A line that is long only in its blanks is whole once they are one blank each.
     let blanks = format!("echo{}hi", " ".repeat(limit));
     assert_eq!(

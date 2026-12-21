@@ -237,9 +237,13 @@ a `permission_request` item, and the phone answers it.
   a server, a plan, a question put to the person) gets the item with **no options**: the person
   opens the terminal. So does a file written (`Write`), whose hook says only the path and not what
   is written, and so does **any question whose line was not shown whole**: the line is the one line
-  of at most `renderedViewSummaryChars` characters the view shows (the blanks collapsed); a longer
-  one, one the hook cut (`truncated`) and a missing one give an item with `truncated` set (for the
-  first two) and no options, because the person would be allowing what they did not read. Keys of one dialog are never typed into another, because a digit that is "Yes"
+  of at most `renderedViewSummaryChars` characters the view shows (the blanks collapsed), and it must
+  be **one plain line**: a line that holds a line break, a control character (an escape, a carriage
+  return), an invisible or direction-changing one (zero-width, a direction override) or a blank
+  other than a space or a tab reads as another thing than it runs (`echo ok #`, a line break and a
+  command after it read as a comment). A longer line, one that is not plain, one the hook cut
+  (`truncated`) and a missing one give an item with no options, and `truncated` set (for all but the
+  missing one), because the person would be allowing what they did not read. Keys of one dialog are never typed into another, because a digit that is "Yes"
   in one is another option of the next. `options` has at most `renderedViewChoices` answers, each
   `optionId` at most `renderedViewChoiceKeysBytes` bytes and each name at most
   `renderedViewChoiceLabelChars` characters: an answer whose keys are too long is dropped whole,
@@ -265,7 +269,9 @@ a `permission_request` item, and the phone answers it.
   they fail toward typing nothing. A process of the pane that is not the harness holds the same
   binding and **can replace the question held with its own summary** (the phone then shows a line
   that is not the one on the screen); the answers it could cause are the listed keys of the
-  harness's dialog, typed into the pane it already runs in. A command a harness runs reaches the
+  harness's dialog, typed into the pane it already runs in. Such a process can also bind as another
+  harness (`pane.view.bind`) and ask with that harness's keys: the same trust limit, the same keys
+  of a dialog typed into the same pane. A command a harness runs reaches the
   engine's socket unless the harness sandboxes it (checked: Claude Code's sandbox, when the person
   turns it on, and Codex's default one refuse the connection; ADR 0194). The hook must be the
   harness the pane runs: `pane.view.ask` with another harness's id is refused.

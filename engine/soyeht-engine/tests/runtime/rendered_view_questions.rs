@@ -104,7 +104,9 @@ fn a_question_a_hook_tells_is_answered_from_the_phone_once_and_only_while_it_is_
         refused["error"]["data"]["kind"], "stale_reference",
         "{refused}"
     );
-    // (`dd` makes its file as it starts: nothing was typed while the file is empty.)
+    // (`dd` makes its file as it starts: nothing was typed while the file is empty. A shell that
+    // has not started it yet has made no file, so the test waits for it.)
+    wait_until("the stand-in dialog did not start", || typed.exists());
     assert!(fs::read(&typed).is_ok_and(|bytes| bytes.is_empty()));
 
     let accepted = answer(&mut client, &pane, &item, "1", "k-yes");

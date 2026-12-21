@@ -153,8 +153,9 @@ The item and the answer, whatever the harness:
   engine does against it is what it can see: the summary the phone shows is never cut (a line that
   was cut offers no answers), a `Write` offers none, and the hook says which call ended, so the
   late end of an earlier call does not end the next question.
-- What is shown is all of what is allowed. A command is shown whole, as one line with the blanks
-  collapsed, or its question has no answers and says `truncated`. A file written is shown by its
+- What is shown is all of what is allowed. A command is shown whole, as one plain line (no line break, control, invisible
+  or direction-changing character) with the blanks collapsed, or its question has no answers and
+  says `truncated`. A file written is shown by its
   path only, so it has no answers.
 - The terminal itself answers the harness's queries (the cursor position, the device attributes, a
   colour query) through `pane.input` too, and a window gaining or losing focus sends its report.
