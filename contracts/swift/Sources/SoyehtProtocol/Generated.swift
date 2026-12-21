@@ -460,7 +460,8 @@ public struct Pane: Codable, Sendable {
     public var `writingSection`: WritingSection?
     public var `terminalHarness`: TerminalHarness?
     public var `move`: PaneMove?
-    public init(`paneId`: Id, `workspaceId`: Id, `name`: String, `cwd`: String, `mode`: PaneMode, `state`: PaneState, `source`: StateSource, `confidence`: Double, `phrase`: String, `generation`: UInt32, `cols`: UInt32, `rows`: UInt32, `record`: Bool, `experimentCapture`: PaneExperimentCapture? = nil, `pid`: UInt32? = nil, `exitCode`: Int64? = nil, `streamId`: Id? = nil, `agent`: AgentSession? = nil, `url`: String? = nil, `title`: String? = nil, `viewport`: WebViewport? = nil, `projectPath`: String? = nil, `incognito`: Bool? = nil, `webSession`: WebSessionState? = nil, `writingKind`: WritingKind? = nil, `writingSection`: WritingSection? = nil, `terminalHarness`: TerminalHarness? = nil, `move`: PaneMove? = nil) {
+    public var `sizedBy`: PaneSizedBy?
+    public init(`paneId`: Id, `workspaceId`: Id, `name`: String, `cwd`: String, `mode`: PaneMode, `state`: PaneState, `source`: StateSource, `confidence`: Double, `phrase`: String, `generation`: UInt32, `cols`: UInt32, `rows`: UInt32, `record`: Bool, `experimentCapture`: PaneExperimentCapture? = nil, `pid`: UInt32? = nil, `exitCode`: Int64? = nil, `streamId`: Id? = nil, `agent`: AgentSession? = nil, `url`: String? = nil, `title`: String? = nil, `viewport`: WebViewport? = nil, `projectPath`: String? = nil, `incognito`: Bool? = nil, `webSession`: WebSessionState? = nil, `writingKind`: WritingKind? = nil, `writingSection`: WritingSection? = nil, `terminalHarness`: TerminalHarness? = nil, `move`: PaneMove? = nil, `sizedBy`: PaneSizedBy? = nil) {
         self.`paneId` = `paneId`
         self.`workspaceId` = `workspaceId`
         self.`name` = `name`
@@ -489,6 +490,7 @@ public struct Pane: Codable, Sendable {
         self.`writingSection` = `writingSection`
         self.`terminalHarness` = `terminalHarness`
         self.`move` = `move`
+        self.`sizedBy` = `sizedBy`
     }
 }
 
@@ -1605,6 +1607,219 @@ public struct PowerStatus: Codable, Sendable {
         self.`pausedReason` = `pausedReason`
         self.`lidCovered` = `lidCovered`
         self.`batteryPercent` = `batteryPercent`
+    }
+}
+
+public enum RenderedViewState: RawRepresentable, Codable, Hashable, Sendable, CaseIterable {
+    case `unbound`
+    case `pending`
+    case `live`
+    case `unreadable`
+    /// A value a later engine sends: shown as it comes, never an error.
+    case unknown(String)
+    public static let allCases: [RenderedViewState] = [.`unbound`, .`pending`, .`live`, .`unreadable`]
+    /// Never fails: a value this build does not know is `unknown`.
+    public init?(rawValue: String) {
+        switch rawValue {
+        case "unbound": self = .`unbound`
+        case "pending": self = .`pending`
+        case "live": self = .`live`
+        case "unreadable": self = .`unreadable`
+        default: self = .unknown(rawValue)
+        }
+    }
+    public var rawValue: String {
+        switch self {
+        case .`unbound`: "unbound"
+        case .`pending`: "pending"
+        case .`live`: "live"
+        case .`unreadable`: "unreadable"
+        case .unknown(let value): value
+        }
+    }
+    public init(from decoder: any Decoder) throws {
+        let text = try decoder.singleValueContainer().decode(String.self)
+        self = RenderedViewState(rawValue: text) ?? .unknown(text)
+    }
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+}
+
+public enum RenderedItemKind: RawRepresentable, Codable, Hashable, Sendable, CaseIterable {
+    case `user_message`
+    case `assistant_text`
+    case `tool_call`
+    case `permission_request`
+    case `turn_end`
+    /// A value a later engine sends: shown as it comes, never an error.
+    case unknown(String)
+    public static let allCases: [RenderedItemKind] = [.`user_message`, .`assistant_text`, .`tool_call`, .`permission_request`, .`turn_end`]
+    /// Never fails: a value this build does not know is `unknown`.
+    public init?(rawValue: String) {
+        switch rawValue {
+        case "user_message": self = .`user_message`
+        case "assistant_text": self = .`assistant_text`
+        case "tool_call": self = .`tool_call`
+        case "permission_request": self = .`permission_request`
+        case "turn_end": self = .`turn_end`
+        default: self = .unknown(rawValue)
+        }
+    }
+    public var rawValue: String {
+        switch self {
+        case .`user_message`: "user_message"
+        case .`assistant_text`: "assistant_text"
+        case .`tool_call`: "tool_call"
+        case .`permission_request`: "permission_request"
+        case .`turn_end`: "turn_end"
+        case .unknown(let value): value
+        }
+    }
+    public init(from decoder: any Decoder) throws {
+        let text = try decoder.singleValueContainer().decode(String.self)
+        self = RenderedItemKind(rawValue: text) ?? .unknown(text)
+    }
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+}
+
+public struct RenderedItem: Codable, Sendable {
+    public var `localId`: Id
+    public var `seq`: Decimal
+    public var `order`: Decimal
+    public var `kind`: RenderedItemKind
+    public var `at`: String?
+    public var `text`: String?
+    public var `truncated`: Bool?
+    public var `tool`: ToolCall?
+    public var `options`: [PermissionOption]?
+    public var `stopReason`: TurnStopReason?
+    public init(`localId`: Id, `seq`: Decimal, `order`: Decimal, `kind`: RenderedItemKind, `at`: String? = nil, `text`: String? = nil, `truncated`: Bool? = nil, `tool`: ToolCall? = nil, `options`: [PermissionOption]? = nil, `stopReason`: TurnStopReason? = nil) {
+        self.`localId` = `localId`
+        self.`seq` = `seq`
+        self.`order` = `order`
+        self.`kind` = `kind`
+        self.`at` = `at`
+        self.`text` = `text`
+        self.`truncated` = `truncated`
+        self.`tool` = `tool`
+        self.`options` = `options`
+        self.`stopReason` = `stopReason`
+    }
+}
+
+public struct PaneViewReadParams: Codable, Sendable {
+    public var `paneId`: Id
+    public var `afterSeq`: Decimal?
+    public var `epoch`: String?
+    public var `limit`: UInt32?
+    public init(`paneId`: Id, `afterSeq`: Decimal? = nil, `epoch`: String? = nil, `limit`: UInt32? = nil) {
+        self.`paneId` = `paneId`
+        self.`afterSeq` = `afterSeq`
+        self.`epoch` = `epoch`
+        self.`limit` = `limit`
+    }
+}
+
+public struct PaneViewBindParams: Codable, Sendable {
+    public var `harness`: String
+    public var `sessionId`: String
+    public var `transcriptPath`: String?
+    public init(`harness`: String, `sessionId`: String, `transcriptPath`: String? = nil) {
+        self.`harness` = `harness`
+        self.`sessionId` = `sessionId`
+        self.`transcriptPath` = `transcriptPath`
+    }
+}
+
+public struct PaneViewBindResult: Codable, Sendable {
+    public var `paneId`: Id
+    public var `harness`: String
+    public init(`paneId`: Id, `harness`: String) {
+        self.`paneId` = `paneId`
+        self.`harness` = `harness`
+    }
+}
+
+public enum PaneViewAskEvent: String, Codable, Sendable, CaseIterable {
+    case `asked` = "asked"
+    case `settled` = "settled"
+}
+
+public struct PaneViewAskParams: Codable, Sendable {
+    public var `harness`: String
+    public var `event`: PaneViewAskEvent
+    public var `tool`: String?
+    public var `summary`: String?
+    public var `truncated`: Bool?
+    public init(`harness`: String, `event`: PaneViewAskEvent, `tool`: String? = nil, `summary`: String? = nil, `truncated`: Bool? = nil) {
+        self.`harness` = `harness`
+        self.`event` = `event`
+        self.`tool` = `tool`
+        self.`summary` = `summary`
+        self.`truncated` = `truncated`
+    }
+}
+
+public struct PaneViewAskResult: Codable, Sendable {
+    public var `paneId`: Id
+    public var `shown`: Bool
+    public init(`paneId`: Id, `shown`: Bool) {
+        self.`paneId` = `paneId`
+        self.`shown` = `shown`
+    }
+}
+
+public struct PaneViewAnswerParams: Codable, Sendable {
+    public var `paneId`: Id
+    public var `itemId`: Id
+    public var `optionId`: String
+    public var `idempotencyKey`: Id
+    public init(`paneId`: Id, `itemId`: Id, `optionId`: String, `idempotencyKey`: Id) {
+        self.`paneId` = `paneId`
+        self.`itemId` = `itemId`
+        self.`optionId` = `optionId`
+        self.`idempotencyKey` = `idempotencyKey`
+    }
+}
+
+public struct PaneViewPage: Codable, Sendable {
+    public var `paneId`: Id
+    public var `harness`: String?
+    public var `state`: RenderedViewState
+    public var `items`: [RenderedItem]
+    public var `epoch`: String
+    public var `lastSeq`: Decimal
+    public var `hasMore`: Bool
+    public var `earlier`: Bool
+    public var `reset`: Bool
+    public var `ignoredRecords`: UInt32
+    public init(`paneId`: Id, `harness`: String? = nil, `state`: RenderedViewState, `items`: [RenderedItem], `epoch`: String, `lastSeq`: Decimal, `hasMore`: Bool, `earlier`: Bool, `reset`: Bool, `ignoredRecords`: UInt32) {
+        self.`paneId` = `paneId`
+        self.`harness` = `harness`
+        self.`state` = `state`
+        self.`items` = `items`
+        self.`epoch` = `epoch`
+        self.`lastSeq` = `lastSeq`
+        self.`hasMore` = `hasMore`
+        self.`earlier` = `earlier`
+        self.`reset` = `reset`
+        self.`ignoredRecords` = `ignoredRecords`
+    }
+}
+
+public struct PaneViewChangedEvent: Codable, Sendable {
+    public var `paneId`: Id
+    public var `state`: RenderedViewState
+    public var `lastSeq`: Decimal
+    public init(`paneId`: Id, `state`: RenderedViewState, `lastSeq`: Decimal) {
+        self.`paneId` = `paneId`
+        self.`state` = `state`
+        self.`lastSeq` = `lastSeq`
     }
 }
 
@@ -8860,9 +9075,11 @@ public enum MoveRefusal: RawRepresentable, Codable, Hashable, Sendable, CaseIter
     case `already_moving`
     case `already_moved`
     case `lease_running`
+    case `clone_failed`
+    case `push_failed`
     /// A value a later engine sends: shown as it comes, never an error.
     case unknown(String)
-    public static let allCases: [MoveRefusal] = [.`engine_too_old`, .`repository_not_found`, .`no_origin`, .`base_missing`, .`harness_not_installed`, .`harness_needs_login`, .`folder_not_trusted`, .`no_space`, .`unsafe_path`, .`too_many_moves`, .`not_an_agent_pane`, .`no_repository`, .`detached_head`, .`no_commits`, .`git_busy`, .`conflicts`, .`nested_repository`, .`submodule_unpushed`, .`lfs_unpushed`, .`too_large`, .`turn_running`, .`owns_task`, .`has_helpers`, .`changed_since_prepare`, .`already_moving`, .`already_moved`, .`lease_running`]
+    public static let allCases: [MoveRefusal] = [.`engine_too_old`, .`repository_not_found`, .`no_origin`, .`base_missing`, .`harness_not_installed`, .`harness_needs_login`, .`folder_not_trusted`, .`no_space`, .`unsafe_path`, .`too_many_moves`, .`not_an_agent_pane`, .`no_repository`, .`detached_head`, .`no_commits`, .`git_busy`, .`conflicts`, .`nested_repository`, .`submodule_unpushed`, .`lfs_unpushed`, .`too_large`, .`turn_running`, .`owns_task`, .`has_helpers`, .`changed_since_prepare`, .`already_moving`, .`already_moved`, .`lease_running`, .`clone_failed`, .`push_failed`]
     /// Never fails: a value this build does not know is `unknown`.
     public init?(rawValue: String) {
         switch rawValue {
@@ -8893,6 +9110,8 @@ public enum MoveRefusal: RawRepresentable, Codable, Hashable, Sendable, CaseIter
         case "already_moving": self = .`already_moving`
         case "already_moved": self = .`already_moved`
         case "lease_running": self = .`lease_running`
+        case "clone_failed": self = .`clone_failed`
+        case "push_failed": self = .`push_failed`
         default: self = .unknown(rawValue)
         }
     }
@@ -8925,6 +9144,8 @@ public enum MoveRefusal: RawRepresentable, Codable, Hashable, Sendable, CaseIter
         case .`already_moving`: "already_moving"
         case .`already_moved`: "already_moved"
         case .`lease_running`: "lease_running"
+        case .`clone_failed`: "clone_failed"
+        case .`push_failed`: "push_failed"
         case .unknown(let value): value
         }
     }
@@ -9022,17 +9243,19 @@ public enum MovePhase: RawRepresentable, Codable, Hashable, Sendable, CaseIterab
     case `stopping`
     case `packing`
     case `sending`
+    case `cloning`
     case `unpacking`
     case `starting`
     /// A value a later engine sends: shown as it comes, never an error.
     case unknown(String)
-    public static let allCases: [MovePhase] = [.`stopping`, .`packing`, .`sending`, .`unpacking`, .`starting`]
+    public static let allCases: [MovePhase] = [.`stopping`, .`packing`, .`sending`, .`cloning`, .`unpacking`, .`starting`]
     /// Never fails: a value this build does not know is `unknown`.
     public init?(rawValue: String) {
         switch rawValue {
         case "stopping": self = .`stopping`
         case "packing": self = .`packing`
         case "sending": self = .`sending`
+        case "cloning": self = .`cloning`
         case "unpacking": self = .`unpacking`
         case "starting": self = .`starting`
         default: self = .unknown(rawValue)
@@ -9043,6 +9266,7 @@ public enum MovePhase: RawRepresentable, Codable, Hashable, Sendable, CaseIterab
         case .`stopping`: "stopping"
         case .`packing`: "packing"
         case .`sending`: "sending"
+        case .`cloning`: "cloning"
         case .`unpacking`: "unpacking"
         case .`starting`: "starting"
         case .unknown(let value): value
@@ -9184,13 +9408,15 @@ public struct MoveWorkspace: Codable, Sendable {
     public var `trust`: ProjectTrust
     public var `harness`: HarnessSetupState
     public var `origin`: String?
-    public init(`workspaceId`: Id, `name`: String, `folder`: String, `trust`: ProjectTrust, `harness`: HarnessSetupState, `origin`: String? = nil) {
+    public var `arrivesOn`: String?
+    public init(`workspaceId`: Id, `name`: String, `folder`: String, `trust`: ProjectTrust, `harness`: HarnessSetupState, `origin`: String? = nil, `arrivesOn`: String? = nil) {
         self.`workspaceId` = `workspaceId`
         self.`name` = `name`
         self.`folder` = `folder`
         self.`trust` = `trust`
         self.`harness` = `harness`
         self.`origin` = `origin`
+        self.`arrivesOn` = `arrivesOn`
     }
 }
 
@@ -9304,14 +9530,73 @@ public struct MoveInfo: Codable, Sendable {
     }
 }
 
+public struct PaneSizedBy: Codable, Sendable {
+    public var `deviceId`: Id
+    public var `name`: String
+    public var `since`: String
+    public var `cols`: UInt32
+    public var `rows`: UInt32
+    public init(`deviceId`: Id, `name`: String, `since`: String, `cols`: UInt32, `rows`: UInt32) {
+        self.`deviceId` = `deviceId`
+        self.`name` = `name`
+        self.`since` = `since`
+        self.`cols` = `cols`
+        self.`rows` = `rows`
+    }
+}
+
+public struct PaneSizeClaimParams: Codable, Sendable {
+    public var `paneId`: Id
+    public var `cols`: UInt32
+    public var `rows`: UInt32
+    public var `idempotencyKey`: Id
+    public init(`paneId`: Id, `cols`: UInt32, `rows`: UInt32, `idempotencyKey`: Id) {
+        self.`paneId` = `paneId`
+        self.`cols` = `cols`
+        self.`rows` = `rows`
+        self.`idempotencyKey` = `idempotencyKey`
+    }
+}
+
+public struct PaneSizeClaimResult: Codable, Sendable {
+    public var `cols`: UInt32
+    public var `rows`: UInt32
+    public var `sizedBy`: PaneSizedBy
+    public init(`cols`: UInt32, `rows`: UInt32, `sizedBy`: PaneSizedBy) {
+        self.`cols` = `cols`
+        self.`rows` = `rows`
+        self.`sizedBy` = `sizedBy`
+    }
+}
+
+public struct PaneSizeReleaseParams: Codable, Sendable {
+    public var `paneId`: Id
+    public var `idempotencyKey`: Id
+    public init(`paneId`: Id, `idempotencyKey`: Id) {
+        self.`paneId` = `paneId`
+        self.`idempotencyKey` = `idempotencyKey`
+    }
+}
+
+public struct PaneSizeReleaseResult: Codable, Sendable {
+    public var `cols`: UInt32
+    public var `rows`: UInt32
+    public init(`cols`: UInt32, `rows`: UInt32) {
+        self.`cols` = `cols`
+        self.`rows` = `rows`
+    }
+}
+
 public struct PaneMove: Codable, Sendable {
     public var `moveId`: Id
     public var `state`: MoveState
     public var `peer`: MovePeer
-    public init(`moveId`: Id, `state`: MoveState, `peer`: MovePeer) {
+    public var `at`: String?
+    public init(`moveId`: Id, `state`: MoveState, `peer`: MovePeer, `at`: String? = nil) {
         self.`moveId` = `moveId`
         self.`state` = `state`
         self.`peer` = `peer`
+        self.`at` = `at`
     }
 }
 
@@ -9340,11 +9625,19 @@ public struct MoveTargetCheckParams: Codable, Sendable {
     public var `origin`: String
     public var `harness`: Id
     public var `estimatedBytes`: Decimal
-    public init(`repoKey`: String, `origin`: String, `harness`: Id, `estimatedBytes`: Decimal) {
+    public var `branch`: String?
+    public var `head`: String?
+    public var `moveId`: Id?
+    public var `sourceEngineId`: Id?
+    public init(`repoKey`: String, `origin`: String, `harness`: Id, `estimatedBytes`: Decimal, `branch`: String? = nil, `head`: String? = nil, `moveId`: Id? = nil, `sourceEngineId`: Id? = nil) {
         self.`repoKey` = `repoKey`
         self.`origin` = `origin`
         self.`harness` = `harness`
         self.`estimatedBytes` = `estimatedBytes`
+        self.`branch` = `branch`
+        self.`head` = `head`
+        self.`moveId` = `moveId`
+        self.`sourceEngineId` = `sourceEngineId`
     }
 }
 
@@ -9353,11 +9646,15 @@ public struct MoveTargetCheckResult: Codable, Sendable {
     public var `refusals`: [MoveFinding]
     public var `workspaces`: [MoveWorkspace]
     public var `otherOrigins`: [MoveWorkspace]
-    public init(`ready`: Bool, `refusals`: [MoveFinding], `workspaces`: [MoveWorkspace], `otherOrigins`: [MoveWorkspace]) {
+    public var `moveBack`: Bool?
+    public var `cloneable`: Bool?
+    public init(`ready`: Bool, `refusals`: [MoveFinding], `workspaces`: [MoveWorkspace], `otherOrigins`: [MoveWorkspace], `moveBack`: Bool? = nil, `cloneable`: Bool? = nil) {
         self.`ready` = `ready`
         self.`refusals` = `refusals`
         self.`workspaces` = `workspaces`
         self.`otherOrigins` = `otherOrigins`
+        self.`moveBack` = `moveBack`
+        self.`cloneable` = `cloneable`
     }
 }
 
@@ -9400,14 +9697,16 @@ public struct MoveReceiveParams: Codable, Sendable {
     public var `moveId`: Id
     public var `manifest`: MoveManifest
     public var `peer`: MovePeer
-    public var `workspaceId`: Id
+    public var `workspaceId`: Id?
+    public var `clone`: Bool?
     public var `confirmSameRepository`: Bool?
     public var `idempotencyKey`: Id
-    public init(`moveId`: Id, `manifest`: MoveManifest, `peer`: MovePeer, `workspaceId`: Id, `confirmSameRepository`: Bool? = nil, `idempotencyKey`: Id) {
+    public init(`moveId`: Id, `manifest`: MoveManifest, `peer`: MovePeer, `workspaceId`: Id? = nil, `clone`: Bool? = nil, `confirmSameRepository`: Bool? = nil, `idempotencyKey`: Id) {
         self.`moveId` = `moveId`
         self.`manifest` = `manifest`
         self.`peer` = `peer`
         self.`workspaceId` = `workspaceId`
+        self.`clone` = `clone`
         self.`confirmSameRepository` = `confirmSameRepository`
         self.`idempotencyKey` = `idempotencyKey`
     }
@@ -9498,6 +9797,24 @@ public struct MoveCancelParams: Codable, Sendable {
         self.`targetCancelled` = `targetCancelled`
         self.`force` = `force`
         self.`idempotencyKey` = `idempotencyKey`
+    }
+}
+
+public struct MovePushParams: Codable, Sendable {
+    public var `paneId`: Id
+    public var `idempotencyKey`: Id
+    public init(`paneId`: Id, `idempotencyKey`: Id) {
+        self.`paneId` = `paneId`
+        self.`idempotencyKey` = `idempotencyKey`
+    }
+}
+
+public struct MovePushResult: Codable, Sendable {
+    public var `branch`: String
+    public var `head`: String
+    public init(`branch`: String, `head`: String) {
+        self.`branch` = `branch`
+        self.`head` = `head`
     }
 }
 
@@ -9596,6 +9913,8 @@ public enum RequestMethod: String, Codable, Sendable, CaseIterable {
     case paneClose = "pane.close"
     case paneFocus = "pane.focus"
     case paneRename = "pane.rename"
+    case paneSizeClaim = "pane.size.claim"
+    case paneSizeRelease = "pane.size.release"
     case paneResize = "pane.resize"
     case paneInput = "pane.input"
     case paneStreamSubscribe = "pane.stream.subscribe"
@@ -9621,6 +9940,10 @@ public enum RequestMethod: String, Codable, Sendable, CaseIterable {
     case settingsSet = "settings.set"
     case powerStatus = "power.status"
     case panePrompt = "pane.prompt"
+    case paneViewRead = "pane.view.read"
+    case paneViewBind = "pane.view.bind"
+    case paneViewAsk = "pane.view.ask"
+    case paneViewAnswer = "pane.view.answer"
     case agentList = "agent.list"
     case agentMessage = "agent.message"
     case agentReportProblem = "agent.report_problem"
@@ -9760,6 +10083,7 @@ public enum RequestMethod: String, Codable, Sendable, CaseIterable {
     case moveCommit = "move.commit"
     case moveStart = "move.start"
     case moveCancel = "move.cancel"
+    case movePush = "move.push"
     case moveWorktreeClean = "move.worktree.clean"
     case moveStatus = "move.status"
     case avatarFramesGenerate = "avatar.frames.generate"
@@ -9810,6 +10134,7 @@ public enum EventName: String, Codable, Sendable, CaseIterable {
     case paneNeedsLogin = "pane.needs_login"
     case paneAuthFinished = "pane.auth_finished"
     case paneUpdate = "pane.update"
+    case paneViewChanged = "pane.view.changed"
     case paneCommandsChanged = "pane.commands_changed"
     case skillsChanged = "skills.changed"
     case attentionChanged = "attention.changed"
@@ -9906,6 +10231,7 @@ public let eventRegistry: [EventName: EventDescriptor] = [
     .paneNeedsLogin: EventDescriptor(paramsType: "PaneNeedsLoginEvent", durable: true),
     .paneAuthFinished: EventDescriptor(paramsType: "PaneAuthFinishedEvent", durable: true),
     .paneUpdate: EventDescriptor(paramsType: "PaneUpdateEvent", durable: true),
+    .paneViewChanged: EventDescriptor(paramsType: "PaneViewChangedEvent", durable: false),
     .paneCommandsChanged: EventDescriptor(paramsType: "PaneCommandsChangedEvent", durable: true),
     .skillsChanged: EventDescriptor(paramsType: "SkillsChangedEvent", durable: false),
     .attentionChanged: EventDescriptor(paramsType: "AttentionChangedEvent", durable: true),

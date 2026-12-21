@@ -155,3 +155,33 @@ Not verified: `sudo apt install ./soyeht.deb` (the VM account has no passwordles
 went into a private root); a window on x86_64 (no display there); a systemd user manager on x86_64;
 installing on any distribution other than Ubuntu; the AppImage on a system without FUSE (only its
 `--appimage-extract-and-run` path on x86_64); package signing.
+
+## Amendment: the server archive (2026-12-14)
+
+Contract 22 (remote machines, slice F2) needs the engine on a machine with no screen, installed by a
+person over SSH. The `.deb` is a system package that depends on the window's libraries, and the AppImage
+is a window, so a third format is added to the same script: `--format server` writes
+`dist/soyeht-<version>-linux-<arch>.server.tar.xz`, built with the same tar writer as the `.deb` (so
+the same bytes for the same commit).
+
+- **Contents.** One folder, `soyeht-server-<version>-linux-<arch>`, with `install.sh`
+  (`scripts/server_install.sh`), `programs/` (`soyeht`, `soyeht-engine`, `soyeht-ptyd`, `soyeht-mcp`)
+  and the license documents. The window, the avatar build and every graphics library stay out, and
+  `--format server` builds `engine/` only, so a headless build machine needs none of them. The glibc
+  floor and the linked libraries are read from these programs as for the other formats.
+- **An installer, not a package manager.** `install.sh` runs as the person and needs no root: the
+  programs go to `~/.local/lib/soyeht-next` (a folder with "next", ADR 0112, that no update moves),
+  `soyeht` is linked in `~/.local/bin` (where `bridgeCommand` of contract 22 looks for it), the login
+  services are registered with `soyeht service install --programs` (running the installer is the
+  consent that contract 13 asks for) and, on Linux, the account is asked to linger. When the system
+  wants an administrator for lingering, the installer prints the contract's one command
+  (`machineLingerCommand`) and goes on, since the engine runs without it until the last logout.
+  It never uses `sudo`. A second run replaces the programs through a rename, as `AppRun` does.
+- **A release package that is never an update.** The archive is a required package of a release
+  (`release_checks.REQUIRED`), checksummed and uploaded like the others, with its own size ceiling in
+  `scripts/package_sizes.json`; the update manifest skips it (`package_files`), since a window updates
+  itself and a server is upgraded by running the installer again.
+- **A `.deb` and a Mac archive are not part of this.** A `.deb` of the same programs would claim
+  `/usr/lib/soyeht`, which the window's `.deb` owns, and would register nothing (a package script
+  cannot reach a person's account); a Mac with nobody at it can run the Mac app, which registers the
+  same services. Either can be added when a server needs them.

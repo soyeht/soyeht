@@ -1,0 +1,8 @@
+{"sessionId":"33333333-aaaa-4bbb-8ccc-444444444444","projectHash":"0000000000000000000000000000000000000000000000000000000000000000","startTime":"2026-12-02T10:00:00.000Z","lastUpdated":"2026-12-02T10:00:00.000Z","kind":"main"}
+{"id":"u1","timestamp":"2026-12-02T10:00:01.000Z","type":"user","content":"Run the tests."}
+{"id":"g1","timestamp":"2026-12-02T10:00:02.000Z","type":"gemini","content":"Running them.","model":"synthetic-model"}
+{"$set":{"messages":[{"id":"u1","timestamp":"2026-12-02T10:00:01.000Z","type":"user","content":[{"text":"Run the tests."}]},{"id":"g1","timestamp":"2026-12-02T10:00:02.000Z","type":"gemini","content":[{"text":"Running them."},{"thought":true,"text":"private reasoning"},{"functionCall":{"id":"call_a","name":"run_shell_command","args":{"command":"cargo test"}}},{"functionCall":{"id":"call_b","name":"run_shell_command","args":{"command":"false"}}}]},{"id":"u2","timestamp":"2026-12-02T10:00:03.000Z","type":"user","content":[{"functionResponse":{"id":"call_a","name":"run_shell_command","response":{"output":"ok"}}},{"functionResponse":{"id":"call_b","name":"run_shell_command","response":{"error":"exit 1"}}}]},{"timestamp":"2026-12-02T10:00:03.500Z","type":"user","content":"a message with no id"}],"lastUpdated":"2026-12-02T10:00:03.600Z"}}
+{"id":"g2","timestamp":"2026-12-02T10:00:04.000Z","type":"gemini","content":"One test failed.","model":"synthetic-model"}
+{"$rewindTo":"g2"}
+{"id":"g3","timestamp":"2026-12-02T10:00:05.000Z","type":"gemini","content":"Retrying.","model":"synthetic-model"}
+{"$set":"not an object"}

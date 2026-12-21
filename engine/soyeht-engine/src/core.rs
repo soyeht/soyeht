@@ -254,7 +254,7 @@ impl Core {
             web_waiters: BTreeMap::new(),
             clients: BTreeMap::new(),
             pairing: crate::pairing_approval::Pairing::at(loopback_address(&DEV)),
-            host: crate::machine::Host::new(hooks.keep_awake_port()),
+            host: crate::machine::Host::new(hooks.keep_awake_port(), directory),
             push: crate::push::Notifier::disabled(),
             task_notices: Default::default(),
             move_progress: Default::default(),
@@ -265,6 +265,7 @@ impl Core {
         core.web.pages.kicked_by(Arc::clone(&kick));
         core.skill_watches.kicked_by(kick);
         core.restore_panes(directory)?;
+        crate::pane_size::settle_after_restart(&mut core);
         core.serve_project_pages_again();
         core.restore_experiment_captures()?;
         if let Err(error) = core.start_skills() {
@@ -656,6 +657,15 @@ impl Core {
         &mut self.tick.foreground
     }
 
+    /// The records of the harnesses in terminal panes that clients read (contract 28).
+    pub(crate) fn rendered_views(&self) -> &crate::rendered_view::Service {
+        &self.tick.rendered_views
+    }
+
+    pub(crate) fn rendered_views_mut(&mut self) -> &mut crate::rendered_view::Service {
+        &mut self.tick.rendered_views
+    }
+
     /// One engine tick, under the Core lock. Blocking work never runs here
     /// (ADR 0079). A failing subsystem is reported under its own name and
     /// never stops the terminal drain or the subsystems after it.
@@ -679,6 +689,7 @@ impl Core {
         self.isolated("experiment_captures", Self::reconcile_experiment_captures);
         let drained = self.drain_panes();
         self.isolated("foreground", Self::advance_foreground);
+        self.isolated("rendered_views", crate::rendered_view::advance);
         self.advance_language_servers();
         self.isolated("task_reviews", Self::advance_task_reviews);
         self.isolated("task_feedback", Self::advance_task_feedback);
