@@ -6,7 +6,8 @@ use super::terminal_hooks_and_phone::{Phone, pairing_proof};
 use super::*;
 use ed25519_dalek::{Signer, SigningKey};
 use hmac::{Hmac, Mac};
-use soyeht_protocol::limits;
+use soyeht_engine::auth::pair_code_id;
+use soyeht_protocol::{limits, pairing_link::PairingLink};
 
 pub(super) fn kind(answer: &Value) -> &str {
     answer["error"]["data"]["kind"]
@@ -52,6 +53,7 @@ pub(super) struct Window {
     pub(super) local: Client,
     address: String,
     code: String,
+    uri: String,
 }
 
 /// A rig whose person has opened a pairing window. The test program stands for the signed app.
@@ -63,15 +65,42 @@ fn open_window(rig: &Rig) -> Window {
         local,
         address: address_of(&window),
         code: window["code"].as_str().unwrap().to_owned(),
+        uri: window["uri"].as_str().unwrap().to_owned(),
     }
 }
 
 pub(super) fn begin(phone: &mut Phone, code: &str, key: &SigningKey, idempotency: &str) -> Value {
-    phone.request(
-        "pair.begin",
-        json!({"code":code,"deviceName":"Test phone","devicePublicKey":key_text(key),
-            "idempotencyKey":idempotency}),
-    )
+    begin_naming(phone, json!({"code":code}), key, idempotency)
+}
+
+/// As [`begin`], as a device that names the window by its id and sends no code.
+fn begin_by_id(phone: &mut Phone, id: &str, key: &SigningKey, idempotency: &str) -> Value {
+    begin_naming(phone, json!({"codeId":id}), key, idempotency)
+}
+
+/// `pair.begin` with `params` naming the window.
+fn begin_naming(
+    phone: &mut Phone,
+    mut params: Value,
+    key: &SigningKey,
+    idempotency: &str,
+) -> Value {
+    params["deviceName"] = json!("Test phone");
+    params["devicePublicKey"] = json!(key_text(key));
+    params["idempotencyKey"] = json!(idempotency);
+    phone.request("pair.begin", params)
+}
+
+/// The device pairings that wait for the person.
+fn waiting(local: &mut Client) -> usize {
+    local
+        .snapshot()
+        .1
+        .iter()
+        .filter(|part| part["section"] == "requests")
+        .flat_map(|part| part["data"].as_array().unwrap().clone())
+        .filter(|request| request["kind"] == "device_pair")
+        .count()
 }
 
 pub(super) struct Paired {
@@ -186,15 +215,105 @@ fn a_forged_or_misdirected_pairing_proof_never_makes_a_request_pending() {
         "Begin pairing on this connection first"
     );
     // Nothing is waiting for consent and no device exists.
-    let (_, requests) = window.local.snapshot();
-    let pending = requests
-        .iter()
-        .filter(|part| part["section"] == "requests")
-        .flat_map(|part| part["data"].as_array().unwrap().clone())
-        .filter(|request| request["kind"] == "device_pair")
-        .count();
-    assert_eq!(pending, 0);
+    assert_eq!(waiting(&mut window.local), 0);
     assert_eq!(devices(&mut window.local), 0);
+}
+
+/// A server at the dialed address that is not the engine reads `pair.begin` before the device finds
+/// it out. A device with a link of this engine sends the window's id there, which the server can
+/// take to the real engine: it is not the code, so it opens a request that nothing proves, and the
+/// person is never asked.
+#[test]
+fn what_a_server_that_is_not_the_engine_reads_of_a_pairing_never_reaches_the_person() {
+    let rig = Rig::new();
+    let mut window = open_window(&rig);
+    let id = pair_code_id(&window.code);
+    let impostor = SigningKey::from_bytes(&[91; 32]);
+    let mut phone = Phone::connect(&window.address);
+    let answer = begin(&mut phone, &id, &impostor, "id-as-code");
+    assert_eq!(kind(&answer), "unauthorized", "{answer}");
+    let started = begin_by_id(&mut phone, &id, &impostor, "by-id")["result"].clone();
+    for (index, guess) in ["", id.as_str()].into_iter().enumerate() {
+        let answer = phone.request(
+            "pair.prove",
+            json!({"requestId":started["requestId"],"proof":proof_for(guess, &impostor, &started),
+                "idempotencyKey":format!("guess-{index}")}),
+        );
+        assert_eq!(kind(&answer), "unauthorized", "{answer}");
+    }
+    assert_eq!(waiting(&mut window.local), 0);
+    assert_eq!(devices(&mut window.local), 0);
+}
+
+#[test]
+fn a_device_that_names_the_window_by_its_id_pairs_once_and_its_call_replays() {
+    let rig = Rig::new();
+    let mut window = open_window(&rig);
+    // The link says to send the id: a device with it never sends the code.
+    let id = PairingLink::parse(&window.uri).unwrap().code_id().unwrap();
+    assert_eq!(id, pair_code_id(&window.code));
+    let key = SigningKey::from_bytes(&[92; 32]);
+    let mut phone = Phone::connect(&window.address);
+    let started = begin_by_id(&mut phone, &id, &key, "begin")["result"].clone();
+    let mut again = Phone::connect(&window.address);
+    assert_eq!(
+        begin_by_id(&mut again, &id, &key, "begin")["result"],
+        started
+    );
+    let renamed = begin(&mut again, &window.code, &key, "begin");
+    assert_eq!(kind(&renamed), "idempotency_conflict", "{renamed}");
+    let proved = phone.request(
+        "pair.prove",
+        json!({"requestId":started["requestId"],"proof":proof_for(&window.code, &key, &started),
+            "idempotencyKey":"prove"}),
+    );
+    assert_eq!(proved["result"]["status"], "pending", "{proved}");
+    window.local.call(
+        "device.pair.decide",
+        json!({"requestId":started["requestId"],"approve":true,"idempotencyKey":"approve"}),
+    );
+    assert_eq!(phone.read()["params"]["approved"], true);
+    assert_eq!(devices(&mut window.local), 1);
+    // The approval consumed the window: the same call still answers, a new one finds nothing.
+    let mut late = Phone::connect(&window.address);
+    assert_eq!(
+        begin_by_id(&mut late, &id, &key, "begin")["result"],
+        started
+    );
+    let used = begin_by_id(&mut late, &id, &key, "after");
+    assert_eq!(kind(&used), "unauthorized", "{used}");
+}
+
+#[test]
+fn pair_begin_names_its_window_by_exactly_one_of_the_code_and_its_id() {
+    let rig = Rig::new();
+    let window = open_window(&rig);
+    let key = SigningKey::from_bytes(&[93; 32]);
+    let id = pair_code_id(&window.code);
+    let mut phone = Phone::connect(&window.address);
+    for (index, naming) in [json!({}), json!({"code":window.code,"codeId":id})]
+        .into_iter()
+        .enumerate()
+    {
+        let answer = begin_naming(&mut phone, naming, &key, &format!("named-{index}"));
+        assert_eq!(kind(&answer), "invalid_params", "{answer}");
+    }
+    let unknown = [
+        pair_code_id("a-code-nobody-was-given"),
+        // The hash of the code alone is not its id.
+        STANDARD.encode(Sha256::digest(window.code.as_bytes())),
+        window.code.clone(),
+    ];
+    for (index, id) in unknown.iter().enumerate() {
+        let answer = begin_by_id(&mut phone, id, &key, &format!("unknown-{index}"));
+        assert_eq!(kind(&answer), "unauthorized", "{answer}");
+        assert_eq!(
+            answer["error"]["message"],
+            "Pairing code expired or invalid"
+        );
+    }
+    let real = begin_by_id(&mut phone, &id, &key, "real");
+    assert!(real.get("result").is_some(), "{real}");
 }
 
 #[test]

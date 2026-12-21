@@ -1798,9 +1798,15 @@
     },
     "PairBeginParams": {
       "type": "object",
+      "description": "The window is named by exactly one of `codeId` and `code` (contract 08 section 2.2, ADR 0132).",
       "properties": {
         "code": {
-          "type": "string"
+          "type": "string",
+          "description": "The window's code, from a device whose link carries a canonical code (an engine from before `codeId`), or from a device from before `codeId`. A device never sends it with a link whose code is not canonical."
+        },
+        "codeId": {
+          "$ref": "#/$defs/ByteString",
+          "description": "Names the window without disclosing its code: SHA-256 of `soyeht-pair-window-v1` followed by the code. An engine takes it when the code it wrote is not canonical base64url (the last character is none of `AEIMQUYcgkosw048`), which no engine from before this field writes (`contracts/vectors/engine-proof.json`)."
         },
         "deviceName": {
           "type": "string"
@@ -1818,7 +1824,6 @@
         }
       },
       "required": [
-        "code",
         "deviceName",
         "devicePublicKey",
         "idempotencyKey"

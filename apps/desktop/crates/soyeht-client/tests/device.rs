@@ -9,12 +9,14 @@ use soyeht_client::{
     device::{Cancel, Credential, PairingFailure, Progress, pair},
 };
 use soyeht_protocol::{DeviceKind, device_auth};
-use support::{read, send, serve};
+use support::{accept_socket, read, send, serve};
 
 mod support;
 
 const ENGINE_ID: &str = "6f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b";
 const CODE: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+/// A code as an engine that takes `codeId` writes it: not canonical base64url.
+const ID_CODE: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB";
 const REQUEST: &str = "5d0b1c7e-2f3a-4a8b-9c6d-1e2f3a4b5c6d";
 
 /// What the person on the computer does.
@@ -43,6 +45,17 @@ fn engine_expecting(
     decision: Decision,
     kind: Option<&'static str>,
 ) -> (std::net::SocketAddr, std::thread::JoinHandle<bool>) {
+    engine_of(signer, decision, kind, CODE)
+}
+
+/// As [`engine_expecting`], on a window of code `code`: the device names it by the code when an
+/// engine from before `codeId` wrote it, and else by its id, without the code anywhere.
+fn engine_of(
+    signer: SigningKey,
+    decision: Decision,
+    kind: Option<&'static str>,
+    code: &'static str,
+) -> (std::net::SocketAddr, std::thread::JoinHandle<bool>) {
     serve(move |mut socket| {
         send(
             &mut socket,
@@ -52,7 +65,10 @@ fn engine_expecting(
         let begin = read(&mut socket).unwrap();
         assert_eq!(begin["method"], "pair.begin");
         let params = &begin["params"];
-        assert_eq!(params["code"], CODE);
+        let id = (code == ID_CODE).then(|| device_auth::pair_code_id(code));
+        assert_eq!(params["codeId"].as_str(), id.as_deref());
+        assert_eq!(params["code"].as_str(), id.is_none().then_some(code));
+        assert_eq!(begin.to_string().contains(code), id.is_none());
         // A device that sends no kind sends no field: the engine shows it as before.
         assert_eq!(params["deviceKind"].as_str(), kind);
         let device_key: [u8; 32] = STANDARD
@@ -75,7 +91,7 @@ fn engine_expecting(
         let prove = read(&mut socket).unwrap();
         assert_eq!(prove["method"], "pair.prove");
         assert!(device_auth::pair_proof_matches(
-            CODE,
+            code,
             &device_key,
             &challenge,
             params["deviceName"].as_str().unwrap(),
@@ -105,8 +121,12 @@ fn engine_expecting(
 }
 
 fn link(address: std::net::SocketAddr, engine_key: &VerifyingKey) -> String {
+    link_with(CODE, address, engine_key)
+}
+
+fn link_with(code: &str, address: std::net::SocketAddr, engine_key: &VerifyingKey) -> String {
     let key = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(engine_key.as_bytes());
-    format!("soyeht-next://pair?engineId={ENGINE_ID}&address={address}&code={CODE}&engineKey={key}")
+    format!("soyeht-next://pair?engineId={ENGINE_ID}&address={address}&code={code}&engineKey={key}")
 }
 
 #[test]
@@ -128,6 +148,69 @@ fn a_device_pairs_with_the_engine_whose_key_the_link_names() {
     let saved = credential.to_json().unwrap();
     assert_eq!(Credential::from_json(&saved).unwrap(), credential);
     assert!(saved.contains("token-1") && saved.contains("device-1"));
+}
+
+#[test]
+fn a_link_that_names_the_window_by_id_pairs_without_ever_sending_the_code() {
+    let engine_key = SigningKey::from_bytes(&[0x11; 32]);
+    let (address, server) = engine_of(engine_key.clone(), Decision::Allows, None, ID_CODE);
+    pair(
+        &link_with(ID_CODE, address, &engine_key.verifying_key()),
+        "Phone",
+        None,
+        &mut |_| {},
+        &Cancel::default(),
+    )
+    .unwrap();
+    server.join().unwrap();
+}
+
+/// A server that is not the engine knows the engine's id, which is public, and answers as it
+/// likes: it ends two connections and refuses the third as an engine from before `codeId` would.
+/// Nothing it says makes the device send the code.
+#[test]
+fn a_server_that_is_not_the_engine_never_reads_the_code_of_a_link_that_names_the_window_by_id() {
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        let mut read_from_the_device = Vec::new();
+        for attempt in 0..3 {
+            let mut socket = accept_socket(listener.accept().unwrap().0).unwrap();
+            send(
+                &mut socket,
+                &json!({"jsonrpc":"2.0","method":"auth.challenge",
+                       "params":{"nonce":STANDARD.encode([9_u8; 32]),"engineId":ENGINE_ID}}),
+            );
+            let begin = read(&mut socket).unwrap();
+            if attempt == 2 {
+                send(
+                    &mut socket,
+                    &json!({"jsonrpc":"2.0","id":begin["id"],"error":{"code":-32602,
+                        "message":"missing field `code`","data":{"kind":"invalid_params"}}}),
+                );
+                assert!(read(&mut socket).is_none(), "the device asked again");
+            }
+            read_from_the_device.push(begin);
+        }
+        read_from_the_device
+    });
+    let named = SigningKey::from_bytes(&[0x11; 32]).verifying_key();
+    let result = pair(
+        &link_with(ID_CODE, address, &named),
+        "Phone",
+        None,
+        &mut |_| {},
+        &Cancel::default(),
+    );
+    assert!(matches!(result, Err(Error::Remote(_))), "{result:?}");
+    for begin in server.join().unwrap() {
+        assert!(!begin.to_string().contains(ID_CODE), "{begin}");
+        assert!(begin["params"].get("code").is_none(), "{begin}");
+        assert_eq!(
+            begin["params"]["codeId"],
+            device_auth::pair_code_id(ID_CODE)
+        );
+    }
 }
 
 #[test]

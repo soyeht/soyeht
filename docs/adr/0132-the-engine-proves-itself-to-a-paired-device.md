@@ -19,7 +19,27 @@ start and kept with its database (the `engine_key` metadata entry). The pairing 
 
 **Pairing is signed.** `pair.begin`'s answer carries `engineProof`, the engine's signature of the
 request, the challenge and the device's key. The device checks it against the key of the link before
-it proves the code, so a server that is not the engine the QR named is not paired with.
+it proves that it knows the code, so a server that is not the engine the QR named is not paired with.
+
+**The code is not sent to the server dialed** (amended 2026-12-21). `pair.begin` comes before the
+engine's proof, so whatever answers at the address reads it. It used to carry the window's code, which
+made the proof of `pair.prove` prove nothing that the server did not already hold: with the code, a
+program at that address could open its own request on the real engine and prove it, leaving only the
+person's approval (ADR 0128) between it and a device. `pair.begin` now names the window by
+`codeId = SHA-256("soyeht-pair-window-v1" || code)`.
+
+What the server dialed learns before it proves anything: the device's name, kind and public key, and
+`codeId`. None of it is secret from that server. The code is 32 random bytes, so `codeId` does not give
+it back; `codeId` does let that server open a request on the real engine while the window is open, which
+nothing can prove without the code and which therefore never reaches the person. It can also relay the
+whole exchange between the device and the engine (below). The person's approval remains the gate.
+
+The link says which to send, not the greeting: the greeting is unauthenticated, so a server could
+leave a capability out of it and be sent the code. A new window's code has its last character moved off
+the canonical base64url set, which no engine from before `codeId` writes; a device that holds such a
+code sends `codeId` and never `code`, with no fallback when the server refuses it. A field in the link
+would not do: devices from before take exactly four. A device from before `codeId` sends the code, as
+it did, and the engine takes it; a new device with the link of an older engine does the same.
 
 **Every connection carries a proof of the engine.** The device adds a nonce of its own to `hello` and
 signs both nonces (`soyeht-hello-v2`); the engine's `welcome` carries `engineProof`, its signature of

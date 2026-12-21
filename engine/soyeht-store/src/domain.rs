@@ -299,15 +299,13 @@ impl Store {
             .transpose()
     }
 
-    pub fn active_pair_window_expiry(&self, code: &str, now: i64) -> Result<Option<i64>> {
-        Ok(self
+    /// The pairing windows open at `now`, each as its code and when it ends.
+    pub fn active_pair_windows(&self, now: i64) -> Result<Vec<(String, i64)>> {
+        let mut statement = self
             .connection
-            .query_row(
-                "SELECT expires_unix FROM pair_windows WHERE code=?1 AND expires_unix>?2",
-                params![code, now],
-                |row| row.get(0),
-            )
-            .optional()?)
+            .prepare("SELECT code,expires_unix FROM pair_windows WHERE expires_unix>?1")?;
+        let windows = statement.query_map([now], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(windows.collect::<rusqlite::Result<_>>()?)
     }
 
     pub fn pair_window_active(&self, code: &str, now: i64) -> Result<bool> {
