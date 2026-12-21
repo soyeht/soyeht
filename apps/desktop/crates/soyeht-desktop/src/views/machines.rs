@@ -187,15 +187,7 @@ fn machine_notes(row: &Row<'_>, cx: &mut Context<Workbench>, palette: &Palette) 
         let check = move |this: &mut Workbench, cx: &mut Context<Workbench>| {
             machines::check_again(this, &machine, cx)
         };
-        notes.push(pick(
-            palette,
-            "linger",
-            row,
-            "Check again",
-            None,
-            cx,
-            check,
-        ));
+        notes.push(pick(palette, "linger", row, "Check again", None, cx, check));
     }
     if row.target.is_some() {
         let machine = row.id.clone();
