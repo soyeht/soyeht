@@ -12,8 +12,15 @@ impl Commands for Yes {
         self.0
             .borrow_mut()
             .push(format!("{program} {}", arguments.join(" ")));
+        // The Keychain of this rig holds no key, which `security` says as a failure.
+        let empty_keychain = program.ends_with("security");
         Ok(CommandOutput {
-            success: true,
+            success: !empty_keychain,
+            stderr: if empty_keychain {
+                "The specified item could not be found in the keychain.".to_owned()
+            } else {
+                String::new()
+            },
             ..CommandOutput::default()
         })
     }
@@ -163,6 +170,37 @@ fn delete_data_with_the_profile_name_removes_the_data_after_the_services() {
     assert_eq!(result["dataDeleted"], json!(true));
     assert!(!rig.layout.data.exists());
     assert!(!commands.0.borrow().is_empty());
+}
+
+#[test]
+fn delete_data_also_removes_what_the_mac_app_keeps_outside_the_data() {
+    let mut rig = Rig::new("appdata");
+    rig.layout.system = System::Macos;
+    let preferences = rig.layout.home.join("Library/Preferences");
+    fs::create_dir_all(&preferences).unwrap();
+    let settings = preferences.join(format!("{}.plist", rig.layout.profile.macos_app_id));
+    fs::write(&settings, "settings").unwrap();
+    rig.run(&Yes::default(), &Options::default(), no_question)
+        .unwrap();
+    assert!(settings.is_file(), "a plain uninstall keeps the settings");
+    rig.run(&Yes::default(), &DELETE_YES, no_question).unwrap();
+    assert!(!settings.exists());
+}
+
+#[test]
+fn the_warning_names_the_project_folders_and_on_the_mac_the_apps_own_data() {
+    let mut rig = Rig::new("warning");
+    for (system, mac) in [
+        (System::Macos, true),
+        (System::Linux, false),
+        (System::Windows, false),
+    ] {
+        rig.layout.system = system;
+        let text = warning(&rig.layout, "prod");
+        assert!(text.contains("project folders"), "{text}");
+        assert_eq!(text.contains("voice provider keys"), mac, "{text}");
+        assert!(text.ends_with("(prod) to confirm: "), "{text}");
+    }
 }
 
 #[test]

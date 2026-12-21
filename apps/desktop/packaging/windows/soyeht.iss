@@ -470,7 +470,7 @@ begin
   DeleteData := SwitchGiven('/DELETEDATA');
   if not UninstallSilent() then
     DeleteData := SuppressibleMsgBox('{#AppName} will stop your terminals and agents.' + #13#10 + #13#10 +
-      'Also delete your data (workspaces, transcripts, settings and logs)? Choose No to keep it on this computer.',
+      'Also delete your data (workspaces, transcripts, settings, logs and the project folders Soyeht made, with the files in them)? Choose No to keep it on this computer.',
       mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES;
 end;
 

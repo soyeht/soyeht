@@ -183,10 +183,12 @@ in the same folder: the task starts it, and it starts the engine or the supervis
 
 `soyeht uninstall` is the matching removal on all three systems: it stops the engine and the
 supervisor of the profile and unregisters them, and keeps the person's data. `soyeht uninstall
---delete-data` also deletes the profile's data directory after the person types the profile's name
-(`--yes` skips the question for a script). It touches only the profile's own names and directory,
-all of which carry "next", and never the older app's. Deleting the programs themselves is the
-package's job (docs/contracts/13-service-seam.md, section 7).
+--delete-data` also deletes the profile's data directory, with the project folders Soyeht made in
+it, after the person types the profile's name (`--yes` skips the question for a script); on a Mac it
+also deletes the app's settings, web pane logins and voice provider keys, which the Mac keeps
+outside that folder. It touches only the profile's own names and directory, all of which carry
+"next", and never the older app's. Deleting the programs themselves is the package's job
+(docs/contracts/13-service-seam.md, section 7, which lists what stays).
 
 When something breaks, `soyeht diagnostics` prints a report to paste into an issue: the product
 version, the system, the profile, whether the engine and the supervisor run, the readiness
