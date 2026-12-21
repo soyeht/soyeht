@@ -8,7 +8,7 @@
 
 use soyeht_transcript::is_session_id;
 use std::{
-    fs::File,
+    fs::{File, OpenOptions},
     io::{self, Read, Seek, SeekFrom},
     path::Path,
 };
@@ -16,9 +16,15 @@ use std::{
 /// How much of the end of a log is read: the newest lines, never the whole file.
 const TAIL_BYTES: u64 = 256 * 1024;
 
-/// What the harness's lines say before the id of the conversation the process works on: it
+/// The most a log may grow to before it is emptied (the conversation it named is already held by
+/// the pane, and the next message the harness sends writes it again): a long session must not fill
+/// the disk with a file only its tail is read from.
+const LOG_CAP_BYTES: u64 = 16 * 1024 * 1024;
+
+/// What the harness's messages say before the id of the conversation the process works on: it
 /// creates one, or opens the stream of the one a person resumed or switched to, or sends a message
-/// to it. Lines that name a conversation the person only looks at (a list, a detail) are not here.
+/// to it. Messages that name a conversation the person only looks at (a list, a detail) are not
+/// here.
 const MARKERS: &[&str] = &[
     "Created conversation ",
     "Streaming conversation ",
@@ -26,10 +32,31 @@ const MARKERS: &[&str] = &[
     "Sending user message to conversation ",
 ];
 
-/// The conversation the newest line of the log that names one is about. A log that is not there
-/// yet, or says none, gives `None`.
+/// Opens `log` for what the engine does with it, as a file and nothing else: a link is not
+/// followed, and a pipe or a device is refused after it is opened without waiting for a writer (a
+/// pipe at the log's path would otherwise hold the step for ever).
+fn open(log: &Path, write: bool) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(!write).write(write);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(log)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "A harness log is not a file",
+        ));
+    }
+    Ok(file)
+}
+
+/// The conversation the newest message of the log that names one is about. A log that is not there
+/// yet, or says none, gives `None`. A log grown past its cap is emptied after it is read.
 pub(super) fn conversation(log: &Path) -> io::Result<Option<String>> {
-    let mut file = match File::open(log) {
+    let mut file = match open(log, false) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
@@ -38,15 +65,30 @@ pub(super) fn conversation(log: &Path) -> io::Result<Option<String>> {
     file.seek(SeekFrom::Start(length.saturating_sub(TAIL_BYTES)))?;
     let mut bytes = Vec::new();
     file.take(TAIL_BYTES).read_to_end(&mut bytes)?;
-    Ok(newest(&String::from_utf8_lossy(&bytes)))
+    let found = newest(&String::from_utf8_lossy(&bytes));
+    if length > LOG_CAP_BYTES {
+        open(log, true)?.set_len(0)?;
+    }
+    Ok(found)
+}
+
+/// The message of a line of the harness's log: what follows the `file.go:123] ` that the logger
+/// puts before it, so text a conversation or a person put inside a message is never read as one.
+fn message(line: &str) -> Option<&str> {
+    let (origin, message) = line.split_once("] ")?;
+    let (file, number) = origin.rsplit_once(':')?;
+    (file.ends_with(".go")
+        && !number.is_empty()
+        && number.bytes().all(|byte| byte.is_ascii_digit()))
+    .then_some(message)
 }
 
 fn newest(text: &str) -> Option<String> {
     text.lines().rev().find_map(|line| {
+        let message = message(line)?;
         MARKERS.iter().find_map(|marker| {
-            let (_, after) = line.split_once(marker)?;
-            // The word after the marker, whole: `a/b` is no id, and is not read as `a`.
-            let id = after.split_whitespace().next()?;
+            // The id is the whole word after the marker: `a/b` is no id, and is not read as `a`.
+            let id = message.strip_prefix(marker)?.split_whitespace().next()?;
             is_session_id(id).then(|| id.to_owned())
         })
     })
@@ -92,6 +134,43 @@ mod tests {
             newest(&line("Starting new conversation (agent=false)")),
             None
         );
+    }
+
+    #[test]
+    fn only_the_message_of_a_line_counts_never_text_a_message_holds() {
+        // The marker inside another message, or in a line with no origin, names nothing.
+        let inside = line(&format!("User said: ] Created conversation {A}"));
+        assert_eq!(newest(&inside), None);
+        let bare = format!("Created conversation {A}\n");
+        assert_eq!(newest(&bare), None);
+        let other =
+            format!("I1220 21:32:33.974442 46 server.go:1] Looked at: Created conversation {A}\n");
+        assert_eq!(newest(&other), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_log_that_is_a_link_or_a_pipe_is_refused_and_a_big_one_is_emptied_after_it_is_read() {
+        let folder = crate::test_paths::scratch_folder("logkinds");
+        let real = folder.join("real.log");
+        std::fs::write(&real, line(&format!("Created conversation {A}"))).unwrap();
+        let link = folder.join("link.log");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert!(conversation(&link).is_err());
+        let pipe = folder.join("pipe.log");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        // It returns at once: a pipe nobody writes to would hold a blocking open for ever.
+        assert!(conversation(&pipe).is_err());
+        assert_eq!(conversation(&real).unwrap().as_deref(), Some(A));
+        let big = folder.join("big.log");
+        let file = std::fs::File::create(&big).unwrap();
+        file.set_len(LOG_CAP_BYTES + 1).unwrap();
+        assert_eq!(conversation(&big).unwrap(), None);
+        assert_eq!(std::fs::metadata(&big).unwrap().len(), 0);
     }
 
     #[test]

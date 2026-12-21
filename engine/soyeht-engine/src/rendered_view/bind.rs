@@ -58,18 +58,24 @@ const BIND_RECOVERED: &str = "engine.view_bind_recovered";
 /// `pane.view.bind`. A harness's hook is the only caller and shows its person nothing of a
 /// refusal, so the engine's log is where a binding that never takes can be found.
 pub(crate) fn bind(core: &mut Core, connection: &str, params: &Value) -> Result<Value> {
+    let pane = core
+        .clients
+        .get(connection)
+        .and_then(|client| client.terminal_instance.as_ref())
+        .map(|terminal| terminal.pane_id.clone())
+        .unwrap_or_default();
     let answer = take(core, connection, params);
     let service = core.rendered_views_mut();
     match &answer {
         Err(error) => {
             let kind = error.failure_kind();
-            if service.refused.as_deref() != Some(kind.as_str()) {
+            if service.refused.get(&pane) != Some(&kind) {
                 log::failure(BIND_REFUSED, error);
-                service.refused = Some(kind);
+                service.refused.insert(pane, kind);
             }
         }
         Ok(_) => {
-            if service.refused.take().is_some() {
+            if service.refused.remove(&pane).is_some() {
                 log::event(BIND_RECOVERED, &[]);
             }
         }

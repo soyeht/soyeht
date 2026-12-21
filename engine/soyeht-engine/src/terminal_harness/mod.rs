@@ -2,15 +2,49 @@ mod launch;
 
 use crate::{
     agents::{registry, state::Binding},
+    core::Core,
     errors::{self, Result},
 };
 use serde::{Deserialize, Serialize};
 use soyeht_pane_state::HarnessIdentity;
+use soyeht_platform::log;
 use soyeht_protocol::HarnessLaunch;
 use soyeht_ptyd::wire::{ProcessKind, Spawn};
 use std::path::{Path, PathBuf};
 
 const LAUNCH_TYPE: &str = "terminal_harness";
+
+/// The log event of a harness log that could not be removed when its pane closed.
+const LOG_REMOVE_FAILED: &str = "engine.harness_log_remove_failed";
+
+/// What the engine keeps for the harness of a pane that closed: the log the harness wrote for
+/// its process, removed off the Core lock.
+pub(crate) fn release(core: &mut Core, pane_id: &str) {
+    let Some(log) = core
+        .terminal_harnesses
+        .get(pane_id)
+        .and_then(TerminalHarnessSession::conversation_log)
+        .map(Path::to_path_buf)
+    else {
+        return;
+    };
+    let removed = core.spawn_background(
+        format!("harness-log-remove:{pane_id}"),
+        move || match std::fs::remove_file(&log) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(errors::io(error)),
+            _ => Ok(()),
+        },
+        |_, result| {
+            if let Err(error) = &result {
+                log::failure(LOG_REMOVE_FAILED, error);
+            }
+            Ok(())
+        },
+    );
+    if let Err(error) = removed {
+        log::failure(LOG_REMOVE_FAILED, &error);
+    }
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

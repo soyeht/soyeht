@@ -75,24 +75,34 @@ each launch. The versions and what was done to check each are those of 2026-12-2
 | Harness | Mechanism | Payload field read | Verified how |
 | --- | --- | --- | --- |
 | Claude Code 2.1.348 | `--settings` with a `SessionStart` hook, and `--session-id` | `session_id`, `transcript_path` | Run in a scratch home with a dummy key (`-p`): the hook fired at startup with `session_id`, `transcript_path`, `cwd`, `hook_event_name`, `source` |
-| Codex 0.169.0 | `-c hooks.SessionStart=[{hooks=[{type="command",command="..."}]}]` | `session_id`, `transcript_path` (may be null) | Run in a scratch home, `exec` and the interactive screen in a pty: payload `session_id`, `transcript_path`, `cwd`, `hook_event_name`, `model`, `permission_mode`, `source` (`startup`, `resume`, `clear`, `compact`, `fork`), and the schema read from the program. The hook is **trust-gated**: with no trust it did not fire (compared with and without); the first time the person sees "Hooks need review" and chooses to trust, Codex itself keeps the decision, and later launches do not ask. It fires when the first prompt is sent, not at the launch. Soyeht never bypasses the trust |
-| Gemini CLI 0.46.0 | the settings file Soyeht writes, named by `GEMINI_CLI_SYSTEM_SETTINGS_PATH`, with `hooks.SessionStart` (`timeout` in ms) | `session_id`, `transcript_path` (may be empty) | Run in a scratch home (`-p`, dummy key): payload `session_id`, `transcript_path`, `cwd`, `hook_event_name`, `timestamp`, `source`; the person's own user hooks still run beside it (merged, tried with both) |
+| Codex 0.169.0 | `-c hooks.SessionStart=[{hooks=[{type="command",command="..."}]}]` | `session_id`, `transcript_path` (may be null) | Run in a scratch home, `exec` and the interactive screen in a pty: payload `session_id`, `transcript_path`, `cwd`, `hook_event_name`, `model`, `permission_mode`, `source` (`startup`, `resume`, `clear`, `compact`, `fork`), and the schema read from the program. **The override adds to the person's hooks, it does not replace them**: with one `SessionStart` hook in `config.toml` and another in `hooks.json` of the Codex home, a run with the override fired all three, and a run without it fired the two (checked by running). The hook is **trust-gated**: with no trust it did not fire (compared with and without); the first time the person sees "Hooks need review" and chooses to trust, Codex itself keeps the decision, and later launches do not ask. It fires when the first prompt is sent, not at the launch. Soyeht never bypasses the trust |
+| Gemini CLI 0.46.0 | the **system-defaults** file Soyeht writes, named by `GEMINI_CLI_SYSTEM_DEFAULTS_PATH`, with `hooks.SessionStart` (`timeout` in ms) | `session_id`, `transcript_path` (may be empty) | Run in a scratch home (`-p`, dummy key): payload `session_id`, `transcript_path`, `cwd`, `hook_event_name`, `timestamp`, `source`. The system-defaults scope has the lowest precedence, and the hooks of every scope are put together: with the person's own user hook beside it, a run fired both (checked by running with this variable, after the system-settings variable was found to be the highest-precedence scope and rejected). The variable also moves the place Gemini looks for the system-defaults file, so a machine where the variable is set, or a `system-defaults.json` sits beside the system settings, leaves the pane unbound and the file is not replaced |
 | Cursor Agent 2026.09.02 | a plugin folder Soyeht writes (`.cursor-plugin/plugin.json`, `hooks/hooks.json` with `sessionStart`), loaded by `--plugin-dir` | `conversation_id` (before `session_id`, which may differ), `transcript_path` | **Read, not run**: the program's help (`--plugin-dir` loads a local plugin for the launch), the plugin loader and the payload builder in the installed program (`conversation_id`, optional `session_id`, `hook_event_name`, `cursor_version`, `workspace_roots`, `transcript_path`, `generation_id`, `model`). The program refuses before any session without a login, so no payload was captured |
 | OpenCode v2.2.5 | Soyeht chooses the id: `--session ses_<26 characters>` | none (no hook) | Run in a scratch home with `--standalone`: sessions were created under the chosen ids; an id without the `ses` prefix is refused. `is_session_id` allows `_` for these ids |
 | Antigravity 1.1.27 | `--log-file <data>/harness-logs/<instance>.log`, read by the engine | none (no start hook) | The flag was run (the program wrote the file). The hook list of the program has no start event (`PreToolUse`, `PostToolUse`, `PreInvocation`, `PostInvocation`, `Stop`) and no per-launch way to add one, so the log is the source: its lines `Created conversation <id>`, `Streaming conversation <id>`, `Starting conversation update stream for <id>`, `Sending user message to conversation <id>` were seen in 15 logs of earlier print-mode runs. **Not verified**: an interactive session, `/clear` and a resume (no login, so no interactive log exists on this machine) |
 
 Why these choices:
 
+- Gemini has two system scopes: the enforced "system settings", which wins over the person's, and
+  the "system defaults", which lose to everything. Soyeht uses the second only, so an
+  administrator's sandbox, tool exclusions, MCP allow-list, authentication and telemetry are never
+  overridden, and what the person exported is not replaced: the defaults are taken only on a
+  machine that has none (neither the variable nor the file).
 - Codex has a `notify` setting too, but a `-c` override would replace the person's own notify
-  command, and it fires after a turn, not at a start. The `hooks` table adds to the person's.
-- Gemini reads a system settings file that is merged with the person's. The cost is that a pane's
-  Gemini does not see an enterprise settings file the person has set at the usual place: the
-  variable replaces it for that launch.
+  command, and it fires after a turn, not at a start. The `hooks` table adds to the person's, as
+  checked.
 - Antigravity's log is the weakest source: it is a log, not a contract. The id is taken only from a
-  line that names the conversation the process works on, as a whole word that is a session id, and
-  never a path; a version that words the lines differently makes the pane `unbound`, not wrong.
+  message of a line (what follows the source file and line the logger puts before it) that begins with the words that
+  name the conversation the process works on, as a whole word that is a session id, and never a
+  path; a version that words the lines differently makes the pane `unbound`, not wrong. The log is
+  opened as a plain file (no link followed, a pipe refused without waiting), read from its end,
+  emptied when it grows past 16 MiB, and removed when the pane closes.
+- The hooks of Codex, Gemini and Cursor are one command line, quoted for the shell each runs it
+  through. That quoting is proven on Unix only, so on Windows these three start with no hook and
+  the pane is `unbound` until it is proven there. Claude Code's hook is an argument list and has no
+  quoting; OpenCode and Antigravity have none.
 - The environment variable Gemini reads is one more the supervisor must accept from the engine
-  for a terminal (and for no other kind of process). A supervisor lists the `harness-settings`
+  for a terminal (and for no other kind of process). A supervisor lists the `gemini-system-defaults`
   feature when it does; the engine leaves the variable out of a start it sends to one that does not,
   as it does for the pane binding, so a pane still runs and only its session goes untold.
 - The Soyeht hook files are written once, owner-only, into the engine's data directory, and a launch

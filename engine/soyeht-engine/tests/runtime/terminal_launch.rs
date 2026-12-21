@@ -28,7 +28,7 @@ fn start(rig: &Rig, client: &mut Client, harness: &str, program: &str) -> (Strin
         &format!(
             "#!/bin/sh\n{{ for a in \"$@\"; do printf '%s\\n' \"$a\"; done; }} > '{0}.args'\n\
              printf '%s' \"$SOYEHT_PANE_BINDING\" > '{0}.binding'\n\
-             printf '%s' \"$GEMINI_CLI_SYSTEM_SETTINGS_PATH\" > '{0}.env'\n\
+             printf '%s' \"$GEMINI_CLI_SYSTEM_DEFAULTS_PATH\" > '{0}.env'\n\
              : > '{0}.done'\nwhile IFS= read -r line; do :; done\n",
             record.display()
         ),
@@ -154,7 +154,7 @@ fn gemini_reads_its_hook_from_the_system_settings_file_the_environment_names() {
     let mut client = rig.client();
     let (pane, started) = start(&rig, &mut client, "registry.gemini", "gemini");
     assert!(started.args.is_empty());
-    let file = rig.path.join("harness-hooks/gemini-settings.json");
+    let file = rig.path.join("harness-hooks/gemini-system-defaults.json");
     assert_eq!(started.env, file.to_string_lossy());
     let settings: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
     let hook = &settings["hooks"]["SessionStart"][0]["hooks"][0];
@@ -203,14 +203,21 @@ fn opencode_is_given_the_session_id_it_creates() {
 
 #[cfg(unix)]
 #[test]
-fn antigravity_writes_a_log_of_its_own_that_names_its_conversation() {
+fn antigravity_writes_a_log_of_its_own_that_names_its_conversation_and_it_goes_with_the_pane() {
     let rig = Rig::with_own_search_path();
     let mut client = rig.client();
-    let (_, started) = start(&rig, &mut client, "registry.antigravity-acp", "agy");
-    let log = Path::new(after(&started, "--log-file"));
+    let (pane, started) = start(&rig, &mut client, "registry.antigravity-acp", "agy");
+    let log = PathBuf::from(after(&started, "--log-file"));
     assert_eq!(log.parent().unwrap(), rig.path.join("harness-logs"));
     assert_eq!(log.extension().unwrap(), "log");
     assert!(log.parent().unwrap().is_dir());
+    // The program writes it; the pane's close takes it away.
+    fs::write(&log, "ERROR: x server.go:1] Created conversation c1\n").unwrap();
+    client.call(
+        "pane.close",
+        json!({"paneId":pane,"idempotencyKey":"close-agy"}),
+    );
+    wait_until("the log of a closed pane was not removed", || !log.exists());
 }
 
 #[cfg(unix)]

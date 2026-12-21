@@ -15,8 +15,12 @@ use crate::{
 };
 use serde_json::{Value, json};
 use soyeht_platform::fs::{WriteMode, ensure_private_dir, write_atomic};
-use soyeht_ptyd::wire::HARNESS_SETTINGS_ENV;
-use std::{collections::BTreeMap, path::Path};
+use soyeht_ptyd::wire::GEMINI_SYSTEM_DEFAULTS_ENV;
+use std::{
+    collections::BTreeMap,
+    ffi::OsString,
+    path::{Path, PathBuf},
+};
 
 const CODEX: &str = "registry.codex-acp";
 const GEMINI: &str = "registry.gemini";
@@ -28,6 +32,10 @@ const ANTIGRAVITY: &str = "registry.antigravity-acp";
 const HOOK_FILES: &str = "harness-hooks";
 /// The folder of the logs of the harnesses that name their conversation in one.
 const LOG_FILES: &str = "harness-logs";
+/// Whether the harnesses whose hook is one command line (they have no argument list to give) are
+/// given it. The line is quoted for the shell each of them runs it through, which is proven on Unix
+/// only: on Windows these panes start with no hook and are `unbound` until it is.
+const LINE_HOOKS: bool = !cfg!(windows);
 /// The most a hook of these harnesses may take, which is a `soyeht` call that answers at once.
 const HOOK_TIMEOUT_MS: u64 = 5_000;
 
@@ -86,6 +94,9 @@ fn claude(data_directory: &Path, hook_binding: &Binding) -> Result<Start> {
 /// person has trusted them: the first prompt of a session asks, once, and Codex keeps the answer.
 /// Its `SessionStart` runs when the session's first prompt is sent.
 fn codex(data_directory: &Path) -> Result<Start> {
+    if !LINE_HOOKS {
+        return Ok(Start::default());
+    }
     let line = session_hook_line(data_directory, CODEX)?;
     let hooks = format!(
         "hooks.SessionStart=[{{hooks=[{{type=\"command\",command={}}}]}}]",
@@ -97,24 +108,61 @@ fn codex(data_directory: &Path) -> Result<Start> {
     })
 }
 
-/// The system settings of Gemini CLI are read from the file the environment names, and its hooks
-/// are added to the person's.
+/// Gemini CLI reads its lowest-precedence settings, "system defaults", from the file the
+/// environment names, and the hooks of every scope are put together, so these are added to the
+/// person's and an administrator's. The enforced system settings are another file and scope and
+/// are not touched. The variable also moves the place Gemini looks for the system-defaults file, so
+/// a machine that has one (or the variable) leaves the pane unbound rather than lose it.
 fn gemini(data_directory: &Path) -> Result<Start> {
+    if !LINE_HOOKS || gemini_defaults_taken() {
+        return Ok(Start::default());
+    }
     let handler = json!({
         "type":"command",
         "command":session_hook_line(data_directory, GEMINI)?,
         "timeout":HOOK_TIMEOUT_MS
     });
     let settings = json!({"hooks":{"SessionStart":[{"hooks":[handler]}]}});
-    let path = hook_file(data_directory, "gemini-settings.json", &settings)?;
+    let path = hook_file(data_directory, "gemini-system-defaults.json", &settings)?;
     Ok(Start {
-        env: BTreeMap::from([(HARNESS_SETTINGS_ENV.to_owned(), path)]),
+        env: BTreeMap::from([(GEMINI_SYSTEM_DEFAULTS_ENV.to_owned(), path)]),
         ..Start::default()
     })
 }
 
+/// Whether the machine already has Gemini's system-defaults variable or file: the variable is set
+/// for the engine, or the file sits where Gemini looks for it (beside the system settings, which
+/// the other variable can move).
+fn gemini_defaults_taken() -> bool {
+    defaults_taken(
+        std::env::var_os(GEMINI_SYSTEM_DEFAULTS_ENV),
+        std::env::var_os("GEMINI_CLI_SYSTEM_SETTINGS_PATH"),
+    )
+}
+
+fn defaults_taken(defaults: Option<OsString>, settings: Option<OsString>) -> bool {
+    if defaults.is_some() {
+        return true;
+    }
+    let settings = settings.map(PathBuf::from).unwrap_or_else(|| {
+        if cfg!(target_os = "macos") {
+            "/Library/Application Support/GeminiCli/settings.json".into()
+        } else if cfg!(windows) {
+            "C:\\ProgramData\\gemini-cli\\settings.json".into()
+        } else {
+            "/etc/gemini-cli/settings.json".into()
+        }
+    });
+    settings
+        .parent()
+        .is_some_and(|folder| folder.join("system-defaults.json").exists())
+}
+
 /// `--plugin-dir` loads a plugin for this launch only, and a plugin carries hooks.
 fn cursor(data_directory: &Path) -> Result<Start> {
+    if !LINE_HOOKS {
+        return Ok(Start::default());
+    }
     let hooks = json!({
         "version":1,
         "hooks":{"sessionStart":[{"command":session_hook_line(data_directory, CURSOR)?}]}
@@ -175,8 +223,14 @@ fn antigravity(data_directory: &Path, instance_key: &str) -> Result<Start> {
 /// there, and returns the path as text.
 fn hook_file(data_directory: &Path, relative: &str, content: &Value) -> Result<String> {
     let path = data_directory.join(HOOK_FILES).join(relative);
-    if let Some(folder) = path.parent() {
-        ensure_private_dir(folder)?;
+    // Every folder from the hook files' own down is private, not only the last.
+    let mut folder = data_directory.join(HOOK_FILES);
+    ensure_private_dir(&folder)?;
+    if let Some(inner) = Path::new(relative).parent() {
+        for part in inner.components() {
+            folder.push(part);
+            ensure_private_dir(&folder)?;
+        }
     }
     let bytes = serde_json::to_vec_pretty(content)
         .map_err(|_| errors::internal("Harness hook file could not be encoded"))?;
@@ -196,6 +250,13 @@ fn toml_string(text: &str) -> String {
         match character {
             '\\' => quoted.push_str("\\\\"),
             '"' => quoted.push_str("\\\""),
+            '\n' => quoted.push_str("\\n"),
+            '\r' => quoted.push_str("\\r"),
+            '\t' => quoted.push_str("\\t"),
+            // The other control characters have no short escape in TOML.
+            character if character.is_control() => {
+                quoted.push_str(&format!("\\u{:04X}", u32::from(character)));
+            }
             character => quoted.push(character),
         }
     }
@@ -236,6 +297,7 @@ mod tests {
         assert!(start.env.is_empty() && start.log.is_empty());
     }
 
+    #[cfg(unix)]
     #[test]
     fn codex_gets_one_override_of_its_configuration_and_no_file() {
         let directory = folder();
@@ -251,14 +313,41 @@ mod tests {
     }
 
     #[test]
-    fn gemini_gets_a_settings_file_by_the_environment_and_writes_it_once() {
+    fn a_machine_that_has_gemini_defaults_leaves_the_pane_untold() {
+        let folder = folder();
+        let settings = folder.join("settings.json");
+        let defaults = folder.join("system-defaults.json");
+        let taken = |defaults: Option<&str>, settings: Option<&Path>| {
+            defaults_taken(
+                defaults.map(OsString::from),
+                settings.map(|path| path.as_os_str().to_owned()),
+            )
+        };
+        // The variable of the file itself is set, or the file is beside the system settings
+        // the other variable names: neither is replaced.
+        assert!(taken(Some("/somewhere.json"), None));
+        assert!(!taken(None, Some(&settings)));
+        std::fs::write(&defaults, "{}").unwrap();
+        assert!(taken(None, Some(&settings)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn gemini_gets_a_defaults_file_by_the_environment_and_writes_it_once() {
         let directory = folder();
         let start = started(GEMINI, &directory);
+        if gemini_defaults_taken() {
+            // This machine has Gemini defaults of its own, which are not replaced.
+            assert!(start.env.is_empty());
+            return;
+        }
         assert!(start.args.is_empty());
-        let path = &start.env[HARNESS_SETTINGS_ENV];
+        let path = &start.env[GEMINI_SYSTEM_DEFAULTS_ENV];
         assert_eq!(
             Path::new(path),
-            directory.join(HOOK_FILES).join("gemini-settings.json")
+            directory
+                .join(HOOK_FILES)
+                .join("gemini-system-defaults.json")
         );
         let written = std::fs::metadata(path).unwrap().modified().unwrap();
         let settings: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
@@ -278,6 +367,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn cursor_gets_a_plugin_folder_whose_hook_runs_at_the_start_of_a_chat() {
         let directory = folder();
@@ -333,7 +423,41 @@ mod tests {
     }
 
     #[test]
-    fn a_path_with_quotes_and_backslashes_stays_one_toml_string() {
+    fn a_text_stays_one_toml_string_whatever_it_holds() {
         assert_eq!(toml_string("a\\b\"c"), "\"a\\\\b\\\"c\"");
+        // A control character would end a line of the configuration, or be refused by it.
+        assert_eq!(
+            toml_string("a\nb\tc\u{1b}d\u{7f}"),
+            "\"a\\nb\\tc\\u001Bd\\u007F\""
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn every_folder_of_the_hook_files_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = folder();
+        started(CURSOR, &directory);
+        for relative in [
+            "harness-hooks",
+            "harness-hooks/cursor-plugin",
+            "harness-hooks/cursor-plugin/hooks",
+        ] {
+            let mode = std::fs::metadata(directory.join(relative))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o077, 0, "{relative}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_harness_whose_hook_is_a_command_line_starts_without_one_on_windows() {
+        let directory = folder();
+        for harness in [CODEX, GEMINI, CURSOR] {
+            let start = started(harness, &directory);
+            assert!(start.args.is_empty() && start.env.is_empty());
+        }
     }
 }

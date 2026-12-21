@@ -42,15 +42,15 @@ pub const FEATURE_CLOSE_MANY: &str = "close-many";
 pub const FEATURE_PANE_BINDING: &str = "pane-binding";
 
 /// A supervisor that lists this accepts, in the environment of a terminal, the variable that
-/// names the settings file Soyeht gives a harness for its session hook (contract 28). An older
-/// one refuses it, so the engine leaves it out of a start it sends to one that does not list the
+/// names the system-defaults file Gemini CLI reads (`GEMINI_SYSTEM_DEFAULTS_ENV`). An older one
+/// refuses it, so the engine leaves it out of a start it sends to one that does not list the
 /// feature: the terminal runs, and its session is not told.
-pub const FEATURE_HARNESS_SETTINGS: &str = "harness-settings";
+pub const FEATURE_GEMINI_SYSTEM_DEFAULTS: &str = "gemini-system-defaults";
 
-/// The variable that names the settings file Gemini CLI reads its hooks from, besides the person's
-/// (contract 28). Only a terminal is given it: the engine writes the file, for the launch of one
-/// pane.
-pub const HARNESS_SETTINGS_ENV: &str = "GEMINI_CLI_SYSTEM_SETTINGS_PATH";
+/// The variable that names the file Gemini CLI reads as its lowest-precedence settings, below the
+/// person's and an administrator's (contract 28). Only a terminal is given it: the engine writes
+/// the file, for the launch of one pane, and only when none is set or present.
+pub const GEMINI_SYSTEM_DEFAULTS_ENV: &str = "GEMINI_CLI_SYSTEM_DEFAULTS_PATH";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]

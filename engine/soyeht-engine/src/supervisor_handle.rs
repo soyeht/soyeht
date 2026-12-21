@@ -28,8 +28,8 @@ use crate::{
 use soyeht_ptyd::{
     client::{Client, IO_TIMEOUT},
     wire::{
-        FEATURE_CLOSE_MANY, FEATURE_FOREGROUND, FEATURE_HARNESS_SETTINGS, FEATURE_PANE_BINDING,
-        Request, Response,
+        FEATURE_CLOSE_MANY, FEATURE_FOREGROUND, FEATURE_GEMINI_SYSTEM_DEFAULTS,
+        FEATURE_PANE_BINDING, Request, Response,
     },
 };
 use std::{
@@ -85,8 +85,8 @@ pub struct Supervisor {
     generation: u32,
     /// Whether the supervisor accepts the pane binding in a terminal's environment.
     pane_binding: bool,
-    /// Whether the supervisor accepts the settings file of a harness in a terminal's environment.
-    harness_settings: bool,
+    /// Whether the supervisor accepts Gemini's system-defaults variable in a terminal's environment.
+    gemini_system_defaults: bool,
     /// Whether the supervisor answers `Foreground`, the programs a terminal runs (ADR 0165).
     foreground: bool,
     /// Whether the supervisor closes several processes in one request (ADR 0171).
@@ -99,7 +99,7 @@ impl Supervisor {
             id: Arc::from(port.supervisor_id()),
             generation: port.supervisor_generation(),
             pane_binding: port.supports(FEATURE_PANE_BINDING),
-            harness_settings: port.supports(FEATURE_HARNESS_SETTINGS),
+            gemini_system_defaults: port.supports(FEATURE_GEMINI_SYSTEM_DEFAULTS),
             foreground: port.supports(FEATURE_FOREGROUND),
             close_many: port.supports(FEATURE_CLOSE_MANY),
             connection: Arc::new(Connection {
@@ -122,9 +122,9 @@ impl Supervisor {
         self.pane_binding
     }
 
-    /// Whether a terminal started through this link may carry the settings file of its harness.
-    pub(crate) fn takes_harness_settings(&self) -> bool {
-        self.harness_settings
+    /// Whether a terminal started through this link may carry Gemini's system-defaults variable.
+    pub(crate) fn takes_gemini_system_defaults(&self) -> bool {
+        self.gemini_system_defaults
     }
 
     /// Whether this link may ask what a terminal runs in its foreground (ADR 0165).

@@ -27,7 +27,7 @@ use crate::{
 };
 use serde_json::Value;
 use soyeht_protocol::{PaneMode, handshake::PANE_BINDING_ENV};
-use soyeht_ptyd::wire::HARNESS_SETTINGS_ENV;
+use soyeht_ptyd::wire::GEMINI_SYSTEM_DEFAULTS_ENV;
 use soyeht_ptyd::wire::{Instance, ProcessKind, Response, Spawn};
 
 /// How a start ended, as the code that asked for it sees it under the lock.
@@ -98,10 +98,10 @@ impl Core {
             // worth more than its attachment: it runs, and is not attached to a Soyeht pane.
             config.env.remove(PANE_BINDING_ENV);
         }
-        if !supervisor.takes_harness_settings() {
-            // The same for the settings file of a harness: the terminal runs, and its session is
+        if !supervisor.takes_gemini_system_defaults() {
+            // The same for Gemini's system-defaults variable: the terminal runs, and its session is
             // not told.
-            config.env.remove(HARNESS_SETTINGS_ENV);
+            config.env.remove(GEMINI_SYSTEM_DEFAULTS_ENV);
         }
         let turn = self.turn(after);
         let adapter_directory =
@@ -382,10 +382,10 @@ mod tests {
         core.background = Background::default();
         let mut session =
             crate::terminal_harness::TerminalHarnessSession::for_test("p-key", 1, "s");
-        session
-            .spawn
-            .env
-            .insert(HARNESS_SETTINGS_ENV.into(), "/data/harness.json".into());
+        session.spawn.env.insert(
+            GEMINI_SYSTEM_DEFAULTS_ENV.into(),
+            "/data/harness.json".into(),
+        );
         core.terminal_harnesses.insert(PANE.into(), session);
         let environments = Arc::new(Mutex::new(Vec::new()));
         let kept = Arc::clone(&environments);
@@ -393,7 +393,7 @@ mod tests {
         // of every start it is asked for.
         let features = [
             (binding, soyeht_ptyd::wire::FEATURE_PANE_BINDING),
-            (settings, soyeht_ptyd::wire::FEATURE_HARNESS_SETTINGS),
+            (settings, soyeht_ptyd::wire::FEATURE_GEMINI_SYSTEM_DEFAULTS),
         ]
         .into_iter()
         .filter(|(listed, _)| *listed)
@@ -433,13 +433,13 @@ mod tests {
     #[test]
     fn a_harness_gets_its_settings_file_only_from_a_supervisor_that_lists_the_feature() {
         assert_eq!(
-            started_with(true, true)[HARNESS_SETTINGS_ENV],
+            started_with(true, true)[GEMINI_SYSTEM_DEFAULTS_ENV],
             "/data/harness.json"
         );
         // An older supervisor would refuse the variable and the terminal would not start; the
         // binding it does take is not lost with it.
         let older = started_with(true, false);
-        assert!(!older.contains_key(HARNESS_SETTINGS_ENV));
+        assert!(!older.contains_key(GEMINI_SYSTEM_DEFAULTS_ENV));
         assert!(older.contains_key(PANE_BINDING_ENV));
     }
 

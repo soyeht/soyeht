@@ -56,9 +56,10 @@ pub(crate) struct Service {
     /// The sessions the harnesses of panes told the engine of (`pane.view.bind`). They are kept in
     /// memory: the harness tells again at its next hook.
     bound: BTreeMap<String, bind::Bound>,
-    /// The kind of the last refusal of `pane.view.bind` the log was told of, so a hook that is
-    /// refused at every start, resume and clear says it once (and says when it is taken again).
-    refused: Option<String>,
+    /// The kind of the last refusal of `pane.view.bind` the log was told of, by pane (a connection
+    /// of no pane has the empty name), so a hook that is refused at every start, resume and clear
+    /// says it once (and says when it is taken again) and one pane's refusals do not hide another's.
+    refused: BTreeMap<String, String>,
 }
 
 /// One pane's record: what binds it, what has been read of it and what the clients are told.
