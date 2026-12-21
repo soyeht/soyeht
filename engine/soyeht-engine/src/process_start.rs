@@ -27,6 +27,7 @@ use crate::{
 };
 use serde_json::Value;
 use soyeht_protocol::{PaneMode, handshake::PANE_BINDING_ENV};
+use soyeht_ptyd::wire::HARNESS_SETTINGS_ENV;
 use soyeht_ptyd::wire::{Instance, ProcessKind, Response, Spawn};
 
 /// How a start ended, as the code that asked for it sees it under the lock.
@@ -96,6 +97,11 @@ impl Core {
             // A supervisor from before the binding refuses the variable, and the terminal is
             // worth more than its attachment: it runs, and is not attached to a Soyeht pane.
             config.env.remove(PANE_BINDING_ENV);
+        }
+        if !supervisor.takes_harness_settings() {
+            // The same for the settings file of a harness: the terminal runs, and its session is
+            // not told.
+            config.env.remove(HARNESS_SETTINGS_ENV);
         }
         let turn = self.turn(after);
         let adapter_directory =
@@ -366,17 +372,33 @@ mod tests {
 
     /// The environments of the starts a pane makes on a supervisor that lists the feature or not.
     fn started_environment(listed: bool) -> std::collections::BTreeMap<String, String> {
+        started_with(listed, listed)
+    }
+
+    /// The environment of the start of a terminal pane of a harness that is given its settings
+    /// file, on a supervisor that lists the binding feature and the settings feature, or not.
+    fn started_with(binding: bool, settings: bool) -> std::collections::BTreeMap<String, String> {
         let (mut core, directory, _, _) = core_with_unstarted_pane(Vec::new());
         core.background = Background::default();
+        let mut session =
+            crate::terminal_harness::TerminalHarnessSession::for_test("p-key", 1, "s");
+        session
+            .spawn
+            .env
+            .insert(HARNESS_SETTINGS_ENV.into(), "/data/harness.json".into());
+        core.terminal_harnesses.insert(PANE.into(), session);
         let environments = Arc::new(Mutex::new(Vec::new()));
         let kept = Arc::clone(&environments);
         // A supervisor that lists the pane binding feature, or does not, and keeps the environment
         // of every start it is asked for.
-        let features = if listed {
-            vec![soyeht_ptyd::wire::FEATURE_PANE_BINDING.to_owned()]
-        } else {
-            Vec::new()
-        };
+        let features = [
+            (binding, soyeht_ptyd::wire::FEATURE_PANE_BINDING),
+            (settings, soyeht_ptyd::wire::FEATURE_HARNESS_SETTINGS),
+        ]
+        .into_iter()
+        .filter(|(listed, _)| *listed)
+        .map(|(_, feature)| feature.to_owned())
+        .collect::<Vec<_>>();
         core.link_supervisor(Box::new(Featured(
             Box::new(Answering(move |request| match request {
                 Request::Spawn(config) => {
@@ -406,6 +428,19 @@ mod tests {
         assert!(binding.starts_with("p-pane."), "{binding}");
         // An older supervisor would refuse the variable and the terminal would not start.
         assert!(!started_environment(false).contains_key(PANE_BINDING_ENV));
+    }
+
+    #[test]
+    fn a_harness_gets_its_settings_file_only_from_a_supervisor_that_lists_the_feature() {
+        assert_eq!(
+            started_with(true, true)[HARNESS_SETTINGS_ENV],
+            "/data/harness.json"
+        );
+        // An older supervisor would refuse the variable and the terminal would not start; the
+        // binding it does take is not lost with it.
+        let older = started_with(true, false);
+        assert!(!older.contains_key(HARNESS_SETTINGS_ENV));
+        assert!(older.contains_key(PANE_BINDING_ENV));
     }
 
     #[test]

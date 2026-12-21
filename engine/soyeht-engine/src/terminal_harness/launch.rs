@@ -1,0 +1,339 @@
+//! How each harness is started in a terminal pane so that it tells Soyeht which session it is
+//! (contract 28, section 3; ADR 0194, "How each harness tells its session").
+//!
+//! Every way here is per launch, in the program's arguments or environment or in a file of
+//! Soyeht's own folder: nothing edits a file of the person's. A harness that can be given the id
+//! of its session is given one; one with a hook gets a `SessionStart` hook that runs
+//! `soyeht __session-hook`; one with neither writes a log of its own that names its conversation.
+
+use crate::{
+    agents::{
+        hooks::{CLAUDE_HARNESS_ID, add_session_hook, session_hook_line, terminal_hook_settings},
+        state::Binding,
+    },
+    errors::{self, Result},
+};
+use serde_json::{Value, json};
+use soyeht_platform::fs::{WriteMode, ensure_private_dir, write_atomic};
+use soyeht_ptyd::wire::HARNESS_SETTINGS_ENV;
+use std::{collections::BTreeMap, path::Path};
+
+const CODEX: &str = "registry.codex-acp";
+const GEMINI: &str = "registry.gemini";
+const CURSOR: &str = "registry.cursor";
+const OPENCODE: &str = "registry.opencode";
+const ANTIGRAVITY: &str = "registry.antigravity-acp";
+
+/// The folder of Soyeht's own files that a harness reads at its start: hook settings and plugins.
+const HOOK_FILES: &str = "harness-hooks";
+/// The folder of the logs of the harnesses that name their conversation in one.
+const LOG_FILES: &str = "harness-logs";
+/// The most a hook of these harnesses may take, which is a `soyeht` call that answers at once.
+const HOOK_TIMEOUT_MS: u64 = 5_000;
+
+/// What a harness is started with, after its program.
+#[derive(Default)]
+pub(super) struct Start {
+    pub(super) args: Vec<String>,
+    pub(super) env: BTreeMap<String, String>,
+    /// The id of the session, when Soyeht chose it; the harness names its record by it.
+    pub(super) session_id: String,
+    /// The log the harness writes and the engine reads its conversation from.
+    pub(super) log: String,
+}
+
+/// The arguments and environment that make `harness` tell its session, for the pane whose process
+/// is `instance_key`. A harness this does not know has no way to be told, so no pane starts it.
+pub(super) fn start(
+    data_directory: &Path,
+    harness: &str,
+    instance_key: &str,
+    hook_binding: &Binding,
+) -> Result<Start> {
+    match harness {
+        CLAUDE_HARNESS_ID => claude(data_directory, hook_binding),
+        CODEX => codex(data_directory),
+        GEMINI => gemini(data_directory),
+        CURSOR => cursor(data_directory),
+        OPENCODE => Ok(opencode()),
+        ANTIGRAVITY => antigravity(data_directory, instance_key),
+        _ => Err(errors::harness_unavailable(
+            "Harness has no session-scoped terminal hook integration",
+        )),
+    }
+}
+
+/// `--settings` carries the hooks, and `--session-id` the id Soyeht chose.
+fn claude(data_directory: &Path, hook_binding: &Binding) -> Result<Start> {
+    let session_id = uuid::Uuid::new_v4().to_string();
+    let mut settings = terminal_hook_settings(data_directory, hook_binding)?;
+    add_session_hook(&mut settings, data_directory)?;
+    let settings = serde_json::to_string(&settings)
+        .map_err(|_| errors::internal("Terminal hook settings could not be encoded"))?;
+    Ok(Start {
+        args: vec![
+            "--settings".into(),
+            settings,
+            "--session-id".into(),
+            session_id.clone(),
+        ],
+        session_id,
+        ..Start::default()
+    })
+}
+
+/// `-c` overrides one value of the configuration for this launch. Its hooks run only once the
+/// person has trusted them: the first prompt of a session asks, once, and Codex keeps the answer.
+/// Its `SessionStart` runs when the session's first prompt is sent.
+fn codex(data_directory: &Path) -> Result<Start> {
+    let line = session_hook_line(data_directory, CODEX)?;
+    let hooks = format!(
+        "hooks.SessionStart=[{{hooks=[{{type=\"command\",command={}}}]}}]",
+        toml_string(&line)
+    );
+    Ok(Start {
+        args: vec!["-c".into(), hooks],
+        ..Start::default()
+    })
+}
+
+/// The system settings of Gemini CLI are read from the file the environment names, and its hooks
+/// are added to the person's.
+fn gemini(data_directory: &Path) -> Result<Start> {
+    let handler = json!({
+        "type":"command",
+        "command":session_hook_line(data_directory, GEMINI)?,
+        "timeout":HOOK_TIMEOUT_MS
+    });
+    let settings = json!({"hooks":{"SessionStart":[{"hooks":[handler]}]}});
+    let path = hook_file(data_directory, "gemini-settings.json", &settings)?;
+    Ok(Start {
+        env: BTreeMap::from([(HARNESS_SETTINGS_ENV.to_owned(), path)]),
+        ..Start::default()
+    })
+}
+
+/// `--plugin-dir` loads a plugin for this launch only, and a plugin carries hooks.
+fn cursor(data_directory: &Path) -> Result<Start> {
+    let hooks = json!({
+        "version":1,
+        "hooks":{"sessionStart":[{"command":session_hook_line(data_directory, CURSOR)?}]}
+    });
+    let plugin = json!({
+        "name":"soyeht-session",
+        "version":"1.0.0",
+        "description":"Tells Soyeht which chat a terminal pane runs."
+    });
+    hook_file(
+        data_directory,
+        "cursor-plugin/.cursor-plugin/plugin.json",
+        &plugin,
+    )?;
+    let hooks = hook_file(data_directory, "cursor-plugin/hooks/hooks.json", &hooks)?;
+    // The plugin is the folder two levels above its hooks file.
+    let folder = Path::new(&hooks)
+        .parent()
+        .and_then(Path::parent)
+        .and_then(Path::to_str)
+        .ok_or_else(|| errors::internal("Plugin folder must be UTF-8"))?
+        .to_owned();
+    Ok(Start {
+        args: vec!["--plugin-dir".into(), folder],
+        ..Start::default()
+    })
+}
+
+/// `--session` creates the session under the id it is given, which must begin with `ses_`.
+fn opencode() -> Start {
+    let simple = uuid::Uuid::new_v4().simple().to_string();
+    let session_id = format!("ses_{}", &simple[..26]);
+    Start {
+        args: vec!["--session".into(), session_id.clone()],
+        session_id,
+        ..Start::default()
+    }
+}
+
+/// Antigravity has no hook for the start of a session and no per-launch place for one; its
+/// `--log-file` is per launch, and the log names the conversation the process works on.
+fn antigravity(data_directory: &Path, instance_key: &str) -> Result<Start> {
+    let folder = data_directory.join(LOG_FILES);
+    ensure_private_dir(&folder)?;
+    let log = folder
+        .join(format!("{instance_key}.log"))
+        .to_str()
+        .ok_or_else(|| errors::internal("Harness log path must be UTF-8"))?
+        .to_owned();
+    Ok(Start {
+        args: vec!["--log-file".into(), log.clone()],
+        log,
+        ..Start::default()
+    })
+}
+
+/// Writes `content` as JSON to `relative` under the harness hook files, unless it is already
+/// there, and returns the path as text.
+fn hook_file(data_directory: &Path, relative: &str, content: &Value) -> Result<String> {
+    let path = data_directory.join(HOOK_FILES).join(relative);
+    if let Some(folder) = path.parent() {
+        ensure_private_dir(folder)?;
+    }
+    let bytes = serde_json::to_vec_pretty(content)
+        .map_err(|_| errors::internal("Harness hook file could not be encoded"))?;
+    if !matches!(std::fs::read(&path), Ok(existing) if existing == bytes) {
+        write_atomic(&path, &bytes, WriteMode::OwnerOnly).map_err(errors::io)?;
+    }
+    path.to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| errors::internal("Harness hook file path must be UTF-8"))
+}
+
+/// `text` as a TOML basic string.
+fn toml_string(text: &str) -> String {
+    let mut quoted = String::with_capacity(text.len() + 2);
+    quoted.push('"');
+    for character in text.chars() {
+        match character {
+            '\\' => quoted.push_str("\\\\"),
+            '"' => quoted.push_str("\\\""),
+            character => quoted.push(character),
+        }
+    }
+    quoted.push('"');
+    quoted
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folder() -> crate::test_paths::Folder {
+        crate::test_paths::scratch_folder("launch")
+    }
+
+    fn started(harness: &str, directory: &Path) -> Start {
+        start(
+            directory,
+            harness,
+            "instance-1",
+            &Binding::generate().unwrap(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn claude_is_given_the_hook_and_the_session_id_it_names_its_record_by() {
+        let directory = folder();
+        let start = started(CLAUDE_HARNESS_ID, &directory);
+        assert_eq!(start.args[0], "--settings");
+        assert_eq!(start.args[2], "--session-id");
+        assert_eq!(start.args[3], start.session_id);
+        let settings: Value = serde_json::from_str(&start.args[1]).unwrap();
+        assert_eq!(
+            settings["hooks"]["SessionStart"][0]["hooks"][0]["args"][3],
+            CLAUDE_HARNESS_ID
+        );
+        assert!(start.env.is_empty() && start.log.is_empty());
+    }
+
+    #[test]
+    fn codex_gets_one_override_of_its_configuration_and_no_file() {
+        let directory = folder();
+        let start = started(CODEX, &directory);
+        assert_eq!(start.args.len(), 2);
+        assert_eq!(start.args[0], "-c");
+        assert!(
+            start.args[1].starts_with("hooks.SessionStart=[{hooks=[{type=\"command\",command=\"")
+        );
+        assert!(start.args[1].contains("__session-hook"));
+        assert!(start.session_id.is_empty());
+        assert!(!directory.join(HOOK_FILES).exists());
+    }
+
+    #[test]
+    fn gemini_gets_a_settings_file_by_the_environment_and_writes_it_once() {
+        let directory = folder();
+        let start = started(GEMINI, &directory);
+        assert!(start.args.is_empty());
+        let path = &start.env[HARNESS_SETTINGS_ENV];
+        assert_eq!(
+            Path::new(path),
+            directory.join(HOOK_FILES).join("gemini-settings.json")
+        );
+        let written = std::fs::metadata(path).unwrap().modified().unwrap();
+        let settings: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let hook = &settings["hooks"]["SessionStart"][0]["hooks"][0];
+        assert_eq!(hook["type"], "command");
+        assert!(
+            hook["command"]
+                .as_str()
+                .unwrap()
+                .ends_with(" 'registry.gemini'")
+        );
+        // A second pane's launch finds the file as it is.
+        started(GEMINI, &directory);
+        assert_eq!(
+            std::fs::metadata(path).unwrap().modified().unwrap(),
+            written
+        );
+    }
+
+    #[test]
+    fn cursor_gets_a_plugin_folder_whose_hook_runs_at_the_start_of_a_chat() {
+        let directory = folder();
+        let start = started(CURSOR, &directory);
+        assert_eq!(start.args[0], "--plugin-dir");
+        let plugin = Path::new(&start.args[1]);
+        assert!(plugin.join(".cursor-plugin/plugin.json").is_file());
+        let hooks: Value =
+            serde_json::from_slice(&std::fs::read(plugin.join("hooks/hooks.json")).unwrap())
+                .unwrap();
+        assert_eq!(hooks["version"], 1);
+        assert!(
+            hooks["hooks"]["sessionStart"][0]["command"]
+                .as_str()
+                .unwrap()
+                .contains("__session-hook")
+        );
+    }
+
+    #[test]
+    fn opencode_is_given_an_id_it_accepts_and_the_engine_can_name_a_record_by() {
+        let directory = folder();
+        let first = started(OPENCODE, &directory);
+        assert_eq!(first.args, ["--session", first.session_id.as_str()]);
+        assert!(first.session_id.starts_with("ses_") && first.session_id.len() == 30);
+        assert!(soyeht_transcript::is_session_id(&first.session_id));
+        assert_ne!(first.session_id, started(OPENCODE, &directory).session_id);
+    }
+
+    #[test]
+    fn antigravity_is_given_a_log_of_its_own_in_a_private_folder() {
+        let directory = folder();
+        let start = started(ANTIGRAVITY, &directory);
+        assert_eq!(start.args, ["--log-file", start.log.as_str()]);
+        assert_eq!(
+            Path::new(&start.log),
+            directory.join(LOG_FILES).join("instance-1.log")
+        );
+        assert!(directory.join(LOG_FILES).is_dir());
+    }
+
+    #[test]
+    fn a_harness_with_no_way_to_be_told_is_not_started() {
+        let error = start(
+            Path::new("/unused"),
+            "registry.other",
+            "i",
+            &Binding::generate().unwrap(),
+        )
+        .err()
+        .unwrap();
+        assert!(matches!(error, crate::errors::Error::HarnessUnavailable(_)));
+    }
+
+    #[test]
+    fn a_path_with_quotes_and_backslashes_stays_one_toml_string() {
+        assert_eq!(toml_string("a\\b\"c"), "\"a\\\\b\\\"c\"");
+    }
+}

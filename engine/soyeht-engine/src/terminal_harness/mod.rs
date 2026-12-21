@@ -1,9 +1,7 @@
+mod launch;
+
 use crate::{
-    agents::{
-        hooks::{CLAUDE_HARNESS_ID, add_session_hook, terminal_hook_settings},
-        registry,
-        state::Binding,
-    },
+    agents::{registry, state::Binding},
     errors::{self, Result},
 };
 use serde::{Deserialize, Serialize};
@@ -25,12 +23,23 @@ pub(crate) struct TerminalHarnessSession {
     /// harness names its record (contract 28). Empty for a session stored before there was one.
     #[serde(default)]
     session_id: String,
+    /// The log the harness writes, which names the conversation it works on, for a harness that
+    /// can neither be given an id nor run a hook (contract 28). Empty for the others.
+    #[serde(default)]
+    log: String,
 }
 
 impl TerminalHarnessSession {
     /// The session id of the harness's record, when Soyeht chose one.
     pub(crate) fn record_session(&self) -> Option<&str> {
         Some(self.session_id.as_str()).filter(|id| !id.is_empty())
+    }
+
+    /// The log of the harness's process, which the engine reads its conversation from.
+    pub(crate) fn conversation_log(&self) -> Option<&Path> {
+        Some(self.log.as_str())
+            .filter(|log| !log.is_empty())
+            .map(Path::new)
     }
 
     pub(crate) fn prepare(
@@ -42,11 +51,6 @@ impl TerminalHarnessSession {
         cols: u16,
         rows: u16,
     ) -> Result<(Self, String)> {
-        if harness_id != CLAUDE_HARNESS_ID {
-            return Err(errors::harness_unavailable(
-                "Harness has no session-scoped terminal hook integration",
-            ));
-        }
         let (launch, command) = registry::prepare_local_terminal(data_directory, harness_id)?;
         Self::prepare_resolved(
             data_directory,
@@ -72,16 +76,14 @@ impl TerminalHarnessSession {
         rows: u16,
     ) -> Result<(Self, String)> {
         let hook_binding = Binding::generate()?;
-        let session_id = uuid::Uuid::new_v4().to_string();
-        let mut settings = terminal_hook_settings(data_directory, &hook_binding)?;
-        add_session_hook(&mut settings, data_directory)?;
-        let settings = serde_json::to_string(&settings)
-            .map_err(|_| errors::internal("Terminal hook settings could not be encoded"))?;
+        let started = launch::start(data_directory, &launch.id, &instance_key, &hook_binding)?;
         let command = command
             .to_str()
             .ok_or_else(|| errors::internal("Terminal harness path must be UTF-8"))?
             .to_owned();
         let harness = HarnessIdentity::known(launch.id, None)?;
+        let mut argv = vec![command];
+        argv.extend(started.args);
         Ok((
             Self {
                 launch_type: LAUNCH_TYPE.into(),
@@ -90,20 +92,15 @@ impl TerminalHarnessSession {
                     generation,
                     kind: ProcessKind::Pty,
                     cwd,
-                    argv: vec![
-                        command,
-                        "--settings".into(),
-                        settings,
-                        "--session-id".into(),
-                        session_id.clone(),
-                    ],
-                    env: Default::default(),
+                    argv,
+                    env: started.env,
                     cols,
                     rows,
                 },
                 harness,
                 hook_binding,
-                session_id,
+                session_id: started.session_id,
+                log: started.log,
             },
             launch.name,
         ))
@@ -125,9 +122,10 @@ impl TerminalHarnessSession {
                 cols: 80,
                 rows: 24,
             },
-            harness: HarnessIdentity::known(CLAUDE_HARNESS_ID, None).unwrap(),
+            harness: HarnessIdentity::known("registry.claude-acp", None).unwrap(),
             hook_binding: Binding::generate().unwrap(),
             session_id: session_id.into(),
+            log: String::new(),
         }
     }
 
@@ -159,6 +157,7 @@ impl TerminalHarnessSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agents::hooks::CLAUDE_HARNESS_ID;
     use serde_json::Value;
 
     fn launch() -> HarnessLaunch {

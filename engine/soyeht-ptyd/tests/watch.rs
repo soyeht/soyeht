@@ -213,7 +213,8 @@ fn an_engine_from_before_the_role_is_served_as_it_always_was() {
             FEATURE_WATCH,
             FEATURE_PANE_BINDING,
             FEATURE_FOREGROUND,
-            FEATURE_CLOSE_MANY
+            FEATURE_CLOSE_MANY,
+            FEATURE_HARNESS_SETTINGS
         ])
     );
 }
