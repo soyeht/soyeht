@@ -126,6 +126,8 @@ func roundtrip(_ name: String, _ data: Data) throws -> Data {
         case "RenderedItemKind": return try codec(SoyehtProtocol.RenderedItemKind.self, data)
         case "RenderedItem": return try codec(SoyehtProtocol.RenderedItem.self, data)
         case "PaneViewReadParams": return try codec(SoyehtProtocol.PaneViewReadParams.self, data)
+        case "PaneViewBindParams": return try codec(SoyehtProtocol.PaneViewBindParams.self, data)
+        case "PaneViewBindResult": return try codec(SoyehtProtocol.PaneViewBindResult.self, data)
         case "PaneViewPage": return try codec(SoyehtProtocol.PaneViewPage.self, data)
         case "PaneViewChangedEvent": return try codec(SoyehtProtocol.PaneViewChangedEvent.self, data)
         case "AuthChallengeEvent": return try codec(SoyehtProtocol.AuthChallengeEvent.self, data)

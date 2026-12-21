@@ -131,3 +131,19 @@ impl Tail {
         }
     }
 }
+
+/// Where the steps of a view come from: a line file the harness appends to ([`Tail`]), or a
+/// conversation the harness keeps in a server, read through a command ([`Listing`]). Both give the
+/// same [`Step`] of [`Draft`]s, so the view and the engine do not tell them apart. A step may run a
+/// command or read a file, so it runs off the Core lock.
+///
+/// [`Listing`]: crate::Listing
+pub trait Source: Send {
+    fn poll(&mut self) -> io::Result<Step>;
+}
+
+impl Source for Tail {
+    fn poll(&mut self) -> io::Result<Step> {
+        Tail::poll(self)
+    }
+}

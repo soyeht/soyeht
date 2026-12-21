@@ -57,6 +57,8 @@ impl View {
             self.next_seq += 1;
             self.reset_seq = self.next_seq;
             self.ignored = 0;
+            // What the old record had before its first item is not this one's.
+            self.earlier = false;
         }
         self.earlier |= earlier;
         self.ignored = self.ignored.saturating_add(ignored);

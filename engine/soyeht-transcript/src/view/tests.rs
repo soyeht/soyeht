@@ -330,3 +330,15 @@ fn what_a_record_names_is_cut_to_what_the_wire_allows() {
         Some(soyeht_protocol::ToolStatus::Completed)
     );
 }
+
+#[test]
+fn a_reset_forgets_that_the_old_record_had_history_before_it() {
+    let mut view = View::default();
+    view.apply(vec![user("a", "1")], 0, false, true);
+    assert!(view.page(None, None).earlier);
+    view.apply(vec![user("b", "2")], 0, true, false);
+    assert!(!view.page(None, None).earlier);
+    // A reset that finds the new record cut says so.
+    view.apply(vec![user("c", "3")], 0, true, true);
+    assert!(view.page(None, None).earlier);
+}

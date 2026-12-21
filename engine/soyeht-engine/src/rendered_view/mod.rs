@@ -17,6 +17,10 @@
 //! on that interval, and tells the clients (`pane.view.changed`) when there is more. A record
 //! nobody reads is not followed.
 
+mod bind;
+
+pub(crate) use bind::bind;
+
 use crate::{
     core::Core,
     dispatch::Outcome,
@@ -29,7 +33,7 @@ use serde_json::Value;
 use soyeht_platform::log::{self, Failure as _};
 use soyeht_protocol::{
     PaneMode, PaneViewChangedEvent, PaneViewPage, PaneViewReadParams, RenderedViewState, event,
-    limits::{RENDERED_VIEW_POLL_MS, RENDERED_VIEW_WATCH_SEC},
+    limits::{RENDERED_VIEW_IDLE_POLL_MS, RENDERED_VIEW_POLL_MS, RENDERED_VIEW_WATCH_SEC},
 };
 use soyeht_transcript::{Harness, Step, Tail, View};
 use std::{collections::BTreeMap, io, path::PathBuf, time::Duration};
@@ -43,6 +47,9 @@ const STEP_TIMEOUT: Duration = Duration::from_secs(10);
 #[derive(Default)]
 pub(crate) struct Service {
     entries: BTreeMap<String, Entry>,
+    /// The sessions the harnesses of panes told the engine of (`pane.view.bind`). They are kept in
+    /// memory: the harness tells again at its next hook.
+    bound: BTreeMap<String, bind::Bound>,
 }
 
 /// One pane's record: what binds it, what has been read of it and what the clients are told.
@@ -51,6 +58,9 @@ struct Entry {
     session: String,
     /// Names this view among the ones the engine had of the pane: a cursor from another is stale.
     epoch: String,
+    /// The path the harness said its record has, which the file found by the session's name must
+    /// be (`pane.view.bind`).
+    reported: Option<PathBuf>,
     /// The record, once it is found.
     path: Option<PathBuf>,
     /// The follower of the record. It is away while a step runs.
@@ -61,17 +71,21 @@ struct Entry {
     failure: Option<String>,
     last_read_ms: i64,
     next_step_ms: i64,
+    /// How many steps in a row found nothing new: the look is spaced further apart for each,
+    /// up to the idle interval, and a step that finds something starts it again.
+    quiet: u32,
     busy: bool,
     /// The record that was being read went away: what its next reading finds starts the view again.
     restart: bool,
 }
 
 impl Entry {
-    fn new(harness: &'static Harness, session: String, now: i64) -> Self {
+    fn new(binding: Binding, now: i64) -> Self {
         Self {
-            harness,
-            session,
+            harness: binding.harness,
+            session: binding.session,
             epoch: uuid::Uuid::new_v4().simple().to_string()[..16].to_owned(),
+            reported: binding.reported,
             path: None,
             tail: None,
             view: View::default(),
@@ -79,6 +93,7 @@ impl Entry {
             failure: None,
             last_read_ms: now,
             next_step_ms: now,
+            quiet: 0,
             busy: false,
             restart: false,
         }
@@ -89,6 +104,9 @@ impl Entry {
 struct Work {
     harness: &'static Harness,
     session: String,
+    /// The view the step is for: a step whose entry was made again meanwhile is let go.
+    epoch: String,
+    reported: Option<PathBuf>,
     home: Option<PathBuf>,
     path: Option<PathBuf>,
     tail: Option<Tail>,
@@ -134,7 +152,14 @@ impl Work {
                 return Ok(Done::nothing());
             };
             match (self.harness.locate)(home, &self.session) {
-                Ok(path) => self.path = path,
+                Ok(path) => {
+                    if let Some(error) =
+                        bind::disagreement(self.reported.as_deref(), path.as_deref())
+                    {
+                        return Ok(Done::failed(error));
+                    }
+                    self.path = path;
+                }
                 // A folder of the harness that cannot be read: said, and tried again.
                 Err(error) => return Ok(Done::failed(error)),
             }
@@ -167,11 +192,35 @@ fn record_home(core: &Core) -> Option<PathBuf> {
         .filter(|home| home.is_absolute())
 }
 
-/// The harness and the session id a terminal pane was started with, when Soyeht chose them.
-fn record_binding(core: &Core, pane_id: &str) -> Option<(&'static Harness, String)> {
+/// What a pane's rendered view reads: the harness, the id of its session and the path it said.
+#[derive(Clone)]
+struct Binding {
+    harness: &'static Harness,
+    session: String,
+    reported: Option<PathBuf>,
+}
+
+/// The record `pane_id` is bound to: what its harness told the engine of the session it runs
+/// now (while it is the process that told), else the session id Soyeht started it with.
+fn record_binding(core: &Core, pane_id: &str) -> Option<Binding> {
+    if let Some(told) = bind::told(core, pane_id) {
+        return Some(told);
+    }
     let session = core.terminal_harnesses.get(pane_id)?;
     let harness = soyeht_transcript::harness(session.harness.id()?)?;
-    Some((harness, session.record_session()?.to_owned()))
+    Some(Binding {
+        harness,
+        session: session.record_session()?.to_owned(),
+        reported: None,
+    })
+}
+
+/// The time between two looks at a record that gave nothing new `quiet` times in a row: the poll
+/// interval, doubled for each, up to the idle interval. A record that is not there is looked for
+/// as slowly.
+fn poll_ms(quiet: u32) -> i64 {
+    let interval = (RENDERED_VIEW_POLL_MS << quiet.min(2)).min(RENDERED_VIEW_IDLE_POLL_MS);
+    interval as i64
 }
 
 /// Takes the work of the next step of `pane_id`'s record, and marks the entry busy.
@@ -183,10 +232,12 @@ fn begin_step(core: &mut Core, pane_id: &str) -> Option<Work> {
         return None;
     }
     entry.busy = true;
-    entry.next_step_ms = now.saturating_add(RENDERED_VIEW_POLL_MS as i64);
+    entry.next_step_ms = now.saturating_add(poll_ms(entry.quiet));
     Some(Work {
         harness: entry.harness,
         session: entry.session.clone(),
+        epoch: entry.epoch.clone(),
+        reported: entry.reported.clone(),
         home,
         path: entry.path.clone(),
         tail: entry.tail.take(),
@@ -195,13 +246,13 @@ fn begin_step(core: &mut Core, pane_id: &str) -> Option<Work> {
 
 /// Puts a step's findings into the pane's view, and tells the clients when what they show
 /// changed.
-fn finish_step(core: &mut Core, pane_id: &str, session: &str, done: Result<Done>) -> Result<()> {
+fn finish_step(core: &mut Core, pane_id: &str, epoch: &str, done: Result<Done>) -> Result<()> {
     let now = core.now_ms();
     let Some(entry) = core
         .rendered_views_mut()
         .entries
         .get_mut(pane_id)
-        .filter(|entry| entry.session == session)
+        .filter(|entry| entry.epoch == epoch)
     else {
         return Ok(());
     };
@@ -216,8 +267,12 @@ fn finish_step(core: &mut Core, pane_id: &str, session: &str, done: Result<Done>
     entry.path = done.path;
     entry.tail = done.tail;
     match done.found {
-        Found::Nothing => entry.state = RenderedViewState::Pending,
+        Found::Nothing => {
+            entry.quiet = entry.quiet.saturating_add(1);
+            entry.state = RenderedViewState::Pending;
+        }
         Found::Failed(error) => {
+            entry.quiet = entry.quiet.saturating_add(1);
             entry.state = RenderedViewState::Unreadable;
             let kind = error.failure_kind();
             if entry.failure.as_deref() != Some(kind.as_str()) {
@@ -232,6 +287,17 @@ fn finish_step(core: &mut Core, pane_id: &str, session: &str, done: Result<Done>
                 entry.next_step_ms = now;
             }
             let reset = step.reset || std::mem::take(&mut entry.restart);
+            let nothing = step.drafts.is_empty() && step.ignored == 0 && !reset;
+            if nothing {
+                entry.quiet = entry.quiet.saturating_add(1);
+            } else {
+                // The first thing new after a quiet stretch brings the next look back to the
+                // poll interval, not the idle one it was already waiting for.
+                entry.quiet = 0;
+                entry.next_step_ms = entry
+                    .next_step_ms
+                    .min(now.saturating_add(RENDERED_VIEW_POLL_MS as i64));
+            }
             entry
                 .view
                 .apply(step.drafts, step.ignored, reset, step.earlier);
@@ -252,17 +318,20 @@ fn finish_step(core: &mut Core, pane_id: &str, session: &str, done: Result<Done>
 /// The tick: follows the records clients read, at most once per poll interval, and forgets
 /// the panes that closed or no longer hold the session the entry was made for.
 pub(crate) fn advance(core: &mut Core) -> Result<()> {
+    bind::forget_stale(core);
     let now = core.now_ms();
     let live: Vec<String> = core.rendered_views().entries.keys().cloned().collect();
     for id in live {
-        let current = record_binding(core, &id).map(|(_, session)| session);
+        let current = record_binding(core, &id);
         let open = core.panes.get(&id).is_some_and(|pane| !pane.stored.closed);
         let keep = open
-            && core
-                .rendered_views()
-                .entries
-                .get(&id)
-                .is_some_and(|entry| current.as_deref() == Some(entry.session.as_str()));
+            && core.rendered_views().entries.get(&id).is_some_and(|entry| {
+                current.as_ref().is_some_and(|binding| {
+                    binding.session == entry.session
+                        && binding.harness.id == entry.harness.id
+                        && binding.reported == entry.reported
+                })
+            });
         if !keep {
             core.rendered_views_mut().entries.remove(&id);
             continue;
@@ -273,12 +342,12 @@ pub(crate) fn advance(core: &mut Core) -> Result<()> {
             && core.background.accepts(&key)
             && let Some(work) = begin_step(core, &id)
         {
-            let session = work.session.clone();
+            let epoch = work.epoch.clone();
             let pane_id = id.clone();
             let spawned = core.spawn_background(
                 key,
                 move || work.run(),
-                move |core, done| finish_step(core, &pane_id, &session, done),
+                move |core, done| finish_step(core, &pane_id, &epoch, done),
             );
             if let Err(error) = spawned {
                 // The step never ran: the entry is free to be stepped again.
@@ -347,7 +416,7 @@ pub(crate) fn read(core: &mut Core, params: &Value) -> Result<Outcome> {
         epoch: read.epoch,
         limit: read.limit.map(|limit| limit as usize),
     };
-    let Some((harness, session)) = record_binding(core, &read.pane_id) else {
+    let Some(binding) = record_binding(core, &read.pane_id) else {
         core.rendered_views_mut().entries.remove(&read.pane_id);
         return Ok(Outcome::Reply(view_page(core, &read.pane_id, ask)?));
     };
@@ -356,9 +425,12 @@ pub(crate) fn read(core: &mut Core, params: &Value) -> Result<Outcome> {
         .rendered_views_mut()
         .entries
         .entry(read.pane_id.clone())
-        .or_insert_with(|| Entry::new(harness, session.clone(), now));
-    if entry.session != session {
-        *entry = Entry::new(harness, session, now);
+        .or_insert_with(|| Entry::new(binding.clone(), now));
+    if entry.session != binding.session
+        || entry.harness.id != binding.harness.id
+        || entry.reported != binding.reported
+    {
+        *entry = Entry::new(binding, now);
     }
     entry.last_read_ms = now;
     let due = now >= entry.next_step_ms;
@@ -370,14 +442,14 @@ pub(crate) fn read(core: &mut Core, params: &Value) -> Result<Outcome> {
     let Some(work) = work else {
         return Ok(Outcome::Reply(view_page(core, &read.pane_id, ask)?));
     };
-    let (pane_id, session) = (read.pane_id, work.session.clone());
+    let (pane_id, epoch) = (read.pane_id, work.epoch.clone());
     Ok(Outcome::Offload(
         Offload::new(
             "Reading the harness record timed out",
             STEP_TIMEOUT,
             move || work.run(),
             move |core, done| {
-                finish_step(core, &pane_id, &session, done)?;
+                finish_step(core, &pane_id, &epoch, done)?;
                 Ok(Outcome::Reply(view_page(core, &pane_id, ask)?))
             },
         )

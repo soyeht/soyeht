@@ -163,5 +163,6 @@ export const limits = {
   "renderedViewLineBytes": 2097152,
   "renderedViewReadBytes": 4194304,
   "renderedViewPollMs": 500,
+  "renderedViewIdlePollMs": 2000,
   "renderedViewWatchSec": 30
 } as const;
