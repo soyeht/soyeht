@@ -3,5 +3,5 @@
 
 mod behaviour;
 mod dispatch;
-mod script;
-mod vector;
+pub(super) mod script;
+pub(super) mod vector;

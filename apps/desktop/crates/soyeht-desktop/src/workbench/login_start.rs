@@ -5,6 +5,7 @@
 use super::Workbench;
 use gpui::{AppContext as _, Context};
 use soyeht_client::{
+    Engine,
     diagnostics::Failure,
     local_preferences::LocalPreferences,
     login_start::{self, LoginStart},
@@ -50,7 +51,10 @@ impl Workbench {
         cx.notify();
         // Turning it off ends the engine with its services: the window must not take that for
         // an uninstall by someone else, nor start an engine while it is under way.
-        let change = self.engine.service_change();
+        // The login service is this computer's, whichever machine is in view.
+        let Some(change) = self.machines.local_engine().map(Engine::service_change) else {
+            return;
+        };
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move {

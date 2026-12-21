@@ -4,34 +4,76 @@
 //! carrier's part is played by the test.
 
 use super::language_and_project_search::decide_folder;
-use super::move_check::{agent_over, git};
+use super::move_check::{agent_over_with, git};
 use super::move_source::{dirty_clone, part_bytes, prepare, updated};
 use super::move_target::{names_in, put_params, send_part};
 use super::*;
 
 /// A source with unpushed and uncommitted work and a conversation, and a target that has a clone
 /// of the same origin open and trusted.
-struct Pair {
-    /// Kept so its engine runs as long as the test does.
-    _source: Rig,
-    from: Client,
-    pane: String,
-    work: PathBuf,
-    target: Rig,
-    to: Client,
-    app: Client,
-    workspace: String,
+pub(super) struct Pair {
+    /// Its engine runs as long as the test does.
+    pub(super) source: Rig,
+    pub(super) from: Client,
+    pub(super) pane: String,
+    pub(super) work: PathBuf,
+    pub(super) target: Rig,
+    pub(super) to: Client,
+    pub(super) app: Client,
+    pub(super) workspace: String,
     clone: PathBuf,
+    /// The origin of the repository, a bare repository of the source's rig.
+    pub(super) origin: PathBuf,
 }
 
-fn pair(name: &str) -> Pair {
+/// How one engine of a pair runs its test agent.
+pub(super) struct Side<'a> {
+    /// The arguments of the fake agent.
+    pub(super) arguments: &'a [&'a str],
+    /// What its engine declares of where the harness keeps its sessions: `Some` of how a source's
+    /// version is accepted (`same` or `never`), none for a harness that declares nothing.
+    pub(super) layout: Option<&'a str>,
+}
+
+const PLAIN: Side<'static> = Side {
+    arguments: &["--modes", "config"],
+    layout: None,
+};
+
+pub(super) fn pair(name: &str) -> Pair {
+    pair_with(name, &PLAIN, &PLAIN)
+}
+
+/// Declares, in `rig`, that the test agent keeps its sessions in the folders of its state directory.
+fn declare_sessions(rig: &Rig, accepts: &str) {
+    let declaration = json!({"harness":"test-agent","sessions":rig.path.join("native"),
+        "files":[{"name":"session.json","required":true}],"accepts":accepts});
+    fs::write(
+        rig.path.join("test-session-layout"),
+        serde_json::to_vec(&declaration).unwrap(),
+    )
+    .unwrap();
+}
+
+impl Pair {
+    /// Where the source keeps the sessions of the test agent.
+    pub(super) fn source_sessions(&self) -> PathBuf {
+        self.source.path.join("native")
+    }
+}
+
+pub(super) fn pair_with(name: &str, from_side: &Side<'_>, to_side: &Side<'_>) -> Pair {
     let source = Rig::new();
+    from_side
+        .layout
+        .iter()
+        .for_each(|accepts| declare_sessions(&source, accepts));
     let work = dirty_clone(&source, name);
     fs::write(work.join("local.txt"), "local\n").unwrap();
     git(&work, &["add", "local.txt"]);
     git(&work, &["commit", "-m", "local"]);
     let mut from = source.subscribed_client();
-    let (_, pane) = agent_over(&source, &mut from, &work, name);
+    let (_, pane) = agent_over_with(&source, &mut from, &work, name, from_side.arguments);
     from.call(
         "pane.prompt",
         json!({"paneId":pane,"text":"hello","idempotencyKey":format!("hello-{name}")}),
@@ -40,6 +82,10 @@ fn pair(name: &str) -> Pair {
         transcript_items(&mut from, &pane).len() >= 2
     });
     let target = source.alongside();
+    to_side
+        .layout
+        .iter()
+        .for_each(|accepts| declare_sessions(&target, accepts));
     let clone = target.path.join(format!("{name}-target"));
     let origin = source.path.join(name).join("origin.git");
     git(
@@ -47,11 +93,17 @@ fn pair(name: &str) -> Pair {
         &["clone", origin.to_str().unwrap(), clone.to_str().unwrap()],
     );
     let mut to = target.subscribed_client();
-    let (workspace, _) = agent_over(&target, &mut to, &clone, &format!("{name}-t"));
+    let (workspace, _) = agent_over_with(
+        &target,
+        &mut to,
+        &clone,
+        &format!("{name}-t"),
+        to_side.arguments,
+    );
     decide_folder(&target, &workspace, "trusted");
     let app = target.client();
     Pair {
-        _source: source,
+        source,
         from,
         pane,
         work,
@@ -60,38 +112,58 @@ fn pair(name: &str) -> Pair {
         app,
         workspace,
         clone,
+        origin,
     }
 }
 
 impl Pair {
     /// The source prepares, and the target receives every part.
-    fn carry(&mut self, id: &str) -> Value {
+    pub(super) fn carry(&mut self, id: &str) -> Value {
         self.carry_with(id, None)
     }
 
     /// The same, with `transcript` in place of the conversation the source packed: what a stranger
     /// who made its own manifest would send.
     fn carry_with(&mut self, id: &str, transcript: Option<&[u8]>) -> Value {
+        self.carry_stranger(id, transcript.map(|bytes| ("transcript", bytes)))
+    }
+
+    /// The same, with the artifact of `kind` replaced by `bytes`.
+    pub(super) fn carry_stranger(&mut self, id: &str, stranger: Option<(&str, &[u8])>) -> Value {
+        self.carry_as(id, stranger, json!({"workspaceId":self.workspace}))
+    }
+
+    /// The same, as a move to a computer that has no project of the repository: it is asked to
+    /// clone it.
+    pub(super) fn carry_to_clone(&mut self, id: &str) -> Value {
+        self.carry_as(id, None, json!({"clone":true}))
+    }
+
+    /// The same, with `target` (the project or the clone) as `move.receive` gets it.
+    fn carry_as(&mut self, id: &str, stranger: Option<(&str, &[u8])>, target: Value) -> Value {
         prepare(&mut self.from, &self.pane, id);
         let mut manifest = updated(&mut self.from, id, "prepared")["manifest"].clone();
-        if let Some(bytes) = transcript {
+        if let Some((kind, bytes)) = stranger {
             let hash = format!("{:x}", Sha256::digest(bytes));
             for artifact in manifest["artifacts"].as_array_mut().unwrap() {
-                if artifact["kind"] == "transcript" {
-                    *artifact = json!({"kind":"transcript","bytes":bytes.len().to_string(),
+                if artifact["kind"] == kind {
+                    *artifact = json!({"kind":kind,"bytes":bytes.len().to_string(),
                         "sha256":hash,"parts":1,"partHashes":[hash]});
                 }
             }
         }
-        let params = json!({"moveId":id,"manifest":manifest,
-            "peer":{"engineId":"engine-a","name":"Studio"},
-            "workspaceId":self.workspace,"idempotencyKey":format!("receive-{id}")});
+        let mut params = json!({"moveId":id,"manifest":manifest,
+            "peer":{"engineId":"engine-a","name":"Studio"},"idempotencyKey":format!("receive-{id}")});
+        params
+            .as_object_mut()
+            .unwrap()
+            .extend(target.as_object().unwrap().clone());
         self.to.call("move.receive", params);
         for artifact in manifest["artifacts"].as_array().unwrap() {
             let kind = artifact["kind"].as_str().unwrap();
             for index in 0..artifact["parts"].as_u64().unwrap() {
                 let (_, mut bytes) = part_bytes(&mut self.from, id, kind, index);
-                if let (Some(stranger), "transcript") = (transcript, kind) {
+                if let Some((_, stranger)) = stranger.filter(|(replaced, _)| *replaced == kind) {
                     bytes = stranger.to_vec();
                 }
                 let key = format!("put-{id}-{kind}-{index}");
@@ -104,7 +176,7 @@ impl Pair {
         manifest
     }
 
-    fn materialize(&mut self, id: &str, trust: bool) -> Value {
+    pub(super) fn materialize(&mut self, id: &str, trust: bool) -> Value {
         self.app.call(
             "move.materialize",
             json!({"moveId":id,"trustWorktree":trust,"idempotencyKey":format!("materialize-{id}")}),
@@ -208,6 +280,11 @@ fn a_move_arrives_in_a_worktree_with_its_work_and_nothing_runs_until_the_start()
     assert_eq!(started["state"], "starting");
     let done = updated(&mut pair.to, "arrive-one", "started");
     assert_eq!(done["continuation"], "package");
+    // The clients draw the arrival from this event: the pane carries no move once it has started
+    // (contract 26, section 9.3), so the event names the pane and the computer it came from.
+    assert_eq!(done["side"], "target");
+    assert_eq!(done["paneId"], pane);
+    assert!(done["peer"]["name"].is_string() && done["at"].is_string());
     let view = pair.to.pane(&pane);
     assert!(view.get("move").is_none_or(Value::is_null));
     wait_until("the agent of the arrival", || {

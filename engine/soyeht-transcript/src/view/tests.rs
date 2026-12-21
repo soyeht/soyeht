@@ -1,0 +1,344 @@
+use super::*;
+use crate::draft::PermissionChoice;
+use soyeht_protocol::{PermissionOptionKind, TurnStopReason};
+
+fn user(id: &str, text: &str) -> Draft {
+    Draft::User {
+        id: id.into(),
+        at: None,
+        text: text.into(),
+    }
+}
+
+fn tool(id: &str) -> Draft {
+    Draft::Tool {
+        id: id.into(),
+        at: None,
+        name: "Bash".into(),
+        summary: "Bash  ls\n -la".into(),
+    }
+}
+
+fn seqs(page: &Page) -> Vec<String> {
+    page.items.iter().map(|item| item.seq.clone()).collect()
+}
+
+#[test]
+fn a_tool_that_ends_comes_again_with_a_higher_seq_and_keeps_its_place() {
+    let mut view = View::default();
+    view.apply(
+        vec![user("u", "hi"), tool("t"), user("v", "more")],
+        0,
+        false,
+        false,
+    );
+    let first = view.page(None, None);
+    assert_eq!(seqs(&first), ["1", "2", "3"]);
+    assert_eq!(
+        first.items[1].tool.as_ref().map(|t| t.title.as_str()),
+        Some("Bash ls -la")
+    );
+
+    view.apply(
+        vec![Draft::ToolResult {
+            call_id: "t".into(),
+            failed: false,
+        }],
+        0,
+        false,
+        false,
+    );
+    let after = view.page(Some(3), None);
+    assert_eq!(after.items.len(), 1);
+    assert_eq!(after.items[0].local_id, "t");
+    assert_eq!(after.items[0].seq, "4");
+    assert_eq!(
+        after.items[0].tool.as_ref().map(|t| t.status.clone()),
+        Some(ToolStatus::Completed)
+    );
+    // A client draws by `order`, the `seq` the item had when it appeared.
+    let mut all = view.page(None, None).items;
+    all.sort_by_key(|item| item.order.parse::<u64>().unwrap_or(0));
+    assert_eq!(
+        all.iter().map(|i| i.local_id.as_str()).collect::<Vec<_>>(),
+        ["u", "t", "v"]
+    );
+}
+
+#[test]
+fn a_result_for_a_call_the_view_does_not_hold_changes_nothing() {
+    let mut view = View::default();
+    view.apply(
+        vec![Draft::ToolResult {
+            call_id: "gone".into(),
+            failed: true,
+        }],
+        0,
+        false,
+        false,
+    );
+    assert_eq!(view.last_seq(), 0);
+    assert!(view.page(None, None).items.is_empty());
+}
+
+#[test]
+fn a_question_is_answered_when_its_call_ends() {
+    let mut view = View::default();
+    view.apply(
+        vec![Draft::Permission {
+            id: "q".into(),
+            at: None,
+            call_id: "t".into(),
+            name: "Bash".into(),
+            summary: "rm x".into(),
+            choices: vec![PermissionChoice {
+                keys: "1".into(),
+                label: "Yes".into(),
+                kind: PermissionOptionKind::AllowOnce,
+            }],
+        }],
+        0,
+        false,
+        false,
+    );
+    let asked = view.page(None, None);
+    let options = asked.items[0].options.as_ref().map(Vec::len);
+    assert_eq!(options, Some(1));
+    assert_eq!(
+        asked.items[0].tool.as_ref().map(|t| t.status.clone()),
+        Some(ToolStatus::Pending)
+    );
+    view.apply(
+        vec![Draft::ToolResult {
+            call_id: "t".into(),
+            failed: false,
+        }],
+        0,
+        false,
+        false,
+    );
+    let answered = view.page(None, None);
+    assert_eq!(answered.items[0].options.as_ref().map(Vec::len), Some(0));
+}
+
+#[test]
+fn pages_stop_at_the_limit_and_say_there_is_more() {
+    let mut view = View::default();
+    view.apply(
+        (0..5).map(|n| user(&format!("u{n}"), "x")).collect(),
+        0,
+        false,
+        false,
+    );
+    let page = view.page(Some(1), Some(2));
+    assert_eq!(seqs(&page), ["2", "3"]);
+    assert!(page.has_more);
+    assert_eq!(page.last_seq, 5);
+    let rest = view.page(Some(3), Some(10));
+    assert_eq!(seqs(&rest), ["4", "5"]);
+    assert!(!rest.has_more);
+}
+
+#[test]
+fn the_oldest_items_are_let_go_past_the_window() {
+    let mut view = View::default();
+    let count = RENDERED_VIEW_WINDOW_ITEMS + 3;
+    view.apply(
+        (0..count).map(|n| user(&format!("u{n}"), "x")).collect(),
+        0,
+        false,
+        false,
+    );
+    let all = view.page(None, Some(RENDERED_VIEW_PAGE_ITEMS));
+    assert!(all.earlier);
+    let held = view.page(Some(0), Some(usize::MAX));
+    assert_eq!(held.items.len(), RENDERED_VIEW_PAGE_ITEMS);
+    assert_eq!(held.items[0].local_id, "u3");
+}
+
+#[test]
+fn a_replaced_record_starts_the_view_again_and_tells_a_client_that_holds_the_old_one() {
+    let mut view = View::default();
+    view.apply(vec![user("a", "old")], 2, false, false);
+    view.apply(vec![user("b", "new")], 1, true, true);
+    let fresh = view.page(None, None);
+    assert_eq!(fresh.items.len(), 1);
+    assert_eq!(fresh.items[0].local_id, "b");
+    assert!(fresh.earlier);
+    assert_eq!(fresh.ignored, 1);
+    // A client that read before the reset is told to drop what it holds; one that read after is not.
+    assert!(view.page(Some(1), None).reset);
+    assert!(!view.page(Some(fresh.last_seq), None).reset);
+}
+
+#[test]
+fn a_long_text_is_cut_at_a_character_and_marked() {
+    let mut view = View::default();
+    let text = "é".repeat(RENDERED_VIEW_ITEM_BYTES);
+    view.apply(vec![user("u", &text)], 0, false, false);
+    let item = &view.page(None, None).items[0];
+    let kept = item.text.as_deref().unwrap_or("");
+    assert!(kept.len() <= RENDERED_VIEW_ITEM_BYTES);
+    assert!(kept.chars().all(|c| c == 'é'));
+    assert_eq!(item.truncated, Some(true));
+}
+
+#[test]
+fn a_turn_end_carries_its_reason() {
+    let mut view = View::default();
+    view.apply(
+        vec![Draft::TurnEnd {
+            id: "e".into(),
+            at: Some("2026-12-01T00:00:00Z".into()),
+            reason: TurnStopReason::MaxTokens,
+        }],
+        0,
+        false,
+        false,
+    );
+    let item = &view.page(None, None).items[0];
+    assert_eq!(item.stop_reason, Some(TurnStopReason::MaxTokens));
+    assert_eq!(item.at.as_deref(), Some("2026-12-01T00:00:00Z"));
+}
+
+#[test]
+fn a_rewind_drops_the_items_after_one_and_tells_a_client_that_holds_them() {
+    let mut view = View::default();
+    view.apply(
+        vec![user("a", "1"), user("b", "2"), user("c", "3")],
+        0,
+        false,
+        false,
+    );
+    let held = view.last_seq();
+    view.apply(
+        vec![Draft::Truncate {
+            after: Some("a".into()),
+        }],
+        0,
+        false,
+        false,
+    );
+
+    // A client that holds the three is told to take the page whole, and the page is what is left.
+    let page = view.page(Some(held), None);
+    assert!(page.reset);
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].local_id, "a");
+    assert!(page.items[0].seq.parse::<u64>().unwrap_or(0) > held);
+    // One that read after the rewind is not told again.
+    assert!(!view.page(Some(page.last_seq), None).reset);
+
+    // The conversation goes on from the rewind.
+    view.apply(vec![user("d", "4")], 0, false, false);
+    let ids: Vec<_> = view
+        .page(None, None)
+        .items
+        .iter()
+        .map(|i| i.local_id.clone())
+        .collect();
+    assert_eq!(ids, ["a", "d"]);
+}
+
+#[test]
+fn a_rewind_to_nothing_or_to_an_item_the_view_does_not_hold_empties_it() {
+    let mut view = View::default();
+    view.apply(vec![user("a", "1")], 0, false, false);
+    view.apply(vec![Draft::Truncate { after: None }], 0, false, false);
+    assert!(view.page(None, None).items.is_empty());
+    view.apply(vec![user("b", "2")], 0, false, false);
+    view.apply(
+        vec![Draft::Truncate {
+            after: Some("gone".into()),
+        }],
+        0,
+        false,
+        false,
+    );
+    let page = view.page(None, None);
+    assert!(page.items.is_empty() && page.earlier);
+}
+
+#[test]
+fn a_page_stops_at_its_byte_budget_and_the_last_item_is_the_cursor() {
+    let mut view = View::default();
+    let long = "x".repeat(60_000);
+    let drafts = (0..30).map(|n| user(&format!("m{n}"), &long)).collect();
+    view.apply(drafts, 0, false, false);
+
+    let mut after = None;
+    let mut seen = Vec::new();
+    loop {
+        let page = view.page(after, None);
+        let bytes = serde_json::to_vec(&page.items).map_or(usize::MAX, |raw| raw.len());
+        assert!(
+            bytes <= RENDERED_VIEW_PAGE_BYTES + page.items.len(),
+            "{bytes} bytes"
+        );
+        assert!(!page.items.is_empty());
+        seen.extend(page.items.iter().map(|item| item.local_id.clone()));
+        if !page.has_more {
+            break;
+        }
+        after = page.items.last().and_then(|item| item.seq.parse().ok());
+    }
+    assert_eq!(seen.len(), 30);
+    assert_eq!(seen.first().map(String::as_str), Some("m0"));
+    assert_eq!(seen.last().map(String::as_str), Some("m29"));
+    // The first page was cut: 30 of these are far over a frame.
+    assert!(view.page(None, None).has_more);
+}
+
+#[test]
+fn what_a_record_names_is_cut_to_what_the_wire_allows() {
+    let mut view = View::default();
+    let long = "z".repeat(1000);
+    view.apply(
+        vec![
+            Draft::Tool {
+                id: long.clone(),
+                at: Some(long.clone()),
+                name: long.clone(),
+                summary: "run".into(),
+            },
+            Draft::ToolResult {
+                call_id: long.clone(),
+                failed: false,
+            },
+        ],
+        0,
+        false,
+        false,
+    );
+    let page = view.page(None, None);
+    let item = &page.items[0];
+    assert_eq!(item.local_id.chars().count(), 128);
+    assert_eq!(item.at.as_deref().map(|at| at.chars().count()), Some(64));
+    let tool = item.tool.as_ref();
+    assert_eq!(
+        tool.map(|tool| tool.tool_call_id.chars().count()),
+        Some(128)
+    );
+    assert_eq!(
+        tool.and_then(|tool| tool.kind.as_deref())
+            .map(|kind| kind.chars().count()),
+        Some(64)
+    );
+    // The result found the call under the cut id.
+    assert_eq!(
+        tool.map(|tool| tool.status.clone()),
+        Some(soyeht_protocol::ToolStatus::Completed)
+    );
+}
+
+#[test]
+fn a_reset_forgets_that_the_old_record_had_history_before_it() {
+    let mut view = View::default();
+    view.apply(vec![user("a", "1")], 0, false, true);
+    assert!(view.page(None, None).earlier);
+    view.apply(vec![user("b", "2")], 0, true, false);
+    assert!(!view.page(None, None).earlier);
+    // A reset that finds the new record cut says so.
+    view.apply(vec![user("c", "3")], 0, true, true);
+    assert!(view.page(None, None).earlier);
+}

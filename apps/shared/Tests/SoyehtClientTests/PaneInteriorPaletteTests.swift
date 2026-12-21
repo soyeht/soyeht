@@ -106,13 +106,13 @@ func paneInteriorTextIsReadableInEveryPalette(theme: TerminalColorTheme) {
     }
 
     /// Renders through AppKit at 2x, so scroll views and text fields draw as on screen.
-    static func bitmap(_ view: some View, size: CGSize) -> NSBitmapImageRep? {
+    static func bitmap(_ view: some View, size: CGSize, turns: Int = 6) -> NSBitmapImageRep? {
       let host = NSHostingView(rootView: view.frame(width: size.width, height: size.height))
       host.frame = CGRect(origin: .zero, size: size)
       let window = NSWindow(
         contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
       window.contentView = host
-      for _ in 0..<6 {
+      for _ in 0..<turns {
         host.layoutSubtreeIfNeeded()
         RunLoop.current.run(until: Date().addingTimeInterval(0.05))
       }

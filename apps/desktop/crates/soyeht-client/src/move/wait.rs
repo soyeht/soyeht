@@ -9,7 +9,9 @@ use super::{
 use crate::Error;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use soyeht_protocol::{ErrorKind, MoveInfo, MoveStatusParams, MoveStatusResult, Request};
+use soyeht_protocol::{
+    ErrorKind, MoveInfo, MoveStatusParams, MoveStatusResult, Request, client_policy,
+};
 use std::time::Duration;
 
 /// How long to wait for an event before reading the engine's status.
@@ -60,6 +62,40 @@ impl Call<'_, '_> {
             .and_then(|value| decode(Ok(value)).map_err(Halt::Failed))
     }
 
+    /// Like [`Self::ask`], and asks again while the engine answers `pane_busy`: the call waits for
+    /// something the engine is finishing, as the cancel of a source that is still committing does.
+    /// The wait is `x-clientPolicy.move.commitWaitMs`, and then the `pane_busy` is the answer. The
+    /// person's cancel does not end it: the call is what the cancel asked for.
+    pub(super) fn ask_through_busy<T: DeserializeOwned>(
+        &self,
+        end: End,
+        request: &Request,
+        persist: Persist,
+    ) -> Result<T, Halt> {
+        let began = self.time.now_ms();
+        let mut waiting = false;
+        loop {
+            match self.ask(end, request, persist) {
+                Err(Halt::Failed(error))
+                    if super::steps::is_busy(&error)
+                        && self.time.now_ms().saturating_sub(began)
+                            < client_policy::MOVE_COMMIT_WAIT_MS =>
+                {
+                    // Said at every answer: a reconnect in between clears what was said.
+                    self.tell(Report::Waiting(end));
+                    waiting = true;
+                    self.time.pause(RETRY_PAUSE);
+                }
+                answer => {
+                    if waiting {
+                        self.tell(Report::Reached(end));
+                    }
+                    return answer;
+                }
+            }
+        }
+    }
+
     /// Runs `attempt` until it answers, telling the person when the engine does not.
     pub(super) fn send(
         &self,
@@ -80,7 +116,7 @@ impl Call<'_, '_> {
             match attempt() {
                 Ok(value) => {
                     if lost {
-                        (self.report)(Report::Reached(end));
+                        self.tell(Report::Reached(end));
                     }
                     return Ok(value);
                 }
@@ -90,7 +126,7 @@ impl Call<'_, '_> {
                         _ => self.note_failure(end),
                     }
                     if !lost {
-                        (self.report)(Report::Unreachable(end));
+                        self.tell(Report::Unreachable(end));
                         lost = true;
                     }
                     match left.as_mut() {

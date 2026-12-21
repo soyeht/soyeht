@@ -218,6 +218,7 @@ public enum ClientPolicy {
     public static let moveProgressStopping = "Stopping the agent"
     public static let moveProgressPacking = "Packing the work"
     public static let moveProgressSending = "Sending {done} of {total}"
+    public static let moveProgressCloning = "Cloning the project on {machine}"
     public static let moveProgressUnpacking = "Setting it up on {machine}"
     public static let moveProgressStarting = "Starting the agent"
     public static let moveDone = "Moved to {machine}."
@@ -225,13 +226,36 @@ public enum ClientPolicy {
     public static let moveOpenThere = "Open there"
     public static let moveBringBack = "Bring it back"
     public static let moveArrived = "Moved here from {machine}, {time}"
+    public static let moveArrivedNoTime = "Moved here from {machine}"
+    public static let moveAgoNow = "just now"
+    public static let moveAgo = "{duration} ago"
     public static let moveUnfinished = "A move to {machine} didn't finish."
     public static let moveFinish = "Finish"
     public static let moveCancelMove = "Cancel the move"
     public static let moveCancelled = "The move was cancelled."
     public static let moveNothingLost = "Nothing was lost: the session is still here."
+    public static let moveForced = "The session was released here. If {machine} had started it, it is still running there."
     public static let moveDifferentOrigin = "{machine} has a project with a different origin: {origin}. If it is the same project, choose it."
     public static let moveSameProject = "This is the same project"
+    public static let moveFacts = "{changed} changed files, {new} new files, {size}"
+    public static let moveMemoryNative = "The conversation continues with its own memory"
+    public static let moveMemoryPackage = "The last {count} messages are handed over"
+    public static let moveStaysIgnored = "{count} ignored files stay here"
+    public static let moveStaysLarge = "{name} is too large and stays here"
+    public static let moveStaysSecret = "{name} may hold a secret and stays here"
+    public static let moveTryAgain = "Try again"
+    public static let moveForce = "Release it here anyway"
+    public static let movePausedCopying = "The move to {machine} stopped part of the way."
+    public static let movePausedNowhere = "The session left this computer, but {machine} did not start it."
+    public static let movePausedCannotFinish = "This move cannot be finished from here. You can cancel it."
+    public static let movePausedCancelling = "{machine} did not answer the cancel, so the move is not undone there yet."
+    public static let movePausedCancellingHere = "This computer did not answer the cancel, so the move is not undone here yet."
+    public static let movePausedCommitting = "This computer is still finishing the move to {machine}. Cancel the move again in a moment."
+    public static let moveWaitingSource = "Waiting for this computer to finish the move."
+    public static let moveWaitingTarget = "Waiting for {machine} to finish."
+    public static let moveUnreachable = "{machine} is not answering. Soyeht keeps trying."
+    public static let moveCloneIt = "Clone it there"
+    public static let movePushIt = "Push the branch"
     public static let moveRefusalEngineTooOld = "{machine} runs a version of Soyeht that can't receive a session. Update it there."
     public static let moveRefusalRepositoryNotFound = "{machine} doesn't have this project open. Open it there first, then move."
     public static let moveRefusalNoOrigin = "This project has no origin remote, so Soyeht can't tell whether {machine} has the same one."
@@ -258,6 +282,8 @@ public enum ClientPolicy {
     public static let moveRefusalChangedSincePrepare = "Files changed while the session was moving, so it stayed here. Try again."
     public static let moveRefusalAlreadyMoving = "This session is already being moved."
     public static let moveRefusalAlreadyMoved = "This session already moved to {machine}."
+    public static let moveRefusalPushFailed = "The branch could not be pushed. Check that this computer can reach the origin with its own access, and that origin has not moved the branch elsewhere, then try again."
+    public static let moveRefusalCloneFailed = "{machine} couldn't clone the project. Check that it can reach the origin with its own access, then move."
     public static let moveRefusalLeaseRunning = "It is too soon to release this session by force: {machine} may still be starting it. Try again in a few minutes."
     public static let moveRefusalOther = "This session can't be moved right now."
     public static let moveWarningFolderShared = "Another pane works in this folder. Its changes after the move starts do not travel."
@@ -414,6 +440,8 @@ public enum ClientPolicy {
     public static let moveProgressSeconds: Double = 0.25
     public static let moveForceReleaseAfterMs = 120000
     public static let moveForceReleaseAfterSeconds: Double = 120.0
+    public static let moveCommitWaitMs = 30000
+    public static let moveCommitWaitSeconds: Double = 30.0
 
     /// Image types that claude-agent-acp and codex-acp forward as model input and that both
     /// providers accept; any other image is linked.
