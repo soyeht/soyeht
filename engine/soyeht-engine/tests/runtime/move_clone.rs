@@ -139,10 +139,14 @@ fn a_clone_cut_short_by_a_stop_leaves_no_folder_and_frees_no_name_that_git_may_s
     );
     // The clone is whole and waits for its name: it sits in the folder of the move's own, which the
     // move's row names, and no project of the origin's name exists.
+    // The engine says when git has exited: git makes `.git` first and writes for a while after,
+    // and a stop before that would leave git writing on its own.
     let staging = pair.target.path.join("projects/.soyeht-clone-clone-stop");
+    let whole = pair.target.path.join("test-move-clone-reached");
     wait_until("the clone is whole in the folder of its own", || {
-        staging.join(".git").exists()
+        whole.exists()
     });
+    assert!(staging.join(".git").exists());
     assert!(!pair.target.path.join("projects/origin").exists());
     fs::remove_file(pair.target.path.join("test-move-clone-delay-ms")).unwrap();
     pair.target.kill_engine();

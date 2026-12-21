@@ -123,6 +123,38 @@ pub fn load_average() -> Option<[f64; 3]> {
     None
 }
 
+/// The most a test deadline grows under load: the ratio between the base and the ceiling of the
+/// duplication scan's deadline (`scripts/quality_core.py`).
+const LOAD_FACTOR_CEILING: f64 = 6.0;
+
+/// `quiet`, the longest a test waits for something on an idle machine, grown with the one-minute
+/// load per core up to six times, so a loaded host is given time and a real hang still fails. A
+/// system with no load average (Windows) keeps `quiet`. Wait for something observable with it; it
+/// is not a substitute for one.
+pub fn load_scaled(quiet: Duration) -> Duration {
+    let cores = thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    let load = load_average().map_or(0.0, |averages| averages[0]);
+    scaled(quiet, load, cores)
+}
+
+fn scaled(quiet: Duration, load: f64, cores: usize) -> Duration {
+    quiet.mul_f64((load / cores as f64).clamp(1.0, LOAD_FACTOR_CEILING))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_test_deadline_grows_with_the_load_per_core_and_stops_at_six_times() {
+        let quiet = Duration::from_secs(10);
+        assert_eq!(scaled(quiet, 0.0, 8), quiet);
+        assert_eq!(scaled(quiet, 8.0, 8), quiet);
+        assert_eq!(scaled(quiet, 20.0, 8), Duration::from_secs(25));
+        assert_eq!(scaled(quiet, 500.0, 8), Duration::from_secs(60));
+    }
+}
+
 #[cfg(windows)]
 fn icacls(path: &Path, arguments: &[&str]) -> io::Result<()> {
     std::process::Command::new("icacls")
