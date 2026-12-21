@@ -4,13 +4,18 @@
 //! The payload is the hook's JSON, on standard input or, for a harness that passes it as an
 //! argument, the last argument. It is read for two things only, the id of the session and the
 //! path of its record, under the names the harnesses use; the engine decides what they mean.
+//! The hooks of a harness's question dialog (the dialog is shown, the dialog is over) are the same
+//! command: it tells the engine so (`pane.view.ask`, contract 28, section 7) instead of a session.
 //! The command speaks for the pane whose binding is in its environment (ADR 0165).
 
 use crate::args::{invalid, rpc};
 use serde_json::{Value, json};
 use soyeht_cli::{Client, Error, Result};
 use soyeht_platform::log;
-use soyeht_protocol::{PaneViewBindParams, PaneViewBindResult, method};
+use soyeht_protocol::{
+    PaneViewAskEvent, PaneViewAskParams, PaneViewAskResult, PaneViewBindParams, PaneViewBindResult,
+    method,
+};
 use std::{
     io::{self, Read},
     path::Path,
@@ -28,7 +33,43 @@ const MAX_PAYLOAD_BYTES: u64 = 64 * 1024;
 struct Fields {
     session: &'static [&'static str],
     path: &'static [&'static str],
+    /// The hook events that say the harness's dialog is shown and that it is over, when the
+    /// harness's hook says them (`hook_event_name`).
+    dialog: Dialog,
 }
+
+/// The events of a harness's question dialog.
+struct Dialog {
+    asked: &'static [&'static str],
+    settled: &'static [&'static str],
+}
+
+/// A harness whose hooks say nothing of a dialog.
+const NO_DIALOG: Dialog = Dialog {
+    asked: &[],
+    settled: &[],
+};
+
+/// The hooks of Claude Code and Codex name the same events for the dialog: `PermissionRequest`
+/// when it is shown, and the tool that ran, the turn that ended or the prompt the person sent
+/// when it is over.
+const HOOKED_DIALOG: Dialog = Dialog {
+    asked: &["PermissionRequest"],
+    settled: &[
+        "PostToolUse",
+        "PostToolUseFailure",
+        "Stop",
+        "UserPromptSubmit",
+    ],
+};
+
+/// The fields of the payload that say what a tool is asked to do, the first present first.
+const SUMMARY_FIELDS: &[&str] = &["command", "file_path", "path", "url", "pattern", "query"];
+
+/// The most characters of a summary and of a tool's name the command tells (the wire's bounds of
+/// 1024 and 128); the view keeps a line of the summary, and a longer one is told as `truncated`.
+const SUMMARY_CHARS: usize = 1024;
+const TOOL_CHARS: usize = 32;
 
 /// A harness that is not listed (one the person wired by hand, for instance) names its session
 /// in one of the ways the listed ones do.
@@ -43,6 +84,7 @@ const OTHER: Fields = Fields {
         "threadId",
     ],
     path: &["transcript_path", "transcriptPath"],
+    dialog: NO_DIALOG,
 };
 
 /// The fields of the hook payloads of the harnesses Soyeht starts with a hook. Cursor's
@@ -54,6 +96,7 @@ const FIELDS: &[(&str, Fields)] = &[
         Fields {
             session: &["session_id"],
             path: &["transcript_path"],
+            dialog: HOOKED_DIALOG,
         },
     ),
     (
@@ -61,6 +104,7 @@ const FIELDS: &[(&str, Fields)] = &[
         Fields {
             session: &["session_id"],
             path: &["transcript_path"],
+            dialog: HOOKED_DIALOG,
         },
     ),
     (
@@ -68,6 +112,7 @@ const FIELDS: &[(&str, Fields)] = &[
         Fields {
             session: &["session_id"],
             path: &["transcript_path"],
+            dialog: NO_DIALOG,
         },
     ),
     (
@@ -75,6 +120,7 @@ const FIELDS: &[(&str, Fields)] = &[
         Fields {
             session: &["conversation_id", "session_id"],
             path: &["transcript_path"],
+            dialog: NO_DIALOG,
         },
     ),
 ];
@@ -101,6 +147,11 @@ pub fn session_hook(client: &mut Client, harness: &str, argument: Option<&str>) 
         return Err(invalid("Hook input exceeds its bound"));
     }
     let payload: Value = serde_json::from_slice(&payload)?;
+    // The hooks of a question dialog say whether it is shown, not which session this is.
+    if let Some(asked) = question(harness, &payload) {
+        rpc::<PaneViewAskResult>(client, method::PANE_VIEW_ASK, serde_json::to_value(asked)?)?;
+        return Ok(json!({}));
+    }
     // An event that carries no session (some hooks do not) has nothing to say.
     let Some(told) = told(harness, &payload) else {
         return Ok(json!({}));
@@ -144,6 +195,36 @@ pub fn ended_quietly(error: &Error) {
         fields.push(("error_kind", refused.as_str()));
     }
     log::event("cli.session_hook_ended", &fields);
+}
+
+/// The parameters of `pane.view.ask` a hook's payload gives, when the event is one of the
+/// harness's question dialog. A tool's own events carry the tool and what it was asked to do (the
+/// event after the tool ran does), which tells the engine which question is over; the others
+/// (a turn ended, a prompt was sent) end whatever is held.
+fn question(harness: &str, payload: &Value) -> Option<PaneViewAskParams> {
+    let event = payload["hook_event_name"].as_str()?;
+    let dialog = &fields(harness).dialog;
+    let event = if dialog.asked.contains(&event) {
+        PaneViewAskEvent::Asked
+    } else if dialog.settled.contains(&event) {
+        PaneViewAskEvent::Settled
+    } else {
+        return None;
+    };
+    let input = &payload["tool_input"];
+    let summary = SUMMARY_FIELDS.iter().find_map(|key| input[*key].as_str());
+    Some(PaneViewAskParams {
+        harness: harness.to_owned(),
+        event,
+        tool: payload["tool_name"]
+            .as_str()
+            .map(|name| name.chars().take(TOOL_CHARS).collect()),
+        summary: summary.map(|text| text.chars().take(SUMMARY_CHARS).collect()),
+        // A summary the command cut is one the person is not shown whole.
+        truncated: summary
+            .is_some_and(|text| text.chars().count() > SUMMARY_CHARS)
+            .then_some(true),
+    })
 }
 
 /// The parameters of `pane.view.bind` a hook's payload gives, when it names a session.
@@ -238,6 +319,53 @@ mod tests {
             assert_eq!(told.session_id, session);
             assert_eq!(told.harness, "registry.some");
         }
+    }
+
+    /// The payloads of the dialog hooks the programs themselves sent (ADR 0194, "How each harness
+    /// tells its question"), with the values replaced.
+    #[test]
+    fn the_hook_that_shows_a_dialog_asks_and_the_ones_after_it_settle() {
+        for harness in ["registry.claude-acp", "registry.codex-acp"] {
+            let payload = json!({"session_id":"s1","hook_event_name":"PermissionRequest",
+                "tool_name":"Bash","tool_input":{"command":"touch ./probe-file","description":"d"}});
+            let asked = question(harness, &payload).unwrap();
+            assert_eq!(asked.event, PaneViewAskEvent::Asked);
+            assert_eq!(asked.tool.as_deref(), Some("Bash"));
+            assert_eq!(asked.summary.as_deref(), Some("touch ./probe-file"));
+            for event in ["PostToolUse", "Stop", "UserPromptSubmit"] {
+                let payload = json!({"session_id":"s1","hook_event_name":event});
+                let settled = question(harness, &payload).unwrap();
+                assert_eq!(settled.event, PaneViewAskEvent::Settled, "{event}");
+                assert!(settled.tool.is_none() && settled.summary.is_none());
+            }
+            // The event after the tool ran says which tool and line it was.
+            let ran = json!({"hook_event_name":"PostToolUse","tool_name":"Bash",
+                "tool_input":{"command":"touch ./probe-file"},"tool_use_id":"t1"});
+            let settled = question(harness, &ran).unwrap();
+            assert_eq!(settled.event, PaneViewAskEvent::Settled);
+            assert_eq!(settled.tool.as_deref(), Some("Bash"));
+            assert_eq!(settled.summary.as_deref(), Some("touch ./probe-file"));
+            assert_eq!(settled.truncated, None);
+        }
+        // What names a file, not a command, is the summary of a write; a long one is cut and said
+        // to be.
+        let write = json!({"hook_event_name":"PermissionRequest","tool_name":"Write",
+            "tool_input":{"file_path":"x".repeat(5000),"content":"c"}});
+        let asked = question("registry.claude-acp", &write).unwrap();
+        assert_eq!(asked.summary.unwrap().chars().count(), SUMMARY_CHARS);
+        assert_eq!(asked.truncated, Some(true));
+    }
+
+    #[test]
+    fn an_event_that_is_not_of_a_dialog_is_not_one_and_a_harness_without_one_has_none() {
+        let start = json!({"session_id":"s1","hook_event_name":"SessionStart"});
+        assert!(question("registry.claude-acp", &start).is_none());
+        // A harness whose hook does not say the dialog is shown is never asked for one.
+        let asked = json!({"hook_event_name":"PermissionRequest","tool_name":"Bash"});
+        for harness in ["registry.gemini", "registry.cursor", "registry.unknown"] {
+            assert!(question(harness, &asked).is_none(), "{harness}");
+        }
+        assert!(question("registry.claude-acp", &json!({"session_id":"s1"})).is_none());
     }
 
     #[test]

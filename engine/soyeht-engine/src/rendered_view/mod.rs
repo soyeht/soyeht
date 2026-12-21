@@ -19,14 +19,16 @@
 
 mod bind;
 mod log_told;
+mod prompt;
 
 pub(crate) use bind::bind;
+pub(crate) use prompt::{answer, ask, input_sent};
 
 use crate::{
     core::Core,
     dispatch::Outcome,
     errors::{self, Result},
-    model,
+    model::{self, TerminalInstance},
     offload::Offload,
     tick_due::Next,
 };
@@ -60,6 +62,10 @@ pub(crate) struct Service {
     /// of no pane has the empty name), so a hook that is refused at every start, resume and clear
     /// says it once (and says when it is taken again) and one pane's refusals do not hide another's.
     refused: BTreeMap<String, String>,
+    /// The question each pane's harness waits on (`pane.view.ask`).
+    prompts: BTreeMap<String, prompt::Prompt>,
+    /// How many questions the engine has held, which names the next.
+    asked: u64,
 }
 
 /// One pane's record: what binds it, what has been read of it and what the clients are told.
@@ -225,6 +231,22 @@ fn record_home(core: &Core) -> Option<PathBuf> {
         .filter(|home| home.is_absolute())
 }
 
+/// The terminal process whose binding `connection` presented: only a harness running in a pane may
+/// tell the engine of its session or its question. `refusal` says what a connection of no pane may
+/// not do.
+fn terminal_of(core: &Core, connection: &str, refusal: &'static str) -> Result<TerminalInstance> {
+    core.clients
+        .get(connection)
+        .and_then(|client| client.terminal_instance.clone())
+        .ok_or_else(|| errors::forbidden_role(refusal))
+}
+
+/// The registry id of the harness a pane runs: the one its process told the engine, else the one
+/// Soyeht started in it.
+fn harness_of<'a>(core: &'a Core, pane_id: &str) -> Option<&'a str> {
+    bind::told_harness(core, pane_id).or_else(|| core.terminal_harnesses.get(pane_id)?.harness.id())
+}
+
 /// What a pane's rendered view reads: the harness, the id of its session and the path it said.
 #[derive(Clone)]
 struct Binding {
@@ -354,8 +376,23 @@ fn finish_step(core: &mut Core, pane_id: &str, epoch: &str, done: Result<Done>) 
                 .apply(step.drafts, step.ignored, reset, step.earlier);
         }
     }
-    let after = (entry.state.clone(), entry.view.last_seq());
-    if before != after {
+    // A record that was replaced took the question of the pane with it: it is shown again.
+    prompt::show(core, pane_id);
+    tell(core, pane_id, Some(before))
+}
+
+/// What the clients are told of a pane's view: its state and its newest `seq`.
+fn seen(core: &Core, pane_id: &str) -> Option<(RenderedViewState, u64)> {
+    let entry = core.rendered_views().entries.get(pane_id)?;
+    Some((entry.state.clone(), entry.view.last_seq()))
+}
+
+/// Tells the clients that the view of `pane_id` changed since `before` (what [`seen`] gave).
+fn tell(core: &mut Core, pane_id: &str, before: Option<(RenderedViewState, u64)>) -> Result<()> {
+    let Some(after) = seen(core, pane_id) else {
+        return Ok(());
+    };
+    if before.as_ref() != Some(&after) {
         let changed = PaneViewChangedEvent {
             pane_id: pane_id.to_owned(),
             state: after.0,
@@ -370,6 +407,7 @@ fn finish_step(core: &mut Core, pane_id: &str, epoch: &str, done: Result<Done>) 
 /// the panes that closed or no longer hold the session the entry was made for.
 pub(crate) fn advance(core: &mut Core) -> Result<()> {
     bind::forget_stale(core);
+    prompt::forget_stale(core);
     let now = core.now_ms();
     let live: Vec<String> = core.rendered_views().entries.keys().cloned().collect();
     for id in live {
@@ -444,6 +482,13 @@ pub(crate) fn dues(core: &Core, next: &mut Next, now: i64) {
     }
 }
 
+/// What the view service holds of a pane that closed: the last refusal its hook was logged for.
+pub(crate) fn forget_pane(core: &mut Core, pane_id: &str) {
+    let service = core.rendered_views_mut();
+    service.refused.remove(pane_id);
+    service.prompts.remove(pane_id);
+}
+
 /// `pane.view.read`.
 pub(crate) fn read(core: &mut Core, params: &Value) -> Result<Outcome> {
     let read: PaneViewReadParams = model::typed_params(params)?;
@@ -491,6 +536,8 @@ pub(crate) fn read(core: &mut Core, params: &Value) -> Result<Outcome> {
         None
     };
     let Some(work) = work else {
+        // A view that was let go and has no step to take holds the question its harness waits on.
+        prompt::show(core, &read.pane_id);
         return Ok(Outcome::Reply(view_page(core, &read.pane_id, ask)?));
     };
     let (pane_id, epoch) = (read.pane_id, work.epoch.clone());

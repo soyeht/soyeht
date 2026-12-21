@@ -125,6 +125,55 @@ Why these choices:
   of the data directory), because a hook's standard error is not kept anywhere. The engine logs a
   refused `pane.view.bind` (`engine.view_bind_refused`, when its kind changes).
 
+## How each harness tells its question
+
+Slice 3 shows the question a harness waits on (contract 28, section 7). The hook of a harness says
+a dialog is shown, and the engine, not the hook, knows the keys that dialog takes, so a hook with a
+dialog event is all that is needed per harness. Each row was run, not read: the real program, in a
+scratch home with no login and a dummy key, against a stand-in model server on the loopback
+address that asks for one tool call, in a pseudo-terminal; the payload is what the hook received
+and the keys are what was typed at the dialog.
+
+| Harness | Detection (per launch) | Answer typed | Verified |
+| --- | --- | --- | --- |
+| Claude Code 2.1.353 | `PermissionRequest` in `--settings`, beside the experiment's hook; settled by `PostToolUse`, `PostToolUseFailure`, `Stop`, `UserPromptSubmit`. Payload: `session_id`, `transcript_path`, `tool_name`, `tool_input`, `permission_suggestions`. | `1` Yes, Esc No, for `Bash` | The dialogs of a command ("Do you want to proceed?") and of a file written ("Do you want to create ...?") list Yes first and No last; `1` ran the tool and Esc ended it ("Interrupted"). Its other options (always allow, switch mode) vary with the tool and are not offered. The dialog of a file written takes the same keys, but its hook says only the path and never what is written, so it is shown with no answers (the person opens the terminal). Two tool calls in one reply (run, with the stand-in server answering two `Bash` calls at once): the dialogs came one at a time, and the second `PermissionRequest` fired after the first call's `PostToolUse` (45 ms later in the run), so the question held is the one on the screen. `PermissionRequest` has no `tool_use_id`; `PostToolUse` has one. |
+| Codex 0.169.0 | `PermissionRequest`, `PostToolUse`, `UserPromptSubmit`, `Stop` as `-c hooks.<Event>=...`, added to the person's own hooks (checked: all fire). Payload: `session_id`, `turn_id`, `transcript_path`, `tool_name` (`Bash`), `tool_input`. | `y` proceeds, Esc declines, for `Bash`; no Enter | The dialog names its hotkeys ("Yes, proceed (y)", "No, and tell Codex what to do differently (esc)"); `y` ran the command and Esc cancelled it. Codex asks the person once to trust hooks it has not seen: the new events ask again, once. |
+| Gemini CLI 0.46.0 | A `Notification` hook (`notification_type` `ToolPermission`, `details.command`); `AfterTool` and `AfterAgent` settle it, and a cancel sends neither. | `1` allow once, Esc declines (shell dialog) | Verified as above. **Not wired:** Gemini has no decoder yet, so its pane is `unbound` and there is no view to carry the item. The decoder's change adds the two events to the defaults file and a `dialog` to its descriptor. |
+| Cursor Agent | None: its hooks run before a shell command, which does not say that a dialog is shown (a command may run unasked). | none | Not run (it needs a login). The person opens the terminal. |
+| OpenCode | None per launch: its questions are in its server's API, the source of its own slice. | none | Not run. The person opens the terminal. |
+| Antigravity | None: its hooks have no per-launch place, and none says a dialog is shown. | none | Not run (it needs a login). The person opens the terminal. |
+
+The item and the answer, whatever the harness:
+
+- A question about a tool whose dialog the engine has not seen has **no answers**. Typing the
+  keys of a dialog into another is the one thing this feature must never do: `1` is "Yes" in the
+  dialog of a command and an option of a plan or a question in another.
+- The engine does not see the screen. The question is held until the harness's hook says it is over,
+  or input reaches the pane, or its process ends (a dismissal by any means leaves one of these), and
+  an answer for a question that is not the one held types nothing. The checks fail toward typing
+  nothing and showing the person's own terminal as the truth.
+- Only a person's client or a paired device answers (`pane.view.answer`); an agent, a chief, and the
+  pane's own process cannot. The hook is the pane's own process, like `pane.view.bind`, and the same
+  trust: a command the harness runs holds the same binding (the variable is inherited, and the
+  harnesses' own filters do not drop it: checked in both) and **can replace the question held with
+  one of its own summary**: the phone would then show a command that is not the one on the
+  screen, and an answer types the listed keys of the harness's dialog into the pane. Whether such a
+  command reaches the engine's socket was run: a command of Claude Code runs with the engine's
+  socket reachable by default (its sandbox is off unless the person turns it on); with the sandbox
+  turned on it is refused (`Operation not permitted`), and so is a command of Codex in its default
+  `workspace-write` sandbox. A person who runs the harness unsandboxed has a harness that can
+  already do what the person can do in that pane, which the phone's yes does not add to. What the
+  engine does against it is what it can see: the summary the phone shows is never cut (a line that
+  was cut offers no answers), a `Write` offers none, and the hook says which call ended, so the
+  late end of an earlier call does not end the next question.
+- What is shown is all of what is allowed. A command is shown whole, as one plain line (no line break, control, invisible
+  or direction-changing character) with the blanks collapsed, or its question has no answers and
+  says `truncated`. A file written is shown by its
+  path only, so it has no answers.
+- The terminal itself answers the harness's queries (the cursor position, the device attributes, a
+  colour query) through `pane.input` too, and a window gaining or losing focus sends its report.
+  None of these ends a question; any other byte does.
+
 ## Where the reader lives
 
 A new pure crate, `engine/soyeht-transcript`, in layer 3 with the other bounded domain crates
@@ -169,7 +218,7 @@ no wire handling. Alternatives:
   restarted by the engine (it becomes a dead pane), and a pane made again gets a new id; a feature
   that restarts one has to resume by the id instead.
 - The permission question has no line in the records of Claude Code and Codex, so it comes from the
-  hook, in the hook slice. A call with no end is `in_progress` until then.
+  hook (above). A call with no end stays `in_progress` whether or not a question is shown.
 - A newer harness that writes a new kind of line shows in `ignoredRecords` before it shows as a
   missing item; the decoder learns the kind in one place.
 
@@ -187,8 +236,9 @@ no wire handling. Alternatives:
    engine's binding by session id, the read and the event, with tests.
 2. The decoders of Antigravity, Cursor Agent and Gemini CLI (one file each); OpenCode's source.
 3. The hook's `session_id` and `transcript_path` (`pane.view.bind`, done: the command, the engine's
-   binding, and the launch of every harness of the registry above); its question:
-   `permission_request` items.
+   binding, and the launch of every harness of the registry above).
+   Its question (`pane.view.ask`, `pane.view.answer`: done for Claude Code and Codex, the rest as
+   their decoders land).
 4. The size rule's engine part (done: `pane.size.claim` and `pane.size.release`, `sizedBy` on the
    pane, the restore when the person acts on the computer, when the device's last connection closes
    and when the engine starts).

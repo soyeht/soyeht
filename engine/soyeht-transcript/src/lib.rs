@@ -26,8 +26,8 @@ mod tail;
 mod view;
 
 pub use draft::{Decoder, Draft, PermissionChoice};
-pub use harness::{HARNESSES, Harness, SERVED, Served, harness, served};
+pub use harness::{Answer, Dialog, HARNESSES, Harness, SERVED, Served, harness, served};
 pub use listing::Listing;
 pub use locate::is_session_id;
 pub use tail::{Source, Step, Tail};
-pub use view::{Page, View};
+pub use view::{Page, View, summary_cut};
