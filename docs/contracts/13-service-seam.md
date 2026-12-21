@@ -84,7 +84,7 @@ terminals (ADR 0108).
 
 Today the seam is called by the `soyeht service` command, by `scripts/install_dev.py`, by the
 Mac app (ADR 0120), by the Linux and Windows desktop app (ADR 0136) and by the Windows installer
-(ADR 0123). The Linux packages leave the registration to the person or to the app (ADR 0121).
+(ADR 0123). The Linux packages leave the registration to the person or to the app (ADR 0121); the installer of the server archive registers, because the person who runs it is the consent (ADR 0121, amendment).
 
 **The installer** is to register, with the person's consent to install: it copies the programs and
 runs `soyeht service install --programs DIR`. The Windows installer asks with a box, unchecked by
