@@ -83,6 +83,10 @@ private let notFound = ClientFailure.remote(ErrorKind.not_found.rawValue, "Pane 
   #expect(client.problem == "Engine failed")
 }
 
+@MainActor private func settle(until done: () -> Bool) async {
+  for _ in 0..<200 where !done() { await Task.yield() }
+}
+
 @MainActor @Test func everyWayToStoreAPaneRefusesOneThatClosed() throws {
   let client = try client(holding: [agentPane("a"), agentPane("b")])
   try client.applyPaneEvent(.paneClosed, .object(["paneId": .string("b")]))

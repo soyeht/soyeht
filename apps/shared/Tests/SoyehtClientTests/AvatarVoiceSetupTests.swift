@@ -40,7 +40,7 @@ private final class FakeModel: @unchecked Sendable {
         }
         if held {
           report(.downloading(0.4))
-          try await Task.sleep(for: .seconds(86_400))
+          try await Task.sleep(for: .seconds(60))
         }
         self.lock.withLock { self.state.installed = true }
       },
@@ -82,6 +82,10 @@ private func turnModel(_ model: FakeModel) -> EndOfTurnProvider {
     id: "listener", name: "Listener", badge: "L", summary: "Hears on this device",
     platforms: Set(DictationPlatform.allCases), languages: [.system], model: model.info,
     make: { LoopFakeRecognizer() })
+}
+
+@MainActor private func settle(until condition: () -> Bool) async {
+  for _ in 0..<400 where !condition() { await Task.yield() }
 }
 
 @MainActor private struct Setup {

@@ -53,7 +53,7 @@ import Testing
   try rig.recognizer.start(options) { received.append($0) }
   try hear(rig.capture)
   rig.recognizer.finish()
-  await settle { received.contains(where: until) }
+  for _ in 0..<500 where !received.contains(where: until) { await Task.yield() }
   return received
 }
 
@@ -112,7 +112,7 @@ import Testing
   try recognizer.start(SpeechSessionOptions()) { received.append($0) }
   try hear(rig.capture)
   recognizer.finish()
-  await settle { !received.isEmpty }
+  for _ in 0..<500 where received.isEmpty { await Task.yield() }
   #expect(received == [.failed("The provider did not accept the key.")])
 }
 
@@ -147,7 +147,7 @@ import Testing
   var received: [SpeechEvent] = []
   try rig.recognizer.start(SpeechSessionOptions()) { received.append($0) }
   rig.recognizer.finish()
-  await settle { !received.isEmpty }
+  for _ in 0..<200 where received.isEmpty { await Task.yield() }
   #expect(received == [.final("")])
   #expect(rig.transport.requests.isEmpty)
 }
