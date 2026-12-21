@@ -1,0 +1,106 @@
+{
+  "ignored": 1,
+  "items": [
+    {
+      "kind": "user_message",
+      "localId": "msg_0000a",
+      "order": "1",
+      "seq": "1",
+      "text": "List the files in this folder"
+    },
+    {
+      "kind": "assistant_text",
+      "localId": "msg_0001#1",
+      "order": "2",
+      "seq": "2",
+      "text": "I will list the files."
+    },
+    {
+      "kind": "tool_call",
+      "localId": "call_list",
+      "order": "3",
+      "seq": "4",
+      "tool": {
+        "kind": "bash",
+        "locations": [],
+        "status": "completed",
+        "title": "bash ls -la",
+        "toolCallId": "call_list"
+      }
+    },
+    {
+      "kind": "turn_end",
+      "localId": "msg_0002",
+      "order": "5",
+      "seq": "5",
+      "stopReason": "error"
+    },
+    {
+      "kind": "user_message",
+      "localId": "msg_0003",
+      "order": "6",
+      "seq": "6",
+      "text": "Change the entry point"
+    },
+    {
+      "kind": "tool_call",
+      "localId": "call_edit",
+      "order": "7",
+      "seq": "8",
+      "tool": {
+        "kind": "edit",
+        "locations": [],
+        "status": "failed",
+        "title": "edit src/main.rs",
+        "toolCallId": "call_edit"
+      }
+    },
+    {
+      "kind": "assistant_text",
+      "localId": "msg_0004#1",
+      "order": "9",
+      "seq": "9",
+      "text": "Understood, I will leave it as it is."
+    },
+    {
+      "kind": "turn_end",
+      "localId": "msg_0005",
+      "order": "10",
+      "seq": "10",
+      "stopReason": "end_turn"
+    },
+    {
+      "kind": "tool_call",
+      "localId": "call_search",
+      "order": "11",
+      "seq": "11",
+      "tool": {
+        "kind": "grep",
+        "locations": [],
+        "status": "in_progress",
+        "title": "grep TODO",
+        "toolCallId": "call_search"
+      }
+    },
+    {
+      "kind": "tool_call",
+      "localId": "call_read",
+      "order": "12",
+      "seq": "12",
+      "tool": {
+        "kind": "read",
+        "locations": [],
+        "status": "in_progress",
+        "title": "read",
+        "toolCallId": "call_read"
+      }
+    },
+    {
+      "kind": "turn_end",
+      "localId": "msg_0007",
+      "order": "13",
+      "seq": "13",
+      "stopReason": "cancelled"
+    }
+  ]
+}

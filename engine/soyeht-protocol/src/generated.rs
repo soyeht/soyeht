@@ -1195,6 +1195,120 @@ pub struct PowerStatus {
     pub battery_percent: Option<u32>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum RenderedViewState {
+    #[serde(rename = "unbound")]
+    Unbound,
+    #[serde(rename = "pending")]
+    Pending,
+    #[serde(rename = "live")]
+    Live,
+    #[serde(rename = "unreadable")]
+    Unreadable,
+    /// A value this build does not know (ADR 0161).
+    #[cfg(feature = "open-enums")]
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum RenderedItemKind {
+    #[serde(rename = "user_message")]
+    UserMessage,
+    #[serde(rename = "assistant_text")]
+    AssistantText,
+    #[serde(rename = "tool_call")]
+    ToolCall,
+    #[serde(rename = "permission_request")]
+    PermissionRequest,
+    #[serde(rename = "turn_end")]
+    TurnEnd,
+    /// A value this build does not know (ADR 0161).
+    #[cfg(feature = "open-enums")]
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct RenderedItem {
+    #[serde(rename = "localId")]
+    pub local_id: Id,
+    #[serde(rename = "seq")]
+    pub seq: Decimal,
+    #[serde(rename = "order")]
+    pub order: Decimal,
+    #[serde(rename = "kind")]
+    pub kind: RenderedItemKind,
+    #[serde(rename = "at", skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+    #[serde(rename = "text", skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(rename = "truncated", skip_serializing_if = "Option::is_none")]
+    pub truncated: Option<bool>,
+    #[serde(rename = "tool", skip_serializing_if = "Option::is_none")]
+    pub tool: Option<ToolCall>,
+    #[serde(rename = "options", skip_serializing_if = "Option::is_none")]
+    pub options: Option<Vec<PermissionOption>>,
+    #[serde(rename = "stopReason", skip_serializing_if = "Option::is_none")]
+    pub stop_reason: Option<TurnStopReason>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PaneViewReadParams {
+    #[serde(rename = "paneId")]
+    pub pane_id: Id,
+    #[serde(rename = "afterSeq", skip_serializing_if = "Option::is_none")]
+    pub after_seq: Option<Decimal>,
+    #[serde(rename = "epoch", skip_serializing_if = "Option::is_none")]
+    pub epoch: Option<String>,
+    #[serde(rename = "limit", skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PaneViewBindParams {
+    #[serde(rename = "harness")]
+    pub harness: String,
+    #[serde(rename = "sessionId")]
+    pub session_id: String,
+    #[serde(rename = "transcriptPath", skip_serializing_if = "Option::is_none")]
+    pub transcript_path: Option<String>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PaneViewBindResult {
+    #[serde(rename = "paneId")]
+    pub pane_id: Id,
+    #[serde(rename = "harness")]
+    pub harness: String,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PaneViewPage {
+    #[serde(rename = "paneId")]
+    pub pane_id: Id,
+    #[serde(rename = "harness", skip_serializing_if = "Option::is_none")]
+    pub harness: Option<String>,
+    #[serde(rename = "state")]
+    pub state: RenderedViewState,
+    #[serde(rename = "items")]
+    pub items: Vec<RenderedItem>,
+    #[serde(rename = "epoch")]
+    pub epoch: String,
+    #[serde(rename = "lastSeq")]
+    pub last_seq: Decimal,
+    #[serde(rename = "hasMore")]
+    pub has_more: bool,
+    #[serde(rename = "earlier")]
+    pub earlier: bool,
+    #[serde(rename = "reset")]
+    pub reset: bool,
+    #[serde(rename = "ignoredRecords")]
+    pub ignored_records: u32,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PaneViewChangedEvent {
+    #[serde(rename = "paneId")]
+    pub pane_id: Id,
+    #[serde(rename = "state")]
+    pub state: RenderedViewState,
+    #[serde(rename = "lastSeq")]
+    pub last_seq: Decimal,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AuthChallengeEvent {
     #[serde(rename = "nonce")]
     pub nonce: ByteString,
@@ -7329,6 +7443,10 @@ pub enum MoveRefusal {
     AlreadyMoved,
     #[serde(rename = "lease_running")]
     LeaseRunning,
+    #[serde(rename = "clone_failed")]
+    CloneFailed,
+    #[serde(rename = "push_failed")]
+    PushFailed,
     /// A value this build does not know (ADR 0161).
     #[cfg(feature = "open-enums")]
     #[serde(other, skip_serializing)]
@@ -7376,6 +7494,8 @@ pub enum MovePhase {
     Packing,
     #[serde(rename = "sending")]
     Sending,
+    #[serde(rename = "cloning")]
+    Cloning,
     #[serde(rename = "unpacking")]
     Unpacking,
     #[serde(rename = "starting")]
@@ -7645,6 +7765,8 @@ pub struct MoveTargetCheckResult {
     pub other_origins: Vec<MoveWorkspace>,
     #[serde(rename = "moveBack", skip_serializing_if = "Option::is_none")]
     pub move_back: Option<bool>,
+    #[serde(rename = "cloneable", skip_serializing_if = "Option::is_none")]
+    pub cloneable: Option<bool>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct MovePrepareParams {
@@ -7683,8 +7805,10 @@ pub struct MoveReceiveParams {
     pub manifest: MoveManifest,
     #[serde(rename = "peer")]
     pub peer: MovePeer,
-    #[serde(rename = "workspaceId")]
-    pub workspace_id: Id,
+    #[serde(rename = "workspaceId", skip_serializing_if = "Option::is_none")]
+    pub workspace_id: Option<Id>,
+    #[serde(rename = "clone", skip_serializing_if = "Option::is_none")]
+    pub clone: Option<bool>,
     #[serde(
         rename = "confirmSameRepository",
         skip_serializing_if = "Option::is_none"
@@ -7764,6 +7888,20 @@ pub struct MoveCancelParams {
     pub force: Option<bool>,
     #[serde(rename = "idempotencyKey")]
     pub idempotency_key: Id,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MovePushParams {
+    #[serde(rename = "paneId")]
+    pub pane_id: Id,
+    #[serde(rename = "idempotencyKey")]
+    pub idempotency_key: Id,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MovePushResult {
+    #[serde(rename = "branch")]
+    pub branch: String,
+    #[serde(rename = "head")]
+    pub head: String,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct MoveWorktreeCleanParams {
@@ -7916,6 +8054,10 @@ pub enum Request {
     PowerStatus(PowerStatusParams),
     #[serde(rename = "pane.prompt")]
     PanePrompt(PanePromptParams),
+    #[serde(rename = "pane.view.read")]
+    PaneViewRead(PaneViewReadParams),
+    #[serde(rename = "pane.view.bind")]
+    PaneViewBind(PaneViewBindParams),
     #[serde(rename = "agent.list")]
     AgentList(AgentListParams),
     #[serde(rename = "agent.message")]
@@ -8194,6 +8336,8 @@ pub enum Request {
     MoveStart(MoveStartParams),
     #[serde(rename = "move.cancel")]
     MoveCancel(MoveCancelParams),
+    #[serde(rename = "move.push")]
+    MovePush(MovePushParams),
     #[serde(rename = "move.worktree.clean")]
     MoveWorktreeClean(MoveWorktreeCleanParams),
     #[serde(rename = "move.status")]
@@ -8376,6 +8520,18 @@ pub const METHODS: &[(&str, &str, &str, bool)] = &[
     ),
     ("power.status", "PowerStatusParams", "PowerStatus", false),
     ("pane.prompt", "PanePromptParams", "PanePromptResult", true),
+    (
+        "pane.view.read",
+        "PaneViewReadParams",
+        "PaneViewPage",
+        false,
+    ),
+    (
+        "pane.view.bind",
+        "PaneViewBindParams",
+        "PaneViewBindResult",
+        false,
+    ),
     ("agent.list", "AgentListParams", "AgentListResult", false),
     (
         "agent.message",
@@ -8970,6 +9126,7 @@ pub const METHODS: &[(&str, &str, &str, bool)] = &[
     ("move.commit", "MoveCommitParams", "MoveStateResult", true),
     ("move.start", "MoveStartParams", "MoveStateResult", true),
     ("move.cancel", "MoveCancelParams", "MoveStateResult", true),
+    ("move.push", "MovePushParams", "MovePushResult", true),
     (
         "move.worktree.clean",
         "MoveWorktreeCleanParams",
@@ -8997,6 +9154,7 @@ pub const PANE_ROUTE_METHODS: &[(&str, &str)] = &[
     ("pane.experiment.set", "paneId"),
     ("pane.experiment.delete", "paneId"),
     ("pane.prompt", "paneId"),
+    ("pane.view.read", "paneId"),
     ("agent.message", "targetPaneId"),
     ("pane.queue.list", "paneId"),
     ("pane.queue.remove", "paneId"),
@@ -9045,6 +9203,7 @@ pub const PANE_ROUTE_METHODS: &[(&str, &str)] = &[
     ("writing.variant.request", "agentPaneId"),
     ("move.check", "paneId"),
     ("move.prepare", "paneId"),
+    ("move.push", "paneId"),
 ];
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum EventName {
@@ -9136,6 +9295,8 @@ pub enum EventName {
     PaneAuthFinished,
     #[serde(rename = "pane.update")]
     PaneUpdate,
+    #[serde(rename = "pane.view.changed")]
+    PaneViewChanged,
     #[serde(rename = "pane.commands_changed")]
     PaneCommandsChanged,
     #[serde(rename = "skills.changed")]
@@ -9264,6 +9425,7 @@ impl EventName {
             Self::PaneNeedsLogin => "pane.needs_login",
             Self::PaneAuthFinished => "pane.auth_finished",
             Self::PaneUpdate => "pane.update",
+            Self::PaneViewChanged => "pane.view.changed",
             Self::PaneCommandsChanged => "pane.commands_changed",
             Self::SkillsChanged => "skills.changed",
             Self::AttentionChanged => "attention.changed",
@@ -9533,6 +9695,11 @@ pub const EVENTS: &[EventDescriptor] = &[
         name: EventName::PaneUpdate,
         params_type: "PaneUpdateEvent",
         durable: true,
+    },
+    EventDescriptor {
+        name: EventName::PaneViewChanged,
+        params_type: "PaneViewChangedEvent",
+        durable: false,
     },
     EventDescriptor {
         name: EventName::PaneCommandsChanged,
@@ -10191,6 +10358,9 @@ pub struct PaneAuthFinishedDraft {
 impl EventParams for PaneAuthFinishedDraft {
     const NAME: EventName = EventName::PaneAuthFinished;
 }
+impl EventParams for PaneViewChangedEvent {
+    const NAME: EventName = EventName::PaneViewChanged;
+}
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct PaneCommandsChangedDraft {
     #[serde(rename = "paneId")]
@@ -10639,6 +10809,8 @@ pub mod method {
     pub const SETTINGS_SET: &str = "settings.set";
     pub const POWER_STATUS: &str = "power.status";
     pub const PANE_PROMPT: &str = "pane.prompt";
+    pub const PANE_VIEW_READ: &str = "pane.view.read";
+    pub const PANE_VIEW_BIND: &str = "pane.view.bind";
     pub const AGENT_LIST: &str = "agent.list";
     pub const AGENT_MESSAGE: &str = "agent.message";
     pub const AGENT_REPORT_PROBLEM: &str = "agent.report_problem";
@@ -10778,6 +10950,7 @@ pub mod method {
     pub const MOVE_COMMIT: &str = "move.commit";
     pub const MOVE_START: &str = "move.start";
     pub const MOVE_CANCEL: &str = "move.cancel";
+    pub const MOVE_PUSH: &str = "move.push";
     pub const MOVE_WORKTREE_CLEAN: &str = "move.worktree.clean";
     pub const MOVE_STATUS: &str = "move.status";
     pub const AVATAR_FRAMES_GENERATE: &str = "avatar.frames.generate";
@@ -10883,6 +11056,7 @@ pub mod event {
     pub const PANE_NEEDS_LOGIN: &str = "pane.needs_login";
     pub const PANE_AUTH_FINISHED: &str = "pane.auth_finished";
     pub const PANE_UPDATE: &str = "pane.update";
+    pub const PANE_VIEW_CHANGED: &str = "pane.view.changed";
     pub const PANE_COMMANDS_CHANGED: &str = "pane.commands_changed";
     pub const SKILLS_CHANGED: &str = "skills.changed";
     pub const ATTENTION_CHANGED: &str = "attention.changed";

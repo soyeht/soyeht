@@ -7,7 +7,12 @@ use serde_json::Value;
 use soyeht_process::{Limits, Output};
 use soyeht_protocol::{Comment, Subitem, Task, TaskExecutor, limits};
 use soyeht_store::tasks::DispatchCheckpoint;
-use std::{ffi::OsStr, path::Path, process::Command, time::Duration};
+use std::{
+    ffi::OsStr,
+    path::{Path, PathBuf},
+    process::Command,
+    time::Duration,
+};
 
 const OUTPUT_LIMIT: usize = 1_048_576;
 /// `wt list` reads every worktree's status.
@@ -34,6 +39,8 @@ pub struct CleanOutcome {
 /// (ADR 0079).
 pub trait WorktreePort: Send {
     fn prepare(&mut self, repository: &Path, branch: &str) -> Result<PreparedWorktree>;
+    /// Where `branch` is checked out, by listing only: it makes no worktree and changes nothing.
+    fn locate(&mut self, repository: &Path, branch: &str) -> Result<Option<PathBuf>>;
     fn clean(&mut self, repository: &Path, worktree: &Path, branch: &str) -> Result<CleanOutcome>;
 }
 
@@ -133,6 +140,13 @@ impl WorktreePort for CommandWorktree {
             ));
         }
         checked_prepared(answer.path, branch)
+    }
+
+    fn locate(&mut self, repository: &Path, branch: &str) -> Result<Option<PathBuf>> {
+        Ok(match self.list(repository, branch)?.1 {
+            BranchLocation::Worktree(path) => Some(PathBuf::from(path)),
+            BranchLocation::Missing | BranchLocation::BranchOnly => None,
+        })
     }
 
     fn clean(&mut self, repository: &Path, worktree: &Path, branch: &str) -> Result<CleanOutcome> {

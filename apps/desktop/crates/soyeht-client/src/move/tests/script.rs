@@ -375,6 +375,7 @@ impl Engine {
                 "refuse" => Err(remote(ErrorKind::MoveRefused, reason.as_deref(), self.end)),
                 "fail" => Err(remote(ErrorKind::InternalError, None, self.end)),
                 "gone" => Err(remote(ErrorKind::NotFound, None, self.end)),
+                "busy" => Err(remote(ErrorKind::PaneBusy, None, self.end)),
                 other => Ok(Some(other.to_owned())),
             },
         }

@@ -201,6 +201,8 @@ pub const MOVE_FILE_BYTES: usize = 8388608;
 pub const MOVE_LISTED_FILES: usize = 200;
 /// The longest file name (in bytes) a move lists; a longer one is cut.
 pub const MOVE_LISTED_NAME_BYTES: usize = 256;
+/// How long `move.push` may take: the engine answers `push_failed` when it has not finished, and a client waits this long and the engine deadline margin for the answer, so it never gives up on a push that is still running.
+pub const MOVE_PUSH_TIMEOUT_SEC: usize = 300;
 /// The moves an engine has open at once, counting both ends.
 pub const MOVE_ACTIVE: usize = 2;
 /// How long a `receiving` or `received` move waits for a request before the engine cancels it.
@@ -211,6 +213,24 @@ pub const MOVE_STAGE_DAYS: usize = 7;
 pub const MOVE_LEASE_SEC: usize = 300;
 /// How long the references of a move stay in the source's repository.
 pub const MOVE_KEEP_DAYS: usize = 30;
+/// The most items one `pane.view.read` answers with; the `maximum` of `limit`.
+pub const RENDERED_VIEW_PAGE_ITEMS: usize = 200;
+/// The most bytes of items one `pane.view.read` answers with (each item as it is sent); the page stops before an item that would pass it and says `hasMore`. A page holds at least one item.
+pub const RENDERED_VIEW_PAGE_BYTES: usize = 524288;
+/// The items of a terminal pane's rendered view the engine holds; the oldest are let go first, and `earlier` says so.
+pub const RENDERED_VIEW_WINDOW_ITEMS: usize = 2000;
+/// The longest text (in UTF-8 bytes) of one rendered item; a longer one is cut at a character and marked `truncated`.
+pub const RENDERED_VIEW_ITEM_BYTES: usize = 65536;
+/// The longest line (in bytes) of a harness's record the engine decodes; a longer line is skipped and counted in `ignoredRecords`.
+pub const RENDERED_VIEW_LINE_BYTES: usize = 2097152;
+/// The most bytes the engine reads from a harness's record at one time: its newest bytes when the view starts, and each step after it.
+pub const RENDERED_VIEW_READ_BYTES: usize = 4194304;
+/// How often the engine looks for new lines in a record a client is reading, in milliseconds.
+pub const RENDERED_VIEW_POLL_MS: usize = 500;
+/// How often it looks once a record has given nothing new for a few looks, in milliseconds; the first new line takes it back to `renderedViewPollMs`.
+pub const RENDERED_VIEW_IDLE_POLL_MS: usize = 2000;
+/// How long after its last `pane.view.read` the engine keeps looking for new lines in a pane's record.
+pub const RENDERED_VIEW_WATCH_SEC: usize = 30;
 pub const FRAME_KIND_JSON: u8 = 1;
 pub const FRAME_KIND_TERMINAL: u8 = 2;
 pub const FRAME_KIND_ATTACHMENT: u8 = 3;

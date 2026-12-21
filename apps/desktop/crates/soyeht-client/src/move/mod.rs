@@ -26,16 +26,25 @@
 mod carrier;
 mod copy;
 mod machine;
+mod mover;
 mod outcome;
 mod seen;
+mod sheet;
 mod start;
 mod steps;
 mod wait;
+pub(crate) mod words;
 
 pub use carrier::{Carrier, Checked, Choice, Control, End, Party};
 pub use machine::{Inbox, Machine, Time, Wall};
+pub use mover::{Mover, Side, Update};
 pub use outcome::{Arrival, Cause, Outcome, Pause, Refused, Report};
+pub use sheet::{Action, Candidate, Ended, Project, Readiness, Sheet, Stage};
 pub use start::Decision;
+pub use words::{
+    Names, ago, arrived, fill, phase, record, refusal, sending, stays_behind, unfinished, warning,
+    what_goes,
+};
 
 #[cfg(test)]
 mod tests;
