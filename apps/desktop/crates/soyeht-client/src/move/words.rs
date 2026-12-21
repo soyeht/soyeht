@@ -134,7 +134,6 @@ pub fn phase(phase: &MovePhase, machine: &str) -> String {
         MovePhase::Cloning => MOVE_PROGRESS_CLONING,
         MovePhase::Packing => MOVE_PROGRESS_PACKING,
         MovePhase::Sending => MOVE_PROGRESS_SENDING,
-        MovePhase::Cloning => MOVE_PROGRESS_CLONING,
         MovePhase::Unpacking => MOVE_PROGRESS_UNPACKING,
         _ => MOVE_PROGRESS_STARTING,
     };
