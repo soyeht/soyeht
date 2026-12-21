@@ -38,9 +38,9 @@ use windows_sys::Win32::{
             DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess,
             GetExitCodeProcess, InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
             OpenProcess, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST,
-            PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION, PROCESS_TERMINATE,
-            STARTF_USESTDHANDLES, STARTUPINFOEXW, TerminateProcess, UpdateProcThreadAttribute,
-            WaitForSingleObject,
+            PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION, PROCESS_SYNCHRONIZE,
+            PROCESS_TERMINATE, STARTF_USESTDHANDLES, STARTUPINFOEXW, TerminateProcess,
+            UpdateProcThreadAttribute, WaitForSingleObject,
         },
     },
 };
@@ -61,6 +61,25 @@ pub(super) fn terminate(pid: u32) -> io::Result<()> {
     };
     // SAFETY: the handle stays open for the call.
     check(unsafe { TerminateProcess(process.as_raw_handle() as HANDLE, 1) })
+}
+
+/// Whether the process `pid` has not ended yet, for [`super::wait_for_exit`].
+pub(super) fn running(pid: u32) -> io::Result<bool> {
+    // SAFETY: the call returns an owned handle or null; `owned` takes it over.
+    let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+    let process = match owned(handle) {
+        Ok(process) => process,
+        Err(error) if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER.cast_signed()) => {
+            return Ok(false);
+        }
+        Err(error) => return Err(error),
+    };
+    // SAFETY: the handle stays open for the call, which does not wait.
+    match unsafe { WaitForSingleObject(process.as_raw_handle() as HANDLE, 0) } {
+        WAIT_OBJECT_0 => Ok(false),
+        WAIT_TIMEOUT => Ok(true),
+        _ => Err(io::Error::last_os_error()),
+    }
 }
 
 /// How often an ending job is asked whether it is empty.

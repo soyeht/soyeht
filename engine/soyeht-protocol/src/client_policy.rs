@@ -135,6 +135,30 @@ pub const APP_MOVE_RUNNING: &str =
     "Soyeht is running from Applications. Quit it there, then move this copy.";
 pub const APP_MOVE_COPY_LOCKED: &str = "A copy of Soyeht is already in Applications and cannot be replaced from this account. Remove it, or open that copy.";
 pub const APP_MOVE_OLD_IN_TRASH: &str = "The old copy of Soyeht is in the Trash and could not be put back. Drag it from the Trash to Applications to restore it.";
+pub const UNINSTALL_MENU: &str = "Uninstall Soyeht…";
+pub const UNINSTALL_SECTION_SUMMARY: &str =
+    "Removes Soyeht from this computer. You choose whether your data stays.";
+pub const UNINSTALL_TITLE: &str = "Uninstall Soyeht?";
+pub const UNINSTALL_SUMMARY: &str = "Soyeht stops, which ends the terminals and agents running now, and it no longer starts when you log in.";
+pub const UNINSTALL_KEEP_SUMMARY: &str = "Keep my data leaves your workspaces, conversations, settings and project folders on this computer.";
+pub const UNINSTALL_DELETE_SUMMARY: &str = "Delete my data removes the workspaces, transcripts, settings, logs and the project folders Soyeht made, with the files in them. It cannot be undone.";
+pub const UNINSTALL_DELETE_MAC_NOTE: &str = "On this Mac it also removes the app's settings, the logins of its web panes and the saved voice provider keys.";
+pub const UNINSTALL_MAC_APP_NOTE: &str = "The app then moves to the Trash.";
+pub const UNINSTALL_APP_IMAGE_NOTE: &str = "Afterwards, delete the AppImage file you downloaded.";
+pub const UNINSTALL_PACKAGE_NOTE: &str =
+    "Afterwards, remove the soyeht package in your software app, or with: sudo apt remove soyeht";
+pub const UNINSTALL_KEEP: &str = "Keep my data";
+pub const UNINSTALL_DELETE: &str = "Delete my data";
+pub const UNINSTALL_WORKING: &str = "Uninstalling…";
+pub const UNINSTALL_NOT_STARTED: &str =
+    "Soyeht could not start the uninstall. Nothing was changed.";
+pub const UNINSTALL_FAILED_TITLE: &str = "Soyeht was not fully uninstalled";
+pub const UNINSTALL_STILL_OPEN: &str =
+    "Soyeht was still open, so nothing was changed. Quit it and try again.";
+pub const UNINSTALL_FAILED: &str =
+    "Soyeht could not finish uninstalling. Open Soyeht and try again.";
+pub const UNINSTALL_APP_LEFT: &str =
+    "Soyeht was uninstalled, but its app could not be removed. Remove it yourself.";
 pub const PUSH_NEEDS_YOU_TITLE: &str = "An agent needs you";
 pub const PUSH_NEEDS_YOU_BODY: &str = "Open Soyeht to see what it asks.";
 pub const PROJECT_TRUST_TITLE: &str = "Trust this folder?";

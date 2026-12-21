@@ -3,36 +3,48 @@ use soyeht_protocol::data_directory::data_directory;
 use soyeht_service::{CommandOutput, System};
 use std::{cell::RefCell, fs};
 
-/// A service manager that says yes to everything and remembers what it was asked.
+/// A service manager that says yes to everything and remembers what it was asked. It runs
+/// nothing: `defaults` and `security` would reach the real account whatever the home folder.
 #[derive(Default)]
-struct Yes(RefCell<Vec<String>>);
+pub(super) struct Yes {
+    pub(super) calls: RefCell<Vec<String>>,
+    /// The bundle identifier every `Info.plist` names.
+    pub(super) bundle_id: String,
+    /// The system refuses to move the app to the Trash.
+    pub(super) trash_fails: bool,
+}
 
 impl Commands for Yes {
     fn run(&self, program: &str, arguments: &[&str]) -> soyeht_service::Result<CommandOutput> {
-        self.0
+        self.calls
             .borrow_mut()
             .push(format!("{program} {}", arguments.join(" ")));
         // The Keychain of this rig holds no key, which `security` says as a failure.
         let empty_keychain = program.ends_with("security");
+        let refused = self.trash_fails && program.ends_with("trash");
         Ok(CommandOutput {
-            success: !empty_keychain,
+            success: !empty_keychain && !refused,
+            stdout: if program.ends_with("plutil") {
+                format!("{}\n", self.bundle_id)
+            } else {
+                String::new()
+            },
             stderr: if empty_keychain {
                 "The specified item could not be found in the keychain.".to_owned()
             } else {
                 String::new()
             },
-            ..CommandOutput::default()
         })
     }
 }
 
-struct Rig {
-    root: PathBuf,
-    layout: Layout,
+pub(super) struct Rig {
+    pub(super) root: PathBuf,
+    pub(super) layout: Layout,
 }
 
 impl Rig {
-    fn new(label: &str) -> Self {
+    pub(super) fn new(label: &str) -> Self {
         // Short enough for the path of a Unix socket, which the temporary folder of macOS is not.
         let parent = if cfg!(unix) {
             PathBuf::from("/tmp")
@@ -94,17 +106,28 @@ fn no_question(_: &Layout) -> Result<String> {
 }
 
 #[test]
-fn the_options_are_two_flags_and_yes_needs_delete_data() {
+fn yes_needs_delete_data_and_a_detached_run_needs_a_window_and_no_question() {
     assert_eq!(parse(&[]).unwrap(), Options::default());
+    assert_eq!(parse(&["--delete-data", "--yes"]).unwrap(), DELETE_YES);
     assert_eq!(
-        parse(&["--delete-data", "--yes"]).unwrap(),
+        parse(&["--remove-app", "--detach", "--after", "42"]).unwrap(),
         Options {
-            delete_data: true,
-            yes: true
+            remove_app: true,
+            detach: true,
+            after: Some(42),
+            ..Options::default()
         }
     );
-    assert!(parse(&["--yes"]).is_err());
-    assert!(parse(&["--purge"]).is_err());
+    for refused in [
+        &["--yes"][..],
+        &["--purge"],
+        &["--detach"],
+        &["--after"],
+        &["--after", "me"],
+        &["--delete-data", "--after", "42"],
+    ] {
+        assert!(parse(refused).is_err(), "{refused:?}");
+    }
 }
 
 #[test]
@@ -119,10 +142,13 @@ fn only_the_profile_name_confirms() {
 const DELETE: Options = Options {
     delete_data: true,
     yes: false,
+    remove_app: false,
+    detach: false,
+    after: None,
 };
 const DELETE_YES: Options = Options {
-    delete_data: true,
     yes: true,
+    ..DELETE
 };
 
 #[test]
@@ -141,7 +167,7 @@ fn the_default_unregisters_both_services_and_keeps_the_data() {
         let name = service["name"].as_str().unwrap().to_lowercase();
         assert!(name.contains("next"), "{name}");
     }
-    let asked = commands.0.borrow().join("\n");
+    let asked = commands.calls.borrow().join("\n");
     for legacy in soyeht_protocol::legacy::BUNDLE_IDS {
         assert!(!asked.contains(legacy), "{asked}");
     }
@@ -156,7 +182,7 @@ fn delete_data_asks_first_and_a_wrong_answer_changes_nothing() {
         .unwrap_err()
         .to_string();
     assert!(error.contains("nothing was changed"), "{error}");
-    assert!(commands.0.borrow().is_empty(), "no service was touched");
+    assert!(commands.calls.borrow().is_empty(), "no service was touched");
     assert!(rig.layout.data.join("soyeht.db").is_file());
 }
 
@@ -169,7 +195,7 @@ fn delete_data_with_the_profile_name_removes_the_data_after_the_services() {
         .unwrap();
     assert_eq!(result["dataDeleted"], json!(true));
     assert!(!rig.layout.data.exists());
-    assert!(!commands.0.borrow().is_empty());
+    assert!(!commands.calls.borrow().is_empty());
 }
 
 #[test]
@@ -223,7 +249,7 @@ fn a_refused_deletion_leaves_the_services_registered_and_asks_nothing() {
         let error = rig.refusal(&commands, &DELETE_YES);
         assert!(error.contains("nothing was deleted"), "{name}: {error}");
         assert!(
-            commands.0.borrow().is_empty(),
+            commands.calls.borrow().is_empty(),
             "{name}: a service was touched"
         );
         assert!(place.join("mine").is_file(), "{name}");
@@ -252,7 +278,7 @@ fn programs_that_do_not_stop_keep_the_data_and_the_message_says_what_happened() 
     assert!(!error.contains("soyeht service stop"), "{error}");
     assert!(rig.layout.data.join("soyeht.db").is_file());
     assert!(
-        !commands.0.borrow().is_empty(),
+        !commands.calls.borrow().is_empty(),
         "the services were unregistered"
     );
 }

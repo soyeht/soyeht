@@ -97,6 +97,9 @@ ENGINE_PROMPTS = "docs/contracts/prompts/"
 # layout nor Cargo shows: (path prefix, areas it also selects, engine crates it also tests).
 # test_gate_plan scans the engine and desktop sources and fails on a read that is not here.
 CROSS_READS = (
+    # The AppImage launcher, which a test of `soyeht uninstall` reads for the folder it copies the
+    # programs into: `include_str!` in `soyeht-cli`.
+    ("apps/desktop/packaging/linux/AppRun", ("engine",), ("soyeht-cli",)),
     ("apps/mac/SoyehtMac.xcodeproj/", ("swift", "engine"), ("soyeht-engine",)),
     ("apps/mac/Resources/Fonts/", ("swift", "desktop"), ()),
     ("apps/shared/Sources/SoyehtClient/Resources/", ("swift", "desktop"), ()),

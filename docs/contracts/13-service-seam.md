@@ -314,9 +314,29 @@ A link inside the directory is removed, never followed (on Windows a link to a f
 as a folder). The data directory of another profile that lies inside this one (Dev is inside
 prod's) is kept, so deleting prod's data leaves Dev's; a folder above the deleted one, below the
 system's folder for application data, goes too once it is empty.
-Programs are the installer's to remove, since it chose where they are. The command touches only
-the names and the directory of its own profile (`--profile P`), and never a name or a place that
-lacks "next".
+Programs are the installer's to remove, since it chose where they are, except for the two below. The
+command touches only the names and the directory of its own profile (`--profile P`), and never a
+name or a place that lacks "next".
+
+**A window that uninstalls itself** runs the program that sits beside it (or inside the Mac app) as
+`soyeht uninstall [--delete-data --yes] [--remove-app] --detach --after PID`, `PID` being its own,
+and quits. `--detach` first refuses what the run would refuse (the deletion check, the app check), so
+the window can still say so; then it starts the same command without `--detach` as a program of its
+own (`soyeht_platform::process::detached`, with a log in the temporary folder) and returns. That
+program waits for `PID` to end, at most 60 seconds, so nothing writes the data back while it is
+deleted, and then runs the steps above. It has no terminal, so it asks nothing and shows a failure in
+a message of the system: a window that stayed open (nothing changed), an uninstall that did not
+finish, or app files that could not be removed.
+
+`--remove-app` removes the app's own files last, after everything else worked:
+
+- on a Mac, the app around the program (`<name>.app/Contents/MacOS/soyeht`) goes to the Trash. It is
+  refused, before anything changes, unless the program is inside an app whose `Info.plist` names the
+  profile's bundle identifier, and never for a place of the legacy app;
+- on Linux, when the program runs from the folder the AppImage copied its programs to
+  (`soyeht-next-appimage/programs`, ADR 0121), that folder is removed. The AppImage file and a
+  package's files are the person's and the package manager's;
+- on Windows it removes nothing: the installer's uninstaller is the one path (ADR 0123).
 
 ## 8. Two profiles on one machine
 

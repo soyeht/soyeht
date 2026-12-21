@@ -1,0 +1,153 @@
+use super::super::tests::{Rig, Yes};
+use super::*;
+use soyeht_service::System;
+use std::cell::RefCell;
+
+const DELETE_AFTER: Options = Options {
+    delete_data: true,
+    yes: true,
+    remove_app: true,
+    detach: false,
+    after: Some(42),
+};
+
+/// A rig of a Mac whose app around the program is this profile's.
+fn mac(label: &str) -> (Rig, Yes, PathBuf) {
+    let mut rig = Rig::new(label);
+    rig.layout.system = System::Macos;
+    let folder = rig.root.join("Soyeht Next.app/Contents/MacOS");
+    fs::create_dir_all(&folder).unwrap();
+    let executable = folder.join("soyeht");
+    fs::write(&executable, "program").unwrap();
+    let commands = Yes {
+        bundle_id: rig.layout.profile.macos_app_id.to_owned(),
+        ..Yes::default()
+    };
+    (rig, commands, executable)
+}
+
+fn ran(rig: &Rig, commands: &Yes, executable: &Path, ended: io::Result<bool>) -> Result<Value> {
+    run(
+        &rig.layout,
+        commands,
+        &DELETE_AFTER,
+        (&rig.root.join("base"), Duration::ZERO),
+        executable,
+        |pid, _| {
+            assert_eq!(pid, 42);
+            ended
+        },
+    )
+}
+
+/// Whether one of the commands run was an alert that said `text`.
+fn told(commands: &Yes, text: &str) -> bool {
+    commands
+        .calls
+        .borrow()
+        .iter()
+        .any(|call| call.starts_with("/usr/bin/osascript") && call.ends_with(text))
+}
+
+#[test]
+fn the_program_it_starts_waits_for_the_window_and_logs_outside_the_data() {
+    let (rig, commands, executable) = mac("start");
+    let started = RefCell::new(None);
+    let options = Options {
+        detach: true,
+        ..DELETE_AFTER
+    };
+    let answer = start(
+        &rig.layout,
+        &commands,
+        &options,
+        &rig.root.join("base"),
+        &executable,
+        |program, arguments, log| {
+            let arguments: Vec<String> = arguments
+                .iter()
+                .map(|argument| argument.to_string_lossy().into_owned())
+                .collect();
+            *started.borrow_mut() = Some((program.to_owned(), arguments, log.to_owned()));
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(answer["detached"], json!(true));
+    let (program, arguments, log) = started.into_inner().unwrap();
+    assert_eq!(program, executable);
+    let data = rig.layout.data.display().to_string();
+    assert_eq!(
+        arguments,
+        [
+            "--profile",
+            "prod",
+            "--data-dir",
+            &data,
+            "uninstall",
+            "--after",
+            "42",
+            "--delete-data",
+            "--yes",
+            "--remove-app",
+        ]
+    );
+    assert!(!log.starts_with(&rig.layout.data), "{}", log.display());
+    assert!(rig.layout.data.join("soyeht.db").is_file());
+}
+
+#[test]
+fn what_the_detached_run_would_refuse_is_refused_before_the_window_quits() {
+    let (mut rig, commands, executable) = mac("preflight");
+    let spawn = |_: &Path, _: &[&OsStr], _: &Path| -> io::Result<()> { panic!("started") };
+    let options = Options {
+        detach: true,
+        ..DELETE_AFTER
+    };
+    let base = rig.root.join("base");
+    let foreign = Yes::default();
+    assert!(start(&rig.layout, &foreign, &options, &base, &executable, spawn).is_err());
+    rig.layout.data = rig.root.join("elsewhere-next");
+    fs::create_dir_all(&rig.layout.data).unwrap();
+    assert!(start(&rig.layout, &commands, &options, &base, &executable, spawn).is_err());
+}
+
+#[test]
+fn a_window_that_stays_open_changes_nothing_and_the_person_is_told() {
+    let (rig, commands, executable) = mac("open");
+    assert!(ran(&rig, &commands, &executable, Ok(false)).is_err());
+    assert!(told(&commands, UNINSTALL_STILL_OPEN));
+    assert_eq!(commands.calls.borrow().len(), 1);
+    assert!(rig.layout.data.join("soyeht.db").is_file());
+}
+
+#[test]
+fn after_the_window_ends_the_data_goes_and_the_app_goes_to_the_trash_last() {
+    let (rig, commands, executable) = mac("done");
+    let result = ran(&rig, &commands, &executable, Ok(true)).unwrap();
+    assert_eq!(result["dataDeleted"], json!(true));
+    assert_eq!(result["appRemoved"], json!(true));
+    assert!(!rig.layout.data.exists());
+    let calls = commands.calls.borrow();
+    assert!(calls.last().unwrap().starts_with("/usr/bin/trash "));
+    assert!(
+        !calls
+            .iter()
+            .any(|call| call.starts_with("/usr/bin/osascript"))
+    );
+}
+
+#[test]
+fn an_app_that_cannot_be_moved_is_said_and_one_that_is_not_ours_stops_it_all() {
+    let (rig, mut commands, executable) = mac("trash");
+    commands.trash_fails = true;
+    assert!(ran(&rig, &commands, &executable, Ok(true)).is_err());
+    assert!(told(&commands, UNINSTALL_APP_LEFT));
+    assert!(!rig.layout.data.exists(), "the rest was done");
+
+    let (rig, _, executable) = mac("notours");
+    let foreign = Yes::default();
+    assert!(ran(&rig, &foreign, &executable, Ok(true)).is_err());
+    assert!(told(&foreign, UNINSTALL_FAILED));
+    assert!(rig.layout.data.join("soyeht.db").is_file());
+}

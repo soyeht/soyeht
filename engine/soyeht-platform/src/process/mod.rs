@@ -17,7 +17,11 @@ mod unix;
 #[cfg(windows)]
 pub mod windows;
 
-use std::{io, path::PathBuf};
+use std::{
+    io,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 pub use dump::non_dumpable;
 pub use end::end_child;
@@ -73,6 +77,36 @@ pub fn terminate(pid: u32) -> io::Result<()> {
     }
 }
 
+/// How often [`wait_for_exit`] looks at the process.
+const EXIT_POLL: Duration = Duration::from_millis(100);
+
+/// Waits until the program that runs as process `pid` has ended, at most `limit`: true when it
+/// ended, or when there is no such process. A program that stays alive is left alone. Unlike
+/// [`terminate`] it asks nothing of the process.
+///
+/// # Errors
+/// [`io::ErrorKind::InvalidInput`] for 0, 1 or this process, and the system's error when the
+/// process cannot be looked at.
+pub fn wait_for_exit(pid: u32, limit: Duration) -> io::Result<bool> {
+    if pid <= 1 || pid == std::process::id() {
+        return Err(io::Error::from(io::ErrorKind::InvalidInput));
+    }
+    let deadline = Instant::now() + limit;
+    loop {
+        #[cfg(unix)]
+        let running = unix::running(pid)?;
+        #[cfg(windows)]
+        let running = windows::running(pid)?;
+        if !running {
+            return Ok(true);
+        }
+        if Instant::now() >= deadline {
+            return Ok(false);
+        }
+        std::thread::sleep(EXIT_POLL);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -99,6 +133,21 @@ mod tests {
         terminate(child.id()).unwrap();
         let status = child.wait().unwrap();
         assert!(!status.success());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn waiting_for_a_program_says_whether_it_ended_and_ends_nothing() {
+        let _serial = serialize_processes();
+        let mut child = Command::new("sleep").arg("30").spawn().unwrap();
+        let pid = child.id();
+        assert!(!wait_for_exit(pid, Duration::from_millis(200)).unwrap());
+        assert!(child.try_wait().unwrap().is_none(), "waiting ends nothing");
+        let reaper = std::thread::spawn(move || child.wait().unwrap());
+        terminate(pid).unwrap();
+        assert!(wait_for_exit(pid, Duration::from_secs(10)).unwrap());
+        reaper.join().unwrap();
+        assert!(wait_for_exit(0, Duration::ZERO).is_err());
     }
 
     #[cfg(unix)]

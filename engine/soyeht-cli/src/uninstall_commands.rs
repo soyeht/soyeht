@@ -1,6 +1,13 @@
 //! `soyeht uninstall`: stops and unregisters the engine and the supervisor of the profile, and
 //! keeps the person's data unless `--delete-data` asks for it (ADR 0118). Like the service
 //! commands it never connects to the engine.
+//!
+//! A window that uninstalls itself adds `--detach --after PID` and, with `--remove-app`, has the
+//! app's own files removed too (`detached`, `app`).
+
+mod app;
+mod detached;
+mod notice;
 
 use crate::{args::invalid, service_commands::report};
 use serde_json::{Value, json};
@@ -10,6 +17,7 @@ use soyeht_service::{
     Commands, Component, Layout, Manager, Real, System, plan_removal, remove_mac_app_data,
 };
 use std::{
+    ffi::OsStr,
     io::{self, IsTerminal, Write},
     path::{Path, PathBuf},
     time::Duration,
@@ -23,19 +31,40 @@ const STOP_WAIT: Duration = Duration::from_secs(15);
 struct Options {
     delete_data: bool,
     yes: bool,
+    /// Remove the app's own files after the uninstall.
+    remove_app: bool,
+    /// Start the uninstall as a program of its own and return.
+    detach: bool,
+    /// The window to wait for before anything changes.
+    after: Option<u32>,
 }
 
 fn parse(args: &[&str]) -> Result<Options> {
     let mut options = Options::default();
-    for arg in args {
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
         match *arg {
             "--delete-data" => options.delete_data = true,
             "--yes" => options.yes = true,
+            "--remove-app" => options.remove_app = true,
+            "--detach" => options.detach = true,
+            "--after" => {
+                let pid = args.next().and_then(|pid| pid.parse().ok());
+                options.after = Some(pid.ok_or_else(|| invalid("--after needs a process id"))?);
+            }
             other => return Err(invalid(format!("Unknown option: {other}"))),
         }
     }
     if options.yes && !options.delete_data {
         return Err(invalid("--yes confirms --delete-data; pass both"));
+    }
+    if options.detach && options.after.is_none() {
+        return Err(invalid("--detach needs --after PID"));
+    }
+    if options.after.is_some() && options.delete_data && !options.yes {
+        return Err(invalid(
+            "--after cannot ask on a terminal; pass --yes to confirm --delete-data",
+        ));
     }
     Ok(options)
 }
@@ -46,13 +75,67 @@ pub fn execute(profile: &'static Profile, directory: PathBuf, args: &[String]) -
     let layout = Layout::current(profile, directory)?;
     let base = soyeht_platform::dirs::data_base()
         .ok_or(soyeht_service::Error::Environment("the data folder"))?;
-    uninstall(
+    let place = (base.as_path(), STOP_WAIT);
+    let executable = std::env::current_exe()?;
+    if options.detach {
+        let spawn = |program: &Path, arguments: &[&OsStr], log: &Path| {
+            soyeht_platform::process::detached::spawn_detached(program, arguments, log).map(drop)
+        };
+        return detached::start(&layout, &Real, &options, &base, &executable, spawn);
+    }
+    if options.after.is_some() {
+        let ended = soyeht_platform::process::wait_for_exit;
+        return detached::run(&layout, &Real, &options, place, &executable, ended);
+    }
+    complete(
         &layout,
         &Real,
         &options,
-        (&base, STOP_WAIT),
+        place,
+        &executable,
         ask_on_terminal,
     )
+    .map_err(Failure::into_error)
+}
+
+/// Which half of [`complete`] did not work, which a window's uninstall tells the person.
+#[derive(Debug)]
+enum Failure {
+    Uninstall(soyeht_cli::Error),
+    /// The services and the data are as asked, and the app's own files are still there.
+    App(soyeht_cli::Error),
+}
+
+impl Failure {
+    fn into_error(self) -> soyeht_cli::Error {
+        match self {
+            Self::Uninstall(error) | Self::App(error) => error,
+        }
+    }
+}
+
+/// [`uninstall`] and then, with `--remove-app`, the app's own files, which are decided first so
+/// that a refusal changes nothing.
+fn complete(
+    layout: &Layout,
+    commands: &impl Commands,
+    options: &Options,
+    place: (&Path, Duration),
+    executable: &Path,
+    ask: impl FnOnce(&Layout) -> Result<String>,
+) -> std::result::Result<Value, Failure> {
+    let app = if options.remove_app {
+        app::plan(layout, commands, place.0, executable).map_err(Failure::Uninstall)?
+    } else {
+        None
+    };
+    let mut result =
+        uninstall(layout, commands, options, place, ask).map_err(Failure::Uninstall)?;
+    if let Some(app) = &app {
+        app.remove(commands).map_err(Failure::App)?;
+    }
+    result["appRemoved"] = json!(app.is_some());
+    Ok(result)
 }
 
 /// The steps: check the deletion, which changes nothing; confirm, so a "no" changes nothing
