@@ -62,28 +62,54 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The machine runs for this session and is not written to the file: it is gone at the next start.
+/// Why a machine was not added as asked.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Unsaved(pub MachineId);
+pub enum NotAdded {
+    /// It runs for this session and is not written to the file: it is gone at the next start.
+    Unsaved(MachineId),
+    /// A paired route to an engine this client holds already (its own, or a paired machine's):
+    /// nothing was added, and this is what revoking the new device there left.
+    SameEngine(Removal),
+}
 
-/// A machine that a pairing made and that could not be kept on this computer, and what taking it
+/// Why a machine that a pairing made is not kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cause {
+    NotSaved,
+    SameEngine,
+}
+
+/// A machine that a pairing made and that is not kept on this computer: why, and what taking it
 /// out again left behind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NotKept {
+    pub cause: Cause,
     pub removal: Removal,
 }
 
 impl NotKept {
-    /// What to tell the person: this computer could not save the machine, so it was not added, and
-    /// when this computer stays in the machine's list of devices, that too.
+    /// What to tell the person: why the machine was not added, and when this computer stays in
+    /// the machine's list of devices, that too.
     pub fn words(&self) -> String {
-        let saved = client_policy::MACHINE_NOT_SAVED;
+        let why = match self.cause {
+            Cause::NotSaved => client_policy::MACHINE_NOT_SAVED,
+            Cause::SameEngine => client_policy::MACHINE_SAME_ENGINE,
+        };
         match self.removal {
             Removal::StillListed => {
-                format!("{saved} {}", client_policy::MACHINE_REMOVE_STILL_LISTED)
+                format!("{why} {}", client_policy::MACHINE_REMOVE_STILL_LISTED)
             }
-            Removal::Removed | Removal::NotRemovable => saved.to_owned(),
+            Removal::Removed | Removal::NotRemovable => why.to_owned(),
         }
+    }
+}
+
+/// What a revocation that was tried (`revoked`, or not) leaves.
+fn left_by(revoked: bool) -> Removal {
+    if revoked {
+        Removal::Removed
+    } else {
+        Removal::StillListed
     }
 }
 
@@ -203,24 +229,43 @@ impl Set {
     }
 
     /// Keeps a machine the person adds and starts its route. When the machine could not be written
-    /// to the file it still runs for this session, and the answer says so ([`Unsaved`]): it would
-    /// be gone at the next start.
-    pub fn add(&mut self, name: &str, route: Route) -> Result<MachineId, Unsaved> {
+    /// to the file it still runs for this session, and the answer says so
+    /// ([`NotAdded::Unsaved`]): it would be gone at the next start.
+    ///
+    /// A paired route is checked again for the engine it names, as [`Pairing::pair`] checked
+    /// before it began: a pairing waits for a person, and the id of the local engine is unknown
+    /// until it first connects. One that is refused has its device revoked
+    /// ([`NotAdded::SameEngine`]), which waits for the engine, so a paired route is not added on
+    /// the interface's own thread.
+    pub fn add(&mut self, name: &str, route: Route) -> Result<MachineId, NotAdded> {
         let record = Saved::new(name, route);
-        let kept = lock(&self.shared.registry).add(record.clone());
+        let mut registry = lock(&self.shared.registry);
+        if let Route::Paired { credential } = &record.route
+            && registry.holds_as_own_or_paired(credential.engine_id())
+        {
+            // The very access that is kept already is one device: revoking it would cut that
+            // machine off.
+            let again = registry.saved().any(|kept| kept.route == record.route);
+            drop(registry);
+            let revoked = again || revoke::own_device(None, credential);
+            return Err(NotAdded::SameEngine(left_by(revoked)));
+        }
+        let kept = registry.add(record.clone());
+        drop(registry);
         self.start(&record);
         if kept {
             Ok(record.id)
         } else {
-            Err(Unsaved(record.id))
+            Err(NotAdded::Unsaved(record.id))
         }
     }
 
     /// Keeps the machine a pairing made. The device is already in that machine's list, so a
     /// credential this computer could not save is of no use and leaves a device there that the
     /// person cannot see: the machine is removed again, which revokes the device
-    /// (`Set::remove`), and the answer says what that left ([`NotKept`]). It waits for the
-    /// engine like `remove`, so it is not for the interface's own thread.
+    /// (`Set::remove`), and the answer says what that left ([`NotKept`]). The same goes for one
+    /// whose engine the client holds by now (see [`add`](Self::add)). It waits for the engine
+    /// like `remove`, so it is not for the interface's own thread.
     pub fn keep_paired(
         &mut self,
         machine_name: &str,
@@ -228,8 +273,13 @@ impl Set {
     ) -> Result<MachineId, NotKept> {
         match self.add(machine_name, Route::Paired { credential }) {
             Ok(id) => Ok(id),
-            Err(Unsaved(id)) => Err(NotKept {
+            Err(NotAdded::Unsaved(id)) => Err(NotKept {
+                cause: Cause::NotSaved,
                 removal: self.remove(&id),
+            }),
+            Err(NotAdded::SameEngine(removal)) => Err(NotKept {
+                cause: Cause::SameEngine,
+                removal,
             }),
         }
     }
@@ -259,11 +309,7 @@ impl Set {
         let mut holders = lock(&self.shared.holders);
         holders.live.remove(id);
         holders.pending.remove(id);
-        if revoked {
-            Removal::Removed
-        } else {
-            Removal::StillListed
-        }
+        left_by(revoked)
     }
 
     /// Whether this computer's device is no longer on the paired machine `id`: always so for a

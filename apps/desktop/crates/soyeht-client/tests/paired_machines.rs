@@ -7,12 +7,15 @@
 use soyeht_client::{
     Error, Event,
     device::Cancel,
-    machines::{Held, MachineId, NotKept, Reason, Removal, Route, Unsaved},
+    machines::{Cause, Held, MachineId, NotAdded, NotKept, Reason, Removal, Route},
 };
 use soyeht_protocol::{
     DeviceRevokeParams, Request, client_policy, frame::read_json, limits, method, pairing_link,
 };
-use std::{net::TcpListener, time::Duration};
+use std::{
+    net::TcpListener,
+    time::{Duration, Instant},
+};
 
 #[path = "support/fake_engine.rs"]
 mod fake_engine;
@@ -334,9 +337,10 @@ fn a_machine_that_could_not_be_saved_is_said_so_by_add_and_a_removal_that_worked
             credential: engine.credential,
         },
     );
-    assert!(matches!(added, Err(Unsaved(_))), "{added:?}");
+    assert!(matches!(added, Err(NotAdded::Unsaved(_))), "{added:?}");
     // What the person is told when the machine was taken out again and the device was revoked.
     let words = NotKept {
+        cause: Cause::NotSaved,
         removal: Removal::Removed,
     }
     .words();
@@ -491,6 +495,23 @@ fn a_machine_that_could_not_be_saved_has_this_computers_device_revoked_on_its_en
     session.finish();
 }
 
+/// Every event still to come: the channel closes once every thread of the engine has ended.
+fn all_until_closed(events: &async_channel::Receiver<Event>) -> Vec<Event> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut told = Vec::new();
+    loop {
+        match events.try_recv() {
+            Ok(event) => told.push(event),
+            Err(error) if error.is_closed() => return told,
+            Err(_) => std::thread::sleep(Duration::from_millis(10)),
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the engine did not end: {told:?}"
+        );
+    }
+}
+
 #[test]
 fn a_machine_being_removed_says_nothing_of_the_connection_the_removal_ends() {
     for (name, revoke) in [
@@ -500,9 +521,8 @@ fn a_machine_being_removed_says_nothing_of_the_connection_the_removal_ends() {
         let (mut session, paired, _asked) = connected_to(name, revoke);
         let events = session.events(&paired);
         assert_eq!(session.set.remove(&paired), Removal::Removed);
-        // Longer than the first wait before a route is dialled again.
-        std::thread::sleep(Duration::from_millis(1500));
-        let told: Vec<Event> = std::iter::from_fn(|| events.try_recv().ok())
+        let told: Vec<Event> = all_until_closed(&events)
+            .into_iter()
             .filter(|event| {
                 matches!(
                     event,
@@ -513,4 +533,56 @@ fn a_machine_being_removed_says_nothing_of_the_connection_the_removal_ends() {
         assert!(told.is_empty(), "{name}: {told:?}");
         session.finish();
     }
+}
+
+/// Keeps the machine of a pairing of `paired` that the client may not keep any more: it is
+/// refused as the same engine, its device is revoked there and `kept` machines stay.
+fn is_not_kept_as_the_same_engine(
+    session: &mut Session,
+    paired: paired_engine::Paired,
+    kept: usize,
+) {
+    let Err(not_kept) = session.set.keep_paired("again", paired.credential) else {
+        panic!("a second route to one engine was kept");
+    };
+    assert_eq!(
+        (not_kept.cause, not_kept.removal),
+        (Cause::SameEngine, Removal::Removed)
+    );
+    assert_eq!(not_kept.words(), client_policy::MACHINE_SAME_ENGINE);
+    let revoke = paired.asked.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(revoke["method"], method::DEVICE_REVOKE);
+    assert_eq!(session.set.saved().len(), kept);
+    assert_eq!(session.set.machines().len(), kept + 1);
+}
+
+#[test]
+fn a_local_engine_that_connects_while_the_pairing_waits_is_caught_when_the_machine_is_kept() {
+    let mut session = session("pair-then-local", &[]);
+    // The pairing began while the local engine had not connected, so nothing refused it.
+    let paired = paired_engine(LOCAL_ENGINE);
+    let _local = local_answers_as(&session, LOCAL_ENGINE);
+    is_not_kept_as_the_same_engine(&mut session, paired, 0);
+    session.finish();
+}
+
+#[test]
+fn of_two_pairings_of_one_engine_the_second_is_not_kept() {
+    let mut session = session("pair-twice", &[]);
+    // Both passed the check before either was kept.
+    let (first, second) = (paired_engine(PAIRED_ENGINE), paired_engine(PAIRED_ENGINE));
+    let credential = first.credential.clone();
+    session.set.keep_paired("mac", first.credential).unwrap();
+    is_not_kept_as_the_same_engine(&mut session, second, 1);
+    // `add` of a paired route checks the same, and the very access that is kept is not revoked.
+    let added = session.set.add("mac", Route::Paired { credential });
+    assert_eq!(added, Err(NotAdded::SameEngine(Removal::Removed)));
+    assert!(
+        first
+            .asked
+            .recv_timeout(Duration::from_millis(300))
+            .is_err()
+    );
+    assert_eq!(session.set.saved().len(), 1);
+    session.finish();
 }

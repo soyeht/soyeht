@@ -11,7 +11,7 @@ use soyeht_client::{
     machines::Set,
 };
 use soyeht_protocol::{DeviceKind, device_auth};
-use support::{read, send, serve};
+use support::{read, scratch, send, serve};
 
 mod support;
 
@@ -266,8 +266,7 @@ fn a_computer_that_pairs_with_another_says_it_is_a_computer_and_a_refusal_adds_n
     let (address, server) =
         engine_expecting(engine_key.clone(), Decision::Allows, Some("computer"));
     // A session with no engine and no machine yet: it holds nothing the link could name.
-    let directory = std::env::temp_dir().join(format!("soyeht-pairing-{}", std::process::id()));
-    std::fs::create_dir_all(&directory).unwrap();
+    let directory = scratch("pairing");
     let none = directory.join("no-ssh");
     let set = Set::open_with(directory.join("e.sock"), Autostart::Off, None, none);
     let pairing = set.pairing();

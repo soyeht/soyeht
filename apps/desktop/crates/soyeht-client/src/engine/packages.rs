@@ -4,7 +4,7 @@
 //! keeps it, and every other refuses (contract 22, section 7).
 
 use super::{Shared, fetch_package};
-use crate::{Command, Error, avatar_package::Packages, session::EventSink};
+use crate::{Command, Error, Event, avatar_package::Packages, session::EventSink};
 use std::path::PathBuf;
 
 /// The folder of avatar packages an engine handle keeps and prunes.
@@ -13,17 +13,22 @@ pub enum PackageFolder {
     /// The profile's: this engine is the only one of the client, or the local one of a set.
     #[default]
     Profile,
-    /// A folder the client chose instead of the profile's.
+    /// A folder the client chose instead of the profile's. Only tests choose one today; the
+    /// Android core will need it, since the profile's data directory is a desktop's and an
+    /// Android app has none.
     At(PathBuf),
     /// Another engine of the client keeps the folder: this handle keeps and prunes nothing.
     Elsewhere,
 }
 
-/// Why `folder` takes no package command, when it takes none.
-fn refusal(folder: &PackageFolder) -> Option<Error> {
-    (*folder == PackageFolder::Elsewhere).then_some(Error::NotOffered(
-        "avatar packages are kept for this computer only",
-    ))
+/// Answers a package command of a handle that keeps no folder: a fetch as one that did not bring
+/// the package, the others as not carried out. False when the application is gone.
+fn refuse(command: &Command, events: &EventSink) -> bool {
+    let error = Error::NotOffered("avatar packages are kept for this computer only");
+    let answer = command
+        .failure(&error)
+        .unwrap_or(Event::AvatarPackagesKeptElsewhere);
+    events.send_blocking(answer).is_ok()
 }
 
 /// Carries out `command` when it is about avatar packages, and says whether the application is
@@ -40,16 +45,10 @@ pub(super) fn run(shared: &Shared, command: &Command, events: &EventSink) -> Opt
     if !is_package {
         return None;
     }
-    if let Some(error) = refusal(&shared.packages) {
-        // A fetch is answered as one that did not bring the package.
-        let told = command
-            .failure(&error)
-            .is_none_or(|event| events.send_blocking(event).is_ok());
-        return Some(told);
-    }
     let root = match &shared.packages {
+        PackageFolder::Profile => None,
         PackageFolder::At(root) => Some(root.clone()),
-        PackageFolder::Profile | PackageFolder::Elsewhere => None,
+        PackageFolder::Elsewhere => return Some(refuse(command, events)),
     };
     match command {
         Command::FetchAvatarPackage(avatar) => fetch_package(shared.rpc(), root, avatar, events),
@@ -80,18 +79,4 @@ fn on_package_thread(root: Option<PathBuf>, change: impl FnOnce(&Packages) + Sen
             soyeht_platform::log::failure("desktop.avatar_packages_unreachable", &error);
         }
     });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_handle_that_keeps_no_folder_refuses_in_the_words_of_what_is_not_offered() {
-        let refused = refusal(&PackageFolder::Elsewhere);
-        assert!(matches!(refused, Some(Error::NotOffered(_))), "{refused:?}");
-        for kept in [PackageFolder::Profile, PackageFolder::At("x".into())] {
-            assert!(refusal(&kept).is_none(), "{kept:?}");
-        }
-    }
 }

@@ -88,7 +88,7 @@ fn nothing_but<S: Read + Write>(engine: &Engine, remote: &mut FakeEngine<S>) -> 
 
 #[test]
 fn a_web_pane_is_asked_of_no_remote_engine_and_the_words_say_why() {
-    let (engine, inbox, mut remote, ssh) = remote("web-pane");
+    let (engine, inbox, remote, ssh) = remote("web-pane");
     engine
         .send(Command::OpenWeb {
             workspace_id: "w1".to_owned(),
@@ -248,7 +248,7 @@ fn scratch_packages(name: &str) -> std::path::PathBuf {
 
 #[test]
 fn an_engine_that_does_not_keep_the_package_folder_is_asked_for_no_package() {
-    let (engine, inbox, mut remote, ssh) = remote("avatars");
+    let (engine, inbox, remote, ssh) = remote("avatars");
     let avatar: soyeht_protocol::Avatar = serde_json::from_value(json!({
         "avatarId": "face-1", "name": "Ana", "kind": "person", "sourceHash": "h",
         "createdAt": "2030-01-01T00:00:00Z", "updatedAt": "2030-01-01T00:00:00Z"
@@ -264,9 +264,17 @@ fn an_engine_that_does_not_keep_the_package_folder_is_asked_for_no_package() {
     };
     assert_eq!(report.avatar_id, "face-1");
     assert_eq!(report.outcome, PackageOutcome::Failed);
-    engine
-        .send(Command::ForgetAvatarPackage("no-such-face".to_owned()))
-        .unwrap();
+    // A removal first: were it not refused, it would remove nothing. The prune is sent only once
+    // that refusal is seen, so a handle that did keep a folder would never be told to empty it.
+    for command in [
+        Command::ForgetAvatarPackage("no-such-face".to_owned()),
+        Command::KeepAvatarPackages(Vec::new()),
+    ] {
+        engine.send(command).unwrap();
+        wait_for(&inbox, |event| {
+            matches!(event, Event::AvatarPackagesKeptElsewhere)
+        });
+    }
     nothing_reached_then_finish(engine, remote, &ssh);
 }
 

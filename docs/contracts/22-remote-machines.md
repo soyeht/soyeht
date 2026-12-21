@@ -330,8 +330,15 @@ device says a kind, "Allow ..." as before when it says none. A computer pairs th
 Before it sends anything it reads the engine id the link names and refuses, with `machineSameEngine`,
 the local engine's and a paired machine's: the other side would otherwise keep a device this computer
 cannot use. An id that only an `ssh` route claims is not refused, since pairing with a Mac reached by
-`ssh` is what `machineSignedAppOnly` advises, and the paired route then wins (section 3). `Set::add` says
-whether the machine was written to the file (`Unsaved` when it was not). A machine a pairing made
+`ssh` is what `machineSignedAppOnly` advises, and the paired route then wins (section 3). That first
+check sees only what the client knows when the pairing starts: the local engine's id is unknown
+until the local engine first connects, and the person at the other computer may take minutes. So the
+engine id is checked again when the machine is kept (`Set::keep_paired`, and `Set::add` of a paired
+route), and a credential refused then has its device revoked like one that could not be saved. When
+the local id is still unknown at that moment, the paired route is closed once the local engine
+connects (section 3) and the device stays in the other list until the machine is removed. A machine
+that revoked this computer is removed before it is paired again. `Set::add` says
+whether the machine was written to the file (`NotAdded::Unsaved` when it was not). A machine a pairing made
 that cannot be written is of no use and leaves a device in the other machine's list that the person
 cannot see, so `keep_paired` removes it again, which revokes the device, and tells the person
 (`machineNotSaved`, with `machineRemoveStillListed` when the device could not be revoked). A request
@@ -483,9 +490,13 @@ Built in slice F6, with a refusal in words wherever a feature cannot work.
    decimal, hexadecimal and octal IPv4, percent-encoding, IDNA, `\` as `/`, the host after the last
    `@`), and these hosts are the machine's own: `localhost` and `*.localhost`, `127.0.0.0/8`,
    `0.0.0.0/8`, `169.254.0.0/16`, `::`, `::1`, `fe80::/10` and an IPv4 address of those carried in
-   IPv6. A tailnet address and any other address are another machine's. What cannot be read that way is
-   taken as the machine's own: text the URL rules reject, and a host of a scheme whose host they keep
-   as written (every scheme but `http`, `https`, `ws`, `wss`, `ftp` and `file`; `ssh://127.0.0.1`).
+   IPv6. A tailnet address and any other address are another machine's. A link opens only when it is
+   known to lead somewhere else: a web address (`http`, `https`, `ws`, `wss`) whose host is not one of
+   those, or a `mailto:` address. Anything else is not opened, and the client says so
+   (`machineLinkNotOpened`): text the URL rules reject, `file:` in every form, and every other scheme.
+   So a link with a scheme of an application or a protocol (`vscode://`, `obsidian://`,
+   `ssh://host/`) is refused today, wherever it leads; the window slice (F4) keeps that unless this
+   rule names the scheme.
 6. **Voice, the avatar's drawing and dictation run in the client** (contract 20). Only text crosses.
 7. **Usage, readiness, settings and skills are per engine.** A client shows them for the machine in
    view and does not add them across machines.
@@ -519,7 +530,8 @@ revoking a device) is shown as `machineSignedAppOnly` only when the engine is a 
 no machine keep the engine's words, and so does any other role refusal, all in `remote_refusals.rs`; the
 avatar packages have one folder, so when a client holds a set of engines only the local one keeps them,
 and a client with one engine (the phone) keeps that engine's (`remote_refusals.rs`: an engine that
-does not keep the folder cannot prune it). 2 for an address of the machine's own is proved in part:
+does not keep the folder has its fetch answered as failed and its prune and removal answered as not
+carried out, with nothing sent to the engine, and a client with one paired engine does prune). 2 for an address of the machine's own is proved in part:
 the classifier (`machines::remote_own_address`) passes `own-address.json`, but no window shows a remote
 machine's content yet (`machines::Set` is not wired into it), so calling the classifier where the
 window opens a link is owed by the window slice (F4, section 9); 6 by `paired_machines.rs` (an engine that greets as another saved machine gets no
