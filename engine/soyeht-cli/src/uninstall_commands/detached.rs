@@ -94,9 +94,12 @@ pub(super) fn run(
     let no_question = |_: &Layout| Err(invalid("A detached uninstall asks nothing"));
     match complete(layout, commands, options, place, executable, no_question) {
         Ok(value) => {
-            // The log of a run that worked says nothing anyone needs; one left behind is in the
-            // temporary folder, which the system empties.
-            let _ = fs::remove_file(log_file(after));
+            // The log of a run that worked says nothing anyone needs.
+            match fs::remove_file(log_file(after)) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => soyeht_platform::log::failure("uninstall.log_not_removed", &error),
+            }
             Ok(value)
         }
         Err(Failure::Uninstall(error)) => {

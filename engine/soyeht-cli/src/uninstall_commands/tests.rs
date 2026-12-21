@@ -106,9 +106,15 @@ fn no_question(_: &Layout) -> Result<String> {
 }
 
 #[test]
-fn yes_needs_delete_data_and_a_detached_run_needs_a_window_and_no_question() {
+fn the_options_are_two_flags_and_yes_needs_delete_data() {
     assert_eq!(parse(&[]).unwrap(), Options::default());
     assert_eq!(parse(&["--delete-data", "--yes"]).unwrap(), DELETE_YES);
+    assert!(parse(&["--yes"]).is_err());
+    assert!(parse(&["--purge"]).is_err());
+}
+
+#[test]
+fn a_detached_run_needs_a_window_and_asks_no_question() {
     assert_eq!(
         parse(&["--remove-app", "--detach", "--after", "42"]).unwrap(),
         Options {
@@ -119,9 +125,7 @@ fn yes_needs_delete_data_and_a_detached_run_needs_a_window_and_no_question() {
         }
     );
     for refused in [
-        &["--yes"][..],
-        &["--purge"],
-        &["--detach"],
+        &["--detach"][..],
         &["--after"],
         &["--after", "me"],
         &["--delete-data", "--after", "42"],
