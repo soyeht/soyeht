@@ -78,6 +78,7 @@ mod move_target;
 mod many_terminals_subscribed_at_once;
 mod native_permissions_and_modes;
 mod permissions_and_queue;
+mod rendered_view;
 mod report_problem;
 mod task_attempts;
 mod task_dispatch;
