@@ -403,8 +403,6 @@ export const clientPolicy = {
     "moveWaitingSource": "Waiting for this computer to finish the move.",
     "moveWaitingTarget": "Waiting for {machine} to finish.",
     "moveUnreachable": "{machine} is not answering. Soyeht keeps trying.",
-    "moveCloneIt": "Clone it there",
-    "movePushIt": "Push the branch",
     "moveRefusalEngineTooOld": "{machine} runs a version of Soyeht that can't receive a session. Update it there.",
     "moveRefusalRepositoryNotFound": "{machine} doesn't have this project open. Open it there first, then move.",
     "moveRefusalNoOrigin": "This project has no origin remote, so Soyeht can't tell whether {machine} has the same one.",
