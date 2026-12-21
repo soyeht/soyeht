@@ -136,27 +136,38 @@ struct PaneCardHeader: View {
   /// Every action in the one menu a narrow header folds them into.
   private var compactActions: some View { actionsMenu(controls.actions, title: "Pane actions") }
 
-  /// The "…" menu: `actions` in order, with a divider before the split and close of a menu that
-  /// holds them too.
+  /// The "…" menu: `actions` in order, in the floating menu of the composer's chips. It is a
+  /// popover, which the system keeps on screen, where a system menu opened from a header in the
+  /// window's right half ran past the window's edge and cut its rows.
   private func actionsMenu(_ actions: [PaneHeaderAction], title: String) -> some View {
-    Menu {
-      #if DEBUG
-        if recordsExperiments, actions == controls.actions { captureMenuButton }
-      #endif
-      ForEach(actions, id: \.self) { action in
-        if action == PaneHeaderControls.split || action == .close { Divider() }
-        Button(role: action == .close ? .destructive : nil) {
-          perform(action)
-        } label: {
-          Label(action.title, systemImage: action.systemImage)
-        }
-        .disabled(isDisabled(action))
-      }
-    } label: {
+    FloatingMenuPopover(edge: .bottom) {
       Image(systemName: "ellipsis")
         .frame(width: PaneLayoutContentMetrics.genericPaneHeaderActionWidth)
+    } choices: { dismiss in
+      var choices: [FloatingMenuChoice] = []
+      #if DEBUG
+        if recordsExperiments, actions == controls.actions {
+          choices.append(
+            FloatingMenuChoice(
+              captureActionTitle, systemImage: captureSymbol,
+              enabled: client.connected && !capture.inFlight
+            ) {
+              dismiss()
+              capture.toggle(pane, client: client)
+            })
+        }
+      #endif
+      choices += actions.map { action in
+        FloatingMenuChoice(
+          action.title, systemImage: action.systemImage, destructive: action == .close,
+          enabled: !isDisabled(action)
+        ) {
+          dismiss()
+          perform(action)
+        }
+      }
+      return choices
     }
-    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
     .help(title)
     .accessibilityLabel(title)
     .accessibilityIdentifier("pane-header-actions-\(pane.paneId)")
@@ -232,15 +243,6 @@ struct PaneCardHeader: View {
       .help(captureActionTitle)
       .accessibilityLabel(captureActionTitle)
       .accessibilityIdentifier("experiment-capture-\(pane.paneId)")
-      .disabled(!client.connected || capture.inFlight)
-    }
-
-    private var captureMenuButton: some View {
-      Button {
-        capture.toggle(pane, client: client)
-      } label: {
-        Label(captureActionTitle, systemImage: captureSymbol)
-      }
       .disabled(!client.connected || capture.inFlight)
     }
 

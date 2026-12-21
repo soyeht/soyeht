@@ -223,6 +223,9 @@ extension AgentConversationView where HarnessControl == EmptyView {
     }
     .background(style.face).foregroundStyle(style.ink)
     .overlayScrollersWithin()
+    #if os(macOS)
+      .environment(\.composerFocusReturn, ComposerFocusReturn { promptFocused = true })
+    #endif
     .modifier(AgentAttachmentDropTarget(attachments: attachments, style: style))
     .task(id: prompt.isEmpty) {
       guard !prompt.isEmpty else { return }
