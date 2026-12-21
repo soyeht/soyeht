@@ -103,11 +103,16 @@ wrong view is worse than none.
      is only a gap until then; a restart of the pane's process drops it.
    - A new session replaces the old one at once: the view starts again for it, and the clients are
      told with `pane.view.changed`.
-   - Soyeht installs this hook for Claude Code in a terminal pane it starts (`SessionStart`, which
-     runs at the start, on resume and on clear). For another harness it is the person's, or a later
-     "connect the harnesses" step's (ADR 0165), to configure its hook or notify command with the
-     command above; this part of the contract is what that configuration calls.
-3. Where a harness has a server that both the terminal and a second client talk to (OpenCode's API,
+   - Soyeht gives every harness of the registry its way of telling, **for the launch of the pane
+     only** and never by writing the person's own configuration (the table below, and ADR 0194,
+     "How each harness tells its session"). The command above is what the hook calls.
+3. **The harness's own log says it** (the engine reads it; no wire method). A harness with no
+   start hook and no id to give (Antigravity) is started with a log file of its own for the
+   process (`--log-file`), and the engine reads the end of that file for the conversation the
+   process creates, resumes or switches to. Only the id of a line that names the conversation the
+   process works on is taken, as a whole word that is a session id; the newest such line wins, and
+   a new one binds at once, as in 2.
+4. Where a harness has a server that both the terminal and a second client talk to (OpenCode's API,
    Codex's app server), the binding is that server's session id, by the same rule.
 
 A pane whose harness the engine does not know, or with no id of the first kind, is `unbound` and the
@@ -115,12 +120,12 @@ engine looks for nothing.
 
 | Harness | Registry id | Where the record is | Found by | Decoder |
 | --- | --- | --- | --- | --- |
-| Claude Code | `registry.claude-acp` | `~/.claude/projects/<folder>/<session>.jsonl` | the session id | done |
-| Codex | `registry.codex-acp` | `~/.codex/sessions/<year>/<month>/<day>/rollout-<time>-<thread>.jsonl` | the thread id | done; binding is the hook's (a thread id is not chosen at launch) |
-| Antigravity | `registry.antigravity-acp` | `~/.gemini/antigravity/brain/<conversation>/.system_generated/logs/transcript.jsonl` | the conversation id | next |
-| Cursor Agent | `registry.cursor` | a line file per chat in the harness's own folder of the working directory | the chat id | next |
-| Gemini CLI | `registry.gemini` | `~/.gemini/tmp/<project>/chats/session-*.jsonl` | the session id | next |
-| OpenCode | `registry.opencode` | the server's API and its database, not a line file | the server's session id | reader done, binding next: a listing of the newest messages read through the harness's own program (`opencode api`), not a file |
+| Claude Code | `registry.claude-acp` | `~/.claude/projects/<folder>/<session>.jsonl` | the session id | done; binding: `--session-id` and a `SessionStart` hook given as `--settings` |
+| Codex | `registry.codex-acp` | `~/.codex/sessions/<year>/<month>/<day>/rollout-<time>-<thread>.jsonl` | the thread id | done; binding: a `SessionStart` hook given as `-c hooks.SessionStart=...` for the launch (Codex asks the person once to trust it) |
+| Antigravity | `registry.antigravity-acp` | `~/.gemini/antigravity-cli/brain/<conversation>/.system_generated/logs/transcript.jsonl` | the conversation id | next; binding: the log of the process (3) |
+| Cursor Agent | `registry.cursor` | a line file per chat in the harness's own folder of the working directory | the chat id | next; binding: a `sessionStart` hook of a plugin given as `--plugin-dir` for the launch |
+| Gemini CLI | `registry.gemini` | `~/.gemini/tmp/<project>/chats/session-*.jsonl` | the session id | next; binding: a `SessionStart` hook in a system-defaults file named by `GEMINI_CLI_SYSTEM_DEFAULTS_PATH` (the lowest-precedence scope; a machine with its own is left unbound) |
+| OpenCode | `registry.opencode` | the server's API and its database, not a line file | the server's session id | reader done; binding: Soyeht chooses the id (`--session ses_...`) |
 
 A harness read through its own program (OpenCode) has a caution for the binding that follows.
 `opencode api` talks to the person's background service and starts it when it is not running, so
