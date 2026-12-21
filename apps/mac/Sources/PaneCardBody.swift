@@ -30,6 +30,9 @@ struct PaneCardBody: View {
       openAvatarSettings: {
         NotificationCenter.default.post(name: .showSoyehtAvatarSettings, object: pane.workspaceId)
       },
+      conversationMinimumWidth: CGFloat(
+        (MacPaneLayoutMetrics.surfaceFloors[.agent]?.width ?? 0)
+          - 2 * PaneLayoutContentMetrics.paneCardInset),
       task: { taskRow },
       banner: {
         // A dead agent says why, in the engine's words, as the phone does.

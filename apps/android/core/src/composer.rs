@@ -144,7 +144,8 @@ pub(crate) fn composer(state: &State, pane_id: &str) -> Option<ComposerControls>
         model: controls.model.map(menu),
         effort: controls.effort.map(menu),
         permission: controls.permission.map(menu),
-        configuring: controls.busy,
+        // A change of configuration is being applied; the menus wait for it.
+        configuring: agent.operation.is_some(),
     })
 }
 

@@ -55,6 +55,7 @@ pub mod readiness;
 mod reconnect;
 mod response_attachments;
 mod rpc;
+pub mod safe_defaults;
 pub mod screen;
 mod session;
 pub mod slash;

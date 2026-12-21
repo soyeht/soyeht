@@ -17,6 +17,15 @@ public enum TerminalClipboardPolicy {
   }
 }
 
+/// Whether a phone or tablet terminal takes the keyboard when it appears. A wide layout (an
+/// iPad) or an attached hardware keyboard means typing is the next thing to do; on a bare
+/// iPhone a tap still brings the keyboard up.
+public enum TerminalKeyboardFocusPolicy {
+  public static func claimsKeyboard(regularWidth: Bool, hardwareKeyboardAttached: Bool) -> Bool {
+    regularWidth || hardwareKeyboardAttached
+  }
+}
+
 /// How a scroll from a trackpad or mouse wheel reaches a terminal. The scrollback is the
 /// view's own scrolling. A program that asked for mouse reports gets wheel events, and a
 /// full-screen program with no scrollback of its own (an editor, a pager) gets arrow keys, as

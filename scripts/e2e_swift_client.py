@@ -5,6 +5,9 @@ The tests (in `apps/shared`) start the supervisor and the engine and drive them 
 `EngineClient`: `nativeClientReconnectsAndDrivesItsOwnShellAndEditor` is the client's whole
 surface, `phonePairsByConsentReadsFreshStateAndLosesRevokedAccess` is the paired device's
 (pairing by consent, fresh state, revoked access), and
+`macAndPhoneMirrorEachOtherLiveWhileBothAreSubscribed`, `reconnectedPhoneGetsTheCurrentScreenAndKeepsTyping`
+and `phoneKeysEditAndInterruptTheShellLikeTheMacKeyboard` are controlling the Mac's terminal from the phone
+(both screens live in both directions, the screen rebuilt after a reconnect, the keys' bytes in a real shell), and
 `manyLongTerminalsConnectOnceAndKeepTheirHistory` is seven terminals of long output in two
 workspaces, the connection a Mac app with that many terminals makes (one connection, no
 slow-consumer close, every terminal's history, and again after a reconnect), and
@@ -34,6 +37,9 @@ TEST_NAMES = (
     "nativeClientReconnectsAndDrivesItsOwnShellAndEditor",
     "manyLongTerminalsConnectOnceAndKeepTheirHistory",
     "phonePairsByConsentReadsFreshStateAndLosesRevokedAccess",
+    "macAndPhoneMirrorEachOtherLiveWhileBothAreSubscribed",
+    "reconnectedPhoneGetsTheCurrentScreenAndKeepsTyping",
+    "phoneKeysEditAndInterruptTheShellLikeTheMacKeyboard",
     "theClientKeepsItsConnectionAndItsKeysMovingWhileTheMainActorIsBusy",
     "aPackageTheEngineBuiltIsFetchedWhilePlainRequestsAreInFlight",
     "aTrustAnswerIsRememberedAcrossTheAppAndTheEngineStartingOver",

@@ -211,6 +211,22 @@ pub const MOVE_STAGE_DAYS: usize = 7;
 pub const MOVE_LEASE_SEC: usize = 300;
 /// How long the references of a move stay in the source's repository.
 pub const MOVE_KEEP_DAYS: usize = 30;
+/// The most items one `pane.view.read` answers with; the `maximum` of `limit`.
+pub const RENDERED_VIEW_PAGE_ITEMS: usize = 200;
+/// The most bytes of items one `pane.view.read` answers with (each item as it is sent); the page stops before an item that would pass it and says `hasMore`. A page holds at least one item.
+pub const RENDERED_VIEW_PAGE_BYTES: usize = 524288;
+/// The items of a terminal pane's rendered view the engine holds; the oldest are let go first, and `earlier` says so.
+pub const RENDERED_VIEW_WINDOW_ITEMS: usize = 2000;
+/// The longest text (in UTF-8 bytes) of one rendered item; a longer one is cut at a character and marked `truncated`.
+pub const RENDERED_VIEW_ITEM_BYTES: usize = 65536;
+/// The longest line (in bytes) of a harness's record the engine decodes; a longer line is skipped and counted in `ignoredRecords`.
+pub const RENDERED_VIEW_LINE_BYTES: usize = 2097152;
+/// The most bytes the engine reads from a harness's record at one time: its newest bytes when the view starts, and each step after it.
+pub const RENDERED_VIEW_READ_BYTES: usize = 4194304;
+/// How often the engine looks for new lines in a record a client is reading, in milliseconds.
+pub const RENDERED_VIEW_POLL_MS: usize = 500;
+/// How long after its last `pane.view.read` the engine keeps looking for new lines in a pane's record.
+pub const RENDERED_VIEW_WATCH_SEC: usize = 30;
 pub const FRAME_KIND_JSON: u8 = 1;
 pub const FRAME_KIND_TERMINAL: u8 = 2;
 pub const FRAME_KIND_ATTACHMENT: u8 = 3;

@@ -677,6 +677,38 @@
         }
       },
       {
+        "name": "the target refuses with a reason this build does not know: it is a refusal, shown with the general words",
+        "section": "9.4",
+        "faults": [
+          {
+            "on": "target move.receive",
+            "do": "refuse",
+            "times": 1,
+            "reason": "from_the_future"
+          }
+        ],
+        "actions": [
+          "run"
+        ],
+        "outcomes": [
+          {
+            "kind": "refused",
+            "side": "target",
+            "reasons": [
+              "unknown"
+            ]
+          }
+        ],
+        "calls": [
+          "source move.prepare",
+          "target move.receive",
+          "source move.cancel"
+        ],
+        "states": {
+          "source": "released"
+        }
+      },
+      {
         "name": "a part that fails is read and sent again",
         "section": "8.3",
         "faults": [
