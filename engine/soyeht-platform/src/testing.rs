@@ -141,20 +141,6 @@ fn scaled(quiet: Duration, load: f64, cores: usize) -> Duration {
     quiet.mul_f64((load / cores as f64).clamp(1.0, LOAD_FACTOR_CEILING))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_test_deadline_grows_with_the_load_per_core_and_stops_at_six_times() {
-        let quiet = Duration::from_secs(10);
-        assert_eq!(scaled(quiet, 0.0, 8), quiet);
-        assert_eq!(scaled(quiet, 8.0, 8), quiet);
-        assert_eq!(scaled(quiet, 20.0, 8), Duration::from_secs(25));
-        assert_eq!(scaled(quiet, 500.0, 8), Duration::from_secs(60));
-    }
-}
-
 #[cfg(windows)]
 fn icacls(path: &Path, arguments: &[&str]) -> io::Result<()> {
     std::process::Command::new("icacls")
@@ -255,4 +241,18 @@ pub fn lower_open_files_limit(soft: u64) -> io::Result<()> {
         return Err(io::Error::last_os_error());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_test_deadline_grows_with_the_load_per_core_and_stops_at_six_times() {
+        let quiet = Duration::from_secs(10);
+        assert_eq!(scaled(quiet, 0.0, 8), quiet);
+        assert_eq!(scaled(quiet, 8.0, 8), quiet);
+        assert_eq!(scaled(quiet, 20.0, 8), Duration::from_secs(25));
+        assert_eq!(scaled(quiet, 500.0, 8), Duration::from_secs(60));
+    }
 }
