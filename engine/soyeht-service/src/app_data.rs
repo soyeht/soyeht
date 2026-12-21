@@ -29,47 +29,93 @@ const DEFAULTS: &str = "/usr/bin/defaults";
 const SECURITY: &str = "/usr/bin/security";
 /// More keys than the app can have saved; past it the Keychain answers something unexpected.
 const MOST_KEYS: usize = 64;
-/// What `security` says when no item is left.
-const NO_ITEM: &str = "could not be found";
+/// The exit status of `security` when no item matches (`errSecItemNotFound`). Its message is in
+/// the person's language, so the status alone says it.
+const NO_ITEM: i32 = 44;
+/// The keychain the app saves into, below the account's home.
+const LOGIN_KEYCHAIN: &str = "Library/Keychains/login.keychain-db";
+
+/// What became of what the Mac app keeps outside the data directory.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MacAppData {
+    /// What could not be removed, each with why.
+    pub left: Vec<String>,
+    /// Why the settings the system holds and the saved keys were not touched, when they were not.
+    pub skipped: Option<String>,
+}
+
+impl MacAppData {
+    fn keep(&mut self, what: &str, result: Result<()>) {
+        if let Err(error) = result {
+            self.left.push(format!("{what}: {error}"));
+        }
+    }
+}
 
 /// Removes what the Mac app of `layout`'s profile keeps outside the data directory. It does
 /// nothing on another system, or when the data directory of `layout` is not the profile's own
 /// below `base` (a test or a script with a folder of its own must not reach the real app's
-/// settings). The voice provider keys are shared by both profiles, so they go only when no other
-/// profile has data left.
+/// settings). `defaults` and `security` run only when the home folder of `layout` is the
+/// account's own. The voice provider keys are shared by both profiles, so they go only when no
+/// other profile has data left.
 ///
-/// Every item is tried whatever happens to the one before it.
-///
-/// # Errors
-/// The first failure: [`Error::Io`] for a file that cannot be removed, [`Error::Failed`] when the
-/// Keychain refuses, [`Error::Legacy`] for a place that is not the app's own.
-pub fn remove_mac_app_data(layout: &Layout, base: &Path, commands: &impl Commands) -> Result<()> {
+/// Every item is tried whatever happens to the one before it; what stayed is in the answer.
+#[must_use]
+pub fn remove_mac_app_data(layout: &Layout, base: &Path, commands: &impl Commands) -> MacAppData {
+    let mut outcome = MacAppData::default();
     if layout.system != System::Macos {
-        return Ok(());
+        return outcome;
     }
-    let own = data_directory(layout.profile, Some(base.to_path_buf()))
-        .map_err(|_| Error::Environment("the data folder"))?;
-    if !same_place(&layout.data, &own) {
-        return Ok(());
+    let own = data_directory(layout.profile, Some(base.to_path_buf()));
+    if !own.is_ok_and(|own| same_place(&layout.data, &own)) {
+        return outcome;
     }
     let id = layout.profile.macos_app_id;
-    let mut first = None;
-    let mut keep_first = |result: Result<()>| {
-        if let Err(error) = result {
-            first.get_or_insert(error);
+    let account = own_home(layout, commands);
+    if account.is_ok() {
+        outcome.keep("the app's settings", forget_preferences(id, commands));
+    }
+    for place in places(&layout.home.join("Library"), id) {
+        outcome.keep(&place.display().to_string(), remove(&place));
+    }
+    let keys = "the voice provider keys in the Keychain";
+    match other_profile_has_data(layout, base) {
+        Ok(false) => {
+            if let Ok(home) = &account {
+                outcome.keep(keys, remove_keys(home, commands));
+            }
         }
+        Ok(true) => {}
+        Err(error) => outcome.keep(keys, Err(error)),
+    }
+    outcome.skipped = account.err();
+    outcome
+}
+
+/// The account's home folder, when it is the home of `layout`. `defaults` and `security` work on
+/// the account's settings and Keychain whatever `HOME` says, so a run with another home (a test,
+/// a script) must not reach them. The error says why they were left alone.
+fn own_home(layout: &Layout, commands: &impl Commands) -> std::result::Result<PathBuf, String> {
+    let why = match commands.account_home() {
+        Ok(Some(account)) if same_place(&layout.home, &account) => return Ok(account),
+        Ok(Some(account)) => format!(
+            "the home folder of this run ({}) is not the account's ({})",
+            layout.home.display(),
+            account.display()
+        ),
+        Ok(None) => "the account has no home folder in the user database".to_owned(),
+        Err(error) => format!("the user database could not be read ({})", error.kind()),
     };
-    // The preferences are cached by the system, which writes them back unless it is told. It
-    // answers with a failure when the app has none, and the file is removed below either way.
-    keep_first(commands.run(DEFAULTS, &["delete", id]).map(drop));
-    let library = layout.home.join("Library");
-    for place in places(&library, id) {
-        keep_first(remove(&place));
-    }
-    if !other_profile_has_data(layout, base)? {
-        keep_first(remove_keys(commands));
-    }
-    first.map_or(Ok(()), Err)
+    Err(format!(
+        "The settings the system holds and the saved voice provider keys were left alone: {why}."
+    ))
+}
+
+/// Drops the preferences the system has cached, which it would write back otherwise. It answers
+/// with a failure when the app has none, and the file is removed either way.
+fn forget_preferences(id: &str, commands: &impl Commands) -> Result<()> {
+    guard::require_name("bundle identifier", id)?;
+    commands.run(DEFAULTS, &["delete", id]).map(drop)
 }
 
 /// The files and folders the system keeps for an application of identifier `id`.
@@ -131,8 +177,14 @@ fn remove(path: &Path) -> Result<()> {
     }
 }
 
-/// Deletes the provider keys, one item a call, until the Keychain has none. It never reads one.
-fn remove_keys(commands: &impl Commands) -> Result<()> {
+/// Deletes the provider keys from the login keychain below `home`, one item a call, until it has
+/// none. It never reads one.
+fn remove_keys(home: &Path, commands: &impl Commands) -> Result<()> {
+    guard::require_name("Keychain service", MAC_VOICE_KEY_SERVICE)?;
+    let keychain = home.join(LOGIN_KEYCHAIN);
+    let keychain = keychain
+        .to_str()
+        .ok_or(Error::Unrepresentable("home folder"))?;
     let refused = |detail: String| Error::Failed {
         step: "security delete-generic-password",
         detail,
@@ -140,14 +192,18 @@ fn remove_keys(commands: &impl Commands) -> Result<()> {
     for _ in 0..MOST_KEYS {
         let output = commands.run(
             SECURITY,
-            &["delete-generic-password", "-s", MAC_VOICE_KEY_SERVICE],
+            &[
+                "delete-generic-password",
+                "-s",
+                MAC_VOICE_KEY_SERVICE,
+                keychain,
+            ],
         )?;
+        if output.code == Some(NO_ITEM) {
+            return Ok(());
+        }
         if !output.success {
-            return if output.stderr.contains(NO_ITEM) {
-                Ok(())
-            } else {
-                Err(refused(output.stderr))
-            };
+            return Err(refused(output.stderr));
         }
     }
     Err(refused("items are still there".to_owned()))
@@ -189,16 +245,17 @@ mod tests {
         layout
     }
 
+    /// What `security` answers when no item matches, in a language other than English.
     fn no_item() -> CommandOutput {
         CommandOutput {
-            success: false,
-            stdout: String::new(),
-            stderr: "The specified item could not be found in the keychain.".to_owned(),
+            code: Some(NO_ITEM),
+            stderr: "O item especificado não foi encontrado.".to_owned(),
+            ..CommandOutput::default()
         }
     }
 
-    /// A Keychain that holds `keys` items.
-    fn keychain(keys: usize) -> Recorder {
+    /// A Keychain that holds `keys` items, on a machine where the layout's home is the account's.
+    fn keychain(layout: &Layout, keys: usize) -> Recorder {
         let left = std::cell::Cell::new(keys);
         Recorder::answering(move |line| {
             if line[0] != SECURITY {
@@ -210,6 +267,7 @@ mod tests {
             left.set(left.get() - 1);
             ok("")
         })
+        .with_account(&layout.home)
     }
 
     fn left(layout: &Layout, id: &str) -> usize {
@@ -223,11 +281,15 @@ mod tests {
     fn the_settings_web_storage_and_keys_of_the_profile_go_and_the_others_stay() {
         let scratch = Scratch::short("appdata");
         let layout = rig(&scratch, &PROD);
-        let commands = keychain(2);
-        remove_mac_app_data(&layout, &base(&scratch), &commands).unwrap();
+        let commands = keychain(&layout, 2);
+        let outcome = remove_mac_app_data(&layout, &base(&scratch), &commands);
+        assert_eq!(outcome, MacAppData::default());
         assert_eq!(left(&layout, PROD.macos_app_id), 0);
         assert_eq!(left(&layout, DEV.macos_app_id), 7);
-        let delete_key = format!("{SECURITY} delete-generic-password -s {MAC_VOICE_KEY_SERVICE}");
+        let delete_key = format!(
+            "{SECURITY} delete-generic-password -s {MAC_VOICE_KEY_SERVICE} {}",
+            layout.home.join(LOGIN_KEYCHAIN).display()
+        );
         let lines = commands.lines();
         assert_eq!(lines[0], format!("{DEFAULTS} delete {}", PROD.macos_app_id));
         assert_eq!(
@@ -244,8 +306,9 @@ mod tests {
             let kept = data_directory(other, Some(base(&scratch))).unwrap();
             fs::create_dir_all(&kept).unwrap();
             fs::write(kept.join("soyeht.db"), "rows").unwrap();
-            let commands = keychain(1);
-            remove_mac_app_data(&layout, &base(&scratch), &commands).unwrap();
+            let commands = keychain(&layout, 1);
+            let outcome = remove_mac_app_data(&layout, &base(&scratch), &commands);
+            assert_eq!(outcome, MacAppData::default());
             assert_eq!(commands.lines().len(), 1, "{}", profile.name);
             assert_eq!(left(&layout, profile.macos_app_id), 0);
             fs::remove_dir_all(base(&scratch)).unwrap();
@@ -257,15 +320,36 @@ mod tests {
         let scratch = Scratch::short("appcustom");
         let mut layout = rig(&scratch, &PROD);
         layout.data = scratch.0.join("next-elsewhere");
-        let commands = keychain(1);
-        remove_mac_app_data(&layout, &base(&scratch), &commands).unwrap();
+        let commands = keychain(&layout, 1);
+        let mut outcomes = vec![remove_mac_app_data(&layout, &base(&scratch), &commands)];
         for system in [System::Linux, System::Windows] {
             let mut layout = rig(&scratch, &PROD);
             layout.system = system;
-            remove_mac_app_data(&layout, &base(&scratch), &commands).unwrap();
+            outcomes.push(remove_mac_app_data(&layout, &base(&scratch), &commands));
         }
+        assert_eq!(outcomes, vec![MacAppData::default(); 3]);
         assert!(commands.lines().is_empty());
         assert_eq!(left(&layout, PROD.macos_app_id), 7);
+    }
+
+    #[test]
+    fn a_home_that_is_not_the_accounts_reaches_neither_the_settings_nor_the_keychain() {
+        let scratch = Scratch::short("appaccount");
+        let layout = rig(&scratch, &PROD);
+        let elsewhere = scratch.0.join("account");
+        fs::create_dir_all(&elsewhere).unwrap();
+        for commands in [
+            Recorder::default().with_account(&elsewhere),
+            Recorder::default(),
+        ] {
+            let outcome = remove_mac_app_data(&layout, &base(&scratch), &commands);
+            assert!(commands.lines().is_empty(), "{:?}", commands.lines());
+            assert!(outcome.left.is_empty(), "{:?}", outcome.left);
+            let skipped = outcome.skipped.unwrap_or_default();
+            assert!(skipped.contains("were left alone"), "{skipped}");
+        }
+        // What is below the run's own home is its to remove.
+        assert_eq!(left(&layout, PROD.macos_app_id), 0);
     }
 
     #[test]
@@ -275,16 +359,19 @@ mod tests {
         let commands = Recorder::answering(|line| {
             if line[0] == SECURITY {
                 CommandOutput {
-                    success: false,
-                    stdout: String::new(),
+                    code: Some(36),
                     stderr: "User interaction is not allowed.".to_owned(),
+                    ..CommandOutput::default()
                 }
             } else {
                 ok("")
             }
-        });
-        let error = remove_mac_app_data(&layout, &base(&scratch), &commands).unwrap_err();
-        assert!(error.to_string().contains("not allowed"), "{error}");
+        })
+        .with_account(&layout.home);
+        let outcome = remove_mac_app_data(&layout, &base(&scratch), &commands);
+        let left_behind = outcome.left.join("\n");
+        assert!(left_behind.contains("Keychain"), "{left_behind}");
+        assert!(left_behind.contains("not allowed"), "{left_behind}");
         assert_eq!(left(&layout, PROD.macos_app_id), 0);
     }
 
@@ -299,7 +386,8 @@ mod tests {
         let caches = layout.home.join("Library/Caches").join(PROD.macos_app_id);
         fs::remove_dir_all(&caches).unwrap();
         std::os::unix::fs::symlink(&outside, &caches).unwrap();
-        remove_mac_app_data(&layout, &base(&scratch), &keychain(0)).unwrap();
+        let outcome = remove_mac_app_data(&layout, &base(&scratch), &keychain(&layout, 0));
+        assert_eq!(outcome, MacAppData::default());
         assert!(fs::symlink_metadata(&caches).is_err());
         assert!(outside.join("precious").is_file());
     }
