@@ -25,7 +25,7 @@ pub(super) fn runtime_card(
     cx: &mut Context<Workbench>,
 ) -> AnyElement {
     let status = match &runtime.standing {
-        Standing::Unsupported => caption(UNAVAILABLE, palette.muted),
+        Standing::Unsupported => caption(UNAVAILABLE, palette.secondary),
         Standing::Installing(fraction) => installing(*fraction, runtime, palette),
         Standing::Installed => installed(runtime, palette, cx),
         Standing::Repair(sentence) => {
@@ -54,7 +54,7 @@ pub(super) fn runtime_card(
         )
         .child(caption(
             &format!("Licence: {}", runtime.license),
-            palette.muted,
+            palette.secondary,
         ))
         .into_any_element()
 }
@@ -117,11 +117,11 @@ fn offer(
     cx: &mut Context<Workbench>,
 ) -> Div {
     let end = if runtime.busy {
-        caption(WAITING, palette.muted)
+        caption(WAITING, palette.secondary)
     } else {
         row().child(runtime_button(press, palette, cx))
     };
-    stacked(caption(line, palette.muted), end)
+    stacked(caption(line, palette.secondary), end)
 }
 
 fn installing(fraction: f32, runtime: &RuntimeRow, palette: &'static Palette) -> Div {
@@ -133,7 +133,10 @@ fn installing(fraction: f32, runtime: &RuntimeRow, palette: &'static Palette) ->
         .map_or("", |rest| rest.split(" from ").next().unwrap_or(""));
     stacked(
         progress_bar(palette, fraction),
-        caption(&format!("Downloading {percent}% of {size}"), palette.muted),
+        caption(
+            &format!("Downloading {percent}% of {size}"),
+            palette.secondary,
+        ),
     )
 }
 
@@ -141,7 +144,7 @@ fn installing(fraction: f32, runtime: &RuntimeRow, palette: &'static Palette) ->
 fn installed(runtime: &RuntimeRow, palette: &'static Palette, cx: &mut Context<Workbench>) -> Div {
     let Some(stops) = &runtime.removal_asked else {
         let remove = runtime_button(Press::Remove, palette, cx);
-        return line_with("Installed. Works offline.", palette.muted, [remove]);
+        return line_with("Installed. Works offline.", palette.secondary, [remove]);
     };
     let keep = runtime_button(Press::Keep, palette, cx);
     let confirm = runtime_button(Press::RemoveAnyway, palette, cx);

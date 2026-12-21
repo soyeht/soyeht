@@ -6,7 +6,8 @@ device). What is built: the wire fields of section 6, their generated types and 
 values of the route in `x-clientPolicy` (`remote`, and the `machine…` texts), the vector files
 `contracts/vectors/ssh-route.json` and the `wake` rule of `reconnect.json`, the engine's side of
 the wire fields (it names its machine, answers about the logout, and keeps the kind of a device),
-the bridge of section 4.1, `soyeht connect`, and, in the Rust client, the `ssh` route of
+the bridge of section 4.1, `soyeht connect`, the archive of the engine programs for a server
+(`docs/server.md`) and, in the Rust client, the `ssh` route of
 section 4 (`soyeht_client::machines`: the target, the arguments, the greeting, the reason of every
 end, and `Engine::start_ssh`), the `wake` rule (`Engine::wake`), the check of which engine answered
 before anything is said to it, and the set of engines of a session (`machines::Set`: the local
@@ -14,8 +15,12 @@ engine, the saved machines kept in a file only the account reads, one handle eac
 the local one only; removing a paired machine first revokes this computer's device there) and the
 refusal of `web.command` on a connection that hosts no web view (section 7). The shared Swift client
 holds the rules of the `ssh` route (`SSHTarget`, `BridgeGreetingReader`, `RouteOutcome`,
-`ReconnectBackoff.wake`), each passing its vector. Nothing else of this contract is built yet; each
-section says which slice builds it, and section 9 lists the slices.
+`ReconnectBackoff.wake`), each passing its vector, and `EngineClient` connects through it: `ssh` is
+started by `SSHProcessLauncher`, the one place the client starts a program, which exists on macOS
+only; the client sends `web_host` on the local route only, refuses a `web.command` of any other
+engine, sends nothing but the handshake to an engine id it may not use, and dials a waiting route at
+once when the system wakes. Nothing else of this contract is built yet; each section says which
+slice builds it, and section 9 lists the slices.
 
 One window shows the workspaces of the engine on this computer and of engines on other machines: a
 Linux server with the GPUs, another Mac. The terminals and agents of a remote workspace run on that

@@ -62,6 +62,30 @@ pub fn receive(
     })
 }
 
+/// The commits of the work a bundle carries, as the source named them under the move's own
+/// references: the staged state and the work. The wire manifest names the branch and the head
+/// only, so the target learns the others from the bundle's header, which it reads as text before
+/// git reads one object. A bundle that carries neither is a head alone.
+pub fn carried_work(
+    bundle: &Path,
+    rules: &Rules,
+    move_id: &str,
+) -> Result<(Option<String>, Option<String>)> {
+    if !is_move_id(move_id) {
+        return Err(Error::ManifestInvalid);
+    }
+    let header = bundle::read_header(bundle, rules.limits.command.stdout_bytes)?;
+    let find = |part: &str| {
+        let name = reference(move_id, part);
+        header
+            .references
+            .iter()
+            .find(|(_, known)| *known == name)
+            .map(|(id, _)| id.clone())
+    };
+    Ok((find("staged"), find("work")))
+}
+
 fn validate(move_id: &str, manifest: &Manifest, has_bundle: bool) -> Result<()> {
     let objects = [
         Some(&manifest.head),

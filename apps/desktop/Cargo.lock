@@ -5653,6 +5653,7 @@ dependencies = [
  "image",
  "notify-rust",
  "raw-window-handle",
+ "serde",
  "serde_json",
  "soyeht-avatar",
  "soyeht-avatar-raster",

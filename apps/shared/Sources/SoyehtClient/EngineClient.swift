@@ -22,6 +22,8 @@ public final class EngineClient {
   /// Each agent pane is observed on its own (`AgentPaneStore`): a chunk for one pane redraws that
   /// pane's views and no other.
   public let agentPanes = AgentPaneStore()
+  /// The message each pane sent or received a moment ago, for its header (`AgentMessageFlowStore`).
+  public let messageFlows = AgentMessageFlowStore()
   public internal(set) var agentWebDrafts: [String: AgentWebAttachmentDraft] = [:]
   public internal(set) var harnesses: [HarnessInfo] = []
   public internal(set) var harnessLoadCount = 0
@@ -46,6 +48,7 @@ public final class EngineClient {
   public let avatars = AvatarReplica()
   /// What making a face needs on the engine: the image providers and the face models.
   public let avatarFace = AvatarFaceReplica()
+  public let renderedViews = RenderedViewReplica()
   /// The conversations with the avatars, one per avatar pane.
   public let avatarPanes = AvatarPanes()
   /// The packages of the avatars this device keeps and relays.
@@ -68,6 +71,9 @@ public final class EngineClient {
     AvatarReadEpoch(connection: connectionRevision, replays: agentSessionStarts[paneId] ?? 0)
   }
   public private(set) var credentialRejected = false
+  /// Why the route stopped and waits for the person ("Try again", or confirming a changed engine);
+  /// `nil` while it is connected, connecting, or dialled again by a timer.
+  public internal(set) var routeProblem: ClientFailure?
   public internal(set) var connectionText = ActiveProfile.values.connectingText
   public var problem: String?
   /// How many failures of loads nobody asked for were only logged (`settleUnrequested`).
@@ -90,7 +96,7 @@ public final class EngineClient {
   public internal(set) var reachability: EngineReachability?
   public internal(set) var connectionActor: Actor?
   public internal(set) var engineCapabilities: Set<String> = []
-  @ObservationIgnored private let terminalSinks = TerminalOutputSinks()
+  @ObservationIgnored let terminalSinks = TerminalOutputSinks()
   #if os(macOS)
     @ObservationIgnored let terminalViewRegistry = MacTerminalViewRegistry()
   #endif
@@ -104,30 +110,30 @@ public final class EngineClient {
   #if DEBUG
     @ObservationIgnored var requestStub: RequestStub?
   #endif
-  @ObservationIgnored private var lifecycle: Task<Void, Never>?
+  @ObservationIgnored var lifecycle: Task<Void, Never>?
   private var pending: PendingRequests { channel.pending }
   @ObservationIgnored private var snapshot = SnapshotAssembly()
   /// Not observed: positions move with every chunk. A view reads `terminalGapTexts`.
   @ObservationIgnored var terminalStreams = TerminalStreamReplica() { didSet { syncGapTexts() } }
   var terminalGapTexts: [String: String] = [:]
-  @ObservationIgnored private var terminalSubscriptionsInFlight: Set<String> = []
+  @ObservationIgnored var terminalSubscriptionsInFlight: Set<String> = []
   /// One terminal replay at a time on the connection (`TerminalReplayGate`).
   @ObservationIgnored var replayGate = TerminalReplayGate()
   /// Terminals whose output reached no surface, so the surface that claims the pane next starts
   /// without it and must ask for the screen again.
-  @ObservationIgnored private var terminalsWithDroppedOutput: Set<String> = []
+  @ObservationIgnored var terminalsWithDroppedOutput: Set<String> = []
   @ObservationIgnored private var cursor: UInt64 = 0
   /// Unapplied output a connection may hold before it ends (a test lowers it).
   @ObservationIgnored var incomingQueueBytes = ClientPolicy.capsIncomingQueueBytes
   /// Terminal input leaves from its own task, never behind the main actor.
-  @ObservationIgnored private lazy var terminalInput = TerminalInputQueue.sending(
+  @ObservationIgnored lazy var terminalInput = TerminalInputQueue.sending(
     through: channel, isConnected: { [weak self] in await self?.connected == true },
     failed: { [weak self] in
       let text = $0.localizedDescription
       Task { @MainActor in self?.problem = text }
     })
-  @ObservationIgnored private var resizeTasks: [String: Task<Void, Never>] = [:]
-  @ObservationIgnored private var resizeGenerations: [String: UInt64] = [:]
+  @ObservationIgnored var resizeTasks: [String: Task<Void, Never>] = [:]
+  @ObservationIgnored var resizeGenerations: [String: UInt64] = [:]
   @ObservationIgnored private var webHostTasks: [String: Task<Void, Never>] = [:]
   @ObservationIgnored var responseAttachments = ResponseAttachmentAssembly()
   /// Panes the engine closed since the last snapshot; a late event about one never brings it back.
@@ -144,10 +150,16 @@ public final class EngineClient {
   @ObservationIgnored var editorRefreshGeneration: [String: UInt64] = [:]
   @ObservationIgnored var writingRefreshTasks: [String: Task<Void, Never>] = [:]
   @ObservationIgnored var writingRefreshGeneration: [String: UInt64] = [:]
-  @ObservationIgnored private let socket: String
-  @ObservationIgnored private let credential: DeviceCredential?
-  @ObservationIgnored private let webHost: (any WebHostPort)?
-  @ObservationIgnored private var webHostRefused = false
+  @ObservationIgnored let socket: String
+  @ObservationIgnored let credential: DeviceCredential?
+  @ObservationIgnored let webHost: (any WebHostPort)?
+  @ObservationIgnored var webHostRefused = false
+  /// How a remote machine is reached by `ssh`, when it is.
+  @ObservationIgnored let bridge: SSHBridge?
+  /// Decides whether the engine id this connection claims may be used (`EngineGate`).
+  @ObservationIgnored public var identityGate: EngineGate?
+  /// The system woke while the route was waiting to be dialled (`systemWoke`).
+  @ObservationIgnored var wakeRequested = false
   /// True for a paired iPhone or iPad. A paired device is a full remote control of the Mac;
   /// this only selects its transport, handshake and background behavior, never fewer powers.
   public var pairedDevice: Bool { credential != nil }
@@ -157,25 +169,39 @@ public final class EngineClient {
   public init(socket: String = ActiveProfile.socketPath, webHost: (any WebHostPort)? = nil) {
     self.socket = socket
     credential = nil
+    bridge = nil
     self.webHost = webHost
     watchAttention()
   }
   public init(credential: DeviceCredential) {
     self.credential = credential
     socket = ""
+    bridge = nil
+    webHost = nil
+    watchAttention()
+  }
+  /// A remote machine reached through `ssh` (`init(ssh:launcher:)`): no web host, ever.
+  init(bridge: SSHBridge) {
+    self.bridge = bridge
+    socket = ""
+    credential = nil
     webHost = nil
     watchAttention()
   }
   public func start() {
-    guard lifecycle == nil else { return }
+    // A route that stopped for a reason of its own waits for the person's "Try again" and nothing
+    // else dials it (contract 22, section 4.5).
+    guard lifecycle == nil, routeProblem == nil else { return }
     lifecycle = Task { [weak self] in
       var backoff = ReconnectBackoff()
       while !Task.isCancelled {
         guard let self else { return }
+        var stopped = false
         do {
           try await self.session()
           backoff.reset()
         } catch {
+          let error = self.routeFailure(error)
           self.connectionText = error.localizedDescription
           if case ClientFailure.remote(let kind, _, _) = error {
             // Another Mac app already hosts the browser: connect without claiming it.
@@ -188,10 +214,14 @@ public final class EngineClient {
               return
             }
           }
+          stopped = self.stopsRetrying(after: error)
         }
         if Task.isCancelled { break }
         self.disconnect()
-        do { try await Task.sleep(for: backoff.next()) } catch { break }
+        if stopped { return }
+        do {
+          if try await self.rest(for: backoff.next()) { _ = backoff.wake() }
+        } catch { break }
       }
     }
   }
@@ -227,6 +257,7 @@ public final class EngineClient {
       workspaces = []
       paneLayouts.removeAll()
       agentPanes.removeAll()
+      messageFlows.removeAll()
       agentWebDrafts = [:]
       tasks = []
       taskDetails = [:]
@@ -242,19 +273,36 @@ public final class EngineClient {
     connectionActor = nil
     terminalStreams.removeAll()
     responseAttachments.reset()
+    channel.closeDialling()
     wire?.close()
     channel.attach(nil)
     pending.failAll(ClientFailure.disconnected)
     snapshot = SnapshotAssembly()
   }
   private func session() async throws {
-    let wire = credential.map { Wire(url: $0.address) } ?? Wire(socket: socket)
-    channel.attach(wire)
+    wakeRequested = false
+    let wire = makeWire()
+    channel.dial(wire)
+    // A wire that is not attached yet is still the connection's: it ends with this session, whatever
+    // stopped it, so no `ssh` is left running (contract 22, section 4.5).
+    defer {
+      wire.close()
+      channel.endDial(of: wire)
+    }
+    try Task.checkCancellation()
     try await wire.open()
     let challenge = try await wire.next()
     guard challenge.kind == 1 else { throw ClientFailure.invalidFrame }
     let first = try JSONDecoder().decode(JsonValue.self, from: challenge.payload)
     guard first["method"].eventName == .authChallenge else { throw ClientFailure.invalidFrame }
+    // What the engine says it is is a claim, and the owner of this client may refuse it before
+    // anything is sent (a paired engine proves it in `welcome`).
+    if credential == nil, identityGate != nil { try admit(claim: first["params"]) }
+    // Nothing a caller asks reaches the engine before that verdict: the channel writes to the wire
+    // only once it is attached here.
+    try Task.checkCancellation()
+    channel.attach(wire)
+    channel.endDial(of: wire)
     // The reader runs on no actor; this actor applies what it queues (ADR 0173).
     let queue = IncomingQueue(limitBytes: incomingQueueBytes)
     let pending = pending
@@ -270,9 +318,10 @@ public final class EngineClient {
     let (hello, verification): (HelloParams, EngineVerification?) =
       try credential.map {
         try $0.hello(challenge: first["params"].decoded(AuthChallengeEvent.self))
-      } ?? (.mac(capabilities: webHost == nil || webHostRefused ? nil : [.web_host]), nil)
+      } ?? (helloParams, nil)
     let welcome = try await request(.hello, .encoded(hello), lane: .priority).decoded(Welcome.self)
     try verification?.check(welcome)
+    if let credential { try admit(engineId: credential.engineId) }
     try ProtocolVersion.require(welcome.protocolVersion)
     guard welcome.role == (pairedDevice ? .human_device : .human_local) else {
       throw ClientFailure.invalidFrame
@@ -289,7 +338,7 @@ public final class EngineClient {
     await avatarFace.load(from: self)
     avatarPanes.settle(in: self)
     avatarPackages.settle(in: self, listed: true)
-    if !pairedDevice { try await loadLocalServers() }
+    if route == .local { try await loadLocalServers() }
     try await settleConnection()
     await applier.value
   }
@@ -354,6 +403,14 @@ public final class EngineClient {
     }
     guard method == RequestMethod.webCommand.rawValue, webHostTasks[id] == nil else {
       throw ClientFailure.invalidFrame
+    }
+    // A remote engine is shown, not obeyed: nothing is drawn on its word (contract 22, section 7).
+    guard route == .local else {
+      let activeWire = wire
+      Task { [refusal = WebHostResponder.refusalOnRemote(id: id)] in
+        do { try await activeWire?.send(refusal) } catch { activeWire?.close() }
+      }
+      return true
     }
     let command = try message["params"].decoded(WebCommandParams.self)
     guard webHostTasks.count < ProtocolLimits.webCommandWaiters else {
@@ -422,7 +479,7 @@ public final class EngineClient {
       try applyTaskEvent(eventName, params)
     case .attentionChanged: try applyAttentionEvent(params)
     case .loopTick, .loopStopped: try applyLoopEvent(eventName, params)
-    case .usageChanged, .projectTrustChanged: try applyReplicaEvent(eventName, params)
+    case .usageChanged, .projectTrustChanged, .paneViewChanged: try applyReplica(eventName, params)
     case .skillsChanged, .paneCommandsChanged: try applySlashEvent(eventName, params)
     case .fileChangedOnDisk, .fileSaved, .fileSaveFailed, .fileConflict, .lspDiagnostics,
       .editorAgentCursor, .editorReviewRequested, .editorTabsUpdated, .projectEntryRenamed,
@@ -444,7 +501,9 @@ public final class EngineClient {
     case .authChallenge, .pairResult, .devicePairTailnetChanged, .engineUpdating, .engineRestarted,
       .ptydReconnected, .ptydLost, .paneConfigChanging, .paneConfigChanged,
       // The carrier of a move (contract 26) reads these; nothing draws them before it exists.
-      .moveUpdated, .moveProgress:
+      .moveUpdated, .moveProgress,
+      // The keep-awake switch (contract 27) reads this later.
+      .powerChanged:
       break
     case .writingChanged: try applyWritingEvent(params)
     }
@@ -587,83 +646,6 @@ public final class EngineClient {
     }
     return panes.first { $0.workspaceId == workspaceId && $0.mode == .agent }
   }
-  func subscribe(_ pane: String) async throws {
-    guard !terminalSubscriptionsInFlight.contains(pane) else { return }
-    terminalSubscriptionsInFlight.insert(pane)
-    defer { terminalSubscriptionsInFlight.remove(pane) }
-    // The tail is queued by the engine for this connection, up to `ProtocolLimits.tailBytes`;
-    // the next subscribe waits until this one's replay has been read.
-    guard let turn = await replayGate.enter() else { throw ClientFailure.disconnected }
-    defer { replayGate.leave(turn) }
-    // The pane may have closed or changed while this subscribe waited for its turn.
-    guard isTerminal(pane) else { return }
-    terminalsWithDroppedOutput.remove(pane)
-    replayGate.expectReplay(of: pane)
-    // One subscribe at a time (`replayGate`), and the stream is what the screen shows: it does
-    // not wait in the line of loads.
-    _ = try await request(
-      .paneStreamSubscribe, .object(["paneId": .string(pane), "from": .string("tail")]),
-      lane: .priority)
-    if terminalStreams.contains(pane) { await replayGate.awaitReplayEnd(of: pane, turn: turn) }
-  }
-  public func refreshTerminal() {
-    guard let pane = selectedPaneId, selectedPane?.mode == .terminal, connected else { return }
-    perform { try await self.subscribe(pane) }
-  }
-  public func refreshTerminal(_ paneId: String) {
-    guard connected, panes.contains(where: { $0.paneId == paneId && $0.mode == .terminal })
-    else { return }
-    // macOS subscribes the terminals it has a surface for after the snapshot. A surface mounted
-    // after that consumes the existing stream instead of replacing it and replaying the tail a
-    // second time, unless the stream's output went nowhere because no surface existed yet.
-    guard !terminalStreams.contains(paneId) || terminalsWithDroppedOutput.contains(paneId) else {
-      return
-    }
-    perform { try await self.subscribe(paneId) }
-  }
-  public func gapText(for paneId: String) -> String? { terminalGapTexts[paneId] }
-  func claimTerminalOutput(owner: AnyObject, sink: @escaping (Data, Bool) -> Void) {
-    terminalSinks.claimSelected(owner: owner, sink: sink)
-  }
-  func releaseTerminalOutput(owner: AnyObject) { terminalSinks.releaseSelected(owner: owner) }
-  func claimTerminalOutput(
-    paneId: String, owner: AnyObject, sink: @escaping (Data, Bool) -> Void
-  ) {
-    terminalSinks.claim(paneId: paneId, owner: owner, sink: sink)
-  }
-  /// Whether `owner` held the pane's sink, which is now released.
-  @discardableResult func releaseTerminalOutput(paneId: String, owner: AnyObject) -> Bool {
-    terminalSinks.release(paneId: paneId, owner: owner)
-  }
-  func deliverTerminalOutput(to paneId: String, bytes: Data, reset: Bool) {
-    let taken = terminalSinks.deliver(
-      to: paneId, bytes: bytes, reset: reset, selectedPaneId: selectedPaneId)
-    if !taken && !bytes.isEmpty { terminalsWithDroppedOutput.insert(paneId) }
-  }
-  var terminalOutputSinkCount: Int { terminalSinks.count }
-  /// The pane's stream is gone: a subscribe waiting for its replay stops waiting.
-  func forgetTerminalStream(_ paneId: String) {
-    terminalStreams.remove(paneId)
-    replayGate.replayEnded(paneId)
-  }
-  /// Whether something shows the pane's output: a surface that claimed it, or the one sink that
-  /// follows the selection (a paired device's screen, which a Mac build of the client also has).
-  func hasTerminalSurface(_ paneId: String) -> Bool {
-    terminalSinks.hasSink(paneId) || (paneId == selectedPaneId && terminalOutput != nil)
-  }
-
-  func discardTerminalPane(_ paneId: String) {
-    terminalStreams.remove(paneId)
-    terminalSubscriptionsInFlight.remove(paneId)
-    terminalsWithDroppedOutput.remove(paneId)
-    replayGate.replayEnded(paneId)
-    terminalSinks.remove(paneId)
-    resizeTasks.removeValue(forKey: paneId)?.cancel()
-    resizeGenerations.removeValue(forKey: paneId)
-    #if os(macOS)
-      terminalViewRegistry.remove(paneId)
-    #endif
-  }
   public func setWorkspacePaneLayout(
     workspaceId: String, state: PaneLayoutState
   ) async throws -> Workspace {
@@ -693,45 +675,6 @@ public final class EngineClient {
     perform {
       _ = try await self.mutation(
         .paneClose, PaneCloseParams(paneId: id, idempotencyKey: UUID().uuidString))
-    }
-  }
-  public func input(_ data: Data) {
-    guard let pane = selectedPaneId else { return }
-    input(data, paneId: pane)
-  }
-  func input(_ data: Data, paneId pane: String) {
-    guard connected, selectedPaneId == pane,
-      panes.contains(where: { $0.paneId == pane && $0.mode == .terminal }), !data.isEmpty
-    else { return }
-    if !terminalInput.enqueue(data, paneId: pane) {
-      problem = "Input is too large. Wait for the keyboard queue to empty."
-    }
-  }
-  public func resize(cols: Int, rows: Int) {
-    guard let pane = selectedPaneId else { return }
-    resize(paneId: pane, cols: cols, rows: rows)
-  }
-  func resize(paneId pane: String, cols: Int, rows: Int) {
-    guard connected, panes.contains(where: { $0.paneId == pane && $0.mode == .terminal }),
-      cols > 0, rows > 0
-    else { return }
-    resizeTasks[pane]?.cancel()
-    let generation = resizeGenerations[pane, default: 0] &+ 1
-    resizeGenerations[pane] = generation
-    resizeTasks[pane] = Task {
-      do {
-        try await Task.sleep(for: .milliseconds(100))
-        _ = try await mutation(
-          .paneResize,
-          PaneResizeParams(
-            paneId: pane,
-            cols: UInt32(min(cols, 1000)), rows: UInt32(min(rows, 1000)),
-            idempotencyKey: UUID().uuidString))
-      } catch is CancellationError {} catch { problem = error.localizedDescription }
-      if resizeGenerations[pane] == generation {
-        resizeTasks.removeValue(forKey: pane)
-        resizeGenerations.removeValue(forKey: pane)
-      }
     }
   }
   /// Runs `action` without waiting for it; a failure becomes the visible `problem`.

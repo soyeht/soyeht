@@ -408,7 +408,7 @@ fn linux_stop_goes_engine_first_and_start_leaves_an_active_unit_alone() {
 }
 
 /// PowerShell answers the question about the task's state; every other command succeeds.
-fn task_scheduler(state: &'static str) -> Recorder {
+pub(super) fn task_scheduler(state: &'static str) -> Recorder {
     Recorder::answering(move |call| {
         if call[0] == "powershell.exe" {
             ok(state)

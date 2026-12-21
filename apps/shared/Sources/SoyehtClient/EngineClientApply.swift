@@ -106,3 +106,129 @@ extension EngineClient {
     }
   }
 }
+
+// The route the connection takes, how it ends, and what wakes it (contract 22).
+extension EngineClient {
+  public var route: EngineRouteKind { pairedDevice ? .paired : bridge == nil ? .local : .ssh }
+
+  /// A web view, a file of this computer and a program of this computer belong to the local engine
+  /// only (contract 22, section 7): on another engine's word the client does none of them.
+  public var sharesHostFiles: Bool { route == .local }
+
+  /// A client that reaches the engine of another machine through `ssh`.
+  public convenience init(ssh target: SSHTarget, launcher: any ProgramLauncher) {
+    self.init(bridge: SSHBridge(target: target, launcher: launcher))
+  }
+
+  /// The `hello` of a connection that is not a paired device's. The web host is offered on the
+  /// local route only: on `ssh` the engine would accept it, because the connection is the local
+  /// human's, so the rule is the client's (contract 22, section 7).
+  var helloParams: HelloParams {
+    .mac(capabilities: route == .local && webHost != nil && !webHostRefused ? [.web_host] : nil)
+  }
+
+  func makeWire() -> Wire {
+    if let credential { return Wire(url: credential.address) }
+    if let bridge {
+      return Wire(transport: SSHRouteTransport(target: bridge.target, launcher: bridge.launcher))
+    }
+    return Wire(socket: socket)
+  }
+
+  /// Applies the owner's verdict on the engine id the engine claimed in `auth.challenge`.
+  func admit(claim params: JsonValue) throws {
+    try admit(engineId: params.decoded(AuthChallengeEvent.self).engineId)
+  }
+
+  /// A `hello` that an engine of another version refuses ends an `ssh` route with the reason
+  /// `version`, which waits for the person (contract 22, section 4.5): it would be refused again.
+  func routeFailure(_ error: Error) -> Error {
+    guard route == .ssh, case ClientFailure.remote(let kind, _, _) = error,
+      kind == ErrorKind.protocol_version_unsupported.rawValue
+    else { return error }
+    return ClientFailure.route(.version, kind: kind)
+  }
+
+  func admit(engineId: String) throws {
+    guard let gate = identityGate else { return }
+    switch gate(engineId) {
+    case .admitted: break
+    case .changed: throw ClientFailure.engine(.changed(engineId: engineId))
+    case .sameEngine: throw ClientFailure.engine(.sameEngine)
+    }
+  }
+
+  /// Whether the connection loop stops after `error` and waits for the person: every reason of a
+  /// route except a lost line, and an engine id that cannot be used.
+  func stopsRetrying(after error: Error) -> Bool {
+    guard let failure = error as? ClientFailure else { return false }
+    switch failure {
+    case .route(let reason, _) where reason.retriedByTimer: return false
+    case .route, .engine:
+      routeProblem = failure
+      return true
+    default: return false
+    }
+  }
+
+  /// "Try again": dials a route that stopped for a reason of its own, once.
+  public func retry() {
+    guard routeProblem != nil else { return }
+    routeProblem = nil
+    lifecycle?.cancel()
+    lifecycle = nil
+    start()
+  }
+
+  /// The client's system woke, or says that its network path changed (contract 22, section 8):
+  /// a route that is waiting is dialled at once, and one that is live is asked one cheap request
+  /// and ended, then dialled at once, when it does not answer.
+  public func systemWoke() { systemWoke(probe: ReconnectBackoff.liveProbe.deadline) }
+
+  func systemWoke(probe: Duration) {
+    guard lifecycle != nil, routeProblem == nil else { return }
+    guard connected else {
+      wakeRequested = true
+      return
+    }
+    let revision = connectionRevision
+    Task { [weak self] in
+      guard let self else { return }
+      do {
+        _ = try await self.request(
+          ReconnectBackoff.liveProbe.method, .object([:]), timeoutSeconds: probe.seconds,
+          lane: .priority)
+      } catch ClientFailure.requestTimeout {
+        // Only an answer that does not come ends the line; an error the engine sent is an answer.
+        guard self.connected, self.connectionRevision == revision else { return }
+        self.wakeRequested = true
+        self.wire?.close()
+      } catch {
+        // The engine answered, with an error or a lost line the connection loop already handles:
+        // the line is not silent, so there is nothing to end.
+      }
+    }
+  }
+
+  /// Waits `wait` before the next dial, in slices so that a wake ends it at once. `true` when it
+  /// was woken, which starts the waits over.
+  func rest(for wait: Duration) async throws -> Bool {
+    let slice = Duration.milliseconds(50)
+    var left = wait
+    while left > .zero {
+      if wakeRequested {
+        wakeRequested = false
+        return true
+      }
+      try await Task.sleep(for: min(slice, left))
+      left -= slice
+    }
+    return false
+  }
+}
+
+extension Duration {
+  fileprivate var seconds: Double {
+    Double(components.seconds) + Double(components.attoseconds) / 1e18
+  }
+}

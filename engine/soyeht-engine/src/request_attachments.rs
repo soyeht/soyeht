@@ -20,6 +20,8 @@ pub(crate) struct Attachments {
     pub(crate) prompt: Vec<PreparedAttachment>,
     pub(crate) writing_image: Option<WritingImageAttachment>,
     pub(crate) avatar_picture: Option<AvatarPicture>,
+    /// The bytes of the part a `move.part.put` came with.
+    pub(crate) move_part: Option<Vec<u8>>,
 }
 
 /// Commits the attachments of `method` and rewrites `params` so that the request's identity names
@@ -43,10 +45,14 @@ pub(crate) fn prepare(
                 core, connection, params,
             )?);
         }
+        method::MOVE_PART_PUT => {
+            attachments.move_part = Some(crate::moves::prepare_part(core, connection, params)?);
+        }
         _ => {}
     }
     if attachments.writing_image.is_none()
         && attachments.avatar_picture.is_none()
+        && attachments.move_part.is_none()
         && core.web_attachment_pending(connection)?
     {
         return Err(errors::invalid(

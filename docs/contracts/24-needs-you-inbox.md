@@ -50,8 +50,9 @@ one line:
 
 1. a pending request's title (a permission's, else a question's);
 2. for a working pane or an error: the pane's phrase, the engine's own words for what it is doing;
-3. the last non-empty line of the newest message of the agent, a reply and not a thought, a tool call
-   or the person's message;
+3. the last line of the newest message of the agent that says something, a reply and not a thought,
+   a tool call or the person's message, as a plain line: its Markdown markers are off
+   (`plain-line.json`, ADR 0087);
 4. the pane's phrase;
 5. the state's word.
 
@@ -66,9 +67,12 @@ workspace's place and then the pane's place, which is the order the person sees 
 - **Filters**: all, needs you (the `needs_you` rows), working (the `working` rows).
 - **Search**: the person types and the list keeps the rows that hold every word of the query, in any
   case, in the workspace's name, the pane's name or the line.
-- **Choosing**: the first row is chosen when the picker opens and when the list changes under the typed
-  query; the arrow keys move the choice; Enter jumps to the chosen row's pane, which means showing its
+- **Choosing**: the first row is chosen when the picker opens and when the typed query or the filter
+  changes (the client clears its choice then); a choice that is still listed stays when the rows
+  change otherwise; the arrow keys move the choice; Enter jumps to the chosen row's pane, which means showing its
   workspace and focusing the pane; Escape closes the picker.
+  How the filter is changed is the client's: the Mac cycles it with Tab, and the Windows and Linux picker,
+  whose text field gives Tab the meaning of Enter, changes it with a click on its chips.
 - **Badge**: the top bar shows the count of `needs_you` rows when it is not zero. It counts panes, not
   requests: the app bar's badge (contract 10) keeps counting the open requests.
 

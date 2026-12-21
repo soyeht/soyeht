@@ -61,6 +61,23 @@ private let refused: @MainActor (RequestMethod) throws -> JsonValue = { _ in
   #expect(client.problem == nil)
 }
 
+@MainActor @Test func aDraftBeatTheEngineRefusesWhileTheHarnessSwitchRunsRaisesNoAlert() async {
+  let asked = Asked()
+  let client = engine(asked) { _ in
+    throw ClientFailure.remote("pane_busy", "Harness switch is still pending")
+  }
+  client.setDraft("a", active: true)
+  await settle { client.quietFailures == 1 }
+  #expect(asked.methods == [.paneDraft])
+  #expect(client.quietFailures == 1)
+  #expect(client.problem == nil, "the switch went on; the beat is said again by the next one")
+  // Any other refusal of a beat stays out of the way of the person typing too.
+  let refusing = engine(Asked(), answer: refused)
+  refusing.setDraft("a", active: true)
+  await settle { refusing.quietFailures == 1 }
+  #expect(refusing.problem == nil)
+}
+
 @MainActor @Test func aReadTheFullLineRefusesRaisesNoAlertAndIsReadAgainWhenTheNextViewComes()
   async
 {

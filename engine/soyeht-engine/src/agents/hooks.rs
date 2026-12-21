@@ -1,4 +1,7 @@
-//! Session-scoped harness hooks for experiment ground-truth labels.
+//! Session-scoped harness hooks for experiment ground-truth labels. They go to the packaged
+//! Claude Code adapter by its Soyeht id and to a Claude Code in a terminal pane; the
+//! description of a workspace that its auto mode reads is `auto_mode`, which also reaches an
+//! adapter registered under another id.
 //!
 //! The capability closes the convenient accidental-write path. It is not a
 //! security boundary against another process running as the same OS user: the
@@ -61,13 +64,8 @@ pub(crate) fn claude_hook_parameters(
     if state.launch.id != CLAUDE_HARNESS_ID {
         return Ok(params);
     }
-    params["_meta"] = json!({
-        "claudeCode":{
-            "options":{
-                "settings":terminal_hook_settings(data_directory, &state.hook_binding)?
-            }
-        }
-    });
+    let settings = terminal_hook_settings(data_directory, &state.hook_binding)?;
+    params["_meta"] = json!({"claudeCode":{"options":{"settings":settings}}});
     Ok(params)
 }
 
@@ -75,18 +73,7 @@ pub(crate) fn terminal_hook_settings(
     data_directory: &Path,
     binding: &super::state::Binding,
 ) -> Result<Value> {
-    let executable = super::mcp::sibling_executable("soyeht")?;
-    let handler = json!({
-        "type":"command",
-        "command":path_text(&executable)?,
-        "args":[
-            "--data-dir",
-            path_text(data_directory)?,
-            "__experiment-hook",
-            binding.expose()
-        ],
-        "timeout":HOOK_TIMEOUT_SECONDS
-    });
+    let handler = hook_handler(data_directory, ["__experiment-hook", binding.expose()])?;
     let group = |handler: &Value| json!([{"hooks":[handler]}]);
     Ok(json!({
         "hooks":{
@@ -96,6 +83,104 @@ pub(crate) fn terminal_hook_settings(
             "PostToolUseFailure":group(&handler),
             "Stop":group(&handler)
         }
+    }))
+}
+
+/// The events of Claude Code's question dialog (contract 28, section 7): the one that shows it, and
+/// the ones after which it is over. They are the events the settings of a pane already hook.
+const DIALOG_EVENTS: [&str; 5] = [
+    "PermissionRequest",
+    "PostToolUse",
+    "PostToolUseFailure",
+    "Stop",
+    "UserPromptSubmit",
+];
+
+/// Adds to the hooks of a Claude Code in a terminal pane the one that says which session it is, at
+/// its start and when the person resumes or clears it (`pane.view.bind`, contract 28), and the same
+/// command on the events of its question dialog (`pane.view.ask`). The command speaks for the pane
+/// by the binding in its environment, so a harness in an agent pane, which has none, does not get
+/// it.
+pub(crate) fn add_view_hooks(settings: &mut Value, data_directory: &Path) -> Result<()> {
+    let handler = hook_handler(data_directory, ["__session-hook", CLAUDE_HARNESS_ID])?;
+    set_hook_event(
+        settings,
+        "SessionStart",
+        json!([{"hooks":[handler.clone()]}]),
+    )?;
+    for event in DIALOG_EVENTS {
+        // The group of the event holds the hook of the experiment already; this one runs beside it.
+        let group = settings
+            .get_mut("hooks")
+            .and_then(|hooks| hooks.get_mut(event))
+            .and_then(|groups| groups.get_mut(0))
+            .and_then(|first| first.get_mut("hooks"))
+            .and_then(Value::as_array_mut);
+        match group {
+            Some(group) => group.push(handler.clone()),
+            None => set_hook_event(settings, event, json!([{"hooks":[handler.clone()]}]))?,
+        }
+    }
+    Ok(())
+}
+
+/// Sets the hooks of `event` in `settings`, making the `hooks` object when there is none (or it
+/// is null). Settings
+/// that are not an object, or whose `hooks` is not one, are refused: indexing into them would
+/// panic.
+fn set_hook_event(settings: &mut Value, event: &str, groups: Value) -> Result<()> {
+    let entry = settings
+        .as_object_mut()
+        .ok_or_else(|| errors::internal("Hook settings are not an object"))?
+        .entry("hooks")
+        .or_insert(Value::Null);
+    if entry.is_null() {
+        *entry = json!({});
+    }
+    let hooks = entry
+        .as_object_mut()
+        .ok_or_else(|| errors::internal("Hook settings have hooks that are not an object"))?;
+    hooks.insert(event.to_owned(), groups);
+    Ok(())
+}
+
+/// The command line, as one text a harness's own shell runs, of the hook that says which session
+/// `harness` is: `soyeht --data-dir DIRECTORY __session-hook HARNESS`. A harness whose hooks take
+/// the command as one string (it has no argument list to give) uses this.
+pub(crate) fn session_hook_line(data_directory: &Path, harness: &str) -> Result<String> {
+    let executable = super::mcp::sibling_executable("soyeht")?;
+    let parts = [
+        path_text(&executable)?,
+        "--data-dir".to_owned(),
+        path_text(data_directory)?,
+        "__session-hook".to_owned(),
+        harness.to_owned(),
+    ];
+    Ok(parts
+        .iter()
+        .map(|part| quote(part))
+        .collect::<Vec<_>>()
+        .join(" "))
+}
+
+/// `text` as one word of a command line, for the shell a hook runs through: single quotes on a
+/// Unix system, double quotes on Windows.
+fn quote(text: &str) -> String {
+    if cfg!(windows) {
+        format!("\"{}\"", text.replace('"', "\\\""))
+    } else {
+        format!("'{}'", text.replace('\'', "'\\''"))
+    }
+}
+
+/// A command hook that runs `soyeht --data-dir DIRECTORY` with `command` after it.
+fn hook_handler(data_directory: &Path, command: [&str; 2]) -> Result<Value> {
+    let executable = super::mcp::sibling_executable("soyeht")?;
+    Ok(json!({
+        "type":"command",
+        "command":path_text(&executable)?,
+        "args":["--data-dir", path_text(data_directory)?, command[0], command[1]],
+        "timeout":HOOK_TIMEOUT_SECONDS
     }))
 }
 
@@ -218,11 +303,23 @@ impl Core {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use soyeht_protocol::HarnessLaunch;
 
-    fn state(id: &str) -> State {
+    #[test]
+    fn a_word_with_a_quote_in_it_stays_one_word_of_the_hook_line() {
+        let line = quote("it's here");
+        if cfg!(windows) {
+            assert_eq!(line, "\"it's here\"");
+        } else {
+            assert_eq!(line, "'it'\\''s here'");
+        }
+        let hook = session_hook_line(Path::new("/data dir"), "registry.x").unwrap();
+        assert!(hook.contains("/data dir") && hook.contains("__session-hook"));
+    }
+
+    pub(crate) fn state(id: &str) -> State {
         State::new(
             HarnessLaunch {
                 id: id.into(),
@@ -236,6 +333,37 @@ mod tests {
             None,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn the_view_hooks_go_beside_the_ones_settings_have_and_in_the_shape_it_has_none() {
+        let own = json!({"type":"command","command":"/own"});
+        // Whatever the settings hold of an event (nothing, no list, an empty list, a group with no
+        // hooks, a list of hooks) is joined or replaced, never indexed into and never a panic.
+        for (held, hooks) in [
+            (json!({}), 1),
+            (json!({"hooks":null}), 1),
+            (json!({"hooks":{"PermissionRequest":null}}), 1),
+            (json!({"hooks":{"PermissionRequest":[]}}), 1),
+            (json!({"hooks":{"PermissionRequest":[{}]}}), 1),
+            (
+                json!({"hooks":{"PermissionRequest":[{"hooks":[own.clone()]}]}}),
+                2,
+            ),
+        ] {
+            let mut settings = held;
+            add_view_hooks(&mut settings, Path::new("/data")).unwrap();
+            let group = &settings["hooks"]["PermissionRequest"][0]["hooks"];
+            assert_eq!(group.as_array().map(Vec::len), Some(hooks), "{settings}");
+            assert!(settings["hooks"]["SessionStart"][0]["hooks"][0]["args"].is_array());
+        }
+    }
+
+    #[test]
+    fn view_hooks_are_refused_for_settings_they_cannot_be_put_in_not_panicked_at() {
+        for mut settings in [json!(5), json!([]), json!({"hooks":5}), json!({"hooks":[]})] {
+            assert!(add_view_hooks(&mut settings, Path::new("/data")).is_err());
+        }
     }
 
     #[test]

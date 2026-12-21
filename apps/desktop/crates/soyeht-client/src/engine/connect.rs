@@ -156,7 +156,7 @@ fn serve(
     shared: &Shared,
     host: Option<Arc<Host>>,
 ) -> (Error, Option<Held>) {
-    let session = match Session::open(link, events.clone(), host) {
+    let session = match Session::open(link, events.clone(), host, Arc::clone(&shared.moves)) {
         Ok(session) => session,
         Err(error) => return (error, None),
     };
@@ -174,6 +174,7 @@ fn serve(
     };
     let started = handshake.and_then(|snapshot| {
         shared.set(Some(Arc::clone(&session.rpc)));
+        shared.set_capabilities(snapshot.capabilities.clone());
         let since = snapshot.cursor;
         shared.asks_for_code.store(
             crate::snapshot::offers(&snapshot.capabilities, EngineCapability::PairingCode),
@@ -186,6 +187,12 @@ fn serve(
         events
             .send_blocking(Event::Connected(snapshot))
             .map_err(|_| Error::Disconnected)?;
+        // A remote engine says what its machine is called, for the list of machines.
+        if let Some(machine) = session.machine().filter(|_| !target.is_local()) {
+            events
+                .send_blocking(Event::Machine(machine))
+                .map_err(|_| Error::Disconnected)?;
+        }
         session.subscribe_events(since)
     });
     match started {

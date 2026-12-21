@@ -53,6 +53,8 @@ impl State {
             // Loading a pane's transcript loads its queue with it, as on the Mac.
             EventName::PaneQueued => {
                 let event = serde_json::from_value::<PaneQueuedEvent>(params)?;
+                self.message_flows
+                    .note(&event, crate::timestamp::now(), std::time::Instant::now());
                 if self.agents.contains_key(&event.pane_id) {
                     vec![self.load_transcript(&event.pane_id)]
                 } else {

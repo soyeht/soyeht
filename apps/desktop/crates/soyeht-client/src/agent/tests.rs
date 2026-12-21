@@ -387,3 +387,19 @@ fn a_reload_that_fails_is_made_again_the_next_time_the_pane_is_shown() {
     state.select_workspace("b");
     assert_eq!(state.refill_transcript("q"), None, "the page cleared it");
 }
+
+#[test]
+fn the_menu_knows_which_modes_approve_every_action_without_asking() {
+    let mut pane = agent_pane("idle");
+    let agent = pane.agent.as_mut().unwrap();
+    let mode = agent.options.iter_mut().find(|o| o.id == "mode").unwrap();
+    mode.options = serde_json::from_value(json!([
+        {"value": "manual", "name": "Manual"},
+        {"value": "bypass", "name": "Bypass", "kind": "full_access"}
+    ]))
+    .unwrap();
+    let controls = Controls::new(&pane, None, None, false, true).unwrap();
+    let menu = controls.permission.unwrap();
+    assert_eq!(menu.full_access, ["bypass"]);
+    assert!(controls.model.unwrap().full_access.is_empty());
+}

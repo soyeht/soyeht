@@ -127,13 +127,14 @@ public enum NeedsYouPolicy {
     return clipped(chosen ?? state.label)
   }
 
-  /// The last non-empty line of the newest reply of the agent.
+  /// The last line of the newest reply of the agent that says something, as plain text: a reply is
+  /// Markdown, and the row is a line of it, not its asterisks (`contracts/vectors/plain-line.json`).
   static func lastReplyLine(_ messages: [TranscriptMessage]) -> String? {
     for message in messages.reversed() where message.role == .assistant && message.kind == .message
     {
-      let line = message.text.split(whereSeparator: \.isNewline)
-        .map { $0.trimmingCharacters(in: .whitespaces) }
-        .last { !$0.isEmpty }
+      let line = message.text.split(whereSeparator: \.isNewline).reversed()
+        .map { MarkdownReply.plainLine(String($0)) }
+        .first { !$0.isEmpty }
       if let line { return line }
     }
     return nil
@@ -170,6 +171,15 @@ public enum NeedsYouPolicy {
       let text = "\(row.workspaceName) \(row.paneName) \(row.summary)".lowercased()
       return words.allSatisfy { text.contains($0) }
     }
+  }
+
+  /// The row the picker has chosen after `step` rows down (negative: up), stopping at both ends: the
+  /// current one when it is listed, else the first. The client clears `current` when the query or
+  /// the filter changes, so the first row is chosen then (section 4).
+  public static func choice(in ids: [String], from current: String?, step: Int) -> String? {
+    guard !ids.isEmpty else { return nil }
+    let at = current.flatMap { ids.firstIndex(of: $0) } ?? 0
+    return ids[min(max(at + step, 0), ids.count - 1)]
   }
 
   public static func needsYouCount(_ rows: [NeedsYouRow]) -> Int {
