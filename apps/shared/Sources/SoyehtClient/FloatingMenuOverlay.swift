@@ -32,7 +32,11 @@ public enum FloatingMenuDismissal {
 
     public var body: some View {
       FloatingMenu(choices: choices)
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
+        .onGeometryChange(for: CGRect.self) {
+          $0.frame(in: .global)
+        } action: {
+          frame = $0
+        }
         .onAppear(perform: start)
         .onDisappear(perform: stop)
     }

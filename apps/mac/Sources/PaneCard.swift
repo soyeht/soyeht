@@ -96,21 +96,20 @@ struct PaneCard: View {
     .experimentCaptureDialogs(capture, pane: pane, client: client)
     .overlay(alignment: .topTrailing) {
       if showingAutomation {
-        PaneAutomationPanel(client: client, pane: pane) { showingAutomation = false }
-          .offset(x: -6, y: 38)
-          .transition(.scale(scale: 0.98, anchor: .topTrailing).combined(with: .opacity))
-          .zIndex(20)
-      }
-    }
-    .overlay(alignment: .topTrailing) {
-      if let choices = actionsMenu {
-        FloatingMenuOverlay(choices: choices) { actionsMenu = nil }
-          .offset(x: -6, y: 38)
-          .transition(.scale(scale: 0.98, anchor: .topTrailing).combined(with: .opacity))
-          .zIndex(20)
+        cardPanel { PaneAutomationPanel(client: client, pane: pane) { showingAutomation = false } }
+      } else if let choices = actionsMenu {
+        cardPanel { FloatingMenuOverlay(choices: choices) { actionsMenu = nil } }
       }
     }
     .zIndex(showingAutomation || actionsMenu != nil ? 20 : 0)
+  }
+
+  /// A panel a header control opens, over the card and inside it, under the header's trailing edge.
+  @ViewBuilder private func cardPanel<Panel: View>(@ViewBuilder _ panel: () -> Panel) -> some View {
+    panel()
+      .offset(x: -6, y: 38)
+      .transition(.scale(scale: 0.98, anchor: .topTrailing).combined(with: .opacity))
+      .zIndex(20)
   }
 
   private var dragConfiguration: PaneHeaderDragConfiguration? {
