@@ -97,6 +97,14 @@ impl Core {
             self.panes
                 .insert(stored.pane.pane_id.clone(), RunningPane { stored, screen });
         }
+        // The logs of harness processes whose panes are gone are not kept.
+        crate::terminal_harness::sweep_logs(
+            directory,
+            self.terminal_harnesses
+                .iter()
+                .filter(|(id, _)| self.panes.get(*id).is_some_and(|pane| !pane.stored.closed))
+                .filter_map(|(_, session)| session.conversation_log()),
+        );
         Ok(())
     }
 }

@@ -9,6 +9,9 @@
 //! - [`Harness`] is one harness's descriptor: where it keeps its records, how a session id finds
 //!   one, and the [`Decoder`] of its lines. A new harness is one file in `harness/` and one line in
 //!   [`HARNESSES`]; its fixtures go in `tests/fixtures/<slug>/` (see `tests/fixtures.rs`).
+//! - [`Served`] is a harness that keeps its conversation in a server, not in a file (OpenCode): a
+//!   [`Listing`] reads its newest messages through a command of its own program, behind the same
+//!   [`Source`] as a [`Tail`] and giving the same [`Draft`]s.
 //! - [`Tail`] reads the new lines of one record, a bounded step at a time, and tolerates what it
 //!   does not understand: an unknown kind of line, a line that is not JSON, a line that is too
 //!   long. They are counted, never an error.
@@ -17,12 +20,14 @@
 
 mod draft;
 mod harness;
+mod listing;
 mod locate;
 mod tail;
 mod view;
 
 pub use draft::{Decoder, Draft, PermissionChoice};
-pub use harness::{HARNESSES, Harness, harness};
+pub use harness::{Answer, Dialog, HARNESSES, Harness, SERVED, Served, harness, served};
+pub use listing::Listing;
 pub use locate::is_session_id;
-pub use tail::{Step, Tail};
-pub use view::{Page, View};
+pub use tail::{Source, Step, Tail};
+pub use view::{Page, View, summary_cut};

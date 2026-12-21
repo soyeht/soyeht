@@ -113,6 +113,7 @@ export interface Pane {
   "writingSection"?: WritingSection;
   "terminalHarness"?: TerminalHarness;
   "move"?: PaneMove;
+  "sizedBy"?: PaneSizedBy;
 }
 
 export interface Device {
@@ -631,6 +632,39 @@ export interface PaneViewReadParams {
   "afterSeq"?: Decimal;
   "epoch"?: string;
   "limit"?: number;
+}
+
+export interface PaneViewBindParams {
+  "harness": string;
+  "sessionId": string;
+  "transcriptPath"?: string;
+}
+
+export interface PaneViewBindResult {
+  "paneId": Id;
+  "harness": string;
+}
+
+export type PaneViewAskEvent = "asked" | "settled";
+
+export interface PaneViewAskParams {
+  "harness": string;
+  "event": PaneViewAskEvent;
+  "tool"?: string;
+  "summary"?: string;
+  "truncated"?: boolean;
+}
+
+export interface PaneViewAskResult {
+  "paneId": Id;
+  "shown": boolean;
+}
+
+export interface PaneViewAnswerParams {
+  "paneId": Id;
+  "itemId": Id;
+  "optionId": string;
+  "idempotencyKey": Id;
 }
 
 export interface PaneViewPage {
@@ -4138,6 +4172,37 @@ export interface MoveInfo {
   "manifest"?: MoveManifest;
 }
 
+export interface PaneSizedBy {
+  "deviceId": Id;
+  "name": string;
+  "since": string;
+  "cols": number;
+  "rows": number;
+}
+
+export interface PaneSizeClaimParams {
+  "paneId": Id;
+  "cols": number;
+  "rows": number;
+  "idempotencyKey": Id;
+}
+
+export interface PaneSizeClaimResult {
+  "cols": number;
+  "rows": number;
+  "sizedBy": PaneSizedBy;
+}
+
+export interface PaneSizeReleaseParams {
+  "paneId": Id;
+  "idempotencyKey": Id;
+}
+
+export interface PaneSizeReleaseResult {
+  "cols": number;
+  "rows": number;
+}
+
 export interface PaneMove {
   "moveId": Id;
   "state": MoveState;
@@ -4321,6 +4386,8 @@ export interface Methods {
   "pane.close": { params: PaneCloseParams; result: PaneCloseResult };
   "pane.focus": { params: PaneFocusParams; result: PaneFocusResult };
   "pane.rename": { params: PaneRenameParams; result: PaneRenameResult };
+  "pane.size.claim": { params: PaneSizeClaimParams; result: PaneSizeClaimResult };
+  "pane.size.release": { params: PaneSizeReleaseParams; result: PaneSizeReleaseResult };
   "pane.resize": { params: PaneResizeParams; result: PaneResizeResult };
   "pane.input": { params: PaneInputParams; result: PaneInputResult };
   "pane.stream.subscribe": { params: PaneStreamSubscribeParams; result: StreamInfo };
@@ -4347,6 +4414,9 @@ export interface Methods {
   "power.status": { params: PowerStatusParams; result: PowerStatus };
   "pane.prompt": { params: PanePromptParams; result: PanePromptResult };
   "pane.view.read": { params: PaneViewReadParams; result: PaneViewPage };
+  "pane.view.bind": { params: PaneViewBindParams; result: PaneViewBindResult };
+  "pane.view.ask": { params: PaneViewAskParams; result: PaneViewAskResult };
+  "pane.view.answer": { params: PaneViewAnswerParams; result: PaneInputResult };
   "agent.list": { params: AgentListParams; result: AgentListResult };
   "agent.message": { params: AgentMessageParams; result: AgentMessageResult };
   "agent.report_problem": { params: AgentReportProblemParams; result: AgentReportProblemResult };

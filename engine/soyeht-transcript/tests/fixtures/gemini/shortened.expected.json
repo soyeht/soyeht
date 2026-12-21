@@ -1,0 +1,59 @@
+{
+  "ignored": 0,
+  "items": [
+    {
+      "at": "2026-12-03T10:00:01.000Z",
+      "kind": "user_message",
+      "localId": "u1",
+      "order": "1",
+      "seq": "11",
+      "text": "First question."
+    },
+    {
+      "at": "2026-12-03T10:00:02.000Z",
+      "kind": "assistant_text",
+      "localId": "g1",
+      "order": "2",
+      "seq": "12",
+      "text": "First answer."
+    },
+    {
+      "at": "2026-12-03T10:00:02.000Z",
+      "kind": "tool_call",
+      "localId": "call_1",
+      "order": "3",
+      "seq": "14",
+      "tool": {
+        "kind": "read_file",
+        "locations": [],
+        "status": "completed",
+        "title": "read_file /tmp/a.txt",
+        "toolCallId": "call_1"
+      }
+    },
+    {
+      "at": "2026-12-03T10:00:06.000Z",
+      "kind": "user_message",
+      "localId": "u3",
+      "order": "15",
+      "seq": "15",
+      "text": "Third question."
+    },
+    {
+      "at": "2026-12-03T10:00:07.000Z",
+      "kind": "assistant_text",
+      "localId": "g3",
+      "order": "16",
+      "seq": "16",
+      "text": "Third answer."
+    },
+    {
+      "at": "2026-12-03T10:00:08.000Z",
+      "kind": "user_message",
+      "localId": "u4",
+      "order": "17",
+      "seq": "17",
+      "text": "Fourth question."
+    }
+  ]
+}

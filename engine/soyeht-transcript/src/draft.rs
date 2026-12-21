@@ -47,6 +47,9 @@ pub enum Draft {
         call_id: String,
         name: String,
         summary: String,
+        /// The line that says what the tool does was cut before it reached the view: the question
+        /// offers no answer.
+        truncated: bool,
         choices: Vec<PermissionChoice>,
     },
     /// The conversation was rewound: every item after the one with id `after` is gone (`None`: all
@@ -60,6 +63,21 @@ pub enum Draft {
         at: Option<String>,
         reason: TurnStopReason,
     },
+}
+
+impl Draft {
+    /// The id of the view item this draft makes or changes; none for a draft that only ends a
+    /// call or rewinds.
+    pub fn item_id(&self) -> Option<&str> {
+        match self {
+            Self::User { id, .. }
+            | Self::Assistant { id, .. }
+            | Self::Tool { id, .. }
+            | Self::Permission { id, .. }
+            | Self::TurnEnd { id, .. } => Some(id),
+            Self::ToolResult { .. } | Self::Truncate { .. } => None,
+        }
+    }
 }
 
 /// Reads the lines of one harness's record, in order. It may keep what it needs between lines (a

@@ -2811,6 +2811,94 @@
     }
   },
   {"name": "PaneViewReadParams", "type": "PaneViewReadParams", "value": {"paneId": "pane-1"}},
+  {"name": "PaneSizedBy", "type": "PaneSizedBy", "value": {"deviceId": "device-1", "name": "Phone", "since": "2026-12-20T10:00:00Z", "cols": 120, "rows": 40}},
+  {"name": "PaneSizeClaimParams", "type": "PaneSizeClaimParams", "value": {"paneId": "pane-1", "cols": 48, "rows": 30, "idempotencyKey": "key-1"}},
+  {"name": "PaneSizeClaimResult", "type": "PaneSizeClaimResult", "value": {"cols": 48, "rows": 30, "sizedBy": {"deviceId": "device-1", "name": "Phone", "since": "2026-12-20T10:00:00Z", "cols": 120, "rows": 40}}},
+  {"name": "PaneSizeReleaseParams", "type": "PaneSizeReleaseParams", "value": {"paneId": "pane-1", "idempotencyKey": "key-2"}},
+  {"name": "PaneSizeReleaseResult", "type": "PaneSizeReleaseResult", "value": {"cols": 120, "rows": 40}},
+  {
+    "name": "request:pane.size.claim",
+    "type": "RequestEnvelope",
+    "value": {"jsonrpc": "2.0", "id": "request-1", "method": "pane.size.claim", "params": {"paneId": "pane-1", "cols": 48, "rows": 30, "idempotencyKey": "key-1"}}
+  },
+  {
+    "name": "response:pane.size.claim",
+    "type": "SuccessEnvelope",
+    "value": {"jsonrpc": "2.0", "id": "request-1", "result": {"cols": 48, "rows": 30, "sizedBy": {"deviceId": "device-1", "name": "Phone", "since": "2026-12-20T10:00:00Z", "cols": 120, "rows": 40}}}
+  },
+  {
+    "name": "request:pane.size.release",
+    "type": "RequestEnvelope",
+    "value": {"jsonrpc": "2.0", "id": "request-1", "method": "pane.size.release", "params": {"paneId": "pane-1", "idempotencyKey": "key-2"}}
+  },
+  {
+    "name": "response:pane.size.release",
+    "type": "SuccessEnvelope",
+    "value": {"jsonrpc": "2.0", "id": "request-1", "result": {"cols": 120, "rows": 40}}
+  },
+  {
+    "name": "request:pane.view.bind",
+    "type": "RequestEnvelope",
+    "value": {
+      "jsonrpc": "2.0",
+      "id": "request-1",
+      "method": "pane.view.bind",
+      "params": {"harness": "registry.codex-acp", "sessionId": "0190aaaa-bbbb-cccc-dddd-111111111111", "transcriptPath": "/home/user/.codex/sessions/2026/12/20/rollout-2026-12-20T10-00-00-0190aaaa-bbbb-cccc-dddd-111111111111.jsonl"}
+    }
+  },
+  {
+    "name": "response:pane.view.bind",
+    "type": "SuccessEnvelope",
+    "value": {
+      "jsonrpc": "2.0",
+      "id": "request-1",
+      "result": {"paneId": "pane-1", "harness": "registry.codex-acp"}
+    }
+  },
+  {
+    "name": "request:pane.view.ask",
+    "type": "RequestEnvelope",
+    "value": {
+      "jsonrpc": "2.0",
+      "id": "request-1",
+      "method": "pane.view.ask",
+      "params": {"harness": "registry.claude-acp", "event": "asked", "tool": "Bash", "summary": "touch ./probe-file"}
+    }
+  },
+  {
+    "name": "response:pane.view.ask",
+    "type": "SuccessEnvelope",
+    "value": {
+      "jsonrpc": "2.0",
+      "id": "request-1",
+      "result": {"paneId": "pane-1", "shown": true}
+    }
+  },
+  {
+    "name": "request:pane.view.answer",
+    "type": "RequestEnvelope",
+    "value": {
+      "jsonrpc": "2.0",
+      "id": "request-1",
+      "method": "pane.view.answer",
+      "params": {"paneId": "pane-1", "itemId": "ask-1", "optionId": "1", "idempotencyKey": "answer-1"}
+    }
+  },
+  {
+    "name": "response:pane.view.answer",
+    "type": "SuccessEnvelope",
+    "value": {
+      "jsonrpc": "2.0",
+      "id": "request-1",
+      "result": {"acceptedBytes": 1}
+    }
+  },
+  {"name": "PaneViewAskParams", "type": "PaneViewAskParams", "value": {"harness": "registry.codex-acp", "event": "settled"}},
+  {"name": "PaneViewAskResult", "type": "PaneViewAskResult", "value": {"paneId": "pane-1", "shown": false}},
+  {"name": "PaneViewAskEvent", "type": "PaneViewAskEvent", "value": "asked"},
+  {"name": "PaneViewAnswerParams", "type": "PaneViewAnswerParams", "value": {"paneId": "pane-1", "itemId": "ask-1", "optionId": "\u001b", "idempotencyKey": "answer-2"}},
+  {"name": "PaneViewBindResult", "type": "PaneViewBindResult", "value": {"paneId": "pane-1", "harness": "registry.claude-acp"}},
+  {"name": "PaneViewBindParams", "type": "PaneViewBindParams", "value": {"harness": "registry.claude-acp", "sessionId": "s-1"}},
   {"name": "RenderedViewState", "type": "RenderedViewState", "value": "pending"},
   {"name": "RenderedItemKind", "type": "RenderedItemKind", "value": "turn_end"},
   {

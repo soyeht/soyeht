@@ -81,22 +81,31 @@ fn a_result_for_a_call_the_view_does_not_hold_changes_nothing() {
     assert!(view.page(None, None).items.is_empty());
 }
 
+/// A question about `call_id` that offers `choices`.
+fn question(call_id: &str, choices: Vec<PermissionChoice>) -> Draft {
+    Draft::Permission {
+        id: "q".into(),
+        at: None,
+        call_id: call_id.into(),
+        name: "Bash".into(),
+        summary: "rm x".into(),
+        truncated: false,
+        choices,
+    }
+}
+
 #[test]
 fn a_question_is_answered_when_its_call_ends() {
     let mut view = View::default();
     view.apply(
-        vec![Draft::Permission {
-            id: "q".into(),
-            at: None,
-            call_id: "t".into(),
-            name: "Bash".into(),
-            summary: "rm x".into(),
-            choices: vec![PermissionChoice {
+        vec![question(
+            "t",
+            vec![PermissionChoice {
                 keys: "1".into(),
                 label: "Yes".into(),
                 kind: PermissionOptionKind::AllowOnce,
             }],
-        }],
+        )],
         0,
         false,
         false,
@@ -119,6 +128,41 @@ fn a_question_is_answered_when_its_call_ends() {
     );
     let answered = view.page(None, None);
     assert_eq!(answered.items[0].options.as_ref().map(Vec::len), Some(0));
+}
+
+#[test]
+fn a_question_whose_line_was_cut_has_no_answers_and_says_so() {
+    let choice = PermissionChoice {
+        keys: "1".into(),
+        label: "Yes".into(),
+        kind: PermissionOptionKind::AllowOnce,
+    };
+    let mut view = View::default();
+    let mut cut = question("t", vec![choice]);
+    if let Draft::Permission { truncated, .. } = &mut cut {
+        *truncated = true;
+    }
+    view.apply(vec![cut], 0, false, false);
+    let item = &view.page(None, None).items[0];
+    assert_eq!(item.options.as_ref().map(Vec::len), Some(0));
+    assert_eq!(item.truncated, Some(true));
+    // The line the view shows is one line of blanks collapsed, and it says when it is shorter.
+    assert!(!summary_cut(&format!("a{}b", " ".repeat(500))));
+    assert!(summary_cut(&"x".repeat(201)));
+    assert!(!summary_cut(&"x".repeat(200)));
+    // A line that is not one plain line is not what a person reads.
+    for hidden in [
+        "a\nb",
+        "a\rb",
+        "a\u{1b}b",
+        "a\u{202e}b",
+        "a\u{200b}b",
+        "a\u{2028}b",
+        "a\u{a0}b",
+    ] {
+        assert!(summary_cut(hidden), "{hidden:?}");
+    }
+    assert!(!summary_cut("echo 'héllo wörld'\t| wc"));
 }
 
 #[test]
@@ -329,4 +373,47 @@ fn what_a_record_names_is_cut_to_what_the_wire_allows() {
         tool.map(|tool| tool.status.clone()),
         Some(soyeht_protocol::ToolStatus::Completed)
     );
+}
+
+#[test]
+fn a_reset_forgets_that_the_old_record_had_history_before_it() {
+    let mut view = View::default();
+    view.apply(vec![user("a", "1")], 0, false, true);
+    assert!(view.page(None, None).earlier);
+    view.apply(vec![user("b", "2")], 0, true, false);
+    assert!(!view.page(None, None).earlier);
+    // A reset that finds the new record cut says so.
+    view.apply(vec![user("c", "3")], 0, true, true);
+    assert!(view.page(None, None).earlier);
+}
+
+#[test]
+fn the_answers_of_a_question_are_bounded_and_none_is_cut() {
+    let choice = |keys: &str, label: &str| PermissionChoice {
+        keys: keys.into(),
+        label: label.into(),
+        kind: PermissionOptionKind::AllowOnce,
+    };
+    let mut choices = vec![
+        choice("1", &"n".repeat(500)),
+        // Keys too long for the wire are dropped whole, not shortened to something else.
+        choice(&"1".repeat(RENDERED_VIEW_CHOICE_KEYS_BYTES + 1), "long"),
+        choice("", "empty"),
+    ];
+    choices.extend((0..20).map(|index| choice(&index.to_string(), "more")));
+    let mut view = View::default();
+    view.apply(vec![question("t", choices)], 0, false, false);
+    let page = view.page(None, None);
+    let options = page.items[0].options.clone().unwrap_or_default();
+    assert_eq!(options.len(), RENDERED_VIEW_CHOICES);
+    assert_eq!(options[0].option_id, "1");
+    assert_eq!(
+        options[0].name.chars().count(),
+        RENDERED_VIEW_CHOICE_LABEL_CHARS
+    );
+    assert!(options.iter().all(
+        |option| option.option_id.len() <= RENDERED_VIEW_CHOICE_KEYS_BYTES
+            && !option.option_id.is_empty()
+    ));
+    assert!(view.holds_item("q") && !view.holds_item("other"));
 }

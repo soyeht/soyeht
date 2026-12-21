@@ -3,9 +3,23 @@
 
 use super::*;
 
-const SESSION: &str = "0190aaaa-bbbb-cccc-dddd-eeeeffff0001";
+pub(super) const SESSION: &str = "0190aaaa-bbbb-cccc-dddd-eeeeffff0001";
 
-fn line(id: &str, role: &str, text: &str) -> String {
+/// The folder the engine looks for records in, in place of the person's home, and the record of
+/// `SESSION` in it (its folder made).
+pub(super) fn record_in_home(rig: &Rig) -> (PathBuf, PathBuf) {
+    let home = rig.path.join("record-home");
+    fs::write(
+        rig.path.join("test-record-home"),
+        home.to_string_lossy().as_bytes(),
+    )
+    .unwrap();
+    let record = home.join(format!(".claude/projects/-work/{SESSION}.jsonl"));
+    fs::create_dir_all(record.parent().unwrap()).unwrap();
+    (home, record)
+}
+
+pub(super) fn line(id: &str, role: &str, text: &str) -> String {
     format!(
         "{{\"type\":\"{role}\",\"uuid\":\"{id}\",\"message\":{{\"role\":\"{role}\",\"content\":\"{text}\"}}}}\n"
     )
@@ -37,14 +51,7 @@ fn a_terminal_harness_is_read_from_the_record_its_session_id_names() {
     rig.kill_engine();
     rig.install_terminal_harness_session(&pane, &terminal, &"c".repeat(64));
     rig.set_record_session(&pane, SESSION);
-    let home = rig.path.join("record-home");
-    fs::write(
-        rig.path.join("test-record-home"),
-        home.to_string_lossy().as_bytes(),
-    )
-    .unwrap();
-    let record = home.join(format!(".claude/projects/-work/{SESSION}.jsonl"));
-    fs::create_dir_all(record.parent().unwrap()).unwrap();
+    let (home, record) = record_in_home(&rig);
     // Another session's record, newer than ours, is not ours.
     fs::write(
         home.join(".claude/projects/-work/other.jsonl"),
@@ -83,4 +90,67 @@ fn a_terminal_harness_is_read_from_the_record_its_session_id_names() {
         );
         page["items"][0]["text"] == "again"
     });
+}
+
+#[cfg(unix)]
+#[test]
+fn a_harness_the_person_started_tells_its_session_through_the_command_in_its_pane() {
+    use super::terminal_sender::{create_terminal, pane_binding, stderr};
+    let rig = Rig::new();
+    let mut client = rig.client();
+    let workspace = create_workspace(&mut client, "Bind", &rig.path, "bind-workspace");
+    let pane = create_terminal(&mut client, &workspace, "bind-pane");
+    let binding = pane_binding(&rig, &mut client, &pane, "binding.txt");
+    // A shell the person started a harness in: Soyeht chose no session for it.
+    assert_eq!(
+        client.call("pane.view.read", json!({"paneId":pane}))["state"],
+        "unbound"
+    );
+
+    let (_, record) = record_in_home(&rig);
+    fs::write(&record, line("u1", "user", "hello")).unwrap();
+
+    // The hook's payload, as the harness gives it: the session and the path of its record.
+    let payload = json!({
+        "hook_event_name": "SessionStart",
+        "session_id": SESSION,
+        "transcript_path": soyeht_platform::fs::canonicalize(&record).unwrap(),
+    });
+    // The hook command takes the payload on standard input, as the hook Soyeht installs does.
+    let said = hook(&rig, Some(&binding), &payload);
+    assert!(said.status.success(), "{}", stderr(&said));
+    assert_eq!(stdout_json(&said), json!({}));
+
+    wait_until("the record of the session it told was not read", || {
+        let page = client.call("pane.view.read", json!({"paneId":pane}));
+        page["state"] == "live" && page["items"][0]["text"] == "hello"
+    });
+    // Where there is no usable binding the command ends quietly, so the harness shows no hook
+    // error: outside a pane, and with a binding of a process that is not the pane's any more.
+    for binding in [None, Some("not-a-binding")] {
+        let quiet = hook(&rig, binding, &payload);
+        assert!(quiet.status.success(), "{}", stderr(&quiet));
+        assert_eq!(stdout_json(&quiet), json!({}));
+        // What it says of it is one log line, not an error report.
+        let said = stderr(&quiet);
+        assert!(said.contains("cli.session_hook_ended"), "{said}");
+        assert!(!said.contains("\"error\""), "{said}");
+    }
+}
+
+/// Runs `soyeht __session-hook` with `payload` on its standard input (a file the command reads).
+#[cfg(unix)]
+fn hook(rig: &Rig, binding: Option<&str>, payload: &Value) -> std::process::Output {
+    use super::terminal_sender::soyeht_command;
+    let input = rig.path.join("hook-payload.json");
+    std::fs::write(&input, payload.to_string()).unwrap();
+    soyeht_command(rig, binding, &["__session-hook", "registry.claude-acp"])
+        .stdin(std::fs::File::open(&input).unwrap())
+        .output()
+        .unwrap()
+}
+
+#[cfg(unix)]
+fn stdout_json(output: &std::process::Output) -> Value {
+    serde_json::from_slice(&output.stdout).unwrap()
 }

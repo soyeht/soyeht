@@ -6,12 +6,14 @@ use crate::{
     hooks::Hooks, outbox, supervisor_link::tests::Manual, terminal_harness::TerminalHarnessSession,
     test_panes::insert_terminal_pane,
 };
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::json;
-use soyeht_protocol::frame::Frame;
 use std::{
     io::Write,
     sync::{Arc, atomic::AtomicI64},
 };
+
+mod prompt;
 
 const SESSION: &str = "0190aaaa-bbbb-cccc-dddd-eeeeffff0001";
 
@@ -142,35 +144,44 @@ impl Rig {
     }
 
     fn call(&mut self, method: &str, params: Value) -> Result<Value> {
+        let connection = self.connection.clone();
+        self.call_as(&connection, method, params)
+    }
+
+    fn call_as(&mut self, connection: &str, method: &str, params: Value) -> Result<Value> {
         let request = json!({"jsonrpc":"2.0","id":2,"method":method,"params":params});
-        match self.core.dispatch_inline(&self.connection, request)? {
+        match self.core.dispatch_inline(connection, request)? {
             Outcome::Reply(value) => Ok(value),
             _ => panic!("{method} did not reply with a value"),
         }
     }
 
-    /// The names of the notifications the connection was sent since the last call.
+    /// A connection of the process the pane runs: it presents the pane's binding (ADR 0165), as a
+    /// hook a harness in the pane runs does.
+    fn pane_connection(&mut self) -> String {
+        let binding = crate::pane_binding::binding_of(
+            &self.core.engine_key,
+            &self.core.panes[&self.pane].stored,
+        );
+        let (sender, _receiver) = outbox::channel();
+        let connection = self.core.connect(true, true, sender).unwrap();
+        let hello = json!({"jsonrpc":"2.0","id":1,"method":"hello","params":{
+            "client":"hook","clientVersion":"1","protocolVersion":1,"binding":binding}});
+        self.core.dispatch(&connection, hello).unwrap();
+        connection
+    }
+
+    fn bind(&mut self, connection: &str, harness: &str, session: &str) -> Result<Value> {
+        self.call_as(
+            connection,
+            "pane.view.bind",
+            json!({"harness": harness, "sessionId": session}),
+        )
+    }
+
+    /// The notifications the connection was sent since the last call.
     fn notifications(&mut self) -> Vec<(String, Value)> {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_time()
-            .build()
-            .unwrap();
-        let mut found = Vec::new();
-        loop {
-            let next = runtime.block_on(async {
-                tokio::time::timeout(Duration::from_millis(20), self.receiver.next()).await
-            });
-            let Ok(Ok(Some(packet))) = next else {
-                return found;
-            };
-            if let Frame::Json(bytes) = packet.frame {
-                let message: Value = serde_json::from_slice(&bytes).unwrap();
-                found.push((
-                    message["method"].as_str().unwrap_or("").to_owned(),
-                    message["params"].clone(),
-                ));
-            }
-        }
+        crate::test_panes::notifications(&mut self.receiver)
     }
 
     fn changes(&mut self) -> Vec<Value> {
@@ -344,6 +355,144 @@ fn a_client_whose_view_the_engine_no_longer_holds_is_told_to_take_the_page_whole
     assert_eq!(current["items"], json!([]));
 }
 
+const OTHER: &str = "0190aaaa-bbbb-cccc-dddd-eeeeffff0002";
+
+#[test]
+fn a_harness_that_says_its_session_binds_a_pane_nothing_else_bound() {
+    let mut rig = Rig::new(false);
+    assert_eq!(rig.read(None).unwrap()["state"], "unbound");
+    let hook = rig.pane_connection();
+    let told = rig.bind(&hook, "registry.claude-acp", SESSION).unwrap();
+    assert_eq!(told["paneId"], rig.pane);
+    assert_eq!(told["harness"], "registry.claude-acp");
+    // The clients that watch are told the pane has a record to look for.
+    assert_eq!(
+        rig.changes(),
+        vec![json!({"paneId": rig.pane, "state": "pending", "lastSeq": "0"})]
+    );
+    assert_eq!(rig.read(None).unwrap()["state"], "pending");
+    rig.append(&user_line("a"));
+    rig.advance(interval());
+    assert_eq!(rig.live_items(), 1);
+    // The same thing said again changes nothing and tells nobody.
+    rig.changes();
+    rig.bind(&hook, "registry.claude-acp", SESSION).unwrap();
+    assert!(rig.changes().is_empty());
+}
+
+#[test]
+fn a_session_the_person_resumes_replaces_the_one_the_pane_was_started_with() {
+    let mut rig = Rig::read_once();
+    let hook = rig.pane_connection();
+    rig.bind(&hook, "registry.claude-acp", OTHER).unwrap();
+    // Nothing of the old record is in the view of the new session.
+    let page = rig.read(None).unwrap();
+    assert_eq!(page["state"], "pending");
+    assert_eq!(page["items"], json!([]));
+    let other = rig
+        .home
+        .join(format!(".claude/projects/-work/{OTHER}.jsonl"));
+    std::fs::write(other, user_line("z")).unwrap();
+    rig.advance(interval());
+    let page = rig.read(None).unwrap();
+    assert_eq!(page["state"], "live");
+    assert_eq!(page["items"][0]["localId"], "z");
+}
+
+#[test]
+fn only_the_process_of_a_terminal_pane_may_tell_a_session_and_only_what_it_may_tell() {
+    let mut rig = Rig::new(false);
+    // The person's own connection is not a pane's.
+    let own = rig.connection.clone();
+    assert!(rig.bind(&own, "registry.claude-acp", SESSION).is_err());
+    let hook = rig.pane_connection();
+    assert!(rig.bind(&hook, "registry.unknown", SESSION).is_err());
+    assert!(rig.bind(&hook, "registry.claude-acp", "../../etc").is_err());
+    let relative = rig.call_as(
+        &hook,
+        "pane.view.bind",
+        json!({"harness": "registry.claude-acp", "sessionId": SESSION, "transcriptPath": "a/b"}),
+    );
+    assert!(relative.is_err());
+    assert_eq!(rig.read(None).unwrap()["state"], "unbound");
+}
+
+#[test]
+fn the_path_a_harness_reports_must_be_the_record_its_session_names() {
+    let mut rig = Rig::new(false);
+    rig.append(&user_line("a"));
+    let hook = rig.pane_connection();
+    let right = soyeht_platform::fs::canonicalize(&rig.record()).unwrap();
+    let told = |path: &std::path::Path| {
+        json!({"harness": "registry.claude-acp", "sessionId": SESSION,
+               "transcriptPath": path.to_string_lossy()})
+    };
+    rig.call_as(&hook, "pane.view.bind", told(&right)).unwrap();
+    rig.advance(interval());
+    assert_eq!(rig.live_items(), 1);
+
+    // Another file is not the record: the view says it cannot read it, and shows nothing of it.
+    let elsewhere = rig.home.join("elsewhere.jsonl");
+    std::fs::write(&elsewhere, user_line("x")).unwrap();
+    rig.call_as(&hook, "pane.view.bind", told(&elsewhere))
+        .unwrap();
+    rig.advance(interval());
+    let page = rig.read(None).unwrap();
+    assert_eq!(page["state"], "unreadable");
+    assert_eq!(page["items"], json!([]));
+}
+
+#[test]
+fn what_a_pane_was_told_ends_with_the_process_that_told_it() {
+    let mut rig = Rig::new(false);
+    let hook = rig.pane_connection();
+    rig.bind(&hook, "registry.claude-acp", SESSION).unwrap();
+    assert_eq!(rig.read(None).unwrap()["state"], "pending");
+    // The pane's process is replaced (a restart, a recovery): the new one has said nothing.
+    rig.core
+        .panes
+        .get_mut(&rig.pane)
+        .unwrap()
+        .stored
+        .pane
+        .generation += 1;
+    advance(&mut rig.core).unwrap();
+    assert_eq!(rig.read(None).unwrap()["state"], "unbound");
+    assert!(rig.core.rendered_views().bound.is_empty());
+}
+
+#[test]
+fn a_record_that_gives_nothing_is_looked_at_less_often_until_it_gives_something() {
+    let mut rig = Rig::read_once();
+    let step = |rig: &mut Rig| {
+        let before = rig.core.now_ms();
+        rig.advance(RENDERED_VIEW_IDLE_POLL_MS as i64);
+        advance(&mut rig.core).unwrap();
+        let entry = &rig.core.rendered_views().entries[&rig.pane];
+        entry.next_step_ms - before - RENDERED_VIEW_IDLE_POLL_MS as i64
+    };
+    let gaps: Vec<i64> = (0..5).map(|_| step(&mut rig)).collect();
+    // 500 ms at first, then each look that found nothing doubles it, up to the idle interval.
+    assert_eq!(gaps, [500, 1000, 2000, 2000, 2000]);
+
+    // The first new line takes it back to the poll interval.
+    rig.append(&user_line("b"));
+    advance_until_read(&mut rig);
+    let entry = &rig.core.rendered_views().entries[&rig.pane];
+    assert_eq!(entry.quiet, 0);
+    // The next look is due in a poll interval, not in the idle one it was waiting for.
+    assert_eq!(
+        entry.next_step_ms,
+        rig.core.now_ms() + RENDERED_VIEW_POLL_MS as i64
+    );
+    assert_eq!(poll_ms(0), RENDERED_VIEW_POLL_MS as i64);
+}
+
+fn advance_until_read(rig: &mut Rig) {
+    rig.advance(RENDERED_VIEW_IDLE_POLL_MS as i64);
+    advance(&mut rig.core).unwrap();
+}
+
 #[test]
 fn a_cursor_from_another_view_of_the_pane_takes_the_page_whole_whatever_its_number() {
     let mut rig = Rig::new(true);
@@ -373,4 +522,85 @@ fn a_cursor_from_another_view_of_the_pane_takes_the_page_whole_whatever_its_numb
     let again = rig.read_with(Some("100"), Some(&epoch)).unwrap();
     assert_eq!(again["reset"], true);
     assert_ne!(again["epoch"], epoch);
+}
+
+#[test]
+fn only_a_terminal_panes_own_process_binds_never_an_agent_or_a_path_too_long() {
+    let mut rig = Rig::new(false);
+    // An agent pane's binding (the MCP one) speaks for messaging and tasks, not for a pane's view.
+    let (sender, _receiver) = outbox::channel();
+    let agent = rig.core.connect(true, true, sender).unwrap();
+    rig.core.clients.get_mut(&agent).unwrap().actor = Some(soyeht_protocol::Actor {
+        role: soyeht_protocol::Role::Agent,
+        client: "mcp".into(),
+        device_id: None,
+        pane_id: None,
+    });
+    let refused = rig
+        .bind(&agent, "registry.claude-acp", SESSION)
+        .unwrap_err();
+    assert_eq!(
+        errors::kind(&refused),
+        soyeht_protocol::ErrorKind::ForbiddenRole
+    );
+    assert!(rig.core.rendered_views().bound.is_empty());
+    // The schema's bound on the reported path is enforced before the engine looks at it.
+    let hook = rig.pane_connection();
+    let long = format!("/{}", "a".repeat(1024));
+    let error = rig
+        .call_as(
+            &hook,
+            "pane.view.bind",
+            json!({"harness": "registry.claude-acp", "sessionId": SESSION, "transcriptPath": long}),
+        )
+        .unwrap_err();
+    assert_eq!(
+        errors::kind(&error),
+        soyeht_protocol::ErrorKind::InvalidParams
+    );
+}
+
+#[test]
+fn a_step_that_comes_back_to_an_entry_made_again_is_let_go() {
+    let mut rig = Rig::read_once();
+    rig.advance(interval());
+    let work = begin_step(&mut rig.core, &rig.pane).unwrap();
+    let epoch = work.epoch.clone();
+    // The pane is bound to another record while the step runs: the entry is made again.
+    let hook = rig.pane_connection();
+    rig.bind(
+        &hook,
+        "registry.claude-acp",
+        "0190aaaa-bbbb-cccc-dddd-eeeeffff0002",
+    )
+    .unwrap();
+    rig.read(None).unwrap();
+    let again = rig.core.rendered_views().entries[&rig.pane].epoch.clone();
+    assert_ne!(again, epoch);
+    finish_step(&mut rig.core, &rig.pane.clone(), &epoch, work.run()).unwrap();
+    // Nothing of the old step's path or tail reached the new entry.
+    let entry = &rig.core.rendered_views().entries[&rig.pane];
+    assert!(entry.path.is_none() && entry.tail.is_none());
+}
+
+#[test]
+fn what_is_kept_of_a_refused_hook_goes_with_its_pane() {
+    let mut rig = Rig::new(false);
+    let hook = rig.pane_connection();
+    let error = rig
+        .call_as(
+            &hook,
+            "pane.view.bind",
+            json!({"harness": "registry.nothing", "sessionId": SESSION}),
+        )
+        .unwrap_err();
+    assert_eq!(
+        errors::kind(&error),
+        soyeht_protocol::ErrorKind::InvalidParams
+    );
+    assert!(rig.core.rendered_views().refused.contains_key(&rig.pane));
+    let pane = rig.pane.clone();
+    rig.core.panes.get_mut(&pane).unwrap().stored.closed = true;
+    rig.core.release_closed_pane(&pane).unwrap();
+    assert!(!rig.core.rendered_views().refused.contains_key(&pane));
 }

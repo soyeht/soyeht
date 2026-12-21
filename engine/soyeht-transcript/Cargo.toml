@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 serde_json.workspace = true
 soyeht-platform = { path = "../soyeht-platform" }
+soyeht-process = { path = "../soyeht-process" }
 soyeht-protocol = { path = "../soyeht-protocol" }
 
 [lints]
