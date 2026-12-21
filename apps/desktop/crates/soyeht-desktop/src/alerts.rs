@@ -117,6 +117,12 @@ impl Alerts {
         }
     }
 
+    /// Takes the requests seen of the machine in view and leaves those of the one it replaces:
+    /// what was seen is a set of ids, and an id belongs to its machine.
+    pub(crate) fn exchange_seen(&mut self, other: &mut Cursor) {
+        std::mem::swap(&mut self.cursor, other);
+    }
+
     /// Whether this skip is the first since a slot was last taken: the one that is logged.
     fn first_skip(&mut self) -> bool {
         !replace(&mut self.saturated, true)

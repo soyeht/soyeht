@@ -84,6 +84,8 @@ pub enum Outcome {
 /// What the carrier tells the person while it runs: the sheet draws it (section 10.2).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Report {
+    /// The id of the move a run began, which the person's "Try again" and "Cancel the move" name.
+    Move(String),
     /// The phase of the move, in the words of `moveProgress<Phase>`.
     Phase(MovePhase),
     /// Bytes of parts sent of the bytes to send.
