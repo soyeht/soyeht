@@ -7,7 +7,9 @@
 //! (`TerminalInputQueue`) follow the same rule.
 //!
 //! Each pane has a sender of its own (a thread), so a pane that is waiting never holds back the
-//! commands of the window or the input of another pane, and closing it ends its input at once.
+//! commands of the window or the input of another pane, and closing it ends its input at once. A
+//! pane that has had no input for a while, and has none waiting, loses its sender (the engine
+//! closed the pane, or the terminal exited); the next input starts one again.
 
 use crate::error::{Error, Result};
 use soyeht_protocol::client_policy::{
@@ -18,14 +20,17 @@ use std::{
     collections::HashMap,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicUsize, Ordering},
         mpsc,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// Input a pane has waiting that its sender has not taken yet, in requests of the window.
 const PANE_QUEUE: usize = 1024;
+
+/// How long a pane with nothing waiting may have had no input before its sender ends.
+const PANE_IDLE: Duration = Duration::from_secs(30);
 
 /// The waits before a piece the terminal did not take is sent again.
 #[derive(Debug, Clone, Copy)]
@@ -133,6 +138,7 @@ pub(crate) struct PaneInputs {
     deliver: Arc<Deliver>,
     tell: Arc<Tell>,
     schedule: Schedule,
+    idle: Duration,
     panes: HashMap<String, Pane>,
 }
 
@@ -141,8 +147,10 @@ struct Pane {
     /// Held so that dropping the pane drops it: the sender sees that and ends, and a wait of it
     /// ends at once.
     _cancel: mpsc::Sender<()>,
-    /// Whether the sender is waiting to send a piece again.
-    stalled: Arc<AtomicBool>,
+    /// Inputs given to the sender and not yet finished with, sent or dropped.
+    pending: Arc<AtomicUsize>,
+    /// When the pane was last given input.
+    last: Instant,
 }
 
 impl PaneInputs {
@@ -162,6 +170,7 @@ impl PaneInputs {
             deliver: Arc::new(deliver),
             tell: Arc::new(tell),
             schedule,
+            idle: PANE_IDLE,
             panes: HashMap::new(),
         }
     }
@@ -173,10 +182,15 @@ impl PaneInputs {
             let pane = self.start(pane_id)?;
             self.panes.insert(pane_id.to_owned(), pane);
         }
-        let Some(pane) = self.panes.get(pane_id) else {
+        let Some(pane) = self.panes.get_mut(pane_id) else {
             return Err(Error::Disconnected);
         };
-        Ok(pane.bytes.try_send(bytes)?)
+        pane.last = Instant::now();
+        pane.pending.fetch_add(1, Ordering::SeqCst);
+        pane.bytes.try_send(bytes).map_err(|error| {
+            pane.pending.fetch_sub(1, Ordering::SeqCst);
+            Error::from(error)
+        })
     }
 
     /// The pane was closed: what it has waiting is not sent, and a wait ends at once.
@@ -184,22 +198,32 @@ impl PaneInputs {
         self.panes.remove(pane_id);
     }
 
-    /// A workspace was closed: the panes that are waiting to send again may be its own, so their
-    /// input ends; a pane that is not waiting keeps its input, which the engine answers.
-    pub(crate) fn close_stalled(&mut self) {
-        self.panes
-            .retain(|_, pane| !pane.stalled.load(Ordering::Relaxed));
+    /// How long to wait for a command before `prune_idle` is due; none while no pane has a
+    /// sender.
+    pub(crate) fn next_prune(&self) -> Option<Duration> {
+        (!self.panes.is_empty()).then_some(self.idle)
+    }
+
+    /// Ends the sender of every pane that has no input waiting and was given none for a while:
+    /// the engine closed it, or its terminal exited, and nothing else would tell this side. What
+    /// has been given to a sender is never lost to this, because only a pane with nothing
+    /// pending goes.
+    pub(crate) fn prune_idle(&mut self) {
+        let idle = self.idle;
+        self.panes.retain(|_, pane| {
+            pane.pending.load(Ordering::SeqCst) > 0 || pane.last.elapsed() < idle
+        });
     }
 
     fn start(&self, pane_id: &str) -> Result<Pane> {
         let (bytes, queued) = mpsc::sync_channel(PANE_QUEUE);
         let (cancel, cancelled) = mpsc::channel();
-        let stalled = Arc::new(AtomicBool::new(false));
+        let pending = Arc::new(AtomicUsize::new(0));
         let sender = PaneSender {
             pane_id: pane_id.to_owned(),
             queued,
             cancelled,
-            stalled: Arc::clone(&stalled),
+            pending: Arc::clone(&pending),
             deliver: Arc::clone(&self.deliver),
             tell: Arc::clone(&self.tell),
             schedule: self.schedule,
@@ -210,7 +234,8 @@ impl PaneInputs {
         Ok(Pane {
             bytes,
             _cancel: cancel,
-            stalled,
+            pending,
+            last: Instant::now(),
         })
     }
 }
@@ -219,7 +244,7 @@ struct PaneSender {
     pane_id: String,
     queued: mpsc::Receiver<Vec<u8>>,
     cancelled: mpsc::Receiver<()>,
-    stalled: Arc<AtomicBool>,
+    pending: Arc<AtomicUsize>,
     deliver: Arc<Deliver>,
     tell: Arc<Tell>,
     schedule: Schedule,
@@ -231,13 +256,15 @@ impl PaneSender {
     }
 
     fn run(self) {
-        // The loop ends when the pane's queue is dropped: the pane was closed.
+        // The loop ends when the pane's queue is dropped: the pane was closed or went idle.
         while let Ok(mut bytes) = self.queued.recv() {
+            let mut taken = 1;
             while bytes.len() < TERMINAL_INPUT_CHUNK_BYTES {
                 let Ok(more) = self.queued.try_recv() else {
                     break;
                 };
                 bytes.extend_from_slice(&more);
+                taken += 1;
             }
             let pacing = Pacing {
                 chunk: TERMINAL_INPUT_CHUNK_BYTES,
@@ -246,13 +273,9 @@ impl PaneSender {
             let outcome = send_pieces(
                 &bytes,
                 &pacing,
-                |piece| {
-                    self.stalled.store(false, Ordering::Relaxed);
-                    (self.deliver)(&self.pane_id, piece)
-                },
+                |piece| (self.deliver)(&self.pane_id, piece),
+                // A cancel, or the pane dropped, ends the wait before its time.
                 |pause| {
-                    self.stalled.store(true, Ordering::Relaxed);
-                    // A cancel, or the pane dropped, ends the wait before its time.
                     matches!(
                         self.cancelled.recv_timeout(pause),
                         Err(mpsc::RecvTimeoutError::Timeout)
@@ -260,18 +283,19 @@ impl PaneSender {
                 },
                 || self.is_cancelled(),
             );
-            self.stalled.store(false, Ordering::Relaxed);
             match outcome {
                 Ok(Finish::Sent) => {}
                 Ok(Finish::Cancelled) => return,
                 Err(error) => {
-                    if matches!(error, Error::TerminalNotTakingInput) {
-                        // What was typed meanwhile is not sent either, and is told of once.
-                        while self.queued.try_recv().is_ok() {}
+                    // What was typed meanwhile would go out after a gap, so it is not sent, and
+                    // the person is told once.
+                    while self.queued.try_recv().is_ok() {
+                        taken += 1;
                     }
                     (self.tell)(&error);
                 }
             }
+            self.pending.fetch_sub(taken, Ordering::SeqCst);
         }
     }
 }
@@ -406,11 +430,11 @@ mod tests {
         }
     }
 
-    /// Inputs where the pane `stuck` takes nothing and every other pane takes all. A short
-    /// schedule, so a stall takes a moment.
+    /// Inputs that give each piece to `answer` after logging it. A short schedule, so a stall
+    /// takes a moment.
     fn inputs(
         log: &Arc<Log>,
-        stuck: &'static str,
+        answer: impl Fn(&str, &[u8]) -> Result<usize> + Send + Sync + 'static,
         schedule: Schedule,
         told: mpsc::Sender<String>,
     ) -> PaneInputs {
@@ -422,7 +446,7 @@ mod tests {
                     .lock()
                     .unwrap()
                     .push((pane.to_owned(), piece.to_vec()));
-                Ok(if pane == stuck { 0 } else { piece.len() })
+                answer(pane, piece)
             },
             move |error| {
                 for_tell.told.lock().unwrap().push(error.to_string());
@@ -432,11 +456,17 @@ mod tests {
         )
     }
 
-    /// A log, inputs where the pane "stuck" takes nothing, and what the inputs tell.
+    /// A log, inputs where the pane "stuck" takes nothing and every other pane takes all, and
+    /// what the inputs tell.
     fn rig(schedule: Schedule) -> (Arc<Log>, PaneInputs, mpsc::Receiver<String>) {
         let log = Arc::new(Log::default());
         let (told, heard) = mpsc::channel();
-        let inputs = inputs(&log, "stuck", schedule, told);
+        let inputs = inputs(
+            &log,
+            |pane, piece| Ok(if pane == "stuck" { 0 } else { piece.len() }),
+            schedule,
+            told,
+        );
         (log, inputs, heard)
     }
 
@@ -505,16 +535,45 @@ mod tests {
     }
 
     #[test]
-    fn closing_the_workspace_ends_the_input_of_the_panes_that_are_waiting_only() {
+    fn a_pane_with_no_input_for_a_while_loses_its_sender_and_gets_one_again_on_demand() {
         let (log, mut inputs, _heard) = rig(millis_schedule(30, 30, 60_000));
+        inputs.idle = Duration::from_millis(80);
+        assert_eq!(inputs.next_prune(), None);
+        inputs.send("quiet", b"one".to_vec()).unwrap();
         inputs.send("stuck", b"waiting".to_vec()).unwrap();
-        inputs.send("other", b"typed".to_vec()).unwrap();
-        assert!(within(Duration::from_secs(2), || log.to("other").len() == 1));
-        assert!(within(Duration::from_secs(2), || {
-            inputs.panes["stuck"].stalled.load(Ordering::Relaxed)
-        }));
-        inputs.close_stalled();
-        assert!(!inputs.panes.contains_key("stuck"));
-        assert!(inputs.panes.contains_key("other"));
+        assert!(within(Duration::from_secs(2), || log.to("quiet").len() == 1));
+        assert_eq!(inputs.next_prune(), Some(inputs.idle));
+        std::thread::sleep(Duration::from_millis(150));
+        inputs.prune_idle();
+        // The quiet pane is gone; the one still trying to send keeps its sender.
+        assert!(!inputs.panes.contains_key("quiet"));
+        assert!(inputs.panes.contains_key("stuck"));
+        inputs.send("quiet", b"two".to_vec()).unwrap();
+        assert!(within(Duration::from_secs(2), || log.to("quiet").len() == 2));
+        assert_eq!(log.to("quiet"), [b"one".to_vec(), b"two".to_vec()]);
+    }
+
+    #[test]
+    fn a_failure_of_the_request_drops_the_pane_queue_and_tells_once() {
+        let log = Arc::new(Log::default());
+        let (told, heard) = mpsc::channel();
+        let mut inputs = inputs(
+            &log,
+            |_, _| {
+                std::thread::sleep(Duration::from_millis(100));
+                Err(Error::Disconnected)
+            },
+            Schedule::shared(),
+            told,
+        );
+        inputs.send("pane", b"first".to_vec()).unwrap();
+        assert!(within(Duration::from_secs(2), || !log
+            .to("pane")
+            .is_empty()));
+        inputs.send("pane", b"second".to_vec()).unwrap();
+        inputs.send("pane", b"third".to_vec()).unwrap();
+        assert!(heard.recv_timeout(Duration::from_secs(2)).is_ok());
+        assert!(heard.recv_timeout(Duration::from_millis(400)).is_err());
+        assert_eq!(log.to("pane"), [b"first".to_vec()]);
     }
 }

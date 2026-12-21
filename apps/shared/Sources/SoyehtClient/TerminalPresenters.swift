@@ -283,7 +283,6 @@ extension EngineClient: TerminalStreamControl {
     terminalSinks.remove(paneId)
     resizeTasks.removeValue(forKey: paneId)?.cancel()
     resizeGenerations.removeValue(forKey: paneId)
-    terminalInput.cancel(paneId: paneId)
     #if os(macOS)
       terminalViewRegistry.remove(paneId)
     #endif

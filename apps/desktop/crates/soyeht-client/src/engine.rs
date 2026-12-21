@@ -406,16 +406,31 @@ impl Drop for Engine {
     }
 }
 
+/// The next command, pruning the senders of panes that have gone quiet while it waits.
+fn next_command(queue: &mpsc::Receiver<Command>, inputs: &mut PaneInputs) -> Option<Command> {
+    loop {
+        let Some(wait) = inputs.next_prune() else {
+            // ignored: every sender is gone: the application is quitting.
+            return queue.recv().ok();
+        };
+        match queue.recv_timeout(wait) {
+            Ok(command) => return Some(command),
+            Err(mpsc::RecvTimeoutError::Timeout) => inputs.prune_idle(),
+            Err(mpsc::RecvTimeoutError::Disconnected) => return None,
+        }
+    }
+}
+
 fn work(queue: &mpsc::Receiver<Command>, events: &EventSink, shared: &Arc<Shared>) {
     let mut carry = None;
     let mut inputs = pane_inputs(events, shared);
     loop {
         let next = match carry.take() {
             Some(command) => command,
-            None => match queue.recv() {
-                Ok(command) => command,
-                // ignored: every sender is gone: the application is quitting.
-                Err(_) => return,
+            None => match next_command(queue, &mut inputs) {
+                Some(command) => command,
+                // Every sender is gone: the application is quitting.
+                None => return,
             },
         };
         let command = commands::coalesce(next, queue, &mut carry);
@@ -433,10 +448,6 @@ fn work(queue: &mpsc::Receiver<Command>, events: &EventSink, shared: &Arc<Shared
             Command::ClosePane { pane_id } => {
                 inputs.close(&pane_id);
                 Command::ClosePane { pane_id }
-            }
-            Command::CloseWorkspace { workspace_id } => {
-                inputs.close_stalled();
-                Command::CloseWorkspace { workspace_id }
             }
             other => other,
         };

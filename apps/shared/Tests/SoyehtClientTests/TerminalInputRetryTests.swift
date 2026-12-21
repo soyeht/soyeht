@@ -181,6 +181,49 @@ private actor Events {
   #expect(input.enqueue(Data(repeating: 1, count: 64), paneId: "other"))
 }
 
+/// An input queue that holds its first piece until `gate` is released, and what it sent.
+@MainActor private func gatedInput(
+  _ client: EngineClient, gate: AsyncStream<Void>, log: Sends
+) {
+  client.terminalInput = TerminalInputQueue(
+    limitBytes: 1 << 20, chunkBytes: 4,
+    send: { _, chunk in
+      await log.piece(chunk)
+      if await log.pieces.count == 1 { for await _ in gate { break } }
+      return chunk.count
+    },
+    failed: { Issue.record("Input failed: \($0.localizedDescription)") })
+}
+
+/// A paste of ten bytes in pieces of four, the first piece held back while `leaving` happens to
+/// the pane, then released: every piece that was sent.
+@MainActor private func piecesSent(whileLeaving leaving: (EngineClient) -> Void) async throws
+  -> [Data]
+{
+  let client = EngineClient(socket: "/tmp/sn-render-only/engine.sock")
+  let (gate, release) = AsyncStream.makeStream(of: Void.self)
+  let log = Sends()
+  gatedInput(client, gate: gate, log: log)
+  #expect(client.terminalInput.enqueue(Data("abcdefghij".utf8), paneId: "p"))
+  while await log.pieces.isEmpty { await Task.yield() }
+  leaving(client)
+  release.yield()
+  while !client.terminalInput.isIdle { try await Task.sleep(for: .milliseconds(2)) }
+  return await log.pieces
+}
+
+@MainActor @Test func aViewGoingAwayDoesNotCutOffAPasteThatIsStillOnItsWay() async throws {
+  // What a terminal view being dismantled does (a tab or workspace switch).
+  let pieces = try await piecesSent { $0.discardTerminalPane("p") }
+  #expect(
+    String(decoding: pieces.reduce(into: Data()) { $0.append($1) }, as: UTF8.self) == "abcdefghij")
+}
+
+@MainActor @Test func aPaneThatIsRemovedEndsItsInputAtOnce() async throws {
+  let pieces = try await piecesSent { $0.removePane("p") }
+  #expect(pieces.count == 1)
+}
+
 private final class Answers: @unchecked Sendable {
   private let lock = NSLock()
   private var values: [Int]

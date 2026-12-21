@@ -78,6 +78,9 @@ extension EngineClient {
     }
     AgentPromptDrafts.shared.discard(paneId)
     discardTerminalPane(paneId)
+    // Only a pane that is gone ends its input: a view going away (a tab or workspace switch)
+    // does not cut off a paste that is still on its way.
+    terminalInput.cancel(paneId: paneId)
     discardAgentPane(paneId)
     agentTranscriptRevisions.removeValue(forKey: paneId)
     agentSessionStarts.removeValue(forKey: paneId)
