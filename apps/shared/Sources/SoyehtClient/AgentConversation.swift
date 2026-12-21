@@ -179,9 +179,6 @@ extension AgentConversationView where HarnessControl == EmptyView {
     self.style = style
     self.onExplicitRemoteAction = onExplicitRemoteAction
     self.harnessControl = harnessControl()
-    _pin = State(
-      initialValue: AgentTranscriptPin(
-        following: (client.agentPanes[paneId]?.scroll.place ?? .bottom) == .bottom))
   }
 
   private var pane: Pane? { client.pane(paneId) }
@@ -370,9 +367,7 @@ extension AgentConversationView where HarnessControl == EmptyView {
         guard follow.messagesChanged(isVisible: isVisible, staysAtBottom: pin.isPinned) else {
           return
         }
-        withAnimation(.easeOut(duration: 0.18)) {
-          proxy.scrollTo(AgentConversationFollow.bottomAnchor, anchor: .bottom)
-        }
+        proxy.scrollTo(AgentConversationFollow.bottomAnchor, anchor: .bottom)
       }
       .onChange(of: view.harnessSwitch?.phase) { _, phase in
         // The conversation was handed to another harness and its rows are replaced: the person
@@ -397,6 +392,7 @@ extension AgentConversationView where HarnessControl == EmptyView {
   /// next ones, once rows have been laid out, land closer.
   private func restoreScroll(_ proxy: ScrollViewProxy) async {
     view.scroll.isRestoring = true
+    pin = .opened(at: view.scroll.place)
     for _ in 0..<AgentTranscriptScroll.restorePasses {
       // Sleep throws only when the view goes away, which ends the restore.
       do { try await Task.sleep(for: .milliseconds(AgentTranscriptScroll.restorePassMs)) } catch {

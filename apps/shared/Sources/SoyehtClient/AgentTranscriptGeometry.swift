@@ -23,11 +23,16 @@ struct AgentTranscriptGeometry: Equatable, Sendable {
 /// change size). A pin read from that position, or released by an offset that went down, would
 /// be lost and never taken back, which left the answer under the composer.
 ///
-/// So the pin is released only by what the scroll view says is a person (`byPerson`: a finger or
-/// a wheel driving it, not a layout pass or the scroll the transcript asked for), whatever the
-/// offset does otherwise. And pinned, the transcript is taken to its end whenever a report finds
-/// it short of it, not only when the content or the room changed: a scroll to the bottom that
-/// lands short (estimated row heights) is asked again by the report of where it landed.
+/// The transcript is *settling* from a change of the content or the room, or from a scroll to its
+/// end being asked, until a report shows it at its end. While settling, a pinned transcript is
+/// taken to its end by every report that finds it short of it: a scroll to the bottom that lands
+/// short (estimated row heights) is asked again by the report of where it landed, and an offset
+/// the scroll view moves by itself does not release the pin.
+///
+/// Outside settling, and in every report a person is driving (`byPerson`: a finger or a wheel,
+/// told by the scroll phase), an offset that moves up releases the pin. The scroll phase can miss
+/// a person (a mouse wheel in lines, a click in the scrollbar track, the keyboard, VoiceOver), so
+/// a move up at rest is a person whatever the phase says; and a person is never followed.
 ///
 /// It is taken back when the person scrolls down to the end, or by what the person sends, or by
 /// a harness switch (`repin`).
@@ -39,30 +44,51 @@ struct AgentTranscriptPin: Equatable, Sendable {
   static let settledDistance: CGFloat = 1
 
   private(set) var isPinned: Bool
+  private(set) var isSettling = false
 
-  /// A transcript follows its newest line when it is opened, unless it is opened where the person
-  /// left it higher up (`AgentTranscriptScroll.place`): the restoration scrolls to that row, and a
-  /// pinned transcript would take it back to the end.
+  /// A pin that follows the newest line, or one that starts where the person left it higher up
+  /// (`opened(at:)`).
   init(following: Bool = true) { isPinned = following }
 
-  /// Pins the transcript again: the person sent a message, or the conversation was replaced.
-  mutating func repin() { isPinned = true }
+  /// The pin a transcript view starts with. One opened where the person left it higher up
+  /// (`AgentTranscriptScroll.place`) starts unpinned: its restoration scrolls to that row, and a
+  /// pinned transcript would take it back to the end. Before macOS 15 and iOS 18 nothing reports
+  /// the scroll, so nothing could pin it again: it keeps the pin it had.
+  static func opened(at place: AgentTranscriptScroll.Place) -> AgentTranscriptPin {
+    guard #available(macOS 15, iOS 18, *) else { return AgentTranscriptPin() }
+    return AgentTranscriptPin(following: place == .bottom)
+  }
+
+  /// Pins the transcript again: the person sent a message, or the conversation was replaced. The
+  /// scroll to the end that comes with it is a settling one.
+  mutating func repin() {
+    isPinned = true
+    isSettling = true
+  }
 
   /// Records what the scroll view reported; returns whether the transcript must be taken to its
   /// end now. `byPerson` is whether a person is driving the scroll view as it reports.
   mutating func observe(
     from old: AgentTranscriptGeometry, to new: AgentTranscriptGeometry, byPerson: Bool
   ) -> Bool {
+    let resized =
+      old.contentHeight != new.contentHeight || old.containerHeight != new.containerHeight
     // Where the scroll view stays when the content or the room changes under it.
     let held = min(old.offsetY, new.maxOffsetY)
-    if byPerson, new.offsetY < held - Self.settledDistance {
+    let movedUp = new.offsetY < held && new.distanceFromBottom > Self.settledDistance
+    if movedUp && (byPerson || (!resized && !isSettling)) {
       isPinned = false
     } else if new.offsetY > old.offsetY + Self.settledDistance,
       new.distanceFromBottom <= Self.reachedDistance
     {
       isPinned = true
     }
-    return isPinned && new.distanceFromBottom > Self.settledDistance
+    if isPinned && resized { isSettling = true }
+    let follows =
+      isPinned && !byPerson && isSettling && new.distanceFromBottom > Self.settledDistance
+    // At its end: not short of it, and not past it by an offset the scroll view has yet to clamp.
+    if !isPinned || abs(new.offsetY - new.maxOffsetY) <= Self.settledDistance { isSettling = false }
+    return follows
   }
 }
 

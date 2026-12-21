@@ -20,6 +20,8 @@ private struct Scroller {
   /// How far short of its end each next scroll to the bottom lands (rows not laid out have
   /// estimated heights); none left, it lands on the end.
   var landsShort: [CGFloat] = []
+  /// How many reports one report may be followed by before the pin is called a loop.
+  static let rounds = 10
 
   init(content: CGFloat, container: CGFloat = 400, offset: CGFloat) {
     now = geometry(content: content, container: container, offset: offset)
@@ -34,7 +36,11 @@ private struct Scroller {
     var next = geometry(
       content: content ?? now.contentHeight, container: container ?? now.containerHeight,
       offset: offset ?? now.offsetY)
-    for _ in 0..<10 {
+    for round in 0...Self.rounds {
+      if round == Self.rounds {
+        Issue.record("the transcript was still asked to follow after \(Self.rounds) rounds")
+        return
+      }
       let follows = pin.observe(from: now, to: next, byPerson: byPerson)
       now = next
       guard follows else { return }
@@ -249,10 +255,6 @@ private struct Scroller {
     #expect(view.pin.isPinned)
     #expect(view.showsTheLastLine)
   }
-  // The offset the view adjusts for the new room, in a report of its own.
-  view.report(offset: view.now.offsetY - 90)
-  #expect(view.pin.isPinned)
-  #expect(view.showsTheLastLine)
 }
 
 @Test func aNarrowPaneWhoseRowsWrapIntoMoreLinesIsFollowedToTheEnd() {
@@ -274,20 +276,58 @@ private struct Scroller {
   #expect(view.now.offsetY == 560)
 }
 
-@Test func aLayoutMoveOfTheOffsetIsNotAPersonScrollingUp() {
+@Test func anOffsetThatMovesUpAtRestIsAPersonWhateverThePhaseSays() {
+  // A line-unit wheel, a click in the scrollbar track, PageUp, VoiceOver: SwiftUI may report the
+  // phase as idle or animating. At the end and not settling, a move up is a person.
   var view = Scroller(content: 1000, offset: 600)
   view.report(offset: 560)
-  #expect(view.pin.isPinned)
-  #expect(view.showsTheLastLine)
+  #expect(!view.pin.isPinned)
+  view.report(content: 1060)
+  #expect(view.followed == 0)
 }
 
-@available(macOS 15, iOS 18, *)
-@Test func onlyAFingerOrAWheelCountsAsAPersonScrolling() {
-  #expect(ScrollPhase.tracking.isPerson)
-  #expect(ScrollPhase.interacting.isPerson)
-  #expect(ScrollPhase.decelerating.isPerson)
-  #expect(!ScrollPhase.idle.isPerson)
-  #expect(!ScrollPhase.animating.isPerson)
+@Test func anOffsetThatMovesUpWhileSettlingIsTheScrollViewAndNotAPerson() {
+  var view = Scroller(content: 1000, offset: 600)
+  // A row above collapses: the content shrinks under the offset (the view is settling), and the
+  // scroll view moves its own offset in a report of its own.
+  view.report(content: 700)
+  #expect(view.pin.isSettling)
+  view.report(offset: 250)
+  #expect(view.pin.isPinned)
+  #expect(view.showsTheLastLine)
+  #expect(!view.pin.isSettling)
+}
+
+@Test func aScrollToTheEndThatIsAskedForIsSettlingUntilTheEndIsShown() {
+  var view = Scroller(content: 2000, offset: 600)
+  view.pin.repin()
+  #expect(view.pin.isSettling)
+  view.landsShort = [120]
+  view.report(offset: 640)
+  #expect(view.showsTheLastLine)
+  #expect(!view.pin.isSettling)
+}
+
+@Test func aSlowScrollUpInStepsOfAPointOrLessReleasesThePinAndIsNeverPulledBack() {
+  var view = Scroller(content: 1000, offset: 600)
+  // The last point before the end is the rounding the scroll to the bottom leaves: not yet a
+  // scroll away from it.
+  view.report(offset: 599.5, byPerson: true)
+  #expect(view.pin.isPinned)
+  for offset in stride(from: CGFloat(599), through: 596, by: -0.5) {
+    view.report(offset: offset, byPerson: true)
+  }
+  #expect(!view.pin.isPinned)
+  #expect(view.followed == 0)
+  #expect(view.now.offsetY == 596)
+}
+
+@Test func aPersonIsNeverFollowedWhilePinned() {
+  var view = Scroller(content: 1000, offset: 600)
+  view.report(content: 1040, byPerson: true)
+  #expect(view.followed == 0)
+  view.report(content: 1080)
+  #expect(view.showsTheLastLine)
 }
 
 @Test func aTranscriptOpenedWhereThePersonLeftItHigherUpIsNotTakenToItsEnd() {
@@ -299,4 +339,23 @@ private struct Scroller {
   view.report(content: 2100, offset: 650)
   #expect(view.followed == 0)
   #expect(!view.showsTheLastLine)
+}
+
+@Test func aTranscriptOpenedAtItsEndOrOnASystemThatDoesNotReportIsPinned() {
+  #expect(AgentTranscriptPin.opened(at: .bottom).isPinned)
+  if #available(macOS 15, iOS 18, *) {
+    #expect(!AgentTranscriptPin.opened(at: .row("7")).isPinned)
+  } else {
+    #expect(AgentTranscriptPin.opened(at: .row("7")).isPinned)
+  }
+}
+
+@available(macOS 15, iOS 18, *)
+@Test func theScrollPhasesOfAFingerAreAPersonAndTheOthersAreNot() {
+  // Only what a finger or a trackpad's momentum drives; the scroll the transcript asked for and
+  // a layout pass are not a person. A wheel or a scrollbar the phase does not tell is covered by
+  // the rule of a move up at rest.
+  let person = [ScrollPhase.tracking, .interacting, .decelerating].filter(\.isPerson)
+  #expect(person.count == 3)
+  #expect([ScrollPhase.idle, .animating].allSatisfy { !$0.isPerson })
 }
