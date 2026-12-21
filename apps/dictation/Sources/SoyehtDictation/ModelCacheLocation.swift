@@ -1,5 +1,6 @@
 import AudioCommon
 import Foundation
+import SoyehtClient
 
 /// Where the downloader keeps one model on disk, worked out without touching the disk.
 ///
@@ -9,8 +10,9 @@ import Foundation
 /// created here: only the downloader does that, once the person has agreed to the download.
 struct ModelCacheLocation: Sendable {
   let modelId: String
-  /// The downloader's cache root, `qwen3-speech` inside the caches folder or inside the folder
-  /// named by `QWEN3_CACHE_DIR` / `QWEN3_ASR_CACHE_DIR`.
+  /// The folder the models are kept in. On a Mac it is `speech-models` in the app's data folder,
+  /// so deleting the data deletes them; on a phone or tablet it is `qwen3-speech` in the caches of
+  /// the app's container, which goes with the app.
   let base: URL
 
   init(modelId: String, base: URL = Self.defaultBase()) {
@@ -44,9 +46,14 @@ struct ModelCacheLocation: Sendable {
       atPath: directory.appendingPathComponent(Self.installedMarker).path)
   }
 
-  /// Records that the model in `directory` was downloaded and loaded completely.
+  /// Records that the model in `directory` was downloaded and loaded completely, and keeps the
+  /// folder of the models out of backups: they can be downloaded again.
   func markInstalled() throws {
     try Data().write(to: directory.appendingPathComponent(Self.installedMarker))
+    var folder = base
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try folder.setResourceValues(values)
   }
 
   /// Deletes every folder this model could live in, then the empty folders the downloader made
@@ -68,15 +75,17 @@ struct ModelCacheLocation: Sendable {
     (try? fileManager.contentsOfDirectory(atPath: url.path))?.isEmpty == true
   }
 
-  private static func defaultBase() -> URL {
-    let environment = ProcessInfo.processInfo.environment
-    let override = ["QWEN3_CACHE_DIR", "QWEN3_ASR_CACHE_DIR"]
-      .compactMap { environment[$0]?.trimmingCharacters(in: .whitespacesAndNewlines) }
-      .first { !$0.isEmpty }
-    let root =
-      override.map { URL(fileURLWithPath: $0, isDirectory: true) }
-      ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-      ?? FileManager.default.temporaryDirectory
-    return root.appendingPathComponent("qwen3-speech", isDirectory: true)
+  /// Where the models are kept when the caller names no folder. The downloader's own default, a
+  /// cache folder that is not named after this app and that another app may share, is not used:
+  /// nothing is read from it, moved out of it or deleted in it.
+  static func defaultBase() -> URL {
+    #if os(macOS)
+      return ActiveProfile.dataDirectory.appending(path: "speech-models", directoryHint: .isDirectory)
+    #else
+      let root =
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+        ?? FileManager.default.temporaryDirectory
+      return root.appendingPathComponent("qwen3-speech", isDirectory: true)
+    #endif
   }
 }

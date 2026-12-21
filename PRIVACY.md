@@ -97,7 +97,8 @@ the Mac ends its access and deletes its push token there. `soyeht uninstall --de
 folder on the computer, with the project folders Soyeht made and the files in them, and on a Mac
 also what the Mac app keeps outside it: its settings, the logins of its web panes and the voice
 provider keys in the Keychain (`docs/adr/0118-uninstall-keeps-data-and-a-redacted-diagnostics-report.md`).
-It leaves the dictation models in the Mac's cache folder, and what the agents and you wrote in your
+The downloaded speech models are in the data folder and go with it (a build from before kept them in
+`Library/Caches/qwen3-speech`, which is left alone). It leaves what the agents and you wrote in your
 own folders.
 
 ## How your devices talk to each other

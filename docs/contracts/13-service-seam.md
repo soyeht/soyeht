@@ -294,8 +294,10 @@ with 44 (no item); its message is in the person's language and is never read. Wh
 removed does not stop the rest: the report is printed with `"leftBehind"`, which names each thing and
 why, and the command exits with status 1. Running it again tries them again.
 
-**What `--delete-data` leaves on purpose:** the programs (the installer's); the dictation models the
-Mac downloads into `Library/Caches/qwen3-speech`, a folder that is not named after the app; what
+**What `--delete-data` leaves on purpose:** the programs (the installer's); the models an earlier
+build of the Mac app downloaded into `Library/Caches/qwen3-speech`, a folder that is not named after
+the app and that it no longer uses (ADR 0083; the models it downloads now are in the data directory);
+what
 `npx` and `uvx` cache for the adapters; the records the agents keep in their own folders (`~/.claude`,
 `~/.codex`, ...), the git branches, worktrees and commits made in the person's repositories; the
 privacy permissions macOS granted, and a Windows firewall rule the person allowed (only an

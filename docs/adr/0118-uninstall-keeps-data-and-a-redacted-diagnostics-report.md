@@ -78,8 +78,8 @@ directory is the profile's own, so a test or a script with its own folder reache
 app's. `defaults` and `security` do not follow `HOME`, so they also need the home of the run to be
 the one the user database names; what stayed is named in the report, and the exit status says it. The
 keys are one Keychain service for both profiles and go with the last one. The dictation
-models stay: they are in a cache folder that is not named after the app, which another application
-may share. The question and the prompt now also name the project folders, which have always been
+models go with the data: the Mac keeps them in the data directory (ADR 0083). The ones an earlier
+build put in the downloader's shared cache folder stay, because another application may share it. The question and the prompt now also name the project folders, which have always been
 inside the data directory. Not verified on a Mac: `defaults delete` and `security
 delete-generic-password` ran only against the recording stand-in.
 

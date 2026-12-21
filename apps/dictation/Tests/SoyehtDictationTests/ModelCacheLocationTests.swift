@@ -1,5 +1,6 @@
 import AudioCommon
 import Foundation
+import SoyehtClient
 import Testing
 
 @testable import SoyehtDictation
@@ -28,6 +29,15 @@ private func isEmpty(_ folder: URL) throws -> Bool {
 private func make(_ url: URL) throws {
   try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
 }
+
+#if os(macOS)
+  @Test func onAMacTheModelsAreInTheAppsDataAndNotInTheSharedCache() {
+    let base = ModelCacheLocation.defaultBase()
+    #expect(base.path.hasPrefix(ActiveProfile.dataDirectory.path + "/"))
+    #expect(!base.path.contains("Library/Caches"))
+    #expect(!base.path.contains("qwen3-speech"))
+  }
+#endif
 
 @Test func askingWhereTheModelLivesCreatesNothingOnDisk() throws {
   try inScratchCache { root, location in

@@ -59,6 +59,14 @@ cause of the crash fixed in #465).
 - At launch the app loads the models that are already installed (from disk, with no
   network). While one loads, or if it fails to load, Apple's engine keeps dictating and the
   mic says why.
+- Every downloaded model (this and the voice models of the avatar) is kept in a folder of the
+  app's own. On a Mac it is `speech-models` in the data directory, left out of backups, so
+  deleting the data with the app's uninstall deletes the models. On a phone or tablet it is in
+  the caches of the app's container, which goes with the app. The downloader's default folder
+  (`Library/Caches/qwen3-speech` on a Mac) is not used: it is not named after this app and
+  another one may share it, so nothing is read from it, moved out of it or deleted in it. A Mac
+  that installed a model there before shows it as not installed and downloads it again on
+  Install. Each profile downloads its own.
 - Remove download deletes the model's files and drops it from memory. The engine is
   deselected and Apple's takes over. It is not offered while an install runs.
 - An engine that cannot run on the device is listed with the reason and cannot be picked.
@@ -84,7 +92,7 @@ parameters, cache-aware FastConformer encoder with an RNN-T decoder) through
 | | |
 | --- | --- |
 | Model | `aufklarer/Nemotron-3.5-ASR-Streaming-0.6B-CoreML-INT8`, a conversion of `nvidia/nemotron-3.5-asr-streaming-0.6b` |
-| Download | about 642 MB (encoder 592 MB, decoder 30 MB, joint 19 MB, tokenizer and vocabulary 0.6 MB), fetched once at runtime into the downloader's cache when the person presses Install. No weights are committed or bundled. A marker file written after a complete download and load is what "installed" means. |
+| Download | about 642 MB (encoder 592 MB, decoder 30 MB, joint 19 MB, tokenizer and vocabulary 0.6 MB), fetched once at runtime when the person presses Install. No weights are committed or bundled. A marker file written after a complete download and load is what "installed" means. |
 | Licence of the model | OpenMDW 1.1, the same as the NVIDIA model (https://openmdw.ai/license/1-1/) |
 | Licence of the runtime | `speech-swift`, Apache-2.0, pinned to one revision in `apps/dictation/Package.swift` |
 | Languages | 19 transcription-ready locales plus automatic detection |
