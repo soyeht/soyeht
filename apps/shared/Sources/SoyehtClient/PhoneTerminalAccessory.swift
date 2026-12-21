@@ -151,11 +151,9 @@
       UIDevice.current.playInputClick()
       guard let terminal else { return }
       switch key.action {
-      case .bytes, .function:
-        if let bytes = key.sentBytes(applicationCursor: terminal.getTerminal().applicationCursor) {
-          terminal.send(bytes)
-        }
+      case .bytes(let bytes): terminal.send(bytes)
       case .text(let text): terminal.insertText(text)
+      case .function(let number): terminal.send(EscapeSequences.cmdF[number - 1])
       case .control:
         terminal.controlModifier.toggle()
         button.isSelected = terminal.controlModifier
@@ -163,15 +161,26 @@
         terminal.allowMouseReporting.toggle()
         button.isSelected = !terminal.allowMouseReporting
       case .dismissKeyboard: _ = terminal.resignFirstResponder()
-      case .arrow:
+      case .arrow(let direction):
         let send: () -> Void = { [weak terminal] in
-          guard let terminal,
-            let bytes = key.sentBytes(applicationCursor: terminal.getTerminal().applicationCursor)
-          else { return }
-          terminal.send(bytes)
+          guard let terminal else { return }
+          terminal.send(Self.arrow(direction, in: terminal))
         }
         send()
         startRepeating(send)
+      }
+    }
+
+    private static func arrow(_ direction: PhoneTerminalKey.Direction, in terminal: TerminalView)
+      -> [UInt8]
+    {
+      let application = terminal.getTerminal().applicationCursor
+      switch direction {
+      case .up: return application ? EscapeSequences.moveUpApp : EscapeSequences.moveUpNormal
+      case .down: return application ? EscapeSequences.moveDownApp : EscapeSequences.moveDownNormal
+      case .left: return application ? EscapeSequences.moveLeftApp : EscapeSequences.moveLeftNormal
+      case .right:
+        return application ? EscapeSequences.moveRightApp : EscapeSequences.moveRightNormal
       }
     }
 

@@ -229,6 +229,10 @@ pub const RENDERED_VIEW_POLL_MS: usize = 500;
 pub const RENDERED_VIEW_IDLE_POLL_MS: usize = 2000;
 /// How long after its last `pane.view.read` the engine keeps looking for new lines in a pane's record.
 pub const RENDERED_VIEW_WATCH_SEC: usize = 30;
+/// The most columns, and the most rows, a terminal pane is sized to (`pane.resize` and `pane.size.claim`).
+pub const PANE_MAX_CELLS: usize = 1000;
+/// The most characters of a device's name that `sizedBy` of a pane carries.
+pub const PANE_SIZED_BY_NAME_CHARS: usize = 64;
 pub const FRAME_KIND_JSON: u8 = 1;
 pub const FRAME_KIND_TERMINAL: u8 = 2;
 pub const FRAME_KIND_ATTACHMENT: u8 = 3;

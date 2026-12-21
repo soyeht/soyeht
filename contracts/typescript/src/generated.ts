@@ -113,6 +113,7 @@ export interface Pane {
   "writingSection"?: WritingSection;
   "terminalHarness"?: TerminalHarness;
   "move"?: PaneMove;
+  "sizedBy"?: PaneSizedBy;
 }
 
 export interface Device {
@@ -4149,6 +4150,37 @@ export interface MoveInfo {
   "manifest"?: MoveManifest;
 }
 
+export interface PaneSizedBy {
+  "deviceId": Id;
+  "name": string;
+  "since": string;
+  "cols": number;
+  "rows": number;
+}
+
+export interface PaneSizeClaimParams {
+  "paneId": Id;
+  "cols": number;
+  "rows": number;
+  "idempotencyKey": Id;
+}
+
+export interface PaneSizeClaimResult {
+  "cols": number;
+  "rows": number;
+  "sizedBy": PaneSizedBy;
+}
+
+export interface PaneSizeReleaseParams {
+  "paneId": Id;
+  "idempotencyKey": Id;
+}
+
+export interface PaneSizeReleaseResult {
+  "cols": number;
+  "rows": number;
+}
+
 export interface PaneMove {
   "moveId": Id;
   "state": MoveState;
@@ -4332,6 +4364,8 @@ export interface Methods {
   "pane.close": { params: PaneCloseParams; result: PaneCloseResult };
   "pane.focus": { params: PaneFocusParams; result: PaneFocusResult };
   "pane.rename": { params: PaneRenameParams; result: PaneRenameResult };
+  "pane.size.claim": { params: PaneSizeClaimParams; result: PaneSizeClaimResult };
+  "pane.size.release": { params: PaneSizeReleaseParams; result: PaneSizeReleaseResult };
   "pane.resize": { params: PaneResizeParams; result: PaneResizeResult };
   "pane.input": { params: PaneInputParams; result: PaneInputResult };
   "pane.stream.subscribe": { params: PaneStreamSubscribeParams; result: StreamInfo };

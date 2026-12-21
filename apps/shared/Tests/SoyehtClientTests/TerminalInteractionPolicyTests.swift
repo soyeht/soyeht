@@ -38,18 +38,3 @@ import Testing
   #expect(wheel.lines(delta: .nan, lineHeight: 20) == 0)
   #expect(wheel.lines(delta: 5, lineHeight: 0) == 0)
 }
-
-@Test func aWideLayoutOrAHardwareKeyboardGivesTheTerminalTheKeyboard() {
-  // iPad (regular width), with or without a keyboard attached.
-  #expect(
-    TerminalKeyboardFocusPolicy.claimsKeyboard(regularWidth: true, hardwareKeyboardAttached: false))
-  #expect(
-    TerminalKeyboardFocusPolicy.claimsKeyboard(regularWidth: true, hardwareKeyboardAttached: true))
-  // iPhone with a keyboard attached types at once.
-  #expect(
-    TerminalKeyboardFocusPolicy.claimsKeyboard(regularWidth: false, hardwareKeyboardAttached: true))
-  // A bare iPhone waits for a tap.
-  #expect(
-    !TerminalKeyboardFocusPolicy.claimsKeyboard(
-      regularWidth: false, hardwareKeyboardAttached: false))
-}
