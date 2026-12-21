@@ -54,7 +54,7 @@ public enum PairingCopy {
   public static let notAllowed = "The computer did not allow access."
   /// What the new device says while the person compares the code with the Mac's.
   public static let compareOnDevice =
-    "Check that the Mac shows this code, then allow it there. If the Mac shows another code or none, tap Cancel."
+    "Check that the computer shows this code, then allow it there. If it shows another code or none, tap Cancel."
   /// The Mac's question for a request to pair, wherever it is shown.
   public static func allowQuestion(_ deviceName: String, kind: DeviceKind? = nil) -> String {
     guard let word = kindWord(kind) else { return "Allow \u{201C}\(deviceName)\u{201D}?" }
@@ -68,6 +68,15 @@ public enum PairingCopy {
     case .tablet?: ClientPolicy.deviceKindTablet
     case .computer?: ClientPolicy.deviceKindComputer
     default: nil
+    }
+  }
+  /// The system symbol of a row of the list of devices; a device that says nothing is a phone,
+  /// as every paired device was before devices said what they are.
+  public static func symbol(for kind: DeviceKind?) -> String {
+    switch kind {
+    case .computer?: "laptopcomputer"
+    case .tablet?: "ipad"
+    default: "iphone"
     }
   }
   /// A line of the list of devices with what the device says it is in front of it, and no

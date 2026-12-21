@@ -39,7 +39,7 @@ struct SoyehtMacApp: App {
     MachineRegistry(
       local: local,
       store: FileMachineStore(url: ActiveProfile.dataDirectory.appending(path: "machines.json")),
-      launcher: SSHProcessLauncher(), vault: KeychainMachineVault())
+      launcher: SSHProcessLauncher(), vault: KeychainMachineVault(), wake: SystemWakeSignals())
   }
 
   var body: some Scene {

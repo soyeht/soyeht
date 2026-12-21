@@ -11,8 +11,8 @@ struct EngineIdentities {
 
   struct Verdict: Equatable {
     let admission: EngineAdmission
-    /// Connections that must end because this one is the engine they are: an `ssh` route that
-    /// only claimed an id gives way to the local engine and to a paired one.
+    /// Connections that must end because this one is the engine they are: a route to a saved
+    /// machine gives way to the local engine, and an `ssh` one to a paired one.
     let closes: [Holder]
   }
 
@@ -50,9 +50,11 @@ struct EngineIdentities {
       return Verdict(admission: .changed, closes: [])
     }
     let same = entries.filter { $0.key != holder && $0.value.engineId == engineId }
-    // Of two routes into one engine, an `ssh` one is always the one closed: the local engine is
-    // the client's own and a paired engine proved itself. Of two `ssh` routes, the later.
-    if entry.route == .ssh && !same.isEmpty || same.values.contains(where: { $0.route != .ssh }) {
+    // Of two routes into one engine, the local one is never closed: it is the client's own. Then
+    // an `ssh` one gives way to a paired one, which proved itself. Of two of a kind, the later.
+    if holder != .local
+      && (entry.route == .ssh && !same.isEmpty || same.values.contains { $0.route != .ssh })
+    {
       return Verdict(admission: .sameEngine, closes: [])
     }
     entries[holder]?.engineId = engineId

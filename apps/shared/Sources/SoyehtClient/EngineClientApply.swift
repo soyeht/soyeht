@@ -111,10 +111,6 @@ extension EngineClient {
 extension EngineClient {
   public var route: EngineRouteKind { pairedDevice ? .paired : bridge == nil ? .local : .ssh }
 
-  /// A web view, a file of this computer and a program of this computer belong to the local engine
-  /// only (contract 22, section 7): on another engine's word the client does none of them.
-  public var sharesHostFiles: Bool { route == .local }
-
   /// A client that reaches the engine of another machine through `ssh`.
   public convenience init(ssh target: SSHTarget, launcher: any ProgramLauncher) {
     self.init(bridge: SSHBridge(target: target, launcher: launcher))
@@ -152,6 +148,10 @@ extension EngineClient {
         of: error, wasUp: connected, address: credential.address)
       remote.lastEnd = reason
       guard let reason else { return error }
+      // Only the engine's own `unauthorized` says this device is gone from its list.
+      if case ClientFailure.remote(ErrorKind.unauthorized.rawValue, _, _) = error {
+        remote.deviceRevoked = true
+      }
       return ClientFailure.route(reason, kind: nil)
     }
     guard route == .ssh,
@@ -268,7 +268,8 @@ extension EngineClient {
   func checkLogoutBehaviour() async {
     do {
       let status = try await request(
-        .engineStatus, .object([:]), timeoutSeconds: 3, lane: .priority
+        .engineStatus, .object([:]), timeoutSeconds: ReconnectBackoff.liveProbe.deadline.seconds,
+        lane: .priority
       )
       .decoded(EngineStatusResult.self)
       remote.keepsRunningAfterLogout = status.keepsRunningAfterLogout

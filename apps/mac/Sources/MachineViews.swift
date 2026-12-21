@@ -127,7 +127,7 @@ struct MachineStripOverlay: View {
   var body: some View {
     if case .machine(let id) = machines.selection,
       let handle = machines.handles.first(where: { $0.id == id }),
-      handle.status.state != .connected || handle.client.remote.lingerWarning != nil
+      handle.status.state != .connected || handle.lingerWarning != nil
     {
       MachineStrip(machines: machines, handle: handle)
         .frame(maxWidth: DesignTokens.Layout.machineStripMaxWidth)
@@ -159,13 +159,15 @@ struct MachineStrip: View {
         actions(status)
       }
       if let command = status.command { commandLine(command) }
-      if let warning = handle.client.remote.lingerWarning {
+      if let warning = handle.lingerWarning {
         Text(warning.text).font(MacTheme.chrome(MacTheme.TypeScale.caption))
           .foregroundStyle(MacTheme.warning).accessibilityIdentifier("machine-linger")
         HStack {
           commandLine(warning.command)
           Button("Check again") { handle.client.recheckLogoutBehaviour() }
             .buttonStyle(.paneSecondary).accessibilityIdentifier("machine-linger-recheck")
+          Button("Dismiss") { handle.dismissLingerWarning() }
+            .buttonStyle(.paneSecondary).accessibilityIdentifier("machine-linger-dismiss")
         }
       }
     }
@@ -344,8 +346,6 @@ struct AddMachineSheet: View {
       let handle = try machines.add(name: label, target: target)
       machines.select(.machine(handle.id))
       close()
-    } catch MachineError.notATarget {
-      failure = "That is not a host the SSH route can use."
     } catch {
       failure = error.localizedDescription
     }
@@ -365,8 +365,6 @@ struct AddMachineSheet: View {
         close()
       } catch is CancellationError {
         // The person cancelled: nothing to say.
-      } catch MachineError.alreadyHere {
-        failure = ClientPolicy.machineSameEngine
       } catch {
         failure = error.localizedDescription
       }

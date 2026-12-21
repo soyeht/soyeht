@@ -10,6 +10,9 @@ public struct RemoteMachineState: Sendable, Equatable {
   public internal(set) var scope: String?
   /// How the last connection to this machine ended, when it was a paired route's end.
   public internal(set) var lastEnd: RouteEndReason?
+  /// The paired engine refused the signed `hello` as `unauthorized`: this computer's device is no
+  /// longer on its list.
+  var deviceRevoked = false
   /// The account the engine runs under, as the engine named it in `welcome`.
   public internal(set) var user: String?
   /// The system the engine said it runs on in `welcome`; `nil` while it has not said.

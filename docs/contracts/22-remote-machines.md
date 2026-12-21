@@ -140,7 +140,8 @@ Which route a machine takes:
   sent on the other. The person removes one of the two. When one of the two connections is by
   `ssh`, that is always the one closed, whichever came first: the local engine is the client's own
   and a paired engine proved itself, while an `ssh` route only claims its id. Of two `ssh` routes
-  the later is closed.
+  the later is closed. The local engine's connection is never the one closed: a paired machine that
+  turns out to be it gives way too.
 
 ## 4. The `ssh` route
 
@@ -449,7 +450,8 @@ engine runs; that read looks for one local file, and an engine with no answer to
 three rows) reads nothing.
 A client asks `engine.status` after each connection to a remote engine and when the person opens the
 machine's details. When the answer is `false` it shows `machineLingerWarning` with a command, and a
-"Check again" action that asks once more; it does not poll.
+"Check again" action that asks once more; it does not poll. The person may dismiss the warning;
+the Mac keeps it dismissed for that machine until the app ends.
 
 The command names the engine's account when the client can name it safely. The account whose
 programs must keep running is the engine's, which is not the account of the person at the client,

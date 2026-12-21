@@ -132,7 +132,7 @@ public struct DeviceCredential: Codable, Sendable {
       nonce.count == 32
     else {
       throw ClientFailure.remote(
-        ErrorKind.engine_identity_changed.rawValue, "The Mac identity changed. Pair again.")
+        ErrorKind.engine_identity_changed.rawValue, EngineVerification.anotherEngineText)
     }
     guard let engineKey else {
       throw ClientFailure.remote(
@@ -197,6 +197,11 @@ struct EngineVerification: Sendable {
   static let notYourMac = "not_your_mac"
   /// The kind of an engine that sends no proof at all: too old to be checked.
   static let noProof = "engine_sent_no_proof"
+  /// What is said of a greeting that names another engine than the paired one. The timer dials
+  /// again (`ClientFailure.refusesCredential`), so it says so.
+  static let anotherEngineText =
+    "Another Soyeht engine answered at your Mac's address, not the one this device paired with. "
+    + "Trying again. If you set Soyeht up again on your Mac, pair again."
   static let notYourMacText =
     "This is not your Mac: the server at this address could not prove it holds the key this device "
     + "trusts. Trying again."

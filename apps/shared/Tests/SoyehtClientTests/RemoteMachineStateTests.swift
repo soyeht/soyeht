@@ -21,6 +21,37 @@ func savedAccess(
     return client
   }
 
+  private func pairedMachine(endedBy error: ClientFailure) throws -> EngineClient {
+    let client = EngineClient(credential: try savedAccess())
+    client.remote = RemoteMachineState(scope: "m1")
+    #expect(client.stopsRetrying(after: client.routeFailure(error)))
+    return client
+  }
+
+  @Test func onlyTheEnginesOwnRefusalSaysThisComputersDeviceIsGone() throws {
+    let refused = try pairedMachine(
+      endedBy: .remote(ErrorKind.unauthorized.rawValue, "not authorized"))
+    #expect(refused.remote.deviceRevoked)
+    // A saved access that cannot check the engine is shown as revoked too, and proves nothing.
+    let unchecked = try pairedMachine(endedBy: .remote(ClientFailure.pairAgain, "pair again"))
+    #expect(!unchecked.remote.deviceRevoked)
+  }
+
+  @Test func anotherEngineAnsweringAPhoneSaysThatItIsTriedAgain() throws {
+    let access = try savedAccess(engineId: "paired")
+    let json = #"{"engineId":"other","nonce":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}"#
+    let challenge = try JSONDecoder().decode(AuthChallengeEvent.self, from: Data(json.utf8))
+    do {
+      _ = try access.hello(challenge: challenge)
+      Issue.record("a greeting of another engine was answered")
+    } catch ClientFailure.remote(let kind, let text, _) {
+      #expect(kind == ErrorKind.engine_identity_changed.rawValue)
+      #expect(text == EngineVerification.anotherEngineText)
+    }
+    #expect(EngineVerification.anotherEngineText.contains("Trying again."))
+    #expect(!ClientFailure.refusesCredential(kind: ErrorKind.engine_identity_changed.rawValue))
+  }
+
   @Test func anAddressOfTheMachineItselfIsNotOpenedHere() throws {
     for text in [
       "http://localhost:3000", "http://127.0.0.1/x", "http://[::1]:80", "http://a.localhost",

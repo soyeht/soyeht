@@ -96,7 +96,8 @@ struct NewPaneSheet: View {
               Button(action: chooseDirectory) {
                 Image(systemName: "plus")
                   .font(.system(size: PaneLayoutContentMetrics.newPaneAddGlyphSize))
-              }.help("Choose a directory")
+              }
+              .help(directoryHelp).disabled(!client.sharesHostFiles)
               if mode == .agent {
                 Button {
                   showsAgentPicker.toggle()
@@ -216,6 +217,7 @@ struct NewPaneSheet: View {
         )
         .lineLimit(1)
       }
+      .help(directoryHelp).disabled(!client.sharesHostFiles)
       .layoutPriority(1)
       Label("Local", systemImage: "desktopcomputer")
         .fixedSize()
@@ -255,7 +257,13 @@ struct NewPaneSheet: View {
     form.keepOrChooseHarness(in: client.harnesses, preferredId: client.preferredHarnessId)
   }
 
+  private var directoryHelp: String {
+    client.sharesHostFiles
+      ? "Choose a directory" : "A folder of another machine cannot be chosen here yet."
+  }
+
   private func chooseDirectory() {
+    guard client.sharesHostFiles else { return }
     let panel = NSOpenPanel()
     panel.canChooseDirectories = true
     panel.canChooseFiles = false

@@ -29,8 +29,10 @@ struct SkillsPreferencesPanel: View {
           .font(MacTheme.ui(MacTheme.TypeScale.small)).foregroundStyle(MacTheme.muted)
           .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
         Spacer()
-        Button("Open Folder") { open(listing?.userDirectory) }
-          .buttonStyle(.floatingSecondary).disabled(listing == nil)
+        if client.sharesHostFiles {
+          Button("Open Folder") { open(listing?.userDirectory) }
+            .buttonStyle(.floatingSecondary).disabled(listing == nil)
+        }
         Button("New Skill") { drafting = true }
           .buttonStyle(.floatingSecondary).disabled(drafting)
       }
@@ -71,8 +73,10 @@ struct SkillsPreferencesPanel: View {
       }
       .font(MacTheme.ui(MacTheme.TypeScale.control))
       Spacer()
-      Button("Open") { open((skill.path as NSString).appendingPathComponent("SKILL.md")) }
-        .buttonStyle(.floatingGhost)
+      if client.sharesHostFiles {
+        Button("Open") { open((skill.path as NSString).appendingPathComponent("SKILL.md")) }
+          .buttonStyle(.floatingGhost)
+      }
       Button("Delete") { pendingDelete = skill }.buttonStyle(.floatingDanger)
     }
     .padding(.vertical, MacTheme.Space.x8)
@@ -126,7 +130,7 @@ struct SkillsPreferencesPanel: View {
   }
 
   private func open(_ path: String?) {
-    guard let path else { return }
-    NSWorkspace.shared.open(URL(fileURLWithPath: path))
+    guard let path, let file = client.hostFile(path) else { return }
+    NSWorkspace.shared.open(file)
   }
 }

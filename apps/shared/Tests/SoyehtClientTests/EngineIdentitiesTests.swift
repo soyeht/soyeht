@@ -48,4 +48,12 @@ import Testing
     // Two engines that proved themselves are never merged either.
     #expect(identities.admit("e1", holder: .machine("q")).admission == .sameEngine)
   }
+
+  @Test func theLocalEngineIsNeverTheOneClosed() {
+    // A paired machine saved with the id the local engine then answers with: the machine yields.
+    var identities = identities([("p", .paired, "e1"), ("a", .ssh, "e1")])
+    let verdict = identities.admit("e1", holder: .local)
+    #expect(verdict.admission == .admitted)
+    #expect(Set(verdict.closes) == [.machine("p"), .machine("a")])
+  }
 }

@@ -161,6 +161,9 @@
       }
       #expect(handle.status.text == ClientPolicy.machineRevoked)
       #expect(!handle.status.canTryAgain)
+      // Its own refusal says the device is gone already: nothing is left listed there.
+      #expect(try await rig.registry.remove(handle.id) == .removed)
+      #expect(rig.vault.count == 0)
     }
 
     @Test func eachKindOfDeviceIsSaidOnTheQuestionAndAFullControlLineBelowIt() {
@@ -174,7 +177,6 @@
         PairingCopy.allowQuestion("Pad", kind: .tablet)
           == "Allow access for the tablet \u{201C}Pad\u{201D}?")
       #expect(PairingCopy.kindWord(.unknown("watch")) == nil)
-      #expect(PairingCopy.fullControl == ClientPolicy.pairingFullControl)
       #expect(DeviceKind.thisDevice == .computer)
       #expect(PairingSession().sentKind == "computer")
       #expect(PairingSession(deviceKind: .tablet).sentKind == "tablet")

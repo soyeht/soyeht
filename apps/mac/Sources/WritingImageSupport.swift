@@ -32,11 +32,14 @@ struct WritingAssetImage: View {
 /// pasted or dropped image goes to `imageHandler` first.
 @MainActor final class WritingImagePasteTextView: NSTextView {
   var imageHandler: ((NSPasteboard) -> Bool)?
+  private weak var engine: EngineClient?
   var writingFormatShortcutHandler: ((WritingFormatKind) -> Void)?
 
-  /// Accepts images pasted or dropped on the view; `insert` returns whether it took them.
-  func acceptImages(_ insert: @escaping (NSPasteboard) -> Bool) {
+  /// Accepts images pasted or dropped on a document of `engine`; `insert` returns whether it
+  /// took them.
+  func acceptImages(for engine: EngineClient, _ insert: @escaping (NSPasteboard) -> Bool) {
     registerForDraggedTypes([.png, .tiff, .fileURL])
+    self.engine = engine
     imageHandler = insert
   }
 
@@ -60,6 +63,7 @@ struct WritingAssetImage: View {
 
   override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
     if imageHandler?(sender.draggingPasteboard) == true { return true }
+    if engine?.refuseFileDrop(sender.draggingPasteboard) == true { return false }
     return super.performDragOperation(sender)
   }
 }

@@ -50,7 +50,7 @@ extension MachineHandle {
     if client.connected {
       return MachineStatus(state: .connected, text: displayName, command: nil)
     }
-    if client.connectionText == ActiveProfile.values.connectingText {
+    if !client.hasEnded {
       return MachineStatus(
         state: .connecting, text: ActiveProfile.values.connectingText, command: nil)
     }
@@ -58,6 +58,13 @@ extension MachineHandle {
     let text = client.remote.lastEnd?.text ?? ClientPolicy.machineUnreachable
     return MachineStatus(state: .notReachable, text: text, command: nil)
   }
+
+  /// The logout warning to show (`RemoteMachineState.lingerWarning`), unless it was dismissed.
+  public var lingerWarning: (text: String, command: String)? {
+    lingerDismissed ? nil : client.remote.lingerWarning
+  }
+
+  public func dismissLingerWarning() { lingerDismissed = true }
 
   /// The name the person gave the machine; what the machine calls itself is only a hint.
   public var displayName: String { machine.name }

@@ -38,6 +38,13 @@
     }
   }
 
+  private struct UnreadableStore: MachineStore {
+    func load() throws -> [SavedMachine] { throw CocoaError(.fileReadCorruptFile) }
+    func save(_ machines: [SavedMachine]) throws {
+      Issue.record("a file that could not be read was written over")
+    }
+  }
+
   @MainActor @Suite struct MachineRegistryRules {
     private func claiming(_ engineId: String) -> @Sendable (Int) -> ScriptedPipe {
       { _ in
@@ -106,6 +113,64 @@
       registry.stop()
     }
 
+    @Test func noMachineIsAddedWhileTheFileCannotBeRead() async throws {
+      let launcher = ScriptedLauncher([{ ScriptedPipe() }])
+      let vault = MemoryVault()
+      let registry = MachineRegistry(
+        local: EngineClient(socket: ""), store: UnreadableStore(), launcher: launcher,
+        vault: vault)
+      #expect(registry.loadFailed)
+      #expect(throws: MachineError.listUnreadable) { try registry.add(name: "", target: "a@b") }
+      // Refused before the pairing, so the other machine is left with no device of this one.
+      await #expect(throws: MachineError.listUnreadable) {
+        try await registry.addPaired(
+          name: "", link: "soyeht-next://pair", session: PairingSession(), deviceName: "Mac")
+      }
+      #expect(registry.handles.isEmpty && launcher.launches.isEmpty && vault.count == 0)
+      let words = MachineError.listUnreadable.localizedDescription
+      #expect(words.contains(ClientPolicy.machineListUnreadable))
+      #expect(words.hasPrefix(ClientPolicy.machineNotSaved))
+    }
+
+    @Test func aPairedRouteToTheLocalEngineGivesWayAndTheLocalOneIsAdmitted() throws {
+      let store = MemoryStore()
+      try store.save([SavedMachine(id: "m1", name: "Me", route: .paired, engineId: "e1")])
+      let vault = MemoryVault()
+      try vault.save(savedAccess(engineId: "e1"), machineId: "m1")
+      let registry = MachineRegistry(
+        local: EngineClient(socket: ""), store: store, launcher: nil, vault: vault)
+      let handle = try #require(registry.handles.first)
+      #expect(registry.local.identityGate?("e1") == .admitted)
+      #expect(handle.status.state == .sameEngine)
+      #expect(handle.status.text == ClientPolicy.machineSameEngine)
+    }
+
+    @Test func theLogoutWarningStaysDismissedForThatMachineAlone() throws {
+      let (registry, _) = try registry(["a": claiming("e1"), "b": claiming("e2")])
+      let (a, b) = (
+        try registry.add(name: "A", target: "a"), try registry.add(name: "B", target: "b")
+      )
+      registry.stop()
+      for handle in [a, b] { handle.client.remote.keepsRunningAfterLogout = false }
+      #expect(a.lingerWarning?.text == ClientPolicy.machineLingerWarning)
+      a.dismissLingerWarning()
+      #expect(a.lingerWarning == nil && b.lingerWarning != nil)
+      // "Check again" answering the same does not bring it back.
+      a.client.remote.keepsRunningAfterLogout = false
+      #expect(a.lingerWarning == nil)
+    }
+
+    @Test func aMachineIsConnectingUntilADialHasEnded() throws {
+      let (registry, _) = try registry(["a": claiming("e1")])
+      let handle = try registry.add(name: "A", target: "a")
+      registry.stop()
+      let client = EngineClient(socket: "")
+      #expect(!client.hasEnded)
+      // The state is what the client did, not what its text reads.
+      handle.client.connectionText = ActiveProfile.values.connectingText
+      #expect(handle.client.hasEnded && handle.status.state == .notReachable)
+    }
+
     @Test func eachMachineReconnectsOnItsOwnAndTheOthersAreLeftAlone() async throws {
       let (registry, launcher) = try registry([
         "a": { _ in ScriptedPipe(status: 255) }, "b": claiming("e2"),
@@ -132,6 +197,12 @@
         local: EngineClient(socket: ""), store: store, launcher: nil)
       #expect(phone.handles.isEmpty)
       #expect(throws: MachineError.sshUnavailable) { try phone.add(name: "", target: "ana@box") }
+      let refusals: [MachineError] = [
+        .notATarget, .sshUnavailable, .pairingUnavailable, .alreadyHere, .listUnreadable,
+      ]
+      // Each refusal has words of its own, not the system's "the operation couldn't be completed".
+      #expect(Set(refusals.map(\.localizedDescription)).count == refusals.count)
+      #expect(refusals.allSatisfy { $0.errorDescription != nil })
       #expect(throws: MachineError.notATarget) {
         try MachineRegistry(
           local: EngineClient(socket: ""), store: store,

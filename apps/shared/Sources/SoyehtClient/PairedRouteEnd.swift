@@ -103,7 +103,9 @@ enum PairedRouteEnd {
       remote.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
       remote.sin_family = sa_family_t(AF_INET)
       remote.sin_port = UInt16(discardPort).bigEndian
-      remote.sin_addr = ip.rawValue.withUnsafeBytes { in_addr(s_addr: $0.load(as: UInt32.self)) }
+      remote.sin_addr = ip.rawValue.withUnsafeBytes {
+        in_addr(s_addr: $0.loadUnaligned(as: UInt32.self))
+      }
       return wayTo(remote, family: AF_INET).flatMap {
         IPv4Address(withUnsafeBytes(of: $0.sin_addr) { Data($0) })
       }.map { "\($0)" }
@@ -113,7 +115,7 @@ enum PairedRouteEnd {
     remote.sin6_len = UInt8(MemoryLayout<sockaddr_in6>.size)
     remote.sin6_family = sa_family_t(AF_INET6)
     remote.sin6_port = UInt16(discardPort).bigEndian
-    remote.sin6_addr = ip.rawValue.withUnsafeBytes { $0.load(as: in6_addr.self) }
+    remote.sin6_addr = ip.rawValue.withUnsafeBytes { $0.loadUnaligned(as: in6_addr.self) }
     return wayTo(remote, family: AF_INET6).flatMap {
       IPv6Address(withUnsafeBytes(of: $0.sin6_addr) { Data($0) })
     }.map { "\($0)" }

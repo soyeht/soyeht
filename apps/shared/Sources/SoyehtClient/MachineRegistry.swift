@@ -10,6 +10,9 @@ public enum MachineError: Error, Equatable, LocalizedError {
   case sshUnavailable
   /// This build keeps no credential for a paired machine.
   case pairingUnavailable
+  /// The file of saved machines could not be read: a machine added now would be gone at the next
+  /// start, so none is added.
+  case listUnreadable
   /// The machine to pair with is an engine this window already reaches.
   case alreadyHere
   /// A pairing succeeded and the machine could not be saved: the device was revoked at the machine,
@@ -18,9 +21,14 @@ public enum MachineError: Error, Equatable, LocalizedError {
 
   public var errorDescription: String? {
     switch self {
+    case .notATarget: "That is not a host the SSH route can use."
+    case .sshUnavailable: "This app cannot reach a machine over SSH."
+    case .pairingUnavailable: "This app cannot keep the access of a paired machine."
+    case .alreadyHere: ClientPolicy.machineSameEngine
+    case .listUnreadable:
+      "\(ClientPolicy.machineNotSaved) \(ClientPolicy.machineListUnreadable)"
     case .notSaved(let removal):
       [ClientPolicy.machineNotSaved, removal.text].compactMap { $0 }.joined(separator: " ")
-    default: nil
     }
   }
 }
@@ -38,6 +46,8 @@ public final class MachineHandle: Identifiable {
   public internal(set) var machine: SavedMachine
   public internal(set) var client: EngineClient
   public let id: String
+  /// The person dismissed the logout warning of this machine; kept until the app ends.
+  public internal(set) var lingerDismissed = false
 
   init(machine: SavedMachine, client: EngineClient) {
     id = machine.id
@@ -56,7 +66,7 @@ public final class MachineRegistry {
   public internal(set) var handles: [MachineHandle] = []
   public private(set) var selection = MachineSelection.local
   @ObservationIgnored var identities = EngineIdentities()
-  @ObservationIgnored private var store: (any MachineStore)?
+  @ObservationIgnored private let store: any MachineStore
   /// The file of saved machines could not be read: the window starts with none, and nothing is
   /// written over the file.
   public private(set) var loadFailed = false
@@ -66,14 +76,20 @@ public final class MachineRegistry {
   @ObservationIgnored let makeId: () -> String
   /// The credential of each paired machine; nil in a build that keeps none.
   @ObservationIgnored let vault: (any MachineVault)?
+  /// What says that the system woke or its network path changed; nil in a build that watches none.
+  @ObservationIgnored private let wakeSignals: (any WakeSignals)?
+  @ObservationIgnored private var unwatch: (@Sendable () -> Void)?
+  @ObservationIgnored private let settler = WakeSettler()
 
   /// `launcher` starts the program of an `ssh` route; a build that holds none (the iPhone and iPad
   /// app) passes `nil`, and takes no `ssh` machine.
   public init(
     local: EngineClient, store: any MachineStore, launcher: (any ProgramLauncher)?,
-    vault: (any MachineVault)? = nil, makeId: @escaping () -> String = { UUID().uuidString }
+    vault: (any MachineVault)? = nil, wake: (any WakeSignals)? = nil,
+    makeId: @escaping () -> String = { UUID().uuidString }
   ) {
     self.local = local
+    self.wakeSignals = wake
     self.vault = vault
     self.store = store
     self.launcher = launcher
@@ -86,7 +102,7 @@ public final class MachineRegistry {
     let saved: [SavedMachine]
     do { saved = try store.load() } catch {
       clientLogger.error("machines_load_failed")
-      (saved, loadFailed, self.store) = ([], true, nil)
+      (saved, loadFailed) = ([], true)
     }
     for machine in saved {
       if let handle = makeHandle(machine) {
@@ -110,15 +126,36 @@ public final class MachineRegistry {
     self.selection = selection
   }
 
-  /// Dials every saved machine. The local engine is the app's own.
-  public func start() { for handle in handles { handle.client.start() } }
+  /// Dials every saved machine and watches for the system's wakes. The local engine is the app's
+  /// own, and its route does not depend on the network.
+  public func start() {
+    for handle in handles { handle.client.start() }
+    guard unwatch == nil, let wakeSignals else { return }
+    unwatch = wakeSignals.watch { [weak self] in
+      Task { @MainActor in self?.woke() }
+    }
+  }
 
-  public func stop() { for handle in handles { handle.client.stop() } }
+  public func stop() {
+    unwatch?()
+    unwatch = nil
+    settler.cancel()
+    for handle in handles { handle.client.stop() }
+  }
+
+  private func woke() {
+    // A signal on its way when `stop` ran wakes nothing.
+    guard unwatch != nil else { return }
+    settler.signal { [weak self] in
+      for handle in self?.handles ?? [] { handle.client.systemWoke() }
+    }
+  }
 
   /// Saves a machine reached by `ssh` and dials it.
   @discardableResult
   public func add(name: String, target text: String) throws -> MachineHandle {
     guard launcher != nil else { throw MachineError.sshUnavailable }
+    guard !loadFailed else { throw MachineError.listUnreadable }
     guard let target = SSHTarget(parsing: text) else { throw MachineError.notATarget }
     let machine = SavedMachine(
       id: makeId(), name: name.isEmpty ? target.text : name, route: .ssh(target), engineId: nil)
@@ -170,6 +207,7 @@ public final class MachineRegistry {
     handle.client.stop()
     identities.replace(.machine(id), with: engineId)
     handle.machine.engineId = engineId
+    handle.lingerDismissed = false
     guard let fresh = makeClient(handle.machine) else { return }
     handle.client = fresh
     // The new client runs even when the file cannot be written: the person has confirmed it.
@@ -235,6 +273,8 @@ public final class MachineRegistry {
   }
 
   func persist(without id: String? = nil) throws {
-    try store?.save(handles.filter { $0.id != id }.map(\.machine) + unreachable)
+    // Nothing is written over a file that could not be read.
+    guard !loadFailed else { throw MachineError.listUnreadable }
+    try store.save(handles.filter { $0.id != id }.map(\.machine) + unreachable)
   }
 }
