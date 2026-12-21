@@ -226,14 +226,6 @@ public enum DesignTokens {
     public static let headerActionWidth: CGFloat = 24
     public static let headerModeChipWidth: CGFloat = 112
     public static let headerTickerMinimumWidth: CGFloat = 80
-    public static let webAddressMinimum: CGFloat = 180
-    public static let webAddressWithServerLabel: CGFloat = 320
-    public static let webBarControlWidth: CGFloat = 20
-    public static let webBarZoomWidth: CGFloat = 40
-    public static let webBarPickLabelWidth: CGFloat = 120
-    public static let webBarPickIconWidth: CGFloat = 34
-    public static let webStatusCharacterWidth: CGFloat = 7
-    public static let webStatusIconWidth: CGFloat = 18
     public static let terminalFontSize: CGFloat = 13
     public static let terminalFontSizeMinimum: CGFloat = 8
     public static let terminalFontSizeMaximum: CGFloat = 32

@@ -23,7 +23,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::Harness;
+use super::{Dialog, Harness};
 use crate::{
     draft::{Decoder, Draft},
     locate,
@@ -35,6 +35,7 @@ pub(super) const HARNESS: Harness = Harness {
     slug: "gemini",
     locate: find,
     decoder: || Box::new(Gemini::default()),
+    dialog: Dialog::UNSEEN,
 };
 
 /// Message kinds that are the harness's notes to the person (an update notice, a sign-in wait),

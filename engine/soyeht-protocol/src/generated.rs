@@ -390,6 +390,8 @@ pub struct Pane {
     pub terminal_harness: Option<TerminalHarness>,
     #[serde(rename = "move", skip_serializing_if = "Option::is_none")]
     pub r#move: Option<PaneMove>,
+    #[serde(rename = "sizedBy", skip_serializing_if = "Option::is_none")]
+    pub sized_by: Option<PaneSizedBy>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Device {
@@ -1275,6 +1277,44 @@ pub struct PaneViewBindResult {
     pub pane_id: Id,
     #[serde(rename = "harness")]
     pub harness: String,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum PaneViewAskEvent {
+    #[serde(rename = "asked")]
+    Asked,
+    #[serde(rename = "settled")]
+    Settled,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PaneViewAskParams {
+    #[serde(rename = "harness")]
+    pub harness: String,
+    #[serde(rename = "event")]
+    pub event: PaneViewAskEvent,
+    #[serde(rename = "tool", skip_serializing_if = "Option::is_none")]
+    pub tool: Option<String>,
+    #[serde(rename = "summary", skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    #[serde(rename = "truncated", skip_serializing_if = "Option::is_none")]
+    pub truncated: Option<bool>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PaneViewAskResult {
+    #[serde(rename = "paneId")]
+    pub pane_id: Id,
+    #[serde(rename = "shown")]
+    pub shown: bool,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PaneViewAnswerParams {
+    #[serde(rename = "paneId")]
+    pub pane_id: Id,
+    #[serde(rename = "itemId")]
+    pub item_id: Id,
+    #[serde(rename = "optionId")]
+    pub option_id: String,
+    #[serde(rename = "idempotencyKey")]
+    pub idempotency_key: Id,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PaneViewPage {
@@ -7712,6 +7752,53 @@ pub struct MoveInfo {
     pub manifest: Option<MoveManifest>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PaneSizedBy {
+    #[serde(rename = "deviceId")]
+    pub device_id: Id,
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "since")]
+    pub since: String,
+    #[serde(rename = "cols")]
+    pub cols: u32,
+    #[serde(rename = "rows")]
+    pub rows: u32,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PaneSizeClaimParams {
+    #[serde(rename = "paneId")]
+    pub pane_id: Id,
+    #[serde(rename = "cols")]
+    pub cols: u32,
+    #[serde(rename = "rows")]
+    pub rows: u32,
+    #[serde(rename = "idempotencyKey")]
+    pub idempotency_key: Id,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PaneSizeClaimResult {
+    #[serde(rename = "cols")]
+    pub cols: u32,
+    #[serde(rename = "rows")]
+    pub rows: u32,
+    #[serde(rename = "sizedBy")]
+    pub sized_by: PaneSizedBy,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PaneSizeReleaseParams {
+    #[serde(rename = "paneId")]
+    pub pane_id: Id,
+    #[serde(rename = "idempotencyKey")]
+    pub idempotency_key: Id,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PaneSizeReleaseResult {
+    #[serde(rename = "cols")]
+    pub cols: u32,
+    #[serde(rename = "rows")]
+    pub rows: u32,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PaneMove {
     #[serde(rename = "moveId")]
     pub move_id: Id,
@@ -8008,6 +8095,10 @@ pub enum Request {
     PaneFocus(PaneFocusParams),
     #[serde(rename = "pane.rename")]
     PaneRename(PaneRenameParams),
+    #[serde(rename = "pane.size.claim")]
+    PaneSizeClaim(PaneSizeClaimParams),
+    #[serde(rename = "pane.size.release")]
+    PaneSizeRelease(PaneSizeReleaseParams),
     #[serde(rename = "pane.resize")]
     PaneResize(PaneResizeParams),
     #[serde(rename = "pane.input")]
@@ -8062,6 +8153,10 @@ pub enum Request {
     PaneViewRead(PaneViewReadParams),
     #[serde(rename = "pane.view.bind")]
     PaneViewBind(PaneViewBindParams),
+    #[serde(rename = "pane.view.ask")]
+    PaneViewAsk(PaneViewAskParams),
+    #[serde(rename = "pane.view.answer")]
+    PaneViewAnswer(PaneViewAnswerParams),
     #[serde(rename = "agent.list")]
     AgentList(AgentListParams),
     #[serde(rename = "agent.message")]
@@ -8409,6 +8504,18 @@ pub const METHODS: &[(&str, &str, &str, bool)] = &[
     ("pane.close", "PaneCloseParams", "PaneCloseResult", true),
     ("pane.focus", "PaneFocusParams", "PaneFocusResult", true),
     ("pane.rename", "PaneRenameParams", "PaneRenameResult", true),
+    (
+        "pane.size.claim",
+        "PaneSizeClaimParams",
+        "PaneSizeClaimResult",
+        true,
+    ),
+    (
+        "pane.size.release",
+        "PaneSizeReleaseParams",
+        "PaneSizeReleaseResult",
+        true,
+    ),
     ("pane.resize", "PaneResizeParams", "PaneResizeResult", true),
     ("pane.input", "PaneInputParams", "PaneInputResult", true),
     (
@@ -8535,6 +8642,18 @@ pub const METHODS: &[(&str, &str, &str, bool)] = &[
         "PaneViewBindParams",
         "PaneViewBindResult",
         false,
+    ),
+    (
+        "pane.view.ask",
+        "PaneViewAskParams",
+        "PaneViewAskResult",
+        false,
+    ),
+    (
+        "pane.view.answer",
+        "PaneViewAnswerParams",
+        "PaneInputResult",
+        true,
     ),
     ("agent.list", "AgentListParams", "AgentListResult", false),
     (
@@ -9150,6 +9269,8 @@ pub const PANE_ROUTE_METHODS: &[(&str, &str)] = &[
     ("pane.close", "paneId"),
     ("pane.focus", "paneId"),
     ("pane.rename", "paneId"),
+    ("pane.size.claim", "paneId"),
+    ("pane.size.release", "paneId"),
     ("pane.resize", "paneId"),
     ("pane.input", "paneId"),
     ("pane.stream.subscribe", "paneId"),
@@ -9159,6 +9280,7 @@ pub const PANE_ROUTE_METHODS: &[(&str, &str)] = &[
     ("pane.experiment.delete", "paneId"),
     ("pane.prompt", "paneId"),
     ("pane.view.read", "paneId"),
+    ("pane.view.answer", "paneId"),
     ("agent.message", "targetPaneId"),
     ("pane.queue.list", "paneId"),
     ("pane.queue.remove", "paneId"),
@@ -10788,6 +10910,8 @@ pub mod method {
     pub const PANE_CLOSE: &str = "pane.close";
     pub const PANE_FOCUS: &str = "pane.focus";
     pub const PANE_RENAME: &str = "pane.rename";
+    pub const PANE_SIZE_CLAIM: &str = "pane.size.claim";
+    pub const PANE_SIZE_RELEASE: &str = "pane.size.release";
     pub const PANE_RESIZE: &str = "pane.resize";
     pub const PANE_INPUT: &str = "pane.input";
     pub const PANE_STREAM_SUBSCRIBE: &str = "pane.stream.subscribe";
@@ -10815,6 +10939,8 @@ pub mod method {
     pub const PANE_PROMPT: &str = "pane.prompt";
     pub const PANE_VIEW_READ: &str = "pane.view.read";
     pub const PANE_VIEW_BIND: &str = "pane.view.bind";
+    pub const PANE_VIEW_ASK: &str = "pane.view.ask";
+    pub const PANE_VIEW_ANSWER: &str = "pane.view.answer";
     pub const AGENT_LIST: &str = "agent.list";
     pub const AGENT_MESSAGE: &str = "agent.message";
     pub const AGENT_REPORT_PROBLEM: &str = "agent.report_problem";

@@ -49,6 +49,7 @@ pub mod pairing_peers;
 mod pane_binding;
 pub mod pane_observations;
 mod pane_restore;
+mod pane_size;
 pub mod panes;
 mod png;
 pub mod ports;

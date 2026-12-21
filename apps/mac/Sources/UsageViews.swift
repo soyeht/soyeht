@@ -8,11 +8,9 @@ import SwiftUI
 /// when the window is busy, and a balloon that waited for it stayed over the conversation.
 @MainActor @Observable final class UsageHoverController {
   private(set) var state = UsageHover()
-  // Not observed: `register` runs inside `updateNSView`, and a write that SwiftUI observes there
-  // starts the next update at once (the main thread spins and the window freezes).
-  @ObservationIgnored private var views: [UsageProvider: WeakView] = [:]
-  @ObservationIgnored private var watchdog: Task<Void, Never>?
-  @ObservationIgnored private var pending: Task<Void, Never>?
+  private var views: [UsageProvider: WeakView] = [:]
+  private var watchdog: Task<Void, Never>?
+  private var pending: Task<Void, Never>?
 
   private struct WeakView { weak var view: NSView? }
 
