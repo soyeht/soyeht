@@ -47,6 +47,9 @@ pub enum Draft {
         call_id: String,
         name: String,
         summary: String,
+        /// The line that says what the tool does was cut before it reached the view: the question
+        /// offers no answer.
+        truncated: bool,
         choices: Vec<PermissionChoice>,
     },
     /// The conversation was rewound: every item after the one with id `after` is gone (`None`: all

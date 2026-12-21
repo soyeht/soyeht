@@ -629,6 +629,8 @@ impl Core {
         self.web.pages.forget(id);
         self.terminal_captures.remove(id);
         self.agent_captures.remove(id);
+        crate::terminal_harness::release(self, id);
+        crate::rendered_view::forget_pane(self, id);
         self.forget_reads(&crate::read_ahead::agent(id));
         for client in self.clients.values_mut() {
             client.streams.remove(id);
