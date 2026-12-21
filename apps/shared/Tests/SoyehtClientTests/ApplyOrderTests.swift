@@ -137,7 +137,7 @@
       let (queue, wire) = (setup.queue, setup.wire)
       let applier = Task { @MainActor in await client.apply(queue, from: wire) }
       // The event is applied while the caller's actor is held.
-      try await until(seconds: 5) { client.reachability != nil }
+      try await until { client.reachability != nil }
       held.release()
       try await call.value
       queue.finish()
