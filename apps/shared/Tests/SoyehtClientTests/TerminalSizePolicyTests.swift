@@ -97,16 +97,23 @@ private func terminalPane(cols: UInt32, rows: UInt32) -> Pane {
     rows: rows, record: false)
 }
 
-@MainActor @Test func theSinglePaneScreenSizesItselfUnlessThePersonAsksForTheComputersSize() {
+@MainActor @Test func aChoiceOfTheSinglePaneScreenNeverChangesACardsMode() {
   let modes = TerminalSizeModeStore()
-  #expect(modes.mode(for: "p", otherwise: .fitThisScreen) == .fitThisScreen)
-  modes.pick(.followMac, for: "p")
-  #expect(modes.mode(for: "p", otherwise: .fitThisScreen) == .followMac)
-  // Going back to fit is a choice too, and there is nothing for the client to restore: the engine
-  // gives the computer its size back.
-  modes.pick(.fitThisScreen, for: "p")
-  #expect(modes.mode(for: "p", otherwise: .followMac) == .fitThisScreen)
-  #expect(modes.choose(.followMac, for: "p", paneGrid: TerminalGrid(cols: 50, rows: 20)) == nil)
+  #expect(modes.claimMode(for: "p") == .fitThisScreen && modes.mode(for: "p") == .followMac)
+  // A card that follows the computer stays so whatever the screen chooses, so it sends no resize
+  // of its own grid.
+  for choice in [TerminalSizeMode.followMac, .fitThisScreen] {
+    modes.setClaimMode(choice, for: "p")
+    #expect(modes.claimMode(for: "p") == choice && modes.mode(for: "p") == .followMac)
+  }
+  // And a card's fit and its way back are its own.
+  #expect(modes.choose(.fitThisScreen, for: "q", paneGrid: TerminalGrid(cols: 80, rows: 24)) == nil)
+  #expect(modes.claimMode(for: "q") == .fitThisScreen && modes.mode(for: "q") == .fitThisScreen)
+  modes.setClaimMode(.followMac, for: "q")
+  #expect(
+    modes.choose(.followMac, for: "q", paneGrid: TerminalGrid(cols: 30, rows: 10))
+      == TerminalGrid(cols: 80, rows: 24))
+  #expect(modes.claimMode(for: "q") == .followMac)
 }
 
 @MainActor @Test func showingAPaneWhileFollowingTheMacTakesItsSizeAndSendsNothing() {

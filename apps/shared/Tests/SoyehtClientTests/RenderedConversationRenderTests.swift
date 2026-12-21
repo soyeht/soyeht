@@ -27,16 +27,16 @@
     let client = EngineClient(socket: "/tmp/sn-rendered-shot/engine.sock")
     client.connected = true
     client.renderedViews.beatInterval = .seconds(3600)
-    client.upsertPane(PaneLayoutFixture.pane("p", workspace: "w", mode: .terminal))
+    var pane = PaneLayoutFixture.pane("p", workspace: "w", mode: .terminal)
+    pane.terminalHarness = TerminalHarness(id: "registry.claude-acp", name: "Claude")
+    client.upsertPane(pane)
     var said = Fixture.item("u", seq: 1, kind: .user_message, text: "Clean the build")
     said.truncated = true
     let items = [said, Fixture.call("make", seq: 2, status: .completed), asked()]
     client.requestStub = { _, _ in try .encoded(Fixture.page(items: items)) }
     let owner = RenderedViewOwner()
     client.showRenderedView("p", owner: owner)
-    for _ in 0..<1000 where client.renderedViews.view(of: "p").items.count < items.count {
-      try await Task.sleep(for: .milliseconds(5))
-    }
+    await until { client.renderedViews.isCurrent("p") }
 
     let conversation = RenderedConversationView(
       client: client, paneId: "p", style: style, openTerminal: {})

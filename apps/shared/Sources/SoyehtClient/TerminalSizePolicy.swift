@@ -80,22 +80,23 @@ public final class TerminalSizeModeStore {
 
   private var modes: [String: TerminalSizeMode] = [:]
   @ObservationIgnored private var sizeBeforeFit: [String: TerminalGrid] = [:]
+  /// The choices of the single-pane screen of a paired device, which sizes by claim (contract 28).
+  /// Kept apart from `modes`, which a card of the board reads and answers with `pane.resize`: a
+  /// choice made on one is never one of the other.
+  private var claimModes: [String: TerminalSizeMode] = [:]
 
   public init() {}
 
   public func mode(for paneId: String) -> TerminalSizeMode { modes[paneId] ?? .followMac }
 
-  /// What the person chose for `paneId`, or `otherwise`. The single-pane screen of a paired device
-  /// sizes a pane to itself unless the person asked for the computer's size (contract 28).
-  public func mode(for paneId: String, otherwise: TerminalSizeMode) -> TerminalSizeMode {
-    modes[paneId] ?? otherwise
+  /// The single-pane screen sizes a pane to itself unless the person asked for the computer's size.
+  public func claimMode(for paneId: String) -> TerminalSizeMode {
+    claimModes[paneId] ?? .fitThisScreen
   }
 
-  /// Records the choice of a screen that sizes by claim: the engine puts the computer's size back,
-  /// so nothing is restored by the client.
-  public func pick(_ mode: TerminalSizeMode, for paneId: String) {
-    modes[paneId] = mode
-    sizeBeforeFit.removeValue(forKey: paneId)
+  /// The engine puts the computer's size back after a claim, so nothing is restored by the client.
+  public func setClaimMode(_ mode: TerminalSizeMode, for paneId: String) {
+    claimModes[paneId] = mode
   }
 
   /// Switches `paneId` to `mode`. Returns the size to ask the engine for, when leaving a fit
@@ -105,14 +106,13 @@ public final class TerminalSizeModeStore {
   {
     switch mode {
     case .fitThisScreen:
-      if modes[paneId] != .fitThisScreen, let paneGrid, paneGrid.isUsable {
+      if modes[paneId] == nil, let paneGrid, paneGrid.isUsable {
         sizeBeforeFit[paneId] = paneGrid
       }
       modes[paneId] = .fitThisScreen
       return nil
     case .followMac:
-      let wasFitted = modes[paneId] == .fitThisScreen
-      modes[paneId] = .followMac
+      let wasFitted = modes.removeValue(forKey: paneId) != nil
       let previous = sizeBeforeFit.removeValue(forKey: paneId)
       guard wasFitted, let previous, previous != paneGrid else { return nil }
       return previous

@@ -17,6 +17,8 @@ import SwiftUI
     DictationEngineStore.shared.session()
   })
   @FocusState private var focused: Bool
+  /// Why the last tap typed nothing; it goes when the draft changes.
+  @State private var refused: RenderedInputBlock?
 
   public init(
     client: EngineClient, paneId: String, style: AgentConversationStyle = .standard,
@@ -45,7 +47,7 @@ import SwiftUI
     AgentConversationLayout {
       transcript(view, waiting: question)
       attention(question)
-      composer(question: question)
+      composer
     }
     .background(style.face).foregroundStyle(style.ink)
     .onAppear { dictation.onTranscript = insert }
@@ -53,8 +55,7 @@ import SwiftUI
   }
 
   private func transcript(_ view: RenderedView, waiting: RenderedQuestion?) -> some View {
-    // The question that waits is drawn over the composer, where it is answered.
-    let rows = view.rows.filter { $0.id != waiting?.itemId }
+    let rows = view.rows
     return ScrollViewReader { proxy in
       ScrollView {
         LazyVStack(spacing: PaneInteriorMetrics.stackSpacing) {
@@ -92,7 +93,8 @@ import SwiftUI
         if truncated { note("Cut short here. The terminal has all of it.") }
       }
     case .question(let question):
-      note("Asked: \(question.line)")
+      // The question that waits is drawn over the composer, where it is answered.
+      if !question.waiting { note("Asked: \(question.line)") }
     case .turnEnd(_, let text):
       note(text)
     }
@@ -121,41 +123,51 @@ import SwiftUI
     }
   }
 
-  private func composer(question: RenderedQuestion?) -> some View {
-    let ended = pane?.state == .dead
-    let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-    let free = client.connected && !ended && question == nil
-    let stops = free && text.isEmpty && pane?.state.isTurnRunning == true
-    let placeholder =
-      ended
-      ? "The program has ended" : question == nil ? "Message" : "Answer the question first"
-    return HStack(alignment: .bottom, spacing: AgentComposerMetrics.controlSpacing) {
-      caret.textField(text: draftBinding)
-        .overlay(alignment: .topLeading) {
-          if draft.isEmpty {
-            Text(placeholder).foregroundStyle(style.secondary).lineLimit(1)
-              .allowsHitTesting(false).accessibilityHidden(true)
+  private var composer: some View {
+    let state = RenderedComposerState(
+      block: client.renderedInputBlock(paneId, message: draft),
+      draftIsEmpty: draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+      turnRunning: pane?.state.isTurnRunning == true)
+    return VStack(alignment: .leading, spacing: PaneInteriorMetrics.tightSpacing) {
+      if let block = refused ?? state.notice { blocked(block) }
+      HStack(alignment: .bottom, spacing: AgentComposerMetrics.controlSpacing) {
+        caret.textField(text: draftBinding)
+          .overlay(alignment: .topLeading) {
+            if draft.isEmpty {
+              Text("Message").foregroundStyle(style.secondary).lineLimit(1)
+                .allowsHitTesting(false).accessibilityHidden(true)
+            }
           }
-        }
-        .accessibilityLabel(placeholder)
-        .accessibilityIdentifier("rendered-composer")
-        .lineLimit(1...6).textFieldStyle(.plain).font(style.bodyFont).focused($focused)
-        .frame(minHeight: AgentComposerMetrics.controlHeight)
-      AgentDictationButton(dictation: dictation, style: style)
-      sendButton(
-        stops ? .stop(enabled: true) : .send(enabled: free && !text.isEmpty))
+          .accessibilityLabel("Message")
+          .accessibilityIdentifier("rendered-composer")
+          .lineLimit(1...6).textFieldStyle(.plain).font(style.bodyFont).focused($focused)
+          .frame(minHeight: AgentComposerMetrics.controlHeight)
+        AgentDictationButton(dictation: dictation, style: style)
+        sendButton(state.stops ? .stop(enabled: true) : .send(enabled: state.enabled))
+      }
+      .padding(.horizontal, PaneInteriorMetrics.cardPadding)
+      .padding(.vertical, PaneInteriorMetrics.cardVerticalPadding)
+      .paneInteriorFill(style.canvas, radius: PaneInteriorMetrics.composerRadius)
     }
-    .padding(.horizontal, PaneInteriorMetrics.cardPadding)
-    .padding(.vertical, PaneInteriorMetrics.cardVerticalPadding)
-    .paneInteriorFill(style.canvas, radius: PaneInteriorMetrics.composerRadius)
     .padding(.horizontal, inset).padding(.vertical, PaneInteriorMetrics.cardVerticalPadding)
+    .onChange(of: draft) { _, _ in refused = nil }
+  }
+
+  private func blocked(_ block: RenderedInputBlock) -> some View {
+    HStack(spacing: PaneInteriorMetrics.compactSpacing) {
+      note(block.sentence)
+      if block.terminalHelps {
+        Button("Type in the terminal", action: openTerminal)
+          .buttonStyle(PanePillButtonStyle(.secondary, style: style))
+      }
+    }
   }
 
   /// Return adds a line, so Command-Return sends from a hardware keyboard, as in the agent composer.
   @ViewBuilder private func sendButton(_ action: AgentComposerAction) -> some View {
     let button = AgentComposerActionButton(
       action: action, style: style, send: submit,
-      stop: { client.interruptRenderedTurn(paneId) })
+      stop: { if !client.interruptRenderedTurn(paneId) { sayWhy() } })
     #if os(iOS)
       button.keyboardShortcut(.return, modifiers: .command)
     #else
@@ -163,8 +175,13 @@ import SwiftUI
     #endif
   }
 
+  private func sayWhy() { refused = client.renderedInputBlock(paneId, message: draft) }
+
   private func submit() {
-    guard client.sendRenderedMessage(draft, to: paneId) else { return }
+    guard client.sendRenderedMessage(draft, to: paneId) else {
+      sayWhy()
+      return
+    }
     AgentPromptDrafts.shared.set("", for: paneId)
     pin.repin()
     focused = true
@@ -175,6 +192,28 @@ import SwiftUI
     AgentPromptDrafts.shared.set(result.text, for: paneId)
     caret.place(at: result.cursor, in: result.text)
     focused = true
+  }
+}
+
+extension RenderedInputBlock {
+  fileprivate var sentence: String {
+    switch self {
+    case .disconnected: "Not connected to the computer."
+    case .ended: "The program has ended."
+    case .question: "Answer the question first."
+    case .notLive: "This conversation is not live: a dialog could be waiting on the terminal."
+    case .reading: "Still reading the conversation. Send again."
+    case .unreportedHarness: "A dialog of this program would not show here."
+    case .tooLong: "Too long to type from here in one piece."
+    }
+  }
+
+  /// The terminal face takes what this one refuses.
+  fileprivate var terminalHelps: Bool {
+    switch self {
+    case .disconnected, .ended, .reading: false
+    case .question, .notLive, .unreportedHarness, .tooLong: true
+    }
   }
 }
 

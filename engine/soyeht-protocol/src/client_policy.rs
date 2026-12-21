@@ -21,7 +21,11 @@ pub const RENDERED_VIEW_KEEP_ALIVE_MS: u64 = 10000;
 pub const WEB_READ_SETTLE_POLL_MS: u64 = 80;
 pub const WEB_READ_DEADLINE_SHARE: f64 = 0.8;
 pub const TERMINAL_INPUT_CHUNK_BYTES: usize = 16384;
+pub const TERMINAL_SIZE_SETTLE_MS: u64 = 100;
 pub const TERMINAL_INPUT_QUEUE_BYTES: usize = 1048576;
+pub const TERMINAL_INPUT_RETRY_DELAY_MS: u64 = 50;
+pub const TERMINAL_INPUT_RETRY_CEILING_MS: u64 = 400;
+pub const TERMINAL_INPUT_STALL_MS: u64 = 3000;
 pub const TERMINAL_SCROLLBACK_LINES: usize = 10000;
 pub const TERMINAL_OUTPUT_FLUSH_MS: u64 = 16;
 pub const TERMINAL_OUTPUT_FLOOD_MS: u64 = 50;
@@ -55,6 +59,8 @@ pub const PAGE_SIZE_MODELS: u32 = 64;
 pub const PAGE_SIZE_TRANSCRIPT: u32 = 100;
 pub const PAGE_SIZE_TASKS: u32 = 100;
 pub const PAGE_SIZE_WRITING_SECTION: u32 = 100;
+pub const TERMINAL_NOT_TAKING_INPUT: &str =
+    "The terminal is not taking input. What was typed or pasted after that point was not sent.";
 pub const HARNESS_SWITCH_TITLE: &str = "Switch agent";
 pub const HARNESS_SWITCH_HANDOVER: &str = "This starts a new agent session. Recent messages and pending prompts are handed over as historical data.";
 pub const HARNESSES_LOADING: &str = "Loading agents…";
@@ -468,6 +474,8 @@ pub const MOVE_PART_RETRIES: u64 = 3;
 pub const MOVE_PROGRESS_MS: u64 = 250;
 pub const MOVE_FORCE_RELEASE_AFTER_MS: u64 = 120000;
 pub const MOVE_COMMIT_WAIT_MS: u64 = 30000;
+/// The harnesses whose question dialogs the engine reports (contract 28, section 7).
+pub const RENDERED_DIALOG_HARNESSES: &[&str] = &["registry.claude-acp", "registry.codex-acp"];
 /// Image types that claude-agent-acp and codex-acp forward as model input and that both
 /// providers accept; any other image is linked.
 pub const INLINE_IMAGE_TYPES: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/webp"];

@@ -87,6 +87,7 @@ private func words(_ rows: [RenderedRow]) -> [String] {
 
   var view = RenderedView()
   view.items = [question("ask-1", seq: 1, status: .completed), question("ask-2", seq: 2)]
+  view.drawRows()
   #expect(view.waitingQuestion?.itemId == "ask-2")
 }
 
@@ -127,11 +128,15 @@ private func words(_ rows: [RenderedRow]) -> [String] {
 /// A paired device's engine: it serves one view and records what it is asked.
 @MainActor private final class PhoneEngine {
   var items: [RenderedItem] = []
+  var state = RenderedViewState.live
   var asked: [(method: RequestMethod, params: JsonValue)] = []
   var refusal: [RequestMethod: String] = [:]
 
   func serve(_ method: RequestMethod, _ params: JsonValue) async throws -> JsonValue {
-    if method == .paneViewRead { return try .encoded(Fixture.page(items: items)) }
+    if method == .paneViewRead {
+      if let kind = refusal[method] { throw ClientFailure.remote(kind, "refused") }
+      return try .encoded(Fixture.page(state: state, items: items))
+    }
     asked.append((method, params))
     if let kind = refusal[method] { throw ClientFailure.remote(kind, "refused") }
     return .object([:])
@@ -151,8 +156,15 @@ private func words(_ rows: [RenderedRow]) -> [String] {
   client.connectionActor = Actor(role: .human_device, client: "iphone", deviceId: "phone")
   client.renderedViews.beatInterval = .seconds(3600)
   client.paneSizes.settleDelay = .zero
-  client.upsertPane(PaneLayoutFixture.pane("p", workspace: "w", mode: .terminal))
+  client.upsertPane(pane())
   return client
+}
+
+/// The terminal pane `p` with the harness `foreground` in its foreground; a shell's when `nil`.
+private func pane(_ foreground: String? = "registry.claude-acp") -> Pane {
+  var pane = PaneLayoutFixture.pane("p", workspace: "w", mode: .terminal)
+  pane.terminalHarness = foreground.map { TerminalHarness(id: $0, name: $0) }
+  return pane
 }
 
 /// A phone whose view of `p` holds `items`.
@@ -164,7 +176,7 @@ private func words(_ rows: [RenderedRow]) -> [String] {
   let client = try phone(engine)
   let owner = RenderedViewOwner()
   client.showRenderedView("p", owner: owner)
-  await until { client.renderedViews.view(of: "p").items.count == items.count }
+  await until { client.renderedViews.isCurrent("p") }
   return (engine, client, owner)
 }
 
@@ -239,7 +251,7 @@ private actor Typed {
   #expect(!client.sendRenderedMessage(" \n ", to: "p"))
   #expect(client.sendRenderedMessage("fix \u{1b}[201~this\r\nand that\u{3}", to: "p"))
   await until { client.terminalInput.isIdle }
-  client.interruptRenderedTurn("p")
+  #expect(client.interruptRenderedTurn("p"))
   await until { client.terminalInput.isIdle }
 
   let pieces = await typed.pieces
@@ -250,17 +262,76 @@ private actor Typed {
   client.hideRenderedView("p", owner: owner)
 }
 
-@MainActor @Test func nothingIsTypedOverAQuestionOrIntoAPaneThatEnded() async throws {
-  let (_, client, owner) = try await showing([question()])
+/// What blocks a message, with nothing typed for it: `client` is asked to send and to stop.
+@MainActor private func refused(_ client: EngineClient) async -> RenderedInputBlock? {
   let typed = recordInput(client)
-  #expect(!client.sendRenderedMessage("1", to: "p"), "the dialog would take it as its answer")
-  var ended = PaneLayoutFixture.pane("p", workspace: "w", mode: .terminal)
-  client.hideRenderedView("p", owner: owner)
-  ended.state = .dead
-  client.upsertPane(ended)
-  #expect(!client.sendRenderedMessage("hello", to: "p"))
+  #expect(!client.sendRenderedMessage("hi", to: "p"))
+  #expect(!client.interruptRenderedTurn("p"))
   await until { client.terminalInput.isIdle }
   #expect(await typed.pieces.isEmpty)
+  return client.renderedInputBlock("p")
+}
+
+@MainActor @Test func aMessageIsTypedOnlyWhenNoDialogCanBeOnTheTerminal() async throws {
+  let (engine, client, owner) = try await showing([Fixture.item("a", seq: 1)])
+  #expect(client.renderedInputBlock("p") == nil)
+
+  // The engine tells a change: until it is read it may be a question.
+  _ = client.renderedViews.noteChange(
+    PaneViewChangedEvent(paneId: "p", state: .live, lastSeq: "2"))
+  #expect(await refused(client) == .reading)
+
+  // A shell in the foreground (the harness exited), and a harness whose dialogs are not reported.
+  for foreground in [nil, "registry.gemini"] {
+    client.upsertPane(pane(foreground))
+    #expect(await refused(client) == .unreportedHarness)
+  }
+  client.upsertPane(pane())
+
+  // A read that fails leaves a view that may miss a question.
+  engine.refusal[.paneViewRead] = ErrorKind.internal_error.rawValue
+  client.resumeRenderedViews()
+  await until { client.renderedViews.view(of: "p").readFailed }
+  #expect(await refused(client) == .notLive)
+  client.hideRenderedView("p", owner: owner)
+  #expect(await refused(client) == .notLive, "a view nobody shows says nothing")
+}
+
+@MainActor @Test func aSessionThatIsNotLiveTakesNoMessage() async throws {
+  // Before its first record a harness may be asking to trust the folder or to sign in.
+  for state in [RenderedViewState.pending, .unreadable, .unbound] {
+    let engine = PhoneEngine()
+    engine.state = state
+    let client = try phone(engine)
+    let owner = RenderedViewOwner()
+    client.showRenderedView("p", owner: owner)
+    await until { client.renderedViews.isCurrent("p") }
+    #expect(await refused(client) == .notLive, "\(state)")
+    client.hideRenderedView("p", owner: owner)
+  }
+}
+
+@MainActor @Test func aMessageLongerThanOneInputPieceIsRefusedWhole() async throws {
+  let (_, client, owner) = try await showing([Fixture.item("a", seq: 1)])
+  let typed = recordInput(client)
+  let long = String(repeating: "x", count: ClientPolicy.terminalInputChunkBytes)
+  #expect(client.renderedInputBlock("p", message: long) == .tooLong)
+  #expect(!client.sendRenderedMessage(long, to: "p"))
+  await until { client.terminalInput.isIdle }
+  #expect(await typed.pieces.isEmpty)
+  client.hideRenderedView("p", owner: owner)
+}
+
+@MainActor @Test func nothingIsTypedOverAQuestionOrIntoAPaneThatEnded() async throws {
+  let (_, client, owner) = try await showing([question()])
+  #expect(await refused(client) == .question, "the dialog would take it as its answer")
+  var ended = pane()
+  ended.state = .dead
+  client.upsertPane(ended)
+  #expect(await refused(client) == .ended)
+  client.connected = false
+  #expect(await refused(client) == .disconnected)
+  client.hideRenderedView("p", owner: owner)
 }
 
 @MainActor @Test func keysOfTheRawTerminalReachThePaneToo() async throws {
@@ -288,11 +359,11 @@ private func grid(_ cols: Int, _ rows: Int) -> TerminalGrid { TerminalGrid(cols:
 
 /// The pane as the engine tells it: held by `device`, or by nobody.
 @MainActor private func tell(_ client: EngineClient, heldBy device: String?) {
-  var pane = PaneLayoutFixture.pane("p", workspace: "w", mode: .terminal)
-  pane.sizedBy = device.map {
+  var told = pane()
+  told.sizedBy = device.map {
     PaneSizedBy(deviceId: $0, name: $0, since: "2026-12-21T00:00:00Z", cols: 80, rows: 24)
   }
-  client.upsertPane(pane)
+  client.upsertPane(told)
 }
 
 @MainActor @Test func switchingBetweenTheFacesClaimsAndGivesBackThePanesSize() async throws {
@@ -384,6 +455,11 @@ private func grid(_ cols: Int, _ rows: Int) -> TerminalGrid { TerminalGrid(cols:
   sizes.letGo("p", owner: terminal)
   await until { sizes.isIdle }
   #expect(engine.count(.paneSizeRelease) == 0)
+  // The other device lets go: the pane is no longer busy, and is not asked for by itself.
+  tell(client, heldBy: nil)
+  #expect(sizes.busy.isEmpty)
+  #expect(engine.count(.paneSizeClaim) == 1)
+  tell(client, heldBy: "tablet")
 
   // A claim that was accepted and then taken over by another device is not released either.
   engine.refusal = [:]
@@ -410,4 +486,38 @@ private func grid(_ cols: Int, _ rows: Int) -> TerminalGrid { TerminalGrid(cols:
   sizes.resume()
   await until { sizes.isIdle }
   #expect(engine.asked.map(\.method) == [.paneSizeClaim, .paneSizeClaim])
+}
+
+@MainActor @Test func aReleaseThatFailedIsAskedAgainUntilItGoesThrough() async throws {
+  let engine = PhoneEngine()
+  let client = try phone(engine)
+  let terminal = RenderedViewOwner()
+  let sizes = client.paneSizes
+  sizes.releaseRetryDelay = .milliseconds(5)
+  sizes.report("p", grid: grid(48, 30))
+  sizes.hold("p", owner: terminal)
+  await until { sizes.isIdle }
+  engine.refusal[.paneSizeRelease] = ErrorKind.internal_error.rawValue
+  sizes.letGo("p", owner: terminal)
+  await until { engine.count(.paneSizeRelease) >= 2 }
+  #expect(engine.count(.paneSizeRelease) >= 2)
+  engine.refusal = [:]
+  let failed = engine.count(.paneSizeRelease)
+  await until { engine.count(.paneSizeRelease) > failed }
+  await until { sizes.isIdle }
+  let asked = engine.count(.paneSizeRelease)
+  try await Task.sleep(for: .milliseconds(80))
+  #expect(engine.count(.paneSizeRelease) == asked, "once it went through it is not asked again")
+
+  // A view that comes back after a release that failed claims its size again.
+  engine.refusal[.paneSizeRelease] = ErrorKind.internal_error.rawValue
+  sizes.releaseRetryDelay = .seconds(3600)
+  sizes.hold("p", owner: terminal)
+  await until { sizes.isIdle }
+  sizes.letGo("p", owner: terminal)
+  await until { sizes.isIdle }
+  let claims = engine.count(.paneSizeClaim)
+  sizes.hold("p", owner: terminal)
+  await until { sizes.isIdle }
+  #expect(engine.count(.paneSizeClaim) == claims + 1)
 }

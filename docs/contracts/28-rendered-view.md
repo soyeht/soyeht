@@ -181,8 +181,20 @@ client sends them with `pane.input`, as it does for the raw terminal.
   client types an escape sequence by hand; the same ones serve the harnesses that have a view.
   A client leaves the other control characters of a message out (all but line breaks and tabs), so
   no text ends the paste or presses a key.
-- A client types no message while a question is shown, because the harness's dialog would take
-  the message's keys as its answer.
+- **When a client types from a rendered view.** A message ends in `CR`, which a dialog takes as
+  the choice it highlights, and the engine does not see the screen. So a client types a message or
+  the stop key from a view only when all of this holds, and otherwise types nothing and offers the
+  terminal: the view is shown, `live` and its last read did not fail; nothing the engine told of it
+  is still unread; no question waits; and the harness is one whose dialogs the engine reports
+  (`renderedDialogHarnesses` of `x-clientPolicy`, which a test of `soyeht-transcript` holds to the
+  harnesses with a dialog) and is what runs in the pane's foreground (`Pane.terminalHarness`). A
+  view that is `pending` in particular takes no message: before its first record a harness may be
+  asking to trust a folder or to sign in. A message longer than one piece of terminal input
+  (`inputChunkBytes`) is refused whole, so no failure part way leaves a paste open.
+- **What this does not close.** A question is known only once its hook told the engine and the
+  client read it, and it ends at any input even when the dialog stays on the screen. An engine that
+  refused a view's message while it holds a question, or a flag on the page that says no dialog is
+  shown, would close this better than the client can.
 - What the phone sends while the harness is busy is held by the harness's own input line, as it is
   for a person at the computer.
 
@@ -357,11 +369,14 @@ never read the wire.
   held), unless the person chose the terminal for that pane (`PaneFaceStore`, kept on the device);
   otherwise the terminal. A pane that runs a harness waits for the first answer before it shows
   either.
+- **Typing.** `renderedInputBlock` names what stops a view from typing (section 5);
+  `sendRenderedMessage` and `interruptRenderedTurn` type nothing while it names something.
 - **The size.** `PaneSizeClaims` (`EngineClient.paneSizes`) claims the screen's grid while a view
   shows the terminal and releases it when the last one stops, one request at a time per pane. It
-  releases nothing another device holds, does not ask again for a size the computer took back until
-  the person types, turns the device or shows the terminal again, and asks again after a new
-  connection (the engine let the claim go with the old one).
+  releases nothing another device holds and asks a release that failed again until it goes
+  through. It does not ask again for a size the computer took back until the person types, turns
+  the device or shows the terminal again, and asks again after a new connection (the engine let the
+  claim go with the old one).
 - **What a view shows.** `RenderedView.status` is `loading` (nothing read yet), `unbound`, `pending`,
   `live`, `unreadable`, `unknown` (a state a later engine sends) or `unavailable` (the engine could not
   be asked and there is nothing to show); `mayBeIncomplete` is true when the engine ignored records.
@@ -372,8 +387,12 @@ never read the wire.
 ## 11. The iPhone's and iPad's screen
 
 The screen of one terminal pane (`PhonePaneDetail`) reads the pane's view while it is up and shows
-the face `PaneFacePolicy` names; a button of the navigation bar, shown while there is a
-conversation, goes between the two.
+the face `PaneFacePolicy` names. The face is taken once per visit (`PaneFaceLatch`), and after that
+only the person changes it: a conversation that appears under a terminal in use only offers its
+button in the navigation bar, and one whose binding is lost stays, with its notice and the way to
+the terminal, so the computer's pane is never sized by itself. The button of the navigation bar is
+remembered for the pane; "Type in the terminal" and "Show terminal" inside the conversation hold for
+the visit.
 
 - **The conversation** (`RenderedConversationView`) draws messages and tool calls with the rows and
   the Markdown of the agent conversation, in the active palette and the system's text size. A turn
@@ -381,11 +400,15 @@ conversation, goes between the two.
   over the composer with its options; a question with none says to answer in the terminal and
   offers the button. `truncated` messages and `earlier` history say the terminal or the computer
   has the rest, and `mayBeIncomplete` says so.
-- **The composer** types a message into the pane (section 5), takes dictation, and offers stop
-  while the pane's turn runs and nothing is typed. It types nothing while a question waits or
-  after the pane's process ended.
-- **The terminal** face sizes the pane to the screen (section 6) unless the person chose the
-  computer's size in the pane's menu, and says which device holds the size when another does.
+- **The composer** types a message into the pane and takes dictation, under the rule of section 5:
+  when something blocks typing it says what, and offers "Type in the terminal" where the terminal
+  would take it (`RenderedComposerState`). It offers stop while the pane's turn runs and nothing is
+  typed.
+- **The terminal** face sizes the pane to the screen (section 6) as soon as it appears, because a
+  scaled-down grid of the computer's size is not readable on a phone, unless the person chose the
+  computer's size in the pane's menu; it says which device holds the size when another does. That
+  choice is the screen's own: a card of the pane board keeps following the computer unless asked
+  there.
 - Not drawn: the panes of a board and the watch (cards of a board show the terminal as before),
   thoughts (no item kind carries them), tool output, attachments in the composer, a choice of
   font or background for the conversation, and history older than the engine's window.

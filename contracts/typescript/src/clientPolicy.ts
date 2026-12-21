@@ -24,7 +24,11 @@ export const clientPolicy = {
   },
   "terminal": {
     "inputChunkBytes": 16384,
+    "sizeSettleMs": 100,
     "inputQueueBytes": 1048576,
+    "inputRetryDelayMs": 50,
+    "inputRetryCeilingMs": 400,
+    "inputStallMs": 3000,
     "scrollbackLines": 10000,
     "outputFlushMs": 16,
     "outputFloodMs": 50,
@@ -217,6 +221,7 @@ export const clientPolicy = {
     "commitWaitMs": 30000
   },
   "texts": {
+    "terminalNotTakingInput": "The terminal is not taking input. What was typed or pasted after that point was not sent.",
     "harnessSwitchTitle": "Switch agent",
     "harnessSwitchHandover": "This starts a new agent session. Recent messages and pending prompts are handed over as historical data.",
     "harnessesLoading": "Loading agents\u2026",
@@ -440,6 +445,10 @@ export const clientPolicy = {
     "moveWarningBranchInUse": "Arrived on the branch {branch} because {original} is in use here.",
     "moveWarningLfsPointers": "Some files are Git LFS pointers. Run git lfs pull here to fetch them."
   },
+  "renderedDialogHarnesses": [
+    "registry.claude-acp",
+    "registry.codex-acp"
+  ],
   "inlineImageTypes": [
     "image/png",
     "image/jpeg",

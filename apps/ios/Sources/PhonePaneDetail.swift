@@ -29,13 +29,17 @@ private struct PhonePane: View {
   private let sizeModes = TerminalSizeModeStore.shared
   private let faces = PaneFaceStore.shared
   private let copyNotice = TerminalCopyNotice.shared
+  /// The face of this visit: once taken, only the person changes it.
+  @State private var latch = PaneFaceLatch()
 
   private var offersConversation: Bool {
     let view = client.renderedViews.view(of: paneId)
     return PaneFacePolicy.offersConversation(status: view.status, hasItems: !view.items.isEmpty)
   }
 
-  private func face(of pane: Pane) -> PaneFace {
+  private func face(of pane: Pane) -> PaneFace { latch.face(offeredFace(of: pane)) }
+
+  private func offeredFace(of pane: Pane) -> PaneFace {
     let view = client.renderedViews.view(of: paneId)
     return PaneFacePolicy.face(
       status: view.status, hasItems: !view.items.isEmpty,
@@ -68,7 +72,9 @@ private struct PhonePane: View {
         } else {
           PhoneTerminalPane(
             client: client, pane: pane, face: face(of: pane),
-            claimsKeyboard: terminalClaimsKeyboard)
+            claimsKeyboard: terminalClaimsKeyboard, openTerminal: { latch.choose(.terminal) }
+          )
+          .onChange(of: offeredFace(of: pane), initial: true) { _, offered in latch.take(offered) }
         }
       } else {
         ContentUnavailableView(
@@ -96,7 +102,8 @@ private struct PhonePane: View {
       .toolbar {
         if let pane = client.pane(paneId), pane.mode == .terminal {
           let face = face(of: pane)
-          if offersConversation {
+          // A conversation that lost its binding keeps the way to the terminal.
+          if offersConversation || face == .conversation {
             ToolbarItem(placement: .primaryAction) { faceButton(showsTerminal: face == .terminal) }
           }
           if face == .terminal {
@@ -113,6 +120,7 @@ private struct PhonePane: View {
   /// One tap between the conversation and the raw terminal, remembered for the pane.
   private func faceButton(showsTerminal: Bool) -> some View {
     Button {
+      latch.choose(showsTerminal ? .conversation : .terminal)
       faces.setPrefersTerminal(!showsTerminal, for: paneId)
     } label: {
       Label(
@@ -130,28 +138,26 @@ struct PhoneTerminalPane: View {
   let pane: Pane
   let face: PaneFace
   let claimsKeyboard: Bool
+  /// Shows the terminal for this visit, when the conversation cannot do what the person wants.
+  let openTerminal: () -> Void
   private let fontStore = TerminalFontSizeStore.shared
   private let sizeModes = TerminalSizeModeStore.shared
-  private let faces = PaneFaceStore.shared
 
-  private var claimsSize: Bool {
-    sizeModes.mode(for: pane.paneId, otherwise: .fitThisScreen) == .fitThisScreen
-  }
+  private var sizeChoice: TerminalSizeMode { sizeModes.claimMode(for: pane.paneId) }
+  private var claimsSize: Bool { sizeChoice == .fitThisScreen }
 
   var body: some View {
     HStack {
       Text(pane.phrase)
       if pane.generation > 1 { Text("· new shell") }
       Spacer()
-    }.font(.caption).padding(PaneInteriorMetrics.phoneInset)
+    }.font(.caption).padding(DesignTokens.Space.x12)
       .foregroundStyle(PhonePalette.secondary)
     switch face {
     case .loading:
       ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
     case .conversation:
-      RenderedConversationView(client: client, paneId: pane.paneId) {
-        faces.setPrefersTerminal(true, for: pane.paneId)
-      }
+      RenderedConversationView(client: client, paneId: pane.paneId, openTerminal: openTerminal)
     case .terminal:
       terminal
     }
@@ -165,13 +171,12 @@ struct PhoneTerminalPane: View {
     }
     PhoneTerminal(
       client: client, claimsKeyboardFocus: claimsKeyboard, fontStore: fontStore,
-      sizeMode: claimsSize ? .fitThisScreen : .followMac,
-      claimedPane: claimsSize ? pane.paneId : nil
+      sizeMode: sizeChoice, claimedPane: claimsSize ? pane.paneId : nil
     )
-    .modifier(PhonePaneSizeHolding(client: client, paneId: pane.paneId, claims: claimsSize))
+    .modifier(PhonePaneSizeHolding(client: client, paneId: pane.paneId, choice: sizeChoice))
     if let gap = client.gapText(for: pane.paneId) {
       Label(gap, systemImage: "exclamationmark.triangle").font(.caption)
-        .foregroundStyle(PhonePalette.warning).padding(PaneInteriorMetrics.phoneInset)
+        .foregroundStyle(PhonePalette.warning).padding(DesignTokens.Space.x12)
     }
   }
 }
@@ -203,11 +208,14 @@ struct PhoneRenderedViewReading: ViewModifier {
 private struct PhonePaneSizeHolding: ViewModifier {
   let client: EngineClient
   let paneId: String
-  let claims: Bool
+  let choice: TerminalSizeMode
   @State private var owner = PhoneScreenOwner()
   @Environment(\.scenePhase) private var phase
 
-  private var holds: Bool { claims && phase != .background }
+  /// This is on screen only with the terminal face.
+  private var holds: Bool {
+    PaneFacePolicy.holdsSize(face: .terminal, choice: choice, inBackground: phase == .background)
+  }
 
   func body(content: Content) -> some View {
     content
@@ -236,7 +244,7 @@ struct PhoneTerminalMenu: View {
   var claims = false
 
   var body: some View {
-    let mode = sizeModes.mode(for: paneId, otherwise: claims ? .fitThisScreen : .followMac)
+    let mode = claims ? sizeModes.claimMode(for: paneId) : sizeModes.mode(for: paneId)
     Menu {
       Section("Text size \(Int(fontStore.size)) pt") {
         Button("Larger", systemImage: "plus.magnifyingglass") { fontStore.apply(.larger) }
@@ -263,7 +271,7 @@ struct PhoneTerminalMenu: View {
 
   private func choose(_ mode: TerminalSizeMode) {
     if claims {
-      sizeModes.pick(mode, for: paneId)
+      sizeModes.setClaimMode(mode, for: paneId)
     } else {
       sizeModes.choose(mode, for: paneId, client: client)
     }
