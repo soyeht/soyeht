@@ -1,3 +1,4 @@
+use crate::wire::GEMINI_SYSTEM_DEFAULTS_ENV;
 use crate::{
     Error, Result,
     child::Child,
@@ -101,8 +102,8 @@ pub const CLAUDE_CODE_EXECUTABLE: &str = "CLAUDE_CODE_EXECUTABLE";
 pub const CODEX_PROMPT_SUGGESTIONS_OFF: (&str, &str) = ("CODEX_ACP_PROMPT_SUGGESTIONS", "false");
 
 /// Whether the engine may set `name` to `value` for a process of `kind`. A terminal is given its
-/// binding (ADR 0165); an adapter the program to drive (ADR 0137) and the fixed pair above;
-/// nothing else carries one.
+/// binding (ADR 0165) and Gemini's defaults file; an adapter the program to drive (ADR 0137) and
+/// the fixed pair above; nothing else carries one.
 fn engine_may_set(name: &str, value: &str, kind: &ProcessKind) -> bool {
     matches!(
         name,
@@ -110,6 +111,7 @@ fn engine_may_set(name: &str, value: &str, kind: &ProcessKind) -> bool {
     ) || (name == CLAUDE_CODE_EXECUTABLE && *kind == ProcessKind::PipesAcp)
         || ((name, value) == CODEX_PROMPT_SUGGESTIONS_OFF && *kind == ProcessKind::PipesAcp)
         || (name == PANE_BINDING_ENV && *kind == ProcessKind::Pty)
+        || (name == GEMINI_SYSTEM_DEFAULTS_ENV && *kind == ProcessKind::Pty)
 }
 
 pub fn command(config: &Spawn) -> Result<Command> {
@@ -189,6 +191,18 @@ mod tests {
         for kind in [ProcessKind::PipesAcp, ProcessKind::PipesLsp] {
             assert!(matches!(
                 binding(kind),
+                Err(Error::EnvironmentVariableNotAllowed)
+            ));
+        }
+    }
+
+    #[test]
+    fn only_a_terminal_is_given_the_settings_file_of_its_harness() {
+        let settings = |kind| command(&spawn_of(kind, GEMINI_SYSTEM_DEFAULTS_ENV)).map(|_| ());
+        assert!(settings(ProcessKind::Pty).is_ok());
+        for kind in [ProcessKind::PipesAcp, ProcessKind::PipesLsp] {
+            assert!(matches!(
+                settings(kind),
                 Err(Error::EnvironmentVariableNotAllowed)
             ));
         }

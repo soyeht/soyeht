@@ -18,6 +18,7 @@
 //! nobody reads is not followed.
 
 mod bind;
+mod log_told;
 
 pub(crate) use bind::bind;
 
@@ -36,7 +37,12 @@ use soyeht_protocol::{
     limits::{RENDERED_VIEW_IDLE_POLL_MS, RENDERED_VIEW_POLL_MS, RENDERED_VIEW_WATCH_SEC},
 };
 use soyeht_transcript::{Harness, Step, Tail, View};
-use std::{collections::BTreeMap, io, path::PathBuf, time::Duration};
+use std::{
+    collections::BTreeMap,
+    io,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 /// The log event of a record that could not be read.
 const READ_FAILED: &str = "engine.rendered_view_failed";
@@ -50,6 +56,10 @@ pub(crate) struct Service {
     /// The sessions the harnesses of panes told the engine of (`pane.view.bind`). They are kept in
     /// memory: the harness tells again at its next hook.
     bound: BTreeMap<String, bind::Bound>,
+    /// The kind of the last refusal of `pane.view.bind` the log was told of, by pane (a connection
+    /// of no pane has the empty name), so a hook that is refused at every start, resume and clear
+    /// says it once (and says when it is taken again) and one pane's refusals do not hide another's.
+    refused: BTreeMap<String, String>,
 }
 
 /// One pane's record: what binds it, what has been read of it and what the clients are told.
@@ -110,6 +120,8 @@ struct Work {
     home: Option<PathBuf>,
     path: Option<PathBuf>,
     tail: Option<Tail>,
+    /// The log of the harness's process, when the harness names its conversation in one.
+    log: Option<PathBuf>,
 }
 
 /// What a step found.
@@ -117,6 +129,8 @@ struct Done {
     path: Option<PathBuf>,
     tail: Option<Tail>,
     found: Found,
+    /// The conversation the harness's log names, when it is not the one the step was for.
+    logged: Option<String>,
 }
 
 impl Done {
@@ -125,14 +139,21 @@ impl Done {
             path: None,
             tail: None,
             found: Found::Nothing,
+            logged: None,
         }
     }
 
     fn failed(error: io::Error) -> Self {
         Self {
-            path: None,
-            tail: None,
             found: Found::Failed(error),
+            ..Self::nothing()
+        }
+    }
+
+    fn logged(session: String) -> Self {
+        Self {
+            logged: Some(session),
+            ..Self::nothing()
         }
     }
 }
@@ -147,6 +168,17 @@ enum Found {
 
 impl Work {
     fn run(mut self) -> Result<Done> {
+        // The log comes first: a conversation it names that is not this step's moves the pane.
+        if let Some(log) = self.log.as_deref() {
+            match log_told::conversation(log) {
+                Ok(Some(session)) if session != self.session => return Ok(Done::logged(session)),
+                Ok(_) => {}
+                Err(error) => return Ok(Done::failed(error)),
+            }
+        }
+        if self.session.is_empty() {
+            return Ok(Done::nothing());
+        }
         if self.path.is_none() {
             let Some(home) = self.home.as_deref() else {
                 return Ok(Done::nothing());
@@ -176,6 +208,7 @@ impl Work {
                 path: Some(path),
                 tail: Some(tail),
                 found: Found::Step(step),
+                logged: None,
             },
             // A record that was there and is gone is looked for again, by its name.
             Err(error) if error.kind() == io::ErrorKind::NotFound => Done::nothing(),
@@ -208,9 +241,15 @@ fn record_binding(core: &Core, pane_id: &str) -> Option<Binding> {
     }
     let session = core.terminal_harnesses.get(pane_id)?;
     let harness = soyeht_transcript::harness(session.harness.id()?)?;
+    // A harness that names its conversation in its log has none until the log says (an empty
+    // session: the step reads the log).
+    let chosen = session
+        .record_session()
+        .map(str::to_owned)
+        .or_else(|| session.conversation_log().map(|_| String::new()))?;
     Some(Binding {
         harness,
-        session: session.record_session()?.to_owned(),
+        session: chosen,
         reported: None,
     })
 }
@@ -227,6 +266,11 @@ fn poll_ms(quiet: u32) -> i64 {
 fn begin_step(core: &mut Core, pane_id: &str) -> Option<Work> {
     let home = record_home(core);
     let now = core.now_ms();
+    let log = core
+        .terminal_harnesses
+        .get(pane_id)
+        .and_then(|session| session.conversation_log())
+        .map(Path::to_path_buf);
     let entry = core.rendered_views_mut().entries.get_mut(pane_id)?;
     if entry.busy {
         return None;
@@ -241,6 +285,7 @@ fn begin_step(core: &mut Core, pane_id: &str) -> Option<Work> {
         home,
         path: entry.path.clone(),
         tail: entry.tail.take(),
+        log,
     })
 }
 
@@ -262,6 +307,12 @@ fn finish_step(core: &mut Core, pane_id: &str, epoch: &str, done: Result<Done>) 
     let Ok(done) = done else {
         return Ok(());
     };
+    // The harness's log names another conversation than the step was for: the pane is bound to it
+    // from now on, and its view starts again for it.
+    if let Some(session) = done.logged {
+        let harness = entry.harness;
+        return bind::adopt(core, pane_id, harness, session);
+    }
     // A record that was there and is not any more: what comes under its name is another one.
     entry.restart |= entry.path.is_some() && done.path.is_none();
     entry.path = done.path;

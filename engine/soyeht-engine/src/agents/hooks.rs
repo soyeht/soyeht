@@ -96,6 +96,35 @@ pub(crate) fn add_session_hook(settings: &mut Value, data_directory: &Path) -> R
     Ok(())
 }
 
+/// The command line, as one text a harness's own shell runs, of the hook that says which session
+/// `harness` is: `soyeht --data-dir DIRECTORY __session-hook HARNESS`. A harness whose hooks take
+/// the command as one string (it has no argument list to give) uses this.
+pub(crate) fn session_hook_line(data_directory: &Path, harness: &str) -> Result<String> {
+    let executable = super::mcp::sibling_executable("soyeht")?;
+    let parts = [
+        path_text(&executable)?,
+        "--data-dir".to_owned(),
+        path_text(data_directory)?,
+        "__session-hook".to_owned(),
+        harness.to_owned(),
+    ];
+    Ok(parts
+        .iter()
+        .map(|part| quote(part))
+        .collect::<Vec<_>>()
+        .join(" "))
+}
+
+/// `text` as one word of a command line, for the shell a hook runs through: single quotes on a
+/// Unix system, double quotes on Windows.
+fn quote(text: &str) -> String {
+    if cfg!(windows) {
+        format!("\"{}\"", text.replace('"', "\\\""))
+    } else {
+        format!("'{}'", text.replace('\'', "'\\''"))
+    }
+}
+
 /// A command hook that runs `soyeht --data-dir DIRECTORY` with `command` after it.
 fn hook_handler(data_directory: &Path, command: [&str; 2]) -> Result<Value> {
     let executable = super::mcp::sibling_executable("soyeht")?;
@@ -229,6 +258,18 @@ impl Core {
 pub(crate) mod tests {
     use super::*;
     use soyeht_protocol::HarnessLaunch;
+
+    #[test]
+    fn a_word_with_a_quote_in_it_stays_one_word_of_the_hook_line() {
+        let line = quote("it's here");
+        if cfg!(windows) {
+            assert_eq!(line, "\"it's here\"");
+        } else {
+            assert_eq!(line, "'it'\\''s here'");
+        }
+        let hook = session_hook_line(Path::new("/data dir"), "registry.x").unwrap();
+        assert!(hook.contains("/data dir") && hook.contains("__session-hook"));
+    }
 
     pub(crate) fn state(id: &str) -> State {
         State::new(
