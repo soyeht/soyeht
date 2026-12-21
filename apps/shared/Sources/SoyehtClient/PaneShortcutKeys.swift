@@ -15,7 +15,7 @@ extension PaneShortcut {
     case .focusRight: .rightArrow
     case .focusUp: .upArrow
     case .focusDown: .downArrow
-    case .splitRight, .splitDown, .nextPane, .previousPane, .newPane, .closePane:
+    case .splitRight, .splitDown, .nextPane, .previousPane, .newPane, .closePane, .zoomPane:
       KeyEquivalent(Character(typed))
     }
   }
@@ -27,7 +27,7 @@ extension PaneShortcut {
     case .focusRight: .right
     case .focusUp: .up
     case .focusDown: .down
-    case .splitRight, .splitDown, .nextPane, .previousPane, .newPane, .closePane: nil
+    case .splitRight, .splitDown, .nextPane, .previousPane, .newPane, .closePane, .zoomPane: nil
     }
   }
 }
@@ -73,6 +73,32 @@ extension PaneShortcut {
         let text = window?.firstResponder as? NSTextView, !text.string.isEmpty
       else { return false }
       text.keyDown(with: event)
+      return true
+    }
+
+    /// Shift-Command-Z is Redo in a text and Zoom Pane elsewhere (ADR 0184). The Edit menu's Redo
+    /// would take the key first and the Pane menu's item would never see it, so the window's Redo
+    /// item calls this: it redoes when whatever has the keyboard can, and says whether it did.
+    @MainActor public func redoWhereThereIsSomething() -> Bool {
+      Self.redo(in: keyWindow)
+    }
+
+    /// A responder of the chain that has a `redo:` of its own (the code editor, which keeps the
+    /// engine's history and no undo manager) takes it; otherwise the undo manager of what has the
+    /// keyboard does, when it has something to redo.
+    @MainActor static func redo(in window: NSWindow?) -> Bool {
+      let redo = Selector(("redo:"))
+      var responder = window?.firstResponder
+      while let current = responder, !(current is NSWindow) {
+        if current.responds(to: redo) {
+          return NSApp.sendAction(redo, to: current, from: nil)
+        }
+        responder = current.nextResponder
+      }
+      guard let manager = window?.firstResponder?.undoManager, manager.canRedo else {
+        return false
+      }
+      manager.redo()
       return true
     }
   }

@@ -53,47 +53,58 @@
   extension PaneContentMeasure {
     /// Solid blocks of one colour in a rendered view, as rectangles in points with the origin at
     /// the top left. A button filled with a colour no other part of the pane uses is found by it,
-    /// and a button cut by a clip or a scroll view is found smaller than it is whole.
+    /// and a button cut by a clip or a scroll view is found smaller than it is whole. Layout is
+    /// settled after one turn of the run loop (the same blocks were found after one and after six
+    /// in every state of the floor tests), so it waits two, not six: these tests draw a pane a
+    /// hundred times, on the main actor that every other test of the suite shares.
     static func blocks(
       of view: some View, size: CGSize, color: (Int, Int, Int), minimum: CGSize
     ) -> [CGRect] {
-      guard let bitmap = PaneInteriorRendering.bitmap(view, size: size),
+      guard let bitmap = PaneInteriorRendering.bitmap(view, size: size, turns: 2),
         let data = bitmap.bitmapData
       else { return [] }
       let width = bitmap.pixelsWide
       let height = bitmap.pixelsHigh
       let step = bitmap.bitsPerPixel / 8
-      func matches(_ x: Int, _ y: Int) -> Bool {
-        let p = data + y * bitmap.bytesPerRow + x * step
-        return abs(Int(p[0]) - color.0) < 8 && abs(Int(p[1]) - color.1) < 8
-          && abs(Int(p[2]) - color.2) < 8
+      let rowBytes = bitmap.bytesPerRow
+      // One flag for each pixel, set first so the walk below reads bytes and no closure. A scan of
+      // the whole bitmap for each of the 100 renders of the floor tests held the main actor.
+      var inside = [Bool](repeating: false, count: width * height)
+      for y in 0..<height {
+        let row = data + y * rowBytes
+        for x in 0..<width {
+          let p = row + x * step
+          inside[y * width + x] =
+            abs(Int(p[0]) - color.0) < 8 && abs(Int(p[1]) - color.1) < 8
+            && abs(Int(p[2]) - color.2) < 8
+        }
       }
       let scale = CGFloat(width) / size.width
-      var seen = [Bool](repeating: false, count: width * height)
       var found: [CGRect] = []
-      for y in 0..<height {
-        for x in 0..<width where !seen[y * width + x] && matches(x, y) {
-          var stack = [(x, y)]
-          seen[y * width + x] = true
-          var (minX, maxX, minY, maxY) = (x, x, y, y)
-          while let (cx, cy) = stack.popLast() {
-            minX = min(minX, cx)
-            maxX = max(maxX, cx)
-            minY = min(minY, cy)
-            maxY = max(maxY, cy)
-            for (nx, ny) in [(cx + 1, cy), (cx - 1, cy), (cx, cy + 1), (cx, cy - 1)]
-            where nx >= 0 && ny >= 0 && nx < width && ny < height && !seen[ny * width + nx]
-              && matches(nx, ny)
-            {
-              seen[ny * width + nx] = true
-              stack.append((nx, ny))
-            }
-          }
-          let rect = CGRect(
-            x: CGFloat(minX) / scale, y: CGFloat(minY) / scale,
-            width: CGFloat(maxX - minX + 1) / scale, height: CGFloat(maxY - minY + 1) / scale)
-          if rect.width >= minimum.width && rect.height >= minimum.height { found.append(rect) }
+      var stack: [Int] = []
+      func visit(_ index: Int) {
+        guard inside[index] else { return }
+        inside[index] = false
+        stack.append(index)
+      }
+      for start in 0..<(width * height) where inside[start] {
+        visit(start)
+        var (minX, maxX, minY, maxY) = (width, 0, height, 0)
+        while let at = stack.popLast() {
+          let (cx, cy) = (at % width, at / width)
+          minX = min(minX, cx)
+          maxX = max(maxX, cx)
+          minY = min(minY, cy)
+          maxY = max(maxY, cy)
+          if cx + 1 < width { visit(at + 1) }
+          if cx > 0 { visit(at - 1) }
+          if cy + 1 < height { visit(at + width) }
+          if cy > 0 { visit(at - width) }
         }
+        let rect = CGRect(
+          x: CGFloat(minX) / scale, y: CGFloat(minY) / scale,
+          width: CGFloat(maxX - minX + 1) / scale, height: CGFloat(maxY - minY + 1) / scale)
+        if rect.width >= minimum.width && rect.height >= minimum.height { found.append(rect) }
       }
       return found
     }

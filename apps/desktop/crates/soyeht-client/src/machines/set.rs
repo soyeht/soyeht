@@ -3,7 +3,9 @@
 //! cursor and reconnect; the set only keeps the client's record of them and answers, before
 //! anything is said to an engine, which engine it is.
 
-use super::{Gate, Held, MachineId, Route, Saved, registry::Registry, revoke};
+use super::{
+    Gate, Held, MachineId, Route, Saved, Target, registry::Registry, revoke, saved::Loaded,
+};
 use crate::{
     autostart::Autostart,
     engine::{CLIENT_NAME, Engine, Holder, PackageFolder},
@@ -208,6 +210,29 @@ impl Set {
         set
     }
 
+    /// A set that holds only `engine`, whose events are `events`, and keeps nothing on disk: a
+    /// window that replays a recorded state.
+    pub fn replay(engine: Engine, events: async_channel::Receiver<Event>) -> Self {
+        // Nothing is kept: the empty record says its file could not be read, which is never written
+        // over, so no machine added in a replay is saved and no path is read or made.
+        let none = Loaded {
+            machines: Vec::new(),
+            foreign: Vec::new(),
+            intact: false,
+        };
+        let shared = Arc::new(Shared {
+            registry: Mutex::new(Registry::new(PathBuf::new(), none)),
+            holders: Mutex::default(),
+        });
+        let mut set = Self {
+            shared,
+            machines: Vec::new(),
+            ssh: PathBuf::new(),
+        };
+        set.attach(MachineId::local(), "", engine, events);
+        set
+    }
+
     /// The local machine first, then the others in the order they were added.
     pub fn machines(&self) -> &[Machine] {
         &self.machines
@@ -220,6 +245,18 @@ impl Set {
     /// The machines the device keeps, as the file holds them.
     pub fn saved(&self) -> Vec<Saved> {
         lock(&self.shared.registry).saved().cloned().collect()
+    }
+
+    /// The target of a machine reached by `ssh`: what the person runs once in a terminal when its
+    /// route needs a sign-in or a host key.
+    pub fn target(&self, id: &MachineId) -> Option<Target> {
+        lock(&self.shared.registry)
+            .saved()
+            .find(|record| &record.id == id)
+            .and_then(|record| match &record.route {
+                Route::Ssh { target } => Some(target.clone()),
+                Route::Paired { .. } => None,
+            })
     }
 
     /// What a pairing from this session is made with. It is owned, so that the pairing, which

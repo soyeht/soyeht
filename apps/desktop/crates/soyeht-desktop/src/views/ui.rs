@@ -1,21 +1,24 @@
 //! Small pieces every view uses.
 
+pub use super::controls::{
+    field_box, field_row, hairline_box, pickable_segment, segment, segments_box, select_box, switch,
+};
 use super::ground::Ground;
+pub use super::hint::hint;
 use crate::{
     assets::Icon,
     neo,
     theme::{
-        Palette, desktop, elevation, fonts, layout, pane_interior, pane_layout, radius, space,
+        Palette, control, desktop, fonts, layout, pane_interior, pane_layout, sheet, space,
         type_scale,
     },
     workbench::Workbench,
 };
 use gpui::{
-    AnyElement, AnyView, App, AppContext, Bounds, Context, Div, ElementId, FontWeight, Hsla,
-    InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Render, ScrollHandle,
-    ScrollWheelEvent, SharedString, StatefulInteractiveElement, Styled, Svg, TextRun, Window,
-    canvas, div, font, linear_color_stop, linear_gradient, prelude::FluentBuilder, px, relative,
-    rgb, svg,
+    AnyElement, App, Bounds, Context, Div, ElementId, FontWeight, Hsla, InteractiveElement,
+    IntoElement, MouseButton, ParentElement, Pixels, ScrollHandle, ScrollWheelEvent, SharedString,
+    StatefulInteractiveElement, Styled, Svg, TextRun, Window, canvas, div, font, linear_color_stop,
+    linear_gradient, prelude::FluentBuilder, px, relative, rgb, svg,
 };
 use std::rc::Rc;
 
@@ -23,21 +26,6 @@ use std::rc::Rc;
 /// beside a composer button: one sentence, so the three never word it differently.
 pub fn not_available(what: &str) -> String {
     format!("{what} is not available in the desktop client yet.")
-}
-
-/// The well of a text field: a press anywhere in it gives the field the keyboard, whatever the
-/// text inside is tall.
-pub fn field_well(
-    palette: &Palette,
-    field: &gpui::Entity<crate::composer_field::ComposerField>,
-    height: f32,
-) -> Div {
-    crate::composer_field::focus_on_press(
-        neo::well(palette, radius::CONTROL, desktop::WELL_DEPTH)
-            .h(px(height))
-            .overflow_hidden(),
-        field,
-    )
 }
 
 /// The two faces besides the interface's own, each with the line height its font has. GPUI's
@@ -51,10 +39,33 @@ pub trait Typeface: Styled + Sized {
             .line_height(relative(desktop::LINE_HEIGHT_MONO))
     }
 
-    /// Nunito: the window's chrome (tabs, menus, usage percentages).
+    /// Nunito: the window's chrome (tabs, usage percentages).
     fn chrome(self) -> Self {
         self.font_family(fonts::CHROME)
             .line_height(relative(desktop::LINE_HEIGHT_CHROME))
+    }
+
+    /// Inter, the interface's own face: menus, sheets and the panes' text. An element that is
+    /// drawn outside the window's tree (a popup) says it again.
+    fn ui(self) -> Self {
+        self.font_family(fonts::UI)
+            .line_height(relative(desktop::LINE_HEIGHT_UI))
+    }
+
+    /// Inter in medium at `size` points: the text of a field, a select, a row.
+    fn ui_medium(self, size: f32) -> Self {
+        self.ui()
+            .font_weight(FontWeight::MEDIUM)
+            .text_size(px(size))
+    }
+
+    /// The weight of a row of a list: semibold on the chosen one, medium on the others.
+    fn chosen_weight(self, chosen: bool) -> Self {
+        self.font_weight(if chosen {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::MEDIUM
+        })
     }
 }
 
@@ -87,6 +98,23 @@ impl<T: StatefulInteractiveElement + Styled> HoverFill for T {}
 pub fn chrome_text(weight: FontWeight, size: f32) -> Div {
     div().chrome().font_weight(weight).text_size(px(size))
 }
+
+/// A block of interface text: Inter at `weight` and `size` points.
+pub fn ui_text(weight: FontWeight, size: f32) -> Div {
+    div().ui().font_weight(weight).text_size(px(size))
+}
+
+/// Inter in semibold at `size` points: a label, a title, a count. Nothing in a floating surface is
+/// bolder.
+pub trait UiSemibold: Styled + Sized {
+    fn ui_semibold(self, size: f32) -> Self {
+        self.ui()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_size(px(size))
+    }
+}
+
+impl<T: Styled> UiSemibold for T {}
 
 /// Nunito in bold at `size` points: a label, a title, a count.
 pub trait ChromeBold: Styled + Sized {
@@ -148,41 +176,6 @@ pub fn text_width(window: &Window, text: &str, size: f32, weight: FontWeight) ->
     f32::from(line.width)
 }
 
-/// What a tooltip says, in a small raised chip of the palette.
-struct Hint {
-    text: SharedString,
-    palette: &'static Palette,
-}
-
-impl Render for Hint {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        neo::raised(self.palette, radius::COMPACT, elevation::CHIP)
-            .relative()
-            .child(super::overlay::footprint())
-            .max_w(px(desktop::TOOLTIP_MAX_WIDTH))
-            .px(px(space::X8))
-            .py(px(space::X4))
-            .text_size(px(type_scale::CONTROL))
-            .text_color(rgb(self.palette.ink))
-            .child(self.text.clone())
-    }
-}
-
-/// The tooltip of an element, as the Mac's `.help` gives its controls: `.tooltip(hint(..))`.
-pub fn hint(
-    text: impl Into<SharedString>,
-    palette: &'static Palette,
-) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    let text = text.into();
-    move |_, cx| {
-        cx.new(|_| Hint {
-            text: text.clone(),
-            palette,
-        })
-        .into()
-    }
-}
-
 /// How many requests wait, in the warning color: the badge of a tab and of the rail's agents.
 pub fn waiting_badge(count: usize, palette: &Palette) -> Div {
     div()
@@ -196,13 +189,35 @@ pub fn waiting_badge(count: usize, palette: &Palette) -> Div {
         .child(count.to_string())
 }
 
-/// The dot that says an agent is working: the accent, seven points wide.
-pub fn working_dot(palette: &Palette) -> Div {
+/// A word of `color` in the small type: the state a header or a row says of what it shows.
+pub fn state_word(color: u32, word: impl Into<SharedString>) -> Div {
+    div()
+        .flex_none()
+        .text_size(px(type_scale::SMALL))
+        .text_color(rgb(color))
+        .child(word.into())
+}
+
+/// `waiting_badge` pinned to the top right corner of the button it sits on.
+pub fn corner_badge(count: usize, palette: &Palette) -> Div {
+    div()
+        .absolute()
+        .top_0()
+        .right_0()
+        .child(waiting_badge(count, palette))
+}
+
+/// A dot of `color`, seven points wide: the mark of a state; `working_dot` is the accent one.
+pub fn dot(color: u32) -> Div {
     div()
         .flex_none()
         .size(px(space::X7))
         .rounded_full()
-        .bg(rgb(palette.accent))
+        .bg(rgb(color))
+}
+
+pub fn working_dot(palette: &Palette) -> Div {
+    dot(palette.accent)
 }
 
 /// A line of small mono type in the muted ink that is cut short when it does not fit: a status,
@@ -214,76 +229,6 @@ pub fn mono_note(palette: &Palette) -> Div {
         .font_weight(FontWeight::MEDIUM)
         .text_size(px(type_scale::SMALL))
         .text_color(rgb(palette.muted))
-}
-
-/// A raised pill that opens or closes the choices of an option: an icon, the label and a chevron
-/// that turns over while the choices are open. What a click does is the caller's to attach.
-pub fn option_pill(
-    palette: &'static Palette,
-    key: impl Into<ElementId>,
-    glyph: Icon,
-    text: impl Into<SharedString>,
-    open: bool,
-) -> gpui::Stateful<Div> {
-    let chevron = if open {
-        Icon::ChevronUp
-    } else {
-        Icon::ChevronDown
-    };
-    raised_chip(
-        palette,
-        glyph,
-        desktop::INLINE_GLYPH,
-        text.into(),
-        Some(chevron),
-    )
-    .id(key)
-    .gap(px(space::X6))
-    .px(px(space::X10))
-    .py(px(space::X6))
-    .cursor_pointer()
-    .own_press()
-}
-
-/// The raised capsule every chip and pill of the windows shares: an icon of `glyph_size`, the
-/// label and, when `chevron` names one, a muted chevron. The caller sets the spacing and what a
-/// click does.
-pub fn raised_chip(
-    palette: &Palette,
-    glyph: Icon,
-    glyph_size: f32,
-    label: impl IntoElement,
-    chevron: Option<Icon>,
-) -> Div {
-    neo::raised(palette, radius::PILL, elevation::CHIP)
-        .flex()
-        .flex_row()
-        .items_center()
-        .chrome()
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_size(px(type_scale::CONTROL))
-        .text_color(rgb(palette.secondary))
-        .child(icon(glyph, glyph_size, palette.secondary))
-        .child(label)
-        .children(chevron.map(|chevron| icon(chevron, desktop::CHEVRON_GLYPH, palette.muted)))
-}
-
-/// The on/off switch: an accent capsule with the knob on the right when on, a well with the
-/// knob on the left when off.
-pub fn switch(on: bool, palette: &Palette) -> Div {
-    row()
-        .w(px(desktop::LOOP_TOGGLE_WIDTH))
-        .h(px(desktop::LOOP_TOGGLE_HEIGHT))
-        .p(px(space::X2))
-        .rounded_full()
-        .bg(rgb(if on { palette.accent } else { palette.well }))
-        .when(on, |track| track.justify_end())
-        .child(
-            div()
-                .size(px(desktop::LOOP_TOGGLE_KNOB))
-                .rounded_full()
-                .bg(rgb(palette.on_accent)),
-        )
 }
 
 /// A listener for an element of something that has an id (a pane, a workspace): it is told the
@@ -344,11 +289,35 @@ pub fn pressable(
         }))
 }
 
+/// The label of a chip, cut short at the width a chip is given, and the chevron that says it opens.
+pub fn chip_label(label: &str) -> Div {
+    div()
+        .min_w_0()
+        .max_w(px(desktop::CHIP_MAX_WIDTH))
+        .truncate()
+        .child(SharedString::from(label.to_owned()))
+}
+
+/// The chevron at the end of a chip that opens something.
+pub fn chip_chevron(palette: &Palette) -> Svg {
+    icon(Icon::ChevronDown, desktop::CHEVRON_GLYPH, palette.secondary)
+}
+
 /// A line of caption text in the secondary ink.
 pub fn caption(palette: &Palette) -> Div {
     div()
         .text_size(px(type_scale::CAPTION))
         .text_color(rgb(palette.secondary))
+}
+
+/// The column an empty place centres its content in, `gap` between its parts.
+fn stage(gap: f32) -> Div {
+    column()
+        .flex_1()
+        .items_center()
+        .justify_center()
+        .gap(px(gap))
+        .px(px(space::X18))
 }
 
 /// What stands where a place would be when it has nothing to show: its icon, large and light,
@@ -359,12 +328,7 @@ pub fn empty_state(
     heading: impl Into<SharedString>,
     detail: Option<SharedString>,
 ) -> Div {
-    column()
-        .flex_1()
-        .items_center()
-        .justify_center()
-        .gap(px(space::X18))
-        .px(px(space::X18))
+    stage(space::X18)
         .children(glyph.map(|glyph| icon(glyph, desktop::EMPTY_STATE_GLYPH, palette.secondary)))
         .child(
             chrome_text(FontWeight::BOLD, type_scale::HEADING)
@@ -372,6 +336,22 @@ pub fn empty_state(
                 .child(heading.into()),
         )
         .children(detail.map(|detail| caption(palette).child(detail)))
+}
+
+/// The question an empty stage asks, large and in the interface face, with the sentence that says
+/// what to do under it. The caller adds what answers it.
+pub fn question(
+    palette: &Palette,
+    heading: impl Into<SharedString>,
+    detail: impl Into<SharedString>,
+) -> Div {
+    stage(space::X12)
+        .child(
+            ui_text(FontWeight::SEMIBOLD, type_scale::TITLE)
+                .text_color(rgb(palette.ink))
+                .child(heading.into()),
+        )
+        .child(caption(palette).child(detail.into()))
 }
 
 /// The card of a pane: the raised shell that holds its header and its body. It is the size of
@@ -492,13 +472,24 @@ pub fn grow() -> Div {
     div().flex_1().min_w_0()
 }
 
-/// A close button for a sheet or a panel: a row with the close glyph, ready for an `on_click`.
+/// A close button for a sheet or a panel: a square of the sheet's close size with the close glyph,
+/// filled with the hover color under the pointer, ready for an `on_click`.
 pub fn close_button(key: impl Into<gpui::ElementId>, palette: &Palette) -> gpui::Stateful<Div> {
-    row().id(key).cursor_pointer().own_press().child(icon(
-        Icon::Close,
-        desktop::HEADER_ACTION_GLYPH,
-        palette.muted,
-    ))
+    let hover = palette.hover;
+    row()
+        .id(key)
+        .size(px(sheet::CLOSE_SIZE))
+        .flex_none()
+        .justify_center()
+        .rounded(px(control::RADIUS))
+        .cursor_pointer()
+        .hover(move |style| style.bg(rgb(hover)))
+        .own_press()
+        .child(icon(
+            Icon::Close,
+            desktop::HEADER_ACTION_GLYPH,
+            palette.secondary,
+        ))
 }
 
 /// An element that fills the room it is given and shows nothing, to push its siblings apart.
@@ -741,7 +732,7 @@ mod tests {
         // `permission.rs` scrolls both ways and keeps every turn with `keep_every_wheel`.
         // `tiles.rs` is the stage itself and `top_bar.rs` the workspace tabs; the sheets (the avatar
         // screen, `sheet.rs`, the trust question) are over the window, not in a pane.
-        const OUTSIDE_PANES: [&str; 12] = [
+        const OUTSIDE_PANES: [&str; 13] = [
             "views/ui.rs",
             "views/permission.rs",
             "views/tiles.rs",
@@ -751,6 +742,7 @@ mod tests {
             "views/rail.rs",
             "views/menus.rs",
             "views/switch_popover.rs",
+            "views/inbox_popover.rs",
             "views/trust_prompt.rs",
             "views/sheet.rs",
             "views/avatar_settings.rs",

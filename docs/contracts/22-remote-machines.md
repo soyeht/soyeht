@@ -6,7 +6,8 @@ device). What is built: the wire fields of section 6, their generated types and 
 values of the route in `x-clientPolicy` (`remote`, and the `machine…` texts), the vector files
 `contracts/vectors/ssh-route.json` and the `wake` rule of `reconnect.json`, the engine's side of
 the wire fields (it names its machine, answers about the logout, and keeps the kind of a device),
-the bridge of section 4.1, `soyeht connect`, and, in the Rust client, the `ssh` route of
+the bridge of section 4.1, `soyeht connect`, the archive of the engine programs for a server
+(`docs/server.md`) and, in the Rust client, the `ssh` route of
 section 4 (`soyeht_client::machines`: the target, the arguments, the greeting, the reason of every
 end, and `Engine::start_ssh`), the `wake` rule (`Engine::wake`), the check of which engine answered
 before anything is said to it, and the set of engines of a session (`machines::Set`: the local
@@ -14,8 +15,12 @@ engine, the saved machines kept in a file only the account reads, one handle eac
 the local one only; removing a paired machine first revokes this computer's device there) and the
 refusal of `web.command` on a connection that hosts no web view (section 7). The shared Swift client
 holds the rules of the `ssh` route (`SSHTarget`, `BridgeGreetingReader`, `RouteOutcome`,
-`ReconnectBackoff.wake`), each passing its vector. Nothing else of this contract is built yet; each
-section says which slice builds it, and section 9 lists the slices.
+`ReconnectBackoff.wake`), each passing its vector, and `EngineClient` connects through it: `ssh` is
+started by `SSHProcessLauncher`, the one place the client starts a program, which exists on macOS
+only; the client sends `web_host` on the local route only, refuses a `web.command` of any other
+engine, sends nothing but the handshake to an engine id it may not use, and dials a waiting route at
+once when the system wakes. Nothing else of this contract is built yet; each section says which
+slice builds it, and section 9 lists the slices.
 
 One window shows the workspaces of the engine on this computer and of engines on other machines: a
 Linux server with the GPUs, another Mac. The terminals and agents of a remote workspace run on that
@@ -532,9 +537,9 @@ avatar packages have one folder, so when a client holds a set of engines only th
 and a client with one engine (the phone) keeps that engine's (`remote_refusals.rs`: an engine that
 does not keep the folder has its fetch answered as failed and its prune and removal answered as not
 carried out, with nothing sent to the engine, and a client with one paired engine does prune). 2 for an address of the machine's own is proved in part:
-the classifier (`machines::remote_own_address`) passes `own-address.json`, but no window shows a remote
-machine's content yet (`machines::Set` is not wired into it), so calling the classifier where the
-window opens a link is owed by the window slice (F4, section 9); 6 by `paired_machines.rs` (an engine that greets as another saved machine gets no
+the classifier (`machines::remote_own_address`) passes `own-address.json`, but the window, which shows a remote
+machine's content since F4 (part 1), opens a link without calling it (`terminal_input.rs`, `selectable.rs`), so
+calling the classifier there is still owed by the window slice (F4, section 9); 6 by `paired_machines.rs` (an engine that greets as another saved machine gets no
 `hello` and no credential). 3, 4 and 5 hold because no message of an engine reaches those calls.
 
 **A known limit.** A client on the `ssh` route is the local human of that account, so the engine

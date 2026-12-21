@@ -282,7 +282,7 @@ its marketing version there.
 application id `com.soyeht.next`) in release mode and writes, below the ignored `dist/`,
 `soyeht-<version>-linux-<arch>.deb` and `soyeht-<version>-linux-<arch>.AppImage` for the machine's
 architecture (`x86_64` or `aarch64`; build each on its own). The version is `contracts/release.json`.
-Options: `--format deb|appimage|all`, `--skip-build` with `--engine-target` and `--desktop-target`
+Options: `--format deb|appimage|server|all`, `--skip-build` with `--engine-target` and `--desktop-target`
 for programs already built, `--runtime FILE` for the AppImage runtime (otherwise the pinned release
 of `AppImage/type2-runtime` is downloaded and checked by hash) and `--max-glibc`. The decisions are
 in ADR 0121. The `.deb` needs only Python; the AppImage needs `mksquashfs` (`squashfs-tools`); both need
@@ -294,7 +294,7 @@ with the packages of the section above, `rustup` and `squashfs-tools`. `scripts/
 `libc6 (>= X)` for the glibc the programs really need.
 
 *Building without root.* `bwrap` (bubblewrap) and `curl`, `git`, `tar` are all it asks of the host:
-`scripts/package_linux_rootless.sh [--format deb|appimage|all]` unpacks the Ubuntu 22.04 base image of
+`scripts/package_linux_rootless.sh [--format deb|appimage|server|all]` unpacks the Ubuntu 22.04 base image of
 the host's architecture into `~/.cache/soyeht-package-base` (`SOYEHT_PACKAGE_BASE`), checks it against
 Ubuntu's `SHA256SUMS`, installs the build libraries with `apt` inside a user namespace, installs
 `rustup`, copies the committed sources (`git archive HEAD`) and runs `package_linux.py` there; the
@@ -324,6 +324,15 @@ the programs sit in a path that does not move, an AppImage can be renamed or upg
 breaking them; a unit whose program has gone is skipped by systemd (`ConditionPathExists`), not
 restarted every second. A running engine keeps its old build after an upgrade until
 `soyeht service stop` and `start`, or the next login.
+
+*The server archive.* A machine with no screen takes `soyeht-<version>-linux-<arch>.server.tar.xz`
+instead (`--format server`, and part of `--format all`): the command line, the engine, the supervisor
+and the MCP server, an `install.sh` and the license documents, in one folder. It is built from the
+engine's workspace alone, so `--format server` needs none of the window's libraries, and it needs only
+what those programs link (the C library, at the same floor as the other formats). `install.sh` needs no
+root: it copies the programs to `~/.local/lib/soyeht-next`, links `soyeht` in `~/.local/bin`, runs
+`soyeht service install` and asks for the account to linger. It is not an update package: the update
+manifest never offers it. `docs/server.md` is the guide for a person.
 
 What the machine must provide, since the AppImage bundles no library and the `.deb` cannot see what
 is loaded at run time: `libxcb1`, `libxkbcommon0`, `libxkbcommon-x11-0` and the sound library `libasound2t64` (`libasound2` before Ubuntu 24.04; `alsa-lib` on Fedora and Arch) (linked), Vulkan

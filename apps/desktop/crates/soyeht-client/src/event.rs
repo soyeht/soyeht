@@ -22,6 +22,8 @@ pub enum Event {
     /// A connection was closed, with nothing said to the engine, because of which engine answered
     /// (contract 22, section 3). It comes before the `Disconnected` of the same end.
     Held(crate::machines::Held),
+    /// What a remote engine calls its machine (`welcome.machine`), sent after `Connected`.
+    Machine(soyeht_protocol::EngineMachine),
     /// No engine answered and the window is starting one (`autostart`).
     Starting,
     /// A notification the engine pushed after the snapshot.
@@ -105,7 +107,12 @@ pub enum Event {
     /// What the engine says this machine has of what the app needs.
     Readiness(EngineReadinessResult),
     /// Whether the engine has its link to the supervisor of the terminals.
-    Supervisor { connected: bool },
+    Supervisor {
+        connected: bool,
+        /// Whether the engine and what it holds go on when the account's last session ends
+        /// (`engine.status`); none while the engine has not found out.
+        keeps_running_after_logout: Option<bool>,
+    },
     /// The settings Preferences shows.
     Preferences(Preferences),
     /// The engine's answer to a request to trust, or restrict, the folder of a workspace.
@@ -113,8 +120,10 @@ pub enum Event {
         workspace_ids: Vec<String>,
         trust: ProjectTrust,
     },
-    /// The request to set the trust of a folder failed.
-    ProjectTrustFailed,
+    /// The request to set the trust of a folder failed. `refusal` is the engine's own sentence when
+    /// it refused the role: it could not tell this app from another program, so the answer is never
+    /// kept, and the person is told why.
+    ProjectTrustFailed { refusal: Option<String> },
     /// What the engine told an editor pane.
     Editor(EditorEvent),
     /// What the engine told the writing panes and the lists of their sections.

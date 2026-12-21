@@ -60,7 +60,9 @@ An engine from `cargo build` that is run as it is (not through the installer), o
 with another identity, does not carry the Soyeht signature, so on macOS it cannot tell the Soyeht app
 from any other program: it refuses to start or approve a pairing or revoke a device even for the signed app,
 with `forbidden_role` ("This engine does not carry the Soyeht signature ...") and one
-`engine.attestation_unavailable` line in its log. Install the engine with `scripts/install_dev.py`,
+`engine.attestation_unavailable` line in its log. The answer to "Trust this folder?" is refused the same
+way, and the app shows the engine's sentence; an app signed with another certificate than the engine is
+refused too (reason `app_not_attested`). Install the engine with `scripts/install_dev.py`,
 which signs it with the Apple Development identity above, to pair a phone.
 
 The installer fails before copying a binary if it cannot establish and verify

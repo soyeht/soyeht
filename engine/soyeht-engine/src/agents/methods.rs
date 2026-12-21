@@ -53,16 +53,20 @@ const WEB_PANE_REASON: &str = "This page has no recorded creator to receive mess
 /// Why a message to a terminal pane is refused: delivery into a terminal is not built yet.
 const TERMINAL_PANE_REASON: &str = "A terminal pane cannot receive messages yet";
 
+/// The `pane.queued` event of a pane. A message another pane sent also names the sender and the
+/// recipient, so a client shows it flowing between the two panes (ADR 0188).
 pub(crate) fn queued(
     pane: &str,
     state: &super::state::State,
     now_ms: i64,
+    sender: Option<(AgentMessageSource, String)>,
 ) -> Result<(String, Value)> {
-    crate::model::pane_queued(
+    crate::model::pane_queued_from(
         pane,
         state.queue.len(),
         state.queue.iter().map(|p| p.prompt_id.clone()).collect(),
         state.draft_until_ms > now_ms,
+        sender,
     )
 }
 
@@ -133,7 +137,7 @@ fn prompt_queued(
     now_ms: i64,
     prompt: &soyeht_protocol::PromptItem,
 ) -> Result<()> {
-    changes.events.push(queued(pane, state, now_ms)?);
+    changes.events.push(queued(pane, state, now_ms, None)?);
     super::sign_in::prompt_arrived(state, saved, changes, &prompt.origin)
 }
 
@@ -286,12 +290,16 @@ impl Core {
             .iter_mut()
             .find(|item| item.prompt_id == prompt.prompt_id)
             .ok_or_else(|| errors::internal("Accepted agent message disappeared from queue"))?;
-        item.agent_message = Some(source);
+        item.agent_message = Some(source.clone());
         let mut changes = Changes {
             message_rate: Some((sender_id, target_id.to_owned(), now_ms, since_ms)),
             ..Changes::default()
         };
-        changes.events.push(queued(target_id, &state, now_ms)?);
+        let target_name = text_reduction::name(&target.pane.name);
+        let flow = Some((source, target_name));
+        changes
+            .events
+            .push(queued(target_id, &state, now_ms, flow)?);
         let result = json!({
             "promptId":prompt.prompt_id,
             "queued":true,
@@ -318,7 +326,7 @@ impl Core {
             .map(|pane| &pane.stored)
             .ok_or_else(|| errors::not_found("Target pane not found"))?;
         match pane.pane.mode {
-            PaneMode::Agent => Ok(pane.clone()),
+            PaneMode::Agent => crate::moves::refuse_message(&pane.pane).map(|()| pane.clone()),
             PaneMode::Web => Err(errors::not_found(WEB_PANE_REASON)),
             PaneMode::Terminal => Err(errors::not_found(TERMINAL_PANE_REASON)),
             PaneMode::Editor | PaneMode::Writing => {
@@ -610,6 +618,7 @@ impl Core {
         let mut changes = Changes::default();
         let now_ms = self.now_ms();
         let timestamp = self.timestamp();
+        crate::moves::refuse_busy_for(method, &saved.pane)?;
         if let Some(result) = read_agent_state(&self.store, method, params, pane, &state, now_ms)? {
             return Ok(result);
         }
@@ -649,7 +658,7 @@ impl Core {
                 let prompt = errors::param_str(params, "promptId")?;
                 let removed = state.remove(prompt)?;
                 if removed {
-                    changes.events.push(queued(pane, &state, now_ms)?);
+                    changes.events.push(queued(pane, &state, now_ms, None)?);
                     // An interruption holds what waits: with nothing left there is nothing to
                     // hold, and a pause nobody can see must not swallow the next message.
                     if state.queue.is_empty() {
@@ -661,7 +670,7 @@ impl Core {
             method::PANE_DRAFT => {
                 let active = errors::param_bool(params, "active")?;
                 state.draft_until_ms = if active { now_ms + 10_000 } else { 0 };
-                changes.events.push(queued(pane, &state, now_ms)?);
+                changes.events.push(queued(pane, &state, now_ms, None)?);
                 json!({"active":active})
             }
             method::PANE_CANCEL => cancel(

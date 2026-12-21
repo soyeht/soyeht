@@ -2,7 +2,7 @@
 
 use super::{
     Error, Refusal, Result,
-    git::{Git, is_move_id, text_of, tree_entries},
+    git::{Git, is_move_id, is_object_id, origin_of, text_of, tree_entries},
     plan::{FilePlan, LeftBehind, plan},
     rules::Rules,
     source::{Source, discover},
@@ -50,6 +50,8 @@ pub struct Capture {
     pub head: String,
     /// The pane's folder relative to the repository root.
     pub subfolder: PathBuf,
+    /// The URL of the `origin` remote, as the repository has it, which may hold credentials.
+    pub origin: String,
     pub staged: Option<String>,
     pub work: Option<String>,
     /// The size of the bundle written at the request's path, when there is one.
@@ -112,6 +114,65 @@ impl Capture {
     }
 }
 
+impl Capture {
+    /// The capture a restarted engine made earlier, found again from the references it kept and
+    /// the branch and head it recorded. Nothing is read from the files: what `unchanged` compares
+    /// the folder with is the trees of those commits, so a folder that moved on is `changed`.
+    pub fn restore(
+        folder: &Path,
+        move_id: &str,
+        branch: &str,
+        head: &str,
+        rules: &Rules,
+    ) -> Result<Self> {
+        if !is_move_id(move_id) || !is_object_id(head) {
+            return Err(Error::ManifestInvalid);
+        }
+        let (git, subfolder) = discover(folder, rules)?;
+        let found = |part: &str| -> Result<Option<String>> {
+            let name = reference(move_id, part);
+            let printed = git
+                .call(["rev-parse", "--verify", "--quiet", &name])
+                .run_any()?;
+            if !printed.status.success() {
+                return Ok(None);
+            }
+            Ok(Some(text_of(printed)?.trim().to_owned()))
+        };
+        let origin = origin_of(&git)?;
+        let staged = found("staged")?;
+        let work = found("work")?;
+        let head_tree = tree_of(&git, head)?;
+        let tree = |commit: &Option<String>| -> Result<String> {
+            commit
+                .as_deref()
+                .map_or_else(|| Ok(head_tree.clone()), |id| tree_of(&git, id))
+        };
+        let staged_tree = tree(&staged)?;
+        let work_tree = if work.is_some() {
+            tree(&work)?
+        } else {
+            staged_tree.clone()
+        };
+        Ok(Self {
+            move_id: move_id.to_owned(),
+            branch: branch.to_owned(),
+            head: head.to_owned(),
+            subfolder,
+            origin,
+            staged,
+            work,
+            bundle_bytes: None,
+            left_behind: LeftBehind::default(),
+            root: git.root().to_owned(),
+            trees: Trees {
+                staged: staged_tree,
+                work: work_tree,
+            },
+        })
+    }
+}
+
 /// Reads the folder into commits kept under `refs/soyeht/move/<move id>/`, and the bundle of what
 /// the target needs. The folder's files, index and branch are never changed.
 pub fn capture(request: &CaptureRequest<'_>, rules: &Rules) -> Result<Capture> {
@@ -135,6 +196,7 @@ pub fn capture(request: &CaptureRequest<'_>, rules: &Rules) -> Result<Capture> {
         branch: source.branch.clone(),
         head: source.head.clone(),
         subfolder: source.subfolder.clone(),
+        origin: source.origin.clone(),
         staged,
         work,
         bundle_bytes,

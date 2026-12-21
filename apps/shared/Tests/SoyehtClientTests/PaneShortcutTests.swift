@@ -47,15 +47,21 @@ import Testing
     #expect(try !chord("n", [.command, .shift]).isPaneArrowChord)
   }
 
-  @MainActor @Test func aComposerThatHoldsTextKeepsTheArrowsAndAnEmptyOneGivesThemToThePanes()
-    throws
-  {
+  /// A window whose text view has the keyboard.
+  @MainActor private func windowWithTextInFront() -> (NSWindow, NSTextView) {
     let window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled],
       backing: .buffered, defer: true)
     let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
     window.contentView = text
-    #expect(window.makeFirstResponder(text))
+    window.makeFirstResponder(text)
+    return (window, text)
+  }
+
+  @MainActor @Test func aComposerThatHoldsTextKeepsTheArrowsAndAnEmptyOneGivesThemToThePanes()
+    throws
+  {
+    let (window, text) = windowWithTextInFront()
     let left = try chord("\u{F702}", [.command, .shift])
     #expect(!NSApplication.textKeepsPaneArrow(left, in: window), "empty: the arrows are the panes'")
     text.string = "one two"
@@ -64,6 +70,44 @@ import Testing
     #expect(!NSApplication.textKeepsPaneArrow(try chord("n", [.command, .shift]), in: window))
     #expect(!NSApplication.textKeepsPaneArrow(nil, in: window))
     #expect(!NSApplication.textKeepsPaneArrow(left, in: nil))
+  }
+
+  /// A view that keeps its own history, as the code editor does: a `redo:` and no undo manager.
+  @MainActor private final class OwnRedoView: NSView {
+    var redone = 0
+    override var acceptsFirstResponder: Bool { true }
+    @objc func redo(_ sender: Any?) { redone += 1 }
+  }
+
+  @MainActor @Test func aResponderWithItsOwnRedoTakesIt() {
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled],
+      backing: .buffered, defer: true)
+    let editor = OwnRedoView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+    let inner = NSView(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
+    editor.addSubview(inner)
+    window.contentView = editor
+    #expect(window.makeFirstResponder(editor))
+    #expect(NSApplication.redo(in: window))
+    #expect(editor.redone == 1)
+    #expect(editor.undoManager?.canRedo != true, "it has nothing for the undo manager")
+  }
+
+  @MainActor @Test func redoIsATextsAndAnEmptyUndoStackLeavesTheKeyToZoom() {
+    let (window, text) = windowWithTextInFront()
+    text.allowsUndo = true
+    #expect(!NSApplication.redo(in: window), "nothing was undone")
+    let manager = text.undoManager
+    manager?.groupsByEvent = false
+    manager?.beginUndoGrouping()
+    text.insertText("x", replacementRange: NSRange(location: 0, length: 0))
+    manager?.endUndoGrouping()
+    manager?.undo()
+    #expect(text.string.isEmpty)
+    #expect(NSApplication.redo(in: window))
+    #expect(text.string == "x")
+    #expect(!NSApplication.redo(in: window), "nothing left to redo")
+    #expect(!NSApplication.redo(in: nil))
   }
 #endif
 

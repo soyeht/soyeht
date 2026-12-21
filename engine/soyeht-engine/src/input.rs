@@ -63,9 +63,11 @@ impl Core {
             .ok_or_else(|| errors::not_found("Pane not found"))?
             .stored
             .clone();
+        crate::moves::refuse_busy(&saved.pane)?;
         if saved.pane.mode != soyeht_protocol::PaneMode::Terminal {
             return Err(errors::invalid("Raw input requires a terminal pane"));
         }
+        crate::pane_size::computer_acted(self, connection, id);
         let instance = saved
             .instance_id
             .ok_or_else(|| errors::pane_busy("Pane is recovering"))?;
@@ -104,6 +106,8 @@ impl Core {
             },
         )?;
         self.confirm_inputs(recorded);
+        // Whatever question the harness of the pane showed is over once input reaches it.
+        crate::rendered_view::input_sent(self, id, &bytes);
         let link = self.supervisor()?;
         let used = link.clone();
         // The input reaches the supervisor after every send to this process that was made
