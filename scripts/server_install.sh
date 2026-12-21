@@ -83,7 +83,10 @@ if [ "$register" = yes ]; then
     if [ "$(uname -s)" = Linux ] && command -v loginctl >/dev/null 2>&1; then
         user=$(id -un)
         if ! loginctl show-user "$user" --property=Linger 2>/dev/null | grep -qx 'Linger=yes'; then
-            if ! loginctl enable-linger --no-ask-password "$user" 2>/dev/null; then
+            if loginctl enable-linger --no-ask-password "$user" 2>/dev/null; then
+                # What uninstall.sh puts back: only the lingering this install turned on.
+                : >"$programs/.linger-turned-on"
+            else
                 echo "The programs stop when this account's last session ends. To keep them running, an" >&2
                 echo "administrator runs this once:" >&2
                 echo '    sudo loginctl enable-linger "$USER"' >&2
@@ -104,3 +107,4 @@ case ":$PATH:" in
     ;;
 esac
 echo "Done. From the computer you work on, add this machine in Soyeht (docs/server.md)."
+echo "To remove Soyeht from this machine later: $programs/uninstall.sh"

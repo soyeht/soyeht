@@ -95,12 +95,15 @@ the route's whole proof.
 ## Remove it
 
 ```sh
-soyeht uninstall            # stops and unregisters the services; keeps your data
-rm -r ~/.local/lib/soyeht-next ~/.local/bin/soyeht
+~/.local/lib/soyeht-next/uninstall.sh                  # keeps your data
+~/.local/lib/soyeht-next/uninstall.sh --delete-data    # deletes it too, after you type "prod"
 ```
 
-`soyeht uninstall --delete-data` also deletes the engine's data directory after asking you to type
-the profile's name.
+The script stops and unregisters the engine and the supervisor (`soyeht uninstall`, which ends the
+terminals they hold), removes the programs and the `soyeht` link, and turns lingering off again if
+the installer turned it on (`--keep-linger` leaves it). Lingering that was already on, or that an
+administrator turned on, is left as it is. With another `--prefix` at install time, run the script
+under that prefix.
 
 ## What this gives whoever has your SSH access
 
