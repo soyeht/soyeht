@@ -9,40 +9,122 @@ struct AppRail: View {
   let onSelect: (WorkspaceDestination) -> Void
   let onSettings: () -> Void
   let onUsageDetails: (UsageProvider) -> Void
+  /// How tall the items' content is when nothing is scrolled: it decides whether the list fits.
+  @State private var contentHeight: CGFloat = 0
+  /// How far the list is scrolled: an item that scrolled out of it draws no raised surface.
+  @State private var scrollOffset: CGFloat = 0
+  @State private var position = ScrollPosition()
+  /// The one place that knows which usage ring's details are open.
+  @State private var usageHover = UsageHoverController()
+  private var shadowReach: CGFloat {
+    AppRailScrollMetrics.shadowReach(of: AppRailScrollMetrics.activeElevation)
+  }
 
   var body: some View {
-    VStack(spacing: MacTheme.Space.x6) {
-      ScrollView(.vertical) {
-        VStack(spacing: MacTheme.Space.x6) {
-          ForEach(items, id: \.destination) { item in
-            AppRailButton(
-              glyph: item.glyph,
-              label: item.label,
-              selected: destination == item.destination,
-              badgeCount: item.destination == .agents ? client.agentWaitingTotal : 0,
-              isWorking: item.destination == .agents && client.agentWorking,
-              action: { onSelect(item.destination) })
-          }
-          Rectangle()
-            .fill(MacTheme.shadowDark)
-            .frame(width: DesignTokens.Layout.railDividerWidth, height: 1)
-            .padding(.vertical, MacTheme.Space.x2)
-          ForEach(client.usage.readings, id: \.provider) { reading in
-            UsageRing(reading: reading, onDetails: onUsageDetails)
-          }
+    VStack(spacing: CGFloat(AppRailScrollMetrics.columnSpacing)) {
+      // Only the destinations scroll. In a window too short for all of them the list ends on a
+      // whole item, and the usage rings and the gear below it keep their place at every height.
+      GeometryReader { viewport in
+        let listHeight = CGFloat(
+          AppRailScrollMetrics.listHeight(
+            available: Double(viewport.size.height), content: Double(contentHeight),
+            itemCount: items.count, itemHeight: Double(MacPaneLayoutMetrics.railButtonSize),
+            spacing: AppRailScrollMetrics.columnSpacing, inset: Double(shadowReach)))
+        ScrollView(.vertical) {
+          itemColumn(listHeight: listHeight)
+            // The rail's own width, whatever the scroll view leaves of it: the items stand in
+            // the column the rings and the gear stand in.
+            .frame(width: MacPaneLayoutMetrics.railWidth)
+            // The active item's shadow reaches past its button: the list keeps that room inside
+            // its clip, so an item that scrolls away never draws over the rings or the top bar.
+            .padding(.vertical, shadowReach)
+            .onGeometryChange(for: CGFloat.self) {
+              $0.size.height
+            } action: {
+              contentHeight = $0
+            }
+        }
+        .scrollPosition($position)
+        .scrollIndicators(.hidden)
+        .onScrollGeometryChange(for: CGFloat.self) {
+          $0.contentOffset.y
+        } action: { _, offset in
+          scrollOffset = offset
+        }
+        // "Show scroll bars: Always" ignores `scrollIndicators`: the scroller is taken off.
+        .overlayScrollersWithin(hiding: .vertical)
+        .frame(height: listHeight)
+        // The list's last `shadowReach` points fade out, so the shadow of the active item that
+        // the clip cuts there ends softly and not on a hard line.
+        .mask(shadowFade(listHeight: listHeight))
+        // The active item is always in view: choosing a destination by keyboard or resizing
+        // the window to a height that hid it scrolls the list to it.
+        .onAppear { reveal(destination, listHeight: listHeight) }
+        .onChange(of: destination) { _, now in reveal(now, listHeight: listHeight) }
+        .onChange(of: listHeight) { reveal(destination, listHeight: listHeight) }
+      }
+      if !client.usage.readings.isEmpty {
+        Rectangle()
+          .fill(MacTheme.border)
+          .frame(
+            width: DesignTokens.Layout.railDividerWidth,
+            height: CGFloat(AppRailScrollMetrics.dividerHeight)
+          )
+          .padding(.vertical, CGFloat(AppRailScrollMetrics.dividerPadding))
+        ForEach(client.usage.readings, id: \.provider) { reading in
+          UsageRing(reading: reading, hover: usageHover, onDetails: onUsageDetails)
         }
       }
-      // The scroller would sit over the rings: the column is as wide as a ring.
-      .scrollIndicators(.hidden)
       AppRailButton(
         glyph: .system("gearshape"), label: "Settings", selected: false,
         hasUpdate: updates.presentation.badge, action: onSettings)
     }
-    .padding(.vertical, MacTheme.Space.x12)
-    .padding(.horizontal, MacTheme.Space.x8)
+    .padding(.vertical, CGFloat(AppRailScrollMetrics.verticalPadding))
     .frame(width: MacPaneLayoutMetrics.railWidth)
     .frame(maxHeight: .infinity)
     .accessibilityIdentifier("app-bar")
+  }
+
+  /// Scrolls the list to a row-aligned offset that shows the active item whole, clear of the
+  /// fade at the list's end (`AppRailScrollMetrics.revealOffset`), when it is not already.
+  private func reveal(_ destination: WorkspaceDestination, listHeight: CGFloat) {
+    guard let index = items.firstIndex(where: { $0.destination == destination }),
+      let offset = AppRailScrollMetrics.revealOffset(
+        itemIndex: index, itemCount: items.count, scrollOffset: Double(scrollOffset),
+        listHeight: Double(listHeight), itemHeight: Double(MacPaneLayoutMetrics.railButtonSize),
+        spacing: AppRailScrollMetrics.columnSpacing, inset: Double(shadowReach))
+    else { return }
+    position.scrollTo(y: CGFloat(offset))
+  }
+
+  /// Opaque down to the last `shadowReach` points of the list, then clear at its edge.
+  private func shadowFade(listHeight: CGFloat) -> some View {
+    let start = listHeight > shadowReach ? 1 - shadowReach / listHeight : 1
+    return LinearGradient(
+      stops: [
+        .init(color: MacTheme.ink, location: start),
+        .init(color: MacTheme.ink.opacity(0), location: 1),
+      ],
+      startPoint: .top, endPoint: .bottom)
+  }
+
+  private func itemColumn(listHeight: CGFloat) -> some View {
+    VStack(spacing: CGFloat(AppRailScrollMetrics.columnSpacing)) {
+      ForEach(Array(items.enumerated()), id: \.element.destination) { index, item in
+        AppRailButton(
+          glyph: item.glyph,
+          label: item.label,
+          selected: destination == item.destination,
+          raised: AppRailScrollMetrics.showsRaisedSurface(
+            itemIndex: index, scrollOffset: Double(scrollOffset), listHeight: Double(listHeight),
+            itemHeight: Double(MacPaneLayoutMetrics.railButtonSize),
+            spacing: AppRailScrollMetrics.columnSpacing, inset: Double(shadowReach)),
+          badgeCount: item.destination == .agents ? client.agentWaitingTotal : 0,
+          isWorking: item.destination == .agents && client.agentWorking,
+          action: { onSelect(item.destination) }
+        )
+      }
+    }
   }
 
   private var items: [AppRailItem] {
@@ -78,6 +160,8 @@ private struct AppRailButton: View {
   let glyph: AppRailGlyph
   let label: String
   let selected: Bool
+  /// False for an item the list scrolled out of sight: its shadows would still show at the edge.
+  var raised = true
   var badgeCount = 0
   var isWorking = false
   /// A newer Soyeht is published (ADR 0122): the dot of a working agent, in the same corner.
@@ -87,7 +171,7 @@ private struct AppRailButton: View {
   var body: some View {
     Button(action: action) {
       railGlyph
-        .foregroundStyle(selected ? MacTheme.accent : MacTheme.secondary)
+        .foregroundStyle(selected ? MacTheme.ink : MacTheme.secondary)
         .frame(
           width: MacPaneLayoutMetrics.railButtonSize, height: MacPaneLayoutMetrics.railButtonSize
         )
@@ -99,8 +183,12 @@ private struct AppRailButton: View {
           }
         }
         .background {
-          if selected {
-            Color.clear.neoRaised(radius: MacTheme.Radius.compact, elevation: .rail)
+          // The active item is one of the two raised surfaces of the chrome (the pane shells are
+          // the other); every other item is flat.
+          if selected && raised {
+            Color.clear.neoRaised(
+              radius: MacTheme.Radius.compact,
+              elevation: MacTheme.Elevation(AppRailScrollMetrics.activeElevation))
           }
         }
         .contentShape(Rectangle())

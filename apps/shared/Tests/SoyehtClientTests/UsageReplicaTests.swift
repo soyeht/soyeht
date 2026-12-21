@@ -339,7 +339,7 @@ private final class RateLimitRetryProbe {
 
   let old = Task { @MainActor in
     try await usage.refresh(.claude, now: now) { _ in
-      try await Task.sleep(for: .seconds(30))
+      try await Task.sleep(for: .seconds(86_400))
       return result
     }
   }

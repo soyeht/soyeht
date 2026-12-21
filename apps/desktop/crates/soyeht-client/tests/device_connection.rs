@@ -4,7 +4,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use ed25519_dalek::{Signature, Signer as _, SigningKey, VerifyingKey};
+use ed25519_dalek::{Signer as _, SigningKey, VerifyingKey};
+use paired_engine::{answered_state, verified_hello};
 use serde_json::json;
 use soyeht_client::{Engine, Event, State, device::Credential};
 use soyeht_protocol::device_auth;
@@ -14,6 +15,8 @@ use std::{
 };
 use support::{read, send, serve};
 
+#[path = "support/paired_engine.rs"]
+mod paired_engine;
 mod support;
 
 const ENGINE_ID: &str = "6f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b";
@@ -27,10 +30,6 @@ enum Welcome {
     NoProof,
     WrongProof,
     WrongRole,
-}
-
-fn bytes32(text: &str) -> [u8; 32] {
-    STANDARD.decode(text).unwrap().try_into().unwrap()
 }
 
 /// The engine: greets, answers `hello` as `welcome` says, and returns the methods the device
@@ -49,14 +48,7 @@ fn engine(
         );
         let hello = read(&mut socket).unwrap();
         assert_eq!(hello["method"], "hello");
-        let params = &hello["params"];
-        let client_nonce = bytes32(params["clientNonce"].as_str().unwrap());
-        // The device proves itself with the bytes of `device_auth`, signed by its own key.
-        let signed = device_auth::hello_bytes(&nonce, &client_nonce, ENGINE_ID, TOKEN);
-        let proof = STANDARD.decode(params["proof"].as_str().unwrap()).unwrap();
-        device
-            .verify_strict(&signed, &Signature::from_slice(&proof).unwrap())
-            .unwrap();
+        let client_nonce = verified_hello(&hello, &nonce, ENGINE_ID, &device);
         let answer = device_auth::engine_hello_bytes(&nonce, &client_nonce, ENGINE_ID, DEVICE_ID);
         if !matches!(welcome, Welcome::Good) {
             // An impostor pushes state before its welcome, hoping the replica takes it.
@@ -90,25 +82,12 @@ fn engine(
         let mut asked = Vec::new();
         while let Some(request) = read(&mut socket) {
             let method = request["method"].as_str().unwrap().to_owned();
-            match method.as_str() {
-                "state.snapshot" => {
-                    send(
-                        &mut socket,
-                        &json!({"jsonrpc":"2.0","method":"state.snapshot_part","params":{
-                        "snapshotId":"s1","index":0,"of":1,"section":"workspaces",
-                        "data":[{"workspaceId":"w1","name":"api","path":"/work","layout":{}}]}}),
-                    );
-                    send(
-                        &mut socket,
-                        &json!({"jsonrpc":"2.0","id":request["id"],"result":{
-                        "snapshotId":"s1","cursor":"7","parts":1}}),
-                    );
-                }
-                "events.subscribe" => send(
+            if matches!(method.as_str(), "state.snapshot" | "events.subscribe") {
+                let result = answered_state(&mut socket, &request);
+                send(
                     &mut socket,
-                    &json!({"jsonrpc":"2.0","id":request["id"],"result":{"subscriptionId":"sub","through":"7"}}),
-                ),
-                _ => {}
+                    &json!({"jsonrpc":"2.0","id":request["id"],"result":result}),
+                );
             }
             asked.push(method);
             if asked.len() == 2 {
@@ -161,6 +140,7 @@ fn run(welcome: Welcome) -> (Event, Vec<String>, State) {
     let (engine, inbox) = Engine::start_device(
         credential(address, &signer.verifying_key(), &device),
         "android-dev",
+        None,
     );
     let mut state = State::default();
     let outcome = first_outcome(&inbox, &mut state);

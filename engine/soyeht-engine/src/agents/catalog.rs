@@ -439,6 +439,32 @@ fn harness_info(core: &Core, item: PreparedHarness, issue: bool) -> Result<Value
     }))
 }
 
+/// What the look for a harness's program finds: the files it reads are not read under the lock.
+pub(crate) struct SetupProbe {
+    entry: registry::RegistryEntry,
+    resolved: bool,
+    installed: (bool, bool),
+}
+
+/// Looks for the program of `harness` in the catalogue of `directory`; a harness the catalogue
+/// does not list is refused.
+pub(crate) fn probe_setup(directory: &std::path::Path, harness: &str) -> Result<SetupProbe> {
+    let entry = registry::listed_entries(directory)?
+        .into_iter()
+        .find(|entry| entry.launch.id == harness)
+        .ok_or_else(|| errors::harness_unavailable("Harness is not one this profile can start"))?;
+    let resolved = registry::resolve_entry(entry.clone()).is_some();
+    let installed = (
+        registry::locally_installed(&entry, false),
+        registry::locally_installed(&entry, true),
+    );
+    Ok(SetupProbe {
+        entry,
+        resolved,
+        installed,
+    })
+}
+
 impl Core {
     /// A `harness.list` or `model.list` request, answered from the catalogue off the Core lock. It
     /// has no idempotency key, so there is no stored result to look up before it is refused.
@@ -484,25 +510,7 @@ impl Core {
     /// ever opened, so nothing says it is signed in). A chief that opens a pane on a harness
     /// the person never set up would leave them a pane that asks to sign in.
     pub(crate) fn require_harness_ready(&self, harness: &str) -> Result<()> {
-        let entry = registry::listed_entries(&self.directory)?
-            .into_iter()
-            .find(|entry| entry.launch.id == harness)
-            .ok_or_else(|| {
-                errors::harness_unavailable("Harness is not one this profile can start")
-            })?;
-        let resolved = registry::resolve_entry(entry.clone()).is_some();
-        let installed = (
-            registry::locally_installed(&entry, false),
-            registry::locally_installed(&entry, true),
-        );
-        let phase = self
-            .agents
-            .values()
-            .filter(|agent| agent.state.launch.id == harness)
-            .max_by_key(|agent| agent.state.last_update_ms)
-            .map(|agent| &agent.state.phase);
-        let setup = setup_of(self, &entry, resolved, installed, false, phase)?;
-        match setup.state {
+        match self.harness_setup_state(harness)? {
             HarnessSetupState::Ready => Ok(()),
             HarnessSetupState::NotInstalled => {
                 Err(errors::harness_unavailable("Harness is not installed"))
@@ -512,6 +520,30 @@ impl Core {
                 errors::wire_name(&state)
             ))),
         }
+    }
+
+    /// The `setupState` of `harness.list` for one harness of the catalogue.
+    pub(crate) fn harness_setup_state(&self, harness: &str) -> Result<HarnessSetupState> {
+        self.setup_state_of(&probe_setup(&self.directory, harness)?)
+    }
+
+    /// The `setupState` of a harness whose program was looked for already (off the lock).
+    pub(crate) fn setup_state_of(&self, probe: &SetupProbe) -> Result<HarnessSetupState> {
+        let phase = self
+            .agents
+            .values()
+            .filter(|agent| agent.state.launch.id == probe.entry.launch.id)
+            .max_by_key(|agent| agent.state.last_update_ms)
+            .map(|agent| &agent.state.phase);
+        let setup = setup_of(
+            self,
+            &probe.entry,
+            probe.resolved,
+            probe.installed,
+            false,
+            phase,
+        )?;
+        Ok(setup.state)
     }
 
     pub(crate) fn agent_catalog_prepared(

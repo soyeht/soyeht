@@ -3,7 +3,7 @@
 //! shows it while something is missing, as the Mac's `ReadinessChecklistView` does.
 
 use super::{
-    preferences::{page, pill_button},
+    preferences::{hairline_button, page},
     switch_popover::well_row,
     ui::{Typeface, chrome_text, column, icon, icon_button, id, row, section, section_label},
 };
@@ -24,16 +24,20 @@ const SUMMARY: &str =
 
 impl Workbench {
     pub(super) fn setup_page(&mut self, palette: &'static Palette, cx: &mut Context<Self>) -> Div {
-        let content = self
-            .readiness_list(palette, cx)
-            .child(self.login_start_section(palette, cx))
-            .child(self.updates_section(palette, cx))
-            .child(self.diagnostics_section(palette, cx))
-            .children(
-                self.graphics_note
-                    .as_deref()
-                    .map(|note| section(palette, "Graphics", note.to_owned())),
-            );
+        let mut content = self.readiness_list(palette, cx);
+        // Starting at login, the app's updates, the diagnostics and the graphics note are of this
+        // computer, whatever machine is in view.
+        if self.machines.in_view_is_local() {
+            content = content
+                .child(self.login_start_section(palette, cx))
+                .child(self.updates_section(palette, cx))
+                .child(self.diagnostics_section(palette, cx))
+                .children(
+                    self.graphics_note
+                        .as_deref()
+                        .map(|note| section(palette, "Graphics", note.to_owned())),
+                );
+        }
         page(palette, "Setup", Some(SUMMARY), None, content)
     }
 
@@ -53,12 +57,13 @@ impl Workbench {
         let agents: Vec<AnyElement> = agents.map(|row| readiness_row(row, palette, cx)).collect();
         let heading = chrome_text(FontWeight::BOLD, type_scale::SUBHEADING)
             .child(SharedString::from(checklist.headline.clone()));
-        let refresh = pill_button(
+        let refresh = hairline_button(
             palette,
             "readiness-refresh".into(),
             Some(Icon::Refresh),
             "Check again",
         )
+        .bg(rgb(palette.canvas))
         .on_click(cx.listener(|this, _: &ClickEvent, _, _| {
             this.send(Command::LoadReadiness);
         }));

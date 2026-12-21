@@ -13,7 +13,10 @@ use crate::{
 use soyeht_protocol::ErrorKind;
 use std::{
     path::PathBuf,
-    sync::{Arc, atomic::Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 /// Where the connection goes: the engine on this computer, the one a paired device dials, or the
@@ -67,7 +70,7 @@ pub(super) fn run_connection(
             ..Ended::from(Error::Disconnected)
         };
     }
-    let (link, ssh) = match open(target) {
+    let (link, ssh) = match open(target, &shared.stopped) {
         Ok(opened) => opened,
         Err(ended) => return *ended,
     };
@@ -109,12 +112,15 @@ fn route_reason(error: &Error) -> Reason {
 }
 
 /// The stream to the engine the target names. An `ssh` that was started comes with it.
-fn open(target: &Target) -> std::result::Result<(Link, Option<Ssh>), Box<Ended>> {
+fn open(
+    target: &Target,
+    stop: &Arc<AtomicBool>,
+) -> std::result::Result<(Link, Option<Ssh>), Box<Ended>> {
     let link = match target {
         Target::Local(socket) => transport::connect(socket),
         Target::Device(credential) => credential.socket_address().and_then(device::connect),
         Target::Ssh { program, target } => {
-            return machines::connect(program, target)
+            return machines::connect(program, target, stop)
                 .map(|(link, ssh)| (link, Some(ssh)))
                 .map_err(|end| {
                     Box::new(Ended {
@@ -136,10 +142,12 @@ fn serve(
     shared: &Shared,
     host: Option<Arc<Host>>,
 ) -> (Error, Option<Held>) {
-    let session = match Session::open(link, events.clone(), host) {
+    let session = match Session::open(link, events.clone(), host, Arc::clone(&shared.moves)) {
         Ok(session) => session,
         Err(error) => return (error, None),
     };
+    // A hold can close the connection from here on, a handshake that is not over included.
+    shared.arm(&session.rpc);
     // Which engine answered is checked before `hello`: a connection that is held says nothing.
     if let Some(Admission::Hold(held)) = shared.gate.as_ref().map(|gate| gate(session.engine_id()))
     {
@@ -152,10 +160,17 @@ fn serve(
     };
     let started = handshake.and_then(|snapshot| {
         shared.set(Some(Arc::clone(&session.rpc)));
+        shared.set_capabilities(snapshot.capabilities.clone());
         let since = snapshot.cursor;
         events
             .send_blocking(Event::Connected(snapshot))
             .map_err(|_| Error::Disconnected)?;
+        // A remote engine says what its machine is called, for the list of machines.
+        if let Some(machine) = session.machine().filter(|_| !target.is_local()) {
+            events
+                .send_blocking(Event::Machine(machine))
+                .map_err(|_| Error::Disconnected)?;
+        }
         session.subscribe_events(since)
     });
     match started {

@@ -12,6 +12,7 @@ pub const AGENT_PARTIAL_FLUSH_MS: u64 = 16;
 pub const APPLY_BUDGET_MS: u64 = 4;
 pub const DIAGNOSTICS_MS: u64 = 30000;
 pub const COPIED_FEEDBACK_MS: u64 = 1500;
+pub const MESSAGE_FLOW_MS: u64 = 4000;
 pub const SERVICE_COMMAND_MS: u64 = 60000;
 pub const BRIDGE_START_MS: u64 = 20000;
 pub const BRIDGE_GREETING_MS: u64 = 45000;
@@ -76,6 +77,18 @@ pub const DIAGNOSTICS_WORKING: &str = "Collecting diagnostics";
 pub const DIAGNOSTICS_COPIED: &str = "Diagnostics copied. Paste them into your message.";
 pub const DIAGNOSTICS_FAILED: &str = "Soyeht could not collect the diagnostics.";
 pub const DIAGNOSTICS_UNAVAILABLE: &str = "This copy of Soyeht has no diagnostics program.";
+pub const KEEP_AWAKE_TITLE: &str = "Keep awake";
+pub const KEEP_AWAKE_HELP: &str =
+    "Keep the computer awake for agents. The screen can still turn off.";
+pub const KEEP_AWAKE_LID_NOTE: &str = "Closing the lid may still put this computer to sleep.";
+pub const KEEP_AWAKE_BATTERY_NOTE: &str =
+    "On battery, a closed lid drains the charge and can heat up a bag.";
+pub const KEEP_AWAKE_PAUSED_FLOOR: &str = "Paused: battery at {percent}%.";
+pub const KEEP_AWAKE_PAUSED_BATTERY_ONLY: &str = "Paused: running on battery.";
+pub const KEEP_AWAKE_BATTERY_FLOOR_TITLE: &str = "On battery, keep awake down to";
+pub const KEEP_AWAKE_BATTERY_FLOOR_ONLY: &str = "Never on battery";
+pub const KEEP_AWAKE_UNSUPPORTED: &str = "This computer cannot be kept awake from Soyeht.";
+pub const KEEP_AWAKE_FAILED: &str = "Soyeht could not keep the computer awake. Try again.";
 pub const COPY_CODE: &str = "Copy code";
 pub const COPIED_CODE: &str = "Copied";
 pub const CRASH_NOTICE_TITLE: &str = "Soyeht closed unexpectedly";
@@ -215,6 +228,7 @@ pub const MOVE_BUTTON: &str = "Move";
 pub const MOVE_PROGRESS_STOPPING: &str = "Stopping the agent";
 pub const MOVE_PROGRESS_PACKING: &str = "Packing the work";
 pub const MOVE_PROGRESS_SENDING: &str = "Sending {done} of {total}";
+pub const MOVE_PROGRESS_CLONING: &str = "Cloning the project on {machine}";
 pub const MOVE_PROGRESS_UNPACKING: &str = "Setting it up on {machine}";
 pub const MOVE_PROGRESS_STARTING: &str = "Starting the agent";
 pub const MOVE_DONE: &str = "Moved to {machine}.";
@@ -222,13 +236,42 @@ pub const MOVE_RECORD: &str = "Moved to {machine}, {time}";
 pub const MOVE_OPEN_THERE: &str = "Open there";
 pub const MOVE_BRING_BACK: &str = "Bring it back";
 pub const MOVE_ARRIVED: &str = "Moved here from {machine}, {time}";
+pub const MOVE_ARRIVED_NO_TIME: &str = "Moved here from {machine}";
+pub const MOVE_AGO_NOW: &str = "just now";
+pub const MOVE_AGO: &str = "{duration} ago";
 pub const MOVE_UNFINISHED: &str = "A move to {machine} didn't finish.";
 pub const MOVE_FINISH: &str = "Finish";
 pub const MOVE_CANCEL_MOVE: &str = "Cancel the move";
 pub const MOVE_CANCELLED: &str = "The move was cancelled.";
 pub const MOVE_NOTHING_LOST: &str = "Nothing was lost: the session is still here.";
+pub const MOVE_FORCED: &str =
+    "The session was released here. If {machine} had started it, it is still running there.";
 pub const MOVE_DIFFERENT_ORIGIN: &str = "{machine} has a project with a different origin: {origin}. If it is the same project, choose it.";
 pub const MOVE_SAME_PROJECT: &str = "This is the same project";
+pub const MOVE_FACTS: &str = "{changed} changed files, {new} new files, {size}";
+pub const MOVE_MEMORY_NATIVE: &str = "The conversation continues with its own memory";
+pub const MOVE_MEMORY_PACKAGE: &str = "The last {count} messages are handed over";
+pub const MOVE_STAYS_IGNORED: &str = "{count} ignored files stay here";
+pub const MOVE_STAYS_LARGE: &str = "{name} is too large and stays here";
+pub const MOVE_STAYS_SECRET: &str = "{name} may hold a secret and stays here";
+pub const MOVE_TRY_AGAIN: &str = "Try again";
+pub const MOVE_FORCE: &str = "Release it here anyway";
+pub const MOVE_PAUSED_COPYING: &str = "The move to {machine} stopped part of the way.";
+pub const MOVE_PAUSED_NOWHERE: &str =
+    "The session left this computer, but {machine} did not start it.";
+pub const MOVE_PAUSED_CANNOT_FINISH: &str =
+    "This move cannot be finished from here. You can cancel it.";
+pub const MOVE_PAUSED_CANCELLING: &str =
+    "{machine} did not answer the cancel, so the move is not undone there yet.";
+pub const MOVE_PAUSED_CANCELLING_HERE: &str =
+    "This computer did not answer the cancel, so the move is not undone here yet.";
+pub const MOVE_PAUSED_COMMITTING: &str =
+    "This computer is still finishing the move to {machine}. Cancel the move again in a moment.";
+pub const MOVE_WAITING_SOURCE: &str = "Waiting for this computer to finish the move.";
+pub const MOVE_WAITING_TARGET: &str = "Waiting for {machine} to finish.";
+pub const MOVE_UNREACHABLE: &str = "{machine} is not answering. Soyeht keeps trying.";
+pub const MOVE_CLONE_IT: &str = "Clone it there";
+pub const MOVE_PUSH_IT: &str = "Push the branch";
 pub const MOVE_REFUSAL_ENGINE_TOO_OLD: &str =
     "{machine} runs a version of Soyeht that can't receive a session. Update it there.";
 pub const MOVE_REFUSAL_REPOSITORY_NOT_FOUND: &str =
@@ -275,6 +318,8 @@ pub const MOVE_REFUSAL_CHANGED_SINCE_PREPARE: &str =
     "Files changed while the session was moving, so it stayed here. Try again.";
 pub const MOVE_REFUSAL_ALREADY_MOVING: &str = "This session is already being moved.";
 pub const MOVE_REFUSAL_ALREADY_MOVED: &str = "This session already moved to {machine}.";
+pub const MOVE_REFUSAL_PUSH_FAILED: &str = "The branch could not be pushed. Check that this computer can reach the origin with its own access, and that origin has not moved the branch elsewhere, then try again.";
+pub const MOVE_REFUSAL_CLONE_FAILED: &str = "{machine} couldn't clone the project. Check that it can reach the origin with its own access, then move.";
 pub const MOVE_REFUSAL_LEASE_RUNNING: &str = "It is too soon to release this session by force: {machine} may still be starting it. Try again in a few minutes.";
 pub const MOVE_REFUSAL_OTHER: &str = "This session can't be moved right now.";
 pub const MOVE_WARNING_FOLDER_SHARED: &str =
@@ -417,6 +462,7 @@ pub const MOVE_PARTS_IN_FLIGHT: u64 = 2;
 pub const MOVE_PART_RETRIES: u64 = 3;
 pub const MOVE_PROGRESS_MS: u64 = 250;
 pub const MOVE_FORCE_RELEASE_AFTER_MS: u64 = 120000;
+pub const MOVE_COMMIT_WAIT_MS: u64 = 30000;
 /// Image types that claude-agent-acp and codex-acp forward as model input and that both
 /// providers accept; any other image is linked.
 pub const INLINE_IMAGE_TYPES: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/webp"];
@@ -489,11 +535,12 @@ pub enum PaneShortcut {
     PreviousPane,
     NewPane,
     ClosePane,
+    ZoomPane,
 }
 
 impl PaneShortcut {
     /// Every shortcut, in the order a menu lists them.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::SplitRight,
         Self::SplitDown,
         Self::FocusLeft,
@@ -504,6 +551,7 @@ impl PaneShortcut {
         Self::PreviousPane,
         Self::NewPane,
         Self::ClosePane,
+        Self::ZoomPane,
     ];
 
     /// The key with no modifier held: one character, or `left`, `right`, `up` or `down`.
@@ -519,6 +567,7 @@ impl PaneShortcut {
             Self::PreviousPane => "[",
             Self::NewPane => "n",
             Self::ClosePane => "w",
+            Self::ZoomPane => "z",
         }
     }
 
@@ -535,6 +584,7 @@ impl PaneShortcut {
             Self::PreviousPane => "{",
             Self::NewPane => "n",
             Self::ClosePane => "w",
+            Self::ZoomPane => "z",
         }
     }
 
@@ -551,6 +601,7 @@ impl PaneShortcut {
             Self::PreviousPane => "[",
             Self::NewPane => "N",
             Self::ClosePane => "W",
+            Self::ZoomPane => "Z",
         }
     }
 }

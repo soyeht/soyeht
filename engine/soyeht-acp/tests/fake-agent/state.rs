@@ -39,6 +39,9 @@ pub struct Settings {
     /// Replays each user prompt trimmed and split into chunks of this many
     /// bytes under one messageId, as real adapters do for long prompts.
     pub replay_user_chunk_bytes: Option<usize>,
+    /// Keeps each session in a folder of its own, `<state dir>/<id>/session.json`, as a harness
+    /// that declares where its session files are does, in place of the file `<id>.json`.
+    pub session_folders: bool,
     /// How permission modes are announced: `config` as a configuration
     /// option, `restricted` the same without full access, `legacy` as ACP
     /// session modes, `none` not at all.
@@ -53,6 +56,14 @@ pub struct Settings {
     pub updates_around_results: bool,
 }
 impl Settings {
+    /// Where the session `id` is kept.
+    pub fn session_file(&self, id: &str) -> PathBuf {
+        if self.session_folders {
+            self.directory.join(id).join("session.json")
+        } else {
+            self.directory.join(format!("{id}.json"))
+        }
+    }
     pub fn parse() -> Result<Self> {
         let mut directory = None;
         let mut load = "supported".to_owned();
@@ -64,6 +75,7 @@ impl Settings {
         let mut updates_around_results = false;
         let mut initialize_padding_bytes = 0;
         let mut replay_user_chunk_bytes = None;
+        let mut session_folders = false;
         let mut modes = "config".to_owned();
         let mut prompt_capabilities = vec!["image".to_owned(), "embeddedContext".to_owned()];
         let mut args = std::env::args().skip(1);
@@ -76,6 +88,7 @@ impl Settings {
                 "--login" => login = true,
                 "--session-auth" => session_auth = true,
                 "--logout" => logout = true,
+                "--session-folders" => session_folders = true,
                 "--updates-around-results" => updates_around_results = true,
                 "--modes" => {
                     modes = args
@@ -134,7 +147,14 @@ impl Settings {
             .ok_or(Error::InvalidStateDirectory)?;
         if !matches!(
             load.as_str(),
-            "supported" | "unsupported" | "advertised-only" | "missing" | "no-rollout" | "timeout"
+            "supported"
+                | "unsupported"
+                | "advertised-only"
+                | "missing"
+                | "no-rollout"
+                | "timeout"
+                | "failing"
+                | "exiting"
         ) {
             return Err(Error::UnknownLoadPolicy);
         }
@@ -148,6 +168,7 @@ impl Settings {
             logout,
             initialize_padding_bytes,
             replay_user_chunk_bytes,
+            session_folders,
             modes,
             prompt_capabilities,
             updates_around_results,
@@ -269,26 +290,26 @@ impl Session {
     pub fn save(&self, settings: &Settings) -> Result<()> {
         fs::create_dir_all(&settings.directory)?;
         private(&settings.directory, 0o700)?;
-        let temporary = settings.directory.join(format!("{}.tmp", self.id));
+        let place = settings.session_file(&self.id);
+        let folder = place.parent().unwrap_or(&settings.directory).to_owned();
+        fs::create_dir_all(&folder)?;
+        let temporary = folder.join(format!("{}.tmp", self.id));
         fs::write(&temporary, serde_json::to_vec(self)?)?;
         private(&temporary, 0o600)?;
         fs::OpenOptions::new()
             .write(true)
             .open(&temporary)?
             .sync_all()?;
-        fs::rename(
-            temporary,
-            settings.directory.join(format!("{}.json", self.id)),
-        )?;
+        fs::rename(temporary, place)?;
         // A folder cannot be opened for flushing on Windows, whose file system journals renames.
         #[cfg(unix)]
-        fs::File::open(&settings.directory)?.sync_all()?;
+        fs::File::open(&folder)?.sync_all()?;
         Ok(())
     }
     pub fn load(settings: &Settings, id: &str) -> Result<Self> {
         Uuid::parse_str(id).map_err(|_| Error::InvalidSessionId)?;
         Ok(serde_json::from_slice(&fs::read(
-            settings.directory.join(format!("{id}.json")),
+            settings.session_file(id),
         )?)?)
     }
 }

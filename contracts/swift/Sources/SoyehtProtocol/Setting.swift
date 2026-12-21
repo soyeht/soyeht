@@ -5,11 +5,14 @@ public enum Setting {
     public static let terminalDefaultCols = "terminal.defaultCols"
     public static let terminalDefaultRows = "terminal.defaultRows"
     public static let recordDefault = "record.default"
+    public static let powerKeepAwake = "power.keepAwake"
+    public static let powerBatteryFloorPercent = "power.batteryFloorPercent"
+    public static let powerBatteryFloorPercentChoices = [10, 20, 30, 50, 100]
     public static let harnessPreferredId = "harness.preferredId"
     public static let harnessDefaultModePrefix = "harness.defaultMode."
 
     /// Every setting that stands alone.
-    public static let keys = [terminalDefaultCols, terminalDefaultRows, recordDefault, harnessPreferredId]
+    public static let keys = [terminalDefaultCols, terminalDefaultRows, recordDefault, powerKeepAwake, powerBatteryFloorPercent, harnessPreferredId]
 
     /// The key of the `harness.defaultMode.<harnessId>` setting for `harnessId`.
     public static func harnessDefaultModeKey(_ harnessId: String) -> String { harnessDefaultModePrefix + harnessId }
@@ -27,6 +30,8 @@ public enum Setting {
         case terminalDefaultCols: .integer(80)
         case terminalDefaultRows: .integer(24)
         case recordDefault: .bool(true)
+        case powerKeepAwake: .bool(false)
+        case powerBatteryFloorPercent: .integer(20)
         case harnessPreferredId: .string("")
         case _ where harnessDefaultModeParameter(of: key) != nil: .string("")
         default: nil
@@ -45,6 +50,12 @@ public enum Setting {
         case recordDefault:
             if case .bool = value { return true }
             return false
+        case powerKeepAwake:
+            if case .bool = value { return true }
+            return false
+        case powerBatteryFloorPercent:
+            guard case .integer(let number) = value else { return false }
+            return [10, 20, 30, 50, 100].contains(number)
         case harnessPreferredId:
             guard case .string(let text) = value else { return false }
             return text.utf8.count <= 128 && !text.contains("\0")

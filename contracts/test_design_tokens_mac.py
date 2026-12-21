@@ -17,14 +17,28 @@ SHARED = "apps/shared/Sources/SoyehtClient/"
 MAC = "apps/mac/Sources/"
 # Palette roles and elevations added after the tokens were generated (ADR 0189): the pre-generation
 # Mac has no value to prove them against, so the contract is their only source.
-ADDED_ROLES = {"window", "track"}
+ADDED_ROLES = {"window", "track", "cast"}
 ADDED_ELEVATIONS = {"rail", "flat"}
 # Tokens added after the tokens were generated: no pre-generation Mac literal exists to prove
 # them against, so the contract is their only source. Add one only for a rule that is new.
 ADDED_AFTER_GENERATION = {
+    # The rim of `accent` round the pane that received a message from another agent (ADR 0188).
+    ("paneShell", "flowRimWidth"),
+    ("paneShell", "flowRimFadeSeconds"),
     ("paneLayout", "headerTickerMinimumWidth"),
     # The widest the permission mode chip of an agent pane header grows before its name truncates.
     ("paneLayout", "headerModeChipWidth"),
+    # What a web pane's navigation bar and status bar are drawn with: the address field's room and
+    # a conservative width of each control and of a character of the bar's small type, which the
+    # rule that moves controls into the "..." menu counts with (`WebToolbarPolicy`).
+    ("paneLayout", "webAddressMinimum"),
+    ("paneLayout", "webAddressWithServerLabel"),
+    ("paneLayout", "webBarControlWidth"),
+    ("paneLayout", "webBarZoomWidth"),
+    ("paneLayout", "webBarPickLabelWidth"),
+    ("paneLayout", "webBarPickIconWidth"),
+    ("paneLayout", "webStatusCharacterWidth"),
+    ("paneLayout", "webStatusIconWidth"),
     # The height of the avatar's stage above the conversation, which the Mac and the phone draw.
     ("layout", "avatarStageHeight"),
     # The side of the avatar's square at the left of, or above, its conversation, on the Mac and in
@@ -64,6 +78,28 @@ ADDED_AFTER_GENERATION = {
     ("space", "x20"),
     ("space", "x22"),
     ("typeScale", "label"),
+}
+ADDED_AFTER_GENERATION |= {("space", "x24")}
+# Floating surfaces (proposal C, ADR 0191): the menu, popover, tooltip, sheet and Preferences share one
+# flat look. Their shadows, sizes and rows are new, so the contract is their only source.
+ADDED_AFTER_GENERATION |= {
+    # Its value changed on purpose (448 on the pre-generation Mac, 380 in proposal C: the width of a
+    # popover with a form), so the old Mac literal no longer proves it.
+    ("layout", "switchPopoverWidth"),
+}
+ADDED_AFTER_GENERATION |= {
+    (section, key)
+    for section, keys in {
+        "floating": "ambientOffset ambientBlur ambientOpacity menuOffset menuBlur menuOpacity "
+        "sheetOffset sheetBlur sheetOpacity scrimOpacity darkAmbientOpacity darkMenuOpacity "
+        "darkSheetOpacity darkScrimOpacity hairlineWidth",
+        "menu": "rowHeight rowHeightDetail rowHeightCommand padding rowRadius minWidth maxWidth "
+        "iconSize checkSize chevronSize maxHeight iconGlyphSize checkGlyphSize",
+        "control": "height radius focusWidth toggleWidth toggleHeight toggleKnobSize",
+        "sheet": "width rowHeight closeSize",
+        "preferences": "width height sidebarWidth",
+    }.items()
+    for key in keys.split()
 }
 
 
@@ -370,12 +406,6 @@ INLINE_LITERALS = [
         ".frame(width: {}).foregroundStyle(MacTheme.ink) .neoRaised(radius: MacTheme.Radius.card",
         "layout",
         "loopPanelWidth",
-    ),
-    (
-        MAC + "WorkspaceWindow.swift",
-        ".frame(width: {}) .background(MacTheme.face) .onAppear {{ client.refreshHarnesses(rescan: false)",
-        "layout",
-        "switchPopoverWidth",
     ),
     (
         MAC + "AgentHarnessPicker.swift",

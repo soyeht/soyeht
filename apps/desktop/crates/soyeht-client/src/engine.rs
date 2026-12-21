@@ -3,11 +3,13 @@
 
 mod connect;
 mod supervise;
+mod wire;
 
 use self::connect::Target;
 use self::supervise::supervise;
 #[cfg(test)]
 use self::supervise::{connection_opened, note_connection, settle_service_change};
+pub use self::wire::Wire;
 use crate::{
     Error, Result,
     autostart::Autostart,
@@ -18,6 +20,7 @@ use crate::{
     editor,
     event::{Event, PackageOutcome, PackageReport},
     machines::{self, Gate, Held},
+    r#move::Inbox,
     paging, pairing, preferences,
     rpc::Rpc,
     session::EventSink,
@@ -60,7 +63,7 @@ const COMMAND_QUEUE: usize = 1024;
 #[derive(Default)]
 struct Shared {
     rpc: Mutex<Option<Arc<Rpc>>>,
-    stopped: AtomicBool,
+    stopped: Arc<AtomicBool>,
     /// The browser of this window, which answers the engine's `web.command`; none when the window
     /// has no web view.
     host: Option<Arc<Host>>,
@@ -79,9 +82,21 @@ struct Shared {
     /// A change ended since the supervisor last looked: the uninstall record it left is the
     /// person's own doing, not another's.
     service_changed: AtomicBool,
-    /// The person asked to dial again, or the system woke: the wait for the next try ends and
+    /// The person asked to dial again: the wait for the next try ends, whatever it waits for, and
     /// its waits start over.
     again: AtomicBool,
+    /// The `move.updated` events of the connections, which the carrier of a move reads.
+    moves: Arc<Inbox>,
+    /// What the engine offered in the snapshot of the connection that is up.
+    capabilities: Mutex<Vec<serde_json::Value>>,
+    /// The system woke: only a wait for a timer ends. A route that waits for the person is not
+    /// dialled by it (contract 22, section 4.5).
+    nudged: AtomicBool,
+    /// A connection is open, or being opened, and none of the requests above means anything to it.
+    connected: AtomicBool,
+    /// The connection being opened or served, which a hold closes at any point of it, the
+    /// handshake included.
+    closer: Mutex<Option<Arc<Rpc>>>,
 }
 
 impl Shared {
@@ -94,6 +109,31 @@ impl Shared {
 
     fn set(&self, rpc: Option<Arc<Rpc>>) {
         *self.rpc.lock().unwrap_or_else(PoisonError::into_inner) = rpc;
+    }
+
+    fn set_capabilities(&self, capabilities: Vec<serde_json::Value>) {
+        *self
+            .capabilities
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = capabilities;
+    }
+
+    /// Makes `rpc` the connection a hold closes. A hold that came before is acted on now: the
+    /// hold and this publish meet in one of the two orders, and either way one sees the other.
+    fn arm(&self, rpc: &Arc<Rpc>) {
+        *self.closer.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(rpc));
+        if self
+            .held
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some()
+        {
+            rpc.close();
+        }
+    }
+
+    fn disarm(&self) {
+        *self.closer.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 
     /// The hold the set of machines put on this engine, if any, which is then over.
@@ -117,7 +157,7 @@ fn probe(rpc: &Rpc, shared: &Shared) {
         Ok(_) | Err(Error::Remote(_))
     );
     if !answered {
-        shared.again.store(true, Ordering::Relaxed);
+        shared.nudged.store(true, Ordering::Relaxed);
         rpc.close();
     }
 }
@@ -172,30 +212,22 @@ impl Engine {
     pub fn start_device(
         credential: Credential,
         client: &'static str,
+        gate: Option<Gate>,
     ) -> (Self, async_channel::Receiver<Event>) {
         Self::spawn(
             Target::Device(credential),
             Autostart::Off,
             None,
             client,
-            None,
+            gate,
         )
     }
 
-    /// Starts connecting to the engine of the machine `target` names, through the system's `ssh`
-    /// (contract 22, section 4). The window's browser is never offered on this route. A route
-    /// that needs the person (a sign-in, a host key, an install) is not dialled again until
-    /// [`try_again`](Self::try_again).
+    /// Starts connecting to the engine of the machine `target` names, through the program `program`
+    /// (the system's `ssh`, see [`machines::program`]) (contract 22, section 4). The window's
+    /// browser is never offered on this route. A route that needs the person (a sign-in, a host
+    /// key, an install) is not dialled again until [`try_again`](Self::try_again).
     pub fn start_ssh(
-        target: machines::Target,
-        gate: Option<Gate>,
-    ) -> (Self, async_channel::Receiver<Event>) {
-        // No `ssh` is a program that cannot start: the route ends as `ssh_unusable`.
-        Self::start_ssh_with(machines::program().unwrap_or_default(), target, gate)
-    }
-
-    /// [`start_ssh`](Self::start_ssh) with the program to start in place of the system's `ssh`.
-    pub fn start_ssh_with(
         program: PathBuf,
         target: machines::Target,
         gate: Option<Gate>,
@@ -244,6 +276,11 @@ impl Engine {
         )
     }
 
+    /// This engine as the carrier of a move reads it (contract 26, section 10.1).
+    pub fn wire(&self) -> Wire {
+        Wire::new(Arc::clone(&self.shared))
+    }
+
     /// Queues a command. It runs after the ones before it. Never blocks the interface: when the
     /// queue is full the command is refused and the caller tells the user.
     pub fn send(&self, command: Command) -> Result<()> {
@@ -266,36 +303,44 @@ impl Engine {
         }
     }
 
-    /// Dials again now, whatever wait the supervisor is in, and starts its waits over: for a
-    /// route that waits for the person and for a system that woke.
+    /// Dials again now, whatever wait the supervisor is in, and starts its waits over: the
+    /// person's own request, which also ends a hold. A connection that is open needs none.
     pub fn try_again(&self) {
+        if self.shared.connected.load(Ordering::Relaxed) {
+            return;
+        }
         self.shared.take_hold();
         self.shared.again.store(true, Ordering::Relaxed);
     }
 
     /// The client's system woke, or says that its network path changed (contract 22, section 8).
-    /// A route that is waiting to be dialled is dialled at once and its waits start over. A route
-    /// that is live is asked one cheap request and given `machineProbeMs` to answer: an answer
-    /// leaves it alone, and none ends it and dials at once.
+    /// A route that is waiting for a timer is dialled at once and its waits start over; one that
+    /// waits for the person (a sign-in, a host key, a hold) stays as it is. A route that is live
+    /// is asked one cheap request and given `machineProbeMs` to answer: an answer leaves it
+    /// alone, and none ends it and dials at once.
     pub fn wake(&self) {
         let Some(rpc) = self.shared.rpc() else {
-            self.try_again();
+            if !self.shared.connected.load(Ordering::Relaxed) {
+                self.shared.nudged.store(true, Ordering::Relaxed);
+            }
             return;
         };
         let shared = Arc::clone(&self.shared);
         std::thread::spawn(move || probe(&rpc, &shared));
     }
 
-    /// Closes the connection and holds this engine until the person asks to dial again: the
-    /// set of machines found that another connection reaches the same engine (contract 22,
-    /// section 3). A connection that comes before the person asks is refused the same way.
-    pub fn hold(&self, held: Held) {
-        *self
-            .shared
-            .held
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(held);
-        self.resync();
+    /// One request on the connection that is open, answered within `deadline`; none is open is
+    /// [`Error::Disconnected`]. It waits, so it is not for the interface's own thread.
+    pub fn ask(&self, request: &Request, deadline: Duration) -> Result<serde_json::Value> {
+        self.shared
+            .rpc()
+            .ok_or(Error::Disconnected)?
+            .call_within(request, deadline)
+    }
+
+    /// The way for the set of machines to close this engine's connection from outside.
+    pub fn holder(&self) -> Holder {
+        Holder(Arc::clone(&self.shared))
     }
 
     /// Marks the start of a change of the login service, which the person asked for in this
@@ -312,6 +357,27 @@ impl Engine {
     pub fn stop(&self) {
         self.shared.stopped.store(true, Ordering::Relaxed);
         self.resync();
+    }
+}
+
+/// Holds an engine until the person asks to dial again: the set of machines found that another
+/// connection reaches the same engine (contract 22, section 3). It closes the connection, and one
+/// that comes before the person asks is refused the same way.
+#[derive(Clone)]
+pub struct Holder(Arc<Shared>);
+
+impl Holder {
+    pub fn hold(&self, held: Held) {
+        *self.0.held.lock().unwrap_or_else(PoisonError::into_inner) = Some(held);
+        let closer = self
+            .0
+            .closer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(rpc) = closer {
+            rpc.close();
+        }
     }
 }
 

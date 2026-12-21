@@ -1,4 +1,5 @@
-//! `engine.readiness`: which of the programs the engine and the harnesses need this machine has.
+//! `engine.readiness`: which of the programs the engine and the harnesses need this machine has,
+//! and `engine.status` beside it, which says what the running engine is.
 //!
 //! The table of programs and the command that installs each on every system is `x-readiness`
 //! in `contracts/protocol.json`. This file only asks the machine. A program is looked up where
@@ -13,6 +14,7 @@ use crate::{
     errors::{self, Result},
     offload::Offload,
 };
+use serde_json::{Value, json};
 use soyeht_platform::git::{Availability, Probe};
 use soyeht_protocol::{
     EngineReadinessResult, ReadinessItem, ReadinessKind, ReadinessSystem,
@@ -25,6 +27,11 @@ use std::{path::Path, time::Duration};
 const CHECK_TIMEOUT: Duration = Duration::from_secs(20);
 
 impl Core {
+    /// `engine.status`: the build and the connections of the running engine.
+    pub(crate) fn engine_status(&self) -> Value {
+        self.host.in_status(json!({"version":env!("CARGO_PKG_VERSION"),"generation":self.generation,"ptyd":{"connected":self.ptyd.is_some(),"version":soyeht_ptyd::wire::VERSION,"generation":self.ptyd.as_ref().map_or(0,|p|p.supervisor_generation())},"db":{"id":self.store.db_id,"schemaVersion":soyeht_store::database::SCHEMA_VERSION},"reachability":self.host.reachability()}))
+    }
+
     pub fn engine_readiness(&mut self) -> Result<Outcome> {
         let directory = self.directory.clone();
         Ok(Outcome::Offload(Offload::new(

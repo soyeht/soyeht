@@ -128,11 +128,7 @@ impl Workbench {
         let failed = matches!(self.state.editors.pane_load(pane_id), PaneLoad::Failed(_));
         let file = self.state.editors.file_of_pane(pane_id);
         let (word, color) = file_status(file, failed, palette);
-        div()
-            .flex_none()
-            .text_size(px(type_scale::SMALL))
-            .text_color(rgb(color))
-            .child(word)
+        super::ui::state_word(color, word)
     }
 
     /// The body of an editor pane.
