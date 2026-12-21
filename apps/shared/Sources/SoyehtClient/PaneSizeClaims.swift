@@ -22,6 +22,8 @@ import SoyehtProtocol
 /// own: only what the person does here (`used`, a new grid, a view shown again) asks again.
 @MainActor @Observable
 public final class PaneSizeClaims: ClientReplica {
+  private typealias Retry = (delay: Duration, task: Task<Void, Never>)
+
   /// The panes another device holds.
   public private(set) var busy: Set<String> = []
 
@@ -38,9 +40,9 @@ public final class PaneSizeClaims: ClientReplica {
   @ObservationIgnored var settleDelay: Duration = .milliseconds(ClientPolicy.terminalSizeSettleMs)
   /// The first wait before a release that failed is asked again; it doubles up to the reconnect
   /// ceiling.
-  @ObservationIgnored
-  var releaseRetryDelay: Duration = .milliseconds(ClientPolicy.reconnectDelayMs)
-  @ObservationIgnored private var retries: [String: (delay: Duration, task: Task<Void, Never>)] = [:]
+  @ObservationIgnored var releaseRetryDelay: Duration = .milliseconds(ClientPolicy.reconnectDelayMs)
+  /// The release each pane is waiting to ask again, and the wait the next failure takes.
+  @ObservationIgnored private var retries: [String: Retry] = [:]
 
   init(control: any PaneSizeControl) {
     self.control = control
