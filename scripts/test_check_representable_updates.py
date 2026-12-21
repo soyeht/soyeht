@@ -1,0 +1,137 @@
+import unittest
+
+from check_representable_updates import violations
+
+CONTROLLER = """
+@MainActor @Observable final class Hover {
+  private(set) var state = 0
+  private var views: [String: Int] = [:]
+  var shown: Int { state }
+  func register(_ view: Int, for key: String) {
+    views[key] = view
+  }
+}
+"""
+
+READER = """
+struct Reader: NSViewRepresentable {
+  let controller: Hover
+  func makeNSView(context: Context) -> NSView { NSView() }
+  func updateNSView(_ view: NSView, context: Context) {
+    %s
+  }
+}
+"""
+
+
+def check(update: str, controller: str = CONTROLLER) -> list[str]:
+    return violations({"Hover.swift": controller, "Reader.swift": READER % update})
+
+
+class RepresentableUpdateTests(unittest.TestCase):
+    def test_rejects_a_method_that_writes_an_observed_property(self) -> None:
+        found = check("controller.register(1, for: \"a\")")
+        self.assertEqual(len(found), 1)
+        self.assertIn("Reader.swift:6: Reader.updateNSView: Hover.register writes `views`", found[0])
+
+    def test_rejects_the_same_write_in_make(self) -> None:
+        source = READER.replace(
+            "{ NSView() }", "{\n    controller.register(1, for: \"a\")\n    return NSView()\n  }"
+        )
+        found = violations({"Hover.swift": CONTROLLER, "Reader.swift": source})
+        self.assertEqual(len(found), 1)
+        self.assertIn("Reader.makeNSView", found[0])
+
+    def test_accepts_a_property_that_is_not_observed(self) -> None:
+        ignored = CONTROLLER.replace("private var views", "@ObservationIgnored private var views")
+        self.assertEqual(check("controller.register(1, for: \"a\")", ignored), [])
+        above = CONTROLLER.replace(
+            "  private var views", "  @ObservationIgnored\n  private var views"
+        )
+        self.assertEqual(check("controller.register(1, for: \"a\")", above), [])
+
+    def test_accepts_a_class_that_is_not_observable(self) -> None:
+        plain = CONTROLLER.replace("@MainActor @Observable final class", "final class")
+        self.assertEqual(check("controller.register(1, for: \"a\")", plain), [])
+
+    def test_accepts_a_call_that_writes_nothing_observed(self) -> None:
+        self.assertEqual(check("_ = controller.shown"), [])
+        constant = CONTROLLER.replace("private var views", "private let views")
+        self.assertEqual(check("controller.register(1, for: \"a\")", constant.replace(
+            "views[key] = view", "print(view)")), [])
+
+    def test_follows_a_write_through_another_method_of_the_class(self) -> None:
+        nested = CONTROLLER.replace(
+            "func register(_ view: Int, for key: String) {\n    views[key] = view\n  }",
+            "func register(_ view: Int, for key: String) { store(view, key) }\n"
+            "  private func store(_ view: Int, _ key: String) { views[key] = view }",
+        )
+        found = check("controller.register(1, for: \"a\")", nested)
+        self.assertEqual(len(found), 1)
+        self.assertIn("`views through store`", found[0])
+
+    def test_sees_a_method_declared_in_an_extension_and_a_mutating_call(self) -> None:
+        split = CONTROLLER.replace(
+            "  func register(_ view: Int, for key: String) {\n    views[key] = view\n  }\n}",
+            "}\nextension Hover {\n  func add(_ view: Int) { list.append(view) }\n}",
+        ).replace("private var views", "var list: [Int] = []\n  private var views")
+        self.assertEqual(len(check("controller.add(1)", split)), 1)
+
+    def test_rejects_a_direct_write_to_a_property(self) -> None:
+        direct = CONTROLLER.replace("private var views", "var count = 0\n  private var views")
+        found = check("controller.count += 1", direct)
+        self.assertEqual(len(found), 1)
+        self.assertIn("writes `count` of Hover", found[0])
+        self.assertEqual(check("let n = controller.count == 1", direct), [])
+
+    def test_follows_a_helper_the_update_calls(self) -> None:
+        source = READER.replace(
+            "    %s\n  }\n}", "    configure(view)\n  }\n  func configure(_ view: NSView) {\n"
+            "    controller.register(1, for: \"a\")\n  }\n}"
+        )
+        found = violations({"Hover.swift": CONTROLLER, "Reader.swift": source})
+        self.assertEqual(len(found), 1)
+        self.assertIn("Reader.configure", found[0])
+
+    def test_follows_an_environment_object_and_a_shared_one(self) -> None:
+        source = READER.replace("let controller: Hover", "@Environment(Hover.self) var hover").replace(
+            "%s", "hover.register(1, for: \"a\")\n    Hover.shared.register(2, for: \"b\")"
+        )
+        self.assertEqual(len(violations({"Hover.swift": CONTROLLER, "Reader.swift": source})), 2)
+
+    def test_accepts_a_write_that_runs_after_the_update(self) -> None:
+        for deferred in (
+            "Task { @MainActor in controller.register(1, for: \"a\") }",
+            "DispatchQueue.main.async { controller.register(1, for: \"a\") }",
+            "view.onChange { [weak controller] in controller?.register(1, for: \"a\") }",
+        ):
+            self.assertEqual(check(deferred), [], deferred)
+
+    def test_rejects_a_write_in_a_closure_that_runs_at_once(self) -> None:
+        self.assertEqual(len(check("withAnimation { controller.register(1, for: \"a\") }")), 1)
+        self.assertEqual(len(check("if view.isHidden { controller.register(1, for: \"a\") }")), 1)
+
+    def test_accepts_a_write_with_a_reason(self) -> None:
+        self.assertEqual(
+            check("// update-write: writes once, guarded by a comparison\n    controller.register(1, for: \"a\")"),
+            [],
+        )
+        self.assertEqual(
+            check(
+                "// update-write: writes once\n    // and then nothing\n"
+                "    controller.register(1, for: \"a\")"
+            ),
+            [],
+        )
+        self.assertEqual(check("controller.register(1, for: \"a\") // update-write: once"), [])
+
+    def test_ignores_a_comment_or_string_that_looks_like_a_write(self) -> None:
+        self.assertEqual(check("// controller.register(1, for: \"a\")\n    print(\"controller.count = 1\")"), [])
+
+    def test_ignores_a_type_that_is_not_a_representable(self) -> None:
+        source = "struct Panel: View {\n  let controller: Hover\n  func prepare() { controller.register(1, for: \"a\") }\n}\n"
+        self.assertEqual(violations({"Hover.swift": CONTROLLER, "Panel.swift": source}), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

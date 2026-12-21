@@ -738,6 +738,8 @@ private struct HostedWebView: NSViewRepresentable {
   }
 
   func updateNSView(_ webView: WKWebView, context: Context) {
+    // update-write: `loadIfNeeded` sets `requestedURL` once (it returns while it is set), so the
+    // update that follows finds it set and writes nothing.
     session.loadIfNeeded(url)
   }
 }
