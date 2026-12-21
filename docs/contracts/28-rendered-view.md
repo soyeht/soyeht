@@ -3,9 +3,10 @@
 Status: v1, the engine's part (binding, reader, wire). Decision: ADR 0194. Systems: macOS, Windows,
 Linux. The wire is in `contracts/protocol.json`: the method `pane.view.read`, the event
 `pane.view.changed`, the methods `pane.view.bind`, `pane.view.ask` and `pane.view.answer`, the
-types `RenderedItem`, `PaneViewPage`, `RenderedViewState` and the limits `renderedView*`. The reader is `engine/soyeht-transcript`, and the engine's part is
-`engine/soyeht-engine/src/rendered_view`. No view draws it yet; the phone's screen is designed apart
-and lands on this contract.
+types `RenderedItem`, `PaneViewPage`, `RenderedViewState` and the limits `renderedView*`. The reader is
+`engine/soyeht-transcript`, and the engine's part is `engine/soyeht-engine/src/rendered_view`. The shared
+Swift client's part (the state below the views) is section 10. No view draws it yet; the phone's screen is
+designed apart and lands on this contract.
 
 ## 1. What the contract promises
 
@@ -125,7 +126,15 @@ engine looks for nothing.
 | Antigravity | `registry.antigravity-acp` | `~/.gemini/antigravity-cli/brain/<conversation>/.system_generated/logs/transcript.jsonl` | the conversation id | next; binding: the log of the process (3) |
 | Cursor Agent | `registry.cursor` | a line file per chat in the harness's own folder of the working directory | the chat id | next; binding: a `sessionStart` hook of a plugin given as `--plugin-dir` for the launch |
 | Gemini CLI | `registry.gemini` | `~/.gemini/tmp/<project>/chats/session-*.jsonl` | the session id | next; binding: a `SessionStart` hook in a system-defaults file named by `GEMINI_CLI_SYSTEM_DEFAULTS_PATH` (the lowest-precedence scope; a machine with its own is left unbound) |
-| OpenCode | `registry.opencode` | the server's API and its database, not a line file | the server's session id | next (the reader gets a second kind of source); binding: Soyeht chooses the id (`--session ses_...`) |
+| OpenCode | `registry.opencode` | the server's API and its database, not a line file | the server's session id | reader done; binding: Soyeht chooses the id (`--session ses_...`) |
+
+A harness read through its own program (OpenCode) has a caution for the binding that follows.
+`opencode api` talks to the person's background service and starts it when it is not running, so
+the engine must stop following the moment the pane's harness process is gone (a view no client
+reads, or a pane whose harness has ended, must not keep the service alive or start it again), and
+it must run the absolute path of the program it launched in the pane, never a name looked up on
+the `PATH`. A server that answers `404` has no such session yet (the view is `pending`), and one
+that answers `429` or `5xx` (it is starting) is asked again at the next tick.
 
 The ids are the harness registry's own. A harness that is added
 follows `engine/soyeht-transcript/src/harness/mod.rs`: one file, one line in the list, fixtures.
@@ -306,3 +315,37 @@ a `permission_request` item, and the phone answers it.
   the keys of an answer are bounded and never cut, and the real `soyeht` command from a harness's
   own hook line does it through a running engine (`tests/runtime/rendered_view_questions.rs`,
   `terminal_launch.rs`).
+
+## 10. What a client keeps
+
+The shared Swift client (`SoyehtClient`) keeps the view in `RenderedViewReplica`
+(`EngineClient.renderedViews`), by the rules above; the views draw `renderedViews.view(of:)` and
+never read the wire.
+
+- **Who reads.** A view that shows a pane's rendered view calls `showRenderedView` and, when it goes,
+  `hideRenderedView`; views are counted by owner, so two views of one pane never end each other's
+  reading. A pane nobody shows is not read, and the client holds nothing of it: the items go with the
+  last view, so what the screen does not show costs nothing however long the session is.
+- **The cursor.** The replica sends the `afterSeq` and the `epoch` of the page it holds and reads
+  nothing of either. It reads pages until `hasMore` is false, each after the `seq` of the last item
+  of the page before it. A page with `reset`, or the first page of a view the client holds nothing
+  of, replaces the items. A page of another `epoch` that is not a `reset` is not merged: the client
+  drops what it holds and reads from the start, and gives a read up after three such restarts, which
+  the next beat takes up.
+- **A stale answer.** A page is applied against the cursor its read was sent with. When the view was
+  hidden and shown again, or its pane was forgotten, while a read was in flight, the answer is dropped
+  (a tail is not the new view) and the view is read from the start.
+- **The items.** The replica replaces an item by its `localId` (never with an older `seq`), keeps
+  them by `order`, and holds at most `renderedViewWindowItems`: it lets the oldest go and says
+  `earlier`, as the engine does.
+- **When it reads.** On the first show, after a connection is made, on `pane.view.changed` when its
+  `lastSeq` or `state` is not what the view holds, and every `renderedViewKeepAliveMs` of
+  `x-clientPolicy` while a view shows the pane (the engine stops following a record nobody has read
+  for `renderedViewWatchSec`, and it says nothing when nothing changed). Reads of one pane do not
+  pile up: one runs and one more waits for it.
+- **What a view shows.** `RenderedView.status` is `loading` (nothing read yet), `unbound`, `pending`,
+  `live`, `unreadable`, `unknown` (a state a later engine sends) or `unavailable` (the engine could not
+  be asked and there is nothing to show); `mayBeIncomplete` is true when the engine ignored records.
+  A failed read is the view's status and a log line by its kind, never an alert, and the beat asks again.
+  A pane the engine refuses (`invalid_params`: not a terminal pane, or not a pane) is `unavailable`
+  and its beat stops; only a new connection or a view shown again reads it.

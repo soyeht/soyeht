@@ -14,6 +14,8 @@ struct PaneCardHeader: View {
   let dragConfiguration: PaneHeaderDragConfiguration?
   let capture: PaneExperimentCapture
   @Binding var showingAutomation: Bool
+  /// The choices of the "…" menu while it is open; the card draws it inside the window.
+  @Binding var actionsMenu: [FloatingMenuChoice]?
   let onTasks: () -> Void
   let onSplit: (String, PaneSplitAxis) -> Void
   let onClose: (String) -> Void
@@ -117,7 +119,7 @@ struct PaneCardHeader: View {
       if recordsExperiments { captureButton }
     #endif
     actionButton(PaneHeaderControls.split)
-    actionsMenu(controls.overflow, title: "More pane actions")
+    actionsButton(controls.overflow, title: "More pane actions")
     actionButton(.close)
   }
 
@@ -134,32 +136,48 @@ struct PaneCardHeader: View {
   }
 
   /// Every action in the one menu a narrow header folds them into.
-  private var compactActions: some View { actionsMenu(controls.actions, title: "Pane actions") }
+  private var compactActions: some View { actionsButton(controls.actions, title: "Pane actions") }
 
-  /// The "…" menu: `actions` in order, with a divider before the split and close of a menu that
-  /// holds them too.
-  private func actionsMenu(_ actions: [PaneHeaderAction], title: String) -> some View {
-    Menu {
-      #if DEBUG
-        if recordsExperiments, actions == controls.actions { captureMenuButton }
-      #endif
-      ForEach(actions, id: \.self) { action in
-        if action == PaneHeaderControls.split || action == .close { Divider() }
-        Button(role: action == .close ? .destructive : nil) {
-          perform(action)
-        } label: {
-          Label(action.title, systemImage: action.systemImage)
-        }
-        .disabled(isDisabled(action))
-      }
+  /// The "…" button: it opens the menu of `actions` in order, which the card draws over itself
+  /// (`FloatingMenuOverlay`). A system menu or a popover is a window of its own, and one opened
+  /// from a header in the window's right half ran past the window's edge and cut its rows.
+  private func actionsButton(_ actions: [PaneHeaderAction], title: String) -> some View {
+    Button {
+      actionsMenu = actionsMenu == nil ? choices(for: actions) : nil
     } label: {
       Image(systemName: "ellipsis")
         .frame(width: PaneLayoutContentMetrics.genericPaneHeaderActionWidth)
     }
-    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+    .buttonStyle(.plain)
     .help(title)
     .accessibilityLabel(title)
     .accessibilityIdentifier("pane-header-actions-\(pane.paneId)")
+  }
+
+  private func choices(for actions: [PaneHeaderAction]) -> [FloatingMenuChoice] {
+    var choices: [FloatingMenuChoice] = []
+    #if DEBUG
+      if recordsExperiments, actions == controls.actions {
+        choices.append(
+          FloatingMenuChoice(
+            captureActionTitle, systemImage: captureSymbol,
+            enabled: client.connected && !capture.inFlight
+          ) {
+            actionsMenu = nil
+            capture.toggle(pane, client: client)
+          })
+      }
+    #endif
+    return choices
+      + actions.map { action in
+        FloatingMenuChoice(
+          action.title, systemImage: action.systemImage, destructive: action == .close,
+          enabled: !isDisabled(action)
+        ) {
+          actionsMenu = nil
+          perform(action)
+        }
+      }
   }
 
   /// The icon actions this header shows (`PaneHeaderControls`).
@@ -232,15 +250,6 @@ struct PaneCardHeader: View {
       .help(captureActionTitle)
       .accessibilityLabel(captureActionTitle)
       .accessibilityIdentifier("experiment-capture-\(pane.paneId)")
-      .disabled(!client.connected || capture.inFlight)
-    }
-
-    private var captureMenuButton: some View {
-      Button {
-        capture.toggle(pane, client: client)
-      } label: {
-        Label(captureActionTitle, systemImage: captureSymbol)
-      }
       .disabled(!client.connected || capture.inFlight)
     }
 

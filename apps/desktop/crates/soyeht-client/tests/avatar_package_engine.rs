@@ -133,7 +133,7 @@ fn a_package_the_engine_built_is_fetched_while_plain_requests_are_in_flight() {
         link = transport::connect(&engine.directory.join("engine.sock")).ok();
         link.is_some()
     });
-    let session = Session::open(link.unwrap(), events, None).unwrap();
+    let session = Session::open(link.unwrap(), events, None, Default::default()).unwrap();
     session.handshake("e2e-package-fetch").unwrap();
     let rpc = Arc::clone(&session.rpc);
 

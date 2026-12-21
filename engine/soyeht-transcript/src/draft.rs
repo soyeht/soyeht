@@ -65,6 +65,21 @@ pub enum Draft {
     },
 }
 
+impl Draft {
+    /// The id of the view item this draft makes or changes; none for a draft that only ends a
+    /// call or rewinds.
+    pub fn item_id(&self) -> Option<&str> {
+        match self {
+            Self::User { id, .. }
+            | Self::Assistant { id, .. }
+            | Self::Tool { id, .. }
+            | Self::Permission { id, .. }
+            | Self::TurnEnd { id, .. } => Some(id),
+            Self::ToolResult { .. } | Self::Truncate { .. } => None,
+        }
+    }
+}
+
 /// Reads the lines of one harness's record, in order. It may keep what it needs between lines (a
 /// call it has seen and not seen end), and a new one starts when the view starts again.
 pub trait Decoder: Send {

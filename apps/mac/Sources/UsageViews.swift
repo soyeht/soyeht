@@ -186,10 +186,11 @@ struct UsageDetailBalloon: View {
             .fixedSize(horizontal: false, vertical: true)
         }
       }
+      // The source line is a sentence with a login's name in it: it wraps, it is never cut.
       Text(model.footer)
         .font(MacTheme.ui(MacTheme.TypeScale.micro))
         .foregroundStyle(MacTheme.muted)
-        .lineLimit(1)
+        .fixedSize(horizontal: false, vertical: true)
     }
     .padding(MacTheme.Space.x12)
     .frame(width: 250, alignment: .leading)
