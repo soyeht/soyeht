@@ -118,7 +118,8 @@ impl Core {
     /// detaching its web host fails; that failure is returned for the log.
     pub fn disconnect(&mut self, id: &str) -> Result<()> {
         let web_result = self.disconnect_web_host(id);
-        self.clients.remove(id);
+        let gone = self.clients.remove(id);
+        crate::pane_size::device_left(self, gone.as_ref());
         self.pairing.windows.release(id);
         self.agents.forget_connection(id);
         self.language_waiters.retain(|_, waiters| {
@@ -334,7 +335,10 @@ impl Core {
             require_current(&self.panes, bound)?;
             if !matches!(
                 method,
-                method::AGENT_LIST | method::AGENT_MESSAGE | method::PANE_VIEW_BIND
+                method::AGENT_LIST
+                    | method::AGENT_MESSAGE
+                    | method::PANE_VIEW_BIND
+                    | method::PANE_VIEW_ASK
             ) {
                 return Err(errors::forbidden_role(
                     "Agent binding method is not allowed",
@@ -352,7 +356,8 @@ impl Core {
                     | method::AGENT_REPORT_PROBLEM
             )
             // The harness of a terminal pane tells which session it is (contract 28).
-            && !(method == method::PANE_VIEW_BIND && client.terminal_instance.is_some())
+            && !(matches!(method, method::PANE_VIEW_BIND | method::PANE_VIEW_ASK)
+                && client.terminal_instance.is_some())
             && !matches!(
                 method,
                 method::WRITING_STRUCTURE | method::WRITING_VARIANT_ADD
@@ -426,18 +431,18 @@ impl Core {
                 self.workspace_request(connection, method, params)?
             }
             method::PANE_CREATE => return self.pane_create(connection, params),
-            method::PANE_CLOSE
-            | method::PANE_FOCUS
-            | method::PANE_RENAME
-            | method::PANE_RESIZE
-            | method::PANE_RECORD_SET
-            | method::PANE_EXPERIMENT_DELETE => self.pane_edit(connection, method, params)?,
+            method if crate::panes::edits(method) => self.pane_edit(connection, method, params)?,
+            method::PANE_SIZE_CLAIM | method::PANE_SIZE_RELEASE => {
+                crate::pane_size::request(self, connection, method, params)?
+            }
             method::PANE_EXPERIMENT_SET => return self.pane_experiment_set(connection, params),
             method::PANE_EXPERIMENT_EXPORT => self.export_experiment(connection, params)?,
             method::PANE_EXPERIMENT_HOOK => return self.pane_experiment_hook(connection, params),
             method::PANE_INPUT => return self.pane_input(connection, params),
             method::PANE_VIEW_READ => return rendered_view::read(self, params),
             method::PANE_VIEW_BIND => rendered_view::bind(self, connection, params)?,
+            method::PANE_VIEW_ASK => rendered_view::ask(self, connection, params)?,
+            method::PANE_VIEW_ANSWER => return rendered_view::answer(self, connection, params),
             method::PANE_HARNESS_SWITCH => self.agent_harness_switch(connection, params)?,
             method::PANE_ROLE_SET => self.pane_role_set(connection, params)?,
             method::PANE_AUTH_START | method::PANE_AUTH_CANCEL | method::PANE_AUTH_LOGOUT => {

@@ -72,10 +72,21 @@ fn bound_client(rig: &Rig, binding: &str) -> Client {
 }
 
 pub(super) fn create_terminal(human: &mut Client, workspace: &str, key: &str) -> String {
-    let pane = human.call(
-        "pane.create",
-        json!({"workspaceId":workspace,"mode":"terminal","idempotencyKey":key}),
-    )["paneId"]
+    create_terminal_with(human, workspace, key, None)
+}
+
+/// A terminal pane that runs `harness` of the registry, or a shell.
+pub(super) fn create_terminal_with(
+    human: &mut Client,
+    workspace: &str,
+    key: &str,
+    harness: Option<&str>,
+) -> String {
+    let mut params = json!({"workspaceId":workspace,"mode":"terminal","idempotencyKey":key});
+    if let Some(harness) = harness {
+        params["harness"] = json!(harness);
+    }
+    let pane = human.call("pane.create", params)["paneId"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -308,6 +319,7 @@ fn a_terminal_binding_speaks_for_messaging_only_and_for_its_own_process() {
             soyeht_protocol::method::AGENT_LIST
                 | soyeht_protocol::method::AGENT_MESSAGE
                 | soyeht_protocol::method::PANE_VIEW_BIND
+                | soyeht_protocol::method::PANE_VIEW_ASK
         ) {
             continue;
         }
