@@ -33,7 +33,14 @@ pub(super) fn move_sheet(
     let ui = wb.moving.as_ref().filter(|ui| ui.shown)?;
     let (width, height) = super::trust_prompt::sheet_extent((wb.window.width, wb.window.height));
     let card = &ui.sheet;
-    let close = close_button("move-close", palette).on_click(pressed(Act::Close, cx));
+    let close = close_button("move-close", palette);
+    // The X is dimmed and does nothing while the sheet refuses it: a pause the person could not
+    // find again stays open.
+    let close = if crate::move_ui::refuses(wb, Act::Close) {
+        close.opacity(pane_interior::DISABLED_OPACITY)
+    } else {
+        close.on_click(pressed(Act::Close, cx))
+    };
     let subtitle = match &card.stage {
         // The branch is pushed from the pane's computer: its pane is what the page names.
         Stage::Choosing | Stage::Pushing => SharedString::from(ui.pane_name.clone()),
@@ -445,6 +452,8 @@ fn moving_page(
     let mut page: Vec<AnyElement> = vec![progress_line(line)];
     page.extend(
         card.silent()
+            .into_iter()
+            .chain(card.waiting())
             .map(|text| said(palette, &text).into_any_element()),
     );
     page.push(footer(

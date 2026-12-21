@@ -41,6 +41,7 @@ soyeht-protocol = { path = "../soyeht-protocol" }
 soyeht-ptyd = { path = "../soyeht-ptyd" }
 soyeht-skills = { path = "../soyeht-skills" }
 soyeht-store = { path = "../soyeht-store" }
+soyeht-transcript = { path = "../soyeht-transcript" }
 soyeht-usage = { path = "../soyeht-usage" }
 soyeht-vcs = { path = "../soyeht-vcs" }
 soyeht-web = { path = "../soyeht-web" }

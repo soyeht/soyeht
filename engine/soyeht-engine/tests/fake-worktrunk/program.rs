@@ -34,7 +34,7 @@ fn git(folder: &Path, arguments: &[&str]) -> Option<String> {
 /// prints the worktree of a repository.
 fn shown(path: &Path) -> PathBuf {
     if is_checkout(path) {
-        fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
+        soyeht_platform::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
     } else {
         path.to_owned()
     }

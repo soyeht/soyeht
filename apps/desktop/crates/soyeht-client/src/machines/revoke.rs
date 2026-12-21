@@ -10,10 +10,11 @@ use crate::{
     Error, Result,
     device::{self, Credential},
     engine::{CLIENT_NAME, Engine},
+    r#move::Inbox,
     session::Session,
 };
 use soyeht_protocol::{DeviceRevokeParams, ErrorKind, Request, client_policy};
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 /// The most new connections made after the first request ended with no answer. The first one
 /// either is refused as `unauthorized` (the revocation was done) or asks again; if that request
@@ -75,9 +76,9 @@ fn redial(credential: &Credential, request: &Request, deadline: Duration) -> Att
     let Ok(link) = credential.socket_address().and_then(device::connect) else {
         return Attempt::Failed;
     };
-    // The events of this connection are of no use to anyone.
+    // The events of this connection are of no use to anyone, and no move is carried over it.
     let (events, _unused) = async_channel::unbounded();
-    let Ok(session) = Session::open(link, events, None, Default::default()) else {
+    let Ok(session) = Session::open(link, events, None, Arc::new(Inbox::default())) else {
         return Attempt::Failed;
     };
     let attempt = match session.handshake_device(CLIENT_NAME, credential) {

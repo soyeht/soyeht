@@ -1195,6 +1195,104 @@ pub struct PowerStatus {
     pub battery_percent: Option<u32>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum RenderedViewState {
+    #[serde(rename = "unbound")]
+    Unbound,
+    #[serde(rename = "pending")]
+    Pending,
+    #[serde(rename = "live")]
+    Live,
+    #[serde(rename = "unreadable")]
+    Unreadable,
+    /// A value this build does not know (ADR 0161).
+    #[cfg(feature = "open-enums")]
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum RenderedItemKind {
+    #[serde(rename = "user_message")]
+    UserMessage,
+    #[serde(rename = "assistant_text")]
+    AssistantText,
+    #[serde(rename = "tool_call")]
+    ToolCall,
+    #[serde(rename = "permission_request")]
+    PermissionRequest,
+    #[serde(rename = "turn_end")]
+    TurnEnd,
+    /// A value this build does not know (ADR 0161).
+    #[cfg(feature = "open-enums")]
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct RenderedItem {
+    #[serde(rename = "localId")]
+    pub local_id: Id,
+    #[serde(rename = "seq")]
+    pub seq: Decimal,
+    #[serde(rename = "order")]
+    pub order: Decimal,
+    #[serde(rename = "kind")]
+    pub kind: RenderedItemKind,
+    #[serde(rename = "at", skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+    #[serde(rename = "text", skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(rename = "truncated", skip_serializing_if = "Option::is_none")]
+    pub truncated: Option<bool>,
+    #[serde(rename = "tool", skip_serializing_if = "Option::is_none")]
+    pub tool: Option<ToolCall>,
+    #[serde(rename = "options", skip_serializing_if = "Option::is_none")]
+    pub options: Option<Vec<PermissionOption>>,
+    #[serde(rename = "stopReason", skip_serializing_if = "Option::is_none")]
+    pub stop_reason: Option<TurnStopReason>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PaneViewReadParams {
+    #[serde(rename = "paneId")]
+    pub pane_id: Id,
+    #[serde(rename = "afterSeq", skip_serializing_if = "Option::is_none")]
+    pub after_seq: Option<Decimal>,
+    #[serde(rename = "epoch", skip_serializing_if = "Option::is_none")]
+    pub epoch: Option<String>,
+    #[serde(rename = "limit", skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PaneViewPage {
+    #[serde(rename = "paneId")]
+    pub pane_id: Id,
+    #[serde(rename = "harness", skip_serializing_if = "Option::is_none")]
+    pub harness: Option<String>,
+    #[serde(rename = "state")]
+    pub state: RenderedViewState,
+    #[serde(rename = "items")]
+    pub items: Vec<RenderedItem>,
+    #[serde(rename = "epoch")]
+    pub epoch: String,
+    #[serde(rename = "lastSeq")]
+    pub last_seq: Decimal,
+    #[serde(rename = "hasMore")]
+    pub has_more: bool,
+    #[serde(rename = "earlier")]
+    pub earlier: bool,
+    #[serde(rename = "reset")]
+    pub reset: bool,
+    #[serde(rename = "ignoredRecords")]
+    pub ignored_records: u32,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PaneViewChangedEvent {
+    #[serde(rename = "paneId")]
+    pub pane_id: Id,
+    #[serde(rename = "state")]
+    pub state: RenderedViewState,
+    #[serde(rename = "lastSeq")]
+    pub last_seq: Decimal,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AuthChallengeEvent {
     #[serde(rename = "nonce")]
     pub nonce: ByteString,
@@ -7940,6 +8038,8 @@ pub enum Request {
     PowerStatus(PowerStatusParams),
     #[serde(rename = "pane.prompt")]
     PanePrompt(PanePromptParams),
+    #[serde(rename = "pane.view.read")]
+    PaneViewRead(PaneViewReadParams),
     #[serde(rename = "agent.list")]
     AgentList(AgentListParams),
     #[serde(rename = "agent.message")]
@@ -8402,6 +8502,12 @@ pub const METHODS: &[(&str, &str, &str, bool)] = &[
     ),
     ("power.status", "PowerStatusParams", "PowerStatus", false),
     ("pane.prompt", "PanePromptParams", "PanePromptResult", true),
+    (
+        "pane.view.read",
+        "PaneViewReadParams",
+        "PaneViewPage",
+        false,
+    ),
     ("agent.list", "AgentListParams", "AgentListResult", false),
     (
         "agent.message",
@@ -9024,6 +9130,7 @@ pub const PANE_ROUTE_METHODS: &[(&str, &str)] = &[
     ("pane.experiment.set", "paneId"),
     ("pane.experiment.delete", "paneId"),
     ("pane.prompt", "paneId"),
+    ("pane.view.read", "paneId"),
     ("agent.message", "targetPaneId"),
     ("pane.queue.list", "paneId"),
     ("pane.queue.remove", "paneId"),
@@ -9164,6 +9271,8 @@ pub enum EventName {
     PaneAuthFinished,
     #[serde(rename = "pane.update")]
     PaneUpdate,
+    #[serde(rename = "pane.view.changed")]
+    PaneViewChanged,
     #[serde(rename = "pane.commands_changed")]
     PaneCommandsChanged,
     #[serde(rename = "skills.changed")]
@@ -9292,6 +9401,7 @@ impl EventName {
             Self::PaneNeedsLogin => "pane.needs_login",
             Self::PaneAuthFinished => "pane.auth_finished",
             Self::PaneUpdate => "pane.update",
+            Self::PaneViewChanged => "pane.view.changed",
             Self::PaneCommandsChanged => "pane.commands_changed",
             Self::SkillsChanged => "skills.changed",
             Self::AttentionChanged => "attention.changed",
@@ -9561,6 +9671,11 @@ pub const EVENTS: &[EventDescriptor] = &[
         name: EventName::PaneUpdate,
         params_type: "PaneUpdateEvent",
         durable: true,
+    },
+    EventDescriptor {
+        name: EventName::PaneViewChanged,
+        params_type: "PaneViewChangedEvent",
+        durable: false,
     },
     EventDescriptor {
         name: EventName::PaneCommandsChanged,
@@ -10219,6 +10334,9 @@ pub struct PaneAuthFinishedDraft {
 impl EventParams for PaneAuthFinishedDraft {
     const NAME: EventName = EventName::PaneAuthFinished;
 }
+impl EventParams for PaneViewChangedEvent {
+    const NAME: EventName = EventName::PaneViewChanged;
+}
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct PaneCommandsChangedDraft {
     #[serde(rename = "paneId")]
@@ -10667,6 +10785,7 @@ pub mod method {
     pub const SETTINGS_SET: &str = "settings.set";
     pub const POWER_STATUS: &str = "power.status";
     pub const PANE_PROMPT: &str = "pane.prompt";
+    pub const PANE_VIEW_READ: &str = "pane.view.read";
     pub const AGENT_LIST: &str = "agent.list";
     pub const AGENT_MESSAGE: &str = "agent.message";
     pub const AGENT_REPORT_PROBLEM: &str = "agent.report_problem";
@@ -10912,6 +11031,7 @@ pub mod event {
     pub const PANE_NEEDS_LOGIN: &str = "pane.needs_login";
     pub const PANE_AUTH_FINISHED: &str = "pane.auth_finished";
     pub const PANE_UPDATE: &str = "pane.update";
+    pub const PANE_VIEW_CHANGED: &str = "pane.view.changed";
     pub const PANE_COMMANDS_CHANGED: &str = "pane.commands_changed";
     pub const SKILLS_CHANGED: &str = "skills.changed";
     pub const ATTENTION_CHANGED: &str = "attention.changed";

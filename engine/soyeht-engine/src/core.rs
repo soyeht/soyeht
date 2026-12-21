@@ -656,6 +656,15 @@ impl Core {
         &mut self.tick.foreground
     }
 
+    /// The records of the harnesses in terminal panes that clients read (contract 28).
+    pub(crate) fn rendered_views(&self) -> &crate::rendered_view::Service {
+        &self.tick.rendered_views
+    }
+
+    pub(crate) fn rendered_views_mut(&mut self) -> &mut crate::rendered_view::Service {
+        &mut self.tick.rendered_views
+    }
+
     /// One engine tick, under the Core lock. Blocking work never runs here
     /// (ADR 0079). A failing subsystem is reported under its own name and
     /// never stops the terminal drain or the subsystems after it.
@@ -679,6 +688,7 @@ impl Core {
         self.isolated("experiment_captures", Self::reconcile_experiment_captures);
         let drained = self.drain_panes();
         self.isolated("foreground", Self::advance_foreground);
+        self.isolated("rendered_views", crate::rendered_view::advance);
         self.advance_language_servers();
         self.isolated("task_reviews", Self::advance_task_reviews);
         self.isolated("task_feedback", Self::advance_task_feedback);
