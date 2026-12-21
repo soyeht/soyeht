@@ -524,6 +524,25 @@
         "calls": []
       },
       {
+        "name": "a running turn is the only refusal: the check goes on, for the sheet's stop and move",
+        "section": "7.2",
+        "source": {
+          "refuse": "turn_running"
+        },
+        "actions": [
+          "check"
+        ],
+        "outcomes": [
+          {
+            "kind": "checked"
+          }
+        ],
+        "calls": [
+          "source move.check",
+          "target move.target.check"
+        ]
+      },
+      {
         "name": "the source refuses at the check, and nothing else is asked",
         "section": "7.2",
         "source": {
@@ -645,6 +664,38 @@
             "side": "target",
             "reasons": [
               "no_space"
+            ]
+          }
+        ],
+        "calls": [
+          "source move.prepare",
+          "target move.receive",
+          "source move.cancel"
+        ],
+        "states": {
+          "source": "released"
+        }
+      },
+      {
+        "name": "the target refuses with a reason this build does not know: it is a refusal, shown with the general words",
+        "section": "9.4",
+        "faults": [
+          {
+            "on": "target move.receive",
+            "do": "refuse",
+            "times": 1,
+            "reason": "from_the_future"
+          }
+        ],
+        "actions": [
+          "run"
+        ],
+        "outcomes": [
+          {
+            "kind": "refused",
+            "side": "target",
+            "reasons": [
+              "unknown"
             ]
           }
         ],

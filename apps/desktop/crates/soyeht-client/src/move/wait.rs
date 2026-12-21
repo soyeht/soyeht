@@ -82,13 +82,13 @@ impl Call<'_, '_> {
                             < client_policy::MOVE_COMMIT_WAIT_MS =>
                 {
                     // Said at every answer: a reconnect in between clears what was said.
-                    (self.report)(Report::Waiting(end));
+                    self.tell(Report::Waiting(end));
                     waiting = true;
                     self.time.pause(RETRY_PAUSE);
                 }
                 answer => {
                     if waiting {
-                        (self.report)(Report::Reached(end));
+                        self.tell(Report::Reached(end));
                     }
                     return answer;
                 }
@@ -116,7 +116,7 @@ impl Call<'_, '_> {
             match attempt() {
                 Ok(value) => {
                     if lost {
-                        (self.report)(Report::Reached(end));
+                        self.tell(Report::Reached(end));
                     }
                     return Ok(value);
                 }
@@ -126,7 +126,7 @@ impl Call<'_, '_> {
                         _ => self.note_failure(end),
                     }
                     if !lost {
-                        (self.report)(Report::Unreachable(end));
+                        self.tell(Report::Unreachable(end));
                         lost = true;
                     }
                     match left.as_mut() {

@@ -64,13 +64,19 @@ impl Workbench {
             multiple: false,
             prompt: Some(prompt.into()),
         });
+        let machine = self.machines.in_view().clone();
         cx.spawn(async move |this, cx| {
             // A picker dropped before it answered is a cancelled one.
             let answer: Picked = picker
                 .await
                 .map_or(Ok(None), |answer| answer.map_err(|error| error.to_string()));
             // The window closed while the picker was open: nothing is left to open it in.
-            let Ok(()) = this.update(cx, |this, cx| this.folder_chosen(answer, chosen, cx)) else {
+            let Ok(()) = this.update(cx, |this, cx| {
+                // A folder is a path on the machine it was asked for: not one of another in view now.
+                if this.machines.in_view() == &machine {
+                    this.folder_chosen(answer, chosen, cx);
+                }
+            }) else {
                 return;
             };
         })
