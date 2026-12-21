@@ -1,0 +1,107 @@
+{
+  "ignored": 2,
+  "items": [
+    {
+      "at": "2026-12-01T10:00:01.000Z",
+      "kind": "user_message",
+      "localId": "u1",
+      "order": "1",
+      "seq": "1",
+      "text": "List the files here."
+    },
+    {
+      "at": "2026-12-01T10:00:02.000Z",
+      "kind": "assistant_text",
+      "localId": "g1",
+      "order": "2",
+      "seq": "3",
+      "text": "I will list them."
+    },
+    {
+      "at": "2026-12-01T10:00:02.000Z",
+      "kind": "tool_call",
+      "localId": "call_1",
+      "order": "4",
+      "seq": "5",
+      "tool": {
+        "kind": "run_shell_command",
+        "locations": [],
+        "status": "completed",
+        "title": "run_shell_command ls -la",
+        "toolCallId": "call_1"
+      }
+    },
+    {
+      "at": "2026-12-01T10:00:04.000Z",
+      "kind": "tool_call",
+      "localId": "call_2",
+      "order": "6",
+      "seq": "7",
+      "tool": {
+        "kind": "read_file",
+        "locations": [],
+        "status": "failed",
+        "title": "read_file /tmp/a.txt",
+        "toolCallId": "call_2"
+      }
+    },
+    {
+      "at": "2026-12-01T10:00:04.000Z",
+      "kind": "tool_call",
+      "localId": "call_3",
+      "order": "8",
+      "seq": "9",
+      "tool": {
+        "kind": "write_file",
+        "locations": [],
+        "status": "failed",
+        "title": "write_file /tmp/b.txt",
+        "toolCallId": "call_3"
+      }
+    },
+    {
+      "at": "2026-12-01T10:00:04.000Z",
+      "kind": "tool_call",
+      "localId": "call_4",
+      "order": "10",
+      "seq": "10",
+      "tool": {
+        "kind": "google_web_search",
+        "locations": [],
+        "status": "in_progress",
+        "title": "google_web_search synthetic",
+        "toolCallId": "call_4"
+      }
+    },
+    {
+      "at": "2026-12-01T10:00:04.000Z",
+      "kind": "tool_call",
+      "localId": "call_5",
+      "order": "11",
+      "seq": "12",
+      "tool": {
+        "kind": "save_memory",
+        "locations": [],
+        "status": "completed",
+        "title": "save_memory",
+        "toolCallId": "call_5"
+      }
+    },
+    {
+      "at": "2026-12-01T10:00:07.000Z",
+      "kind": "assistant_text",
+      "localId": "g3",
+      "order": "13",
+      "seq": "13",
+      "text": "Done: one file was missing."
+    },
+    {
+      "at": "2026-12-01T10:00:08.000Z",
+      "kind": "user_message",
+      "localId": "u2",
+      "order": "14",
+      "seq": "14",
+      "text": "Thanks."
+    }
+  ]
+}
