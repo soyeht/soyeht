@@ -14,7 +14,9 @@ slow-consumer close, every terminal's history, and again after a reconnect), and
 `theClientKeepsItsConnectionAndItsKeysMovingWhileTheMainActorIsBusy` is the transport under a busy
 main actor (a request answered, the connection kept and the keys typed sent while the main actor is
 held, ADR 0173), and `aTrustAnswerIsRememberedAcrossTheAppAndTheEngineStartingOver` is the answer to "Trust this
-folder?" kept by the engine for a client that starts over and for an engine that restarts (ADR 0150). A change to the
+folder?" kept by the engine for a client that starts over and for an engine that restarts (ADR 0150),
+and `aViewOfAShellIsUnboundThroughTheRealEngineAndEndsWhenNoViewShowsIt` is the rendered view of a
+terminal pane read through the engine (contract 28). A change to the
 engine's stream, screen or outbox code, or to the client's terminal or connection code, can break
 them while every unit test passes, and the full `swift test` that would say so runs only after the
 merge. This runs them in the fast tier, with the programs of `e2e.stage_programs`: the same stable
@@ -43,6 +45,7 @@ TEST_NAMES = (
     "theClientKeepsItsConnectionAndItsKeysMovingWhileTheMainActorIsBusy",
     "aPackageTheEngineBuiltIsFetchedWhilePlainRequestsAreInFlight",
     "aTrustAnswerIsRememberedAcrossTheAppAndTheEngineStartingOver",
+    "aViewOfAShellIsUnboundThroughTheRealEngineAndEndsWhenNoViewShowsIt",
 )
 # What the tests start: the product programs, the engine with the test hooks and the fake agent
 # (`PhoneConnectionTests` starts both).
