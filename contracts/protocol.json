@@ -2232,6 +2232,46 @@
       ],
       "additionalProperties": true
     },
+    "PaneViewBindParams": {
+      "description": "What a harness running in a terminal pane tells the engine about its own session, from one of its hooks (contract 28, section 3). `harness` is the harness's registry id; `sessionId` is the id the harness gives its session or conversation, which names its record; `transcriptPath` is the record's path as the harness reports it. The pane is the one whose binding the connection presented, so it is not a parameter. The engine finds the record by the exact name the harness gives it and never reads the reported path: it only checks that it is the same file, and the view says `unreadable` when it is not.",
+      "type": "object",
+      "properties": {
+        "harness": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "sessionId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "transcriptPath": {
+          "type": "string",
+          "maxLength": 1024
+        }
+      },
+      "required": [
+        "harness",
+        "sessionId"
+      ],
+      "additionalProperties": true
+    },
+    "PaneViewBindResult": {
+      "type": "object",
+      "properties": {
+        "paneId": {
+          "$ref": "#/$defs/Id"
+        },
+        "harness": {
+          "type": "string",
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "paneId",
+        "harness"
+      ],
+      "additionalProperties": true
+    },
     "PaneViewPage": {
       "description": "The rendered view of a terminal pane (contract 28): the items whose `seq` is above `afterSeq` (all the engine holds when absent), oldest `seq` first, at most `limit`. A cursor is the pair `epoch` and `seq`: `epoch` names the instance of the view that numbered the items (it changes when the engine starts the view anew: a restart, a rebinding, a record let go), and a client sends back the `epoch` of the page it holds the `afterSeq` of. A read whose cursor is from another epoch, or from none, or above the newest `seq`, gets `reset` and the page from the start. `harness` is the registry id of the harness whose record is read; `state` says why there may be no items: `unbound` (the engine does not know which record is this pane's, and never guesses), `pending` (it knows, and the harness has not written it yet), `live`, `unreadable` (the record is gone or is not where the harness keeps its records). `lastSeq` is the newest `seq` the engine holds; `hasMore` is true when the page stopped at `limit` or at the page's byte budget and more items are above it: the next read's `afterSeq` is then the `seq` of the last item of this page, not `lastSeq`, which would skip what the page left out; with no `hasMore`, `lastSeq` is the cursor. `earlier` is true when the record has history before the first item the engine holds. `reset` is true when the engine started the view again since `afterSeq` (the record was replaced or rewritten): a client drops what it holds and takes this page whole. `ignoredRecords` counts the records of the record the engine read and did not understand, so a client can say the view may be incomplete.",
       "type": "object",
@@ -16114,6 +16154,15 @@
       },
       "mutation": false
     },
+    "pane.view.bind": {
+      "params": {
+        "$ref": "#/$defs/PaneViewBindParams"
+      },
+      "result": {
+        "$ref": "#/$defs/PaneViewBindResult"
+      },
+      "mutation": false
+    },
     "agent.list": {
       "params": { "$ref": "#/$defs/AgentListParams" },
       "result": { "$ref": "#/$defs/AgentListResult" },
@@ -18001,6 +18050,7 @@
     "renderedViewLineBytes": "The longest line (in bytes) of a harness's record the engine decodes; a longer line is skipped and counted in `ignoredRecords`.",
     "renderedViewReadBytes": "The most bytes the engine reads from a harness's record at one time: its newest bytes when the view starts, and each step after it.",
     "renderedViewPollMs": "How often the engine looks for new lines in a record a client is reading, in milliseconds.",
+    "renderedViewIdlePollMs": "How often it looks once a record has given nothing new for a few looks, in milliseconds; the first new line takes it back to `renderedViewPollMs`.",
     "renderedViewWatchSec": "How long after its last `pane.view.read` the engine keeps looking for new lines in a pane's record."
   },
   "x-limits": {
@@ -18167,6 +18217,7 @@
     "renderedViewLineBytes": 2097152,
     "renderedViewReadBytes": 4194304,
     "renderedViewPollMs": 500,
+    "renderedViewIdlePollMs": 2000,
     "renderedViewWatchSec": 30
   },
   "x-settings": {
