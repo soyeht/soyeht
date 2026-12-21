@@ -40,9 +40,7 @@ public final class PaneFaceStore {
   private var chosen: [String: Bool] = [:]
   @ObservationIgnored private let preferences: any ClientPreferenceStore
 
-  public convenience init() { self.init(preferences: UserDefaultsClientPreferenceStore()) }
-
-  public init(preferences: any ClientPreferenceStore) {
+  public init(preferences: any ClientPreferenceStore = UserDefaultsClientPreferenceStore()) {
     self.preferences = preferences
   }
 

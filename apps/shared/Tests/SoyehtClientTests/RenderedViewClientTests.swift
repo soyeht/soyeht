@@ -35,7 +35,7 @@ private typealias Fixture = RenderedViewFixture
   return client
 }
 
-@MainActor private func until(_ condition: () -> Bool) async {
+@MainActor func until(_ condition: () -> Bool) async {
   for _ in 0..<1000 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
 }
 

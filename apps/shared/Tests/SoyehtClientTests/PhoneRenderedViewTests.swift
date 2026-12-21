@@ -146,17 +146,13 @@ private func words(_ rows: [RenderedRow]) -> [String] {
       engineId: "engine", deviceId: "phone",
       address: try #require(URL(string: "ws://100.64.0.1:8291")),
       token: "token", key: Data(repeating: 0, count: 32), engineKey: Data(repeating: 1, count: 32)))
+  client.requestStub = { method, params in try await engine.serve(method, params) }
   client.connected = true
   client.connectionActor = Actor(role: .human_device, client: "iphone", deviceId: "phone")
   client.renderedViews.beatInterval = .seconds(3600)
   client.paneSizes.settleDelay = .zero
   client.upsertPane(PaneLayoutFixture.pane("p", workspace: "w", mode: .terminal))
-  client.requestStub = { method, params in try await engine.serve(method, params) }
   return client
-}
-
-@MainActor private func until(_ condition: () -> Bool) async {
-  for _ in 0..<1000 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
 }
 
 /// A phone whose view of `p` holds `items`.
