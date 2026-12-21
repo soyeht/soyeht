@@ -19,6 +19,8 @@ pub enum Error {
     Invalid(&'static str),
     /// A device could not pair with, or trust, the engine it dials (ADR 0134).
     Pairing(crate::device::PairingFailure),
+    /// The terminal took none of a piece of input for `TERMINAL_INPUT_STALL_MS`; the rest was not sent.
+    TerminalNotTakingInput,
     /// The command queue is full: the engine answers more slowly than the user acts.
     Busy,
 }
@@ -38,6 +40,9 @@ impl fmt::Display for Error {
                 write!(formatter, "The engine sent an invalid message: {reason}.")
             }
             Self::Pairing(failure) => failure.fmt(formatter),
+            Self::TerminalNotTakingInput => {
+                formatter.write_str(soyeht_protocol::client_policy::TERMINAL_NOT_TAKING_INPUT)
+            }
             Self::Busy => formatter.write_str("The engine is busy. The last action was not sent."),
         }
     }
@@ -61,6 +66,7 @@ impl soyeht_platform::log::Failure for Error {
             Self::Disconnected => "disconnected".to_owned(),
             Self::Invalid(_) => "invalid".to_owned(),
             Self::Pairing(failure) => failure.failure_kind(),
+            Self::TerminalNotTakingInput => "terminal_not_taking_input".to_owned(),
             Self::Busy => "busy".to_owned(),
         }
     }
@@ -69,6 +75,16 @@ impl soyeht_platform::log::Failure for Error {
 impl From<soyeht_protocol::Error> for Error {
     fn from(error: soyeht_protocol::Error) -> Self {
         Self::Protocol(error)
+    }
+}
+
+/// A queue that refused what was sent to it: full is `Busy`, and a queue nobody reads is gone.
+impl<T> From<std::sync::mpsc::TrySendError<T>> for Error {
+    fn from(error: std::sync::mpsc::TrySendError<T>) -> Self {
+        match error {
+            std::sync::mpsc::TrySendError::Full(_) => Self::Busy,
+            std::sync::mpsc::TrySendError::Disconnected(_) => Self::Disconnected,
+        }
     }
 }
 
