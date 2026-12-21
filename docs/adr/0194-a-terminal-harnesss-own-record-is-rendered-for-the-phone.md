@@ -26,8 +26,8 @@ text, in the phone or on the computer.
 
 **A rendered view is a projection of the harness's record, bound by an id.** Soyeht starts Claude
 Code in a terminal pane with a session id it chose, and finds the record by that exact name. A pane
-with no such id is `unbound`. A hook's `transcript_path` is the second source of a binding and
-covers a harness the person started or a session they resumed; it is the next slice. Nothing is
+with no such id is `unbound`. A hook's report (`pane.view.bind`: the session id, and the path as a cross-check, never read) is the
+second source of a binding and covers a harness the person started or a session they resumed. Nothing is
 bound by the time a file was written, a title or a working directory.
 
 **One interface, one file per harness.** `soyeht-transcript` has a `Harness` descriptor (registry
@@ -108,10 +108,12 @@ no wire handling. Alternatives:
 
 ## Consequences
 
-- A harness started by the person (not through `pane.create`) has no view until the hook slice
-  lands. Codex's thread id is not chosen at launch, so its binding is the hook too.
+- A harness started by the person (not through `pane.create`) has no view until its hook calls
+  `soyeht __session-hook`. Soyeht installs that hook for Claude Code only; the others' hook
+  configuration is the person's, or the step that connects the harnesses (ADR 0165). What the
+  engine was told is kept in memory, so after an engine restart the view waits for the next hook.
 - A session the person clears or resumes inside the pane changes the harness's session id, and the
-  record Soyeht named stops growing; the view shows what that record held. The hook slice rebinds.
+  record Soyeht named stops growing; the view shows what that record held. `SessionStart` rebinds it.
 - Claude Code may refuse `--session-id` for an id that already has a record, so a pane's terminal
   must not be started again with the same argument list. Today a terminal harness that ended is not
   restarted by the engine (it becomes a dead pane), and a pane made again gets a new id; a feature
@@ -121,13 +123,21 @@ no wire handling. Alternatives:
 - A newer harness that writes a new kind of line shows in `ignoredRecords` before it shows as a
   missing item; the decoder learns the kind in one place.
 
+- **Cadence.** A record that gave nothing new is looked at less often: the poll interval doubles for
+  each empty step up to `renderedViewIdlePollMs`, and the first step that finds something takes it
+  back. A source that costs a process per look (a served one, such as OpenCode's) rides on the same
+  rule and must also name the program the engine launched for the pane by its absolute path, never
+  by a lookup on `PATH`, and must not be stepped once the pane's harness process is gone, so a
+  look can never start the person's background service again. The first such source states this in
+  its own change.
+
 ## Slices
 
 1. This change: the contract, the wire, `soyeht-transcript` with Claude Code and Codex, the
    engine's binding by session id, the read and the event, with tests.
 2. The decoders of Antigravity, Cursor Agent and Gemini CLI (one file each); OpenCode's source.
-3. The hook's `session_id` and `transcript_path` and its question: rebinding, `permission_request`
-   items, Codex's binding.
+3. The hook's `session_id` and `transcript_path` (`pane.view.bind`, done: the command, the engine's
+   binding and Claude Code's `SessionStart`); its question: `permission_request` items.
 4. The size rule's engine part: the record, the request, the release and the restore.
 5. The clients: the phone's conversation screen and the terminal/rendered switch, the chip on the
    computer, the input sequences in `x-clientPolicy`.

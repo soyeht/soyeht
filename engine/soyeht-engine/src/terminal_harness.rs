@@ -1,6 +1,6 @@
 use crate::{
     agents::{
-        hooks::{CLAUDE_HARNESS_ID, terminal_hook_settings},
+        hooks::{CLAUDE_HARNESS_ID, add_session_hook, terminal_hook_settings},
         registry,
         state::Binding,
     },
@@ -73,7 +73,8 @@ impl TerminalHarnessSession {
     ) -> Result<(Self, String)> {
         let hook_binding = Binding::generate()?;
         let session_id = uuid::Uuid::new_v4().to_string();
-        let settings = terminal_hook_settings(data_directory, &hook_binding)?;
+        let mut settings = terminal_hook_settings(data_directory, &hook_binding)?;
+        add_session_hook(&mut settings, data_directory)?;
         let settings = serde_json::to_string(&settings)
             .map_err(|_| errors::internal("Terminal hook settings could not be encoded"))?;
         let command = command
@@ -203,6 +204,10 @@ mod tests {
         assert_eq!(handler["args"][1], directory.to_string_lossy().as_ref());
         assert_eq!(handler["args"][2], "__experiment-hook");
         assert_eq!(handler["args"][3], session.hook_binding.expose());
+        // The harness says which session it is when it starts, resumes or clears (contract 28).
+        let start = &settings["hooks"]["SessionStart"][0]["hooks"][0];
+        assert_eq!(start["args"][2], "__session-hook");
+        assert_eq!(start["args"][3], CLAUDE_HARNESS_ID);
         // Nothing configures the Soyeht server for a terminal session yet, so it is told nothing
         // about it (`auto_mode`).
         assert!(settings.get("autoMode").is_none());

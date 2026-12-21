@@ -2811,6 +2811,27 @@
     }
   },
   {"name": "PaneViewReadParams", "type": "PaneViewReadParams", "value": {"paneId": "pane-1"}},
+  {
+    "name": "request:pane.view.bind",
+    "type": "RequestEnvelope",
+    "value": {
+      "jsonrpc": "2.0",
+      "id": "request-1",
+      "method": "pane.view.bind",
+      "params": {"harness": "registry.codex-acp", "sessionId": "0190aaaa-bbbb-cccc-dddd-111111111111", "transcriptPath": "/home/user/.codex/sessions/2026/12/20/rollout-2026-12-20T10-00-00-0190aaaa-bbbb-cccc-dddd-111111111111.jsonl"}
+    }
+  },
+  {
+    "name": "response:pane.view.bind",
+    "type": "SuccessEnvelope",
+    "value": {
+      "jsonrpc": "2.0",
+      "id": "request-1",
+      "result": {"paneId": "pane-1", "harness": "registry.codex-acp"}
+    }
+  },
+  {"name": "PaneViewBindResult", "type": "PaneViewBindResult", "value": {"paneId": "pane-1", "harness": "registry.claude-acp"}},
+  {"name": "PaneViewBindParams", "type": "PaneViewBindParams", "value": {"harness": "registry.claude-acp", "sessionId": "s-1"}},
   {"name": "RenderedViewState", "type": "RenderedViewState", "value": "pending"},
   {"name": "RenderedItemKind", "type": "RenderedItemKind", "value": "turn_end"},
   {
