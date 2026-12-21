@@ -1,0 +1,19 @@
+{"sessionId":"11111111-aaaa-4bbb-8ccc-222222222222","projectHash":"0000000000000000000000000000000000000000000000000000000000000000","startTime":"2026-12-01T10:00:00.000Z","lastUpdated":"2026-12-01T10:00:00.000Z","kind":"main"}
+{"$set":{"messages":[{"id":"ctx1","timestamp":"2026-12-01T10:00:00.500Z","type":"user","content":[{"text":"<session_context>\nThis is the harness setting up the context.\n</session_context>"}]}],"lastUpdated":"2026-12-01T10:00:00.500Z"}}
+{"id":"n1","timestamp":"2026-12-01T10:00:00.800Z","type":"info","content":"Waiting for sign-in."}
+{"$set":{"lastUpdated":"2026-12-01T10:00:00.900Z"}}
+{"id":"u1","timestamp":"2026-12-01T10:00:01.000Z","type":"user","content":[{"text":"List the files here."}]}
+{"$set":{"lastUpdated":"2026-12-01T10:00:01.100Z"}}
+{"id":"g1","timestamp":"2026-12-01T10:00:02.000Z","type":"gemini","content":"I will list them.","thoughts":[{"subject":"Plan","description":"hidden","timestamp":"2026-12-01T10:00:01.900Z"}],"tokens":{"input":10,"output":4,"cached":0,"thoughts":2,"tool":0,"total":16},"model":"synthetic-model"}
+{"$set":{"lastUpdated":"2026-12-01T10:00:02.100Z"}}
+{"id":"g1","timestamp":"2026-12-01T10:00:02.000Z","type":"gemini","content":"I will list them.","thoughts":[],"tokens":{"input":10,"output":4,"cached":0,"thoughts":2,"tool":0,"total":16},"model":"synthetic-model","toolCalls":[{"id":"call_1","name":"run_shell_command","args":{"command":"ls -la","description":"List"},"result":[{"functionResponse":{"id":"call_1","name":"run_shell_command","response":{"output":"a.txt"}}}],"status":"success","timestamp":"2026-12-01T10:00:03.000Z","displayName":"Shell","description":"ls -la (List)","renderOutputAsMarkdown":false}]}
+{"$set":{"lastUpdated":"2026-12-01T10:00:03.100Z"}}
+{"id":"g2","timestamp":"2026-12-01T10:00:04.000Z","type":"gemini","content":"","thoughts":[{"subject":"Next","description":"hidden","timestamp":"2026-12-01T10:00:03.900Z"}],"model":"synthetic-model","toolCalls":[{"id":"call_2","name":"read_file","args":{"file_path":"/tmp/a.txt"},"result":[{"functionResponse":{"id":"call_2","name":"read_file","response":{"error":"not found"}}}],"status":"error","timestamp":"2026-12-01T10:00:05.000Z","displayName":"ReadFile","description":"/tmp/a.txt"},{"id":"call_3","name":"write_file","args":{"file_path":"/tmp/b.txt","content":"x"},"result":null,"status":"cancelled","timestamp":"2026-12-01T10:00:05.500Z","displayName":"WriteFile","description":"/tmp/b.txt"},{"id":"call_4","name":"google_web_search","args":{"query":"synthetic"},"status":"executing","timestamp":"2026-12-01T10:00:05.800Z","displayName":"WebSearch","description":"Searching"},{"id":"call_5","name":"save_memory","args":{},"status":"success","timestamp":"2026-12-01T10:00:05.900Z","displayName":"Memory","description":""}]}
+{"id":"w1","timestamp":"2026-12-01T10:00:06.000Z","type":"warning","content":"Update available."}
+{"id":"e1","timestamp":"2026-12-01T10:00:06.500Z","type":"error","content":"Request failed."}
+{"id":"g3","timestamp":"2026-12-01T10:00:07.000Z","type":"gemini","content":"Done: one file was missing.","thoughts":[],"tokens":{"input":30,"output":8,"cached":0,"thoughts":0,"tool":0,"total":38},"model":"synthetic-model"}
+{"$set":{"summary":"Listing files","lastUpdated":"2026-12-01T10:00:07.100Z"}}
+{"id":"u2","timestamp":"2026-12-01T10:00:08.000Z","type":"user","content":"Thanks."}
+{"id":"h1","timestamp":"2026-12-01T10:00:08.500Z","type":"user","content":[{"text":"<hook_context>added by a hook</hook_context>"}]}
+{"id":"x1","timestamp":"2026-12-01T10:00:09.000Z","type":"mystery","content":"?"}
+{"unexpected":"line"}
