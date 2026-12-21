@@ -78,6 +78,16 @@ impl From<soyeht_protocol::Error> for Error {
     }
 }
 
+/// A queue that refused what was sent to it: full is `Busy`, and a queue nobody reads is gone.
+impl<T> From<std::sync::mpsc::TrySendError<T>> for Error {
+    fn from(error: std::sync::mpsc::TrySendError<T>) -> Self {
+        match error {
+            std::sync::mpsc::TrySendError::Full(_) => Self::Busy,
+            std::sync::mpsc::TrySendError::Disconnected(_) => Self::Disconnected,
+        }
+    }
+}
+
 impl From<io::Error> for Error {
     fn from(error: io::Error) -> Self {
         Self::Io(error)

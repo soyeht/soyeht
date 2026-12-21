@@ -15,11 +15,11 @@ use crate::{
     autostart::Autostart,
     avatar_package::{Kept, Packages},
     avatar_settings, catalogue,
-    commands::{self, Command, INPUT_CHUNK_BYTES},
+    commands::{self, Command},
     device::Credential,
     editor,
     event::{Event, PackageOutcome, PackageReport},
-    input_send,
+    input_send::PaneInputs,
     machines::{self, Gate, Held},
     r#move::Inbox,
     paging, pairing, preferences,
@@ -290,10 +290,7 @@ impl Engine {
         } else {
             &self.commands
         };
-        queue.try_send(command).map_err(|error| match error {
-            mpsc::TrySendError::Full(_) => Error::Busy,
-            mpsc::TrySendError::Disconnected(_) => Error::Disconnected,
-        })
+        Ok(queue.try_send(command)?)
     }
 
     /// Drops the current connection so the supervisor reconnects and starts again from a fresh
@@ -409,8 +406,9 @@ impl Drop for Engine {
     }
 }
 
-fn work(queue: &mpsc::Receiver<Command>, events: &EventSink, shared: &Shared) {
+fn work(queue: &mpsc::Receiver<Command>, events: &EventSink, shared: &Arc<Shared>) {
     let mut carry = None;
+    let mut inputs = pane_inputs(events, shared);
     loop {
         let next = match carry.take() {
             Some(command) => command,
@@ -421,6 +419,27 @@ fn work(queue: &mpsc::Receiver<Command>, events: &EventSink, shared: &Shared) {
             },
         };
         let command = commands::coalesce(next, queue, &mut carry);
+        // Typing goes to a sender of the pane's own, so a terminal that takes no input holds
+        // back neither the commands behind it nor another pane's keys.
+        let command = match command {
+            Command::Input { pane_id, bytes } => {
+                if let Err(error) = inputs.send(&pane_id, bytes)
+                    && !report(events, &error)
+                {
+                    return;
+                }
+                continue;
+            }
+            Command::ClosePane { pane_id } => {
+                inputs.close(&pane_id);
+                Command::ClosePane { pane_id }
+            }
+            Command::CloseWorkspace { workspace_id } => {
+                inputs.close_stalled();
+                Command::CloseWorkspace { workspace_id }
+            }
+            other => other,
+        };
         // The packages take turns on a lock that a fetch holds for the whole download, so none of
         // their commands runs on the thread that carries the person's typing: each has one of its own.
         match &command {
@@ -532,7 +551,6 @@ fn fetch_with_retries(rpc: &Rpc, avatar: &soyeht_protocol::Avatar) -> PackageOut
 
 fn execute(rpc: &Rpc, command: &Command) -> Result<Option<Event>> {
     match command {
-        Command::Input { pane_id, bytes } => return send_input(rpc, pane_id, bytes).map(|()| None),
         Command::Editor(editor) => return editor::commands::run(rpc, editor),
         Command::Writing(writing) => return writing::commands::run(rpc, writing),
         Command::Pairing(command) => return pairing::run(rpc, command),
@@ -568,17 +586,22 @@ fn execute(rpc: &Rpc, command: &Command) -> Result<Option<Event>> {
     }
 }
 
-fn send_input(rpc: &Rpc, pane_id: &str, bytes: &[u8]) -> Result<()> {
-    input_send::send_pieces(
-        bytes,
-        INPUT_CHUNK_BYTES,
-        |piece| {
-            // A new request each time, so a retry has a new idempotency key.
+/// The senders of the typing of each pane: each request goes to the engine on the connection the
+/// application has when it is sent, with a new idempotency key (`input_send`).
+fn pane_inputs(events: &EventSink, shared: &Arc<Shared>) -> PaneInputs {
+    let shared = Arc::clone(shared);
+    let events = events.clone();
+    PaneInputs::new(
+        move |pane_id, piece| {
+            let rpc = shared.rpc().ok_or(Error::Disconnected)?;
             let result = rpc.call(&commands::input_request(pane_id, piece))?;
             let accepted = serde_json::from_value::<PaneInputResult>(result)?.accepted_bytes;
             Ok(usize::try_from(accepted).unwrap_or(usize::MAX))
         },
-        std::thread::sleep,
+        move |error| {
+            // Nobody is left to tell when the application is gone.
+            report(&events, error);
+        },
     )
 }
 

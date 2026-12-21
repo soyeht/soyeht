@@ -5,9 +5,9 @@ import os
 
 public enum ClientFailure: Error, LocalizedError, Sendable {
   case disconnected, invalidFrame, invalidSnapshot, invalidStream, timeout
-  /// The terminal took none of a piece of input for `ClientPolicy.terminalInputStallMs`; what was
-  /// still queued was dropped.
-  case terminalNotTakingInput
+  /// The terminal of this pane took none of a piece of input for `ClientPolicy.terminalInputStallMs`;
+  /// what was still queued for the pane was dropped.
+  case terminalNotTakingInput(paneId: String)
   /// The engine welcomed this app at a protocol version it does not speak (ADR 0161).
   case unsupportedProtocolVersion
   case requestTimeout(String)

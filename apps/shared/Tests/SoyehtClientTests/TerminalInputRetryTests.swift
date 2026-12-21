@@ -57,14 +57,11 @@ private func wait(for input: TerminalInputQueue, until done: @escaping @Sendable
   #expect(await log.waits == waits)
   #expect(await log.pieces.count == vector["requestsBeforeGivingUp"].int)
   // The same piece every time: nothing moved on, and what was typed later was not sent.
-  let stuck = Set(await log.pieces)
-  #expect(stuck.count == 1)
-  let text = String(decoding: try #require(stuck.first), as: UTF8.self)
-  #expect(["pasted", "pastedla"].contains(text))
+  #expect(Set(await log.pieces) == [Data("pasted".utf8)])
   #expect(waits.reduce(0, +) >= vector["stallMs"].int ?? .max)
   #expect(ClientPolicy.terminalInputStallMs == vector["stallMs"].int)
   let failure = try #require(await log.failures.first as? ClientFailure)
-  guard case .terminalNotTakingInput = failure else {
+  guard case .terminalNotTakingInput(let paneId) = failure, paneId == "p" else {
     Issue.record("Wrong failure: \(failure)")
     return
   }
@@ -108,6 +105,80 @@ private func wait(for input: TerminalInputQueue, until done: @escaping @Sendable
     Issue.record("Wrong failure: \(failure)")
     return
   }
+}
+
+/// What happened, in the order it happened, across panes.
+private actor Events {
+  private(set) var all: [String] = []
+  func add(_ event: String) { all.append(event) }
+  func has(_ event: String) -> Bool { all.contains(event) }
+}
+
+@Test func aStalledPaneDropsItsQueuedInputOnceWhileAnotherPaneIsNotHeldBack() async throws {
+  let events = Events()
+  let sent = Sends()
+  let input = TerminalInputQueue(
+    limitBytes: 1 << 20, chunkBytes: 8,
+    pause: { _ in try await Task.sleep(for: .milliseconds(15)) },
+    send: { pane, chunk in
+      await sent.piece(chunk)
+      await events.add("sent \(pane) \(String(decoding: chunk, as: UTF8.self))")
+      return pane == "stuck" ? 0 : chunk.count
+    },
+    failed: { error in
+      Task { await events.add("failed \((error as? ClientFailure).map { "\($0)" } ?? "?")") }
+    })
+  #expect(input.enqueue(Data("first".utf8), paneId: "stuck"))
+  while !(await events.has("sent stuck first")) { await Task.yield() }
+  // Typed into the stuck pane while it is waiting, and into another pane.
+  #expect(input.enqueue(Data("second".utf8), paneId: "stuck"))
+  #expect(input.enqueue(Data("typed".utf8), paneId: "other"))
+  while !(await events.has("sent other typed")) { await Task.yield() }
+  // The other pane's keys left while the stuck pane was still trying (its failure comes after ten
+  // waits of 15 ms).
+  #expect(await !events.all.contains { $0.hasPrefix("failed") })
+  while !input.isIdle { try await Task.sleep(for: .milliseconds(5)) }
+  try await Task.sleep(for: .milliseconds(50))
+  let all = await events.all
+  #expect(all.filter { $0.hasPrefix("failed") }.count == 1)
+  #expect(all.last { $0.hasPrefix("failed") }?.contains("terminalNotTakingInput") == true)
+  // The second input of the stuck pane was dropped with the first, not sent in a stall of its own.
+  #expect(!all.contains("sent stuck second"))
+  // The pane takes new input afterwards, as a new attempt.
+  #expect(input.enqueue(Data("again".utf8), paneId: "other"))
+  while !(await events.has("sent other again")) { await Task.yield() }
+}
+
+@Test func aPaneThatClosesInTheMiddleOfAWaitEndsItsInputAtOnceAndNobodyIsTold() async throws {
+  let events = Events()
+  let input = TerminalInputQueue(
+    limitBytes: 64, chunkBytes: 8,
+    // A wait far longer than the test: only closing the pane ends it.
+    pause: { _ in
+      await events.add("waiting")
+      do { try await Task.sleep(for: .seconds(600)) } catch {
+        await events.add("wait ended")
+        throw error
+      }
+    },
+    send: { pane, chunk in
+      await events.add("sent \(pane)")
+      return pane == "stuck" ? 0 : chunk.count
+    },
+    failed: { _ in Task { await events.add("failed") } })
+  #expect(input.enqueue(Data("hello".utf8), paneId: "stuck"))
+  #expect(input.enqueue(Data("typed".utf8), paneId: "other"))
+  while !(await events.has("waiting")) { await Task.yield() }
+  #expect(input.enqueue(Data("more".utf8), paneId: "stuck"))
+  input.cancel(paneId: "stuck")
+  while !(await events.has("wait ended")) { try await Task.sleep(for: .milliseconds(2)) }
+  while !input.isIdle { try await Task.sleep(for: .milliseconds(5)) }
+  try await Task.sleep(for: .milliseconds(50))
+  let all = await events.all
+  #expect(!all.contains("failed"))
+  #expect(all.filter { $0 == "sent stuck" }.count == 1)
+  // The queue's byte budget was given back: a whole queue of input is accepted again.
+  #expect(input.enqueue(Data(repeating: 1, count: 64), paneId: "other"))
 }
 
 private final class Answers: @unchecked Sendable {
