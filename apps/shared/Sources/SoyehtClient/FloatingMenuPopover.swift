@@ -7,17 +7,12 @@ import SwiftUI
 public struct FloatingMenuPopover<Label: View>: View {
   @State private var presented = false
   @ViewBuilder let label: Label
-  let edge: Edge
   let choices: (_ dismiss: @escaping () -> Void) -> [FloatingMenuChoice]
 
-  /// `edge` is the side of the control the menu opens on: `.top` for a control at the bottom of a
-  /// pane (a composer chip), `.bottom` for one at the top (a pane header).
   public init(
-    edge: Edge = .top,
     @ViewBuilder label: () -> Label,
     choices: @escaping (_ dismiss: @escaping () -> Void) -> [FloatingMenuChoice]
   ) {
-    self.edge = edge
     self.label = label()
     self.choices = choices
   }
@@ -30,7 +25,7 @@ public struct FloatingMenuPopover<Label: View>: View {
     }
     .buttonStyle(.plain)
     .fixedSize()
-    .popover(isPresented: $presented, arrowEdge: edge) {
+    .popover(isPresented: $presented, arrowEdge: .top) {
       // The system frames the popover and casts its shadow: the surface draws only the face.
       FloatingMenu(casts: false, choices: choices { presented = false })
     }

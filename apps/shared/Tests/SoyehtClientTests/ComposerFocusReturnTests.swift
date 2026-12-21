@@ -1,3 +1,4 @@
+import CoreGraphics
 import Testing
 
 @testable import SoyehtClient
@@ -15,4 +16,11 @@ import Testing
   #expect(returned == 1)
   ComposerFocusReturn()()
   #expect(returned == 1)
+}
+
+@Test func aClickOutsideAMenuDrawnOverItsParentClosesItAndOneInsideDoesNot() {
+  let frame = CGRect(x: 100, y: 40, width: 240, height: 120)
+  #expect(!FloatingMenuDismissal.closes(clickAt: CGPoint(x: 120, y: 60), menuFrame: frame))
+  #expect(FloatingMenuDismissal.closes(clickAt: CGPoint(x: 99, y: 60), menuFrame: frame))
+  #expect(FloatingMenuDismissal.closes(clickAt: CGPoint(x: 120, y: 200), menuFrame: frame))
 }

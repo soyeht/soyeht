@@ -24,6 +24,7 @@ struct PaneCard: View {
   let dropTargetSize: CGSize?
   let onPaneDrop: (String, String, PaneLayoutDropZone) -> Void
   @State private var showingAutomation = false
+  @State private var actionsMenu: [FloatingMenuChoice]?
   @State private var capture = PaneExperimentCapture()
 
   var body: some View {
@@ -53,7 +54,7 @@ struct PaneCard: View {
           PaneCardHeader(
             client: client, pane: pane, cardWidth: cardWidth, companionLinked: companionLinked,
             interaction: interaction, dragConfiguration: dragConfiguration, capture: capture,
-            showingAutomation: $showingAutomation,
+            showingAutomation: $showingAutomation, actionsMenu: $actionsMenu,
             onTasks: onTasks, onSplit: onSplit, onClose: onClose)
           PaneCardBody(client: client, webHost: webHost, pane: pane, isVisible: isVisible)
         }
@@ -101,7 +102,15 @@ struct PaneCard: View {
           .zIndex(20)
       }
     }
-    .zIndex(showingAutomation ? 20 : 0)
+    .overlay(alignment: .topTrailing) {
+      if let choices = actionsMenu {
+        FloatingMenuOverlay(choices: choices) { actionsMenu = nil }
+          .offset(x: -6, y: 38)
+          .transition(.scale(scale: 0.98, anchor: .topTrailing).combined(with: .opacity))
+          .zIndex(20)
+      }
+    }
+    .zIndex(showingAutomation || actionsMenu != nil ? 20 : 0)
   }
 
   private var dragConfiguration: PaneHeaderDragConfiguration? {
