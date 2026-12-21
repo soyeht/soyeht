@@ -57,6 +57,8 @@ icons! {
     ArrowUp => "arrow-up",
     ChevronDown => "chevron-down",
     Shield => "shield",
+    ShieldAlert => "shield-alert",
+    ShieldCheck => "shield-check",
     Minimize => "minus",
     Maximize => "square",
     Grid => "layout-grid",
@@ -101,6 +103,7 @@ icons! {
     Quote => "text-quote",
     Play => "play",
     Info => "info",
+    Inbox => "inbox",
 }
 
 macro_rules! logo {

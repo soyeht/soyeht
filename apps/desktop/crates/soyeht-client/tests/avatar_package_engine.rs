@@ -20,7 +20,7 @@ use soyeht_protocol::{
     AvatarListResult, EngineStatusParams, Request,
 };
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
         Arc,
@@ -57,9 +57,33 @@ fn wait_for(what: &str, mut ready: impl FnMut() -> bool) {
     }
 }
 
+/// The variables that point a program at `home`, an empty directory of this run. The engine
+/// reads the subscription usage of its home's person when it starts (credential files, keychain,
+/// browser cookies), which macOS privacy reports as the engine asking for other apps' data
+/// (`scripts/tcc_guard.py`); an empty home has none. Rust's `home_dir()` reads `USERPROFILE` on
+/// Windows, and the Cursor usage source `%APPDATA%`.
+fn empty_home(home: &Path) -> Vec<(&'static str, PathBuf)> {
+    if cfg!(windows) {
+        let (roaming, local) = (home.join("AppData/Roaming"), home.join("AppData/Local"));
+        std::fs::create_dir_all(&roaming).unwrap();
+        std::fs::create_dir_all(&local).unwrap();
+        vec![
+            ("HOME", home.to_path_buf()),
+            ("USERPROFILE", home.to_path_buf()),
+            ("APPDATA", roaming),
+            ("LOCALAPPDATA", local),
+        ]
+    } else {
+        vec![("HOME", home.to_path_buf())]
+    }
+}
+
 fn start() -> Engine {
     let directory = std::env::temp_dir().join(format!("sn-rs-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
+    let home = directory.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let home_variables = empty_home(&home);
     let launch = |name: &str| {
         Command::new(programs().unwrap_or_default().join(name))
             .args(["--data-dir"])
@@ -69,6 +93,7 @@ fn start() -> Engine {
             } else {
                 [].as_slice()
             })
+            .envs(home_variables.iter().map(|(key, value)| (*key, value)))
             .env("SOYEHT_TEST_AVATAR_BUILDER", "1")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -108,7 +133,7 @@ fn a_package_the_engine_built_is_fetched_while_plain_requests_are_in_flight() {
         link = transport::connect(&engine.directory.join("engine.sock")).ok();
         link.is_some()
     });
-    let session = Session::open(link.unwrap(), events, None).unwrap();
+    let session = Session::open(link.unwrap(), events, None, Default::default()).unwrap();
     session.handshake("e2e-package-fetch").unwrap();
     let rpc = Arc::clone(&session.rpc);
 

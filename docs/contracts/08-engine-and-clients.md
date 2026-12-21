@@ -444,7 +444,8 @@ model?, effort?, permission?, cwd|worktree?, taskId?, name?}` →
 `{paneId, binding?}`; `pane.close`, `pane.rename`, `pane.arrange
 {workspaceId, layout}` (layout is shared and changes only through this request),
 `pane.focus` (per client), `pane.resize {cols, rows}` (policy: the engine uses
-size from the last human client to resize), `pane.input {bytes}` (raw terminal),
+size from the last human client to resize; a phone that shows the raw terminal holds the size
+with `pane.size.claim` and `pane.size.release`, contract 28), `pane.input {bytes}` (raw terminal),
 `pane.prompt {text, attachments?, idempotencyKey}` → `{promptId, queued}`
 (each `PromptAttachment` has `kind`, `name`, `mimeType`, `bytes` and one source:
 `attachmentId` for type 3 chunks, inline base64 `data`, or a `path` on the
@@ -577,7 +578,7 @@ sends against them (ADR 0090).
   that carries the whole message so far (message, thought, tool, plan, usage, subagent) is
   coalesced per commit: a client must not rely on seeing the intermediate states of a message,
   only on each update holding it up to that point and the last one holding all of it.
-- `pane.turn_ended {promptId, stopReason}`, `pane.queued {n, promptIds}`
+- `pane.turn_ended {promptId, stopReason}`, `pane.queued {n, promptIds, agentMessage?, paneName?}` (`agentMessage` and `paneName` name the sender and the recipient when the prompt is a message from another pane, ADR 0188)
 - `pane.queue.paused {paneId, paused, reason}`,
   `pane.queue.resumed {paneId, paused}`. A steering event is introduced
   only with the proven steering method described by contract 04.

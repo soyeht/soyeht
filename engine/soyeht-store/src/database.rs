@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 mod migrations;
 
-pub const SCHEMA_VERSION: u32 = 40;
+pub const SCHEMA_VERSION: u32 = 42;
 
 #[derive(Debug)]
 pub enum Error {
@@ -99,6 +99,7 @@ pub enum Error {
     InvalidHarnessSignIn,
     InvalidAdapterAcknowledgement,
     InvalidProjectTrust,
+    InvalidMove,
     InvalidAvatar,
     AvatarInUse,
     StaleAvatarBinding,
@@ -207,6 +208,7 @@ impl fmt::Display for Error {
             Self::InvalidHarnessSignIn => f.write_str("invalid harness sign-in"),
             Self::InvalidAdapterAcknowledgement => f.write_str("invalid adapter acknowledgement"),
             Self::InvalidProjectTrust => f.write_str("invalid project trust"),
+            Self::InvalidMove => f.write_str("invalid move"),
             Self::InvalidAvatar => f.write_str("invalid avatar"),
             Self::AvatarInUse => f.write_str("an open workspace has this avatar"),
             Self::StaleAvatarBinding => f.write_str("the avatar binding changed since it was read"),

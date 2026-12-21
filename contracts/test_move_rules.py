@@ -96,8 +96,54 @@ class MoveRulesTests(unittest.TestCase):
     def test_the_rules_both_carriers_share_are_the_contracts(self):
         self.assertEqual(
             SCHEMA["x-clientPolicy"]["move"],
-            {"partsInFlight": 2, "partRetries": 3, "progressMs": 250, "forceReleaseAfterMs": 120000},
+            {"partsInFlight": 2, "partRetries": 3, "progressMs": 250, "forceReleaseAfterMs": 120000,
+             "commitWaitMs": 30000},
         )
+
+    def test_the_carriers_cases_name_the_methods_states_and_reasons_the_schema_has(self):
+        """Contract 26, section 10.1: the order of the carrier's calls is the vector's, so a name it
+        uses must be one the schema has, and every part of a case must be one the scenario makes."""
+        carrier = VECTOR["carrier"]
+        methods = {name for name in SCHEMA["x-methods"] if name.startswith("move.")}
+        states = set(SCHEMA["$defs"]["MoveState"]["enum"])
+        reasons = set(SCHEMA["$defs"]["MoveRefusal"]["enum"])
+        parts = {
+            f"{kind} {index}"
+            for kind, count in carrier["scenario"]["artifacts"].items()
+            for index in range(count)
+        }
+        actions = {"check", "run", "finish", "cancel", "force"}
+        names = [case["name"] for case in carrier["cases"]]
+        self.assertEqual(len(names), len(set(names)), "a case name is used twice")
+        for case in carrier["cases"]:
+            name = case["name"]
+            for call in case["calls"]:
+                if call != "parts":
+                    end, method = call.split(" ")
+                    self.assertIn(end, ("source", "target"), name)
+                    self.assertIn(method, methods, name)
+            self.assertEqual("parts" in case["calls"], bool(case.get("parts")), name)
+            self.assertLessEqual(set(case.get("parts", {})) - parts, set(), name)
+            for action in case["actions"]:
+                self.assertTrue(action in actions or re.fullmatch(r"wait:\d+", action), f"{name}: {action}")
+            self.assertEqual(len(case["actions"]), len(case["outcomes"]), name)
+            start = case.get("start", {})
+            for state in (*case.get("states", {}).values(), start.get("source"), start.get("target")):
+                if state is not None:
+                    self.assertIn(state, states, name)
+            for outcome in case["outcomes"]:
+                for reason in outcome.get("reasons", []):
+                    # `unknown` is how both carriers name a reason their build has never heard of.
+                    self.assertIn(reason, reasons | {"unknown"}, name)
+            for fault in case.get("faults", []):
+                end, method, *_ = fault["on"].split(" ")
+                self.assertIn(end, ("source", "target"), name)
+                self.assertIn(method, methods, name)
+        # Every method the carrier sends is in a case, so the vector is the whole of its order.
+        sent = {call.split(" ")[1] for case in carrier["cases"] for call in case["calls"] if call != "parts"}
+        carried = {"move.check", "move.target.check", "move.prepare", "move.receive", "move.materialize",
+                   "move.commit", "move.start", "move.cancel", "move.status"}
+        self.assertEqual(sent, carried)
 
     def test_a_part_fits_what_a_client_holds_of_a_response(self):
         """Contract 26, section 8.4: the parts in flight stay inside the response attachments policy."""

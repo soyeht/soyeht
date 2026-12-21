@@ -10,6 +10,7 @@ import SoyehtProtocol
   static let workspaceTabHeight = Double(DesignTokens.Layout.workspaceTabHeight)
   static let topBarControlHeight = Double(DesignTokens.Layout.topBarControlHeight)
   static let workspaceTabMaximumWidth = Double(DesignTokens.Layout.workspaceTabMaximumWidth)
+  static let workspaceTabFace = CGFloat(DesignTokens.Layout.workspaceTabFace)
   static let workspaceOverflowButtonWidth = Double(DesignTokens.Layout.workspaceOverflowButtonWidth)
   static let workspaceOverflowPopoverWidth = Double(
     DesignTokens.Layout.workspaceOverflowPopoverWidth)
@@ -78,7 +79,9 @@ import SoyehtProtocol
     smallestPaneFootprintHeight: sizing.foldedFloors.values.map(\.height).min() ?? 0,
     standardHorizontalInset: PaneLayoutSpacing.outerMargin,
     topInset: Double(MacTheme.Space.x8), topBarHeight: topBarHeight,
-    paneVerticalInset: PaneLayoutSpacing.outerMargin, railWidth: railWidth)
+    paneVerticalInset: PaneLayoutSpacing.outerMargin, railWidth: railWidth,
+    railMinimumHeight: AppRailScrollMetrics.minimumHeight(
+      ringCount: UsageProvider.allCases.count))
 
   /// The smallest window the chrome fits: the open rail beside the widest folded pane, and the
   /// top bar over the shortest one. `minimumExercisedViewport` is the floor report's own.
@@ -105,7 +108,12 @@ import SoyehtProtocol
           ).characterWidth),
       statusWidth: statusWordWidth,
       actionWidth: PaneLayoutContentMetrics.genericPaneHeaderActionWidth,
-      modeWidth: PaneLayoutContentMetrics.genericPaneHeaderModeChipWidth))
+      modeWidth: PaneLayoutContentMetrics.genericPaneHeaderModeChipWidth,
+      optionalSummaryWidth: ceil(
+        PaneLayoutContentMetrics.genericPaneHeaderFolderCharacters
+          * metric(
+            font(named: MacTheme.monoFamily, size: MacTheme.TypeScale.small), character: "0"
+          ).characterWidth)))
 
   /// The widest status word at the weight the header draws it in (the bold face, which is a
   /// little wider than the semibold one), so the word never needs truncating.

@@ -20,6 +20,7 @@ use soyeht_client::{
     attachments::{Draft, Rejection, Source, Staged, decode_base64},
     catalogue::Catalogue,
     editor::EditorEvent,
+    machines::Set,
     preferences::Preferences,
     streams::StreamOutput,
     tasks::TaskUpdate,
@@ -65,8 +66,7 @@ pub fn events(fixture: &Value) -> Result<Vec<Event>, String> {
         _ => Vec::new(),
     };
     let snapshot = Snapshot {
-        workspaces: serde_json::from_value(Value::Array(list("workspaces")))
-            .map_err(describe("workspaces"))?,
+        workspaces: typed(list("workspaces"), "workspaces")?,
         panes: serde_json::from_value(Value::Array(list("panes"))).map_err(describe("panes"))?,
         focus: match section("focus") {
             Value::Null => None,
@@ -77,11 +77,10 @@ pub fn events(fixture: &Value) -> Result<Vec<Event>, String> {
         tasks: list("tasks"),
         attention: list("attention"),
         files: serde_json::from_value(Value::Array(list("files"))).map_err(describe("files"))?,
-        writing: serde_json::from_value(Value::Array(list("writing")))
-            .map_err(describe("writing"))?,
+        writing: typed(list("writing"), "writing")?,
         trust: serde_json::from_value(Value::Array(list("trust"))).map_err(describe("trust"))?,
-        devices: serde_json::from_value(Value::Array(list("devices")))
-            .map_err(describe("devices"))?,
+        devices: typed(list("devices"), "devices")?,
+        moves: serde_json::from_value(Value::Array(list("moves"))).map_err(describe("moves"))?,
         capabilities: list("capabilities"),
         cursor: 1,
     };
@@ -121,6 +120,7 @@ pub fn events(fixture: &Value) -> Result<Vec<Event>, String> {
             });
         }
     }
+    events.extend(avatars(section("avatars"))?);
     if let Value::Object(screens) = section("terminals") {
         for (pane_id, text) in screens {
             let bytes = text.as_str().unwrap_or_default().as_bytes().to_vec();
@@ -281,17 +281,23 @@ pub fn drafts(fixture: &Value) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The items of a section of the fixture, as the wire's type of that section.
+fn typed<T: serde::de::DeserializeOwned>(items: Vec<Value>, section: &str) -> Result<T, String> {
+    serde_json::from_value(Value::Array(items)).map_err(describe(section))
+}
+
 fn describe(section: &str) -> impl Fn(serde_json::Error) -> String + '_ {
     move |error| format!("the fixture's {section} are not the wire's shapes: {error}")
 }
 
-/// The menu a spec names: `new-pane`, `overflow`, `settings` or `settings:<panel>`,
+/// The menu a spec names: `new-pane`, `overflow`, `inbox`, `settings` or `settings:<panel>`,
 /// `harness:<pane>`, `loop:<pane>` or `config:<pane>:<option>`.
 pub fn menu(spec: &str) -> Option<Menu> {
     let mut parts = spec.splitn(3, ':');
     match (parts.next()?, parts.next(), parts.next()) {
         ("new-pane", None, None) => Some(Menu::NewPane),
         ("overflow", None, None) => Some(Menu::Overflow),
+        ("inbox", None, None) => Some(Menu::Inbox),
         ("settings", None, None) => Some(Menu::Settings),
         ("settings", Some(panel), None) => section(panel).map(|_| Menu::Settings),
         ("harness", Some(pane), None) => Some(Menu::Harness(pane.to_owned())),
@@ -309,7 +315,7 @@ pub fn panel(spec: &str) -> Option<Section> {
     section(spec.strip_prefix("settings:")?)
 }
 
-/// The panel called `name` (`appearance`, `harnesses`, `usage`, `skills`).
+/// The panel called `name`, as its title says it (`appearance`, `agents`, `usage`, `skills`).
 fn section(name: &str) -> Option<Section> {
     Section::ALL
         .into_iter()
@@ -341,6 +347,16 @@ pub fn tasks_start(spec: &str) -> Option<TasksStart> {
     })
 }
 
+/// The avatar library of a fixture (`avatars`: the list the engine answers, with its bindings).
+fn avatars(section: Value) -> Result<Option<Event>, String> {
+    match section {
+        Value::Object(_) => Ok(Some(Event::Avatars(
+            serde_json::from_value(section).map_err(describe("avatars"))?,
+        ))),
+        _ => Ok(None),
+    }
+}
+
 /// What a replay shows: the events an engine would send, and how the window starts from them.
 pub(crate) struct Replay {
     events: Vec<Event>,
@@ -349,6 +365,7 @@ pub(crate) struct Replay {
     tasks: Option<TasksStart>,
     panel: Option<Section>,
     destination: Option<Destination>,
+    avatar_sheet: Option<String>,
     menu: Option<Menu>,
     theme: ThemeName,
     size: Option<(f32, f32)>,
@@ -368,7 +385,18 @@ pub(crate) fn replay(
     let tasks = open.and_then(tasks_start);
     let panel = open.and_then(panel);
     let destination = open.and_then(place);
+    // The avatar screen of the workspace in focus (`--open avatar`), opened as the window starts.
+    let avatar_sheet = (open == Some("avatar")).then(|| {
+        let focused = fixture.pointer("/focus/workspaceId");
+        let first = fixture.pointer("/workspaces/0/workspaceId");
+        focused
+            .or(first)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    });
     let menu = match (open, &tasks, destination) {
+        (Some("avatar"), None, None) => None,
         (Some(spec), None, None) => {
             Some(menu(spec).ok_or_else(|| format!("no menu is named {spec}"))?)
         }
@@ -381,6 +409,7 @@ pub(crate) fn replay(
         tasks,
         panel,
         destination,
+        avatar_sheet,
         menu,
         theme,
         size,
@@ -403,8 +432,7 @@ impl Replay {
         }
         app::Setup {
             app_id: soyeht_protocol::profile::DEV.linux_app_id,
-            engine,
-            inbox,
+            set: Set::replay(engine, inbox),
             theme: self.theme,
             preferences: None,
             menu: self.menu,
@@ -414,6 +442,7 @@ impl Replay {
             drafts: self.drafts,
             tasks: self.tasks,
             destination: self.destination,
+            avatar_sheet: self.avatar_sheet,
             web: None,
             login_start: false,
             update_checks: false,
@@ -464,7 +493,10 @@ mod tests {
     #[test]
     fn a_panel_is_found_by_its_name() {
         assert_eq!(panel("settings:usage"), Some(Section::Usage));
+        assert_eq!(panel("settings:agents"), Some(Section::Harnesses));
+        assert_eq!(panel("settings:harnesses"), None);
         assert_eq!(panel("settings:Skills"), Some(Section::Skills));
+        assert_eq!(panel("settings:privacy"), Some(Section::Privacy));
         assert_eq!(panel("settings:shortcuts"), None);
         assert_eq!(panel("usage"), None);
     }
@@ -561,6 +593,7 @@ mod tests {
     #[test]
     fn menus_are_named_by_a_short_spec() {
         assert_eq!(menu("new-pane"), Some(Menu::NewPane));
+        assert_eq!(menu("inbox"), Some(Menu::Inbox));
         assert_eq!(menu("harness:p1"), Some(Menu::Harness("p1".into())));
         assert_eq!(
             menu("config:p1:model"),

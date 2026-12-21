@@ -11,10 +11,10 @@ use crate::{
         menus,
         prelude::*,
         sheet,
-        ui::{close_button, option_pill, switch},
+        ui::{close_button, select_box, switch},
     },
 };
-use gpui::Entity;
+use gpui::{App, Entity};
 use soyeht_client::tasks;
 use soyeht_protocol::TaskPriority;
 
@@ -87,7 +87,7 @@ impl Workbench {
                 .mx_auto()
                 .w(px(layout::NEW_TASK_SHEET_WIDTH))
                 .child(sheet_header(palette, cx))
-                .child(fields_section(palette, &fields))
+                .child(fields_section(palette, &fields, cx))
                 .child(
                     column()
                         .gap(px(space::X8))
@@ -182,7 +182,7 @@ impl Workbench {
                         .as_ref()
                         .is_some_and(|form| form.priority == value);
                     menus::on_pick(
-                        menus::item(
+                        menus::choice(
                             palette,
                             tasks::priority_title(priority),
                             tasks::priority_title(priority),
@@ -211,7 +211,7 @@ impl Workbench {
                     .as_ref()
                     .is_some_and(|form| form.create_worktree == value);
                 menus::on_pick(
-                    menus::item(palette, text, text, checked),
+                    menus::choice(palette, text, text, checked),
                     cx,
                     move |this, cx| {
                         this.edit_new_task(cx, move |form| {
@@ -237,7 +237,7 @@ impl Workbench {
                             .as_ref()
                             .is_some_and(|form| form.dependencies.contains(&task_id));
                         menus::on_pick(
-                            menus::item(palette, &task_id, label, checked),
+                            menus::choice(palette, &task_id, label, checked),
                             cx,
                             move |this, cx| {
                                 let task_id = task_id.clone();
@@ -263,7 +263,7 @@ impl Workbench {
                             && form.harness.as_deref() == Some(harness.id.as_str())
                     });
                     menus::on_pick(
-                        menus::item(palette, &harness_id.clone(), name, checked),
+                        menus::choice(palette, &harness_id.clone(), name, checked),
                         cx,
                         move |this, cx| {
                             let harness_id = harness_id.clone();
@@ -295,7 +295,7 @@ fn pill(
     cx: &mut Context<Workbench>,
     pressed: impl Fn(&mut Workbench, &mut Context<Workbench>) + 'static,
 ) -> AnyElement {
-    option_pill(palette, id("pill", key), glyph, text, open)
+    select_box(palette, id("pill", key), glyph, text, open)
         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| pressed(this, cx)))
         .into_any_element()
 }
@@ -343,6 +343,7 @@ fn fields_section(
         Entity<ComposerField>,
         Entity<ComposerField>,
     ),
+    cx: &App,
 ) -> Div {
     column()
         .gap(px(space::X14))
@@ -350,19 +351,19 @@ fn fields_section(
             column()
                 .gap(px(space::X8))
                 .child(label(palette, "TITLE \u{b7} REQUIRED"))
-                .child(single_line(palette, &fields.0)),
+                .child(single_line(palette, &fields.0, cx)),
         )
         .child(editor(
             palette,
             "DESCRIPTION \u{b7} REQUIRED",
-            &fields.1,
-            layout::TASK_EDITOR_HEIGHT,
+            (&fields.1, layout::TASK_EDITOR_HEIGHT),
+            cx,
         ))
         .child(editor(
             palette,
             "MUST NOT CHANGE \u{b7} REQUIRED",
-            &fields.2,
-            layout::TASK_EDITOR_HEIGHT,
+            (&fields.2, layout::TASK_EDITOR_HEIGHT),
+            cx,
         ))
 }
 

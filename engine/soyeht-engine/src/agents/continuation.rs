@@ -12,6 +12,44 @@ pub(crate) fn is_package(prompt_id: &str) -> bool {
     prompt_id.starts_with(PROMPT_PREFIX)
 }
 
+/// What the ids of the prompts a move starts its arrival with begin with (contract 26, section
+/// 6.4). They are packages too, and they run although the queue the source sent is paused: the
+/// pause holds what another computer queued, not what the move itself says.
+pub(crate) const MOVE_PROMPT_PREFIX: &str = "continuation:move:";
+
+pub(crate) fn is_move_prompt(prompt_id: &str) -> bool {
+    prompt_id.starts_with(MOVE_PROMPT_PREFIX)
+}
+
+/// What follows `MOVE_PROMPT_PREFIX` in the id of "Continue where you stopped", the prompt that
+/// follows a move's package.
+pub(crate) const MOVE_CONTINUE_KIND: &str = "continue:";
+/// The same, for the note a harness that resumed its own session gets in place of a package: its
+/// folder and branch are not the ones it remembers.
+pub(crate) const MOVE_NOTE_KIND: &str = "note:";
+
+/// A prompt a move queues after its package, or in the package's place: it carries no messages.
+pub(crate) fn is_move_follow_up(prompt_id: &str) -> bool {
+    prompt_id
+        .strip_prefix(MOVE_PROMPT_PREFIX)
+        .is_some_and(|rest| {
+            rest.starts_with(MOVE_CONTINUE_KIND) || rest.starts_with(MOVE_NOTE_KIND)
+        })
+}
+
+/// The note a harness that resumed its own session gets (see [`MOVE_NOTE_KIND`]).
+pub(crate) fn is_move_note(prompt_id: &str) -> bool {
+    prompt_id
+        .strip_prefix(MOVE_PROMPT_PREFIX)
+        .is_some_and(|rest| rest.starts_with(MOVE_NOTE_KIND))
+}
+
+/// A package that carries messages to the session: every package but a move's follow-up (a lost
+/// session has to queue its own package ahead of those).
+pub(crate) fn is_waiting_package(prompt_id: &str) -> bool {
+    is_package(prompt_id) && !is_move_follow_up(prompt_id)
+}
+
 /// Marks a session the engine started through a harness switch. The handover
 /// marker takes the new agent's name from `State::launch`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

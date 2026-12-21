@@ -117,6 +117,19 @@ impl Call<'_> {
         self
     }
 
+    /// The command talks to a remote on the person's behalf, with the credentials their own git has
+    /// and never a question to a person: no terminal prompt, no credential manager window, no ssh
+    /// passphrase or host question (a command that needs one fails). `protocols` is what git's
+    /// `GIT_ALLOW_PROTOCOL` takes, so a program-backed transport (`ext::`) is never spoken.
+    /// `GIT_SSH_COMMAND` replaces the person's `core.sshCommand`: ssh keeps its own configuration
+    /// and agent, and only its questions are gone. One place for every command that reaches a
+    /// remote: the clone of a target and the push of a source.
+    pub(super) fn remote_access(self, protocols: &str) -> Self {
+        self.env("GIT_ALLOW_PROTOCOL", protocols)
+            .env("GCM_INTERACTIVE", "never")
+            .env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
+    }
+
     /// A deadline of its own, for the one command that waits on a network.
     pub(super) fn within(mut self, limits: Limits) -> Self {
         self.limits = limits;
@@ -184,6 +197,15 @@ impl Call<'_> {
     }
 }
 
+/// The URL of the remote `origin`, which a move names so that a person's other clone can be found.
+pub(super) fn origin_of(git: &Git) -> Result<String> {
+    let origin = git.call(["remote", "get-url", "origin"]).run_any()?;
+    if !origin.status.success() {
+        return Err(super::Refusal::NoOrigin.into());
+    }
+    Ok(text_of(origin)?.trim().to_owned())
+}
+
 pub(super) fn text_of(output: Output) -> Result<String> {
     String::from_utf8(output.stdout).map_err(|_| Error::Command(crate::Error::InvalidUtf8))
 }
@@ -202,19 +224,20 @@ pub(super) fn names_of(bytes: &[u8]) -> Result<Vec<String>> {
 }
 
 /// A full object name: 40 or 64 lower-case hexadecimal digits.
-pub(super) fn is_object_id(text: &str) -> bool {
+pub fn is_object_id(text: &str) -> bool {
     matches!(text.len(), 40 | 64)
         && text
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-/// A move's id becomes part of reference names, so it is held to letters, digits, `-` and `_`.
-pub(super) fn is_move_id(text: &str) -> bool {
+/// A move's id becomes part of reference names and of a folder name, so it is held to lower-case
+/// letters, digits, `-` and `_`: two ids that differ by case are two folders on no system.
+pub fn is_move_id(text: &str) -> bool {
     !text.is_empty()
-        && text
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+        && text.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-' || byte == b'_'
+        })
 }
 
 /// One entry of `git ls-tree -r -z`: `<mode> <type> <id>\t<path>`.
