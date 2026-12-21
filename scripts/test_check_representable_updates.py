@@ -217,5 +217,66 @@ class ReadingTests(unittest.TestCase):
             self.assertEqual(len(violations({"Hover.swift": CONTROLLER, "Reader.swift": source})), 1, entry)
 
 
+WATCHER = """
+@Observable final class Watcher {
+  var reachability: Int?
+  var pending: Task<Void, Never>?
+  %s
+}
+"""
+
+
+def watched(method: str, update: str = "watcher.go()") -> list[str]:
+    source = READER.replace("let controller: Hover", "let watcher: Watcher").replace("%s", update)
+    return violations({"Watcher.swift": WATCHER % method, "Reader.swift": source})
+
+
+class ShadowingTests(unittest.TestCase):
+    def test_a_write_through_self_counts_when_a_local_has_the_name(self) -> None:
+        found = watched("func go() { let reachability = 1; self.reachability = reachability }")
+        self.assertEqual(len(found), 1)
+        self.assertIn("Watcher.go writes `reachability`", found[0])
+
+    def test_a_write_after_an_if_let_block_counts(self) -> None:
+        found = watched("func go() { if let pending { pending.cancel() }\n    pending = Task {} }")
+        self.assertEqual(len(found), 1)
+        self.assertIn("`pending`", found[0])
+
+    def test_a_write_to_the_local_inside_its_scope_does_not(self) -> None:
+        self.assertEqual(watched("func go() { if var pending = Optional(1) { pending = 2 } }"), [])
+        self.assertEqual(
+            watched("func go() { guard var reachability = Optional(1) else { return }\n"
+                    "    reachability = 2 }"),
+            [],
+        )
+
+    def test_a_write_before_a_local_of_the_same_name_counts(self) -> None:
+        found = watched("func go() {\n    reachability = 3\n    let reachability = 1\n    print(reachability) }")
+        self.assertEqual(len(found), 1)
+
+
+class NestedExtensionTests(unittest.TestCase):
+    def test_an_extension_of_a_nested_type_belongs_to_that_type(self) -> None:
+        source = """
+struct Reader: NSViewRepresentable {
+  func makeCoordinator() -> Outer.Inner { Outer.Inner() }
+  func updateNSView(_ view: NSView, context: Context) {
+    context.coordinator.apply()
+  }
+}
+struct Outer {
+  final class Inner {
+    let controller: Hover = Hover()
+  }
+}
+extension Outer.Inner {
+  func apply() { controller.register(1, for: "a") }
+}
+"""
+        found = violations({"Hover.swift": CONTROLLER, "Reader.swift": source})
+        self.assertEqual(len(found), 1)
+        self.assertIn("in Outer.Inner.apply", found[0])
+
+
 if __name__ == "__main__":
     unittest.main()

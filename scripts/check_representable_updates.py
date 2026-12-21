@@ -56,11 +56,11 @@ ENTRY_POINTS = (
     "sizeThatFits",
 )
 
-TYPE_DECLARATION = re.compile(r"\b(?:struct|class|enum|extension|actor)\s+(\w+)\b[^{;]*\{")
+TYPE_DECLARATION = re.compile(r"\b(?:struct|class|enum|extension|actor)\s+(\w+(?:\.\w+)*)\b[^{;]*\{")
 OBSERVABLE = re.compile(r"@Observable\b[^{;]*?\bclass\s+(\w+)\b")
 FUNCTION = re.compile(r"\bfunc\s+(\w+)\s*(?:<[^>(]*>)?\s*\(")
 PROPERTY = re.compile(r"\b(var|let)\s+(\w+)\b([^\n]*)")
-COORDINATOR = re.compile(r"\bfunc\s+makeCoordinator\s*\(\s*\)\s*->\s*([A-Z]\w*)")
+COORDINATOR = re.compile(r"\bfunc\s+makeCoordinator\s*\(\s*\)\s*->\s*([A-Z]\w*(?:\.[A-Z]\w*)*)")
 MUTATING_FUNCTION = re.compile(r"\bmutating\s+func\s+(\w+)")
 ATTRIBUTE_LINE = re.compile(r"^\s*(?:@\w+(?:\([^)]*\))?\s*)+$")
 ENVIRONMENT = re.compile(r"@Environment\(\s*([A-Z]\w*)\.self\s*\)")
@@ -257,11 +257,11 @@ def own(name: str) -> str:
     return rf"(?<![\w.])(?:self\.)?{re.escape(name)}"
 
 
-def write_pattern(name: str, mutating: set[str]) -> re.Pattern[str]:
-    """A write to the property `name` of the class being read: assignment or mutating call."""
+def write_pattern(head: str, mutating: set[str]) -> re.Pattern[str]:
+    """A write to the property that `head` matches: an assignment or a mutating call on it."""
     calls = "|".join(sorted(MUTATING_STANDARD | mutating))
     return re.compile(
-        rf"{own(name)}\b(?:\s*\[[^\]\n]*\])*(?:\??\.\w+)*?"
+        rf"{head}\b(?:\s*\[[^\]\n]*\])*(?:\??\.\w+)*?"
         rf"(?:{ASSIGNMENT.pattern}|\??\.(?:{calls})\s*\()"
     )
 
@@ -270,10 +270,40 @@ def calls_of(name: str) -> re.Pattern[str]:
     return re.compile(rf"{own(name)}\??\s*\(")
 
 
-def declares(code: str, name: str) -> bool:
-    """Whether the method declares a local that hides the property `name`."""
-    return bool(re.search(rf"\b(?:let|var|case)\s+(?:\w+\s*,\s*)*{re.escape(name)}\b", code)) or bool(
-        re.search(rf"\bfor\s+{re.escape(name)}\s+in\b", code)
+def hidden_ranges(code: str, name: str) -> list[tuple[int, int]]:
+    """Where a local declaration hides the property `name`: its scope, as far as can be read.
+
+    A name bound by `if let` or `while let` is hidden in the block that follows; any other local
+    (`let`, `guard let`, `for`, `case`) is hidden to the end of the block it is declared in.
+    """
+    found = []
+    pattern = rf"\b(?:let|var|case)\s+(?:\w+\s*,\s*)*{re.escape(name)}\b|\bfor\s+{re.escape(name)}\s+in\b"
+    for match in re.finditer(pattern, code):
+        line = code[code.rfind("\n", 0, match.start()) + 1 : match.start()]
+        if re.search(r"\b(?:if|while)\b", line) and not re.search(r"\bguard\b", line):
+            brace = code.find("{", match.end())
+            if brace >= 0:
+                found.append((match.start(), matching(code, brace, "{", "}")))
+            continue
+        depth, end = 0, len(code)
+        for index in range(match.end(), len(code)):
+            depth += (code[index] == "{") - (code[index] == "}")
+            if depth < 0:
+                end = index
+                break
+        found.append((match.start(), end))
+    return found
+
+
+def writes(code: str, prop: str, mutating: set[str]) -> bool:
+    """Whether the method writes the property: `self.prop` always, a bare `prop` unless hidden."""
+    name = re.escape(prop)
+    if write_pattern(rf"(?<![\w.])self\.{name}", mutating).search(code):
+        return True
+    hidden = hidden_ranges(code, prop)
+    return any(
+        not any(start <= match.start() < end for start, end in hidden)
+        for match in write_pattern(rf"(?<![\w.]){name}", mutating).finditer(code)
     )
 
 
@@ -287,9 +317,8 @@ def writers(info: TypeInfo, mutating: set[str]) -> dict[str, str]:
     }
     found: dict[str, str] = {}
     for prop in tracked:
-        pattern = write_pattern(prop, mutating)
         for name, codes in methods.items():
-            if any(pattern.search(code) and not declares(code, prop) for code in codes):
+            if any(writes(code, prop, mutating) for code in codes):
                 found.setdefault(name, prop)
     changed = True
     while changed:
