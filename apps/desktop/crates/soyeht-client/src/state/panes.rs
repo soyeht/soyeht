@@ -120,6 +120,7 @@ impl State {
         self.panes.retain(|pane| pane.pane_id != pane_id);
         self.screens.remove(pane_id);
         self.agents.remove(pane_id);
+        self.message_flows.forget(pane_id);
         self.web_permissions.remove(pane_id);
         self.commands.remove(pane_id);
         self.editors.pane_closed(pane_id);

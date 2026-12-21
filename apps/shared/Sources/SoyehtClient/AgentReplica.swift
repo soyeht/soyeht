@@ -84,9 +84,11 @@ public struct AgentConversationFollow: Equatable, Sendable {
 
   public init() {}
 
-  /// Records a transcript change; returns whether to scroll to the bottom now.
-  public mutating func messagesChanged(isVisible: Bool) -> Bool {
-    if isVisible { return true }
+  /// Records a transcript change; returns whether to scroll to the bottom now. `staysAtBottom` is
+  /// whether the person was at the bottom or sent what changed: a person who scrolled up to read
+  /// is not taken back down by what the agent adds.
+  public mutating func messagesChanged(isVisible: Bool, staysAtBottom: Bool) -> Bool {
+    if isVisible { return staysAtBottom }
     hasUnseenMessages = true
     return false
   }
@@ -339,6 +341,7 @@ extension EngineClient {
       }
     case .paneQueued:
       let event = try params.decoded(PaneQueuedEvent.self)
+      messageFlows.note(event)
       // The queue is drawn by the conversation, so a pane that is not shown reads it, with the
       // rest of the pane, when it is shown.
       if agentPanes.isShown(event.paneId) {
@@ -511,6 +514,7 @@ extension EngineClient {
     partials.flush()
     agentPanes[paneId] = nil
     agentPanes.forget(paneId)
+    messageFlows.forget(paneId)
     agentWebDrafts.removeValue(forKey: paneId)
   }
 

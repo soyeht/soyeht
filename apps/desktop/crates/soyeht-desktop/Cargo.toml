@@ -41,6 +41,7 @@ soyeht-voice-models = { path = "../soyeht-voice-models" }
 soyeht-voice-providers = { path = "../soyeht-voice-providers" }
 async-channel.workspace = true
 base64.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 gpui.workspace = true
 # The picture of a page, in the form the window paints (the same crate GPUI uses).
@@ -55,9 +56,10 @@ raw-window-handle = "0.6"
 [target.'cfg(any(target_os = "linux", windows))'.dependencies]
 notify-rust.workspace = true
 
-# The layout tests and the layout audit lay the views out headless, in GPUI's test window and
-# with the system's own text system (`gpui_platform::current_platform`), with no display
-# (`views::layout_tests`, `layout_audit`).
+# GPUI's test platform: the layout tests and the layout audit lay the views out headless, in
+# GPUI's test window and with the system's own text system (`gpui_platform::current_platform`),
+# with no display (`views::layout_tests`, `layout_audit`), and the keyboard order of the fields of
+# a form is proved in a real window.
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 

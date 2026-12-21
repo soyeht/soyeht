@@ -18,17 +18,18 @@ extension EngineClient {
 
   /// The events of the domains that live in a replica (ADR 0146): `receive` hands them over in one
   /// case, so its length stays under the ratchet.
-  func applyReplicaEvent(_ eventName: EventName, _ params: JsonValue) throws {
+  func applyReplica(_ eventName: EventName, _ params: JsonValue) throws {
     switch eventName {
     case .usageChanged: try applyUsageEvent(params)
     case .projectTrustChanged: try applyProjectTrustEvent(params)
+    case .paneViewChanged: try applyRenderedViewEvent(params)
     default: break
     }
   }
 
   /// Answers the trust question of `workspaceId`'s folder and returns whether the engine took the
-  /// answer. A refusal is shown as the policy's failure text and the sheet is not asked again in
-  /// this session, so a refusal cannot loop.
+  /// answer. A refusal is shown (the engine's words for a refused role, else the policy's failure
+  /// text) and the sheet is not asked again in this session, so a refusal cannot loop.
   @discardableResult
   public func setProjectTrust(workspaceId: String, to choice: ProjectTrustChoice) async -> Bool {
     do {
@@ -43,9 +44,23 @@ extension EngineClient {
       return false
     } catch {
       projectTrust.putOff(workspaceId)
-      problem = ClientPolicy.projectTrustFailed
+      problem = Self.projectTrustFailure(error)
       return false
     }
+  }
+
+  /// What the person is told when the engine did not take the answer. A refusal for the role
+  /// (`forbidden_role`) is the engine saying it cannot tell this app from another program, because
+  /// it or the app is not signed as the other expects: its own words say which, and they are
+  /// shown, so that an answer that is never kept is not a mystery. Any other failure is the
+  /// policy's.
+  static func projectTrustFailure(_ error: Error) -> String {
+    if case ClientFailure.remote(let kind, let message, _) = error,
+      kind == ErrorKind.forbidden_role.rawValue, !message.isEmpty
+    {
+      return message
+    }
+    return ClientPolicy.projectTrustFailed
   }
 
   /// Whether the "Trust this folder?" sheet is up while `selected` is the workspace on screen.

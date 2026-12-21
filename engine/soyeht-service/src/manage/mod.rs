@@ -17,7 +17,8 @@ use crate::{
     system::{Component, System},
 };
 use soyeht_platform::fs::{
-    OpenOptionsPrivateExt as _, WriteMode, ensure_private_dir, set_private_file, write_atomic,
+    FileLock, OpenOptionsPrivateExt as _, WriteMode, ensure_private_dir, set_private_file,
+    try_lock_file, write_atomic,
 };
 use std::{
     fs::{self, OpenOptions},
@@ -195,6 +196,11 @@ impl<'a, C: Commands> Manager<'a, C> {
                 }
             }
         }
+        // The task is gone, so nothing starts the engine again to put the system's settings
+        // right: it is done here, whatever else failed.
+        if let Err(error) = self.put_power_back(components) {
+            deferred.get_or_insert(error);
+        }
         deferred.map_or(Ok(()), Err)
     }
 
@@ -282,7 +288,9 @@ impl<'a, C: Commands> Manager<'a, C> {
 
     /// Stops each component that runs, the engine first, and leaves it registered where the
     /// system allows: Linux and Windows start it again at the next login, and on the Mac it is
-    /// loaded again at the next login too.
+    /// loaded again at the next login too. An engine that held the wake lock does not let go of
+    /// it when the system ends it (Task Scheduler ends the process), so once it is gone what it
+    /// changed in the system's settings is put back.
     pub fn stop(&self, components: &[Component]) -> Result<()> {
         for component in ordered(components).into_iter().rev() {
             match self.layout.system {
@@ -291,6 +299,36 @@ impl<'a, C: Commands> Manager<'a, C> {
                 System::Windows => self.task_stop(component)?,
             }
         }
+        self.put_power_back(components)
+    }
+
+    /// Puts back what the wake lock changed in the system, when the engine is among
+    /// `components` and no longer runs: an engine that still runs holds the lock and would not
+    /// know that its change was undone. The engine's singleton lock is held while it is done, so
+    /// that an engine a window starts meanwhile (ADR 0102) finds the lock taken and exits, and
+    /// cannot take the settings over before they are put right; the window starts it again.
+    fn put_power_back(&self, components: &[Component]) -> Result<()> {
+        if !components.contains(&Component::Engine) {
+            return Ok(());
+        }
+        let path = self.layout.data.join(Component::Engine.lock());
+        // An engine that never ran here has no lock file, and left nothing to put back.
+        let lock = match OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open_no_follow(&path)
+        {
+            Ok(lock) => Some(lock),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error.into()),
+        };
+        if let Some(lock) = &lock
+            && try_lock_file(lock)? == FileLock::Held
+        {
+            return Ok(());
+        }
+        self.commands.put_power_back(&self.layout.data);
+        drop(lock);
         Ok(())
     }
 

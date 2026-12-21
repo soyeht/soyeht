@@ -56,8 +56,7 @@
     process.executableURL = bins.appendingPathComponent(name)
     process.arguments = ["--data-dir", data.path]
     if name == "soyeht-engine-test" { process.arguments! += ["--listen", "127.0.0.1:0"] }
-    process.environment = ProcessInfo.processInfo.environment
-    process.environment?["ZDOTDIR"] = data.path
+    process.environment = try fixtureProcessEnvironment(data: data)
     process.standardOutput = output
     process.standardError = output
     try process.run()

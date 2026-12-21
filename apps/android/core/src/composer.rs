@@ -144,7 +144,8 @@ pub(crate) fn composer(state: &State, pane_id: &str) -> Option<ComposerControls>
         model: controls.model.map(menu),
         effort: controls.effort.map(menu),
         permission: controls.permission.map(menu),
-        configuring: controls.busy,
+        // A change of configuration is being applied; the menus wait for it.
+        configuring: agent.operation.is_some(),
     })
 }
 
@@ -311,7 +312,7 @@ mod tests {
         );
         assert_eq!(choices.more[0].id, "registry.gemini");
         assert!(!choices.more[0].available);
-        assert_eq!(choices.more_title, "More harnesses");
+        assert_eq!(choices.more_title, harness_picker::MORE_TITLE);
         assert!(
             choices
                 .handover

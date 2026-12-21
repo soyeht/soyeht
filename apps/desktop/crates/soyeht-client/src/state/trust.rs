@@ -20,12 +20,12 @@ impl State {
         }
     }
 
-    /// The note the window shows beside the selected workspace while its folder is restricted or
-    /// undecided, with the way to ask the question again; nothing for a trusted folder.
-    pub fn trust_marker(&self) -> Option<&'static str> {
-        self.selected_workspace()
-            .filter(|workspace| self.trust.is_restricted(&workspace.workspace_id))
-            .map(|_| soyeht_protocol::client_policy::PROJECT_TRUST_RESTRICTED_NOTE)
+    /// The chip the window shows beside the selected workspace: whether its folder is trusted or
+    /// restricted (an undecided folder runs as a restricted one), with the way to ask the
+    /// question again. Nothing while the engine has said nothing.
+    pub fn trust_chip(&self) -> Option<crate::safe_defaults::TrustChip> {
+        let workspace = self.selected_workspace()?;
+        crate::safe_defaults::trust_chip(self.trust.state(&workspace.workspace_id).as_ref())
     }
 
     /// The person asks to be asked again about the selected workspace's folder, which they put
@@ -43,6 +43,9 @@ impl State {
                 workspace_ids,
                 trust,
             } => self.trust.changed(workspace_ids, trust),
+            Event::ProjectTrustFailed {
+                refusal: Some(refusal),
+            } => self.report(problem::kind::PROJECT_TRUST_REFUSED, refusal),
             _ => self.report(
                 problem::kind::PROJECT_TRUST_NOT_SAVED,
                 soyeht_protocol::client_policy::PROJECT_TRUST_FAILED,

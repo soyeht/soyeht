@@ -122,6 +122,16 @@ private func name(_ item: JsonValue) -> String { item["name"].string ?? "" }
   }
 }
 
+@Test func theChoiceFollowsTheSharedVector() throws {
+  for item in ContractVector.cases(try vector(), "choice") {
+    let ids = try ContractVector.strings(item["ids"], "ids")
+    #expect(
+      NeedsYouPolicy.choice(in: ids, from: item["current"].string, step: item["step"].int ?? 0)
+        == item["chosen"].string,
+      "\(name(item))")
+  }
+}
+
 // MARK: - The client
 
 @MainActor private func turnEnded(
