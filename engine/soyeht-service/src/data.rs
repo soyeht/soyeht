@@ -267,16 +267,22 @@ mod tests {
         assert!(dev.join("logs/engine.log").is_file());
     }
 
+    /// Dev's layout with its data filled in, and prod's folder, which holds Dev's.
+    fn dev_layout(scratch: &Scratch) -> (Layout, PathBuf) {
+        let mut layout = data_layout(scratch);
+        let prod = layout.data.clone();
+        layout.profile = &DEV;
+        layout.data = data_directory(&DEV, Some(base(scratch))).unwrap();
+        fs::create_dir_all(&layout.data).unwrap();
+        fill(&layout.data);
+        (layout, prod)
+    }
+
     #[test]
     fn deleting_dev_leaves_prod_alone() {
         let scratch = Scratch::short("dev");
-        let mut layout = data_layout(&scratch);
-        let prod = layout.data.clone();
-        layout.profile = &DEV;
-        layout.data = data_directory(&DEV, Some(base(&scratch))).unwrap();
-        fs::create_dir_all(&layout.data).unwrap();
+        let (layout, prod) = dev_layout(&scratch);
         fill(&prod);
-        fill(&layout.data);
         assert!(remove(&layout, &base(&scratch)).unwrap());
         assert!(!layout.data.exists());
         assert!(prod.join("soyeht.db").is_file());
@@ -285,12 +291,7 @@ mod tests {
     #[test]
     fn a_dev_install_alone_leaves_no_empty_folder_and_the_base_stays() {
         let scratch = Scratch::short("devalone");
-        let mut layout = data_layout(&scratch);
-        let prod = layout.data.clone();
-        layout.profile = &DEV;
-        layout.data = data_directory(&DEV, Some(base(&scratch))).unwrap();
-        fs::create_dir_all(&layout.data).unwrap();
-        fill(&layout.data);
+        let (layout, prod) = dev_layout(&scratch);
         assert!(remove(&layout, &base(&scratch)).unwrap());
         assert!(!prod.exists(), "the folder that only held Dev's is gone");
         assert!(base(&scratch).is_dir());
