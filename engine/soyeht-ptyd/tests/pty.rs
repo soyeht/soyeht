@@ -7,6 +7,7 @@ use soyeht_ptyd::{
     pty,
 };
 use std::{
+    fs::File,
     io::{Read, Write},
     process::Command,
     time::{Duration, Instant},
@@ -68,6 +69,65 @@ fn typed_input_reaches_the_child_and_a_resize_is_accepted() {
     assert!(session.resizer.resize(0, 30).is_err());
     session.input.write_all(b"typed-line\r\n").unwrap();
     read_until(&mut session.output, "typed-line");
+    session.child.kill(Reach::Group);
+    session.child.wait().unwrap();
+}
+
+/// Writes `bytes` the way the supervisor does: a write takes what fits and the rest waits for a
+/// later write, while the terminal's output is read as a client does. Returns what the first
+/// write took and the output read meanwhile.
+fn write_in_pieces(input: &mut File, output: &mut Output, bytes: &[u8]) -> (usize, String) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut written = 0;
+    let mut first = None;
+    let mut shown = Vec::new();
+    let mut chunk = [0_u8; 0x1000];
+    while written < bytes.len() {
+        assert!(Instant::now() < deadline, "only {written} bytes were taken");
+        while let Ok(count) = output.read(&mut chunk) {
+            if count == 0 {
+                break;
+            }
+            shown.extend_from_slice(&chunk[..count]);
+        }
+        match input.write(&bytes[written..]) {
+            Ok(count) => {
+                first.get_or_insert(count);
+                written += count;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+            Err(error) => panic!("{error}"),
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    (
+        first.unwrap_or(0),
+        String::from_utf8_lossy(&shown).into_owned(),
+    )
+}
+
+/// A paste is one input of up to 64 KiB, and a client sends it in pieces of 16 KiB. An idle
+/// terminal takes some of it at once and the rest as the child reads. On Windows a write larger
+/// than the pipe's buffer was refused whole, so the terminal never took a paste of more than 4
+/// KiB and the client gave up on it.
+#[test]
+fn a_paste_larger_than_a_default_pipe_buffer_is_taken_and_reaches_the_child() {
+    let program = if cfg!(windows) { "cmd.exe" } else { "/bin/cat" };
+    let mut session = pty::spawn(Command::new(program), 24, 80).unwrap();
+    let mut paste = "x".repeat(99).into_bytes();
+    paste.extend_from_slice(b"\r");
+    let mut paste = paste.repeat(160);
+    assert!(paste.len() > 15_000);
+    paste.extend_from_slice(b"echo done-marker\r");
+    let (first, shown) = write_in_pieces(&mut session.input, &mut session.output, &paste);
+    assert!(
+        first > 0,
+        "an idle terminal took nothing of {} bytes",
+        paste.len()
+    );
+    if !shown.contains("done-marker") {
+        read_until(&mut session.output, "done-marker");
+    }
     session.child.kill(Reach::Group);
     session.child.wait().unwrap();
 }

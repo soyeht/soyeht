@@ -4,8 +4,8 @@ Status: v1, the engine's part (binding, reader, wire). Decision: ADR 0194. Syste
 Linux. The wire is in `contracts/protocol.json`: the method `pane.view.read`, the event
 `pane.view.changed`, the types `RenderedItem`, `PaneViewPage`, `RenderedViewState` and the limits
 `renderedView*`. The reader is `engine/soyeht-transcript`, and the engine's part is
-`engine/soyeht-engine/src/rendered_view`. No view draws it yet; the phone's screen is designed apart
-and lands on this contract.
+`engine/soyeht-engine/src/rendered_view`. The shared Swift client's part (the state below the views)
+is section 9. No view draws it yet; the phone's screen is designed apart and lands on this contract.
 
 ## 1. What the contract promises
 
@@ -185,24 +185,38 @@ person scrolls sideways to read is rejected). While the phone is in terminal mod
 using it, **the pane is sized to the phone**: the phone says the columns and rows its screen
 holds at a readable font, and the engine resizes the pane to them.
 
-The engine records it, so it does not depend on the app that asked:
+The engine records it, so it does not depend on the app that asked. The record is `sizedBy` of
+the pane (`PaneSizedBy`), carried by the snapshot and by `pane.updated`:
 
-- who sized it (the device) and the size the pane had before (columns and rows), and since when;
-- one record per pane. A second device that asks while the first holds the size is refused until the
-  first lets go or is taken back from;
-- it is kept across an engine restart, as the pane is.
+- who sized it (`deviceId` and `name`), since when, and the size the pane had before (`cols`, `rows`);
+- one record per pane. A second device that asks while the first holds the size is refused
+  (`pane_busy`) until the first lets go or is taken back from. The same device asking again changes
+  the size and keeps what the pane goes back to;
+- only a paired device holds a size, and only on a terminal pane that no move has fenced; taking
+  the size back always works, and a pane that closes holds no one's size.
 
-It ends, and the engine restores the previous size at once, when:
+`pane.size.claim {paneId, cols, rows, idempotencyKey}` sizes the pane to the phone (columns and rows
+from 1 to 1000) and answers the size and the record. An answer replayed for a repeated request may carry a `sizedBy`
+that has since ended: a client trusts the pane it has from `pane.updated` and the snapshot, not the
+answer it was given before. `pane.size.release {paneId, idempotencyKey}`
+gives the size back and answers it; it is also what **take back** on the computer calls, so any
+human client may release, and releasing a pane nobody holds changes nothing.
 
-- the person comes back to the computer: input or focus in that pane on the computer;
-- the phone leaves terminal mode for the rendered view, closes the pane, or disconnects;
-- the person presses **take back** on the computer.
+It ends, and the engine restores the previous size at once (to the process too), when:
 
-The computer shows a chip on the pane while it is sized by another device ("sized by <device> ·
-take back"). If the person resizes the computer's window while the phone holds the size, the new
-size is what the engine restores, not the old one it recorded. The methods of this part (the request,
-the release and the record's event) come with their implementation, in the slice that follows this
-one (ADR 0194); the rule above is the contract they follow.
+- the person comes back to the computer: `pane.input` or `pane.focus` on that pane from a client
+  that is not the device that holds it;
+- the phone leaves terminal mode for the rendered view or closes the pane, which it says with
+  `pane.size.release`;
+- the last connection of the device closes (the engine does not wait for the phone to say so);
+- the engine starts: no device is connected then, so no claim outlives the engine.
+
+While a device holds the size, a `pane.resize` from another client is the size the pane goes back
+to: the pane keeps the holder's size, the answer says so, and `sizedBy.cols` and `sizedBy.rows`
+become the new size. A `pane.resize` from the holder (a rotation) is the pane's size.
+
+The computer shows a chip on the pane while `sizedBy` is present ("sized by <device> · take back").
+It never scales the grid: the pane changes size and the program draws for the screen that shows it.
 
 ## 7. What is out of scope
 
@@ -226,3 +240,37 @@ one (ADR 0194); the rule above is the contract they follow.
 - The engine: a pane with no id of Soyeht's is `unbound` whatever files exist, the record is found
   and followed, a client that stops reading stops the following, the clients are told when the view
   changes, and the same through a running engine (`tests/runtime/rendered_view.rs`).
+
+## 9. What a client keeps
+
+The shared Swift client (`SoyehtClient`) keeps the view in `RenderedViewReplica`
+(`EngineClient.renderedViews`), by the rules above; the views draw `renderedViews.view(of:)` and
+never read the wire.
+
+- **Who reads.** A view that shows a pane's rendered view calls `showRenderedView` and, when it goes,
+  `hideRenderedView`; views are counted by owner, so two views of one pane never end each other's
+  reading. A pane nobody shows is not read, and the client holds nothing of it: the items go with the
+  last view, so what the screen does not show costs nothing however long the session is.
+- **The cursor.** The replica sends the `afterSeq` and the `epoch` of the page it holds and reads
+  nothing of either. It reads pages until `hasMore` is false, each after the `seq` of the last item
+  of the page before it. A page with `reset`, or the first page of a view the client holds nothing
+  of, replaces the items. A page of another `epoch` that is not a `reset` is not merged: the client
+  drops what it holds and reads from the start, and gives a read up after three such restarts, which
+  the next beat takes up.
+- **A stale answer.** A page is applied against the cursor its read was sent with. When the view was
+  hidden and shown again, or its pane was forgotten, while a read was in flight, the answer is dropped
+  (a tail is not the new view) and the view is read from the start.
+- **The items.** The replica replaces an item by its `localId` (never with an older `seq`), keeps
+  them by `order`, and holds at most `renderedViewWindowItems`: it lets the oldest go and says
+  `earlier`, as the engine does.
+- **When it reads.** On the first show, after a connection is made, on `pane.view.changed` when its
+  `lastSeq` or `state` is not what the view holds, and every `renderedViewKeepAliveMs` of
+  `x-clientPolicy` while a view shows the pane (the engine stops following a record nobody has read
+  for `renderedViewWatchSec`, and it says nothing when nothing changed). Reads of one pane do not
+  pile up: one runs and one more waits for it.
+- **What a view shows.** `RenderedView.status` is `loading` (nothing read yet), `unbound`, `pending`,
+  `live`, `unreadable`, `unknown` (a state a later engine sends) or `unavailable` (the engine could not
+  be asked and there is nothing to show); `mayBeIncomplete` is true when the engine ignored records.
+  A failed read is the view's status and a log line by its kind, never an alert, and the beat asks again.
+  A pane the engine refuses (`invalid_params`: not a terminal pane, or not a pane) is `unavailable`
+  and its beat stops; only a new connection or a view shown again reads it.

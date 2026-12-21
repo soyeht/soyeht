@@ -164,5 +164,7 @@ export const limits = {
   "renderedViewReadBytes": 4194304,
   "renderedViewPollMs": 500,
   "renderedViewIdlePollMs": 2000,
-  "renderedViewWatchSec": 30
+  "renderedViewWatchSec": 30,
+  "paneMaxCells": 1000,
+  "paneSizedByNameChars": 64
 } as const;

@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Build the Linux packages of the production profile: a `.deb` and an AppImage (ADR 0121).
+"""Build the Linux packages of the production profile: a `.deb`, an AppImage and the archive for a
+server with no screen (ADR 0121).
 
-    uv run python scripts/package_linux.py [--format deb|appimage|all] [--arch x86_64|aarch64]
+    uv run python scripts/package_linux.py [--format deb|appimage|server|all] [--arch x86_64|aarch64]
         [--skip-build] [--engine-target DIR] [--desktop-target DIR] [--out DIR]
         [--runtime FILE] [--max-glibc VERSION|any]
 
 It builds the release programs of both cargo workspaces for the host (a package of the other
 architecture is built on that architecture), with `SOYEHT_BUILD_PROFILE=prod` so that the
 programs find the production profile of `contracts/profiles.json` without setup (ADR 0112), and
-writes `dist/soyeht-<version>-linux-<arch>.deb` and `.AppImage`. The version is
-`contracts/release.json` and nothing else (ADR 0115).
+writes `dist/soyeht-<version>-linux-<arch>.deb`, `.AppImage` and `.server.tar.xz`. The version is
+`contracts/release.json` and nothing else (ADR 0115). `--format server` builds only the engine's
+programs, so a machine with no graphics libraries can build it.
 
 A package is only as portable as the glibc of the machine that built it, so the script reads the
 newest glibc symbol the programs need, writes it into the `.deb` as `libc6 (>= X)` and refuses
@@ -43,6 +45,7 @@ from package_common import (  # noqa: E402
     PRIVACY_DOCUMENTS,
     PROFILE_NAME,
     ROOT,
+    SERVER_EXTENSION,
     PackagingError,
     absolute,
     add_build_arguments,
@@ -68,6 +71,11 @@ LIBRARY_FOLDER = "usr/lib/soyeht"
 ON_PATH = ("soyeht", "soyeht-desktop")
 ENGINE_PROGRAMS = ("soyeht", "soyeht-engine", "soyeht-ptyd", "soyeht-mcp", "soyeht-avatar-build")
 DESKTOP_PROGRAMS = ("soyeht-desktop",)
+# The server archive (contract 22, slice F2): what a machine with no screen runs. The window and the
+# avatar build (which needs a model the person installs) stay out, and so does every library of the
+# graphics stack.
+SERVER_PROGRAMS = ("soyeht", "soyeht-engine", "soyeht-ptyd", "soyeht-mcp")
+SERVER_INSTALLER = ROOT / "scripts/server_install.sh"
 
 # architecture -> (Debian name, type 2 runtime sha256). The runtime is the one at
 # github.com/AppImage/type2-runtime, release 20251108.
@@ -283,6 +291,38 @@ def stage_appimage(root, plan):
     normalize_modes(root)
 
 
+# ---- the server archive ----------------------------------------------------------------------
+
+
+def server_folder(plan):
+    """The one folder the archive unpacks into."""
+    return f"{PACKAGE}-server-{plan.version}-linux-{plan.arch}"
+
+
+def stage_server(root, plan):
+    """`<folder>/install.sh`, `<folder>/programs/*` and the license documents."""
+    folder = root / server_folder(plan)
+    write_file(folder / "install.sh", SERVER_INSTALLER.read_bytes(), 0o755)
+    for name in SERVER_PROGRAMS:
+        write_file(folder / "programs" / name, Path(plan.programs[name]).read_bytes(), 0o755)
+    for name in LICENSE_DOCUMENTS:
+        write_file(folder / name, license_document(name))
+    normalize_modes(root)
+
+
+def build_server(plan, out):
+    staging = out / f".stage-server-{plan.arch}"
+    shutil.rmtree(staging, ignore_errors=True)
+    stage_server(staging, plan)
+    # No `./` member: it is unpacked in the folder the person is in (usually their home), and a
+    # folder member would set that folder's mode and time.
+    entries = [entry for entry in walk(staging) if entry[0] != "./"]
+    shutil.rmtree(staging)
+    target = plan.artifact(out, SERVER_EXTENSION)
+    target.write_bytes(deb_tar(entries, plan))
+    return target
+
+
 # ---- the .deb --------------------------------------------------------------------------------
 
 
@@ -425,13 +465,15 @@ def build_appimage(plan, runtime, out):
 # ---- building and the command line -----------------------------------------------------------
 
 
-def built_programs(engine_target, desktop_target):
+def built_programs(engine_target, desktop_target, server_only=False):
+    if server_only:
+        return find_programs(engine_target, desktop_target, SERVER_PROGRAMS, ())
     return find_programs(engine_target, desktop_target, ENGINE_PROGRAMS, DESKTOP_PROGRAMS)
 
 
 def parse(argv):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--format", choices=("deb", "appimage", "all"), default="all")
+    parser.add_argument("--format", choices=("deb", "appimage", "server", "all"), default="all")
     parser.add_argument("--arch", choices=sorted(ARCHITECTURES), default=host_arch())
     add_build_arguments(parser)
     parser.add_argument("--cache", help="where the downloaded runtime is kept (default OUT/.cache)")
@@ -448,9 +490,11 @@ def main(argv=None):
     out = Path(args.out).resolve()
     if args.arch != host_arch() and not args.skip_build:
         raise PackagingError(f"this machine is {host_arch()}: build {args.arch} packages on one")
+    # The server archive alone is the engine's programs: no window, so no desktop build.
+    server_only = args.format == "server"
     if not args.skip_build:
-        cargo_build(args.engine_target, args.desktop_target)
-    programs = built_programs(args.engine_target, args.desktop_target)
+        cargo_build(args.engine_target, args.desktop_target, desktop=not server_only)
+    programs = built_programs(args.engine_target, args.desktop_target, server_only)
     floor, sonames = inspect_programs(programs)
     check_glibc(floor, args.max_glibc)
     plan = make_plan(Plan, args.arch, programs)
@@ -458,6 +502,8 @@ def main(argv=None):
     written = []
     if args.format in ("deb", "all"):
         written.append(build_deb(plan, floor, sonames, out))
+    if args.format in ("server", "all"):
+        written.append(build_server(plan, out))
     if args.format in ("appimage", "all"):
         runtime = runtime_file(args.arch, args.runtime, Path(args.cache) if args.cache else out / ".cache")
         written.append(build_appimage(plan, runtime, out))

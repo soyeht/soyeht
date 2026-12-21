@@ -2811,6 +2811,31 @@
     }
   },
   {"name": "PaneViewReadParams", "type": "PaneViewReadParams", "value": {"paneId": "pane-1"}},
+  {"name": "PaneSizedBy", "type": "PaneSizedBy", "value": {"deviceId": "device-1", "name": "Phone", "since": "2026-12-20T10:00:00Z", "cols": 120, "rows": 40}},
+  {"name": "PaneSizeClaimParams", "type": "PaneSizeClaimParams", "value": {"paneId": "pane-1", "cols": 48, "rows": 30, "idempotencyKey": "key-1"}},
+  {"name": "PaneSizeClaimResult", "type": "PaneSizeClaimResult", "value": {"cols": 48, "rows": 30, "sizedBy": {"deviceId": "device-1", "name": "Phone", "since": "2026-12-20T10:00:00Z", "cols": 120, "rows": 40}}},
+  {"name": "PaneSizeReleaseParams", "type": "PaneSizeReleaseParams", "value": {"paneId": "pane-1", "idempotencyKey": "key-2"}},
+  {"name": "PaneSizeReleaseResult", "type": "PaneSizeReleaseResult", "value": {"cols": 120, "rows": 40}},
+  {
+    "name": "request:pane.size.claim",
+    "type": "RequestEnvelope",
+    "value": {"jsonrpc": "2.0", "id": "request-1", "method": "pane.size.claim", "params": {"paneId": "pane-1", "cols": 48, "rows": 30, "idempotencyKey": "key-1"}}
+  },
+  {
+    "name": "response:pane.size.claim",
+    "type": "SuccessEnvelope",
+    "value": {"jsonrpc": "2.0", "id": "request-1", "result": {"cols": 48, "rows": 30, "sizedBy": {"deviceId": "device-1", "name": "Phone", "since": "2026-12-20T10:00:00Z", "cols": 120, "rows": 40}}}
+  },
+  {
+    "name": "request:pane.size.release",
+    "type": "RequestEnvelope",
+    "value": {"jsonrpc": "2.0", "id": "request-1", "method": "pane.size.release", "params": {"paneId": "pane-1", "idempotencyKey": "key-2"}}
+  },
+  {
+    "name": "response:pane.size.release",
+    "type": "SuccessEnvelope",
+    "value": {"jsonrpc": "2.0", "id": "request-1", "result": {"cols": 120, "rows": 40}}
+  },
   {
     "name": "request:pane.view.bind",
     "type": "RequestEnvelope",
