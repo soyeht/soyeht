@@ -210,6 +210,24 @@ public enum ProtocolLimits {
     public static let moveLeaseSec = 300
     /// How long the references of a move stay in the source's repository.
     public static let moveKeepDays = 30
+    /// The most items one `pane.view.read` answers with; the `maximum` of `limit`.
+    public static let renderedViewPageItems = 200
+    /// The most bytes of items one `pane.view.read` answers with (each item as it is sent); the page stops before an item that would pass it and says `hasMore`. A page holds at least one item.
+    public static let renderedViewPageBytes = 524288
+    /// The items of a terminal pane's rendered view the engine holds; the oldest are let go first, and `earlier` says so.
+    public static let renderedViewWindowItems = 2000
+    /// The longest text (in UTF-8 bytes) of one rendered item; a longer one is cut at a character and marked `truncated`.
+    public static let renderedViewItemBytes = 65536
+    /// The longest line (in bytes) of a harness's record the engine decodes; a longer line is skipped and counted in `ignoredRecords`.
+    public static let renderedViewLineBytes = 2097152
+    /// The most bytes the engine reads from a harness's record at one time: its newest bytes when the view starts, and each step after it.
+    public static let renderedViewReadBytes = 4194304
+    /// How often the engine looks for new lines in a record a client is reading, in milliseconds.
+    public static let renderedViewPollMs = 500
+    /// How often it looks once a record has given nothing new for a few looks, in milliseconds; the first new line takes it back to `renderedViewPollMs`.
+    public static let renderedViewIdlePollMs = 2000
+    /// How long after its last `pane.view.read` the engine keeps looking for new lines in a pane's record.
+    public static let renderedViewWatchSec = 30
 }
 
 public enum ProtocolVersion {

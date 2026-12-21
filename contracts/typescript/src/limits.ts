@@ -155,5 +155,14 @@ export const limits = {
   "moveIdleHours": 24,
   "moveStageDays": 7,
   "moveLeaseSec": 300,
-  "moveKeepDays": 30
+  "moveKeepDays": 30,
+  "renderedViewPageItems": 200,
+  "renderedViewPageBytes": 524288,
+  "renderedViewWindowItems": 2000,
+  "renderedViewItemBytes": 65536,
+  "renderedViewLineBytes": 2097152,
+  "renderedViewReadBytes": 4194304,
+  "renderedViewPollMs": 500,
+  "renderedViewIdlePollMs": 2000,
+  "renderedViewWatchSec": 30
 } as const;

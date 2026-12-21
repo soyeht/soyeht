@@ -1608,6 +1608,177 @@ public struct PowerStatus: Codable, Sendable {
     }
 }
 
+public enum RenderedViewState: RawRepresentable, Codable, Hashable, Sendable, CaseIterable {
+    case `unbound`
+    case `pending`
+    case `live`
+    case `unreadable`
+    /// A value a later engine sends: shown as it comes, never an error.
+    case unknown(String)
+    public static let allCases: [RenderedViewState] = [.`unbound`, .`pending`, .`live`, .`unreadable`]
+    /// Never fails: a value this build does not know is `unknown`.
+    public init?(rawValue: String) {
+        switch rawValue {
+        case "unbound": self = .`unbound`
+        case "pending": self = .`pending`
+        case "live": self = .`live`
+        case "unreadable": self = .`unreadable`
+        default: self = .unknown(rawValue)
+        }
+    }
+    public var rawValue: String {
+        switch self {
+        case .`unbound`: "unbound"
+        case .`pending`: "pending"
+        case .`live`: "live"
+        case .`unreadable`: "unreadable"
+        case .unknown(let value): value
+        }
+    }
+    public init(from decoder: any Decoder) throws {
+        let text = try decoder.singleValueContainer().decode(String.self)
+        self = RenderedViewState(rawValue: text) ?? .unknown(text)
+    }
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+}
+
+public enum RenderedItemKind: RawRepresentable, Codable, Hashable, Sendable, CaseIterable {
+    case `user_message`
+    case `assistant_text`
+    case `tool_call`
+    case `permission_request`
+    case `turn_end`
+    /// A value a later engine sends: shown as it comes, never an error.
+    case unknown(String)
+    public static let allCases: [RenderedItemKind] = [.`user_message`, .`assistant_text`, .`tool_call`, .`permission_request`, .`turn_end`]
+    /// Never fails: a value this build does not know is `unknown`.
+    public init?(rawValue: String) {
+        switch rawValue {
+        case "user_message": self = .`user_message`
+        case "assistant_text": self = .`assistant_text`
+        case "tool_call": self = .`tool_call`
+        case "permission_request": self = .`permission_request`
+        case "turn_end": self = .`turn_end`
+        default: self = .unknown(rawValue)
+        }
+    }
+    public var rawValue: String {
+        switch self {
+        case .`user_message`: "user_message"
+        case .`assistant_text`: "assistant_text"
+        case .`tool_call`: "tool_call"
+        case .`permission_request`: "permission_request"
+        case .`turn_end`: "turn_end"
+        case .unknown(let value): value
+        }
+    }
+    public init(from decoder: any Decoder) throws {
+        let text = try decoder.singleValueContainer().decode(String.self)
+        self = RenderedItemKind(rawValue: text) ?? .unknown(text)
+    }
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+}
+
+public struct RenderedItem: Codable, Sendable {
+    public var `localId`: Id
+    public var `seq`: Decimal
+    public var `order`: Decimal
+    public var `kind`: RenderedItemKind
+    public var `at`: String?
+    public var `text`: String?
+    public var `truncated`: Bool?
+    public var `tool`: ToolCall?
+    public var `options`: [PermissionOption]?
+    public var `stopReason`: TurnStopReason?
+    public init(`localId`: Id, `seq`: Decimal, `order`: Decimal, `kind`: RenderedItemKind, `at`: String? = nil, `text`: String? = nil, `truncated`: Bool? = nil, `tool`: ToolCall? = nil, `options`: [PermissionOption]? = nil, `stopReason`: TurnStopReason? = nil) {
+        self.`localId` = `localId`
+        self.`seq` = `seq`
+        self.`order` = `order`
+        self.`kind` = `kind`
+        self.`at` = `at`
+        self.`text` = `text`
+        self.`truncated` = `truncated`
+        self.`tool` = `tool`
+        self.`options` = `options`
+        self.`stopReason` = `stopReason`
+    }
+}
+
+public struct PaneViewReadParams: Codable, Sendable {
+    public var `paneId`: Id
+    public var `afterSeq`: Decimal?
+    public var `epoch`: String?
+    public var `limit`: UInt32?
+    public init(`paneId`: Id, `afterSeq`: Decimal? = nil, `epoch`: String? = nil, `limit`: UInt32? = nil) {
+        self.`paneId` = `paneId`
+        self.`afterSeq` = `afterSeq`
+        self.`epoch` = `epoch`
+        self.`limit` = `limit`
+    }
+}
+
+public struct PaneViewBindParams: Codable, Sendable {
+    public var `harness`: String
+    public var `sessionId`: String
+    public var `transcriptPath`: String?
+    public init(`harness`: String, `sessionId`: String, `transcriptPath`: String? = nil) {
+        self.`harness` = `harness`
+        self.`sessionId` = `sessionId`
+        self.`transcriptPath` = `transcriptPath`
+    }
+}
+
+public struct PaneViewBindResult: Codable, Sendable {
+    public var `paneId`: Id
+    public var `harness`: String
+    public init(`paneId`: Id, `harness`: String) {
+        self.`paneId` = `paneId`
+        self.`harness` = `harness`
+    }
+}
+
+public struct PaneViewPage: Codable, Sendable {
+    public var `paneId`: Id
+    public var `harness`: String?
+    public var `state`: RenderedViewState
+    public var `items`: [RenderedItem]
+    public var `epoch`: String
+    public var `lastSeq`: Decimal
+    public var `hasMore`: Bool
+    public var `earlier`: Bool
+    public var `reset`: Bool
+    public var `ignoredRecords`: UInt32
+    public init(`paneId`: Id, `harness`: String? = nil, `state`: RenderedViewState, `items`: [RenderedItem], `epoch`: String, `lastSeq`: Decimal, `hasMore`: Bool, `earlier`: Bool, `reset`: Bool, `ignoredRecords`: UInt32) {
+        self.`paneId` = `paneId`
+        self.`harness` = `harness`
+        self.`state` = `state`
+        self.`items` = `items`
+        self.`epoch` = `epoch`
+        self.`lastSeq` = `lastSeq`
+        self.`hasMore` = `hasMore`
+        self.`earlier` = `earlier`
+        self.`reset` = `reset`
+        self.`ignoredRecords` = `ignoredRecords`
+    }
+}
+
+public struct PaneViewChangedEvent: Codable, Sendable {
+    public var `paneId`: Id
+    public var `state`: RenderedViewState
+    public var `lastSeq`: Decimal
+    public init(`paneId`: Id, `state`: RenderedViewState, `lastSeq`: Decimal) {
+        self.`paneId` = `paneId`
+        self.`state` = `state`
+        self.`lastSeq` = `lastSeq`
+    }
+}
+
 public struct AuthChallengeEvent: Codable, Sendable {
     public var `nonce`: ByteString
     public var `engineId`: Id
@@ -9666,6 +9837,8 @@ public enum RequestMethod: String, Codable, Sendable, CaseIterable {
     case settingsSet = "settings.set"
     case powerStatus = "power.status"
     case panePrompt = "pane.prompt"
+    case paneViewRead = "pane.view.read"
+    case paneViewBind = "pane.view.bind"
     case agentList = "agent.list"
     case agentMessage = "agent.message"
     case agentReportProblem = "agent.report_problem"
@@ -9856,6 +10029,7 @@ public enum EventName: String, Codable, Sendable, CaseIterable {
     case paneNeedsLogin = "pane.needs_login"
     case paneAuthFinished = "pane.auth_finished"
     case paneUpdate = "pane.update"
+    case paneViewChanged = "pane.view.changed"
     case paneCommandsChanged = "pane.commands_changed"
     case skillsChanged = "skills.changed"
     case attentionChanged = "attention.changed"
@@ -9952,6 +10126,7 @@ public let eventRegistry: [EventName: EventDescriptor] = [
     .paneNeedsLogin: EventDescriptor(paramsType: "PaneNeedsLoginEvent", durable: true),
     .paneAuthFinished: EventDescriptor(paramsType: "PaneAuthFinishedEvent", durable: true),
     .paneUpdate: EventDescriptor(paramsType: "PaneUpdateEvent", durable: true),
+    .paneViewChanged: EventDescriptor(paramsType: "PaneViewChangedEvent", durable: false),
     .paneCommandsChanged: EventDescriptor(paramsType: "PaneCommandsChangedEvent", durable: true),
     .skillsChanged: EventDescriptor(paramsType: "SkillsChangedEvent", durable: false),
     .attentionChanged: EventDescriptor(paramsType: "AttentionChangedEvent", durable: true),

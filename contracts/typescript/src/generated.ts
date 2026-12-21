@@ -609,6 +609,60 @@ export interface PowerStatus {
   "batteryPercent"?: number;
 }
 
+export type RenderedViewState = "unbound" | "pending" | "live" | "unreadable" | (string & {});
+
+export type RenderedItemKind = "user_message" | "assistant_text" | "tool_call" | "permission_request" | "turn_end" | (string & {});
+
+export interface RenderedItem {
+  "localId": Id;
+  "seq": Decimal;
+  "order": Decimal;
+  "kind": RenderedItemKind;
+  "at"?: string;
+  "text"?: string;
+  "truncated"?: boolean;
+  "tool"?: ToolCall;
+  "options"?: Array<PermissionOption>;
+  "stopReason"?: TurnStopReason;
+}
+
+export interface PaneViewReadParams {
+  "paneId": Id;
+  "afterSeq"?: Decimal;
+  "epoch"?: string;
+  "limit"?: number;
+}
+
+export interface PaneViewBindParams {
+  "harness": string;
+  "sessionId": string;
+  "transcriptPath"?: string;
+}
+
+export interface PaneViewBindResult {
+  "paneId": Id;
+  "harness": string;
+}
+
+export interface PaneViewPage {
+  "paneId": Id;
+  "harness"?: string;
+  "state": RenderedViewState;
+  "items": Array<RenderedItem>;
+  "epoch": string;
+  "lastSeq": Decimal;
+  "hasMore": boolean;
+  "earlier": boolean;
+  "reset": boolean;
+  "ignoredRecords": number;
+}
+
+export interface PaneViewChangedEvent {
+  "paneId": Id;
+  "state": RenderedViewState;
+  "lastSeq": Decimal;
+}
+
 export interface AuthChallengeEvent {
   "nonce": ByteString;
   "engineId": Id;
@@ -4303,6 +4357,8 @@ export interface Methods {
   "settings.set": { params: SettingsSetParams; result: SettingsSetResult };
   "power.status": { params: PowerStatusParams; result: PowerStatus };
   "pane.prompt": { params: PanePromptParams; result: PanePromptResult };
+  "pane.view.read": { params: PaneViewReadParams; result: PaneViewPage };
+  "pane.view.bind": { params: PaneViewBindParams; result: PaneViewBindResult };
   "agent.list": { params: AgentListParams; result: AgentListResult };
   "agent.message": { params: AgentMessageParams; result: AgentMessageResult };
   "agent.report_problem": { params: AgentReportProblemParams; result: AgentReportProblemResult };
@@ -4493,6 +4549,7 @@ export interface Events {
   "pane.needs_login": PaneNeedsLoginEvent;
   "pane.auth_finished": PaneAuthFinishedEvent;
   "pane.update": PaneUpdateEvent;
+  "pane.view.changed": PaneViewChangedEvent;
   "pane.commands_changed": PaneCommandsChangedEvent;
   "skills.changed": SkillsChangedEvent;
   "attention.changed": AttentionChangedEvent;
@@ -4584,6 +4641,7 @@ export const eventRegistry = {
   "pane.needs_login": { paramsType: "PaneNeedsLoginEvent", durable: true },
   "pane.auth_finished": { paramsType: "PaneAuthFinishedEvent", durable: true },
   "pane.update": { paramsType: "PaneUpdateEvent", durable: true },
+  "pane.view.changed": { paramsType: "PaneViewChangedEvent", durable: false },
   "pane.commands_changed": { paramsType: "PaneCommandsChangedEvent", durable: true },
   "skills.changed": { paramsType: "SkillsChangedEvent", durable: false },
   "attention.changed": { paramsType: "AttentionChangedEvent", durable: true },
