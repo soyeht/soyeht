@@ -23,7 +23,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::{Answer, Dialog, Harness};
+use super::{Dialog, Harness};
 use crate::{
     draft::{Decoder, Draft},
     locate,
@@ -45,12 +45,12 @@ pub(super) const HARNESS: Harness = Harness {
         // calls of one reply at once and shows them one at a time.
         tools: &["run_shell_command"],
         answers: &[
-            Answer {
+            super::Answer {
                 keys: "1",
                 label: "Allow once",
                 kind: PermissionOptionKind::AllowOnce,
             },
-            Answer {
+            super::Answer {
                 keys: "\u{1b}",
                 label: "No",
                 kind: PermissionOptionKind::RejectOnce,
