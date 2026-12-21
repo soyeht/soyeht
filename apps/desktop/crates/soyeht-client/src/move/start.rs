@@ -43,7 +43,7 @@ impl Call<'_, '_> {
         else {
             return Next::End(Outcome::Paused(Pause::Nowhere));
         };
-        (self.report)(Report::Phase(MovePhase::Starting));
+        self.tell(Report::Phase(MovePhase::Starting));
         match self.start_target(run, &seq) {
             Started::Done(started) => Next::End(Outcome::Moved(Box::new(started_arrival(
                 &run.arrival,
@@ -75,7 +75,7 @@ impl Call<'_, '_> {
                 Err(error) if is_lost(&error) => {
                     self.note_failure(End::Target);
                     if !lost {
-                        (self.report)(Report::Unreachable(End::Target));
+                        self.tell(Report::Unreachable(End::Target));
                         lost = true;
                     }
                     // The answer may be all that was lost: the target says where the move is.
@@ -105,7 +105,7 @@ impl Call<'_, '_> {
             }
         }
         if lost {
-            (self.report)(Report::Reached(End::Target));
+            self.tell(Report::Reached(End::Target));
         }
         let started = self.wait_for(End::Target, &run.move_id, |seen| match seen.state {
             Some(MoveState::Started) => Some(Some(seen.clone())),

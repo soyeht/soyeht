@@ -129,6 +129,8 @@ pub(super) fn roundtrip(name: &str, value: &Value) -> Result<Value, Mismatch> {
         "RenderedItemKind" => decode_encode::<RenderedItemKind>(name, value),
         "RenderedItem" => decode_encode::<RenderedItem>(name, value),
         "PaneViewReadParams" => decode_encode::<PaneViewReadParams>(name, value),
+        "PaneViewBindParams" => decode_encode::<PaneViewBindParams>(name, value),
+        "PaneViewBindResult" => decode_encode::<PaneViewBindResult>(name, value),
         "PaneViewPage" => decode_encode::<PaneViewPage>(name, value),
         "PaneViewChangedEvent" => decode_encode::<PaneViewChangedEvent>(name, value),
         "AuthChallengeEvent" => decode_encode::<AuthChallengeEvent>(name, value),

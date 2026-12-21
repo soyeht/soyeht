@@ -1723,6 +1723,26 @@ public struct PaneViewReadParams: Codable, Sendable {
     }
 }
 
+public struct PaneViewBindParams: Codable, Sendable {
+    public var `harness`: String
+    public var `sessionId`: String
+    public var `transcriptPath`: String?
+    public init(`harness`: String, `sessionId`: String, `transcriptPath`: String? = nil) {
+        self.`harness` = `harness`
+        self.`sessionId` = `sessionId`
+        self.`transcriptPath` = `transcriptPath`
+    }
+}
+
+public struct PaneViewBindResult: Codable, Sendable {
+    public var `paneId`: Id
+    public var `harness`: String
+    public init(`paneId`: Id, `harness`: String) {
+        self.`paneId` = `paneId`
+        self.`harness` = `harness`
+    }
+}
+
 public struct PaneViewPage: Codable, Sendable {
     public var `paneId`: Id
     public var `harness`: String?
@@ -9818,6 +9838,7 @@ public enum RequestMethod: String, Codable, Sendable, CaseIterable {
     case powerStatus = "power.status"
     case panePrompt = "pane.prompt"
     case paneViewRead = "pane.view.read"
+    case paneViewBind = "pane.view.bind"
     case agentList = "agent.list"
     case agentMessage = "agent.message"
     case agentReportProblem = "agent.report_problem"

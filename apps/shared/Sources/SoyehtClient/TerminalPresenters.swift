@@ -210,4 +210,121 @@ extension EngineClient: TerminalStreamControl {
     let agents = Set(panes.filter { $0.mode == .agent }.map(\.paneId))
     return paneIds.filter(agents.contains).map { PresentedPane(paneId: $0, isVisible: true) }
   }
+
+  func subscribe(_ pane: String) async throws {
+    guard !terminalSubscriptionsInFlight.contains(pane) else { return }
+    terminalSubscriptionsInFlight.insert(pane)
+    defer { terminalSubscriptionsInFlight.remove(pane) }
+    // The tail is queued by the engine for this connection, up to `ProtocolLimits.tailBytes`;
+    // the next subscribe waits until this one's replay has been read.
+    guard let turn = await replayGate.enter() else { throw ClientFailure.disconnected }
+    defer { replayGate.leave(turn) }
+    // The pane may have closed or changed while this subscribe waited for its turn.
+    guard isTerminal(pane) else { return }
+    terminalsWithDroppedOutput.remove(pane)
+    replayGate.expectReplay(of: pane)
+    // One subscribe at a time (`replayGate`), and the stream is what the screen shows: it does
+    // not wait in the line of loads.
+    _ = try await request(
+      .paneStreamSubscribe, .object(["paneId": .string(pane), "from": .string("tail")]),
+      lane: .priority)
+    if terminalStreams.contains(pane) { await replayGate.awaitReplayEnd(of: pane, turn: turn) }
+  }
+  public func refreshTerminal() {
+    guard let pane = selectedPaneId, selectedPane?.mode == .terminal, connected else { return }
+    perform { try await self.subscribe(pane) }
+  }
+  public func refreshTerminal(_ paneId: String) {
+    guard connected, panes.contains(where: { $0.paneId == paneId && $0.mode == .terminal })
+    else { return }
+    // macOS subscribes the terminals it has a surface for after the snapshot. A surface mounted
+    // after that consumes the existing stream instead of replacing it and replaying the tail a
+    // second time, unless the stream's output went nowhere because no surface existed yet.
+    guard !terminalStreams.contains(paneId) || terminalsWithDroppedOutput.contains(paneId) else {
+      return
+    }
+    perform { try await self.subscribe(paneId) }
+  }
+  public func gapText(for paneId: String) -> String? { terminalGapTexts[paneId] }
+  func claimTerminalOutput(owner: AnyObject, sink: @escaping (Data, Bool) -> Void) {
+    terminalSinks.claimSelected(owner: owner, sink: sink)
+  }
+  func releaseTerminalOutput(owner: AnyObject) { terminalSinks.releaseSelected(owner: owner) }
+  func claimTerminalOutput(
+    paneId: String, owner: AnyObject, sink: @escaping (Data, Bool) -> Void
+  ) {
+    terminalSinks.claim(paneId: paneId, owner: owner, sink: sink)
+  }
+  /// Whether `owner` held the pane's sink, which is now released.
+  @discardableResult func releaseTerminalOutput(paneId: String, owner: AnyObject) -> Bool {
+    terminalSinks.release(paneId: paneId, owner: owner)
+  }
+  func deliverTerminalOutput(to paneId: String, bytes: Data, reset: Bool) {
+    let taken = terminalSinks.deliver(
+      to: paneId, bytes: bytes, reset: reset, selectedPaneId: selectedPaneId)
+    if !taken && !bytes.isEmpty { terminalsWithDroppedOutput.insert(paneId) }
+  }
+  var terminalOutputSinkCount: Int { terminalSinks.count }
+  /// The pane's stream is gone: a subscribe waiting for its replay stops waiting.
+  func forgetTerminalStream(_ paneId: String) {
+    terminalStreams.remove(paneId)
+    replayGate.replayEnded(paneId)
+  }
+  /// Whether something shows the pane's output: a surface that claimed it, or the one sink that
+  /// follows the selection (a paired device's screen, which a Mac build of the client also has).
+  func hasTerminalSurface(_ paneId: String) -> Bool {
+    terminalSinks.hasSink(paneId) || (paneId == selectedPaneId && terminalOutput != nil)
+  }
+
+  func discardTerminalPane(_ paneId: String) {
+    terminalStreams.remove(paneId)
+    terminalSubscriptionsInFlight.remove(paneId)
+    terminalsWithDroppedOutput.remove(paneId)
+    replayGate.replayEnded(paneId)
+    terminalSinks.remove(paneId)
+    resizeTasks.removeValue(forKey: paneId)?.cancel()
+    resizeGenerations.removeValue(forKey: paneId)
+    #if os(macOS)
+      terminalViewRegistry.remove(paneId)
+    #endif
+  }
+  public func input(_ data: Data) {
+    guard let pane = selectedPaneId else { return }
+    input(data, paneId: pane)
+  }
+  func input(_ data: Data, paneId pane: String) {
+    guard connected, selectedPaneId == pane,
+      panes.contains(where: { $0.paneId == pane && $0.mode == .terminal }), !data.isEmpty
+    else { return }
+    if !terminalInput.enqueue(data, paneId: pane) {
+      problem = "Input is too large. Wait for the keyboard queue to empty."
+    }
+  }
+  public func resize(cols: Int, rows: Int) {
+    guard let pane = selectedPaneId else { return }
+    resize(paneId: pane, cols: cols, rows: rows)
+  }
+  func resize(paneId pane: String, cols: Int, rows: Int) {
+    guard connected, panes.contains(where: { $0.paneId == pane && $0.mode == .terminal }),
+      cols > 0, rows > 0
+    else { return }
+    resizeTasks[pane]?.cancel()
+    let generation = resizeGenerations[pane, default: 0] &+ 1
+    resizeGenerations[pane] = generation
+    resizeTasks[pane] = Task {
+      do {
+        try await Task.sleep(for: .milliseconds(100))
+        _ = try await mutation(
+          .paneResize,
+          PaneResizeParams(
+            paneId: pane,
+            cols: UInt32(min(cols, 1000)), rows: UInt32(min(rows, 1000)),
+            idempotencyKey: UUID().uuidString))
+      } catch is CancellationError {} catch { problem = error.localizedDescription }
+      if resizeGenerations[pane] == generation {
+        resizeTasks.removeValue(forKey: pane)
+        resizeGenerations.removeValue(forKey: pane)
+      }
+    }
+  }
 }

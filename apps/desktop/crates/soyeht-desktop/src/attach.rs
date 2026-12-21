@@ -40,10 +40,13 @@ impl Workbench {
             multiple,
             prompt: None,
         });
+        let asked_on = self.machines.in_view().clone();
         cx.spawn(async move |this, cx| {
             let outcome = picked.await;
             // Once the window is gone the update fails, and nobody waits for the answer.
             this.update(cx, |this, cx| match outcome {
+                // The files were picked for a pane of another machine than the one in view now.
+                _ if this.machines.in_view() != &asked_on => {}
                 Ok(Ok(Some(paths))) => chosen(this, paths, cx),
                 Ok(Ok(None)) => {}
                 Ok(Err(error)) => this.report(
@@ -150,10 +153,15 @@ impl Workbench {
 
     fn finish_staging(&mut self, pane_id: &str, work: Task<Staging>, cx: &mut Context<Self>) {
         let pane_id = pane_id.to_owned();
+        let machine = self.machines.in_view().clone();
         cx.spawn(async move |this, cx| {
             let results = work.await;
             // Once the window is gone the update fails, and nobody waits for the files.
             this.update(cx, |this, cx| {
+                // The pane belongs to the machine it was staged on, which may not be in view now.
+                if this.machines.in_view() != &machine {
+                    return;
+                }
                 this.panes
                     .of(&pane_id)
                     .staged

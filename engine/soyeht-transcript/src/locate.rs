@@ -11,13 +11,14 @@ const MAX_SESSION_ID: usize = 64;
 /// The most directory entries one lookup reads, so a folder of years of records is bounded.
 const MAX_ENTRIES: usize = 20_000;
 
-/// Whether `id` may name a record: letters, digits and dashes only, so it cannot name a path.
+/// Whether `id` may name a record: letters, digits, dashes and underscores only, so it cannot name
+/// a path (and can stand in a request path).
 pub fn is_session_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= MAX_SESSION_ID
         && id
             .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
 }
 
 /// The record of `session` under `root`: a file `depth` folders down (newest folder name first)
@@ -77,6 +78,16 @@ fn folders(root: &Path, depth: usize, budget: &mut usize) -> io::Result<Vec<Path
         folders = next;
     }
     Ok(folders)
+}
+
+/// The file `relative` inside the folder `session` of `root`, for a harness that keeps one folder
+/// per session and names the record inside it the same way each time. Read only when, with every
+/// link followed, it is inside `root`.
+pub(crate) fn in_session_folder(root: &Path, session: &str, relative: &Path) -> Option<PathBuf> {
+    if !is_session_id(session) {
+        return None;
+    }
+    confined(root, &root.join(session).join(relative))
 }
 
 /// The folders (or files) of `folder`, newest name first, within the budget of one lookup. A

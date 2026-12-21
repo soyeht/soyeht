@@ -1,0 +1,191 @@
+import Foundation
+import SoyehtProtocol
+
+@testable import SoyehtClient
+
+/// What each scripted engine does with each method: the states of section 8.2.
+extension MoveEngine {
+  private func refused(_ kind: ErrorKind, _ reason: String? = nil) -> MoveMachineFailure {
+    remote(kind, reason, end)
+  }
+
+  func dispatch(_ method: RequestMethod, _ params: JsonValue) throws -> JsonValue {
+    switch (method, end) {
+    case (.moveCheck, .source), (.moveTargetCheck, .target): return check()
+    case (.movePrepare, .source): return prepare()
+    case (.moveReceive, .target): return receive(params)
+    case (.moveMaterialize, .target): return materialize()
+    case (.moveCommit, .source): return commit()
+    case (.moveStart, .target): return try start(params["commitSeq"].string ?? "")
+    case (.moveCancel, _):
+      return try cancel(
+        targetCancelled: params["targetCancelled"].bool == true, force: params["force"].bool == true
+      )
+    case (.moveStatus, _): return try status()
+    default: throw refused(.invalid_params)
+    }
+  }
+
+  /// What a source that can move answers.
+  private func readySource() -> JsonValue {
+    json(
+      """
+      {"movable": true, "refusals": [], "warnings": [],
+       "summary": {"branch": "feat/x", "head": "abc", "repoKey": "host/a/b",
+                   "origin": "https://host/a/b", "changedFiles": 1, "newFiles": 0,
+                   "estimatedBytes": "64", "harness": "claude",
+                   "leftBehind": {"ignored": 0, "large": {"names": [], "count": 0},
+                                  "secret": {"names": [], "count": 0}},
+                   "turnRunning": false, "nativeLikely": true}}
+      """)
+  }
+
+  private func check() -> JsonValue {
+    let reason = config["refuse"].string
+    switch (reason, end) {
+    // A turn that runs is refused with the facts the sheet shows (it offers to stop it).
+    case ("turn_running", .source):
+      var answer = readySource().with("movable", .bool(false)).with(
+        "refusals", json("[{\"reason\": \"turn_running\"}]"))
+      answer = answer.with("summary", answer["summary"].with("turnRunning", .bool(true)))
+      return answer
+    case (.some(let reason), .source):
+      return json(
+        "{\"movable\": false, \"refusals\": [{\"reason\": \"\(reason)\"}], \"warnings\": []}")
+    case (.some(let reason), .target):
+      return json(
+        """
+        {"ready": false, "refusals": [{"reason": "\(reason)"}], "workspaces": [],
+         "otherOrigins": []}
+        """)
+    case (nil, .source): return readySource()
+    case (nil, .target):
+      return json("{\"ready\": true, \"refusals\": [], \"workspaces\": [], \"otherOrigins\": []}")
+    }
+  }
+
+  private func prepare() -> JsonValue {
+    state.withLock { held in
+      if held.state == nil {
+        if let reason = config["releaseAtPrepare"].string {
+          held.reason = reason
+          push(&held, .released, json("{\"reason\": \"\(reason)\"}"))
+        } else {
+          held.manifest = scenarioManifest(world.scenario)
+          push(&held, .preparing, json("{}"))
+          if config["stayPreparing"].bool == true {
+            return json("{\"moveId\": \"\(world.moveId)\", \"state\": \"preparing\"}")
+          }
+          let manifest = (try? JsonValue.encoded(held.manifest)) ?? .null
+          push(&held, .prepared, json("{}").with("manifest", manifest))
+        }
+      }
+      return json("{\"moveId\": \"\(world.moveId)\", \"state\": \"preparing\"}")
+    }
+  }
+
+  private func receive(_ params: JsonValue) -> JsonValue {
+    state.withLock { held in
+      if held.state == nil {
+        held.manifest = try? params["manifest"].decoded(MoveManifest.self)
+        push(&held, .receiving, json("{}"))
+      }
+      let missing = lacking(&held)
+      return json("{\"state\": \"\(held.state?.rawValue ?? "")\"}").with("missing", missing)
+    }
+  }
+
+  private func materialize() -> JsonValue {
+    state.withLock { held in
+      if held.state == .received {
+        push(&held, .materializing, json("{}"))
+        if let reason = config["cancelOnMaterialize"].string {
+          held.reason = reason
+          push(&held, .cancelled, json("{\"reason\": \"\(reason)\"}"))
+        } else {
+          let arrival = world.scenario["arrival"]
+          let extra = json("{\"workspaceId\": \"ws-arrival\", \"warnings\": []}")
+            .with("paneId", arrival["paneId"]).with("branch", arrival["branch"])
+          push(&held, .arrived, extra)
+        }
+      }
+      return json("{\"state\": \"materializing\"}")
+    }
+  }
+
+  private func commit() -> JsonValue {
+    state.withLock { held in
+      if held.state == .prepared {
+        push(&held, .committing, json("{}"))
+        if config["changedAtCommit"].bool == true {
+          held.reason = "changed_since_prepare"
+          push(&held, .prepared, json("{\"reason\": \"changed_since_prepare\"}"))
+        } else {
+          let seq = world.scenario["commitSeq"].string ?? ""
+          held.commitSeq = seq
+          held.committedAt = world.clock.withLock { $0 }
+          push(&held, .committed, json("{}").with("commitSeq", .string(seq)))
+        }
+      }
+      return json("{\"state\": \"committing\"}")
+    }
+  }
+
+  private func start(_ commitSeq: String) throws -> JsonValue {
+    if world.sourceState.withLock({ $0 }) != .committed {
+      world.startedEarly.withLock { $0 = true }
+    }
+    return try state.withLock { held in
+      if commitSeq != world.scenario["commitSeq"].string { throw refused(.invalid_params) }
+      if held.state == .arrived {
+        push(&held, .starting, json("{}"))
+        let continuation = config["continuation"].string ?? "native"
+        var extra = json("{}").with("continuation", .string(continuation))
+        if let reason = config["reason"].string { extra = extra.with("reason", .string(reason)) }
+        push(&held, .started, extra)
+      }
+      return json("{\"state\": \"starting\"}")
+    }
+  }
+
+  private func cancel(targetCancelled: Bool, force: Bool) throws -> JsonValue {
+    try state.withLock { held in
+      switch (end, held.state) {
+      case (_, nil): throw refused(.not_found)
+      case (.target, .started): break
+      case (.target, _): push(&held, .cancelled, json("{}"))
+      case (.source, .committed):
+        if force {
+          try forceRelease(&held)
+        } else if targetCancelled {
+          push(&held, .released, json("{}"))
+        } else {
+          throw refused(.move_refused, "already_moved")
+        }
+      case (.source, _): push(&held, .released, json("{}"))
+      }
+      return json("{\"state\": \"\(held.state?.rawValue ?? "")\"}")
+    }
+  }
+
+  /// The source's own judgement of a forced release: its lease, on its own clock.
+  private func forceRelease(_ held: inout State) throws {
+    let lease = UInt64(world.scenario["leaseMs"].int ?? 0)
+    let now = world.clock.withLock { $0 }
+    if now &- held.committedAt < lease { throw refused(.move_refused, "lease_running") }
+    held.reason = "forced"
+    push(&held, .released, json("{\"reason\": \"forced\"}"))
+  }
+
+  private func status() throws -> JsonValue {
+    try state.withLock { held in
+      // Another client released the source between the commit and the carrier's look.
+      if config["releasedBeforeGuard"].bool == true, held.state == .committed, !held.flipped {
+        held.flipped = true
+        push(&held, .released, json("{}"))
+      }
+      if held.state == nil { throw refused(.not_found) }
+      return json("{}").with("moves", .array([info(held)]))
+    }
+  }
+}

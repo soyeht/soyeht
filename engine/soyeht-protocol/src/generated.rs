@@ -1261,6 +1261,22 @@ pub struct PaneViewReadParams {
     pub limit: Option<u32>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PaneViewBindParams {
+    #[serde(rename = "harness")]
+    pub harness: String,
+    #[serde(rename = "sessionId")]
+    pub session_id: String,
+    #[serde(rename = "transcriptPath", skip_serializing_if = "Option::is_none")]
+    pub transcript_path: Option<String>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PaneViewBindResult {
+    #[serde(rename = "paneId")]
+    pub pane_id: Id,
+    #[serde(rename = "harness")]
+    pub harness: String,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PaneViewPage {
     #[serde(rename = "paneId")]
     pub pane_id: Id,
@@ -8040,6 +8056,8 @@ pub enum Request {
     PanePrompt(PanePromptParams),
     #[serde(rename = "pane.view.read")]
     PaneViewRead(PaneViewReadParams),
+    #[serde(rename = "pane.view.bind")]
+    PaneViewBind(PaneViewBindParams),
     #[serde(rename = "agent.list")]
     AgentList(AgentListParams),
     #[serde(rename = "agent.message")]
@@ -8506,6 +8524,12 @@ pub const METHODS: &[(&str, &str, &str, bool)] = &[
         "pane.view.read",
         "PaneViewReadParams",
         "PaneViewPage",
+        false,
+    ),
+    (
+        "pane.view.bind",
+        "PaneViewBindParams",
+        "PaneViewBindResult",
         false,
     ),
     ("agent.list", "AgentListParams", "AgentListResult", false),
@@ -10786,6 +10810,7 @@ pub mod method {
     pub const POWER_STATUS: &str = "power.status";
     pub const PANE_PROMPT: &str = "pane.prompt";
     pub const PANE_VIEW_READ: &str = "pane.view.read";
+    pub const PANE_VIEW_BIND: &str = "pane.view.bind";
     pub const AGENT_LIST: &str = "agent.list";
     pub const AGENT_MESSAGE: &str = "agent.message";
     pub const AGENT_REPORT_PROBLEM: &str = "agent.report_problem";
