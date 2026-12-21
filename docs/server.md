@@ -100,10 +100,19 @@ the route's whole proof.
 ```
 
 The script stops and unregisters the engine and the supervisor (`soyeht uninstall`, which ends the
-terminals they hold), removes the programs and the `soyeht` link, and turns lingering off again if
-the installer turned it on (`--keep-linger` leaves it). Lingering that was already on, or that an
-administrator turned on, is left as it is. With another `--prefix` at install time, run the script
-under that prefix.
+terminals they hold), removes the programs, the `soyeht` link and the folders the installer made for
+them (once empty), and turns lingering off again if the installer of this folder turned it on
+(`--keep-linger` leaves it). With another `--prefix` at install time, run the script under that
+prefix.
+
+Two things belong to the account, not to this folder:
+
+- **Lingering.** The script goes by what this install did. If something else has come to rely on
+  lingering since (another install, or an administrator who turned it on again), turn it on again
+  with `loginctl enable-linger`.
+- **The login services.** There is one set per profile. If a `.deb` or an AppImage on the same
+  account registered them last, `soyeht uninstall` removes them all the same; register them again
+  from that install with its `soyeht service install --programs <its program folder>`.
 
 ## What this gives whoever has your SSH access
 

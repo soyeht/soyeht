@@ -106,7 +106,7 @@ class ServerInstallTests(unittest.TestCase):
         # account that runs it.
         self.tools = self.folder / "tools"
         self.tools.mkdir()
-        for tool in ("sh", "cp", "chmod", "mv", "ln", "mkdir", "basename", "dirname", "id", "uname", "grep", "rm", "sed", "readlink"):
+        for tool in ("sh", "cp", "chmod", "mv", "ln", "mkdir", "basename", "dirname", "id", "uname", "grep", "rm", "rmdir", "sed", "readlink"):
             (self.tools / tool).symlink_to(shutil.which(tool))
 
     def stub(self, name, text):
@@ -136,7 +136,9 @@ class ServerInstallTests(unittest.TestCase):
             [line.split(" ", 1)[1] for line in self.recorded()],
             ["version", "version", f"service install --programs {programs}"],
         )
-        self.assertEqual([p.name for p in programs.iterdir() if p.name.startswith(".")], [])
+        self.assertEqual(
+            sorted(p.name for p in programs.iterdir() if p.name.startswith(".")), [".made-bin", ".made-lib", ".made-prefix"]
+        )
 
     def test_no_service_registers_nothing_and_a_prefix_moves_everything(self):
         prefix = self.folder / "opt"
@@ -219,6 +221,31 @@ class ServerInstallTests(unittest.TestCase):
         self.assertTrue(data.is_dir())
         self.assertIn("data was kept", result.stdout)
 
+    def test_uninstall_takes_away_the_folders_the_install_made_and_only_those(self):
+        self.assertEqual(self.install("--no-service").returncode, 0)
+        self.assertEqual(self.install("--no-service").returncode, 0)  # an upgrade forgets nothing
+        self.assertEqual(self.uninstall().returncode, 0)
+        self.assertFalse((self.home / ".local").exists())
+        # A folder that was there stays, empty or not, and so does a made one that holds something.
+        (self.home / ".local/bin").mkdir(parents=True)
+        self.assertEqual(self.install("--no-service").returncode, 0)
+        (self.home / ".local/lib/other").write_text("x")
+        self.assertEqual(self.uninstall().returncode, 0)
+        self.assertTrue((self.home / ".local/bin").is_dir())
+        self.assertTrue((self.home / ".local/lib/other").is_file())
+
+    def test_a_cdpath_in_the_environment_does_not_reach_the_scripts(self):
+        environment = {"HOME": str(self.home), "RECORD": str(self.record), "PATH": str(self.tools), "CDPATH": "."}
+        installed = subprocess.run(
+            ["sh", "soyeht-server/install.sh", "--no-service"], cwd=self.folder, capture_output=True, text=True, env=environment
+        )
+        self.assertEqual(installed.returncode, 0, installed.stderr)
+        removed = subprocess.run(
+            ["sh", "lib/soyeht-next/uninstall.sh"], cwd=self.home / ".local", capture_output=True, text=True, env=environment
+        )
+        self.assertEqual(removed.returncode, 0, removed.stderr)
+        self.assertFalse((self.home / ".local/lib").exists())
+
     def test_uninstall_passes_the_data_flags_to_soyeht_and_a_refusal_removes_nothing(self):
         self.stub("soyeht", self.program + '[ "$1" = uninstall ] && exit 2\nexit 0\n')
         self.assertEqual(self.install("--no-service").returncode, 0)
@@ -263,6 +290,16 @@ class ServerInstallTests(unittest.TestCase):
             self.assertEqual(self.uninstall(*flags).returncode, 0)
             self.assertEqual("disable-linger" in calls.read_text(), turned_off, (linger, flags))
             calls.unlink()
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "the lingering of an account is a systemd rule")
+    def test_an_upgrade_keeps_the_note_that_the_install_turned_lingering_on(self):
+        calls = self.loginctl("no")
+        self.assertEqual(self.install().returncode, 0)
+        self.loginctl("yes")  # what the upgrade finds
+        self.assertEqual(self.install().returncode, 0)
+        self.assertTrue((self.home / ".local/lib/soyeht-next/.linger-turned-on").is_file())
+        self.assertEqual(self.uninstall().returncode, 0)
+        self.assertIn("disable-linger", calls.read_text())
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "the lingering of an account is a systemd rule")
     def test_an_account_that_cannot_linger_is_told_the_command_and_the_install_goes_on(self):
