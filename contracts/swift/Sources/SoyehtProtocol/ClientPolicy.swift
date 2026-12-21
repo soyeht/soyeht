@@ -37,6 +37,12 @@ public enum ClientPolicy {
     public static let webReadDeadlineShare: Double = 0.8
     public static let terminalInputChunkBytes = 16384
     public static let terminalInputQueueBytes = 1048576
+    public static let terminalInputRetryDelayMs = 50
+    public static let terminalInputRetryDelaySeconds: Double = 0.05
+    public static let terminalInputRetryCeilingMs = 400
+    public static let terminalInputRetryCeilingSeconds: Double = 0.4
+    public static let terminalInputStallMs = 3000
+    public static let terminalInputStallSeconds: Double = 3.0
     public static let terminalScrollbackLines = 10000
     public static let terminalOutputFlushMs = 16
     public static let terminalOutputFlushSeconds: Double = 0.016
@@ -69,6 +75,7 @@ public enum ClientPolicy {
     public static let pageSizeTranscript: UInt32 = 100
     public static let pageSizeTasks: UInt32 = 100
     public static let pageSizeWritingSection: UInt32 = 100
+    public static let terminalNotTakingInput = "The terminal is not taking input. What was typed or pasted after that point was not sent."
     public static let harnessSwitchTitle = "Switch agent"
     public static let harnessSwitchHandover = "This starts a new agent session. Recent messages and pending prompts are handed over as historical data."
     public static let harnessesLoading = "Loading agents…"

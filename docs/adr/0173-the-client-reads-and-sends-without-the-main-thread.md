@@ -62,7 +62,10 @@ request whose answer had to come back through the same turns before the next key
   bytes in `TerminalInputQueue` with no suspension. A task of no actor sends them in pieces of
   `ClientPolicy.terminalInputChunkBytes`, in order, each after the engine said how much of the previous piece
   it took, and its answers are `immediate`: they resume the sender from the reader, not through the main
-  actor. Connection loss is retried with the same idempotency key, as `mutation` does.
+  actor. Connection loss is retried with the same idempotency key, as `mutation` does. A piece the
+  terminal took none of (`acceptedBytes` of 0) is sent again as a new request, after the waits of
+  `contracts/vectors/input-retry.json`, with what was typed later behind it; after
+  `ClientPolicy.terminalInputStallMs` the rest is dropped and the person is told.
 - **The client does not queue a burst in front of its own keys.** At most `ClientPolicy.capsRequestsInFlight`
   requests wait for the engine at once (`RequestAdmission`); the others wait in the client, in the order they
   were made. A request's deadline starts when it leaves that line for the wire, not when it is made: one that

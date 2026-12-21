@@ -444,7 +444,10 @@ model?, effort?, permission?, cwd|worktree?, taskId?, name?}` →
 `{paneId, binding?}`; `pane.close`, `pane.rename`, `pane.arrange
 {workspaceId, layout}` (layout is shared and changes only through this request),
 `pane.focus` (per client), `pane.resize {cols, rows}` (policy: the engine uses
-size from the last human client to resize), `pane.input {bytes}` (raw terminal),
+size from the last human client to resize), `pane.input {bytes}` (raw terminal; the result
+`acceptedBytes` may be less than was sent, and 0 when the terminal's input has no room: a client
+sends the rest again, a 0 as a new request after a wait, and tells the person when the terminal
+takes nothing for `terminalInputStallMs`, `contracts/vectors/input-retry.json`),
 `pane.prompt {text, attachments?, idempotencyKey}` → `{promptId, queued}`
 (each `PromptAttachment` has `kind`, `name`, `mimeType`, `bytes` and one source:
 `attachmentId` for type 3 chunks, inline base64 `data`, or a `path` on the

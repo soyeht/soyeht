@@ -1,0 +1,7 @@
+{
+  "description": "How a client sends terminal input to an engine whose terminal answers that it took none of a piece (`acceptedBytes` of 0: the child is not reading and its input has no room). The same piece is sent again after a wait that doubles from x-clientPolicy terminal inputRetryDelayMs up to inputRetryCeilingMs, under a fresh idempotency key (the engine keeps the receipt of 0 under the old one), and what was typed or pasted later waits behind it in order. Once the waits have added up to inputStallMs or more and the next answer is 0 again, the client stops: the piece and everything queued behind it are not sent, and the client says so (x-clientPolicy texts terminalNotTakingInput). An answer of more than was sent is an invalid answer, never retried. The Mac and iOS clients (TerminalInputQueue) and the desktop client (soyeht_client::engine) pass the same waits.",
+  "waitsMs": [50, 100, 200, 400, 400, 400, 400, 400, 400, 400],
+  "stallMs": 3000,
+  "requestsBeforeGivingUp": 11,
+  "moreThanSentIsInvalid": true
+}

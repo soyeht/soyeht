@@ -19,6 +19,7 @@ use crate::{
     device::Credential,
     editor,
     event::{Event, PackageOutcome, PackageReport},
+    input_send,
     machines::{self, Gate, Held},
     r#move::Inbox,
     paging, pairing, preferences,
@@ -568,20 +569,17 @@ fn execute(rpc: &Rpc, command: &Command) -> Result<Option<Event>> {
 }
 
 fn send_input(rpc: &Rpc, pane_id: &str, bytes: &[u8]) -> Result<()> {
-    let mut offset = 0;
-    while offset < bytes.len() {
-        let end = bytes.len().min(offset + INPUT_CHUNK_BYTES);
-        let result = rpc.call(&commands::input_request(pane_id, &bytes[offset..end]))?;
-        let accepted = serde_json::from_value::<PaneInputResult>(result)?.accepted_bytes;
-        let accepted = usize::try_from(accepted).unwrap_or(0);
-        if accepted == 0 || accepted > end - offset {
-            return Err(Error::Invalid(
-                "the engine accepted an impossible number of bytes",
-            ));
-        }
-        offset += accepted;
-    }
-    Ok(())
+    input_send::send_pieces(
+        bytes,
+        INPUT_CHUNK_BYTES,
+        |piece| {
+            // A new request each time, so a retry has a new idempotency key.
+            let result = rpc.call(&commands::input_request(pane_id, piece))?;
+            let accepted = serde_json::from_value::<PaneInputResult>(result)?.accepted_bytes;
+            Ok(usize::try_from(accepted).unwrap_or(usize::MAX))
+        },
+        std::thread::sleep,
+    )
 }
 
 #[cfg(test)]

@@ -74,6 +74,16 @@ pub fn vector(name: &str) -> Value {
     serde_json::from_str(&text).unwrap()
 }
 
+/// The numbers of a vector's array of milliseconds.
+pub fn millis(value: &Value) -> Vec<u128> {
+    value
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|wait| u128::from(wait.as_u64().unwrap()))
+        .collect()
+}
+
 /// The cases listed under `key` in a file of `contracts/vectors`.
 pub fn cases(file: &str, key: &str) -> Vec<Value> {
     vector(file)[key].as_array().unwrap().clone()

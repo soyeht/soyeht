@@ -7,6 +7,12 @@ import os
 /// of `ClientPolicy.terminalInputChunkBytes`, each piece after the engine said how much of the
 /// last one it took. Nothing here waits for the main actor, so keystrokes leave while the window
 /// is busy (ADR 0173).
+///
+/// A piece the terminal took none of (the child is not reading and its input has no room) is sent
+/// again after a wait that doubles to a ceiling, as a new request with a new idempotency key, with
+/// everything typed later waiting behind it. After `ClientPolicy.terminalInputStallMs` of waiting
+/// the rest is dropped and `failed` is told the terminal is not taking input. The shared case is
+/// `contracts/vectors/input-retry.json`.
 final class TerminalInputQueue: Sendable {
   private struct Entry: Sendable {
     let paneId: String
@@ -27,14 +33,18 @@ final class TerminalInputQueue: Sendable {
   private let chunkBytes: Int
   private let send: Send
   private let failed: @Sendable (Error) -> Void
+  private let pause: @Sendable (Duration) async throws -> Void
 
   /// `failed` runs when a piece cannot be sent; everything still queued is dropped with it.
+  /// `pause` waits between the tries of a piece the terminal took none of (a test shortens it).
   init(
     limitBytes: Int = inputQueueBytes, chunkBytes: Int = inputChunkBytes,
+    pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
     send: @escaping Send, failed: @escaping @Sendable (Error) -> Void
   ) {
     self.limitBytes = limitBytes
     self.chunkBytes = chunkBytes
+    self.pause = pause
     self.send = send
     self.failed = failed
   }
@@ -78,16 +88,38 @@ final class TerminalInputQueue: Sendable {
     }
   }
 
+  /// The waits before a piece the terminal took none of is sent again: they double from
+  /// `terminalInputRetryDelaySeconds` to `terminalInputRetryCeilingSeconds` and stop once they
+  /// have added up to `terminalInputStallSeconds`.
+  private static func waits() -> AnyIterator<Duration> {
+    var next = ClientPolicy.terminalInputRetryDelaySeconds
+    var waited = 0.0
+    return AnyIterator {
+      guard waited < ClientPolicy.terminalInputStallSeconds else { return nil }
+      let wait = next
+      waited += wait
+      next = min(wait * 2, ClientPolicy.terminalInputRetryCeilingSeconds)
+      return .seconds(wait)
+    }
+  }
+
   private func drain() async {
     while let entry = next() {
       do {
         var offset = 0
+        var waits = Self.waits()
         while offset < entry.data.count {
           let chunk = entry.data.subdata(
             in: offset..<min(offset + chunkBytes, entry.data.count))
           let accepted = try await send(entry.paneId, chunk)
-          guard accepted > 0, accepted <= chunk.count else { throw ClientFailure.invalidFrame }
+          guard accepted >= 0, accepted <= chunk.count else { throw ClientFailure.invalidFrame }
+          if accepted == 0 {
+            guard let wait = waits.next() else { throw ClientFailure.terminalNotTakingInput }
+            try await pause(wait)
+            continue
+          }
           offset += accepted
+          waits = Self.waits()
         }
       } catch {
         state.withLock { state in
@@ -110,10 +142,11 @@ extension TerminalInputQueue {
   static func sending(
     through channel: RequestChannel, limitBytes: Int = inputQueueBytes,
     chunkBytes: Int = inputChunkBytes, isConnected: @escaping @Sendable () async -> Bool,
+    pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
     failed: @escaping @Sendable (Error) -> Void
   ) -> TerminalInputQueue {
     TerminalInputQueue(
-      limitBytes: limitBytes, chunkBytes: chunkBytes,
+      limitBytes: limitBytes, chunkBytes: chunkBytes, pause: pause,
       send: { paneId, chunk in
         let params = try JsonValue.encoded(
           PaneInputParams(
