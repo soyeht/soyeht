@@ -29,6 +29,7 @@ use uuid::Uuid;
 
 pub(super) const GIT_FILE: &str = "git.bundle";
 pub(super) const TRANSCRIPT_FILE: &str = "transcript.json";
+pub(super) const NATIVE_FILE: &str = "native.bin";
 const MOVES_DIRECTORY: &str = "moves";
 /// The version of the transcript artifact's document.
 pub(super) const TRANSCRIPT_VERSION: u32 = 1;
@@ -44,7 +45,7 @@ fn file_name(kind: &MoveArtifactKind) -> Option<&'static str> {
     match kind {
         MoveArtifactKind::Git => Some(GIT_FILE),
         MoveArtifactKind::Transcript => Some(TRANSCRIPT_FILE),
-        _ => None,
+        MoveArtifactKind::Native => Some(NATIVE_FILE),
     }
 }
 

@@ -1,0 +1,81 @@
+{
+  "ignored": 2,
+  "items": [
+    {
+      "at": "2026-12-01T10:00:01.000Z",
+      "kind": "user_message",
+      "localId": "u1",
+      "order": "1",
+      "seq": "1",
+      "text": "List the files here."
+    },
+    {
+      "at": "2026-12-01T10:00:03.000Z",
+      "kind": "assistant_text",
+      "localId": "a2",
+      "order": "2",
+      "seq": "2",
+      "text": "I will list them."
+    },
+    {
+      "at": "2026-12-01T10:00:04.000Z",
+      "kind": "tool_call",
+      "localId": "toolu_1",
+      "order": "3",
+      "seq": "4",
+      "tool": {
+        "kind": "Bash",
+        "locations": [],
+        "status": "completed",
+        "title": "Bash ls -la",
+        "toolCallId": "toolu_1"
+      }
+    },
+    {
+      "at": "2026-12-01T10:00:06.000Z",
+      "kind": "assistant_text",
+      "localId": "a4",
+      "order": "5",
+      "seq": "5",
+      "text": "Reading one."
+    },
+    {
+      "at": "2026-12-01T10:00:06.000Z",
+      "kind": "tool_call",
+      "localId": "toolu_2",
+      "order": "6",
+      "seq": "7",
+      "tool": {
+        "kind": "Read",
+        "locations": [],
+        "status": "failed",
+        "title": "Read /tmp/a.txt",
+        "toolCallId": "toolu_2"
+      }
+    },
+    {
+      "at": "2026-12-01T10:00:08.000Z",
+      "kind": "assistant_text",
+      "localId": "a5",
+      "order": "8",
+      "seq": "8",
+      "text": "Two files: a.txt and b.txt."
+    },
+    {
+      "at": "2026-12-01T10:00:08.000Z",
+      "kind": "turn_end",
+      "localId": "a5#end",
+      "order": "9",
+      "seq": "9",
+      "stopReason": "end_turn"
+    },
+    {
+      "at": "2026-12-01T10:01:00.000Z",
+      "kind": "turn_end",
+      "localId": "u5#end",
+      "order": "10",
+      "seq": "10",
+      "stopReason": "cancelled"
+    }
+  ]
+}

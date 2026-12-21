@@ -49,9 +49,25 @@ pub struct Party<'a> {
 #[derive(Default)]
 pub struct Control {
     cancelled: AtomicBool,
+    /// Which call of its caller this is, when the caller numbers them: what a report says, so that
+    /// every thread of the call tells it as the call's own, whichever thread that is.
+    number: Option<u64>,
 }
 
 impl Control {
+    /// The hand on the call that the caller numbers `number`.
+    pub fn numbered(number: u64) -> Self {
+        Self {
+            cancelled: AtomicBool::new(false),
+            number: Some(number),
+        }
+    }
+
+    /// The number the caller gave the call, when it did.
+    pub fn number(&self) -> Option<u64> {
+        self.number
+    }
+
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::Release);
     }
@@ -94,7 +110,8 @@ pub struct Carrier<'a> {
     pub(super) source: Party<'a>,
     pub(super) target: Party<'a>,
     pub(super) time: &'a dyn Time,
-    pub(super) report: &'a (dyn Fn(Report) + Sync),
+    /// What the person is told, with the control of the call that tells it.
+    pub(super) report: &'a (dyn Fn(&Control, Report) + Sync),
     /// When each engine last failed to answer, on the clock of `time`: the wait before the person
     /// may force a release counts from the target's.
     pub(super) failed_at: Mutex<[Option<u64>; 2]>,
@@ -113,6 +130,11 @@ impl<'c, 'a> Call<'c, 'a> {
     pub(super) fn new(carrier: &'c Carrier<'a>, control: &'c Control) -> Self {
         Self { carrier, control }
     }
+
+    /// Tells the person something of this call, whichever thread of it that is.
+    pub(super) fn tell(&self, report: Report) {
+        (self.carrier.report)(self.control, report);
+    }
 }
 
 impl<'a> std::ops::Deref for Call<'_, 'a> {
@@ -128,7 +150,7 @@ impl<'a> Carrier<'a> {
         source: Party<'a>,
         target: Party<'a>,
         time: &'a dyn Time,
-        report: &'a (dyn Fn(Report) + Sync),
+        report: &'a (dyn Fn(&Control, Report) + Sync),
     ) -> Self {
         Self {
             source,
@@ -205,7 +227,14 @@ impl<'a> Carrier<'a> {
                 pane_id: pane_id.to_owned(),
             }),
         )?;
-        let Some(summary) = source.summary.filter(|_| source.movable) else {
+        // A turn that runs is the one refusal the sheet can lift (it stops the turn and moves), so
+        // its facts are shown with it: `stopTurn` of `move.prepare` is the person's answer.
+        let only_the_turn = !source.refusals.is_empty()
+            && source
+                .refusals
+                .iter()
+                .all(|finding| finding.reason == MoveRefusal::TurnRunning);
+        let Some(summary) = source.summary.filter(|_| source.movable || only_the_turn) else {
             return Err(Box::new(Outcome::Refused(Refused {
                 side: MoveSide::Source,
                 findings: source.refusals,
@@ -218,6 +247,7 @@ impl<'a> Carrier<'a> {
                 origin: summary.origin.clone().unwrap_or_default(),
                 harness: summary.harness.clone(),
                 estimated_bytes: summary.estimated_bytes.clone(),
+                // The desktop does not yet ask the target about a branch it would take.
                 branch: None,
                 head: None,
                 move_id: None,

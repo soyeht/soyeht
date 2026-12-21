@@ -7,7 +7,7 @@ use crate::{
     testing::vector,
 };
 use serde_json::{Value, json};
-use soyeht_protocol::MovePeer;
+use soyeht_protocol::{MovePeer, MoveRefusal};
 use std::{collections::BTreeMap, sync::Arc};
 
 fn describe(outcome: &Outcome) -> Value {
@@ -21,7 +21,11 @@ fn describe(outcome: &Outcome) -> Value {
         }
         Outcome::Refused(refused) => json!({
             "kind": "refused", "side": refused.side,
-            "reasons": refused.findings.iter().map(|finding| json!(finding.reason)).collect::<Vec<_>>(),
+            // A reason this build does not know is the one word `unknown`, in both carriers.
+            "reasons": refused.findings.iter().map(|finding| match finding.reason {
+                MoveRefusal::Unknown => json!("unknown"),
+                ref reason => json!(reason),
+            }).collect::<Vec<_>>(),
         }),
         Outcome::Stopped { cause, try_again } => json!({
             "kind": "stopped", "tryAgain": try_again,
@@ -43,6 +47,8 @@ fn describe(outcome: &Outcome) -> Value {
                 Pause::CannotFinish => "cannot_finish",
                 Pause::TooSoon => "too_soon",
                 Pause::Cancelling => "cancelling",
+                Pause::CancellingHere => "cancelling_here",
+                Pause::Committing => "committing",
             },
         }),
     }
@@ -97,8 +103,17 @@ pub fn act(carrier: &Carrier<'_>, rig: &Rig, scenario: &Value, action: &str) -> 
 /// learned of an engine that did not answer is what a forced release is judged by.
 pub fn with_carrier<T>(rig: &Rig, test: impl FnOnce(&Carrier<'_>) -> T) -> T {
     let clock = Clock(Arc::clone(&rig.world));
-    let report = |_: crate::r#move::Report| {};
-    let carrier = Carrier::new(
+    let report = |_: &crate::r#move::Control, _: crate::r#move::Report| {};
+    test(&carrier_of(rig, &clock, &report))
+}
+
+/// A carrier over the two engines of a rig that tells `report` what it reports.
+pub fn carrier_of<'a>(
+    rig: &'a Rig,
+    clock: &'a Clock,
+    report: &'a (dyn Fn(&crate::r#move::Control, crate::r#move::Report) + Sync),
+) -> Carrier<'a> {
+    Carrier::new(
         Party {
             machine: &rig.source,
             peer: peer("laptop"),
@@ -107,10 +122,9 @@ pub fn with_carrier<T>(rig: &Rig, test: impl FnOnce(&Carrier<'_>) -> T) -> T {
             machine: &rig.target,
             peer: peer("server"),
         },
-        &clock,
-        &report,
-    );
-    test(&carrier)
+        clock,
+        report,
+    )
 }
 
 /// The log as a case says it: parts are one entry, and their calls are told apart.
