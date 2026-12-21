@@ -121,16 +121,25 @@ pub struct Served {
 
 impl Served {
     /// The follower of the session `session`, run with `program`, the harness's own program as the
-    /// engine found it, and only `environment`. A session id that could not stand in a request path
-    /// has none.
+    /// engine found it, only `environment`, and in `folder`, where the harness runs. A session id
+    /// that could not stand in a request path has none.
     pub fn listing(
         &self,
         program: PathBuf,
         environment: BTreeMap<OsString, OsString>,
+        folder: PathBuf,
         session: &str,
     ) -> Option<Listing> {
-        is_session_id(session)
-            .then(|| Listing::new(program, environment, session, self.args, self.decoder))
+        is_session_id(session).then(|| {
+            Listing::new(
+                program,
+                environment,
+                folder,
+                session,
+                self.args,
+                self.decoder,
+            )
+        })
     }
 }
 

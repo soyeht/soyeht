@@ -6,7 +6,7 @@ use super::poll_ms;
 use crate::{agents::environment::launch_search_path, core::Core, streak::Streak};
 use soyeht_protocol::{
     PaneState,
-    limits::{RENDERED_VIEW_IDLE_POLL_MS, RENDERED_VIEW_WATCH_SEC},
+    limits::{RENDERED_VIEW_IDLE_POLL_MS, RENDERED_VIEW_SERVED_IDLE_MS, RENDERED_VIEW_WATCH_SEC},
 };
 use soyeht_ptyd::inherited_environment;
 use soyeht_transcript::{Harness, Served};
@@ -18,25 +18,37 @@ pub(super) enum Record {
     /// A line file the harness writes, found by the session's name.
     File(&'static Harness),
     /// The harness keeps the conversation in its server. It is listed by running `program`, the
-    /// very program Soyeht launched in the pane, never a name looked up on the search path.
+    /// very program Soyeht launched in the pane, never a name looked up on the search path, in
+    /// the `folder` the pane's harness was started in.
     Served {
         harness: &'static Served,
         program: PathBuf,
+        folder: PathBuf,
     },
 }
 
+/// What the last step of a record was taken after: how much of the pane's output the engine had
+/// then, and when it was.
+#[derive(Clone, Copy)]
+pub(super) struct Looked {
+    pub(super) output: u64,
+    pub(super) at_ms: i64,
+}
+
 impl Record {
-    /// The record of the harness `id` that Soyeht launched with `argv`, when the engine can read
-    /// it.
-    pub(super) fn of(id: &str, argv: &[String]) -> Option<Self> {
+    /// The record of the harness `id` that Soyeht launched with `argv` in `folder`, when the
+    /// engine can read it.
+    pub(super) fn of(id: &str, argv: &[String], folder: &str) -> Option<Self> {
         if let Some(harness) = soyeht_transcript::harness(id) {
             return Some(Self::File(harness));
         }
         let harness = soyeht_transcript::served(id)?;
         let program = PathBuf::from(argv.first()?);
-        program
-            .is_absolute()
-            .then_some(Self::Served { harness, program })
+        program.is_absolute().then(|| Self::Served {
+            harness,
+            program,
+            folder: folder.into(),
+        })
     }
 
     /// The registry id of the harness.
@@ -51,12 +63,17 @@ impl Record {
         match (self, other) {
             (Self::File(one), Self::File(other)) => one.id == other.id,
             (
-                Self::Served { harness, program },
+                Self::Served {
+                    harness,
+                    program,
+                    folder,
+                },
                 Self::Served {
                     harness: other,
                     program: other_program,
+                    folder: other_folder,
                 },
-            ) => harness.id == other.id && program == other_program,
+            ) => harness.id == other.id && program == other_program && folder == other_folder,
             _ => false,
         }
     }
@@ -88,6 +105,21 @@ impl Record {
         }
     }
 
+    /// The earliest time the next step is worth taking: `next_step_ms`, except for a served
+    /// conversation of a pane that has written nothing since it was last listed. A harness draws
+    /// what its conversation gains, so such a pane waits for the slow interval, and one that sits
+    /// idle on a screen costs a process only that often.
+    pub(super) fn due_ms(&self, next_step_ms: i64, looked: Option<Looked>, output: u64) -> i64 {
+        match (self, looked) {
+            (Self::Served { .. }, Some(looked)) if looked.output == output => next_step_ms.max(
+                looked
+                    .at_ms
+                    .saturating_add(RENDERED_VIEW_SERVED_IDLE_MS as i64),
+            ),
+            _ => next_step_ms,
+        }
+    }
+
     /// The streak of the failures to read it. A file is looked at again at the interval of its
     /// looks; a program that keeps failing is also run less and less often.
     pub(super) fn failures(&self) -> Streak {
@@ -101,8 +133,9 @@ impl Record {
     }
 }
 
-/// What the program that lists a conversation starts with: the names a pane's process gets and
-/// nothing else, so that it reaches the same server as the pane's harness. The search path is the
+/// What the program that lists a conversation starts with: the engine process's values for the
+/// names the supervisor hands a pane, so that it reaches the same server as the pane's harness,
+/// and nothing else (not the variables of a pane's launch configuration). The search path is the
 /// person's login shell's, which a program that is a script finds its interpreter on. It asks the
 /// shell when no answer is known yet, so it never runs under the Core lock.
 pub(super) fn environment() -> BTreeMap<OsString, OsString> {

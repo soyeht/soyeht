@@ -23,8 +23,18 @@ const SESSION: &str = "ses_0190aaaabbbbccccddddeeeeff";
 fn listing(program: &str) -> Listing {
     served("registry.opencode")
         .unwrap()
-        .listing(PathBuf::from(program), search_path(), SESSION)
+        .listing(
+            PathBuf::from(program),
+            search_path(),
+            harness_folder(),
+            SESSION,
+        )
         .unwrap()
+}
+
+/// The folder the harness of these listings runs in.
+fn harness_folder() -> PathBuf {
+    std::env::temp_dir()
 }
 
 /// The environment the listing's program starts with here: only the search path its script needs.
@@ -99,7 +109,12 @@ fn the_fixtures_of_every_served_harness_give_what_they_say() {
         );
         for body in bodies {
             let mut source = harness
-                .listing(PathBuf::from("unused"), BTreeMap::new(), SESSION)
+                .listing(
+                    PathBuf::from("unused"),
+                    BTreeMap::new(),
+                    harness_folder(),
+                    SESSION,
+                )
                 .unwrap();
             let step = source.read(&fs::read(&body).unwrap());
             assert!(!step.reset && !step.more);
@@ -248,7 +263,12 @@ fn what_is_not_a_listing_is_counted_once_until_a_listing_comes() {
 fn a_session_id_that_could_name_a_path_has_no_listing() {
     let opencode = served("registry.opencode").unwrap();
     for bad in ["", "../etc", "ses/1", "ses 1", "ses?limit=9"] {
-        let listing = opencode.listing(PathBuf::from("unused"), BTreeMap::new(), bad);
+        let listing = opencode.listing(
+            PathBuf::from("unused"),
+            BTreeMap::new(),
+            harness_folder(),
+            bad,
+        );
         assert!(listing.is_none());
     }
 }
@@ -335,13 +355,32 @@ fn the_program_starts_with_the_environment_it_is_given_and_nothing_else() {
     environment.insert("ONLY".into(), "this".into());
     let mut source = served("registry.opencode")
         .unwrap()
-        .listing(program, environment, SESSION)
+        .listing(program, environment, harness_folder(), SESSION)
         .unwrap();
     source.poll().unwrap();
     // The variable this test's own process has is not handed on.
     assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some());
     let seen = fs::read_to_string(folder.join("environment")).unwrap();
     assert_eq!(seen, "this|");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_program_runs_in_the_folder_of_the_harness_and_still_lists_once_that_folder_is_gone() {
+    // The script leaves a mark in the folder it runs in, when that is the harness's.
+    let (folder, program) = fake_program(
+        "[ \"$(basename \"$PWD\")\" = work ] && touch ran-here; cat \"$(dirname \"$0\")/page.json\"",
+    );
+    let work = folder.join("work");
+    fs::create_dir(&work).unwrap();
+    let mut source = served("registry.opencode")
+        .unwrap()
+        .listing(program, search_path(), work.clone(), SESSION)
+        .unwrap();
+    source.poll().unwrap();
+    assert!(work.join("ran-here").is_file());
+    fs::remove_dir_all(&work).unwrap();
+    assert_eq!(source.poll().unwrap().ignored, 0);
 }
 
 #[cfg(unix)]
@@ -356,10 +395,12 @@ fn a_server_that_answers_with_an_error_is_told_apart_by_its_http_status() {
         answer("404 Not Found").unwrap_err().kind(),
         std::io::ErrorKind::NotFound
     );
-    // Not ready now (the service is starting): nothing new, and the next tick asks again.
+    // Not ready now (the service is starting): the view stays as it was and is asked for again.
     for status in ["503 Service Unavailable", "429 Too Many Requests"] {
-        let step = answer(status).unwrap();
-        assert!(step.drafts.is_empty() && step.ignored == 0 && !step.reset);
+        assert_eq!(
+            answer(status).unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
     }
     // Anything else is one the caller reports.
     assert!(answer("401 Unauthorized").is_err());

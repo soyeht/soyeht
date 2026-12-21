@@ -2,7 +2,7 @@
 //!
 //! The harness's own program prints the listing (`soyeht_process::run`: a deadline and a byte
 //! budget, and never under the Core lock), started with only the environment the follower was
-//! given. Each step reads the newest messages again, so a message
+//! given, in the harness's folder. Each step reads the newest messages again, so a message
 //! that grew (a call that ended) is seen again; only a message that changed since the last step is
 //! decoded. The listing is the server's page: `{"data": [...]}`, the newest message first. A page
 //! too big for the byte budget is asked again for half as many messages, and the smaller number is
@@ -37,6 +37,8 @@ pub struct Listing {
     program: PathBuf,
     /// The whole environment the program starts with.
     environment: BTreeMap<OsString, OsString>,
+    /// The folder the harness runs in, which the program is run in while it is there.
+    folder: PathBuf,
     session: String,
     /// The program's arguments that print the newest `limit` messages of `session`.
     args: fn(session: &str, limit: usize) -> Vec<String>,
@@ -56,6 +58,7 @@ impl Listing {
     pub(crate) fn new(
         program: PathBuf,
         environment: BTreeMap<OsString, OsString>,
+        folder: PathBuf,
         session: &str,
         args: fn(session: &str, limit: usize) -> Vec<String>,
         make: fn() -> Box<dyn Decoder>,
@@ -63,6 +66,7 @@ impl Listing {
         Self {
             program,
             environment,
+            folder,
             session: session.to_owned(),
             args,
             limit: NEWEST_MESSAGES,
@@ -76,9 +80,9 @@ impl Listing {
 
     /// Runs the command and decodes what changed. A session the server does not know yet (HTTP
     /// 404) is `io::ErrorKind::NotFound`, as a record that is not there is, and a program that is
-    /// not there is `io::ErrorKind::Unsupported`: nothing can read the conversation. A server that cannot answer now (HTTP 429 or 5xx, as while it starts) gives an
-    /// empty step, so the view keeps what it held and the next tick asks again. Any other failure
-    /// is the caller's to report.
+    /// not there is `io::ErrorKind::Unsupported`: nothing can read the conversation. A server that
+    /// cannot answer now (HTTP 429 or 5xx, as while it starts) is `io::ErrorKind::WouldBlock`: the
+    /// view stays as it was and is asked for again. Any other failure is the caller's to report.
     pub fn poll(&mut self) -> io::Result<Step> {
         let deadline = Instant::now() + DEADLINE;
         loop {
@@ -87,6 +91,11 @@ impl Listing {
                 .args((self.args)(&self.session, self.limit))
                 .env_clear()
                 .envs(&self.environment);
+            // A folder that is gone is let be: the server holds a session whatever folder it is
+            // asked for from, and a program cannot be started in a folder that is not there.
+            if self.folder.is_dir() {
+                command.current_dir(&self.folder);
+            }
             let left = deadline.saturating_duration_since(Instant::now());
             let limits = Limits::new(left, RENDERED_VIEW_READ_BYTES);
             match soyeht_process::run(command, limits) {
@@ -231,7 +240,7 @@ fn failed(status: &str, stderr: &[u8]) -> io::Result<Step> {
         .and_then(|code| code.parse::<u16>().ok());
     match code {
         Some(404) => Err(io::ErrorKind::NotFound.into()),
-        Some(429 | 500..=599) => Ok(Step::default()),
+        Some(429 | 500..=599) => Err(io::ErrorKind::WouldBlock.into()),
         _ => Err(io::Error::other(format!("the listing ended with {status}"))),
     }
 }

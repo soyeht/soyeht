@@ -81,6 +81,8 @@ mod pane_size;
 mod permissions_and_queue;
 mod rendered_view;
 mod rendered_view_questions;
+// Its stand-in for the harness is a `#!/bin/sh` script, which Windows does not run.
+#[cfg(unix)]
 mod rendered_view_served;
 mod report_problem;
 mod task_attempts;

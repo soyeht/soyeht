@@ -49,9 +49,13 @@ SQL is needed outside the store. A harness read this way is a `Served` entry, no
 no record file to find.
 `opencode api` talks to the person's background service and starts it when it is not running, so
 the engine lists a session only while the pane's harness process runs (and only with its
-supervisor, which is how it knows), runs the absolute path of the program it launched in the pane,
-and gives it the environment a pane's process gets and nothing else of its own. A program that is
-gone, too old to have the command or otherwise failing makes the view `unreadable` and is run less
+supervisor, which is how it knows), and runs the absolute path of the program it launched in the
+pane, in the folder the harness was started in. The program starts with the engine process's values
+for the names the supervisor hands a pane and the login shell's `PATH`, without the variables of
+the pane's own launch configuration (`config.env`). With OpenCode 2.2.5 (a scratch home, a model
+served on the loopback) a session of the terminal UI is in the server from its first prompt, is
+found by a listing run from any folder, and an idle UI writes nothing to its terminal. A program
+that is gone, too old to have the command or otherwise failing makes the view `unreadable` and is run less
 and less often. A page too big for the byte budget is asked again
 for half as many messages (30, 15, ... 1) and the smaller number is kept.
 
@@ -228,10 +232,13 @@ no wire handling. Alternatives:
 - **Cadence.** A record that gave nothing new is looked at less often: the poll interval doubles for
   each empty step up to `renderedViewIdlePollMs`, and the first step that finds something takes it
   back. A source that costs a process per look (a served one, such as OpenCode's) rides on the same
-  rule, one step further apart (twice the poll interval, then the idle one), names the program the
-  engine launched for the pane by its absolute path, never by a lookup on `PATH`, and is not
-  stepped once the pane's harness process is gone, so a look never starts the person's background
-  service again.
+  rule, one step further apart (twice the poll interval, then the idle one), only while the pane
+  has written something since the last look; a silent pane is looked at again after
+  `renderedViewServedIdleMs`, which catches what a harness gained without drawing it. Its looks are
+  the tick's alone, each on a thread of its own, so no request waits for a process and no second
+  one starts while the first runs. It names the program the engine launched for the pane by its
+  absolute path, never by a lookup on `PATH`, and is not stepped once the pane's harness process
+  is gone, so a look never starts the person's background service again.
 
 ## Slices
 

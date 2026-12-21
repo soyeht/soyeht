@@ -33,7 +33,7 @@ impl FakeOpenCode {
                       echo 'HTTP 404 Not Found' >&2; exit 1;;\n\
                  --session) printf '%s' \"$2\" > '{session}';;\n\
                  esac\n\
-                 while IFS= read -r line; do [ \"$line\" = quit ] && exit 0; done\n",
+                 while IFS= read -r line; do [ \"$line\" = quit ] && exit 0; echo \"$line\"; done\n",
                 calls = fake.calls.display(),
                 page = fake.page.display(),
                 session = fake.session.display(),
@@ -68,7 +68,6 @@ fn message(id: &str, text: &str) -> Value {
     json!({"id":id,"type":"user","text":text,"time":{"created":1}})
 }
 
-#[cfg(unix)]
 #[test]
 fn an_opencode_pane_is_listed_by_its_own_program_until_its_process_ends() {
     let rig = Rig::with_own_search_path();
@@ -82,12 +81,21 @@ fn an_opencode_pane_is_listed_by_its_own_program_until_its_process_ends() {
         Some("registry.opencode"),
     );
     let read = |client: &mut Client| client.call("pane.view.read", json!({"paneId":pane}));
+    // The harness draws as its conversation grows, and output is what has it listed again.
+    let draw = |client: &mut Client, line: &str| {
+        client.call(
+            "pane.input",
+            json!({"paneId":pane,"bytes":STANDARD.encode(format!("{line}\n")),
+                "idempotencyKey":format!("served-{line}")}),
+        )
+    };
     // The session is not in the server until the harness makes it.
     let page = read(&mut client);
     assert_eq!(page["state"], "pending", "{page}");
     assert_eq!(page["harness"], "registry.opencode");
 
     fake.say(&[message("msg_1", "hello")]);
+    draw(&mut client, "first");
     wait_until("the conversation was not listed", || {
         read(&mut client)["state"] == "live"
     });
@@ -103,6 +111,7 @@ fn an_opencode_pane_is_listed_by_its_own_program_until_its_process_ends() {
     );
 
     fake.say(&[message("msg_1", "hello"), message("msg_2", "again")]);
+    draw(&mut client, "second");
     wait_until("the new message was not followed", || {
         read(&mut client)["items"]
             .as_array()
@@ -111,16 +120,20 @@ fn an_opencode_pane_is_listed_by_its_own_program_until_its_process_ends() {
 
     // The harness ends: what was read stays, and the program is not run again, which would start
     // the person's background service.
-    client.call(
-        "pane.input",
-        json!({"paneId":pane,"bytes":STANDARD.encode("quit\n"),"idempotencyKey":"served-quit"}),
-    );
+    draw(&mut client, "quit");
     wait_until("the pane's process did not end", || {
         client.pane(&pane)["state"] == "dead"
     });
-    // A listing that was running when the process ended finishes within a moment.
-    thread::sleep(Duration::from_secs(1));
-    let before = fake.calls().len();
+    // A listing that was running when the process ended still records its call.
+    let mut last = (fake.calls().len(), Instant::now());
+    wait_until("the listings did not stop", || {
+        let calls = fake.calls().len();
+        if calls != last.0 {
+            last = (calls, Instant::now());
+        }
+        last.1.elapsed() >= Duration::from_secs(1)
+    });
+    let before = last.0;
     fake.say(&[message("msg_1", "hello"), message("msg_3", "after the end")]);
     for _ in 0..5 {
         thread::sleep(Duration::from_millis(600));

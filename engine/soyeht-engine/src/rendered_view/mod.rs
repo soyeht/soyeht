@@ -14,9 +14,11 @@
 //!
 //! **Nothing here blocks under the Core lock** (ADR 0079). Looking for the record and reading
 //! its new bytes is a step that runs off the lock: the tail moves into the step and comes back with
-//! its result, which the lock then applies. A request for a pane reads when the last step is older
-//! than the poll interval and answers after it; while a client reads, the tick steps the record
-//! on that interval, and tells the clients (`pane.view.changed`) when there is more. A record
+//! its result, which the lock then applies. A request for a pane whose record is a file reads
+//! when the last step is older than the poll interval and answers after it; while a client reads,
+//! the tick steps the record on that interval, and tells the clients (`pane.view.changed`) when
+//! there is more. A served conversation is listed by the tick alone, in the background, when the
+//! pane has written something since the last listing and otherwise on a slow interval. A record
 //! nobody reads is not followed, and a served one is not listed once the pane's process is gone.
 
 mod bind;
@@ -37,7 +39,7 @@ use crate::{
     tick_due::Next,
 };
 use serde_json::Value;
-use source::Record;
+use source::{Looked, Record};
 use soyeht_platform::log::{self, Failure as _};
 use soyeht_protocol::{
     PaneMode, PaneViewChangedEvent, PaneViewPage, PaneViewReadParams, RenderedViewState, event,
@@ -92,6 +94,9 @@ struct Entry {
     failures: Streak,
     last_read_ms: i64,
     next_step_ms: i64,
+    /// What the last step was taken after. None when the next one owes nothing to the pane's
+    /// output: before the first, after a failure and once the view was let go.
+    looked: Option<Looked>,
     /// How many steps in a row found nothing new: the look is spaced further apart for each,
     /// up to the idle interval, and a step that finds something starts it again.
     quiet: u32,
@@ -114,6 +119,7 @@ impl Entry {
             state: RenderedViewState::Pending,
             last_read_ms: now,
             next_step_ms: now,
+            looked: None,
             quiet: 0,
             busy: false,
             restart: false,
@@ -172,6 +178,8 @@ impl Done {
 enum Found {
     /// The record is not there (yet).
     Nothing,
+    /// The server cannot answer now.
+    Later,
     Step(Step),
     /// The record could not be read.
     Failed(io::Error),
@@ -192,7 +200,11 @@ impl Work {
         }
         Ok(match self.source.clone() {
             Record::File(harness) => self.read_file(harness),
-            Record::Served { harness, program } => self.list(harness, program),
+            Record::Served {
+                harness,
+                program,
+                folder,
+            } => self.list(harness, program, folder),
         })
     }
 
@@ -238,9 +250,10 @@ impl Work {
     /// Lists the newest messages of the session in the harness's server. The follower is kept
     /// whatever it finds: it knows what it has listed, and starts the view again itself when a
     /// later listing does not follow from that.
-    fn list(mut self, harness: &'static Served, program: PathBuf) -> Done {
+    fn list(mut self, harness: &'static Served, program: PathBuf, folder: PathBuf) -> Done {
         let follower = self.follower.take().or_else(|| {
-            let listing = harness.listing(program, source::environment(), &self.session)?;
+            let environment = source::environment();
+            let listing = harness.listing(program, environment, folder, &self.session)?;
             Some(Box::new(listing) as Box<dyn Source>)
         });
         let Some(mut follower) = follower else {
@@ -250,6 +263,7 @@ impl Work {
             Ok(step) => Found::Step(step),
             // The server has no such session yet.
             Err(error) if error.kind() == io::ErrorKind::NotFound => Found::Nothing,
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => Found::Later,
             Err(error) => Found::Failed(error),
         };
         Done {
@@ -299,7 +313,8 @@ fn record_binding(core: &Core, pane_id: &str) -> Option<Binding> {
         return Some(told);
     }
     let session = core.terminal_harnesses.get(pane_id)?;
-    let source = Record::of(session.harness.id()?, &session.spawn.argv)?;
+    let spawn = &session.spawn;
+    let source = Record::of(session.harness.id()?, &spawn.argv, &spawn.cwd)?;
     // A harness that names its conversation in its log has none until the log says (an empty
     // session: the step reads the log).
     let chosen = session
@@ -324,6 +339,7 @@ fn poll_ms(quiet: u32) -> i64 {
 /// Takes the work of the next step of `pane_id`'s record, and marks the entry busy.
 fn begin_step(core: &mut Core, pane_id: &str) -> Option<Work> {
     let home = record_home(core);
+    let output = output_of(core, pane_id);
     let now = core.now_ms();
     let log = core
         .terminal_harnesses
@@ -337,6 +353,7 @@ fn begin_step(core: &mut Core, pane_id: &str) -> Option<Work> {
     let entry = core.rendered_views_mut().entries.get_mut(pane_id)?;
     entry.busy = true;
     entry.next_step_ms = now.saturating_add(entry.source.interval_ms(entry.quiet));
+    entry.looked = Some(Looked { output, at_ms: now });
     Some(Work {
         source: entry.source.clone(),
         session: entry.session.clone(),
@@ -385,9 +402,13 @@ fn finish_step(core: &mut Core, pane_id: &str, epoch: &str, done: Result<Done>) 
             entry.quiet = entry.quiet.saturating_add(1);
             entry.state = RenderedViewState::Pending;
         }
+        // What the view held stays, and so does what it said of its state.
+        Found::Later => entry.quiet = entry.quiet.saturating_add(1),
         Found::Failed(error) => {
             entry.quiet = entry.quiet.saturating_add(1);
             entry.state = RenderedViewState::Unreadable;
+            // The retries of a failure follow its own waits, whatever the pane writes.
+            entry.looked = None;
             if entry.failures.fail(&error.failure_kind()) {
                 log::failure(READ_FAILED, &error);
             }
@@ -400,6 +421,7 @@ fn finish_step(core: &mut Core, pane_id: &str, epoch: &str, done: Result<Done>) 
             entry.failures.succeed();
             if step.more {
                 entry.next_step_ms = now;
+                entry.looked = None;
             }
             let reset = step.reset || std::mem::take(&mut entry.restart);
             let nothing = step.drafts.is_empty() && step.ignored == 0 && !reset;
@@ -473,6 +495,10 @@ pub(crate) fn advance(core: &mut Core) -> Result<()> {
             && core.background.accepts(&key)
             && let Some(work) = begin_step(core, &id)
         {
+            // A listing may take its whole deadline: it holds none of the shared workers.
+            if matches!(work.source, Record::Served { .. }) {
+                core.background.run_alone(&key);
+            }
             let epoch = work.epoch.clone();
             let pane_id = id.clone();
             let spawned = core.spawn_background(
@@ -511,6 +537,7 @@ fn forget_idle(core: &mut Core, id: &str, now: i64) {
         && now - entry.last_read_ms >= (RENDERED_VIEW_WATCH_SEC as i64) * 1000
     {
         entry.follower = None;
+        entry.looked = None;
         entry.view.apply(Vec::new(), 0, true, false);
         if !readable {
             entry.state = RenderedViewState::Pending;
@@ -523,7 +550,22 @@ fn due(core: &Core, id: &str, now: i64) -> bool {
     core.rendered_views()
         .entries
         .get(id)
-        .is_some_and(|entry| now >= entry.next_step_ms && followed(core, id, entry, now))
+        .is_some_and(|entry| now >= due_ms(core, id, entry) && followed(core, id, entry, now))
+}
+
+/// When the next step of `entry` is worth taking ([`Record::due_ms`]).
+fn due_ms(core: &Core, id: &str, entry: &Entry) -> i64 {
+    let output = output_of(core, id);
+    entry
+        .source
+        .due_ms(entry.next_step_ms, entry.looked, output)
+}
+
+/// How much of the pane's output the engine has taken in.
+fn output_of(core: &Core, id: &str) -> u64 {
+    core.panes
+        .get(id)
+        .map_or(0, |pane| pane.screen.next_offset())
 }
 
 /// Whether the record of `id` is one the tick steps: a client reads it, no step of it runs, and it
@@ -538,7 +580,7 @@ fn followed(core: &Core, id: &str, entry: &Entry, now: i64) -> bool {
 pub(crate) fn dues(core: &Core, next: &mut Next, now: i64) {
     for (id, entry) in &core.rendered_views().entries {
         if followed(core, id, entry, now) {
-            next.at_ms(now, entry.next_step_ms);
+            next.at_ms(now, due_ms(core, id, entry));
         }
     }
 }
@@ -590,7 +632,9 @@ pub(crate) fn read(core: &mut Core, params: &Value) -> Result<Outcome> {
         *entry = Entry::new(binding, now);
     }
     entry.last_read_ms = now;
-    let due = now >= entry.next_step_ms;
+    // A file that is due is read for the reply. A listing is a process that may take its whole
+    // deadline: the tick runs it, and the change event brings the client back.
+    let due = matches!(entry.source, Record::File(_)) && now >= entry.next_step_ms;
     let work = if due {
         begin_step(core, &read.pane_id)
     } else {

@@ -134,21 +134,28 @@ A harness read through its own program (OpenCode) is listed with
 `opencode api GET /api/session/<id>/message?limit=N&order=desc`, under these rules:
 
 - **The program of the pane.** The engine runs the absolute path it launched in the pane, never a
-  name looked up on the `PATH`, with the environment a pane's process gets (the names the
-  supervisor passes on, and the login shell's `PATH`), so that it reaches the same service as the
-  pane's harness.
+  name looked up on the `PATH`, in the folder the pane's harness was started in (left out when that
+  folder is gone). The program starts with the engine process's values for the names the
+  supervisor hands a pane, and the login shell's `PATH`, so that it reaches the same service as
+  the pane's harness; the variables of the pane's own launch configuration (`config.env`) are not
+  among them.
 - **Only while the process runs.** `opencode api` talks to the person's background service and
   starts it when it is not running. It runs only while a client reads, the engine has its
   supervisor and the pane's process is alive: a pane whose harness ended is never listed, so a
   look cannot keep the service alive or start it again. The items read stay while a client reads;
   once the engine lets the view go it cannot read it again, and it is `pending`.
-- **Cadence.** A look is a process, so it starts at twice `renderedViewPollMs` and backs off to
-  `renderedViewIdlePollMs`. A failing program is also run less and less often, up to
-  `renderedViewWatchSec`, and logged once per kind of failure.
-- **Answers.** A server that answers `404` has no such session yet (the view is `pending`). One
-  that answers `429` or `5xx` (it is starting) is asked again at the next tick. A program that is
-  not there any more, one too old to have the command, or any other failure makes the view
-  `unreadable`.
+- **Cadence.** A listing is a process, so it follows what the pane writes. A harness draws what its
+  conversation gains: while the pane has written something since the last listing, the next one
+  starts at twice `renderedViewPollMs` and backs off to `renderedViewIdlePollMs`; a pane that has
+  written nothing is listed again only after `renderedViewServedIdleMs`, so a pane that sits idle
+  on a screen costs one process in that time. A request never waits for a listing: it answers with
+  what is held, the listing runs in the background on a thread of its own, and
+  `pane.view.changed` brings the client back. A failing program is run less and less often
+  whatever the pane writes, up to `renderedViewWatchSec`, and logged once per kind of failure.
+- **Answers.** A server that answers `404` has no such session (yet): the view is `pending`. One
+  that answers `429` or `5xx` (it is starting) leaves the view as it was, and is asked again. A
+  program that is not there any more, one too old to have the command, or any other failure makes
+  the view `unreadable`.
 - **What it does not follow.** OpenCode has no hook, so a session the person starts or picks inside
   the pane is not followed: the view stays on the session the pane was started with. Its questions
   are not messages of the listing and are not shown (section 7).
@@ -165,10 +172,12 @@ a `tool_call` that stays `in_progress`, whether or not a question about it is sh
 ## 4. How the record is read
 
 - **Off the Core lock** (ADR 0079). Looking for the record and reading its new bytes is work the
-  engine copies the inputs of, does with no lock, and applies under it. A request for a pane runs
-  such a step when the last one is older than `renderedViewPollMs` (twice that for a served
-  conversation, section 3), and answers after it. While a client reads, the tick runs the step on that interval and sends `pane.view.changed`. A record
-  nobody has read for `renderedViewWatchSec` is not followed, and an idle pane costs nothing.
+  engine copies the inputs of, does with no lock, and applies under it. A request for a pane whose
+  record is a file runs such a step when the last one is older than `renderedViewPollMs`, and
+  answers after it. While a client reads, the tick runs the step on that interval and sends
+  `pane.view.changed`. A served conversation is stepped by the tick alone, on the cadence of
+  section 3. A record nobody has read for `renderedViewWatchSec` is not followed, and a pane
+  nobody reads costs nothing.
 - **Bounded.** The first step reads the newest `renderedViewReadBytes` of the record, not its start
   (a record can be hundreds of megabytes); each step reads at most that, and a step that stopped at
   the limit is followed by another at once. A line longer than `renderedViewLineBytes` is skipped and
@@ -326,11 +335,14 @@ a `permission_request` item, and the phone answers it.
 - The engine: a pane with no id of Soyeht's is `unbound` whatever files exist, the record is found
   and followed, a client that stops reading stops the following, the clients are told when the view
   changes, and the same through a running engine (`tests/runtime/rendered_view.rs`).
-- A served harness: its fixtures give what they say and only what changed is decoded
-  (`soyeht-transcript`, `tests/served.rs`); the engine runs the program of the pane with only the
-  environment it is given, never after the process ended or with no supervisor, backs off from a
-  failing one, and through a running engine with a script in the harness's place follows the
-  session until the process ends (`tests/runtime/rendered_view_served.rs`).
+- A served harness: its fixtures give what they say, only what changed is decoded, and the program
+  runs with only the environment it is given, in the harness's folder while that is there
+  (`soyeht-transcript`, `tests/served.rs`). The engine runs the program of the pane, lists a pane
+  that writes nothing only on the slow interval and one that writes on the poll cadence, never
+  after the client stopped reading, the process ended or with no supervisor, keeps the view on a
+  `429`, backs off from a failing program (`rendered_view/tests/served.rs`), and through a running
+  engine with a script in the harness's place follows the session until the process ends
+  (`tests/runtime/rendered_view_served.rs`).
 - The question: the hook's events become the item with the answers of that harness's dialog
   (Claude Code and Codex, from payloads the programs sent), an unknown tool gets none, an answer
   types its keys once and only while the question is held, any input or a settling hook ends it,
