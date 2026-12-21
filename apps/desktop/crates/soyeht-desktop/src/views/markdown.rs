@@ -9,7 +9,7 @@ use super::{
     ui::{code_well, column, row, rule},
 };
 use crate::{
-    file_open::Files,
+    file_open::{Browser, Files},
     theme::{Palette, fonts, pane_interior},
 };
 use gpui::{
@@ -29,6 +29,8 @@ use std::{cell::RefCell, ops::Range, rc::Rc, sync::Arc};
 pub(crate) struct Replies {
     cache: markdown::Cache,
     pub(super) files: Option<Files>,
+    /// What opens the web addresses of the pane being drawn.
+    pub(super) browser: Option<Browser>,
     /// What the window knows of whether the files that replies name are there.
     pub(crate) probes: Rc<RefCell<Probes>>,
 }
@@ -80,9 +82,9 @@ struct Draw<'a> {
 /// What a click on a link in the drawn text does.
 #[derive(Clone, Copy)]
 pub(super) enum Opens<'a> {
-    /// Web addresses open in the browser, and the references of a pane's text open in its
-    /// workspace's editor when `Files` finds them there.
-    Links(Option<&'a Files>),
+    /// Web addresses open through the pane's `Browser`, and the references of its text open in
+    /// its workspace's editor when `Files` finds them there.
+    Links(Option<&'a Browser>, Option<&'a Files>),
     /// Links take the accent and an underline and open nothing, and a file reference is plain
     /// text: a file's content is not trusted to open anything (the editor's preview, as the
     /// Mac's, ADR 0053 and 0087).
@@ -93,7 +95,7 @@ impl Opens<'_> {
     /// Where the drawn text is, which decides what a click may open.
     fn surface(self) -> Surface {
         match self {
-            Self::Links(_) => Surface::Reply,
+            Self::Links(..) => Surface::Reply,
             Self::Nothing => Surface::Preview,
         }
     }
@@ -250,7 +252,7 @@ fn table(header: &[Vec<Run>], rows: &[Vec<Vec<Run>>], draw: &mut Draw) -> AnyEle
 fn link_of(style: &Style, opens: Opens) -> (bool, Option<Link>) {
     let surface = opens.surface();
     let files = match opens {
-        Opens::Links(files) => files,
+        Opens::Links(_, files) => files,
         Opens::Nothing => None,
     };
     let file = style
@@ -272,8 +274,8 @@ fn link_of(style: &Style, opens: Opens) -> (bool, Option<Link>) {
 }
 
 /// Runs of text as one block of text: bold, italic, struck, code and linked looks as highlights
-/// of one string, so that it wraps as a whole. A link opens in the system browser, unless the
-/// text is inert.
+/// of one string, so that it wraps as a whole. A link opens in the system browser as the pane's
+/// machine allows, unless the text is inert.
 fn text(runs: &[Run], bold: bool, draw: &mut Draw) -> Div {
     let palette = draw.palette;
     let mut content = String::new();
@@ -320,6 +322,10 @@ fn text(runs: &[Run], bold: bool, draw: &mut Draw) -> Div {
         highlights,
         mono,
         links,
+        browser: match draw.opens {
+            Opens::Links(browser, _) => browser.cloned(),
+            Opens::Nothing => None,
+        },
         palette,
     };
     div().text_color(rgb(draw.ink)).child(element)
@@ -328,8 +334,10 @@ fn text(runs: &[Run], bold: bool, draw: &mut Draw) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::file_open::Files;
+    use crate::{file_open::Files, workbench::machines::testing};
+    use gpui::{Context, Modifiers, Render, TestAppContext, Window, point};
     use soyeht_client::file_links::Reference;
+    use soyeht_protocol::client_policy::MACHINE_LOCAL_ADDRESS;
 
     fn linked_to(address: &str) -> Style {
         Style {
@@ -340,9 +348,57 @@ mod tests {
 
     #[test]
     fn a_link_in_a_reply_opens_its_address() {
-        let (looks_linked, target) = link_of(&linked_to("https://example.com"), Opens::Links(None));
+        let (looks_linked, target) =
+            link_of(&linked_to("https://example.com"), Opens::Links(None, None));
         assert!(looks_linked);
         assert!(matches!(target, Some(Link::Web(address)) if address == "https://example.com"));
+    }
+
+    /// A reply that is one link, at the window's corner.
+    struct OneLink {
+        browser: Browser,
+        address: &'static str,
+    }
+
+    impl Render for OneLink {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let blocks = [Block::Paragraph(vec![Run {
+                text: "a link that is long enough to be under the pointer".to_owned(),
+                style: linked_to(self.address),
+            }])];
+            let palette = crate::theme::ThemeName::DEFAULT.palette();
+            let opens = Opens::Links(Some(&self.browser), None);
+            reply(&blocks, "m", palette, palette.ink, opens)
+        }
+    }
+
+    /// Clicks the link of a reply in a pane of this computer or of a remote machine, and answers
+    /// what was opened and what the window says.
+    fn click_reply_link(
+        cx: &mut TestAppContext,
+        remote: bool,
+        address: &'static str,
+    ) -> (Option<String>, Option<String>) {
+        let workbench = testing::window(cx, remote);
+        let browser = workbench.update(cx, |this, cx| this.browser(cx));
+        let (_, window) = cx.add_window_view(|_, _| OneLink { browser, address });
+        window.simulate_click(point(px(20.0), px(5.0)), Modifiers::default());
+        let problem = window.read(|cx| workbench.read(cx).state.problem().map(str::to_owned));
+        (window.opened_url(), problem)
+    }
+
+    #[gpui::test]
+    fn a_remote_replys_link_to_its_own_address_opens_nothing_and_says_why(cx: &mut TestAppContext) {
+        let (opened, problem) = click_reply_link(cx, true, "http://localhost:3000/");
+        assert_eq!(opened, None);
+        assert_eq!(problem.as_deref(), Some(MACHINE_LOCAL_ADDRESS));
+    }
+
+    #[gpui::test]
+    fn a_reply_of_this_computer_opens_its_own_address(cx: &mut TestAppContext) {
+        let (opened, problem) = click_reply_link(cx, false, "http://localhost:3000/");
+        assert_eq!(opened.as_deref(), Some("http://localhost:3000/"));
+        assert_eq!(problem, None);
     }
 
     #[test]
@@ -363,7 +419,7 @@ mod tests {
             ..Style::default()
         };
         let files: Option<&Files> = None;
-        for opens in [Opens::Nothing, Opens::Links(files)] {
+        for opens in [Opens::Nothing, Opens::Links(None, files)] {
             let (looks_linked, target) = link_of(&style, opens);
             assert!(!looks_linked && target.is_none());
         }

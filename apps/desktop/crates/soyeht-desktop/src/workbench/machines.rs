@@ -402,18 +402,80 @@ fn carry_out(engine: &Engine, state: &mut State, effects: Vec<Effect>) {
     }
 }
 
+/// Sets of machines, and a window with a second one, for the tests here and of the places a
+/// person clicks.
 #[cfg(test)]
-mod tests {
+pub(crate) mod testing {
     use super::*;
-    use soyeht_client::machines::{NotAdded, Status};
+    use serde_json::{Value, json};
+    use soyeht_client::{
+        Snapshot,
+        machines::{NotAdded, Route},
+    };
     use std::path::PathBuf;
 
-    fn alone() -> Roster {
+    /// This computer alone, with nothing to reach.
+    pub(super) fn replayed() -> Set {
         let (engine, unreached) = Engine::start(PathBuf::from("no-engine.sock"));
         // Its threads stop when nobody listens: the receiver lives as long as the test.
         std::mem::forget(unreached);
         let (_, events) = async_channel::unbounded();
-        Roster::new(Set::replay(engine, events))
+        Set::replay(engine, events)
+    }
+
+    /// Adds a machine reached by `ssh`, which a replayed set runs and does not save.
+    pub(super) fn add_ssh(set: &mut Set) -> MachineId {
+        let target = Target::parse("ana@box").unwrap();
+        match set.add("box", Route::Ssh { target }) {
+            Ok(id) | Err(NotAdded::Unsaved(id)) => id,
+            Err(refused) => panic!("{refused:?}"),
+        }
+    }
+
+    fn typed<T: serde::de::DeserializeOwned>(value: Value) -> T {
+        serde_json::from_value(value).unwrap()
+    }
+
+    /// A window that has this computer and a machine reached by `ssh`, with the latter in view
+    /// when `remote`. The machine in view lists one workspace, at a folder that is not on this
+    /// computer, with the terminal pane `t`.
+    pub(crate) fn window(cx: &mut gpui::TestAppContext, remote: bool) -> gpui::Entity<Workbench> {
+        use gpui::AppContext;
+        let mut set = replayed();
+        let ssh = add_ssh(&mut set);
+        let workbench = cx.new(|cx| {
+            let mut workbench = Workbench::new(set, cx);
+            // GPUI's test scheduler fails when an engine's own thread wakes a task of the window.
+            workbench.machines.listeners.clear();
+            workbench
+        });
+        let snapshot = Snapshot {
+            workspaces: vec![typed(json!({
+                "workspaceId": "w", "name": "w", "path": "/not-here/work", "layout": {}
+            }))],
+            panes: vec![typed(json!({
+                "paneId": "t", "workspaceId": "w", "name": "t", "cwd": "/not-here/work",
+                "mode": "terminal", "state": "idle", "source": "none", "confidence": 0.0,
+                "phrase": "", "generation": 1, "cols": 80, "rows": 24, "record": false
+            }))],
+            ..Snapshot::default()
+        };
+        let in_view = if remote { ssh } else { MachineId::local() };
+        workbench.update(cx, |this, cx| {
+            switch(this, &in_view, cx);
+            this.apply(vec![Event::Connected(snapshot)], cx);
+        });
+        workbench
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use soyeht_client::machines::Status;
+
+    fn alone() -> Roster {
+        Roster::new(testing::replayed())
     }
 
     #[test]
@@ -432,16 +494,7 @@ mod tests {
     #[test]
     fn what_belongs_to_this_computer_goes_to_its_engine_whichever_machine_is_in_view() {
         let mut roster = alone();
-        let target = Target::parse("ana@box").unwrap();
-        // A replayed set keeps nothing on disk, so the machine runs and is answered as unsaved.
-        let added = roster
-            .set
-            .add("box", soyeht_client::machines::Route::Ssh { target });
-        let id = match added {
-            Ok(id) | Err(NotAdded::Unsaved(id)) => id,
-            Err(refused) => panic!("{refused:?}"),
-        };
-        roster.current = id;
+        roster.current = testing::add_ssh(&mut roster.set);
         let (in_view, local) = (roster.engine().unwrap(), roster.local_engine().unwrap());
         assert!(!std::ptr::eq(in_view, local));
         assert!(!roster.in_view_is_local());
