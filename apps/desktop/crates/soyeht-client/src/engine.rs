@@ -16,7 +16,6 @@ pub use self::wire::Wire;
 use crate::{
     Error, Result,
     autostart::Autostart,
-    avatar_package::Kept,
     avatar_settings, catalogue,
     commands::{self, Command, INPUT_CHUNK_BYTES},
     device::Credential,
