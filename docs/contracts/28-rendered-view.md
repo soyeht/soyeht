@@ -104,7 +104,15 @@ engine looks for nothing.
 | Antigravity | `registry.antigravity-acp` | `~/.gemini/antigravity/brain/<conversation>/.system_generated/logs/transcript.jsonl` | the conversation id | next |
 | Cursor Agent | `registry.cursor` | a line file per chat in the harness's own folder of the working directory | the chat id | next |
 | Gemini CLI | `registry.gemini` | `~/.gemini/tmp/<project>/chats/session-*.jsonl` | the session id | next |
-| OpenCode | `registry.opencode` | the server's API and its database, not a line file | the server's session id | next (the reader gets a second kind of source) |
+| OpenCode | `registry.opencode` | the server's API and its database, not a line file | the server's session id | reader done, binding next: a listing of the newest messages read through the harness's own program (`opencode api`), not a file |
+
+A harness read through its own program (OpenCode) has a caution for the binding that follows.
+`opencode api` talks to the person's background service and starts it when it is not running, so
+the engine must stop following the moment the pane's harness process is gone (a view no client
+reads, or a pane whose harness has ended, must not keep the service alive or start it again), and
+it must run the absolute path of the program it launched in the pane, never a name looked up on
+the `PATH`. A server that answers `404` has no such session yet (the view is `pending`), and one
+that answers `429` or `5xx` (it is starting) is asked again at the next tick.
 
 The ids are the harness registry's own. A harness that is added
 follows `engine/soyeht-transcript/src/harness/mod.rs`: one file, one line in the list, fixtures.
