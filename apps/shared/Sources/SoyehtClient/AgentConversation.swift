@@ -179,6 +179,9 @@ extension AgentConversationView where HarnessControl == EmptyView {
     self.style = style
     self.onExplicitRemoteAction = onExplicitRemoteAction
     self.harnessControl = harnessControl()
+    _pin = State(
+      initialValue: AgentTranscriptPin(
+        following: (client.agentPanes[paneId]?.scroll.place ?? .bottom) == .bottom))
   }
 
   private var pane: Pane? { client.pane(paneId) }

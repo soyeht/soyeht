@@ -289,3 +289,14 @@ private struct Scroller {
   #expect(!ScrollPhase.idle.isPerson)
   #expect(!ScrollPhase.animating.isPerson)
 }
+
+@Test func aTranscriptOpenedWhereThePersonLeftItHigherUpIsNotTakenToItsEnd() {
+  var view = Scroller(content: 2000, offset: 600)
+  view.pin = AgentTranscriptPin(following: false)
+  // The restoration scrolls to the row the person left, and the rows measured on the way change
+  // the content.
+  view.report(content: 2040)
+  view.report(content: 2100, offset: 650)
+  #expect(view.followed == 0)
+  #expect(!view.showsTheLastLine)
+}

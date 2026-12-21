@@ -38,7 +38,12 @@ struct AgentTranscriptPin: Equatable, Sendable {
   /// How far from the end still shows the whole last line: the scroll to the bottom leaves none.
   static let settledDistance: CGFloat = 1
 
-  private(set) var isPinned = true
+  private(set) var isPinned: Bool
+
+  /// A transcript follows its newest line when it is opened, unless it is opened where the person
+  /// left it higher up (`AgentTranscriptScroll.place`): the restoration scrolls to that row, and a
+  /// pinned transcript would take it back to the end.
+  init(following: Bool = true) { isPinned = following }
 
   /// Pins the transcript again: the person sent a message, or the conversation was replaced.
   mutating func repin() { isPinned = true }
