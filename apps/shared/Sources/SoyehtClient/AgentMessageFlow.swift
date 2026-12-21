@@ -90,13 +90,17 @@ public final class AgentMessageFlowStore {
   private var sequence: UInt64 = 0
   private let hold: Duration
   private let now: () -> Date
+  private let sleep: @MainActor (Duration) async throws -> Void
 
+  /// `sleep` is how a chip waits out its hold; a test passes one it releases itself.
   public init(
     hold: Duration = .seconds(ClientPolicy.messageFlowSeconds),
-    now: @escaping () -> Date = Date.init
+    now: @escaping () -> Date = Date.init,
+    sleep: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
   ) {
     self.hold = hold
     self.now = now
+    self.sleep = sleep
   }
 
   /// The flow the pane's header shows now; reading it follows this pane alone.
@@ -130,9 +134,10 @@ public final class AgentMessageFlowStore {
     let cell = cell(paneId)
     cell.flow = flow
     let hold = hold
+    let sleep = sleep
     Task { @MainActor [weak cell] in
       do {
-        try await Task.sleep(for: hold)
+        try await sleep(hold)
       } catch {
         return  // Cancelled with the app: nothing is left to hide.
       }
