@@ -16,7 +16,7 @@ use soyeht_protocol::{
         MOVE_CANCELLED, MOVE_FORCED, MOVE_NOTHING_LOST, MOVE_PAUSED_CANCELLING,
         MOVE_PAUSED_CANCELLING_HERE, MOVE_PAUSED_CANNOT_FINISH, MOVE_PAUSED_COMMITTING,
         MOVE_PAUSED_COPYING, MOVE_PAUSED_NOWHERE, MOVE_REFUSAL_LEASE_RUNNING, MOVE_REFUSAL_OTHER,
-        MOVE_UNREACHABLE, MOVE_WAITING_SOURCE, MOVE_WAITING_TARGET,
+        MOVE_TRUST_NOTICE, MOVE_UNREACHABLE, MOVE_WAITING_SOURCE, MOVE_WAITING_TARGET,
     },
 };
 
@@ -73,8 +73,13 @@ impl Action {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Ended {
     Moved(Box<Arrival>),
-    /// An engine refused before anything left the computer.
-    Refused(Vec<String>),
+    /// An engine refused before anything left the computer. `turn_running` says the one refusal
+    /// the sheet can lift is among them: the agent's turn runs, and "Stop the turn and move" is
+    /// the person's way on.
+    Refused {
+        lines: Vec<String>,
+        turn_running: bool,
+    },
     /// The session is where it was; `lines` say what happened.
     Stopped {
         lines: Vec<String>,
@@ -121,7 +126,6 @@ pub struct Sheet {
     pub chosen: Option<usize>,
     pub project: Option<usize>,
     pub confirm_same_repository: bool,
-    pub trust_worktree: bool,
     pub stop_turn: bool,
     pub continue_work: bool,
     /// The move the last run began, as the carrier reported it.
@@ -146,12 +150,27 @@ impl Sheet {
             chosen: None,
             project: None,
             confirm_same_repository: false,
-            trust_worktree: false,
             stop_turn: false,
             move_id: None,
             continue_work: false,
             stage: Stage::Choosing,
         }
+    }
+
+    /// The sheet over a move that is open (the banner of section 10.5 finishes it): it is already
+    /// on the computer that holds the other end, and shows the progress of the call that follows.
+    pub fn over_open_move(
+        pane_id: &str,
+        harness: &str,
+        computers: &[(String, String)],
+        chosen: usize,
+        move_id: &str,
+    ) -> Self {
+        let mut sheet = Self::new(pane_id, harness, computers);
+        sheet.chosen = Some(chosen).filter(|index| *index < sheet.candidates.len());
+        sheet.move_id = Some(move_id.to_owned());
+        sheet.begin();
+        sheet
     }
 
     pub fn candidate(&self) -> Option<&Candidate> {
@@ -219,6 +238,16 @@ impl Sheet {
             .is_some_and(|checked| checked.summary.turn_running)
     }
 
+    /// What the sheet says before "Move": the copy is trusted on the computer like the folder it
+    /// comes from (contract 26, section 7.1). `trustWorktree` is sent only with this said.
+    pub fn trust_notice(&self) -> Option<String> {
+        self.project?;
+        Some(words::fill(
+            MOVE_TRUST_NOTICE,
+            &[("machine", self.names_of_chosen())],
+        ))
+    }
+
     /// Whether "Move" does something.
     pub fn can_move(&self) -> bool {
         self.stage == Stage::Choosing
@@ -229,9 +258,26 @@ impl Sheet {
 
     /// What the person chose, for the carrier; none until "Move" does something.
     pub fn choice(&self) -> Option<(usize, Choice)> {
-        if !self.can_move() {
-            return None;
-        }
+        self.can_move().then(|| self.made()).flatten()
+    }
+
+    /// What the person chose for a move that has begun, with the move and the decision of a button
+    /// of its last page (Try again, Finish, Cancel the move, Release it here anyway). A sheet that
+    /// is not over the move it finishes (the banner of section 10.5) has no project chosen: the
+    /// carrier takes the states of the engines and asks the project of nobody.
+    pub fn deciding(&self, action: Action) -> Option<(usize, String, Choice, Decision)> {
+        let index = self.chosen?;
+        let choice = self.made().map_or_else(
+            || Choice {
+                pane_id: self.pane_id.clone(),
+                ..Choice::default()
+            },
+            |(_, choice)| choice,
+        );
+        Some((index, self.move_id.clone()?, choice, action.decision()))
+    }
+
+    fn made(&self) -> Option<(usize, Choice)> {
         let project = self.projects().into_iter().nth(self.project?)?;
         Some((
             self.chosen?,
@@ -239,11 +285,41 @@ impl Sheet {
                 pane_id: self.pane_id.clone(),
                 workspace_id: project.workspace.workspace_id,
                 confirm_same_repository: self.confirm_same_repository,
-                trust_worktree: self.trust_worktree,
+                // The sheet says it (`trust_notice`) wherever a move can begin, so the answer is
+                // the person's when they press "Move" (contract 26, section 7.1).
+                trust_worktree: self.trust_notice().is_some(),
                 stop_turn: self.stop_turn,
                 continue_work: self.continue_work,
             },
         ))
+    }
+
+    /// "Try again" after an end that left the session where it was: the first page again, over
+    /// the same computers, which are asked afresh (what they said is not what they say now). What
+    /// the person chose about the turn and the work after the move stays.
+    pub fn try_again(&mut self) {
+        for candidate in &mut self.candidates {
+            candidate.readiness = Readiness::Checking;
+        }
+        self.chosen = None;
+        self.project = None;
+        self.confirm_same_repository = false;
+        self.move_id = None;
+        self.stage = Stage::Choosing;
+    }
+
+    /// "Stop the turn and move" on the page of a refusal because the turn runs: the sheet is the
+    /// first page again with the switch on, and the choice it makes is what "Move" would run.
+    pub fn stop_and_move(&mut self) -> Option<(usize, Choice)> {
+        let Stage::Ended(Ended::Refused {
+            turn_running: true, ..
+        }) = &self.stage
+        else {
+            return None;
+        };
+        self.stage = Stage::Choosing;
+        self.stop_turn = true;
+        self.choice()
     }
 
     /// The sheet's page changes to the progress: the person pressed "Move".
@@ -337,7 +413,13 @@ impl Sheet {
         let names = self.names(index);
         match outcome {
             Outcome::Moved(arrival) => Ended::Moved(arrival),
-            Outcome::Refused(refused) => Ended::Refused(self.lines(index, &refused.findings)),
+            Outcome::Refused(refused) => Ended::Refused {
+                turn_running: refused
+                    .findings
+                    .iter()
+                    .any(|finding| finding.reason == MoveRefusal::TurnRunning),
+                lines: self.lines(index, &refused.findings),
+            },
             Outcome::Stopped { cause, try_again } => Ended::Stopped {
                 lines: stopped_lines(&cause, names),
                 try_again,

@@ -144,6 +144,7 @@ extension EngineClient: TerminalStreamControl {
     connected = true
     connectionText = ActiveProfile.values.connectedText
     resumeRenderedViews()
+    paneSizes.resume()
     if selectedPaneId == nil { selectedPaneId = panes.first?.paneId }
     guard followsEveryTerminal else {
       // A paired device follows its selected terminal and the terminals its views show.
@@ -293,12 +294,19 @@ extension EngineClient: TerminalStreamControl {
     input(data, paneId: pane)
   }
   func input(_ data: Data, paneId pane: String) {
-    guard connected, selectedPaneId == pane,
-      panes.contains(where: { $0.paneId == pane && $0.mode == .terminal }), !data.isEmpty
-    else { return }
-    if !terminalInput.enqueue(data, paneId: pane) {
-      problem = "Input is too large. Wait for the keyboard queue to empty."
-    }
+    guard selectedPaneId == pane else { return }
+    type(data, into: pane)
+  }
+  /// Queues `data` for a terminal pane's `pane.input`, the one way anything is typed into it.
+  /// False when nothing was queued: no connection, no such terminal, or too much waiting.
+  @discardableResult
+  func type(_ data: Data, into pane: String) -> Bool {
+    guard connected, panes.contains(where: { $0.paneId == pane && $0.mode == .terminal }),
+      !data.isEmpty
+    else { return false }
+    let queued = terminalInput.enqueue(data, paneId: pane)
+    if !queued { problem = "Input is too large. Wait for the keyboard queue to empty." }
+    return queued
   }
   public func resize(cols: Int, rows: Int) {
     guard let pane = selectedPaneId else { return }
@@ -326,5 +334,34 @@ extension EngineClient: TerminalStreamControl {
         resizeGenerations.removeValue(forKey: pane)
       }
     }
+  }
+}
+
+/// The paired device's size of a pane (contract 28, section 6).
+extension EngineClient: PaneSizeControl {
+  var canClaimPaneSizes: Bool { connected && pairedDevice }
+
+  func claimPaneSize(_ paneId: String, _ grid: TerminalGrid) async throws {
+    _ = try await mutation(
+      .paneSizeClaim,
+      PaneSizeClaimParams(
+        paneId: paneId, cols: UInt32(grid.cols), rows: UInt32(grid.rows),
+        idempotencyKey: UUID().uuidString))
+  }
+
+  func releasePaneSize(_ paneId: String) async throws {
+    _ = try await mutation(
+      .paneSizeRelease,
+      PaneSizeReleaseParams(paneId: paneId, idempotencyKey: UUID().uuidString))
+  }
+
+  func paneSizeHeldElsewhere(_ paneId: String) -> Bool {
+    guard let holder = pane(paneId)?.sizedBy else { return false }
+    return holder.deviceId != connectionActor?.deviceId
+  }
+
+  func paneSizeHeldHere(_ paneId: String) -> Bool {
+    guard let holder = pane(paneId)?.sizedBy else { return false }
+    return holder.deviceId == connectionActor?.deviceId
   }
 }

@@ -44,6 +44,8 @@ impl Drop for Scratch {
 pub(super) struct Scene {
     pub name: String,
     pub features: bool,
+    /// The recorded state is the one with moves in it: a chip, a record, an arrival and the banner.
+    pub moves: bool,
     pub workspace: &'static str,
     pub open: Option<&'static str>,
     /// The workspace's panes stacked in a column, as many as it holds up to this number.
@@ -61,6 +63,7 @@ impl Scene {
         Scene {
             name: name.into(),
             features,
+            moves: false,
             workspace,
             open: None,
             stacked: None,
@@ -68,6 +71,11 @@ impl Scene {
             prepare: None,
             bodies: 0,
         }
+    }
+
+    fn with_moves(mut self) -> Scene {
+        self.moves = true;
+        self
     }
 
     fn opened(mut self, open: &'static str) -> Scene {
@@ -99,8 +107,10 @@ impl Scene {
     }
 }
 
-fn recorded(features: bool) -> Value {
-    let text = if features {
+fn recorded(features: bool, moves: bool) -> Value {
+    let text = if moves {
+        include_str!("../../examples/design_audit_move.json")
+    } else if features {
         include_str!("../../examples/design_audit_features.json")
     } else {
         include_str!("../../examples/design_audit.json")
@@ -246,6 +256,25 @@ pub(super) fn all() -> Vec<Scene> {
         scenes.push(Scene::new(format!("open {open}"), true, "ws-tasks").opened(open));
         scenes.push(Scene::new(format!("open {open} on the agents"), false, "ws-ci").opened(open));
     }
+    // The moves: the cards of a pane that moved or arrived, and the banner of a move that did not
+    // finish, over the two workspaces that hold them; and every page of the sheet.
+    for workspace in ["ws-ci", "ws-mix"] {
+        scenes.push(Scene::new(format!("moves in {workspace}"), false, workspace).with_moves());
+    }
+    for open in [
+        "move:checking",
+        "move:ready",
+        "move:moving",
+        "move:stopped",
+        "move:paused",
+        "move:done",
+    ] {
+        scenes.push(
+            Scene::new(format!("open {open}"), false, "ws-ci")
+                .with_moves()
+                .opened(open),
+        );
+    }
     scenes.push(
         Scene::new("avatar of the workspace", false, "ws-ci").prepared(|wb, scratch, cx| {
             // The lists of hearing and voice, as a device with nothing installed offers them: made
@@ -297,7 +326,7 @@ pub(super) fn all() -> Vec<Scene> {
 
 /// Renders `scene` at `size` and returns the frame it settles on.
 pub(super) fn render(scene: &Scene, size: (f32, f32)) -> Result<Frame, String> {
-    let mut fixture = recorded(scene.features);
+    let mut fixture = recorded(scene.features, scene.moves);
     fixture["focus"] = json!({"workspaceId": scene.workspace});
     if scene.undecided_trust {
         fixture["trust"] = json!([{"workspaceId": scene.workspace, "trust": "undecided"}]);
@@ -351,4 +380,11 @@ fn stack(fixture: &mut Value, workspace: &str, count: usize) {
             "tree": {"axis": "vertical", "children": panes}
         });
     }
+}
+
+/// The window on the recorded state with moves, at `size`, the way a scene opens it.
+pub(super) fn moves_window(size: (f32, f32)) -> Result<super::Render, String> {
+    let fixture = recorded(false, true);
+    let replay = fixture::replay(&fixture, ThemeName::DEFAULT, Some(size), None)?;
+    super::Render::open(replay.into_setup(), size)
 }
