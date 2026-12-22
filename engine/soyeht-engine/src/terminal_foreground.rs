@@ -8,9 +8,9 @@
 //!
 //! **When a pane is read.** Never on a period, for every live terminal. A pane is read on demand
 //! (`agent.list` reads them all unless the last read is younger than [`FRESH_MS`]) and, while an
-//! app watches, when the pane has printed since its last read, which a change of the foreground
-//! program always does; those reads are coalesced on a slow tick ([`INTERVAL_MS`]). An idle shell
-//! costs nothing.
+//! app watches or the computer is kept awake only while an agent works, when the pane has printed
+//! since its last read, which a change of the foreground program always does; those reads are
+//! coalesced on a slow tick ([`INTERVAL_MS`]). An idle shell costs nothing.
 //!
 //! Nothing here holds the Core lock across the supervisor (ADR 0079). A scan is a background job
 //! that asks the supervisor and matches what it answers; its result is applied under the lock.
@@ -206,12 +206,14 @@ impl Core {
         }
     }
 
-    /// Whether an app subscribed to events watches the panes.
+    /// Whether the panes are read as they print: an app subscribed to events watches them, or
+    /// the computer is kept awake only while an agent works (contract 27) and a harness in a
+    /// terminal would make a difference, which has to be known with every window closed.
     fn watched(&self) -> bool {
-        self.clients.values().any(|client| client.events)
+        self.host.power.scans_terminals() || self.clients.values().any(|client| client.events)
     }
 
-    /// The tick's scan: when an app watches and panes printed since they were read, reads those
+    /// The tick's scan: when the panes are watched and panes printed since they were read, reads those
     /// panes, at most once per [`INTERVAL_MS`].
     pub(crate) fn advance_foreground(&mut self) -> Result<()> {
         let now = self.now_ms();
@@ -255,7 +257,7 @@ impl Core {
         )
     }
 
-    /// When the tick must run for the scan: while an app watches and a pane printed.
+    /// When the tick must run for the scan: while the panes are watched and a pane printed.
     pub(crate) fn foreground_due(&self, next: &mut Next, now: i64) {
         // Not while a scan is in flight: its deadline is past, and the tick would spin until the
         // supervisor answers. The tick runs when the answer is applied.

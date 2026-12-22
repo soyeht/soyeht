@@ -192,9 +192,7 @@ impl Core {
             .store
             .agent_open_requests(pane)
             .map_err(errors::storage)?;
-        let queued_work = !agent.state.queue.is_empty()
-            && (!agent.state.queue_paused || agent.state.move_prompt_waits());
-        if (queued_work && open.is_empty())
+        if (agent.state.queued_work() && open.is_empty())
             || open
                 .iter()
                 .any(|r| r.method.starts_with("fs/") || r.method.starts_with("terminal/"))

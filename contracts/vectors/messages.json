@@ -2729,6 +2729,40 @@
     }
   },
   {
+    "name": "PowerStatus:idle",
+    "type": "PowerStatus",
+    "value": {
+      "keepAwake": true,
+      "state": "paused",
+      "pausedReason": "no_agent_working",
+      "lidCovered": false
+    }
+  },
+  {
+    "name": "PowerStatus:kept with no agent working",
+    "type": "PowerStatus",
+    "value": {
+      "keepAwake": true,
+      "state": "held",
+      "releaseAt": "2026-01-01T00:02:00.000Z",
+      "lidCovered": true
+    }
+  },
+  {
+    "name": "request:settings.set power.keepAwakeOnlyWhileAgentsWork",
+    "type": "RequestEnvelope",
+    "value": {
+      "jsonrpc": "2.0",
+      "id": "request-1",
+      "method": "settings.set",
+      "params": {
+        "key": "power.keepAwakeOnlyWhileAgentsWork",
+        "value": true,
+        "idempotencyKey": "request-1"
+      }
+    }
+  },
+  {
     "name": "request:power.status",
     "type": "RequestEnvelope",
     "value": {
@@ -2753,6 +2787,7 @@
   },
   {"name": "PowerStatusParams", "type": "PowerStatusParams", "value": {}},
   {"name": "PowerState", "type": "PowerState", "value": "held"},
+  {"name": "PowerState:needs_approval", "type": "PowerState", "value": "needs_approval"},
   {"name": "PowerPauseReason", "type": "PowerPauseReason", "value": "battery_floor"},
   {
     "name": "PowerStatus:paused",
@@ -2763,6 +2798,15 @@
       "pausedReason": "battery_floor",
       "lidCovered": false,
       "batteryPercent": 20
+    }
+  },
+  {
+    "name": "PowerStatus:needs_approval",
+    "type": "PowerStatus",
+    "value": {
+      "keepAwake": true,
+      "state": "needs_approval",
+      "lidCovered": false
     }
   },
   {

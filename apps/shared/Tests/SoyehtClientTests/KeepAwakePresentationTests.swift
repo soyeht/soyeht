@@ -181,3 +181,14 @@ private func presentation(
   #expect(held.symbol != off.symbol)
   #expect(Set([held.symbol, off.symbol, paused.symbol, failed.symbol]).count == 4)
 }
+
+@Test func theEnginesNeedsApprovalStateAsksForTheApprovalWhateverTheMacSays() {
+  let shown = presentation(status(.needs_approval))
+
+  #expect(shown.mode == .needsApproval && shown.isOn && shown.isAsked)
+  #expect(shown.tone == .warning)
+  #expect(shown.approval?.text == ClientPolicy.keepAwakeNeedsApproval)
+  #expect(shown.approval?.buttonTitle == ClientPolicy.keepAwakeApprove)
+  #expect(shown.lidNote == nil)
+  #expect(presentation(status(.needs_approval), connected: false).mode == .unavailable)
+}

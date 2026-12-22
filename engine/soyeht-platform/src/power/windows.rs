@@ -218,7 +218,7 @@ mod tests {
             &crate::testing::scratch_dir("power-hold"),
         )
         .unwrap();
-        assert_eq!(hold.lid_covered(), before.is_some());
+        assert_eq!(hold.lid() == super::super::Lid::Covered, before.is_some());
         if before.is_some() {
             assert_eq!(sides(&mut plan), Some((DO_NOTHING, DO_NOTHING)));
         }

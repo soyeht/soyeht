@@ -25,6 +25,10 @@ struct SoyehtMacApp: App {
     let host = MacWebHost()
     let client = EngineClient(webHost: host)
     host.bind(client)
+    // The only registration of the power helper that touches the system. It registers after the
+    // person turns keep-awake on at this Mac and the engine says the lid needs it, or when the
+    // person clicks the approval button; never at launch.
+    client.power.helper = .forTheApp()
     webHost = host
     _client = State(initialValue: client)
     MacTheme.registerFonts()

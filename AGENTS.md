@@ -38,6 +38,9 @@ Each layer depends only on the layers listed above it.
    (`apps/desktop/crates/soyeht-client/src/update.rs`) still makes its own `curl` call, which finds
    `curl` on the search path: the exception, until its follow-up (`docs/platforms.md`).
    `Secret`, a value that never prints, is `soyeht_platform::secret::Secret`.
+   `engine/soyeht-powerd`, the Mac's power helper (a root launchd daemon that sets the
+   sleep-disabled flag while the engine holds a connection, ADR 0193), sits at the same level and
+   depends on nothing but `soyeht-platform`, whose `power::helper` holds the words both sides speak.
 3. Engine building blocks, each depending only on `soyeht-protocol` and
    `soyeht-platform`, and on `soyeht-process` where they run a command:
    - `soyeht-ptyd`: the process supervisor that holds pseudoterminals.

@@ -598,14 +598,15 @@ export interface PowerStatusParams {
 
 }
 
-export type PowerState = "off" | "held" | "paused" | "unsupported" | "failed" | (string & {});
+export type PowerState = "off" | "held" | "paused" | "unsupported" | "failed" | "needs_approval" | (string & {});
 
-export type PowerPauseReason = "battery_floor" | "battery_only" | (string & {});
+export type PowerPauseReason = "battery_floor" | "battery_only" | "no_agent_working" | (string & {});
 
 export interface PowerStatus {
   "keepAwake": boolean;
   "state": PowerState;
   "pausedReason"?: PowerPauseReason;
+  "releaseAt"?: string;
   "lidCovered": boolean;
   "batteryPercent"?: number;
 }

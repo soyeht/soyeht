@@ -1,9 +1,10 @@
 //! Keeping the computer awake while agents work (ADR 0193, contract 27).
 //!
-//! The person's request is the setting `power.keepAwake`; the floor under which a battery is not
-//! drained is `power.batteryFloorPercent`. The engine, which outlives the window and runs the
-//! agents, holds the system's lock and tells every client what it did (`power.status`, and
-//! `power.changed` when it changes).
+//! The person's request is the setting `power.keepAwake`, narrowed to the time an agent works by
+//! `power.keepAwakeOnlyWhileAgentsWork` (`work`); the floor under which a battery is not drained is
+//! `power.batteryFloorPercent`. The engine, which outlives the window and runs the agents, holds
+//! the system's lock and tells every client what it did (`power.status`, and `power.changed` when
+//! it changes).
 //!
 //! The lock is the system's own call and can block, so nothing here makes it under the Core lock
 //! (ADR 0079):
@@ -27,6 +28,9 @@
 
 mod policy;
 mod port;
+mod work;
+
+pub(crate) use work::{note_output, note_work, observe};
 
 use crate::{
     core::Core,
@@ -38,14 +42,19 @@ use crate::{
     settings,
     streak::Streak,
 };
-use policy::Want;
+use policy::{Agents, Want, Wish};
 use serde_json::{Value, json};
 use soyeht_platform::{
     log::{self, Failure as _},
-    power::{self, Source},
+    power::{self, Lid, Source, helper},
 };
-use soyeht_protocol::{PowerState, PowerStatus, event, setting};
+use soyeht_protocol::{
+    PowerState, PowerStatus, event,
+    profile::{self, Profile},
+    setting,
+};
 use std::{
+    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -55,7 +64,7 @@ use std::{
 use tokio::sync::Notify;
 
 pub(crate) use port::SystemAwake;
-pub use port::{Applied, AwakePort};
+pub use port::{Applied, AwakePort, Helper};
 
 /// How often the power source is read again.
 const POLL: Duration = Duration::from_secs(60);
@@ -69,29 +78,48 @@ const RELEASE_WAIT: Duration = Duration::from_secs(5);
 pub(crate) struct State {
     port: SharedPort<dyn AwakePort>,
     status: PowerStatus,
+    /// What is known of the agents' work.
+    work: work::Work,
     /// The number of the newest pass; a pass with another number has been overtaken.
     newest: Arc<AtomicU64>,
     /// Set when the engine ends: no pass holds the lock after it.
     closed: Arc<AtomicBool>,
     /// Wakes the watch before its minute is over.
     wake: Arc<Notify>,
+    /// Where the Mac's power helper of this engine's profile listens.
+    helper_socket: PathBuf,
 }
 
 impl State {
-    pub(crate) fn new(port: Box<dyn AwakePort>) -> Self {
+    pub(crate) fn new(port: Box<dyn AwakePort>, grace: Option<Duration>) -> Self {
         Self {
             port: SharedPort::new(port),
+            work: work::Work::new(grace),
             newest: Arc::new(AtomicU64::new(0)),
             closed: Arc::new(AtomicBool::new(false)),
             wake: Arc::new(Notify::new()),
+            helper_socket: helper_socket(&profile::DEV),
             status: PowerStatus {
                 keep_awake: false,
                 state: PowerState::Off,
                 paused_reason: None,
+                release_at: None,
                 lid_covered: false,
                 battery_percent: None,
             },
         }
+    }
+}
+
+/// The socket of the power helper that goes with `profile`'s app.
+fn helper_socket(profile: &Profile) -> PathBuf {
+    helper::socket_path(profile.powerd_launchd_label)
+}
+
+impl State {
+    /// Looks for the power helper of `profile`, the one the app of that profile registers.
+    pub(crate) fn use_helper_of(&mut self, profile: &Profile) {
+        self.helper_socket = helper_socket(profile);
     }
 }
 
@@ -125,6 +153,7 @@ struct Turn {
     newest: Arc<AtomicU64>,
     closed: Arc<AtomicBool>,
     number: u64,
+    socket: PathBuf,
 }
 
 impl Turn {
@@ -135,6 +164,7 @@ impl Turn {
             newest: Arc::clone(&state.newest),
             closed: Arc::clone(&state.closed),
             number: state.issue(),
+            socket: state.helper_socket.clone(),
         }
     }
 }
@@ -142,7 +172,7 @@ impl Turn {
 /// What a pass off the lock found and did.
 struct Pass {
     number: u64,
-    wish: bool,
+    wish: Wish,
     want: Want,
     source: Source,
     applied: std::result::Result<Applied, power::Error>,
@@ -151,14 +181,22 @@ struct Pass {
 /// Looks at the power source, decides, and asks the system, when no newer pass has been issued by
 /// the time this one has the port. It runs off the Core lock. Nothing asks for the power source
 /// when the lock is not wanted, which is what keeps this cheap to make every minute.
-fn pass(turn: &Turn, wish: bool, floor: i64) -> Result<Option<Pass>> {
+fn pass(turn: &Turn, wish: Wish, floor: i64) -> Result<Option<Pass>> {
     turn.port.with(|port| {
         if turn.closed.load(Ordering::SeqCst) || turn.newest.load(Ordering::SeqCst) != turn.number {
             return Ok(None);
         }
-        let source = if wish { port.source() } else { Source::MAINS };
+        let source = if wish.keep_awake {
+            port.source()
+        } else {
+            Source::MAINS
+        };
         let want = policy::decide(wish, floor, source);
-        let applied = port.apply(want == Want::Hold);
+        let helper = Helper {
+            socket: &turn.socket,
+            floor_percent: u8::try_from(floor).unwrap_or(100),
+        };
+        let applied = port.apply(want == Want::Hold, helper);
         Ok(Some(Pass {
             number: turn.number,
             wish,
@@ -172,16 +210,31 @@ fn pass(turn: &Turn, wish: bool, floor: i64) -> Result<Option<Pass>> {
 /// What a pass leaves as the state, in the protocol's words.
 fn status_after(pass: &Pass) -> PowerStatus {
     let (state, paused_reason, lid_covered) = match (&pass.applied, pass.want.clone()) {
-        (Ok(applied), Want::Hold) if applied.held => (PowerState::Held, None, applied.lid_covered),
+        (Ok(applied), Want::Hold) if applied.held => match applied.lid {
+            Lid::Covered => (PowerState::Held, None, true),
+            Lid::Uncovered => (PowerState::Held, None, false),
+            Lid::NeedsApproval => (PowerState::NeedsApproval, None, false),
+        },
         (Ok(_), Want::Pause(reason)) => (PowerState::Paused, Some(reason), false),
         (Ok(_), _) => (PowerState::Off, None, false),
         (Err(power::Error::Unsupported), _) => (PowerState::Unsupported, None, false),
         (Err(_), _) => (PowerState::Failed, None, false),
     };
+    // Held with no agent at work: the clients are told when it is let go.
+    let release_at = match pass.wish.agents {
+        Agents::Lingering { until_ms }
+            if pass.wish.only_while_working
+                && matches!(state, PowerState::Held | PowerState::NeedsApproval) =>
+        {
+            Some(model::timestamp_of(until_ms))
+        }
+        _ => None,
+    };
     PowerStatus {
-        keep_awake: pass.wish,
+        keep_awake: pass.wish.keep_awake,
         state,
         paused_reason,
+        release_at,
         lid_covered,
         battery_percent: pass
             .source
@@ -205,7 +258,10 @@ enum Recorded {
 /// overtaken is dropped. A failure is returned, not logged: whoever called knows whether it can
 /// repeat.
 fn record(core: &mut Core, pass: &Pass) -> Result<Recorded> {
-    if !core.host.power.is_newest(pass.number) || pass.wish != wish(core)? {
+    if !core.host.power.is_newest(pass.number)
+        || pass.wish.keep_awake != setting_is_on(core, setting::POWER_KEEP_AWAKE)?
+        || pass.wish.only_while_working != only_while_working(core)?
+    {
         return Ok(Recorded::Dropped);
     }
     let status = status_after(pass);
@@ -224,11 +280,31 @@ fn record(core: &mut Core, pass: &Pass) -> Result<Recorded> {
     Ok(failure.map_or(Recorded::Done, Recorded::Failed))
 }
 
-/// What the person asked for.
-fn wish(core: &Core) -> Result<bool> {
-    Ok(settings::read(&core.store, setting::POWER_KEEP_AWAKE)?
-        .as_bool()
-        .unwrap_or(false))
+fn setting_is_on(core: &Core, key: &str) -> Result<bool> {
+    Ok(settings::read(&core.store, key)?.as_bool().unwrap_or(false))
+}
+
+fn only_while_working(core: &Core) -> Result<bool> {
+    setting_is_on(core, setting::POWER_KEEP_AWAKE_ONLY_WHILE_AGENTS_WORK)
+}
+
+/// What is asked of the lock now: what the person asked for, and whether an agent is at work. It
+/// is remembered as what the pass about to be made was told.
+fn wish(core: &mut Core) -> Result<Wish> {
+    let keep_awake = setting_is_on(core, setting::POWER_KEEP_AWAKE)?;
+    let only_while_working = only_while_working(core)?;
+    core.host.power.work.followed = keep_awake && only_while_working;
+    let agents = if core.host.power.work.followed {
+        work::at_work(core)?
+    } else {
+        Agents::Idle
+    };
+    core.host.power.work.planned = agents;
+    Ok(Wish {
+        keep_awake,
+        only_while_working,
+        agents,
+    })
 }
 
 fn floor(core: &Core) -> Result<i64> {
@@ -242,10 +318,10 @@ pub(crate) fn status(core: &Core) -> Result<Value> {
     model::to_value(&core.host.power.status)
 }
 
-/// `settings.set power.keepAwake`: the setting is stored under the Core lock when the request
-/// arrives, and only the system's lock is made or let go off it. So a pass that the watch makes
-/// from then on reads the new wish, and a request is never undone by a pass that read the old
-/// one.
+/// `settings.set` of `power.keepAwake` or `power.keepAwakeOnlyWhileAgentsWork` (`key`): the
+/// setting is stored under the Core lock when the request arrives, and only the system's lock is
+/// made or let go off it. So a pass that the watch makes from then on reads the new wish, and a
+/// request is never undone by a pass that read the old one.
 ///
 /// A request whose pass was overtaken, by a later one or by its own lateness, answers all the
 /// same: the setting is stored, and the watch is woken to bring the lock to it.
@@ -253,12 +329,12 @@ pub(crate) fn set(
     core: &mut Core,
     connection: &str,
     params: &Value,
+    key: &str,
     asked: bool,
 ) -> Result<Outcome> {
     let floor = floor(core)?;
-    let result =
-        core.store_setting(connection, params, setting::POWER_KEEP_AWAKE, &json!(asked))?;
-    // What the setting is now, not what this request said: a request that is replayed (the same
+    let result = core.store_setting(connection, params, key, &json!(asked))?;
+    // What the settings are now, not what this request said: a request that is replayed (the same
     // idempotency key) gets its first answer and stores nothing, so it must not bring back the
     // wish it had.
     let wish = self::wish(core)?;
@@ -299,10 +375,11 @@ pub(crate) fn set(
 }
 
 /// The pass the watch makes next, from the state under the Core lock.
-fn plan(core: &Core) -> Result<(Turn, bool, i64, Arc<Notify>)> {
+fn plan(core: &mut Core) -> Result<(Turn, Wish, i64, Arc<Notify>)> {
+    let wish = wish(core)?;
     Ok((
         Turn::issue(&core.host.power),
-        wish(core)?,
+        wish,
         floor(core)?,
         Arc::clone(&core.host.power.wake),
     ))
@@ -336,9 +413,15 @@ async fn round(core: &Shared, failures: &mut Streak) -> Round {
 }
 
 async fn reconcile(core: &Shared, failures: &mut Streak) -> Result<Round> {
-    let (turn, wish, floor, wake) = core_lock::with(core, "keep_awake", |core| plan(core)).await?;
+    let (turn, wish, floor, wake) = core_lock::with(core, "keep_awake", plan).await?;
     let closed = Arc::clone(&turn.closed);
     let found = tokio::task::spawn_blocking(move || pass(&turn, wish, floor)).await;
+    // Letting go for lack of work says nothing of whether the system would take the lock, so it
+    // does not end a streak of refusals: the next burst of work would log the same one again.
+    let idle = matches!(
+        &found,
+        Ok(Ok(Some(pass))) if pass.want.is_idle()
+    );
     let recorded = core_lock::with(core, "keep_awake", move |core| {
         Ok(match found {
             Ok(Ok(Some(found))) => record(core, &found).map_err(|error| error.failure_kind()),
@@ -356,7 +439,9 @@ async fn reconcile(core: &Shared, failures: &mut Streak) -> Result<Round> {
     let to_log = match recorded {
         Ok(Recorded::Dropped) => None,
         Ok(Recorded::Done) => {
-            failures.succeed();
+            if !idle {
+                failures.succeed();
+            }
             None
         }
         Ok(Recorded::Failed(kind)) | Err(kind) => failures.fail(&kind).then_some(kind),
@@ -406,20 +491,32 @@ pub(crate) async fn release(core: &Shared) {
 
 async fn release_within(core: &Shared, wait: Duration) {
     let released = tokio::time::timeout(wait, async {
-        let port = core_lock::with(core, "keep_awake", |core| {
+        let (port, socket) = core_lock::with(core, "keep_awake", |core| {
             core.host.power.closed.store(true, Ordering::SeqCst);
-            Ok(core.host.power.port.clone())
+            Ok((
+                core.host.power.port.clone(),
+                core.host.power.helper_socket.clone(),
+            ))
         })
         .await?;
-        tokio::task::spawn_blocking(move || port.with(|port| Ok(port.apply(false))))
-            .await
-            .map_err(|error| {
-                errors::internal(if error.is_panic() {
-                    "The release panicked"
-                } else {
-                    "The release was cancelled"
-                })
-            })?
+        tokio::task::spawn_blocking(move || {
+            port.with(|port| {
+                // Letting go asks nothing of the helper: its connection ends with the hold.
+                let helper = Helper {
+                    socket: &socket,
+                    floor_percent: 0,
+                };
+                Ok(port.apply(false, helper))
+            })
+        })
+        .await
+        .map_err(|error| {
+            errors::internal(if error.is_panic() {
+                "The release panicked"
+            } else {
+                "The release was cancelled"
+            })
+        })?
     })
     .await;
     let Ok(released) = released else {

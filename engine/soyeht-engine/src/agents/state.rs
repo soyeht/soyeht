@@ -576,6 +576,12 @@ impl State {
             .is_some_and(|prompt| super::continuation::is_move_prompt(&prompt.prompt_id))
     }
 
+    /// Whether a queued prompt is to run with nobody's word: the queue is not paused, or holds
+    /// the prompt of a move, which runs whatever the pause.
+    pub(crate) fn queued_work(&self) -> bool {
+        !self.queue.is_empty() && (!self.queue_paused || self.move_prompt_waits())
+    }
+
     /// The driver also checks open requests before taking a prompt. Human
     /// messages take priority; draft presence holds only automatic work.
     pub fn take_next(

@@ -22,17 +22,41 @@ FULL = {
 MACHO = b"\xcf\xfa\xed\xfe" + b"\0" * 28
 
 
+def write_daemon_plist(app):
+    """The launchd plist `apps/mac/powerd-plist.sh` writes, as the profile says it should be."""
+    label = package_mac.PROFILE["powerdLabel"]
+    folder = app / package_mac.DAEMONS_FOLDER
+    folder.mkdir(parents=True, exist_ok=True)
+    for old in folder.iterdir():
+        old.unlink()
+    (folder / f"{label}.plist").write_bytes(
+        plistlib.dumps(
+            {
+                "Label": label,
+                "BundleProgram": "Contents/MacOS/soyeht-powerd",
+                "ProgramArguments": [
+                    "soyeht-powerd", "--label", label,
+                    "--engine-identifier", package_mac.PROFILE["launchdLabels"]["engine"],
+                ],
+                "AssociatedBundleIdentifiers": [package_mac.APP_ID],
+            }
+        )
+    )
+
+
 def fake_app(root):
-    """A bundle with the shape of the built app: one main executable, four programs, one
-    framework with its own program, a resource that is not code and a link."""
+    """A bundle with the shape of the built app: one main executable, six programs, the
+    launchd plist of the power helper, one framework with its own program, a resource that is not
+    code and a link."""
     app = root / "Soyeht Next.app"
     macos = app / "Contents/MacOS"
     macos.mkdir(parents=True)
     (app / "Contents/Info.plist").write_bytes(
         plistlib.dumps({"CFBundleExecutable": "Soyeht Next", "CFBundleIdentifier": package_mac.APP_ID})
     )
-    for name in ("Soyeht Next", "soyeht-engine", "soyeht-ptyd", "soyeht", "soyeht-mcp", "soyeht-avatar-build"):
+    for name in ("Soyeht Next", "soyeht-engine", "soyeht-ptyd", "soyeht", "soyeht-mcp", "soyeht-avatar-build", "soyeht-powerd"):
         (macos / name).write_bytes(MACHO)
+    write_daemon_plist(app)
     framework = app / "Contents/Frameworks/Inner.framework/Versions/A"
     framework.mkdir(parents=True)
     (framework / "Inner").write_bytes(MACHO)

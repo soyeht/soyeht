@@ -19,7 +19,8 @@ public struct KeepAwakePresentation: Equatable, Sendable {
     case unsupported
     /// The system refused; the engine tries again within a minute.
     case failed
-    /// On, with the lid not covered until the person approves the helper.
+    /// On, with the lid not covered until the person approves the helper: the engine's state
+    /// `needs_approval`, or a held state while the Mac's registration already says it waits.
     case needsApproval
     /// Nothing to ask: not connected, or an engine that does not know the question.
     case unavailable
@@ -126,6 +127,7 @@ public struct KeepAwakePresentation: Equatable, Sendable {
     case .paused: return .paused
     case .unsupported: return .unsupported
     case .failed: return .failed
+    case .needs_approval: return .needsApproval
     // A state a later engine sends: connected, and the person may still change the switch.
     case .unknown: return .off
     }

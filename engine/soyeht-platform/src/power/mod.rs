@@ -13,7 +13,9 @@
 //!
 //! None of them needs administrator rights, and none changes a setting of the system. Closing the
 //! lid of a laptop is not stopped by the first two (the system documents that it still sleeps);
-//! [`Hold::lid_covered`] says whether the system that was asked also ignores the lid.
+//! [`Hold::lid`] says whether the system that was asked also ignores the lid. On a Mac the lid is
+//! covered by a root helper the person approves once, which [`Hold::cover_lid`] asks (see
+//! [`helper`]).
 //!
 //! [`source`] says whether the computer runs on a battery and how full it is, which the engine
 //! uses to let the computer sleep again when the battery is low.
@@ -24,6 +26,9 @@
 use crate::log::Failure;
 use std::path::Path;
 
+pub mod helper;
+#[cfg(target_os = "macos")]
+mod helper_client;
 #[cfg(any(windows, test))]
 mod lid;
 #[cfg(target_os = "linux")]
@@ -70,19 +75,68 @@ impl Failure for Error {
     }
 }
 
+/// Whether closing the lid is covered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lid {
+    /// The helper holds the flag.
+    Covered,
+    /// The helper is not holding: it is not there, it let go, or it refused.
+    Uncovered,
+    /// There is no helper to talk to on a computer that has a lid: the person has not approved
+    /// it yet (System Settings, General, Login Items).
+    NeedsApproval,
+}
+
 /// The computer is kept awake for as long as this value lives.
 #[derive(Debug)]
 pub struct Hold {
     // Released on drop.
     _system: system::Hold,
     lid_covered: bool,
+    /// The connection to the Mac's power helper, once [`Hold::cover_lid`] made it.
+    #[cfg(target_os = "macos")]
+    helper: Option<helper_client::Helper>,
 }
 
 impl Hold {
-    /// Whether closing the lid of a laptop is covered too. It is only on a system that was asked
-    /// to ignore the lid and agreed (Linux); on the others the system may still sleep for it.
-    pub fn lid_covered(&self) -> bool {
-        self.lid_covered
+    /// Whether closing the lid of a laptop is covered too: on Linux when the system agreed to
+    /// ignore the lid, on Windows while the power plan's lid action does nothing, on a Mac while
+    /// the helper holds its flag.
+    pub fn lid(&self) -> Lid {
+        #[cfg(target_os = "macos")]
+        if let Some(helper) = &self.helper {
+            return helper.lid();
+        }
+        if self.lid_covered {
+            Lid::Covered
+        } else {
+            Lid::Uncovered
+        }
+    }
+
+    /// Asks the Mac's power helper at `socket` to keep the computer awake with the lid closed,
+    /// letting go at `floor_percent` of a battery, and says so again every few seconds for as
+    /// long as this hold lives. A second call only moves the floor. It does nothing on a system
+    /// that is not a Mac. The helper not being there is not an error: [`Hold::lid`] says what
+    /// came of it.
+    #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
+    pub fn cover_lid(&mut self, socket: &std::path::Path, floor_percent: u8) {
+        #[cfg(target_os = "macos")]
+        match &self.helper {
+            Some(helper) => helper.set_floor(floor_percent),
+            None => {
+                let missing = if system::is_laptop() {
+                    Lid::NeedsApproval
+                } else {
+                    Lid::Uncovered
+                };
+                self.helper = Some(helper_client::Helper::start(
+                    socket.to_path_buf(),
+                    floor_percent,
+                    missing,
+                ));
+            }
+        }
     }
 }
 
@@ -128,6 +182,8 @@ pub fn keep_awake(reason: &str, home: &Path) -> Result<Hold, Error> {
     Ok(Hold {
         _system: held,
         lid_covered,
+        #[cfg(target_os = "macos")]
+        helper: None,
     })
 }
 

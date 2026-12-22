@@ -550,20 +550,20 @@ class EveryProgramTheEngineBuildsShipsTests(unittest.TestCase):
     # The Windows service host runs the engine and the supervisor for the login tasks (ADR 0114);
     # launchd and systemd do that on the other systems.
     WINDOWS_ONLY = {"soyeht-service-host"}
+    # The Mac's power helper is a launchd daemon of the app bundle only (ADR 0193).
+    MAC_ONLY = {"soyeht-powerd"}
 
     def test_the_manifests_name_the_programs_this_test_expects(self):
-        self.assertEqual(
-            engine_programs(),
-            {"soyeht", "soyeht-engine", "soyeht-ptyd", "soyeht-mcp", "soyeht-avatar-build"} | self.WINDOWS_ONLY,
-        )
+        expected = {"soyeht", "soyeht-engine", "soyeht-ptyd", "soyeht-mcp", "soyeht-avatar-build"}
+        self.assertEqual(engine_programs(), expected | self.WINDOWS_ONLY | self.MAC_ONLY)
 
     def test_the_linux_packages_ship_each_of_them(self):
-        self.assertEqual(set(package.ENGINE_PROGRAMS), engine_programs() - self.WINDOWS_ONLY)
+        self.assertEqual(set(package.ENGINE_PROGRAMS), engine_programs() - self.WINDOWS_ONLY - self.MAC_ONLY)
 
     def test_the_windows_installer_ships_each_of_them(self):
         import package_windows
 
-        self.assertEqual(set(package_windows.ENGINE_PROGRAMS), engine_programs())
+        self.assertEqual(set(package_windows.ENGINE_PROGRAMS), engine_programs() - self.MAC_ONLY)
 
     def test_the_mac_bundle_ships_each_of_them(self):
         import package_mac

@@ -22,6 +22,7 @@ use crate::{
 mod avatar_packages;
 mod peers;
 mod session_layout;
+mod wake_lock;
 pub use peers::{
     FIXTURE_COMPUTER_NODE, FIXTURE_NODE_KEY, FIXTURE_PHONE_ADDRESS, FIXTURE_PHONE_NODE,
     FIXTURE_TAILNET, FixturePeers, fixture_identity, fixture_node_name,
@@ -113,6 +114,10 @@ const MEASURE_COST_VARIABLE: &str = "SOYEHT_TEST_MEASURE_COST";
 /// Milliseconds the tick may sleep with no deadline and no event, in place of its second.
 const TICK_CEILING_VARIABLE: &str = "SOYEHT_TEST_TICK_CEILING_MS";
 
+/// Milliseconds of grace after an agent's work; set, the engine holds a stand-in wake lock in
+/// place of the system's (see [`wake_lock`]).
+const KEEP_AWAKE_VARIABLE: &str = "SOYEHT_TEST_KEEP_AWAKE_GRACE_MS";
+
 /// Takes the scan of the local servers out of the engine: it cannot list, so it is never run.
 const NO_PORT_SCAN_VARIABLE: &str = "SOYEHT_TEST_NO_PORT_SCAN";
 
@@ -143,6 +148,7 @@ pub struct FileHooks {
     poll_skills: bool,
     ink_pause: Option<std::time::Duration>,
     tick_ceiling: Option<std::time::Duration>,
+    keep_awake_grace: Option<std::time::Duration>,
     no_port_scan: bool,
     no_user_skills: bool,
     builds_avatars: bool,
@@ -170,6 +176,12 @@ impl FileHooks {
         {
             ink_pause = Some(std::time::Duration::from_millis(pause));
         }
+        let mut keep_awake_grace = None;
+        if let Ok(value) = std::env::var(KEEP_AWAKE_VARIABLE)
+            && let Ok(milliseconds) = value.parse()
+        {
+            keep_awake_grace = Some(std::time::Duration::from_millis(milliseconds));
+        }
         let mut tick_ceiling = None;
         if let Ok(value) = std::env::var(TICK_CEILING_VARIABLE)
             && let Ok(milliseconds) = value.parse()
@@ -180,6 +192,7 @@ impl FileHooks {
             directory: directory.into(),
             slow_disk,
             tick_ceiling,
+            keep_awake_grace,
             no_port_scan: std::env::var_os(NO_PORT_SCAN_VARIABLE).is_some(),
             no_user_skills: std::env::var_os(NO_USER_SKILLS_VARIABLE).is_some(),
             builds_avatars: std::env::var_os(AVATAR_BUILDER_VARIABLE).is_some(),
@@ -360,6 +373,16 @@ impl Hooks for FileHooks {
 
     fn tick_ceiling(&self) -> Option<std::time::Duration> {
         self.tick_ceiling
+    }
+
+    fn keep_awake_port(&self) -> Option<Box<dyn crate::keep_awake::AwakePort>> {
+        self.keep_awake_grace
+            .is_some()
+            .then(|| Box::new(wake_lock::StandIn) as Box<dyn crate::keep_awake::AwakePort>)
+    }
+
+    fn keep_awake_grace(&self) -> Option<std::time::Duration> {
+        self.keep_awake_grace
     }
 
     fn follows_user_skills(&self) -> bool {

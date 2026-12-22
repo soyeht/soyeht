@@ -1167,6 +1167,8 @@ pub enum PowerState {
     Unsupported,
     #[serde(rename = "failed")]
     Failed,
+    #[serde(rename = "needs_approval")]
+    NeedsApproval,
     /// A value this build does not know (ADR 0161).
     #[cfg(feature = "open-enums")]
     #[serde(other, skip_serializing)]
@@ -1178,6 +1180,8 @@ pub enum PowerPauseReason {
     BatteryFloor,
     #[serde(rename = "battery_only")]
     BatteryOnly,
+    #[serde(rename = "no_agent_working")]
+    NoAgentWorking,
     /// A value this build does not know (ADR 0161).
     #[cfg(feature = "open-enums")]
     #[serde(other, skip_serializing)]
@@ -1191,6 +1195,8 @@ pub struct PowerStatus {
     pub state: PowerState,
     #[serde(rename = "pausedReason", skip_serializing_if = "Option::is_none")]
     pub paused_reason: Option<PowerPauseReason>,
+    #[serde(rename = "releaseAt", skip_serializing_if = "Option::is_none")]
+    pub release_at: Option<String>,
     #[serde(rename = "lidCovered")]
     pub lid_covered: bool,
     #[serde(rename = "batteryPercent", skip_serializing_if = "Option::is_none")]

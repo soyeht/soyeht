@@ -1,5 +1,7 @@
 //! The wake lock through the engine's own dispatch, with a port that holds nothing.
 
+mod work;
+
 use super::*;
 use crate::core_lock::Shared;
 use crate::{hooks::Hooks, outbox, test_panes};
@@ -22,7 +24,7 @@ struct System {
 struct Port(Arc<Mutex<System>>);
 
 impl AwakePort for Port {
-    fn apply(&mut self, hold: bool) -> std::result::Result<Applied, power::Error> {
+    fn apply(&mut self, hold: bool, _: Helper<'_>) -> std::result::Result<Applied, power::Error> {
         let slow = {
             let mut system = self.0.lock().unwrap();
             system.asked.push(hold);
@@ -38,7 +40,7 @@ impl AwakePort for Port {
         system.held = hold;
         Ok(Applied {
             held: hold,
-            lid_covered: hold,
+            lid: if hold { Lid::Covered } else { Lid::Uncovered },
         })
     }
 
@@ -141,7 +143,7 @@ impl Rig {
 
     /// What the watch does once, with nothing waiting for it.
     fn watch_once(&mut self) {
-        let (turn, wish, floor, _) = plan(&self.core).unwrap();
+        let (turn, wish, floor, _) = plan(&mut self.core).unwrap();
         if let Some(pass) = pass(&turn, wish, floor).unwrap() {
             record(&mut self.core, &pass).unwrap();
         }
@@ -402,20 +404,51 @@ fn an_agent_may_not_change_the_lock() {
 fn what_a_pass_leaves_is_told_in_the_words_of_the_protocol() {
     let pass = |applied, want, source| Pass {
         number: 1,
-        wish: true,
+        wish: Wish {
+            keep_awake: true,
+            only_while_working: false,
+            agents: policy::Agents::Idle,
+        },
         want,
         source,
         applied,
     };
     let held = Applied {
         held: true,
-        lid_covered: false,
+        lid: Lid::Uncovered,
     };
     let status = status_after(&pass(Ok(held), Want::Hold, Source::MAINS));
     assert_eq!(
         (status.state, status.lid_covered),
         (PowerState::Held, false)
     );
+    let unapproved = Applied {
+        held: true,
+        lid: Lid::NeedsApproval,
+    };
+    let status = status_after(&pass(Ok(unapproved), Want::Hold, Source::MAINS));
+    assert_eq!(
+        (status.state, status.lid_covered),
+        (PowerState::NeedsApproval, false),
+        "the computer is held, and the lid waits for the approval"
+    );
+    let covered = Applied {
+        held: true,
+        lid: Lid::Covered,
+    };
+    let status = status_after(&pass(Ok(covered), Want::Hold, Source::MAINS));
+    assert_eq!((status.state, status.lid_covered), (PowerState::Held, true));
+    // Kept with no agent at work, covered or waiting for the approval: the time it is let go.
+    for lid in [Lid::Covered, Lid::NeedsApproval] {
+        let applied = Applied { held: true, lid };
+        let mut lingering = pass(Ok(applied), Want::Hold, Source::MAINS);
+        lingering.wish.only_while_working = true;
+        lingering.wish.agents = policy::Agents::Lingering { until_ms: 60_000 };
+        assert_eq!(
+            status_after(&lingering).release_at.as_deref(),
+            Some("1970-01-01T00:01:00.000Z")
+        );
+    }
     assert_eq!(
         status_after(&pass(Err(power::Error::Io), Want::Hold, Source::MAINS)).state,
         PowerState::Failed
@@ -427,7 +460,7 @@ fn what_a_pass_leaves_is_told_in_the_words_of_the_protocol() {
     let paused = status_after(&pass(
         Ok(Applied {
             held: false,
-            lid_covered: false,
+            lid: Lid::Uncovered,
         }),
         Want::Pause(PowerPauseReason::BatteryFloor),
         low,
@@ -539,8 +572,11 @@ fn a_pass_of_the_watch_between_a_request_and_its_turn_does_not_undo_the_request(
         let request = rig.begin(wish);
         // The watch plans and runs its pass after the request has its number and before the
         // request's work has its turn on the port.
-        let (turn, planned, floor, _) = plan(&rig.core).unwrap();
-        assert_eq!(planned, wish, "the watch reads the wish the request stored");
+        let (turn, planned, floor, _) = plan(&mut rig.core).unwrap();
+        assert_eq!(
+            planned.keep_awake, wish,
+            "the watch reads the wish the request stored"
+        );
         let found = pass(&turn, planned, floor).unwrap().unwrap();
         let apply = (request.work)();
         apply(&mut rig.core).unwrap();
@@ -558,7 +594,7 @@ fn a_pass_of_the_watch_between_a_request_and_its_turn_does_not_undo_the_request(
 fn a_pass_of_the_watch_that_a_switch_overtook_is_not_recorded() {
     let mut rig = Rig::new();
     rig.set(setting::POWER_KEEP_AWAKE, json!(true)).unwrap();
-    let (turn, wish, floor, _) = plan(&rig.core).unwrap();
+    let (turn, wish, floor, _) = plan(&mut rig.core).unwrap();
     let found = pass(&turn, wish, floor).unwrap().unwrap();
     rig.set(setting::POWER_KEEP_AWAKE, json!(false)).unwrap();
     rig.told_of_state();
@@ -634,7 +670,7 @@ fn the_lock_is_let_go_when_the_engine_ends_and_nothing_holds_it_again_after() {
     rig.set(setting::POWER_KEEP_AWAKE, json!(true)).unwrap();
     assert!(rig.held());
     // A pass of the watch is in flight when the engine is asked to end.
-    let (turn, wish, floor, _) = plan(&rig.core).unwrap();
+    let (turn, wish, floor, _) = plan(&mut rig.core).unwrap();
     let Driven {
         system,
         shared,
