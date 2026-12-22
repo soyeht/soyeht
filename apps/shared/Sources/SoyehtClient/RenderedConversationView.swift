@@ -12,6 +12,7 @@ import SwiftUI
   private let style: AgentConversationStyle
   private let openTerminal: () -> Void
   @State private var pin = AgentTranscriptPin()
+  @State private var thoughts = AgentRowDisclosure()
   @State private var caret = AgentComposerCaret()
   @State private var dictation = DictationController(makeSession: {
     DictationEngineStore.shared.session()
@@ -88,7 +89,7 @@ import SwiftUI
       VStack(alignment: .leading, spacing: PaneInteriorMetrics.tightSpacing) {
         AgentTranscriptRow(
           message: message, revision: revision, workspaceId: pane?.workspaceId ?? "",
-          workspaceRoot: workspaceRoot, style: style
+          workspaceRoot: workspaceRoot, style: style, thoughts: $thoughts
         ).equatable()
         if truncated { note("Cut short here. The terminal has all of it.") }
       }
