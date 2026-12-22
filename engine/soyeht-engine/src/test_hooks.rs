@@ -65,7 +65,10 @@ const FAIL_MOVE_ARRIVAL: &str = "test-fail-move-arrival";
 const PLACED_SESSION_LOAD: &str = "test-placed-session-load-ms";
 /// A move may clone an origin that is a path while this file exists.
 const CLONE_LOCAL_ORIGINS: &str = "test-clone-local-origins";
+/// Milliseconds a clone that is whole waits before it takes the project's name.
 const MOVE_CLONE_DELAY: &str = "test-move-clone-delay-ms";
+/// Written when that wait starts: git has exited, so a test can stop the engine.
+const MOVE_CLONE_REACHED: &str = "test-move-clone-reached";
 const MOVE_PUSH_DELAY: &str = "test-move-push-delay-ms";
 /// Where the test agent keeps its sessions: the declaration `session_layout::of` reads.
 const SESSION_LAYOUT: &str = "test-session-layout";
@@ -336,9 +339,15 @@ impl Hooks for FileHooks {
             .map_or(std::time::Duration::ZERO, std::time::Duration::from_millis)
     }
 
-    fn move_clone_delay(&self) -> std::time::Duration {
-        self.number(MOVE_CLONE_DELAY)
-            .map_or(std::time::Duration::ZERO, std::time::Duration::from_millis)
+    fn move_clone_whole(&self) -> Box<dyn FnOnce() + Send> {
+        let delay = self.number(MOVE_CLONE_DELAY);
+        let reached = self.marker(MOVE_CLONE_REACHED);
+        Box::new(move || {
+            let Some(millis) = delay else { return };
+            // A marker that cannot be written leaves the test waiting for it, which it reports.
+            std::fs::write(reached, "").unwrap_or_default();
+            std::thread::sleep(std::time::Duration::from_millis(millis));
+        })
     }
 
     fn clone_local_origins(&self) -> bool {

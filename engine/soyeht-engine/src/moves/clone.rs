@@ -121,7 +121,7 @@ pub(super) fn begin(core: &mut Core, row: &MoveRow, trust: bool) -> Result<()> {
         manifest.origin.clone(),
         protocols(core.hooks.clone_local_origins()),
     );
-    let delay = core.hooks.move_clone_delay();
+    let whole = core.hooks.move_clone_whole();
     status::progress(core, &id, MovePhase::Cloning, 0, 0, true);
     let key = materialize::work_key(&id, "clone");
     // A clone may take as long as its deadline: a thread of its own, not one of the four workers
@@ -129,7 +129,7 @@ pub(super) fn begin(core: &mut Core, row: &MoveRow, trust: bool) -> Result<()> {
     core.background.run_alone(&key);
     core.spawn_background(
         key,
-        move || place(&origin, &staging, protocols, delay),
+        move || place(&origin, &staging, protocols, whole),
         move |core, cloned| {
             let Some(mut row) = materializing(core, &id)? else {
                 // The move was ended while it cloned, and ending it removed the folder it named.
@@ -160,7 +160,12 @@ pub(super) fn protocols(local: bool) -> String {
 /// Clones `origin` into `staging`, the folder the move's row names, which git makes, and returns
 /// it as the engine names it. A clone that fails leaves nothing of its own; the folder is the
 /// move's, and the move's row removes it.
-fn place(origin: &str, staging: &Path, protocols: String, delay: Duration) -> Result<PathBuf> {
+fn place(
+    origin: &str,
+    staging: &Path,
+    protocols: String,
+    whole: Box<dyn FnOnce() + Send>,
+) -> Result<PathBuf> {
     let (parent, name) = staging
         .parent()
         .zip(staging.file_name().and_then(|name| name.to_str()))
@@ -168,8 +173,8 @@ fn place(origin: &str, staging: &Path, protocols: String, delay: Duration) -> Re
     let limits = soyeht_process::Limits::new(CLONE_DEADLINE, OUTPUT_BYTES);
     let cloned = soyeht_vcs::carry::clone(origin, parent, name, &protocols, limits)
         .map_err(|error| failed(&check::failure(error)))?;
-    // Only a test waits here: the clone is whole and has no name yet.
-    std::thread::sleep(delay);
+    // The clone is whole and has no name yet.
+    whole();
     soyeht_platform::fs::canonicalize(&cloned).map_err(|error| failed(&errors::io(error)))
 }
 

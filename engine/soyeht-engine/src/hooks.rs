@@ -115,11 +115,11 @@ pub trait Hooks: Send + Sync {
         std::time::Duration::ZERO
     }
 
-    /// How long a clone waits, once it is whole and before it takes the project's name, so a test
-    /// can stop the engine in the middle of it (contract 26, section 5.6). `Duration::ZERO` is the
-    /// shipped engine's.
-    fn move_clone_delay(&self) -> std::time::Duration {
-        std::time::Duration::ZERO
+    /// What a clone's own thread does once the clone is whole and before it takes the project's
+    /// name, so a test can know it got there and stop the engine at that point (contract 26,
+    /// section 5.6). The shipped engine does nothing.
+    fn move_clone_whole(&self) -> Box<dyn FnOnce() + Send> {
+        Box::new(|| {})
     }
 
     /// Where a harness the test names keeps the files of a session, in place of the declaration
