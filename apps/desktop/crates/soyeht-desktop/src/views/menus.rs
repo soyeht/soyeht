@@ -12,7 +12,7 @@ use crate::{
 };
 use gpui::{
     Anchor, Anchored, AnyElement, App, ClickEvent, Context, Div, FontWeight, Global, Pixels, Point,
-    SharedString, Stateful, anchored, deferred, div, point, prelude::*, px, rgb,
+    SharedString, Stateful, Svg, anchored, deferred, div, point, prelude::*, px, rgb,
 };
 
 /// What the popups of a frame know of the window: how tall it is, and where the control of the

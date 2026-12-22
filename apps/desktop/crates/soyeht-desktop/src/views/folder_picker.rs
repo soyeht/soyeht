@@ -13,7 +13,7 @@ use super::{
 use crate::folder_flow::{self, FolderChoice};
 use crate::shortcuts;
 use crate::theme::{Palette, desktop, menu, space, type_scale};
-use gpui::{MouseButton, uniform_list};
+use gpui::uniform_list;
 use soyeht_client::machines::scrub;
 use soyeht_protocol::client_policy::{CANCEL, TRY_AGAIN};
 
