@@ -511,7 +511,9 @@ the move starts do not travel.").
    supervisor, and records the fence in the store before it reads one byte of the folder. A fenced
    pane is never resumed by the recovery of contract 07 and never reopened on its own, including
    after the engine or the supervisor restarts. Everything the engine would do to a fenced pane is
-   in the table below.
+   in the table below. The agent was stopped because its session leaves and not because it failed,
+   so no step of a move, on either side, changes the `setupState` of its harness: a move back asks
+   for it (section 7.1).
 2. **The target starts nothing until the source has committed.** The order is fixed:
    the source is fenced (`prepared`), the target holds an arrival that is not running (`arrived`),
    the source commits (`committed`), and only then the target starts the agent (`started`). The
