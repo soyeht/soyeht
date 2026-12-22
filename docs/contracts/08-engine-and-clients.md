@@ -109,13 +109,28 @@ while the Mac's “Pair iPhone or iPad” window is open:
    base64, behind the prefix `SOYEHT-PAIR 1 ` instead of `soyeht-next://pair?`, so the
    system camera cannot hand them to another app (ADR 0153). The in-app scanners read both forms. The app also shows,
    when `reachability.remote` is false, why devices cannot reach the Mac.
-2. iPhone: `pair.begin {code, deviceName, devicePublicKey (Ed25519, 32
-   bytes, base64), deviceKind?}` (`deviceKind`: `phone`, `tablet` or `computer`,
-   contract 22 section 6) → `{requestId, challenge (32 random bytes, base64),
-   engineProof}`, where `engineProof = Ed25519(engine private key, bytes =
-   "soyeht-engine-pair-v1" || challenge || devicePublicKey || requestId)`. The
-   iPhone checks it against the `engineKey` of the QR before it proves the
-   code, and does not pair when it is absent or wrong.
+2. iPhone: `pair.begin {codeId | code, deviceName, devicePublicKey (Ed25519,
+   32 bytes, base64), deviceKind?}` (`deviceKind`: `phone`, `tablet` or
+   `computer`, contract 22 section 6) → `{requestId, challenge (32 random bytes,
+   base64), engineProof}`, where `engineProof = Ed25519(engine private key,
+   bytes = "soyeht-engine-pair-v1" || challenge || devicePublicKey ||
+   requestId)`. The iPhone checks it against the `engineKey` of the QR before it
+   proves that it knows the code, and does not pair when it is absent or wrong.
+   **How the window is named.** The call carries exactly one of the two
+   (`invalid_params` otherwise). `codeId = SHA-256("soyeht-pair-window-v1" ||
+   code)`, in base64, names the window without disclosing the code to the server
+   dialed, which has not proved anything yet. The link says which to send: a new
+   window's code is 32 random bytes in URL-safe base64 with the last character
+   moved off the canonical set (`AEIMQUYcgkosw048`, the only ones an engine from
+   before `codeId` writes), so no field is added to the link and older devices
+   read and send it as before. A device that holds a code that is not canonical
+   sends `codeId` and never `code`, whatever the server says; one that holds a
+   canonical code sends `code`. The mark is in the two low bits of the last
+   character, 00 in a canonical code: an engine writes 01, and 10 and 11 are
+   reserved and also mean `codeId`, so no signal added there later can make a
+   device send the code. The engine takes both fields for any open window. Vectors:
+   `contracts/vectors/engine-proof.json` (the id) and `pairing-link.json`
+   (`sendsCodeId`).
 3. iPhone: `pair.prove {requestId, proof}` with `proof = HMAC-SHA-256(key,
    challenge || deviceName)`, `key = SHA-256(code || devicePublicKey)` →
    `{status: "pending"}`; Mac receives `device.pair_requested {requestId,

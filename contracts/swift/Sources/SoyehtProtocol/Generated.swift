@@ -1249,13 +1249,15 @@ public struct PushUnregisterResult: Codable, Sendable {
 }
 
 public struct PairBeginParams: Codable, Sendable {
-    public var `code`: String
+    public var `code`: String?
+    public var `codeId`: ByteString?
     public var `deviceName`: String
     public var `devicePublicKey`: ByteString
     public var `idempotencyKey`: Id
     public var `deviceKind`: String?
-    public init(`code`: String, `deviceName`: String, `devicePublicKey`: ByteString, `idempotencyKey`: Id, `deviceKind`: String? = nil) {
+    public init(`code`: String? = nil, `codeId`: ByteString? = nil, `deviceName`: String, `devicePublicKey`: ByteString, `idempotencyKey`: Id, `deviceKind`: String? = nil) {
         self.`code` = `code`
+        self.`codeId` = `codeId`
         self.`deviceName` = `deviceName`
         self.`devicePublicKey` = `devicePublicKey`
         self.`idempotencyKey` = `idempotencyKey`

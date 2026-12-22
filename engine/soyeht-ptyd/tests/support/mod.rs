@@ -109,6 +109,15 @@ impl Drop for Daemon {
     }
 }
 
+/// Waits for `done` to be true; one that never is fails the test with `what`.
+pub fn eventually(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
+    while !done() {
+        assert!(Instant::now() < deadline, "{what}");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
 pub fn spawn(client: &mut Client, config: Spawn) -> Instance {
     match client.request(Request::Spawn(config)).unwrap() {
         Response::Instance(instance) => instance,
