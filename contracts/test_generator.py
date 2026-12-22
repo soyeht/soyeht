@@ -722,6 +722,8 @@ class ProfileTests(unittest.TestCase):
                 "engine": "soyeht-engine.service", "ptyd": "soyeht-ptyd.service"}),
             ("profiles", "prod", "windowsTasks", {
                 "engine": "Soyeht.Engine", "ptyd": "Soyeht.Ptyd"}),
+            ("macVoiceKeyService", "com.soyeht.voice-provider-keys"),
+            ("macVoiceKeyService", "com.soyeht.mac"),
         )
         for change in changes:
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, "next"):

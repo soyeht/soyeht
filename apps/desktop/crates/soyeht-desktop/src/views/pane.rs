@@ -261,6 +261,7 @@ impl Workbench {
                 palette,
             ))
             .child(doing)
+            .children(super::move_cards::move_chip(pane, cx, self, palette))
             .children(mode_chip.map(|chip| header_mode_chip(self, pane, &chip, palette, cx)))
             .when(is_agent, |header| {
                 header.child(
@@ -428,6 +429,9 @@ impl Workbench {
     fn more_list(&mut self, pane: &Pane, palette: &'static Palette, cx: &mut Context<Self>) -> Div {
         let pane_id = pane.pane_id.clone();
         let connected = self.state.connection == soyeht_client::Connection::Connected;
+        // A terminal shows the row too, dimmed, with the reason (contract 26, section 10.2).
+        let move_row = matches!(pane.mode, PaneMode::Agent | PaneMode::Terminal)
+            .then(|| super::move_cards::move_row(self, cx, palette, pane));
         let mut row = |(action, key, shortcut): (Action, &str, Option<PaneShortcut>),
                        enabled: bool,
                        act: MoreAct| {
@@ -447,6 +451,7 @@ impl Workbench {
             })
         };
         let mut rows = Vec::new();
+        rows.extend(move_row);
         if pane.mode == PaneMode::Agent {
             let loop_menu = Menu::Loop(pane.pane_id.clone());
             rows.push(row(
@@ -608,6 +613,7 @@ fn ticker_line(
             // The line is cut at the pane's width: the whole of it is in the tooltip.
             div()
                 .id(id("ticker", pane_id))
+                .flex_1()
                 .min_w_0()
                 .truncate()
                 .when(!all.is_empty(), |line| {

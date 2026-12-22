@@ -49,6 +49,8 @@ public final class EngineClient {
   /// What making a face needs on the engine: the image providers and the face models.
   public let avatarFace = AvatarFaceReplica()
   public let renderedViews = RenderedViewReplica()
+  /// The panes this paired device sizes to its own screen (contract 28, section 6).
+  @ObservationIgnored public private(set) lazy var paneSizes = PaneSizeClaims(control: self)
   /// The conversations with the avatars, one per avatar pane.
   public let avatarPanes = AvatarPanes()
   /// The packages of the avatars this device keeps and relays.

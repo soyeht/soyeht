@@ -45,6 +45,13 @@ pub trait Hooks: Send + Sync {
         None
     }
 
+    /// The file that says an administrator manages the servers of Claude Code (ADR 0165), in place
+    /// of the system's. A test points it into its own folder, so the machine it runs on does not
+    /// decide the result.
+    fn claude_managed_servers(&self) -> Option<std::path::PathBuf> {
+        None
+    }
+
     /// The tools of the harness `id` whose questions get answers, in place of the ones its
     /// dialog lists (contract 28, section 7): the answer path of a harness that lists none stays
     /// under test with this. `None` is the shipped engine's.
