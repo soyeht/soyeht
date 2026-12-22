@@ -5,10 +5,12 @@
 //! engine.
 //!
 //! A window that uninstalls itself adds `--detach --after PID` and, with `--remove-app`, has the
-//! app's own files removed too (`detached`, `app`).
+//! app's own files removed too (`detached`, `app`). Typed in a Soyeht terminal, which the
+//! uninstall closes, the command hands the work to such a run itself (`handover`).
 
 mod app;
 mod detached;
+mod handover;
 mod notice;
 
 use crate::{args::invalid, service_commands::report};
@@ -37,7 +39,7 @@ pub const LEFT_BEHIND: &str = "leftBehind";
 /// The field that says why what a Mac keeps outside the data folder was left alone.
 const SKIPPED: &str = "skipped";
 
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Options {
     delete_data: bool,
     /// Delete the project folders with the data.
@@ -51,6 +53,8 @@ struct Options {
     detach: bool,
     /// The window to wait for before anything changes.
     after: Option<u32>,
+    /// The log of a run handed over from a terminal, which stays for the person to read.
+    log: Option<PathBuf>,
 }
 
 fn parse(args: &[&str]) -> Result<Options> {
@@ -67,6 +71,10 @@ fn parse(args: &[&str]) -> Result<Options> {
             "--after" => {
                 let pid = args.next().and_then(|pid| pid.parse().ok());
                 options.after = Some(pid.ok_or_else(|| invalid("--after needs a process id"))?);
+            }
+            "--log" => {
+                let log = args.next().ok_or_else(|| invalid("--log needs a file"))?;
+                options.log = Some(PathBuf::from(log));
             }
             other => return Err(invalid(format!("Unknown option: {other}"))),
         }
@@ -92,6 +100,9 @@ fn parse(args: &[&str]) -> Result<Options> {
     if options.yes && !options.delete_data {
         return Err(invalid("--yes confirms --delete-data; pass both"));
     }
+    if options.log.is_some() && options.after.is_none() {
+        return Err(invalid("--log goes with --after PID"));
+    }
     if options.detach && options.after.is_none() {
         return Err(invalid("--detach needs --after PID"));
     }
@@ -114,46 +125,56 @@ pub fn execute(profile: &'static Profile, directory: PathBuf, args: &[String]) -
         .ok_or(soyeht_service::Error::Environment("the data folder"))?;
     let place = (base.as_path(), STOP_WAIT);
     let executable = std::env::current_exe()?;
-    if let Some(after) = options.after {
-        let logs = soyeht_platform::dirs::log_base()
-            .ok_or(soyeht_service::Error::Environment("the log folder"))?;
-        let log = detached::log_file(&logs, profile.name, after);
-        if options.detach {
-            let spawn = |program: &Path, arguments: &[&OsStr], log: &Path| {
-                // Started away from the folders it deletes.
-                let folder = std::env::temp_dir();
-                soyeht_platform::process::detached::spawn_detached_in(
-                    &folder, program, arguments, log,
-                )
-                .map(drop)
-            };
-            return detached::start(&layout, &Real, &options, &base, &executable, &log, spawn);
-        }
-        let ended = soyeht_platform::process::wait_for_exit;
-        let telling = detached::Telling {
-            log: &log,
-            // Someone who typed the command reads it where they typed it.
-            alert: !io::stderr().is_terminal(),
+    let logs = || {
+        soyeht_platform::dirs::log_base()
+            .ok_or(soyeht_service::Error::Environment("the log folder"))
+    };
+    let Some(after) = options.after else {
+        let ask = |layout: &Layout| ask_on_terminal(layout, options.delete_projects);
+        return match handover::current(&layout) {
+            handover::Way::Stays => complete(&layout, &Real, &options, place, &executable, ask)
+                .map_err(Failure::into_error),
+            from => handover::hand_over(
+                from,
+                &layout,
+                &Real,
+                &options,
+                (&base, &executable, &logs()?),
+                ask,
+                handover::in_a_session,
+            ),
         };
-        return detached::run(
-            &layout,
-            &Real,
-            &options,
-            place,
-            &executable,
-            ended,
-            &telling,
-        );
+    };
+    let log = match &options.log {
+        Some(log) => log.clone(),
+        None => detached::log_file(&logs()?, profile.name, after),
+    };
+    if options.detach {
+        // A window that was itself started from a terminal is in the supervisor's unit.
+        let from = handover::current(&layout);
+        let spawn = |program: &Path, arguments: &[&OsStr], log: &Path| match from {
+            handover::Way::Unit => {
+                handover::in_a_unit(&Real, after, program, arguments, log).map_err(io::Error::other)
+            }
+            _ => handover::in_a_session(program, arguments, log),
+        };
+        return detached::start(&layout, &Real, &options, &base, &executable, &log, spawn);
     }
-    complete(
+    let telling = detached::Telling {
+        log: &log,
+        // Someone who typed the command reads it where they typed it.
+        alert: !io::stderr().is_terminal(),
+        keep: options.log.is_some(),
+    };
+    detached::run(
         &layout,
         &Real,
         &options,
         place,
         &executable,
-        |layout: &Layout| ask_on_terminal(layout, options.delete_projects),
+        soyeht_platform::process::wait_for_exit,
+        &telling,
     )
-    .map_err(Failure::into_error)
 }
 
 /// The report of `--list-projects`: the `projects` folder when something of the person's is in
@@ -235,16 +256,12 @@ fn uninstall(
 ) -> std::result::Result<Value, Failure> {
     let (base, wait) = place;
     let removal = plan(layout, options, base).map_err(Failure::Unchanged)?;
-    if options.delete_data && !options.yes {
-        let answer = ask(layout).map_err(Failure::Unchanged)?;
-        if !confirms(&answer, layout.profile.name) {
-            return Err(Failure::Unchanged(invalid(
-                "Not confirmed; nothing was changed",
-            )));
-        }
-    }
-    refuse_other_windows(layout, options)?;
     let manager = Manager::new(layout, commands);
+    manager
+        .require_manager(&Component::START_ORDER)
+        .map_err(Failure::unchanged)?;
+    confirm(layout, options, ask).map_err(Failure::Unchanged)?;
+    refuse_other_windows(layout, options)?;
     manager
         .uninstall(&Component::START_ORDER)
         .map_err(Failure::partly)?;
@@ -297,6 +314,18 @@ fn plan(layout: &Layout, options: &Options, base: &Path) -> Result<Option<Remova
         Projects::Keep
     };
     Ok(plan_removal(layout, base, projects)?)
+}
+
+/// Asks before the data is deleted, unless `--yes` said so already.
+fn confirm(
+    layout: &Layout,
+    options: &Options,
+    ask: impl FnOnce(&Layout) -> Result<String>,
+) -> Result<()> {
+    if options.delete_data && !options.yes && !confirms(&ask(layout)?, layout.profile.name) {
+        return Err(invalid("Not confirmed; nothing was changed"));
+    }
+    Ok(())
 }
 
 /// Whether `answer` is the name of the profile whose data is about to go.

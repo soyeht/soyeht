@@ -11,6 +11,7 @@ const DELETE_AFTER: Options = Options {
     remove_app: true,
     detach: false,
     after: Some(42),
+    log: None,
 };
 
 /// A rig of a Mac whose app around the program is this profile's.
@@ -53,7 +54,11 @@ fn ran_telling(
             assert_eq!(pid, 42);
             ended
         },
-        &Telling { log: &log, alert },
+        &Telling {
+            log: &log,
+            alert,
+            keep: false,
+        },
     )
 }
 
@@ -269,6 +274,77 @@ fn a_window_opened_while_the_run_waited_stops_it_and_nothing_changes() {
         "{calls}"
     );
     assert!(commands.reached.borrow().is_empty());
+    assert!(rig.layout.data.join("soyeht.db").is_file());
+    drop(window);
+}
+
+#[test]
+fn a_run_a_terminal_handed_over_gives_time_to_read_and_keeps_its_log() {
+    let (rig, mut commands, executable) = mac("handed");
+    commands.account = Some(rig.layout.home.clone());
+    let log = log_of(&rig);
+    fs::create_dir_all(log.parent().unwrap()).unwrap();
+    fs::write(&log, "what the run printed").unwrap();
+    let result = run(
+        &rig.layout,
+        &commands,
+        &DELETE_AFTER,
+        (&rig.root.join("base"), Duration::ZERO),
+        &executable,
+        |_, _| Ok(true),
+        &Telling {
+            log: &log,
+            alert: true,
+            keep: true,
+        },
+    )
+    .unwrap();
+    assert_eq!(result["dataDeleted"], json!(true));
+    // The person was told to read it: a clean run does not remove it, and raises no alert.
+    assert!(log.is_file());
+    assert_eq!(commands.reached.borrow()[0], "pause 5");
+    let calls = commands.asked.borrow();
+    assert!(
+        !calls
+            .iter()
+            .any(|call| call.starts_with("/usr/bin/osascript"))
+    );
+}
+
+/// The terminal the command was typed in is often shown in a window: the run waits for the
+/// person to close it, and gives up, changing nothing, on one that stays.
+#[test]
+fn a_handed_over_run_waits_for_the_window_to_close() {
+    let run_handed = |rig: &Rig, commands: &Yes, executable: &Path| {
+        let log = log_of(rig);
+        fs::create_dir_all(log.parent().unwrap()).unwrap();
+        run(
+            &rig.layout,
+            commands,
+            &DELETE_AFTER,
+            (&rig.root.join("base"), Duration::ZERO),
+            executable,
+            |_, _| Ok(true),
+            &Telling {
+                log: &log,
+                alert: true,
+                keep: true,
+            },
+        )
+    };
+    let (rig, mut commands, executable) = mac("closes");
+    commands.account = Some(rig.layout.home.clone());
+    let window = soyeht_platform::fs::announce_window(&rig.layout.data, 7).unwrap();
+    commands.window.replace(Some(window));
+    let result = run_handed(&rig, &commands, &executable).unwrap();
+    assert_eq!(result["dataDeleted"], json!(true));
+
+    let (rig, commands, executable) = mac("stays");
+    let window = soyeht_platform::fs::announce_window(&rig.layout.data, 9).unwrap();
+    assert!(run_handed(&rig, &commands, &executable).is_err());
+    assert!(told(&commands, &format!("{UNINSTALL_OTHER_WINDOW} 9")));
+    // One wait to read, then every look.
+    assert_eq!(commands.reached.borrow().len(), 1 + WINDOW_LOOKS as usize);
     assert!(rig.layout.data.join("soyeht.db").is_file());
     drop(window);
 }

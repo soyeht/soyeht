@@ -134,6 +134,25 @@ fn read_process(pid: u32) -> Option<Listed> {
     })
 }
 
+/// The parent of the process `pid`, when the parent still runs: a process that started after
+/// `pid` cannot be its parent, so an id that was given again is not taken for one.
+pub(in crate::process) fn parent_of_process(pid: u32) -> Option<u32> {
+    let (parent, created) = read_parent(pid)?;
+    let (_, parent_created) = read_parent(parent)?;
+    (parent_created <= created).then_some(parent)
+}
+
+/// The parent's id and the creation time of the process `pid`, or `None` when it ended or may
+/// not be read.
+fn read_parent(pid: u32) -> Option<(u32, u64)> {
+    // SAFETY: the call returns an owned handle or null; `owned` takes it over.
+    let opened = owned(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) });
+    // ignored: a process that ended, or that this one may not open, ends the chain
+    let process = opened.ok()?;
+    let handle = process.as_raw_handle();
+    Some((parent_of(handle)?, creation_time(handle)?))
+}
+
 fn creation_time(handle: HANDLE) -> Option<u64> {
     let (mut created, mut exited, mut kernel, mut user) = (
         FILETIME::default(),

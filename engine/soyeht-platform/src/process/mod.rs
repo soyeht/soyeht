@@ -28,6 +28,29 @@ pub use end::end_child;
 #[cfg(unix)]
 pub use unix::{GroupSignal, kill_tree, kill_trees, signal_group};
 
+/// The most parents [`ancestors`] follows: far more than any shell nests.
+const MOST_ANCESTORS: usize = 64;
+
+/// The processes above `pid`, its parent first: who started it, as far as each of them still
+/// runs. A process whose parent ended is re-parented by the system, so the chain can be shorter
+/// than what started it, never longer.
+pub fn ancestors(pid: u32) -> Vec<u32> {
+    #[cfg(unix)]
+    let parent = unix::parent_of();
+    #[cfg(windows)]
+    let parent = windows::parent_of_process;
+    let mut found = Vec::new();
+    let mut current = pid;
+    while let Some(above) = parent(current) {
+        if above == 0 || above == pid || found.contains(&above) || found.len() >= MOST_ANCESTORS {
+            break;
+        }
+        found.push(above);
+        current = above;
+    }
+    found
+}
+
 /// Keeps a window from opening for `command` on Windows, where a program started by one with no
 /// console of its own would show one. Nothing on any other system.
 pub fn without_window(command: &mut std::process::Command) -> &mut std::process::Command {
@@ -123,6 +146,16 @@ mod tests {
                 io::ErrorKind::InvalidInput
             );
         }
+    }
+
+    #[test]
+    fn a_programs_parent_is_its_first_ancestor() {
+        let _serial = serialize_processes();
+        let found = ancestors(std::process::id());
+        #[cfg(unix)]
+        assert_eq!(found.first(), Some(&std::os::unix::process::parent_id()));
+        assert!(!found.contains(&std::process::id()));
+        assert!(!found.is_empty());
     }
 
     #[cfg(unix)]

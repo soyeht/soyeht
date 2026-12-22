@@ -103,6 +103,15 @@ two sheets offer that as a box of its own, unticked, that names the folder, how 
 it, and that it cannot be undone. The Windows installer's uninstaller keeps them and says where they
 are. Whether that stays the default is an open decision.
 
+### Amendment (2026-12-22): typed in a Soyeht terminal
+
+A real run on Linux showed that `soyeht uninstall` typed in a Soyeht terminal did nothing: ending
+the supervisor's unit ended the command with it, and the programs started again under the record of
+an uninstall. The command now notices where it is, checks and asks there, and hands the work to a
+run outside what it ends (a transient unit, or a session of its own); on Windows it cannot leave
+the job and says to use another terminal. A service manager that cannot be asked changes nothing,
+and a failed uninstall removes its record (contract 13 section 7).
+
 ## Consequences
 
 - A launch installer calls `soyeht uninstall`, and `--delete-data --yes` when the person ticked
