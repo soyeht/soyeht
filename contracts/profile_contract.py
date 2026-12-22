@@ -241,6 +241,24 @@ def _swift_profile(profile):
 '''
 
 
+def _python_profile(profile):
+    return {
+        "dataDirectory": profile["data"],
+        "tcpPort": profile["port"],
+        "displayNames": {
+            "macApp": profile["mac_app_name"],
+            "window": profile["window_title"],
+            "windowsFolder": profile["windows_folder"],
+        },
+        "appIds": profile["app_ids"],
+        "launchdLabels": {"engine": profile["engine_label"], "ptyd": profile["ptyd_label"]},
+        "launchdPrefix": profile["label_prefix"],
+        "powerdLabel": profile["powerd_label"],
+        "systemdUnits": {"engine": profile["engine_unit"], "ptyd": profile["ptyd_unit"]},
+        "windowsTasks": {"engine": profile["engine_task"], "ptyd": profile["ptyd_task"]},
+    }
+
+
 def render_profiles(document):
     value = profile_values(document)
     header = header_text(PROFILES_SOURCE)
@@ -329,24 +347,7 @@ public struct ProfileValues: Sendable {{
     public static let voiceKeyService = {json.dumps(value["mac_voice_key_service"])}
 }}
 '''
-    python_profiles = {
-        profile["name"]: {
-            "dataDirectory": profile["data"],
-            "tcpPort": profile["port"],
-            "displayNames": {
-                "macApp": profile["mac_app_name"],
-                "window": profile["window_title"],
-                "windowsFolder": profile["windows_folder"],
-            },
-            "appIds": profile["app_ids"],
-            "launchdLabels": {"engine": profile["engine_label"], "ptyd": profile["ptyd_label"]},
-            "launchdPrefix": profile["label_prefix"],
-            "powerdLabel": profile["powerd_label"],
-            "systemdUnits": {"engine": profile["engine_unit"], "ptyd": profile["ptyd_unit"]},
-            "windowsTasks": {"engine": profile["engine_task"], "ptyd": profile["ptyd_task"]},
-        }
-        for profile in profiles
-    }
+    python_profiles = {profile["name"]: _python_profile(profile) for profile in profiles}
     python = f'''# {header}
 PROFILES = {json.dumps(python_profiles, indent=4)}
 SELECTION_ENVIRONMENT = {value["environment"]!r}
