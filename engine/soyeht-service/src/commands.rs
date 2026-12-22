@@ -1,7 +1,7 @@
 //! The commands the seam asks the system to run, behind a trait so a test runs none.
 
 use crate::error::{Error, Result};
-use std::{io, process::Command, time::Duration};
+use std::{io, path::PathBuf, process::Command, time::Duration};
 
 /// How long a service-manager command may run. `launchctl bootstrap` and `systemctl enable
 /// --now` wait for a program to start, which on a loaded host takes a while.
@@ -12,6 +12,9 @@ const OUTPUT_BYTES: usize = 64 * 1024;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CommandOutput {
     pub success: bool,
+    /// The exit status, absent for a command a signal ended. A tool's message is in the person's
+    /// language, so what a failure means is read here.
+    pub code: Option<i32>,
     pub stdout: String,
     pub stderr: String,
 }
@@ -35,6 +38,13 @@ pub trait Commands {
         soyeht_platform::power::recover(data);
     }
 
+    /// The home folder the user database gives this account, which `HOME` may not be: the tools
+    /// that keep settings and keys for an account (`defaults`, `security`) work on that one
+    /// whatever `HOME` says. A test names one of its own.
+    fn account_home(&self) -> io::Result<Option<PathBuf>> {
+        soyeht_platform::user::account_home()
+    }
+
     /// Waits before a command is tried again. A test waits for nothing.
     fn pause(&self, duration: Duration) {
         std::thread::sleep(duration);
@@ -53,6 +63,7 @@ impl Commands for Real {
                 .map_err(Error::from)?;
         Ok(CommandOutput {
             success: output.success(),
+            code: output.status.code(),
             stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
             stderr: output.stderr_text(),
         })
@@ -100,6 +111,8 @@ pub(crate) mod fake {
         pub(crate) power_put_back: RefCell<Vec<std::path::PathBuf>>,
         /// For each of those, whether the engine's singleton lock was held meanwhile.
         pub(crate) power_locked: RefCell<Vec<bool>>,
+        /// The account's home folder, as the user database would give it.
+        account: Option<PathBuf>,
         /// What a program that is asked to end does: a test drops the lock it holds.
         on_terminate: Option<Box<dyn Fn(u32)>>,
         /// The first request to end a program is refused with this error.
@@ -109,6 +122,7 @@ pub(crate) mod fake {
     pub(crate) fn ok(stdout: &str) -> CommandOutput {
         CommandOutput {
             success: true,
+            code: Some(0),
             stdout: stdout.to_owned(),
             stderr: String::new(),
         }
@@ -137,9 +151,16 @@ pub(crate) mod fake {
                 terminated: RefCell::default(),
                 power_put_back: RefCell::default(),
                 power_locked: RefCell::default(),
+                account: None,
                 on_terminate: None,
                 refuse_first: std::cell::Cell::default(),
             }
+        }
+
+        /// The user database names `home` for this account.
+        pub(crate) fn with_account(mut self, home: &std::path::Path) -> Self {
+            self.account = Some(home.to_owned());
+            self
         }
 
         /// The system refuses the first request to end a program, as it does for a process of
@@ -190,6 +211,10 @@ pub(crate) mod fake {
                     .unwrap_or(false);
             self.power_put_back.borrow_mut().push(data.to_owned());
             self.power_locked.borrow_mut().push(locked);
+        }
+
+        fn account_home(&self) -> io::Result<Option<PathBuf>> {
+            Ok(self.account.clone())
         }
 
         fn pause(&self, duration: Duration) {
