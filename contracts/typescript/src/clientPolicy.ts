@@ -355,6 +355,7 @@ export const clientPolicy = {
     "pairingFullControl": "This device will be able to do everything you can do at this computer.",
     "moveMenu": "Move to\u2026",
     "moveNoComputers": "Add another computer to move a session to it.",
+    "moveThisComputer": "this computer",
     "moveChecking": "Checking\u2026",
     "moveReady": "Ready",
     "moveCheckFailed": "{machine} did not answer.",

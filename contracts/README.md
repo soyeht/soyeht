@@ -135,7 +135,8 @@ the Rust and Swift clients pass it from the slices that start `ssh`.
 
 `vectors/move.json` holds the rules of moving a live session to another computer (contract 26): the
 repository key of an origin, which file names look like secrets and stay behind (the list is
-`x-moveSecretNames`, generated into `soyeht_protocol::move_rules`), and the words of each refusal.
+`x-moveSecretNames`, generated into `soyeht_protocol::move_rules`), and the words of each refusal, of the banner of a
+move that did not finish and of the warnings that name a computer.
 `contracts/test_move_rules.py` and the engine crate pass the secret names and the words; the
 repository keys are passed from M3 (the engine) and the carriers add the order of their steps.
 

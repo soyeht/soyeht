@@ -9,7 +9,9 @@ use super::{
     menu::{self, Entry, Facts},
 };
 use crate::{Connection, State, harness_picker, state::Unfinished};
-use soyeht_protocol::{MovePeer, MoveSide, MoveState, Pane, PaneMode};
+use soyeht_protocol::{
+    MovePeer, MoveSide, MoveState, Pane, PaneMode, client_policy::MOVE_THIS_COMPUTER,
+};
 use std::sync::Arc;
 
 /// Another computer, or this one: how it says it is to the other end, and its engine.
@@ -48,6 +50,13 @@ impl Computers {
         }
     }
 
+    /// What the words of a move call this computer: its name, once the window knows its computers.
+    pub fn this_name(&self) -> &str {
+        self.this
+            .as_ref()
+            .map_or(MOVE_THIS_COMPUTER, |this| &this.peer.name)
+    }
+
     /// The `(engine id, name)` the sheet lists the targets by.
     fn names(&self) -> Vec<(String, String)> {
         self.targets()
@@ -75,7 +84,8 @@ impl Computers {
 /// commit and the other end is a computer this window reaches. A move that committed is a record,
 /// which the banner does not show.
 pub fn finds_again(state: &State, computers: &Computers, move_id: &str) -> bool {
-    state.unfinished_moves(&[]).iter().any(|open| {
+    let open = state.unfinished_moves(&[], computers.this_name());
+    open.iter().any(|open| {
         open.move_id == move_id
             && matches!(open.state, MoveState::Preparing | MoveState::Prepared)
             && computers.holds_other_end(open).is_some()
@@ -166,7 +176,7 @@ impl Held {
         deliver: impl Fn(Update) + Send + Sync + 'static,
     ) -> Option<Self> {
         let open = state
-            .unfinished_moves(&[])
+            .unfinished_moves(&[], computers.this_name())
             .into_iter()
             .find(|open| open.move_id == move_id)?;
         let index = computers.holds_other_end(&open)?;

@@ -1,5 +1,5 @@
 {
-  "description": "The rules of moving a live agent session that every implementation passes (contract 26): the repository key of an origin (section 2), the names that look like secrets and stay behind (section 5.4, `x-moveSecretNames`), and the words of each refusal (section 7). The steps of the carrier and its failures (sections 8.3 and 10.1) are `carrier`, which the Rust carrier passes (slice M7) and the Swift carrier will.",
+  "description": "The rules of moving a live agent session that every implementation passes (contract 26): the repository key of an origin (section 2), the names that look like secrets and stay behind (section 5.4, `x-moveSecretNames`), the words of each refusal (section 7), the banner of a move that did not finish on each side (section 10.5, `unfinished`) and what the target warned of (section 9.6, `warnings`). `here` is the name of the computer that shows the words, or null when the client does not know it: `moveThisComputer`, with a capital when it opens the sentence. The steps of the carrier and its failures (sections 8.3 and 10.1) are `carrier`, which the Rust carrier passes (slice M7) and the Swift carrier will.",
   "repoKeys": [
     {
       "name": "https with a .git suffix",
@@ -432,6 +432,56 @@
       "key": "moveRefusalPushFailed",
       "fills": {},
       "text": "The branch could not be pushed. Check that this computer can reach the origin with its own access, and that origin has not moved the branch elsewhere, then try again."
+    }
+  ],
+  "unfinished": [
+    {
+      "side": "source",
+      "state": "prepared",
+      "peer": "Linux box",
+      "here": "Mac Studio",
+      "text": "A move to Linux box didn't finish."
+    },
+    {
+      "side": "target",
+      "state": "arrived",
+      "peer": "Linux box",
+      "here": "Mac Studio",
+      "text": "A move to Mac Studio didn't finish."
+    },
+    {
+      "side": "target",
+      "state": "arrived",
+      "peer": "Linux box",
+      "here": null,
+      "text": "A move to this computer didn't finish."
+    }
+  ],
+  "warnings": [
+    {
+      "kind": "model_not_offered",
+      "here": "Mac Studio",
+      "text": "Mac Studio doesn't offer the model this session used, so the agent uses its own default."
+    },
+    {
+      "kind": "model_not_offered",
+      "here": null,
+      "text": "This computer doesn't offer the model this session used, so the agent uses its own default."
+    },
+    {
+      "kind": "effort_not_offered",
+      "here": null,
+      "text": "This computer doesn't offer the effort this session used, so the agent uses its own default."
+    },
+    {
+      "kind": "effort_not_offered",
+      "here": "mac-mini",
+      "text": "mac-mini doesn't offer the effort this session used, so the agent uses its own default."
+    },
+    {
+      "kind": "worktree_untrusted",
+      "here": null,
+      "text": "This folder isn't trusted on this computer yet, so its language features stay off until you trust it there."
     }
   ],
   "carrier": {

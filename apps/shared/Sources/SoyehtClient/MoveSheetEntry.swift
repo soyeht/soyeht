@@ -49,7 +49,7 @@ public enum MoveSheetEntry {
   /// the computers of the person.
   @MainActor
   private static func thisComputer(in client: EngineClient) -> String {
-    client.moveRoute?()?.source.peer.name ?? "this computer"
+    client.moveRoute?()?.source.peer.name ?? ClientPolicy.moveThisComputer
   }
 
   @MainActor

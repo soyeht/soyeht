@@ -132,7 +132,7 @@ public struct MoveOpenMoves: Sendable {
   /// open, so a move the sheet runs is never shown as unfinished. A move to `here`, this computer,
   /// is the target's side: its peer is the computer the session comes from, so the text names this
   /// one, the computer the move is to.
-  public func unfinished(here: String = "") -> [UnfinishedMove] {
+  public func unfinished(here: String = ClientPolicy.moveThisComputer) -> [UnfinishedMove] {
     open.filter { Self.waits($0) }.map {
       UnfinishedMove(
         moveId: $0.moveId, paneId: $0.paneId, side: $0.side, state: $0.state, peer: $0.peer,
@@ -142,9 +142,7 @@ public struct MoveOpenMoves: Sendable {
 
   /// The banner of `paneId`: its unfinished move, preferring one this window can finish (the other
   /// end is among `engineIds`). Any other is told without buttons, as the desktop client tells it.
-  public func banner(of paneId: String, reaching engineIds: [String], here: String = "")
-    -> MoveBanner?
-  {
+  public func banner(of paneId: String, reaching engineIds: [String], here: String) -> MoveBanner? {
     let moves = unfinished(here: here).filter { $0.paneId == paneId }
     guard
       let move = moves.first(where: { $0.otherEnd(among: engineIds) != nil }) ?? moves.first

@@ -18,10 +18,14 @@ public enum MoveWords {
   }
 
   /// `template` with each `{key}` replaced by its value in `fills`. A `{key}` that has no value is
-  /// left as it is.
+  /// left as it is. `moveThisComputer` stands for a name the client does not know: it is words and
+  /// not a name, so it takes a capital where it opens the sentence. A name is never changed.
   public static func fill(_ template: String, _ fills: [(String, String)]) -> String {
     fills.reduce(template) { text, fill in
-      text.replacingOccurrences(of: "{\(fill.0)}", with: fill.1)
+      let place = "{\(fill.0)}"
+      let filled = text.replacingOccurrences(of: place, with: fill.1)
+      guard fill.1 == ClientPolicy.moveThisComputer, text.hasPrefix(place) else { return filled }
+      return filled.prefix(1).uppercased() + filled.dropFirst()
     }
   }
 
@@ -181,7 +185,8 @@ public enum MoveWords {
     return fill(ClientPolicy.moveArrived, [("machine", machine), ("time", time)])
   }
 
-  /// "A move to {machine} didn't finish.": the banner of section 10.5.
+  /// "A move to {machine} didn't finish.": the banner of section 10.5. `machine` is the computer
+  /// the move goes to, on both sides of it.
   public static func unfinished(machine: String) -> String {
     fill(ClientPolicy.moveUnfinished, [("machine", machine)])
   }

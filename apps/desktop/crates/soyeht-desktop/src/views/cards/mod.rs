@@ -14,6 +14,7 @@ use super::{
     prelude::*,
 };
 use crate::theme::{Palette, pane_interior};
+pub(in crate::views) use moved::arrived_on;
 use soyeht_client::{
     cards::{SignInState, SilencePresentation, silence as silence_words},
     timestamp,

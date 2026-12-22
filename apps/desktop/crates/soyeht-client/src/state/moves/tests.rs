@@ -1,10 +1,13 @@
 use super::*;
 use crate::{
     Event,
-    testing::{event, pane_json, workspace_json},
+    testing::{event, pane_json, vector, workspace_json},
 };
 use serde_json::json;
-use soyeht_protocol::EventName;
+use soyeht_protocol::{EventName, client_policy::MOVE_THIS_COMPUTER};
+
+/// The computer whose moves a state holds.
+const HERE: &str = "Mac Studio";
 
 fn state_with(move_of_pane: Value, open: Value) -> State {
     let snapshot = crate::Snapshot {
@@ -52,7 +55,7 @@ fn a_committed_source_is_a_record_with_its_words_and_not_an_unfinished_move() {
     assert_eq!(record.peer.name, "Linux box");
     // The window did not see the commit, so it has no time to say.
     assert_eq!(record.text, "Moved to Linux box.");
-    assert!(state.unfinished_moves(&[]).is_empty());
+    assert!(state.unfinished_moves(&[], HERE).is_empty());
     assert!(state.move_chip("p").is_none());
 }
 
@@ -76,7 +79,7 @@ fn a_move_that_waits_is_unfinished_until_it_is_final() {
         json!({"moveId": "m2", "state": "prepared", "peer": peer()}),
         json!([{"moveId": "m2", "side": "source", "state": "prepared", "paneId": "p", "peer": peer()}]),
     );
-    let unfinished = state.unfinished_moves(&[]);
+    let unfinished = state.unfinished_moves(&[], HERE);
     assert_eq!(unfinished.len(), 1);
     assert_eq!(unfinished[0].text, "A move to Linux box didn't finish.");
     assert_eq!(unfinished[0].pane_id.as_deref(), Some("p"));
@@ -84,7 +87,7 @@ fn a_move_that_waits_is_unfinished_until_it_is_final() {
         &mut state,
         json!({"moveId": "m2", "state": "released", "reason": "cancelled"}),
     );
-    assert!(state.unfinished_moves(&[]).is_empty());
+    assert!(state.unfinished_moves(&[], HERE).is_empty());
 }
 
 #[test]
@@ -93,17 +96,28 @@ fn the_move_this_window_runs_is_in_progress_and_not_unfinished() {
         json!({"moveId": "m2", "state": "prepared", "peer": peer()}),
         json!([{"moveId": "m2", "side": "source", "state": "prepared", "paneId": "p", "peer": peer()}]),
     );
-    assert!(state.unfinished_moves(&["m2"]).is_empty());
-    assert_eq!(state.unfinished_moves(&["m9"]).len(), 1);
+    assert!(state.unfinished_moves(&["m2"], HERE).is_empty());
+    assert_eq!(state.unfinished_moves(&["m9"], HERE).len(), 1);
 }
 
 #[test]
-fn a_target_that_holds_an_arrival_waits_for_its_start() {
-    let state = state_with(
-        json!(null),
-        json!([{"moveId": "m3", "side": "target", "state": "arrived", "paneId": "p", "peer": peer()}]),
-    );
-    assert_eq!(state.unfinished_moves(&[]).len(), 1);
+fn an_unfinished_move_names_the_computer_it_goes_to_on_both_sides() {
+    let vector = vector("move");
+    let cases = vector["unfinished"].as_array().unwrap();
+    assert!(cases.len() >= 3);
+    for case in cases {
+        let state = state_with(
+            json!(null),
+            json!([{
+                "moveId": "m3", "side": case["side"], "state": case["state"], "paneId": "p",
+                "peer": {"engineId": "e2", "name": case["peer"]},
+            }]),
+        );
+        let here = case["here"].as_str().unwrap_or(MOVE_THIS_COMPUTER);
+        let open = state.unfinished_moves(&[], here);
+        assert_eq!(open.len(), 1, "{case}");
+        assert_eq!(open[0].text, case["text"], "{case}");
+    }
 }
 
 #[test]
@@ -160,7 +174,7 @@ fn an_arrival_says_where_from_how_it_continued_and_what_the_target_warned_of() {
         ]
     );
     assert!(
-        state.unfinished_moves(&[]).is_empty(),
+        state.unfinished_moves(&[], HERE).is_empty(),
         "a started arrival is final"
     );
     assert!(state.move_arrival("other", "Mac Studio").is_none());

@@ -816,7 +816,8 @@ words of `moveRefusalOther`, never as a failure to decode.
 ### 9.5 Texts, secret names and client policy
 
 `x-clientPolicy.texts` gains the keys named in this file (`moveMenu` and `moveNoComputers` (the
-menu row, and why it is dimmed with no other computer), `moveChecking`, `moveReady` and
+menu row, and why it is dimmed with no other computer), `moveThisComputer` (what the words call the
+computer they are on while the client does not know its name), `moveChecking`, `moveReady` and
 `moveCheckFailed` (a computer the sheet is asking, one that can receive the session, and one that did
 not answer), `moveTrustNotice` (the line of section 7.1 the sheet says before "Move"), `moveTitle`,
 `moveSheetMachine`, `moveSheetProject`, `moveDataNotice`, `moveContinueAfter`, `moveContinue`, `moveWait`,
@@ -832,7 +833,8 @@ wait before the person may force a release) and `commitWaitMs` (30000: how long 
 source that is still `committing`), with the state of the carrier's steps in
 `contracts/vectors/move.json`. The texts with `{machine}`, `{harness}`, `{size}` and `{limit}` are
 filled by one shared function, tested by the vector, so the Mac, the Windows and Linux app and the
-phone say the same sentence.
+phone say the same sentence. `moveThisComputer` takes a capital where it opens the sentence ("This
+computer doesn't offer the model ..."); a computer's own name is written as the person gave it.
 
 **The secret names are not client policy.** `x-clientPolicy` is for rules the clients share. The
 list of section 5.4 is a security rule the engine enforces on both sides, so it is a section of its
@@ -841,7 +843,7 @@ which passes it to `soyeht-vcs`. The clients see only the names the engine retur
 
 `contracts/vectors/move.json` holds the cases every client and engine passes: the repository keys
 (section 2, with a subgroup, a `user@host:path` form, a local path and a host alias), the secret
-names (with case), the words of each refusal and, with the carriers (M7), the order of the carrier's
+names (with case), the words of each refusal, the banner of section 10.5 on each side, the warnings that name a computer and, with the carriers (M7), the order of the carrier's
 steps and what it does at each failure of section 8.3. That last part is the `carrier` section of the vector: a
 scenario and cases that run on two scripted engines (what the person did, every call the carrier sent, in order, how
 each part went, and how the move ended; the scripted engines keep the answer of each `idempotencyKey` as contract 08 R09 says, so a key reused for another request fails the case), which the Rust carrier passes (M7) and the Swift carrier passes (M9). The engine
@@ -995,7 +997,10 @@ sent to it by the person is refused with "This session is moving to {machine}."
 When a client connects (or a machine comes back) and finds a move that is not final, it shows, on
 the pane and in the list of the machine, `moveUnfinished`: "A move to {machine} didn't finish."
 with **Finish** (the carrier continues from the state, section 8.3, reading the manifest from
-`move.status`) and **Cancel the move**. The
+`move.status`) and **Cancel the move**. `{machine}` is the computer the move goes to, on both sides:
+on the source it is the peer's name, and on the target, whose peer is where the session comes from,
+it is the name of the target itself. A client that does not know that name says `moveThisComputer`
+("this computer"). The `unfinished` cases of the vector fix both sides. The
 engines never finish a move on their own, except the target's `moveStageDays` cleanup.
 
 When the person cancels the wait of a client that is reading the move, the move stays where it was
@@ -1007,7 +1012,7 @@ A paused sheet may be closed only when the person can find the move again outsid
 finds a move the source holds `preparing` or `prepared` whose other end the client reaches: it
 reopens the sheet on that move's page with Finish and Cancel the move. A move the source committed
 (the session runs nowhere, and a committed source is the record) is found on the pane that became
-its record, whose card has "Bring it back"; a client that does not draw that button yet keeps the
+its record, whose card has "Bring it back"; a client that does not offer that button yet keeps the
 paused sheet of a committed move open until the person answers. A client that cannot reach the
 other end of an unfinished move says it without the buttons.
 

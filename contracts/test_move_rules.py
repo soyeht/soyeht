@@ -68,6 +68,25 @@ class MoveRulesTests(unittest.TestCase):
             self.assertEqual(said, case["text"], case["reason"])
             self.assertNotRegex(case["text"], r"\{[a-zA-Z]+\}", f"{case['reason']} leaves a value unfilled")
 
+    def test_the_vector_says_the_banner_and_the_warnings_of_the_texts(self):
+        """Contract 26, section 10.5: `{machine}` of the banner is the computer the move goes to, and
+        `moveThisComputer`, which stands for a name that is not known, opens a sentence with a capital."""
+        texts = SCHEMA["x-clientPolicy"]["texts"]
+        this = texts["moveThisComputer"]
+
+        def said(template, machine):
+            text = template.replace("{machine}", machine or this)
+            opens = machine is None and template.startswith("{machine}")
+            return text[0].upper() + text[1:] if opens else text
+
+        for case in VECTOR["unfinished"]:
+            self.assertIn(case["state"], SCHEMA["$defs"]["MoveState"]["enum"])
+            machine = case["peer"] if case["side"] == "source" else case["here"]
+            self.assertEqual(said(texts["moveUnfinished"], machine), case["text"])
+        self.assertEqual({case["side"] for case in VECTOR["unfinished"]}, set(SCHEMA["$defs"]["MoveSide"]["enum"]))
+        for case in VECTOR["warnings"]:
+            self.assertEqual(said(texts["moveWarning" + pascal(case["kind"])], case["here"]), case["text"])
+
     def test_a_missing_word_or_an_unknown_value_fails_the_generator(self):
         for key in ("moveRefusalTooLarge", "moveWarningFolderShared", "moveProgressPacking", "moveRefusalOther"):
             changed = copy.deepcopy(SCHEMA)

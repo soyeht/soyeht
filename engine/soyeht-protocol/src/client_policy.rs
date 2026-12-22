@@ -229,6 +229,7 @@ pub const PAIRING_FULL_CONTROL: &str =
     "This device will be able to do everything you can do at this computer.";
 pub const MOVE_MENU: &str = "Move to…";
 pub const MOVE_NO_COMPUTERS: &str = "Add another computer to move a session to it.";
+pub const MOVE_THIS_COMPUTER: &str = "this computer";
 pub const MOVE_CHECKING: &str = "Checking…";
 pub const MOVE_READY: &str = "Ready";
 pub const MOVE_CHECK_FAILED: &str = "{machine} did not answer.";

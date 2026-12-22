@@ -92,14 +92,18 @@ struct MoveOpenMovesTests {
     #expect(moves.unfinished().isEmpty, "a started arrival is final")
   }
 
-  @Test("a target that holds an arrival waits for its start, and names this computer")
-  func arrival() {
-    let moves = held([info("m3", .target, .arrived)])
-    #expect(moves.unfinished().count == 1)
-    // The peer of an arrival is where the session comes from: the move is to this computer.
-    #expect(moves.unfinished(here: "Mac Studio")[0].text == "A move to Mac Studio didn't finish.")
-    let source = held([info("m4", .source, .prepared)]).unfinished(here: "Mac Studio")[0]
-    #expect(source.text == "A move to Linux box didn't finish.")
+  @Test("an unfinished move names the computer it goes to, on both sides")
+  func bothSides() throws {
+    let cases = try ContractVector.load("move")["unfinished"].array ?? []
+    #expect(cases.count >= 3)
+    for found in cases {
+      let side = try #require(MoveSide(rawValue: found["side"].string ?? ""))
+      let state = try #require(MoveState(rawValue: found["state"].string ?? ""))
+      let peer = MovePeer(engineId: "e2", name: try #require(found["peer"].string))
+      let moves = held([info("m3", side, state, peer: peer)])
+      let told = moves.unfinished(here: found["here"].string ?? ClientPolicy.moveThisComputer)
+      #expect(told.map(\.text) == [found["text"].string])
+    }
   }
 
   @Test("the snapshot replaces what was held")
@@ -127,15 +131,18 @@ struct MoveOpenMovesTests {
       info("here", .source, .prepared, pane: "p"),
       info("theirs", .target, .arrived, pane: "r"),
     ])
-    let finishable = moves.banner(of: "p", reaching: ["e2"])
+    let finishable = moves.banner(of: "p", reaching: ["e2"], here: "Mac")
     #expect(finishable?.move.moveId == "here" && finishable?.canFinish == true)
-    let unreachable = moves.banner(of: "p", reaching: ["e9"])
+    let unreachable = moves.banner(of: "p", reaching: ["e9"], here: "Mac")
     #expect(unreachable?.move.moveId == "here" && unreachable?.canFinish == false)
-    #expect(moves.banner(of: "r", reaching: ["e2"])?.canFinish == false, "the target's end")
-    #expect(moves.banner(of: "none", reaching: ["e2"]) == nil)
+    #expect(
+      moves.banner(of: "r", reaching: ["e2"], here: "Mac")?.canFinish == false, "the target's end")
+    #expect(moves.banner(of: "none", reaching: ["e2"], here: "Mac") == nil)
     #expect(moves.finishable("here", reaching: ["e2"]) && !moves.finishable("here", reaching: []))
     var committing = held([info("c", .source, .committing, pane: "c")])
-    #expect(committing.banner(of: "c", reaching: ["e2"])?.canFinish == true, "the banner shows it")
+    #expect(
+      committing.banner(of: "c", reaching: ["e2"], here: "Mac")?.canFinish == true,
+      "the banner shows it")
     #expect(!committing.finishable("c", reaching: ["e2"]), "it resolves to a record on its own")
     committing.apply(updated("c", .prepared, pane: "c"))
     #expect(committing.finishable("c", reaching: ["e2"]))
@@ -312,7 +319,7 @@ struct MoveOpenMovesTests {
         updated(
           "m1", .started, side: .target, warnings: [MoveWarning(kind: .model_not_offered)])))
     #expect(
-      MoveSheetEntry.arrival(for: "p", in: client)?.lines.first?.hasPrefix("this computer") == true)
+      MoveSheetEntry.arrival(for: "p", in: client)?.lines.first?.hasPrefix("This computer") == true)
     client.moveRoute = route(rig)
     #expect(MoveSheetEntry.arrival(for: "p", in: client)?.lines.first?.hasPrefix("Mac ") == true)
     #expect(MoveSheetEntry.arrival(for: "none", in: client) == nil)

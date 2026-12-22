@@ -40,12 +40,7 @@ pub(super) fn move_cards(
                 .into_any_element(),
         );
     }
-    let this = wb
-        .computers
-        .this
-        .as_ref()
-        .map_or("this computer", |this| this.peer.name.as_str());
-    let arrival = wb.state.move_arrival(&pane.pane_id, this)?;
+    let arrival = wb.state.move_arrival(&pane.pane_id, &arrived_on(wb))?;
     Some(
         card(pane_interior::COMPACT_SPACING, palette)
             .child(heading(Icon::ArrowRightCircle, palette.ink, arrival.marker))
@@ -57,4 +52,31 @@ pub(super) fn move_cards(
             )
             .into_any_element(),
     )
+}
+
+/// What the sentences of a move call the computer it arrives on: the machine in view, whose pane
+/// this is, and not always the computer the window runs on (contract 22).
+pub(in crate::views) fn arrived_on(wb: &Workbench) -> String {
+    if wb.machines.in_view_is_local() {
+        wb.computers.this_name().to_owned()
+    } else {
+        wb.machines.in_view_name()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::arrived_on;
+    use crate::workbench::machines::testing;
+    use gpui::TestAppContext;
+
+    #[gpui::test]
+    fn an_arrival_on_another_machine_names_that_machine_and_not_this_computer(
+        cx: &mut TestAppContext,
+    ) {
+        for (remote, name) in [(true, "box"), (false, "this computer")] {
+            let workbench = testing::window(cx, remote);
+            assert_eq!(workbench.read_with(cx, |wb, _| arrived_on(wb)), name);
+        }
+    }
 }

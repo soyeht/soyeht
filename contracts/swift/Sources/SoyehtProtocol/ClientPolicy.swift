@@ -218,6 +218,7 @@ public enum ClientPolicy {
     public static let pairingFullControl = "This device will be able to do everything you can do at this computer."
     public static let moveMenu = "Move to…"
     public static let moveNoComputers = "Add another computer to move a session to it."
+    public static let moveThisComputer = "this computer"
     public static let moveChecking = "Checking…"
     public static let moveReady = "Ready"
     public static let moveCheckFailed = "{machine} did not answer."

@@ -282,8 +282,10 @@ impl State {
 
     /// The moves that wait for the person: the banner of their pane and of their machine. `driving`
     /// are the moves this window's own sheet runs (`Sheet::move_id`): they are in progress, not
-    /// unfinished, so the banner does not show during a normal move.
-    pub fn unfinished_moves(&self, driving: &[&str]) -> Vec<Unfinished> {
+    /// unfinished, so the banner does not show during a normal move. `here` is the name of the
+    /// computer whose moves these are: on the target's side the peer is where the session comes
+    /// from, and the text names the computer the move goes to (section 10.5).
+    pub fn unfinished_moves(&self, driving: &[&str], here: &str) -> Vec<Unfinished> {
         self.moves
             .open
             .iter()
@@ -294,7 +296,10 @@ impl State {
                 side: info.side.clone(),
                 state: info.state.clone(),
                 peer: info.peer.clone(),
-                text: words::unfinished(info.peer.as_ref().map_or("", |peer| peer.name.as_str())),
+                text: words::unfinished(match info.side {
+                    MoveSide::Target => here,
+                    MoveSide::Source => info.peer.as_ref().map_or("", |peer| &peer.name),
+                }),
             })
             .collect()
     }
