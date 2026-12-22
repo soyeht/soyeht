@@ -125,16 +125,32 @@ mod tests {
     const SOON: Duration = Duration::from_secs(10);
 
     fn watched(label: &str) -> (PathBuf, PathBuf, mpsc::Receiver<()>) {
+        watched_with(changed, label)
+    }
+
+    /// A program in a folder of its own, watched with `changed`.
+    fn watched_with(
+        changed: fn(&Path) -> io::Result<()>,
+        label: &str,
+    ) -> (PathBuf, PathBuf, mpsc::Receiver<()>) {
         let root = scratch_dir(label);
         let folder = root.join("programs");
         fs::create_dir_all(&folder).unwrap();
         let program = folder.join("soyeht-engine");
         fs::write(&program, "program").unwrap();
         let (sender, receiver) = mpsc::channel();
-        watch(program.clone(), POLL, 3, move || sender.send(()).unwrap()).unwrap();
+        let gone = move || sender.send(()).unwrap();
+        watch_with(changed, program.clone(), POLL, 3, gone).unwrap();
         // The thread has its watches before anything changes.
         assert!(receiver.recv_timeout(QUIET).is_err());
         (root, program, receiver)
+    }
+
+    /// Deletes the program, waits for the watch to say so and removes the folder of the test.
+    fn deleted_is_seen(root: &Path, program: &Path, gone: &mpsc::Receiver<()>) {
+        fs::remove_file(program).unwrap();
+        gone.recv_timeout(SOON).unwrap();
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -144,26 +160,14 @@ mod tests {
         fs::write(&new, "upgraded").unwrap();
         fs::rename(&new, &program).unwrap();
         assert!(gone.recv_timeout(QUIET).is_err());
-        fs::remove_file(&program).unwrap();
-        gone.recv_timeout(SOON).unwrap();
-        fs::remove_dir_all(&root).unwrap();
+        deleted_is_seen(&root, &program, &gone);
     }
 
     #[test]
     fn without_inotify_the_program_is_still_seen_to_go_by_looking() {
-        let root = scratch_dir("notified-polled");
-        let program = root.join("soyeht-engine");
-        fs::write(&program, "program").unwrap();
-        let (sender, gone) = mpsc::channel();
         let refused = |_: &Path| Err(io::Error::from(io::ErrorKind::OutOfMemory));
-        watch_with(refused, program.clone(), POLL, 3, move || {
-            sender.send(()).unwrap();
-        })
-        .unwrap();
-        assert!(gone.recv_timeout(QUIET).is_err());
-        fs::remove_file(&program).unwrap();
-        gone.recv_timeout(SOON).unwrap();
-        fs::remove_dir_all(&root).unwrap();
+        let (root, program, gone) = watched_with(refused, "notified-polled");
+        deleted_is_seen(&root, &program, &gone);
     }
 
     #[test]
