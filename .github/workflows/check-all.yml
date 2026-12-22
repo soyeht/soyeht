@@ -140,7 +140,7 @@ jobs:
             bash scripts/check_all.sh --tier fast --pr-text skip --only "$STEPS"
           fi
       - name: Save the build cache
-        if: github.ref == 'refs/heads/main' && !cancelled() && matrix.cache != '' && steps.cache.outputs.cache-hit != 'true'
+        if: always() && matrix.cache != '' && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
         with:
           path: *cached
