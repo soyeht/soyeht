@@ -36,7 +36,8 @@ public final class EngineClient {
   public internal(set) var harnessDefaultModes: [String: String?] = [:]
   public internal(set) var agentCatalogues: [String: AgentCatalogue] = [:]
   public internal(set) var agentCatalogueLoadCounts: [String: Int] = [:]
-  public internal(set) var tasks: [TaskRecord] = []
+  public internal(set) var tasks: [TaskRecord] = [] { didSet { raceIndex = .init(tasks) } }
+  var raceIndex = HarnessRace.Index()
   public internal(set) var taskDetails: [String: TaskShowResult] = [:]
   public internal(set) var attentionByWorkspace: [String: [AttentionItem]] = [:]
   public internal(set) var paneLoops: [String: LoopConfig] = [:]
@@ -54,6 +55,8 @@ public final class EngineClient {
   /// What making a face needs on the engine: the image providers and the face models.
   public let avatarFace = AvatarFaceReplica()
   public let renderedViews = RenderedViewReplica()
+  /// The panes this paired device sizes to its own screen (contract 28, section 6).
+  @ObservationIgnored public private(set) lazy var paneSizes = PaneSizeClaims(control: self)
   /// The conversations with the avatars, one per avatar pane.
   public let avatarPanes = AvatarPanes()
   /// The packages of the avatars this device keeps and relays.
