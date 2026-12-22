@@ -24,7 +24,8 @@ use crate::{
 };
 use serde_json::json;
 use soyeht_protocol::{
-    MovePhase, MoveRefusal, ProjectTrust, ProjectTrustChangedDraft, ProjectTrustChoice, Workspace,
+    MovePhase, MoveRefusal, MoveSide, MoveState, ProjectTrust, ProjectTrustChangedDraft,
+    ProjectTrustChoice, Workspace,
 };
 use soyeht_store::moves::{self, MoveRow};
 use std::{
@@ -129,8 +130,8 @@ fn staged(projects: &Path) -> Result<Vec<(String, PathBuf)>> {
 }
 
 /// At the first tick and then every [`SWEEP_EVERY`] seconds: removes the clone folders that no
-/// move is cloning into. A move that ends removes its own (`after_cancel`); this is for one whose
-/// removal failed, or that something wrote again after it.
+/// move is cloning into (`left_over`). A move that ends removes its own (`after_cancel`); this
+/// is for one whose removal failed, or that something wrote again after it.
 pub(super) fn sweep(core: &mut Core) -> Result<()> {
     let now_ms = core.now_ms();
     if !core.move_progress().sweep_due(now_ms, SWEEP_EVERY) {
@@ -142,14 +143,21 @@ pub(super) fn sweep(core: &mut Core) -> Result<()> {
         move || staged(&projects),
         |core, found| {
             for (move_id, folder) in found? {
-                if materializing(core, &move_id)?.is_none() {
-                    soyeht_platform::log::event("engine.move_clone_swept", &[]);
-                    remove(core, folder)?;
+                let held = moves::get(&core.store, &move_id).map_err(errors::storage)?;
+                if left_over(held.as_ref()) {
+                    remove(core, folder, Some("engine.move_clone_swept"))?;
                 }
             }
             Ok(())
         },
     )
+}
+
+/// Whether the clone folder of a move is nobody's: the move is one this engine holds as the
+/// target, so the folder is one it made, and it is not cloning. A folder of no move it holds
+/// only looks like one of its own, and is left alone.
+fn left_over(held: Option<&MoveRow>) -> bool {
+    held.is_some_and(|row| row.side == MoveSide::Target && row.state != MoveState::Materializing)
 }
 
 /// What `move.materialize` of a move with no project here does: the answer is `materializing`
@@ -232,24 +240,28 @@ fn place(
 }
 
 /// A folder this engine made for a move that ended, and no one owns now.
-fn remove_folder(folder: &Path) {
+fn remove_folder(folder: &Path) -> Result<()> {
     match std::fs::remove_dir_all(folder) {
-        Ok(()) => {}
+        Ok(()) => Ok(()),
         // The usual case: the folder was never made, or is already gone.
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        // A folder that stays is a clone no move owns, under a name only this move had.
-        Err(error) => soyeht_platform::log::failure("engine.move_clone_remove_failed", &error),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(errors::io(error)),
     }
 }
 
-fn remove(core: &mut Core, folder: PathBuf) -> Result<()> {
+/// Removes `folder` off the lock and logs `said`, if given, once it is gone. A folder that stays
+/// fails its job, which the background says once for each folder and kind of failure and not
+/// again at every sweep (`engine.subsystem_failed`).
+fn remove(core: &mut Core, folder: PathBuf, said: Option<&'static str>) -> Result<()> {
     core.spawn_background(
         format!("move-clone-remove:{}", folder.display()),
-        move || {
-            remove_folder(&folder);
-            Ok(())
+        move || remove_folder(&folder),
+        move |_, removed| {
+            if let (Some(event), Ok(())) = (said, &removed) {
+                soyeht_platform::log::event(event, &[]);
+            }
+            removed
         },
-        |_, removed| removed,
     )
 }
 
@@ -265,7 +277,7 @@ pub(super) fn abandoned(row: &MoveRow) -> Option<PathBuf> {
 /// After a move ended: removes the folder of a clone no project owns, off the lock.
 pub(super) fn after_cancel(core: &mut Core, row: &MoveRow) -> Result<()> {
     match abandoned(row) {
-        Some(folder) => remove(core, folder),
+        Some(folder) => remove(core, folder, None),
         None => Ok(()),
     }
 }
@@ -453,5 +465,30 @@ mod tests {
             None,
             "a project of the engine is never removed"
         );
+
+        assert!(!left_over(None), "a folder of no move is not the engine's");
+        assert!(!left_over(Some(&row)), "git may be writing");
+        row.state = soyeht_protocol::MoveState::Cancelled;
+        assert!(left_over(Some(&row)));
+        row.side = soyeht_protocol::MoveSide::Source;
+        assert!(!left_over(Some(&row)), "a source clones nothing");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_clone_folder_that_stays_fails_its_removal_and_one_that_is_gone_does_not() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let parent = std::env::temp_dir().join(format!("soyeht-clone-stays-{}", Uuid::new_v4()));
+        let folder = parent.join("clone");
+        std::fs::create_dir_all(folder.join("inside")).unwrap();
+        let mode = |bits| {
+            std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(bits)).unwrap();
+        };
+        mode(0o500);
+        assert!(remove_folder(&folder).is_err());
+        mode(0o700);
+        remove_folder(&folder).unwrap();
+        remove_folder(&folder).unwrap();
+        std::fs::remove_dir(&parent).unwrap();
     }
 }

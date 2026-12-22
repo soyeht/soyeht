@@ -5,7 +5,7 @@
 
 use super::move_arrival::pair;
 use super::move_check::git;
-use super::move_clone::start_ends_the_clone;
+use super::move_clone::{pair_to_clone, start_ends_the_clone};
 use super::*;
 
 /// The `ssh` of a rig: it says which process group it runs in, which is git's, and waits.
@@ -93,18 +93,24 @@ fn an_engine_killed_while_git_clones_leaves_no_process_and_no_folder() {
 }
 
 #[test]
-fn a_start_removes_a_clone_folder_no_move_owns_and_nothing_else() {
-    let mut rig = Rig::new();
-    rig.kill_engine();
-    let projects = rig.path.join("projects");
-    let leftover = projects.join(".soyeht-clone-gone");
-    fs::create_dir_all(leftover.join(".git")).unwrap();
-    fs::write(leftover.join("half-written"), "half").unwrap();
-    let kept = projects.join("mine");
-    fs::create_dir(&kept).unwrap();
+fn a_start_removes_the_folder_of_a_move_that_ended_and_no_other() {
+    let mut pair = pair_to_clone("clone-swept", "clone-swept");
+    pair.to.call(
+        "move.cancel",
+        json!({"moveId":"clone-swept","idempotencyKey":"cancel-swept"}),
+    );
+    pair.target.kill_engine();
+    let projects = pair.target.path.join("projects");
+    // What something wrote again after the move ended, and folders that are a person's.
+    let leftover = projects.join(".soyeht-clone-clone-swept");
+    let by_hand = projects.join(".soyeht-clone-notes");
+    let project = projects.join("mine");
+    for folder in [&leftover, &by_hand, &project] {
+        fs::create_dir_all(folder.join(".git")).unwrap();
+    }
 
-    rig.start();
+    pair.target.start();
 
-    wait_until("the folder of no move is removed", || !leftover.exists());
-    assert!(kept.exists());
+    wait_until("the folder of the move is removed", || !leftover.exists());
+    assert!(by_hand.exists() && project.exists());
 }

@@ -7,8 +7,10 @@
 //!
 //! A command does not outlive the process that started it, however that process ends, since
 //! nobody would be left to hold it to its deadline: on Windows the job ends with the last handle
-//! to it, and on Unix a small shell kills the groups still running when its pipe from the
-//! starter closes (`system/guard.rs`). What a command that finished left running is not ended.
+//! to it, and on Unix a small shell ends the groups still running when its pipe from the
+//! starter closes: TERM, up to two seconds, then KILL (`system/guard.rs`). What a command that
+//! finished left running is not ended, unless the starter dies in the at most 20 ms between the
+//! command's end and the poll that sees it.
 //!
 //! Every start in the engine process goes through one lock, [`starting`], so that no command
 //! inherits the pipes of another that is starting at the same moment.
@@ -84,6 +86,10 @@ pub struct Limits {
     pub timeout: Duration,
     pub stdout_bytes: usize,
     pub stderr_bytes: usize,
+    /// Output streams still open after the command exited (something it started holds them) are
+    /// waited for until the timeout rather than for [`PIPE_GRACE`] only: for a command whose
+    /// start-up files the person wrote.
+    pub streams_until_timeout: bool,
 }
 
 impl Limits {
@@ -92,6 +98,7 @@ impl Limits {
             timeout,
             stdout_bytes,
             stderr_bytes: STDERR_BYTES,
+            streams_until_timeout: false,
         }
     }
 }
@@ -290,9 +297,24 @@ fn starting_before<T>(deadline: Instant, start: impl FnOnce() -> T) -> Option<T>
     }
 }
 
+/// What a command leads on Unix, which is what is ended with it. A Windows command leads its
+/// job either way, and has no controlling terminal to be parted from.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Leads {
+    Group,
+    Session,
+}
+
 /// Runs `command` with no standard input, within `limits`.
 pub fn run(command: Command, limits: Limits) -> Result<Output> {
-    execute(command, None, limits)
+    execute(command, None, Leads::Group, limits)
+}
+
+/// [`run`], with the command leading a session of its own, so it has no controlling terminal:
+/// for an interactive shell, which would otherwise stop itself when its group is not the
+/// terminal's.
+pub fn run_in_new_session(command: Command, limits: Limits) -> Result<Output> {
+    execute(command, None, Leads::Session, limits)
 }
 
 /// Runs `command` with `input` on its standard input, within `limits`.
@@ -300,7 +322,7 @@ pub fn run(command: Command, limits: Limits) -> Result<Output> {
 /// The input is written from its own thread and then closed, so a command that
 /// answers before it reads everything cannot stall the caller.
 pub fn run_with_input(command: Command, input: Vec<u8>, limits: Limits) -> Result<Output> {
-    execute(command, Some(input), limits)
+    execute(command, Some(input), Leads::Group, limits)
 }
 
 /// The pipes of a running command. The input exists only when the caller has input to send.
@@ -310,7 +332,12 @@ pub(crate) struct Streams {
     pub(crate) error: Option<File>,
 }
 
-fn execute(command: Command, input: Option<Vec<u8>>, limits: Limits) -> Result<Output> {
+fn execute(
+    command: Command,
+    input: Option<Vec<u8>>,
+    leads: Leads,
+    limits: Limits,
+) -> Result<Output> {
     let program = command.get_program().to_string_lossy().into_owned();
     if let Some(holder) = forbidden() {
         return Err(Error::UnderLock { program, holder });
@@ -320,7 +347,7 @@ fn execute(command: Command, input: Option<Vec<u8>>, limits: Limits) -> Result<O
         program: program.clone(),
         after: limits.timeout,
     };
-    let mut running = starting_before(deadline, || Running::spawn(command, input.is_some()))
+    let mut running = starting_before(deadline, || Running::spawn(command, input.is_some(), leads))
         .ok_or_else(timed_out)?
         .map_err(|source| Error::Spawn {
             program: program.clone(),
@@ -341,8 +368,13 @@ fn execute(command: Command, input: Option<Vec<u8>>, limits: Limits) -> Result<O
     } else {
         running.release();
     }
+    let grace = Instant::now() + PIPE_GRACE;
     let collected = pipes
-        .collect(Instant::now() + PIPE_GRACE)
+        .collect(if limits.streams_until_timeout {
+            grace.max(deadline)
+        } else {
+            grace
+        })
         .map_err(|source| Error::Read {
             program: program.clone(),
             source,

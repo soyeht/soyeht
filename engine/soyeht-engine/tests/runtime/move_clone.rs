@@ -8,7 +8,7 @@ use super::move_source::{prepare, status, updated};
 use super::*;
 
 /// A pair whose target may clone an origin that is a path, and a move carried to be cloned.
-fn pair_to_clone(name: &str, id: &str) -> Pair {
+pub(super) fn pair_to_clone(name: &str, id: &str) -> Pair {
     let mut pair = pair(name);
     fs::write(pair.target.path.join("test-clone-local-origins"), "").unwrap();
     pair.carry_to_clone(id);

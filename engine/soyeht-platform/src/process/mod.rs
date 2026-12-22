@@ -22,7 +22,7 @@ use std::{io, path::PathBuf};
 pub use dump::non_dumpable;
 pub use end::end_child;
 #[cfg(unix)]
-pub use unix::{GroupSignal, has_exited, kill_tree, kill_trees, signal_group};
+pub use unix::{GroupSignal, has_exited, kill_tree, kill_trees, lead_new_session, signal_group};
 
 /// Keeps a window from opening for `command` on Windows, where a program started by one with no
 /// console of its own would show one. Nothing on any other system.
@@ -95,6 +95,7 @@ mod tests {
     #[test]
     fn a_running_program_is_asked_to_end() {
         let _serial = serialize_processes();
+        let _forks = crate::spawning();
         let mut child = Command::new("sleep").arg("30").spawn().unwrap();
         terminate(child.id()).unwrap();
         let status = child.wait().unwrap();
@@ -105,6 +106,7 @@ mod tests {
     #[test]
     fn a_program_that_ended_is_not_found() {
         let _serial = serialize_processes();
+        let _forks = crate::spawning();
         let mut child = Command::new("true").spawn().unwrap();
         let pid = child.id();
         child.wait().unwrap();

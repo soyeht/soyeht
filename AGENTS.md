@@ -322,8 +322,8 @@ ADR when you change a boundary.
   `soyeht_ptyd::child::Child::end`. Do not write `let _ = child.kill(); let _ = child.wait();`.
 - Logging: every log line is written by `soyeht_platform::log` (`event`, `failure`,
   `failure_with`, or a `Line` built now and emitted later). A failure logs its kind, never
-  its message text, which can carry paths. A failure that can repeat keeps an engine
-  `Streak` (`streak.rs`): it carries the retry backoff and says when to log, which is the
+  its message text, which can carry paths. A failure that can repeat keeps a
+  `Streak` (`soyeht_platform::log::streak`): it carries the retry backoff and says when to log, which is the
   first failure and each change of kind; the caller logs the recovery when it wants to.
   A repeating condition that is not a failure follows the same idea: a slow Core lock hold
   logs the first, a hold twice as long, and a summary each minute with the count and the
