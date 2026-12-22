@@ -590,7 +590,9 @@ sends against them (ADR 0090).
   client that applies events in order never sees a closed pane again.
 - `pane.session_started {harness, version, sessionId, generation, options}`
 - `pane.session_reset {generation}`: the pane's conversation was started over and its transcript
-  is empty from here (contract 19 section 6.1); a client drops what it holds of it
+  is empty from here (contract 19 section 6.1); a client drops what it holds of it. `generation`
+  is informational: a client that was not connected learns of the reset from the pane's
+  `generation` in the snapshot, and reads that pane's transcript again
 - `pane.state_changed {state, confidence, phrase, source}` (single enum from 05)
 - `pane.update {kind, ...}` (closed union: `agent_message_chunk`,
   `agent_thought_chunk`, `tool_call`, `tool_call_update`, `plan`,

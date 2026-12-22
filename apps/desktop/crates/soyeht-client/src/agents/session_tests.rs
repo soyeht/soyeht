@@ -107,6 +107,37 @@ fn the_reply_to_a_reset_reads_the_conversation_that_replaced_it() {
     assert!(state.agent("a").unwrap().messages().is_empty());
 }
 
+/// A reset made while the window was away sends no event: the snapshot's pane says the process
+/// changed, and the page read for it is the conversation.
+#[test]
+fn a_reconnect_after_a_missed_reset_shows_only_the_new_conversation() {
+    let mut state = holding_a_message();
+    state.apply(Event::Disconnected("away".into()));
+
+    let mut restarted = pane("a", "w", "agent");
+    restarted.generation += 1;
+    let effects = state.apply(Event::Connected(Snapshot {
+        panes: vec![restarted],
+        ..Snapshot::default()
+    }));
+    state.apply(page(vec![said("3", "new question")], read_epoch(&effects)));
+
+    let messages = state.agent("a").unwrap().messages();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].local_id, "new question");
+}
+
+/// The page a session start asks for is enough for a pane on screen.
+#[test]
+fn a_pane_on_screen_is_read_once_when_its_session_opens() {
+    let mut state = holding_a_message();
+    state.agents.get_mut("a").unwrap().set_shown(true);
+
+    read_epoch(&state.apply(session_started()));
+
+    assert!(state.refill_transcript("a").is_none());
+}
+
 /// A pane nothing follows asks again when it is shown, if the read that was to replace what it
 /// holds failed.
 #[test]

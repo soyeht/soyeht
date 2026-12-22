@@ -15,6 +15,7 @@ use crate::{
     core::Core,
     errors::{self, Result},
     model::{self, StoredPane, to_value, turn_ended},
+    ports::StorePort,
 };
 use serde_json::{Value, json};
 use soyeht_protocol::{
@@ -47,7 +48,7 @@ pub(super) fn session_reset(core: &mut Core, connection: &str, raw: &Value) -> R
         return Err(errors::pane_busy("Another agent operation is pending"));
     }
 
-    close_the_turn(core, pane)?;
+    decide_open_requests(core, pane)?;
     let mut saved = core.pane(pane)?.stored.clone();
     let mut state = core.agent_state(pane)?;
     let retire_instance = saved.instance_id.clone().zip(saved.supervisor_id.clone());
@@ -58,6 +59,8 @@ pub(super) fn session_reset(core: &mut Core, connection: &str, raw: &Value) -> R
         retire_instance,
         ..Changes::default()
     };
+    // Only with the reset: see `decide_open_requests`.
+    end_active_turn(pane, &mut state, &mut changes, TurnStopReason::Cancelled)?;
     let fresh = started_over(&state)?;
     changes
         .events
@@ -96,11 +99,15 @@ pub(super) fn session_reset(core: &mut Core, connection: &str, raw: &Value) -> R
     Ok(result)
 }
 
-/// Decides what the running turn has open and ends it, under the generation of the process that
-/// asked: a decision cannot be stored under the next one. A commit of its own, as when a lost
-/// process is recovered (`lifecycle`). The answers are queued for the process, which the reset
-/// that follows takes back; if that one fails, the process is told and goes on.
-fn close_the_turn(core: &mut Core, pane: &str) -> Result<()> {
+/// Decides what the running turn has open, under the generation of the process that asked: a
+/// decision cannot be stored under the next one, so it is a commit of its own, as when a lost
+/// process is recovered (`lifecycle`). The turn itself ends with the reset: should that one fail,
+/// the process has its answers and the turn is still the one it runs.
+fn decide_open_requests(core: &mut Core, pane: &str) -> Result<()> {
+    let open = core.store.agent_open_requests(pane);
+    if open.map_err(errors::storage)?.is_empty() {
+        return Ok(());
+    }
     let saved = core.pane(pane)?.stored.clone();
     let mut state = core.agent_state(pane)?;
     let mut changes = Changes::default();
@@ -111,7 +118,6 @@ fn close_the_turn(core: &mut Core, pane: &str) -> Result<()> {
         &mut changes,
         &core.timestamp(),
     )?;
-    end_active_turn(pane, &mut state, &mut changes, TurnStopReason::Cancelled)?;
     core.commit_agent(saved, state, changes, None, json!({}))?;
     Ok(())
 }

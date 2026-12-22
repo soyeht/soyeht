@@ -355,6 +355,21 @@ impl State {
         }
     }
 
+    /// Before a snapshot's panes replace the known ones: a pane whose process changed while the
+    /// window was away may have been started over (`pane.session.reset`), and no event will say
+    /// so now, so what it holds is replaced by the page read next.
+    pub(crate) fn replace_restarted(&mut self, arriving: &[Pane]) {
+        for new in arriving {
+            let changed = self
+                .panes
+                .iter()
+                .any(|old| old.pane_id == new.pane_id && old.generation != new.generation);
+            if changed && let Some(view) = self.agents.get_mut(&new.pane_id) {
+                view.expect_replacement();
+            }
+        }
+    }
+
     /// After a snapshot: a view for every agent pane, the permission requests the engine lists,
     /// and the loads the views need.
     pub(crate) fn adopt_agents(&mut self, requests: &[Value]) -> Vec<Effect> {

@@ -10,7 +10,7 @@ use crate::agents::{
     transcript,
 };
 use crate::ports::StorePort;
-use soyeht_protocol::{PaneState, PromptOrigin};
+use soyeht_protocol::{PaneState, PromptOrigin, event as event_name};
 
 /// The avatar pane of a workspace with a session open, one message answered, a turn running and a
 /// message waiting.
@@ -82,8 +82,17 @@ fn starting_the_conversation_over_drops_the_turn_the_queue_and_the_transcript() 
     let (mut rig, pane) = talking();
     let before = rig.core.panes[&pane].stored.clone();
     assert_ne!(transcript_of(&mut rig, &pane), json!([]));
+    let (since, _) = rig.core.store.replay(0).unwrap();
 
     assert_eq!(reset(&mut rig, &pane).unwrap()["paneId"], pane.as_str());
+
+    let (_, events) = rig.core.store.replay(since).unwrap();
+    let published = events
+        .iter()
+        .find(|event| event.method == event_name::PANE_SESSION_RESET)
+        .expect("the reset is published");
+    assert_eq!(published.params["paneId"], pane.as_str());
+    assert_eq!(published.params["generation"], before.pane.generation + 1);
 
     assert_eq!(transcript_of(&mut rig, &pane), json!([]));
     let state = rig.core.agent_state(&pane).unwrap();
@@ -114,18 +123,51 @@ fn a_reset_decides_what_the_turn_had_open() {
     }
 }
 
+/// The engine stops between the two commits of a reset, or the second one fails.
+#[test]
+fn a_reset_that_fails_after_the_decisions_leaves_the_turn_running() {
+    let (mut rig, pane) = talking();
+    // The last generation there is: what follows the decisions cannot give the next process one.
+    let mut saved = rig.core.panes[&pane].stored.clone();
+    saved.pane.generation = u32::MAX;
+    let state = rig.core.agent_state(&pane).unwrap();
+    rig.core
+        .commit_agent(saved, state, Changes::default(), None, json!({}))
+        .unwrap();
+    asked(&mut rig, &pane, "session/request_permission");
+    let said = transcript_of(&mut rig, &pane);
+    let (since, _) = rig.core.store.replay(0).unwrap();
+
+    reset(&mut rig, &pane).expect_err("there is no next generation");
+
+    assert_eq!(rig.core.store.agent_open_requests(&pane).unwrap(), []);
+    assert!(rig.core.agent_state(&pane).unwrap().active.is_some());
+    assert_eq!(transcript_of(&mut rig, &pane), said);
+    let (_, events) = rig.core.store.replay(since).unwrap();
+    assert!(
+        events
+            .iter()
+            .all(|event| event.method != event_name::PANE_TURN_ENDED)
+    );
+}
+
 #[test]
 fn a_pane_that_is_not_ready_keeps_its_conversation() {
     // The second is `pane.auth.start` on a signed-in pane: ready while its sign-in terminal runs.
-    let not_ready: [fn(&mut State); 2] = [
-        |state| state.phase = Phase::NeedsLogin,
-        |state| state.login_pane_id = Some("sign-in".into()),
+    type Case = (&'static str, fn(&mut State));
+    let not_ready: [Case; 2] = [
+        ("a sign-in is needed", |state| {
+            state.phase = Phase::NeedsLogin
+        }),
+        ("a sign-in replaces the account", |state| {
+            state.login_pane_id = Some("sign-in".into())
+        }),
     ];
-    for make_it_so in not_ready {
+    for (case, make_it_so) in not_ready {
         let (mut rig, pane) = talking();
         make_it_so(&mut rig.core.agents.get_mut(&pane).unwrap().state);
-        assert_eq!(kind(&reset(&mut rig, &pane)), ErrorKind::PaneBusy);
-        assert_ne!(transcript_of(&mut rig, &pane), json!([]));
+        assert_eq!(kind(&reset(&mut rig, &pane)), ErrorKind::PaneBusy, "{case}");
+        assert_ne!(transcript_of(&mut rig, &pane), json!([]), "{case}");
     }
 }
 
