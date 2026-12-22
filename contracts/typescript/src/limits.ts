@@ -118,6 +118,7 @@ export const limits = {
   "inkDurationMs": 3600000,
   "inkCandidateBytes": 2048,
   "inkDeadlineSec": 10,
+  "powerLockWaitSec": 30,
   "avatarCount": 200,
   "avatarNameChars": 80,
   "avatarPictureBytes": 10485760,
