@@ -136,7 +136,6 @@ def encode(path, body, reply):
 class ModelServer:
     def __init__(self):
         self.scripts = []
-        self.paths = []
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -158,7 +157,6 @@ class ModelServer:
 
             def do_POST(self):
                 body = self.rfile.read(int(self.headers.get("content-length") or 0))
-                outer.paths.append(self.path)
                 try:
                     kind, data = outer.reply(self.path, json.loads(body or b"{}"))
                     self.answer(kind, data)

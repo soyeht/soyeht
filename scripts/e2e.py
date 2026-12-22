@@ -348,13 +348,15 @@ class Services:
             self.launcher.stop("engine")
         mismatches = self.contract_mismatches()
         try:
-            self.close_supervised_processes()
+            try:
+                self.close_supervised_processes()
+            finally:
+                if self.launcher.exists("ptyd"):
+                    self.launcher.stop("ptyd")
+                last()
         finally:
-            if self.launcher.exists("ptyd"):
-                self.launcher.stop("ptyd")
-        last()
-        # Every service has exited by now, so no process holds a file of the folder.
-        remove_directory(self.data)
+            # Every service has exited by now, so no process holds a file of the folder.
+            remove_directory(self.data)
         require(not mismatches, "the engine sent what the contract does not describe: " + "".join(mismatches[:1]))
 
     def contract_mismatches(self):

@@ -262,6 +262,9 @@ run_gate() {
     # The seed of the long fuzz run, which the post-merge gate chooses per main commit. It is the
     # gate's variable: only `security:fuzz-long` turns it into `SOYEHT_FUZZ_SEED`.
     [[ -z "$fuzz_seed" ]] || export SOYEHT_GATE_FUZZ_SEED="$fuzz_seed"
+    # `e2e:terminal-messaging` fetches pinned harness programs and runs them with no account and no
+    # network beyond the loopback address: this host is where they run.
+    export SOYEHT_TERMINAL_RIG=1
     local gate='exec nice -n "${SOYEHT_GATE_NICE:-15}" bash scripts/check_all.sh --tier full --only "$SOYEHT_GATE_STEPS" ${SOYEHT_GATE_BASE:+--base "$SOYEHT_GATE_BASE"}'
     local -a launcher=(bash -c "$gate")
     if [[ -n "${SOYEHT_REMOTE_GATE_SHELL:-}" ]]; then

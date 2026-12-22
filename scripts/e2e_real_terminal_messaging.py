@@ -13,8 +13,9 @@ harness that needs no login was skipped, and `--require all` when any was. `--in
 missing pinned releases first (`e2e_terminal_harnesses.py`); nothing else uses the network, and on
 Linux the run cannot: it leaves the network behind before it starts anything (`leave_network`).
 
-Set SOYEHT_REAL_ACP=1 to run it. On a Mac some of these programs look for a keychain in the home
-they are given and find none, so run it on a test machine and not on the one you work on.
+Set SOYEHT_TERMINAL_RIG=1 to run it; `remote_gate.sh` does on the Linux gate host. On a Mac some
+of these programs look for a keychain in the home they are given and find none, so run it on a test
+machine and not on the one you work on.
 """
 
 import base64
@@ -30,6 +31,7 @@ from pathlib import Path
 import e2e_terminal_harnesses as harnesses
 from e2e import (
     PRODUCT_NAMES,
+    ROOT,
     Services,
     argument_parser,
     describe_failure,
@@ -41,22 +43,33 @@ from e2e import (
 )
 from e2e_agents import until
 from e2e_model_server import ModelServer
-from e2e_real_acp import authorize_real_run
+from e2e_platform import LAUNCHER_ENV, raise_file_limit
 
 # A harness may take this long to draw its first screen, and a turn to go through its hooks.
 START_SECONDS = 120
 TURN_SECONDS = 120
 # One harness takes an Enter that follows text at once for a line of a paste, not for the key.
 ENTER_PAUSE_SECONDS = 1
+POLL_SECONDS = 0.2
 COLUMNS, ROWS = 120, 40
 SCREEN_BYTES = 262144
 REQUIRED = ("any", "stand-in", "all")
 # Contracts 08 (`agent.message`) and 17: a terminal pane takes no message yet. The change that lets
 # it take one flips this line and `a_message_to_a_terminal_harness_is_refused`, its only reader.
+# The words are `TERMINAL_PANE_REASON` of `engine/soyeht-engine/src/agents/methods.rs`.
 REFUSED_TODAY = "A terminal pane cannot receive messages yet"
+MESSAGE = "rig message"
+# The variables a run keeps: what a pane may see, where the installed programs are, and how the
+# services start.
+KEPT_VARIABLES = (*harnesses.PANE_VARIABLES, "XDG_CACHE_HOME", LAUNCHER_ENV)
 CONTROL_SEQUENCES = re.compile(
     r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[PX^_].*?\x1b\\|\x1b\[[0-9;:?<>=]*[ -/]*[@-~]"
     r"|\x1b[ -/]*[0-~]", re.S)
+
+
+def wait(action, message, seconds=TURN_SECONDS):
+    """`until` for a read of a whole screen or view, too much to ask fifty times a second."""
+    return until(action, message, seconds, POLL_SECONDS)
 
 
 def unspaced(text):
@@ -134,14 +147,14 @@ class Rig:
                 self.input(pane.pane_id, asked.pop(0)[1])
             return unspaced(pane.harness.ready) in screen
 
-        until(ready, f"{pane.harness.key} did not get to its prompt", START_SECONDS)
+        wait(ready, f"{pane.harness.key} did not get to its prompt", START_SECONDS)
 
     def screen(self, pane):
         return drawn(self.client.replay(pane.pane_id, keep=SCREEN_BYTES)[1])
 
     def shows(self, pane, text, seconds=TURN_SECONDS):
-        until(lambda: unspaced(text) in self.screen(pane),
-              f"{pane.harness.key} did not show {text!r}", seconds)
+        wait(lambda: unspaced(text) in self.screen(pane),
+             f"{pane.harness.key} did not show {text!r}", seconds)
 
     def input(self, pane_id, text):
         self.client.mutate("pane.input", paneId=pane_id,
@@ -223,18 +236,18 @@ def turn(script):
 def view_holds(rig, pane, scripts):
     """Waits until the pane's conversation is the finished turns of `scripts` and nothing else."""
     wanted = [item for script in scripts for item in turn(script)]
-    until(lambda: said(rig.view(pane)[1]) == wanted,
-          lambda: f"the view of {pane.harness.key} holds {said(rig.view(pane)[1])}", TURN_SECONDS)
+    wait(lambda: said(rig.view(pane)[1]) == wanted,
+         lambda: f"the view of {pane.harness.key} holds {said(rig.view(pane)[1])}")
 
 
 def panes_report_their_harness(rig):
     for pane in rig.panes:
         harness = pane.harness
-        until(lambda: (rig.client.pane(pane.pane_id).get("terminalHarness") or {}).get("id")
-              == harness.registry_id, f"the pane does not say it runs {harness.key}", START_SECONDS)
-        require((rig.view(pane)[0] != "unbound") == (harness.bound == harnesses.CHOSEN),
-                f"{harness.key} is not bound at its start as contract 28 says")
-    rig.results.append({"name": "terminal_panes_report_the_harness_they_run", "passed": True})
+        wait(lambda: (rig.client.pane(pane.pane_id).get("terminalHarness") or {}).get("id")
+             == harness.registry_id, f"the pane does not say it runs {harness.key}", START_SECONDS)
+        wait(lambda: (rig.view(pane)[0] != "unbound") == (harness.bound == harnesses.CHOSEN),
+             f"{harness.key} is not bound at its start as contract 28 says", START_SECONDS)
+    rig.results.append({"name": "panes_report_their_harness", "passed": True})
 
 
 def turns_run_at_once(rig):
@@ -249,7 +262,7 @@ def turns_run_at_once(rig):
         if pane.harness.bound:
             view_holds(rig, pane, [script])
     # The engine sees no turn of the others yet; their replies were read from the screen.
-    rig.results.append({"name": "typed_prompts_are_turns_the_engine_sees_end", "passed": True,
+    rig.results.append({"name": "turns_run_at_once", "passed": True,
                         "seen": [pane.harness.key for pane in rig.panes if pane.harness.bound]})
 
 
@@ -262,10 +275,15 @@ def restart_keeps_the_panes(rig):
     require([rig.client.pane(pane.pane_id)["pid"] for pane in rig.panes] == pids,
             "the engine restart replaced a harness's process")
     for pane, items in zip(rig.panes, before, strict=True):
-        state, now = rig.view(pane)
         kept = pane.harness.bound == harnesses.CHOSEN
-        require((state, said(now)) == (("live", items) if kept else ("unbound", [])),
-                f"after the restart the view of {pane.harness.key} is {state} with {said(now)}")
+        expected = ("live", items) if kept else ("unbound", [])
+
+        def held():
+            state, now = rig.view(pane)
+            return state, said(now)
+
+        wait(lambda: held() == expected,
+             lambda: f"after the restart the view of {pane.harness.key} is {held()}", START_SECONDS)
         if pane.harness.bound == harnesses.TOLD:
             rig.enter(pane, pane.harness.new_session)
         script = rig.prompt(pane)
@@ -273,16 +291,18 @@ def restart_keeps_the_panes(rig):
         rig.shows(pane, script.reply)
         if pane.harness.bound:
             view_holds(rig, pane, pane.prompts if kept else [script])
-    rig.results.append({"name": "engine_restart_keeps_the_panes", "passed": True})
+    rig.results.append({"name": "restart_keeps_the_panes", "passed": True})
 
 
 def a_message_to_a_terminal_harness_is_refused(rig):
     sender = rig.sender()
+    code = json.loads((ROOT / "contracts/protocol.json").read_text())["x-errorCodes"]["not_found"]
+    refusal = f"remote error {code}: {REFUSED_TODAY}"
     for pane in rig.panes:
-        status, answer = rig.message(sender, pane, "rig message")
-        require(status != 0 and REFUSED_TODAY in answer,
+        status, answer = rig.message(sender, pane, MESSAGE)
+        require(status != 0 and refusal in answer,
                 f"a message to {pane.harness.key} was not refused as today: {status} {answer}")
-        require("rig message" not in rig.screen(pane), "a refused message reached the terminal")
+        require(unspaced(MESSAGE) not in rig.screen(pane), "a refused message reached the terminal")
     rig.results.append({"name": "a_message_to_a_terminal_harness_is_refused", "passed": True})
 
 
@@ -327,6 +347,13 @@ def enter_loopback():
         fcntl.ioctl(control, set_flags, struct.pack("16sH22x", b"lo", up_and_running))
 
 
+def keep_only(names):
+    """Drops the other variables: the services and the harnesses are given what this process has,
+    and a gate's may hold tokens and the restricted vocabulary."""
+    for name in set(os.environ) - set(names):
+        del os.environ[name]
+
+
 def choose(keys, install=False):
     """The harnesses a run starts, and why each other one of `keys` is skipped."""
     wanted = [harness for harness in harnesses.HARNESSES if harness.key in keys]
@@ -356,17 +383,25 @@ def run_acceptances(binaries, chosen, report):
         for pane in [rig.open(harness) for harness in chosen]:
             rig.settle(pane)
         for acceptance in ACCEPTANCES:
-            started = time.monotonic()
+            started, done = time.monotonic(), len(rig.results)
             acceptance(rig)
+            require(len(rig.results) == done + 1, f"{acceptance.__name__} recorded no result")
             rig.results[-1]["seconds"] = round(time.monotonic() - started, 1)
             print(f"{acceptance.__name__}: passed in {rig.results[-1]['seconds']}s", flush=True)
-    except Exception:
+    except Exception as error:
+        # Said here, so that a cleanup that fails too does not replace it.
+        report["error"] = describe_failure(error)
         if rig:
             rig.explain()
-        raise
     finally:
+        def end_harnesses():
+            for harness in chosen:
+                harnesses.stop(harness, services.home)
+            if report["loopbackOnly"]:
+                harnesses.end_leftovers()
+
         model.close()
-        services.close(lambda: [harnesses.stop(harness, services.home) for harness in chosen])
+        services.close(end_harnesses)
 
 
 def main():
@@ -378,8 +413,12 @@ def main():
                         help="fetch the pinned releases this machine lacks before the run")
     parser.add_argument("--require", choices=REQUIRED, default="any",
                         help="the skipped harnesses that fail the run; default: none")
+    parser.add_argument("--require-loopback", action="store_true",
+                        help="fail where the system lets the run reach more than this computer")
     args = parser.parse_args()
-    authorize_real_run()
+    if os.environ.get("SOYEHT_TERMINAL_RIG") != "1":
+        raise SystemExit("Set SOYEHT_TERMINAL_RIG=1 to run real harness programs in terminal panes")
+    raise_file_limit()
     binaries = args.bin_dir.resolve()
     require_binaries(binaries, PRODUCT_NAMES,
                      "build workspace binaries before running the terminal messaging acceptance")
@@ -391,15 +430,18 @@ def main():
         report["loopbackOnly"] = leave_network()
         if not report["loopbackOnly"]:
             print("NOT ENFORCED: this system lets the run reach the network", flush=True)
+        require(report["loopbackOnly"] or not args.require_loopback,
+                "this system does not limit the run to the loopback address")
+        keep_only(KEPT_VARIABLES)
         for key, reason in report["skipped"].items():
             print(f"SKIPPED {key}: {reason}", flush=True)
         missing = unmet(args.require, report["skipped"])
         require(not missing, f"harnesses that must run were skipped: {', '.join(missing)}")
         require(chosen, "no harness could run")
         run_acceptances(binaries, chosen, report)
-        require(len(report["results"]) == len(ACCEPTANCES), "an acceptance recorded no result")
     except Exception as error:
-        report["error"] = describe_failure(error)
+        # The first failure is the run's error; one of the cleanup after it is told beside it.
+        report["cleanupError" if "error" in report else "error"] = describe_failure(error)
     finish_timed_report(report, started, args.report)
 
 

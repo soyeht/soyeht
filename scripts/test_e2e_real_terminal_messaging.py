@@ -1,5 +1,9 @@
+import contextlib
 import io
 import json
+import os
+import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -10,7 +14,15 @@ from unittest.mock import patch
 
 import e2e_terminal_harnesses as harnesses
 from e2e_model_server import UNSCRIPTED, ModelServer, user_texts
-from e2e_real_terminal_messaging import choose, drawn, said, unmet
+from e2e_real_terminal_messaging import (
+    MESSAGE,
+    choose,
+    drawn,
+    keep_only,
+    said,
+    unmet,
+    unspaced,
+)
 
 
 def ask(server, path, body):
@@ -78,8 +90,10 @@ class HarnessesTest(unittest.TestCase):
         self.assertIn("--install", harnesses.why_not(harnesses.CODEX, "linux-x86_64"))
         program = harnesses.program(harnesses.CODEX)
         program.parent.mkdir(parents=True)
-        program.touch()
-        self.assertIsNone(harnesses.why_not(harnesses.CODEX, "linux-x86_64"))
+        program.write_bytes(b"put here by hand")
+        self.assertIn("--install", harnesses.why_not(harnesses.CODEX, "linux-x86_64"))
+        with patch.object(harnesses, "intact", return_value=True):
+            self.assertIsNone(harnesses.why_not(harnesses.CODEX, "linux-x86_64"))
 
     def test_an_install_keeps_the_pinned_program_and_refuses_any_other(self):
         archive = io.BytesIO()
@@ -102,7 +116,50 @@ class HarnessesTest(unittest.TestCase):
                 harnesses.install(harness)
         program = harnesses.program(harness)
         self.assertEqual(program.read_bytes(), b"program")
-        self.assertEqual([path.name for path in program.parent.iterdir()], ["codex"])
+        self.assertEqual(sorted(path.name for path in program.parent.iterdir()),
+                         ["codex", "codex.sha256"])
+        self.assertTrue(harnesses.intact(harness))
+        # A program that changed since is not run, and the next install puts the pinned one back.
+        program.write_bytes(b"changed")
+        self.assertFalse(harnesses.intact(harness))
+        with patch("urllib.request.urlopen", return_value=io.BytesIO(data)):
+            harnesses.install(harness)
+        self.assertTrue(harnesses.intact(harness))
+
+    def test_a_download_is_tried_twice_and_then_blames_the_network(self):
+        with patch.object(harnesses, "RETRY_SECONDS", 0):
+            with patch("urllib.request.urlopen", side_effect=[TimeoutError(), io.BytesIO(b"x")]):
+                self.assertEqual(harnesses.fetch("https://example.invalid/a"), b"x")
+            with patch("urllib.request.urlopen", side_effect=TimeoutError()) as opened:
+                with self.assertRaisesRegex(RuntimeError, "install failed: network"):
+                    harnesses.fetch("https://example.invalid/a")
+        self.assertEqual(opened.call_count, 2)
+
+    def test_a_failed_stop_is_said_and_gets_only_what_a_pane_gets(self):
+        program = harnesses.program(harnesses.OPENCODE)
+        home = program.parent / "home"
+        home.mkdir(parents=True)
+        program.write_text('#!/bin/sh\nenv > "$HOME/seen"\nexit 3\n')
+        program.chmod(0o700)
+        secret = {"XDG_CONFIG_HOME": "/person", "SOME_TOKEN": "s", "FORBIDDEN_TERMS": "t"}
+        with patch.dict(os.environ, secret), contextlib.redirect_stdout(io.StringIO()) as said_:
+            harnesses.stop(harnesses.OPENCODE, home)
+        self.assertIn("exit 3", said_.getvalue())
+        seen = dict(line.split("=", 1) for line in (home / "seen").read_text().splitlines())
+        self.assertEqual(seen["HOME"], str(home))
+        self.assertFalse(secret.keys() & seen.keys())
+
+    @unittest.skipUnless(sys.platform == "linux", "only Linux says which network a process is in")
+    def test_what_a_harness_left_in_the_runs_network_is_ended(self):
+        child = subprocess.Popen(["sleep", "600"])
+        self.addCleanup(child.wait)
+        self.addCleanup(child.kill)
+        self.assertIn(child.pid, harnesses.leftovers())
+        with (patch.object(harnesses, "leftovers", side_effect=[[child.pid], []]),
+              patch.object(harnesses, "process_exists", lambda _: child.poll() is None),
+              contextlib.redirect_stdout(io.StringIO())):
+            harnesses.end_leftovers()
+        self.assertIsNotNone(child.poll())
 
     def test_a_skipped_harness_fails_only_the_run_that_requires_it(self):
         keys = [harness.key for harness in harnesses.HARNESSES]
@@ -118,6 +175,12 @@ class RigTest(unittest.TestCase):
     def test_a_screen_is_compared_by_what_it_draws(self):
         output = b"\x1b]0;title\x07\x1b[2J\x1b[1;4Hrig\x1b[38;5;2m\x1b[7Gprompt\x1b[0m\r\n 1\x1b(B \xe2\x94"
         self.assertEqual(drawn(output), "rigprompt1\ufffd")
+        self.assertIn(unspaced(MESSAGE), drawn(MESSAGE.encode()))
+
+    def test_a_run_keeps_only_the_variables_it_names(self):
+        with patch.dict(os.environ, {"KEPT": "1", "SOME_TOKEN": "s"}):
+            keep_only(["KEPT", "ABSENT"])
+            self.assertEqual(dict(os.environ), {"KEPT": "1"})
 
     def test_a_conversation_is_its_kinds_and_words(self):
         self.assertEqual(said([{"kind": "user_message", "text": "a", "seq": "1"},

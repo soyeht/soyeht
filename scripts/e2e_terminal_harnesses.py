@@ -8,28 +8,39 @@ a run finds it there. A new release is a new version and new digests here, never
 
 import base64
 import hashlib
+import http.client
 import io
 import json
 import os
 import platform
+import signal
 import socket
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.request
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from e2e_platform import require, user_cache_directory
+from e2e_platform import process_exists, require, user_cache_directory
+from e2e_real_acp import HARNESSES as ADAPTERS
+from e2e_real_acp import NATIVE_HARNESSES
 
 MODEL = "stand-in"
 # A key no provider knows: the stand-in server reads none, and a harness wants one to be there.
 NO_KEY = "stand-in-key"
 DOWNLOAD_SECONDS = 600
+RETRY_SECONDS = 5
 STOP_SECONDS = 60
+END_SECONDS = 5
+# What a process of a pane inherits from the supervisor (`inherited` in
+# `engine/soyeht-ptyd/src/process.rs`), and so all a harness ever needs of this process's own.
+PANE_VARIABLES = (
+    "HOME", "USER", "LOGNAME", "PATH", "LANG", "LC_ALL", "TMPDIR", "SHELL", "ZDOTDIR")
 # How the engine learns which conversation a pane of the harness shows (contract 28, section 3):
 # Soyeht gives the session its id at the launch, or the harness's hook says it at the first prompt
 # and the engine forgets it when it restarts. A harness with neither has no rendered view yet.
@@ -97,9 +108,23 @@ def why_not(harness, system=None):
         return f"it needs {harness.login}, which this run never uses"
     if (system or this_system()) not in harness.release.builds:
         return f"no release is pinned for {system or this_system()}"
-    if not program(harness).is_file():
+    if not intact(harness):
         return f"release {harness.release.version} is not installed (run with --install)"
     return None
+
+
+def recorded(harness):
+    """The file that holds the digest of the program `install` put in place."""
+    return program(harness).with_suffix(".sha256")
+
+
+def intact(harness):
+    """Whether the program is there and is still the one `install` took from the pinned archive."""
+    path, record = program(harness), recorded(harness)
+    if not path.is_file() or not record.is_file():
+        return False
+    with path.open("rb") as contents:
+        return hashlib.file_digest(contents, "sha256").hexdigest() == record.read_text()
 
 
 def digest(data, algorithm):
@@ -114,18 +139,29 @@ def unpack(name, data, member):
         return archive.extractfile(member).read()
 
 
+def fetch(url):
+    """The bytes at `url`; one failure is tried again, a second is said to be the network's."""
+    # One of the makers refuses a client that does not name itself.
+    request = urllib.request.Request(url, headers={"User-Agent": "harness-install/1"})
+    for last in (False, True):
+        try:
+            with urllib.request.urlopen(request, timeout=DOWNLOAD_SECONDS) as response:
+                return response.read()
+        except (OSError, http.client.HTTPException) as error:
+            if last:
+                raise RuntimeError(f"install failed: network ({url}: {error})") from error
+            time.sleep(RETRY_SECONDS)
+
+
 def install(harness):
     """Fetches the pinned release of this system, checks it, and puts its program in place."""
     release, target = harness.release, program(harness)
     build = release.builds.get(this_system())
-    if build is None or target.is_file():
+    if build is None or intact(harness):
         return
     names = {"version": release.version, "name": build.name, "target": build.target}
     url = release.url.format(**names)
-    # One of the makers refuses a client that does not name itself.
-    request = urllib.request.Request(url, headers={"User-Agent": "harness-install/1"})
-    with urllib.request.urlopen(request, timeout=DOWNLOAD_SECONDS) as response:
-        data = response.read()
+    data = fetch(url)
     require(digest(data, build.digest.split("-")[0]) == build.digest,
             f"{url} is not the pinned release")
     contents = unpack(url, data, release.member.format(**names))
@@ -135,13 +171,57 @@ def install(harness):
         staged.write_bytes(contents)
         staged.chmod(0o700)
         staged.replace(target)
+    recorded(harness).write_text(hashlib.sha256(contents).hexdigest())
+
+
+def pane_environment(home):
+    """The environment a pane of a run with this scratch home gives a harness."""
+    kept = {name: os.environ[name] for name in PANE_VARIABLES if name in os.environ}
+    return {**kept, "HOME": str(home)}
 
 
 def stop(harness, home):
-    """Ends what `harness` started outside its pane, in the scratch home it was started with."""
-    if harness.leaves:
-        subprocess.run([program(harness), *harness.leaves], check=True, capture_output=True,
-                       timeout=STOP_SECONDS, cwd=home, env={**os.environ, "HOME": str(home)})
+    """Asks `harness` to end what it started outside its pane, in the scratch home it was started
+    with. A failure is only said: it must not hide why the run failed (`end_leftovers` follows)."""
+    if not harness.leaves:
+        return
+    try:
+        ended = subprocess.run([program(harness), *harness.leaves], capture_output=True,
+                               timeout=STOP_SECONDS, cwd=home, env=pane_environment(home))
+        problem = f"exit {ended.returncode}" if ended.returncode else None
+    except (OSError, subprocess.TimeoutExpired) as error:
+        problem = type(error).__name__
+    if problem:
+        print(f"{harness.key} did not stop its background service: {problem}", flush=True)
+
+
+def leftovers():
+    """The other processes of this process's network (Linux). After `leave_network` that is the
+    run's own network, so once the services are gone they are what a harness left behind."""
+    def network(pid):
+        try:
+            return os.readlink(f"/proc/{pid}/ns/net")
+        except OSError:
+            return None  # it ended meanwhile, or it is another user's
+
+    own = network("self")
+    return [pid for pid in map(int, filter(str.isdigit, os.listdir("/proc")))
+            if pid != os.getpid() and network(pid) == own]
+
+
+def end_leftovers():
+    """Ends by its id each process a harness left in the run's own network, and says which."""
+    for number in (signal.SIGTERM, signal.SIGKILL):
+        left = leftovers()
+        for pid in left:
+            print(f"ending process {pid}, which a harness left running", flush=True)
+            try:
+                os.kill(pid, number)
+            except ProcessLookupError:
+                pass  # it ended on its own
+        deadline = time.monotonic() + END_SECONDS
+        while any(map(process_exists, left)) and time.monotonic() < deadline:
+            time.sleep(0.05)
 
 
 def write_json(path, value):
@@ -197,7 +277,7 @@ def configure_opencode(home, _workspaces, url):
 
 
 CLAUDE = Harness(
-    "claude", "registry.claude-acp", "claude", configure=configure_claude,
+    "claude", ADAPTERS["claude"], "claude", configure=configure_claude,
     bound=CHOSEN, ready="(shift+tab to cycle)", release=Release(
         "2.1.354",
         "https://registry.npmjs.org/@anthropic-ai/claude-code-{name}/-/claude-code-{name}-{version}.tgz",
@@ -210,7 +290,7 @@ CLAUDE = Harness(
                                   "1lEFy+nnPfIxhXETD2DwMPHw7SexmAIRKNro++yQ=="),
         }))
 CODEX = Harness(
-    "codex", "registry.codex-acp", "codex", configure=configure_codex, bound=TOLD, new_session="/new",
+    "codex", ADAPTERS["codex"], "codex", configure=configure_codex, bound=TOLD, new_session="/new",
     # It runs no hook of the launch before the person trusts it, once for a home.
     opening=(("hooks are new or changed", "2"), ("› 2. Trust all and continue", "\r")),
     ready=f"{MODEL} default ·", release=Release(
@@ -224,7 +304,7 @@ CODEX = Harness(
                                   "w8K1rEKdSJhYSUddG2aprUwlaIPHAtjs8QSQjnMg==", "aarch64-apple-darwin"),
         }))
 OPENCODE = Harness(
-    "opencode", "registry.opencode", "opencode", configure=configure_opencode,
+    "opencode", NATIVE_HARNESSES["opencode"], "opencode", configure=configure_opencode,
     ready=f"Build · {MODEL}", leaves=("service", "stop"), release=Release(
         "2.2.5", "https://opencode.ai/files/bin/{version}/opencode-{name}", "opencode", {
             "linux-x86_64": Build("linux-x64-baseline.tar.gz",
@@ -234,7 +314,9 @@ OPENCODE = Harness(
             "darwin-arm64": Build("darwin-arm64.zip",
                                   "sha256-JbqZCJefp9dkeSyCWJtLV2irFREVTgMX2YqnfSFs52c="),
         }))
-CURSOR = Harness("cursor", "registry.cursor", "cursor-agent", login="a Cursor account")
-ANTIGRAVITY = Harness("antigravity", "registry.antigravity-acp", "agy", login="a Google account")
+CURSOR = Harness(
+    "cursor", NATIVE_HARNESSES["cursor"], "cursor-agent", login="a Cursor account")
+ANTIGRAVITY = Harness(
+    "antigravity", NATIVE_HARNESSES["antigravity"], "agy", login="a Google account")
 # The launch harnesses, in the order of the engine's own table (`terminal_foreground/harnesses.rs`).
 HARNESSES = (CLAUDE, CODEX, CURSOR, OPENCODE, ANTIGRAVITY)

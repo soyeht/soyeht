@@ -487,8 +487,21 @@ if [[ "${SOYEHT_REAL_ACP:-}" == 1 ]]; then
     step e2e full e2e:real-acp uv run python scripts/e2e_real_acp.py --report .cache/e2e-real-acp.json
     step e2e full e2e:real-agent-messaging uv run python scripts/e2e_real_agent_messaging.py --report .cache/e2e-real-agent-messaging.json
     step e2e full e2e:real-harnesses uv run python scripts/e2e_real_harnesses.py --report .cache/e2e-real-harnesses.json
-    step e2e full e2e:real-terminal-messaging uv run python scripts/e2e_real_terminal_messaging.py --install --require stand-in --report .cache/e2e-real-terminal-messaging.json
 fi
+# Real harness programs in terminal panes with a stand-in model: it spends no account, so the Linux
+# gate host runs it (`remote_gate.sh` opts in). Never on macOS: nothing there keeps the programs off
+# the network, and some look for a keychain in the scratch home they are given.
+terminal_messaging() {
+    if [[ "$(uname)" != Linux ]]; then
+        skip_note 'no harness ran in a terminal pane: only Linux can limit them to the loopback address'
+    elif [[ "${SOYEHT_TERMINAL_RIG:-}" != 1 ]]; then
+        skip_note 'no harness ran in a terminal pane: set SOYEHT_TERMINAL_RIG=1 to let this host fetch and run them'
+    else
+        uv run python scripts/e2e_real_terminal_messaging.py --install --require stand-in \
+            --require-loopback --report .cache/e2e-terminal-messaging.json
+    fi
+}
+step e2e full e2e:terminal-messaging terminal_messaging
 step e2e both e2e:tcc-check uv run python scripts/tcc_guard.py check .cache/tcc-guard.json
 
 step swift full swift:check-swift bash scripts/check_swift.sh

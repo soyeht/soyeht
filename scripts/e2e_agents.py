@@ -17,7 +17,7 @@ from e2e_platform import connect_endpoint, database, executable
 from generated_profile import PTYD_SOCKET
 
 
-def until(action, message, seconds=20):
+def until(action, message, seconds=20, interval=0.02):
     """The first truthy `action()` within `seconds`; `message` may be a function of no arguments,
     called only on a timeout, so a failure can say what it last saw."""
     deadline = time.monotonic() + seconds
@@ -26,7 +26,7 @@ def until(action, message, seconds=20):
         if value:
             return value
         require(time.monotonic() < deadline, message() if callable(message) else message)
-        time.sleep(0.02)
+        time.sleep(interval)
 
 
 AgentServices = Services

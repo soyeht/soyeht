@@ -40,7 +40,7 @@ PREREQUISITES: dict[str, tuple[str, ...]] = {
     "e2e:tcc-check": ("e2e:tcc-snapshot",),
     **{f"e2e:{suite}": BUILT_PROGRAMS for suite in
        ("core", "agents", "tasks", "editor", "web", "writing", "real-acp", "real-agent-messaging",
-        "real-harnesses", "real-terminal-messaging")},
+        "real-harnesses", "terminal-messaging")},
     "swift:test-shared": ("swift:engine-binaries",),
     # The attack tests start the supervisor and the fake programs the workspace build leaves beside them.
     "security:attacks": ("engine:build",),
