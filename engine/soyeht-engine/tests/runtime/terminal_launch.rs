@@ -186,6 +186,14 @@ fn codex_line(started: &Started, event: &str) -> String {
         .replace("\\\\", "\\")
 }
 
+/// The question a hook told, as the phone reads it: the keys of the newest `permission_request`.
+fn question_options(client: &mut Client, pane: &str) -> Vec<String> {
+    let item = question_of(client, pane).expect("no question was shown");
+    let item: soyeht_protocol::RenderedItem = serde_json::from_value(item).unwrap();
+    let options = item.options.unwrap_or_default();
+    options.into_iter().map(|option| option.option_id).collect()
+}
+
 /// The question a hook told, as the phone reads it: the newest `permission_request`, which shows
 /// `title` in the state `status` and has nothing to tap.
 fn assert_unanswerable(client: &mut Client, pane: &str, title: &str, status: &str) {
