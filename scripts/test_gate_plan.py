@@ -205,7 +205,7 @@ class AreaTests(unittest.TestCase):
         for path in ("scripts/main_watch.py", "scripts/remote_gate.sh", "scripts/post_merge_hosts.py",
                      "scripts/post_merge_gate.py", "scripts/post_merge_investigate.py",
                      "scripts/post_merge_culprit.py", "scripts/post_merge_editor.py",
-                     "scripts/post_merge_records.py"):
+                     "scripts/post_merge_records.py", "scripts/post_merge_mac.py"):
             with self.subTest(path=path):
                 self.assertEqual(plan(path).upgrade, (path,))
                 self.assertEqual(plan(path).areas, EVERYTHING_AND_SCRIPTS)
@@ -232,16 +232,68 @@ class AreaTests(unittest.TestCase):
         self.assertEqual(plan("scripts/quality/test_x.py").areas, EVERYTHING_AND_SCRIPTS)
 
 
+# A condition that a Mac and the Linux runner answer differently: a system (Windows and Android are neither),
+# a vendor or a processor, in a `cfg` of either sign.
+SYSTEM_CONDITION = r'\btarget_(?:os\s*=\s*"(?!windows"|android")|(?:vendor|arch)\s*=\s*")'
+# The same question asked at run time (the suffixes of programs are the same on both), and the C types and
+# constants that differ: a cast that one system needs is a lint error on the other.
+SYSTEM_USE = re.compile(SYSTEM_CONDITION + r"|\benv::consts::(?!EXE_|FAMILY)|\bconsts::(?:OS|ARCH|DLL_\w+)\b|\blibc::")
+GATED_MODULE = re.compile(r"((?:#\[[^\]]*\]\s*)+)(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;")
+BUILD_SCRIPT = re.compile(r"engine/[^/]+/build\.rs")
+
+
+def macos_places(sources: dict[str, str]) -> set[str]:
+    """The paths of the engine's `sources` (Rust files and manifests) that can differ on macOS. A module that
+    a `cfg` admits on some systems only counts with all its files, which need not say so themselves."""
+    found = {path for path in sources if BUILD_SCRIPT.fullmatch(path)}
+    for path, text in sources.items():
+        code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("//"))
+        if SYSTEM_USE.search(code) or (path.endswith("Cargo.toml") and re.search(r"^build\s*=\s*\"", code, re.MULTILINE)):
+            found.add(path)
+        file = Path(path)
+        for attributes, name in GATED_MODULE.findall(code):
+            if re.search(SYSTEM_CONDITION, attributes):
+                names = [f"{name}.rs", f"{name}/", *re.findall(r'path\s*=\s*"([^"]+)"', attributes)]
+                places = tuple(f"{directory.as_posix()}/{each}" for directory in (file.parent, file.with_suffix(""))
+                               for each in names)
+                found.update(other for other in sources if other.startswith(places))
+    return found
+
+
 class MacosEngineTests(unittest.TestCase):
     """`MACOS_ENGINE`: the engine code that the hosted check lints and tests on its Mac too."""
 
-    def test_every_place_of_the_engine_that_names_macos_in_a_cfg_is_in_the_rule(self):
-        sources = [path for path in tracked_files("engine") if path.endswith((".rs", "Cargo.toml"))]
-        found = [path for path in sources
-                 if re.search(r'target_os\s*=\s*"macos"', (gate_plan.ROOT / path).read_text())]
+    def test_every_place_of_the_engine_that_can_differ_on_macos_is_in_the_rule(self):
+        found = macos_places({path: (gate_plan.ROOT / path).read_text() for path in tracked_files("engine")
+                              if path.endswith((".rs", "Cargo.toml"))})
         self.assertTrue(found)
-        self.assertEqual([path for path in found if not gate_plan.differs_on_macos(path)], [],
+        self.assertEqual(sorted(path for path in found if not gate_plan.differs_on_macos(path)), [],
                          "add the path to MACOS_ENGINE of gate_plan.py")
+
+    def test_the_scan_sees_every_form(self):
+        for text in ('#[cfg(target_os = "macos")]', '#[cfg(target_os = "ios")]', '#[cfg(not(target_os = "linux"))]',
+                     'if cfg!(target_os="linux") {', '#[cfg(target_vendor = "apple")]', '#[cfg(target_arch = "x86_64")]',
+                     "match std::env::consts::OS {", "use std::env::consts::{ARCH, OS};", "consts::ARCH.to_owned()",
+                     "mode as libc::c_uint", "use libc::{c_int, mode_t};"):
+            with self.subTest(text=text):
+                self.assertEqual(macos_places({"engine/a/src/lib.rs": text}), {"engine/a/src/lib.rs"})
+        for text in ("#[cfg(unix)]", "#[cfg(not(windows))]", '#[cfg(target_os = "windows")]', "std::env::consts::EXE_SUFFIX",
+                     "/// As `std::env::consts::OS` spells it.", '// target_os = "macos"', "std::f64::consts::PI"):
+            with self.subTest(text=text):
+                self.assertEqual(macos_places({"engine/a/src/lib.rs": text}), set())
+
+    def test_the_scan_follows_a_gated_module_to_its_files_and_finds_a_build_script(self):
+        gate = '#[cfg(target_os = "macos")]\n#[allow(dead_code)]\npub(crate) mod x;\nmod y;\n'
+        for parent, files in (("src/lib.rs", ("src/x.rs", "src/x/z.rs")), ("src/a.rs", ("src/a/x.rs",)),
+                              ("src/a/mod.rs", ("src/a/x/mod.rs",))):
+            with self.subTest(parent=parent):
+                sources = {"engine/a/" + path: "" for path in (*files, "src/y.rs", "src/a/y.rs", "src/xy.rs")}
+                self.assertEqual(macos_places({"engine/a/" + parent: gate, **sources}),
+                                 {"engine/a/" + path for path in (parent, *files)})
+        renamed = {"engine/a/src/lib.rs": '#[cfg_attr(target_os = "macos", path = "mac.rs")]\nmod x;', "engine/a/src/mac.rs": ""}
+        self.assertEqual(macos_places(renamed), set(renamed))
+        self.assertEqual(macos_places({"engine/a/build.rs": "", "engine/a/src/build.rs": ""}), {"engine/a/build.rs"})
+        self.assertEqual(macos_places({"engine/a/Cargo.toml": '[package]\nbuild = "gen.rs"\n'}), {"engine/a/Cargo.toml"})
 
     def test_the_rule_names_only_what_exists(self):
         files = tracked_files()

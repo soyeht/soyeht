@@ -29,8 +29,8 @@ jobs:
   # The steps of the change, divided into parts that run at the same time (scripts/hosted_gate.py).
   # The engine is linted and tested on Linux, and on the Mac as well when the change holds code that
   # differs there. The end-to-end suites run on Linux only, so the guard around them (tcc_guard.py),
-  # which looks for a macOS privacy request, checks nothing before a merge. It belongs to the full gate on
-  # main, and checks something there only when that gate runs the suites on a Mac.
+  # which looks for a macOS privacy request, checks nothing here. The Mac-only run on main
+  # (`post_merge.py --mac`, once a day) is what runs both on a Mac.
   plan:
     if: github.event.action != 'edited'
     runs-on: ubuntu-24.04

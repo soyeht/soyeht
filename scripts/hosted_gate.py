@@ -52,6 +52,7 @@ from gate_plan import changed_files, differs_on_macos
 from gate_remote import engine_test_args
 from gate_worktree import git
 from post_merge_gate import gate_step_areas, plan_problem
+from post_merge_hosts import MAC_ENGINE_CHECKS
 
 ROOT = Path(__file__).resolve().parents[1]
 # The name of the job in the workflow: the base commit the gate compared with is part of it, which
@@ -66,10 +67,10 @@ LINUX_PARTS = {
 }
 MAC_PART = "mac"
 # Run on the Mac as well when the change holds engine code that differs there (`gate_plan.MACOS_ENGINE`).
-# Linux runs them too: it is what compiles the other side of each `cfg`. The build is there for the tests,
-# which start its programs. The end-to-end suites and the TCC guard around them run on Linux only, where the
-# guard has nothing to check.
-MAC_ENGINE_STEPS = ("engine:clippy", "engine:build", "engine:test-changed")
+# Linux runs them too: it is what compiles the other side of each `cfg`. The end-to-end suites and the TCC
+# guard around them run on Linux only, where the guard has nothing to check; the Mac-only run on main
+# (`post_merge_mac.py`) has them.
+MAC_ENGINE_STEPS = (*MAC_ENGINE_CHECKS, "engine:test-changed")
 CACHED_PARTS = ("engine", "desktop", MAC_PART)
 # What the compiled dependencies, most of a build cache, are a function of.
 CACHE_INPUTS = ("rust-toolchain.toml", "engine/Cargo.lock", "apps/desktop/Cargo.lock", "apps/android/Cargo.lock")

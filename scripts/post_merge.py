@@ -3,6 +3,7 @@
 
     post_merge.py [--sha COMMIT] [--health-dir DIR] [--keep] [--force]
                   [--remote HOST --remote-root PATH] [--editor-meter REPORT] [--worktree DIR]
+    post_merge.py --mac [--sha COMMIT] [--health-dir DIR] [--keep] [--worktree DIR]
 
 In a clean worktree of the commit (default: `origin/main` after a fetch) it runs
 `scripts/check_all.sh --tier full` against the commit's parent, then records
@@ -70,6 +71,12 @@ record move to `<health-dir>/history/<sha>.<started_at>.*`, and the new record n
 `previous` (its result, failed step and log), so a flaky failure stays evidence. Nothing prunes
 `history/`, and an archive is never overwritten (a repeated stem gets a `-N` suffix).
 
+`--mac` is another run, made once a day and on demand: on this Mac, the steps that `--remote` sends to the
+Linux host although macOS can answer them differently (`post_merge_mac.py`: the end-to-end suites with the
+TCC guard, the engine's lint, build and tests). It writes `<health-dir>/mac.json` and nothing that the rest
+of this description names, blames no commit, has its own lock, and keeps its worktree beside the other
+(DIR with `-mac` after its name). It exits 1 when a step failed.
+
 Only one run at a time (a lock in the health directory). A problem of the machine, not of
 main (no restricted vocabulary, a gate that cannot start) writes no record and exits 2.
 Every gate run gets `--event-file` with the checked commit's message as a pull request (subject
@@ -87,19 +94,16 @@ import argparse
 import fcntl
 import json
 import os
-import shutil
 import signal
 import sys
-import tempfile
 import time
-from contextlib import ExitStack
 from pathlib import Path
 
 import gate_flakes
 import post_merge_hosts as hosts
+import post_merge_mac
 from gate_base import main_checkout, main_health_dir
-from gate_worktree import (WORKTREE_PREFIX, InfrastructureError, git, prepare_persistent_worktree,
-                           remove_stale_worktrees, scratch_root)
+from gate_worktree import WORKTREE_PREFIX, InfrastructureError, checked_out, git, remove_stale_worktrees
 from post_merge_editor import (EDITOR_METER_ENV, EDITOR_STEP, GREEN_RESULTS, NEEDS_MEASUREMENT,
                                NEEDS_MEASUREMENT_EXIT, install_editor_meter, lacks_measurement, measured_since)
 from post_merge_gate import INFRASTRUCTURE_EXITS, failing_step, fuzz_seed_of, run_gate
@@ -109,6 +113,7 @@ from post_merge_records import (archive_previous_run, commit_info, host_retry_du
                                 write_json)
 
 BUSY_EXIT = 75
+LOCK_FILE = "post_merge.lock"
 # A persistent worktree (--worktree), see gate_worktree.py, keeps its cargo targets between runs.
 WORKTREE_ENV = "SOYEHT_POST_MERGE_WORKTREE"
 
@@ -119,15 +124,8 @@ def run(root: Path, sha: str, health: Path, command: list[str], since: str | Non
     sha = git(root, "rev-parse", sha)
     log, timings = health / f"{sha}.log", health / f"{sha}.timings.json"
     health.mkdir(parents=True, exist_ok=True)
-    scratch = Path(tempfile.mkdtemp(prefix=WORKTREE_PREFIX, dir=scratch_root()))
-    worktree = worktree_dir or scratch / "tree"
-    seed = ExitStack()
-    seed.enter_context(fuzz_seed_of(sha))  # until the run, and its culprit search, are over
-    try:
-        if worktree_dir:
-            prepare_persistent_worktree(root, worktree, sha)
-        else:
-            git(root, "worktree", "add", "--detach", str(worktree), sha)
+    # The seed holds until the run, and its culprit search, are over.
+    with fuzz_seed_of(sha), checked_out(root, sha, worktree_dir, keep) as (worktree, scratch):
         meter = install_editor_meter(editor_meter, worktree)
         started = time.time()
         previous = archive_previous_run(health, sha)
@@ -177,12 +175,16 @@ def run(root: Path, sha: str, health: Path, command: list[str], since: str | Non
             write_json(health / "last_green.json", {"sha": sha, "at": record["started_at"]})
         gate_flakes.record_run(health, record)  # last: the ledger never holds back the green marker
         return record
-    finally:
-        seed.close()
-        if not worktree_dir and not keep:
-            git(root, "worktree", "remove", "--force", str(worktree), check=False)
-        if not keep:
-            shutil.rmtree(scratch, ignore_errors=True)
+
+
+def run_mac(root: Path, sha: str, health: Path, command: list[str], worktree_dir: Path | None, keep: bool) -> int:
+    try:
+        record = post_merge_mac.run_on_mac(root, sha, health, command, worktree_dir, keep)
+    except RuntimeError as error:  # git or the gate could not run: not a step that failed (exit 1)
+        print(f"post_merge: {error}; nothing was recorded", file=sys.stderr)
+        return 2
+    print(post_merge_mac.report(record))
+    return 0 if record["result"] == "pass" else 1
 
 
 def terminate(signal_number: int, frame) -> None:
@@ -206,13 +208,17 @@ def main(argv: list[str] | None = None) -> int:
                         help=f"the VM1 editor measurement to copy into the worktree (${EDITOR_METER_ENV})")
     parser.add_argument("--worktree", type=Path, metavar="DIR", default=os.environ.get(WORKTREE_ENV) or None,
                         help=f"reuse this worktree between runs, keeping its build directories (${WORKTREE_ENV})")
+    parser.add_argument("--mac", action="store_true",
+                        help="run on this Mac only what --remote sends away and macOS can answer differently")
     parser.add_argument("--keep", action="store_true", help="keep the temporary worktree")
     parser.add_argument("--force", action="store_true", help="run again for a recorded commit")
     arguments = parser.parse_args(argv)
     if bool(arguments.remote) != bool(arguments.remote_root):
         parser.error("--remote and --remote-root go together")
+    if arguments.mac and (arguments.remote or arguments.since or arguments.force):
+        parser.error("--mac takes no --remote, --since or --force: it runs here, always, and blames no commit")
     remote = Remote(arguments.remote, arguments.remote_root) if arguments.remote else None
-    if not os.environ.get("FORBIDDEN_TERMS"):
+    if not arguments.mac and not os.environ.get("FORBIDDEN_TERMS"):  # no step of the Mac scans for them
         print("post_merge: provide FORBIDDEN_TERMS through the environment; nothing was recorded",
               file=sys.stderr)
         return 2
@@ -221,17 +227,23 @@ def main(argv: list[str] | None = None) -> int:
     health.mkdir(parents=True, exist_ok=True)
     # Absolute, whatever the working directory: git resolves a relative path against its own.
     worktree_dir = arguments.worktree.resolve() if arguments.worktree else None
-    with (health / "post_merge.lock").open("w") as lock:
+    lock_file, prefix = LOCK_FILE, WORKTREE_PREFIX
+    if arguments.mac:
+        lock_file, prefix = post_merge_mac.LOCK_FILE, post_merge_mac.MAC_WORKTREE_PREFIX
+        worktree_dir = worktree_dir and worktree_dir.with_name(worktree_dir.name + post_merge_mac.MAC_WORKTREE_SUFFIX)
+    with (health / lock_file).open("w") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             print("post_merge: another run is in progress", file=sys.stderr)
             return BUSY_EXIT
         signal.signal(signal.SIGTERM, terminate)
-        remove_stale_worktrees(root, worktree_dir)
+        remove_stale_worktrees(root, worktree_dir, prefix)
         if arguments.sha is None:
             git(root, "fetch", "origin", "main")
         sha = git(root, "rev-parse", arguments.sha or "origin/main")
+        if arguments.mac:
+            return run_mac(root, sha, health, arguments.check_all.split(), worktree_dir, arguments.keep)
         recorded = read_record(health / f"{sha}.json")
         if (health / f"{sha}.json").exists() and not arguments.force and not host_retry_due(
                 recorded) and not measured_since(recorded, arguments.editor_meter):

@@ -20,11 +20,12 @@ and post-merge run.
 The hosted check builds and tests a pushed head in parts at the same time: `gate checks`, `gate engine` and
 `gate desktop` on Linux and `gate mac`, each only when the change selects a step of it (`hosted_gate.py plan`;
 run `uv run python scripts/hosted_gate.py plan` to see the parts of a checkout). The first part of a pull
-request that fails stops the others. The engine's clippy, build and unit tests run on Linux, and on the Mac as well
-when the change holds engine code that differs on macOS (`MACOS_ENGINE` in `scripts/gate_plan.py`). The
-end-to-end suites run on Linux only, so the TCC guard around them checks nothing before a merge. It belongs
-to the full gate on main, and that gate runs it on macOS only without `--remote`: a remote run sends the
-engine and the suites to the Linux host too, where the guard says that it skipped its sources. `merge-gate` is green when
+request that fails stops the others. The engine's clippy (with and without the contract checks), build and
+unit tests run on Linux, and on the Mac as well when the change holds engine code that differs on macOS
+(`MACOS_ENGINE` in `scripts/gate_plan.py`). The end-to-end suites run on Linux only, so the TCC guard around them checks nothing
+in the hosted check. The full gate on main runs them on macOS only without `--remote`: a remote run sends the
+engine and the suites to the Linux host too, where the guard says that it skipped its sources. The Mac-only
+run (below) is what checks them on macOS. `merge-gate` is green when
 all of them are, `pr-text` runs the steps that read the title and body (`--pr-text only`), and `check-all` is the verdict on both. An
 edit of the title, body or base runs only the cheap ones and never restarts or cancels `merge-gate`, so a
 missing `Verification change:` or `Test growth allowance:` line is fixed by editing the body: no commit and no
@@ -215,6 +216,34 @@ local half is stopped, as that run is discarded. The interface with the host is 
   itself and needs none of that; `--slot NAME` adds a second persistent worktree
   (docs/platforms.md, "A Linux gate host").
 
+### The Mac-only run
+
+With `--remote`, macOS runs none of the engine's tests and none of the end-to-end suites, and the TCC guard
+reads nothing. `post_merge.py --mac` runs on this Mac exactly those steps of the full tier: the `e2e` area (the
+builds of the programs, the suites, and the TCC snapshot and check around them), `engine:clippy`,
+`engine:clippy-contract-checks`, `engine:build` and `engine:test` (`post_merge_mac.py`; `check_all.sh` stays the
+list of steps). The coordinator runs it once a day and on demand; an agent does not. It fetches
+`origin/main` and takes the newest commit, or the one of `--sha`:
+
+```sh
+uv run python scripts/post_merge.py --mac --worktree ~/.cache/soyeht-post-merge
+```
+
+- It writes `mac.json` in the health directory, and keeps every run in `mac/<time>.<sha>.json` and `.log`. It
+  touches no other record, so nothing is blamed, reverted or shown by the plan: read the failing steps
+  (`failed_steps`) and the log. Exit codes: 0 passed, 1 a step failed, 2 it could not run (nothing is recorded),
+  75 another Mac-only run is in progress.
+- A failed step does not hide the ones after it. Those that read what it makes (the suites after a failed
+  build) do not run and are in `not_run`. Nothing is run again: `e2e:agents` is known to fail by chance on a
+  busy machine, and `local_load` is the load at the end of the run.
+- `unchecked` holds what the TCC guard could not read. The guard reads the TCC database (the terminal needs Full
+  Disk Access) and the unified log; without one of them it passes on the other alone, and without both a pass
+  of `e2e:tcc-check` proves nothing.
+- It has a lock and a worktree of its own (DIR with `-mac` after its name, or a temporary one without
+  `--worktree`), so a run after a merge does not wait for it. The kept worktree holds a second `engine/target`.
+- It needs no `FORBIDDEN_TERMS` when the vocabulary file is there: none of its steps scans, but `check_all.sh`
+  asks for a vocabulary before any step.
+
 ### The pre-merge gate on the remote host
 
 When the Mac is busy, the timing-sensitive engine tests fail and nothing merges. The same host
@@ -295,7 +324,7 @@ remote host, a host's load and the wait budget; `post_merge_investigate.py` reru
 decides a flake and runs the steps a failed run never reached; `post_merge_culprit.py` is the
 search for the culprit commit; `post_merge_editor.py` is the editor measurement from VM1;
 `post_merge_records.py` writes the records, the history of a `--force` rerun and the final
-report. Their unit tests are the `test_post_merge*.py` files (`test_post_merge_fixtures.py`
+report; `post_merge_mac.py` is the Mac-only run. Their unit tests are the `test_post_merge*.py` files (`test_post_merge_fixtures.py`
 holds the stand-in gate and repository they share).
 
 ### The health directory, flaky steps and the flake ledger

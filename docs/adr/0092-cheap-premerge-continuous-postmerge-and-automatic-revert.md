@@ -227,22 +227,26 @@ no job: a change of documents, of the gate or of the desktop client takes no Mac
 exactly the steps of the run (the Mac may repeat a few, below), and a step is with the steps it needs; tests
 prove both for each kind of change. `merge-gate` keeps its name and its base, and passes only when the plan and every part passed.
 
-The engine differs on macOS in a few places: the crates of the operating-system seams and the modules that
-name macOS in a `cfg` (`MACOS_ENGINE` in `gate_plan.py`; a test of the `always` area finds a new one). For a
-change of them the Mac repeats `engine:clippy` and `engine:test-changed`, with the `engine:build` whose
-programs the tests start. Linux runs them too, since it compiles the other side of each `cfg`. Without this, a
+The engine differs on macOS in a few places: the crates of the operating-system seams and the files that name
+a system or a processor in a `cfg`, ask for it at run time (`env::consts`) or use `libc`, whose types differ
+(`MACOS_ENGINE` in `gate_plan.py`; a test of the `always` area finds a new one). For a change of them the Mac
+repeats `engine:clippy`, `engine:clippy-contract-checks` (the gate builds with those checks on) and
+`engine:test-changed`, with the `engine:build` whose programs the tests start. Linux runs them too, since it compiles the other side of each `cfg`. Without this, a
 lint error or a failed test on macOS would show after the merge, or not at all (below).
 
 What the hosted check no longer shows before a merge: the clippy and the unit tests of the desktop client on
-macOS; those of the engine for any other change; and the end-to-end suites on macOS, with the TCC guard
-around them, which has nothing to check on Linux. The full gate on main has them only when it runs on a Mac
-alone: with `--remote` it sends the engine, desktop and e2e steps to the Linux host, and the guard says there
-that it skipped the TCC database and the log.
+macOS; those of the engine for any other change; `engine:test-unchecked`, `security:fuzz` (which has targets of
+`soyeht-platform` and `soyeht-ptyd`) and `security:attacks` on macOS, for every change; and the end-to-end
+suites on macOS, with the TCC guard around them, which has nothing to check on Linux. The full gate on main has
+them only when it runs on a Mac alone: with `--remote` it sends the engine, desktop and e2e steps to the Linux
+host, and the guard says there that it skipped the TCC database and the log. The third amendment closes most of
+that gap.
 
 The first part of a pull request that fails stops the others: a Mac is not held for 20 minutes by a change
 that cannot land. The price is that a push shows one failure at a time, and that a failure by chance on
 Linux costs the Mac part its place in the queue. On main nothing is stopped, because each part has a cache to
-save.
+save. The fallback, if a chance failure of `e2e:agents` on Linux starts to cancel Mac jobs that waited an hour:
+only the `checks` part stops the others. It is the shortest part and runs no end-to-end suite.
 
 **Cache.** Compared on the `engine` and `desktop` parts, with nothing changed between the runs (gate step
 only, without setup; one run each):
@@ -267,3 +271,27 @@ not kept either, for the reason given above. The pinned release of `sccache` is 
   so nothing that a pull request compiled can reach main.
 - `SCCACHE_CACHE_SIZE` bounds each directory. GitHub keeps 10 GB for the repository and evicts what was
   used least recently.
+
+## Third amendment (2026-12-22): a Mac-only run once a day
+
+After a merge the full gate runs with `--remote`, which sends every step of `REMOTE_AREAS` to the Linux host.
+With the hosted check's suites on Linux too, no automatic run was left in which macOS ran the end-to-end
+suites, the TCC guard, or the engine's integration tests that a `cfg` admits only there.
+
+The run after each merge stays as it is: the Mac is the machine that has no time to spare, and `e2e:agents`
+fails there by chance under load. Instead `post_merge.py --mac` runs those steps, and only those, on the Mac:
+the `e2e` area, the engine's two clippy steps, `engine:build` and `engine:test`. The coordinator starts it once
+a day and on demand; no timer of this repository does.
+
+- `check_all.sh` stays the only list of steps. `post_merge_mac.py` selects from what it lists, and a step that
+  was renamed is an error, not a shorter run.
+- The result is a file of its own (`mac.json`), which nothing else reads. A day's commits are between two runs and
+  the machine is busy, so a failure names steps and a log, and never a commit: no search, no revert.
+- Every step runs once, also after another one failed. A rerun is no proof here: the guard compares with the
+  snapshot of its own run, and passes when no suite ran in between.
+- It has its own lock and worktree, so it cannot delay the run after a merge. The price is a second build
+  directory, and the load of both when they meet.
+
+Still not checked on macOS by any automatic run: `engine:test-unchecked`, `security:fuzz`, `security:fuzz-long`,
+`security:attacks`, the timing steps (a quiet Linux host is their reference) and the desktop client, which does
+not ship there.

@@ -118,8 +118,9 @@ CROSS_READS = (
 
 # Engine code that differs on macOS, so that Linux alone cannot vouch for a change of it: the hosted check
 # lints and tests the engine on its Mac too then (`hosted_gate.py`). The crates of the operating-system
-# seams, what every crate is built with, and each place that names macOS in a `cfg`; test_gate_plan scans
-# the engine and fails on a place that is not here.
+# seams, what every crate is built with, and each place that names a system or processor in a `cfg`, asks
+# for it at run time (`env::consts`) or uses `libc`, whose types differ. test_gate_plan scans the engine
+# (`macos_places`) and fails on a place that is not here.
 MACOS_ENGINE = (
     "engine/soyeht-platform/",
     "engine/soyeht-process/",
@@ -130,17 +131,31 @@ MACOS_ENGINE = (
     "engine/Cargo.lock",
     "rust-toolchain.toml",
     "engine/soyeht-protocol/src/profile.rs",
+    "engine/soyeht-cli/src/crash_commands/metrickit.rs",
+    "engine/soyeht-image/tests/adapters.rs",
+    "engine/soyeht-onnx-runtime/src/pins.rs",
     "engine/soyeht-engine/Cargo.toml",
+    "engine/soyeht-engine/src/accept_loop.rs",
+    "engine/soyeht-engine/src/agents/environment/probe.rs",
+    "engine/soyeht-engine/src/agents/filesystem/unix.rs",
     "engine/soyeht-engine/src/editor/trash.rs",
     "engine/soyeht-engine/src/keep_awake/",
     "engine/soyeht-engine/src/log_rotation",
+    "engine/soyeht-engine/src/machine.rs",
+    "engine/soyeht-engine/src/network/unix.rs",
     "engine/soyeht-engine/src/pairing",
     "engine/soyeht-engine/src/readiness.rs",
     "engine/soyeht-engine/src/terminal_harness/launch.rs",
     "engine/soyeht-engine/src/ui_attestation.rs",
     "engine/soyeht-engine/src/usage/",
+    "engine/soyeht-engine/src/web/project_page/serve.rs",
+    "engine/soyeht-engine/src/web/project_page/tests.rs",
+    "engine/soyeht-engine/tests/agent_login.rs",
     "engine/soyeht-engine/tests/idle_wakeups.rs",
+    "engine/soyeht-engine/tests/many_panes.rs",
     "engine/soyeht-engine/tests/typing_cost.rs",
+    "engine/soyeht-engine/tests/runtime/attack_pairing_code.rs",
+    "engine/soyeht-engine/tests/runtime/attack_pairing_peers.rs",
     "engine/soyeht-engine/tests/runtime/ink_recognition.rs",
     "engine/soyeht-engine/tests/runtime/terminal_launch.rs",
 )
