@@ -839,7 +839,7 @@ sending and the retry and confirmation rules are not cut.
 |---|---|---|
 | 0, the spike | done: `docs/research/terminal-messaging-spike.md`. Cursor Agent's interface, Codex and OpenCode on Windows, and Linux were not measured, and non-ASCII input on Windows is open | pull request 254 |
 | 0b, the short header and the text reduction | done | pull request 255 |
-| 1, sender and names | done: the binding, `soyeht-mcp` in a terminal pane, `soyeht message`, names across workspaces. A harness Soyeht starts still gets no MCP entry of its own; that is contract 29, R9 | pull request 259 |
+| 1, sender and names | done: the binding, `soyeht-mcp` in a terminal pane, `soyeht message`, names across workspaces. A harness Soyeht starts gets the server for its launch since pull request 555 (contract 29, R9); one started by hand gets none | pull requests 259 and 555 |
 | 2, foreground and listing | done | pull request 264 |
 
 ## What replaced slices 3 and 4
@@ -914,6 +914,29 @@ were measured reporting their state with nothing installed. **The owner confirms
 Statements above that rest on the connection no longer hold: that Claude's hooks and the server entry come from
 the connect step, that a harness installed later is offered once, and that `soyeht uninstall` disconnects.
 
+### A harness Soyeht starts in a terminal pane sends with no connection (built)
+
+Where the pane's binding
+can reach the server, the launch carries the Soyeht server and no file of the person's is written
+(`terminal_harness/launch.rs`); it is added to the person's own servers, not put in their place. A
+launch carries no server when `soyeht-mcp` is not installed next to the engine.
+
+| Harness | For the launch |
+|---|---|
+| Claude Code | `--mcp-config` with the one server, which inherits the pane's environment. Nothing where an administrator manages the servers (`managed-mcp.json`), since the program then refuses to start with the option |
+| Codex | `-c mcp_servers.soyeht-workspace.command`, `args` and `env_vars=['SOYEHT_PANE_BINDING']`, since it hands a server an allowlist. Nothing on Windows when a folder's name holds a single or double quote or a control character, or a percent sign: the start of a script there refuses the argument |
+| OpenCode | nothing: its background service, which may be another pane's, starts the servers |
+| Cursor, Antigravity, Gemini CLI | nothing: no per-launch entry was run with the pane's binding |
+
+Run on Linux on 2026-12-22 with the real programs, a scratch home and a stand-in model: Claude Code
+2.1.354 and Codex 0.169.0 each started the server with the pane's binding, listed the agents and sent
+a message to an agent pane, and the person's own server loaded and answered beside it. A person
+approves each tool the first time, as for any server.
+
+The per-launch entry is named `soyeht-workspace` (`SERVER_NAME`), beside whatever servers the person has.
+What each program does with two entries of one name was not probed. What is reported: Codex merges the
+override's keys into the person's table key by key, and Claude Code picks one of the two.
+
 ## Alternatives considered
 
 - **A doorbell: type a short line and let the harness fetch the body.** Rejected by the owner's wish
@@ -958,9 +981,12 @@ chose a stricter one. In auto mode the classifier still judges what a message as
 entry keeps `$defaults` first, a person or a policy that replaced the built-in environment entries gets
 them back in Soyeht sessions.
 
-A Claude Code that Soyeht starts in a terminal pane gets the same entry in its per-launch settings, with the
-Soyeht server (contract 29, R9; not built on this date). One the person starts by hand gets neither, so in auto
-mode the classifier judges its reply with no such context.
+A Claude Code that Soyeht starts in a terminal pane has the Soyeht server for its launch ("A harness Soyeht starts in
+a terminal pane sends with no connection"),
+and the same entry in the settings of that launch. So the `$defaults` first in the entry now also
+applies to the person's own harness when Soyeht starts it in a terminal pane: built-in entries they
+replaced are back for that launch. One the person starts by hand gets neither, so in auto mode the
+classifier judges its reply with no such context.
 
 The check that this works with the real Claude Code is pending: the real-harness acceptance, step
 `opencode_messages_claude`, has not been run with this change.
