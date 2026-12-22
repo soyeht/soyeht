@@ -194,8 +194,8 @@ fn question_options(client: &mut Client, pane: &str) -> Vec<String> {
     options.into_iter().map(|option| option.option_id).collect()
 }
 
-/// The question a hook told, as the phone reads it: the newest `permission_request`, which shows
-/// `title` in the state `status` and has nothing to tap.
+/// Asserts that the newest `permission_request` shows `title` in the state `status` and has nothing
+/// to tap.
 fn assert_unanswerable(client: &mut Client, pane: &str, title: &str, status: &str) {
     let item = question_of(client, pane).expect("no question was shown");
     assert_eq!(item["tool"]["title"], title);
