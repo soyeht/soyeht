@@ -506,7 +506,8 @@ export interface PushUnregisterResult {
 }
 
 export interface PairBeginParams {
-  "code": string;
+  "code"?: string;
+  "codeId"?: ByteString;
   "deviceName": string;
   "devicePublicKey": ByteString;
   "idempotencyKey": Id;
@@ -2068,6 +2069,7 @@ export interface Task {
   "createdBy": string;
   "version": number;
   "phrase": string;
+  "raceId"?: Id;
   "reviewBadge"?: TaskReviewBadge;
   "summary"?: string;
   "contractChanges"?: Array<ContractChange>;
@@ -2086,6 +2088,7 @@ export interface TaskCreateParams {
   "permissionMode"?: Id;
   "dependencies"?: Array<string>;
   "dispatch"?: boolean;
+  "raceId"?: Id;
   "idempotencyKey": Id;
 }
 
