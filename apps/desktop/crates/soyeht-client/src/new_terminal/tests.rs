@@ -1,6 +1,6 @@
 use super::*;
 use crate::{Command, testing};
-use serde_json::{Value, json};
+use serde_json::json;
 
 #[test]
 fn the_harnesses_offered_and_the_default_are_what_the_vector_says() {
