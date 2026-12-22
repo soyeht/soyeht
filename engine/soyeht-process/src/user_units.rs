@@ -23,12 +23,7 @@ pub fn reload_user_units() {
 fn reload_with(program: &str) -> bool {
     let mut command = Command::new(program);
     command.args(["--user", "daemon-reload"]);
-    let limits = Limits {
-        timeout: DEADLINE,
-        stdout_bytes: OUTPUT_BYTES,
-        stderr_bytes: OUTPUT_BYTES,
-    };
-    match run(command, limits) {
+    match run(command, Limits::new(DEADLINE, OUTPUT_BYTES)) {
         Ok(output) if output.success() => return true,
         Ok(_) => log::event("program.reload_failed", &[("kind", "refused")]),
         Err(error) => log::failure("program.reload_failed", &error),
