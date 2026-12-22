@@ -5,9 +5,14 @@
 //! authors stay distinguishable. A harness switch renames the pane only while
 //! it still carries such a default name; any other name was chosen by a user.
 
+use super::registry;
 use crate::core::Core;
+use soyeht_platform::log;
 use soyeht_protocol::HarnessLaunch;
-use std::collections::BTreeSet;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::LazyLock,
+};
 
 /// Name used before agent panes were named after their harness.
 const LEGACY_DEFAULT_NAME: &str = "Agent";
@@ -25,6 +30,26 @@ pub(crate) fn harness_label(launch: &HarnessLaunch) -> &str {
         .map(str::trim_end)
         .filter(|label| !label.is_empty())
         .unwrap_or(name)
+}
+
+/// The label of a built-in harness, for a caller that has only its registry id: the harness
+/// found running in a terminal is called what the pickers and the pane names call it.
+pub(crate) fn builtin_label(id: &str) -> Option<&'static str> {
+    static LABELS: LazyLock<BTreeMap<String, String>> =
+        LazyLock::new(|| match registry::builtin_entries() {
+            Ok(entries) => entries
+                .iter()
+                .map(|entry| {
+                    let label = harness_label(&entry.launch).to_owned();
+                    (entry.launch.id.clone(), label)
+                })
+                .collect(),
+            Err(error) => {
+                log::failure("engine.registry_unreadable", &error);
+                BTreeMap::new()
+            }
+        });
+    LABELS.get(id).map(String::as_str)
 }
 
 /// Whether `name` is `base` or `base N` with N >= 2.

@@ -11,7 +11,7 @@
   /// on the `PATH` of the fixture's own shell: it keeps its arguments and then runs under the
   /// harness's name, as the engine's terminal scan reads it.
   @MainActor @Test func aTerminalStartedWithAHarnessSaysWhichOneItRuns() async throws {
-    guard let fixture = EngineFixture() else { return }
+    let fixture = try #require(EngineFixture())
     let client = EngineClient(socket: fixture.socketPath)
     defer { fixture.tearDown(client) }
     let bin = fixture.directory.appendingPathComponent("bin")
@@ -53,7 +53,10 @@
     let pane = try #require(client.pane(paneId))
     #expect(pane.mode == .terminal)
     #expect(pane.terminalHarness?.id == harnessId)
-    #expect(TerminalHarnessBadge(pane: pane)?.title == "Claude Code")
+    // One name everywhere: the picker's, the pane's and the header's.
+    let offered = try #require(client.harnesses.first { $0.id == harnessId })
+    #expect(TerminalHarnessBadge(pane: pane)?.title == offered.name)
+    #expect(offered.name == "Claude")
     #expect(pane.name == "Claude Terminal")
     // Started with its hooks, which is what a shell the person types in lacks.
     let given = try String(contentsOf: arguments, encoding: .utf8).split(separator: "\n")

@@ -34,7 +34,7 @@ public enum NewPaneBlocker: Equatable, Sendable {
     case .noAgent: "Choose an agent."
     case .agentUnavailable: "This agent is not ready. Choose another or check it again."
     case .terminalHarnessUnavailable:
-      "This harness is not ready on the Mac. Choose another or a plain shell."
+      "This harness cannot start in a terminal on that computer. Choose another or a plain shell."
     case .promptTooLong: "The first message is too long."
     case .noTitle: "Give the document a title."
     }

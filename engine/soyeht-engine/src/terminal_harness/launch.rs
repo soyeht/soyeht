@@ -22,7 +22,7 @@ use std::{
 };
 
 const CODEX: &str = "registry.codex-acp";
-const GEMINI: &str = "registry.gemini";
+pub(crate) const GEMINI: &str = "registry.gemini";
 const CURSOR: &str = "registry.cursor";
 const OPENCODE: &str = "registry.opencode";
 const ANTIGRAVITY: &str = "registry.antigravity-acp";
@@ -61,21 +61,42 @@ enum Way {
     Antigravity,
 }
 
+/// Every harness a terminal pane can start, by its registry id.
+const WAYS: [(&str, Way); 6] = [
+    (CLAUDE_HARNESS_ID, Way::Claude),
+    (CODEX, Way::Codex),
+    (GEMINI, Way::Gemini),
+    (CURSOR, Way::Cursor),
+    (OPENCODE, Way::Opencode),
+    (ANTIGRAVITY, Way::Antigravity),
+];
+
 fn way(harness: &str) -> Option<Way> {
-    match harness {
-        CLAUDE_HARNESS_ID => Some(Way::Claude),
-        CODEX => Some(Way::Codex),
-        GEMINI => Some(Way::Gemini),
-        CURSOR => Some(Way::Cursor),
-        OPENCODE => Some(Way::Opencode),
-        ANTIGRAVITY => Some(Way::Antigravity),
-        _ => None,
+    WAYS.iter()
+        .find(|(id, _)| *id == harness)
+        .map(|(_, way)| *way)
+}
+
+/// Whether a harness started this way is told to say its session, on a system where the hooks
+/// of one command line are given (`line_hooks`) and where the machine has Gemini defaults of
+/// its own or not (`defaults_taken`). Where it is not, the pane starts with no hook and is
+/// `unbound`.
+fn told(way: Way, line_hooks: bool, defaults_taken: impl FnOnce() -> bool) -> bool {
+    match way {
+        Way::Claude | Way::Opencode | Way::Antigravity => true,
+        Way::Codex | Way::Cursor => line_hooks,
+        Way::Gemini => line_hooks && !defaults_taken(),
     }
 }
 
-/// Whether a terminal pane can start `harness` at all, whatever is installed.
-pub(super) fn knows(harness: &str) -> bool {
-    way(harness).is_some()
+/// [`told`] on this system and this machine. It may read the disk.
+fn told_here(way: Way) -> bool {
+    told(way, LINE_HOOKS, gemini_defaults_taken)
+}
+
+/// Whether a pane started with `harness` starts bound here, whatever is installed.
+pub(super) fn starts_bound(harness: &str) -> bool {
+    way(harness).is_some_and(told_here)
 }
 
 /// The arguments and environment that make `harness` tell its session, for the pane whose process
@@ -91,6 +112,9 @@ pub(super) fn start(
             "Harness has no session-scoped terminal hook integration",
         ));
     };
+    if !told_here(way) {
+        return Ok(Start::default());
+    }
     match way {
         Way::Claude => claude(data_directory, hook_binding),
         Way::Codex => codex(data_directory),
@@ -134,9 +158,6 @@ const CODEX_HOOK_EVENTS: [&str; 5] = [
 /// first prompt of a session asks, once, and Codex keeps the answer. Its `SessionStart` runs when
 /// the session's first prompt is sent.
 fn codex(data_directory: &Path) -> Result<Start> {
-    if !LINE_HOOKS {
-        return Ok(Start::default());
-    }
     let line = toml_string(&session_hook_line(data_directory, CODEX)?);
     let args = CODEX_HOOK_EVENTS
         .iter()
@@ -159,9 +180,6 @@ fn codex(data_directory: &Path) -> Result<Start> {
 /// are not touched. The variable also moves the place Gemini looks for the system-defaults file, so
 /// a machine that has one (or the variable) leaves the pane unbound rather than lose it.
 fn gemini(data_directory: &Path) -> Result<Start> {
-    if !LINE_HOOKS || gemini_defaults_taken() {
-        return Ok(Start::default());
-    }
     let handler = json!({
         "type":"command",
         "command":session_hook_line(data_directory, GEMINI)?,
@@ -199,9 +217,6 @@ fn default_defaults_file() -> PathBuf {
 
 /// `--plugin-dir` loads a plugin for this launch only, and a plugin carries hooks.
 fn cursor(data_directory: &Path) -> Result<Start> {
-    if !LINE_HOOKS {
-        return Ok(Start::default());
-    }
     let hooks = json!({
         "version":1,
         "hooks":{"sessionStart":[{"command":session_hook_line(data_directory, CURSOR)?}]}
@@ -469,8 +484,38 @@ mod tests {
         .err()
         .unwrap();
         assert!(matches!(error, crate::errors::Error::HarnessUnavailable(_)));
-        assert!(!knows("registry.other"));
-        assert!(knows(OPENCODE));
+        assert!(!starts_bound("registry.other"));
+        assert!(starts_bound(OPENCODE));
+    }
+
+    #[test]
+    fn a_pane_starts_bound_only_where_its_harness_can_be_told() {
+        let bound = |line_hooks, defaults| {
+            WAYS.iter()
+                .filter(|(_, way)| told(*way, line_hooks, || defaults))
+                .map(|(id, _)| *id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(bound(true, false), WAYS.map(|(id, _)| id));
+        // A machine with Gemini defaults of its own keeps them.
+        assert_eq!(
+            bound(true, true),
+            [CLAUDE_HARNESS_ID, CODEX, CURSOR, OPENCODE, ANTIGRAVITY]
+        );
+        // Windows: the hooks of one command line are not given.
+        assert_eq!(
+            bound(false, false),
+            [CLAUDE_HARNESS_ID, OPENCODE, ANTIGRAVITY]
+        );
+    }
+
+    /// The pane's header and `agent.list` name a harness only when the scan of the foreground
+    /// knows it: one that can be started and is not known there would run unnamed.
+    #[test]
+    fn every_harness_a_pane_can_start_is_known_by_the_foreground_scan() {
+        for (harness, _) in WAYS {
+            assert!(crate::terminal_foreground::knows(harness), "{harness}");
+        }
     }
 
     #[test]

@@ -21,6 +21,7 @@
 //! A binary named like a harness in a project folder is none of them. A wrong match only
 //! mislabels an `agent.list` entry; it grants nothing.
 
+use crate::{agents::naming, terminal_harness::GEMINI_HARNESS_ID};
 use soyeht_platform::process::inspect::MAX_ARGUMENT_BYTES;
 use soyeht_protocol::readiness::HARNESSES;
 use soyeht_ptyd::wire::Program;
@@ -29,7 +30,6 @@ use soyeht_ptyd::wire::Program;
 pub(super) struct Known {
     /// The harness id of the registry, which the apps already know it by.
     pub(super) id: &'static str,
-    pub(super) name: &'static str,
     /// The command names, lowercase and with no extension, that are this harness.
     commands: &'static [&'static str],
     /// The install layouts: runs of folder names, lowercase and joined by `/`, that the path of
@@ -37,15 +37,22 @@ pub(super) struct Known {
     layouts: &'static [&'static str],
 }
 
+impl Known {
+    /// What the person calls it: the label of the registry, which the pickers show and panes are
+    /// named after.
+    pub(super) fn name(&self) -> &'static str {
+        naming::builtin_label(self.id).unwrap_or(self.id)
+    }
+}
+
 /// The registry's own id of the harness at `position` (the order of `readiness::HARNESSES`).
 const fn registry_id(position: usize) -> &'static str {
     HARNESSES[position].id
 }
 
-pub(super) const KNOWN: [Known; 5] = [
+pub(super) const KNOWN: [Known; 6] = [
     Known {
         id: registry_id(0),
-        name: "Claude Code",
         commands: &["claude"],
         layouts: &[
             ".local/share/claude/versions",
@@ -55,7 +62,6 @@ pub(super) const KNOWN: [Known; 5] = [
     },
     Known {
         id: registry_id(1),
-        name: "Codex",
         commands: &["codex"],
         layouts: &[
             "caskroom/codex",
@@ -65,7 +71,6 @@ pub(super) const KNOWN: [Known; 5] = [
     },
     Known {
         id: registry_id(2),
-        name: "Cursor Agent",
         commands: &["cursor-agent"],
         layouts: &[
             ".local/share/cursor-agent/versions",
@@ -74,7 +79,6 @@ pub(super) const KNOWN: [Known; 5] = [
     },
     Known {
         id: registry_id(3),
-        name: "OpenCode",
         commands: &["opencode"],
         layouts: &[
             ".opencode/bin",
@@ -86,11 +90,17 @@ pub(super) const KNOWN: [Known; 5] = [
     },
     Known {
         id: registry_id(4),
-        name: "Antigravity",
         commands: &["agy"],
         // A single native file that the installer puts in a folder on the `PATH`: the command
         // name (rules 2 and 3 above) tells it, and it has no layout of its own.
         layouts: &[],
+    },
+    // Not in the readiness table: no picker offers it (ADR 0192), a terminal can still run it.
+    // Its shapes are those of the npm and Homebrew installs, not measured on a running one.
+    Known {
+        id: GEMINI_HARNESS_ID,
+        commands: &["gemini"],
+        layouts: &["cellar/gemini-cli", "node_modules/@google/gemini-cli"],
     },
 ];
 
@@ -360,7 +370,7 @@ mod tests {
     }
 
     fn named(programs: &[Program]) -> Option<&'static str> {
-        pick(programs, &on_path).map(|matched| matched.known.name)
+        pick(programs, &on_path).map(|matched| matched.known.name())
     }
 
     const CURSOR_NODE: &str = "/Users/x/.local/share/cursor-agent/versions/2026.09.02-c22c1a3/node";
@@ -371,7 +381,7 @@ mod tests {
     fn measured() -> Vec<(&'static str, &'static str, Program)> {
         vec![
             (
-                "Claude Code",
+                "Claude",
                 "2.1.325",
                 program(
                     10,
@@ -401,7 +411,7 @@ mod tests {
                 ),
             ),
             (
-                "Cursor Agent",
+                "Cursor",
                 "2026.09.02-c22c1a3",
                 program(
                     13,
@@ -424,20 +434,41 @@ mod tests {
         for (name, version, program) in measured() {
             let programs = [program];
             let matched = pick(&programs, &on_path).unwrap();
-            assert_eq!(matched.known.name, name);
+            assert_eq!(matched.known.name(), name);
             assert_eq!(matched.version().as_deref(), Some(version), "{name}");
         }
     }
 
     #[test]
     fn the_registry_ids_are_the_registrys_own() {
-        assert_eq!(KNOWN.len(), HARNESSES.len());
+        for harness in HARNESSES {
+            assert!(KNOWN.iter().any(|known| known.id == harness.id));
+        }
         for known in &KNOWN {
-            // The product's first word ("Cursor" of "Cursor Agent"); the command can be shorter
+            assert!(naming::builtin_label(known.id).is_some(), "{}", known.id);
+            // The label's first word ("Gemini" of "Gemini CLI"); the command can be shorter
             // than the product (`agy` is Antigravity).
-            let product = known.name.split(' ').next().unwrap().to_lowercase();
+            let product = known.name().split(' ').next().unwrap().to_lowercase();
             assert!(known.id.contains(&product), "{} / {product}", known.id);
         }
+    }
+
+    #[test]
+    fn gemini_is_known_by_its_install_layout_or_its_command() {
+        let linked = program(
+            1,
+            None,
+            "/opt/homebrew/bin/node",
+            &["node", "/opt/homebrew/bin/gemini"],
+        );
+        assert_eq!(named(&[linked]), Some("Gemini CLI"));
+        let packaged = program(
+            1,
+            None,
+            "/usr/local/bin/node",
+            &["node", "/x/node_modules/@google/gemini-cli/dist/index.js"],
+        );
+        assert_eq!(named(&[packaged]), Some("Gemini CLI"));
     }
 
     #[test]
@@ -504,7 +535,7 @@ mod tests {
         );
         assert_eq!(named(&[installed]), Some("Codex"));
         let rewritten = program(1, None, CURSOR_NODE, &["node", CURSOR_SCRIPT]);
-        assert_eq!(named(&[rewritten]), Some("Cursor Agent"));
+        assert_eq!(named(&[rewritten]), Some("Cursor"));
     }
 
     #[test]
@@ -561,7 +592,7 @@ mod tests {
         );
         let programs = [shim];
         let matched = pick(&programs, &on_path).unwrap();
-        assert_eq!(matched.known.name, "Codex");
+        assert_eq!(matched.known.name(), "Codex");
         assert!(matched.file.ends_with("codex.js"));
     }
 
@@ -598,7 +629,7 @@ mod tests {
             ),
         ];
         let matched = pick(&tree, &on_path).unwrap();
-        assert_eq!((matched.known.name, matched.program.pid), ("Codex", 3));
+        assert_eq!((matched.known.name(), matched.program.pid), ("Codex", 3));
     }
 
     #[test]
@@ -619,7 +650,7 @@ mod tests {
             program(3, Some(2), "/opt/x/bin/opencode", &["opencode"]),
         ];
         let matched = pick(&tree, &on_path).unwrap();
-        assert_eq!((matched.known.name, matched.program.pid), ("OpenCode", 3));
+        assert_eq!((matched.known.name(), matched.program.pid), ("OpenCode", 3));
     }
 
     #[test]

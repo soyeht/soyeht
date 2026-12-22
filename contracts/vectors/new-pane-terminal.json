@@ -1,5 +1,5 @@
 {
-  "description": "The terminal half of the new-pane surface: which harnesses a new terminal can be started with, in the order they are listed (`offered`), and what it starts when the person picks none (`default`, empty for a plain shell, whatever harness the person prefers for agents). Offered: harnesses the engine says a terminal pane can start (`startsInTerminal`; a custom entry never is) that are `available` and ready, that is `setupState` `ready`, or `not_checked` with `installed` not false. The order is the pickers': by name without regard to case, then by id. A client passes the harness id as `pane.create`'s `harness` with `mode` `terminal`, and no model, effort, permission mode or package acknowledgement. `blockers`: what stops the pane from being created with `chosen`; a chosen harness that is no longer offered stops it, and no plain shell replaces it. Each case's harnesses name entries of catalogue.",
+  "description": "The terminal half of the new-pane surface: which harnesses a new terminal can be started with, in the order they are listed (`offered`), and what it starts when the person picks none (`default`, empty for a plain shell, whatever harness the person prefers for agents). Offered: exactly the harnesses the engine marks `startsInTerminal`. The state of a harness's agent adapter (`available`, `setupState`) does not count: a terminal runs the harness's own program, and is where the person signs in. The order is the agent picker's: its groups (ready, not checked, sign in, check setup, not installed, where a found harness not yet started is ready), then by name without regard to case, then by id. A client passes the harness id as `pane.create`'s `harness` with `mode` `terminal`, and no model, effort, permission mode or package acknowledgement. `blockers`: what stops the pane from being created with `chosen`; a chosen harness that is no longer offered stops it, and no plain shell replaces it. Each case's harnesses name entries of catalogue.",
   "catalogue": {
     "ready": {
       "id": "registry.zeta",
@@ -8,10 +8,10 @@
       "installed": true,
       "source": "built_in",
       "setupState": "ready",
+      "startsInTerminal": true,
       "capabilities": [],
       "options": [],
-      "authMethods": [],
-      "startsInTerminal": true
+      "authMethods": []
     },
     "found": {
       "id": "registry.alpha",
@@ -20,10 +20,10 @@
       "installed": true,
       "source": "built_in",
       "setupState": "not_checked",
+      "startsInTerminal": true,
       "capabilities": [],
       "options": [],
-      "authMethods": [],
-      "startsInTerminal": true
+      "authMethods": []
     },
     "signIn": {
       "id": "registry.beta",
@@ -32,10 +32,10 @@
       "installed": true,
       "source": "built_in",
       "setupState": "sign_in",
+      "startsInTerminal": true,
       "capabilities": [],
       "options": [],
-      "authMethods": [],
-      "startsInTerminal": true
+      "authMethods": []
     },
     "broken": {
       "id": "registry.delta",
@@ -44,10 +44,22 @@
       "installed": true,
       "source": "built_in",
       "setupState": "check_setup",
+      "startsInTerminal": true,
       "capabilities": [],
       "options": [],
-      "authMethods": [],
-      "startsInTerminal": true
+      "authMethods": []
+    },
+    "noAdapter": {
+      "id": "registry.epsilon",
+      "name": "Epsilon",
+      "available": false,
+      "installed": true,
+      "source": "built_in",
+      "setupState": "not_installed",
+      "startsInTerminal": true,
+      "capabilities": [],
+      "options": [],
+      "authMethods": []
     },
     "absent": {
       "id": "registry.gone",
@@ -56,10 +68,10 @@
       "installed": false,
       "source": "built_in",
       "setupState": "not_installed",
+      "startsInTerminal": false,
       "capabilities": [],
       "options": [],
-      "authMethods": [],
-      "startsInTerminal": true
+      "authMethods": []
     },
     "download": {
       "id": "registry.runner",
@@ -68,18 +80,7 @@
       "installed": false,
       "source": "built_in",
       "setupState": "not_checked",
-      "capabilities": [],
-      "options": [],
-      "authMethods": [],
-      "startsInTerminal": true
-    },
-    "custom": {
-      "id": "custom.mine",
-      "name": "Mine",
-      "available": true,
-      "installed": true,
-      "source": "custom",
-      "setupState": "ready",
+      "startsInTerminal": false,
       "capabilities": [],
       "options": [],
       "authMethods": []
@@ -95,11 +96,34 @@
       "capabilities": [],
       "options": [],
       "authMethods": []
+    },
+    "olderEngine": {
+      "id": "registry.older",
+      "name": "Older",
+      "available": true,
+      "installed": true,
+      "source": "built_in",
+      "setupState": "ready",
+      "capabilities": [],
+      "options": [],
+      "authMethods": []
+    },
+    "custom": {
+      "id": "custom.mine",
+      "name": "Mine",
+      "available": true,
+      "installed": true,
+      "source": "custom",
+      "setupState": "ready",
+      "startsInTerminal": false,
+      "capabilities": [],
+      "options": [],
+      "authMethods": []
     }
   },
   "cases": [
     {
-      "name": "ready and found built-in harnesses are offered by name",
+      "name": "marked harnesses are offered by name",
       "harnesses": [
         "ready",
         "found"
@@ -125,24 +149,30 @@
       "default": ""
     },
     {
-      "name": "a harness that needs a sign-in, a look or an install is not offered",
+      "name": "the state of the agent adapter does not count; the order is the agent picker's groups, then names",
       "harnesses": [
-        "signIn",
+        "noAdapter",
         "broken",
-        "absent",
-        "download",
-        "ready"
+        "signIn",
+        "ready",
+        "found"
       ],
       "preferred": null,
       "offered": [
-        "registry.zeta"
+        "registry.alpha",
+        "registry.zeta",
+        "registry.beta",
+        "registry.delta",
+        "registry.epsilon"
       ],
       "default": ""
     },
     {
-      "name": "a harness the engine does not say a terminal can start is not offered",
+      "name": "a harness the engine says a terminal cannot start is not offered, however ready",
       "harnesses": [
         "noTerminal",
+        "download",
+        "absent",
         "ready"
       ],
       "preferred": null,
@@ -161,6 +191,15 @@
       "offered": [
         "registry.zeta"
       ],
+      "default": ""
+    },
+    {
+      "name": "an engine that does not say is offered no harness",
+      "harnesses": [
+        "olderEngine"
+      ],
+      "preferred": null,
+      "offered": [],
       "default": ""
     },
     {
@@ -204,7 +243,16 @@
       "blocker": null
     },
     {
-      "name": "a harness that is no longer installed does not start, and no plain shell replaces it",
+      "name": "a harness that needs a sign-in starts: the person signs in there",
+      "directory": "/work",
+      "chosen": "registry.beta",
+      "harnesses": [
+        "signIn"
+      ],
+      "blocker": null
+    },
+    {
+      "name": "a harness that is no longer on the machine does not start, and no plain shell replaces it",
       "directory": "/work",
       "chosen": "registry.gone",
       "harnesses": [
@@ -229,6 +277,15 @@
       "chosen": "registry.unknown",
       "harnesses": [
         "ready"
+      ],
+      "blocker": "terminalHarnessUnavailable"
+    },
+    {
+      "name": "a harness an older engine lists does not start",
+      "directory": "/work",
+      "chosen": "registry.older",
+      "harnesses": [
+        "olderEngine"
       ],
       "blocker": "terminalHarnessUnavailable"
     }

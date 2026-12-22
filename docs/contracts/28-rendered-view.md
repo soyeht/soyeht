@@ -120,11 +120,14 @@ A pane whose harness the engine does not know, or with no id of the first kind, 
 engine looks for nothing.
 
 **Which harnesses a person can start in a terminal.** `harness.list` marks with `startsInTerminal`
-the ones `pane.create` takes: the engine has one of the ways below for it and finds the harness's own
-program (a package runner is not one). The new-pane form offers those of them that are ready, and a
-plain shell, which is the default. An engine that does not say so is offered no harness. Claude Code,
-Codex, OpenCode, Antigravity and Cursor Agent panes then say which harness runs in them
-(`Pane.terminalHarness`, ADR 0165), and the pane header names it.
+the ones whose pane would start bound: the engine has one of the ways below for it on this system
+and finds the harness's own program (a package runner is not one). The hooks of one command line
+are not given on Windows, so Codex, Cursor Agent and Gemini CLI are not marked there, nor is Gemini
+CLI on a machine with system defaults of its own. The new-pane form offers every marked harness, in
+the agent picker's order, whatever the state of its agent adapter (a terminal is where the person
+signs in), and a plain shell, which is the default. An engine that does not say so is offered no
+harness. The pane then says which harness runs in it (`Pane.terminalHarness`, ADR 0165), under the
+label the pickers show, and the pane header names it.
 
 | Harness | Registry id | Where the record is | Found by | Decoder |
 | --- | --- | --- | --- | --- |

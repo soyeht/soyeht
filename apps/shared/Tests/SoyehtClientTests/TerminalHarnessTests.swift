@@ -13,7 +13,7 @@ import Testing
     }
   }
   let cases = ContractVector.cases(vector, "cases")
-  #expect(cases.count > 3)
+  #expect(cases.count > 6)
   for item in cases {
     let name = item["name"].string ?? ""
     let listed = try harnesses(item)
@@ -25,7 +25,7 @@ import Testing
     #expect(form.terminalHarness == item["default"].string, "\(name)")
   }
   let blockers = ContractVector.cases(vector, "blockers")
-  #expect(blockers.count > 5)
+  #expect(blockers.count > 7)
   for item in blockers {
     var form = NewPaneForm(kind: .terminal, directory: item["directory"].string ?? "")
     form.terminalHarness = item["chosen"].string ?? ""
@@ -73,7 +73,7 @@ private func harness(_ id: String, name: String, terminal: Bool = true) -> Harne
   var form = NewPaneForm(kind: .terminal, directory: "/repo")
   form.terminalHarness = "registry.gone-acp"
   let choices = TerminalHarnessModel.choices([], chosen: form.terminalHarness)
-  #expect(choices.map(\.title) == ["Plain shell", "Gone (not ready)"])
+  #expect(choices.map(\.title) == ["Plain shell", "Gone (unavailable)"])
   #expect(choices.map(\.selected) == [false, true])
   #expect(!form.canCreate(harnesses: []))
   #expect(
@@ -123,4 +123,21 @@ private func harness(_ id: String, name: String, terminal: Bool = true) -> Harne
       == "Alpha Code runs in this terminal")
   #expect(try TerminalHarnessBadge(pane: pane(mode: "terminal", harness: nil)) == nil)
   #expect(try TerminalHarnessBadge(pane: pane(mode: "agent", harness: running)) == nil)
+}
+
+@Test func aStartedAgainTerminalIsANewShellOnlyWhenItRanOne() throws {
+  func pane(generation: Int, harness: String) throws -> Pane {
+    let fields =
+      #"{"paneId":"p","workspaceId":"w","name":"Shell","cwd":"/","mode":"terminal","#
+      + #""state":"idle","source":"none","confidence":0,"phrase":"","cols":80,"rows":24,"#
+      + #""record":false,"generation":\#(generation)\#(harness)}"#
+    return try JSONDecoder().decode(Pane.self, from: Data(fields.utf8))
+  }
+  let running = #","terminalHarness":{"id":"registry.alpha","name":"Alpha"}"#
+  #expect(try TerminalHarnessModel.restartNote(pane: pane(generation: 1, harness: "")) == nil)
+  #expect(
+    try TerminalHarnessModel.restartNote(pane: pane(generation: 2, harness: "")) == "· new shell")
+  #expect(
+    try TerminalHarnessModel.restartNote(pane: pane(generation: 2, harness: running))
+      == "· started again")
 }

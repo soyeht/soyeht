@@ -174,7 +174,10 @@ struct PhoneNewPaneSheet: View {
       }
       .accessibilityIdentifier("new-pane-terminal-harness")
     } footer: {
-      Text(TerminalHarnessModel.summary(client.harnesses, chosen: form.terminalHarness))
+      // While the chosen harness blocks, the section below already says why.
+      if blocker != .terminalHarnessUnavailable {
+        Text(form.terminalNote(harnesses: client.harnesses))
+      }
     }
     .listRowBackground(PhonePalette.face)
   }
