@@ -132,5 +132,5 @@ write, so the number it sends is recent.
 - An empty guarded input is refused (`invalid_params`): `Foreground` is the question, and an input
   that writes nothing would only look accepted.
 - A guarded input costs three system calls on macOS, two and a read of `/proc` on Linux, and on
-  Windows a process handle and two questions. It also takes the lock of the pane's process, which a
+  Windows a process handle and three questions. It also takes the lock of the pane's process, which a
   `Foreground` answer holds while it reads.

@@ -11,7 +11,7 @@ use windows_sys::{
     Win32::{
         Foundation::{
             ERROR_INSUFFICIENT_BUFFER, ERROR_MORE_DATA, FILETIME, HANDLE,
-            STATUS_INFO_LENGTH_MISMATCH, WAIT_OBJECT_0, WAIT_TIMEOUT,
+            STATUS_INFO_LENGTH_MISMATCH, STATUS_PENDING, WAIT_OBJECT_0, WAIT_TIMEOUT,
         },
         System::{
             JobObjects::{
@@ -19,8 +19,9 @@ use windows_sys::{
                 QueryInformationJobObject,
             },
             Threading::{
-                GetProcessTimes, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-                PROCESS_SYNCHRONIZE, QueryFullProcessImageNameW, WaitForSingleObject,
+                GetExitCodeProcess, GetProcessTimes, PROCESS_NAME_WIN32,
+                PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, QueryFullProcessImageNameW,
+                WaitForSingleObject,
             },
         },
     },
@@ -91,7 +92,15 @@ impl Spawned {
         if in_job == 0 {
             return Ok(false);
         }
-        // An ended process keeps its number while anything holds a handle to it.
+        // An ended process keeps its number while anything holds a handle to it. One that is
+        // ending has its exit code before its handle says that it ended, so both are asked: the
+        // code alone would take a program that ends with `STATUS_PENDING` for a running one.
+        let mut code = 0;
+        // SAFETY: the process handle is open for the call and `code` is an out pointer.
+        check(unsafe { GetExitCodeProcess(process.as_raw_handle(), &mut code) })?;
+        if code != STATUS_PENDING.cast_unsigned() {
+            return Ok(false);
+        }
         // SAFETY: the process handle is open for the call, which does not wait.
         match unsafe { WaitForSingleObject(process.as_raw_handle(), 0) } {
             WAIT_TIMEOUT => Ok(true),
