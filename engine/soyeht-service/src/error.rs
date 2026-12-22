@@ -19,6 +19,9 @@ pub enum Error {
     ProgramMissing(String),
     /// The service is not registered, so it cannot be started.
     NotRegistered,
+    /// A unit is there and the person's service manager cannot be asked about it, so nothing
+    /// was changed.
+    ManagerUnreachable,
     /// The engine or the supervisor still answers on its endpoint, so its data is in use.
     StillRunning,
     /// The data directory is not one that may be deleted; the text says why.
@@ -47,6 +50,9 @@ impl Error {
                 )
             }
             Self::NotRegistered => "the service is not registered".to_owned(),
+            Self::ManagerUnreachable => "the user service manager cannot be reached from here, so \
+                 nothing was changed; run the command from a terminal outside Soyeht"
+                .to_owned(),
             Self::StillRunning => "the engine or the supervisor still answers; quit the app or \
                  program that runs it, then run the command again (the services are unregistered \
                  and the data is untouched)"

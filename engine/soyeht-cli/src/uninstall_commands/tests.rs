@@ -16,9 +16,13 @@ pub(super) struct Yes {
     pub(super) bundle_id: String,
     /// The system refuses to move the app to the Trash.
     pub(super) trash_fails: bool,
+    /// The programs that fail, as `systemctl` does with no user bus.
+    pub(super) down: &'static [&'static str],
     /// The processes asked to end and the folders whose power settings were put back: a rig
     /// ends nothing and changes no setting.
     pub(super) reached: RefCell<Vec<String>>,
+    /// The mark of an open window, which the person closes while the run waits for it.
+    pub(super) window: RefCell<Option<fs::File>>,
 }
 
 impl Commands for Yes {
@@ -28,7 +32,8 @@ impl Commands for Yes {
             .push(format!("{program} {}", arguments.join(" ")));
         // The Keychain of this rig holds no key, which `security` says by its exit status.
         let keychain = program.ends_with("security");
-        let refused = self.trash_fails && program.ends_with("trash");
+        let refused =
+            self.down.contains(&program) || (self.trash_fails && program.ends_with("trash"));
         Ok(CommandOutput {
             success: !keychain && !refused,
             code: Some(match (keychain, self.locked) {
@@ -58,6 +63,15 @@ impl Commands for Yes {
         self.reached
             .borrow_mut()
             .push(format!("power {}", data.display()));
+    }
+
+    fn pause(&self, duration: Duration) {
+        if duration.as_secs() == 1 {
+            drop(self.window.borrow_mut().take());
+        }
+        self.reached
+            .borrow_mut()
+            .push(format!("pause {}", duration.as_secs()));
     }
 }
 
@@ -187,6 +201,15 @@ fn a_detached_run_needs_a_window_and_asks_no_question() {
 }
 
 #[test]
+fn the_log_of_a_handed_over_run_goes_with_the_process_it_follows() {
+    let parsed = parse(&["--after", "42", "--log", "/state/prod-42.log"]).unwrap();
+    assert_eq!(parsed.log, Some(PathBuf::from("/state/prod-42.log")));
+    for refused in [&["--log", "/state/a.log"][..], &["--after", "42", "--log"]] {
+        assert!(parse(refused).is_err(), "{refused:?}");
+    }
+}
+
+#[test]
 fn only_the_profile_name_confirms() {
     assert!(confirms("prod\n", "prod"));
     assert!(confirms("  prod ", "prod"));
@@ -203,6 +226,7 @@ const DELETE: Options = Options {
     remove_app: false,
     detach: false,
     after: None,
+    log: None,
 };
 const DELETE_YES: Options = Options {
     yes: true,

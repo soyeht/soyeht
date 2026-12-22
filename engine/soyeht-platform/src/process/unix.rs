@@ -115,6 +115,12 @@ pub fn kill_trees(leaders: &[u32]) {
     }
 }
 
+/// The parent of each process that runs now.
+pub(super) fn parent_of() -> impl Fn(u32) -> Option<u32> {
+    let parents: BTreeMap<u32, u32> = parent_links().into_iter().collect();
+    move |pid| parents.get(&pid).copied()
+}
+
 /// Every running process, by its parent.
 fn children_by_parent() -> BTreeMap<u32, Vec<u32>> {
     let mut children: BTreeMap<u32, Vec<u32>> = BTreeMap::new();

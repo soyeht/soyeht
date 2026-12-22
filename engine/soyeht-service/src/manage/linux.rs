@@ -24,6 +24,13 @@ impl<C: Commands> Manager<'_, C> {
         Ok(self.ask(SYSTEMCTL, &["--user", question, unit])?.success)
     }
 
+    /// Whether the person's manager answers at all.
+    pub(super) fn systemd_answers(&self) -> bool {
+        // A tool that cannot run and a manager that says no are the same to a caller: it cannot
+        // be asked.
+        matches!(self.ask(SYSTEMCTL, &["--user", "show-environment"]), Ok(output) if output.success)
+    }
+
     pub(super) fn systemd_install(&self, component: Component, install: &Install) -> Result<()> {
         write_definition(&self.file(component), install.text.as_bytes())?;
         self.systemd_do("systemctl daemon-reload", &["daemon-reload"])?;
