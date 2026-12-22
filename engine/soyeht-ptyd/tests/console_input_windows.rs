@@ -1,0 +1,212 @@
+//! What a console program on Windows reads when text with characters outside ASCII is typed into
+//! its terminal. A console program can read its input in four ways, and each is a test here. The
+//! program is this test binary itself, started again on a pseudo console to run
+//! `reads_the_console`, which writes what it read to a file.
+#![cfg(windows)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::{fs, path::Path, ptr, thread, time::Instant};
+use windows_sys::Win32::{
+    Foundation::HANDLE,
+    Storage::FileSystem::ReadFile,
+    System::Console::{
+        ENABLE_VIRTUAL_TERMINAL_INPUT, GetConsoleCP, GetStdHandle, INPUT_RECORD, KEY_EVENT,
+        ReadConsoleInputW, ReadConsoleW, STD_INPUT_HANDLE, SetConsoleCP, SetConsoleMode,
+    },
+    UI::Input::KeyboardAndMouse::VK_MENU,
+};
+
+mod support;
+use support::*;
+
+/// How the reading program reads, and where it writes what it got. Set only for that program.
+const READING: &str = "CONSOLE_READING";
+const RESULT: &str = "CONSOLE_RESULT";
+/// The last character of every text, which ends the read.
+const END: char = '~';
+const UTF8: u32 = 65001;
+/// Two bytes, three bytes, a combining mark and a character outside the BMP (a surrogate pair).
+const TEXT: &str = "a→·çãé e\u{301} 😀 z~";
+const PASTE: &str = "\x1b[200~→ novo · ação 😀\x1b[201~~";
+
+fn typed(records: &[INPUT_RECORD]) -> Vec<u16> {
+    let mut units = Vec::new();
+    for record in records {
+        if u32::from(record.EventType) != KEY_EVENT {
+            continue;
+        }
+        // SAFETY: the event type says which member of the union holds the record.
+        let key = unsafe { record.Event.KeyEvent };
+        // SAFETY: both members of the character union are plain numbers.
+        let unit = unsafe { key.uChar.UnicodeChar };
+        eprintln!(
+            "key down={} vk={:#x} scan={:#x} unit={unit:#06x} state={:#x}",
+            key.bKeyDown, key.wVirtualKeyCode, key.wVirtualScanCode, key.dwControlKeyState
+        );
+        // The release of Alt carries the character of an Alt+number sequence.
+        let composed = key.bKeyDown == 0 && key.wVirtualKeyCode == VK_MENU;
+        if unit != 0 && (key.bKeyDown != 0 || composed) {
+            units.extend(std::iter::repeat_n(unit, key.wRepeatCount.max(1).into()));
+        }
+    }
+    units
+}
+
+fn read_records(input: HANDLE) -> String {
+    let mut units: Vec<u16> = Vec::new();
+    while !units.contains(&(END as u16)) || units.len() < 2 {
+        // SAFETY: the record is plain data and zero is a valid value for every field.
+        let mut records: [INPUT_RECORD; 64] = unsafe { std::mem::zeroed() };
+        let mut count = 0;
+        // SAFETY: the buffer and the count live for the call.
+        let read = unsafe {
+            ReadConsoleInputW(
+                input,
+                records.as_mut_ptr(),
+                records.len() as u32,
+                &mut count,
+            )
+        };
+        assert_ne!(read, 0, "{}", std::io::Error::last_os_error());
+        units.extend(typed(&records[..count as usize]));
+    }
+    String::from_utf16_lossy(&units)
+}
+
+/// Reads until the bytes end as `TEXT` and `PASTE` do.
+fn read_bytes(input: HANDLE) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    while !bytes.ends_with(b"z~") && !bytes.ends_with(b"~~") {
+        let (mut chunk, mut count) = ([0u8; 0x100], 0);
+        // SAFETY: the buffer and the count live for the call.
+        let read = unsafe {
+            ReadFile(
+                input,
+                chunk.as_mut_ptr(),
+                chunk.len() as u32,
+                &mut count,
+                ptr::null_mut(),
+            )
+        };
+        assert_ne!(read, 0, "{}", std::io::Error::last_os_error());
+        bytes.extend(&chunk[..count as usize]);
+    }
+    bytes
+}
+
+fn read_wide(input: HANDLE) -> String {
+    let mut units: Vec<u16> = Vec::new();
+    let (z, end) = (u16::from(b'z'), END as u16);
+    while !units.ends_with(&[z, end]) && !units.ends_with(&[end, end]) {
+        let (mut chunk, mut count) = ([0u16; 0x100], 0);
+        // SAFETY: the buffer and the count live for the call.
+        let read = unsafe {
+            ReadConsoleW(
+                input,
+                chunk.as_mut_ptr().cast(),
+                chunk.len() as u32,
+                &mut count,
+                ptr::null(),
+            )
+        };
+        assert_ne!(read, 0, "{}", std::io::Error::last_os_error());
+        units.extend(&chunk[..count as usize]);
+    }
+    String::from_utf16_lossy(&units)
+}
+
+/// The reading program. In an ordinary run of the tests it has nothing to read and does nothing.
+#[test]
+fn reads_the_console() {
+    let (Ok(reading), Some(result)) = (std::env::var(READING), std::env::var_os(RESULT)) else {
+        return;
+    };
+    // SAFETY: asks for a handle of this process.
+    let input = unsafe { GetStdHandle(STD_INPUT_HANDLE) };
+    let mode = if reading == "records" {
+        0
+    } else {
+        ENABLE_VIRTUAL_TERMINAL_INPUT
+    };
+    // SAFETY: plain numbers in and out.
+    eprintln!("input code page {}", unsafe { GetConsoleCP() });
+    // SAFETY: the handle is the console's.
+    assert_ne!(unsafe { SetConsoleMode(input, mode) }, 0);
+    if reading == "utf8-bytes" {
+        // SAFETY: a plain number.
+        assert_ne!(unsafe { SetConsoleCP(UTF8) }, 0);
+    }
+    println!("READY");
+    let read = match reading.as_str() {
+        "records" | "terminal-records" => read_records(input).into_bytes(),
+        "utf8-bytes" | "bytes" => read_bytes(input),
+        "wide" => read_wide(input).into_bytes(),
+        other => panic!("unknown reading {other}"),
+    };
+    let result = Path::new(&result);
+    fs::write(result.with_extension("part"), read).unwrap();
+    fs::rename(result.with_extension("part"), result).unwrap();
+}
+
+/// What a program that reads in the way `reading` gets when the supervisor is sent `writes`, one
+/// input each.
+fn reads(reading: &str, writes: &[&[u8]]) -> Vec<u8> {
+    let (daemon, mut client) = Daemon::start();
+    let result = daemon.directory.join("read.txt");
+    let mut config = daemon.shell();
+    config.argv = vec![
+        std::env::current_exe().unwrap().to_string_lossy().into(),
+        "--exact".into(),
+        "reads_the_console".into(),
+        "--nocapture".into(),
+    ];
+    config.env = std::env::vars().collect();
+    config.env.insert(READING.into(), reading.into());
+    config
+        .env
+        .insert(RESULT.into(), result.to_string_lossy().into());
+    let instance = spawn(&mut client, config);
+    let mut offset = 0;
+    let shown = wait_text(&mut client, &instance.instance_id, &mut offset, "READY");
+    eprintln!("{reading}: the terminal showed {shown:?}");
+    for bytes in writes {
+        input_bytes(&mut client, &instance.instance_id, bytes);
+    }
+    let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
+    while !result.exists() {
+        assert!(Instant::now() < deadline, "{reading}: nothing was read");
+        thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let read = fs::read(&result).unwrap();
+    close(&mut client, &instance);
+    eprintln!("{reading}: read {:?}", String::from_utf8_lossy(&read));
+    read
+}
+
+#[test]
+fn every_way_of_reading_the_console_gets_the_typed_text() {
+    for reading in ["records", "terminal-records", "utf8-bytes", "wide"] {
+        let read = reads(reading, &[TEXT.as_bytes()]);
+        assert_eq!(String::from_utf8_lossy(&read), TEXT, "{reading}");
+    }
+}
+
+#[test]
+fn a_framed_paste_keeps_its_markers_and_its_text() {
+    for reading in ["utf8-bytes", "wide"] {
+        let read = reads(reading, &[PASTE.as_bytes()]);
+        assert_eq!(String::from_utf8_lossy(&read), PASTE, "{reading}");
+    }
+}
+
+#[test]
+fn a_character_split_between_two_inputs_arrives_whole() {
+    let bytes = TEXT.as_bytes();
+    // Inside `→`, whose three bytes start at 1, and inside the four bytes of the emoji.
+    let emoji = TEXT.find('😀').unwrap();
+    let writes = [&bytes[..2], &bytes[2..emoji + 1], &bytes[emoji + 1..]];
+    for reading in ["records", "utf8-bytes"] {
+        let read = reads(reading, &writes);
+        assert_eq!(String::from_utf8_lossy(&read), TEXT, "{reading}");
+    }
+}

@@ -17,6 +17,13 @@ base64.workspace = true
 [dev-dependencies]
 soyeht-platform = { path = "../soyeht-platform", features = ["test-support"] }
 
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_UI_Input_KeyboardAndMouse",
+] }
+
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
 
