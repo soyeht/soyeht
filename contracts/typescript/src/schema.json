@@ -18487,7 +18487,7 @@
     "renderedViewIdlePollMs": "How often it looks once a record has given nothing new for a few looks, in milliseconds; the first new line takes it back to `renderedViewPollMs`.",
     "renderedViewWatchSec": "How long after its last `pane.view.read` the engine keeps looking for new lines in a pane's record.",
     "powerAgentGraceSec": "With `power.keepAwakeOnlyWhileAgentsWork`, how long after the last sign of an agent at work the engine keeps the computer awake, so that it does not sleep between two turns (contract 27, section 7).",
-    "powerAgentWaitingHoldSec": "With `power.keepAwakeOnlyWhileAgentsWork`, how long after a pane started waiting for the person it keeps the computer awake, so that it can be answered from another device (contract 27, section 7).",
+    "powerAgentWaitingHoldSec": "With `power.keepAwakeOnlyWhileAgentsWork`, how long after the question was asked a pane that waits for the person keeps the computer awake, so that it can be answered from another device (contract 27, section 7).",
     "renderedViewChoices": "The most answers one `permission_request` of the rendered view offers; the ones after it are dropped.",
     "renderedViewChoiceKeysBytes": "The most bytes (UTF-8) of the text one answer types into the pane (its `optionId`). An answer with more is dropped whole, never cut, because cut keys would type something else.",
     "renderedViewSummaryChars": "The most characters of the one line that says what a tool call or a `permission_request` of the rendered view does (a command, a path). A longer line is cut, and a `permission_request` whose line was cut, or is not one plain line, is shown with no answers and `truncated` set: a person never answers a question about a command they were not shown as it runs.",

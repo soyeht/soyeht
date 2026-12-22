@@ -36,18 +36,32 @@ pub(super) struct Work {
     waiting_hold_ms: i64,
     /// The lock is asked for only while an agent works: the two settings, as last read.
     pub(super) followed: bool,
-    /// The last sign of work, but for what a terminal harness prints.
+    /// The last look that found an agent at work, or found that one stopped or was answered.
     last_ms: Option<i64>,
-    /// The last print of a terminal harness, which is work for the grace: nothing tells its end.
-    printed_ms: Option<i64>,
+    /// The last sign of a work whose end nothing tells, which is work for the grace: a print of a
+    /// terminal harness, a part of a move carried.
+    unended_ms: Option<i64>,
     /// Whether an agent was at work when last looked, so that the grace counts from the look
     /// that found it stopped.
     working: bool,
-    /// The agent panes with a question for the person, and when the oldest open one of each was
-    /// asked.
-    waiting: BTreeMap<String, i64>,
+    /// The agent panes that wait for the person, and what their open requests say, as last read.
+    waiting: BTreeMap<String, Asks>,
+    /// The store's count of written rows when `waiting` was read.
+    read_at: u64,
+    /// How many times the open requests of a pane were read.
+    #[cfg(test)]
+    reads: u64,
     /// What the last pass that was planned was told of the agents.
     pub(super) planned: Agents,
+}
+
+/// What the open requests of a pane that waits say of the person.
+#[derive(Debug)]
+struct Asks {
+    /// When the oldest open question was asked, if one is open.
+    asked_ms: Option<i64>,
+    /// The sessions, the pane's own or a helper's, that have a question open.
+    sessions: BTreeSet<String>,
 }
 
 impl Work {
@@ -59,20 +73,23 @@ impl Work {
             waiting_hold_ms: limits::POWER_AGENT_WAITING_HOLD_SEC as i64 * 1000,
             followed: false,
             last_ms: None,
-            printed_ms: None,
+            unended_ms: None,
             working: false,
             waiting: BTreeMap::new(),
+            read_at: 0,
+            #[cfg(test)]
+            reads: 0,
             planned: Agents::Idle,
         }
     }
 
     /// When each reason to keep the computer awake runs out if nothing changes.
     fn ends(&self) -> impl Iterator<Item = i64> + '_ {
-        let signs = self.last_ms.into_iter().chain(self.printed_ms);
-        let waits = self.waiting.values();
+        let signs = self.last_ms.into_iter().chain(self.unended_ms);
+        let waits = self.waiting.values().filter_map(|asks| asks.asked_ms);
         signs
             .map(|sign| sign.saturating_add(self.grace_ms))
-            .chain(waits.map(|since| since.saturating_add(self.waiting_hold_ms)))
+            .chain(waits.map(|asked| asked.saturating_add(self.waiting_hold_ms)))
     }
 
     /// Takes what was just seen and says what the agents are at. `answered` says that a pane
@@ -82,10 +99,10 @@ impl Work {
             self.last_ms = Some(now);
         }
         self.working = working;
-        let printing = self
-            .printed_ms
-            .is_some_and(|printed| now.saturating_sub(printed) < self.grace_ms);
-        if working || printing {
+        let unended = self
+            .unended_ms
+            .is_some_and(|sign| now.saturating_sub(sign) < self.grace_ms);
+        if working || unended {
             return Agents::Working;
         }
         // The computer is kept until the last of the reasons runs out.
@@ -118,6 +135,12 @@ impl State {
         self.work.followed = true;
     }
 
+    /// How many times the open requests of a pane were read, for a test of what a tick costs.
+    #[cfg(test)]
+    pub(crate) fn request_reads(&self) -> u64 {
+        self.work.reads
+    }
+
     /// The next end of a wait, at which the tick looks again.
     pub(crate) fn due(&self, next: &mut Next, now: i64) {
         if self.work.followed
@@ -129,77 +152,98 @@ impl State {
     }
 }
 
-/// Whether one of the helpers of the pane `id`, which waits for the person, is not one that asks.
-fn helper_goes_on(core: &Core, id: &str, state: &crate::agents::state::State) -> Result<bool> {
-    let open = core
-        .store
-        .agent_open_requests(id)
-        .map_err(errors::storage)?;
-    let asking: BTreeSet<&str> = open
-        .iter()
-        .filter(|request| questions::asks_the_person(&request.method))
-        .filter_map(|request| request.params.get("sessionId")?.as_str())
-        .collect();
-    Ok(subagents::any_running_besides(state, &asking))
-}
-
 /// Whether the pane `id` is an agent's at work now.
-fn pane_is_working(core: &Core, id: &str, running: &RunningPane) -> Result<bool> {
+fn pane_is_working(core: &Core, id: &str, running: &RunningPane) -> bool {
     let pane = &running.stored.pane;
     let Some(agent) = core.agents.get(id) else {
-        return Ok(false);
+        return false;
     };
     // A dead pane has no process, so nothing it left behind goes on.
     if running.stored.closed || pane.state == PaneState::Dead {
-        return Ok(false);
+        return false;
     }
     let state = &agent.state;
     let waiting = pane.state == PaneState::WaitingForYou;
-    if subagents::any_running(state) && (!waiting || helper_goes_on(core, id, state)?) {
-        return Ok(true);
-    }
     if waiting {
-        return Ok(false);
+        // Under a parent that waits, a helper goes on unless it is one that asks.
+        let asks = core.host.power.work.waiting.get(id);
+        return match asks {
+            Some(asks) => subagents::any_running_besides(state, &asks.sessions),
+            None => subagents::any_running(state),
+        };
+    }
+    if subagents::any_running(state) {
+        return true;
     }
     let goes_on = !matches!(state.phase, Phase::Faulted | Phase::NeedsLogin);
     if goes_on && (state.active.is_some() || state.queued_work() || state.harness_switch.is_some())
     {
-        return Ok(true);
+        return true;
     }
     // The process is being started, which installs its adapter first when it has to.
     let job = crate::process_start::pane_start_job(id, &running.stored.instance_key);
-    Ok(core.background.is_active(&job))
+    core.background.is_active(&job)
 }
 
-/// Notes when the oldest open question of each agent pane that waits was asked, and says whether
-/// one was answered while it still kept the computer awake. Each question has its own hold.
+/// What the open requests of the pane `id` say of the person.
+fn read_asks(core: &Core, id: &str) -> Result<Asks> {
+    let open = core
+        .store
+        .agent_open_requests(id)
+        .map_err(errors::storage)?;
+    // The store gives them in the order they were asked.
+    let mut questions = open
+        .iter()
+        .filter(|request| questions::asks_the_person(&request.method))
+        .peekable();
+    let asked_ms = questions.peek().map(|oldest| {
+        oldest
+            .expires_ms
+            .saturating_sub(questions::QUESTION_TIMEOUT_MS)
+    });
+    let sessions = questions
+        .filter_map(|request| Some(request.params.get("sessionId")?.as_str()?.to_owned()))
+        .collect();
+    Ok(Asks { asked_ms, sessions })
+}
+
+/// Notes what the open requests of each agent pane that waits say, and says whether a question was
+/// answered while it still kept the computer awake. Each question has its own hold.
+///
+/// Every tick comes here, so the rows are read only when one was written or another pane waits.
 fn note_waiting(core: &mut Core, now: i64) -> Result<bool> {
-    let mut asked = BTreeMap::new();
-    for (id, running) in &core.panes {
-        let pane = &running.stored.pane;
-        if running.stored.closed || pane.state != PaneState::WaitingForYou || !core.agents.has(id) {
-            continue;
-        }
-        let open = core
-            .store
-            .agent_open_requests(id)
-            .map_err(errors::storage)?;
-        // The store gives them in the order they were asked.
-        let oldest = open
-            .iter()
-            .find(|request| questions::asks_the_person(&request.method));
-        if let Some(question) = oldest {
-            let at = question
-                .expires_ms
-                .saturating_sub(questions::QUESTION_TIMEOUT_MS);
-            asked.insert(id.clone(), at);
-        }
+    let panes: BTreeSet<&String> = core
+        .panes
+        .iter()
+        .filter(|(id, running)| {
+            !running.stored.closed
+                && running.stored.pane.state == PaneState::WaitingForYou
+                && core.agents.has(id)
+        })
+        .map(|(id, _)| id)
+        .collect();
+    let written = core.store.change_counter();
+    let known = &core.host.power.work;
+    if known.read_at == written && known.waiting.keys().eq(panes.iter().copied()) {
+        return Ok(false);
+    }
+    let mut waiting = BTreeMap::new();
+    for id in panes {
+        waiting.insert(id.clone(), read_asks(core, id)?);
     }
     let work = &mut core.host.power.work;
-    let answered = work.waiting.iter().any(|(id, since)| {
-        asked.get(id) != Some(since) && now.saturating_sub(*since) < work.waiting_hold_ms
+    #[cfg(test)]
+    {
+        work.reads += waiting.len() as u64;
+    }
+    let answered = work.waiting.iter().any(|(id, asks)| {
+        asks.asked_ms.is_some_and(|asked| {
+            now.saturating_sub(asked) < work.waiting_hold_ms
+                && waiting.get(id).and_then(|asks| asks.asked_ms) != Some(asked)
+        })
     });
-    work.waiting = asked;
+    work.waiting = waiting;
+    work.read_at = written;
     Ok(answered)
 }
 
@@ -212,7 +256,7 @@ pub(super) fn at_work(core: &mut Core) -> Result<Agents> {
         if working {
             break;
         }
-        working = pane_is_working(core, id, running)?;
+        working = pane_is_working(core, id, running);
     }
     Ok(core.host.power.work.see(working, answered, now))
 }
@@ -232,9 +276,10 @@ pub(crate) fn observe(core: &mut Core) -> Result<()> {
 }
 
 /// A step of a move that carries its data: a sign of work, though no job of the engine runs
-/// between two of them.
+/// between two of them. It reads as work for the grace, so that the steps of one move change what
+/// the clients are told once, not once each.
 pub(crate) fn note_work(core: &mut Core) {
-    core.host.power.work.last_ms = Some(core.now_ms());
+    core.host.power.work.unended_ms = Some(core.now_ms());
 }
 
 /// Pane `id` printed: a sign of work when it is a terminal that runs a harness.
@@ -245,6 +290,6 @@ pub(crate) fn note_output(core: &mut Core, id: &str) {
             .get(id)
             .is_some_and(|running| running.stored.pane.terminal_harness.is_some());
     if harness && !core.agents.is_login_terminal(id) {
-        core.host.power.work.printed_ms = Some(core.now_ms());
+        core.host.power.work.unended_ms = Some(core.now_ms());
     }
 }

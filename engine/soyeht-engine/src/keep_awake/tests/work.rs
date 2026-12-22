@@ -398,21 +398,44 @@ fn a_move_of_a_session_is_work() {
     assert!(!office.look());
     assert_eq!(office.told(), IDLE);
 
-    prepared_move(&mut office, "one");
+    prepared_move(&mut office, "one", 1);
     // The part's file is not there, which the read after the validation finds.
     assert!(office.rig.call("move.part.get", params).is_err());
     assert!(office.look());
-    assert_eq!(office.told(), KEPT);
+    assert_eq!(office.told(), HELD);
+    office.later(GRACE_MS);
+    assert!(office.look());
+    assert_eq!(office.told(), IDLE);
 }
 
-/// A move `id` of this computer's side that has its parts ready to be read.
-fn prepared_move(office: &mut Office, id: &str) {
+#[test]
+fn a_move_is_told_once_however_many_parts_it_has() {
+    for parts in [3, 30] {
+        let mut office = Office::only_while_working();
+        prepared_move(&mut office, "one", parts);
+        office.rig.told_of_state();
+        for index in 0..parts {
+            let params = json!({"moveId": "one", "artifact": "transcript", "index": index});
+            assert!(office.rig.call("move.part.get", params).is_err());
+            office.look();
+            assert_eq!(office.told(), HELD, "part {index}");
+            office.later(GRACE_MS - 1);
+        }
+        office.later(1);
+        office.look();
+        assert_eq!(office.told(), IDLE);
+        assert_eq!(office.rig.told_of_state(), 2, "{parts} parts");
+    }
+}
+
+/// A move `id` of this computer's side whose transcript is ready to be read in `parts` parts.
+fn prepared_move(office: &mut Office, id: &str, parts: usize) {
     let hash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
     let row = serde_json::from_value(json!({
         "moveId": id, "repoKey": "host/a/b", "origin": "https://host/a/b.git", "branch": "main",
         "head": "4b825dc642cb6eb9a060e54bf8d69288fbee4904", "subfolder": "",
-        "artifacts": [{"kind": "transcript", "bytes": "1", "sha256": hash, "parts": 1,
-                       "partHashes": [hash]}],
+        "artifacts": [{"kind": "transcript", "bytes": "1", "sha256": hash, "parts": parts,
+                       "partHashes": vec![hash; parts]}],
         "pane": {"name": "first", "harness": "one"},
         "leftBehind": {"ignored": 0, "large": {"names": [], "count": 0},
                        "secret": {"names": [], "count": 0}},
@@ -518,6 +541,42 @@ fn each_question_has_its_own_time_and_an_answer_is_followed_by_the_grace() {
     office.later(GRACE_MS - 1);
     office.look();
     assert_eq!(office.told(), KEPT);
+}
+
+#[test]
+fn a_request_that_is_no_question_does_not_start_the_hold() {
+    let mut office = Office::only_while_working();
+    office.open("first", "command", "main", "terminal/wait_for_exit");
+    office.later(WAITING_MS / 2);
+    office.question("first", "one");
+    let asked = office.rig.core.now_ms();
+    office.look();
+    assert_eq!(office.release_ms(), Some(asked + WAITING_MS));
+}
+
+#[test]
+fn a_tick_with_nothing_changed_reads_no_request() {
+    let mut office = Office::only_while_working();
+    office.helper("first", "helper");
+    office.question("first", "one");
+    office.look();
+    office.look();
+    let reads = |office: &Office| office.rig.core.host.power.request_reads();
+    let settled = reads(&office);
+    assert!(settled > 0);
+    for _ in 0..3 {
+        office.later(1_000);
+        office.look();
+    }
+    assert_eq!(reads(&office), settled, "nothing changed");
+
+    // A row written, and a pane that starts to wait with none, are each read.
+    office.answer("one");
+    office.look();
+    assert_eq!(reads(&office), settled + 1);
+    office.state("second", PaneState::WaitingForYou);
+    office.look();
+    assert_eq!(reads(&office), settled + 3);
 }
 
 #[test]

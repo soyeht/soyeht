@@ -362,6 +362,8 @@ pub fn receive(
         .active
         .as_ref()
         .ok_or_else(|| invalid("Question has no active prompt"))?;
+    // Contract 27 counts its hold from when a question was asked, which `keep_awake::work` reads
+    // back as this deadline less the timeout: another deadline rule has to tell it the time.
     let expires_ms = now_ms + QUESTION_TIMEOUT_MS;
     let request_id = Uuid::new_v4().to_string();
     let expires_at = chrono::DateTime::from_timestamp_millis(expires_ms)

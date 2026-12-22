@@ -171,8 +171,8 @@ A plain shell is not at work, whatever it prints.
 keeps the computer awake for `powerAgentWaitingHoldSec` after it was asked, so that it can be
 answered from a phone; a sleeping computer cannot be reached. Then it is let go. Each question has
 its own hold, so an agent that asks again within the hold keeps the computer awake down to the
-battery floor. A pane that waits with no question (a sign-in) holds nothing beyond the grace. The
-battery floor applies first.
+battery floor. A pane waiting with no open question holds nothing beyond the grace. The battery floor
+applies first.
 
 **The grace.** The lock is wanted until `powerAgentGraceSec` after the last sign of work, so the
 computer does not go to sleep between two turns. There is no timer of its own: the engine looks
@@ -184,7 +184,8 @@ the lock is still kept (the grace, or a question), the state is `held` with `rel
 it is let go if nothing starts, and a client says `keepAwakeAgentIdle` and reads it as quiet, not
 as a warning. When it is let go, the state is `paused` with `pausedReason` `no_agent_working`, and
 a client says the same. The grace of a terminal harness reads as work, because nothing tells its
-end from a pause in its drawing. The battery rule of section 3 applies first: at the floor the
+end from a pause in its drawing, and so does the grace after a part of a move is carried, so that a
+move is told once however many parts it has. The battery rule of section 3 applies first: at the floor the
 reason is the battery's, whether an agent works or not. At the floor, and on a system that cannot
 be held, the engine also stops reading which programs the terminals run for this mode.
 

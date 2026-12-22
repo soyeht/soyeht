@@ -219,7 +219,6 @@ impl PaneSetup for Pane {
     }
 }
 
-/// `pane.created` for a pane that has no document yet.
 /// The time `ms` of the engine's clock as the protocol writes one (RFC 3339, in milliseconds).
 pub(crate) fn timestamp_of(ms: i64) -> String {
     chrono::DateTime::from_timestamp_millis(ms)
@@ -227,6 +226,7 @@ pub(crate) fn timestamp_of(ms: i64) -> String {
         .unwrap_or_else(|| "1970-01-01T00:00:00.000Z".into())
 }
 
+/// `pane.created` for a pane that has no document yet.
 pub fn pane_created(pane: &Pane) -> Result<(String, Value)> {
     pending(&PaneCreatedDraft {
         pane: pane.clone(),

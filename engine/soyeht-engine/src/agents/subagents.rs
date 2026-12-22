@@ -97,9 +97,9 @@ pub(crate) fn any_running(state: &State) -> bool {
 }
 
 /// [`any_running`], leaving out the subagents whose sessions are in `sessions`.
-pub(crate) fn any_running_besides(state: &State, sessions: &BTreeSet<&str>) -> bool {
+pub(crate) fn any_running_besides(state: &State, sessions: &BTreeSet<String>) -> bool {
     let mut others = state.subagents.iter();
-    others.any(|(session, tracked)| !tracked.finished && !sessions.contains(session.as_str()))
+    others.any(|(session, tracked)| !tracked.finished && !sessions.contains(session))
 }
 
 /// Forgets every subagent and every wait folded into them: the session they belonged to is gone.
