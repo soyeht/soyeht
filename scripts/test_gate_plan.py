@@ -655,6 +655,16 @@ class CanBreakTests(unittest.TestCase):
         with mock.patch.object(gate_vectors, "readers", side_effect=OSError):
             self.assertTrue(gate_plan.can_break("engine", ["docs/a.md"], gate_plan.ROOT))
 
+    def test_a_change_to_the_package_the_failing_step_builds_is_not_ruled_out(self):
+        # A commit the watch blamed when two audio tests of `swift:test-shared` failed on a busy Mac. It
+        # changes the package those tests are built from, so its paths prove nothing: no rule about paths
+        # can tell that noise from a real failure, with the Swift areas judged or not.
+        change = ["apps/shared/Sources/SoyehtClient/EngineClient.swift",
+                  "apps/shared/Tests/SoyehtClientTests/PhoneConnectionTests.swift",
+                  "contracts/swift/Sources/SoyehtProtocol/ClientPolicy.swift"]
+        self.assertTrue(self.can_break(*change, area="swift"))
+        self.assertIn("swift", plan(*change).areas)
+
     def test_no_engine_source_names_what_the_search_leaves_out(self):
         for source in (gate_plan.ROOT / "engine").glob("*/**/*"):
             if source.suffix in (".rs", ".toml") and "target" not in source.parts:
