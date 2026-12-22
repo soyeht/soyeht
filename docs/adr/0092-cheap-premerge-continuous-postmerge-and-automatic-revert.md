@@ -173,20 +173,39 @@ the whole tier. The workflow has three jobs:
 - `merge-gate` (macOS) runs `--pr-text skip`, on `opened`, `synchronize`, `reopened` and a push to main. It
   reads no text and gets no vocabulary. Its name carries the base commit it compared with.
 - `pr-text` (Linux) runs `--pr-text only` on every event, so a missing line is red in minutes.
-- `check-all` (Linux) is the verdict. After a push it waits for `merge-gate`, reads the title, the body and
-  the base again from the API (an event file holds the text of the moment the run was created, also in a
-  rerun), runs the three steps on them and passes when they and the gate passed. After an edit it uses
-  the `pr-text` job of the same run and the newest `merge-gate` check of the head commit.
+- `check-all` (Linux) is the verdict. It reads the title, the body and the base from the API when it starts
+  (an event file holds the text of the moment the run was created, also in a rerun), runs the three steps
+  on them, reads them once more, and is red when they changed meanwhile. It passes when they and the gate
+  passed. After a push the gate is the `merge-gate` of the run; after an edit it is the newest
+  `merge-gate` check of the head commit. The job also runs when its run is cancelled, and is red then: an
+  earlier green verdict must not stay the newest.
 
-An edit runs in a concurrency group of its own, so it cancels only an older edit. **A green verdict is
-never older than the text**: an edit before `merge-gate` ends is read by the `check-all` that follows it
-(the run of the edit reports `check-all (waiting for merge-gate)`, never a `check-all`), and an edit after
-it makes a new `check-all`, red when a line it needs is gone. So the newest `check-all` of the head
-decides, not any green one: GitHub keeps the earlier check beside it. **A gate that failed only for a line
+The steps compare with the first parent of the merge commit, not with the base commit that the API
+gives, which stays old while the base branch moves: against it, a gate step that another pull request
+removed would count as removed by this one. A checkout that is not the merge with the present base
+branch (GitHub makes it again after a retarget) is refused.
+
+An edit runs in a concurrency group of its own, so it cancels only an older edit. An edit before
+`merge-gate` ends is read by the `check-all` that follows it: the run of the edit reports
+`check-all (waiting for merge-gate)` when the text passed, and a red `check-all` when it did not. An edit
+after it makes a new `check-all`, red when a line it needs is gone.
+
+**Reading the verdict by API.** GitHub keeps the earlier checks of a head, and creates the `check-all` of an
+edit only when its `pr-text` has ended, about a minute later or more when runners are scarce. So a
+head may land when its newest `check-all` passed and is newer than its newest `pr-text`, which passed
+too; this prints 1 then, and 0 otherwise, also for a head with more than 100 checks:
+
+```sh
+gh api "repos/soyeht/soyeht/commits/$sha/check-runs?per_page=100" -q 'def newest($name): [.check_runs[] | select(.name == $name and .app.slug == "github-actions")] | max_by(.id); newest("pr-text") as $text | newest("check-all") as $verdict | if .total_count <= 100 and $text.conclusion == "success" and $verdict.conclusion == "success" and $text.id < $verdict.id then 1 else 0 end'
+```
+
+What remains is the time GitHub takes to create the run of an edit, some seconds. **A gate that failed only for a line
 of the body** cannot happen any more: the gate stays green, and correcting the body gives a green
 `check-all` in minutes, with no commit and no rerun.
 
 A change of base keeps the gate while the pull request changes no file that the gate did not compare, as
 when the branch below it has landed. When it does (a retarget to a branch without the commits below),
 the steps were selected without those files: `check-all` is red and says to push, or to close and reopen
-the pull request (`scripts/hosted_gate.py`).
+the pull request (`scripts/hosted_gate.py`). It compares the set of files, not their content: the
+gate built the head with the base it had then, as it does when the base branch moves without an edit, and
+the full gate on main judges the combination.
