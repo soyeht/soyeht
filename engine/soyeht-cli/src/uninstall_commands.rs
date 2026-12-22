@@ -32,6 +32,9 @@ const STOP_WAIT: Duration = Duration::from_secs(15);
 /// command with a failure.
 pub const LEFT_BEHIND: &str = "leftBehind";
 
+/// The field that says why what a Mac keeps outside the data folder was left alone.
+const SKIPPED: &str = "skipped";
+
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Options {
     delete_data: bool,
@@ -82,15 +85,36 @@ pub fn execute(profile: &'static Profile, directory: PathBuf, args: &[String]) -
         .ok_or(soyeht_service::Error::Environment("the data folder"))?;
     let place = (base.as_path(), STOP_WAIT);
     let executable = std::env::current_exe()?;
-    if options.detach {
-        let spawn = |program: &Path, arguments: &[&OsStr], log: &Path| {
-            soyeht_platform::process::detached::spawn_detached(program, arguments, log).map(drop)
-        };
-        return detached::start(&layout, &Real, &options, &base, &executable, spawn);
-    }
-    if options.after.is_some() {
+    if let Some(after) = options.after {
+        let logs = soyeht_platform::dirs::log_base()
+            .ok_or(soyeht_service::Error::Environment("the log folder"))?;
+        let log = detached::log_file(&logs, profile.name, after);
+        if options.detach {
+            let spawn = |program: &Path, arguments: &[&OsStr], log: &Path| {
+                // Started away from the folders it deletes.
+                let folder = std::env::temp_dir();
+                soyeht_platform::process::detached::spawn_detached_in(
+                    &folder, program, arguments, log,
+                )
+                .map(drop)
+            };
+            return detached::start(&layout, &Real, &options, &base, &executable, &log, spawn);
+        }
         let ended = soyeht_platform::process::wait_for_exit;
-        return detached::run(&layout, &Real, &options, place, &executable, ended);
+        let telling = detached::Telling {
+            log: &log,
+            // Someone who typed the command reads it where they typed it.
+            alert: !io::stderr().is_terminal(),
+        };
+        return detached::run(
+            &layout,
+            &Real,
+            &options,
+            place,
+            &executable,
+            ended,
+            &telling,
+        );
     }
     complete(
         &layout,
@@ -136,10 +160,11 @@ fn complete(
     };
     let mut result =
         uninstall(layout, commands, options, place, ask).map_err(Failure::Uninstall)?;
-    if let Some(app) = &app {
-        app.remove(commands).map_err(Failure::App)?;
-    }
-    result["appRemoved"] = json!(app.is_some());
+    let removed = match &app {
+        Some(app) => app.remove(commands).map_err(Failure::App)?,
+        None => false,
+    };
+    result["appRemoved"] = json!(removed);
     Ok(result)
 }
 
@@ -185,7 +210,7 @@ fn uninstall(
     let mut result = report(&manager, &Component::START_ORDER)?;
     result["dataDeleted"] = json!(deleted);
     if let Some(skipped) = app.skipped {
-        result["skipped"] = json!(skipped);
+        result[SKIPPED] = json!(skipped);
     }
     if !app.left.is_empty() {
         result[LEFT_BEHIND] = json!(app.left);

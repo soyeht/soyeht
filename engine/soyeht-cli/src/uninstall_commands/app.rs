@@ -58,7 +58,8 @@ pub(super) fn plan(
 }
 
 impl AppFiles {
-    pub(super) fn remove(&self, commands: &impl Commands) -> Result<()> {
+    /// Whether something was removed.
+    pub(super) fn remove(&self, commands: &impl Commands) -> Result<bool> {
         match self {
             Self::Bundle(bundle) => {
                 let path = bundle
@@ -67,17 +68,18 @@ impl AppFiles {
                 // The system's own tool, so the person can put the app back from the Trash.
                 let output = commands.run("/usr/bin/trash", &[path])?;
                 if output.success {
-                    Ok(())
+                    Ok(true)
                 } else {
                     Err(invalid("The app could not be moved to the Trash"))
                 }
             }
             Self::CopiedPrograms(folder) => {
                 // A link is not followed: only the folder AppRun made is removed.
-                if fs::symlink_metadata(folder)?.is_dir() {
-                    fs::remove_dir_all(folder)?;
+                if !fs::symlink_metadata(folder)?.is_dir() {
+                    return Ok(false);
                 }
-                Ok(())
+                fs::remove_dir_all(folder)?;
+                Ok(true)
             }
         }
     }

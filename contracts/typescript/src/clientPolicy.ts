@@ -298,6 +298,8 @@ export const clientPolicy = {
     "uninstallFailed": "Soyeht could not finish uninstalling. Open Soyeht and try again.",
     "uninstallLeftBehind": "Soyeht was uninstalled, but some of what it kept could not be removed:",
     "uninstallAppLeft": "Soyeht was uninstalled, but its app could not be removed. Remove it yourself.",
+    "uninstallSkipped": "Soyeht was uninstalled, but some of what the Mac app kept was not removed.",
+    "uninstallLog": "Details are in this file:",
     "pushNeedsYouTitle": "An agent needs you",
     "pushNeedsYouBody": "Open Soyeht to see what it asks.",
     "projectTrustTitle": "Trust this folder?",

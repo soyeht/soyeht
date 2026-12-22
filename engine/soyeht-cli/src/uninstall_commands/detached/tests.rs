@@ -26,7 +26,21 @@ fn mac(label: &str) -> (Rig, Yes, PathBuf) {
     (rig, commands, executable)
 }
 
-fn ran(rig: &Rig, commands: &Yes, executable: &Path, ended: io::Result<bool>) -> Result<Value> {
+fn log_of(rig: &Rig) -> PathBuf {
+    log_file(&rig.root.join("logs"), "prod", 42)
+}
+
+/// A run of a program a window started, whose log already holds a line.
+fn ran_telling(
+    rig: &Rig,
+    commands: &Yes,
+    executable: &Path,
+    ended: io::Result<bool>,
+    alert: bool,
+) -> Result<Value> {
+    let log = log_of(rig);
+    fs::create_dir_all(log.parent().unwrap()).unwrap();
+    fs::write(&log, "what the run printed").unwrap();
     run(
         &rig.layout,
         commands,
@@ -37,7 +51,12 @@ fn ran(rig: &Rig, commands: &Yes, executable: &Path, ended: io::Result<bool>) ->
             assert_eq!(pid, 42);
             ended
         },
+        &Telling { log: &log, alert },
     )
+}
+
+fn ran(rig: &Rig, commands: &Yes, executable: &Path, ended: io::Result<bool>) -> Result<Value> {
+    ran_telling(rig, commands, executable, ended, true)
 }
 
 /// Whether one of the commands run was an alert that said `text`.
@@ -50,7 +69,7 @@ fn told(commands: &Yes, text: &str) -> bool {
 }
 
 #[test]
-fn the_program_it_starts_waits_for_the_window_and_logs_outside_the_data() {
+fn the_program_it_starts_waits_for_the_window_and_logs_in_a_private_folder() {
     let (rig, commands, executable) = mac("start");
     let started = RefCell::new(None);
     let options = Options {
@@ -63,6 +82,7 @@ fn the_program_it_starts_waits_for_the_window_and_logs_outside_the_data() {
         &options,
         &rig.root.join("base"),
         &executable,
+        &log_of(&rig),
         |program, arguments, log| {
             let arguments: Vec<String> = arguments
                 .iter()
@@ -92,7 +112,8 @@ fn the_program_it_starts_waits_for_the_window_and_logs_outside_the_data() {
             "--remove-app",
         ]
     );
-    assert!(!log.starts_with(&rig.layout.data), "{}", log.display());
+    assert_eq!(log, log_of(&rig));
+    assert!(soyeht_platform::fs::dir_is_owner_only(log.parent().unwrap()).unwrap());
     assert!(rig.layout.data.join("soyeht.db").is_file());
 }
 
@@ -106,10 +127,33 @@ fn what_the_detached_run_would_refuse_is_refused_before_the_window_quits() {
     };
     let base = rig.root.join("base");
     let foreign = Yes::default();
-    assert!(start(&rig.layout, &foreign, &options, &base, &executable, spawn).is_err());
+    let log = log_of(&rig);
+    assert!(
+        start(
+            &rig.layout,
+            &foreign,
+            &options,
+            &base,
+            &executable,
+            &log,
+            spawn
+        )
+        .is_err()
+    );
     rig.layout.data = rig.root.join("elsewhere-next");
     fs::create_dir_all(&rig.layout.data).unwrap();
-    assert!(start(&rig.layout, &commands, &options, &base, &executable, spawn).is_err());
+    assert!(
+        start(
+            &rig.layout,
+            &commands,
+            &options,
+            &base,
+            &executable,
+            &log,
+            spawn
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -117,13 +161,16 @@ fn a_window_that_stays_open_changes_nothing_and_the_person_is_told() {
     let (rig, commands, executable) = mac("open");
     assert!(ran(&rig, &commands, &executable, Ok(false)).is_err());
     assert!(told(&commands, UNINSTALL_STILL_OPEN));
+    assert!(told(&commands, &log_of(&rig).display().to_string()));
     assert_eq!(commands.asked.borrow().len(), 1);
     assert!(rig.layout.data.join("soyeht.db").is_file());
+    assert!(log_of(&rig).is_file());
 }
 
 #[test]
 fn after_the_window_ends_the_data_goes_and_the_app_goes_to_the_trash_last() {
-    let (rig, commands, executable) = mac("done");
+    let (rig, mut commands, executable) = mac("done");
+    commands.account = Some(rig.layout.home.clone());
     let result = ran(&rig, &commands, &executable, Ok(true)).unwrap();
     assert_eq!(result["dataDeleted"], json!(true));
     assert_eq!(result["appRemoved"], json!(true));
@@ -135,6 +182,12 @@ fn after_the_window_ends_the_data_goes_and_the_app_goes_to_the_trash_last() {
             .iter()
             .any(|call| call.starts_with("/usr/bin/osascript"))
     );
+    assert!(!log_of(&rig).parent().unwrap().exists(), "nothing to say");
+    // The rig is asked to put the power settings back, and no program to end.
+    assert_eq!(
+        *commands.reached.borrow(),
+        [format!("power {}", rig.layout.data.display())]
+    );
 }
 
 #[test]
@@ -145,8 +198,33 @@ fn what_stayed_of_the_data_is_said_and_the_app_still_goes() {
     ran(&rig, &commands, &executable, Ok(true)).unwrap();
     assert!(told(&commands, UNINSTALL_LEFT_BEHIND));
     assert!(told(&commands, "Keychain"));
+    assert!(log_of(&rig).is_file());
     let calls = commands.asked.borrow();
     assert!(calls.iter().any(|call| call.starts_with("/usr/bin/trash ")));
+}
+
+#[test]
+fn what_was_left_alone_is_said_too_and_the_log_stays() {
+    let (rig, commands, executable) = mac("skipped");
+    let result = ran(&rig, &commands, &executable, Ok(true)).unwrap();
+    assert!(result[SKIPPED].is_string());
+    assert!(told(&commands, UNINSTALL_SKIPPED));
+    assert!(told(&commands, "were left alone"));
+    assert!(told(&commands, &log_of(&rig).display().to_string()));
+    assert!(log_of(&rig).is_file());
+}
+
+#[test]
+fn a_run_at_a_terminal_raises_no_alert() {
+    let (rig, commands, executable) = mac("terminal");
+    assert!(ran_telling(&rig, &commands, &executable, Ok(false), false).is_err());
+    ran_telling(&rig, &commands, &executable, Ok(true), false).unwrap();
+    let calls = commands.asked.borrow();
+    assert!(
+        !calls
+            .iter()
+            .any(|call| call.starts_with("/usr/bin/osascript"))
+    );
 }
 
 #[test]

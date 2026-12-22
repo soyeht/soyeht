@@ -16,6 +16,9 @@ pub(super) struct Yes {
     pub(super) bundle_id: String,
     /// The system refuses to move the app to the Trash.
     pub(super) trash_fails: bool,
+    /// The processes asked to end and the folders whose power settings were put back: a rig
+    /// ends nothing and changes no setting.
+    pub(super) reached: RefCell<Vec<String>>,
 }
 
 impl Commands for Yes {
@@ -44,6 +47,17 @@ impl Commands for Yes {
 
     fn account_home(&self) -> io::Result<Option<PathBuf>> {
         Ok(self.account.clone())
+    }
+
+    fn terminate(&self, pid: u32) -> io::Result<()> {
+        self.reached.borrow_mut().push(format!("terminate {pid}"));
+        Ok(())
+    }
+
+    fn put_power_back(&self, data: &Path) {
+        self.reached
+            .borrow_mut()
+            .push(format!("power {}", data.display()));
     }
 }
 

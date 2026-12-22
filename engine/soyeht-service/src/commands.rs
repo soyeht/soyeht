@@ -8,6 +8,31 @@ use std::{io, path::PathBuf, process::Command, time::Duration};
 const TIMEOUT: Duration = Duration::from_secs(60);
 const OUTPUT_BYTES: usize = 64 * 1024;
 
+/// How long a message stays for the person. The runner has a deadline for every command; this
+/// one is far enough that a person who was away still finds the message.
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// What became of a message for the person.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shown {
+    /// The tool showed it and ended well.
+    Yes,
+    /// The tool is not there or could not show it: another one may.
+    No,
+    /// Nobody answered by the deadline and the tool was ended. The person may have seen it, so
+    /// no other tool is tried.
+    Unanswered,
+}
+
+fn shown(result: Result<CommandOutput>) -> Shown {
+    match result {
+        Ok(output) if output.success => Shown::Yes,
+        Err(Error::Process(soyeht_process::Error::TimedOut { .. })) => Shown::Unanswered,
+        // A tool this session does not have, or one that failed: both mean "not by this one".
+        Ok(_) | Err(_) => Shown::No,
+    }
+}
+
 /// What a command printed and whether it succeeded.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CommandOutput {
@@ -23,6 +48,12 @@ pub struct CommandOutput {
 pub trait Commands {
     /// Runs `program` with `arguments` and waits for it, within a deadline.
     fn run(&self, program: &str, arguments: &[&str]) -> Result<CommandOutput>;
+
+    /// Runs a tool that shows the person a message, and waits until they close it: `run`'s
+    /// deadline would take away a message nobody has read yet.
+    fn show(&self, program: &str, arguments: &[&str]) -> Shown {
+        shown(self.run(program, arguments))
+    }
 
     /// Asks the program that runs as process `pid` to end (a stop request, or at once on
     /// Windows). A test records the id and ends nothing.
@@ -56,18 +87,25 @@ pub struct Real;
 
 impl Commands for Real {
     fn run(&self, program: &str, arguments: &[&str]) -> Result<CommandOutput> {
-        let mut command = Command::new(program);
-        command.args(arguments);
-        let output =
-            soyeht_process::run(command, soyeht_process::Limits::new(TIMEOUT, OUTPUT_BYTES))
-                .map_err(Error::from)?;
-        Ok(CommandOutput {
-            success: output.success(),
-            code: output.status.code(),
-            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-            stderr: output.stderr_text(),
-        })
+        within(TIMEOUT, program, arguments)
     }
+
+    fn show(&self, program: &str, arguments: &[&str]) -> Shown {
+        shown(within(ANSWER_TIMEOUT, program, arguments))
+    }
+}
+
+fn within(deadline: Duration, program: &str, arguments: &[&str]) -> Result<CommandOutput> {
+    let mut command = Command::new(program);
+    command.args(arguments);
+    let limits = soyeht_process::Limits::new(deadline, OUTPUT_BYTES);
+    let output = soyeht_process::run(command, limits).map_err(Error::from)?;
+    Ok(CommandOutput {
+        success: output.success(),
+        code: output.status.code(),
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: output.stderr_text(),
+    })
 }
 
 /// Runs a command that must succeed; `step` names it in the error.
@@ -85,6 +123,23 @@ pub(crate) fn require(
             step,
             detail: output.stderr,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_message_nobody_answered_is_not_shown_by_a_second_tool() {
+        let timed_out = Error::from(soyeht_process::Error::TimedOut {
+            program: "zenity".into(),
+            after: ANSWER_TIMEOUT,
+        });
+        assert_eq!(shown(Err(timed_out)), Shown::Unanswered);
+        assert_eq!(shown(Ok(fake::ok(""))), Shown::Yes);
+        assert_eq!(shown(Ok(fake::no())), Shown::No);
+        assert_eq!(shown(Err(Error::Environment("a tool"))), Shown::No);
     }
 }
 
