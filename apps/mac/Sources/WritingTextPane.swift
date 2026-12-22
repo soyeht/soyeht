@@ -324,6 +324,7 @@ private struct WritingSelectionToolbar: View {
       TextField(prompt?.placeholder ?? "", text: $destination)
         .textFieldStyle(.plain).font(MacTheme.mono(MacTheme.TypeScale.control))
         .padding(MacTheme.Space.x8).neoWell(radius: MacTheme.Radius.compact)
+        .keepsHostPathsOut(of: $destination, for: client)
       HStack {
         Button("Cancel") { destinationKind = nil }
         Spacer()

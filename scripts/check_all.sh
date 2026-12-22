@@ -496,6 +496,8 @@ step always both mac-environment:unit uv run python -m unittest discover -s scri
 step always both mac-environment:check uv run python scripts/check_mac_environment.py
 step always both mac-identifier-text:unit uv run python -m unittest discover -s scripts -p 'test_check_mac_identifier_text.py'
 step always both mac-identifier-text:check uv run python scripts/check_mac_identifier_text.py
+step always both mac-path-fields:unit uv run python -m unittest discover -s scripts -p 'test_check_mac_path_fields.py'
+step always both mac-path-fields:check uv run python scripts/check_mac_path_fields.py
 step always both mac-view-colors:unit uv run python -m unittest discover -s scripts -p 'test_check_mac_view_colors.py'
 step always both mac-view-colors:check uv run python scripts/check_mac_view_colors.py
 step swift both swift:format-lint swift format lint --strict --recursive apps/shared/Sources apps/shared/Tests apps/dictation/Sources apps/dictation/Tests apps/mac/Sources apps/ios/Sources

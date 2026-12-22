@@ -471,6 +471,10 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
 - Use only the approved fonts (`check_mac_text_fonts.py`).
 - A Mac `Text` literal that interpolates an identifier (a port, a pid, a line number) does so
   explicitly (`check_mac_identifier_text.py`).
+- A `TextField`, `TextEditor` or `SecureField` of `apps/mac` or `apps/shared` takes a dropped or
+  pasted path of this computer back out on a window of another machine: it carries
+  `.keepsHostPathsOut(of:for:)` with its own binding, or an entry with a reason in
+  `scripts/mac_path_fields_allowlist.json` (`check_mac_path_fields.py`).
 
 ## Commands
 
@@ -594,7 +598,7 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   `soyeht-platform/src`, `soyeht-ptyd`, `auth`, `pairing`, `push`, `network`,
   `ui_attestation`, web permissions), dependencies (`Cargo.toml`, `Cargo.lock`,
   `Package.swift`), a ratchet exception (`quality_baseline_justifications.json`,
-  `dead_pub_allowlist.json`) or the gate scripts and their tests. A required review is done by a second
+  `dead_pub_allowlist.json`, `mac_path_fields_allowlist.json`) or the gate scripts and their tests. A required review is done by a second
   agent before the merge. An `optional` change merges on a green fast tier with no separate
   reviewer.
 - Security tests (`docs/security-testing.md`): `security:fuzz` and `security:attacks` (fast and full

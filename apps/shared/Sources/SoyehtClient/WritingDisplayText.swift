@@ -29,7 +29,7 @@ public enum WritingDisplayText {
   /// pane's own name while the pane has no document yet.
   public static func fileName(path: String?, fallback: String) -> String {
     guard let path else { return fallback }
-    return URL(fileURLWithPath: path).lastPathComponent
+    return WorkspaceFolderPolicy.name(of: path)
   }
 
   /// What a section's list says when it shows no document: the heading, and under it the line

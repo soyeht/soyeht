@@ -100,6 +100,7 @@ private struct WebEmptyState: View {
         .textFieldStyle(.plain)
         .font(MacTheme.ui(MacTheme.TypeScale.caption))
         .onSubmit { open(address) }
+        .keepsHostPathsOut(of: $address, for: client)
     }
     .padding(.horizontal, MacTheme.Space.x12)
     .frame(height: 28)

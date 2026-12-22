@@ -34,7 +34,7 @@ the engine, because the engine's proof answers that `hello`. The token alone is 
 server that is not the engine does see the token.
 
 A proof that does not verify ends the connection as `not_your_mac`, not as a refusal of the saved
-access: the device says "this is not your Mac" and keeps trying with backoff. Only `unauthorized` and
+access: the device says "this is not your computer" and keeps trying with backoff. Only `unauthorized` and
 `engine_identity_changed` stop the reconnecting and ask the person to pair again, and neither is
 authenticated: both arrive before the engine's proof (an `unauthorized` error answering `hello`, or a
 different `engineId` in the greeting), so a server at a stale or borrowed address can still send one.

@@ -63,6 +63,7 @@ struct WritingSectionView: View {
       TextField("Search this section", text: $query)
         .textFieldStyle(.plain)
         .font(MacTheme.chrome(MacTheme.TypeScale.control))
+        .keepsHostPathsOut(of: $query, for: client)
     }
     .padding(.horizontal, MacTheme.Space.x12)
     .frame(height: 36)
@@ -213,10 +214,12 @@ private struct WritingDocumentCreateSheet: View {
         .textFieldStyle(.plain).font(MacTheme.ui(MacTheme.TypeScale.control))
         .floatingField()
         .onSubmit(create)
+        .keepsHostPathsOut(of: $draft.title, for: client)
       TextField("Subfolder (optional)", text: $draft.folder)
         .textFieldStyle(.plain).font(MacTheme.mono(MacTheme.TypeScale.control))
         .floatingField()
         .onSubmit(create)
+        .keepsHostPathsOut(of: $draft.folder, for: client)
       Text(WritingDisplayText.newDocumentNote(section))
         .font(MacTheme.ui(MacTheme.TypeScale.caption)).foregroundStyle(MacTheme.secondary)
       HStack {

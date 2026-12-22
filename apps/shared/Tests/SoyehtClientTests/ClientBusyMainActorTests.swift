@@ -93,7 +93,7 @@
         if reset { screen.text = "" }
         screen.text += String(decoding: bytes, as: UTF8.self)
       }
-      _ = try await client.createTerminalPane(directory: fixture.directory)
+      _ = try await client.createTerminalPane(directory: fixture.directory.path)
       try await until(seconds: 90) { screen.text.contains("SWIFT_READY>") }
       try await keysAndARequestWhileBusy(client, fixture, screen)
       try await aBacklogOverItsLimitEndsTheConnectionAndSaysWhy(client)

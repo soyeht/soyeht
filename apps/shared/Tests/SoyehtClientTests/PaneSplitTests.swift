@@ -104,6 +104,26 @@ private func pane(_ id: String, mode: PaneMode = .terminal, cwd: String = "/repo
   #expect(tree.paneIdsInCanonicalOrder == ["a", "n1"])
 }
 
+@MainActor @Test func aSplitOfARemoteWindowsPaneStartsInItsFolderAsTheEngineGaveIt() async throws {
+  let folder = #"C:\Users\ana\app"#
+  for mode in [PaneMode.terminal, .agent] {
+    let seen = Seen()
+    var anchor = pane("a", mode: mode, cwd: folder)
+    if mode == .agent {
+      anchor.agent = AgentSession(
+        harness: "h", version: "1", fingerprint: "f", options: [], authMethods: [], queue: [],
+        draft: false, role: .worker)
+    }
+    let client = splitClient(workspacePath: folder, panes: [anchor], seen: seen)
+    client.remote = RemoteMachineState(scope: "m1")
+
+    try await client.split("a", axis: .horizontal, sizing: sizing)
+
+    #expect(seen.requests(.workspaceCreate).isEmpty)
+    #expect(seen.requests(.paneCreate).first?["cwd"].string == folder)
+  }
+}
+
 @MainActor @Test func splittingAnAgentOpensAnAgentOfTheSameHarnessInTheSameWorkspace() async throws
 {
   let seen = Seen()

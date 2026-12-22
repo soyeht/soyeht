@@ -192,7 +192,48 @@ private func vectorHarnesses(_ vector: JsonValue, _ item: JsonValue) throws -> [
     #expect(paneId == "p1")
     #expect(seen.map(\.0) == [.paneCreate], "\(folder)")
     #expect(seen[0].1["workspaceId"].string == "w1")
-    #expect(seen[0].1["cwd"].string == URL(fileURLWithPath: folder).path)
+    #expect(seen[0].1["cwd"].string == folder)
+  }
+}
+
+/// A Windows path is not absolute on this computer: read as one of its files, it would be resolved
+/// against the folder the app runs in (contract 22, section 7).
+@MainActor @Test func aRemoteEnginesFolderGoesBackToItAsItGaveIt() async throws {
+  for (folder, name) in [
+    (#"C:\Users\ana\my app"#, "my app"), (#"\\server\share\site"#, "site"),
+    ("/home/ana/app", "app"),
+  ] {
+    for kind in [NewPaneKind.terminal, .agent, .writing(.texts)] {
+      let client = EngineClient(socket: "/tmp/new-pane-remote.sock")
+      client.remote = RemoteMachineState(scope: "m1")
+      var seen: [(RequestMethod, JsonValue)] = []
+      client.requestStub = { method, params in
+        seen.append((method, params))
+        switch method {
+        case .workspaceCreate:
+          return try .object([
+            "workspace": .encoded(
+              Workspace(workspaceId: "w1", name: name, path: folder, layout: .object([:])))
+          ])
+        case .paneCreate: return .object(["paneId": .string("p1")])
+        default: throw ClientFailure.invalidFrame
+        }
+      }
+      var form = NewPaneForm(kind: kind, directory: folder)
+      form.harness = "h"
+      form.title = "Notes"
+
+      // The stub makes no document: only the folder's workspace is what a writing pane shows here.
+      if case .writing = kind {
+        await #expect(throws: ClientFailure.self) { try await client.createPane(form) }
+      } else {
+        #expect(try await client.createPane(form) == "p1")
+        #expect(seen.last?.1["cwd"].string == folder)
+      }
+      #expect(seen.first?.0 == .workspaceCreate)
+      #expect(seen.first?.1["path"].string == folder)
+      #expect(seen.first?.1["name"].string == name)
+    }
   }
 }
 

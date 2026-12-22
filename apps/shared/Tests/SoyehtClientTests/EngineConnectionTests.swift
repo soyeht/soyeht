@@ -28,7 +28,7 @@
       if reset { screen.removeAll() }
       screen.append(bytes)
     }
-    let paneId = try await client.createTerminalPane(directory: directory)
+    let paneId = try await client.createTerminalPane(directory: directory.path)
     try await until { client.selectedPane?.pid != nil }
     #expect(client.selectedPane?.paneId == paneId)
     let pid = try #require(client.selectedPane?.pid)

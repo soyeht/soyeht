@@ -692,7 +692,7 @@ extension EngineClient {
   /// `permissionMode` is one of the harness's own mode IDs; `nil` lets the
   /// engine apply the harness's preferred mode.
   public func createAgentPaneNow(
-    directory: URL, harness: String, model: String?, effort: String?,
+    directory: String, harness: String, model: String?, effort: String?,
     permissionMode: String? = nil, selectPane: Bool = true, workspaceId pinned: String? = nil
   ) async throws -> String {
     try await createPaneNow(

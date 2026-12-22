@@ -14,17 +14,20 @@ struct WakeState {
 
   /// A wake that no dial has answered yet.
   var requested = false
+  /// The person pressed "Try again" and no dial has answered it yet.
+  var pressed = false
   /// The live route is being asked whether it still answers.
   var probing = false
   var clock = RestClock()
   private var forced: ContinuousClock.Instant?
 
-  /// Whether a wake may dial now; one that comes before the floor is over waits for it.
+  /// Whether a wake or a press may dial now. A wake that comes before the floor is over waits
+  /// for it; the person's press does not.
   mutating func takeForcedDial() -> Bool {
-    guard requested else { return false }
+    guard requested || pressed else { return false }
     let now = clock.now()
-    if let forced, forced.duration(to: now) < Self.dialFloor { return false }
-    (requested, forced) = (false, now)
+    if !pressed, let forced, forced.duration(to: now) < Self.dialFloor { return false }
+    (requested, pressed, forced) = (false, false, now)
     return true
   }
 }

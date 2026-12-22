@@ -134,21 +134,15 @@ public struct AgentACPTickerSource: AgentTickerSource {
     }
   }
 
-  private static func fileName(_ path: String) -> String {
-    let trimmed = path.trimmingCharacters(in: CharacterSet(charactersIn: "/\\"))
-    return trimmed.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init)
-      ?? path
-  }
-
   /// What the call works on: the file name of its first location, else the title as it is, cut
   /// to its file name when it is a path (no space, a separator in it).
   static func subject(_ tool: ToolCall) -> String {
-    if let location = tool.locations.first { return fileName(location.path) }
+    if let location = tool.locations.first { return WorkspaceFolderPolicy.name(of: location.path) }
     let title = tool.title.trimmingCharacters(in: .whitespacesAndNewlines)
     let isPath =
       !title.isEmpty && title.rangeOfCharacter(from: .whitespacesAndNewlines) == nil
       && title.contains(where: { $0 == "/" || $0 == "\\" })
-    return isPath ? fileName(title) : title
+    return isPath ? WorkspaceFolderPolicy.name(of: title) : title
   }
 
   /// A call of a kind with words is told with them ("✓ Edited calc.py", "Editing calc.py",

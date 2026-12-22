@@ -2,6 +2,7 @@ import SoyehtClient
 import SwiftUI
 
 struct TaskField: View {
+  let client: EngineClient
   let title: String
   @Binding var text: String
 
@@ -9,12 +10,13 @@ struct TaskField: View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x14) {
       DialogFieldLabel(title: title)
       TextField("", text: $text).font(MacTheme.ui(MacTheme.TypeScale.label, weight: .semibold))
-        .textFieldStyle(.plain).floatingField()
+        .textFieldStyle(.plain).floatingField().keepsHostPathsOut(of: $text, for: client)
     }
   }
 }
 
 struct TaskEditor: View {
+  let client: EngineClient
   let title: String
   @Binding var text: String
   var showsAccessories = false
@@ -28,7 +30,9 @@ struct TaskEditor: View {
           .scrollContentBackground(.hidden)
           .padding(
             EdgeInsets(
-              top: 8, leading: 10, bottom: showsAccessories ? 28 : 8, trailing: 10))
+              top: 8, leading: 10, bottom: showsAccessories ? 28 : 8, trailing: 10)
+          )
+          .keepsHostPathsOut(of: $text, for: client)
         if showsAccessories { editorAccessories }
       }.floatingField(textArea: true).frame(height: DesignTokens.Layout.taskEditorHeight)
     }

@@ -113,6 +113,51 @@
       #expect(await dials(5))
     }
 
+    @Test func aPersonsTryAgainDialsInsideTheFloorAndSaysThatItIsDialling() async throws {
+      let clock = HandClock()
+      let launcher = ScriptedLauncher([
+        { ScriptedPipe(status: 255) }, { ScriptedPipe(status: 255) }, { ScriptedPipe(ends: false) },
+      ])
+      let registry = MachineRegistry(
+        local: EngineClient(socket: ""), store: MemoryStore(), launcher: launcher,
+        wake: HandSignals())
+      let handle = try registry.add(name: "A", target: "a")
+      let client = handle.client
+      client.wake.clock = clock.rest
+      registry.start()
+      defer { registry.stop() }
+      /// The machine is out of reach, `count` dials were made and the client waits for the next.
+      func waiting(after count: Int) async -> Bool {
+        guard
+          await settles(
+            within: 10000,
+            {
+              launcher.launches.count == count && handle.status.state == .notReachable
+                && !handle.status.isDialling
+            })
+        else { return false }
+        let seen = clock.looks
+        return await settles(within: 10000) { clock.looks >= seen + 3 }
+          && launcher.launches.count == count
+      }
+      #expect(await waiting(after: 1))
+      client.systemWoke()
+      #expect(await waiting(after: 2))
+      // A wake inside the floor waits for it, and the time is held: nothing dials.
+      client.systemWoke()
+      #expect(await waiting(after: 2))
+      #expect(handle.status.retryTitle == "Try again")
+      client.retry()
+      // The press is answered at once, before the waiting client has looked for it.
+      #expect(handle.status.isDialling && handle.status.retryTitle == "Trying…")
+      #expect(await settles(within: 10000) { launcher.launches.count == 3 })
+      // A press while a dial is under way adds none, and leaves none for after it.
+      client.retry()
+      #expect(!client.wake.pressed && handle.status.isDialling)
+      try await Task.sleep(for: .milliseconds(100))
+      #expect(launcher.launches.count == 3)
+    }
+
     @Test func oneProbeOfALiveRouteIsInFlightAtATime() async throws {
       let client = EngineClient(socket: "")
       client.lifecycle = Task {}

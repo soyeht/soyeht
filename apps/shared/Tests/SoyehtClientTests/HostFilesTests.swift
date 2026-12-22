@@ -47,7 +47,8 @@
     return (window, try #require(found.currentEditor() as? NSTextView))
   }
 
-  @MainActor @Suite struct HostFileRules {
+  /// One at a time: the field tests each drive the keyboard of their own window.
+  @MainActor @Suite(.serialized) struct HostFileRules {
     private func otherEngines() throws -> [EngineClient] {
       let target = try #require(SSHTarget(parsing: "ana@box"))
       return [
@@ -134,6 +135,28 @@
       #expect(added("/srv/other/b.png", to: "") == [])
       // A path that was already there is not put in by what comes after it.
       #expect(added("/Users/ana/a.png and/or more", to: "/Users/ana/a.png") == [])
+    }
+
+    /// A pane drawn in two windows has one draft and one set of attachments: both fields see the
+    /// change, and one of them takes the file.
+    @Test func aPathPutIntoATextShownByTwoFieldsIsTakenOnce() async throws {
+      let path = "/Users/ana/secret.txt"
+      let files = holding(path)
+      defer { files.releaseGlobally() }
+      let (model, remote) = (TypedText(), try otherEngines()[0])
+      let shown = GuardedField(model: model, client: remote, sendsBytes: true, dragged: files)
+      let (first, field) = try await editor(of: shown)
+      let (second, other) = try await editor(of: shown)
+      defer {
+        first.close()
+        second.close()
+      }
+      #expect(first.makeFirstResponder(field))
+      field.insertText(path, replacementRange: field.selectedRange())
+      #expect(await settles(within: 10000) { model.text.isEmpty && other.string.isEmpty })
+      // Both fields observe the change in the same update; give a late one its turn too.
+      try await Task.sleep(for: .milliseconds(200))
+      #expect(model.taken.map(\.path) == [path])
     }
 
     @Test func aPathDroppedOrPastedIntoAFieldIsTakenBackOut() async throws {

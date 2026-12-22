@@ -57,15 +57,15 @@ struct NewTaskSheet: View {
             .foregroundStyle(MacTheme.muted)
         }.buttonStyle(.plain)
       }
-      TaskField(title: "Title · required", text: $title)
+      TaskField(client: client, title: "Title · required", text: $title)
       TaskEditor(
-        title: "Description · required", text: $description, showsAccessories: true,
+        client: client, title: "Description · required", text: $description, showsAccessories: true,
         accessoryAction: { showHowToVerify = true }
       )
       .popover(isPresented: $showHowToVerify, arrowEdge: .bottom) { verificationEditor }
-      .keepsHostPathsOut(of: $description, for: client)
-      TaskEditor(title: "Must not change · required", text: $mustNotChange, showsAccessories: true)
-        .keepsHostPathsOut(of: $mustNotChange, for: client)
+      TaskEditor(
+        client: client, title: "Must not change · required", text: $mustNotChange,
+        showsAccessories: true)
       runnerOptions
       taskOptions
       actions

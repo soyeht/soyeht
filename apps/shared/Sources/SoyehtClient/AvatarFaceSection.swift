@@ -81,7 +81,8 @@ struct AvatarFaceKeyRow: View {
         .font(style.captionFont).foregroundStyle(style.secondary)
         .accessibilityIdentifier("avatar-face-key-state")
       AvatarTextField(
-        text: Binding(get: { model.keyText }, set: { model.keyText = $0 }), label: "Key",
+        client: model.client, text: Binding(get: { model.keyText }, set: { model.keyText = $0 }),
+        label: "Key",
         style: style, identifier: "avatar-face-key", secret: true
       )
       .id(model.keyFieldGeneration)
@@ -110,11 +111,13 @@ struct AvatarFaceAdvanced: View {
     VStack(alignment: .leading, spacing: PaneInteriorMetrics.tightSpacing) {
       Text(AvatarFaceState.address).font(style.captionFont).foregroundStyle(style.secondary)
       AvatarTextField(
+        client: model.client,
         text: Binding(get: { model.endpointShown }, set: { model.endpoint = $0 }),
         label: "Address of the image service", style: style, identifier: "avatar-face-endpoint")
       if model.provider?.takesModel == true {
         Text(AvatarFaceState.model).font(style.captionFont).foregroundStyle(style.secondary)
         AvatarTextField(
+          client: model.client,
           text: Binding(get: { model.modelShown }, set: { model.modelName = $0 }),
           label: "Model of the image service", style: style, identifier: "avatar-face-model")
       }

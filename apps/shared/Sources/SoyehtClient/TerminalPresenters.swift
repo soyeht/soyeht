@@ -141,7 +141,7 @@ extension EngineClient: TerminalStreamControl {
   func settleConnection(followsEveryTerminal: Bool = EngineClient.followsEveryTerminal) async throws
   {
     connectionRevision &+= 1
-    connected = true
+    (connected, remote.dialling) = (true, false)
     connectionText = ActiveProfile.values.connectedText
     if selectedPaneId == nil { selectedPaneId = panes.first?.paneId }
     guard followsEveryTerminal else {

@@ -60,7 +60,7 @@ struct AvatarCloudSection: View {
         AvatarCloudRow(configuration: configuration, store: store, style: style)
       }
       if adding {
-        AvatarCloudForm(form: $form, style: style, failure: store.failure) {
+        AvatarCloudForm(client: model.client, form: $form, style: style, failure: store.failure) {
           if store.add(form) != nil {
             form = CloudSpeechForm()
             adding = false
@@ -135,6 +135,7 @@ struct AvatarCloudRow: View {
 /// What the person types to add a provider. The key field hides what is typed, and the form is
 /// emptied once the provider is kept.
 struct AvatarCloudForm: View {
+  let client: EngineClient
   @Binding var form: CloudSpeechForm
   let style: AgentConversationStyle
   let failure: String?
@@ -156,8 +157,8 @@ struct AvatarCloudForm: View {
         .accessibilityIdentifier("avatar-cloud-requires-key")
       if form.requiresKey {
         AvatarTextField(
-          text: $form.key, label: "API key", style: style, identifier: "avatar-cloud-key",
-          secret: true)
+          client: client, text: $form.key, label: "API key", style: style,
+          identifier: "avatar-cloud-key", secret: true)
         Text(AvatarSettingsText.keyStays).font(style.captionFont).foregroundStyle(style.secondary)
       }
       if let failure { Text(failure).font(style.captionFont).foregroundStyle(style.danger) }
@@ -176,6 +177,7 @@ struct AvatarCloudForm: View {
   private func field(_ label: String, _ text: Binding<String>, _ identifier: String)
     -> some View
   {
-    AvatarTextField(text: text, label: label, style: style, identifier: identifier)
+    AvatarTextField(
+      client: client, text: text, label: label, style: style, identifier: identifier)
   }
 }

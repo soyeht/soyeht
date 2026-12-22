@@ -233,7 +233,7 @@ public final class EngineClient {
     disconnect()
   }
   func disconnect() {
-    (connected, engineCapabilities, remote.hasEnded) = (false, [], true)
+    (connected, engineCapabilities, remote.hasEnded, remote.dialling) = (false, [], true, false)
     resetAgentSession()
     for task in editorWriteTasks.values { task.cancel() }
     editorWriteTasks.removeAll()
@@ -282,7 +282,7 @@ public final class EngineClient {
     snapshot = SnapshotAssembly()
   }
   private func session() async throws {
-    wake.requested = false
+    (wake.requested, wake.pressed, remote.dialling) = (false, false, true)
     let wire = makeWire()
     channel.dial(wire)
     // The wire ends with this session, attached or not: no `ssh` is left running (section 4.5).

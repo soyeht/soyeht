@@ -197,7 +197,8 @@ struct MachineStrip: View {
         Button("Try again") { handle.client.retry() }.buttonStyle(.panePrimary)
           .accessibilityIdentifier("machine-try-again")
       } else if status.state == .notReachable {
-        Button("Try again") { handle.client.systemWoke() }.buttonStyle(.paneSecondary)
+        Button(status.retryTitle) { handle.client.retry() }.buttonStyle(.paneSecondary)
+          .disabled(status.isDialling)
           .accessibilityIdentifier("machine-try-again")
       }
       Button("Remove") { confirmsRemoval = true }.buttonStyle(.paneSecondary)

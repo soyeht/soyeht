@@ -26,7 +26,7 @@ import SoyehtVoice
 
   var draft: AvatarSettingsDraft
   private var saved: AvatarSettingsDraft
-  @ObservationIgnored private let client: EngineClient
+  @ObservationIgnored let client: EngineClient
   @ObservationIgnored private let kit: AvatarVoiceKit
   @ObservationIgnored private let cache: AvatarPictureCache
   /// The languages whose voice a new choice starts from, most wanted first.

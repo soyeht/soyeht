@@ -24,7 +24,7 @@ public struct PairingLink: Sendable {
     {
       throw ClientFailure.remote(
         ErrorKind.protocol_version_unsupported.rawValue,
-        "Update Soyeht on the Mac, then pair with its new QR code.")
+        "Update Soyeht on the computer, then pair with its new QR code.")
     }
     guard let parts = URLComponents(string: text), parts.scheme == "soyeht-next",
       parts.host == "pair", parts.path.isEmpty, parts.fragment == nil,
@@ -137,7 +137,7 @@ public struct DeviceCredential: Codable, Sendable {
     guard let engineKey else {
       throw ClientFailure.remote(
         ClientFailure.pairAgain,
-        "This device cannot check that it is talking to your Mac. Pair again.")
+        "This device cannot check that it is talking to your computer. Pair again.")
     }
     var clientNonce = Data(count: 32)
     for index in clientNonce.indices { clientNonce[index] = UInt8.random(in: 0...255) }
@@ -171,7 +171,7 @@ struct EngineVerification: Sendable {
   func check(_ welcome: Welcome) throws {
     try Self.verify(
       welcome.engineProof, signed: signed, engineKey: engineKey,
-      missing: "This Mac cannot prove who it is. Update Soyeht on the Mac.")
+      missing: "This computer cannot prove who it is. Update Soyeht on the computer.")
   }
 
   /// Fails with an explanation when `proof` is absent, or not the engine's signature of `signed`.
@@ -203,8 +203,8 @@ struct EngineVerification: Sendable {
     "Another Soyeht engine answered at the computer's address, not the one this device paired "
     + "with. Trying again. If you set Soyeht up again on that computer, pair again."
   static let notYourMacText =
-    "This is not your Mac: the server at this address could not prove it holds the key this device "
-    + "trusts. Trying again."
+    "This is not your computer: the server at this address could not prove it holds the key this "
+    + "device trusts. Trying again."
 }
 
 extension ClientFailure {

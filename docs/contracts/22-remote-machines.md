@@ -475,6 +475,8 @@ Built in slice F6, with a refusal in words wherever a feature cannot work.
    opens the engine's file in an editor pane, never the client's file manager.
 2. **A file of the client reaches the engine as bytes.** A dropped or pasted file is sent as an
    attachment (contract 08, section 8), as a phone sends it; its path on the client is never sent.
+   A text field of the Mac takes a dropped or pasted path back out on a remote machine's window
+   (`check_mac_path_fields.py` holds every field to it).
 3. **A web pane is drawn by the app on the engine's machine** (contract 11). A client declares the
    `web_host` capability in `hello` on the `local` route only. On the `ssh` route the engine would
    accept it, because the connection is a local human's, so the rule is the client's: it never

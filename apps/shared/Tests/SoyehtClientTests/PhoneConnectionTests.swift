@@ -123,7 +123,7 @@
     local: EngineClient, reader: EngineClient, data: URL
   ) async throws {
     _ = try await local.createAgentPaneNow(
-      directory: data, harness: "swift-test", model: nil, effort: nil)
+      directory: data.path, harness: "swift-test", model: nil, effort: nil)
     try await phoneWait(
       "local agent session did not open",
       details: local.panes.first { $0.mode == .agent }?.phrase ?? "no agent pane"
@@ -205,7 +205,7 @@
     reader.stop()
     #expect(reader.panes.isEmpty)
     let paneCount = local.panes.count
-    _ = try await local.createTerminalPane(directory: data)
+    _ = try await local.createTerminalPane(directory: data.path)
     try await phoneWait("local client did not receive the added pane") {
       local.panes.count == paneCount + 1
     }
@@ -244,7 +244,7 @@
       "soyeht-engine-test", bins: fixture.bins, data: fixture.data, output: fixture.output)
     local.start()
     try await phoneWait("local client did not connect") { local.connected }
-    _ = try await local.createTerminalPane(directory: fixture.data)
+    _ = try await local.createTerminalPane(directory: fixture.data.path)
     try await phoneWait("local terminal pane has no pid") { local.selectedPane?.pid != nil }
     let credential = try await pairCredential(local)
     let reader = EngineClient(credential: credential)

@@ -61,7 +61,9 @@ public enum WorkspaceFolderPolicy {
     return .success(trimmed)
   }
 
-  /// The last component of a path, which names a workspace made for it.
+  /// The last component of a path an engine sent, written with either separator: it names a
+  /// workspace made for a folder and is how a file or a folder is shown. Foundation's path
+  /// methods read only this computer's separator, and are not for an engine's path.
   public static func name(of path: String) -> String {
     let parts = path.split(whereSeparator: { $0 == "/" || $0 == "\\" })
     return parts.last.map(String.init) ?? path
