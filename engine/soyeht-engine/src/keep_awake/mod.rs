@@ -48,7 +48,7 @@ use soyeht_platform::{
     log::{self, Failure as _},
     power::{self, Source},
 };
-use soyeht_protocol::{PowerState, PowerStatus, event, setting};
+use soyeht_protocol::{PowerState, PowerStatus, event, limits, setting};
 use std::{
     sync::{
         Arc,
@@ -65,7 +65,7 @@ pub use port::{Applied, AwakePort};
 const POLL: Duration = Duration::from_secs(60);
 /// How long the system may take to hold or let go before the request that asked is answered with
 /// an error.
-const SYSTEM_WAIT: Duration = Duration::from_secs(30);
+const SYSTEM_WAIT: Duration = Duration::from_secs(limits::POWER_LOCK_WAIT_SEC as u64);
 /// How long the engine waits for the lock to be let go when it ends.
 const RELEASE_WAIT: Duration = Duration::from_secs(5);
 

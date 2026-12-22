@@ -13,6 +13,7 @@ use crate::{
     errors::{self, Result},
     model,
     offload::Offload,
+    pairing::named_window,
     pairing_approval::readable_name,
     pairing_peers::{
         Admitted, Identity, ListenerKind, Node, Observed, PairingPeers, Peer, Refusal, admit,
@@ -116,7 +117,11 @@ pub(crate) fn pair_offload(
 /// answers are the ones `pair_serve` gives, so a call that fails here fails the same way there.
 fn pair_call_precheck(core: &Core, connection: &str, method: &str, params: &Value) -> Result<()> {
     let window = if method == method::PAIR_BEGIN {
-        model::typed_params::<PairBeginParams>(params)?.code
+        // Among the windows a connection holds: one that was consumed stays held, so a replay
+        // passes here as it does with the code.
+        let begin: PairBeginParams = model::typed_params(params)?;
+        let held = core.pairing.windows.held().map(|window| (window, ()));
+        named_window(begin.code.as_deref(), begin.code_id.as_deref(), held)?.0
     } else {
         let prove: PairProveParams = model::typed_params(params)?;
         let begun = core

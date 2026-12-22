@@ -58,7 +58,9 @@ offers exactly `Setting.powerBatteryFloorPercentChoices` (Swift) or
 What a client says comes from `x-clientPolicy.texts` (`keepAwakeTitle`, `keepAwakeHelp`,
 `keepAwakeLidNote`, `keepAwakeBatteryNote`, `keepAwakePausedFloor` with `{percent}`,
 `keepAwakePausedBatteryOnly`, `keepAwakeBatteryFloorTitle`, `keepAwakeBatteryFloorOnly`,
-`keepAwakeUnsupported`, `keepAwakeFailed`). The switch reads on only while the state is `held`. A
+`keepAwakeUnsupported`, `keepAwakeFailed`). The switch reads on while the wish is on: in the accent
+colour while the state is `held`, and in the warning colour, with the reason, while the wish is on
+and the lock is not held (`paused`, `failed`, `unsupported`, or a state a build does not know). A
 `paused` switch shows the reason ("Paused: battery at 20%."), a `failed` or `unsupported` one the
 matching text, and `keepAwakeLidNote` is shown while `held` and `lidCovered` is false. The popover
 of the switch and Preferences show the same two settings.
@@ -119,15 +121,30 @@ logged at its first round and when its kind changes, and never ends the watch. W
 ends it lets go of the lock first (bounded to a few seconds) and marks itself closed, so a pass
 of the detached watch cannot hold again.
 
-## 6. What a test can show
+## 6. The Windows and Linux app
 
-- `power::source` on Linux reads a folder of supplies: a discharging battery with no mains online, a
-  charging one, a computer with no battery, and a device battery that is not the computer's.
-- The D-Bus call to logind is built and its reply read from bytes in the platform's tests, and on a
-  machine with systemd-logind the test holds the lock and finds it in `systemd-inhibit --list`.
-- On macOS the test holds the assertion and finds it, then not, in `pmset -g assertions`.
-- The engine tests run the switch, the battery rule, the floor choices, the refusal and the restart
-  against a fake port.
+The window reads `power.status` when it connects and keeps what `power.changed` and
+`settings.changed` say, in `soyeht_client::keep_awake`; the sentences are the `texts` of
+`x-clientPolicy` and the floors are the choices of the setting. One value, `keep_awake::View`, says
+what the three places show, so they never disagree:
+
+- a button at the top right of the window, left of the system's window controls: the coffee cup in
+  the accent while `held`, in the warning colour while the wish is on and the lock is not held, and in the secondary ink
+  otherwise. It is out of reach until the engine has answered, and its tooltip says why in that state;
+- its popover (`desktop.keepAwakePopoverWidth` wide until the Mac draws it too): the switch, `keepAwakeHelp`, the line of
+  `paused`, `failed` or `unsupported`, the choices of the floor with the chosen one checked, and the
+  notes of the lid and of the battery;
+- the same switch and the same choices in the Setup panel of Preferences.
+
+A switch whose wish is on but whose lock is not held (`paused`, `failed`, or `unsupported` with
+the wish still on, or a state this build does not know) reads on in the warning colour, with the
+line that says why, and a press turns the wish off. A wish that is off on an `unsupported` system
+cannot be turned on. A press shows the new position at once as pending, and the switch cannot be
+pressed again until the engine answers or the connection ends.
+
+The window reads the state after the subscription is open. The engine sends `power.changed` only
+when the state really changes, so a `power.changed` or `settings.changed` heard while the read was
+in flight is newer than the read's answer, and the answer does not overwrite it.
 
 ## 7. Only while an agent works
 
@@ -202,3 +219,12 @@ be held, the engine also stops reading which programs the terminals run for this
 **The lid note** (`keepAwakeLidNote`) speaks of the computer Soyeht's engine runs on, which is not
 always the device the person holds.
 
+## 8. What a test can show
+
+- `power::source` on Linux reads a folder of supplies: a discharging battery with no mains online, a
+  charging one, a computer with no battery, and a device battery that is not the computer's.
+- The D-Bus call to logind is built and its reply read from bytes in the platform's tests, and on a
+  machine with systemd-logind the test holds the lock and finds it in `systemd-inhibit --list`.
+- On macOS the test holds the assertion and finds it, then not, in `pmset -g assertions`.
+- The engine tests run the switch, the battery rule, the floor choices, the refusal and the restart
+  against a fake port.
