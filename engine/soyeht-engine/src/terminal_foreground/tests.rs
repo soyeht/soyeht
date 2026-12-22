@@ -296,6 +296,29 @@ fn nothing_is_scanned_while_no_app_watches_or_no_terminal_is_open() {
 }
 
 #[test]
+fn a_terminal_is_read_with_no_app_while_the_computer_follows_the_agents() {
+    let mut rig = Rig::new();
+    let (pane, instance) = rig.terminal("shell");
+    let claude = program(
+        40,
+        "/home/x/.local/share/claude/versions/2.1.325",
+        &["claude"],
+    );
+    rig.programs.set(&instance, vec![claude]);
+    rig.core.host.power.follow_work();
+    rig.core.foreground_mut().note_output(&pane);
+    rig.core.advance_foreground().unwrap();
+    assert_eq!(rig.programs.asked(), 1, "no window is open");
+    assert!(rig.harness_of(&pane).is_some());
+    // It leaves for the shell, and the pane stops counting as a harness.
+    rig.programs
+        .set(&instance, vec![program(1, "/bin/zsh", &["zsh"])]);
+    rig.rescan(&pane);
+    assert_eq!(rig.harness_of(&pane), None);
+    rig.finish();
+}
+
+#[test]
 fn an_idle_shell_with_an_app_connected_causes_no_scan() {
     let (mut rig, pane, _) = Rig::watching(vec![program(1, "/bin/zsh", &["zsh"])]);
     // Time goes by and the tick runs: the pane printed nothing, so nothing is read.

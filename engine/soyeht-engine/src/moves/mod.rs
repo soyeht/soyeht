@@ -125,6 +125,11 @@ pub(crate) fn handles(method: &str) -> bool {
     )
 }
 
+/// Whether the engine is at a step of a move: every job and hold of one has a key that begins so.
+pub(crate) fn working(core: &Core) -> bool {
+    core.background.any_under("move-")
+}
+
 /// The work of the tick: the packing and the fences of the moves that begin here, and the end of
 /// the moves nobody carries on.
 pub(crate) fn advance(core: &mut Core) -> Result<()> {
@@ -141,6 +146,9 @@ pub(crate) fn request(
     method: &str,
     params: &Value,
 ) -> Result<Outcome> {
+    if matches!(method, method::MOVE_RECEIVE | method::MOVE_PART_GET) {
+        crate::keep_awake::note_work(core);
+    }
     match method {
         method::MOVE_CHECK => check::check(core, params),
         method::MOVE_TARGET_CHECK => target::target_check(core, params),

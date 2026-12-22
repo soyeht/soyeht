@@ -35,7 +35,7 @@ fn the_computer_is_kept_awake_while_the_agent_works_and_for_the_grace_after() {
         json!({"paneId":pane,"text":"silent","idempotencyKey":"work"}),
     );
     wait_until("the lock was not taken for the turn", || {
-        state(&mut client).0 == "held"
+        state(&mut client) == (json!("held"), Value::Null)
     });
 
     let stopped = Instant::now();
@@ -46,7 +46,9 @@ fn the_computer_is_kept_awake_while_the_agent_works_and_for_the_grace_after() {
     wait_until("the turn did not end", || {
         client.pane(&pane)["state"] == "idle"
     });
-    assert_eq!(state(&mut client).0, "held", "within the grace");
+    wait_until("the grace was not told", || {
+        state(&mut client) == (json!("held"), json!("no_agent_working"))
+    });
     wait_until("the lock was not let go after the grace", || {
         state(&mut client) == idle
     });

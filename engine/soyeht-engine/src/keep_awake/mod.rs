@@ -30,7 +30,7 @@ mod policy;
 mod port;
 mod work;
 
-pub(crate) use work::{note_output, observe};
+pub(crate) use work::{note_output, note_work, observe};
 
 use crate::{
     core::Core,
@@ -42,13 +42,13 @@ use crate::{
     settings,
     streak::Streak,
 };
-use policy::{Want, Wish};
+use policy::{Agents, Want, Wish};
 use serde_json::{Value, json};
 use soyeht_platform::{
     log::{self, Failure as _},
     power::{self, Source},
 };
-use soyeht_protocol::{PowerState, PowerStatus, event, setting};
+use soyeht_protocol::{PowerPauseReason, PowerState, PowerStatus, event, setting};
 use std::{
     sync::{
         Arc,
@@ -183,7 +183,12 @@ fn pass(turn: &Turn, wish: Wish, floor: i64) -> Result<Option<Pass>> {
 /// What a pass leaves as the state, in the protocol's words.
 fn status_after(pass: &Pass) -> PowerStatus {
     let (state, paused_reason, lid_covered) = match (&pass.applied, pass.want.clone()) {
-        (Ok(applied), Want::Hold) if applied.held => (PowerState::Held, None, applied.lid_covered),
+        (Ok(applied), Want::Hold) if applied.held => {
+            // Kept, and no agent works: the grace, or a pane that waits for the person.
+            let lingering = pass.wish.only_while_working && pass.wish.agents == Agents::Lingering;
+            let reason = lingering.then_some(PowerPauseReason::NoAgentWorking);
+            (PowerState::Held, reason, applied.lid_covered)
+        }
         (Ok(_), Want::Pause(reason)) => (PowerState::Paused, Some(reason), false),
         (Ok(_), _) => (PowerState::Off, None, false),
         (Err(power::Error::Unsupported), _) => (PowerState::Unsupported, None, false),
@@ -252,12 +257,16 @@ fn wish(core: &mut Core) -> Result<Wish> {
     let keep_awake = setting_is_on(core, setting::POWER_KEEP_AWAKE)?;
     let only_while_working = only_while_working(core)?;
     core.host.power.work.followed = keep_awake && only_while_working;
-    let agent_at_work = core.host.power.work.followed && work::at_work(core);
-    core.host.power.work.planned = agent_at_work;
+    let agents = if core.host.power.work.followed {
+        work::at_work(core)?
+    } else {
+        Agents::Idle
+    };
+    core.host.power.work.planned = agents;
     Ok(Wish {
         keep_awake,
         only_while_working,
-        agent_at_work,
+        agents,
     })
 }
 

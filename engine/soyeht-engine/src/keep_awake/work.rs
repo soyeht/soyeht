@@ -1,113 +1,227 @@
 //! When an agent is at work (contract 27, section 7), for the mode that keeps the computer awake
 //! only then.
 //!
-//! An agent pane is at work while its turn runs and does not wait for the person, and while
-//! helpers it started go on after its turn. A terminal pane that runs a harness reports no turn,
-//! so its sign of work is what it prints: a harness draws all the while it works and is still at
-//! its prompt. Either sign holds the lock for the grace after it, so the computer does not sleep
-//! between two turns.
+//! An agent pane is at work while its turn is open and does not wait for the person, while a
+//! queued prompt, a harness switch or the start of its process is under way, and while helpers it
+//! started go on. A move of a session is work too. A pane that waits for the person keeps the
+//! computer awake for a bounded time, so that it can still be answered from another device. A
+//! terminal pane that runs a harness reports no turn, so its sign of work is what it prints: a
+//! harness draws all the while it works and is still at its prompt. After the work the lock is
+//! kept for the grace, so the computer does not sleep between two turns.
 //!
 //! Nothing here is read on a period of its own: the tick, which every change of a pane raises,
-//! asks ([`observe`]), and the end of the grace is one of its deadlines ([`State::due`]).
+//! asks ([`observe`]), and the end of each wait is one of its deadlines ([`State::due`]).
 
-use super::State;
-use crate::{agents::subagents, core::Core, tick_due::Next};
-use soyeht_protocol::{PaneState, limits::POWER_AGENT_GRACE_SEC};
-use std::time::Duration;
+use super::{State, policy::Agents};
+use crate::{
+    agents::{state::Phase, subagents},
+    core::Core,
+    errors::{self, Result},
+    model::RunningPane,
+    ports::StorePort,
+    tick_due::Next,
+};
+use soyeht_protocol::{PaneState, limits};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
-/// What the engine remembers of the agents' work.
+/// What the engine remembers of the agents' work. The times are in the engine's clock.
 #[derive(Debug)]
 pub(super) struct Work {
-    /// The grace, in the engine's clock.
+    /// How long the lock is kept after the last sign of work.
     grace_ms: i64,
+    /// How long a pane that waits for the person keeps the computer awake.
+    waiting_hold_ms: i64,
     /// The lock is asked for only while an agent works: the two settings, as last read.
     pub(super) followed: bool,
-    /// The last sign of work, in the engine's clock.
+    /// The last sign of work, but for what a terminal harness prints.
     last_ms: Option<i64>,
-    /// Whether an agent pane was at work when last looked, so that the grace counts from the
-    /// look that found it stopped.
+    /// The last print of a terminal harness, which is work for the grace: nothing tells its end.
+    printed_ms: Option<i64>,
+    /// Whether an agent was at work when last looked, so that the grace counts from the look
+    /// that found it stopped.
     working: bool,
-    /// What the last pass that was planned was told: an agent is at work, or in its grace.
-    pub(super) planned: bool,
+    /// The agent panes that wait for the person, and since when each was first seen to.
+    waiting: BTreeMap<String, i64>,
+    /// What the last pass that was planned was told of the agents.
+    pub(super) planned: Agents,
 }
 
 impl Work {
-    /// The contract's grace, or the one a test gives in its place.
+    /// The contract's times, or the grace a test gives in place of the contract's.
     pub(super) fn new(grace: Option<Duration>) -> Self {
-        let grace = grace.unwrap_or(Duration::from_secs(POWER_AGENT_GRACE_SEC as u64));
+        let grace = grace.unwrap_or(Duration::from_secs(limits::POWER_AGENT_GRACE_SEC as u64));
         Self {
             grace_ms: i64::try_from(grace.as_millis()).unwrap_or(i64::MAX),
+            waiting_hold_ms: limits::POWER_AGENT_WAITING_HOLD_SEC as i64 * 1000,
             followed: false,
             last_ms: None,
+            printed_ms: None,
             working: false,
-            planned: false,
+            waiting: BTreeMap::new(),
+            planned: Agents::Idle,
         }
     }
 
-    fn in_grace(&self, now: i64) -> bool {
-        self.last_ms
-            .is_some_and(|last| now.saturating_sub(last) < self.grace_ms)
+    /// When each reason to keep the computer awake runs out if nothing changes.
+    fn ends(&self) -> impl Iterator<Item = i64> + '_ {
+        let signs = self.last_ms.into_iter().chain(self.printed_ms);
+        let waits = self.waiting.values();
+        signs
+            .map(|sign| sign.saturating_add(self.grace_ms))
+            .chain(waits.map(|since| since.saturating_add(self.waiting_hold_ms)))
     }
 
-    /// Takes what was just seen and says whether the lock is wanted for work.
-    fn see(&mut self, working: bool, now: i64) -> bool {
-        if working || self.working {
+    /// Takes what was just seen and says what the agents are at. `answered` says that a pane
+    /// stopped waiting while it still kept the computer awake, which the grace follows.
+    fn see(&mut self, working: bool, answered: bool, now: i64) -> Agents {
+        if working || self.working || answered {
             self.last_ms = Some(now);
         }
         self.working = working;
-        self.in_grace(now)
+        let printing = self
+            .printed_ms
+            .is_some_and(|printed| now.saturating_sub(printed) < self.grace_ms);
+        if working || printing {
+            Agents::Working
+        } else if self.ends().any(|end| end > now) {
+            Agents::Lingering
+        } else {
+            Agents::Idle
+        }
     }
 }
 
 impl State {
-    /// The end of the grace, at which the tick looks again.
+    /// Whether the mode that follows the agents' work is the one asked for.
+    pub(crate) fn follows_work(&self) -> bool {
+        self.work.followed
+    }
+
+    /// Turns the mode on as the settings would, for a test of what else it turns on.
+    #[cfg(test)]
+    pub(crate) fn follow_work(&mut self) {
+        self.work.followed = true;
+    }
+
+    /// The next end of a wait, at which the tick looks again.
     pub(crate) fn due(&self, next: &mut Next, now: i64) {
-        if let Some(last) = self.work.last_ms
-            && self.work.followed
-            && self.work.planned
+        if self.work.followed
+            && self.work.planned != Agents::Idle
+            && let Some(end) = self.work.ends().filter(|end| *end > now).min()
         {
-            next.at_ms(now, last.saturating_add(self.work.grace_ms));
+            next.at_ms(now, end);
         }
     }
 }
 
+/// Whether one of the helpers of the pane `id`, which waits for the person, is not one that asks.
+fn helper_goes_on(core: &Core, id: &str, state: &crate::agents::state::State) -> Result<bool> {
+    let open = core
+        .store
+        .agent_open_requests(id)
+        .map_err(errors::storage)?;
+    let asking: BTreeSet<&str> = open
+        .iter()
+        .filter_map(|request| request.params.get("sessionId")?.as_str())
+        .collect();
+    Ok(subagents::any_running_besides(state, &asking))
+}
+
 /// Whether the pane `id` is an agent's at work now.
-fn pane_is_working(core: &Core, id: &str) -> bool {
-    let Some(running) = core.panes.get(id) else {
-        return false;
+fn pane_is_working(core: &Core, id: &str, running: &RunningPane) -> Result<bool> {
+    let pane = &running.stored.pane;
+    let Some(agent) = core.agents.get(id) else {
+        return Ok(false);
     };
-    if running.stored.closed {
-        return false;
+    // A dead pane has no process, so nothing it left behind goes on.
+    if running.stored.closed || pane.state == PaneState::Dead {
+        return Ok(false);
     }
-    let agent = core.agents.get(id).map(|running| &running.state);
-    match running.stored.pane.state {
-        PaneState::Working | PaneState::Cancelling => true,
-        // Silent in the middle of a turn: a long command, say. With no turn open it is a session
-        // that never answered, which works at nothing.
-        PaneState::NoSignal => agent.is_some_and(|state| state.active.is_some()),
-        // The turn ended and helpers it started go on.
-        PaneState::Idle => agent.is_some_and(subagents::any_running),
-        _ => false,
+    let state = &agent.state;
+    let waiting = pane.state == PaneState::WaitingForYou;
+    if subagents::any_running(state) && (!waiting || helper_goes_on(core, id, state)?) {
+        return Ok(true);
     }
+    if waiting {
+        return Ok(false);
+    }
+    // The process is being started, which installs its adapter first when it has to.
+    let starting = core
+        .background
+        .is_active(&crate::process_start::pane_start_job(
+            id,
+            &running.stored.instance_key,
+        ));
+    let goes_on = !matches!(state.phase, Phase::Faulted | Phase::NeedsLogin);
+    Ok(starting
+        || goes_on
+            && (state.active.is_some() || state.queued_work() || state.harness_switch.is_some()))
 }
 
-/// Looks at the panes and says whether an agent is at work or in the grace after it.
-pub(super) fn at_work(core: &mut Core) -> bool {
-    let working = core.panes.keys().any(|id| pane_is_working(core, id));
+/// Notes since when each agent pane has waited for the person, and says whether one stopped
+/// while it still kept the computer awake.
+fn note_waiting(core: &mut Core, now: i64) -> bool {
+    let waiting: BTreeSet<&String> = core
+        .panes
+        .iter()
+        .filter(|(id, running)| {
+            !running.stored.closed
+                && running.stored.pane.state == PaneState::WaitingForYou
+                && core.agents.has(id)
+        })
+        .map(|(id, _)| id)
+        .collect();
+    let work = &mut core.host.power.work;
+    let hold = work.waiting_hold_ms;
+    let mut answered = false;
+    work.waiting.retain(|id, since| {
+        let still = waiting.contains(id);
+        answered |= !still && now.saturating_sub(*since) < hold;
+        still
+    });
+    for id in waiting {
+        work.waiting.entry(id.clone()).or_insert(now);
+    }
+    answered
+}
+
+/// Looks at the moves and the panes and says what the agents are at.
+pub(super) fn at_work(core: &mut Core) -> Result<Agents> {
     let now = core.now_ms();
-    core.host.power.work.see(working, now)
+    let answered = note_waiting(core, now);
+    let mut working = crate::moves::working(core);
+    for (id, running) in &core.panes {
+        if working {
+            break;
+        }
+        working = pane_is_working(core, id, running)?;
+    }
+    Ok(core.host.power.work.see(working, answered, now))
 }
 
-/// The tick's look: when what the lock should be is no longer what the last pass was told, the
+/// The tick's look: when what the agents are at is no longer what the last pass was told, the
 /// watch is woken to make one.
-pub(crate) fn observe(core: &mut Core) {
+pub(crate) fn observe(core: &mut Core) -> Result<()> {
     if !core.host.power.work.followed {
+        // Since when a pane has waited is kept whatever the mode, for the person to choose it.
+        let now = core.now_ms();
+        note_waiting(core, now);
         core.host.power.work.working = false;
-        return;
+        return Ok(());
     }
-    if at_work(core) != core.host.power.work.planned {
+    if at_work(core)? != core.host.power.work.planned {
         core.host.power.wake.notify_one();
     }
+    Ok(())
+}
+
+/// A step of a move that carries its data: a sign of work, though no job of the engine runs
+/// between two of them.
+pub(crate) fn note_work(core: &mut Core) {
+    core.host.power.work.last_ms = Some(core.now_ms());
 }
 
 /// Pane `id` printed: a sign of work when it is a terminal that runs a harness.
@@ -118,6 +232,6 @@ pub(crate) fn note_output(core: &mut Core, id: &str) {
             .get(id)
             .is_some_and(|running| running.stored.pane.terminal_harness.is_some());
     if harness && !core.agents.is_login_terminal(id) {
-        core.host.power.work.last_ms = Some(core.now_ms());
+        core.host.power.work.printed_ms = Some(core.now_ms());
     }
 }

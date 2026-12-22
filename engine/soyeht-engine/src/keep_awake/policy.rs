@@ -22,15 +22,26 @@ impl Want {
     }
 }
 
-/// What is asked of the lock: the two settings, and whether an agent is at work (`work`).
+/// What the agents are at, for the mode that follows their work (`work`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Agents {
+    /// One is at work.
+    Working,
+    /// None is, and the computer is still kept: the grace after work, or a pane that waits for
+    /// the person.
+    Lingering,
+    /// None is, and nothing keeps the computer for them.
+    Idle,
+}
+
+/// What is asked of the lock: the two settings, and what the agents are at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Wish {
     /// `power.keepAwake`.
     pub(crate) keep_awake: bool,
     /// `power.keepAwakeOnlyWhileAgentsWork`.
     pub(crate) only_while_working: bool,
-    /// An agent is working, or stopped less than the grace ago.
-    pub(crate) agent_at_work: bool,
+    pub(crate) agents: Agents,
 }
 
 /// The floor that means "never on battery": a computer on a battery is always at or under it.
@@ -56,7 +67,7 @@ pub(crate) fn decide(wish: Wish, floor: i64, source: Source) -> Want {
             return Want::Pause(PowerPauseReason::BatteryFloor);
         }
     }
-    if wish.only_while_working && !wish.agent_at_work {
+    if wish.only_while_working && wish.agents == Agents::Idle {
         return Want::Pause(PowerPauseReason::NoAgentWorking);
     }
     Want::Hold
@@ -78,14 +89,14 @@ mod tests {
         Wish {
             keep_awake: true,
             only_while_working: false,
-            agent_at_work: false,
+            agents: Agents::Idle,
         }
     }
 
-    fn while_working(agent_at_work: bool) -> Wish {
+    fn while_working(agents: Agents) -> Wish {
         Wish {
             only_while_working: true,
-            agent_at_work,
+            agents,
             ..always()
         }
     }
@@ -96,7 +107,7 @@ mod tests {
             let wish = Wish {
                 keep_awake: false,
                 only_while_working,
-                agent_at_work: true,
+                agents: Agents::Working,
             };
             for source in [Source::MAINS, battery(Some(80))] {
                 assert_eq!(decide(wish, 20, source), Want::Off);
@@ -158,26 +169,28 @@ mod tests {
 
     #[test]
     fn asked_only_while_an_agent_works_it_is_held_for_the_work_alone() {
-        assert_eq!(decide(while_working(true), 20, Source::MAINS), Want::Hold);
+        for agents in [Agents::Working, Agents::Lingering] {
+            assert_eq!(decide(while_working(agents), 20, Source::MAINS), Want::Hold);
+        }
         assert_eq!(
-            decide(while_working(false), 20, Source::MAINS),
+            decide(while_working(Agents::Idle), 20, Source::MAINS),
             Want::Pause(PowerPauseReason::NoAgentWorking)
         );
         assert_eq!(
-            decide(while_working(true), 20, battery(Some(21))),
+            decide(while_working(Agents::Working), 20, battery(Some(21))),
             Want::Hold
         );
     }
 
     #[test]
     fn the_battery_floor_still_applies_to_an_agent_at_work_and_is_the_reason_told() {
-        for working in [false, true] {
+        for agents in [Agents::Working, Agents::Lingering, Agents::Idle] {
             assert_eq!(
-                decide(while_working(working), 20, battery(Some(20))),
+                decide(while_working(agents), 20, battery(Some(20))),
                 Want::Pause(PowerPauseReason::BatteryFloor)
             );
             assert_eq!(
-                decide(while_working(working), 100, battery(Some(90))),
+                decide(while_working(agents), 100, battery(Some(90))),
                 Want::Pause(PowerPauseReason::BatteryOnly)
             );
         }
