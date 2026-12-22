@@ -4,6 +4,7 @@
 //! here starts `git lfs`: the pointers are read as text.
 
 use super::{Refusal, Result, git::Git, git::names_of, rules::Rules, source::Source};
+use soyeht_platform::log;
 use std::{fs, io::ErrorKind, net::Ipv6Addr, path::Path};
 
 const POINTER_START: &[u8] = b"version https://git-lfs.github.com/spec/v1";
@@ -87,7 +88,10 @@ pub fn pointers_left(worktree: &Path, rules: &Rules) -> Result<Option<LfsLeft>> 
     Ok(Some(LfsLeft {
         // The pointers are told whatever the project's file holds: the words for a server that
         // is not named say how to see it.
-        server: server_of(&git).unwrap_or(None),
+        server: server_of(&git).unwrap_or_else(|error| {
+            log::failure("engine.move_lfs_server_not_read", &error);
+            None
+        }),
     }))
 }
 
