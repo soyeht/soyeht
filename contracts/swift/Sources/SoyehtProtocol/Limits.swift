@@ -134,6 +134,8 @@ public enum ProtocolLimits {
     public static let inkCandidateBytes = 2048
     /// The longest the engine takes to answer one `ink.recognize` request, the wait behind other recognitions included; one that outlives it is answered with `internal_error`.
     public static let inkDeadlineSec = 10
+    /// The longest the engine waits for the system to take or let go of the wake lock before it answers `settings.set` of `power.keepAwake` with an error; a client waits this long, and the margin of `x-clientPolicy`, for the answer.
+    public static let powerLockWaitSec = 30
     /// The most avatars the library holds. `avatar.create` beyond it is `invalid_params`.
     public static let avatarCount = 200
     /// The longest avatar name (in characters); the `maxLength` of `Avatar.name`.
@@ -242,6 +244,8 @@ public enum ProtocolLimits {
     public static let paneMaxCells = 1000
     /// The most characters of a device's name that `sizedBy` of a pane carries.
     public static let paneSizedByNameChars = 64
+    /// How long the engine keeps a language server that nothing needs (no editor of its language open, no work unfinished) before it stops it, in milliseconds. Three minutes: enough to look at another file and come back without the server indexing the project again, short enough that an abandoned one gives its memory back.
+    public static let lspIdleGraceMs = 180000
 }
 
 public enum ProtocolVersion {
