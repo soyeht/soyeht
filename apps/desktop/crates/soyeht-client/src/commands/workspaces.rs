@@ -1,9 +1,9 @@
-//! The requests that make a workspace of a folder, name it, arrange its panes, close it and say
+//! The requests that list a machine's folders and make a workspace of one, name it, arrange its panes, close it and say
 //! whether its folder is trusted.
 
 use super::{Command, key};
 use soyeht_protocol::{
-    ProjectTrustSetParams, Request, WorkspaceCloseParams, WorkspaceCreateParams,
+    FolderListParams, ProjectTrustSetParams, Request, WorkspaceCloseParams, WorkspaceCreateParams,
     WorkspaceLayoutSetParams, WorkspaceRenameParams,
 };
 
@@ -29,6 +29,10 @@ pub(super) fn request(command: &Command) -> Option<Request> {
                 idempotency_key: key(),
             })
         }
+        Command::ListFolder { path, name, .. } => Request::FolderList(FolderListParams {
+            path: path.clone(),
+            name: name.clone(),
+        }),
         Command::RenameWorkspace { workspace_id, name } => {
             Request::WorkspaceRename(WorkspaceRenameParams {
                 workspace_id: workspace_id.clone(),

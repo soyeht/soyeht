@@ -30,6 +30,7 @@ mod engine;
 mod error;
 mod event;
 pub mod file_links;
+pub mod folder_picker;
 pub mod harness_picker;
 pub mod keys;
 pub mod layout;

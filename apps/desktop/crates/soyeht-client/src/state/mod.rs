@@ -3,17 +3,26 @@
 //! without a window or a connection.
 
 use crate::{
-    agent::AgentView, avatars::Avatars, catalogue::Catalogue, editor::Editors, event::Event,
-    new_agent::NewAgent, pairing::Pairing, preferences::Preferences, screen::TerminalScreen,
-    snapshot::Snapshot, trust::Trusts, writing::Writings,
+    agent::AgentView,
+    avatars::Avatars,
+    catalogue::Catalogue,
+    editor::Editors,
+    event::Event,
+    new_agent::NewAgent,
+    pairing::Pairing,
+    preferences::Preferences,
+    screen::TerminalScreen,
+    snapshot::{Snapshot, offers},
+    trust::Trusts,
+    writing::Writings,
 };
 use serde_json::Value;
 use soyeht_protocol::{
-    AgentCommand, AttentionItem, EngineReadinessResult, EventName, HarnessInfo, LoopConfig, Pane,
-    PaneClosedEvent, PaneCreatedEvent, PaneUpdatedEvent, ProjectTrustChangedEvent,
-    SkillsListResult, Task, TaskShowResult, UsageReading, WebNavigatedEvent, Workspace,
-    WorkspaceClosedEvent, WorkspaceCreatedEvent, WorkspaceLayoutUpdatedEvent,
-    WorkspacePaneLayoutAxis, WorkspaceRenamedEvent,
+    AgentCommand, AttentionItem, EngineCapability, EngineReadinessResult, EventName, HarnessInfo,
+    LoopConfig, Pane, PaneClosedEvent, PaneCreatedEvent, PaneUpdatedEvent,
+    ProjectTrustChangedEvent, SkillsListResult, Task, TaskShowResult, UsageReading,
+    WebNavigatedEvent, Workspace, WorkspaceClosedEvent, WorkspaceCreatedEvent,
+    WorkspaceLayoutUpdatedEvent, WorkspacePaneLayoutAxis, WorkspaceRenamedEvent,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -83,6 +92,8 @@ pub struct State {
     pub(crate) usage: Vec<UsageReading>,
     /// The avatar library and the avatar each workspace has.
     pub(crate) avatars: Avatars,
+    /// Whether the engine offers `folder.list`; none until it has sent its capabilities.
+    pub(crate) lists_folders: Option<bool>,
     /// The avatar screen of a workspace, while it is open.
     pub(crate) avatar_sheet: Option<crate::avatar_settings::Sheet>,
     /// What the engine says making a face needs: the image providers and the face models.
@@ -150,6 +161,7 @@ impl Default for State {
             attention: HashMap::new(),
             usage: Vec::new(),
             avatars: Avatars::default(),
+            lists_folders: None,
             avatar_sheet: None,
             avatar_face: avatar_face::FaceReplica::default(),
             harnesses: Vec::new(),
@@ -210,6 +222,12 @@ impl State {
             .map(|workspace| workspace.workspace_id.as_str())
             .collect();
         self.hidden_panels.retain(|id| open.contains(id.as_str()));
+    }
+
+    /// Whether the engine lists the folders of its machine (`folder.list`); none while it has not
+    /// said.
+    pub fn lists_folders(&self) -> Option<bool> {
+        self.lists_folders
     }
 
     pub fn workspaces(&self) -> &[Workspace] {
@@ -327,6 +345,8 @@ impl State {
             // The reason a machine's route ended is the machine's, shown with its name where the
             // machines are listed (contract 22, slice F4); this engine's state is the same.
             Event::RouteEnded(_) | Event::Held(_) | Event::Machine(_) => Vec::new(),
+            // What a folder picker is shown is the window's: the replica keeps none of it.
+            Event::FolderListed { .. } | Event::FolderListFailed { .. } => Vec::new(),
             Event::Notification { name, params } => self.notify(name, params),
             Event::Terminal(output) => {
                 self.terminal_output(output);
@@ -471,6 +491,7 @@ impl State {
                 .or_insert_with(|| screen_for(pane));
             effects.push(Effect::SubscribeTerminal(pane.pane_id.clone()));
         }
+        self.lists_folders = Some(offers(&snapshot.capabilities, EngineCapability::FolderList));
         self.avatars.note_capabilities(&snapshot.capabilities);
         effects.extend(self.adopt_agents(&snapshot.requests));
         effects.extend(self.adopt_pairing(

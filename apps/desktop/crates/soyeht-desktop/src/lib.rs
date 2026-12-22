@@ -26,6 +26,7 @@ mod file_open;
 #[cfg(feature = "dev-tools")]
 mod fixture;
 mod folder;
+mod folder_flow;
 mod fonts;
 #[cfg(feature = "dev-tools")]
 mod gallery;

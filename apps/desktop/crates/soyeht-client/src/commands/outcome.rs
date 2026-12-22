@@ -4,10 +4,10 @@ use super::Command;
 use crate::{Error, Result, event::Event, tasks::TaskUpdate};
 use serde_json::Value;
 use soyeht_protocol::{
-    AvatarListResult, EngineReadinessResult, EngineStatusResult, HarnessInfo, HarnessListResult,
-    LoopSetResult, PaneCommandsListResult, PaneCreateResult, PaneTranscriptResult,
-    ProjectTrustSetResult, SkillsListResult, TaskCreateResult, TaskDispatchResult, TaskMoveResult,
-    TaskShowResult, UsageListResult, WorkspaceCreateResult,
+    AvatarListResult, EngineReadinessResult, EngineStatusResult, FolderListResult, HarnessInfo,
+    HarnessListResult, LoopSetResult, PaneCommandsListResult, PaneCreateResult,
+    PaneTranscriptResult, ProjectTrustSetResult, SkillsListResult, TaskCreateResult,
+    TaskDispatchResult, TaskMoveResult, TaskShowResult, UsageListResult, WorkspaceCreateResult,
 };
 
 /// What the engine's answer to `command` tells the application, for the commands that fetch
@@ -79,6 +79,10 @@ pub fn outcome(command: &Command, result: Value) -> Result<Option<Event>> {
         Command::LoadCommands { pane_id } => Some(Event::PaneCommands {
             pane_id: pane_id.clone(),
             items: serde_json::from_value::<PaneCommandsListResult>(result)?.items,
+        }),
+        Command::ListFolder { ticket, .. } => Some(Event::FolderListed {
+            ticket: *ticket,
+            listing: serde_json::from_value::<FolderListResult>(result)?,
         }),
         Command::CreateWorkspace { ticket, .. } => Some(Event::WorkspaceOpened {
             ticket: *ticket,

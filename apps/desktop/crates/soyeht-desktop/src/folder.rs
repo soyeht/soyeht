@@ -1,11 +1,16 @@
-//! Opening a folder as a workspace: the platform's folder picker, then either the workspace the
-//! folder already has or a new one. The rules (its name, the workspace it reuses) are
+//! Opening a folder as a workspace: the platform's folder dialog, or with another machine in view
+//! the picker of that machine's folders (`folder_flow`), then either the workspace the folder
+//! already has or a new one. The rules (its name, the workspace it reuses) are
 //! `soyeht_client::state::FolderOpening`, the ones the Mac applies to a folder chosen for a pane.
 
 use crate::workbench::Workbench;
 use gpui::{Context, PathPromptOptions, Window, actions};
 use soyeht_client::state::problem::kind;
-use soyeht_client::{Command, Connection, machines, state::FolderOpening};
+use soyeht_client::{
+    Command, Connection,
+    machines::{self, FolderChooser},
+    state::FolderOpening,
+};
 use std::path::{Path, PathBuf};
 
 actions!(soyeht, [OpenFolder]);
@@ -46,15 +51,24 @@ impl Workbench {
         connected
     }
 
-    /// Why this computer's folder dialog is not shown: the machine in view is another one, and the
-    /// window has no list of its folders yet.
-    pub(crate) fn folder_refusal(&self) -> Option<&'static str> {
-        machines::folder_dialog_refusal(self.machines.in_view())
+    /// Where a folder is chosen with the machine in view.
+    fn folder_chooser(&self) -> FolderChooser {
+        machines::folder_chooser(self.machines.in_view(), self.state.lists_folders())
     }
 
-    /// Shows the platform's folder picker, labelled `prompt`, and hands the folder it returns to
-    /// `chosen`. A cancelled picker does nothing. With another machine in view it shows none and
-    /// says why (`folder_refusal`): a folder of this computer is not one of that machine.
+    /// Why no folder can be chosen: the machine in view is another one, and its engine does not
+    /// list its folders.
+    pub(crate) fn folder_refusal(&self) -> Option<&'static str> {
+        match self.folder_chooser() {
+            FolderChooser::Unavailable(words) => Some(words),
+            FolderChooser::System | FolderChooser::Engine => None,
+        }
+    }
+
+    /// Shows the picker of folders, the platform's one labelled `prompt` or, with another machine
+    /// in view, the list its engine gives, and hands the folder chosen to `chosen`. A cancelled
+    /// picker does nothing. A folder of this computer is never offered for another machine: where
+    /// its folders cannot be listed, this says so (`folder_refusal`).
     pub(crate) fn pick_folder(
         &mut self,
         prompt: &'static str,
@@ -62,12 +76,17 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         self.menus.close();
-        if let Some(words) = self.folder_refusal() {
+        let chooser = self.folder_chooser();
+        if let FolderChooser::Unavailable(words) = chooser {
             self.state.report(kind::FOLDER_NOT_CHOOSABLE, words);
             cx.notify();
             return;
         }
         if !self.require_connection(cx) {
+            return;
+        }
+        if chooser == FolderChooser::Engine {
+            self.open_folder_picker(chosen, cx);
             return;
         }
         let picker = cx.prompt_for_paths(PathPromptOptions {

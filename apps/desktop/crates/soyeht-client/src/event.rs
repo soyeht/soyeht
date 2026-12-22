@@ -5,8 +5,9 @@ use crate::{
 };
 use serde_json::Value;
 use soyeht_protocol::{
-    AgentCommand, AvatarListResult, EngineReadinessResult, EventName, HarnessInfo, LoopConfig,
-    ProjectTrust, PromptItem, SkillsListResult, Task, TranscriptMessage, UsageReading, Workspace,
+    AgentCommand, AvatarListResult, EngineReadinessResult, EventName, FolderListResult,
+    HarnessInfo, LoopConfig, ProjectTrust, PromptItem, SkillsListResult, Task, TranscriptMessage,
+    UsageReading, Workspace,
 };
 
 /// What the connection tells the application, in the order it happened.
@@ -64,6 +65,13 @@ pub enum Event {
     },
     /// The pane a request to open one (`Command::CreateTerminal`, `CreateAgent`) created.
     Opened { ticket: u64, pane_id: String },
+    /// The folders of the engine's machine that `Command::ListFolder` asked for.
+    FolderListed {
+        ticket: u64,
+        listing: FolderListResult,
+    },
+    /// The folders `ticket` asked for could not be listed, with the words of why.
+    FolderListFailed { ticket: u64, why: &'static str },
     /// The workspace a request to open a folder (`Command::CreateWorkspace`) made.
     WorkspaceOpened { ticket: u64, workspace: Workspace },
     /// The engine did not take a message sent from the composer of `pane_id` (`Command::Prompt`):

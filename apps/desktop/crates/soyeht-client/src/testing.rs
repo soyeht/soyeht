@@ -65,6 +65,20 @@ pub fn listing(path: &str, entries: &[(&str, bool)]) -> soyeht_protocol::Project
     .unwrap()
 }
 
+/// The listing of the folder `path` under `parent`, as `folder.list` answers.
+pub fn folders(
+    path: &str,
+    parent: Option<&str>,
+    names: &[&str],
+) -> soyeht_protocol::FolderListResult {
+    soyeht_protocol::FolderListResult {
+        path: path.to_owned(),
+        parent: parent.map(str::to_owned),
+        folders: names.iter().map(|name| (*name).to_owned()).collect(),
+        truncated: false,
+    }
+}
+
 /// A file of `contracts/vectors`: the cases the Mac client and this one both pass.
 pub fn vector(name: &str) -> Value {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

@@ -35,6 +35,7 @@ pub(crate) use markdown::Replies;
 mod avatar_face;
 mod avatar_settings;
 mod avatar_voice_sections;
+mod folder_picker;
 mod machines;
 pub(crate) mod menus;
 mod option_row;
@@ -103,7 +104,7 @@ impl Render for Workbench {
                 .selected_workspace()
                 .map(|workspace| workspace.workspace_id.as_str()),
         );
-        self.hold_trust_keys(window, cx);
+        self.hold_sheet_keys(window, cx);
         crate::inbox_flow::settle(self, window, cx);
         self.apply_focus_request(window, cx);
         self.settle_preedit(window, cx);
@@ -171,6 +172,7 @@ impl Render for Workbench {
                 self.prefs_open()
                     .then(|| self.preferences_overlay(palette, window.viewport_size(), cx)),
             )
+            .children(self.folder_picker_sheet(cx, palette))
             .children(self.trust_prompt_sheet(cx, palette))
             .children(pairing::pairing_sheet(self, cx, palette))
             .children(avatar_settings::sheet(self, palette, cx))

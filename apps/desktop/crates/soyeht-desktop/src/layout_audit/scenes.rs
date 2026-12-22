@@ -235,7 +235,36 @@ pub(super) fn all() -> Vec<Scene> {
         Scene::new("the question closing a workspace", false, "ws-ci")
             .prepared(|wb, _, _| wb.closing_workspace = Some("ws-ci".to_owned())),
     );
+    scenes.push(
+        Scene::new("the folder picker of another machine", false, "ws-ci").prepared(|wb, _, cx| {
+            wb.open_folder_picker(|_, _, _| {}, cx);
+            let ticket = crate::workbench::machines::testing::last_ticket(wb);
+            wb.folders_listed(ticket, long_folders());
+        }),
+    );
+    scenes.push(
+        Scene::new("the folder picker that could list nothing", false, "ws-ci").prepared(
+            |wb, _, cx| {
+                wb.open_folder_picker(|_, _, _| {}, cx);
+                let ticket = crate::workbench::machines::testing::last_ticket(wb);
+                wb.folders_not_listed(ticket, "The folders of this machine could not be read.");
+            },
+        ),
+    );
     scenes
+}
+
+/// A listing that is long in every way: a deep path, more folders than the list shows, one with a
+/// very long name, and not all of them.
+fn long_folders() -> soyeht_protocol::FolderListResult {
+    let mut folders = vec!["a folder with a very long name ".repeat(8)];
+    folders.extend((1..40).map(|at| format!("project-{at}")));
+    soyeht_protocol::FolderListResult {
+        path: format!("/home/ana{}", "/a-deep-folder".repeat(12)),
+        parent: Some("/home".to_owned()),
+        folders,
+        truncated: true,
+    }
 }
 
 /// Renders `scene` at `size` and returns the frame it settles on.

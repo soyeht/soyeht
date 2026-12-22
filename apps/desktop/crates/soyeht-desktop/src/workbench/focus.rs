@@ -183,19 +183,24 @@ impl Workbench {
         }
     }
 
-    /// The "Trust this folder?" sheet owns the keyboard while it is shown: the window takes it
-    /// from a composer or a page, so no pane under the sheet receives a key. When the sheet goes,
-    /// the pane in front gets the keyboard back. Called at the start of each frame, before
-    /// `apply_focus_request`.
-    pub(crate) fn hold_trust_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.state.trust_prompt().is_some() {
+    /// The "Trust this folder?" sheet and the folder picker own the keyboard while they are
+    /// shown: the window takes it from a composer or a page, so nothing under them receives a key.
+    /// When they go, the start form's message line or the pane in front gets the keyboard back.
+    /// Called at the start of each frame, before `apply_focus_request`.
+    pub(crate) fn hold_sheet_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.trust_prompt().is_some() || self.folder_choice.is_some() {
             if window.focused(cx).is_none_or(|held| held != self.focus) {
                 window.focus(&self.focus, cx);
             }
-            self.trust_sheet_holds_keys = true;
-        } else if std::mem::take(&mut self.trust_sheet_holds_keys) {
-            let pane = self.state.focused_pane().map(|pane| pane.pane_id.clone());
-            self.focus_request = pane;
+            self.sheet_holds_keys = true;
+        } else if std::mem::take(&mut self.sheet_holds_keys) {
+            match self.start.as_ref().filter(|start| start.shown) {
+                Some(start) => self.field_request = Some(start.field.focus_handle(cx)),
+                None => {
+                    let pane = self.state.focused_pane().map(|pane| pane.pane_id.clone());
+                    self.focus_request = pane;
+                }
+            }
         }
     }
 
@@ -209,11 +214,12 @@ impl Workbench {
         self.field_request = Some(field.focus_handle(cx));
     }
 
-    /// A sheet that is modal for the window's actions is shown: the trust question or the pairing
-    /// sheet. No action that changes a pane or a workspace runs under it, whichever way it
-    /// arrives (its key, or the menu item, which no key handler sees); a copy may.
+    /// A sheet that is modal for the window's actions is shown: the trust question, the pairing
+    /// sheet, the avatar screen or the folder picker. No action that changes a pane or a
+    /// workspace runs under it, whichever way it arrives (its key, or the menu item, which no key
+    /// handler sees); a copy may.
     pub(crate) fn sheet_is_modal(&self) -> bool {
-        modal_sheet_shown(&self.state)
+        modal_sheet_shown(&self.state) || self.folder_choice.is_some()
     }
 
     /// A sheet or form is on the stage and owns the keyboard: the new-task sheet, the
@@ -224,6 +230,7 @@ impl Workbench {
         self.state.trust_prompt().is_some()
             || self.state.pairing.shown()
             || self.state.avatar_settings().is_some()
+            || self.folder_choice.is_some()
             || self.start.as_ref().is_some_and(|start| start.shown)
             || (self.destination == Destination::Tasks && self.tasks_ui.form.is_some())
             || self.places.form_open_in(self.destination)

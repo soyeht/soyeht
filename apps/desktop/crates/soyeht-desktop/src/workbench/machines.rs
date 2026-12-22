@@ -45,7 +45,7 @@ pub(crate) struct Parked {
     switch: Option<SwitchDraft>,
     web_shown: HashSet<String>,
     focus_request: Option<String>,
-    trust_sheet_holds_keys: bool,
+    sheet_holds_keys: bool,
     pairing_ui: PairingUi,
     seen: Cursor,
 }
@@ -68,7 +68,7 @@ impl Parked {
             switch: None,
             web_shown: HashSet::new(),
             focus_request: None,
-            trust_sheet_holds_keys: false,
+            sheet_holds_keys: false,
             pairing_ui: PairingUi::default(),
             seen: Cursor::default(),
         }
@@ -91,21 +91,20 @@ impl Parked {
         swap(&mut self.switch, &mut window.switch);
         swap(&mut self.web_shown, &mut window.web_shown);
         swap(&mut self.focus_request, &mut window.focus_request);
-        swap(
-            &mut self.trust_sheet_holds_keys,
-            &mut window.trust_sheet_holds_keys,
-        );
+        swap(&mut self.sheet_holds_keys, &mut window.sheet_holds_keys);
         swap(&mut self.pairing_ui, &mut window.pairing_ui);
         window.alerts.exchange_seen(&mut self.seen);
         // What is open about a machine's ids (a harness whose status is explained, a skill being
-        // made, an avatar sheet, text being composed, a field waiting for the keyboard) is of the
-        // machine that was in view: it is closed, not carried over to one it does not belong to.
+        // made, an avatar sheet, a folder picker, text being composed, a field waiting for the
+        // keyboard) is of the machine that was in view: it is closed, not carried over to one it
+        // does not belong to.
         let prefs = &mut window.prefs;
         prefs.status_open = None;
         prefs.mode_menu = None;
         prefs.skill_form = None;
         prefs.skill_to_delete = None;
         window.avatar_ui = None;
+        window.folder_choice = None;
         window.preedit = None;
         window.field_request = None;
     }
@@ -497,6 +496,35 @@ pub(crate) mod testing {
         let (_, window) = cx.add_window_view(|_, _| Root(workbench));
         window.run_until_parked();
         window
+    }
+
+    /// The number of the last request the window made.
+    pub(crate) fn last_ticket(window: &Workbench) -> u64 {
+        window.next_ticket
+    }
+
+    /// An engine as `snapshot` that also lists its folders (`folder.list`) and has a second
+    /// workspace, `two`, at `/not-here/two`.
+    pub(crate) fn listing_snapshot() -> Snapshot {
+        let mut listing = snapshot("terminal");
+        listing.capabilities = vec![json!("folder-list")];
+        listing.workspaces.push(typed(json!({
+            "workspaceId": "two", "name": "two", "path": "/not-here/two", "layout": {}
+        })));
+        listing
+    }
+
+    /// `window`, with a remote machine in view whose engine lists its folders.
+    pub(crate) fn listing_window(cx: &mut gpui::TestAppContext) -> gpui::Entity<Workbench> {
+        let workbench = window(cx, true);
+        workbench.update(cx, |this, cx| {
+            tell(
+                this,
+                vec![Event::Connected(listing_snapshot()), runs("linux")],
+                cx,
+            );
+        });
+        workbench
     }
 
     /// A window that has this computer and a machine reached by `ssh`, which runs Linux, with the

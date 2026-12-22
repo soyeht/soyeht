@@ -100,8 +100,10 @@ pub struct Workbench {
     /// The first field of a form that just opened, which takes the keyboard on the next frame
     /// before any pane does.
     pub(crate) field_request: Option<FocusHandle>,
-    /// Whether the "Trust this folder?" sheet holds the keyboard (`hold_trust_keys`).
-    pub(crate) trust_sheet_holds_keys: bool,
+    /// Whether a sheet that takes every key holds the keyboard (`hold_sheet_keys`).
+    pub(crate) sheet_holds_keys: bool,
+    /// The picker of another machine's folders while it is open.
+    pub(crate) folder_choice: Option<crate::folder_flow::FolderChoice>,
     /// The workspace whose close waits for the person's answer to its question.
     pub(crate) closing_workspace: Option<String>,
     /// The name of a workspace or pane being edited in place.
@@ -205,7 +207,8 @@ impl Workbench {
             preedit: None,
             focus_request: None,
             field_request: None,
-            trust_sheet_holds_keys: false,
+            sheet_holds_keys: false,
+            folder_choice: None,
             closing_workspace: None,
             rename: None,
             panels: ProjectPanels::default(),
@@ -253,6 +256,20 @@ impl Workbench {
             )
         });
         for event in events {
+            // What the folder picker is shown goes to it and nowhere else.
+            let event = match event {
+                Event::FolderListed { ticket, listing } => {
+                    self.folders_listed(ticket, listing);
+                    repaint = true;
+                    continue;
+                }
+                Event::FolderListFailed { ticket, why } => {
+                    self.folders_not_listed(ticket, why);
+                    repaint = true;
+                    continue;
+                }
+                event => event,
+            };
             if let Event::PromptReturned(returned) = &event {
                 crate::avatar_actions::prompt_returned(self, &returned.pane_id, &returned.typed);
             }

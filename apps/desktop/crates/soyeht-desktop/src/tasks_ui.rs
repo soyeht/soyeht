@@ -243,6 +243,11 @@ impl Workbench {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The same keys answer the folder picker, which is over whatever form is open.
+        if self.folder_choice.is_some() {
+            self.choose_listed_folder(cx);
+            return;
+        }
         self.new_task_key(false, cx);
     }
 
