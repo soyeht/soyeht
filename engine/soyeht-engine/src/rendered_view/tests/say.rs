@@ -108,6 +108,13 @@ fn starts(rig: &mut Rig, hook: &str, source: Option<&str>) {
     rig.call_as(hook, "pane.view.bind", params).unwrap();
 }
 
+/// What `/clear` runs the start hook with: a new session, at its prompt.
+fn clears(rig: &mut Rig, hook: &str) {
+    let session = "0b7e3f1a-9c4d-4e2b-8a51-6f0d2c9b7e34";
+    let params = json!({"harness": CLAUDE, "sessionId": session, "source": "clear"});
+    rig.call_as(hook, "pane.view.bind", params).unwrap();
+}
+
 /// The pane whose harness waits at its prompt since it started: the rig, the connection of its
 /// hook and its terminal.
 fn started() -> (Rig, String, Terminal) {
@@ -409,7 +416,7 @@ fn only_a_harness_known_to_wait_at_its_prompt_is_typed_for() {
     turn_ends(&mut rig, &hook);
     assert_eq!(gates(&mut rig), (true, true, true));
     say(&mut rig, "1", "m-3").unwrap();
-    starts(&mut rig, &hook, Some("clear"));
+    clears(&mut rig, &hook);
     assert_eq!(gates(&mut rig), (true, true, true));
 
     // A harness with no dialog the engine knows, started or not.
@@ -730,4 +737,15 @@ fn a_paste_the_terminal_does_not_let_the_engine_close_is_logged() {
     let left_open = logged.matches("engine.view_say_paste_left_open").count();
     assert_eq!(left_open, 1, "{logged}");
     std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn a_start_told_again_does_not_give_the_prompt_back_during_a_turn() {
+    let (mut rig, hook, _) = started();
+    // A prompt is sent, and the second try of the start's bind lands after it.
+    hook_says(&mut rig, &hook, json!({}));
+    starts(&mut rig, &hook, Some("startup"));
+    assert!(!idle(&mut rig));
+    clears(&mut rig, &hook);
+    assert!(idle(&mut rig));
 }

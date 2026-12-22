@@ -241,9 +241,10 @@ engine, for the process the pane runs:
 | --- | --- | --- |
 | nothing yet (a new process, or an engine that just started) | false | false |
 | `pane.view.bind` with a `source` the harness table lists (`prompt.ready_starts`: Claude Code's `startup` and `clear`) | true | true |
+| such a `pane.view.bind` again, of the session already bound, once `started` is true (`/clear` makes a new session) | true | unchanged |
 | `pane.view.bind` with another `source` or none, or another session found in the harness's log | unchanged | false |
 | the hook of a turn's end (`settled` with `turnEnded`) | true | true |
-| the hook of a turn's end told while a question is held, or the first one after a question was asked while another was held | true | false |
+| the hook of a turn's end told while a question is held, or the first one after a question was asked while another was held. `pane.view.say` cannot bring the prompt back, since it types nothing: the end of the turn of a prompt typed at the computer does, as `/clear` and a new process of the harness do | true | false |
 | any other hook of the dialog (`asked`, `settled` for a tool that ran or a prompt sent) | true | false |
 | the hook of a tool or a subagent that starts (`working`: Claude Code's `PreToolUse` and `SubagentStart`; it ends no question) | true | false |
 | any input to the pane from a person, a device or an agent | unchanged | false |
@@ -257,7 +258,7 @@ input too. A change of `idle` is announced by `pane.view.changed`.
 | `terminal_only` | the engine runs on Windows; `reportsQuestions` or `started` of the page is false; or the harness's prompt was not seen to take a paste | says "Type in the terminal" |
 | `harness_busy` | `idle` of the page is false | keeps the message and sends it, with a new key, when a page says `idle` |
 | `stale_reference` | the process of the pane ended; a question is held; `epoch` is not the view's, the view started again since `afterSeq` or is not `live`; or a question appeared or changed after `afterSeq` | reads the view and shows it; the message stays in its field |
-| `invalid_params` | nothing is left of the text, or what would be typed is longer than one input piece (`terminalInputChunkBytes`) | says so |
+| `invalid_params` | nothing is left of the text, or what would be typed is longer than one input piece (`inputChunkBytes`) | says so |
 | `ptyd_unavailable`, `stale_engine_generation` or `internal_error` | the supervisor refused the first write or could not be reached, or a step ran past its deadline | reads the view, which says whether it arrived; keeps the message in its field |
 | `resync_required` | the outcome of this key is not known (it is being typed, a step of it ran past its deadline, or the engine ended while it was) | reads the view, which says whether it arrived; never sends it again by itself |
 
@@ -281,9 +282,10 @@ input too. A change of `idle` is announced by `pane.view.changed`.
   terminal.
 - **After an interrupt** at the computer no hook says the turn ended, so the phone is refused
   (`harness_busy`) until the next turn ends. The same holds after a command of the harness that
-  runs no turn, after a draft or a menu at the computer, after the engine restarts, and after a
+  runs no turn, after a draft or a menu at the computer, and after a
   turn that an API error ended (it runs `StopFailure`, not `Stop`, which is not hooked: the screen
-  that follows an error was not looked at).
+  that follows an error was not looked at). After the engine restarts the refusal is
+  `terminal_only` instead, until a hook speaks, since `started` is false.
 - **A subagent in the background** goes on after the turn's end, and the tools it starts refuse
   the phone (`harness_busy`). The busy period ends by itself: when the subagent finishes or fails,
   the harness takes its result in a turn of its own, which ends with `Stop` (seen in Claude Code
@@ -310,8 +312,11 @@ input too. A change of `idle` is announced by `pane.view.changed`.
     callers, and a step that runs past its deadline does not recall it;
   - a hook that is lost: the hook before a tool call tries once and waits two seconds, so a lost
     `working` or `asked` after the end of a turn leaves the harness told to be at its prompt;
-  - a dialog still up at the end of a turn that no hook ever told, or still up at a later end of a
-    turn than the first one after two questions were asked;
+  - a dialog still up at the end of a turn that no hook ever told;
+  - a dialog that outlasts two ends of a turn: the first is not counted (the question was held, or
+    two were asked), the second is, with the same dialog still up;
+  - an engine restart with a dialog up: what was held and stacked is kept in memory, so the end of
+    a turn told afterwards says the harness is at its prompt;
   - a turn that goes on after its end was told (a `Stop` hook of the person's own that makes the
     harness continue, background work that wakes it with no prompt) is typed into until one of its
     hooks reaches the engine: in Claude Code at the latest the start of its first tool or

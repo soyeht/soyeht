@@ -75,6 +75,7 @@ fn run(hook: &mut bool) -> Result<Output> {
     )?;
     if *hook {
         session_hook::keep_log(&directory);
+        session_hook::end_by_the_deadline();
     }
     // These commands talk to the system's service manager and the files of the profile, not to
     // the engine, which may not be running (yet, or any more). `avatar` reads its catalogue and
@@ -158,6 +159,10 @@ fn main() {
             std::process::exit(1)
         }
     });
+    // The deadline of the hook answered, and is ending the process.
+    while hook && !session_hook::answers() {
+        std::thread::park();
+    }
     match printed {
         Ok(output) => println!("{output}"),
         Err(error) if hook => {

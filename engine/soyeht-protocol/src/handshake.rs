@@ -26,6 +26,9 @@ pub const HOOK_TIMEOUT_SECONDS: u64 = 5;
 /// How long the session hook waits on each read and each write of the engine's socket. It runs
 /// before every tool call, so it gives up well before the harness ends it.
 pub const HOOK_IO_TIMEOUT: Duration = Duration::from_secs(HOOK_TIMEOUT_SECONDS * 2 / 5);
+/// The most the session hook takes in all, however many of its reads are slow, so it ends and says
+/// why before its harness ends it.
+pub const HOOK_DEADLINE: Duration = Duration::from_secs(HOOK_TIMEOUT_SECONDS * 4 / 5);
 
 /// The engine's first message, decoded; anything else is not an engine of this protocol.
 pub fn expect_challenge(message: &Value) -> Result<AuthChallengeEvent> {

@@ -14,11 +14,12 @@ use soyeht_cli::{Client, Error, Result};
 use soyeht_platform::log;
 use soyeht_protocol::{
     PaneViewAskEvent, PaneViewAskParams, PaneViewAskResult, PaneViewBindParams, PaneViewBindResult,
-    method,
+    handshake::HOOK_DEADLINE, method,
 };
 use std::{
     io::{self, Read},
     path::Path,
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 /// The log file of the hook command, rotated by the platform's log.
@@ -171,6 +172,27 @@ pub fn session_hook(client: &mut Client, harness: &str, argument: Option<&str>) 
     rpc::<PaneViewBindResult>(client, method::PANE_VIEW_BIND, serde_json::to_value(told)?)?;
     // Command hooks read an empty JSON object as "no change to the turn".
     Ok(json!({}))
+}
+
+/// Set by whoever answers the harness first: the hook as it ends, or its deadline.
+static ANSWERED: AtomicBool = AtomicBool::new(false);
+
+/// Whether the caller is the one that answers the harness.
+pub fn answers() -> bool {
+    !ANSWERED.swap(true, Ordering::SeqCst)
+}
+
+/// Ends the process before its harness would, whatever the hook waits for: the harness sees a hook
+/// that did nothing, and the log says why.
+pub fn end_by_the_deadline() {
+    std::thread::spawn(|| {
+        std::thread::sleep(HOOK_DEADLINE);
+        if answers() {
+            log::event("cli.session_hook_ended", &[("kind", "deadline")]);
+            println!("{{}}");
+            std::process::exit(0);
+        }
+    });
 }
 
 /// The file the hook command's own log lines go to, in the profile's `logs` folder: a harness

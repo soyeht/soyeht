@@ -24,6 +24,12 @@ use std::{
 
 /// What an engine says before it stops: nothing, or the whole opening and no answer after it.
 fn greet(engine: &mut Stream) {
+    greet_slowly(engine, Duration::ZERO);
+}
+
+/// [`greet`] with a wait before each of its two frames.
+fn greet_slowly(engine: &mut Stream, wait: Duration) {
+    std::thread::sleep(wait);
     write_json(
         &mut *engine,
         &json!({"jsonrpc":"2.0","method":"auth.challenge",
@@ -31,6 +37,7 @@ fn greet(engine: &mut Stream) {
     )
     .unwrap();
     let hello: serde_json::Value = read_json(&mut *engine).unwrap().unwrap();
+    std::thread::sleep(wait);
     write_json(
         &mut *engine,
         &json!({"jsonrpc":"2.0","id":hello["id"],"result":{"engineVersion":"0",
@@ -109,5 +116,25 @@ fn a_bind_the_engine_did_not_answer_is_told_again() {
         assert_eq!(told.unwrap(), "pane.view.bind");
     }
     ends_quietly(hook, started);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn a_hook_ends_by_its_own_deadline_however_slowly_the_engine_answers() {
+    let directory = scratch_dir("next-h");
+    let started = Instant::now();
+    let (listener, hook) = run_hook(&directory, "SessionStart");
+    // Each read waits less than its own timeout, and together they pass what the harness gives.
+    std::thread::spawn(move || {
+        let mut engine = listener.accept().unwrap();
+        greet_slowly(&mut engine, Duration::from_millis(1800));
+        std::thread::sleep(Duration::from_secs(HOOK_TIMEOUT_SECONDS * 2));
+    });
+    ends_quietly(hook, started);
+    let logs = std::fs::read_dir(directory.join("logs")).unwrap();
+    let logged: String = logs
+        .map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap())
+        .collect();
+    assert!(logged.contains(r#""kind":"deadline""#), "{logged}");
     std::fs::remove_dir_all(directory).unwrap();
 }
