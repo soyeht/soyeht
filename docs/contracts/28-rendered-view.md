@@ -314,17 +314,25 @@ a `permission_request` item, and the phone answers it.
   reply, the requests of two subagents, all the calls of a reply of Gemini CLI), and a hook can be
   late or lost, so the question held is not always the one the harness asks. Its answers are
   therefore held to what the pane's screen shows:
-  - **Nothing to tap at first.** The options appear 750 ms after the question is told, and only if
-    the screen shows that harness's dialog for exactly that line. The engine looks up to three
-    times, that far apart, and then leaves the question to the terminal.
+  - **Nothing to tap at first.** The options appear 750 ms after the question is told at the
+    earliest, and only once the screen shows that harness's dialog for exactly that line. While the
+    question is held the engine looks again each time the pane has written or changed size, at most
+    that often; until the dialog is seen, the question is the terminal's. After three looks that
+    saw none, the engine's log says once, for the harness, that its dialog is not seen.
   - **After a line not shown as drawn.** A program draws some hidden characters as nothing, so
     the dialog of such a call reads as another line. A question that replaces one that was cut,
     unread or held a tab has no options, nor has any after it, until that call's tool ran or the
     turn ended.
   - **The screen at the answer.** `pane.view.answer` types only while the screen still shows that
-    dialog for that line, else `stale_reference`.
-  - **A bounded look.** The screen is replayed from the newest 256 KiB of output within 50 ms; a
-    pane whose output takes longer (nothing but clears or scrolls, on a large grid) shows no line.
+    dialog for that line, else `stale_reference`. A screen that cannot be read in time, or that
+    changes each time while it is read, is `pane_busy`: the same request can be sent again.
+  - **A bounded look.** The screen is replayed outside the engine's lock, into a grid of the
+    pane's size of at most 100,000 cells, within 1 s. The replay starts at a record boundary of the
+    output the engine holds, at most one record further back than 256 KiB (or at the last gap), so
+    what was drawn before that is blank. A larger pane, or output that takes longer (nothing but
+    clears or scrolls), shows no line. The time is checked between slices of 256 bytes, so it can
+    be passed by what one slice costs. A look is of the output and size the pane had: when either
+    changed while it ran, it says nothing.
   - **What "shows" means** is read from each program (ADR 0194): the line is the one row of the
     command in the dialog of a command, with the dialog's own question and first answer. Where the
     command stands alone between blank rows, only the rows the dialog itself puts there may stand

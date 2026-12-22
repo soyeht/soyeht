@@ -204,9 +204,9 @@ The item and the answer, whatever the harness:
 - **Every answer is held to the screen.** A hook can tell a question before its dialog is shown
   (two calls of one reply, the requests of two subagents, the calls of Gemini CLI), and a hook can
   be late, lost or too long, so the question held is not always the one the harness asks, and its
-  key would approve the other. The answers come 750 ms after the question is told and only if the
-  screen shows that harness's dialog for exactly that line; `pane.view.answer` checks the screen
-  again. Each harness's dialog is data in its descriptor (`soyeht-transcript`, `ShownDialog`), with
+  key would approve the other. The answers come 750 ms after the question is told at the earliest,
+  once the screen shows that harness's dialog for exactly that line, looked for again when the pane
+  writes; `pane.view.answer` checks the screen again. Each harness's dialog is data in its descriptor (`soyeht-transcript`, `ShownDialog`), with
   the real screens as fixtures: the dialogs of a file written or edited, a fetch and a question to
   the person take the same keys and match no line. The matchers read from the bottom of the screen
   or take the lowest question, so that what a model writes above a dialog is not the dialog.
@@ -221,13 +221,16 @@ The item and the answer, whatever the harness:
   held (below). The screen is what the engine has taken in from the supervisor, and the key is
   written after the lock: a dialog that changes with no input in that window is not seen. What it
   costs: a matcher follows how one version of the program draws, and a new drawing gives no answers
-  until it is read again. A look parses the newest output the engine holds in memory (at most
-  256 KiB, no disk) into a grid of the pane's size, under the Core lock. Ordinary output took 5 to
-  55 ms from 200 x 50 to 1000 x 1000 cells (release build, a 56-core Linux host), but each clear
-  and each scroll costs what the grid holds: 256 KiB of clears took 1.1 s at 200 x 50 and, at
-  1000 x 1000, over three minutes by the 5.5 ms of one. A look therefore gives up after 50 ms,
-  looking at the clock every 256 bytes (which lets the worst slice at the largest pane run to
-  about 0.4 s), and a screen it gave up on offers no answer.
+  until it is read again. A look parses the newest output the engine holds in memory (256 KiB
+  and at most a record more, no disk) into a grid of the pane's size. Under the Core lock it only
+  copies the pointers to that output; the parsing is background work for the offer and offloaded
+  work for the answer, applied only while the pane's output offset and size are those it read.
+  Ordinary output took 5 to 55 ms from 200 x 50 to 1000 x 1000 cells (release build, a 56-core
+  Linux host) and about 80 ms in an unoptimized build at 400 x 100, but each clear and each scroll
+  costs what the grid holds: 256 KiB of clears took 1.1 s at 200 x 50 and, at 1000 x 1000, over
+  three minutes by the 5.5 ms of one. A look therefore does not build a grid over 100,000 cells and
+  gives up after 1 s, looking at the clock every 256 bytes; one that gave up offers no answer, and
+  an answer it was for is refused as one to send again.
 - **A harness that tells its questions at once** (Gemini CLI: the questions of all the calls of a
   reply, in no order, one dialog shown at a time) holds more back: two told together, one that
   could not be read whole, or input that ended one holds back every answer until the turn ends

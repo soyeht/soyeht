@@ -1,0 +1,11 @@
+{
+  "program": "Gemini CLI",
+  "system": "Linux x86_64",
+  "captures": [
+    {"release": "0.46.0", "size": "120x45", "screens": ["after-another", "blanks", "carriage-return", "escapes", "first-of-two", "first-then-another", "one", "second-of-two", "wide-characters", "wide-characters-no-tab"]},
+    {"release": "0.46.0", "size": "60x30", "screens": ["hidden-rows-60-columns", "one-60-columns", "wrapped-60-columns"]},
+    {"release": "0.46.0", "size": "60x22", "screens": ["no-room-60-columns"]},
+    {"release": "0.46.0", "size": "36x30", "screens": ["first-of-two-36-columns", "hidden-rows-36-columns"]},
+    {"release": "0.74.1", "size": "120x45", "screens": ["first-of-two-current-release", "one-current-release"]}
+  ]
+}

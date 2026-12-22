@@ -391,3 +391,36 @@ fn a_listed_dialog_shows_no_line_it_draws_otherwise_and_no_other_dialog_shows_on
     let forged = under_a_forged_one(&real);
     assert!(!codex().shows(&forged, "rm -rf ./other"));
 }
+
+#[test]
+fn every_screen_says_what_it_was_captured_from() {
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    for slug in ["claude", "codex", "gemini"] {
+        let folder = fixtures.join(slug).join("screens");
+        let manifest = std::fs::read_to_string(folder.join("captures.json")).unwrap();
+        let manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+        let said = |value: &serde_json::Value| value.as_str().is_some_and(|text| !text.is_empty());
+        assert!(
+            said(&manifest["program"]) && said(&manifest["system"]),
+            "{slug}"
+        );
+        let mut named = Vec::new();
+        for capture in manifest["captures"].as_array().unwrap() {
+            assert!(
+                said(&capture["release"]) && said(&capture["size"]),
+                "{slug}"
+            );
+            let screens = capture["screens"].as_array().unwrap();
+            named.extend(screens.iter().map(|name| name.as_str().unwrap().to_owned()));
+        }
+        named.sort();
+        let mut kept: Vec<String> = std::fs::read_dir(&folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|extension| extension == "txt"))
+            .map(|path| path.file_stem().unwrap().to_string_lossy().into_owned())
+            .collect();
+        kept.sort();
+        assert_eq!(named, kept, "{slug}");
+    }
+}

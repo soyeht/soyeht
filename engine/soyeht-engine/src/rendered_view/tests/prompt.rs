@@ -4,6 +4,7 @@ use super::*;
 use soyeht_protocol::{ErrorKind, Role};
 
 mod at_once;
+mod looks;
 
 const CLAUDE: &str = "registry.claude-acp";
 const CODEX: &str = "registry.codex-acp";
@@ -61,7 +62,7 @@ fn pane_of(harness: &str) -> (Rig, String) {
     let mut rig = Rig::new(false);
     let hook = rig.pane_connection();
     rig.bind(&hook, harness, SESSION).unwrap();
-    rig.read(None).unwrap();
+    assert_eq!(rig.read(None).unwrap()["state"], "pending");
     (rig, hook)
 }
 

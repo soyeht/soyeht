@@ -46,17 +46,17 @@ fn the_answers_come_after_a_while_and_only_for_the_line_on_the_screen() {
 }
 
 #[test]
-fn a_question_whose_dialog_the_screen_never_shows_has_no_answers() {
+fn a_question_has_answers_only_once_its_dialog_is_on_the_screen() {
     // The hook of the dialog on the screen was lost, and only this later one arrived.
     let (mut rig, hook) = gemini();
     draw(&mut rig, GEMINI, "touch ./probe-else");
     ask(&mut rig, &hook, "touch ./probe-file");
     wait_out(&mut rig);
     assert!(offered(&mut rig).is_empty());
-    // It is not looked for forever.
+    // It is looked for again when the pane writes, however late.
     draw(&mut rig, GEMINI, "touch ./probe-file");
     wait_out(&mut rig);
-    assert!(offered(&mut rig).is_empty());
+    assert_eq!(offered(&mut rig), ["1", "\u{1b}"]);
 }
 
 #[test]
