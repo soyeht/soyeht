@@ -12,6 +12,7 @@ use crate::{
     event::Event,
     web_host::Host,
 };
+use soyeht_protocol::client_policy;
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -217,6 +218,17 @@ impl Set {
             return true;
         };
         revoke::own_device(self.machine(id).map(|machine| &machine.engine), &credential)
+    }
+
+    /// What to tell the person before the paired machine `id` is removed, when there is something:
+    /// an engine that asks for the person's code refuses the node of a revoked device for a day, so
+    /// this computer cannot pair with it again that day (`machineRemoveWaitsADay`; ADR 0164).
+    pub fn removal_warning(&self, id: &MachineId) -> Option<&'static str> {
+        let paired = lock(&self.shared.registry)
+            .saved()
+            .any(|record| &record.id == id && matches!(record.route, Route::Paired { .. }));
+        let asks = self.machine(id)?.engine.asks_for_code();
+        (paired && asks).then_some(client_policy::MACHINE_REMOVE_WAITS_A_DAY)
     }
 
     /// The person confirms the machine that answered `answered` (`machineEngineChangedConfirm`):
