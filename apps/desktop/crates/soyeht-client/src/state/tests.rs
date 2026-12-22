@@ -68,6 +68,7 @@ fn a_snapshot_lists_workspaces_and_panes_and_subscribes_every_terminal() {
             Effect::SubscribeTerminal("t1".into()),
             Effect::SubscribeTerminal("t2".into()),
             Effect::LoadUsage,
+            Effect::LoadPower,
             Effect::LoadHarnesses,
             Effect::LoadReadiness,
             Effect::LoadSupervisor,
@@ -597,6 +598,16 @@ fn a_trust_the_engine_refused_for_the_role_is_told_in_the_engines_words() {
         Some("This engine does not carry the Soyeht signature")
     );
     assert_eq!(prompt_for(&state), Some("w1"), "the question stays");
+}
+
+#[test]
+fn a_remote_macs_refused_trust_ends_in_the_words_of_the_signed_app() {
+    let (mut state, _) = connected(with_trust(&["w1"], &[("w1", ProjectTrust::Undecided)]));
+    let words = soyeht_protocol::client_policy::MACHINE_SIGNED_APP_ONLY;
+    let refusal = Some("the engine's sentence".into());
+    state.apply(Event::ProjectTrustFailed { refusal });
+    state.apply(problem_event(words));
+    assert_eq!(state.problem(), Some(words));
 }
 
 #[test]

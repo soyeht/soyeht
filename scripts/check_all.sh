@@ -472,6 +472,7 @@ step e2e both e2e:tasks uv run python scripts/e2e_tasks.py --report .cache/e2e-t
 step e2e both e2e:editor uv run python scripts/e2e_editor.py --report .cache/e2e-editor.json
 step e2e both e2e:web uv run python scripts/e2e_web.py --report .cache/e2e-web.json
 step e2e both e2e:writing uv run python scripts/e2e_writing.py --report .cache/e2e-writing.json
+step e2e both e2e:move uv run python scripts/e2e_move.py --report .cache/e2e-move.json
 # The Swift client's integration test against the engine just built: a change to the engine can
 # break it with every Rust test green, and the full `swift test` runs only after the merge. It sits
 # between the TCC snapshot and its check, is the `swift` area's (the Mac runs it, the Linux host has
@@ -498,6 +499,8 @@ step always both mac-identifier-text:unit uv run python -m unittest discover -s 
 step always both mac-identifier-text:check uv run python scripts/check_mac_identifier_text.py
 step always both mac-view-colors:unit uv run python -m unittest discover -s scripts -p 'test_check_mac_view_colors.py'
 step always both mac-view-colors:check uv run python scripts/check_mac_view_colors.py
+step always both representable-updates:unit uv run python -m unittest discover -s scripts -p 'test_check_representable_updates.py'
+step always both representable-updates:check uv run python scripts/check_representable_updates.py
 step swift both swift:format-lint swift format lint --strict --recursive apps/shared/Sources apps/shared/Tests apps/dictation/Sources apps/dictation/Tests apps/mac/Sources apps/ios/Sources
 # EngineConnectionTests and PhoneConnectionTests launch the engine binaries from engine/target,
 # so the Swift tests need them built (with the contract checks on, like every engine build), the

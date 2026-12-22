@@ -49,11 +49,6 @@ import os
   (session.recognizer as? StubRecognizer)?.engineID
 }
 
-/// Lets the main actor run the tasks the model store started.
-@MainActor private func settle(until condition: () -> Bool) async {
-  for _ in 0..<200 where !condition() { await Task.yield() }
-}
-
 // MARK: Catalogue
 
 @MainActor @Test func theFallbackStaysFirstAndDuplicateIdsAreIgnored() {

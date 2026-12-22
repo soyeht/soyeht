@@ -107,6 +107,8 @@ pub struct State {
     trust: Trusts,
     /// The pairing sheet, the requests that come in on its window and the paired devices.
     pub pairing: Pairing,
+    /// What the engine says about keeping this computer awake for the agents.
+    pub keep_awake: crate::keep_awake::KeepAwake,
     /// The moves of this engine's sessions that are not final, and the phase of the one that runs.
     pub(crate) moves: moves::Moves,
     pub(crate) expected: Vec<Expected>,
@@ -164,6 +166,7 @@ impl Default for State {
             writings: Writings::default(),
             trust: Trusts::default(),
             pairing: Pairing::default(),
+            keep_awake: crate::keep_awake::KeepAwake::default(),
             moves: moves::Moves::default(),
             expected: Vec::new(),
             layout_draft: None,
@@ -309,6 +312,7 @@ impl State {
         self.editors.connection_lost();
         self.trust.connection_lost();
         self.pairing.connection_lost();
+        self.keep_awake.disconnected();
         Vec::new()
     }
 
@@ -381,6 +385,7 @@ impl State {
             }
             Event::Avatars(list) => self.adopt_avatar_list(list),
             Event::AvatarPackage(report) => self.package_arrived(&report),
+            Event::AvatarPackagesKeptElsewhere => Vec::new(),
             Event::Harnesses(items) => {
                 self.harnesses = items;
                 self.harnesses_loaded = true;
@@ -419,6 +424,10 @@ impl State {
             Event::Writing(event) => self.writing_event(event),
             Event::Pairing(event) => {
                 self.pairing.apply(event);
+                Vec::new()
+            }
+            Event::KeepAwake(event) => {
+                self.keep_awake.apply(event);
                 Vec::new()
             }
             Event::Avatar(event) => self.avatar_event(event),
