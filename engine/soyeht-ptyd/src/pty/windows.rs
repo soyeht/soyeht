@@ -18,7 +18,7 @@ pub(super) fn foreground(_terminal: &Terminal, child: &Child) -> io::Result<Vec<
 }
 
 /// Whether `pid` runs in the child's job. Whether it is the one that reads the console is not known.
-pub(super) fn still_runs(_terminal: &Terminal, child: &Child, pid: u32) -> io::Result<bool> {
+pub(super) fn has_terminal(_terminal: &Terminal, child: &Child, pid: u32) -> io::Result<bool> {
     child.holds_running(pid)
 }
 

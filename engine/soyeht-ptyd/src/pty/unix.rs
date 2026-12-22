@@ -32,13 +32,21 @@ impl Terminal {
     }
 }
 
+#[cfg(test)]
+impl Resizer {
+    /// The resizer of `terminal`, which may be a file that is no terminal at all.
+    pub(crate) fn over(terminal: File) -> Self {
+        Self(Arc::new(Terminal(terminal)))
+    }
+}
+
 /// The program that leads the foreground process group of `terminal`.
 pub(super) fn foreground(terminal: &Terminal, _child: &Child) -> io::Result<Vec<Program>> {
     foreground_of_terminal(&terminal.0)
 }
 
-/// Whether `pid` runs and leads the foreground process group of `terminal`.
-pub(super) fn still_runs(terminal: &Terminal, _child: &Child, pid: u32) -> io::Result<bool> {
+/// Whether `pid` leads the foreground process group of `terminal` and can read it.
+pub(super) fn has_terminal(terminal: &Terminal, _child: &Child, pid: u32) -> io::Result<bool> {
     foreground_is_led_by(&terminal.0, pid)
 }
 

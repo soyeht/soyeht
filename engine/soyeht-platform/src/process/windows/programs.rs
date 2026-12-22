@@ -293,6 +293,10 @@ mod tests {
         testing::{eventually, serialize_processes},
     };
     use std::{process::Command, time::Duration};
+    use windows_sys::Win32::System::{
+        JobObjects::AssignProcessToJobObject,
+        Threading::{PROCESS_SET_QUOTA, PROCESS_TERMINATE},
+    };
 
     #[test]
     fn a_job_holds_its_own_processes_only_while_they_run() {
@@ -321,6 +325,18 @@ mod tests {
             started != 0
         });
         assert!(spawned.holds_running(started).unwrap());
+        // A program that puts what it starts in a job of its own nests that job in this one.
+        let nested = Job::new().unwrap();
+        let program = open_process(started, PROCESS_SET_QUOTA | PROCESS_TERMINATE).unwrap();
+        // SAFETY: both handles are open for the call.
+        check(unsafe {
+            AssignProcessToJobObject(nested.0.as_raw_handle(), program.as_raw_handle())
+        })
+        .unwrap();
+        assert!(spawned.holds_running(started).unwrap());
+        // The system's own process runs and is in no job; an account with no rights over it is
+        // told so, which is an error and never a yes.
+        assert!(!matches!(spawned.holds_running(4), Ok(true)));
         // This process runs, and is not in the job; 0 names no process that can be opened.
         assert!(!spawned.holds_running(std::process::id()).unwrap());
         assert!(!spawned.holds_running(0).unwrap());

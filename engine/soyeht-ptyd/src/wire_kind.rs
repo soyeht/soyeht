@@ -25,6 +25,8 @@ pub const PROCESS_EXITED: &str = "process_exited";
 /// A guarded input that was not written, not even in part: the process it named does not have the
 /// terminal any more, or the supervisor could not tell (ADR 0205).
 pub const FOREGROUND_CHANGED: &str = "foreground_changed";
+/// An input that was not written because the engine has left too many receipts unconfirmed.
+pub const INPUT_PENDING_LIMIT: &str = "input_pending_limit";
 pub const INPUT_TOO_LARGE: &str = "input_too_large";
 pub const ACK_AHEAD: &str = "ack_ahead";
 pub const CURSOR_AHEAD: &str = "cursor_ahead";

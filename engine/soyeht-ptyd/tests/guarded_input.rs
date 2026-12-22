@@ -6,11 +6,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use soyeht_platform::local::connect_proved;
 use soyeht_protocol::frame::{read_json, write_json};
 use soyeht_ptyd::{client::Client, wire::*, wire_kind};
-use std::{
-    path::Path,
-    thread,
-    time::{Duration, Instant},
-};
+use std::path::Path;
 use uuid::Uuid;
 
 mod support;
@@ -26,14 +22,6 @@ const PROGRAM: &str = if cfg!(windows) {
 };
 /// What makes that program end.
 const END: &str = if cfg!(windows) { "end\r" } else { "\x04" };
-
-fn eventually(what: &str, mut done: impl FnMut() -> bool) {
-    let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
-    while !done() {
-        assert!(Instant::now() < deadline, "{what}");
-        thread::sleep(Duration::from_millis(10));
-    }
-}
 
 fn lists_the_feature(client: &Client) -> bool {
     client
@@ -212,6 +200,43 @@ fn the_guard_holds_for_an_engine_that_connects_later_and_after_a_restart_of_the_
     daemon.child.wait().unwrap();
     daemon.child = Daemon::launch(&daemon.directory);
     assert!(lists_the_feature(&daemon.connect(3)));
+}
+
+/// A paste can be longer than the room a terminal has. The answers add up to what of it the
+/// terminal took, which is how the engine knows where a refusal cut it.
+#[cfg(unix)]
+#[test]
+fn a_terminal_that_is_full_says_how_much_of_a_guarded_input_it_took() {
+    let (daemon, mut client) = Daemon::start();
+    let mut config = daemon.shell();
+    config.argv = ["/bin/sh", "-c", "stty raw -echo; echo ready; exec sleep 60"]
+        .map(String::from)
+        .to_vec();
+    let instance = spawn(&mut client, config);
+    wait_text(&mut client, &instance.instance_id, &mut 0, "ready");
+    let text = "x".repeat(16_000);
+    let mut taken = Vec::new();
+    // Nobody reads the terminal, so its room runs out.
+    let last = loop {
+        let key = format!("part-{}", taken.len());
+        let request = || guarded(&instance, &text, instance.pid, &key);
+        let Response::Accepted { bytes } = client.request(request()).unwrap() else {
+            panic!("a guarded input was refused");
+        };
+        taken.push(bytes);
+        if bytes < text.len() {
+            let repeated = client.request(request()).unwrap();
+            assert!(matches!(repeated, Response::Accepted { bytes: again } if again == bytes));
+        }
+        if bytes == 0 {
+            break taken.len();
+        }
+        assert!(taken.len() < 100, "the terminal never filled: {taken:?}");
+    };
+    assert!(taken.iter().sum::<usize>() > 0);
+    // Refused and full are different answers.
+    assert!(!write_for(&mut client, &instance, &text, 0), "after {last}");
+    close(&mut client, &instance);
 }
 
 #[test]

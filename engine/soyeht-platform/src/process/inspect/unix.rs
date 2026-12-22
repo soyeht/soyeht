@@ -17,14 +17,14 @@ pub fn foreground_of_terminal(terminal: &impl AsRawFd) -> io::Result<Vec<Program
 }
 
 /// Whether the foreground process group of the terminal whose master side is `terminal` is the one
-/// `pid` leads, and `pid` still runs. A leader that has ended counts as gone although the terminal
-/// still names its group: the shell that waits for it takes the terminal back only after it has
-/// collected the exit, and input written in between is the shell's.
+/// `pid` leads, and `pid` can read it. A leader that has ended or is suspended counts as gone
+/// although the terminal still names its group: the shell that waits for it takes the terminal back
+/// only after it has seen the change, and input written in between is the shell's.
 ///
 /// # Errors
 /// The system's error when `terminal` is not a terminal master or the process cannot be read.
 pub fn foreground_is_led_by(terminal: &impl AsRawFd, pid: u32) -> io::Result<bool> {
-    Ok(foreground_leader(terminal)? == Some(pid) && still_runs(pid)?)
+    Ok(foreground_leader(terminal)? == Some(pid) && can_read(pid)?)
 }
 
 /// The process that leads the foreground process group of `terminal`, or `None` when the group has
@@ -47,17 +47,21 @@ fn foreground_leader(terminal: &impl AsRawFd) -> io::Result<Option<u32>> {
     Ok(Some(leader))
 }
 
-/// Whether a process that is in the process table has not ended: one that has stays there until its
-/// parent collects it.
+/// Whether the process, which its group was just read of, can read the terminal: it has not ended
+/// (one that has stays in the process table until its parent collects it) and is not suspended.
 #[cfg(any(target_os = "linux", target_os = "android"))]
-fn still_runs(pid: u32) -> io::Result<bool> {
+fn can_read(pid: u32) -> io::Result<bool> {
     match crate::process::unix::stat_after_name(pid) {
-        // `Z` waits to be collected, and `X` is being removed.
-        Ok(fields) => Ok(!fields.trim_start().starts_with(['Z', 'X'])),
+        // `Z` waits to be collected, `X` is being removed and `T` is suspended. `t` is held by a
+        // debugger, and a program that is suspended while it is debugged shows as `t` too, so it is
+        // refused as well: a message to a debugged program waits.
+        Ok(fields) => Ok(!fields.trim_start().starts_with(['Z', 'X', 'T', 't'])),
         // It was collected since its group was read: the entry is gone, or went while it was read.
+        // With no `/proc` at all nothing can be told, which is the caller's error to hear of.
         Err(error)
-            if error.kind() == io::ErrorKind::NotFound
-                || error.raw_os_error() == Some(libc::ESRCH) =>
+            if error.raw_os_error() == Some(libc::ESRCH)
+                || (error.kind() == io::ErrorKind::NotFound
+                    && std::path::Path::new("/proc/self").exists()) =>
         {
             Ok(false)
         }
@@ -65,10 +69,16 @@ fn still_runs(pid: u32) -> io::Result<bool> {
     }
 }
 
-/// `getpgid` does not find a process that has ended on macOS, so a leader that was found runs.
-#[cfg(not(any(target_os = "linux", target_os = "android")))]
-fn still_runs(_pid: u32) -> io::Result<bool> {
-    Ok(true)
+/// Whether the process, which its group was just read of, can read the terminal: it has not ended
+/// (`proc_pidinfo` does not find one that has) and is not suspended.
+#[cfg(target_os = "macos")]
+fn can_read(pid: u32) -> io::Result<bool> {
+    let pid = libc::pid_t::try_from(pid).map_err(io::Error::other)?;
+    match crate::process::unix::bsd_info(pid) {
+        Ok(info) => Ok(info.pbi_status != libc::SSTOP),
+        Err(error) if error.raw_os_error() == Some(libc::ESRCH) => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 /// What the process `pid` runs, or `None` when it has ended or cannot be read (another user's).
@@ -272,6 +282,13 @@ mod tests {
         assert_eq!(sent, 0);
     }
 
+    /// The number of the group the terminal names, whether or not anything of it runs.
+    fn foreground_group(terminal: &File) -> u32 {
+        // SAFETY: the descriptor is open for the call, which only reads the terminal's state.
+        let group = unsafe { libc::tcgetpgrp(terminal.as_raw_fd()) };
+        u32::try_from(group).unwrap()
+    }
+
     #[test]
     fn a_command_line_is_split_at_its_nul_bytes() {
         assert_eq!(split_nul(b"claude\0--flag\0"), ["claude", "--flag"]);
@@ -349,16 +366,24 @@ mod tests {
         assert!(foreground_is_led_by(&master, program).unwrap());
         assert!(!foreground_is_led_by(&master, shell.0.id()).unwrap());
 
-        // The program ends while the shell cannot look: the terminal still names its group, and
-        // what is written now would be the shell's.
+        // The program is suspended, and later ends, while the shell cannot look: the terminal
+        // still names its group, and what is written now would be the shell's.
+        let still_named = || foreground_group(&master) == program;
         signal(shell.0.id(), libc::SIGSTOP);
-        signal(program, libc::SIGKILL);
-        eventually("a program that ended still counts as running", || {
+        signal(program, libc::SIGSTOP);
+        eventually("a suspended program still counts as reading", || {
             !foreground_is_led_by(&master, program).unwrap()
         });
-        // SAFETY: the descriptor is open for the call, which only reads the terminal's state.
-        let named = unsafe { libc::tcgetpgrp(master.as_raw_fd()) };
-        assert_eq!(u32::try_from(named), Ok(program));
+        assert!(still_named());
+        signal(program, libc::SIGCONT);
+        eventually("a program that goes on has no terminal", || {
+            foreground_is_led_by(&master, program).unwrap()
+        });
+        signal(program, libc::SIGKILL);
+        eventually("a program that ended still counts as reading", || {
+            !foreground_is_led_by(&master, program).unwrap()
+        });
+        assert!(still_named());
 
         signal(shell.0.id(), libc::SIGCONT);
         eventually("the shell never took the terminal back", || {

@@ -140,22 +140,35 @@ fn parent_links() -> Vec<(u32, u32)> {
     pids.into_iter()
         .filter(|pid| *pid > 0)
         .filter_map(|pid| {
-            // SAFETY: proc_bsdinfo is plain data that the call fills.
-            let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
-            let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
-            // SAFETY: the buffer is a proc_bsdinfo of `size` bytes.
-            let read = unsafe {
-                libc::proc_pidinfo(
-                    pid,
-                    libc::PROC_PIDTBSDINFO,
-                    0,
-                    std::ptr::from_mut(&mut info).cast(),
-                    size,
-                )
-            };
-            (read == size).then_some((pid as u32, info.pbi_ppid))
+            // ignored: the process may have exited since the listing
+            let info = bsd_info(pid).ok()?;
+            Some((pid as u32, info.pbi_ppid))
         })
         .collect()
+}
+
+/// What the system's process table says of `pid`: its state, its parent and the rest. A process
+/// that has ended is not found, although its parent has not collected it.
+#[cfg(target_os = "macos")]
+pub(super) fn bsd_info(pid: libc::pid_t) -> std::io::Result<libc::proc_bsdinfo> {
+    // SAFETY: proc_bsdinfo is plain data that the call fills.
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    // SAFETY: the buffer is a proc_bsdinfo of `size` bytes.
+    let read = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            std::ptr::from_mut(&mut info).cast(),
+            size,
+        )
+    };
+    if read == size {
+        Ok(info)
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
 }
 
 /// What `/proc/PID/stat` says of a process after its name: the state, the parent and the rest. The

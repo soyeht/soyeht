@@ -39,7 +39,7 @@ pub(super) fn write(
     }
     if state.inputs.len() >= MAX_RECEIPTS {
         return Ok(error(
-            "input_pending_limit",
+            wire_kind::INPUT_PENDING_LIMIT,
             "confirm previous input receipts before submitting more",
         ));
     }
@@ -55,7 +55,14 @@ pub(super) fn write(
     if bytes.len() > limits::TERMINAL_PAYLOAD_BYTES {
         return Ok(error(wire_kind::INPUT_TOO_LARGE, "input exceeds 64 KiB"));
     }
-    let guard = match (expected_pid, &live.resizer) {
+    if expected_pid.is_some() && bytes.is_empty() {
+        // `Foreground` is the question; an input that writes nothing would only look accepted.
+        return Ok(error(
+            wire_kind::INVALID_PARAMS,
+            "a guarded input holds at least one byte",
+        ));
+    }
+    let expected = match (expected_pid, &live.resizer) {
         (None, _) => None,
         (Some(pid), Some(terminal)) => Some((terminal, lock(&live.child, "child")?, pid)),
         (Some(_), None) => {
@@ -69,8 +76,8 @@ pub(super) fn write(
     let mut master = lock(&live.master, "master")?;
     // Every lock is held by now, so that nothing of the supervisor stands between the check and the
     // write.
-    if let Some((terminal, child, pid)) = &guard
-        && readable(live, terminal.still_runs(child, *pid)) != Some(true)
+    if let Some((terminal, child, pid)) = &expected
+        && readable(live, terminal.has_terminal(child, *pid)) != Some(true)
     {
         return Ok(error(
             wire_kind::FOREGROUND_CHANGED,
@@ -85,9 +92,62 @@ pub(super) fn write(
     if let Some(pending) = &mut output.pending {
         pending.input(&bytes[..count]);
     }
-    drop((master, output, guard));
+    drop((master, output, expected));
     state
         .inputs
         .insert(operation_key, (instance_id, fingerprint, count));
     Ok(Response::Accepted { bytes: count })
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::{child::Reach, pty::Resizer, server::test_rig::state_with_one_process};
+    use std::fs::File;
+
+    #[test]
+    fn a_terminal_that_cannot_be_asked_takes_no_guarded_input() {
+        let path = std::env::temp_dir().join(format!("soyeht-input-{}", uuid::Uuid::new_v4()));
+        // Not a terminal, so asking for its foreground group fails.
+        let unreadable = Resizer::over(File::open("/dev/null").unwrap());
+        let (mut state, directory) =
+            state_with_one_process(File::create(&path).unwrap(), Some(unreadable));
+        let mut send = |key: &str, bytes: &str, expected_pid| {
+            let bytes = STANDARD.encode(bytes);
+            let answer = write(
+                &mut state,
+                "one".into(),
+                bytes,
+                key.into(),
+                "f".into(),
+                expected_pid,
+            );
+            (answer.unwrap(), state.inputs.len())
+        };
+
+        let (refused, receipts) = send("guarded", "refused", Some(1));
+        assert!(
+            matches!(&refused, Response::Error { kind, .. } if kind == wire_kind::FOREGROUND_CHANGED),
+            "{refused:?}"
+        );
+        assert_eq!(receipts, 0);
+        assert_eq!(std::fs::read(&path).unwrap(), b"");
+        // An empty one is not a question: it is refused for what it is, before the terminal is asked.
+        let (empty, _) = send("empty", "", Some(1));
+        assert!(
+            matches!(&empty, Response::Error { kind, .. } if kind == wire_kind::INVALID_PARAMS),
+            "{empty:?}"
+        );
+        // The same process takes an input with no guard.
+        let (accepted, receipts) = send("plain", "typed", None);
+        assert!(matches!(accepted, Response::Accepted { bytes: 5 }));
+        assert_eq!(receipts, 1);
+        assert_eq!(std::fs::read(&path).unwrap(), b"typed");
+
+        let live = &state.live["one"];
+        assert!(live.foreground_unreadable.load(Ordering::Relaxed));
+        assert!(live.child.lock().unwrap().end(Reach::Group));
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir_all(directory).unwrap();
+    }
 }

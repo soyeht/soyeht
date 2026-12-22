@@ -25,10 +25,17 @@ can look immediately before it writes.
    `foreground_changed`. A process with no terminal answers `wrong_process_kind`.
 2. **What "has the terminal" means on each system** (`soyeht_platform::process`).
    - macOS and Linux: the process leads the terminal's foreground process group (`tcgetpgrp` on the
-     master side) and has not ended. A `Foreground` answer names the leader, so its `pid` is the
-     number of the group. The second half matters: after a program ends, the terminal goes on naming
-     its group until the shell has collected the exit and taken the terminal back. On Linux an ended
-     leader is read from `/proc`; on macOS `getpgid` no longer finds it.
+     master side), has not ended and is not suspended. A `Foreground` answer names the leader, so its
+     `pid` is the number of the group. The second half matters: after a program ends, or is
+     suspended (Ctrl+Z), the terminal goes on naming its group until the shell has seen the change
+     and taken the terminal back. The state is read from `/proc` on Linux and with `proc_pidinfo` on
+     macOS. On Linux a program that a debugger holds is refused too: a program suspended while it
+     is debugged shows the same state.
+   - **The guard proves which group has the terminal, not which process reads it.** A program the
+     harness starts in its own group (a tool that opens `/dev/tty`, a password prompt, an editor)
+     reads the terminal while the harness still leads the group, and the guard passes. Whether the
+     harness is the one that reads is what the screen says: rule 4 of ADR 0165, which the engine
+     applies before it writes.
    - Windows: the process runs and is in the job object that holds what the pane started. This is
      weaker. A pseudo console has no foreground group, so a program that runs in the background of
      the pane passes. The engine must confirm from the screen that the harness is the one that
@@ -53,39 +60,57 @@ can look immediately before it writes.
 No system offers "write if this group is in the foreground" as one step. The guard makes the window
 small, and does not close it:
 
-- **Between the check and the write** the program can end or be suspended. Whether it has ended is
-  read last, so for a program that ends this is the time to the next system call, plus whatever the
-  scheduler adds. For one that is suspended it is longer on Linux by the read of `/proc`.
+- **Between the check and the write** the program can end or be suspended. Its state is read last,
+  so this is the time to the next system call, plus whatever the scheduler adds.
 - **Between the write and the program's read.** The bytes wait in the terminal's input queue, which
   belongs to the terminal and not to the program. If the program ends without reading them, and does
   not discard its unread input as it restores the terminal, the next reader gets them. That is
   the shell. No check before a write can prevent this.
 
-What the shell does with the bytes in either case:
+**A paste is often several writes.** The terminal takes what it has room for, and each write is
+guarded apart. On macOS a terminal that nobody reads took 1022 bytes, so there a longer paste is split as
+a rule; on Linux it took about 11 KB. Only the first write carries the start marker, and only the last the end marker.
 
-- **An Enter alone** (one `\r`) submits what is on the shell's input line. The paste went to the
-  harness before it, so the line is empty, or holds what the person typed ahead in that instant.
-- **A paste, at a shell that reads bracketed paste** (zsh, fish, bash from 5.1): the text is put on
-  the input line and nothing runs. The Enter is a separate guarded input, sent later, and by then
-  the shell has the terminal, so it is refused.
-- **A paste, at a shell that does not** (`dash`, the bash 3.2 of macOS, `cmd.exe`): each line break
-  inside the text ends a command, and **the shell runs those lines**. The first starts with the paste
-  marker and is not a command it knows, the ones between the first and the last run as they are, and
-  the last waits for a line break. This is the harm that is left. It needs a message of three lines or
-  more, a shell of this kind, and a harness that ends within the window.
+What a shell does with what it finds, seen with zsh 5.9, bash 5.3 and `dash`:
 
-**Withholding the end-of-paste marker does not help.** A shell that knows the markers already runs
-nothing without an Enter, and with no end marker it takes every later key, the person's own Enter
-included, as pasted text. A shell that does not know them ignores both. So the engine sends a paste
-whole, with its end marker, as one guarded input where the terminal takes it. The terminal may take
-only a part: the rest is another guarded input, and when that one is refused the engine writes
-nothing more, not even the marker, and the message is the person's to look at (`needs_you`,
-ADR 0165).
+| Left for the shell | zsh, bash | `dash` |
+|---|---|---|
+| An Enter alone | Submits its input line: empty, or what the person typed ahead | The same |
+| A whole paste, both markers | On the input line, nothing runs | **Runs its lines**, except the first (it starts with the marker) and the last (no line break yet) |
+| A later part, the program having read the start marker | **Runs every complete line** | **Runs every complete line** |
+| The start marker and some text, the rest refused | Nothing runs yet: an open paste, below | As a whole paste |
+
+The older bash of macOS (3.2) knows no markers, and is expected to do as `dash` does.
+
+**An open paste.** bash shows nothing and takes every later key as pasted text, the person's Enter
+included, until an end marker comes. zsh closes it by itself after a short silence and leaves the
+text on the input line, where the person's Enter runs it. An end marker written later closes it in
+bash. A shell with no open paste (zsh by then, `dash`, or any shell when the program had read the
+start marker) gets a few stray characters on its input line, and runs nothing because of it.
+
+### What the supervisor guarantees, and what it leaves to the engine
+
+- Each guarded input is checked on its own. `accepted` says how many of its bytes the terminal took,
+  which can be fewer than were sent, or none; `foreground_changed` says none were. So the engine knows
+  how many bytes of the whole paste the terminal took, and if the start and the end marker were among
+  them. It does not know how many the program read.
+- The supervisor does not know what a paste is. It adds no marker, finishes none, and removes nothing
+  from the terminal.
+- **After a refusal the engine writes no more of the text and no Enter**, and the message is the
+  person's to look at (`needs_you`, ADR 0165).
+- **Closing an open paste is the engine's choice.** When the terminal took the start marker and not
+  the end marker, the engine may write the end marker, and nothing else, as a plain `input`. That
+  frees a bash that would otherwise ignore the person, holds no line break and so can run nothing,
+  and costs those stray characters elsewhere. A guarded input cannot do it, since the program it names is
+  gone.
+- **A message that fits one write** is the safe one: at a shell that knows the markers nothing of it
+  runs. The harm that is left is a longer message with complete lines in a later part, or a message of
+  three lines or more at a shell that does not know the markers, and in both a harness that ends
+  within the window. How long a message may be typed is the engine's to decide with this in mind.
 
 It is accepted because the alternative is the engine's own check, whose window is at least a round
-trip between two processes, and because the two writes are guarded apart: text and Enter reach a
-shell together only if the harness ends inside the window of the first and the second check is
-wrong as well.
+trip between two processes, and because every part and the Enter are guarded apart: what follows the
+end of the harness is refused, so what a shell can find is the little that was written just before.
 
 **A reused number.** A process id can name another process once its owner has gone. For the guard to
 pass wrongly, the new process must also lead the foreground group of this terminal, or be in this
@@ -104,6 +129,8 @@ write, so the number it sends is recent.
 
 - The engine part (the message to a harness the person started) sends the paste and the Enter as
   guarded inputs, and treats `foreground_changed` as "not typed".
-- A guarded input costs two system calls on macOS and one read of `/proc` more on Linux, and on
+- An empty guarded input is refused (`invalid_params`): `Foreground` is the question, and an input
+  that writes nothing would only look accepted.
+- A guarded input costs three system calls on macOS, two and a read of `/proc` on Linux, and on
   Windows a process handle and two questions. It also takes the lock of the pane's process, which a
   `Foreground` answer holds while it reads.

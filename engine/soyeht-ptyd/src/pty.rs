@@ -50,10 +50,10 @@ impl Resizer {
     }
 
     /// Whether the process `pid`, which [`Resizer::foreground`] named, still has the terminal whose
-    /// child is `child`: on Unix it runs and leads the terminal's foreground process group, on
-    /// Windows it runs in the child's job.
-    pub fn still_runs(&self, child: &Child, pid: u32) -> io::Result<bool> {
-        system::still_runs(&self.0, child, pid)
+    /// child is `child`: on Unix it leads the terminal's foreground process group and is neither
+    /// ended nor suspended, on Windows it runs in the child's job.
+    pub fn has_terminal(&self, child: &Child, pid: u32) -> io::Result<bool> {
+        system::has_terminal(&self.0, child, pid)
     }
 }
 

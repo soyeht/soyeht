@@ -35,6 +35,8 @@ mod close;
 mod foreground;
 mod input;
 mod linger;
+#[cfg(all(test, unix))]
+mod test_rig;
 mod watch;
 
 use close::{close_answer, close_many_answer, record_exit};
