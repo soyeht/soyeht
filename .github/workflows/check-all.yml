@@ -39,6 +39,7 @@ jobs:
       parts: ${{ steps.plan.outputs.parts }}
       engine-tests: ${{ steps.plan.outputs.engine-tests }}
       day: ${{ steps.plan.outputs.day }}
+      base: ${{ steps.plan.outputs.base }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -47,14 +48,9 @@ jobs:
       - id: plan
         shell: bash
         env:
-          BASE_OID: ${{ github.event.pull_request.base.sha }}
+          CHECKOUT: ${{ github.event.pull_request && '--merge' || '--fill-caches' }}
           GH_TOKEN: ${{ github.token }}
-        run: |
-          if [ -n "$BASE_OID" ]; then
-            uv run python scripts/hosted_gate.py plan --base "$BASE_OID" | tee -a "$GITHUB_OUTPUT"
-          else
-            uv run python scripts/hosted_gate.py plan --fill-caches | tee -a "$GITHUB_OUTPUT"
-          fi
+        run: uv run python scripts/hosted_gate.py plan "$CHECKOUT" | tee -a "$GITHUB_OUTPUT"
   part:
     name: gate ${{ matrix.part }}
     needs: plan
@@ -136,7 +132,8 @@ jobs:
             libfreetype-dev libssl-dev libasound2-dev
       - name: Gate
         env:
-          BASE_OID: ${{ github.event.pull_request.base.sha }}
+          # What this merge commit merges into, not the event's base commit, which can be older.
+          BASE_OID: ${{ needs.plan.outputs.base }}
           STEPS: ${{ matrix.steps }}
           SOYEHT_GATE_ENGINE_TEST_ARGS: ${{ needs.plan.outputs.engine-tests }}
         run: |
@@ -153,7 +150,7 @@ jobs:
           key: ${{ steps.cache.outputs.cache-primary-key }}
   merge-gate:
     # A later run reads from the name which base this gate compared with (scripts/hosted_gate.py).
-    name: merge-gate${{ github.event.pull_request && format(' (base {0})', github.event.pull_request.base.sha) || '' }}
+    name: merge-gate${{ github.event.pull_request && format(' (base {0})', needs.plan.outputs.base || github.event.pull_request.base.sha) || '' }}
     needs: [plan, part]
     if: always() && github.event.action != 'edited'
     runs-on: ubuntu-24.04

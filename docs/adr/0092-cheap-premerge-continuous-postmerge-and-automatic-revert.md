@@ -180,9 +180,10 @@ the whole tier. The workflow has three jobs:
   `merge-gate` check of the head commit. The job also runs when its run is cancelled, and is red then: an
   earlier green verdict must not stay the newest.
 
-The steps compare with the first parent of the merge commit, not with the base commit that the API
-gives, which stays old while the base branch moves: against it, a gate step that another pull request
-removed would count as removed by this one. A checkout that is not the merge with the present base
+The steps of both halves compare with the first parent of the merge commit (main, or the branch below a
+stacked pull request), not with the base commit that the event or the API gives, which stays old while the
+base branch moves: against it, a gate step that another pull request removed would count as removed by this
+one, a function that two others made longer as made longer by this one, and their files as files of this one. A checkout that is not the merge with the present base
 branch (GitHub makes it again after a retarget) is refused.
 
 An edit runs in a concurrency group of its own, so it cancels only an older edit. An edit before

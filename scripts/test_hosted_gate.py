@@ -159,6 +159,17 @@ class GateStateTests(unittest.TestCase):
         self.merge_onto("main")
         self.assertEqual(self.merged_base("main", old), landed)
 
+    def test_the_gate_compares_with_what_the_merge_goes_into_and_not_with_an_older_base(self):
+        self.git("checkout", "-q", "main")
+        landed = self.commit("landed-since.txt")
+        for branch, parent in (("main", landed), ("below", self.below)):
+            self.merge_onto(branch)
+            with self.subTest(branch=branch):
+                self.assertEqual(hosted_gate.merges_into(self.root), parent)
+        self.git("checkout", "-q", "main")
+        with self.assertRaisesRegex(hosted_gate.HostedGateError, "not the merge commit"):
+            hosted_gate.merges_into(self.root)
+
     def test_a_merge_of_another_head_or_with_the_base_before_a_retarget_is_refused(self):
         main = self.git("rev-parse", "main")
         for merged_onto, ref, sha in (("below", "main", main), ("main", "below", self.below)):
@@ -368,6 +379,7 @@ class CacheTests(unittest.TestCase):
                 mock.patch.object(hosted_gate, "api", return_value=[page]), \
                 mock.patch.object(hosted_gate, "plan", return_value=(rows, "-p x")) as plan:
             self.assertEqual(hosted_gate.main(["plan", *arguments]), 0)
+        self.planned_base = plan.call_args.args[0]
         return plan.call_args.args[1], dict(line.split("=", 1) for line in output.getvalue().splitlines())
 
     def test_main_plans_everything_only_when_a_part_has_no_cache_of_the_day(self):
@@ -376,7 +388,15 @@ class CacheTests(unittest.TestCase):
         for cached, everything in ((keys, False), (keys[1:], True), ([], True), ([key[:-1] for key in keys], True)):
             with self.subTest(cached=cached):
                 self.assertEqual(self.plan_command("--fill-caches", cached=cached)[0], everything)
-        self.assertFalse(self.plan_command("--base", OLD, cached=[])[0])
+        self.assertEqual(lines["base"], "")
+
+    def test_a_pull_request_is_planned_against_what_it_merges_into(self):
+        with mock.patch.object(hosted_gate, "merges_into", return_value=NEW):
+            everything, lines = self.plan_command("--merge", cached=[])
+        self.assertEqual((self.planned_base, everything, lines["base"]), (NEW, False, NEW))
+        self.assertIn("BASE_OID: ${{ needs.plan.outputs.base }}\n", WORKFLOW)
+        # The event's base is only the name of a gate that has no plan.
+        self.assertEqual(WORKFLOW.count("pull_request.base.sha"), 1)
 
     def test_a_part_that_compiles_has_the_prefix_of_its_cache(self):
         rows = json.loads(self.plan_command(cached=[])[1]["parts"])
@@ -464,8 +484,8 @@ class WorkflowTests(unittest.TestCase):
                     self.assertEqual(code == 0, plan == parts == "success")
 
     def test_the_name_of_the_gate_job_carries_its_base(self):
-        name = re.search(r"name: merge-gate\$\{\{ github\.event\.pull_request && format\('(.*?)', (\S+)\)", WORKFLOW)
-        self.assertEqual(name[2], "github.event.pull_request.base.sha")
+        name = re.search(r"name: merge-gate\$\{\{ github\.event\.pull_request && format\('(.*?)', (\S+) \|\| \S+\)", WORKFLOW)
+        self.assertEqual(name[2], "needs.plan.outputs.base")
         self.assertTrue(hosted_gate.GATE_CHECK.fullmatch("merge-gate" + name[1].format(OLD)))
 
     def test_the_workflow_has_no_more_rights_than_reading(self):

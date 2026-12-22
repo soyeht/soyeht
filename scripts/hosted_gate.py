@@ -7,12 +7,14 @@ text of the pull request. The steps that do read it run in the cheap Linux jobs
 (`check_all.sh --pr-text only`), also when only the title, the body or the base branch changes. This
 script gives those jobs what an event cannot tell them:
 
-    hosted_gate.py plan [--base SHA] [--fill-caches]
-        prints `parts=JSON`, `engine-tests=ARGS` and `day=DATE`: the steps `check_all.sh --list` names
+    hosted_gate.py plan [--merge | --fill-caches]
+        prints `parts=JSON`, `engine-tests=ARGS`, `day=DATE` and `base=SHA`: the steps `check_all.sh --list` names
         for the change, each in one part (`LINUX_PARTS`), which the part's job runs with
         `check_all.sh --only`, as `gate_remote.py` runs the two halves of the local gate. A change of
         engine code that differs on macOS repeats `MAC_ENGINE_STEPS` on the Mac. A part that
-        compiles Rust has the prefix of its build cache; the day ends the key. `--fill-caches`, for a
+        compiles Rust has the prefix of its build cache; the day ends the key. `--merge` says that the
+        checkout is the merge commit of a pull request: `base` is then what it merges into, for the parts to
+        compare with (`merges_into`), and is empty otherwise. `--fill-caches`, for a
         push to main, plans every area when main has no cache of the day for one of the parts: only
         main saves caches, and the pull requests restore them.
     hosted_gate.py event --out FILE
@@ -115,6 +117,16 @@ def digest(event: dict) -> str:
     return hashlib.sha256(json.dumps([request["title"], request["body"], request["base"]["ref"]]).encode()).hexdigest()
 
 
+def merges_into(root: Path = ROOT) -> str:
+    """The first parent of the merge commit that is checked out: main, or the branch below a stacked pull
+    request, as the merge has it. The ratchets and the choice of steps compare with this. The base commit of
+    the event can be older, and what landed since would count as growth and as changed files of this one."""
+    parents = git(root, "rev-list", "--parents", "-n", "1", "HEAD").split()[1:]
+    if len(parents) != 2:
+        raise HostedGateError("the checkout is not the merge commit of a pull request")
+    return parents[0]
+
+
 def merged_base(event: dict, root: Path = ROOT) -> str:
     """The commit of the base branch that the checkout merges the head into, for the steps to compare
     with. The base commit of the API is older while the base branch moves (GitHub refreshes it on a push
@@ -124,7 +136,7 @@ def merged_base(event: dict, root: Path = ROOT) -> str:
     head, base = (event["pull_request"][side] for side in ("head", "base"))
     if git(root, "rev-parse", "HEAD^2") != head["sha"]:
         raise HostedGateError("the checkout is not the merge of this run's head; the run of the newer head decides")
-    merged = git(root, "rev-parse", "HEAD^1")
+    merged = merges_into(root)
     for older, newer in ((base["sha"], merged), (merged, f"origin/{base['ref']}")):
         if subprocess.run(["git", "merge-base", "--is-ancestor", older, newer], cwd=root, capture_output=True).returncode:
             raise HostedGateError(
@@ -249,8 +261,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
     planner = commands.add_parser("plan")
-    planner.add_argument("--base", help="full commit OID (default: merge-base of origin/main and HEAD)")
-    planner.add_argument("--fill-caches", action="store_true")
+    checkout = planner.add_mutually_exclusive_group()
+    checkout.add_argument("--merge", action="store_true", help="the checkout is the merge commit of a pull request")
+    checkout.add_argument("--fill-caches", action="store_true")
     commands.add_parser("event").add_argument("--out", type=Path, required=True)
     commands.add_parser("unchanged").add_argument("--digest", required=True)
     commands.add_parser("gate").add_argument("--result", help="the result of `merge-gate` in this run")
@@ -258,9 +271,10 @@ def main(argv: list[str] | None = None) -> int:
     if arguments.command == "plan":
         day = datetime.now(UTC).date().isoformat()
         everything = arguments.fill_caches and lacks_a_cache(day, os.environ["GITHUB_REPOSITORY"])
-        parts, engine_tests = plan(arguments.base or None, everything)
+        base = merges_into() if arguments.merge else None
+        parts, engine_tests = plan(base, everything)
         parts = [{**row, "cache": cache_prefix(row["part"])} for row in parts]
-        print(f"parts={json.dumps(parts)}\nengine-tests={engine_tests}\nday={day}")
+        print(f"parts={json.dumps(parts)}\nengine-tests={engine_tests}\nday={day}\nbase={base or ''}")
         return 0
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     repository = os.environ["GITHUB_REPOSITORY"]
