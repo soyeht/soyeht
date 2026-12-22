@@ -8,8 +8,9 @@ name: check-all
 # `check-all` is the verdict: `merge-gate` and the steps that read the text passed, on the text
 # read after the gate ended. An edit of the title, the body or the base runs only the cheap jobs,
 # in a concurrency group of its own, so that it never cancels a gate; it takes the state of
-# `merge-gate` from the checks of the head commit. The newest `check-all` of a head decides
-# (ADR 0092, amendment of 2026-12-22).
+# `merge-gate` from the checks of the head commit. The newest `check-all` of a head decides, when it
+# is newer than the newest `pr-text`: between the two, an edit is not judged yet (ADR 0092,
+# amendment of 2026-12-22, has the query).
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited]
@@ -76,31 +77,35 @@ jobs:
           gate: ${{ github.event.action == 'edited' && 'lookup' || '' }}
   check-all:
     # While the gate of this head still runs, an edit cannot give the verdict: its job has another
-    # name, and the run of the gate reads the new text when it ends.
-    name: check-all${{ needs.pr-text.outputs.gate == 'waiting' && ' (waiting for merge-gate)' || '' }}
+    # name, and the run of the gate reads the new text when it ends. A text that failed is a
+    # verdict: it is red under the name that a landing reads.
+    name: check-all${{ needs.pr-text.result == 'success' && needs.pr-text.outputs.gate == 'waiting' && ' (waiting for merge-gate)' || '' }}
     needs: [merge-gate, pr-text]
+    # Also when the run is cancelled: without a verdict of its own, an earlier green `check-all` of
+    # the same head would stay the newest.
     if: always() && github.event.pull_request.state != 'closed'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - if: github.event.action != 'edited' && !cancelled()
+      - if: "!cancelled()"
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ env.MERGE_REF }}
           fetch-depth: 0
+      # Judged again after an edit too: this job may start, or be run again, long after `pr-text`.
       - id: text
-        if: github.event.action != 'edited' && !cancelled()
+        if: "!cancelled()"
         uses: ./.github/actions/pr-text
         with:
           vocabulary: ${{ secrets.FORBIDDEN_TERMS }}
-          gate: ${{ needs.merge-gate.result }}
+          gate: ${{ github.event.action == 'edited' && 'lookup' || needs.merge-gate.result }}
       - name: Verdict
         if: always()
         env:
-          EDITED: ${{ github.event.action == 'edited' }}
-          GATE: ${{ github.event.action == 'edited' && needs.pr-text.outputs.gate || steps.text.outputs.gate }}
-          TEXT: ${{ github.event.action == 'edited' && needs.pr-text.result || steps.text.outcome }}
+          NAMED_WAITING: ${{ needs.pr-text.result == 'success' && needs.pr-text.outputs.gate == 'waiting' }}
+          GATE: ${{ steps.text.outputs.gate }}
+          TEXT: ${{ steps.text.outcome }}
         run: |
           echo "merge gate: ${GATE:-unknown}; pull request text: ${TEXT:-unknown}"
           [ "$TEXT" = success ] || exit 1
-          [ "$GATE" = success ] || { [ "$EDITED" = true ] && [ "$GATE" = waiting ]; }
+          [ "$GATE" = success ] || { [ "$NAMED_WAITING" = true ] && [ "$GATE" = waiting ]; }
