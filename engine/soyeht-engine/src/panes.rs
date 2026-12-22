@@ -219,6 +219,7 @@ impl Core {
                 crate::terminal_harness::TerminalHarnessSession::prepare(
                     &self.directory,
                     harness,
+                    self.hooks.claude_managed_servers(),
                     instance_key.clone(),
                     pane.generation,
                     pane.cwd.clone(),
@@ -625,7 +626,9 @@ impl Core {
     /// Everything of a closed pane that the Core holds, released; what the supervisor holds for
     /// it is returned to end, so a caller that closes many panes ends their processes together.
     pub(crate) fn release_closed_pane(&mut self, id: &str) -> Result<PaneProcess> {
+        let files = crate::languages::parking::pane_files(self, id);
         self.editor.remove_pane(id);
+        crate::languages::parking::files_left(self, &files);
         self.web.pages.forget(id);
         self.terminal_captures.remove(id);
         self.agent_captures.remove(id);
