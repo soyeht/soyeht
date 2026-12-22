@@ -320,6 +320,9 @@ pub(super) fn render(scene: &Scene, size: (f32, f32)) -> Result<Frame, String> {
     let mut render = Render::open(replay.into_setup(), size)?;
     let scratch = Scratch::new();
     if let Some(prepare) = scene.prepare {
+        // The recorded state reaches the window only once it runs: without this first round the
+        // replay would undo what the scene changes.
+        render.settled()?;
         render.update(|wb, _, cx| prepare(wb, &scratch.0, cx))?;
     }
     let mut frame = render.settled()?;

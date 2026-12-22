@@ -151,10 +151,7 @@ impl Reader {
         fonts
             .entry(font.0)
             .or_insert_with(|| {
-                // From the last character down, so that of two that share a glyph the common
-                // one is kept.
                 (0x21u32..0x2FFF)
-                    .rev()
                     .filter_map(char::from_u32)
                     .filter_map(|ch| Some((self.text.glyph_for_char(font, ch)?.0, ch)))
                     .collect()
