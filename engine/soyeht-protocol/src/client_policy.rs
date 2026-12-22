@@ -214,6 +214,20 @@ pub const MACHINE_NO_WEB_PANE: &str =
     "A web pane opens on the machine itself. This window cannot show one from another machine yet.";
 pub const MACHINE_FOLDER_NOT_CHOOSABLE: &str =
     "A folder of another machine cannot be chosen here yet.";
+pub const FOLDER_PICKER_TITLE: &str = "Choose a folder";
+pub const FOLDER_PICKER_MACHINE: &str = "On {machine}";
+pub const FOLDER_PICKER_UP: &str = "Up";
+pub const FOLDER_PICKER_CHOOSE: &str = "Choose";
+pub const FOLDER_PICKER_HINT: &str = "Enter opens a folder. {shortcut} chooses the one shown.";
+pub const FOLDER_PICKER_HINT_EMPTY: &str = "{shortcut} chooses this folder.";
+pub const FOLDER_PICKER_LOADING: &str = "Reading folders…";
+pub const FOLDER_PICKER_EMPTY: &str = "No folders here.";
+pub const FOLDER_PICKER_CUT: &str = "Not every folder here is listed.";
+pub const FOLDER_PICKER_GONE: &str = "This folder is no longer there.";
+pub const FOLDER_PICKER_UNREADABLE: &str = "This folder cannot be read.";
+pub const FOLDER_PICKER_FAILED: &str = "The folders of this machine could not be read.";
+pub const FOLDER_PICKER_NO_ANSWER: &str =
+    "The machine did not answer. It may be asking for permission on its own screen.";
 pub const MACHINE_LOCAL_ADDRESS: &str = "This address is on that machine, not on this computer.";
 pub const MACHINE_LINK_NOT_OPENED: &str = "This link was not opened. From another machine, only a web or mail address that can be checked opens here.";
 pub const MACHINE_REMOVE_STILL_LISTED: &str =

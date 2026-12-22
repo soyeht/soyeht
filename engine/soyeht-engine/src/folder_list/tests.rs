@@ -6,7 +6,8 @@ use crate::{
 use serde_json::json;
 use soyeht_protocol::{Actor, EngineCapability, ErrorKind, Role, method};
 
-/// A home with two folders, a hidden one and a file.
+/// A home with two folders, a hidden one and a file. A scratch one, as every test of this method
+/// must use: macOS asks the person before it lets a program read the account's own folders.
 fn home() -> Folder {
     let home = scratch_folder("folder-list");
     for folder in ["Work", "api", ".cache", "Work/inner"] {
@@ -119,7 +120,12 @@ fn the_person_lists_and_is_told_the_engine_does_and_an_agent_may_not() {
     let home = home();
     let request = json!({"jsonrpc":"2.0","id":2,"method":method::FOLDER_LIST,
         "params":{"path": &home.to_str().unwrap()}});
-    let Outcome::Reply(reply) = core.dispatch_inline(&person, request.clone()).unwrap() else {
+    // Off the Core lock, and beside the requests behind it.
+    let Outcome::Offload(offload) = core.dispatch(&person, request.clone()).unwrap() else {
+        panic!("the listing held the Core lock");
+    };
+    assert!(offload.is_concurrent());
+    let Outcome::Reply(reply) = offload.run_inline(&mut core).unwrap() else {
         panic!("no reply");
     };
     assert_eq!(reply["folders"], json!(["api", "Work", ".cache"]));
@@ -134,4 +140,72 @@ fn the_person_lists_and_is_told_the_engine_does_and_an_agent_may_not() {
         panic!("an agent listed folders");
     };
     assert_eq!(errors::kind(&refused), ErrorKind::ForbiddenRole);
+}
+
+#[test]
+fn a_listing_that_is_late_says_that_the_folder_was_not_read_in_time() {
+    let (mut core, directory) = test_panes::core_with_workspace("folders-late");
+    let _directory = Folder::new(directory);
+    let Ok(Outcome::Offload(offload)) = request(&json!({})) else {
+        panic!("the listing held the Core lock");
+    };
+    let (deadline, _work, late) = offload.into_parts();
+    assert_eq!(deadline, LIST_TIMEOUT);
+    let Err(error) = late(&mut core) else {
+        panic!("a late listing was answered");
+    };
+    assert_eq!(errors::kind(&error), ErrorKind::FolderUnanswered);
+}
+
+#[test]
+fn a_terminal_pane_may_not_list_folders() {
+    let (mut core, directory) = test_panes::core_with_workspace("folders-terminal");
+    let directory = Folder::new(directory);
+    let pane = test_panes::insert_terminal_pane(&mut core, &directory, "shell", false);
+    let binding = crate::pane_binding::binding_of(&core.engine_key, &core.panes[&pane].stored);
+    let (outbox, _receiver) = crate::outbox::channel();
+    let shell = core.connect(true, true, outbox).unwrap();
+    let hello = json!({"jsonrpc":"2.0","id":1,"method":method::HELLO,"params":{
+        "client":"hook","clientVersion":"1","protocolVersion":1,"binding":binding}});
+    core.dispatch(&shell, hello).unwrap();
+    let request = json!({"jsonrpc":"2.0","id":2,"method":method::FOLDER_LIST,"params":{}});
+    let Err(refused) = core.dispatch(&shell, request) else {
+        panic!("a terminal pane listed folders");
+    };
+    assert_eq!(errors::kind(&refused), ErrorKind::ForbiddenRole);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_this_account_may_not_read_is_refused() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = home();
+    let locked = home.join("Work");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    let refused = listed(&asked(Some(&locked), None), &home);
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(
+        errors::kind(&refused.unwrap_err()),
+        ErrorKind::InvalidParams
+    );
+}
+
+// The file systems of macOS refuse such a name.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_name_that_is_not_text_is_left_out_and_the_list_says_it_is_not_whole() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    let home = home();
+    fs::create_dir(home.join(OsStr::from_bytes(b"caf\xe9"))).unwrap();
+    let result = listed(&asked(None, None), &home).unwrap();
+    assert_eq!(result.folders, ["api", "Work", ".cache"]);
+    assert!(result.truncated);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_drive_and_a_path_with_a_backslash_are_not_names() {
+    for name in ["C:", "a\\b", "..\\x"] {
+        assert!(plain_name(name).is_err(), "{name}");
+    }
 }

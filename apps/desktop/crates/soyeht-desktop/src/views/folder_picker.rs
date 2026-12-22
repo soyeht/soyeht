@@ -15,11 +15,11 @@ use crate::shortcuts;
 use crate::theme::{Palette, desktop, menu, space, type_scale};
 use gpui::uniform_list;
 use soyeht_client::machines::scrub;
-use soyeht_protocol::client_policy::{CANCEL, TRY_AGAIN};
-
-const LOADING: &str = "Reading folders\u{2026}";
-const EMPTY: &str = "No folders here.";
-const CUT: &str = "Not every folder here is listed.";
+use soyeht_protocol::client_policy::{
+    CANCEL, FOLDER_PICKER_CHOOSE, FOLDER_PICKER_CUT, FOLDER_PICKER_EMPTY, FOLDER_PICKER_HINT,
+    FOLDER_PICKER_HINT_EMPTY, FOLDER_PICKER_LOADING, FOLDER_PICKER_MACHINE, FOLDER_PICKER_TITLE,
+    FOLDER_PICKER_UP, TRY_AGAIN,
+};
 
 /// The sheet while the picker is open, drawn over the whole window.
 pub(super) fn sheet(
@@ -32,7 +32,8 @@ pub(super) fn sheet(
     let close = close_button("folder-picker-close", palette)
         .debug_selector(|| "folder-picker-close".to_owned())
         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| folder_flow::close(this, cx)));
-    let machine = format!("On {}", scrub(&workbench.machines.in_view_name()));
+    let name = scrub(&workbench.machines.in_view_name());
+    let machine = FOLDER_PICKER_MACHINE.replace("{machine}", &name);
     // As tall as the list wants, and shorter in a window that has not the room.
     let list = column()
         .h(px(desktop::FOLDER_LIST_HEIGHT))
@@ -40,7 +41,7 @@ pub(super) fn sheet(
         .child(folder_list(choice, palette, cx));
     let card = sheet::panel(palette, "folder-picker", extent)
         .debug_selector(|| "folder-picker".to_owned())
-        .child(sheet::header(palette, "Choose a folder", machine, close))
+        .child(sheet::header(palette, FOLDER_PICKER_TITLE, machine, close))
         .child(where_line(choice, palette, cx))
         .child(list)
         .child(note(choice, palette))
@@ -71,7 +72,7 @@ fn where_line(
         folder_flow::up,
     )
     .child(icon(Icon::ArrowUp, desktop::INLINE_GLYPH, palette.ink))
-    .child("Up");
+    .child(FOLDER_PICKER_UP);
     let path = listing
         .map(|listing| scrub(&listing.path))
         .unwrap_or_default();
@@ -113,14 +114,14 @@ fn folder_list(
                 .into_any_element(),
             None => caption(palette)
                 .debug_selector(|| "folder-picker-loading".to_owned())
-                .child(LOADING)
+                .child(FOLDER_PICKER_LOADING)
                 .into_any_element(),
         };
     };
     if listing.folders.is_empty() {
         return caption(palette)
             .debug_selector(|| "folder-picker-empty".to_owned())
-            .child(EMPTY)
+            .child(FOLDER_PICKER_EMPTY)
             .into_any_element();
     }
     let drawn = cx.processor(|this, range, _, cx| rows(this, range, cx));
@@ -180,17 +181,24 @@ fn folder_row(
 fn note(choice: &FolderChoice, palette: &Palette) -> Div {
     let listed = choice.picker().listing();
     let failed = listed.and(choice.picker().failure());
+    // Where there is no folder to open, the keys named are the one that chooses.
+    let empty = listed.is_some_and(|listing| listing.folders.is_empty());
+    let keys = if empty {
+        FOLDER_PICKER_HINT_EMPTY
+    } else {
+        FOLDER_PICKER_HINT
+    };
     let words = match failed {
         Some(why) => why.to_owned(),
-        None if listed.is_some() && choice.picker().loading() => LOADING.to_owned(),
-        None if listed.is_some_and(|listing| listing.truncated) => CUT.to_owned(),
-        None => format!(
-            "Enter opens a folder. {} chooses the one shown.",
-            shortcuts::CREATE_TASK.label()
-        ),
+        None if listed.is_some() && choice.picker().loading() => FOLDER_PICKER_LOADING.to_owned(),
+        None if listed.is_some_and(|listing| listing.truncated) => FOLDER_PICKER_CUT.to_owned(),
+        None => keys.replace("{shortcut}", &shortcuts::CREATE_TASK.label()),
     };
     caption(palette)
         .text_size(px(type_scale::SMALL))
+        .when(empty, |line| {
+            line.debug_selector(|| "folder-picker-no-folder-keys".to_owned())
+        })
         .when(failed.is_some(), |line| {
             line.text_color(rgb(palette.warning()))
                 .debug_selector(|| "folder-picker-failed".to_owned())
@@ -214,7 +222,7 @@ fn footer(choice: &FolderChoice, palette: &'static Palette, cx: &mut Context<Wor
         cx,
         folder_flow::choose,
     )
-    .child("Choose");
+    .child(FOLDER_PICKER_CHOOSE);
     row()
         .justify_end()
         .gap(px(space::X8))

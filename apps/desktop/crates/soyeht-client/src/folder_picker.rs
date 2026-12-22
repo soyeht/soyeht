@@ -3,7 +3,12 @@
 //! path here is the engine's, written as its system writes it: none is joined or cut here.
 
 use crate::{Command, Error, state::name_of};
-use soyeht_protocol::{ErrorKind, FolderListResult};
+use soyeht_protocol::{
+    ErrorKind, FolderListResult,
+    client_policy::{
+        FOLDER_PICKER_FAILED, FOLDER_PICKER_GONE, FOLDER_PICKER_NO_ANSWER, FOLDER_PICKER_UNREADABLE,
+    },
+};
 
 /// The picker of one machine's folders.
 #[derive(Debug)]
@@ -138,9 +143,10 @@ pub fn why(error: &Error) -> &'static str {
         _ => None,
     };
     match kind {
-        Some(ErrorKind::NotFound) => "This folder is no longer there.",
-        Some(ErrorKind::InvalidParams) => "This folder cannot be read.",
-        _ => "The folders of this machine could not be read.",
+        Some(ErrorKind::NotFound) => FOLDER_PICKER_GONE,
+        Some(ErrorKind::InvalidParams) => FOLDER_PICKER_UNREADABLE,
+        Some(ErrorKind::FolderUnanswered) => FOLDER_PICKER_NO_ANSWER,
+        _ => FOLDER_PICKER_FAILED,
     }
 }
 
@@ -293,19 +299,15 @@ mod tests {
 
     #[test]
     fn each_failure_has_its_words() {
-        assert_eq!(
-            why(&refused(ErrorKind::NotFound)),
-            "This folder is no longer there."
-        );
-        assert_eq!(
-            why(&refused(ErrorKind::InvalidParams)),
-            "This folder cannot be read."
-        );
+        for (kind, words) in [
+            (ErrorKind::NotFound, FOLDER_PICKER_GONE),
+            (ErrorKind::InvalidParams, FOLDER_PICKER_UNREADABLE),
+            (ErrorKind::FolderUnanswered, FOLDER_PICKER_NO_ANSWER),
+        ] {
+            assert_eq!(why(&refused(kind)), words);
+        }
         for error in [Error::Disconnected, refused(ErrorKind::InternalError)] {
-            assert_eq!(
-                why(&error),
-                "The folders of this machine could not be read."
-            );
+            assert_eq!(why(&error), FOLDER_PICKER_FAILED);
         }
     }
 }

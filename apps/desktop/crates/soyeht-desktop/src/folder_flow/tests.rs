@@ -199,10 +199,21 @@ fn the_picker_draws_that_it_reads_then_the_folders_or_that_there_are_none(cx: &m
     answer(window, &workbench, home());
     assert!(window.debug_bounds("folder-row-1").is_some());
     assert!(window.debug_bounds("folder-picker-loading").is_none());
+    assert!(
+        window
+            .debug_bounds("folder-picker-no-folder-keys")
+            .is_none()
+    );
 
     click(window, "folder-row-0");
     answer(window, &workbench, api());
     assert!(window.debug_bounds("folder-picker-empty").is_some());
+    // With no folder to open, the line under the list names only the key that chooses.
+    assert!(
+        window
+            .debug_bounds("folder-picker-no-folder-keys")
+            .is_some()
+    );
 }
 
 #[gpui::test]
@@ -274,6 +285,17 @@ fn the_keys_move_in_the_list_and_the_forms_key_chooses_the_folder_shown(cx: &mut
     press(window, &workbench, "right", web());
     assert_eq!(shown(window, &workbench).as_deref(), Some("/home/ana/web"));
     press(window, &workbench, "backspace", home());
+    // A chord is none of these keys: it moves nothing and asks for nothing.
+    let at = |cx: &VisualTestContext| {
+        cx.read(|cx| {
+            let choice = workbench.read(cx).folder_choice.as_ref().unwrap();
+            (choice.picker().row(), choice.picker().loading())
+        })
+    };
+    let before = at(window);
+    window.simulate_keystrokes("shift-up alt-enter shift-backspace alt-escape");
+    window.run_until_parked();
+    assert_eq!(at(window), before);
     press(window, &workbench, "up enter", api());
     window.simulate_keystrokes(&shortcuts::CREATE_TASK.binding());
     window.run_until_parked();

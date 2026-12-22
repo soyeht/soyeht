@@ -127,6 +127,11 @@ pub(crate) fn choose(window: &mut Workbench, cx: &mut Context<Workbench>) {
 
 /// The keys while the picker is open: they are all its own.
 pub(crate) fn key(window: &mut Workbench, keystroke: &Keystroke, cx: &mut Context<Workbench>) {
+    // A chord is not one of these keys: the one that chooses is bound apart, and where a system
+    // writes it otherwise it must not open a folder instead.
+    if keystroke.modifiers.modified() {
+        return;
+    }
     match keystroke.key.as_str() {
         "escape" => close(window, cx),
         "up" => step(window, -1, cx),

@@ -36,6 +36,7 @@ export const limits = {
   "probeTimeoutSec": 10,
   "noSignalSec": 90,
   "harnessSwitchTimeoutSec": 90,
+  "folderListTimeoutSec": 10,
   "usageRefreshMinIntervalSec": 30,
   "usageAutoRefreshIntervalSec": 300,
   "usageStaleAfterSec": 900,

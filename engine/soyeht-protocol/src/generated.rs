@@ -205,6 +205,8 @@ pub enum ErrorKind {
     TooManyOpenFiles,
     #[serde(rename = "move_refused")]
     MoveRefused,
+    #[serde(rename = "folder_unanswered")]
+    FolderUnanswered,
     /// A value this build does not know (ADR 0161).
     #[cfg(feature = "open-enums")]
     #[serde(other, skip_serializing)]
@@ -11374,6 +11376,7 @@ pub fn error_code(kind: &ErrorKind) -> i64 {
         ErrorKind::PairingCodeInvalid => -32048,
         ErrorKind::TooManyOpenFiles => -32049,
         ErrorKind::MoveRefused => -32050,
+        ErrorKind::FolderUnanswered => -32053,
         #[cfg(feature = "open-enums")]
         ErrorKind::Unknown => -32018,
     }

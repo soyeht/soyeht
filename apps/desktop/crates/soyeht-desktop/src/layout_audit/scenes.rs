@@ -246,7 +246,8 @@ pub(super) fn all() -> Vec<Scene> {
         Scene::new("the folder picker that could list nothing", false, "ws-ci").prepared(
             |wb, _, cx| {
                 picker(wb, cx, |wb, ticket| {
-                    let why = "The folders of this machine could not be read.";
+                    // The longest of its sentences.
+                    let why = soyeht_protocol::client_policy::FOLDER_PICKER_NO_ANSWER;
                     crate::folder_flow::not_listed(wb, ticket, why);
                 });
             },

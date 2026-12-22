@@ -1,7 +1,8 @@
 //! The folders of this machine, for a client that cannot show a folder dialog of its own: a window
 //! showing another machine chooses a workspace's folder in this list (contract 22, section 7). It
-//! reads names and nothing else, and changes nothing. A client that may call it may already open a
-//! terminal here, so it discloses nothing new to it; an agent's binding may not call it.
+//! answers with the names of folders only: it asks of each entry whether it is a folder, following
+//! a link, opens no file and changes nothing. A client that may call it may already open a terminal
+//! here, so it discloses nothing new to it; an agent's binding may not call it.
 
 use crate::{
     dispatch::Outcome,
@@ -19,17 +20,21 @@ use std::{
     time::Duration,
 };
 
-/// Longest one folder may take to be read, on a disk or a network share that is slow to answer.
-const LIST_TIMEOUT: Duration = Duration::from_secs(30);
+/// Longest one folder may take to be read. A disk or a network share may be slow, and on macOS the
+/// read of a protected folder waits until the person answers the question on that Mac's screen.
+/// The client waits this long and its margin, so it hears `folder_unanswered` rather than giving
+/// up on the connection.
+const LIST_TIMEOUT: Duration = Duration::from_secs(limits::FOLDER_LIST_TIMEOUT_SEC as u64);
 
 /// `folder.list`: one folder is read off the Core lock (ADR 0079).
 pub(crate) fn request(params: &Value) -> Result<Outcome> {
     let request: FolderListParams = model::typed_params(params)?;
+    let home = std::env::home_dir().filter(|home| home.is_absolute());
     Ok(Outcome::Offload(
         Offload::new(
-            "Folder listing timed out",
+            errors::folder_unanswered("The folder was not read in time"),
             LIST_TIMEOUT,
-            move || list(&request, std::env::home_dir(), limits::PROJECT_TREE_ENTRIES),
+            move || list(&request, home, limits::PROJECT_TREE_ENTRIES),
             |_, listing| model::to_value(&listing?).map(Outcome::Reply),
         )
         .concurrent(),

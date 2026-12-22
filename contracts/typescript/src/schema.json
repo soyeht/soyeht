@@ -140,7 +140,8 @@
         "ink_recognition_failed",
         "pairing_code_invalid",
         "too_many_open_files",
-        "move_refused"
+        "move_refused",
+        "folder_unanswered"
       ]
     },
     "RpcError": {
@@ -18590,6 +18591,7 @@
     "probeTimeoutSec": 10,
     "noSignalSec": 90,
     "harnessSwitchTimeoutSec": 90,
+    "folderListTimeoutSec": 10,
     "usageRefreshMinIntervalSec": 30,
     "usageAutoRefreshIntervalSec": 300,
     "usageStaleAfterSec": 900,
@@ -18898,7 +18900,8 @@
     "ink_recognition_failed": -32047,
     "pairing_code_invalid": -32048,
     "too_many_open_files": -32049,
-    "move_refused": -32050
+    "move_refused": -32050,
+    "folder_unanswered": -32053
   },
   "x-clientPolicy": {
     "timeouts": {
@@ -19245,6 +19248,19 @@
       "machineSignedAppOnly": "On a Mac this is done in its own Soyeht app. Do it there, or pair this computer with that Mac.",
       "machineNoWebPane": "A web pane opens on the machine itself. This window cannot show one from another machine yet.",
       "machineFolderNotChoosable": "A folder of another machine cannot be chosen here yet.",
+      "folderPickerTitle": "Choose a folder",
+      "folderPickerMachine": "On {machine}",
+      "folderPickerUp": "Up",
+      "folderPickerChoose": "Choose",
+      "folderPickerHint": "Enter opens a folder. {shortcut} chooses the one shown.",
+      "folderPickerHintEmpty": "{shortcut} chooses this folder.",
+      "folderPickerLoading": "Reading folders…",
+      "folderPickerEmpty": "No folders here.",
+      "folderPickerCut": "Not every folder here is listed.",
+      "folderPickerGone": "This folder is no longer there.",
+      "folderPickerUnreadable": "This folder cannot be read.",
+      "folderPickerFailed": "The folders of this machine could not be read.",
+      "folderPickerNoAnswer": "The machine did not answer. It may be asking for permission on its own screen.",
       "machineLocalAddress": "This address is on that machine, not on this computer.",
       "machineLinkNotOpened": "This link was not opened. From another machine, only a web or mail address that can be checked opens here.",
       "machineRemoveStillListed": "This computer stays in that machine's list of devices until it is revoked there.",
