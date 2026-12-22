@@ -326,7 +326,7 @@ build, against the 5 ms the rate leaves. The fixture therefore asserts, on any h
   is refused (`capacity + 2`; the old limit, `capacity + 1`, could fail on an overflow the design
   allows);
 - every one of the 400 frames is recorded or counted in a gap, and a gap exists only with a loss;
-- each thread uses at most a quarter of the interval in processor time per frame, which waiting for
+- each thread uses at most a sixth of the interval in processor time per frame, which waiting for
   a processor or the disk does not raise, and the writer flushes at most once per four rows;
 - time coverage is at least 95 percent, less the frames the host alone made the run lose. Those are
   counted by replaying the two bounded queues with nothing but the waits the run measured: the time

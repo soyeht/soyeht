@@ -11,9 +11,10 @@ const COVERAGE_FLOOR_BASIS_POINTS: u64 = 9_500;
 /// The same five percent in frames.
 const FRAMES_TO_SPARE: usize = FRAME_DENSE_OBSERVATIONS / 20;
 
-/// The processor time one frame may cost each capture thread, a quarter of what the 200 Hz rate
-/// leaves it. An unoptimized build uses 0.4 ms to project a frame and 0.15 ms to write one.
-const PROCESSOR_BUDGET: Duration = FRAME_DENSE_INTERVAL.checked_div(4).unwrap();
+/// The processor time one frame may cost each capture thread, a sixth of what the 200 Hz rate
+/// leaves it. An unoptimized build projects a frame in 0.12 ms on the fastest host measured and in
+/// up to 0.54 ms on the slowest, so ten times that breaks the budget on both.
+const PROCESSOR_BUDGET: Duration = FRAME_DENSE_INTERVAL.checked_div(6).unwrap();
 
 /// The writer takes eight rows at a time; a batch that the deadline closed early is smaller.
 const ROWS_PER_FLUSH_FLOOR: usize = 4;
