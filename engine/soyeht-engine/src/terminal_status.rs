@@ -274,114 +274,117 @@ pub(crate) fn end_with_the_process(pane: &mut Pane) {
     }
 }
 
-impl Core {
-    /// Takes in what the search of a read found, when the output of the read was.
-    pub(crate) fn take_reports(&mut self, id: &str, instance_id: &str, found: Found) -> Result<()> {
-        let service = self.terminal_status_mut();
-        // What arrives now came after every read of the foreground that has started.
-        let at = service.next();
-        let tracker = service.tracker(id, instance_id);
-        if tracker.made != found.made {
-            return Ok(());
-        }
-        tracker.scanner = found.scanner;
-        tracker.catch_up = found.catch_up;
-        if found.news.is_empty() {
-            return Ok(());
-        }
-        for report in found.news.iter() {
-            tracker.arrived(Report {
-                at,
-                ..report.clone()
-            });
-        }
-        self.show_status(id)
+/// Takes in what the search of a read found, when the output of the read was.
+pub(crate) fn take_reports(
+    core: &mut Core,
+    id: &str,
+    instance_id: &str,
+    found: Found,
+) -> Result<()> {
+    let service = core.terminal_status_mut();
+    // What arrives now came after every read of the foreground that has started.
+    let at = service.next();
+    let tracker = service.tracker(id, instance_id);
+    if tracker.made != found.made {
+        return Ok(());
     }
-
-    /// Takes in what the read of the foreground numbered `read` found in the pane. `false` when a
-    /// read that started later was taken in before: this one is out of date.
-    pub(crate) fn take_front(
-        &mut self,
-        id: &str,
-        instance_id: &str,
-        read: u64,
-        front: Option<Front>,
-    ) -> Result<bool> {
-        let tracker = self.terminal_status_mut().tracker(id, instance_id);
-        if read < tracker.read {
-            return Ok(false);
-        }
-        tracker.read_front(read, front);
-        self.show_status(id)?;
-        Ok(true)
+    tracker.scanner = found.scanner;
+    tracker.catch_up = found.catch_up;
+    if found.news.is_empty() {
+        return Ok(());
     }
-
-    /// Makes the pane show what is known of its harness now: the question a hook told, else what
-    /// the reports say, else nothing. The first change is told at once and the later ones at most
-    /// once every [`PACE_MS`], the newest winning.
-    pub(crate) fn show_status(&mut self, id: &str) -> Result<()> {
-        let open = self.panes.get(id).map(|running| &running.stored);
-        let Some(mut saved) = open.filter(|stored| is_open(stored)).cloned() else {
-            return Ok(());
-        };
-        let instance_id = errors::invariant(
-            saved.instance_id.clone(),
-            "A terminal with a state of its harness has no process",
-        )?;
-        let asked = self.rendered_views().holds_question(id);
-        let now = self.now_ms();
-        let tracker = self.terminal_status_mut().tracker(id, &instance_id);
-        let known = if asked {
-            Some(Shown::asked())
-        } else {
-            tracker.live.shown()
-        };
-        let pane = &mut saved.pane;
-        let ours = matches!(pane.source, StateSource::Osc | StateSource::Hook);
-        let Some(shown) = known.or_else(|| ours.then(Shown::nothing)) else {
-            tracker.owed = false;
-            return Ok(());
-        };
-        let same = pane.state == shown.state
-            && pane.source == shown.source
-            && pane.confidence == shown.confidence
-            && pane.phrase == shown.phrase;
-        // A clock that was set back does not hold a change for longer than the pace.
-        let paced = |told: i64| (0..PACE_MS).contains(&(now - told));
-        tracker.owed = !same && tracker.told_ms.is_some_and(paced);
-        if same || tracker.owed {
-            return Ok(());
-        }
-        tracker.told_ms = Some(now);
-        pane.state = shown.state;
-        pane.source = shown.source;
-        pane.confidence = shown.confidence;
-        pane.phrase = shown.phrase.into();
-        self.save_runtime(id, saved)
+    for report in found.news.iter() {
+        tracker.arrived(Report {
+            at,
+            ..report.clone()
+        });
     }
+    show_status(core, id)
+}
 
-    /// The tick's part: tells the changes that waited for their turn.
-    pub(crate) fn advance_terminal_status(&mut self) -> Result<()> {
-        let mut owed = Vec::new();
-        for (id, tracker) in &mut self.terminal_status_mut().trackers {
-            // Taken now, and set again when its turn has not come: a pane that ended meanwhile is
-            // owed nothing.
-            if std::mem::take(&mut tracker.owed) {
-                owed.push(id.clone());
-            }
-        }
-        for id in owed {
-            self.show_status(&id)?;
-        }
-        Ok(())
+/// Takes in what the read of the foreground numbered `read` found in the pane. `false` when a
+/// read that started later was taken in before: this one is out of date.
+pub(crate) fn take_front(
+    core: &mut Core,
+    id: &str,
+    instance_id: &str,
+    read: u64,
+    front: Option<Front>,
+) -> Result<bool> {
+    let tracker = core.terminal_status_mut().tracker(id, instance_id);
+    if read < tracker.read {
+        return Ok(false);
     }
+    tracker.read_front(read, front);
+    show_status(core, id)?;
+    Ok(true)
+}
 
-    /// When the tick must run to tell a change that waits.
-    pub(crate) fn terminal_status_due(&self, next: &mut Next, now: i64) {
-        for tracker in self.terminal_status().trackers.values() {
-            if let (true, Some(told)) = (tracker.owed, tracker.told_ms) {
-                next.at_ms(now, told + PACE_MS);
-            }
+/// Makes the pane show what is known of its harness now: the question a hook told, else what
+/// the reports say, else nothing. The first change is told at once and the later ones at most
+/// once every [`PACE_MS`], the newest winning.
+fn show_status(core: &mut Core, id: &str) -> Result<()> {
+    let open = core.panes.get(id).map(|running| &running.stored);
+    let Some(mut saved) = open.filter(|stored| is_open(stored)).cloned() else {
+        return Ok(());
+    };
+    let instance_id = errors::invariant(
+        saved.instance_id.clone(),
+        "A terminal with a state of its harness has no process",
+    )?;
+    let asked = core.rendered_views().holds_question(id);
+    let now = core.now_ms();
+    let tracker = core.terminal_status_mut().tracker(id, &instance_id);
+    let known = if asked {
+        Some(Shown::asked())
+    } else {
+        tracker.live.shown()
+    };
+    let pane = &mut saved.pane;
+    let ours = matches!(pane.source, StateSource::Osc | StateSource::Hook);
+    let Some(shown) = known.or_else(|| ours.then(Shown::nothing)) else {
+        tracker.owed = false;
+        return Ok(());
+    };
+    let same = pane.state == shown.state
+        && pane.source == shown.source
+        && pane.confidence == shown.confidence
+        && pane.phrase == shown.phrase;
+    // A clock that was set back does not hold a change for longer than the pace.
+    let paced = |told: i64| (0..PACE_MS).contains(&(now - told));
+    tracker.owed = !same && tracker.told_ms.is_some_and(paced);
+    if same || tracker.owed {
+        return Ok(());
+    }
+    tracker.told_ms = Some(now);
+    pane.state = shown.state;
+    pane.source = shown.source;
+    pane.confidence = shown.confidence;
+    pane.phrase = shown.phrase.into();
+    core.save_runtime(id, saved)
+}
+
+/// The tick's part: tells the changes that waited for their turn.
+pub(crate) fn advance(core: &mut Core) -> Result<()> {
+    let mut owed = Vec::new();
+    for (id, tracker) in &mut core.terminal_status_mut().trackers {
+        // Taken now, and set again when its turn has not come: a pane that ended meanwhile is
+        // owed nothing.
+        if std::mem::take(&mut tracker.owed) {
+            owed.push(id.clone());
+        }
+    }
+    for id in owed {
+        show_status(core, &id)?;
+    }
+    Ok(())
+}
+
+/// When the tick must run to tell a change that waits.
+pub(crate) fn due(core: &Core, next: &mut Next, now: i64) {
+    for tracker in core.terminal_status().trackers.values() {
+        if let (true, Some(told)) = (tracker.owed, tracker.told_ms) {
+            next.at_ms(now, told + PACE_MS);
         }
     }
 }
@@ -389,7 +392,7 @@ impl Core {
 /// Shows again what is known of the pane after the question a hook told changed: a failure of it
 /// must not fail the hook, whose question is already held or over.
 pub(crate) fn question_changed(core: &mut Core, id: &str) {
-    errors::log_if_failed("engine.terminal_status_failed", core.show_status(id));
+    errors::log_if_failed("engine.terminal_status_failed", show_status(core, id));
 }
 
 #[cfg(test)]

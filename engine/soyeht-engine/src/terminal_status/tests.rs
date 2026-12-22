@@ -23,7 +23,7 @@ pub(crate) fn report_working(core: &mut Core, pane: &str) {
         reports_as: Some("codex"),
     };
     let read = core.terminal_status_mut().number_read();
-    core.take_front(pane, &instance, read, Some(front)).unwrap();
+    take_front(core, pane, &instance, read, Some(front)).unwrap();
     let mut news = Reports::default();
     news.tell(scan::report(b"state=working:app=codex").unwrap());
     let service = core.terminal_status_mut();
@@ -33,7 +33,7 @@ pub(crate) fn report_working(core: &mut Core, pane: &str) {
         catch_up: CatchUp::None,
         news,
     };
-    core.take_reports(pane, &instance, found).unwrap();
+    take_reports(core, pane, &instance, found).unwrap();
 }
 
 /// A terminal pane, which no app watches unless a test says so.
@@ -80,7 +80,7 @@ impl Scene {
     fn read(&mut self) {
         self.rig.advance(SCAN_MS);
         self.rig.core.advance_foreground().unwrap();
-        self.rig.core.advance_terminal_status().unwrap();
+        advance(&mut self.rig.core).unwrap();
     }
 
     fn shown(&self) -> Shown {
@@ -271,11 +271,11 @@ fn a_read_that_started_before_a_report_or_before_a_later_read_does_not_end_it() 
     let (pane, instance) = (scene.pane.clone(), scene.instance.clone());
     let core = &mut scene.rig.core;
     // The shell was still in front when these reads were asked.
-    assert!(core.take_front(&pane, &instance, late, None).unwrap());
+    assert!(take_front(core, &pane, &instance, late, None).unwrap());
     let now = core.terminal_status_mut().number_read();
-    assert!(core.take_front(&pane, &instance, now, front(40)).unwrap());
+    assert!(take_front(core, &pane, &instance, now, front(40)).unwrap());
     // The answer of a read asked before it comes last.
-    assert!(!core.take_front(&pane, &instance, early, None).unwrap());
+    assert!(!take_front(core, &pane, &instance, early, None).unwrap());
     assert_eq!(scene.state(), PaneState::Working);
     scene.rig.finish();
 }
@@ -304,25 +304,25 @@ fn a_program_that_reports_without_end_costs_one_change_a_second_and_the_newest_w
         .collect();
     for part in flood.as_bytes().chunks(20_000) {
         scene.print(part);
-        scene.rig.core.advance_terminal_status().unwrap();
+        advance(&mut scene.rig.core).unwrap();
     }
     assert_eq!(scene.rig.core.store.change_counter(), written);
     assert_eq!(scene.state(), PaneState::Working);
     let core = &scene.rig.core;
     let mut next = Next::default();
-    core.terminal_status_due(&mut next, core.now_ms());
+    due(core, &mut next, core.now_ms());
     let wait = u128::try_from(PACE_MS - 1).unwrap();
     assert_eq!(next.soonest().unwrap().as_millis(), wait);
     let tracker = &core.terminal_status().trackers[&scene.pane];
     assert_eq!(tracker.live.iter().count(), reports::MOST);
 
     scene.rig.advance(PACE_MS);
-    scene.rig.core.advance_terminal_status().unwrap();
+    advance(&mut scene.rig.core).unwrap();
     assert_eq!(scene.state(), PaneState::WaitingForYou);
     // Nothing is owed any more: the tick may sleep.
     let core = &scene.rig.core;
     let mut next = Next::default();
-    core.terminal_status_due(&mut next, core.now_ms());
+    due(core, &mut next, core.now_ms());
     assert!(next.soonest().is_none());
     scene.rig.finish();
 }
@@ -365,7 +365,7 @@ fn a_read_that_was_on_its_way_when_the_process_was_found_again_does_not_end_the_
     let found = search.run(&output, bytes, 0);
     scene.find_again();
     let core = &mut scene.rig.core;
-    core.take_reports(&pane, &instance, found).unwrap();
+    take_reports(core, &pane, &instance, found).unwrap();
     let tracker = &core.terminal_status().trackers[&pane];
     assert_eq!(tracker.catch_up, CatchUp::Everything);
     assert!(tracker.waiting.is_empty());
@@ -451,11 +451,11 @@ fn a_terminal_that_ended_shows_nothing_of_its_harness_and_is_owed_nothing() {
     let shown = scene.shown();
     assert_eq!((shown.source, shown.confidence), (StateSource::None, 0.0));
     scene.rig.advance(PACE_MS);
-    scene.rig.core.advance_terminal_status().unwrap();
+    advance(&mut scene.rig.core).unwrap();
     assert_eq!(scene.state(), PaneState::Dead);
     let core = &scene.rig.core;
     let mut next = Next::default();
-    core.terminal_status_due(&mut next, core.now_ms());
+    due(core, &mut next, core.now_ms());
     assert!(next.soonest().is_none());
     scene.rig.finish();
 }

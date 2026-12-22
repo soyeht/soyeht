@@ -258,7 +258,7 @@ impl Core {
             self.terminal_status_mut().forget(id);
             self.save_runtime(id, dead)?;
         } else {
-            self.take_reports(id, &started.instance_id, reports)?;
+            terminal_status::take_reports(self, id, &started.instance_id, reports)?;
         }
         Ok(())
     }

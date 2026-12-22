@@ -26,6 +26,7 @@ use crate::{
     errors::{self, Result},
     offload::Offload,
     supervisor_handle::Supervisor,
+    terminal_status,
     tick_due::Next,
 };
 use soyeht_protocol::{Pane, PaneMode, PaneState, TerminalHarness};
@@ -351,7 +352,7 @@ impl Core {
             }
             let (harness, front) = harness.unzip();
             // The answer of a scan that a later one overtook is out of date.
-            if self.take_front(&pane_id, &instance_id, number, front)? {
+            if terminal_status::take_front(self, &pane_id, &instance_id, number, front)? {
                 self.set_terminal_harness(&pane_id, harness)?;
             }
         }
