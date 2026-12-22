@@ -39,6 +39,19 @@ pub trait Hooks: Send + Sync {
         Ok(())
     }
 
+    /// The folder a harness's records are looked for in, in place of the person's home folder
+    /// (contract 28). A test points it at a folder with records it wrote.
+    fn record_home(&self) -> Option<std::path::PathBuf> {
+        None
+    }
+
+    /// The tools of the harness `id` whose questions get answers, in place of the ones its
+    /// dialog lists (contract 28, section 7): the answer path of a harness that lists none stays
+    /// under test with this. `None` is the shipped engine's.
+    fn answering_tools(&self, _id: &str) -> Option<&'static [&'static str]> {
+        None
+    }
+
     /// Whether closing the process a harness switch retired fails.
     fn fail_old_close(&self) -> bool {
         false
@@ -109,11 +122,11 @@ pub trait Hooks: Send + Sync {
         std::time::Duration::ZERO
     }
 
-    /// How long a clone waits, once it is whole and before it takes the project's name, so a test
-    /// can stop the engine in the middle of it (contract 26, section 5.6). `Duration::ZERO` is the
-    /// shipped engine's.
-    fn move_clone_delay(&self) -> std::time::Duration {
-        std::time::Duration::ZERO
+    /// What a clone's own thread does once the clone is whole and before it takes the project's
+    /// name, so a test can know it got there and stop the engine at that point (contract 26,
+    /// section 5.6). The shipped engine does nothing.
+    fn move_clone_whole(&self) -> Box<dyn FnOnce() + Send> {
+        Box::new(|| {})
     }
 
     /// Where a harness the test names keeps the files of a session, in place of the declaration

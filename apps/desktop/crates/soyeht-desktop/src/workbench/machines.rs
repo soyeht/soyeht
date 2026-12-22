@@ -1,0 +1,558 @@
+//! The machines of the window (contract 22, ADR 0178): the engine of this computer and one handle
+//! for each saved machine. The window shows one machine at a time and keeps the others where they
+//! were: every id the window keeps (a selected pane, a draft, a scroll position, an open question)
+//! belongs to the machine it came from, so when the machine in view changes, everything keyed by
+//! such an id changes with it, as one piece, and a request is sent on the connection of the
+//! machine in view and on no other.
+
+use super::Workbench;
+use crate::{
+    destination::Destination,
+    pairing_ui::PairingUi,
+    pane_ui::{PaneUis, ProjectPanels},
+    stage::Stage,
+    switch_flow::SwitchDraft,
+    tasks_ui::TasksUi,
+    views::Replies,
+    writing_ui::Places,
+};
+use gpui::{Context, Task};
+use soyeht_client::{
+    Command, Effect, Engine, Error, Event, State,
+    attention::Cursor,
+    file_links::Dialect,
+    machines::{self, Clock, MachineId, Presence, Set, Target},
+};
+use std::{
+    collections::{HashMap, HashSet},
+    time::SystemTime,
+};
+
+/// What a machine that is not in view keeps of the window: its replica, and each part of the
+/// window that holds one of its ids. [`Parked::exchange`] puts it in place of the machine in view.
+pub(crate) struct Parked {
+    state: State,
+    panes: PaneUis,
+    tasks_ui: TasksUi,
+    markdown: Replies,
+    start: Option<crate::start_flow::StartUi>,
+    stage: Stage,
+    panels: ProjectPanels,
+    places: Places,
+    destination: Destination,
+    closing_workspace: Option<String>,
+    rename: Option<crate::rename::Rename>,
+    switch: Option<SwitchDraft>,
+    web_shown: HashSet<String>,
+    focus_request: Option<String>,
+    trust_sheet_holds_keys: bool,
+    pairing_ui: PairingUi,
+    seen: Cursor,
+}
+
+impl Parked {
+    /// A machine nothing has been shown of yet.
+    fn new() -> Self {
+        Self {
+            state: State::default().with_sizing(crate::views::sizing),
+            stage: Stage::new(),
+            start: None,
+            panes: PaneUis::default(),
+            markdown: Replies::default(),
+            tasks_ui: TasksUi::default(),
+            panels: ProjectPanels::default(),
+            places: Places::default(),
+            destination: Destination::default(),
+            closing_workspace: None,
+            rename: None,
+            switch: None,
+            web_shown: HashSet::new(),
+            focus_request: None,
+            trust_sheet_holds_keys: false,
+            pairing_ui: PairingUi::default(),
+            seen: Cursor::default(),
+        }
+    }
+
+    /// Swaps what this holds with what the window holds for the machine in view.
+    fn exchange(&mut self, window: &mut Workbench) {
+        use std::mem::swap;
+        swap(&mut self.state, &mut window.state);
+        swap(&mut self.panes, &mut window.panes);
+        swap(&mut self.tasks_ui, &mut window.tasks_ui);
+        swap(&mut self.markdown, &mut window.markdown);
+        swap(&mut self.start, &mut window.start);
+        swap(&mut self.stage, &mut window.stage);
+        swap(&mut self.panels, &mut window.panels);
+        swap(&mut self.places, &mut window.places);
+        swap(&mut self.destination, &mut window.destination);
+        swap(&mut self.closing_workspace, &mut window.closing_workspace);
+        swap(&mut self.rename, &mut window.rename);
+        swap(&mut self.switch, &mut window.switch);
+        swap(&mut self.web_shown, &mut window.web_shown);
+        swap(&mut self.focus_request, &mut window.focus_request);
+        swap(
+            &mut self.trust_sheet_holds_keys,
+            &mut window.trust_sheet_holds_keys,
+        );
+        swap(&mut self.pairing_ui, &mut window.pairing_ui);
+        window.alerts.exchange_seen(&mut self.seen);
+        // What is open about a machine's ids (a harness whose status is explained, a skill being
+        // made, an avatar sheet, text being composed, a field waiting for the keyboard) is of the
+        // machine that was in view: it is closed, not carried over to one it does not belong to.
+        let prefs = &mut window.prefs;
+        prefs.status_open = None;
+        prefs.mode_menu = None;
+        prefs.skill_form = None;
+        prefs.skill_to_delete = None;
+        window.avatar_ui = None;
+        window.preedit = None;
+        window.field_request = None;
+    }
+}
+
+/// The machines of the window and which one is in view.
+pub(crate) struct Roster {
+    set: Set,
+    current: MachineId,
+    presences: HashMap<MachineId, Presence>,
+    parked: HashMap<MachineId, Parked>,
+    clock: Clock,
+    /// What reads the events of each machine into the window.
+    listeners: HashMap<MachineId, Task<()>>,
+}
+
+/// One machine as the list of machines shows it.
+pub(crate) struct Row<'a> {
+    pub id: MachineId,
+    pub name: String,
+    pub in_view: bool,
+    pub presence: &'a Presence,
+    pub target: Option<Target>,
+}
+
+impl Roster {
+    pub(crate) fn new(set: Set) -> Self {
+        let mut presences = HashMap::new();
+        let mut parked = HashMap::new();
+        for machine in set.machines() {
+            presences.insert(machine.id.clone(), Presence::default());
+            if machine.id != MachineId::local() {
+                parked.insert(machine.id.clone(), Parked::new());
+            }
+        }
+        Self {
+            set,
+            current: MachineId::local(),
+            presences,
+            parked,
+            clock: Clock::starting(SystemTime::now()),
+            listeners: HashMap::new(),
+        }
+    }
+
+    /// The engine of the machine in view.
+    pub(crate) fn engine(&self) -> Option<&Engine> {
+        self.set
+            .machine(&self.current)
+            .map(|machine| &machine.engine)
+    }
+
+    /// The engine of this computer, whichever machine is in view.
+    pub(crate) fn local_engine(&self) -> Option<&Engine> {
+        self.set
+            .machine(&MachineId::local())
+            .map(|machine| &machine.engine)
+    }
+
+    /// The machine in view. Work that finishes later (a picker, files being read) says for which
+    /// machine it was begun and is dropped when another is in view by then.
+    pub(crate) fn in_view(&self) -> &MachineId {
+        &self.current
+    }
+
+    /// Whether the machine in view is the one this window runs on.
+    pub(crate) fn in_view_is_local(&self) -> bool {
+        self.current == MachineId::local()
+    }
+
+    /// Every machine, the local one first, as the list shows them.
+    pub(crate) fn rows(&self) -> Vec<Row<'_>> {
+        self.set
+            .machines()
+            .iter()
+            .filter_map(|machine| {
+                Some(Row {
+                    id: machine.id.clone(),
+                    name: if machine.id == MachineId::local() {
+                        "This computer".to_owned()
+                    } else {
+                        machine.name.clone()
+                    },
+                    in_view: machine.id == self.current,
+                    presence: self.presences.get(&machine.id)?,
+                    target: self.set.target(&machine.id),
+                })
+            })
+            .collect()
+    }
+
+    /// What the machine in view is called.
+    pub(crate) fn in_view_name(&self) -> String {
+        self.rows()
+            .into_iter()
+            .find(|row| row.in_view)
+            .map(|row| row.name)
+            .unwrap_or_default()
+    }
+
+    /// How the paths shown by the machine in view are written; none while it has not said.
+    pub(crate) fn in_view_dialect(&self) -> Option<Dialect> {
+        machines::paths_dialect(&self.current, self.presence())
+    }
+
+    /// The presence of the machine in view.
+    pub(crate) fn presence(&self) -> Option<&Presence> {
+        self.presences.get(&self.current)
+    }
+
+    /// The replica of `id` when it is not the one in view.
+    pub(crate) fn parked_state(&self, id: &MachineId) -> Option<&State> {
+        self.parked.get(id).map(|parked| &parked.state)
+    }
+
+    /// Whether there is any machine but this computer.
+    pub(crate) fn has_remote(&self) -> bool {
+        self.set.machines().len() > 1
+    }
+}
+
+/// Starts reading the events of every machine of the roster into the window.
+pub(super) fn listen(window: &mut Workbench, cx: &mut Context<Workbench>) {
+    let machines: Vec<_> = window
+        .machines
+        .set
+        .machines()
+        .iter()
+        .map(|machine| (machine.id.clone(), machine.events.clone()))
+        .collect();
+    for (id, inbox) in machines {
+        let task = machine_task(id.clone(), inbox, cx);
+        window.machines.listeners.insert(id, task);
+    }
+}
+
+/// What the machine `id` told the window.
+fn apply_from(
+    window: &mut Workbench,
+    id: &MachineId,
+    events: Vec<Event>,
+    cx: &mut Context<Workbench>,
+) {
+    let Some(presence) = window.machines.presences.get_mut(id) else {
+        // A machine that was removed while its events were on the way.
+        return;
+    };
+    for event in &events {
+        presence.apply(event);
+    }
+    if id == &window.machines.current {
+        window.apply(events, cx);
+        return;
+    }
+    let Roster { set, parked, .. } = &mut window.machines;
+    if let (Some(parked), Some(machine)) = (parked.get_mut(id), set.machine(id)) {
+        let shown = events
+            .iter()
+            .any(|event| !matches!(event, Event::Terminal(_)));
+        for event in events {
+            let effects = parked.state.apply(event);
+            carry_out(&machine.engine, &mut parked.state, effects);
+        }
+        // Only the list of machines and its marks can have changed on screen.
+        if shown {
+            cx.notify();
+        }
+    }
+}
+
+/// Puts `id` in view: its workspaces, panes and everything the window keeps for them take the
+/// place of the machine that was.
+pub(crate) fn switch(window: &mut Workbench, id: &MachineId, cx: &mut Context<Workbench>) {
+    if id == &window.machines.current {
+        return;
+    }
+    let Some(mut incoming) = window.machines.parked.remove(id) else {
+        return;
+    };
+    incoming.exchange(window);
+    let left = std::mem::replace(&mut window.machines.current, id.clone());
+    window.machines.parked.insert(left, incoming);
+    window.menus.close();
+    window.sync_web();
+    window.forget_closed_panes();
+    window.restore_returned_prompts(cx);
+    window.restore_failed_start(cx);
+    cx.notify();
+}
+
+/// Opens a workspace of a machine, which brings the machine into view.
+pub(crate) fn open_workspace(
+    window: &mut Workbench,
+    id: &MachineId,
+    workspace_id: &str,
+    cx: &mut Context<Workbench>,
+) {
+    switch(window, id, cx);
+    window.select_workspace(workspace_id, cx);
+}
+
+/// "Try again": dials the machine now, whatever wait it is in.
+pub(crate) fn try_again(window: &mut Workbench, id: &MachineId, cx: &mut Context<Workbench>) {
+    if let Some(machine) = window.machines.set.machine(id) {
+        machine.engine.try_again();
+    }
+    if let Some(presence) = window.machines.presences.get_mut(id) {
+        presence.trying_again();
+    }
+    cx.notify();
+}
+
+/// The person accepts the engine that answered in place of the one the machine had
+/// (`machineEngineChangedConfirm`): nothing kept for the old one is used, and it is dialled.
+pub(crate) fn confirm(window: &mut Workbench, id: &MachineId, cx: &mut Context<Workbench>) {
+    let answered = window
+        .machines
+        .presences
+        .get(id)
+        .and_then(|presence| presence.changed_to().map(str::to_owned));
+    if let Some(answered) = answered {
+        window.machines.set.confirm(id, &answered);
+        if let Some(presence) = window.machines.presences.get_mut(id) {
+            presence.trying_again();
+        }
+        // What was kept for the old engine is dropped with its replica, in view or parked.
+        if let Some(parked) = window.machines.parked.get_mut(id) {
+            *parked = Parked::new();
+        } else if id == &window.machines.current {
+            Parked::new().exchange(window);
+        }
+    }
+    cx.notify();
+}
+
+/// The system woke: every route follows the rule of contract 22, section 8.
+pub(super) fn check_wake(window: &mut Workbench) {
+    if window.machines.clock.woke(SystemTime::now()) {
+        window.machines.set.wake();
+    }
+}
+
+/// Reads the events of one machine into the window, in batches, as the window always has.
+fn machine_task(
+    id: MachineId,
+    inbox: async_channel::Receiver<Event>,
+    cx: &mut Context<Workbench>,
+) -> Task<()> {
+    cx.spawn(async move |this, cx| {
+        while let Ok(first) = inbox.recv().await {
+            let mut batch = vec![first];
+            while batch.len() < super::EVENTS_PER_BATCH {
+                match inbox.try_recv() {
+                    Ok(event) => batch.push(event),
+                    // ignored: nothing more is waiting, or the channel closed, which the next
+                    // `recv` above reports by ending the loop.
+                    Err(_) => break,
+                }
+            }
+            if this
+                .update(cx, |this, cx| apply_from(this, &id, batch, cx))
+                .is_err()
+            {
+                break;
+            }
+        }
+    })
+}
+
+/// Does what the replica of a machine that is not in view asks of its engine. What only the window
+/// in front can do (taking the keyboard) waits until the machine is in view.
+fn carry_out(engine: &Engine, state: &mut State, effects: Vec<Effect>) {
+    let mut pending = effects;
+    while !pending.is_empty() {
+        let mut next = Vec::new();
+        for effect in pending {
+            let mut commands = effect.commands();
+            match effect {
+                Effect::Resync => engine.resync(),
+                Effect::StoreLayout {
+                    workspace_id,
+                    layout,
+                } => commands.push(Command::SetLayout {
+                    workspace_id,
+                    layout,
+                }),
+                Effect::Send(command) => commands.push(command),
+                _ => {}
+            }
+            for command in commands {
+                let failure = command.failure(&Error::Busy);
+                if engine.send(command).is_err()
+                    && let Some(event) = failure
+                {
+                    next.extend(state.apply(event));
+                }
+            }
+        }
+        pending = next;
+    }
+}
+
+/// Sets of machines, and a window with a second one, for the tests here and of the places a
+/// person clicks.
+#[cfg(test)]
+pub(crate) mod testing {
+    use super::*;
+    use serde_json::{Value, json};
+    use soyeht_client::{
+        Snapshot,
+        machines::{NotAdded, Route},
+    };
+    use std::path::PathBuf;
+
+    /// This computer alone, with nothing to reach.
+    pub(super) fn replayed() -> Set {
+        let (engine, unreached) = Engine::start(PathBuf::from("no-engine.sock"));
+        // Its threads stop when nobody listens: the receiver lives as long as the test.
+        std::mem::forget(unreached);
+        let (_, events) = async_channel::unbounded();
+        Set::replay(engine, events)
+    }
+
+    /// Adds a machine reached by `ssh`, which a replayed set runs and does not save.
+    pub(super) fn add_ssh(set: &mut Set) -> MachineId {
+        let target = Target::parse("ana@box").unwrap();
+        match set.add("box", Route::Ssh { target }) {
+            Ok(id) | Err(NotAdded::Unsaved(id)) => id,
+            Err(refused) => panic!("{refused:?}"),
+        }
+    }
+
+    fn typed<T: serde::de::DeserializeOwned>(value: Value) -> T {
+        serde_json::from_value(value).unwrap()
+    }
+
+    /// An engine that lists one workspace, at a folder that is not on this computer, with the
+    /// pane `t` of `mode`.
+    pub(crate) fn snapshot(mode: &str) -> Snapshot {
+        Snapshot {
+            workspaces: vec![typed(json!({
+                "workspaceId": "w", "name": "w", "path": "/not-here/work", "layout": {}
+            }))],
+            panes: vec![typed(json!({
+                "paneId": "t", "workspaceId": "w", "name": "t", "cwd": "/not-here/work",
+                "mode": mode, "state": "idle", "source": "none", "confidence": 0.0,
+                "phrase": "", "generation": 1, "cols": 80, "rows": 24, "record": false
+            }))],
+            ..Snapshot::default()
+        }
+    }
+
+    /// What the engine of the machine in view tells the window.
+    pub(crate) fn tell(window: &mut Workbench, events: Vec<Event>, cx: &mut Context<Workbench>) {
+        let machine = window.machines.current.clone();
+        apply_from(window, &machine, events, cx);
+    }
+
+    /// The event of an engine that says its machine runs `system`.
+    pub(crate) fn runs(system: &str) -> Event {
+        Event::Machine(typed(json!({ "name": "box", "system": system })))
+    }
+
+    /// Draws the window and says whether something drawn carries `selector`.
+    pub(crate) fn draws(
+        cx: &mut gpui::TestAppContext,
+        workbench: &gpui::Entity<Workbench>,
+        selector: &'static str,
+    ) -> bool {
+        draw(cx, workbench).debug_bounds(selector).is_some()
+    }
+
+    /// Draws the window.
+    pub(crate) fn draw<'a>(
+        cx: &'a mut gpui::TestAppContext,
+        workbench: &gpui::Entity<Workbench>,
+    ) -> &'a mut gpui::VisualTestContext {
+        struct Root(gpui::Entity<Workbench>);
+        impl gpui::Render for Root {
+            fn render(
+                &mut self,
+                _: &mut gpui::Window,
+                _: &mut Context<Self>,
+            ) -> impl gpui::IntoElement {
+                self.0.clone()
+            }
+        }
+        let workbench = workbench.clone();
+        let (_, window) = cx.add_window_view(|_, _| Root(workbench));
+        window.run_until_parked();
+        window
+    }
+
+    /// A window that has this computer and a machine reached by `ssh`, which runs Linux, with the
+    /// latter in view when `remote`. The machine in view lists the terminal pane `t`
+    /// (`snapshot`).
+    pub(crate) fn window(cx: &mut gpui::TestAppContext, remote: bool) -> gpui::Entity<Workbench> {
+        use gpui::AppContext;
+        let mut set = replayed();
+        let ssh = add_ssh(&mut set);
+        let workbench = cx.new(|cx| {
+            let mut workbench = Workbench::new(set, cx);
+            // GPUI's test scheduler fails when an engine's own thread wakes a task of the window.
+            workbench.machines.listeners.clear();
+            workbench
+        });
+        let mut told = vec![Event::Connected(snapshot("terminal"))];
+        if remote {
+            told.push(runs("linux"));
+        }
+        let in_view = if remote { ssh } else { MachineId::local() };
+        workbench.update(cx, |this, cx| {
+            switch(this, &in_view, cx);
+            tell(this, told, cx);
+        });
+        workbench
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use soyeht_client::machines::Status;
+
+    fn alone() -> Roster {
+        Roster::new(testing::replayed())
+    }
+
+    #[test]
+    fn a_window_with_no_other_machine_has_this_computer_in_view_and_no_machine_button() {
+        let roster = alone();
+        assert!(!roster.has_remote());
+        assert!(roster.in_view_is_local());
+        assert_eq!(roster.in_view_name(), "This computer");
+        let rows = roster.rows();
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].in_view && rows[0].target.is_none());
+        assert_eq!(rows[0].presence.status(), &Status::Connecting);
+        assert!(roster.engine().is_some() && roster.local_engine().is_some());
+    }
+
+    #[test]
+    fn what_belongs_to_this_computer_goes_to_its_engine_whichever_machine_is_in_view() {
+        let mut roster = alone();
+        roster.current = testing::add_ssh(&mut roster.set);
+        let (in_view, local) = (roster.engine().unwrap(), roster.local_engine().unwrap());
+        assert!(!std::ptr::eq(in_view, local));
+        assert!(!roster.in_view_is_local());
+    }
+}
