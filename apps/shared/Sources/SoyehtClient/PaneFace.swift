@@ -33,7 +33,8 @@ public enum PaneFacePolicy {
 
   /// Whether a screen holds its pane's size: it shows the terminal, sized to this device, and the
   /// app is not in the background.
-  public static func holdsSize(face: PaneFace, choice: TerminalSizeMode, inBackground: Bool) -> Bool {
+  public static func holdsSize(face: PaneFace, choice: TerminalSizeMode, inBackground: Bool) -> Bool
+  {
     face == .terminal && choice == .fitThisScreen && !inBackground
   }
 }
