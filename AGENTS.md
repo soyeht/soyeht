@@ -535,7 +535,7 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   the full tier instead, and the log says why; a change to their unit tests alone
   (`scripts/test_*.py`) does not. A file that another directory reads (an `include_str!`, a
   font) goes in `CROSS_READS` of `gate_plan.py`; a test fails when a read is missing. A CI
-  workflow calls the script and never lists steps of its own (`test_gate_list.py`).
+  workflow calls the script and never lists steps of its own (`test_gate_workflows.py`).
   The hosted check runs the tier in two halves: `--pr-text skip` in the job `merge-gate`, once per push, and
   `--pr-text only` (the three `pr_text_steps`, the only ones that get the `--event-file`) again on every edit of
   the title, body or base, in minutes and without cancelling the gate. The newest `check-all` of the head
