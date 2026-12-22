@@ -685,7 +685,7 @@ and a later request succeeds once Git is installed),
 person's panes need more open files than the limit of the supervisor allows; the pane that could
 not start says so, and a start may pass when another pane closes, ADR 0169),
 `push_unavailable` (`push.register` while the engine cannot send alerts, §2.3; nothing is stored),
-`pairing_code_invalid` (`device.pair.decide` with a missing or wrong `approvalCode` on an engine that offers `pairing-code`, §2.2; nothing is approved, the third wrong code denies the request, and the message says how many tries are left),
+`terminal_only` (`pane.view.say` for a pane whose screen the engine cannot know: the person types in the terminal, contract 28 §5), `pairing_code_invalid` (`device.pair.decide` with a missing or wrong `approvalCode` on an engine that offers `pairing-code`, §2.2; nothing is approved, the third wrong code denies the request, and the message says how many tries are left),
 `adapter_not_acknowledged` (a built-in agent that its package runner downloads unchecked,
 `HarnessInfo.package` with `packageLocked` false, was asked to start without a person's
 acknowledgement of that exact `name@version`: `pane.create` and `pane.harness.switch` carry it as

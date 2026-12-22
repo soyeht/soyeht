@@ -48,6 +48,7 @@ pub enum Error {
     WorkspaceFolderMissing(String),
     PushUnavailable(String),
     PairingCodeInvalid(String),
+    TerminalOnly(String),
     Internal(String),
     SnapshotTooLarge(String),
     Storage(soyeht_store::Error),
@@ -104,6 +105,7 @@ constructor!(task_has_owner, TaskHasOwner);
 constructor!(transition_refused, TransitionRefused);
 constructor!(stale_attempt, StaleAttempt);
 constructor!(stale_reference, StaleReference);
+constructor!(terminal_only, TerminalOnly);
 constructor!(stale_version, StaleVersion);
 constructor!(dependency_cycle, DependencyCycle);
 constructor!(dependency_open, DependencyOpen);
@@ -322,6 +324,7 @@ pub fn kind(error: &Error) -> ErrorKind {
         Error::WorkspaceFolderMissing(_) => ErrorKind::WorkspaceFolderMissing,
         Error::PushUnavailable(_) => ErrorKind::PushUnavailable,
         Error::PairingCodeInvalid(_) => ErrorKind::PairingCodeInvalid,
+        Error::TerminalOnly(_) => ErrorKind::TerminalOnly,
         Error::Internal(_)
         | Error::Protocol(_)
         | Error::WebSocket(_)
@@ -440,6 +443,7 @@ fn message(error: &Error) -> String {
         | Error::WorkspaceFolderMissing(message)
         | Error::PushUnavailable(message)
         | Error::PairingCodeInvalid(message)
+        | Error::TerminalOnly(message)
         | Error::Internal(message)
         | Error::SnapshotTooLarge(message) => message.clone(),
         Error::RateLimited { message, .. } => message.clone(),

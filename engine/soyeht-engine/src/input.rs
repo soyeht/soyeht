@@ -5,14 +5,23 @@ use crate::{
     input_receipts::{Waiting, operation_keys},
     offload::Offload,
     ports::StorePort,
-    supervisor_handle,
+    supervisor_handle::{self, Carried, Supervisor, Turn},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
-use soyeht_protocol::method::PANE_INPUT;
-use soyeht_ptyd::wire::Request;
+use soyeht_protocol::{
+    client_policy::{
+        TERMINAL_INPUT_RETRY_CEILING_MS, TERMINAL_INPUT_RETRY_DELAY_MS, TERMINAL_INPUT_STALL_MS,
+    },
+    method::PANE_INPUT,
+};
+use soyeht_ptyd::wire::{Request, Response};
 use soyeht_store::domain::{FinishedInput, InputIntent};
+use std::time::{Duration, Instant};
 use uuid::Uuid;
+
+/// The most the writes of one message may take in all, well inside the deadline of the request.
+const WRITE_BUDGET: Duration = Duration::from_secs(10);
 
 /// The operation key of the input `key`: the one of its intent when a retry finds it, or a new
 /// intent, recorded together with the outcomes that wait for a write (they are taken out of
@@ -55,32 +64,25 @@ impl Core {
     /// supervisor with no lock, and the receipt is made durable under it (ADR 0117). The
     /// connection answers its next request only after this one, so inputs keep their order.
     pub fn pane_input(&mut self, connection: &str, params: &Value) -> Result<Outcome> {
+        self.pane_input_then(connection, params, |_| {})
+    }
+
+    /// `pane.input`, running `typed` once the terminal took every byte of it.
+    pub(crate) fn pane_input_then(
+        &mut self,
+        connection: &str,
+        params: &Value,
+        typed: impl FnOnce(&mut Core) + Send + 'static,
+    ) -> Result<Outcome> {
         let id = errors::param_str(params, "paneId")?;
-        let saved = self
-            .panes
-            .get(id)
-            .filter(|p| !p.stored.closed)
-            .ok_or_else(|| errors::not_found("Pane not found"))?
-            .stored
-            .clone();
-        crate::moves::refuse_busy(&saved.pane)?;
-        if saved.pane.mode != soyeht_protocol::PaneMode::Terminal {
-            return Err(errors::invalid("Raw input requires a terminal pane"));
-        }
-        crate::pane_size::computer_acted(self, connection, id);
-        let instance = saved
-            .instance_id
-            .ok_or_else(|| errors::pane_busy("Pane is recovering"))?;
-        let supervisor = errors::invariant(
-            saved.supervisor_id,
-            "Terminal process has no adopted supervisor",
-        )?;
+        let (instance, supervisor) = self.input_target(connection, id)?;
         let scope = self.clients[connection].scope.clone();
         let key = errors::param_str(params, "idempotencyKey")?.to_owned();
         let fingerprint = STANDARD.encode(crate::auth::token_hash(
             &json!([PANE_INPUT, params]).to_string(),
         ));
         let bytes = errors::param_str(params, "bytes")?.to_owned();
+        let length = STANDARD.decode(&bytes).map(|raw| raw.len()).ok();
         // A retry of an input whose outcome waits to be recorded is answered with that outcome:
         // the supervisor may have been told to forget the operation before the retry reaches it.
         if let Some(waiting) = self.queued_input_outcome(&scope, &key) {
@@ -137,6 +139,9 @@ impl Core {
                 let bytes = core
                     .settle_input(&used, &carried, sent)?
                     .ok_or_else(|| errors::ptyd_unavailable("Supervisor link was replaced"))?;
+                if length == Some(bytes) {
+                    typed(core);
+                }
                 let result = json!({"acceptedBytes":bytes});
                 // Once the engine receipt is durable, retries are answered by SQLite and the
                 // supervisor is told to forget the operation: both follow the next write of
@@ -154,6 +159,195 @@ impl Core {
                 Ok(Outcome::Reply(result))
             },
         )))
+    }
+
+    /// The process an input to the pane `id` goes to, and its supervisor: an open terminal pane
+    /// that no move holds. Typing ends the size another device holds of the pane.
+    fn input_target(&mut self, connection: &str, id: &str) -> Result<(String, String)> {
+        let saved = self
+            .panes
+            .get(id)
+            .filter(|p| !p.stored.closed)
+            .ok_or_else(|| errors::not_found("Pane not found"))?
+            .stored
+            .clone();
+        crate::moves::refuse_busy(&saved.pane)?;
+        if saved.pane.mode != soyeht_protocol::PaneMode::Terminal {
+            return Err(errors::invalid("Raw input requires a terminal pane"));
+        }
+        crate::pane_size::computer_acted(self, connection, id);
+        let instance = saved
+            .instance_id
+            .ok_or_else(|| errors::pane_busy("Pane is recovering"))?;
+        let supervisor = errors::invariant(
+            saved.supervisor_id,
+            "Terminal process has no adopted supervisor",
+        )?;
+        Ok((instance, supervisor))
+    }
+
+    /// What a retry of the message `key` is answered with: the outcome of the first one, or that
+    /// it is not known. A message is never typed a second time, so one whose outcome is not known
+    /// (it is being typed, or the engine ended while it was) is left to the person, who sees in the
+    /// view whether it arrived.
+    pub(crate) fn typed_before(
+        &self,
+        connection: &str,
+        key: &str,
+        fingerprint: &str,
+    ) -> Result<Option<Value>> {
+        let scope = &self.clients[connection].scope;
+        let reused = || errors::idempotency_conflict("Input key reused with different content");
+        if let Some(waiting) = self.queued_input_outcome(scope, key) {
+            return (waiting.fingerprint == fingerprint)
+                .then(|| Some(waiting.result.clone()))
+                .ok_or_else(reused);
+        }
+        match self
+            .store
+            .input_intent(scope, key)
+            .map_err(errors::storage)?
+        {
+            None => Ok(None),
+            Some(prior) if prior.fingerprint != fingerprint => Err(reused()),
+            Some(_) => Err(errors::resync_required(
+                "The outcome of this message is unknown; it will not be typed again",
+            )),
+        }
+    }
+
+    /// Types the whole of `message` into the pane, for a request the caller has checked under
+    /// this same hold of the lock, with its key and fingerprint. The terminal takes a long
+    /// message in several writes, so the engine writes until it has all of it or the terminal
+    /// takes nothing for a while, and no other input of the pane goes between them.
+    pub(crate) fn type_whole(
+        &mut self,
+        connection: &str,
+        pane_id: &str,
+        message: Vec<u8>,
+        key: String,
+        fingerprint: String,
+    ) -> Result<Outcome> {
+        let (instance, supervisor) = self.input_target(connection, pane_id)?;
+        let scope = self.clients[connection].scope.clone();
+        let actor = self.actor_json(connection)?;
+        // Before the intent: with no supervisor nothing is sent, and the key may be tried again.
+        let link = self.supervisor()?;
+        let (operation_key, recorded) = resolve_intent(
+            &mut self.store,
+            &mut self.input_receipts,
+            (&scope, &key),
+            InputIntent {
+                fingerprint: fingerprint.clone(),
+                operation_key: Uuid::new_v4().to_string(),
+                supervisor_id: supervisor,
+                instance_id: instance.clone(),
+            },
+        )?;
+        self.confirm_inputs(recorded);
+        crate::rendered_view::input_sent(self, pane_id, &STANDARD.encode(&message));
+        let used = link.clone();
+        let carried = self.take_later_for(&instance);
+        let turn = self.turn(&[&instance]);
+        let length = message.len();
+        let write = Write {
+            instance_id: instance,
+            message,
+            operation_key: operation_key.clone(),
+            fingerprint: fingerprint.clone(),
+        };
+        Ok(Outcome::Offload(Offload::new(
+            "Supervisor input timed out",
+            supervisor_handle::DEADLINE,
+            {
+                let carried = carried.clone();
+                move || Ok(write.send(&link, &turn, &carried))
+            },
+            move |core, sent| {
+                core.requeue_later(&carried);
+                let bytes = core
+                    .settle_input(&used, &carried, sent?)?
+                    .ok_or_else(|| errors::ptyd_unavailable("Supervisor link was replaced"))?;
+                let result = json!({"acceptedBytes":bytes,"complete":bytes == length});
+                core.queue_input_receipt(
+                    FinishedInput {
+                        scope,
+                        key,
+                        fingerprint,
+                        result: result.clone(),
+                        actor,
+                    },
+                    operation_key,
+                );
+                Ok(Outcome::Reply(result))
+            },
+        )))
+    }
+}
+
+/// A message on its way to a process, off the Core lock.
+struct Write {
+    instance_id: String,
+    message: Vec<u8>,
+    operation_key: String,
+    fingerprint: String,
+}
+
+impl Write {
+    fn request(&self, operation_key: String, from: usize) -> Request {
+        Request::Input {
+            instance_id: self.instance_id.clone(),
+            bytes: STANDARD.encode(&self.message[from..]),
+            operation_key,
+            fingerprint: self.fingerprint.clone(),
+        }
+    }
+
+    /// Writes the message, again and again from where the terminal stopped, with the waits of a
+    /// client's own retries (x-clientPolicy `terminal`), and gives what it took in all as the
+    /// receipt of one input. The writes after the first are operations of their own, which are
+    /// confirmed at once: a message is never replayed.
+    fn send(
+        &self,
+        link: &Supervisor,
+        turn: &Turn,
+        carried: &Carried,
+    ) -> Option<(Result<()>, Result<Response>)> {
+        let started = Instant::now();
+        let first = self.request(self.operation_key.clone(), 0);
+        let (earlier, mut receipt) = link.send_input(turn, carried, first)?;
+        let mut taken = 0;
+        let mut writes = 0;
+        let mut waited = 0;
+        let mut wait = TERMINAL_INPUT_RETRY_DELAY_MS;
+        loop {
+            let Ok(Response::Accepted { bytes }) = receipt else {
+                return Some((earlier, receipt));
+            };
+            taken += bytes;
+            if bytes > 0 {
+                waited = 0;
+                wait = TERMINAL_INPUT_RETRY_DELAY_MS;
+            }
+            let stalled = bytes == 0 && waited >= TERMINAL_INPUT_STALL_MS;
+            if taken >= self.message.len() || stalled || started.elapsed() > WRITE_BUDGET {
+                return Some((earlier, Ok(Response::Accepted { bytes: taken })));
+            }
+            if bytes == 0 {
+                std::thread::sleep(Duration::from_millis(wait));
+                waited += wait;
+                wait = (wait * 2).min(TERMINAL_INPUT_RETRY_CEILING_MS);
+            }
+            writes += 1;
+            let operation_key = format!("{}.{writes}", self.operation_key);
+            receipt = link.call(self.request(operation_key.clone(), taken));
+            if receipt.is_ok() {
+                errors::log_if_failed(
+                    "engine.view_say_confirm_failed",
+                    link.call(Request::ConfirmInput { operation_key }).map(drop),
+                );
+            }
+        }
     }
 }
 

@@ -2,7 +2,8 @@
 
 Status: v1, the engine's part (binding, reader, wire). Decision: ADR 0194. Systems: macOS, Windows,
 Linux. The wire is in `contracts/protocol.json`: the method `pane.view.read`, the event
-`pane.view.changed`, the methods `pane.view.bind`, `pane.view.ask` and `pane.view.answer`, the
+`pane.view.changed`, the methods `pane.view.bind`, `pane.view.ask`, `pane.view.answer` and
+`pane.view.say`, the
 types `RenderedItem`, `PaneViewPage`, `RenderedViewState` and the limits `renderedView*`. The reader is
 `engine/soyeht-transcript`, and the engine's part is `engine/soyeht-engine/src/rendered_view`. The shared
 Swift client's part (the state below the views) is section 10. No view draws it yet; the phone's screen is
@@ -164,23 +165,68 @@ a `tool_call` that stays `in_progress`, whether or not a question about it is sh
 
 ## 5. How the phone's input returns
 
-The terminal is the one place input goes, so a harness sees the same bytes whoever typed them. A
-client sends them with `pane.input`, as it does for the raw terminal.
+The terminal is the one place input goes, so a harness sees the same bytes whoever typed them.
 
 - **A message.** Bracketed paste around the text, then Enter: `ESC [ 2 0 0 ~`, the text,
-  `ESC [ 2 0 1 ~`, then `CR`. The paste keeps a newline inside the text from sending it early.
+  `ESC [ 2 0 1 ~`, then `CR`. The paste keeps a newline inside the text from sending it early. A
+  client sends the text with `pane.view.say` and **the engine types it** (below).
 - **An answer to a question** (`permission_request`): `pane.view.answer` (section 7). The
   `optionId` of the option the person chose is the text typed into the pane: the hotkey the
   harness's own dialog names or a digit of its list, with no terminator (the keys of both dialogs
   that have answers take effect as they are typed, see ADR 0194). The client sends `optionId` and
   nothing else it made up, and it does not send it with `pane.input`, which would not know whether
   the question is still the one shown.
-- **Stop.** `ESC` (the harness's own interrupt).
-- The input is recorded and not repeated blindly like every typed input (ADR 0117). The sequences
-  and the terminator per harness are added to `x-clientPolicy` with the first client that sends
-  them, so no client types an escape sequence by hand.
+- **Stop.** `ESC` (the harness's own interrupt), with `pane.input`.
+- The sequences are `renderedInput` of `x-clientPolicy` (`pasteStart`, `pasteEnd`, `submit`,
+  `interrupt`), so no client types an escape sequence by hand; the same ones serve the harnesses
+  that have a view. What a message becomes is one rule with its cases in
+  `contracts/vectors/rendered-input.json`: CRLF and CR become LF, every control character (C0, DEL,
+  C1) but LF and tab is left out, so no text ends the paste or presses a key, and the blanks at both
+  ends go.
 - What the phone sends while the harness is busy is held by the harness's own input line, as it is
   for a person at the computer.
+
+### `pane.view.say`
+
+A harness's dialog takes the Enter of a message as the choice of the option it highlights: a folder
+trusted, a tool allowed. A client can only check what it last read, and its input is retried after
+a lost connection, so the check is the engine's, made under the same hold of the Core lock that
+takes the input's place in the order of the pane. `pane.view.say {paneId, epoch, afterSeq, text,
+idempotencyKey}` types the message or refuses and types nothing. `epoch` and `afterSeq` are the
+cursor of the view the person was looking at. Only the person's own client and a paired device may
+call it. An engine that has it offers the capability `view-say`; against one that does not, a client
+types no message from this view and says to type in the terminal.
+
+| Refused with | When | What a client does |
+| --- | --- | --- |
+| `terminal_only` | `reportsQuestions` or `started` of the page is false, or a question ended with no word from the harness (below) | says "Type in the terminal" |
+| `stale_reference` | the process of the pane ended; a question is held; `epoch` is not the view's, the view started again since `afterSeq` or is not `live`; or a question appeared or changed after `afterSeq` | reads the view and shows it; the message stays in its field |
+| `invalid_params` | nothing is left of the text, or what would be typed is longer than one input piece (`terminalInputChunkBytes`) | says so |
+| `resync_required` | the outcome of this key is not known (it is being typed, or the engine ended while it was) | reads the view, which says whether it arrived; never sends it again by itself |
+
+- **`reportsQuestions`** (of the page): Soyeht started the harness in the pane, so with its hooks,
+  and the engine knows its dialog (section 7). A harness a person started and wired by hand may tell
+  its session and no dialog.
+- **`started`** (of the page): the harness's hook said its session (`pane.view.bind`, its
+  session-start hook), so it is past the screens that ask to trust the folder or to sign in, which
+  no hook reports. The engine keeps this in memory: after it restarts, the next turn that ends or
+  prompt that is sent says it again. A harness that runs its start hook with its first prompt
+  (Codex) is typed for from the second message on.
+- **A question that ended with no word from the harness.** Any input ends the item of the question
+  held (section 7), and input may only move the highlight and leave the dialog there. So a message
+  is typed only once every question asked is known to be over: its hook said so (the tool ran, the
+  turn ended, a prompt was sent) or the phone answered it. A person who refuses a tool at the
+  computer leaves no such word until their next prompt, and the phone says "Type in the terminal"
+  until then.
+- **Once.** A repeat of the key is answered with the first outcome and types nothing, whatever
+  cursor it carries. The result is `{acceptedBytes, complete}`. The terminal takes a long message
+  in several writes, which the engine makes itself with no other input of the pane between them; a
+  terminal that takes nothing for `terminalInputStallMs` is given up on (`complete` false: with
+  `acceptedBytes` 0 nothing was typed and a new key may ask again).
+- **What it cannot see.** The engine does not see the screen. A dialog is refused from the moment
+  its hook reaches the engine, not from the moment it is drawn. A screen no hook reports (a menu
+  the person opened at the computer, a harness's own notice about its usage) is typed into, as it
+  is by a person.
 
 ## 6. The size of the terminal
 
@@ -273,6 +319,8 @@ a `permission_request` item, and the phone answers it.
   too, whatever its key, the very key of the answer included (the client reads the view, which
   already says it is answered): the key of the answer is kept per question, so it is not a key of
   `pane.input` and is not found as one.
+- **A message after a question.** `pane.view.say` is refused while a question is held, and after
+  one ended by input alone until the harness says it is over (section 5).
 - **What the engine does not know.** It does not see the screen, so it cannot tell that a dialog
   was dismissed in a way that sends no input and no hook. The checks above are all it has, and
   they fail toward typing nothing. A process of the pane that is not the harness holds the same
@@ -315,6 +363,10 @@ a `permission_request` item, and the phone answers it.
   the keys of an answer are bounded and never cut, and the real `soyeht` command from a harness's
   own hook line does it through a running engine (`tests/runtime/rendered_view_questions.rs`,
   `terminal_launch.rs`).
+- The message: typed whole and once per key into a terminal that takes it in pieces, refused with
+  nothing typed for each row of the table of section 5, and its cases shared with the clients
+  (`rendered_view/tests/say.rs`, `tests/runtime/rendered_view_say.rs`,
+  `contracts/vectors/rendered-input.json`).
 
 ## 10. What a client keeps
 

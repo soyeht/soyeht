@@ -80,6 +80,20 @@ impl View {
         self.held.iter().any(|held| held.item.local_id == local_id)
     }
 
+    /// Whether the view holds a question that waits, or one that appeared or changed above
+    /// `after`: a client that holds the items up to `after` has not seen it as it is.
+    pub fn asked_since(&self, after: u64) -> bool {
+        self.held.iter().any(|held| {
+            held.item.kind == RenderedItemKind::PermissionRequest
+                && (held.seq > after
+                    || held
+                        .item
+                        .tool
+                        .as_ref()
+                        .is_some_and(|tool| tool.status == ToolStatus::Pending))
+        })
+    }
+
     /// The newest `seq`: 0 for a view that holds nothing yet.
     pub fn last_seq(&self) -> u64 {
         self.next_seq

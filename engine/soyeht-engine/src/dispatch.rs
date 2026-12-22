@@ -439,10 +439,9 @@ impl Core {
             method::PANE_EXPERIMENT_EXPORT => self.export_experiment(connection, params)?,
             method::PANE_EXPERIMENT_HOOK => return self.pane_experiment_hook(connection, params),
             method::PANE_INPUT => return self.pane_input(connection, params),
-            method::PANE_VIEW_READ => return rendered_view::read(self, params),
-            method::PANE_VIEW_BIND => rendered_view::bind(self, connection, params)?,
-            method::PANE_VIEW_ASK => rendered_view::ask(self, connection, params)?,
-            method::PANE_VIEW_ANSWER => return rendered_view::answer(self, connection, params),
+            m if rendered_view::handles(m) => {
+                return rendered_view::request(self, connection, m, params);
+            }
             method::PANE_HARNESS_SWITCH => self.agent_harness_switch(connection, params)?,
             method::PANE_ROLE_SET => self.pane_role_set(connection, params)?,
             method::PANE_AUTH_START | method::PANE_AUTH_CANCEL | method::PANE_AUTH_LOGOUT => {
@@ -714,6 +713,7 @@ impl Core {
             EngineCapability::WorkspaceTasks,
             EngineCapability::SubscriptionUsage,
             EngineCapability::Avatars,
+            EngineCapability::ViewSay,
         ];
         if self.push.enabled() {
             offered.push(EngineCapability::Push);

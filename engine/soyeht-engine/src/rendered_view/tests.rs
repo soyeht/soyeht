@@ -14,6 +14,7 @@ use std::{
 };
 
 mod prompt;
+mod say;
 
 const SESSION: &str = "0190aaaa-bbbb-cccc-dddd-eeeeffff0001";
 

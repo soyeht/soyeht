@@ -87,6 +87,7 @@ SCALAR_GROUPS = (
     "timeouts",
     WEB_READ,
     "terminal",
+    "renderedInput",
     CAPS,
     PAGE_SIZES,
     "texts",
@@ -117,6 +118,11 @@ def variant(value):
 
 def pascal(value):
     return "".join(part[:1].upper() + part[1:] for part in value.split("_"))
+
+
+def literal(text):
+    """`text` as a Rust or Swift string literal: a control character is `\\u{001b}` in both."""
+    return re.sub(r"(?<!\\)\\u([0-9a-f]{4})", r"\\u{\1}", json.dumps(text, ensure_ascii=False))
 
 
 def resolved(policy, schema):
@@ -284,7 +290,7 @@ def constants(policy):
 
 def rust_constant(name, value):
     if isinstance(value, str):
-        return f"pub const {snake(name).upper()}: &str = {json.dumps(value, ensure_ascii=False)};"
+        return f"pub const {snake(name).upper()}: &str = {literal(value)};"
     if isinstance(value, float):
         return f"pub const {snake(name).upper()}: f64 = {value!r};"
     kind = (
@@ -494,7 +500,7 @@ def render_pane_states_rust(states):
 
 def swift_constant(name, value):
     if isinstance(value, str):
-        return f"    public static let {name} = {json.dumps(value, ensure_ascii=False)}"
+        return f"    public static let {name} = {literal(value)}"
     if isinstance(value, float):
         return f"    public static let {name}: Double = {value!r}"
     if name.startswith(PAGE_SIZES):

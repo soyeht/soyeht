@@ -158,6 +158,8 @@ fn set(core: &mut Core, bound: Bound) -> Result<()> {
         .bound
         .get(&pane_id)
         .is_none_or(|held| !held.same(&bound));
+    super::say::session_started(core, &bound.terminal, changed);
+    let service = core.rendered_views_mut();
     if changed {
         service.bound.insert(pane_id.clone(), bound);
         // What was read for the old session is not this pane's any more; a client that reads

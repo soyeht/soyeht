@@ -18,7 +18,7 @@
 //! tell a question that is not there; the answers it could type are the ones listed for the
 //! harness's own dialog, into the pane it already runs in.
 
-use super::{Entry, tell};
+use super::{Entry, say, tell};
 use crate::{
     core::Core,
     dispatch::Outcome,
@@ -76,9 +76,13 @@ pub(crate) fn ask(core: &mut Core, connection: &str, params: &Value) -> Result<V
         return Err(errors::invalid("The pane does not run this harness"));
     }
     match told.event {
-        PaneViewAskEvent::Settled => settle_told(core, &pane_id, &told)?,
+        PaneViewAskEvent::Settled => {
+            say::settled(core, &terminal, &told);
+            settle_told(core, &pane_id, &told)?;
+        }
         PaneViewAskEvent::Asked => {
             let prompt = new_prompt(core, harness, terminal, &told);
+            say::asked(core, &prompt.terminal, &prompt.tool, &prompt.summary);
             // A question that is asked while another is held replaces it.
             settle(core, &pane_id)?;
             core.rendered_views_mut()
@@ -273,6 +277,7 @@ pub(crate) fn answer(core: &mut Core, connection: &str, params: &Value) -> Resul
     {
         return Err(errors::invalid("The question has no such answer"));
     }
+    let (tool, summary) = (prompt.tool.clone(), prompt.summary.clone());
     // The input settles the question as it is recorded (`input_sent`), and a refusal of it leaves
     // the question held.
     // The key is the answer's own, for this question: it is not a key of `pane.input` (the input
@@ -284,5 +289,8 @@ pub(crate) fn answer(core: &mut Core, connection: &str, params: &Value) -> Resul
         bytes: STANDARD.encode(chosen.option_id.as_bytes()),
         idempotency_key: format!("view-answer:{}:{}", chosen.item_id, chosen.idempotency_key),
     };
-    core.pane_input(connection, &model::to_value(&input)?)
+    let pane_id = input.pane_id.clone();
+    core.pane_input_then(connection, &model::to_value(&input)?, move |core| {
+        say::answered(core, &pane_id, &tool, &summary);
+    })
 }

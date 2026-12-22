@@ -135,6 +135,8 @@ pub(super) fn roundtrip(name: &str, value: &Value) -> Result<Value, Mismatch> {
         "PaneViewAskParams" => decode_encode::<PaneViewAskParams>(name, value),
         "PaneViewAskResult" => decode_encode::<PaneViewAskResult>(name, value),
         "PaneViewAnswerParams" => decode_encode::<PaneViewAnswerParams>(name, value),
+        "PaneViewSayParams" => decode_encode::<PaneViewSayParams>(name, value),
+        "PaneViewSayResult" => decode_encode::<PaneViewSayResult>(name, value),
         "PaneViewPage" => decode_encode::<PaneViewPage>(name, value),
         "PaneViewChangedEvent" => decode_encode::<PaneViewChangedEvent>(name, value),
         "AuthChallengeEvent" => decode_encode::<AuthChallengeEvent>(name, value),

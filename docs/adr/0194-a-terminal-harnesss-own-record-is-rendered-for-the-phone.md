@@ -63,9 +63,28 @@ when it is due, and from the tick while a client reads. A record no one reads is
 reader is bounded in bytes, line length, items and text, and tolerant: an unknown record is counted
 (`ignoredRecords`), never an error.
 
-**Input goes to the terminal.** The phone sends `pane.input` bytes: a bracketed paste and Enter for a
-message, the option's own keys for an answer, `ESC` to stop. The terminal is the one input, so a
-harness cannot tell who typed.
+**Input goes to the terminal.** A message is a bracketed paste and Enter, an answer is the
+option's own keys, `ESC` stops. The terminal is the one input, so a harness cannot tell who typed.
+
+**The engine types the message, not the phone** (`pane.view.say`, contract 28, section 5). Typed
+with `pane.input`, a message could reach a dialog that appeared after the phone's last read (or
+while its input waited out a reconnect), and its Enter would choose the highlighted option: trust a
+folder, allow a tool. The engine checks and takes the input's turn under one hold of the Core lock,
+and fails toward typing nothing:
+
+- it types only for a harness Soyeht started with its hooks and whose dialog is in the harness
+  table (`reportsQuestions`), and only once its hook told the session (`started`): the trust and
+  sign-in screens come before that and no hook reports them;
+- it types only when every question asked is known to be over. That a question's item ended is not
+  enough, because any key ends the item and an arrow leaves the dialog there;
+- it types at most once per key. A message is never replayed: one whose outcome is not known is
+  answered `resync_required` and left to the person, because typing it again could be typing it
+  into what is on the screen now.
+
+The alternative, a condition on `pane.input` (refuse when the view's `seq` moved), was rejected:
+the raw terminal's input must not depend on the rendered view, the client would have to build the
+paste, and a long message is taken by the terminal in several writes, whose rest the client would
+send with no condition.
 
 **The phone never resizes the computer by default, and never shows a shrunken grid.** The rendered
 view has no size. When the phone is in terminal mode the pane is sized to the phone at a readable

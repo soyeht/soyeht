@@ -7,7 +7,7 @@ use super::terminal_sender::{create_terminal, pane_binding, soyeht_command, stde
 use super::*;
 
 /// Runs `soyeht __session-hook registry.claude-acp` with `payload` on its standard input.
-fn hook(rig: &Rig, binding: &str, payload: &Value) -> Value {
+pub(super) fn hook(rig: &Rig, binding: &str, payload: &Value) -> Value {
     let input = rig.path.join("hook-payload.json");
     fs::write(&input, payload.to_string()).unwrap();
     let output = soyeht_command(
@@ -22,7 +22,7 @@ fn hook(rig: &Rig, binding: &str, payload: &Value) -> Value {
     serde_json::from_slice(&output.stdout).unwrap()
 }
 
-fn permission_request(tool: &str, input: Value) -> Value {
+pub(super) fn permission_request(tool: &str, input: Value) -> Value {
     json!({"hook_event_name": "PermissionRequest", "session_id": SESSION,
         "tool_name": tool, "tool_input": input})
 }
@@ -38,7 +38,7 @@ pub(super) fn question_of(client: &mut Client, pane: &str) -> Option<Value> {
 
 /// A terminal pane in a fresh workspace whose harness has told its session (the `SessionStart` hook
 /// the program runs), with the pane's binding: what every question below starts from.
-fn bound_pane(rig: &Rig, client: &mut Client) -> (String, String) {
+pub(super) fn bound_pane(rig: &Rig, client: &mut Client) -> (String, String) {
     let workspace = create_workspace(client, "Ask", &rig.path, "ask-workspace");
     let pane = create_terminal(client, &workspace, "ask-pane");
     let binding = pane_binding(rig, client, &pane, "binding.txt");

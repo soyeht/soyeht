@@ -132,6 +132,8 @@ func roundtrip(_ name: String, _ data: Data) throws -> Data {
         case "PaneViewAskParams": return try codec(SoyehtProtocol.PaneViewAskParams.self, data)
         case "PaneViewAskResult": return try codec(SoyehtProtocol.PaneViewAskResult.self, data)
         case "PaneViewAnswerParams": return try codec(SoyehtProtocol.PaneViewAnswerParams.self, data)
+        case "PaneViewSayParams": return try codec(SoyehtProtocol.PaneViewSayParams.self, data)
+        case "PaneViewSayResult": return try codec(SoyehtProtocol.PaneViewSayResult.self, data)
         case "PaneViewPage": return try codec(SoyehtProtocol.PaneViewPage.self, data)
         case "PaneViewChangedEvent": return try codec(SoyehtProtocol.PaneViewChangedEvent.self, data)
         case "AuthChallengeEvent": return try codec(SoyehtProtocol.AuthChallengeEvent.self, data)

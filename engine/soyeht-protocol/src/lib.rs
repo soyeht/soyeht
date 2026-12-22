@@ -21,6 +21,7 @@ pub mod ndjson;
 pub mod pairing_link;
 pub mod profile;
 pub mod readiness;
+pub mod rendered_input;
 pub mod service_report;
 pub mod setting;
 pub mod shared_text;

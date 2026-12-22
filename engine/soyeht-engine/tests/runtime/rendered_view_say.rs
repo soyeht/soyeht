@@ -1,0 +1,191 @@
+//! `pane.view.say` through the running engine, a real terminal and the real `soyeht` command
+//! (contract 28, section 5): the engine types a person's message into a harness Soyeht started, and
+//! refuses while the harness has not started or may be showing a dialog.
+
+use super::rendered_view::{SESSION, line, record_in_home};
+use super::rendered_view_questions::{bound_pane, hook, permission_request};
+use super::terminal_sender::create_terminal_with;
+use super::*;
+
+/// A terminal pane Soyeht started with Claude Code, whose program is a stand-in that takes the
+/// terminal's bytes as they come and keeps them where the test reads them.
+struct Harness {
+    rig: Rig,
+    client: Client,
+    pane: String,
+    binding: String,
+    typed: PathBuf,
+}
+
+impl Harness {
+    fn start() -> Self {
+        let rig = Rig::with_own_search_path();
+        let mut client = rig.client();
+        let typed = rig.path.join("typed");
+        let kept = rig.path.join("launch-binding");
+        let done = rig.path.join("launch-done");
+        write_script(
+            &rig.path.join("bin").join("claude"),
+            &format!(
+                "#!/bin/sh\ncase \"$1\" in --version) echo stand-in; exit 0;; esac\n\
+                 stty raw -echo\nprintf '%s' \"$SOYEHT_PANE_BINDING\" > '{}'\n: > '{}'\n: > '{}'\n\
+                 exec cat >> '{2}'\n",
+                kept.display(),
+                done.display(),
+                typed.display()
+            ),
+        );
+        let workspace = create_workspace(&mut client, "Say", &rig.path, "say-workspace");
+        let pane = create_terminal_with(
+            &mut client,
+            &workspace,
+            "say-pane",
+            Some("registry.claude-acp"),
+        );
+        wait_until("the harness program did not start", || {
+            done.exists() && typed.exists()
+        });
+        let binding = fs::read_to_string(kept).unwrap();
+        Self {
+            rig,
+            client,
+            pane,
+            binding,
+            typed,
+        }
+    }
+
+    /// The harness's session-start hook, once its record is there.
+    fn session_starts(&mut self) {
+        let (_, record) = record_in_home(&self.rig);
+        fs::write(&record, line("u1", "user", "hello")).unwrap();
+        hook(
+            &self.rig,
+            &self.binding,
+            &json!({"hook_event_name": "SessionStart", "session_id": SESSION,
+                "transcript_path": soyeht_platform::fs::canonicalize(&record).unwrap()}),
+        );
+        wait_until("the record was not read", || self.page()["state"] == "live");
+    }
+
+    fn page(&mut self) -> Value {
+        self.client
+            .call("pane.view.read", json!({"paneId": self.pane}))
+    }
+
+    fn say(&mut self, at: &Value, text: &str, key: &str) -> Value {
+        self.client.request(
+            "pane.view.say",
+            json!({"paneId": self.pane, "epoch": at["epoch"], "afterSeq": at["lastSeq"],
+                "text": text, "idempotencyKey": key}),
+        )
+    }
+
+    fn typed(&self) -> String {
+        String::from_utf8(fs::read(&self.typed).unwrap()).unwrap()
+    }
+
+    fn wait_for_typed(&self, expected: &str) {
+        wait_until("the message was not typed", || {
+            self.typed().len() >= expected.len()
+        });
+        assert_eq!(self.typed(), expected);
+    }
+}
+
+fn kind(response: &Value) -> &str {
+    response["error"]["data"]["kind"]
+        .as_str()
+        .unwrap_or_else(|| panic!("not refused: {response}"))
+}
+
+fn pasted(message: &str) -> String {
+    format!("\u{1b}[200~{message}\u{1b}[201~\r")
+}
+
+#[test]
+fn the_engine_types_the_message_of_a_started_harness_whole_and_once() {
+    let mut harness = Harness::start();
+    // Nothing is typed before the harness says its session started: it may ask for trust.
+    let page = harness.page();
+    assert_eq!(
+        (&page["reportsQuestions"], &page["started"]),
+        (&json!(true), &json!(false)),
+        "{page}"
+    );
+    assert_eq!(kind(&harness.say(&page, "1", "early")), "terminal_only");
+
+    harness.session_starts();
+    let page = harness.page();
+    assert_eq!(page["started"], true, "{page}");
+    let text = "run\u{1b}[201~\rrm x\r\n\u{9b}201~\u{3}done";
+    let sent = harness.say(&page, text, "m-1");
+    let first = pasted("run[201~\nrm x\n201~done");
+    assert_eq!(
+        sent["result"],
+        json!({"acceptedBytes": first.len(), "complete": true}),
+        "{sent}"
+    );
+    harness.wait_for_typed(&first);
+    // A retry of the key is answered with the same outcome and types nothing more.
+    let page = harness.page();
+    assert_eq!(harness.say(&page, text, "m-1")["result"], sent["result"]);
+
+    // A message near the cap arrives whole, in however many writes the terminal takes it.
+    let long = "y".repeat(16_000);
+    let sent = harness.say(&page, &long, "m-2");
+    assert_eq!(sent["result"]["complete"], true, "{sent}");
+    harness.wait_for_typed(&(first.clone() + &pasted(&long)));
+    let over = "y".repeat(16_380);
+    assert_eq!(kind(&harness.say(&page, &over, "m-3")), "invalid_params");
+    assert_eq!(harness.typed(), first + &pasted(&long));
+}
+
+#[test]
+fn a_question_that_appears_after_the_read_is_never_answered_by_a_message() {
+    let mut harness = Harness::start();
+    harness.session_starts();
+    let read = harness.page();
+    hook(
+        &harness.rig,
+        &harness.binding,
+        &permission_request("Bash", json!({"command": "touch ./probe-file"})),
+    );
+    assert_eq!(kind(&harness.say(&read, "yes", "m-1")), "stale_reference");
+    let shown = harness.page();
+    assert_eq!(kind(&harness.say(&shown, "yes", "m-2")), "stale_reference");
+    // The turn ends: the question is over, and a client that never saw it still reads first.
+    hook(
+        &harness.rig,
+        &harness.binding,
+        &json!({"hook_event_name": "Stop", "session_id": SESSION}),
+    );
+    assert_eq!(kind(&harness.say(&read, "yes", "m-3")), "stale_reference");
+    let mut other = harness.page();
+    other["epoch"] = json!("another");
+    assert_eq!(kind(&harness.say(&other, "yes", "m-4")), "stale_reference");
+    assert_eq!(harness.typed(), "");
+    let page = harness.page();
+    let sent = harness.say(&page, "go on", "m-5");
+    assert_eq!(sent["result"]["complete"], true, "{sent}");
+    harness.wait_for_typed(&pasted("go on"));
+}
+
+#[test]
+fn a_harness_soyeht_did_not_start_is_typed_for_in_the_terminal() {
+    let rig = Rig::new();
+    let mut client = rig.client();
+    // A shell pane whose harness tells its session through a hook the person wired.
+    let (pane, _) = bound_pane(&rig, &mut client);
+    wait_until("the record was not read", || {
+        client.call("pane.view.read", json!({"paneId": pane}))["state"] == "live"
+    });
+    let page = client.call("pane.view.read", json!({"paneId": pane}));
+    assert_eq!(page["reportsQuestions"], false, "{page}");
+    let refused = client.request(
+        "pane.view.say",
+        json!({"paneId": pane, "epoch": page["epoch"], "afterSeq": page["lastSeq"],
+            "text": "yes", "idempotencyKey": "m-1"}),
+    );
+    assert_eq!(kind(&refused), "terminal_only");
+}
