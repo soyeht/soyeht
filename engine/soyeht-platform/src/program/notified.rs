@@ -17,8 +17,10 @@ use std::{
     time::Duration,
 };
 
-/// Room for a few events; only that something happened is read from them.
-const EVENTS_BYTES: usize = 4096;
+/// Room for one event with the longest name a file can have, which is what a read needs. Only that
+/// something happened is taken from it.
+const EVENTS_BYTES: usize =
+    std::mem::size_of::<libc::inotify_event>() + libc::NAME_MAX as usize + 1;
 
 /// Starts a thread that runs `action` once `path` has been missing `misses` looks in a row,
 /// `poll` apart, after the kernel reported a change to it. Without inotify (a system out of

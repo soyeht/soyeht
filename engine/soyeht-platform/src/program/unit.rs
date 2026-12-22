@@ -60,10 +60,14 @@ fn forget(units: &Path, folder: &Path) {
             continue;
         }
         // A unit that cannot be read names no program, and stays.
-        let Some(program) = fs::read_to_string(entry.path())
-            .ok()
-            .and_then(|text| program_of(&text))
-        else {
+        let program = match fs::read_to_string(entry.path()) {
+            Ok(text) => program_of(&text),
+            Err(error) => {
+                crate::log::failure("program.unit_unreadable", &error);
+                continue;
+            }
+        };
+        let Some(program) = program else {
             continue;
         };
         let program = Path::new(&program);
@@ -134,17 +138,17 @@ mod tests {
         fs::write(kept.join("soyeht-engine"), "another build").unwrap();
         unit(
             &units,
-            "soyeht-next-engine.service",
+            "soyeht-next-one.service",
             &removed.join("soyeht-engine"),
         );
         unit(
             &units,
-            "soyeht-next-ptyd.service",
+            "soyeht-next-two.service",
             &removed.join("soyeht-ptyd"),
         );
         unit(
             &units,
-            "soyeht-next-dev-engine.service",
+            "soyeht-next-three.service",
             &kept.join("soyeht-engine"),
         );
         unit(&units, "other.service", &removed.join("soyeht-engine"));
@@ -161,17 +165,17 @@ mod tests {
             [
                 "default.target.wants",
                 "other.service",
-                "soyeht-next-dev-engine.service",
-                "soyeht-next-ptyd.service",
+                "soyeht-next-three.service",
+                "soyeht-next-two.service",
             ]
         );
-        let link = units.join("default.target.wants/soyeht-next-engine.service");
+        let link = units.join("default.target.wants/soyeht-next-one.service");
         assert!(!link.exists());
 
         // The supervisor's program goes too: its unit follows.
         fs::remove_dir_all(&removed).unwrap();
         forget(&units, &removed);
-        assert!(!units.join("soyeht-next-ptyd.service").exists());
+        assert!(!units.join("soyeht-next-two.service").exists());
         // A folder that never held a unit is not an error.
         forget(&root.join("none"), &removed);
         fs::remove_dir_all(&root).unwrap();
