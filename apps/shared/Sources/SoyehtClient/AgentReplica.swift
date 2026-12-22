@@ -359,15 +359,7 @@ extension EngineClient {
       refreshAgent(event.paneId, replacing: true)
       refreshHarnesses()
     case .paneSessionReset:
-      let event = try params.decoded(PaneSessionResetEvent.self)
-      // What streamed before the reset is written first, so it is dropped with the rest.
-      partials.flush()
-      agentPanes.update(event.paneId) {
-        $0.notice = nil
-        $0.clearConversation()
-      }
-      agentSessionStarts[event.paneId, default: 0] &+= 1
-      refreshAgent(event.paneId, replacing: true)
+      try startConversationOver(params.decoded(PaneSessionResetEvent.self).paneId)
     case .paneTurnEnded:
       let event = try params.decoded(PaneTurnEndedEvent.self)
       agentPanes.noteTurnEnded(event.paneId, stopReason: event.stopReason)

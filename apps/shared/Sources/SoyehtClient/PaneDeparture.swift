@@ -159,6 +159,18 @@ extension EngineClient {
     ) { try await self.loadAgentPane(paneId, replacing: replacing) }
   }
 
+  /// The engine dropped the pane's transcript: the view is emptied, then read again.
+  func startConversationOver(_ paneId: String) {
+    // What streamed before the reset is written first, so it is dropped with the rest.
+    partials.flush()
+    agentPanes.update(paneId) {
+      $0.notice = nil
+      $0.clearConversation()
+    }
+    agentSessionStarts[paneId, default: 0] &+= 1
+    refreshAgent(paneId, replacing: true)
+  }
+
   func olderTranscriptParams(_ paneId: String) -> PaneTranscriptParams? {
     guard let before = agentPanes[paneId]?.nextTranscriptCursor else { return nil }
     return PaneTranscriptParams(

@@ -4,7 +4,11 @@ use super::{
     project_pane::{project, started},
     *,
 };
-use crate::agents::{Changes, effects, state::Phase, transcript};
+use crate::agents::{
+    Changes, effects,
+    state::{Phase, State},
+    transcript,
+};
 use crate::ports::StorePort;
 use soyeht_protocol::{PaneState, PromptOrigin};
 
@@ -111,20 +115,18 @@ fn a_reset_decides_what_the_turn_had_open() {
 }
 
 #[test]
-fn a_sign_in_that_replaces_the_account_keeps_the_conversation() {
-    let (mut rig, pane) = talking();
-    // `pane.auth.start` on a signed-in pane: it stays ready while its sign-in terminal runs.
-    rig.core.agents.get_mut(&pane).unwrap().state.login_pane_id = Some("sign-in".into());
-    assert_eq!(kind(&reset(&mut rig, &pane)), ErrorKind::PaneBusy);
-    assert_ne!(transcript_of(&mut rig, &pane), json!([]));
-}
-
-#[test]
 fn a_pane_that_is_not_ready_keeps_its_conversation() {
-    let (mut rig, pane) = talking();
-    rig.core.agents.get_mut(&pane).unwrap().state.phase = Phase::NeedsLogin;
-    assert_eq!(kind(&reset(&mut rig, &pane)), ErrorKind::PaneBusy);
-    assert_ne!(transcript_of(&mut rig, &pane), json!([]));
+    // The second is `pane.auth.start` on a signed-in pane: ready while its sign-in terminal runs.
+    let not_ready: [fn(&mut State); 2] = [
+        |state| state.phase = Phase::NeedsLogin,
+        |state| state.login_pane_id = Some("sign-in".into()),
+    ];
+    for make_it_so in not_ready {
+        let (mut rig, pane) = talking();
+        make_it_so(&mut rig.core.agents.get_mut(&pane).unwrap().state);
+        assert_eq!(kind(&reset(&mut rig, &pane)), ErrorKind::PaneBusy);
+        assert_ne!(transcript_of(&mut rig, &pane), json!([]));
+    }
 }
 
 #[test]
