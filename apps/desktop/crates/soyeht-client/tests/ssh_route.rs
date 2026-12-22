@@ -7,6 +7,7 @@ use soyeht_client::{
     Engine, Event, PackageFolder,
     machines::{Reason, Target},
 };
+use soyeht_platform::testing::load_scaled;
 use soyeht_protocol::method;
 use std::time::{Duration, Instant};
 
@@ -28,7 +29,7 @@ fn start(ssh: &fake_ssh::Fake) -> (Engine, async_channel::Receiver<Event>) {
 }
 
 fn wait_until(what: &str, ready: impl Fn() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + load_scaled(Duration::from_secs(10));
     while !ready() {
         assert!(Instant::now() < deadline, "{what}");
         std::thread::sleep(Duration::from_millis(20));
