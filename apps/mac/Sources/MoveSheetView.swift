@@ -130,8 +130,9 @@ struct MoveSheetView: View {
     }
     if sheet.needsConfirmation {
       toggleRow(
-        ClientPolicy.moveSameProject, on: sheet.confirmSameRepository, id: "move-same-project"
-      ) { model.setConfirmSameRepository($0) }
+        ClientPolicy.moveSameProject, id: "move-same-project",
+        isOn: Binding(
+          get: { sheet.confirmSameRepository }, set: { model.setConfirmSameRepository($0) }))
     }
   }
 
@@ -162,9 +163,9 @@ struct MoveSheetView: View {
 
   @ViewBuilder private var switches: some View {
     if sheet.turnRunning {
-      toggleRow(ClientPolicy.moveStopTurn, on: sheet.stopTurn, id: "move-stop-turn") {
-        model.setStopTurn($0)
-      }
+      toggleRow(
+        ClientPolicy.moveStopTurn, id: "move-stop-turn",
+        isOn: Binding(get: { sheet.stopTurn }, set: { model.setStopTurn($0) }))
     }
     label(ClientPolicy.moveContinueAfter)
     VStack(spacing: MacTheme.Space.x2) {
@@ -359,10 +360,8 @@ struct MoveSheetView: View {
   }
 
   /// A choice that is on or off.
-  private func toggleRow(
-    _ title: String, on: Bool, id: String, set: @escaping (Bool) -> Void
-  ) -> some View {
-    Toggle(isOn: Binding(get: { on }, set: set)) {
+  private func toggleRow(_ title: String, id: String, isOn: Binding<Bool>) -> some View {
+    Toggle(isOn: isOn) {
       Text(verbatim: title).font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .semibold))
     }
     .toggleStyle(.checkbox)
