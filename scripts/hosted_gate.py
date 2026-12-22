@@ -10,7 +10,8 @@ script gives those jobs what an event cannot tell them:
     hosted_gate.py plan [--base SHA] [--fill-caches]
         prints `parts=JSON`, `engine-tests=ARGS` and `day=DATE`: the steps `check_all.sh --list` names
         for the change, each in one part (`LINUX_PARTS`), which the part's job runs with
-        `check_all.sh --only`, as `gate_remote.py` runs the two halves of the local gate. A part that
+        `check_all.sh --only`, as `gate_remote.py` runs the two halves of the local gate. A change of
+        engine code that differs on macOS repeats `MAC_ENGINE_STEPS` on the Mac. A part that
         compiles Rust has the prefix of its build cache; the day ends the key. `--fill-caches`, for a
         push to main, plans every area when main has no cache of the day for one of the parts: only
         main saves caches, and the pull requests restore them.
@@ -47,6 +48,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from gate_base import resolve_base
+from gate_plan import changed_files, differs_on_macos
 from gate_remote import engine_test_args
 from gate_worktree import git
 from post_merge_gate import gate_step_areas, plan_problem
@@ -63,6 +65,11 @@ LINUX_PARTS = {
     "desktop": ("desktop", "android_core"),
 }
 MAC_PART = "mac"
+# Run on the Mac as well when the change holds engine code that differs there (`gate_plan.MACOS_ENGINE`).
+# Linux runs them too: it is what compiles the other side of each `cfg`. The build is there for the tests,
+# which start its programs. The end-to-end suites and the TCC guard around them run on Linux only, where the
+# guard has nothing to check.
+MAC_ENGINE_STEPS = ("engine:clippy", "engine:build", "engine:test-changed")
 CACHED_PARTS = ("engine", "desktop", MAC_PART)
 # What the compiled dependencies, most of a build cache, are a function of.
 CACHE_INPUTS = ("rust-toolchain.toml", "engine/Cargo.lock", "apps/desktop/Cargo.lock", "apps/android/Cargo.lock")
@@ -163,13 +170,16 @@ def uncovered(base: str, head: str, root: Path = ROOT) -> list[str]:
     return sorted(set(now) - set(then))
 
 
-def divide(areas: dict[str, str]) -> list[dict[str, str]]:
+def divide(areas: dict[str, str], macos_engine: bool = False) -> list[dict[str, str]]:
     """The parts that have a step to run, as the rows of the workflow's matrix. `areas` maps the id
-    of each step of the run to its area; every step is in exactly one part."""
+    of each step of the run to its area; every step is in exactly one part, and with `macos_engine`
+    the Mac repeats `MAC_ENGINE_STEPS`."""
     part_of = {area: part for part, names in LINUX_PARTS.items() for area in names}
     steps: dict[str, list[str]] = {}
     for step_id, area in areas.items():
         steps.setdefault(part_of.get(area, MAC_PART), []).append(step_id)
+    if macos_engine:
+        steps.setdefault(MAC_PART, []).extend(MAC_ENGINE_STEPS)
     return [{"part": part, "runner": runner(part), "steps": ",".join(ids)} for part, ids in steps.items()]
 
 
@@ -205,7 +215,8 @@ def plan(base: str | None, everything: bool, root: Path = ROOT) -> tuple[list[di
     problem = plan_problem(areas, None)
     if problem:
         raise HostedGateError(problem)
-    return divide(areas), "" if everything else engine_test_args(root, base)
+    macos_engine = everything or any(map(differs_on_macos, changed_files(base)))
+    return divide(areas, macos_engine), "" if everything else engine_test_args(root, base)
 
 
 def gate_state(event: dict, result: str | None, repository: str, root: Path = ROOT) -> str:

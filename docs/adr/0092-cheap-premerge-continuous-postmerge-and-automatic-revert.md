@@ -224,12 +224,25 @@ run on Linux, and every other area runs on the Mac, so a new area is never left 
 job that runs `check_all.sh --only` with its steps, as the two halves of the local gate do
 (`gate_remote.py`), and gets the engine crates to test from the same plan. A part without a step gets
 no job: a change of documents, of the gate or of the desktop client takes no Mac. The parts are together
-exactly the steps of the run, and a step is with the steps it needs; tests prove both for each kind of
-change. `merge-gate` keeps its name and its base, and passes only when the plan and every part passed.
+exactly the steps of the run (the Mac may repeat a few, below), and a step is with the steps it needs; tests
+prove both for each kind of change. `merge-gate` keeps its name and its base, and passes only when the plan and every part passed.
 
-What the hosted check no longer shows: the clippy and the unit tests of the engine and of the desktop
-client on macOS. The Mac still compiles the engine's programs for the Swift tests, and the full gate on
-main runs the engine's steps on the host that the coordinator chooses.
+The engine differs on macOS in a few places: the crates of the operating-system seams and the modules that
+name macOS in a `cfg` (`MACOS_ENGINE` in `gate_plan.py`; a test of the `always` area finds a new one). For a
+change of them the Mac repeats `engine:clippy` and `engine:test-changed`, with the `engine:build` whose
+programs the tests start. Linux runs them too, since it compiles the other side of each `cfg`. Without this, a
+lint error or a failed test on macOS would show after the merge, or not at all (below).
+
+What the hosted check no longer shows before a merge: the clippy and the unit tests of the desktop client on
+macOS; those of the engine for any other change; and the end-to-end suites on macOS, with the TCC guard
+around them, which has nothing to check on Linux. The full gate on main has them only when it runs on a Mac
+alone: with `--remote` it sends the engine, desktop and e2e steps to the Linux host, and the guard says there
+that it skipped the TCC database and the log.
+
+The first part of a pull request that fails stops the others: a Mac is not held for 20 minutes by a change
+that cannot land. The price is that a push shows one failure at a time, and that a failure by chance on
+Linux costs the Mac part its place in the queue. On main nothing is stopped, because each part has a cache to
+save.
 
 **Cache.** Compared on the `engine` and `desktop` parts, with nothing changed between the runs (gate step
 only, without setup; one run each):

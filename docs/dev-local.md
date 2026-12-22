@@ -19,7 +19,12 @@ and post-merge run.
 
 The hosted check builds and tests a pushed head in parts at the same time: `gate checks`, `gate engine` and
 `gate desktop` on Linux and `gate mac`, each only when the change selects a step of it (`hosted_gate.py plan`;
-run `uv run python scripts/hosted_gate.py plan` to see the parts of a checkout). `merge-gate` is green when
+run `uv run python scripts/hosted_gate.py plan` to see the parts of a checkout). The first part of a pull
+request that fails stops the others. The engine's clippy, build and unit tests run on Linux, and on the Mac as well
+when the change holds engine code that differs on macOS (`MACOS_ENGINE` in `scripts/gate_plan.py`). The
+end-to-end suites run on Linux only, so the TCC guard around them checks nothing before a merge. It belongs
+to the full gate on main, and that gate runs it on macOS only without `--remote`: a remote run sends the
+engine and the suites to the Linux host too, where the guard says that it skipped its sources. `merge-gate` is green when
 all of them are, `pr-text` runs the steps that read the title and body (`--pr-text only`), and `check-all` is the verdict on both. An
 edit of the title, body or base runs only the cheap ones and never restarts or cancels `merge-gate`, so a
 missing `Verification change:` or `Test growth allowance:` line is fixed by editing the body: no commit and no

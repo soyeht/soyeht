@@ -27,6 +27,10 @@ env:
   MERGE_REF: ${{ github.event.pull_request && format('refs/pull/{0}/merge', github.event.pull_request.number) || github.sha }}
 jobs:
   # The steps of the change, divided into parts that run at the same time (scripts/hosted_gate.py).
+  # The engine is linted and tested on Linux, and on the Mac as well when the change holds code that
+  # differs there. The end-to-end suites run on Linux only, so the guard around them (tcc_guard.py),
+  # which looks for a macOS privacy request, checks nothing before a merge. It belongs to the full gate on
+  # main, and checks something there only when that gate runs the suites on a Mac.
   plan:
     if: github.event.action != 'edited'
     runs-on: ubuntu-24.04
@@ -55,7 +59,9 @@ jobs:
     name: gate ${{ matrix.part }}
     needs: plan
     strategy:
-      fail-fast: false
+      # A change that failed on Linux must not hold a Mac: the first part that fails stops the others.
+      # Not on main, where every part has a build cache to save.
+      fail-fast: ${{ github.event_name == 'pull_request' }}
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.parts) }}
     runs-on: ${{ matrix.runner }}

@@ -116,6 +116,35 @@ CROSS_READS = (
     ("PRIVACY.md", ("desktop",), ()),
 )
 
+# Engine code that differs on macOS, so that Linux alone cannot vouch for a change of it: the hosted check
+# lints and tests the engine on its Mac too then (`hosted_gate.py`). The crates of the operating-system
+# seams, what every crate is built with, and each place that names macOS in a `cfg`; test_gate_plan scans
+# the engine and fails on a place that is not here.
+MACOS_ENGINE = (
+    "engine/soyeht-platform/",
+    "engine/soyeht-process/",
+    "engine/soyeht-ptyd/",
+    "engine/soyeht-service/",
+    "engine/soyeht-ink/",
+    "engine/Cargo.toml",
+    "engine/Cargo.lock",
+    "rust-toolchain.toml",
+    "engine/soyeht-protocol/src/profile.rs",
+    "engine/soyeht-engine/Cargo.toml",
+    "engine/soyeht-engine/src/editor/trash.rs",
+    "engine/soyeht-engine/src/keep_awake/",
+    "engine/soyeht-engine/src/log_rotation",
+    "engine/soyeht-engine/src/pairing",
+    "engine/soyeht-engine/src/readiness.rs",
+    "engine/soyeht-engine/src/terminal_harness/launch.rs",
+    "engine/soyeht-engine/src/ui_attestation.rs",
+    "engine/soyeht-engine/src/usage/",
+    "engine/soyeht-engine/tests/idle_wakeups.rs",
+    "engine/soyeht-engine/tests/typing_cost.rs",
+    "engine/soyeht-engine/tests/runtime/ink_recognition.rs",
+    "engine/soyeht-engine/tests/runtime/terminal_launch.rs",
+)
+
 # What decides which library a program loads, and what a program may do once it has: a change here
 # needs a reviewer (ADR 0166 section 8, ADR 0120). The two entitlement files are what the Mac package
 # signs with.
@@ -173,6 +202,11 @@ class Plan:
     upgrade: tuple[str, ...] = ()
     # The shared vector files of the change, each with the readers that select its tests.
     vectors: tuple[str, ...] = ()
+
+
+def differs_on_macos(path: str) -> bool:
+    """A path of the engine whose lint and unit tests on Linux say nothing about macOS."""
+    return path.startswith(MACOS_ENGINE) and not is_documentation(path)
 
 
 def gate_data(path: str) -> bool:

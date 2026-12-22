@@ -534,8 +534,9 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   font) goes in `CROSS_READS` of `gate_plan.py`; a test fails when a read is missing. A CI
   workflow calls the script and never lists steps of its own (`test_gate_list.py`).
   The hosted check runs the tier in two halves: `--pr-text skip` once per push, in parallel parts that
-  `hosted_gate.py plan` makes from the step list (`LINUX_PARTS`; every other area takes the one Mac) and that the job
-  `merge-gate` sums up, and
+  `hosted_gate.py plan` makes from the step list (`LINUX_PARTS`; every other area takes the one Mac, which
+  also repeats the engine's clippy and unit tests for a path of `MACOS_ENGINE` in `gate_plan.py`: new engine
+  code with a macOS `cfg` goes there) and that the job `merge-gate` sums up, and
   `--pr-text only` (the three `pr_text_steps`, the only ones that get the `--event-file`) again on every edit of
   the title, body or base, in minutes and without cancelling the gate. The newest `check-all` of the head
   commit is the verdict, once it is newer than the newest `pr-text` (ADR 0092, amendment of 2026-12-22, has

@@ -295,6 +295,39 @@ class PartsTests(unittest.TestCase):
         self.assertEqual(
             {step_id.split(":")[0] for step_id in self.parts_for("fast", ["contracts/protocol.json"])[0]["mac"]}, {"swift"})
 
+    def planned(self, files: list[str]) -> dict[str, list[str]]:
+        """The steps of each part, as the `plan` command divides a change of `files`."""
+        areas = {step_id: area for area, _, step_id in gate_list.gate_steps()}
+        listed = {step_id: areas[step_id] for step_id in gate_list.listed_steps("fast", files, "--pr-text", "skip")}
+        with mock.patch.object(hosted_gate, "gate_step_areas", return_value=listed), \
+                mock.patch.object(hosted_gate, "changed_files", return_value=files), \
+                mock.patch.object(hosted_gate, "engine_test_args", return_value=""):
+            rows, _ = hosted_gate.plan(None, everything=False)
+        return {row["part"]: row["steps"].split(",") for row in rows}
+
+    def test_the_mac_repeats_the_engine_lint_and_unit_tests_when_the_change_differs_on_macos(self):
+        for path in ("engine/soyeht-platform/src/power/macos.rs", "engine/soyeht-process/src/lib.rs",
+                     "engine/soyeht-ptyd/src/pty.rs", "engine/soyeht-service/src/system.rs",
+                     "engine/soyeht-engine/src/keep_awake/policy.rs", "engine/Cargo.lock"):
+            with self.subTest(path=path):
+                parts = self.planned([path])
+                self.assertEqual([step for step in parts["mac"] if not step.startswith("swift:")],
+                                 list(hosted_gate.MAC_ENGINE_STEPS))
+                self.assertLessEqual(set(hosted_gate.MAC_ENGINE_STEPS), set(parts["engine"]))
+
+    def test_the_mac_has_what_its_engine_steps_need(self):
+        for step_id in hosted_gate.MAC_ENGINE_STEPS:
+            needed = post_merge_gate.REMOTE_PREREQUISITES.get(step_id)
+            self.assertIn(needed, (None, *hosted_gate.MAC_ENGINE_STEPS), step_id)
+
+    def test_another_change_gives_the_mac_no_engine_step_or_no_job(self):
+        for files in (gate_list.ENGINE_CORE, ["engine/soyeht-store/src/lib.rs"], ["contracts/protocol.json"]):
+            with self.subTest(files=files):
+                self.assertEqual({step.split(":")[0] for step in self.planned(files)["mac"]}, {"swift"})
+        for files in (gate_list.DOCS_ONLY, ["engine/soyeht-platform/README.md"], gate_list.DESKTOP_ONLY):
+            with self.subTest(files=files):
+                self.assertNotIn("mac", self.planned(files))
+
     def test_a_step_and_what_it_needs_are_in_one_part(self):
         parts, _ = self.parts_for("full", gate_list.ENGINE_CORE)
         part_of = {step_id: part for part, steps in parts.items() for step_id in steps}
@@ -319,6 +352,8 @@ class PartsTests(unittest.TestCase):
         parts, engine_tests = hosted_gate.plan(None, everything=True)
         self.assertEqual({row["part"] for row in parts}, {*hosted_gate.LINUX_PARTS, hosted_gate.MAC_PART})
         self.assertEqual(engine_tests, "")
+        mac = next(row for row in parts if row["part"] == hosted_gate.MAC_PART)["steps"].split(",")
+        self.assertLessEqual(set(hosted_gate.MAC_ENGINE_STEPS), set(mac))
         self.assertNotIn("SOYEHT_GATE_FILES_FROM", os.environ)
 
 
@@ -366,6 +401,7 @@ class CacheTests(unittest.TestCase):
         self.assertIn("if: github.ref == 'refs/heads/main' && !cancelled()", save)
         self.assertNotIn("/target", WORKFLOW)
         self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", WORKFLOW)
+        self.assertIn("fail-fast: ${{ github.event_name == 'pull_request' }}", WORKFLOW)
 
 
 class WorkflowTests(unittest.TestCase):
