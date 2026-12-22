@@ -1,14 +1,24 @@
-//! `path:line` references in the window: a click on one in terminal output or in an agent's reply
-//! opens the file in the editor at that line. What a reference is lives in
-//! `soyeht_client::file_links` (the Mac's rule, `contracts/vectors/file-paths.json`); this asks
-//! whether the file is in the pane's workspace, so that text that only looks like a reference is
-//! not drawn as a link, and opens the ones that are.
+//! What a click on a pane's text opens: a web address, or a `path:line` reference.
+//!
+//! A click on a reference in terminal output or in an agent's reply opens the file in the editor at
+//! that line. What a reference is lives in `soyeht_client::file_links` (the Mac's rule,
+//! `contracts/vectors/file-paths.json`); this asks whether the file is in the pane's workspace, so
+//! that text that only looks like a reference is not drawn as a link, and opens the ones that are.
+//!
+//! This is also the one way an address that a pane shows reaches this computer's browser (contract
+//! 22, section 7). The rule is `machines::address_refusal`; every click on something a pane shows
+//! goes through `open_pane_address` or the pane's `Browser`, never `open_url` itself. The app's own
+//! addresses (an update, a page that fixes a voice setting) are not pane content.
 
 use crate::{destination::Destination, workbench::Workbench};
-use gpui::{AsyncApp, Context, WeakEntity};
-use soyeht_client::file_links::{
-    self, Opening, Reference,
-    probes::{Key, Known, Probes},
+use gpui::{App, AsyncApp, Context, WeakEntity};
+use soyeht_client::{
+    file_links::{
+        Opening, Reference,
+        probes::{Key, Known, Probes},
+    },
+    machines::{self, MachineId},
+    state::problem::kind,
 };
 use soyeht_protocol::TextPosition;
 use std::{
@@ -23,13 +33,15 @@ pub(crate) struct Probed {
     pub opening: Option<Opening>,
 }
 
-/// What a reply needs to draw the references in it and open them: the window, the workspace the
-/// pane belongs to and its folder. This is the one way to resolve a reference, and the disk is
-/// asked off the UI thread (`soyeht_client::file_links::resolve` does blocking IO).
+/// What a reply needs to draw the references in it and open them: the window, the machine and the
+/// workspace the pane belongs to and its folder. This is the one way to resolve a reference, and
+/// the disk is asked off the UI thread (`machines::file_opening` does blocking IO, for this
+/// computer's files only).
 #[derive(Clone)]
 pub(crate) struct Files {
     workbench: WeakEntity<Workbench>,
     app: AsyncApp,
+    machine: MachineId,
     workspace_id: String,
     root: PathBuf,
     probes: Rc<RefCell<Probes>>,
@@ -75,13 +87,14 @@ impl Files {
     ) {
         let (workbench, probes) = (self.workbench.clone(), self.probes.clone());
         let (root, reference) = (self.root.clone(), reference.clone());
+        let machine = self.machine.clone();
         let asked_at = Instant::now();
         self.app
             .spawn(async move |cx| {
                 let (asked_root, asked) = (root.clone(), reference.clone());
                 let found = cx
                     .background_executor()
-                    .spawn(async move { file_links::resolve(&asked_root, &asked) })
+                    .spawn(async move { machines::file_opening(&machine, &asked_root, &asked) })
                     .await;
                 let answered = workbench.update(cx, |this, cx| {
                     let changed = probes.borrow_mut().record(
@@ -170,6 +183,7 @@ impl Workbench {
         Some(Files {
             workbench: cx.entity().downgrade(),
             app: cx.to_async(),
+            machine: self.machines.in_view().clone(),
             workspace_id,
             root,
             probes,
@@ -192,5 +206,67 @@ impl Workbench {
         self.select_destination(Destination::Editor, cx);
         self.run_effects(effects);
         cx.notify();
+    }
+
+    /// Opens `address`, which a pane of `machine` shows, or says in the failure line why not.
+    pub(crate) fn open_pane_address(
+        &mut self,
+        machine: &MachineId,
+        address: &str,
+        cx: &mut Context<Self>,
+    ) {
+        match machines::address_refusal(machine, address) {
+            None => cx.open_url(address),
+            Some(words) => {
+                self.state.report(kind::LINK_NOT_OPENED, words);
+                cx.notify();
+            }
+        }
+    }
+
+    /// What opens the addresses of the pane being drawn, which is of the machine in view, from a
+    /// click that has no hold of the window.
+    pub(crate) fn browser(&self, cx: &mut Context<Self>) -> Browser {
+        Browser {
+            workbench: cx.entity().downgrade(),
+            machine: self.machines.in_view().clone(),
+        }
+    }
+}
+
+/// The addresses of one machine's pane, opened through the window.
+#[derive(Clone)]
+pub(crate) struct Browser {
+    workbench: WeakEntity<Workbench>,
+    machine: MachineId,
+}
+
+impl Browser {
+    pub fn open(&self, address: &str, cx: &mut App) {
+        let opened = self.workbench.update(cx, |this, cx| {
+            this.open_pane_address(&self.machine, address, cx)
+        });
+        // The window closed since it was drawn: there is nothing to say it in.
+        if opened.is_err() {
+            soyeht_platform::log::event("desktop.link_window_closed", &[]);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::test_sources::rust_sources;
+
+    /// A new `open_url` is either the app's own address or goes through this file.
+    #[test]
+    fn only_the_apps_own_addresses_are_opened_past_the_rule() {
+        const OWN: [&str; 3] = ["file_open.rs", "views/avatar.rs", "views/updates.rs"];
+        let opens = ["open_url(", "open_with_system(", "reveal_path("];
+        for (name, text) in rust_sources("") {
+            assert!(
+                OWN.contains(&name.as_str()) || !opens.iter().any(|call| text.contains(call)),
+                "{name} opens something on this computer past the rule of the pane's machine"
+            );
+        }
     }
 }

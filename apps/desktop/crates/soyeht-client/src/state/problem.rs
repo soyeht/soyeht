@@ -26,6 +26,7 @@ pub mod kind {
     pub const LAYOUT_NOT_RESIZED: &str = "layout_not_resized";
     pub const LAYOUT_NOT_SAVED: &str = "layout_not_saved";
     pub const LAYOUT_UNREADABLE: &str = "layout_unreadable";
+    pub const LINK_NOT_OPENED: &str = "link_not_opened";
     pub const LOOP_UNREADABLE: &str = "loop_unreadable";
     pub const NEW_AGENT_REFUSED: &str = "new_agent_refused";
     pub const PERMISSION_UNREADABLE: &str = "permission_unreadable";

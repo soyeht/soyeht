@@ -747,27 +747,7 @@ mod tests {
             "views/sheet.rs",
             "views/avatar_settings.rs",
         ];
-        fn sources(directory: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
-            for entry in std::fs::read_dir(directory).unwrap() {
-                let path = entry.unwrap().path();
-                if path.is_dir() {
-                    sources(&path, found);
-                } else if path.extension().is_some_and(|extension| extension == "rs") {
-                    found.push(path);
-                }
-            }
-        }
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let mut files = Vec::new();
-        sources(&root.join("views"), &mut files);
-        for file in files {
-            let name = file
-                .strip_prefix(&root)
-                .unwrap()
-                .to_string_lossy()
-                // The list names files with slashes, on every system.
-                .replace('\\', "/");
-            let text = std::fs::read_to_string(&file).unwrap();
+        for (name, text) in crate::test_sources::rust_sources("views") {
             let own = [
                 ".overflow_y_scroll()",
                 ".overflow_x_scroll()",

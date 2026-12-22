@@ -500,8 +500,9 @@ Built in slice F6, with a refusal in words wherever a feature cannot work.
    those, or a `mailto:` address. Anything else is not opened, and the client says so
    (`machineLinkNotOpened`): text the URL rules reject, `file:` in every form, and every other scheme.
    So a link with a scheme of an application or a protocol (`vscode://`, `obsidian://`,
-   `ssh://host/`) is refused today, wherever it leads; the window slice (F4) keeps that unless this
-   rule names the scheme.
+   `ssh://host/`) is refused today, wherever it leads; the Windows and Linux window keeps that
+   unless this rule names the scheme. What a pane of the client's own engine shows is not held to
+   this rule.
 6. **Voice, the avatar's drawing and dictation run in the client** (contract 20). Only text crosses.
 7. **Usage, readiness, settings and skills are per engine.** A client shows them for the machine in
    view and does not add them across machines.
@@ -536,10 +537,15 @@ no machine keep the engine's words, and so does any other role refusal, all in `
 avatar packages have one folder, so when a client holds a set of engines only the local one keeps them,
 and a client with one engine (the phone) keeps that engine's (`remote_refusals.rs`: an engine that
 does not keep the folder has its fetch answered as failed and its prune and removal answered as not
-carried out, with nothing sent to the engine, and a client with one paired engine does prune). 2 for an address of the machine's own is proved in part:
-the classifier (`machines::remote_own_address`) passes `own-address.json`, but the window, which shows a remote
-machine's content since F4 (part 1), opens a link without calling it (`terminal_input.rs`, `selectable.rs`), so
-calling the classifier there is still owed by the window slice (F4, section 9); 6 by `paired_machines.rs` (an engine that greets as another saved machine gets no
+carried out, with nothing sent to the engine, and a client with one paired engine does prune). 2 for an address of the machine's own by
+the classifier (`machines::remote_own_address`, which passes `own-address.json`) and, in the Windows and Linux
+window, by `machines::address_refusal`, which every click on what a pane shows goes through: its cases for this
+computer, an `ssh` machine and a paired one are in `soyeht-client/src/machines/pane_links.rs`; a click on a
+terminal link and on "Open Link" of its menu in `soyeht-desktop/src/terminal_input.rs`, and on a link of an
+agent's reply in `soyeht-desktop/src/views/markdown.rs`; a test in `soyeht-desktop/src/file_open.rs` fails on an
+`open_url` anywhere else but the client's own addresses (an update, a page that fixes a voice setting). A file
+reference in a remote pane follows the first rule of "Not assumed": the window does not look its path up on the
+client's disk and sends it to the engine as written (`machines::file_opening`, in the same tests). 6 by `paired_machines.rs` (an engine that greets as another saved machine gets no
 `hello` and no credential). 3, 4 and 5 hold because no message of an engine reaches those calls.
 
 **A known limit.** A client on the `ssh` route is the local human of that account, so the engine

@@ -173,6 +173,21 @@ pub fn resolve(root: &Path, reference: &Reference) -> Option<Opening> {
     })
 }
 
+/// What opening `reference` comes to in a workspace on another machine, whose disk this client
+/// cannot see: the path from the workspace's folder as written, which that machine's engine holds
+/// to the workspace. `None` for a path that is not from the folder (a root, a drive or a share).
+pub fn as_written(reference: &Reference) -> Option<Opening> {
+    let from_folder = reference
+        .path
+        .split('/')
+        .all(|part| !matches!(part, "" | "." | "..") && !part.contains(':'));
+    from_folder.then(|| Opening {
+        path: reference.path.clone(),
+        line: reference.line,
+        column: reference.column,
+    })
+}
+
 /// A place in the text where the pattern matches, whether or not it is a reference.
 struct Match {
     start: usize,

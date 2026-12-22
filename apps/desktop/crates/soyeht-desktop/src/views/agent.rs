@@ -100,6 +100,7 @@ impl Workbench {
         // the workbench while the rows are built, so the transcript is only read.
         let mut markdown = std::mem::take(&mut self.markdown);
         markdown.files = self.files_of(&pane.pane_id, markdown.probes.clone(), cx);
+        markdown.browser = Some(self.browser(cx));
         let notice = self
             .state
             .agent(&pane.pane_id)
@@ -450,7 +451,7 @@ fn markdown_body(
         &owner,
         palette,
         ink,
-        Opens::Links(markdown.files.as_ref()),
+        Opens::Links(markdown.browser.as_ref(), markdown.files.as_ref()),
     );
     if !shown.more {
         return reply;
