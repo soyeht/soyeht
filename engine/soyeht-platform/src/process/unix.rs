@@ -70,6 +70,51 @@ pub(super) fn running(pid: u32) -> std::io::Result<bool> {
     }
 }
 
+/// Whether the child `pid` of this process has ended, without reaping it: until it is reaped
+/// its number, and the group it leads, cannot be given to another process.
+///
+/// # Errors
+/// [`std::io::ErrorKind::InvalidInput`] for 0, and the system's otherwise, such as when `pid`
+/// is no child of this process.
+pub fn has_exited(pid: u32) -> std::io::Result<bool> {
+    if pid == 0 {
+        return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
+    }
+    // SAFETY: siginfo_t is plain data, and a zero `si_pid` is how "none has ended" is read.
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    // SAFETY: `info` is a siginfo_t the call may fill; WNOWAIT leaves the child to be reaped.
+    let waited = unsafe {
+        libc::waitid(
+            libc::P_PID,
+            libc::id_t::from(pid),
+            &raw mut info,
+            libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+        )
+    };
+    if waited != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: a waitid that succeeded filled the fields of a child's state, or left zero.
+    Ok(unsafe { info.si_pid() } != 0)
+}
+
+/// Makes the child of `command` the leader of a session of its own, and so of a process group
+/// of its own, with no controlling terminal. Do not also give the command a process group: a
+/// group leader cannot start a session.
+pub fn lead_new_session(command: &mut std::process::Command) -> &mut std::process::Command {
+    use std::os::unix::process::CommandExt as _;
+    // SAFETY: the closure runs in the forked child before the exec, calls only `setsid`, which
+    // is async-signal-safe, and touches no memory of this process.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        })
+    }
+}
+
 /// Ends `leader`, everything in the process group it leads, and every descendant that left
 /// the group. This is the Unix form of `windows::Spawned::kill_tree`.
 ///
@@ -243,6 +288,30 @@ mod tests {
         let mut next_pid = || lines.next().unwrap().unwrap().parse::<u32>().unwrap();
         let sleepers = [next_pid(), next_pid()];
         (leader, sleepers)
+    }
+
+    #[test]
+    fn a_child_that_ended_is_seen_without_being_reaped() {
+        let _serial = crate::testing::serialize_processes();
+        let _forks = crate::spawning();
+        let mut child = Command::new("sh")
+            .args(["-c", "read line"])
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        assert!(!has_exited(child.id()).unwrap());
+        drop(child.stdin.take());
+        while !has_exited(child.id()).unwrap() {
+            thread::sleep(Duration::from_millis(5));
+        }
+        // Still there to be reaped, and seen as ended as often as it is asked.
+        assert!(has_exited(child.id()).unwrap());
+        child.wait().unwrap();
+        assert!(has_exited(child.id()).is_err(), "reaped: no child any more");
+        assert_eq!(
+            has_exited(0).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidInput
+        );
     }
 
     #[test]

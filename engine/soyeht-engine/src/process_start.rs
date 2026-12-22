@@ -311,6 +311,7 @@ mod tests {
         supervisor_link::tests::core_with_unstarted_pane,
         test_panes::{Answering, Featured, apply_until_done},
     };
+    use soyeht_platform::testing::load_scaled;
     use soyeht_ptyd::wire::Request;
     use std::{
         sync::{Arc, Mutex},
@@ -602,7 +603,7 @@ mod tests {
             |_, _| Ok(()),
         )
         .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + load_scaled(Duration::from_secs(5));
         while !ran.load(Ordering::SeqCst) {
             assert!(
                 Instant::now() < deadline,

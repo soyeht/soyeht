@@ -30,6 +30,7 @@ struct TestQueueMetrics {
     outstanding: std::sync::atomic::AtomicUsize,
     peak_outstanding: std::sync::atomic::AtomicUsize,
     processed: std::sync::atomic::AtomicUsize,
+    recorder: std::sync::OnceLock<crate::pane_observations::RecorderQueueProbe>,
 }
 
 #[cfg(test)]
@@ -40,6 +41,7 @@ impl Default for TestQueueMetrics {
             outstanding: std::sync::atomic::AtomicUsize::new(0),
             peak_outstanding: std::sync::atomic::AtomicUsize::new(0),
             processed: std::sync::atomic::AtomicUsize::new(0),
+            recorder: std::sync::OnceLock::new(),
         }
     }
 }
@@ -177,6 +179,10 @@ impl TerminalCapture {
         let worker_failure = Arc::clone(&failure);
         #[cfg(test)]
         let test_queue_metrics = Arc::new(TestQueueMetrics::default());
+        #[cfg(test)]
+        test_queue_metrics
+            .recorder
+            .get_or_init(|| recorder.queue_probe());
         #[cfg(test)]
         let worker_test_queue_metrics = Arc::clone(&test_queue_metrics);
         #[cfg(test)]
