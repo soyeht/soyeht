@@ -64,36 +64,62 @@ impl Core {
     /// supervisor with no lock, and the receipt is made durable under it (ADR 0117). The
     /// connection answers its next request only after this one, so inputs keep their order.
     pub fn pane_input(&mut self, connection: &str, params: &Value) -> Result<Outcome> {
-        self.pane_input_then(connection, params, |_| {})
+        self.pane_input_then(connection, params, |_, _| {})
     }
 
-    /// `pane.input`, running `typed` once the terminal took every byte of it.
+    /// `pane.input`, telling `typed` how many bytes the terminal took once it did.
     pub(crate) fn pane_input_then(
         &mut self,
         connection: &str,
         params: &Value,
-        typed: impl FnOnce(&mut Core) + Send + 'static,
+        typed: impl FnOnce(&mut Core, usize) + Send + 'static,
     ) -> Result<Outcome> {
         let id = errors::param_str(params, "paneId")?;
-        let (instance, supervisor) = self.input_target(connection, id)?;
+        let target = self.input_target(connection, id)?;
         let scope = self.clients[connection].scope.clone();
         let key = errors::param_str(params, "idempotencyKey")?.to_owned();
         let fingerprint = STANDARD.encode(crate::auth::token_hash(
             &json!([PANE_INPUT, params]).to_string(),
         ));
         let bytes = errors::param_str(params, "bytes")?.to_owned();
-        let length = STANDARD.decode(&bytes).map(|raw| raw.len()).ok();
-        // A retry of an input whose outcome waits to be recorded is answered with that outcome:
-        // the supervisor may have been told to forget the operation before the retry reaches it.
+        // A retry that reaches the engine before the receipt is durable gets the queued outcome:
+        // the supervisor confirmation may already be on its way, so writing again could repeat it.
         if let Some(waiting) = self.queued_input_outcome(&scope, &key) {
             if waiting.fingerprint != fingerprint {
-                return Err(errors::idempotency_conflict(
-                    "Input key reused with different content",
-                ));
+                return Err(reused());
             }
             return Ok(Outcome::Reply(waiting.result.clone()));
         }
+        let input = self.begin_input(connection, id, target, (key, fingerprint), &bytes)?;
+        let request = Request::Input {
+            instance_id: input.instance_id.clone(),
+            bytes,
+            operation_key: input.operation_key.clone(),
+            fingerprint: input.fingerprint.clone(),
+        };
+        Ok(input.write(
+            move |link, turn, carried| link.send_input(turn, carried, request),
+            move |core, taken| {
+                typed(core, taken);
+                json!({"acceptedBytes":taken})
+            },
+        ))
+    }
+
+    /// What goes before any write of an input, under the lock that checked it: its durable
+    /// intent, the end of the question it may answer, and its place in the order of its process.
+    fn begin_input(
+        &mut self,
+        connection: &str,
+        pane_id: &str,
+        (instance_id, supervisor_id): (String, String),
+        (key, fingerprint): (String, String),
+        bytes: &str,
+    ) -> Result<Input> {
+        let scope = self.clients[connection].scope.clone();
         let actor = self.actor_json(connection)?;
+        // Before the intent: with no supervisor nothing is sent, and the key may be tried again.
+        let link = self.supervisor()?;
         // The durable intent precedes the irreversible supervisor write. Only
         // a digest is retained; input bytes may contain credentials.
         let (operation_key, recorded) = resolve_intent(
@@ -103,62 +129,29 @@ impl Core {
             InputIntent {
                 fingerprint: fingerprint.clone(),
                 operation_key: Uuid::new_v4().to_string(),
-                supervisor_id: supervisor,
-                instance_id: instance.clone(),
+                supervisor_id,
+                instance_id: instance_id.clone(),
             },
         )?;
         self.confirm_inputs(recorded);
         // Whatever question the harness of the pane showed is over once input reaches it.
-        crate::rendered_view::input_sent(self, id, &bytes);
-        let link = self.supervisor()?;
-        let used = link.clone();
+        crate::rendered_view::input_sent(self, pane_id, bytes);
         // The input reaches the supervisor after every send to this process that was made
         // before it, from whichever thread: the queued ones go in front of it, and its turn
         // follows the sends already on their way (and the inputs dispatched before it).
-        let carried = self.take_later_for(&instance);
-        let turn = self.turn(&[&instance]);
-        let receipt_fingerprint = fingerprint.clone();
-        let request = Request::Input {
-            instance_id: instance,
-            bytes,
-            operation_key: operation_key.clone(),
+        let carried = self.take_later_for(&instance_id);
+        let turn = self.turn(&[&instance_id]);
+        Ok(Input {
+            scope,
+            key,
             fingerprint,
-        };
-        Ok(Outcome::Offload(Offload::new(
-            "Supervisor input timed out",
-            supervisor_handle::DEADLINE,
-            {
-                let carried = carried.clone();
-                move || Ok(link.send_input(&turn, &carried, request))
-            },
-            move |core, sent| {
-                // Whatever the work did not take is sent after all, by the follow-up job. A
-                // receipt of a link that was replaced is no receipt: the client is told.
-                core.requeue_later(&carried);
-                let sent = sent?;
-                let bytes = core
-                    .settle_input(&used, &carried, sent)?
-                    .ok_or_else(|| errors::ptyd_unavailable("Supervisor link was replaced"))?;
-                if length == Some(bytes) {
-                    typed(core);
-                }
-                let result = json!({"acceptedBytes":bytes});
-                // Once the engine receipt is durable, retries are answered by SQLite and the
-                // supervisor is told to forget the operation: both follow the next write of
-                // inputs (see `input_receipts`).
-                core.queue_input_receipt(
-                    FinishedInput {
-                        scope,
-                        key,
-                        fingerprint: receipt_fingerprint,
-                        result: result.clone(),
-                        actor,
-                    },
-                    operation_key,
-                );
-                Ok(Outcome::Reply(result))
-            },
-        )))
+            actor,
+            instance_id,
+            operation_key,
+            link,
+            carried,
+            turn,
+        })
     }
 
     /// The process an input to the pane `id` goes to, and its supervisor: an open terminal pane
@@ -197,7 +190,6 @@ impl Core {
         fingerprint: &str,
     ) -> Result<Option<Value>> {
         let scope = &self.clients[connection].scope;
-        let reused = || errors::idempotency_conflict("Input key reused with different content");
         if let Some(waiting) = self.queued_input_outcome(scope, key) {
             return (waiting.fingerprint == fingerprint)
                 .then(|| Some(waiting.result.clone()))
@@ -228,47 +220,77 @@ impl Core {
         key: String,
         fingerprint: String,
     ) -> Result<Outcome> {
-        let (instance, supervisor) = self.input_target(connection, pane_id)?;
-        let scope = self.clients[connection].scope.clone();
-        let actor = self.actor_json(connection)?;
-        // Before the intent: with no supervisor nothing is sent, and the key may be tried again.
-        let link = self.supervisor()?;
-        let (operation_key, recorded) = resolve_intent(
-            &mut self.store,
-            &mut self.input_receipts,
-            (&scope, &key),
-            InputIntent {
-                fingerprint: fingerprint.clone(),
-                operation_key: Uuid::new_v4().to_string(),
-                supervisor_id: supervisor,
-                instance_id: instance.clone(),
-            },
-        )?;
-        self.confirm_inputs(recorded);
-        crate::rendered_view::input_sent(self, pane_id, &STANDARD.encode(&message));
-        let used = link.clone();
-        let carried = self.take_later_for(&instance);
-        let turn = self.turn(&[&instance]);
+        let target = self.input_target(connection, pane_id)?;
+        let bytes = STANDARD.encode(&message);
+        let input = self.begin_input(connection, pane_id, target, (key, fingerprint), &bytes)?;
         let length = message.len();
         let write = Write {
-            instance_id: instance,
+            instance_id: input.instance_id.clone(),
             message,
-            operation_key: operation_key.clone(),
-            fingerprint: fingerprint.clone(),
+            operation_key: input.operation_key.clone(),
+            fingerprint: input.fingerprint.clone(),
         };
-        Ok(Outcome::Offload(Offload::new(
+        Ok(input.write(
+            move |link, turn, carried| write.send(link, turn, carried),
+            move |_, taken| json!({"acceptedBytes":taken,"complete":taken == length}),
+        ))
+    }
+}
+
+/// An input whose intent is recorded, ready to be written off the lock.
+struct Input {
+    scope: String,
+    key: String,
+    fingerprint: String,
+    actor: Value,
+    instance_id: String,
+    operation_key: String,
+    link: Supervisor,
+    carried: Carried,
+    turn: Turn,
+}
+
+impl Input {
+    /// Runs `send` off the lock in the input's turn, settles what the supervisor answered and
+    /// replies with what `result` makes of the number of bytes the terminal took.
+    fn write(
+        self,
+        send: impl FnOnce(&Supervisor, &Turn, &Carried) -> Option<(Result<()>, Result<Response>)>
+        + Send
+        + 'static,
+        result: impl FnOnce(&mut Core, usize) -> Value + Send + 'static,
+    ) -> Outcome {
+        let Self {
+            scope,
+            key,
+            fingerprint,
+            actor,
+            operation_key,
+            link,
+            carried,
+            turn,
+            ..
+        } = self;
+        let used = link.clone();
+        Outcome::Offload(Offload::new(
             "Supervisor input timed out",
             supervisor_handle::DEADLINE,
             {
                 let carried = carried.clone();
-                move || Ok(write.send(&link, &turn, &carried))
+                move || Ok(send(&link, &turn, &carried))
             },
             move |core, sent| {
+                // Whatever the work did not take is sent after all, by the follow-up job. A
+                // receipt of a link that was replaced is no receipt: the client is told.
                 core.requeue_later(&carried);
-                let bytes = core
-                    .settle_input(&used, &carried, sent?)?
+                let sent = sent?;
+                let taken = core
+                    .settle_input(&used, &carried, sent)?
                     .ok_or_else(|| errors::ptyd_unavailable("Supervisor link was replaced"))?;
-                let result = json!({"acceptedBytes":bytes,"complete":bytes == length});
+                let result = result(core, taken);
+                // Once the supervisor accepts bytes, a failed receipt must not tell the client to
+                // send them again. The reply leaves now; the receipt is committed by the next
+                // tick, and the supervisor keeps the operation key until then.
                 core.queue_input_receipt(
                     FinishedInput {
                         scope,
@@ -281,8 +303,13 @@ impl Core {
                 );
                 Ok(Outcome::Reply(result))
             },
-        )))
+        ))
     }
+}
+
+/// What a key that comes with other content is answered with.
+fn reused() -> errors::Error {
+    errors::idempotency_conflict("Input key reused with different content")
 }
 
 /// A message on its way to a process, off the Core lock.

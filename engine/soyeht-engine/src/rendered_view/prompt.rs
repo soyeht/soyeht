@@ -289,8 +289,10 @@ pub(crate) fn answer(core: &mut Core, connection: &str, params: &Value) -> Resul
         bytes: STANDARD.encode(chosen.option_id.as_bytes()),
         idempotency_key: format!("view-answer:{}:{}", chosen.item_id, chosen.idempotency_key),
     };
-    let pane_id = input.pane_id.clone();
-    core.pane_input_then(connection, &model::to_value(&input)?, move |core| {
-        say::answered(core, &pane_id, &tool, &summary);
+    let (pane_id, keys) = (input.pane_id.clone(), chosen.option_id.len());
+    core.pane_input_then(connection, &model::to_value(&input)?, move |core, taken| {
+        if taken == keys {
+            say::answered(core, &pane_id, &tool, &summary);
+        }
     })
 }

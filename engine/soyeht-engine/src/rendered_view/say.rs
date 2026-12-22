@@ -11,16 +11,12 @@
 //! person chose an answer on the phone. Input of another kind ends the item of a question
 //! (`input_sent`), but it may only have moved the highlight and left the dialog there.
 
-use crate::{
-    core::Core,
-    dispatch::Outcome,
-    errors::{self, Result},
-    model::{self, TerminalInstance},
-    pane_binding::require_current,
-};
+use crate::errors::{self, Result};
+use crate::pane_binding::require_current;
+use crate::{core::Core, dispatch::Outcome, model, model::TerminalInstance};
 use serde_json::Value;
 use soyeht_protocol::{
-    PaneMode, PaneState, PaneViewAskParams, PaneViewSayParams, RenderedViewState,
+    PaneState, PaneViewAskParams, PaneViewSayParams, RenderedViewState,
     client_policy::TERMINAL_INPUT_CHUNK_BYTES, method, rendered_input,
 };
 
@@ -152,17 +148,12 @@ pub(super) fn gates(core: &Core, pane_id: &str) -> (bool, bool) {
 /// Why the message may not be typed now, when it may not.
 fn check(core: &Core, said: &PaneViewSayParams) -> Result<()> {
     let pane_id = said.pane_id.as_str();
-    let pane = core
-        .pane(pane_id)
-        .map_err(|_| errors::invalid("Unknown pane"))?;
-    if pane.stored.closed || pane.stored.pane.mode != PaneMode::Terminal {
-        return Err(errors::invalid("Only a terminal pane has a rendered view"));
-    }
+    let pane = super::terminal_pane(core, pane_id)?;
     let after = said
         .after_seq
         .parse::<u64>()
         .map_err(|_| errors::invalid("afterSeq must be a number"))?;
-    if pane.stored.pane.state == PaneState::Dead {
+    if pane.state == PaneState::Dead {
         return Err(errors::stale_reference("The process of the pane has ended"));
     }
     let (reports, started) = gates(core, pane_id);

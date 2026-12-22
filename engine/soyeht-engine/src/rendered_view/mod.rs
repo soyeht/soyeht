@@ -523,15 +523,21 @@ pub(crate) fn request(
     }
 }
 
-/// `pane.view.read`.
-fn read(core: &mut Core, params: &Value) -> Result<Outcome> {
-    let read: PaneViewReadParams = model::typed_params(params)?;
+/// The open terminal pane `pane_id`: only one of those has a rendered view.
+fn terminal_pane<'a>(core: &'a Core, pane_id: &str) -> Result<&'a soyeht_protocol::Pane> {
     let pane = core
-        .pane(&read.pane_id)
+        .pane(pane_id)
         .map_err(|_| errors::invalid("Unknown pane"))?;
     if pane.stored.closed || pane.stored.pane.mode != PaneMode::Terminal {
         return Err(errors::invalid("Only a terminal pane has a rendered view"));
     }
+    Ok(&pane.stored.pane)
+}
+
+/// `pane.view.read`.
+fn read(core: &mut Core, params: &Value) -> Result<Outcome> {
+    let read: PaneViewReadParams = model::typed_params(params)?;
+    terminal_pane(core, &read.pane_id)?;
     let after = read
         .after_seq
         .as_deref()
