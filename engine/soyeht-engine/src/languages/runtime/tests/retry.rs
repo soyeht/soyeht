@@ -4,38 +4,29 @@
 use super::*;
 use soyeht_protocol::LspState;
 
-/// Links a supervisor that makes every process it is asked for, each of which has already
-/// exited, and counts them.
-fn link_with_servers_that_exit_at_once(core: &mut Core) -> Spawns {
-    let spawns = Spawns::default();
-    let counted = Arc::clone(&spawns);
-    core.link_supervisor(Box::new(Answering(move |request| {
-        Ok(match request {
-            Request::Spawn(spawn) => {
-                let count = counted.fetch_add(1, Ordering::SeqCst);
-                Response::Instance(Instance {
-                    instance_id: format!("process-{count}"),
-                    supervisor_id: "answering".into(),
-                    spawn,
-                    pid: 9,
-                    closed: false,
-                    exit_code: None,
-                })
+/// Makes every process it is asked for, each of which has already exited.
+fn exits_at_once(request: Request, earlier: usize) -> Response {
+    match request {
+        Request::Spawn(spawn) => Response::Instance(Instance {
+            instance_id: format!("process-{earlier}"),
+            supervisor_id: "answering".into(),
+            spawn,
+            pid: 9,
+            closed: false,
+            exit_code: None,
+        }),
+        Request::Drain { from_seq, .. } => {
+            let mut read = quiet_read(from_seq);
+            if let Response::Output(output) = &mut read {
+                output.exited = true;
             }
-            Request::Drain { from_seq, .. } => {
-                let mut read = quiet_read(from_seq);
-                if let Response::Output(output) = &mut read {
-                    output.exited = true;
-                }
-                read
-            }
-            Request::Input { bytes, .. } => Response::Accepted {
-                bytes: STANDARD.decode(bytes).map_or(0, |bytes| bytes.len()),
-            },
-            _ => Response::Ok,
-        })
-    })));
-    spawns
+            read
+        }
+        Request::Input { bytes, .. } => Response::Accepted {
+            bytes: STANDARD.decode(bytes).map_or(0, |bytes| bytes.len()),
+        },
+        _ => Response::Ok,
+    }
 }
 
 /// A core with a trusted folder and an open file of the test's language, and no server yet.
@@ -62,7 +53,7 @@ fn status(core: &Core, key: &str) -> (LspState, u32) {
 #[test]
 fn a_server_that_exits_at_once_is_started_again_with_a_growing_wait() {
     let (mut core, _directory, file, key) = core_with_an_open_file();
-    let spawns = link_with_servers_that_exit_at_once(&mut core);
+    let spawns = link_answering(&mut core, exits_at_once);
     let mut now = core.now_ms();
     core.track_language_file(&file);
 

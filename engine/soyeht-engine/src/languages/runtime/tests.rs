@@ -434,30 +434,39 @@ fn a_process_started_under_another_identity_is_replaced_and_keeps_the_link() {
 /// What the supervisor was asked to spawn.
 type Spawns = Arc<AtomicUsize>;
 
-/// Links a supervisor that counts the spawns it is asked for and answers a read with `output`.
-fn link_counting_spawns(core: &mut Core, output: Vec<u8>, exited: bool) -> Spawns {
+/// Links a supervisor that counts the spawns it is asked for. `answer` answers each request and
+/// is told how many spawns came before it.
+fn link_answering(
+    core: &mut Core,
+    mut answer: impl FnMut(Request, usize) -> Response + Send + 'static,
+) -> Spawns {
     let spawns = Spawns::default();
     let counted = Arc::clone(&spawns);
     core.link_supervisor(Box::new(Answering(move |request| {
-        Ok(match request {
-            Request::Spawn(_) => {
-                counted.fetch_add(1, Ordering::SeqCst);
-                Response::Ok
-            }
-            Request::Drain { from_seq: 0, .. } => Response::Output(soyeht_ptyd::wire::Output {
-                from_seq: 0,
-                next_seq: output.len() as u64,
-                end_seq: output.len() as u64,
-                bytes: STANDARD.encode(&output),
-                gap: None,
-                exited,
-            }),
-            Request::Drain { from_seq, .. } => quiet_read(from_seq),
-            Request::Input { .. } => Response::Accepted { bytes: 4 },
-            _ => Response::Ok,
-        })
+        let earlier = match request {
+            Request::Spawn(_) => counted.fetch_add(1, Ordering::SeqCst),
+            _ => counted.load(Ordering::SeqCst),
+        };
+        Ok(answer(request, earlier))
     })));
     spawns
+}
+
+/// Links a supervisor that counts the spawns it is asked for and answers a read with `output`.
+fn link_counting_spawns(core: &mut Core, output: Vec<u8>, exited: bool) -> Spawns {
+    link_answering(core, move |request, _| match request {
+        Request::Drain { from_seq: 0, .. } => Response::Output(soyeht_ptyd::wire::Output {
+            from_seq: 0,
+            next_seq: output.len() as u64,
+            end_seq: output.len() as u64,
+            bytes: STANDARD.encode(&output),
+            gap: None,
+            exited,
+        }),
+        Request::Drain { from_seq, .. } => quiet_read(from_seq),
+        Request::Input { .. } => Response::Accepted { bytes: 4 },
+        _ => Response::Ok,
+    })
 }
 
 /// A file of the test's language, open in the pane the core already has.
