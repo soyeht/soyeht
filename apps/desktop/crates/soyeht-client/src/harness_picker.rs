@@ -328,6 +328,28 @@ pub fn matches(harness: &HarnessInfo, query: &str) -> bool {
         || harness.id.to_lowercase().contains(&needle)
 }
 
+/// Every harness that matches `query`, in its group, the groups in their order and each by name:
+/// the rule of the Mac's `HarnessPickerModel.sections`.
+pub fn grouped<'a>(
+    harnesses: &'a [HarnessInfo],
+    query: &str,
+    excluding: Option<&str>,
+) -> Vec<(Group, Vec<&'a HarnessInfo>)> {
+    GROUPS
+        .into_iter()
+        .filter_map(|wanted| {
+            let mut items: Vec<&HarnessInfo> = harnesses
+                .iter()
+                .filter(|harness| Some(harness.id.as_str()) != excluding)
+                .filter(|harness| matches(harness, query))
+                .filter(|harness| group_of(harness) == wanted)
+                .collect();
+            items.sort_by(|left, right| ordered(left, right));
+            (!items.is_empty()).then_some((wanted, items))
+        })
+        .collect()
+}
+
 /// The harnesses of the picker for `query`, laid out. `excluding` is the harness a pane already
 /// runs, which cannot be switched to.
 pub fn layout<'a>(
@@ -337,19 +359,12 @@ pub fn layout<'a>(
 ) -> Layout<'a> {
     let mut sections = Vec::new();
     let mut more = Vec::new();
-    for wanted in GROUPS {
-        let mut items: Vec<&HarnessInfo> = harnesses
-            .iter()
-            .filter(|harness| Some(harness.id.as_str()) != excluding)
-            .filter(|harness| matches(harness, query))
-            .filter(|harness| group_of(harness) == wanted)
-            .collect();
-        items.sort_by(|left, right| ordered(left, right));
+    for (group, items) in grouped(harnesses, query, excluding) {
         let (installed, other): (Vec<_>, Vec<_>) =
             items.into_iter().partition(|harness| is_installed(harness));
         more.extend(other);
         if !installed.is_empty() {
-            sections.push((wanted, installed));
+            sections.push((group, installed));
         }
     }
     Layout { sections, more }

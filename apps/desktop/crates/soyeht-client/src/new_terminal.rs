@@ -3,10 +3,7 @@
 //! stops being offered, is the rule of `contracts/vectors/new-pane-terminal.json`, which every
 //! client that offers them follows.
 
-use crate::{
-    harness_picker::{self, Group},
-    new_agent,
-};
+use crate::{harness_picker, new_agent};
 use soyeht_protocol::HarnessInfo;
 
 /// Why a terminal is not created.
@@ -22,7 +19,8 @@ impl Blocker {
         match self {
             Self::NoFolder => new_agent::Blocker::NoFolder.explanation(),
             Self::TerminalHarnessUnavailable => {
-                "This harness is not ready. Choose another or a plain shell."
+                "This harness cannot start in a terminal on that computer. Choose another or a plain \
+                 shell."
             }
         }
     }
@@ -55,15 +53,15 @@ impl Choice {
     }
 }
 
-/// The harnesses a new terminal can run, in the order the pickers list them: the ready ones that
-/// the engine says a terminal pane can start. An engine that does not say is offered none.
+/// The harnesses a new terminal can run, in the agent picker's order: the ones the engine says a
+/// terminal pane can start. The state of a harness's agent adapter does not count, since a
+/// terminal runs the harness's own program and is where the person signs in. An engine that does
+/// not say is offered none.
 pub fn offered(harnesses: &[HarnessInfo]) -> Vec<&HarnessInfo> {
-    harness_picker::layout(harnesses, "", None)
-        .sections
+    harness_picker::grouped(harnesses, "", None)
         .into_iter()
-        .filter(|(group, _)| *group == Group::Ready)
-        .flat_map(|(_, ready)| ready)
-        .filter(|harness| harness.available && harness.starts_in_terminal == Some(true))
+        .flat_map(|(_, group)| group)
+        .filter(|harness| harness.starts_in_terminal == Some(true))
         .collect()
 }
 
@@ -89,8 +87,8 @@ pub fn listed(harnesses: &[HarnessInfo]) -> Vec<Listed> {
 }
 
 /// The rows of a list: each harness of `listed` (what it showed when it was opened) in its place,
-/// which says it is not ready once it is no longer offered, whether or not the engine still lists
-/// it; then what has been offered since. A folded list has no `listed`.
+/// which says it is unavailable once it is no longer offered, whether or not the engine still
+/// lists it; then what has been offered since. A folded list has no `listed`.
 pub fn choices(harnesses: &[HarnessInfo], listed: &[Listed]) -> Vec<Choice> {
     let offered = offered(harnesses);
     let before =
@@ -99,7 +97,7 @@ pub fn choices(harnesses: &[HarnessInfo], listed: &[Listed]) -> Vec<Choice> {
                 Some(harness) => Choice::ready(harness),
                 None => Choice {
                     id: entry.id.clone(),
-                    title: format!("{} (not ready)", entry.name),
+                    title: format!("{} (unavailable)", entry.name),
                     blocker: Some(Blocker::TerminalHarnessUnavailable),
                 },
             },

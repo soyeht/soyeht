@@ -49,8 +49,8 @@ pub(super) fn menu_rows(
     rows
 }
 
-/// One harness of the open list, its logo in the menu's icon column. One that stopped being
-/// ready takes no press, and says why under its name.
+/// One harness of the open list, its logo in the menu's icon column. One that can no longer be
+/// started takes no press, and says why under its name.
 fn harness_row(
     choice: Choice,
     palette: &'static Palette,

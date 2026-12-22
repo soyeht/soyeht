@@ -145,8 +145,8 @@ agent works.
 - "Terminal" in the "+" menu opens a plain shell. The folded row under it, "Terminal with an
   agent", lists the harnesses a terminal can run (`soyeht_client::new_terminal`, which passes
   `contracts/vectors/new-pane-terminal.json`), and picking one opens a terminal that runs it. One
-  that stops being ready while the list is open stays there, marked as not ready, and opens
-  nothing. A terminal pane's header names the harness the engine finds running in it.
+  that stops being offered while the list is open stays there, marked as unavailable with the
+  reason, and opens nothing. A terminal pane's header names the harness the engine finds running in it.
 - The transcript carries the Mac's cards: messages queued behind a running turn (with remove and
   resume), the notice when a turn goes quiet, the sign-in card, the answer form for an agent's
   question, subagent cards, and "Load earlier messages" for older history.

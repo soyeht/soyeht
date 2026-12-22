@@ -9,19 +9,13 @@ use serde_json::Value;
 
 const VECTORS: &str = include_str!("../../../../../../contracts/vectors/layout-overlap.json");
 
-/// How far apart, down, the middles of two glyphs of one line can be.
-const LINE_SPREAD: f32 = 5.0;
-
-/// What the frame reads, one string for each line from the top: the glyphs in sight that are at
-/// one height, left to right. A space paints nothing, so there is none. The marks of a frame are
-/// not in reading order: the renderer draws the glyphs of one kind together.
+/// What the frame reads: for each glyph in sight, the glyphs that are level with it inside the
+/// same clip, left to right. A space paints nothing, so there is none. The marks of a frame are
+/// not in reading order (the renderer draws the glyphs of one kind together), and the text of a
+/// menu shares its heights with what is beside it, which the clip keeps apart.
 fn lines_read(frame: &Frame) -> Vec<String> {
-    let middle = |index: usize| {
-        let rect = &frame.marks[index].rect;
-        rect.y + rect.h / 2.0
-    };
-    let in_sight = |index: usize| {
-        let mark = &frame.marks[index];
+    let in_sight = |index: &usize| {
+        let mark = &frame.marks[*index];
         mark.rect.intersect(&mark.mask).is_some_and(|seen| {
             !frame
                 .covers
@@ -29,25 +23,28 @@ fn lines_read(frame: &Frame) -> Vec<String> {
                 .any(|cover| cover.order > mark.order && cover.rect.contains(&seen))
         })
     };
-    let mut seen: Vec<usize> = (0..frame.marks.len())
-        .filter(|index| frame.glyphs[*index].is_some() && in_sight(*index))
+    let seen: Vec<usize> = (0..frame.marks.len())
+        .filter(|index| frame.glyphs[*index].is_some())
+        .filter(in_sight)
         .collect();
-    seen.sort_by(|a, b| middle(*a).total_cmp(&middle(*b)));
-    let mut lines = Vec::new();
-    while let Some(&first) = seen.first() {
-        let count = seen
-            .iter()
-            .take_while(|index| middle(**index) - middle(first) < LINE_SPREAD)
-            .count();
-        let mut line: Vec<usize> = seen.drain(..count).collect();
-        line.sort_by(|a, b| frame.marks[*a].rect.x.total_cmp(&frame.marks[*b].rect.x));
-        lines.push(
+    seen.iter()
+        .map(|anchor| {
+            let at = &frame.marks[*anchor];
+            let mut line: Vec<&usize> = seen
+                .iter()
+                .filter(|other| {
+                    let mark = &frame.marks[**other];
+                    let shared =
+                        at.rect.bottom().min(mark.rect.bottom()) - at.rect.y.max(mark.rect.y);
+                    mark.mask == at.mask && shared >= 0.5 * at.rect.h.min(mark.rect.h)
+                })
+                .collect();
+            line.sort_by(|a, b| frame.marks[**a].rect.x.total_cmp(&frame.marks[**b].rect.x));
             line.iter()
-                .filter_map(|index| frame.glyphs[*index])
-                .collect(),
-        );
-    }
-    lines
+                .filter_map(|index| frame.glyphs[**index])
+                .collect()
+        })
+        .collect()
 }
 
 /// The text a mark belongs to, for a finding to say where it is: the marks on its line that run

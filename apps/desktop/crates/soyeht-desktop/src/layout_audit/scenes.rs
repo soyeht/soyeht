@@ -219,7 +219,7 @@ pub(super) fn all() -> Vec<Scene> {
     );
     scenes.push(
         Scene::new(
-            "a new terminal's harnesses, no longer ready",
+            "a new terminal's harnesses, no longer offered",
             false,
             "ws-ci",
         )
@@ -230,15 +230,17 @@ pub(super) fn all() -> Vec<Scene> {
             let mut harnesses = wb.state.harnesses().to_vec();
             harnesses.retain(|harness| harness.id != "registry.codex-acp");
             for harness in &mut harnesses {
-                harness.available &= harness.id != "registry.cursor-acp";
+                if harness.id == "registry.cursor-acp" {
+                    harness.starts_in_terminal = Some(false);
+                }
             }
             wb.state.apply(Event::Harnesses(harnesses));
         })
         .showing(&[
-            "Codex (not ready)",
-            "Cursor (not ready)",
+            "Codex (unavailable)",
+            "Cursor (unavailable)",
             // The sentence wraps in the menu: its first words.
-            "This harness is not ready",
+            "This harness cannot start",
         ]),
     );
     scenes.push(

@@ -80,14 +80,14 @@ fn a_listed_harness_that_stops_being_offered_keeps_its_row_and_creates_nothing()
 
     // One leaves the engine's list and the other can no longer start.
     let mut harnesses = testing::case_harnesses(&vector, &json!({"harnesses":["ready"]}));
-    harnesses[0].available = false;
+    harnesses[0].starts_in_terminal = Some(false);
     state.apply(crate::Event::Harnesses(harnesses));
     let why = Some(Blocker::TerminalHarnessUnavailable.explanation());
     assert_eq!(
         rows(&state, &opened),
         [
-            ("alpha (not ready)".to_owned(), why),
-            ("Zeta (not ready)".to_owned(), why)
+            ("alpha (unavailable)".to_owned(), why),
+            ("Zeta (unavailable)".to_owned(), why)
         ]
     );
     for gone in ["registry.alpha", "registry.zeta"] {
