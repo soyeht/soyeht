@@ -5,6 +5,7 @@ use super::core::{Event, VOICE_PANICKED};
 use super::fakes::*;
 use super::*;
 use crate::front_end::{FRAME_SAMPLES, SilenceEndOfTurn};
+use soyeht_platform::testing::load_scaled;
 use soyeht_protocol::client_policy::{VOICE_FRAME_MS, VOICE_PRE_ROLL_MS, VOICE_SPEECH_START_MS};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -534,13 +535,11 @@ fn the_output_level_follows_the_audio_at_the_speakers_position() {
 
 /// Waits, on the real clock, until `condition` holds: the loop's thread answers when it can.
 pub(super) fn eventually(condition: impl Fn() -> bool) {
-    for _ in 0..2_000 {
-        if condition() {
-            return;
-        }
+    let deadline = std::time::Instant::now() + load_scaled(Duration::from_secs(10));
+    while !condition() {
+        assert!(std::time::Instant::now() < deadline, "it never held");
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert!(condition());
 }
 
 /// A person talks into the fake microphone of a loop that listens, and the recognizer says `words`.
