@@ -115,6 +115,8 @@ fn claude_is_given_the_session_id_and_the_hook_in_its_arguments() {
     let rig = Rig::with_own_search_path();
     let mut client = rig.client();
     let (pane, started) = start(&rig, &mut client, "registry.claude-acp", "claude");
+    // With no name given, the pane is named after the harness as the pickers name it.
+    assert_eq!(client.pane(&pane)["name"], "Claude Terminal");
     let settings: Value = serde_json::from_str(after(&started, "--settings")).unwrap();
     let hook = &settings["hooks"]["SessionStart"][0]["hooks"][0];
     assert_eq!(hook["args"][2], "__session-hook");
@@ -158,6 +160,31 @@ fn claude_is_given_the_session_id_and_the_hook_in_its_arguments() {
         "tool_input":{"command":"touch ./probe-file","description":"probe"},"tool_use_id":"toolu_01"}),
     );
     assert_unanswerable(&mut client, &pane, "touch ./probe-file", "completed");
+}
+
+/// `harness.list` says which harnesses a terminal pane can start (`startsInTerminal`): the ones
+/// the engine has a way to start whose own program it finds. A client offers only those.
+#[cfg(unix)]
+#[test]
+fn the_catalogue_says_which_harnesses_a_terminal_can_start() {
+    let rig = Rig::with_own_search_path();
+    let mut client = rig.client();
+    write_script(&rig.path.join("bin").join("claude"), "#!/bin/sh\nexit 0\n");
+    // Codex's adapter is a package a runner starts; a terminal needs the program itself.
+    write_script(&rig.path.join("bin").join("npx"), "#!/bin/sh\nexit 0\n");
+    let listed = client.call("harness.list", json!({"rescan":true}))["items"].clone();
+    let says = |id: &str| {
+        let item = listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == id)
+            .unwrap_or_else(|| panic!("no {id} in {listed}"));
+        (item["available"].clone(), item["startsInTerminal"].clone())
+    };
+    assert_eq!(says("registry.claude-acp"), (json!(true), json!(true)));
+    assert_eq!(says("registry.codex-acp"), (json!(true), json!(false)));
+    assert_eq!(says("registry.opencode"), (json!(false), json!(false)));
 }
 
 /// The command line the `-c` override of `event` gives Codex as its hook.

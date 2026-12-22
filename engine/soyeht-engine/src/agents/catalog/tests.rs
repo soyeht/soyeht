@@ -154,6 +154,7 @@ fn harness_info_shows_an_unacknowledged_registry_package_and_the_acknowledgement
         prepared: None,
         installed_without_success: registry::locally_installed(entry, false),
         installed_with_success: registry::locally_installed(entry, true),
+        starts_in_terminal: false,
     };
 
     let before = harness_info(&core, prepared(&entry), false).unwrap();

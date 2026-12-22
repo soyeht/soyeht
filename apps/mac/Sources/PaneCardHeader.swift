@@ -25,7 +25,9 @@ struct PaneCardHeader: View {
       availableWidth: MacPaneLayoutMetrics.paneHeaderAvailableWidth(cardWidth: cardWidth),
       actionCount: actionCount,
       hasSummary: showsSummary, hasStatus: pane.mode == .agent,
-      summaryIsOptional: pane.mode == .terminal, hasMode: showsModeChip)
+      summaryIsOptional: pane.mode == .terminal,
+      // A terminal's harness chip takes the place an agent's mode chip has; a pane has one.
+      hasMode: showsModeChip || harness != nil)
     return content(plan: plan)
       .font(MacTheme.ui(MacTheme.TypeScale.control, weight: .medium))
       .foregroundStyle(MacTheme.secondary)
@@ -70,12 +72,31 @@ struct PaneCardHeader: View {
           .lineLimit(1).fixedSize(horizontal: true, vertical: false).layoutPriority(4)
       }
       if showsModeChip { PaneModeChip(client: client, paneId: pane.paneId) }
+      if let harness { harnessChip(harness) }
       if plan.actionPlacement == .inline {
         inlineActions
       } else {
         compactActions
       }
     }
+  }
+
+  /// The harness a terminal pane runs; `nil` for a shell and for every other kind of pane.
+  private var harness: TerminalHarnessBadge? { TerminalHarnessBadge(pane: pane) }
+
+  private func harnessChip(_ harness: TerminalHarnessBadge) -> some View {
+    Label(harness.title, systemImage: TerminalHarnessBadge.systemImage)
+      .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
+      .foregroundStyle(MacTheme.secondary)
+      .lineLimit(1).truncationMode(.tail)
+      .frame(
+        maxWidth: CGFloat(PaneLayoutContentMetrics.genericPaneHeaderModeChipWidth),
+        alignment: .leading
+      )
+      .fixedSize()
+      .help(harness.help)
+      .accessibilityLabel(harness.help)
+      .accessibilityIdentifier("pane-header-harness-\(pane.paneId)")
   }
 
   /// An agent pane draws its ticker after the name and a terminal its folder.

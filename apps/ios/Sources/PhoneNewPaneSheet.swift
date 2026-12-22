@@ -167,7 +167,14 @@ struct PhoneNewPaneSheet: View {
 
   private var terminalSection: some View {
     Section {
-      Text("Opens a shell on the Mac in this folder.").foregroundStyle(PhonePalette.secondary)
+      Picker(TerminalHarnessModel.controlLabel, selection: $form.terminalHarness) {
+        ForEach(
+          TerminalHarnessModel.choices(client.harnesses, chosen: form.terminalHarness)
+        ) { Text($0.title).tag($0.id) }
+      }
+      .accessibilityIdentifier("new-pane-terminal-harness")
+    } footer: {
+      Text(TerminalHarnessModel.summary(client.harnesses, chosen: form.terminalHarness))
     }
     .listRowBackground(PhonePalette.face)
   }

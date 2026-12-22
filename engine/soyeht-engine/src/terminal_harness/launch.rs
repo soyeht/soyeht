@@ -49,6 +49,35 @@ pub(super) struct Start {
     pub(super) log: String,
 }
 
+/// How a harness is told to say which session it is: one for each harness a terminal pane can
+/// start.
+#[derive(Clone, Copy)]
+enum Way {
+    Claude,
+    Codex,
+    Gemini,
+    Cursor,
+    Opencode,
+    Antigravity,
+}
+
+fn way(harness: &str) -> Option<Way> {
+    match harness {
+        CLAUDE_HARNESS_ID => Some(Way::Claude),
+        CODEX => Some(Way::Codex),
+        GEMINI => Some(Way::Gemini),
+        CURSOR => Some(Way::Cursor),
+        OPENCODE => Some(Way::Opencode),
+        ANTIGRAVITY => Some(Way::Antigravity),
+        _ => None,
+    }
+}
+
+/// Whether a terminal pane can start `harness` at all, whatever is installed.
+pub(super) fn knows(harness: &str) -> bool {
+    way(harness).is_some()
+}
+
 /// The arguments and environment that make `harness` tell its session, for the pane whose process
 /// is `instance_key`. A harness this does not know has no way to be told, so no pane starts it.
 pub(super) fn start(
@@ -57,16 +86,18 @@ pub(super) fn start(
     instance_key: &str,
     hook_binding: &Binding,
 ) -> Result<Start> {
-    match harness {
-        CLAUDE_HARNESS_ID => claude(data_directory, hook_binding),
-        CODEX => codex(data_directory),
-        GEMINI => gemini(data_directory),
-        CURSOR => cursor(data_directory),
-        OPENCODE => Ok(opencode()),
-        ANTIGRAVITY => antigravity(data_directory, instance_key),
-        _ => Err(errors::harness_unavailable(
+    let Some(way) = way(harness) else {
+        return Err(errors::harness_unavailable(
             "Harness has no session-scoped terminal hook integration",
-        )),
+        ));
+    };
+    match way {
+        Way::Claude => claude(data_directory, hook_binding),
+        Way::Codex => codex(data_directory),
+        Way::Gemini => gemini(data_directory),
+        Way::Cursor => cursor(data_directory),
+        Way::Opencode => Ok(opencode()),
+        Way::Antigravity => antigravity(data_directory, instance_key),
     }
 }
 
@@ -438,6 +469,8 @@ mod tests {
         .err()
         .unwrap();
         assert!(matches!(error, crate::errors::Error::HarnessUnavailable(_)));
+        assert!(!knows("registry.other"));
+        assert!(knows(OPENCODE));
     }
 
     #[test]

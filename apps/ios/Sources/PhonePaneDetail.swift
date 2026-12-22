@@ -53,6 +53,7 @@ private struct PhonePane: View {
             harnessControl: { PhoneHarnessMenu(client: client, paneId: paneId) })
         } else {
           HStack {
+            PhoneTerminalHarnessLabel(pane: pane)
             Text(pane.phrase)
             if pane.generation > 1 { Text("· new shell") }
             Spacer()
@@ -96,6 +97,22 @@ private struct PhonePane: View {
           }
         }
       }
+  }
+}
+
+/// The harness a terminal pane runs, before its status line; nothing for a shell.
+struct PhoneTerminalHarnessLabel: View {
+  let pane: Pane
+
+  var body: some View {
+    if let harness = TerminalHarnessBadge(pane: pane) {
+      Label(harness.title, systemImage: TerminalHarnessBadge.systemImage)
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(PhonePalette.ink)
+        .lineLimit(1)
+        .accessibilityLabel(harness.help)
+        .accessibilityIdentifier("pane-harness-\(pane.paneId)")
+    }
   }
 }
 

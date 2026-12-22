@@ -192,6 +192,7 @@ pub(crate) struct PreparedHarness {
     prepared: Option<(soyeht_protocol::HarnessLaunch, String)>,
     installed_without_success: bool,
     installed_with_success: bool,
+    starts_in_terminal: bool,
 }
 
 pub(crate) enum PreparedCatalog {
@@ -258,12 +259,14 @@ pub(crate) fn prepare_catalog(
                 let installed_without_success = registry::locally_installed(&entry, false);
                 let installed_with_success = registry::locally_installed(&entry, true);
                 installed_ms += step.elapsed().as_millis();
+                let starts_in_terminal = crate::terminal_harness::can_start(&entry);
                 PreparedHarness {
                     entry,
                     resolved,
                     prepared,
                     installed_without_success,
                     installed_with_success,
+                    starts_in_terminal,
                 }
             })
             .collect::<Vec<_>>();
@@ -373,6 +376,7 @@ fn harness_info(core: &Core, item: PreparedHarness, issue: bool) -> Result<Value
         prepared,
         installed_without_success,
         installed_with_success,
+        starts_in_terminal,
     } = item;
     let known = prepared.as_ref().and_then(|(launch, digest)| {
         core.agents
@@ -434,6 +438,7 @@ fn harness_info(core: &Core, item: PreparedHarness, issue: bool) -> Result<Value
         last_ready_at_ms: recorded.and_then(|value| value.last_ready_ms.map(|ms| ms.to_string())),
         package_locked: package.as_ref().map(|(_, locked)| *locked),
         package: package.map(|(name, _)| name),
+        starts_in_terminal: Some(starts_in_terminal),
     }))
 }
 
