@@ -39,7 +39,8 @@ request as a reply when a new dial is refused as `unauthorized`; only a real fai
 device and that it will control everything. The states of a paired machine are the cases of
 `paired-route.json` (`PairedRouteEnd`: the reason of every way a connection ends, and `no_tailnet`
 for a failed dial to a tailnet address when this computer's way to it starts from none); a saved
-access that names no address is `revoked`. An address of the machine's own is `own-address.json`.
+access that names no address is `revoked`. Which links of a remote machine's text open on this
+computer is `own-address.json` (`MachineAddress`, asked by `openSystemLink` on the Mac and the phones).
 The avatar packages kept on this computer are the local engine's only, and a remote engine's
 avatars neither prune nor fetch. A removal dials again twice at most. Nothing else of this
 contract is built yet; each section says which slice builds it, and section 9 lists the slices.
@@ -516,7 +517,7 @@ Built in slice F6, with a refusal in words wherever a feature cannot work.
 5. **An address of the machine's own is not the client's.** A link to `localhost` or a loopback
    address in a remote terminal or a remote agent's reply points at that machine. The client does
    not open it on its own computer; it says where the address is (`machineLocalAddress`).
-   The rule is `machines::remote_own_address`, and its cases are `contracts/vectors/own-address.json`,
+   The rule is `machines::remote_own_address` (`MachineAddress` in the Swift client), and its cases are `contracts/vectors/own-address.json`,
    which every client passes. The address is read the way a browser reads it (the WHATWG rules: short,
    decimal, hexadecimal and octal IPv4, percent-encoding, IDNA, `\` as `/`, the host after the last
    `@`), and these hosts are the machine's own: `localhost` and `*.localhost`, `127.0.0.0/8`,
