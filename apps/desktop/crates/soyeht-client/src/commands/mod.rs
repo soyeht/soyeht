@@ -14,6 +14,7 @@ use crate::{
     composer::ReturnedPrompt,
     editor::EditorCommand,
     event::{Event, PackageOutcome, PackageReport},
+    keep_awake::Command as KeepAwakeCommand,
     pairing::Command as PairingCommand,
     preference_requests,
     writing::Command as WritingCommand,
@@ -317,6 +318,8 @@ pub enum Command {
     Writing(WritingCommand),
     /// What the pairing sheet and the list of devices ask of the engine.
     Pairing(PairingCommand),
+    /// What the switch that keeps the computer awake, and its battery floor, ask of the engine.
+    KeepAwake(KeepAwakeCommand),
     /// What the avatar screen of a workspace asks of the engine.
     Avatar(AvatarCommand),
 }
@@ -408,6 +411,7 @@ impl Command {
             }),
             Self::Pairing(pairing) => Some(Event::Pairing(pairing.failure(error))),
             Self::Avatar(avatar) => Some(Event::Avatar(avatar.failure(error))),
+            Self::KeepAwake(power) => power.failure().map(Event::KeepAwake),
             // Whatever the reason (a refusal, no answer in time, a connection that went, a queue
             // that was full), the engine did not take the message: it goes back to its composer.
             Self::Prompt {
@@ -446,7 +450,8 @@ impl Command {
                 | Self::ListFolder { .. }
                 | Self::Pairing(_)
                 | Self::Avatar(_)
-        ) || matches!(self, Self::Writing(writing) if writing.failure_is_shown_in_place())
+        ) || matches!(self, Self::KeepAwake(power) if power.failure_is_shown_in_place())
+            || matches!(self, Self::Writing(writing) if writing.failure_is_shown_in_place())
             || matches!(self, Self::Editor(editor) if crate::editor::commands::refused(editor, error).is_some())
     }
 

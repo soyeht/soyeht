@@ -4,7 +4,7 @@ use super::{Render, capture::Frame};
 use crate::{fixture, theme::ThemeName, workbench::Workbench};
 use gpui::Context;
 use serde_json::{Value, json};
-use soyeht_client::login_start::Registration;
+use soyeht_client::{Event, keep_awake::Event as KeepAwakeEvent, login_start::Registration};
 use std::path::{Path, PathBuf};
 
 /// The sizes of a window people use, and the smallest the window can be.
@@ -17,7 +17,7 @@ pub(super) const SIZES: [(f32, f32); 4] = [
 
 /// What a scene changes in the window once it is open, before it draws. `scratch` is a folder of
 /// the run's own, for a scene that needs one; it is removed when the scene has been drawn.
-pub(super) type Prepare = fn(&mut Workbench, &Path, &mut Context<Workbench>);
+pub(super) type Prepare = std::rc::Rc<dyn Fn(&mut Workbench, &Path, &mut Context<Workbench>)>;
 
 /// A folder that is made for one render and removed with it.
 struct Scratch(PathBuf);
@@ -90,8 +90,11 @@ impl Scene {
         self
     }
 
-    fn prepared(mut self, prepare: Prepare) -> Scene {
-        self.prepare = Some(prepare);
+    fn prepared(
+        mut self,
+        prepare: impl Fn(&mut Workbench, &Path, &mut Context<Workbench>) + 'static,
+    ) -> Scene {
+        self.prepare = Some(std::rc::Rc::new(prepare));
         self
     }
 }
@@ -133,6 +136,59 @@ fn software_note() -> String {
         driver_info: "Mesa 26.0.8-1ubuntu0.3 (LLVM 21.1.8)".into(),
     };
     crate::graphics::software_note(Some(&specs)).unwrap_or_default()
+}
+
+/// The engine's word about the wake lock, as the window learns it on connecting (contract 27):
+/// held with the lid not covered and a battery in use (the popover says both notes), let go at
+/// the floor, and refused by the system.
+const POWER_STATES: [(&str, &str, i64); 3] = [
+    (
+        "held, with the notes",
+        r#"{"keepAwake": true, "state": "held", "lidCovered": false, "batteryPercent": 62}"#,
+        50,
+    ),
+    (
+        "paused at the floor",
+        r#"{"keepAwake": true, "state": "paused", "pausedReason": "battery_floor",
+            "lidCovered": false, "batteryPercent": 19}"#,
+        20,
+    ),
+    (
+        "refused by the system",
+        r#"{"keepAwake": true, "state": "failed", "lidCovered": false}"#,
+        100,
+    ),
+];
+
+/// The keep-awake button, popover and Setup block in each state the engine can say.
+fn power_scenes() -> Vec<Scene> {
+    let mut scenes = Vec::new();
+    for (name, status, floor) in POWER_STATES {
+        let power = move |wb: &mut Workbench, _: &Path, _: &mut Context<Workbench>| {
+            let status = serde_json::from_str(status).unwrap_or_else(|error| {
+                panic!("the lock's state is not the wire's shape: {error}")
+            });
+            wb.state
+                .apply(Event::KeepAwake(KeepAwakeEvent::Loaded { status, floor }));
+        };
+        let views = [
+            ("the keep-awake popover", "ws-ci", Some("keep-awake")),
+            (
+                "the keep-awake panel of setup",
+                "ws-ci",
+                Some("settings:setup"),
+            ),
+            ("the keep-awake button", "ws-mix", None),
+        ];
+        for (view, workspace, open) in views {
+            let scene = Scene::new(format!("{view} {name}"), false, workspace).prepared(power);
+            scenes.push(match open {
+                Some(open) => scene.opened(open),
+                None => scene,
+            });
+        }
+    }
+    scenes
 }
 
 /// The views of the audit.
@@ -200,6 +256,7 @@ pub(super) fn all() -> Vec<Scene> {
             crate::avatar_settings_ui::open(wb, "ws-ci", cx)
         }),
     );
+    scenes.extend(power_scenes());
     scenes.push(Scene::new("trust this folder", false, "ws-ci").untrusted());
     scenes.push(
         Scene::new("pairing", false, "ws-ci").prepared(|wb, _, cx| crate::pairing_ui::open(wb, cx)),
@@ -292,7 +349,7 @@ pub(super) fn render(scene: &Scene, size: (f32, f32)) -> Result<Frame, String> {
     let replay = fixture::replay(&fixture, ThemeName::DEFAULT, Some(size), scene.open)?;
     let mut render = Render::open(replay.into_setup(), size)?;
     let scratch = Scratch::new();
-    if let Some(prepare) = scene.prepare {
+    if let Some(prepare) = &scene.prepare {
         render.update(|wb, _, cx| prepare(wb, &scratch.0, cx))?;
     }
     let mut frame = render.settled()?;

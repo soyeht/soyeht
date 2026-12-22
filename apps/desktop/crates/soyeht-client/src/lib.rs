@@ -33,6 +33,7 @@ pub mod file_links;
 pub mod folder_picker;
 pub mod harness_picker;
 mod input_send;
+pub mod keep_awake;
 pub mod keys;
 pub mod layout;
 pub mod local_preferences;

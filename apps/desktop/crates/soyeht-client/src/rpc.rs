@@ -9,7 +9,7 @@ use soyeht_protocol::{
     attachment::attachment_frames,
     client_policy,
     frame::{Frame, write_json},
-    limits,
+    limits, setting,
 };
 use std::{
     collections::HashMap,
@@ -28,14 +28,18 @@ const REQUEST_TIMEOUT: Duration = Duration::from_millis(client_policy::REQUEST_T
 /// How long `request` may wait for its answer. Most answer within the contract's request time.
 /// A switch of harness and a change of a configuration option wait on an agent that may start
 /// cold (30 to 35 seconds on a slow machine), a folder listing may wait on a question on the
-/// engine's screen, and the engine gives each its own deadline: the client waits that deadline
-/// and the margin, as the Mac does (`engineDeadlineTimeout`). Giving up earlier shows a failure
-/// for a switch that then completes, and ends the connection.
+/// engine's screen and the keep-awake switch on the system taking or letting go of the wake lock;
+/// the engine gives each its own deadline: the client waits that deadline and the margin, as the
+/// Mac does (`engineDeadlineTimeout`). Giving up earlier shows a failure for a switch that then
+/// completes, and ends the connection.
 fn answer_deadline(request: &Request) -> Duration {
     let engine_seconds = match request {
         Request::PaneHarnessSwitch(_) => limits::HARNESS_SWITCH_TIMEOUT_SEC,
         Request::PaneConfigSet(_) => limits::NO_SIGNAL_SEC,
         Request::FolderList(_) => limits::FOLDER_LIST_TIMEOUT_SEC,
+        Request::SettingsSet(params) if params.key == setting::POWER_KEEP_AWAKE => {
+            limits::POWER_LOCK_WAIT_SEC
+        }
         _ => return REQUEST_TIMEOUT,
     };
     Duration::from_secs(engine_seconds as u64)
@@ -298,6 +302,26 @@ mod tests {
             answer_deadline(&list),
             Duration::from_secs(limits::FOLDER_LIST_TIMEOUT_SEC as u64)
                 + Duration::from_millis(client_policy::ENGINE_DEADLINE_MARGIN_MS)
+        );
+    }
+
+    #[test]
+    fn the_wake_lock_switch_waits_for_the_engines_system_wait_and_other_settings_do_not() {
+        let key = |name: &str| {
+            request(
+                "settings.set",
+                json!({"key": name, "value": true, "idempotencyKey": "k"}),
+            )
+        };
+        assert_eq!(
+            answer_deadline(&key(setting::POWER_KEEP_AWAKE)),
+            Duration::from_secs(limits::POWER_LOCK_WAIT_SEC as u64)
+                + Duration::from_millis(client_policy::ENGINE_DEADLINE_MARGIN_MS)
+        );
+        assert!(answer_deadline(&key(setting::POWER_KEEP_AWAKE)) > REQUEST_TIMEOUT * 2);
+        assert_eq!(
+            answer_deadline(&key(setting::POWER_BATTERY_FLOOR_PERCENT)),
+            REQUEST_TIMEOUT
         );
     }
 

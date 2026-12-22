@@ -136,6 +136,8 @@ pub const INK_DURATION_MS: usize = 3600000;
 pub const INK_CANDIDATE_BYTES: usize = 2048;
 /// The longest the engine takes to answer one `ink.recognize` request, the wait behind other recognitions included; one that outlives it is answered with `internal_error`.
 pub const INK_DEADLINE_SEC: usize = 10;
+/// The longest the engine waits for the system to take or let go of the wake lock before it answers `settings.set` of `power.keepAwake` with an error; a client waits this long, and the margin of `x-clientPolicy`, for the answer.
+pub const POWER_LOCK_WAIT_SEC: usize = 30;
 /// The most avatars the library holds. `avatar.create` beyond it is `invalid_params`.
 pub const AVATAR_COUNT: usize = 200;
 /// The longest avatar name (in characters); the `maxLength` of `Avatar.name`.
