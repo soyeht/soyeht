@@ -1,4 +1,4 @@
-use super::{DiagnosticUpdate, Server, Service};
+use super::{DiagnosticUpdate, Server, Service, parking};
 use crate::{
     core::Core,
     errors::{self, Result},
@@ -17,7 +17,7 @@ use soyeht_protocol::{
 };
 use soyeht_ptyd::wire::{Instance, Request};
 use soyeht_store::editor::EditorFile;
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 use uuid::Uuid;
 
 impl Core {
@@ -46,6 +46,16 @@ impl Core {
 
     pub(crate) fn track_language_file(&mut self, file: &EditorFile) {
         if soyeht_lsp::config(&file.language).is_none() {
+            return;
+        }
+        // A file whose pane closed (its last save lands later) is still sent to a server that
+        // runs, and never brings back one that does not.
+        let running = Service::key(&file.workspace_id, &file.language).is_ok_and(|key| {
+            self.languages
+                .get(&key)
+                .is_some_and(|server| server.instance_id.is_some())
+        });
+        if !running && !parking::is_open(self, &file.file_id) {
             return;
         }
         if let Err(error) = self.ensure_language_server(file) {
@@ -160,6 +170,8 @@ impl Core {
         if became_ready {
             self.activate_language_server(key)?;
         }
+        // The output may have answered the last request the server was kept for.
+        parking::release_idle(self, key);
         Ok(())
     }
 
@@ -173,7 +185,7 @@ impl Core {
             });
             if self.follow_language_trust(&key, existing)? {
                 // A new trust: the old process is closed, and a server an editor needs starts again.
-                if self.language_server_requires_process(&key)?
+                if parking::requires_process(self, &key)?
                     && language(&self.languages, &key)?.refusal().is_none()
                     && let Err(error) = self.spawn_language_server(&key)
                 {
@@ -181,12 +193,15 @@ impl Core {
                 }
                 continue;
             }
-            if !self.language_server_requires_process(&key)? {
-                self.park_language_server(&key, existing)?;
+            let held = existing.map(|instance| instance.instance_id.clone());
+            // A server in its grace keeps its process over a new link; after a restart of the
+            // engine nothing is warm, and an idle one is parked at once.
+            let warm = held.is_some() && language(&self.languages, &key)?.idle_since_ms.is_some();
+            if !warm && parking::park_if_idle(self, &key, held.clone())? {
                 continue;
             }
             if language(&self.languages, &key)?.refusal().is_some() {
-                self.park_language_server(&key, existing)?;
+                parking::park(self, &key, held)?;
                 continue;
             }
             // A server that cannot start the way its folder's trust asks (no installed
@@ -221,6 +236,7 @@ impl Core {
                 self.persist_language_server(&key, Vec::new())?;
                 self.resume_language_writes(&key)?;
                 self.publish_language_completions(&key)?;
+                parking::release_idle(self, &key);
             } else if let Err(error) =
                 self.restart_language_server(&key, "Language server process was lost")
             {
@@ -240,43 +256,9 @@ impl Core {
         self.mark_language_unavailable(key, "Language server could not be restarted")
     }
 
-    pub(super) fn language_server_requires_process(&self, key: &str) -> Result<bool> {
-        let server = language(&self.languages, key)?;
-        if !server.pending_writes.is_empty() || !server.requests.is_empty() {
-            return Ok(true);
-        }
-        for document in server.documents.values() {
-            let file = match self.editor.stored(&document.file_id) {
-                Ok(file) => file,
-                Err(errors::Error::NotFound(_)) => continue,
-                Err(error) => return Err(error),
-            };
-            if file.pane_id.as_ref().is_some_and(|pane_id| {
-                self.panes
-                    .get(pane_id)
-                    .is_some_and(|pane| !pane.stored.closed)
-            }) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
-    fn park_language_server(&mut self, key: &str, existing: Option<&Instance>) -> Result<()> {
-        if let Some(instance) = existing {
-            self.close_process(&instance.instance_id);
-        }
-        self.forget_reads(&crate::read_ahead::language(key));
-        if existing.is_some() || language(&self.languages, key)?.instance_id.is_some() {
-            language_mut(&mut self.languages, key)?
-                .restart("No open editor pane requires this language server")?;
-            self.persist_language_server(key, Vec::new())?;
-        }
-        Ok(())
-    }
-
     pub(crate) fn advance_language_servers(&mut self) {
         for key in self.languages.keys() {
+            parking::park_when_due(self, &key);
             if !super::watching::has_work(self, &key) {
                 continue;
             }
@@ -355,12 +337,6 @@ impl Core {
     pub(super) fn language_failed(&mut self, key: &str, error: &errors::Error) {
         let marked = self.mark_language_unavailable(key, &error.to_string());
         errors::log_if_failed("engine.lsp_mark_unavailable_failed", marked);
-        let failed = self.fail_language_waiters(
-            key,
-            errors::harness_unavailable("Language server became unavailable"),
-        );
-        // A failure here can leave editor requests waiting: it must reach the log.
-        errors::log_if_failed("engine.lsp_fail_waiters_failed", failed);
         log::failure("engine.lsp_failed", error);
     }
 
@@ -378,6 +354,13 @@ impl Core {
 
     fn activate_language_server(&mut self, key: &str) -> Result<()> {
         self.send_language_value(key, &soyeht_lsp::initialized())?;
+        // A new process is told of the files that are open, not of the ones closed since.
+        let open: BTreeSet<String> = parking::open_editor_files(self)
+            .map(|file| file.file_id.clone())
+            .collect();
+        language_mut(&mut self.languages, key)?
+            .documents
+            .retain(|_, document| open.contains(&document.file_id));
         let file_ids: Vec<_> = language(&self.languages, key)?
             .documents
             .values()
@@ -514,7 +497,7 @@ impl Core {
         self.fail_language_contexts(&contexts, error)
     }
 
-    fn fail_language_contexts(
+    pub(super) fn fail_language_contexts(
         &mut self,
         contexts: &[String],
         error: crate::errors::Error,
@@ -544,7 +527,7 @@ impl Core {
     ) -> Result<()> {
         // The tick asks for every pending write: one on its way costs nothing here.
         let job = format!("lsp-write:{key}:{operation_key}");
-        if !self.background.accepts(&job) {
+        if !self.background.accepts(&job) || self.hooks.hold_language_write() {
             return Ok(());
         }
         let decoded = STANDARD
@@ -593,6 +576,10 @@ impl Core {
             // returns.
             self.send_later(Request::ConfirmInput { operation_key });
         }
+        // It may have been the last write the server was kept for.
+        if held {
+            parking::release_idle(self, key);
+        }
     }
 
     /// Makes the receipt of a write the server holds durable. `false` for the failure of a link
@@ -624,7 +611,10 @@ impl Core {
         language_mut(&mut self.languages, key)?.restart(detail)?;
         self.persist_language_server(key, Vec::new())?;
         self.confirm_language_writes(pending);
-        if language(&self.languages, key)?.refusal().is_some() {
+        // A server that ended with nothing left to do stays ended.
+        if language(&self.languages, key)?.refusal().is_some()
+            || !parking::requires_process(self, key)?
+        {
             return Ok(());
         }
         self.spawn_language_server(key)
@@ -655,8 +645,16 @@ impl Core {
     }
 
     fn mark_language_unavailable(&mut self, key: &str, detail: &str) -> Result<()> {
+        let failed = self.fail_language_waiters(
+            key,
+            errors::harness_unavailable("Language server became unavailable"),
+        );
+        // A failure here can leave editor requests waiting: it must reach the log.
+        errors::log_if_failed("engine.lsp_fail_waiters_failed", failed);
         let pending = self.close_language_process(key)?;
         let server = language_mut(&mut self.languages, key)?;
+        // They have their answer: a request nobody waits for must not keep a server.
+        server.drop_unanswered(|_| true);
         server.restart(detail)?;
         server.state = soyeht_protocol::LspState::Unavailable;
         server.detail = Some(detail.chars().take(1024).collect());
@@ -671,9 +669,7 @@ fn status_file_matches(
     request: &LspStatusParams,
     panes: &std::collections::BTreeMap<String, crate::model::RunningPane>,
 ) -> bool {
-    file.pane_id
-        .as_ref()
-        .is_some_and(|pane_id| panes.get(pane_id).is_some_and(|pane| !pane.stored.closed))
+    parking::in_open_pane(file, panes)
         && request
             .workspace_id
             .as_ref()
