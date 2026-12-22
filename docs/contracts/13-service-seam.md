@@ -326,6 +326,12 @@ Programs are the installer's to remove, since it chose where they are, except fo
 command touches only the names and the directory of its own profile (`--profile P`), and never a
 name or a place that lacks "next".
 
+**Where a person finds it.** "Uninstall Soyeht…" is in the Mac app's menu, when the app carries its
+command line (a development build does not), and in the Setup page of the Windows and Linux app
+(Preferences > Setup), for this computer only. It asks "Keep my data" (the primary answer) or
+"Delete my data", with the words of `x-clientPolicy.texts`. A Windows copy that the installer made
+opens the installer's uninstaller (`unins000.exe` beside the program), which asks the same.
+
 **A window that uninstalls itself** runs the program that sits beside it (or inside the Mac app) as
 `soyeht uninstall [--delete-data --yes] [--remove-app] --detach --after PID`, `PID` being its own,
 and quits. `--detach` first refuses what the run would refuse (the deletion check, the app check), so

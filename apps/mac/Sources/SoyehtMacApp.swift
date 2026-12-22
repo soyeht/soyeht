@@ -19,6 +19,7 @@ struct SoyehtMacApp: App {
   @State private var updateChecker = UpdateChecker()
   @State private var diagnosticsCopy = DiagnosticsCopy()
   @State private var crashNotice = CrashNotice()
+  @State private var appUninstall = AppUninstall()
   private let webHost: MacWebHost
 
   init() {
@@ -54,6 +55,9 @@ struct SoyehtMacApp: App {
       CommandGroup(after: .appInfo) {
         if appRelocation.canMove {
           Button(ClientPolicy.appMoveMenu) { Task { await appRelocation.move() } }
+        }
+        if appUninstall.isAvailable {
+          Button(ClientPolicy.uninstallMenu) { appUninstall.ask() }
         }
       }
       CommandGroup(after: .toolbar) {
@@ -159,6 +163,7 @@ struct SoyehtMacApp: App {
         Text(verbatim: ClientPolicy.loginStartSummary + " " + ClientPolicy.loginStartLater)
       }
       .modifier(AppRelocationAlerts(relocation: appRelocation))
+      .uninstallSheet(appUninstall)
   }
 
   /// Cycles the installed engines. With only one installed, the install step of another opens

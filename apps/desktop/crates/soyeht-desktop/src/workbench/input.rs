@@ -64,6 +64,14 @@ impl Workbench {
             cx.stop_propagation();
             return;
         }
+        // The uninstall question takes Escape as its Cancel; no key reaches a pane under it.
+        if self.uninstall.shown() {
+            if trust_sheet_key(&keystroke.key) == SheetKey::Defer {
+                self.cancel_uninstall(cx);
+            }
+            cx.stop_propagation();
+            return;
+        }
         // While "Trust this folder?" is shown the keys are the sheet's: Escape closes it like its
         // close button (the question is put off and the folder stays restricted), and the others
         // reach no pane.

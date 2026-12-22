@@ -252,8 +252,9 @@ The app starts its engine from its own bundle, with the person's consent, by run
 `soyeht service status --programs <Contents/MacOS>` and installs again only for a service whose
 definition is not current, so a moved app repairs its registration and a person who stopped the
 services does not find them started again. It does not register from a disk image
-or a translocated path. `soyeht uninstall` (run it before dragging the app to the Trash) removes
-the registration and keeps the data; an app dragged to the Trash without it ends the engine and the
+or a translocated path. "Uninstall Soyeht…" in the app menu removes the registration, keeps the data
+unless asked and moves the app to the Trash; so does `soyeht uninstall` (run it before dragging the
+app to the Trash), which keeps the data; an app dragged to the Trash without it ends the engine and the
 supervisor by themselves within about a minute (ADR 0130; macOS only) and leaves an inert registration.
 
 The desktop's assets live in `apps/desktop/packaging/`. The icon is the Mac app's
@@ -318,7 +319,7 @@ private folder, maintainer scripts included; `desktop-file-validate` and `appstr
 | Install | `sudo apt install ./soyeht-<version>-linux-<arch>.deb` | `chmod +x` the file and run it. It mounts itself with FUSE (`fusermount`, from `fuse3` or `fuse`); without FUSE run it with `--appimage-extract-and-run` |
 | Login start | `soyeht service install` once, as the person | `./Soyeht.AppImage soyeht service install` once |
 | Command line | `soyeht ...` | `./Soyeht.AppImage soyeht ...` |
-| Remove | `soyeht uninstall`, then `sudo apt remove soyeht` | `./Soyeht.AppImage soyeht uninstall`, then delete the file |
+| Remove | Preferences > Setup > Uninstall Soyeht… (or `soyeht uninstall`), then `sudo apt remove soyeht` | Preferences > Setup > Uninstall Soyeht… (or `./Soyeht.AppImage soyeht uninstall`), then delete the file |
 
 Neither format registers the login services by itself, and both keep the person's data on removal
 (`soyeht uninstall --delete-data` deletes it). Because the units hold the path of the programs and

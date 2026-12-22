@@ -32,6 +32,7 @@ impl Workbench {
                 .child(self.login_start_section(palette, cx))
                 .child(self.updates_section(palette, cx))
                 .child(self.diagnostics_section(palette, cx))
+                .children(self.uninstall_section(palette, cx))
                 .children(
                     self.graphics_note
                         .as_deref()

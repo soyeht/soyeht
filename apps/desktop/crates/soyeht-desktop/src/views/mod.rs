@@ -68,6 +68,7 @@ mod terminal_menu;
 mod theme_swatch;
 mod tiles;
 mod trust_prompt;
+mod uninstall;
 mod web;
 
 pub(crate) use tiles::sizing;
@@ -172,6 +173,7 @@ impl Render for Workbench {
                     .then(|| self.preferences_overlay(palette, window.viewport_size(), cx)),
             )
             .children(self.trust_prompt_sheet(cx, palette))
+            .children(self.uninstall_sheet(cx, palette))
             .children(pairing::pairing_sheet(self, cx, palette))
             .children(avatar_settings::sheet(self, palette, cx))
             .children(resize_handles::handles(window))

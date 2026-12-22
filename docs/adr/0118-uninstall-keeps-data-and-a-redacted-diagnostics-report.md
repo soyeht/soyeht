@@ -91,7 +91,9 @@ this command; the window adds `--detach --after PID` and `--remove-app` (contrac
 Waiting is in the program, not in each window, because the window must be gone before the data is,
 and one program waiting is one behaviour on every system. On Windows an installed copy opens the
 installer's uninstaller instead, which already asks the same question. The words are
-`x-clientPolicy.texts`, so both windows say the same.
+`x-clientPolicy.texts`, so both windows say the same. The Mac has it in the app menu; the Windows
+and Linux app has it in the Setup page, which is where that app keeps what concerns this computer,
+since it has no application menu of its own on those systems.
 
 ## Consequences
 

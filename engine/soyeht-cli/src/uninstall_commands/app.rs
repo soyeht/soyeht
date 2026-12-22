@@ -5,14 +5,12 @@
 
 use crate::args::invalid;
 use soyeht_cli::Result;
+use soyeht_protocol::data_directory::APPIMAGE_FOLDER;
 use soyeht_service::{Commands, Layout, System, guard};
 use std::{
     fs, io,
     path::{Path, PathBuf},
 };
-
-/// The folder below the data base that `packaging/linux/AppRun` copies the programs into.
-const APPIMAGE_FOLDER: &str = "soyeht-next-appimage";
 
 /// The files of the app that this run removes.
 #[derive(Debug, PartialEq, Eq)]

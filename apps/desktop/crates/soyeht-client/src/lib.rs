@@ -74,6 +74,7 @@ pub mod tool_row;
 pub mod transcript_rows;
 pub mod transport;
 pub mod trust;
+pub mod uninstall;
 pub mod update;
 pub mod usage;
 pub mod web_host;

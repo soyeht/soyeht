@@ -183,12 +183,12 @@ impl Workbench {
         }
     }
 
-    /// The "Trust this folder?" sheet owns the keyboard while it is shown: the window takes it
+    /// The "Trust this folder?" and uninstall sheets own the keyboard while they are shown: the window takes it
     /// from a composer or a page, so no pane under the sheet receives a key. When the sheet goes,
     /// the pane in front gets the keyboard back. Called at the start of each frame, before
     /// `apply_focus_request`.
     pub(crate) fn hold_trust_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.state.trust_prompt().is_some() {
+        if self.state.trust_prompt().is_some() || self.uninstall.shown() {
             if window.focused(cx).is_none_or(|held| held != self.focus) {
                 window.focus(&self.focus, cx);
             }
@@ -213,7 +213,7 @@ impl Workbench {
     /// sheet. No action that changes a pane or a workspace runs under it, whichever way it
     /// arrives (its key, or the menu item, which no key handler sees); a copy may.
     pub(crate) fn sheet_is_modal(&self) -> bool {
-        modal_sheet_shown(&self.state)
+        modal_sheet_shown(&self.state) || self.uninstall.shown()
     }
 
     /// A sheet or form is on the stage and owns the keyboard: the new-task sheet, the
@@ -222,6 +222,7 @@ impl Workbench {
     /// say) waits.
     fn form_open(&self) -> bool {
         self.state.trust_prompt().is_some()
+            || self.uninstall.shown()
             || self.state.pairing.shown()
             || self.state.avatar_settings().is_some()
             || self.start.as_ref().is_some_and(|start| start.shown)
