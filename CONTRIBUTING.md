@@ -205,7 +205,7 @@ you are done: end the two processes (on Windows, `Stop-Process -Name soyeht-engi
 | Swift dictation (macOS) | `swift test --package-path apps/dictation` |
 | Mac and iPhone apps (macOS) | `bash scripts/check_mac.sh`, `bash scripts/check_ios.sh` |
 | Gate scripts | `uv run python -m unittest discover -s scripts -p 'test_check_quality.py'` (one file per run) |
-| End to end (needs the built engine) | `uv run python scripts/e2e.py --report .cache/e2e.json`, and `e2e_agents.py`, `e2e_tasks.py`, `e2e_editor.py`, `e2e_web.py`, `e2e_writing.py` |
+| End to end (needs the built engine) | `uv run python scripts/e2e.py --report .cache/e2e.json`, and `e2e_agents.py`, `e2e_tasks.py`, `e2e_editor.py`, `e2e_web.py`, `e2e_writing.py`, `e2e_move.py` |
 
 The end-to-end scripts start their own disposable engine; they never touch an installed
 profile. The Linux and Windows engine and desktop checks are

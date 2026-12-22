@@ -5,6 +5,9 @@ import os
 
 public enum ClientFailure: Error, LocalizedError, Sendable {
   case disconnected, invalidFrame, invalidSnapshot, invalidStream, timeout
+  /// The terminal of this pane took none of a piece of input for `ClientPolicy.terminalInputStallMs`;
+  /// what was still queued for the pane was dropped.
+  case terminalNotTakingInput(paneId: String)
   /// The engine welcomed this app at a protocol version it does not speak (ADR 0161).
   case unsupportedProtocolVersion
   case requestTimeout(String)
@@ -49,6 +52,7 @@ public enum ClientFailure: Error, LocalizedError, Sendable {
     case .invalidSnapshot: "Received state is incomplete."
     case .invalidStream: "The screen needs to synchronize again."
     case .timeout: "The engine did not respond in time."
+    case .terminalNotTakingInput: ClientPolicy.terminalNotTakingInput
     case .unsupportedProtocolVersion: ClientPolicy.updateSoyeht
     case .requestTimeout(let method): "The engine did not respond to \(method) in time."
     case .requestLineFull(let method):

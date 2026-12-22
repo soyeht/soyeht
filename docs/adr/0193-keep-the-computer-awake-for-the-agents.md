@@ -212,7 +212,7 @@ The helper is security-sensitive code and its slice is reviewed as such.
    logic in `apps/shared`, and the engine's client with the state `needs_approval`
    (`power/helper_client.rs`).
 4. The switch and its popover on the Mac, in `apps/shared` and `apps/mac`.
-5. The switch and its popover in the Windows and Linux app.
+5. The switch and its popover in the Windows and Linux app (contract 27, section 6).
 
 ## Consequences
 
