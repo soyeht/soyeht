@@ -2,7 +2,7 @@
 
 use super::{tests::BOTH, *};
 use crate::{
-    commands::fake::{Recorder, no, ok},
+    commands::fake::{Recorder, no, ok, state},
     layout::test_layout,
     testing::Scratch,
 };
@@ -41,7 +41,7 @@ fn assert_missing(result: Result<()>) {
 fn linux_start_refuses_a_unit_whose_program_is_gone_instead_of_reporting_success() {
     let (_scratch, layout, folder) =
         engine_program_removed(System::Linux, "linux-start-gone", &Recorder::default());
-    let inactive = Recorder::answering(|_| no());
+    let inactive = Recorder::answering(|_| state("inactive"));
     assert_missing(Manager::new(&layout, &inactive).start(&[Component::Engine]));
     assert!(!inactive.lines().join("\n").contains(" start "));
     fs::remove_dir_all(&folder).unwrap();
