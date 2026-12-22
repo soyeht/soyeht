@@ -889,15 +889,16 @@ of the pane (it is closed). Contract 29, section 17, lists what the project chos
 
 On 2026-11-14 the owner decided that Soyeht connects the harnesses once, on one consent, by writing hook
 entries and a tool server into each harness's user-level configuration (decision 5, section 4 and slice 7).
-**On 2026-12-22 the project decided not to build that for the launch.** The owner had compared the connection
-with a way that starts the harness with its hooks for that launch only, writes nothing into the person's files
-and leaves nothing to uninstall. He said that way "looks more user friendly" and asked for it to be verified.
+**On 2026-12-22 the project decided not to build that for the launch.** The owner had read a description
+of a way that starts the harness with its hooks for that launch only, writes nothing into the person's files
+and leaves nothing to uninstall. He asked for it to be verified, and said that it "looks more user friendly".
 He did not rule on dropping the connection. The project drops it on that preference, and because the harnesses
 were measured reporting their state with nothing installed. **The owner confirms or reverses this**
 (contract 29, section 17). What changes:
 
 - **The connection is not built**: no consent screen, no switch per harness, no `soyeht harness` command, no
-  record of written entries, no repair and no removal at uninstall. Contract 29's rules C1 to C13 are retired.
+  record of written entries, no repair and no removal at uninstall. Contract 29's rules C1 to C13 are retired
+  by its revision of that day.
 - **The per-launch way stays as it is** and is the one with everything: a pane opened from the new-pane form
   gets its hooks and its tool server for that launch only (contract 29, R9).
 - **A harness started by hand tells its state by itself.** Three of the harness programs write a status report

@@ -45,7 +45,8 @@ asked is the one that reads.
    Questions cost **at most one read of the foreground a second for a pane**, however many are printed; one that
    comes inside that second waits for the next read, and point 5 still counts from when it was read. A process that
    was answered, or refused because time was up, gets nothing more. The read itself is not skipped for that: the
-   harness that asks may be a new one, started since.
+   harness that asks may be a new one, started since. **The cost:** a real question that comes shortly after a
+   forged one is usually given up, and that run stays silent.
 4. **The bytes** are fixed: `ESC ] 7501 ; ?` and the ending the question had (BEL, or `ESC \`). They hold no
    newline and nothing the program sent.
 5. **Once, and in time.** At most one answer for a process, one try. This is kept in the engine's memory. The
@@ -118,8 +119,9 @@ If 2 or 3 fails, Claude Code started by hand has no state on Windows, and its me
 ## What a forged question can do
 
 Any program can print the question. The answer goes out only while a harness that needs it is in front, once for
-its process as long as the engine runs (after an engine restart a forged question gets one more), and holds nothing
-the program chose. The worst case is nine or ten harmless bytes sent to a harness that did not ask. What Claude Code does with an answer it did not ask for was not measured.
+its process as long as the engine runs (after an engine restart a forged question gets one more), and holds
+nothing the program chose. The worst case is nine or ten harmless bytes sent to a harness that did not ask. What
+Claude Code does with an answer it did not ask for was not measured.
 
 ## Considered
 

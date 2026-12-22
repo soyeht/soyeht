@@ -19,10 +19,11 @@ server (pull request 520). Two more build parts of it: the inbox table (pull req
 request 550). Built already: the supervisor's guarded write (ADR 0205) and the message tools of a harness that
 Soyeht starts (R9).
 
-The new methods, fields, event and limits are written in words or as field lists. Each lands in
-`contracts/protocol.json` with the pull request that implements it, additively (ADR 0161), and from
-then on the schema decides when this file and it differ. The limits are `x-limits`, and an engine
-that receives offers the capability `terminal-messages`.
+The new methods, fields, event, limits, error codes and reason values are written in words or as field lists.
+Each lands in `contracts/protocol.json` with the pull request that implements it, additively (ADR 0161;
+`harness_busy` and `terminal_only` come with pull request 550), and from then on the schema decides when this
+file and it differ. The limits are `x-limits`, and an engine that receives offers the capability
+`terminal-messages`.
 
 ## 1. What the contract promises
 
@@ -219,9 +220,10 @@ either (the phone shows no strip at launch), and a repeat of the same request pa
 The person types the harness's name in a pane's shell. **Soyeht installs nothing for it and writes nothing
 into the person's files.** An earlier text of this section connected a harness once, by writing hook entries
 and a tool server into its user-level configuration after one consent. That is not built for the
-launch: the owner called a way that writes nothing into the person's files more user friendly, and the harnesses
-were measured reporting their state with nothing installed. The owner confirms or reverses it (section 17, ADR
-0165). Its rules C1 to C13 are retired and their numbers are not used again.
+launch: the owner read a description of a way that writes nothing into the person's files and said that it looks
+more user friendly, and the harnesses were measured reporting their state with nothing installed. Its rules C1
+to C13 are retired by this revision, and their numbers are not used again; the owner confirms or reverses it
+(section 17, ADR 0165).
 
 A harness opened from the new-pane form is not concerned: it gets its hooks and its tool server for that
 launch only (R9), and stays the way with everything. This section says what a hand-started one can do
@@ -314,8 +316,9 @@ prompt. **No hand-started harness has been seen to do it.** It needs all of thes
 - **the pane binding in the command's environment.** The engine gives it to every terminal pane, and the shell tool of
   Claude Code, Codex and OpenCode was seen to pass it on (macOS, Claude Code 2.1.325, Codex 0.169.0, OpenCode
   2.2.5). Plain `codex` was not run there. It may share a background program between panes: with hooks in the
-  user's own configuration and a plain start, the hook of the second pane carried the **first** pane's binding
-  (Codex 0.179.0, two terminals outside Soyeht, the run of pull request 561, "The shared background server").
+  user's own configuration and a plain start, the hook of the second terminal saw the **first** terminal's
+  environment (Codex 0.179.0, two terminals outside Soyeht, a test variable standing for the binding, the run of
+  pull request 561, "The shared background server").
   Whether a command its shell tool runs carries this pane's binding is not known, and until it is, Codex is not
   told to reply this way;
 - **the engine's socket.** Codex's default sandbox refuses it to a command, and so does Claude Code's when the
@@ -347,15 +350,20 @@ pastes runs nothing by itself. Linux took about 11 KB, but one number is one rul
 is `invalid_params` with the limit in words, as in R7, and the agent sends the path of a file. The terminal may
 still hold unread bytes and take the paste in parts, so R12 stays.
 
-**H10. Which shell is behind it.** When the harness ends in the moment around the write, its shell gets the text. So
-the engine types only when the pane's own shell is one **seen to keep a paste on its line**, and the harness was
-started from that shell itself. Seen (ADR 0205): **`zsh` 5.9 and `bash` 5.3**. Not in the list: `bash` 3.2 of macOS
-and `dash`, seen to run the lines; `bash` 5.0, which has bracketed paste off unless the person turns it on; `fish`,
-`cmd.exe`, PowerShell and any other shell, not run. A later release of the same major version of a listed shell
-counts. A shell with no known version, or one started inside another, does not. With any other shell the message
-is held for Paste with the reason `unverified`. On macOS a pane always starts the system's `zsh`. The engine may
+**H10. Which shell is behind it.** When the harness ends in the moment around the write, its shell gets the
+text. So the engine types only when the pane's own shell is one **seen to keep a paste on its line**, and the
+harness was started from that shell itself. Seen (ADR 0205): **`zsh` 5.9 and `bash` 5.3**. Not in the list:
+`dash`, seen to run the lines; the `bash` 3.2 of macOS, which ADR 0205 says does the same; `bash` 5.0, not run
+(by its documentation bracketed paste is off by default there); `fish`, `cmd.exe`, PowerShell and any other
+shell, not run. A later release of the same major version of a listed shell counts. A shell with no known
+version, or one started inside another, does not. With any other shell the message is held for Paste with the
+reason `unverified`. On macOS a pane whose profile names no command starts the system's `zsh`. The engine may
 ask the pane's shell for its version by running it once with `--version`: it is the program Soyeht itself starts
 there, unlike a harness. Each further shell or release joins the list when a run has seen it.
+
+Still to measure, and **not a rule**: whether the engine can see, in the pane's output, the shell's own switch of
+bracketed paste at its last prompt (on before it reads a line, off before it runs one). That would be a fact about
+each pane, in place of a list of versions.
 
 ## 7. A turn's end with no typing
 
@@ -475,7 +483,8 @@ and `handed` keep their attempts and follow the same transitions.
 of the inbox row), `queued: true`, `messageId` (`m:XXXX`), `delivery` and `reason`. `delivery` is
 an open string, absent for an agent recipient: `typing_now` (nothing known blocks), `waiting` or
 `held`. `reason` is an open string: for `waiting` one of `busy`, `draft`, `question`, `starting` or
-`behind` (an earlier message is ahead), `not_running` (the harness has left the pane; proposed, H5), or
+`behind` (an earlier message is ahead), `not_running` (the harness has left the pane, H5; only in the status of W2 and
+the item of W3, since a new message to such a pane is `not_found`), or
 `turn_end` (only the hand-over of section 7 can take it now); for `held` one of `by_hand`, `unverified` (no shape or no
 proof for its release or system) or `no_paste`. A repeat by the same sender with the same
 `idempotencyKey` answers the first result and stores nothing.
@@ -538,7 +547,7 @@ program; until then it is held, and the person pastes.
 
 | Harness | Turn hooks | Prompt hook | How "waits" is known | Receives | Confirmed by | Sends | Verified by |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Claude Code | its launch, all three systems | yes | hooks, ready start, and the witness | typed, and handed over at a turn's end | a sign of the continued turn, the prompt hook or the record | MCP server | a test VM with a stand-in model, all three systems |
+| Claude Code | its launch, all three systems | yes | hooks, ready start, and the witness | macOS and Linux: typed, and handed over at a turn's end; **Windows: held**, until the runs named below pass there | a sign of the continued turn, the prompt hook or the record | MCP server | a test VM with a stand-in model, all three systems |
 | Codex | its launch, macOS and Linux, after the person trusts them once | yes, where hooks run | hooks and the witness; before a hook spoke, R17 | typed on macOS and Linux, and handed over if the hand-back probe confirms it; **held on Windows** until the hook line is proven there | the prompt hook or the record | MCP server | a test VM with a stand-in model, macOS and Linux |
 | OpenCode | none | no | record and witness | typed once its prompt shape is captured and its paste fact entered | the record | `soyeht message` from its shell tool, once seen | a test VM in a scratch home |
 | Cursor Agent | a launch could give them (read, never run) | not proven | not proven | held until captured | nothing proven | not proven | a signed-in session on a test VM |
@@ -608,8 +617,9 @@ when it does not report.
    `idle` or `done` can at most make the engine **look** at the screen and the foreground, and it types only
    when both agree. A false `working` or `blocked` holds the message, which the person can paste. A report
    never answers, approves or runs anything, and what it says in words is dropped (contract 05, section 3.1).
-7. The answer of ADR 0211 is the engine's own fixed bytes, written once for a process and only to a harness that
-   needs it, so a program that prints the question cannot make the engine type anything else.
+7. The answer of ADR 0211 is the engine's own fixed bytes, written once for a process while the engine runs
+   (once more after a restart) and only to a harness that needs it, so a program that prints the question cannot
+   make the engine type anything else.
 
 ## 14. What the engine cannot see
 
@@ -631,6 +641,8 @@ These stay open, and the gate does not claim more:
   held unread bytes and took the message in parts, a later part has its complete lines run at once;
 - a message **the person pastes** has no shell check: with a shell outside the list of H10, a harness that ends in
   that moment leaves the shell complete lines, which it runs;
+- a person can turn bracketed paste off in a shell of the list of H10 (`enable-bracketed-paste off` in `bash`,
+  `zle_bracketed_paste` unset in `zsh`). That shell then runs the lines, and the engine does not know it;
 - the guard names the process that leads the terminal, not the one that reads it: a program the harness starts
   in the harness's own group can take the text, and only the look and the check inside the input turn speak against
   it. On Windows any process of the pane passes the guard;
@@ -739,6 +751,7 @@ A19. The rules without an end to end run of their own, and the kind of test that
 | H4: `unconfirmed` for a pasted message, and after `needs_you` | unit, the inbox's state machine |
 | H7 and contract 24, section 1.1 | the shared cases of `contracts/vectors/needs-you.json`, passed by the Mac and the app for Windows and Linux; no answer control for such a pane, in the view tests of each client |
 | H8 | engine integration: a hand-started harness is `unbound` with files of its session on disk; the phone's view model shows the raw terminal |
+| R15 and contract 05, "The version", for an npm install | unit, over recorded install layouts of each system (the package's own manifest, one that is missing, cut short or of another package, which give no version); no program is run |
 | H9 and H10 | unit, at the limit and one byte over, and over shells and versions, an unknown one included |
 | R12, closing an open paste | engine integration, with a supervisor that takes each count of bytes of the table of ADR 0205 and then refuses: the bytes owed, once, and nothing else |
 | R20, no polling for a hand-started pane | engine integration, counting looks and foreground reads while a message waits and the pane is quiet: none |
@@ -758,6 +771,7 @@ Each is amended in the same pull request as the code that makes it true:
 | Contract 05, "The version" | says it; it loses "not built" | reads an npm install's version |
 | ADR 0211 | written with this contract; it loses "not built" | writes the answer |
 | Contract 17 | a terminal harness is no longer only listed | makes a terminal pane a recipient |
+| The reasons of W1 in the schema | `not_running` | stores the messages (pull request 570) |
 | Contract 24, section 1.1 | written with this contract; it loses "not built" | lists terminal panes, and adds the open messages to the wire |
 | Contract 28, section 5 | points to R11 to R13 for an agent's message; a turn may go on by a hand-over | builds the gate, and builds the hand-over |
 
@@ -801,8 +815,9 @@ Changed from ADR 0165 besides:
   panes only.
 - The watchdog (attention mark and notification) is replaced by the needs-you count, and there is no
   waiting count on tool results.
-- A message is not kept across a replaced process (a restart of the pane, a harness switch): it is
-  `closed`. It is kept across an engine restart.
+- A message is not kept across a replaced process (a restart of the pane, or a harness switch in a pane that
+  Soyeht started): it is `closed`. For a harness started by hand the process is the pane's shell (R21), so another
+  harness started there closes nothing. It is kept across an engine restart.
 - **Deliver now** is called Paste.
 
 ## 18. After launch
@@ -811,11 +826,12 @@ Bodies up to `agentMessageBytes`, the strip on the phone and the iPad, several w
 a turn's end with no typing for the harnesses whose probes had not passed, and the state and messages of a
 harness in `ssh` or `tmux`.
 
-**Open decision of the owner: a command of the harness's name, first on the pane's `PATH`**, that starts the real
-program with the per-launch hooks when the person types its name. It writes nothing into their files. For a
-harness started by hand it would add what section 6 lacks: its session and so the conversation view, its
-questions, a confirmed delivery, the hand-over at a turn's end and the message tools. Nothing here is designed for
-it. Measured on Linux with real programs and on Windows with stand-ins, it has these limits:
+**Open decision of the owner: a command of the harness's name, first on the pane's `PATH`**, that starts the
+real program with the per-launch hooks when the person types its name. Whether it is built, for the launch or
+after it, is his choice. It writes nothing into their files. For a harness started by hand it would add what
+section 6 lacks: its session and so the conversation view, its questions, a confirmed delivery, the hand-over at
+a turn's end and the message tools. Nothing here is designed for it. Measured on Linux with real programs and on
+Windows with stand-ins, it has these limits:
 
 - a login shell can move it out of first place: the `path_helper` of macOS, run alone, puts it last, and a login
   `bash` on NixOS removes it, so it needs a step after the shell's own start files, which was not tried;

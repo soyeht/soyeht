@@ -75,7 +75,8 @@ root's, as the protocol says. (`clear` carries no `app` and applies to what is h
 A report can come before the engine knows the harness: one is written at its very start, and the foreground is
 read only now and then. So a report that does not fit the program known to be in front is **kept aside**, the
 newest of each `id`, and makes a read of the foreground due (below, "When it is read"). After that read it is
-applied or dropped. Nothing is shown and nothing is typed on the strength of a report kept aside.
+applied or dropped. Nothing is shown and nothing is typed on the strength of a report kept aside. It counts
+among the 64 records below.
 
 **Records.** A report with no `id` is the program's own (the root). One with an `id` is about a part of it:
 a session, a screen of its start. A new report replaces the one of the same `id`, `clear` removes it and
@@ -209,13 +210,15 @@ supervisor cut short. No program is ever run to ask. A path that carries none gi
 is read from the `package.json` of the harness's own package, beside the program. Which path the foreground
 read gives for such an install, on each system, has to be seen first.
 
-**When it is read.** Never on a period for every terminal. A pane is read on demand (`agent.list` reads every terminal
-unless the last read is younger than a second) and otherwise only when it has printed since its last read (or has just
-been adopted after an engine restart, so a harness already running and idle is labelled), a change of
-the foreground program always printing, those reads coalesced to one per 2 seconds and only while an app subscribed to
-events watches. An idle shell costs nothing. With section 3.1 (not built) a report of a pane's harness, and any output
-of a pane that holds one, make the same coalesced read due with no app watching: a harness that died must not stay
-`working` because every app was closed. ADR 0211 reads the one pane that asked, at once.
-A pane restored after an engine restart keeps the harness it had until it prints; one whose process ended loses it at once. `agent.list` never fails for the sake of a terminal: with no supervisor, a
-supervisor that does not list the `foreground` feature, or a read that fails, it answers with what is known. When a
-read is due it waits for the supervisor's answer, which is bounded by the supervisor link's own timeout.
+**When it is read.** Never on a period for every terminal. A pane is read on demand (`agent.list` reads every
+terminal unless the last read is younger than a second) and otherwise only when it has printed since its last
+read (or has just been adopted after an engine restart, so a harness already running and idle is labelled), a
+change of the foreground program always printing, those reads coalesced to one per 2 seconds and only while an
+app subscribed to events watches. An idle shell costs nothing. With section 3.1 (not built) a report of a pane's
+harness, and any output of a pane that holds one, make the same coalesced read due with no app watching: a
+harness that died must not stay `working` because every app was closed. ADR 0211 reads the one pane that asked
+without waiting for the 2 seconds, at most once a second. A pane restored after an engine restart keeps the
+harness it had until it prints; one whose process ended loses it at once. `agent.list` never fails for the sake
+of a terminal: with no supervisor, a supervisor that does not list the `foreground` feature, or a read that
+fails, it answers with what is known. When a read is due it waits for the supervisor's answer, which is bounded
+by the supervisor link's own timeout.
