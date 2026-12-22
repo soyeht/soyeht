@@ -49,14 +49,31 @@ public final class AgentTranscriptScroll: @unchecked Sendable {
     var passed = 0
     while passed < pageLines && (up ? index > 0 : index < rows.count - 1) {
       if up {
-        passed += AgentTranscriptTail.height(rows[index])
+        passed += lines(rows[index])
         index -= 1
       } else {
         index += 1
-        passed += AgentTranscriptTail.height(rows[index])
+        passed += lines(rows[index])
       }
     }
     return !up && index == rows.count - 1 ? .bottom : .row(rows[index].id)
+  }
+
+  /// The characters a line of a row holds in a wide pane: a narrower pane draws more lines than
+  /// are counted here, so a page is at most as long as it says.
+  private static let charactersPerLine = 100
+
+  /// The least lines a row draws: a thought is folded, a tool call is one line, a usage report
+  /// is not drawn.
+  static func lines(_ entry: AgentTranscriptEntry) -> Int {
+    guard case .message(let message) = entry else { return 1 }
+    switch message.kind {
+    case .usage: return 0
+    case .message:
+      let breaks = message.text.utf8.count { $0 == UInt8(ascii: "\n") } + 1
+      return max(breaks, message.text.utf8.count / charactersPerLine + 1)
+    default: return 1
+    }
   }
 
   /// Where to scroll when the pane returns. A row that is no longer in the transcript

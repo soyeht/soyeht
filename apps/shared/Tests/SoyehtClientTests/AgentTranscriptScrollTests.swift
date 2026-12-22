@@ -25,6 +25,23 @@ import Testing
   #expect(scroll.restoration(rowIds: []) == .bottom)
 }
 
+@Test func aPageIsWholeRowsOfAboutTenLinesAndAUsageReportCountsForNone() {
+  func row(_ id: String, _ kind: TranscriptKind = .message, lines: Int) -> AgentTranscriptEntry {
+    .message(
+      TranscriptMessage(
+        localId: id, generation: 1, seq: id, role: .assistant, kind: kind,
+        text: Array(repeating: "A line.", count: lines).joined(separator: "\n"), complete: true))
+  }
+  let replies = (1...9).map { row("\($0)", lines: 4) }
+  let rows = replies + [row("usage", .usage, lines: 40), row("last", lines: 4)]
+  // Up from the newest row: the usage report is not drawn, so three replies of four lines go by.
+  #expect(AgentTranscriptScroll.page(rows, from: "last", up: true) == .row("7"))
+  #expect(AgentTranscriptScroll.page(rows, from: nil, up: true) == .row("7"))
+  #expect(AgentTranscriptScroll.page(rows, from: "2", up: false) == .row("5"))
+  #expect(AgentTranscriptScroll.page(rows, from: "8", up: false) == .bottom)
+  #expect(AgentTranscriptScroll.page([], from: nil, up: true) == .bottom)
+}
+
 #if os(macOS)
   import AppKit
   import SwiftUI

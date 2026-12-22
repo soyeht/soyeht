@@ -327,34 +327,25 @@ extension AgentConversationView where HarnessControl == EmptyView {
   private var transcript: some View {
     ScrollViewReader { proxy in
       ScrollView {
-        let entries = groupedEntries
-        // Read here, once, and handed to the rows: a read inside the row closure makes every
-        // row follow the pane, so each streamed chunk would invalidate each row of the transcript.
-        let snapshot = TranscriptSnapshot(
-          view: view, workspaceId: pane?.workspaceId ?? "", workspaceRoot: workspaceRoot)
-        let exact = AgentTranscriptTail.start(entries)
-        let settled = entries.dropLast()
-        // Only the older rows are lazy; the newest are laid out with their real heights
-        // (`AgentTranscriptTail`), so the end of the content is where its last line is drawn.
-        VStack(spacing: PaneInteriorMetrics.stackSpacing) {
-          LazyVStack(spacing: PaneInteriorMetrics.stackSpacing) {
-            if view.hasOlderMessages {
-              Button(AgentTranscriptLabels.loadEarlier) { client.loadOlderAgentMessages(paneId) }
-                .buttonStyle(PanePillButtonStyle(.secondary, style: style))
-            }
-            if let notice = view.notice {
-              Label(notice, systemImage: "exclamationmark.triangle")
-                .font(style.captionFont).foregroundStyle(style.warning)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            AgentSettledRows(
-              entries: Array(settled.prefix(exact)), snapshot: snapshot, style: style,
-              row: { transcriptEntry($0, in: snapshot) })
-          }.scrollTargetLayout()
-          // The rows before the newest are drawn by views that are the same while none of them
+        LazyVStack(spacing: PaneInteriorMetrics.stackSpacing) {
+          if view.hasOlderMessages {
+            Button(AgentTranscriptLabels.loadEarlier) { client.loadOlderAgentMessages(paneId) }
+              .buttonStyle(PanePillButtonStyle(.secondary, style: style))
+          }
+          if let notice = view.notice {
+            Label(notice, systemImage: "exclamationmark.triangle")
+              .font(style.captionFont).foregroundStyle(style.warning)
+              .frame(maxWidth: .infinity, alignment: .leading)
+          }
+          let entries = groupedEntries
+          // Read here, once, and handed to the rows: a read inside the row closure makes every
+          // row follow the pane, so each streamed chunk would invalidate each row of the transcript.
+          let snapshot = TranscriptSnapshot(
+            view: view, workspaceId: pane?.workspaceId ?? "", workspaceRoot: workspaceRoot)
+          // The rows before the newest are drawn by a view that is the same while none of them
           // changed, so a streamed chunk evaluates the newest row and not the whole transcript.
           AgentSettledRows(
-            entries: Array(settled.dropFirst(exact)), snapshot: snapshot, style: style,
+            entries: Array(entries.dropLast()), snapshot: snapshot, style: style,
             row: { transcriptEntry($0, in: snapshot) })
           if let newest = entries.last { transcriptEntry(newest, in: snapshot).id(newest.id) }
           AgentSubagentWaitingStatus(entries: entries, style: style)

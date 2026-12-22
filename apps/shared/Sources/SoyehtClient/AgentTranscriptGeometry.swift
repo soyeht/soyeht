@@ -90,24 +90,48 @@ struct AgentTranscriptPin: Equatable, Sendable {
   }
 }
 
-/// How many more times one content in one room may be taken to its end: a scroll to the bottom
-/// that lands short is asked again, and a scroll view that keeps moving back cannot make a loop.
+/// How often the transcript may be taken to its end. A scroll that lands short is asked again,
+/// with two bounds: one content in one room is taken there `limit` times, and whatever changes,
+/// `burst` times in a `window`. A lazy stack estimates its height again as it is scrolled, so
+/// each scroll can report another content, and only the second bound stops that loop.
 /// It is not part of the pin, so that counting a scroll redraws nothing.
 struct TranscriptFollowBudget {
   static let limit = 8
+  static let burst = 16
+  static let window = Duration.milliseconds(500)
+
+  enum Verdict: Equatable {
+    case follow
+    /// Too many scrolls in a row: ask again after a while.
+    case later
+    /// This content in this room was asked for enough.
+    case stop
+  }
 
   private var content: CGFloat = -1
   private var container: CGFloat = -1
   private var spent = 0
+  private var windowStart: ContinuousClock.Instant?
+  private var inWindow = 0
 
-  mutating func spend(on geometry: AgentTranscriptGeometry) -> Bool {
+  mutating func spend(on geometry: AgentTranscriptGeometry, at now: ContinuousClock.Instant)
+    -> Verdict
+  {
     if geometry.contentHeight != content || geometry.containerHeight != container {
       content = geometry.contentHeight
       container = geometry.containerHeight
       spent = 0
     }
+    guard spent < Self.limit else { return .stop }
+    if let windowStart, windowStart.duration(to: now) < Self.window {
+      guard inWindow < Self.burst else { return .later }
+    } else {
+      windowStart = now
+      inWindow = 0
+    }
+    inWindow += 1
     spent += 1
-    return spent <= Self.limit
+    return .follow
   }
 }
 
@@ -191,8 +215,11 @@ private struct TranscriptBottomKeeper: ViewModifier {
   }
 
   private func scrollToEnd(_ geometry: AgentTranscriptGeometry) {
-    guard memory.budget.spend(on: geometry) else { return }
-    proxy.scrollTo(AgentConversationFollow.bottomAnchor, anchor: .bottom)
+    switch memory.budget.spend(on: geometry, at: .now) {
+    case .follow: proxy.scrollTo(AgentConversationFollow.bottomAnchor, anchor: .bottom)
+    case .later: deferred += 1
+    case .stop: break
+    }
   }
 
   @ViewBuilder private func watched(_ content: Content) -> some View {

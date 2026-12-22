@@ -26,6 +26,8 @@ private struct Scroller {
   var landsShort: [CGFloat] = []
   /// How many reports one report may be followed by before the pin is called a loop.
   static let rounds = 20
+  /// When the reports arrive: all at once, unless a test lets time pass.
+  var time = ContinuousClock.now
 
   init(content: CGFloat, container: CGFloat = 400, offset: CGFloat) {
     now = geometry(content: content, container: container, offset: offset)
@@ -47,7 +49,7 @@ private struct Scroller {
       }
       let follows = pin.observe(from: now, to: next, byPerson: byPerson)
       now = next
-      guard follows, budget.spend(on: now) else { return }
+      guard follows, budget.spend(on: now, at: time) == .follow else { return }
       followed += 1
       next = now
       next.offsetY = now.maxOffsetY - (landsShort.isEmpty ? 0 : landsShort.removeFirst())
@@ -336,6 +338,27 @@ private struct Scroller {
   // The next change of the content is followed again.
   view.landsShort = []
   view.report(content: 1040)
+  #expect(view.showsTheLastLine)
+}
+
+@Test func aContentThatIsEstimatedAgainByEveryScrollIsNotFollowedWithoutRest() {
+  var view = Scroller(content: 5000, offset: 4600)
+  // Recorded: each scroll to the end made the lazy stack report a content a little shorter, a
+  // new content each time, about ninety scrolls in 200 ms.
+  func drift(from content: CGFloat) {
+    for step in 1...60 {
+      view.landsShort = [8]
+      view.report(content: content - CGFloat(step * 2), offset: view.now.offsetY - 2)
+    }
+  }
+  drift(from: 5000)
+  #expect(view.followed == TranscriptFollowBudget.burst)
+  view.time += TranscriptFollowBudget.window
+  drift(from: 4800)
+  #expect(view.followed == 2 * TranscriptFollowBudget.burst)
+  // Refused for now, not for good: the keeper asks again when the window is over.
+  view.time += TranscriptFollowBudget.window
+  view.report(content: 4700)
   #expect(view.showsTheLastLine)
 }
 
