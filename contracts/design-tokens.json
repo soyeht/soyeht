@@ -614,6 +614,7 @@
     "dropZoneOpacity": 0.24,
     "dragGhostOpacity": 0.92,
     "loopPanelContentWidth": 372,
+    "keepAwakePopoverWidth": 340,
     "loopPanelTitleSize": 14,
     "loopToggleWidth": 40,
     "loopToggleHeight": 22,
