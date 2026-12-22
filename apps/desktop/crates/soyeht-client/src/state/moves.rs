@@ -186,14 +186,34 @@ impl State {
         self.pane(pane_id)?.r#move.as_ref()
     }
 
+    /// Whether the pane's move runs on this side: the source is fenced or copying. The header's
+    /// chip says it, and it is one of the two ways a pane is moving.
+    fn copying(&self, pane_id: &str) -> bool {
+        self.move_of(pane_id).is_some_and(|held| {
+            matches!(
+                held.state,
+                MoveState::Preparing | MoveState::Prepared | MoveState::Committing
+            )
+        })
+    }
+
+    /// Whether a move of this pane waits for its carrier: the source copying, or a move the
+    /// banner of section 10.5 would call unfinished (an arrival that has not started is one). The
+    /// row "Move to..." of the pane's menu reads this; the chip reads [`Self::copying`].
+    pub fn moving(&self, pane_id: &str) -> bool {
+        self.copying(pane_id)
+            || self
+                .moves
+                .open
+                .iter()
+                .any(|info| info.pane_id.as_deref() == Some(pane_id) && waits(info))
+    }
+
     /// The phase a pane header's chip says while the pane's move runs (section 10.2): the engine's
     /// own phase when it has sent one, else the pane's phrase.
     pub fn move_chip(&self, pane_id: &str) -> Option<String> {
         let held = self.move_of(pane_id)?;
-        if !matches!(
-            held.state,
-            MoveState::Preparing | MoveState::Prepared | MoveState::Committing
-        ) {
+        if !self.copying(pane_id) {
             return None;
         }
         match self.moves.progress.get(&held.move_id) {
