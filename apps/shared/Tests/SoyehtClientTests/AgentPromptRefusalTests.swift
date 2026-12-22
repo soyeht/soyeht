@@ -63,11 +63,7 @@ private func file(_ name: String) -> AgentAttachmentDraft {
 
 /// Waits until the engine has the prompt in hand, before it answers.
 @MainActor private func waitForPrompt(_ engine: FakePromptEngine) async throws {
-  var polls = 0
-  while engine.prompts.isEmpty && polls < 1_000 {
-    polls += 1
-    try await Task.sleep(for: .milliseconds(5))
-  }
+  await settle { !engine.prompts.isEmpty }
 }
 
 @MainActor private func send(

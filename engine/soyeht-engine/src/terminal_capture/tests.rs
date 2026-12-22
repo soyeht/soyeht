@@ -1,4 +1,5 @@
 mod cadence_stats;
+mod drains;
 
 use cadence_stats::{
     CADENCE_MEDIAN_PERCENT_LIMIT, CADENCE_TAIL_MICROSECOND_LIMIT, CadencePool, CadenceVerdict,
@@ -13,7 +14,9 @@ use crate::{
     ports::testing::{EmptyPortScan, FakeSupervisor, FixedClock},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use drains::{wait_for_processed, wait_for_projection_worker, wait_for_recorder};
 use soyeht_pane_state::RecordedRow;
+use soyeht_platform::testing::load_scaled;
 use soyeht_ptyd::wire::{Output, Response};
 use std::{collections::VecDeque, fs, time::Instant};
 use uuid::Uuid;
@@ -378,7 +381,7 @@ fn projection_worker_records_byte_gap_then_continues_in_a_fresh_epoch() {
         )
     });
 
-    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    let deadline = std::time::Instant::now() + load_scaled(Duration::from_secs(2));
     while overflow.lock().unwrap().is_some() {
         assert!(
             std::time::Instant::now() < deadline,
@@ -450,38 +453,6 @@ fn capture_metrics(core: &Core) -> Arc<TestQueueMetrics> {
             .unwrap()
             .test_queue_metrics,
     )
-}
-
-fn wait_for_projection_worker(metrics: &TestQueueMetrics) {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        if metrics
-            .outstanding
-            .load(std::sync::atomic::Ordering::Relaxed)
-            == 0
-        {
-            return;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "terminal projection worker did not drain"
-        );
-        thread::sleep(Duration::from_millis(2));
-    }
-}
-
-fn wait_for_processed(metrics: &TestQueueMetrics, expected: usize) {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        if metrics.processed.load(Ordering::Acquire) >= expected {
-            return;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "terminal projection worker did not process the measured sample"
-        );
-        thread::sleep(Duration::from_millis(2));
-    }
 }
 
 fn set_cadence_projection_paused(core: &Core, paused: bool) {
@@ -651,6 +622,7 @@ fn run_cadence_attempt(
     off.poll_output().unwrap();
     on.poll_output().unwrap();
     wait_for_projection_worker(&metrics);
+    wait_for_recorder(&metrics);
     metrics.enabled.store(false, Ordering::Relaxed);
     thread::sleep(CADENCE_WARMUP_DRAIN);
     set_cadence_projection_paused(&on, true);
@@ -682,10 +654,12 @@ fn run_cadence_attempt(
             off_micros.push(second_micros);
         }
         // Drain outside the timed sample so each pair starts with the
-        // same empty bounded queue and never measures saturation.
+        // same empty bounded queues, the projection's and the writer's,
+        // and never measures saturation, however slow the disk is.
         set_cadence_projection_paused(&on, false);
         expected_processed += CADENCE_POLLS_PER_SAMPLE;
         wait_for_processed(&metrics, expected_processed);
+        wait_for_recorder(&metrics);
         set_cadence_projection_paused(&on, true);
     }
     set_cadence_projection_paused(&on, false);

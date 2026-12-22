@@ -40,32 +40,34 @@ import Testing
     // A pending request scrolls to the bottom by itself, which would hide the bug.
     client.agentPanes[PaneInteriorFixture.paneId]?.permission = nil
 
-    let first = await MountedTranscript.mount(client: client) { $0.isAtBottom }
+    let first = try await MountedTranscript.mount(client: client) { $0.isAtBottom }
     #expect(first.isAtBottom, "a pane never seen opens at the bottom")
-    await first.scroll(toFraction: 0.4)
+    try await first.scroll(toFraction: 0.4)
     #expect(!first.isAtBottom)
     let leftAt = try #require(first.bottomRow(client))
     #expect(leftAt < 39, "scrolled up to row \(leftAt)")
-    await first.unmount()
+    try await first.unmount()
     // A view that is gone is not restored: the next one must not record what it reports first.
     #expect(first.isRestoring, "an unmounted view leaves the scroll waiting for a restoration")
 
-    let again = await MountedTranscript.mount(client: client) { $0.offset > 0 }
+    let again = try await MountedTranscript.mount(client: client) { $0.offset > 0 }
     #expect(!again.isAtBottom, "scrolled up: not pushed to the bottom")
     #expect(again.offset > 0, "not at the first prompt")
-    // One wheel tick makes the scroll view report the row now at the bottom edge.
-    await again.scroll(by: 2)
+    // A small scroll makes the scroll view report the row now at the bottom edge.
+    try await again.scrollUp(by: 2)
     let returnedTo = try #require(again.bottomRow(client))
     #expect(abs(returnedTo - leftAt) <= 3, "left at row \(leftAt), returned to \(returnedTo)")
-    await again.scroll(toFraction: 1)
+    try await again.scroll(toFraction: 1)
     #expect(again.isAtBottom)
-    await again.unmount()
+    try await again.unmount()
 
-    let following = await MountedTranscript.mount(client: client) { $0.isAtBottom }
+    let following = try await MountedTranscript.mount(client: client) { $0.isAtBottom }
     #expect(following.isAtBottom, "following the agent: back at the bottom")
-    await following.unmount()
+    try await following.unmount()
   }
 
+  /// The view in a window that is never put on screen, laid out and scrolled by the test itself,
+  /// so that nothing waits for a display: the merge gate also runs while it sleeps.
   @MainActor private final class MountedTranscript {
     let host: NSHostingView<AnyView>
     let window: NSWindow
@@ -76,10 +78,10 @@ import Testing
     /// ends is swallowed and then undone by it, so this never returns earlier.
     static func mount(
       client: EngineClient, placed: @MainActor (MountedTranscript) -> Bool = { _ in true }
-    ) async -> MountedTranscript {
+    ) async throws -> MountedTranscript {
       let mounted = MountedTranscript(client: client)
       let scroll = client.agentPanes[PaneInteriorFixture.paneId]?.scroll
-      await mounted.settle { scroll?.isRestoring != true && placed(mounted) }
+      try await mounted.settle { scroll?.isRestoring != true && placed(mounted) }
       return mounted
     }
 
@@ -95,10 +97,6 @@ import Testing
       window = NSWindow(
         contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
       window.contentView = host
-      window.alphaValue = 0
-      window.ignoresMouseEvents = true
-      window.orderFrontRegardless()
-
     }
 
     /// What a settle watches: it is finished when none of these moved for 4 turns in a row.
@@ -110,37 +108,35 @@ import Testing
       var place: AgentTranscriptScroll.Place?
     }
 
-    /// Past this, a wait that has not ended is a hang, not a slow machine.
-    private static let hangGuard: TimeInterval = 600
-
     /// Lays the view out until the transcript has stopped moving (its height, offset and
     /// reported place the same for 4 turns in a row) and `done` holds: at least 12 turns. SwiftUI
     /// builds the rows, scrolls to the place it restores and reports where the viewport is on its
     /// own turns of the main loop, which are shared with the other tests' main-actor work: with
     /// the whole suite running, the 3 sleeps of one restoration took 12 seconds instead of 0.3.
-    /// A wait on what those turns produce therefore ends when it has happened, not at a time;
-    /// `hangGuard` only turns a wait that can never end into a failure.
-    func settle(until done: @MainActor () -> Bool = { true }) async {
-      let giveUp = Date().addingTimeInterval(Self.hangGuard)
+    /// A wait on what those turns produce therefore ends when it has happened, not at a time; the
+    /// deadline only turns a wait that can never end into a failure, which ends the test there.
+    func settle(until done: @MainActor () -> Bool = { true }) async throws {
+      let deadline = ContinuousClock.now + TestDeadline.loadScaled(TestDeadline.quiet)
       var turns = 0
       var steady = 0
       var last: Movement?
       repeat {
         host.layoutSubtreeIfNeeded()
-        try? await Task.sleep(for: .milliseconds(50))
+        try await Task.sleep(for: .milliseconds(50))
         let now = Movement(
           height: transcript?.documentView?.frame.height ?? 0, offset: offset,
           place: client.agentPanes[PaneInteriorFixture.paneId]?.scroll.place)
         steady = now == last ? steady + 1 : 0
         last = now
         turns += 1
-      } while (turns < 12 || steady < 4 || !done()) && Date() < giveUp
-      if !done() { Issue.record("the transcript never settled: \(String(describing: last))") }
+      } while (turns < 12 || steady < 4 || !done())
+        && (turns < TestDeadline.leastPolls || ContinuousClock.now < deadline)
+      try #require(done(), "the transcript never settled: \(String(describing: last))")
     }
 
-    func unmount() async {
+    func unmount() async throws {
       window.contentView = NSView()
-      await settle()
+      try await settle()
     }
 
     private var transcript: NSScrollView? {
@@ -175,38 +171,53 @@ import Testing
       return Int(id)
     }
 
-    func scroll(by pixels: Int32) async {
-      guard
-        let cg = CGEvent(
-          scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: pixels, wheel2: 0,
-          wheel3: 0),
-        let event = NSEvent(cgEvent: cg)
-      else { return }
-      transcript?.scrollWheel(with: event)
-      await settle()
+    /// Moves the viewport as a live scroll, which is what makes the view report where it is. A
+    /// wheel event is not used: AppKit applies it on a refresh of the display, which does not
+    /// come while the display sleeps.
+    private func move(_ scrollView: NSScrollView, down points: CGFloat) {
+      let clip = scrollView.contentView
+      let travel = max(0, (scrollView.documentView?.frame.height ?? 0) - clip.bounds.height)
+      let target = min(travel, max(0, clip.bounds.origin.y + points))
+      post(NSScrollView.willStartLiveScrollNotification, from: scrollView)
+      clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: target))
+      scrollView.reflectScrolledClipView(clip)
+      post(NSScrollView.didLiveScrollNotification, from: scrollView)
+      post(NSScrollView.didEndLiveScrollNotification, from: scrollView)
     }
 
-    /// Scrolls like the wheel does, in steps, until the offset reaches `fraction` of the travel.
-    func scroll(toFraction fraction: CGFloat) async {
+    private func walk(toFraction fraction: CGFloat) async throws {
       guard let scrollView = transcript, let document = scrollView.documentView else { return }
       for _ in 0..<200 {
         // Rows are laid out as they scroll in, so the travel changes while it is walked.
         let travel = max(0, document.frame.height - scrollView.contentView.bounds.height)
         let remaining = travel * fraction - offset
         if abs(remaining) < 8 || (fraction == 1 && isAtBottom) { break }
-        let step = Int32(max(-600, min(600, remaining)))
-        guard
-          let cg = CGEvent(
-            scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -step, wheel2: 0,
-            wheel3: 0),
-          let event = NSEvent(cgEvent: cg)
-        else { return }
-        scrollView.scrollWheel(with: event)
-        try? await Task.sleep(for: .milliseconds(20))
+        move(scrollView, down: max(-600, min(600, remaining)))
+        try await Task.sleep(for: .milliseconds(20))
+      }
+    }
+
+    private func post(_ name: NSNotification.Name, from scrollView: NSScrollView) {
+      NotificationCenter.default.post(name: name, object: scrollView)
+    }
+
+    func scrollUp(by points: CGFloat) async throws {
+      if let transcript { move(transcript, down: -points) }
+      try await settle()
+    }
+
+    /// Scrolls in steps, as a wheel does, until the offset reaches `fraction` of the travel.
+    func scroll(toFraction fraction: CGFloat) async throws {
+      // Rows laid out after the viewport stopped make the transcript taller, which can leave a
+      // scroll to the end short of it: it goes on from there, a few times.
+      for _ in 0..<10 {
+        try await walk(toFraction: fraction)
+        try await settle()
+        if fraction != 1 || isAtBottom { break }
       }
       // The scroll view reports where it stopped on a turn of its own; wait for the pane to
       // hold that place, as the view records it, before the test reads it.
-      await settle {
+      try await settle {
         let place = self.client.agentPanes[PaneInteriorFixture.paneId]?.scroll.place
         if fraction == 1 { return place == .bottom }
         if case .row = place { return true }

@@ -4,6 +4,7 @@
 use super::{Gate, Rig, job_running};
 use crate::{dispatch::Outcome, editor::disk_effects::job_key, errors::Error, offload::Background};
 use serde_json::{Value, json};
+use soyeht_platform::testing::load_scaled;
 use std::{
     fs,
     sync::Arc,
@@ -49,7 +50,7 @@ fn release_later(gate: &Arc<Gate>, after: Duration) {
 
 /// Applies finished jobs the way the tick does, until `done` holds.
 fn tick_until(rig: &mut Rig, what: &str, done: impl Fn(&mut Rig) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + load_scaled(Duration::from_secs(10));
     while !done(rig) {
         assert!(Instant::now() < deadline, "{what}");
         rig.fixture.core.apply_background();

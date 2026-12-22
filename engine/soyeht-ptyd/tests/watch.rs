@@ -12,6 +12,8 @@ use soyeht_ptyd::{
     wire_kind,
 };
 use std::{
+    io::{Read, Write},
+    net::Shutdown,
     sync::mpsc::{self, Receiver},
     thread,
     time::Duration,
@@ -315,5 +317,50 @@ fn at_most_four_watches_are_kept_and_the_oldest_makes_room() {
             .recv_timeout(WAIT)
             .expect("the oldest ends")
             .is_err()
+    );
+}
+
+/// The input the long fuzz run minimized: a watch's hello, a request a watch refuses, then the
+/// start of a frame that never ends. The supervisor must not end the connection while its watch
+/// writer is in the middle of the refusal.
+const REFUSAL_THEN_TRUNCATED_FRAME: &str = "010000004e7b226d6574686f64223a2268656c6c6f222c22706172616d73223a7b22656e67696e655f67656e65726174696f6e223a312c22726f6c65223a227761746368222c2276657273696f6e223a367d7d01000000117b226d6574686f64223a226c697374227d035dab1a";
+/// How often the input is replayed: the writer is caught mid-frame only now and then.
+const REPLAYS: usize = 1_000;
+
+fn unhex(text: &str) -> Vec<u8> {
+    (0..text.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(&text[at..at + 2], 16).unwrap())
+        .collect()
+}
+
+#[test]
+fn a_watch_that_ends_on_a_broken_frame_is_answered_in_whole_frames() {
+    let (_daemon, socket) = Daemon::in_scratch_folder();
+    let input = unhex(REFUSAL_THEN_TRUNCATED_FRAME);
+    let mut broken = 0;
+    for _ in 0..REPLAYS {
+        let mut stream = connect_proved(&socket).unwrap();
+        stream.set_read_timeout(Some(WAIT)).unwrap();
+        stream.write_all(&input).unwrap();
+        // ignored: the supervisor may have ended the connection already.
+        let _ = stream.shutdown(Shutdown::Write);
+        let mut answer = Vec::new();
+        stream.read_to_end(&mut answer).unwrap();
+        let mut reader = answer.as_slice();
+        loop {
+            match read_json::<Response>(&mut reader) {
+                Ok(Some(_)) => {}
+                Ok(None) => break,
+                Err(_) => {
+                    broken += 1;
+                    break;
+                }
+            }
+        }
+    }
+    assert_eq!(
+        broken, 0,
+        "answers cut in the middle of a frame, of {REPLAYS}"
     );
 }

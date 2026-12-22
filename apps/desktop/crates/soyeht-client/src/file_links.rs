@@ -26,7 +26,7 @@
 //! runs it off the UI thread, and never directly.
 
 use soyeht_platform::fs::canonicalize;
-use soyeht_protocol::{client_policy::CAPS_FILE_LINKS, limits::EDITOR_PATH_BYTES};
+use soyeht_protocol::{MachineSystem, client_policy::CAPS_FILE_LINKS, limits::EDITOR_PATH_BYTES};
 use std::{
     ops::Range,
     path::{Component, Path},
@@ -43,13 +43,22 @@ pub enum Dialect {
 }
 
 impl Dialect {
-    /// The dialect of the system this client runs on. The desktop client talks to the engine of
-    /// its own machine, so its workspaces are written the way the system writes paths.
+    /// The dialect of the system this client runs on, which is how the engine of this computer
+    /// writes the paths of its workspaces. Another machine's is what it says (`Dialect::of`).
     pub const HOST: Dialect = if cfg!(windows) {
         Dialect::Windows
     } else {
         Dialect::Posix
     };
+
+    /// How a machine of `system` writes its paths; none for a system this build does not know.
+    pub fn of(system: &MachineSystem) -> Option<Dialect> {
+        match system {
+            MachineSystem::Windows => Some(Dialect::Windows),
+            MachineSystem::Linux | MachineSystem::Macos => Some(Dialect::Posix),
+            _ => None,
+        }
+    }
 
     fn windows(self) -> bool {
         self == Dialect::Windows
@@ -168,6 +177,21 @@ pub fn resolve(root: &Path, reference: &Reference) -> Option<Opening> {
         .collect::<Option<_>>()?;
     (!parts.is_empty()).then(|| Opening {
         path: parts.join("/"),
+        line: reference.line,
+        column: reference.column,
+    })
+}
+
+/// What opening `reference` comes to in a workspace on another machine, whose disk this client
+/// cannot see: the path from the workspace's folder as written, which that machine's engine holds
+/// to the workspace. `None` for a path that is not from the folder (a root, a drive or a share).
+pub fn as_written(reference: &Reference) -> Option<Opening> {
+    let from_folder = reference
+        .path
+        .split('/')
+        .all(|part| !matches!(part, "" | "." | "..") && !part.contains(':'));
+    from_folder.then(|| Opening {
+        path: reference.path.clone(),
         line: reference.line,
         column: reference.column,
     })

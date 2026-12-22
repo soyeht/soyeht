@@ -160,9 +160,6 @@ private func chunk(_ paneId: String, _ text: String) throws -> JsonValue {
     default: throw ClientFailure.invalidFrame
     }
   }
-  func settle(_ done: @MainActor () -> Bool) async {
-    for _ in 0..<200 where !done() { await Task.yield() }
-  }
   let ended = PaneTurnEndedEvent(
     eventId: "1", at: "2026-11-19T00:00:00Z", paneId: "a", promptId: "p", stopReason: .end_turn)
   try client.applyAgentEvent(.paneTurnEnded, .encoded(ended))
