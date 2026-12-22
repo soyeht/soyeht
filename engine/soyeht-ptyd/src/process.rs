@@ -8,6 +8,7 @@ use crate::{
     wire::{ProcessKind, Spawn},
 };
 use soyeht_protocol::handshake::PANE_BINDING_ENV;
+use std::ffi::OsString;
 use std::fs::File;
 use std::path::Path;
 use std::process::Command;
@@ -46,7 +47,7 @@ pub fn spawn(config: &Spawn, directory: &Path, instance_id: &str) -> Result<Spaw
     })
 }
 
-/// The values a child inherits from the supervisor. Shells need these; no engine credentials.
+/// The names a child inherits from the supervisor. Shells need these; no engine credentials.
 #[cfg(unix)]
 fn inherited() -> impl Iterator<Item = &'static str> {
     [
@@ -114,17 +115,20 @@ fn engine_may_set(name: &str, value: &str, kind: &ProcessKind) -> bool {
         || (name == GEMINI_SYSTEM_DEFAULTS_ENV && *kind == ProcessKind::Pty)
 }
 
+/// What a child inherits from the process that starts it: the listed names that are set, with their
+/// values. The engine gives the same to a program it runs to read what a pane's process keeps in a
+/// server (contract 28), so that it reaches what the pane reaches.
+pub fn inherited_environment() -> impl Iterator<Item = (&'static str, OsString)> {
+    inherited().filter_map(|name| Some((name, std::env::var_os(name)?)))
+}
+
 pub fn command(config: &Spawn) -> Result<Command> {
     let mut command = Command::new(&config.argv[0]);
     command
         .args(&config.argv[1..])
         .current_dir(&config.cwd)
         .env_clear();
-    for name in inherited() {
-        if let Some(value) = std::env::var_os(name) {
-            command.env(name, value);
-        }
-    }
+    command.envs(inherited_environment());
     command.env("TERM", "xterm-256color");
     for (name, value) in &config.env {
         if !engine_may_set(name, value, &config.kind) {

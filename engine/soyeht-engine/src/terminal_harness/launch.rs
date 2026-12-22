@@ -10,14 +10,19 @@ use crate::{
     agents::{
         hooks::{CLAUDE_HARNESS_ID, add_view_hooks, session_hook_line, terminal_hook_settings},
         state::Binding,
+        user_cli::Version,
     },
     errors::{self, Result},
 };
 use serde_json::{Value, json};
-use soyeht_platform::fs::{WriteMode, ensure_private_dir, write_atomic};
+use soyeht_platform::{
+    fs::{WriteMode, ensure_private_dir, write_atomic},
+    log,
+};
 use soyeht_ptyd::wire::GEMINI_SYSTEM_DEFAULTS_ENV;
 use std::{
     collections::BTreeMap,
+    io::Read,
     path::{Path, PathBuf},
 };
 
@@ -37,6 +42,13 @@ pub(super) const LOG_FILES: &str = "harness-logs";
 const LINE_HOOKS: bool = !cfg!(windows);
 /// The most a hook of these harnesses may take, which is a `soyeht` call that answers at once.
 const HOOK_TIMEOUT_MS: u64 = 5_000;
+/// The package Gemini CLI is installed as; its manifest says the release.
+const GEMINI_PACKAGE: &str = "@google/gemini-cli";
+/// The first Gemini CLI release that reads a system-defaults file only when the file and every
+/// folder above it are root's, and warns about any other (ADR 0194, "Gemini CLI from 0.60.0").
+const GEMINI_ROOT_OWNED_DEFAULTS: Version = Version::new(0, 60, 0);
+/// The most of a package manifest that is read.
+const MANIFEST_BYTES: u64 = 64 * 1024;
 
 /// What a harness is started with, after its program.
 #[derive(Default)]
@@ -49,18 +61,20 @@ pub(super) struct Start {
     pub(super) log: String,
 }
 
-/// The arguments and environment that make `harness` tell its session, for the pane whose process
-/// is `instance_key`. A harness this does not know has no way to be told, so no pane starts it.
+/// The arguments and environment that make `harness`, installed as `program` (a canonical path),
+/// tell its session, for the pane whose process is `instance_key`. A harness this does not know
+/// has no way to be told, so no pane starts it.
 pub(super) fn start(
     data_directory: &Path,
     harness: &str,
+    program: &Path,
     instance_key: &str,
     hook_binding: &Binding,
 ) -> Result<Start> {
     match harness {
         CLAUDE_HARNESS_ID => claude(data_directory, hook_binding),
         CODEX => codex(data_directory),
-        GEMINI => gemini(data_directory),
+        GEMINI => gemini(data_directory, program),
         CURSOR => cursor(data_directory),
         OPENCODE => Ok(opencode()),
         ANTIGRAVITY => antigravity(data_directory, instance_key),
@@ -132,12 +146,33 @@ const GEMINI_HOOK_EVENTS: [&str; 5] = [
     "BeforeAgent",
 ];
 
-/// Gemini CLI reads its lowest-precedence settings, "system defaults", from the file the
-/// environment names, and the hooks of every scope are put together, so these are added to the
+/// Gemini CLI before 0.60.0 reads its lowest-precedence settings, "system defaults", from the file
+/// the environment names, and the hooks of every scope are put together, so these are added to the
 /// person's and an administrator's. The enforced system settings are another file and scope and
 /// are not touched. The variable also moves the place Gemini looks for the system-defaults file, so
 /// a machine that has one (or the variable) leaves the pane unbound rather than lose it.
-fn gemini(data_directory: &Path) -> Result<Start> {
+///
+/// From 0.60.0 that file has to be root's, and no other per-launch place carries a hook, so the
+/// session is given the id Soyeht chooses (`--session-id`) and no hook. A program whose release
+/// cannot be told is given neither: it might warn about the file, or refuse the flag.
+fn gemini(data_directory: &Path, program: &Path) -> Result<Start> {
+    match installed_release(program, GEMINI_PACKAGE) {
+        Some(release) if release < GEMINI_ROOT_OWNED_DEFAULTS => {}
+        Some(_) => {
+            let session_id = uuid::Uuid::new_v4().to_string();
+            return Ok(Start {
+                args: vec!["--session-id".into(), session_id.clone()],
+                session_id,
+                ..Start::default()
+            });
+        }
+        None => {
+            log::Line::new("engine.harness_release_unknown")
+                .field("harness", GEMINI)
+                .emit();
+            return Ok(Start::default());
+        }
+    }
     if !LINE_HOOKS || gemini_defaults_taken() {
         return Ok(Start::default());
     }
@@ -156,6 +191,37 @@ fn gemini(data_directory: &Path) -> Result<Start> {
         env: BTreeMap::from([(GEMINI_SYSTEM_DEFAULTS_ENV.to_owned(), path)]),
         ..Start::default()
     })
+}
+
+/// The release of the npm package `package` that `program` is a file of: what the nearest manifest
+/// above it that names the package says. `None` for a program outside such a folder (a shim or a
+/// script that starts it) or a manifest that does not say. It reads a few small files and runs
+/// nothing.
+fn installed_release(program: &Path, package: &str) -> Option<Version> {
+    program
+        .ancestors()
+        .skip(1)
+        .filter_map(|folder| manifest(&folder.join("package.json")))
+        .find(|manifest| manifest["name"] == package)?["version"]
+        .as_str()
+        .and_then(Version::parse)
+}
+
+/// The JSON of the plain file at `path`, if there is one. Anything else there (a pipe would hold
+/// the Core lock this runs under) is not read.
+fn manifest(path: &Path) -> Option<Value> {
+    if !path.metadata().is_ok_and(|metadata| metadata.is_file()) {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    let read = std::fs::File::open(path)
+        .and_then(|file| file.take(MANIFEST_BYTES).read_to_end(&mut bytes));
+    if let Err(error) = read {
+        log::failure("engine.harness_manifest_unread", &error);
+        return None;
+    }
+    // ignored: a manifest that is not JSON names no package, and the walk goes on
+    serde_json::from_slice(&bytes).ok()
 }
 
 /// Whether the machine already has a Gemini system-defaults file at the place the program looks for
@@ -294,10 +360,26 @@ mod tests {
         crate::test_paths::scratch_folder("launch")
     }
 
+    /// A program of the Gemini CLI package of `release`, installed as npm lays it out.
+    fn gemini_program(directory: &Path, release: &str) -> PathBuf {
+        let package = directory.join("lib/node_modules/@google/gemini-cli");
+        std::fs::create_dir_all(package.join("bundle")).unwrap();
+        let manifest = json!({"name":GEMINI_PACKAGE,"version":release});
+        std::fs::write(package.join("package.json"), manifest.to_string()).unwrap();
+        // A manifest nearer the program that is not the package's is walked over.
+        std::fs::write(package.join("bundle/package.json"), r#"{"type":"module"}"#).unwrap();
+        package.join("bundle/gemini.js")
+    }
+
     fn started(harness: &str, directory: &Path) -> Start {
+        started_as(harness, directory, &gemini_program(directory, "0.46.0"))
+    }
+
+    fn started_as(harness: &str, directory: &Path, program: &Path) -> Start {
         start(
             directory,
             harness,
+            program,
             "instance-1",
             &Binding::generate().unwrap(),
         )
@@ -406,6 +488,66 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_gemini_that_wants_root_owned_defaults_is_given_the_session_id_and_no_file() {
+        let directory = folder();
+        for release in [
+            "0.60.0",
+            "0.74.1",
+            "0.76.0-nightly.20261218.gd2cc59adf",
+            "1.0.0",
+        ] {
+            let start = started_as(GEMINI, &directory, &gemini_program(&directory, release));
+            assert_eq!(
+                start.args,
+                ["--session-id", start.session_id.as_str()],
+                "{release}"
+            );
+            assert!(soyeht_transcript::is_session_id(&start.session_id));
+            assert!(start.env.is_empty() && start.log.is_empty(), "{release}");
+        }
+        assert!(!directory.join(HOOK_FILES).exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_gemini_before_the_root_rule_keeps_its_hook_and_is_given_no_id() {
+        let directory = folder();
+        for release in ["0.46.0", "0.59.0"] {
+            let start = started_as(GEMINI, &directory, &gemini_program(&directory, release));
+            assert!(
+                start.args.is_empty() && start.session_id.is_empty(),
+                "{release}"
+            );
+            assert_eq!(
+                start.env.contains_key(GEMINI_SYSTEM_DEFAULTS_ENV),
+                !gemini_defaults_taken(),
+                "{release}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_gemini_whose_release_cannot_be_told_is_given_nothing() {
+        let directory = folder();
+        let program = gemini_program(&directory, "soon");
+        let manifest = program.parent().unwrap().with_file_name("package.json");
+        for (program, written) in [
+            (&directory.join("bin/gemini"), None),
+            (&program, None),
+            (&program, Some(r#"{"name":"another","version":"0.46.0"}"#)),
+            (&program, Some("not json")),
+        ] {
+            if let Some(written) = written {
+                std::fs::write(&manifest, written).unwrap();
+            }
+            let start = started_as(GEMINI, &directory, program);
+            assert!(start.args.is_empty() && start.env.is_empty(), "{written:?}");
+            assert!(start.session_id.is_empty());
+        }
+        assert!(!directory.join(HOOK_FILES).exists());
+    }
+
     #[cfg(unix)]
     #[test]
     fn cursor_gets_a_plugin_folder_whose_hook_runs_at_the_start_of_a_chat() {
@@ -453,6 +595,7 @@ mod tests {
         let error = start(
             Path::new("/unused"),
             "registry.other",
+            Path::new("/unused/other"),
             "i",
             &Binding::generate().unwrap(),
         )

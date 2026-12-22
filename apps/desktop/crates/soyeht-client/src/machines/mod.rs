@@ -4,6 +4,7 @@
 mod gate;
 mod greeting;
 mod names;
+mod own_address;
 mod paired;
 mod presence;
 mod registry;
@@ -18,6 +19,7 @@ mod wake;
 pub use gate::{Admission, Gate, Held};
 pub use greeting::{Greeting, Preamble};
 pub use names::scrub;
+pub use own_address::remote_own_address;
 pub(crate) use paired::{dial_failed, reason as paired_reason};
 pub use presence::{Named, Presence, Status};
 pub use route_end::{Exit, Reason};

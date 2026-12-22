@@ -154,7 +154,13 @@ impl TerminalHarnessSession {
         rows: u16,
     ) -> Result<(Self, String)> {
         let hook_binding = Binding::generate()?;
-        let started = launch::start(data_directory, &launch.id, &instance_key, &hook_binding)?;
+        let started = launch::start(
+            data_directory,
+            &launch.id,
+            &command,
+            &instance_key,
+            &hook_binding,
+        )?;
         let command = command
             .to_str()
             .ok_or_else(|| errors::internal("Terminal harness path must be UTF-8"))?
