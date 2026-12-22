@@ -8,7 +8,8 @@ use crate::args::invalid;
 use serde_json::{Value, json};
 use soyeht_cli::Result;
 use soyeht_protocol::client_policy::{
-    UNINSTALL_APP_LEFT, UNINSTALL_FAILED, UNINSTALL_LEFT_BEHIND, UNINSTALL_LOG, UNINSTALL_SKIPPED,
+    UNINSTALL_APP_LEFT, UNINSTALL_FAILED, UNINSTALL_LEFT_BEHIND, UNINSTALL_LOG,
+    UNINSTALL_OTHER_WINDOW, UNINSTALL_PARTLY, UNINSTALL_PARTLY_DATA, UNINSTALL_SKIPPED,
     UNINSTALL_STILL_OPEN,
 };
 use soyeht_service::{Commands, Layout};
@@ -135,8 +136,20 @@ pub(super) fn run(
             }
             Ok(value)
         }
-        Err(Failure::Uninstall(error)) => {
+        Err(Failure::Unchanged(error)) => {
             tell(UNINSTALL_FAILED);
+            Err(error)
+        }
+        Err(failure @ Failure::OtherWindow(process)) => {
+            tell(&format!("{UNINSTALL_OTHER_WINDOW} {process}"));
+            Err(failure.into_error())
+        }
+        Err(Failure::Partly(error)) => {
+            if options.delete_data {
+                tell(&format!("{UNINSTALL_PARTLY} {UNINSTALL_PARTLY_DATA}"));
+            } else {
+                tell(UNINSTALL_PARTLY);
+            }
             Err(error)
         }
         Err(Failure::App(error)) => {

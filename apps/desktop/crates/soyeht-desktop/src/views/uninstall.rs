@@ -13,7 +13,7 @@ use soyeht_protocol::client_policy::{
     CANCEL, UNINSTALL_DELETE, UNINSTALL_DELETE_PROJECTS, UNINSTALL_DELETE_PROJECTS_NOTE,
     UNINSTALL_DELETE_SUMMARY, UNINSTALL_HEADING, UNINSTALL_KEEP, UNINSTALL_KEEP_SUMMARY,
     UNINSTALL_MENU, UNINSTALL_PROJECTS_COUNT, UNINSTALL_PROJECTS_KEPT, UNINSTALL_SECTION_SUMMARY,
-    UNINSTALL_SUMMARY, UNINSTALL_TITLE,
+    UNINSTALL_SESSIONS_COUNT, UNINSTALL_SUMMARY, UNINSTALL_TITLE,
 };
 
 /// What the person pressed in the sheet.
@@ -49,6 +49,7 @@ pub(super) fn question<V: 'static>(
     palette: &'static Palette,
     cx: &mut Context<V>,
     state: &Uninstall,
+    sessions: usize,
     window: (f32, f32),
     act: fn(&mut V, Act, &mut Context<V>),
 ) -> Option<AnyElement> {
@@ -81,7 +82,12 @@ pub(super) fn question<V: 'static>(
         close,
     ));
     if state.asks() {
+        let ending = (sessions > 0).then(|| {
+            let text = format!("{UNINSTALL_SESSIONS_COUNT} {sessions}");
+            sentence(text, palette.ink).debug_selector(|| "uninstall-sessions".into())
+        });
         card = card
+            .children(ending)
             .child(sentence(UNINSTALL_KEEP_SUMMARY, palette.secondary))
             .child(sentence(UNINSTALL_DELETE_SUMMARY, palette.secondary));
         if let Some(projects) = state.projects() {

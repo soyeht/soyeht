@@ -37,14 +37,17 @@
     var count = 0
   }
 
-  @MainActor private func flow(_ runner: ScriptedUninstall?, _ quits: Quits) -> AppUninstall {
+  @MainActor private func flow(
+    _ runner: ScriptedUninstall?, _ quits: Quits,
+    otherCopy: @escaping @MainActor () -> Int32? = { nil }
+  ) -> AppUninstall {
     AppUninstall(
       command: runner.map {
         BundledEngineService(
           command: URL(fileURLWithPath: "/Applications/Soyeht Next.app/Contents/MacOS/soyeht"),
           profile: .prod, dataDirectory: data, runner: $0)
       },
-      window: 4321, quit: { quits.count += 1 })
+      window: 4321, quit: { quits.count += 1 }, otherCopy: otherCopy)
   }
 
   private func arguments(_ extra: [String]) -> [String] {
@@ -88,6 +91,39 @@
     runner.succeedFromNowOn()
     await uninstall.uninstall(deletingData: false)
     #expect(quits.count == 1)
+  }
+
+  @MainActor private final class Copies {
+    var running: Int32? = 999
+  }
+
+  @MainActor @Test func anotherRunningCopyIsNamedAndNothingIsStarted() async {
+    let (runner, quits, copies) = (ScriptedUninstall(), Quits(), Copies())
+    let uninstall = flow(runner, quits) { copies.running }
+    uninstall.ask()
+
+    await uninstall.uninstall(deletingData: true)
+    #expect(runner.asked.isEmpty && quits.count == 0)
+    #expect(uninstall.message == "\(ClientPolicy.uninstallOtherWindow) 999")
+
+    copies.running = nil
+    await uninstall.uninstall(deletingData: false)
+    #expect(runner.asked == [arguments([])])
+    #expect(quits.count == 1)
+  }
+
+  @MainActor @Test func theTerminalsAndAgentsStillRunningAreCounted() {
+    func pane(_ id: String, _ mode: PaneMode, exitCode: Int64? = nil) -> Pane {
+      Pane(
+        paneId: id, workspaceId: "w", name: id, cwd: "/tmp", mode: mode, state: .idle,
+        source: .none, confidence: 1, phrase: "", generation: 1, cols: 80, rows: 24,
+        record: false, exitCode: exitCode)
+    }
+    let panes = [
+      pane("a", .terminal), pane("b", .agent), pane("c", .terminal, exitCode: 0),
+      pane("d", .editor), pane("e", .web),
+    ]
+    #expect(AppUninstall.openSessions(panes) == 2)
   }
 
   @MainActor @Test func nothingRunsWithoutAQuestionOrAfterItWasClosed() async {

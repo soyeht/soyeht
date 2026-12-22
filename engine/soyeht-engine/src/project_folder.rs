@@ -24,7 +24,6 @@ use soyeht_protocol::{
 };
 use std::path::{Path, PathBuf};
 
-/// The folder of the data directory that holds one folder per project.
 /// The folder name of a project whose name has no letter or digit.
 const FALLBACK_NAME: &str = "project";
 /// How many folders of one name `project.folder.create` tells apart before it gives up.

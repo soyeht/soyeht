@@ -162,7 +162,12 @@ fn other_profile_has_data(layout: &Layout, base: &Path) -> Result<bool> {
                 for entry in entries {
                     let entry = entry?;
                     // Project folders an uninstall kept are not the app's data, and need no key.
-                    if entry.file_name() != PROJECTS_DIRECTORY && !folders.contains(&entry.path()) {
+                    let (name, path) = (entry.file_name(), entry.path());
+                    // By the case of no ASCII letter, as the removal reads them.
+                    let another_profile = folders
+                        .iter()
+                        .any(|folder| folder.as_os_str().eq_ignore_ascii_case(&path));
+                    if !name.eq_ignore_ascii_case(PROJECTS_DIRECTORY) && !another_profile {
                         return Ok(true);
                     }
                 }

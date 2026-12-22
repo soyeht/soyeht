@@ -178,6 +178,7 @@ impl Render for Workbench {
                 palette,
                 cx,
                 &self.uninstall,
+                soyeht_client::uninstall::open_sessions(self.state.panes()),
                 (self.window.width, self.window.height),
                 crate::uninstall_ui::act,
             ))

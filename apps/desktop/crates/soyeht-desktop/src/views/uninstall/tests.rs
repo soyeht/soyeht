@@ -9,6 +9,7 @@ use soyeht_client::uninstall::Way;
 /// A view that holds the state and draws the sheet over itself, as the window does.
 struct Harness {
     state: Uninstall,
+    sessions: usize,
     pressed: Vec<Act>,
 }
 
@@ -25,9 +26,14 @@ fn act(harness: &mut Harness, act: Act, cx: &mut Context<Harness>) {
 impl Render for Harness {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = ThemeName::DEFAULT.palette();
-        div()
-            .size_full()
-            .children(question(palette, cx, &self.state, (900.0, 800.0), act))
+        div().size_full().children(question(
+            palette,
+            cx,
+            &self.state,
+            self.sessions,
+            (900.0, 800.0),
+            act,
+        ))
     }
 }
 
@@ -51,9 +57,11 @@ fn the_sheet_offers_the_project_folders_unticked_and_carries_each_answer(cx: &mu
     };
     let (view, cx) = cx.add_window_view(|_, _| Harness {
         state: asked(Some(projects)),
+        sessions: 3,
         pressed: Vec::new(),
     });
     cx.run_until_parked();
+    assert!(cx.debug_bounds("uninstall-sessions").is_some());
     assert!(!view.read_with(cx, |harness, _| harness.state.deletes_projects()));
     press(cx, "uninstall-projects");
     assert!(view.read_with(cx, |harness, _| harness.state.deletes_projects()));
@@ -77,9 +85,11 @@ fn the_sheet_offers_the_project_folders_unticked_and_carries_each_answer(cx: &mu
 fn a_sheet_with_no_project_folders_offers_no_choice(cx: &mut TestAppContext) {
     let (_, cx) = cx.add_window_view(|_, _| Harness {
         state: asked(None),
+        sessions: 0,
         pressed: Vec::new(),
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("uninstall-delete").is_some());
     assert!(cx.debug_bounds("uninstall-projects").is_none());
+    assert!(cx.debug_bounds("uninstall-sessions").is_none());
 }

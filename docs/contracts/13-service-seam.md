@@ -278,8 +278,12 @@ transcripts, settings and logs), and only after the person types the profile's n
 
 **The project folders are the person's.** The folders Soyeht made under `projects` (ADR 0166), with
 whatever is in them, stay when the data is deleted; only `--delete-projects`, which goes with
-`--delete-data`, takes them. A `projects` folder with nothing in it (a `.DS_Store` aside) goes with
-the rest. `--list-projects` prints `{"projects": {"path", "folders"}}`, or `null` when there is
+`--delete-data`, takes them. The folder is the one the data directory's listing gives, whatever the
+case of its ASCII letters (a Mac and Windows answer to `projects` for a folder spelled `Projects`),
+and so is the data of another profile inside this one. Without `--delete-projects` it is spared
+without a look at what is in it; after the deletion, one with nothing in it (a `.DS_Store` aside) goes
+by a removal that cannot take what is inside, so a project made while the programs were stopping
+stays. `--list-projects` prints `{"projects": {"path", "folders"}}`, or `null` when there is
 nothing in it, which is what the two sheets ask before they offer the box "also delete my project
 folders", unticked. The prompt says whether they stay, and the report names the folder that stayed
 (`"projectsKept"`). The Windows uninstaller keeps them and its question says where they are. Folders
@@ -338,15 +342,22 @@ name or a place that lacks "next".
 command line (a development build does not), and in the Setup page of the Windows and Linux app
 (Preferences > Setup), for this computer only and not in a developer's own build. The Mac's item
 opens the window when it is closed. It asks "Keep my data" (the primary answer) or "Delete my data",
-with the words of `x-clientPolicy.texts`. A Windows copy that the installer made opens the
+with the words of `x-clientPolicy.texts`, and says how many terminals and agents are running, which
+it ends. A Windows copy that the installer made opens the
 installer's uninstaller (`unins000.exe` beside the program), which asks the same; one that cannot be
 opened is said in the window. A copy that no installer, package or AppImage made says that its
 program files stay.
 
 **One window at a time.** A window of the Windows and Linux app holds the lock of a file of its own
-in `windows/` of the data directory while it runs. The uninstall refuses while another window of the
-profile is open, naming its process, both before the window that asks quits and again before the
-detached program changes anything.
+in `windows/` of the data directory while it runs. The uninstall refuses while a window of the profile
+other than the one that asks is open, naming its process and changing nothing: the window looks before
+it quits, and the command looks again once it has waited for that window and had its confirmation,
+right before the first change, so a typed `soyeht uninstall` refuses too. A window opened after that
+look is not seen. The Windows installer's uninstaller does not refuse: it ends every program under the
+install folder, windows included. While one is open its first `soyeht uninstall` is refused, so it
+removes the login tasks by name, and it deletes the data once the programs have ended. The Mac app
+writes no such file: before it starts the command it looks for another running copy of itself (the
+same bundle identifier) and refuses with its process id, and a copy opened after that is not seen.
 
 **A window that uninstalls itself** runs the program that sits beside it (or inside the Mac app) as
 `soyeht uninstall [--delete-data --yes] [--remove-app] --detach --after PID`, `PID` being its own,
@@ -356,10 +367,11 @@ own (`soyeht_platform::process::detached`, started in the temporary folder, away
 deletes) and returns. That program waits for `PID` to end, at most 60 seconds, so nothing writes the
 data back while it is deleted, and then runs the steps above. It has no terminal, so it asks nothing
 and shows what did not work in a message of the system: a window that stayed open (nothing changed),
-an uninstall that did not finish, data that stayed behind (`leftBehind`), what was left alone
-(`skipped`), or app files that could not be removed. The message stays until the person closes it (the
-command that shows it has a deadline of a day), and a tool that reaches that deadline is not followed
-by another.
+an uninstall that did not finish (and, once it had begun, that part of it was done), data that stayed behind (`leftBehind`), what was left alone
+(`skipped`), or app files that could not be removed. The message stays until the person closes it. On
+macOS and Linux the command that shows it is given a day, and a tool that reaches that deadline is not
+followed by another; the box of Windows has no deadline. On Linux `notify-send`, the last resort,
+returns once the notification is queued, so nothing says it was read.
 
 What the program prints goes to a log in a private folder of the person's own,
 `soyeht-next-uninstall/<profile>-<PID>.log` under `~/Library/Logs` (macOS),

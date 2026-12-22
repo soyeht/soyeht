@@ -106,6 +106,7 @@ impl Rig {
             (&self.root.join("base"), Duration::ZERO),
             ask,
         )
+        .map_err(Failure::into_error)
     }
 }
 
@@ -126,6 +127,20 @@ impl Drop for Rig {
 
 fn no_question(_: &Layout) -> Result<String> {
     Err(invalid("asked a question"))
+}
+
+#[test]
+fn an_open_window_refuses_a_typed_uninstall_before_anything_is_touched() {
+    let rig = Rig::new("openwindow");
+    let commands = Yes::default();
+    let window = soyeht_platform::fs::announce_window(&rig.layout.data, 7).unwrap();
+    for options in [Options::default(), DELETE_YES] {
+        let message = rig.refusal(&commands, &options);
+        assert_eq!(message, format!("{UNINSTALL_OTHER_WINDOW} 7"));
+    }
+    assert!(commands.asked.borrow().is_empty());
+    assert!(rig.layout.data.join("soyeht.db").is_file());
+    drop(window);
 }
 
 #[test]
@@ -293,7 +308,7 @@ fn the_warning_says_what_happens_to_the_projects_and_on_the_mac_to_the_apps_own_
         folders: 2,
     };
     let kept = projects_sentence(Some(&found), false);
-    assert!(kept.contains("2 project folders") && kept.contains("stay"));
+    assert!(kept.contains("folders there: 2") && kept.contains("stay"));
     assert!(kept.contains(&found.path.display().to_string()), "{kept}");
     assert!(projects_sentence(Some(&found), true).contains("also deletes"));
     assert_eq!(projects_sentence(None, true), "");

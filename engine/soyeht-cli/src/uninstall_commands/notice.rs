@@ -40,6 +40,8 @@ pub(super) fn tell(commands: &impl Commands, system: System, text: &str) {
                     text.to_owned(),
                 ],
             ),
+            // Returns once the notification is queued: nothing says it was read, which is one
+            // reason the log stays.
             ("notify-send", vec![TITLE.to_owned(), text.to_owned()]),
         ],
         System::Windows => {

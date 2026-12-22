@@ -14,6 +14,7 @@ use crate::{
 use serde_json::Value;
 use soyeht_platform::{fs as platform_fs, log};
 use soyeht_protocol::{
+    Pane, PaneMode, PaneState,
     client_policy::{
         UNINSTALL_APP_IMAGE_NOTE, UNINSTALL_NOT_STARTED, UNINSTALL_OTHER_WINDOW,
         UNINSTALL_PACKAGE_NOTE, UNINSTALL_PROGRAMS_NOTE, UNINSTALL_WORKING,
@@ -145,6 +146,15 @@ pub fn start(delete_data: bool, delete_projects: bool) -> Result<(), Refusal> {
     ask_within(&arguments, login_start::LIMITS)
         .map(drop)
         .map_err(Refusal::Failed)
+}
+
+/// How many terminals and agents are running, which the uninstall ends.
+pub fn open_sessions(panes: &[Pane]) -> usize {
+    panes
+        .iter()
+        .filter(|pane| matches!(pane.mode, PaneMode::Terminal | PaneMode::Agent))
+        .filter(|pane| pane.exit_code.is_none() && pane.state != PaneState::Dead)
+        .count()
 }
 
 /// The arguments after the profile's own.
@@ -315,10 +325,9 @@ mod tests {
     use super::*;
     use std::fs;
 
-    /// A folder with the files named, removed by the caller's next run.
+    /// A new folder with the files named, which the test removes.
     fn folder(label: &str, files: &[&str]) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("next-way-{label}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
+        let root = crate::testing::scratch(&format!("way-{label}"));
         fs::create_dir_all(&root).unwrap();
         for file in files {
             let path = root.join(file);
@@ -375,6 +384,20 @@ mod tests {
         assert_eq!(afterwards(packaged), UNINSTALL_PACKAGE_NOTE);
         let elsewhere = Path::new("/opt/build/soyeht-desktop");
         assert_eq!(afterwards(elsewhere), UNINSTALL_PROGRAMS_NOTE);
+    }
+
+    #[test]
+    fn the_terminals_and_agents_still_running_are_counted() {
+        let mut ended = crate::testing::pane("c", "w", "terminal");
+        ended.exit_code = Some(0);
+        let panes = [
+            crate::testing::pane("a", "w", "terminal"),
+            crate::testing::pane("b", "w", "agent"),
+            ended,
+            crate::testing::pane("d", "w", "editor"),
+            crate::testing::pane("e", "w", "web"),
+        ];
+        assert_eq!(open_sessions(&panes), 2);
     }
 
     #[test]

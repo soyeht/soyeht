@@ -14,7 +14,7 @@ mod notice;
 use crate::{args::invalid, service_commands::report};
 use serde_json::{Value, json};
 use soyeht_cli::Result;
-use soyeht_protocol::profile::Profile;
+use soyeht_protocol::{client_policy::UNINSTALL_OTHER_WINDOW, profile::Profile};
 use soyeht_service::{
     Commands, Component, Layout, MacAppData, Manager, ProjectFolders, Projects, Real, Removal,
     System, plan_removal, project_folders, remove_mac_app_data,
@@ -166,10 +166,15 @@ fn projects_of(layout: &Layout) -> Result<Value> {
     })) }))
 }
 
-/// Which half of [`complete`] did not work, which a window's uninstall tells the person.
+/// Which part of [`complete`] did not work, which a window's uninstall tells the person.
 #[derive(Debug)]
 enum Failure {
-    Uninstall(soyeht_cli::Error),
+    /// Nothing was changed.
+    Unchanged(soyeht_cli::Error),
+    /// Nothing was changed: the window of this process is open.
+    OtherWindow(u32),
+    /// The uninstall had begun: a service may be unregistered and some of the data gone.
+    Partly(soyeht_cli::Error),
     /// The services and the data are as asked, and the app's own files are still there.
     App(soyeht_cli::Error),
 }
@@ -177,8 +182,19 @@ enum Failure {
 impl Failure {
     fn into_error(self) -> soyeht_cli::Error {
         match self {
-            Self::Uninstall(error) | Self::App(error) => error,
+            Self::Unchanged(error) | Self::Partly(error) | Self::App(error) => error,
+            Self::OtherWindow(process) => invalid(format!("{UNINSTALL_OTHER_WINDOW} {process}")),
         }
+    }
+
+    /// For an error met before anything changed.
+    fn unchanged(error: impl Into<soyeht_cli::Error>) -> Self {
+        Self::Unchanged(error.into())
+    }
+
+    /// For an error met once the uninstall had begun.
+    fn partly(error: impl Into<soyeht_cli::Error>) -> Self {
+        Self::Partly(error.into())
     }
 }
 
@@ -193,12 +209,11 @@ fn complete(
     ask: impl FnOnce(&Layout) -> Result<String>,
 ) -> std::result::Result<Value, Failure> {
     let app = if options.remove_app {
-        app::plan(layout, commands, place.0, executable).map_err(Failure::Uninstall)?
+        app::plan(layout, commands, place.0, executable).map_err(Failure::Unchanged)?
     } else {
         None
     };
-    let mut result =
-        uninstall(layout, commands, options, place, ask).map_err(Failure::Uninstall)?;
+    let mut result = uninstall(layout, commands, options, place, ask)?;
     let removed = match &app {
         Some(app) => app.remove(commands).map_err(Failure::App)?,
         None => false,
@@ -217,24 +232,27 @@ fn uninstall(
     options: &Options,
     place: (&Path, Duration),
     ask: impl FnOnce(&Layout) -> Result<String>,
-) -> Result<Value> {
+) -> std::result::Result<Value, Failure> {
     let (base, wait) = place;
-    let removal = plan(layout, options, base)?;
+    let removal = plan(layout, options, base).map_err(Failure::Unchanged)?;
     if options.delete_data && !options.yes {
-        let answer = ask(layout)?;
+        let answer = ask(layout).map_err(Failure::Unchanged)?;
         if !confirms(&answer, layout.profile.name) {
-            return Err(invalid("Not confirmed; nothing was changed"));
+            return Err(Failure::Unchanged(invalid(
+                "Not confirmed; nothing was changed",
+            )));
         }
     }
+    refuse_other_windows(layout, options)?;
     let manager = Manager::new(layout, commands);
-    manager.uninstall(&Component::START_ORDER)?;
+    manager
+        .uninstall(&Component::START_ORDER)
+        .map_err(Failure::partly)?;
     let (mut deleted, mut projects_kept) = (false, None);
     if let Some(removal) = removal {
-        removal.execute(wait)?;
+        let kept = removal.execute(wait).map_err(Failure::partly)?;
+        projects_kept = kept.map(|path| path.display().to_string());
         deleted = true;
-        projects_kept = removal
-            .projects_kept()
-            .map(|path| path.display().to_string());
     }
     // The Mac app keeps its settings and its web panes' storage outside the data directory. What
     // stays of it goes in the report: the data is gone by now.
@@ -243,7 +261,7 @@ fn uninstall(
     } else {
         MacAppData::default()
     };
-    let mut result = report(&manager, &Component::START_ORDER)?;
+    let mut result = report(&manager, &Component::START_ORDER).map_err(Failure::partly)?;
     result["dataDeleted"] = json!(deleted);
     if let Some(kept) = projects_kept {
         result["projectsKept"] = json!(kept);
@@ -255,6 +273,17 @@ fn uninstall(
         result[LEFT_BEHIND] = json!(app.left);
     }
     Ok(result)
+}
+
+/// Refuses while a window of the profile is open: it would start the programs again and write the
+/// data back. The window that asked, `--after`, has ended by now. It is looked for last, so that a
+/// window opened while the person was answering is seen.
+fn refuse_other_windows(layout: &Layout, options: &Options) -> std::result::Result<(), Failure> {
+    let asked_by = options.after.unwrap_or_default(); // No window has the id 0.
+    let open =
+        soyeht_platform::fs::open_windows(&layout.data, asked_by).map_err(Failure::unchanged)?;
+    open.first()
+        .map_or(Ok(()), |process| Err(Failure::OtherWindow(*process)))
 }
 
 /// The deletion the options ask for, checked and not yet run.
@@ -301,13 +330,13 @@ fn projects_sentence(projects: Option<&ProjectFolders>, delete: bool) -> String 
     let path = path.display();
     if delete {
         format!(
-            " It also deletes the {folders} project folders Soyeht made in {path}, with the \
-             files in them."
+            " It also deletes the project folders Soyeht made in {path}, with the files in them \
+             (folders there: {folders})."
         )
     } else {
         format!(
-            " The {folders} project folders Soyeht made in {path} stay (--delete-projects \
-             deletes them too)."
+            " The project folders Soyeht made in {path} stay (folders there: {folders}; \
+             --delete-projects deletes them too)."
         )
     }
 }
@@ -315,14 +344,16 @@ fn projects_sentence(projects: Option<&ProjectFolders>, delete: bool) -> String 
 /// What the person is about to lose, and how to say yes.
 fn warning(layout: &Layout, profile: &str, projects: &str) -> String {
     let outside = if layout.system == System::Macos {
-        " On this Mac it also deletes the app's settings, the logins of its web panes and the \
-         saved voice provider keys (quit the app first)."
+        " On this Mac it also deletes the app's settings and the logins of its web panes, and \
+         the saved voice provider keys, which stay while the other profile has data (quit the \
+         app first)."
     } else {
         ""
     };
     format!(
         "This deletes the Soyeht data of the {profile} profile (workspaces, transcripts, \
-         settings and logs) in {}.{projects}{outside}\nIt cannot be undone. Type the profile name \
+         settings, logs and everything else Soyeht saved there) in {}.{projects}{outside}\n\
+         It cannot be undone. Type the profile name \
          ({profile}) to confirm: ",
         layout.data.display()
     )

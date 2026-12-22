@@ -244,3 +244,36 @@ fn an_app_that_cannot_be_moved_is_said_and_one_that_is_not_ours_stops_it_all() {
     assert!(told(&foreign, UNINSTALL_FAILED));
     assert!(rig.layout.data.join("soyeht.db").is_file());
 }
+
+#[cfg(unix)]
+#[test]
+fn a_run_that_stopped_part_way_says_what_was_done_and_not_only_that_it_failed() {
+    let (rig, commands, executable) = mac("partly");
+    // A program that keeps answering: the services are unregistered and the data stays.
+    let _engine = std::os::unix::net::UnixListener::bind(
+        rig.layout
+            .data
+            .join(soyeht_protocol::profile::ENGINE_SOCKET),
+    )
+    .unwrap();
+    assert!(ran(&rig, &commands, &executable, Ok(true)).is_err());
+    assert!(told(&commands, UNINSTALL_PARTLY));
+    assert!(told(&commands, UNINSTALL_PARTLY_DATA));
+    assert!(!told(&commands, UNINSTALL_FAILED));
+}
+
+#[test]
+fn a_window_opened_while_the_run_waited_stops_it_and_nothing_changes() {
+    let (rig, commands, executable) = mac("another");
+    let window = soyeht_platform::fs::announce_window(&rig.layout.data, 7).unwrap();
+    assert!(ran(&rig, &commands, &executable, Ok(true)).is_err());
+    assert!(told(&commands, &format!("{UNINSTALL_OTHER_WINDOW} 7")));
+    let calls = commands.asked.borrow().join("\n");
+    assert!(
+        !calls.contains("launchctl") && !calls.contains("/usr/bin/trash"),
+        "{calls}"
+    );
+    assert!(commands.reached.borrow().is_empty());
+    assert!(rig.layout.data.join("soyeht.db").is_file());
+    drop(window);
+}

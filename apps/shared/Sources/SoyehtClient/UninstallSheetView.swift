@@ -8,9 +8,11 @@
   /// the person ticks them.
   public struct UninstallSheetView: View {
     let uninstall: AppUninstall
+    let openSessions: Int
 
-    public init(uninstall: AppUninstall) {
+    public init(uninstall: AppUninstall, openSessions: Int = 0) {
       self.uninstall = uninstall
+      self.openSessions = openSessions
     }
 
     public var body: some View {
@@ -20,6 +22,9 @@
           .font(PaneInteriorFont.ui(DesignTokens.TypeScale.heading, weight: .semibold))
           .foregroundStyle(colors.ink)
         sentence(ClientPolicy.uninstallSummary)
+        if openSessions > 0 {
+          sentence("\(ClientPolicy.uninstallSessionsCount) \(String(openSessions))")
+        }
         sentence(ClientPolicy.uninstallKeepSummary)
         sentence(
           ClientPolicy.uninstallDeleteSummary + " " + ClientPolicy.uninstallDeleteMacNote)

@@ -6,25 +6,28 @@ import SwiftUI
 /// opens it.
 private struct UninstallSheetHost: ViewModifier {
   let uninstall: AppUninstall
+  let client: EngineClient
 
   func body(content: Content) -> some View {
     content.sheet(
       isPresented: Binding(
         get: { uninstall.isPresented }, set: { if !$0 { uninstall.cancel() } })
     ) {
-      UninstallSheetView(uninstall: uninstall)
-        .padding(MacTheme.Space.x18)
-        .macSheetSurface(.uninstall)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("uninstall-sheet")
+      UninstallSheetView(
+        uninstall: uninstall, openSessions: AppUninstall.openSessions(client.panes)
+      )
+      .padding(MacTheme.Space.x18)
+      .macSheetSurface(.uninstall)
+      .accessibilityElement(children: .contain)
+      .accessibilityIdentifier("uninstall-sheet")
     }
   }
 }
 
 extension View {
   /// The sheet of "Uninstall Soyeht…", which the app menu opens.
-  func uninstallSheet(_ uninstall: AppUninstall) -> some View {
-    modifier(UninstallSheetHost(uninstall: uninstall))
+  func uninstallSheet(_ uninstall: AppUninstall, client: EngineClient) -> some View {
+    modifier(UninstallSheetHost(uninstall: uninstall, client: client))
   }
 }
 

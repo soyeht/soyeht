@@ -25,6 +25,8 @@
       case working
       /// The command line refused or did not run: nothing was changed.
       case notStarted
+      /// Another copy of this app runs as this process: nothing was changed.
+      case otherCopy(Int32)
     }
 
     public private(set) var phase = Phase.idle
@@ -35,19 +37,37 @@
     @ObservationIgnored private let command: BundledEngineService?
     @ObservationIgnored private let window: Int32
     @ObservationIgnored private let quit: @MainActor () -> Void
+    @ObservationIgnored private let otherCopy: @MainActor () -> Int32?
 
     public convenience init() {
       self.init(
         command: BundledEngineService(), window: ProcessInfo.processInfo.processIdentifier,
-        quit: { NSApplication.shared.terminate(nil) })
+        quit: { NSApplication.shared.terminate(nil) }, otherCopy: Self.runningCopy)
     }
 
     public init(
-      command: BundledEngineService?, window: Int32, quit: @escaping @MainActor () -> Void
+      command: BundledEngineService?, window: Int32, quit: @escaping @MainActor () -> Void,
+      otherCopy: @escaping @MainActor () -> Int32? = { nil }
     ) {
       self.command = command
       self.window = window
       self.quit = quit
+      self.otherCopy = otherCopy
+    }
+
+    /// The process of another running copy of this app, opened with `open -n` or from another
+    /// folder. It would start the programs again, so the uninstall refuses while it runs.
+    private static func runningCopy() -> Int32? {
+      guard let id = Bundle.main.bundleIdentifier else { return nil }
+      return NSRunningApplication.runningApplications(withBundleIdentifier: id)
+        .first { !$0.isTerminated && $0 != NSRunningApplication.current }?.processIdentifier
+    }
+
+    /// How many terminals and agents are running, which the uninstall ends.
+    public static func openSessions(_ panes: [Pane]) -> Int {
+      panes.filter {
+        ($0.mode == .terminal || $0.mode == .agent) && $0.exitCode == nil && $0.state != .dead
+      }.count
     }
 
     /// A copy with no command line in it, a development build, has nothing to offer.
@@ -90,12 +110,18 @@
       case .idle, .asking: nil
       case .working: ClientPolicy.uninstallWorking
       case .notStarted: ClientPolicy.uninstallNotStarted
+      case .otherCopy(let process): "\(ClientPolicy.uninstallOtherWindow) \(String(process))"
       }
     }
 
     /// The person answered: the command line is started, and the app quits once it has.
     public func uninstall(deletingData: Bool) async {
-      guard let command, phase == .asking || phase == .notStarted else { return }
+      guard let command, phase != .idle, phase != .working else { return }
+      if let process = otherCopy() {
+        clientLogger.notice("mac.uninstall_other_copy")
+        phase = .otherCopy(process)
+        return
+      }
       phase = .working
       do {
         try await command.uninstall(
