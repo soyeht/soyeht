@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import SoyehtProtocol
 
 /// Where a client keeps the API keys of its voice providers. A key is the device's own: it is
 /// never sent to the engine, never written to a setting and never shown again after it is saved.
@@ -37,7 +38,7 @@ public enum ProviderKeyFailure: Error, LocalizedError, Equatable, Sendable {
 /// can travel with a backup of that keychain. The service name carries "next" like every
 /// identifier of the rewrite.
 public struct KeychainProviderKeyVault: ProviderKeyVault {
-  public static let service = "com.soyeht.next.voice-provider-keys"
+  public static let service = ProfileValues.voiceKeyService
 
   private let service: String
 
