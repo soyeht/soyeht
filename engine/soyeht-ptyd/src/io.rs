@@ -34,6 +34,9 @@ impl Read for Output {
     }
 }
 
+#[cfg(windows)]
+pub(crate) use system::input_pipe;
+
 /// Makes writes to the child's input return at once instead of waiting for room: a write that
 /// finds the pipe full accepts fewer bytes (or none) rather than blocking the supervisor.
 pub(crate) fn input_without_waiting(file: &File) -> io::Result<()> {

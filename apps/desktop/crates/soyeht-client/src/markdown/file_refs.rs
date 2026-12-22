@@ -7,12 +7,13 @@
 use super::{Block, Run, Style, web_links};
 use crate::file_links::{self, Dialect};
 
-/// The blocks with the file references in their runs marked (`Style::file`).
-pub fn link_references(blocks: Vec<Block>) -> Vec<Block> {
-    web_links::map_runs(blocks, &mark_runs)
+/// The blocks with the file references in their runs marked (`Style::file`), read the way the
+/// machine that wrote them writes paths (`dialect`).
+pub fn link_references(blocks: Vec<Block>, dialect: Dialect) -> Vec<Block> {
+    web_links::map_runs(blocks, &|runs| mark_runs(dialect, runs))
 }
 
-fn mark_runs(runs: Vec<Run>) -> Vec<Run> {
+fn mark_runs(dialect: Dialect, runs: Vec<Run>) -> Vec<Run> {
     let mut marked: Vec<Run> = Vec::with_capacity(runs.len());
     for run in runs {
         if run.style.link.is_some() {
@@ -20,7 +21,7 @@ fn mark_runs(runs: Vec<Run>) -> Vec<Run> {
             continue;
         }
         let mut rest = 0;
-        for found in file_links::find(Dialect::HOST, &run.text) {
+        for found in file_links::find(dialect, &run.text) {
             web_links::push(&mut marked, &run, rest..found.range.start, None);
             let reference = found.reference;
             let mark = |style: &mut Style| style.file = Some(reference.clone());
@@ -41,7 +42,7 @@ mod tests {
     };
 
     fn runs(source: &str) -> Vec<Run> {
-        let blocks = link_references(link_blocks(parse(source, false)));
+        let blocks = link_references(link_blocks(parse(source, false)), Dialect::HOST);
         match blocks.into_iter().next() {
             Some(Block::Paragraph(runs)) => runs,
             other => panic!("a paragraph, not {other:?}"),
@@ -79,7 +80,7 @@ mod tests {
     fn written_links_web_addresses_and_code_blocks_are_left_alone() {
         let source = "[t](https://a.test/x.rs:3) https://a.test/b/c.rs:4\n\n```\nsrc/a.rs:3\n```";
         let blocks = link_blocks(parse(source, false));
-        assert_eq!(link_references(blocks.clone()), blocks);
+        assert_eq!(link_references(blocks.clone(), Dialect::HOST), blocks);
     }
 
     #[test]
@@ -89,7 +90,8 @@ mod tests {
             "> src/a.rs:1",
             "| h |\n|---|\n| src/a.rs:1 |",
         ] {
-            let shown = format!("{:?}", link_references(parse(source, false)));
+            let blocks = link_references(parse(source, false), Dialect::HOST);
+            let shown = format!("{blocks:?}");
             assert!(shown.contains("file: Some(Reference"), "{source}");
         }
     }

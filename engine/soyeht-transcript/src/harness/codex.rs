@@ -6,13 +6,13 @@
 //! it exists only in the harness's app server and its hook (contract 28, section 3).
 
 use serde_json::Value;
-use soyeht_protocol::TurnStopReason;
+use soyeht_protocol::{PermissionOptionKind, TurnStopReason};
 use std::{
     io,
     path::{Path, PathBuf},
 };
 
-use super::Harness;
+use super::{Answer, Dialog, Harness};
 use crate::{
     draft::{Decoder, Draft},
     locate,
@@ -23,6 +23,26 @@ pub(super) const HARNESS: Harness = Harness {
     slug: "codex",
     locate: find,
     decoder: || Box::new(Codex),
+    dialog: Dialog {
+        // Seen in the program's own dialog (ADR 0194): `y` proceeds and Esc declines, in the
+        // dialog of a command. Its hotkeys need no Enter. A patch, a tool of a server and a
+        // permission request are other dialogs. No tool is listed: two calls of one reply are
+        // told together while the first is the one on the screen, so the question held can be
+        // the other one. Answers return when the dialog is bound to the screen.
+        tools: &[],
+        answers: &[
+            Answer {
+                keys: "y",
+                label: "Yes, proceed",
+                kind: PermissionOptionKind::AllowOnce,
+            },
+            Answer {
+                keys: "\u{1b}",
+                label: "No, and tell it what to do differently",
+                kind: PermissionOptionKind::RejectOnce,
+            },
+        ],
+    },
 };
 
 /// Lines of the top level the view has nothing to draw for.

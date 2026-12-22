@@ -552,8 +552,17 @@ pub(crate) fn prepare_local_terminal(
 ) -> Result<(HarnessLaunch, PathBuf)> {
     let entry = configured_entry(directory, id)?;
     let directories = super::environment::candidate_directories(&entry.recipe_directories);
-    let command = entry
-        .local_commands
+    // An entry that is the program itself (`opencode acp`) runs as that program in a terminal.
+    let own_program = [entry.launch.command.clone()];
+    let programs = if entry.local_commands.is_empty()
+        && super::package_runner::package_runner(&entry.launch.command).is_none()
+        && entry.source != HarnessSource::Custom
+    {
+        &own_program[..]
+    } else {
+        &entry.local_commands[..]
+    };
+    let command = programs
         .iter()
         .find_map(|command| resolve_executable(command, directories.clone()))
         .ok_or_else(|| {

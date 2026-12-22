@@ -80,23 +80,25 @@
     /// The apply loop leaves an answer until its caller says it is back (`Acknowledgement`), and
     /// not for a turn of the scheduler: the caller here is a request built by hand, whose
     /// acknowledgement the test fires.
-    @Test(.timeLimit(.minutes(10)))
-    func theApplyLoopWaitsForTheCallerToBeBackBeforeItAppliesTheFrameBehind() async throws {
+    @Test func theApplyLoopWaitsForTheCallerToBeBackBeforeItAppliesTheFrameBehind() async throws {
       let setup = try await Setup()
       defer { setup.stop() }
       let client = setup.client
       let acknowledged = Acknowledgement()
-      let entry = EntryBox()
+      let (entries, arrived) = AsyncStream.makeStream(of: PendingRequests.Entry.self)
       let caller = Task {
         _ = try await withCheckedThrowingContinuation { continuation in
-          entry.set(
+          arrived.yield(
             PendingRequests.Entry(
               method: .usageList, params: .object([:]), startedAtNs: 0,
               continuation: continuation, timeout: nil, delivery: .ordered, release: nil,
               acknowledged: acknowledged))
         }
       }
-      let request = await entry.value()
+      // The entry is an event of the caller's task, which needs the main actor to start: however
+      // long that takes, nothing is counted.
+      var arrivals = entries.makeAsyncIterator()
+      let request = try #require(await arrivals.next())
       #expect(
         setup.queue.push(
           .reply(
@@ -135,7 +137,7 @@
       let (queue, wire) = (setup.queue, setup.wire)
       let applier = Task { @MainActor in await client.apply(queue, from: wire) }
       // The event is applied while the caller's actor is held.
-      try await until(seconds: 5) { client.reachability != nil }
+      try await until { client.reachability != nil }
       held.release()
       try await call.value
       queue.finish()
@@ -161,38 +163,6 @@
       #expect(ended.error is ClientFailure)
       setup.queue.finish()
       await applier.value
-    }
-  }
-
-  /// The request a test builds by hand, handed from the task that waits on it. The receiver waits on
-  /// the state, with no deadline of its own: the task that sets it runs on the main actor, which
-  /// other tests can hold for longer than any wall-clock bound a poll could carry.
-  private final class EntryBox: @unchecked Sendable {
-    private struct State {
-      var stored: PendingRequests.Entry?
-      var waiter: CheckedContinuation<PendingRequests.Entry, Never>?
-    }
-
-    private let lock = NSLock()
-    private var state = State()
-
-    func set(_ entry: PendingRequests.Entry) {
-      let waiter = lock.withLock { () -> CheckedContinuation<PendingRequests.Entry, Never>? in
-        defer { state.waiter = nil }
-        if state.waiter == nil { state.stored = entry }
-        return state.waiter
-      }
-      waiter?.resume(returning: entry)
-    }
-
-    func value() async -> PendingRequests.Entry {
-      await withCheckedContinuation { continuation in
-        let stored = lock.withLock { () -> PendingRequests.Entry? in
-          if state.stored == nil { state.waiter = continuation }
-          return state.stored
-        }
-        if let stored { continuation.resume(returning: stored) }
-      }
     }
   }
 

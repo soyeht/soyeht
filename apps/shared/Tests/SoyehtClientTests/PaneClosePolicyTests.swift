@@ -212,7 +212,7 @@ private func textEdit() -> TextEdit {
   }
   if typing { client.enqueueEditorEdits(fileId: "f", edits: [textEdit()]) }
   await client.closePaneSavingEdits("p")
-  await settle { methods.contains(.paneClose) }
+  for _ in 0..<100 where !methods.contains(.paneClose) { await Task.yield() }
   return (methods, editSentFirst, client)
 }
 
@@ -254,7 +254,7 @@ private func textEdit() -> TextEdit {
   }
   client.enqueueEditorEdits(fileId: "f", edits: [textEdit()])
   await client.closePaneSavingEdits("p")
-  await settle { methods.contains(.paneClose) }
+  for _ in 0..<100 where !methods.contains(.paneClose) { await Task.yield() }
 
   #expect(client.problem != nil)
   #expect(methods.first == .fileWrite)
