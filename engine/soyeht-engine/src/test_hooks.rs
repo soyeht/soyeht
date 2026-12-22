@@ -66,12 +66,17 @@ const FAIL_MOVE_ARRIVAL: &str = "test-fail-move-arrival";
 const PLACED_SESSION_LOAD: &str = "test-placed-session-load-ms";
 /// A move may clone an origin that is a path while this file exists.
 const CLONE_LOCAL_ORIGINS: &str = "test-clone-local-origins";
+/// Milliseconds a clone that is whole waits before it takes the project's name.
 const MOVE_CLONE_DELAY: &str = "test-move-clone-delay-ms";
+/// Written when that wait starts: git has exited, so a test can stop the engine.
+const MOVE_CLONE_REACHED: &str = "test-move-clone-reached";
 const MOVE_PUSH_DELAY: &str = "test-move-push-delay-ms";
 /// Where the test agent keeps its sessions: the declaration `session_layout::of` reads.
 const SESSION_LAYOUT: &str = "test-session-layout";
 /// The folder the harnesses' records are looked for in: the path this file holds.
 const RECORD_HOME: &str = "test-record-home";
+/// A question of Claude Code about a command gets answers while this file exists.
+const ANSWER_CLAUDE_DIALOG: &str = "test-answer-claude-dialog";
 /// Recording what an arrival's step made fails when this file holds the step's name (`branch` or
 /// `worktree`).
 const FAIL_MOVE_RECORD: &str = "test-fail-move-record";
@@ -321,6 +326,11 @@ impl Hooks for FileHooks {
         session_layout::of(&self.marker(SESSION_LAYOUT), harness)
     }
 
+    fn answering_tools(&self, id: &str) -> Option<&'static [&'static str]> {
+        let asked = id == "registry.claude-acp" && self.marker(ANSWER_CLAUDE_DIALOG).is_file();
+        asked.then_some(&["Bash"])
+    }
+
     fn record_home(&self) -> Option<PathBuf> {
         // A marker with no path, or one that does not read, is no marker: the hook then does nothing.
         let Ok(text) = std::fs::read_to_string(self.marker(RECORD_HOME)) else {
@@ -343,9 +353,15 @@ impl Hooks for FileHooks {
             .map_or(std::time::Duration::ZERO, std::time::Duration::from_millis)
     }
 
-    fn move_clone_delay(&self) -> std::time::Duration {
-        self.number(MOVE_CLONE_DELAY)
-            .map_or(std::time::Duration::ZERO, std::time::Duration::from_millis)
+    fn move_clone_whole(&self) -> Box<dyn FnOnce() + Send> {
+        let delay = self.number(MOVE_CLONE_DELAY);
+        let reached = self.marker(MOVE_CLONE_REACHED);
+        Box::new(move || {
+            let Some(millis) = delay else { return };
+            // A marker that cannot be written leaves the test waiting for it, which it reports.
+            std::fs::write(reached, "").unwrap_or_default();
+            std::thread::sleep(std::time::Duration::from_millis(millis));
+        })
     }
 
     fn clone_local_origins(&self) -> bool {
