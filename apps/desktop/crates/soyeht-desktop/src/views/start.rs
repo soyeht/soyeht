@@ -8,7 +8,10 @@ use super::{
     harness_menu::{Pick, Picker},
     menus,
     sheet::role_button,
-    ui::{caption, icon, logo, pane_card_shell, pressable, question, row, ui_text},
+    ui::{
+        caption, folder_refusal_line, folder_row, icon, logo, pane_card_shell, pressable, question,
+        row, ui_text,
+    },
 };
 use crate::assets::{self, Icon};
 use crate::{
@@ -39,6 +42,8 @@ impl Workbench {
         let blocker = form.blocker(self.state.harnesses());
         let can_start = self.state.connection == Connection::Connected && blocker.is_none();
         let (folder, agent) = self.start_chips(&form, palette, cx);
+        // Another machine's form says it is one, and with no folder why none can be chosen.
+        let refusal = self.folder_refusal();
         let card = focus_on_press(
             card_frame(palette)
                 .w_full()
@@ -54,14 +59,20 @@ impl Workbench {
             row()
                 .gap(px(composer::CONTROL_SPACING))
                 .child(folder)
+                .children(refusal.map(|_| caption(palette).child("Remote")))
                 .child(agent)
                 .child(div().flex_1())
                 .child(caption(palette).child("Enter"))
                 .child(start_button(can_start, palette, cx)),
         );
-        let note = blocker.map_or("Enter starts. Shift+Enter adds a line.", |blocker| {
-            blocker.explanation()
-        });
+        let note = match refusal.filter(|_| form.directory.is_empty()) {
+            Some(words) => folder_refusal_line(palette, words),
+            None => caption(palette).child(SharedString::from(
+                blocker.map_or("Enter starts. Shift+Enter adds a line.", |blocker| {
+                    blocker.explanation()
+                }),
+            )),
+        };
         let cancel = pressable(
             row().id("start-cancel").cursor_pointer(),
             true,
@@ -77,7 +88,7 @@ impl Workbench {
             .w_full()
             .max_w(px(desktop::START_FORM_WIDTH))
             .justify_between()
-            .child(caption(palette).child(SharedString::from(note)))
+            .child(note)
             .child(cancel);
         Some(
             pane_card_shell(palette)
@@ -100,8 +111,11 @@ impl Workbench {
     ) -> (AnyElement, AnyElement) {
         let tall = desktop::SWITCH_POPOVER_MAXIMUM_HEIGHT;
         let folder_popup = self.menus.is_open(&Menu::StartFolder).then(|| {
-            let choose = menus::item(palette, "start-folder-choose", "Choose folder\u{2026}");
-            let mut rows = vec![menus::on_pick(choose, cx, Workbench::choose_start_folder)];
+            let choose = folder_row(palette, self.folder_refusal(), || {
+                let row = menus::item(palette, "start-folder-choose", "Choose folder\u{2026}");
+                menus::on_pick(row, cx, Workbench::choose_start_folder).into_any_element()
+            });
+            let mut rows = vec![choose];
             rows.extend(menus::folder_rows(
                 ("start-folder", &form.directory),
                 palette,

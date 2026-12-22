@@ -51,6 +51,10 @@ Each layer depends only on the layers listed above it.
      `soyeht-vcs` (whose only Soyeht dependencies are `soyeht-platform`, for
      canonical paths, and `soyeht-process`).
    - `soyeht-skills`: the skill folders (`SKILL.md`) shared by every harness.
+   - `soyeht-transcript`: the rendered view of a terminal pane (ADR 0194): a bounded reader of a
+     harness's own record, one decoder per harness, and the versioned view of its items. It also runs
+     a harness's own program through `soyeht-process` for a harness that keeps its conversation in a
+     server, not in a file.
    - `soyeht-ink`: handwriting recognition (ADR 0158): limits, the rasterizer and the recognizer
      trait, with Apple Vision on the Mac and a typed refusal elsewhere. It depends on
      `soyeht-protocol` and `soyeht-process` only.
@@ -471,6 +475,10 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
 - Use only the approved fonts (`check_mac_text_fonts.py`).
 - A Mac `Text` literal that interpolates an identifier (a port, a pid, a line number) does so
   explicitly (`check_mac_identifier_text.py`).
+- A representable's `updateNSView`/`updateUIView` (and `make...`) writes no stored property of an
+  `@Observable` class that SwiftUI observes, directly or through a method it calls: the update
+  invalidates itself and the window never opens. Bookkeeping no view draws is
+  `@ObservationIgnored`; an observed write goes in a `Task` (`check_representable_updates.py`).
 
 ## Commands
 

@@ -43,6 +43,10 @@ pub(crate) struct ModeCeiling {
     /// A lower mode was already asked for in this session.
     #[serde(default)]
     corrected: bool,
+    /// Only a mode the harness announces a kind for may run: a mode with no kind is never
+    /// carried to this pane (contract 26, section 6.3).
+    #[serde(default)]
+    ranked_only: bool,
 }
 
 impl ModeCeiling {
@@ -58,6 +62,7 @@ impl ModeCeiling {
             same_rank_ok,
             checked: false,
             corrected: false,
+            ranked_only: false,
         }
     }
 
@@ -70,6 +75,21 @@ impl ModeCeiling {
             same_rank_ok: false,
             checked: false,
             corrected: false,
+            ranked_only: false,
+        }
+    }
+
+    /// The ceiling of a pane that arrives from another computer: any mode the harness announces
+    /// a kind for, full access excepted, which only a person gives on each machine.
+    pub(crate) fn below_full_access() -> Self {
+        Self {
+            rank: highest_rank(),
+            harness: String::new(),
+            mode: None,
+            same_rank_ok: false,
+            checked: false,
+            corrected: false,
+            ranked_only: true,
         }
     }
 
@@ -79,7 +99,7 @@ impl ModeCeiling {
     /// full access already.
     pub(crate) fn allows(&self, harness: &str, mode: &str, kind: Option<&str>) -> bool {
         let Some(rank) = mode_kind_rank(kind) else {
-            return self.rank >= highest_rank();
+            return self.rank >= highest_rank() && !self.ranked_only;
         };
         if rank >= highest_rank() {
             return false;
@@ -157,4 +177,21 @@ pub(crate) enum Verdict {
     Switch(String),
     /// No mode of the harness stays within the ceiling.
     Stop,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pane_that_arrives_runs_in_no_mode_above_the_harness_ranks_below_full_access() {
+        let ceiling = ModeCeiling::below_full_access();
+        for kind in ["plan", "standard", "auto_review"] {
+            assert!(ceiling.allows("h", "m", Some(kind)), "{kind}");
+        }
+        // Full access only a person gives on each machine, and a mode with no kind is not carried.
+        assert!(!ceiling.allows("h", "m", Some(FULL_ACCESS_KIND)));
+        assert!(!ceiling.allows("h", "m", None));
+        assert!(!ceiling.allows("h", "m", Some("surprise")));
+    }
 }

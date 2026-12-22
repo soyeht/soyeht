@@ -17,10 +17,14 @@ pub const SERVICE_COMMAND_MS: u64 = 60000;
 pub const BRIDGE_START_MS: u64 = 20000;
 pub const BRIDGE_GREETING_MS: u64 = 45000;
 pub const MACHINE_PROBE_MS: u64 = 3000;
+pub const RENDERED_VIEW_KEEP_ALIVE_MS: u64 = 10000;
 pub const WEB_READ_SETTLE_POLL_MS: u64 = 80;
 pub const WEB_READ_DEADLINE_SHARE: f64 = 0.8;
 pub const TERMINAL_INPUT_CHUNK_BYTES: usize = 16384;
 pub const TERMINAL_INPUT_QUEUE_BYTES: usize = 1048576;
+pub const TERMINAL_INPUT_RETRY_DELAY_MS: u64 = 50;
+pub const TERMINAL_INPUT_RETRY_CEILING_MS: u64 = 400;
+pub const TERMINAL_INPUT_STALL_MS: u64 = 3000;
 pub const TERMINAL_SCROLLBACK_LINES: usize = 10000;
 pub const TERMINAL_OUTPUT_FLUSH_MS: u64 = 16;
 pub const TERMINAL_OUTPUT_FLOOD_MS: u64 = 50;
@@ -50,6 +54,8 @@ pub const PAGE_SIZE_MODELS: u32 = 64;
 pub const PAGE_SIZE_TRANSCRIPT: u32 = 100;
 pub const PAGE_SIZE_TASKS: u32 = 100;
 pub const PAGE_SIZE_WRITING_SECTION: u32 = 100;
+pub const TERMINAL_NOT_TAKING_INPUT: &str =
+    "The terminal is not taking input. What was typed or pasted after that point was not sent.";
 pub const HARNESS_SWITCH_TITLE: &str = "Switch agent";
 pub const HARNESS_SWITCH_HANDOVER: &str = "This starts a new agent session. Recent messages and pending prompts are handed over as historical data.";
 pub const HARNESSES_LOADING: &str = "Loading agents…";
@@ -206,11 +212,16 @@ pub const MACHINE_NO_TAILNET: &str = "Tailscale is not connected on this compute
 pub const MACHINE_SIGNED_APP_ONLY: &str = "On a Mac this is done in its own Soyeht app. Do it there, or pair this computer with that Mac.";
 pub const MACHINE_NO_WEB_PANE: &str =
     "A web pane opens on the machine itself. This window cannot show one from another machine yet.";
+pub const MACHINE_FOLDER_NOT_CHOOSABLE: &str =
+    "A folder of another machine cannot be chosen here yet.";
 pub const MACHINE_LOCAL_ADDRESS: &str = "This address is on that machine, not on this computer.";
+pub const MACHINE_LINK_NOT_OPENED: &str = "This link was not opened. From another machine, only a web or mail address that can be checked opens here.";
 pub const MACHINE_REMOVE_STILL_LISTED: &str =
     "This computer stays in that machine's list of devices until it is revoked there.";
 pub const MACHINE_LIST_UNREADABLE: &str =
     "The list of saved machines could not be read, so none is shown. The file was not changed.";
+pub const MACHINE_NOT_SAVED: &str =
+    "This computer could not save the machine, so it was not added.";
 pub const MACHINE_REMOVE_WAITS_A_DAY: &str =
     "After you remove it, this computer cannot pair with that machine again for 24 hours.";
 pub const DEVICE_KIND_PHONE: &str = "phone";
@@ -230,6 +241,7 @@ pub const MOVE_BUTTON: &str = "Move";
 pub const MOVE_PROGRESS_STOPPING: &str = "Stopping the agent";
 pub const MOVE_PROGRESS_PACKING: &str = "Packing the work";
 pub const MOVE_PROGRESS_SENDING: &str = "Sending {done} of {total}";
+pub const MOVE_PROGRESS_CLONING: &str = "Cloning the project on {machine}";
 pub const MOVE_PROGRESS_UNPACKING: &str = "Setting it up on {machine}";
 pub const MOVE_PROGRESS_STARTING: &str = "Starting the agent";
 pub const MOVE_DONE: &str = "Moved to {machine}.";
@@ -237,13 +249,42 @@ pub const MOVE_RECORD: &str = "Moved to {machine}, {time}";
 pub const MOVE_OPEN_THERE: &str = "Open there";
 pub const MOVE_BRING_BACK: &str = "Bring it back";
 pub const MOVE_ARRIVED: &str = "Moved here from {machine}, {time}";
+pub const MOVE_ARRIVED_NO_TIME: &str = "Moved here from {machine}";
+pub const MOVE_AGO_NOW: &str = "just now";
+pub const MOVE_AGO: &str = "{duration} ago";
 pub const MOVE_UNFINISHED: &str = "A move to {machine} didn't finish.";
 pub const MOVE_FINISH: &str = "Finish";
 pub const MOVE_CANCEL_MOVE: &str = "Cancel the move";
 pub const MOVE_CANCELLED: &str = "The move was cancelled.";
 pub const MOVE_NOTHING_LOST: &str = "Nothing was lost: the session is still here.";
+pub const MOVE_FORCED: &str =
+    "The session was released here. If {machine} had started it, it is still running there.";
 pub const MOVE_DIFFERENT_ORIGIN: &str = "{machine} has a project with a different origin: {origin}. If it is the same project, choose it.";
 pub const MOVE_SAME_PROJECT: &str = "This is the same project";
+pub const MOVE_FACTS: &str = "{changed} changed files, {new} new files, {size}";
+pub const MOVE_MEMORY_NATIVE: &str = "The conversation continues with its own memory";
+pub const MOVE_MEMORY_PACKAGE: &str = "The last {count} messages are handed over";
+pub const MOVE_STAYS_IGNORED: &str = "{count} ignored files stay here";
+pub const MOVE_STAYS_LARGE: &str = "{name} is too large and stays here";
+pub const MOVE_STAYS_SECRET: &str = "{name} may hold a secret and stays here";
+pub const MOVE_TRY_AGAIN: &str = "Try again";
+pub const MOVE_FORCE: &str = "Release it here anyway";
+pub const MOVE_PAUSED_COPYING: &str = "The move to {machine} stopped part of the way.";
+pub const MOVE_PAUSED_NOWHERE: &str =
+    "The session left this computer, but {machine} did not start it.";
+pub const MOVE_PAUSED_CANNOT_FINISH: &str =
+    "This move cannot be finished from here. You can cancel it.";
+pub const MOVE_PAUSED_CANCELLING: &str =
+    "{machine} did not answer the cancel, so the move is not undone there yet.";
+pub const MOVE_PAUSED_CANCELLING_HERE: &str =
+    "This computer did not answer the cancel, so the move is not undone here yet.";
+pub const MOVE_PAUSED_COMMITTING: &str =
+    "This computer is still finishing the move to {machine}. Cancel the move again in a moment.";
+pub const MOVE_WAITING_SOURCE: &str = "Waiting for this computer to finish the move.";
+pub const MOVE_WAITING_TARGET: &str = "Waiting for {machine} to finish.";
+pub const MOVE_UNREACHABLE: &str = "{machine} is not answering. Soyeht keeps trying.";
+pub const MOVE_CLONE_IT: &str = "Clone it there";
+pub const MOVE_PUSH_IT: &str = "Push the branch";
 pub const MOVE_REFUSAL_ENGINE_TOO_OLD: &str =
     "{machine} runs a version of Soyeht that can't receive a session. Update it there.";
 pub const MOVE_REFUSAL_REPOSITORY_NOT_FOUND: &str =
@@ -290,6 +331,8 @@ pub const MOVE_REFUSAL_CHANGED_SINCE_PREPARE: &str =
     "Files changed while the session was moving, so it stayed here. Try again.";
 pub const MOVE_REFUSAL_ALREADY_MOVING: &str = "This session is already being moved.";
 pub const MOVE_REFUSAL_ALREADY_MOVED: &str = "This session already moved to {machine}.";
+pub const MOVE_REFUSAL_PUSH_FAILED: &str = "The branch could not be pushed. Check that this computer can reach the origin with its own access, and that origin has not moved the branch elsewhere, then try again.";
+pub const MOVE_REFUSAL_CLONE_FAILED: &str = "{machine} couldn't clone the project. Check that it can reach the origin with its own access, then move.";
 pub const MOVE_REFUSAL_LEASE_RUNNING: &str = "It is too soon to release this session by force: {machine} may still be starting it. Try again in a few minutes.";
 pub const MOVE_REFUSAL_OTHER: &str = "This session can't be moved right now.";
 pub const MOVE_WARNING_FOLDER_SHARED: &str =
@@ -432,6 +475,7 @@ pub const MOVE_PARTS_IN_FLIGHT: u64 = 2;
 pub const MOVE_PART_RETRIES: u64 = 3;
 pub const MOVE_PROGRESS_MS: u64 = 250;
 pub const MOVE_FORCE_RELEASE_AFTER_MS: u64 = 120000;
+pub const MOVE_COMMIT_WAIT_MS: u64 = 30000;
 /// Image types that claude-agent-acp and codex-acp forward as model input and that both
 /// providers accept; any other image is linked.
 pub const INLINE_IMAGE_TYPES: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/webp"];

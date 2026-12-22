@@ -5636,6 +5636,7 @@ dependencies = [
  "tungstenite",
  "unicode-segmentation",
  "unicode-width",
+ "url",
  "uuid",
  "vt100",
 ]
@@ -5652,6 +5653,7 @@ dependencies = [
  "image",
  "notify-rust",
  "raw-window-handle",
+ "serde",
  "serde_json",
  "soyeht-avatar",
  "soyeht-avatar-raster",

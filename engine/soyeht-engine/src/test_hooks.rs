@@ -21,6 +21,7 @@ use crate::{
 };
 mod avatar_packages;
 mod peers;
+mod session_layout;
 pub use peers::{
     FIXTURE_COMPUTER_NODE, FIXTURE_NODE_KEY, FIXTURE_PHONE_ADDRESS, FIXTURE_PHONE_NODE,
     FIXTURE_TAILNET, FixturePeers, fixture_identity, fixture_node_name,
@@ -50,6 +51,40 @@ const AVATAR_MODELS: &str = "test-avatar-models";
 const AVATAR_HOLD: &str = "test-avatar-hold";
 /// Makes the stand-in avatar builder fail the making of the pictures with the kind it holds.
 const AVATAR_FACE_FAIL: &str = "test-avatar-face-fail";
+/// Milliseconds the second read of a move's commit waits before it reads the folder.
+const MOVE_COMMIT_DELAY: &str = "test-move-commit-delay-ms";
+/// Milliseconds the packing of a move waits before it reads the folder.
+const MOVE_PACK_DELAY: &str = "test-move-pack-delay-ms";
+/// Milliseconds the last step of an arrival waits before it writes the work in the worktree.
+const MOVE_FILES_DELAY: &str = "test-move-files-delay-ms";
+/// Written when the last step of an arrival starts to wait, so a test knows what was recorded.
+const MOVE_FILES_REACHED: &str = "test-move-files-reached";
+/// Storing a move's arrival fails while this file exists.
+const FAIL_MOVE_ARRIVAL: &str = "test-fail-move-arrival";
+/// Milliseconds a harness may take to load a session a move placed.
+const PLACED_SESSION_LOAD: &str = "test-placed-session-load-ms";
+/// A move may clone an origin that is a path while this file exists.
+const CLONE_LOCAL_ORIGINS: &str = "test-clone-local-origins";
+/// Milliseconds a clone that is whole waits before it takes the project's name.
+const MOVE_CLONE_DELAY: &str = "test-move-clone-delay-ms";
+/// Written when that wait starts: git has exited, so a test can stop the engine.
+const MOVE_CLONE_REACHED: &str = "test-move-clone-reached";
+const MOVE_PUSH_DELAY: &str = "test-move-push-delay-ms";
+/// Where the test agent keeps its sessions: the declaration `session_layout::of` reads.
+const SESSION_LAYOUT: &str = "test-session-layout";
+/// The folder the harnesses' records are looked for in: the path this file holds.
+const RECORD_HOME: &str = "test-record-home";
+/// A question of Claude Code about a command gets answers while this file exists.
+const ANSWER_CLAUDE_DIALOG: &str = "test-answer-claude-dialog";
+/// Recording what an arrival's step made fails when this file holds the step's name (`branch` or
+/// `worktree`).
+const FAIL_MOVE_RECORD: &str = "test-fail-move-record";
+/// Seconds a committed move's lease runs before a forced release is allowed.
+const MOVE_LEASE: &str = "test-move-lease-sec";
+/// Seconds a target's `receiving` or `received` move waits for a request before it expires.
+const MOVE_IDLE: &str = "test-move-idle-sec";
+/// Seconds a target's `arrived` move waits to be started before it expires.
+const MOVE_STAGE: &str = "test-move-stage-sec";
 /// Holds the editor's autosaves.
 const PAUSE_EDITOR_AUTOSAVE: &str = "test-pause-editor-autosave";
 /// While this marker exists every local client counts as the signed Mac app.
@@ -163,6 +198,15 @@ impl FileHooks {
     fn marker(&self, name: &str) -> PathBuf {
         self.directory.join(name)
     }
+
+    /// The number the marker `name` holds, if it exists and holds one.
+    fn number(&self, name: &str) -> Option<u64> {
+        let Ok(text) = std::fs::read_to_string(self.marker(name)) else {
+            return None;
+        };
+        // A marker that holds no number is the same as no marker: the hook then does nothing.
+        text.trim().parse().ok()
+    }
 }
 
 impl Hooks for FileHooks {
@@ -244,6 +288,90 @@ impl Hooks for FileHooks {
 
     fn pause_editor_autosave(&self) -> bool {
         self.marker(PAUSE_EDITOR_AUTOSAVE).is_file()
+    }
+
+    fn move_commit_delay(&self) -> std::time::Duration {
+        self.number(MOVE_COMMIT_DELAY)
+            .map_or(std::time::Duration::ZERO, std::time::Duration::from_millis)
+    }
+
+    fn move_pack_delay(&self) -> std::time::Duration {
+        self.number(MOVE_PACK_DELAY)
+            .map_or(std::time::Duration::ZERO, std::time::Duration::from_millis)
+    }
+
+    fn move_files_delay(&self) -> std::time::Duration {
+        let Some(millis) = self.number(MOVE_FILES_DELAY) else {
+            return std::time::Duration::ZERO;
+        };
+        // A marker that cannot be written leaves the test waiting for it, which it reports.
+        std::fs::write(self.marker(MOVE_FILES_REACHED), "").unwrap_or_default();
+        std::time::Duration::from_millis(millis)
+    }
+
+    fn session_layout(&self, harness: &str) -> Option<crate::Layout> {
+        session_layout::of(&self.marker(SESSION_LAYOUT), harness)
+    }
+
+    fn answering_tools(&self, id: &str) -> Option<&'static [&'static str]> {
+        let asked = id == "registry.claude-acp" && self.marker(ANSWER_CLAUDE_DIALOG).is_file();
+        asked.then_some(&["Bash"])
+    }
+
+    fn record_home(&self) -> Option<PathBuf> {
+        // A marker with no path, or one that does not read, is no marker: the hook then does nothing.
+        let Ok(text) = std::fs::read_to_string(self.marker(RECORD_HOME)) else {
+            return None;
+        };
+        Some(PathBuf::from(text.trim())).filter(|home| home.is_absolute())
+    }
+
+    fn fail_move_arrival(&self) -> bool {
+        self.marker(FAIL_MOVE_ARRIVAL).is_file()
+    }
+
+    fn placed_session_load_ms(&self) -> u64 {
+        self.number(PLACED_SESSION_LOAD)
+            .unwrap_or(soyeht_protocol::limits::HARNESS_SWITCH_TIMEOUT_SEC as u64 * 1000)
+    }
+
+    fn move_push_delay(&self) -> std::time::Duration {
+        self.number(MOVE_PUSH_DELAY)
+            .map_or(std::time::Duration::ZERO, std::time::Duration::from_millis)
+    }
+
+    fn move_clone_whole(&self) -> Box<dyn FnOnce() + Send> {
+        let delay = self.number(MOVE_CLONE_DELAY);
+        let reached = self.marker(MOVE_CLONE_REACHED);
+        Box::new(move || {
+            let Some(millis) = delay else { return };
+            // A marker that cannot be written leaves the test waiting for it, which it reports.
+            std::fs::write(reached, "").unwrap_or_default();
+            std::thread::sleep(std::time::Duration::from_millis(millis));
+        })
+    }
+
+    fn clone_local_origins(&self) -> bool {
+        self.marker(CLONE_LOCAL_ORIGINS).is_file()
+    }
+
+    fn fail_move_record(&self, step: &str) -> bool {
+        std::fs::read_to_string(self.marker(FAIL_MOVE_RECORD)).is_ok_and(|text| text.trim() == step)
+    }
+
+    fn move_lease_sec(&self) -> u64 {
+        self.number(MOVE_LEASE)
+            .unwrap_or(soyeht_protocol::limits::MOVE_LEASE_SEC as u64)
+    }
+
+    fn move_idle_sec(&self) -> u64 {
+        self.number(MOVE_IDLE)
+            .unwrap_or(soyeht_protocol::limits::MOVE_IDLE_HOURS as u64 * 3600)
+    }
+
+    fn move_stage_sec(&self) -> u64 {
+        self.number(MOVE_STAGE)
+            .unwrap_or(soyeht_protocol::limits::MOVE_STAGE_DAYS as u64 * 86400)
     }
 
     fn tick_ceiling(&self) -> Option<std::time::Duration> {

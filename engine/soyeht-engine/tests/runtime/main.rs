@@ -65,16 +65,27 @@ mod harness_switch;
 mod harness_switch_names_and_failures;
 mod ink_recognition;
 mod language_and_project_search;
+mod move_arrival;
 mod move_check;
+mod move_clone;
+mod move_native;
+mod move_push;
+mod move_source;
+mod move_source_states;
+mod move_target;
 // Its terminals run `awk` and `touch`, which a Windows shell does not have.
 #[cfg(unix)]
 mod many_terminals_subscribed_at_once;
 mod native_permissions_and_modes;
+mod pane_size;
 mod permissions_and_queue;
+mod rendered_view;
+mod rendered_view_questions;
 mod report_problem;
 mod task_attempts;
 mod task_dispatch;
 mod terminal_hooks_and_phone;
+mod terminal_launch;
 mod terminal_replay_and_capture;
 #[cfg(unix)]
 mod terminal_sender;
@@ -85,7 +96,7 @@ mod writing_documents;
 /// Polls `observe` until it returns `Ok`; at the deadline the test fails with `what` and the
 /// last `Err`, the state it saw.
 fn eventually<T>(what: &str, mut observe: impl FnMut() -> Result<T, String>) -> T {
-    let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
+    let deadline = Instant::now() + assertion_timeout();
     loop {
         match observe() {
             Ok(value) => return value,
@@ -356,7 +367,7 @@ impl TaskLifecycleRig {
     }
 
     fn wait_review_stage(&self, task: &Task, stage: ReviewStage) -> TaskReviewRecord<Value> {
-        let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
+        let deadline = Instant::now() + assertion_timeout();
         loop {
             let review = self.review(task);
             if review.stage == stage {
@@ -419,7 +430,7 @@ fn request_permission(client: &mut Client, pane: &str) -> Value {
         "pane.prompt",
         json!({"paneId":pane,"text":"permission-null","idempotencyKey":"permission-prompt"}),
     );
-    let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
+    let deadline = Instant::now() + assertion_timeout();
     loop {
         let (_, parts) = client.snapshot();
         if let Some(question) = parts
@@ -543,7 +554,7 @@ fn wait_for_editor_file(
     file_id: &str,
     condition: impl Fn(&Value) -> bool,
 ) -> Value {
-    let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
+    let deadline = Instant::now() + assertion_timeout();
     loop {
         let file = client
             .section("files")

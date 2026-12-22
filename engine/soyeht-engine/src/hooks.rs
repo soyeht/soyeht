@@ -39,6 +39,19 @@ pub trait Hooks: Send + Sync {
         Ok(())
     }
 
+    /// The folder a harness's records are looked for in, in place of the person's home folder
+    /// (contract 28). A test points it at a folder with records it wrote.
+    fn record_home(&self) -> Option<std::path::PathBuf> {
+        None
+    }
+
+    /// The tools of the harness `id` whose questions get answers, in place of the ones its
+    /// dialog lists (contract 28, section 7): the answer path of a harness that lists none stays
+    /// under test with this. `None` is the shipped engine's.
+    fn answering_tools(&self, _id: &str) -> Option<&'static [&'static str]> {
+        None
+    }
+
     /// Whether closing the process a harness switch retired fails.
     fn fail_old_close(&self) -> bool {
         false
@@ -61,6 +74,90 @@ pub trait Hooks: Send + Sync {
     /// engine starts. A test uses one that makes a package of a few bytes, or fails on demand.
     fn avatar_builder(&self) -> Option<Arc<dyn crate::avatar_builder::AvatarBuilder>> {
         None
+    }
+
+    /// How long the second read of a move's commit waits before it reads the folder, so a test can
+    /// change the folder in between (contract 26, section 5.1) or restart the engine while the
+    /// commit is reading. `Duration::ZERO` is the shipped engine's.
+    fn move_commit_delay(&self) -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
+
+    /// How long the packing of a move waits before it reads the folder, so a test can act while a
+    /// move is `preparing` (contract 26, section 8.2). `Duration::ZERO` is the shipped engine's.
+    fn move_pack_delay(&self) -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
+
+    /// How long the last step of a move's arrival waits before it writes the work in the worktree,
+    /// so a test can stop the engine while the arrival is materializing (contract 26, section
+    /// 8.2). `Duration::ZERO` is the shipped engine's.
+    fn move_files_delay(&self) -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
+
+    /// Whether storing the arrival fails, after its pane was made, so a test can see what the
+    /// failure removes. `false` is the shipped engine's.
+    fn fail_move_arrival(&self) -> bool {
+        false
+    }
+
+    /// How long a harness may take to load a session a move placed before the pane gives it up
+    /// and opens a new one from the package (contract 26, section 6.2), in milliseconds. A test
+    /// shortens it. The harness switch's own timeout is the shipped engine's.
+    fn placed_session_load_ms(&self) -> u64 {
+        soyeht_protocol::limits::HARNESS_SWITCH_TIMEOUT_SEC as u64 * 1000
+    }
+
+    /// Whether a move may clone an origin that is a path on this machine, which is how a test has a
+    /// repository to clone with no network (contract 26, slice M11). `false` is the shipped
+    /// engine's: only the address of a remote repository is cloned.
+    fn clone_local_origins(&self) -> bool {
+        false
+    }
+
+    /// How long the push of a branch waits before it asks git, so a test can ask for a second push
+    /// while one runs (contract 26, section 8.4). `Duration::ZERO` is the shipped engine's.
+    fn move_push_delay(&self) -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
+
+    /// What a clone's own thread does once the clone is whole and before it takes the project's
+    /// name, so a test can know it got there and stop the engine at that point (contract 26,
+    /// section 5.6). The shipped engine does nothing.
+    fn move_clone_whole(&self) -> Box<dyn FnOnce() + Send> {
+        Box::new(|| {})
+    }
+
+    /// Where a harness the test names keeps the files of a session, in place of the declaration
+    /// the engine holds for the harnesses it knows (contract 26, section 6.2). `None` is the
+    /// shipped engine's.
+    fn session_layout(&self, _harness: &str) -> Option<crate::Layout> {
+        None
+    }
+
+    /// Whether recording what the arrival's `step` made (`branch` or `worktree`) fails, so a test
+    /// can see what the failure removes. `false` is the shipped engine's.
+    fn fail_move_record(&self, _step: &str) -> bool {
+        false
+    }
+
+    /// The seconds a committed move's lease runs before the person may release it by force
+    /// (contract 26, section 8.3). A test shortens it so the forced release does not wait five
+    /// minutes.
+    fn move_lease_sec(&self) -> u64 {
+        soyeht_protocol::limits::MOVE_LEASE_SEC as u64
+    }
+
+    /// The seconds a target's `receiving` or `received` move waits for a request before it is
+    /// cancelled (contract 26, section 8.2). A test shortens it.
+    fn move_idle_sec(&self) -> u64 {
+        soyeht_protocol::limits::MOVE_IDLE_HOURS as u64 * 3600
+    }
+
+    /// The seconds a target's `arrived` move waits to be started before it is cancelled.
+    fn move_stage_sec(&self) -> u64 {
+        soyeht_protocol::limits::MOVE_STAGE_DAYS as u64 * 86400
     }
 
     /// Whether the editor holds its autosaves.

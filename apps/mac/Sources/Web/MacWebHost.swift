@@ -135,6 +135,8 @@ struct WebPaneKey: Hashable {
   let webView: WKWebView
   @ObservationIgnored
   private let onNavigated: (UInt64, String, String) async -> Void
+  // Not observed: no view draws it, and `loadIfNeeded` writes it from `updateNSView`.
+  @ObservationIgnored
   private var requestedURL: URL?
   /// Whether the pane shows a project file as a page, and the address the engine holds for it
   /// (nil until the engine has served it): the only origin the pane may go to. A project page
