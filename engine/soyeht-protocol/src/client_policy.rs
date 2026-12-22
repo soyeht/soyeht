@@ -231,6 +231,11 @@ pub const DEVICE_KIND_TABLET: &str = "tablet";
 pub const DEVICE_KIND_COMPUTER: &str = "computer";
 pub const PAIRING_FULL_CONTROL: &str =
     "This device will be able to do everything you can do at this computer.";
+pub const MOVE_MENU: &str = "Move to…";
+pub const MOVE_NO_COMPUTERS: &str = "Add another computer to move a session to it.";
+pub const MOVE_CHECKING: &str = "Checking…";
+pub const MOVE_READY: &str = "Ready";
+pub const MOVE_CHECK_FAILED: &str = "{machine} did not answer.";
 pub const MOVE_TITLE: &str = "Move this session";
 pub const MOVE_SHEET_MACHINE: &str = "Computer";
 pub const MOVE_SHEET_PROJECT: &str = "Project on {machine}";
@@ -239,6 +244,8 @@ pub const MOVE_CONTINUE_AFTER: &str = "After the move";
 pub const MOVE_CONTINUE: &str = "Continue the work";
 pub const MOVE_WAIT: &str = "Wait for me";
 pub const MOVE_STOP_TURN: &str = "Stop the turn and move";
+pub const MOVE_TRUST_NOTICE: &str =
+    "This copy will be trusted on {machine}, like the folder it comes from.";
 pub const MOVE_BUTTON: &str = "Move";
 pub const MOVE_PROGRESS_STOPPING: &str = "Stopping the agent";
 pub const MOVE_PROGRESS_PACKING: &str = "Packing the work";

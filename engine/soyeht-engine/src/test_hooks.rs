@@ -78,6 +78,8 @@ const MOVE_PUSH_DELAY: &str = "test-move-push-delay-ms";
 const SESSION_LAYOUT: &str = "test-session-layout";
 /// The folder the harnesses' records are looked for in: the path this file holds.
 const RECORD_HOME: &str = "test-record-home";
+/// An administrator manages the servers of Claude Code while this file exists.
+const CLAUDE_MANAGED_SERVERS: &str = "test-claude-managed-servers";
 /// A question of Claude Code about a command gets answers while this file exists.
 const ANSWER_CLAUDE_DIALOG: &str = "test-answer-claude-dialog";
 /// Recording what an arrival's step made fails when this file holds the step's name (`branch` or
@@ -360,6 +362,10 @@ impl Hooks for FileHooks {
             return None;
         };
         Some(PathBuf::from(text.trim())).filter(|home| home.is_absolute())
+    }
+
+    fn claude_managed_servers(&self) -> Option<PathBuf> {
+        Some(self.marker(CLAUDE_MANAGED_SERVERS))
     }
 
     fn fail_move_arrival(&self) -> bool {
