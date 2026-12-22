@@ -41,6 +41,11 @@ private func welcome(proof: String?) throws -> Welcome {
   #expect(device.publicKey.rawRepresentation == proofs.data("devicePublicKey"))
 }
 
+@Test func theIdOfAPairingWindowIsTheOneOfTheVector() {
+  let proofs = Proofs()
+  #expect(PairingLink.codeId(of: proofs.text("pairCode")) == proofs.text("pairCodeId"))
+}
+
 @Test func theEnginesProofOfTheVectorIsTheOneTheDeviceChecks() throws {
   let proofs = Proofs()
   let signed = proofs.engineHelloSigned
