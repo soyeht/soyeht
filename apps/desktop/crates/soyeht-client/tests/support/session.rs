@@ -52,7 +52,16 @@ pub fn session(name: &str, hosts: &[&str]) -> Session {
 impl Session {
     pub fn add(&mut self, host: &str) -> MachineId {
         let target = Target::parse(&format!("ana@{host}")).unwrap();
-        self.set.add(host, Route::Ssh { target })
+        self.set.add(host, Route::Ssh { target }).unwrap()
+    }
+
+    /// A machine reached by the paired route with `credential`.
+    pub fn add_paired(
+        &mut self,
+        name: &str,
+        credential: soyeht_client::device::Credential,
+    ) -> MachineId {
+        self.set.add(name, Route::Paired { credential }).unwrap()
     }
 
     pub fn events(&self, id: &MachineId) -> async_channel::Receiver<Event> {

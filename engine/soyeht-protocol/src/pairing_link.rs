@@ -49,11 +49,14 @@ impl std::fmt::Debug for PairingLink {
 
 /// Listeners and links may name loopback and tailnet addresses only: never LAN, public or wildcard.
 pub fn permitted_address(address: IpAddr) -> bool {
+    address.is_loopback() || tailnet_address(address)
+}
+
+/// Whether `address` is one Tailscale hands out: `100.64.0.0/10`, or `fd7a:115c:a1e0::/48`.
+pub fn tailnet_address(address: IpAddr) -> bool {
     match address {
-        IpAddr::V4(ip) => {
-            ip.is_loopback() || ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1])
-        }
-        IpAddr::V6(ip) => ip.is_loopback() || ip.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0],
+        IpAddr::V4(ip) => ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1]),
+        IpAddr::V6(ip) => ip.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0],
     }
 }
 
@@ -347,6 +350,22 @@ mod tests {
         for case in cases {
             let found = comparison_code(case["fingerprint"].as_str().unwrap());
             assert_eq!(found.as_deref(), case["code"].as_str(), "{}", case["name"]);
+        }
+    }
+
+    #[test]
+    fn a_tailnet_address_is_one_tailscale_hands_out_and_loopback_is_not_one() {
+        for ip in ["100.64.0.1", "100.127.255.255", "fd7a:115c:a1e0::1"] {
+            assert!(tailnet_address(ip.parse().unwrap()), "{ip}");
+        }
+        for ip in [
+            "127.0.0.1",
+            "::1",
+            "100.63.0.1",
+            "100.128.0.1",
+            "fd7a:115c:a1e1::1",
+        ] {
+            assert!(!tailnet_address(ip.parse().unwrap()), "{ip}");
         }
     }
 
