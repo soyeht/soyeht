@@ -4,6 +4,9 @@
 //! Deleting it is irreversible, so it is a plan first ([`plan_removal`], which changes nothing
 //! and refuses whatever could be somebody else's) and an execution after ([`Removal::execute`]).
 //!
+//! The project folders Soyeht made inside it are the person's own files: they stay unless the
+//! caller asks for them by name, and a `projects` folder with nothing in it goes with the rest.
+//!
 //! The only folder that is ever deleted is the profile's own: the one `contracts/profiles.json`
 //! names below the system's folder for application data. A custom `--data-dir`, a folder that
 //! merely has "next" in its name (`nextcloud`) and a link into the legacy app's folder are all
@@ -17,7 +20,7 @@ use crate::{
 };
 use soyeht_platform::{fs::canonicalize, local::connect};
 use soyeht_protocol::{
-    data_directory::data_directory,
+    data_directory::{PROJECTS_DIRECTORY, data_directory},
     profile::{ENGINE_SOCKET, PROFILES, PTYD_SOCKET},
 };
 use std::{
@@ -29,13 +32,58 @@ use std::{
 /// How often the endpoints are asked whether the programs have stopped.
 const POLL: Duration = Duration::from_millis(100);
 
+/// The file the Mac's file manager leaves in a folder a person looked into.
+const FINDER_FILE: &str = ".DS_Store";
+
+/// What a deletion does with the project folders Soyeht made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Projects {
+    Keep,
+    Delete,
+}
+
+/// The `projects` folder of a data directory, when something is in it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectFolders {
+    pub path: PathBuf,
+    /// The folders directly inside it.
+    pub folders: usize,
+}
+
+/// What the `projects` folder of the data directory `data` holds, or `None` when it is not there
+/// or holds nothing of the person's. A link in its place counts as something of theirs.
+///
+/// # Errors
+/// [`Error::Io`] when the folder cannot be read.
+pub fn project_folders(data: &Path) -> Result<Option<ProjectFolders>> {
+    let path = data.join(PROJECTS_DIRECTORY);
+    match fs::symlink_metadata(&path) {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => return Ok(Some(ProjectFolders { path, folders: 0 })),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    }
+    let (mut entries, mut folders) = (0, 0);
+    for entry in fs::read_dir(&path)? {
+        let entry = entry?;
+        if entry.file_name() != FINDER_FILE {
+            entries += 1;
+            folders += usize::from(entry.file_type()?.is_dir());
+        }
+    }
+    Ok((entries > 0).then_some(ProjectFolders { path, folders }))
+}
+
 /// A deletion that was checked and is ready to run.
 #[derive(Debug)]
 pub struct Removal {
     /// The canonical path of the profile's data directory.
     data: PathBuf,
-    /// The canonical data directories of other profiles inside it, which stay.
+    /// The canonical data directories of other profiles inside it, and the project folders that
+    /// were not asked for, which stay.
     keep: Vec<PathBuf>,
+    /// The `projects` folder that stays, as the person reads its path.
+    projects_kept: Option<PathBuf>,
     /// The canonical system folder for application data, which the plan never removes.
     base: PathBuf,
 }
@@ -54,7 +102,7 @@ fn refuse(reason: &str) -> Error {
 /// [`Error::Legacy`] for a place that is not the app's own or is the legacy app's,
 /// [`Error::DataRefused`] when the directory is not the profile's own folder, is a link, or
 /// holds the home folder, and [`Error::Io`] when a path cannot be resolved.
-pub fn plan_removal(layout: &Layout, base: &Path) -> Result<Option<Removal>> {
+pub fn plan_removal(layout: &Layout, base: &Path, projects: Projects) -> Result<Option<Removal>> {
     guard::require_path("data directory", &layout.data)?;
     match fs::symlink_metadata(&layout.data) {
         Ok(meta) if meta.is_dir() => {}
@@ -89,11 +137,28 @@ pub fn plan_removal(layout: &Layout, base: &Path) -> Result<Option<Removal>> {
             Err(error) => return Err(error.into()),
         }
     }
+    let mut projects_kept = None;
+    if projects == Projects::Keep
+        && let Some(found) = project_folders(&layout.data)?
+    {
+        keep.push(data.join(PROJECTS_DIRECTORY));
+        projects_kept = Some(found.path);
+    }
     let base = canonicalize(base).map_err(|_| Error::Environment("the data folder"))?;
-    Ok(Some(Removal { data, keep, base }))
+    Ok(Some(Removal {
+        data,
+        keep,
+        projects_kept,
+        base,
+    }))
 }
 
 impl Removal {
+    /// The `projects` folder this deletion leaves, when it leaves one.
+    pub fn projects_kept(&self) -> Option<&Path> {
+        self.projects_kept.as_deref()
+    }
+
     /// Deletes what the plan names, once the engine and the supervisor have stopped answering
     /// on their endpoints. A program that was just unregistered takes a moment to end, so this
     /// waits up to `wait` for it.
@@ -211,7 +276,7 @@ mod tests {
 
     /// Plans and runs, waiting for nothing; whether there was a directory to delete.
     fn remove(layout: &Layout, base: &Path) -> Result<bool> {
-        match plan_removal(layout, base)? {
+        match plan_removal(layout, base, Projects::Delete)? {
             Some(plan) => plan.execute(Duration::ZERO).map(|()| true),
             None => Ok(false),
         }
@@ -233,11 +298,53 @@ mod tests {
     }
 
     #[test]
+    fn the_project_folders_stay_unless_they_are_asked_for_and_an_empty_one_goes() {
+        let scratch = Scratch::short("projects");
+        let layout = data_layout(&scratch);
+        fill(&layout.data);
+        let projects = layout.data.join(PROJECTS_DIRECTORY);
+        let keeping = |layout: &Layout| {
+            plan_removal(layout, &base(&scratch), Projects::Keep)
+                .unwrap()
+                .unwrap()
+        };
+        // Nothing of the person's in it, so it goes like the rest.
+        fs::create_dir_all(&projects).unwrap();
+        fs::write(projects.join(FINDER_FILE), "x").unwrap();
+        assert_eq!(project_folders(&layout.data).unwrap(), None);
+        assert_eq!(keeping(&layout).projects_kept(), None);
+
+        fs::create_dir_all(projects.join("site")).unwrap();
+        fs::write(projects.join("site/page"), "mine").unwrap();
+        fs::write(projects.join("note"), "mine").unwrap();
+        assert_eq!(
+            project_folders(&layout.data).unwrap(),
+            Some(ProjectFolders {
+                path: projects.clone(),
+                folders: 1
+            })
+        );
+        let removal = keeping(&layout);
+        assert_eq!(removal.projects_kept(), Some(projects.as_path()));
+        removal.execute(Duration::ZERO).unwrap();
+        assert!(!layout.data.join("soyeht.db").exists());
+        assert!(projects.join("site/page").is_file());
+        assert!(projects.join("note").is_file());
+
+        assert!(remove(&layout, &base(&scratch)).unwrap());
+        assert!(!layout.data.exists());
+    }
+
+    #[test]
     fn a_plan_changes_nothing() {
         let scratch = Scratch::short("plan");
         let layout = data_layout(&scratch);
         fill(&layout.data);
-        assert!(plan_removal(&layout, &base(&scratch)).unwrap().is_some());
+        assert!(
+            plan_removal(&layout, &base(&scratch), Projects::Delete)
+                .unwrap()
+                .is_some()
+        );
         assert!(layout.data.join("soyeht.db").is_file());
     }
 
@@ -435,7 +542,9 @@ mod tests {
         fill(&layout.data);
         let socket = layout.data.join(ENGINE_SOCKET);
         let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
-        let plan = plan_removal(&layout, &base(&scratch)).unwrap().unwrap();
+        let plan = plan_removal(&layout, &base(&scratch), Projects::Delete)
+            .unwrap()
+            .unwrap();
         assert!(matches!(
             plan.execute(Duration::ZERO),
             Err(Error::StillRunning)

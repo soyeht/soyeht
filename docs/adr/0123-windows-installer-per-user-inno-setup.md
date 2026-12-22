@@ -146,7 +146,8 @@ default (a silent removal keeps the data unless `/DELETEDATA` is given). Then, i
 the programs of the folder that still run (the window's engine and supervisor are in no task and would lock
 their files), ended by process identifier, the engine first because it would start a lost supervisor again
 (ADR 0108), then the rest, twice in case something restarted; with "delete", `soyeht uninstall
---delete-data --yes`; then Inno removes the programs, the shortcut and the registry key. The data directory
+--delete-data --yes`, which keeps the project folders (ADR 0118; the question says where they are); then
+Inno removes the programs, the shortcut and the registry key. The data directory
 is deleted only through `soyeht uninstall`, which already refuses anything but the profile's own folder.
 
 ### Robustness of the script

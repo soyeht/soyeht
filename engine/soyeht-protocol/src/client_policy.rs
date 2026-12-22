@@ -141,12 +141,25 @@ pub const UNINSTALL_SECTION_SUMMARY: &str =
 pub const UNINSTALL_TITLE: &str = "Uninstall Soyeht?";
 pub const UNINSTALL_SUMMARY: &str = "Soyeht stops, which ends the terminals and agents running now, and it no longer starts when you log in.";
 pub const UNINSTALL_KEEP_SUMMARY: &str = "Keep my data leaves your workspaces, conversations, settings and project folders on this computer.";
-pub const UNINSTALL_DELETE_SUMMARY: &str = "Delete my data removes the workspaces, transcripts, settings, logs and the project folders Soyeht made, with the files in them. It cannot be undone.";
-pub const UNINSTALL_DELETE_MAC_NOTE: &str = "On this Mac it also removes the app's settings, the logins of its web panes and the saved voice provider keys.";
+pub const UNINSTALL_DELETE_SUMMARY: &str =
+    "Delete my data removes the workspaces, transcripts, settings and logs. It cannot be undone.";
+pub const UNINSTALL_PROJECTS_KEPT: &str =
+    "Delete my data keeps the project folders Soyeht made. They are in:";
+pub const UNINSTALL_PROJECTS_COUNT: &str = "Folders there:";
+pub const UNINSTALL_DELETE_PROJECTS: &str = "Delete my data also removes my project folders";
+pub const UNINSTALL_DELETE_PROJECTS_NOTE: &str =
+    "Those folders and every file in them are removed. It cannot be undone.";
+pub const UNINSTALL_DELETE_MAC_NOTE: &str = "On this Mac it also removes the app's settings, the logins of its web panes, the saved voice provider keys and the downloaded dictation models.";
+pub const UNINSTALL_MAC_OLD_MODELS_NOTE: &str =
+    "Dictation models an earlier build saved in ~/Library/Caches/qwen3-speech stay there.";
 pub const UNINSTALL_MAC_APP_NOTE: &str = "The app then moves to the Trash.";
 pub const UNINSTALL_APP_IMAGE_NOTE: &str = "Afterwards, delete the AppImage file you downloaded.";
 pub const UNINSTALL_PACKAGE_NOTE: &str =
     "Afterwards, remove the soyeht package in your software app, or with: sudo apt remove soyeht";
+pub const UNINSTALL_PROGRAMS_NOTE: &str =
+    "The program files stay where they are. Delete their folder yourself afterwards.";
+pub const UNINSTALL_HEADING: &str = "Uninstall";
+pub const UNINSTALL_OTHER_WINDOW: &str = "Another Soyeht window is open, so nothing was changed. Close it and try again. Its process id:";
 pub const UNINSTALL_KEEP: &str = "Keep my data";
 pub const UNINSTALL_DELETE: &str = "Delete my data";
 pub const UNINSTALL_WORKING: &str = "Uninstalling…";

@@ -185,6 +185,7 @@ class InstallerScriptTests(unittest.TestCase):
         self.assertEqual(values["AppId"], "com.soyeht.next")
         self.assertEqual(values["EngineTask"], "Soyeht.Next.Engine")
         self.assertEqual(values["PtydTask"], "Soyeht.Next.Ptyd")
+        self.assertEqual(values["DataFolder"], "Soyeht.next")
         self.assertEqual(values["OutputName"], "soyeht-0.1.0-windows-aarch64")
         self.assertEqual(self.arguments()[-1], str(package.SCRIPT))
 
@@ -217,6 +218,12 @@ class InstallerScriptTests(unittest.TestCase):
         self.assertEqual(self.script.count("--delete-data"), 1)
         self.assertIn("RunCli('uninstall')", self.script)
         self.assertIn("SwitchGiven('/DELETEDATA')", self.script)
+        # The project folders are the person's: the installer never asks for them to go, and says
+        # where they stay, by the name the programs use.
+        self.assertNotIn("--delete-projects", self.script)
+        rust = (package.ROOT / "engine/soyeht-protocol/src/data_directory.rs").read_text()
+        folder = re.search(r'PROJECTS_DIRECTORY: &str = "([^"]+)"', rust)[1]
+        self.assertIn("{localappdata}\\{#DataFolder}\\" + folder, self.script)
 
     def test_the_uninstall_removes_the_tasks_by_name_when_the_command_line_will_not_run(self):
         # An unsigned command line can be quarantined by the system's antivirus: the tasks would

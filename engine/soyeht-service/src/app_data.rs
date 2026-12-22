@@ -16,7 +16,7 @@ use crate::{
 };
 use soyeht_platform::fs::canonicalize;
 use soyeht_protocol::{
-    data_directory::data_directory,
+    data_directory::{PROJECTS_DIRECTORY, data_directory},
     profile::{MAC_VOICE_KEY_SERVICE, PROFILES},
 };
 use std::{
@@ -147,13 +147,24 @@ fn same_place(one: &Path, other: &Path) -> bool {
 /// Whether another profile still has something in its data directory. Dev's folder is inside
 /// prod's, so an empty one left by Dev alone does not count.
 fn other_profile_has_data(layout: &Layout, base: &Path) -> Result<bool> {
+    let directory = |profile| {
+        data_directory(profile, Some(base.to_path_buf()))
+            .map_err(|_| Error::Environment("the data folder"))
+    };
+    // Dev's folder is inside prod's, so each is judged by what is its own.
+    let folders = PROFILES
+        .into_iter()
+        .map(directory)
+        .collect::<Result<Vec<_>>>()?;
     for profile in PROFILES.iter().filter(|p| p.name != layout.profile.name) {
-        let directory = data_directory(profile, Some(base.to_path_buf()))
-            .map_err(|_| Error::Environment("the data folder"))?;
-        match fs::read_dir(&directory) {
-            Ok(mut entries) => {
-                if entries.next().is_some() {
-                    return Ok(true);
+        match fs::read_dir(directory(profile)?) {
+            Ok(entries) => {
+                for entry in entries {
+                    let entry = entry?;
+                    // Project folders an uninstall kept are not the app's data, and need no key.
+                    if entry.file_name() != PROJECTS_DIRECTORY && !folders.contains(&entry.path()) {
+                        return Ok(true);
+                    }
                 }
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -311,6 +322,22 @@ mod tests {
             assert_eq!(outcome, MacAppData::default());
             assert_eq!(commands.lines().len(), 1, "{}", profile.name);
             assert_eq!(left(&layout, profile.macos_app_id), 0);
+            fs::remove_dir_all(base(&scratch)).unwrap();
+        }
+    }
+
+    #[test]
+    fn project_folders_an_uninstall_kept_are_not_data_that_needs_the_keys() {
+        let scratch = Scratch::short("appprojects");
+        for (profile, other) in [(&PROD, &DEV), (&DEV, &PROD)] {
+            let layout = rig(&scratch, profile);
+            let kept = data_directory(other, Some(base(&scratch))).unwrap();
+            fs::create_dir_all(kept.join(PROJECTS_DIRECTORY).join("site")).unwrap();
+            let commands = keychain(&layout, 0);
+            let outcome = remove_mac_app_data(&layout, &base(&scratch), &commands);
+            assert_eq!(outcome, MacAppData::default());
+            // The settings, then the one lookup that finds no key.
+            assert_eq!(commands.lines().len(), 2, "{}", profile.name);
             fs::remove_dir_all(base(&scratch)).unwrap();
         }
     }

@@ -152,6 +152,8 @@ fn a_detached_run_needs_a_window_and_asks_no_question() {
         &["--after"],
         &["--after", "me"],
         &["--delete-data", "--after", "42"],
+        &["--delete-projects"],
+        &["--list-projects", "--delete-data"],
     ] {
         assert!(parse(refused).is_err(), "{refused:?}");
     }
@@ -168,6 +170,8 @@ fn only_the_profile_name_confirms() {
 
 const DELETE: Options = Options {
     delete_data: true,
+    delete_projects: false,
+    list_projects: false,
     yes: false,
     remove_app: false,
     detach: false,
@@ -271,7 +275,7 @@ fn delete_data_also_removes_what_the_mac_app_keeps_outside_the_data() {
 }
 
 #[test]
-fn the_warning_names_the_project_folders_and_on_the_mac_the_apps_own_data() {
+fn the_warning_says_what_happens_to_the_projects_and_on_the_mac_to_the_apps_own_data() {
     let mut rig = Rig::new("warning");
     for (system, mac) in [
         (System::Macos, true),
@@ -279,11 +283,51 @@ fn the_warning_names_the_project_folders_and_on_the_mac_the_apps_own_data() {
         (System::Windows, false),
     ] {
         rig.layout.system = system;
-        let text = warning(&rig.layout, "prod");
-        assert!(text.contains("project folders"), "{text}");
+        let text = warning(&rig.layout, "prod", "");
+        assert!(!text.contains("project folders"), "{text}");
         assert_eq!(text.contains("voice provider keys"), mac, "{text}");
         assert!(text.ends_with("(prod) to confirm: "), "{text}");
     }
+    let found = ProjectFolders {
+        path: rig.layout.data.join("projects"),
+        folders: 2,
+    };
+    let kept = projects_sentence(Some(&found), false);
+    assert!(kept.contains("2 project folders") && kept.contains("stay"));
+    assert!(kept.contains(&found.path.display().to_string()), "{kept}");
+    assert!(projects_sentence(Some(&found), true).contains("also deletes"));
+    assert_eq!(projects_sentence(None, true), "");
+}
+
+#[test]
+fn the_project_folders_stay_unless_asked_for_and_are_listed_without_changing_anything() {
+    let rig = Rig::new("projects");
+    let commands = Yes::default();
+    assert_eq!(projects_of(&rig.layout).unwrap()["projects"], Value::Null);
+    let projects = rig.layout.data.join("projects");
+    fs::create_dir_all(projects.join("site")).unwrap();
+    let listed = projects_of(&rig.layout).unwrap();
+    assert_eq!(listed["projects"]["folders"], json!(1));
+    assert_eq!(
+        listed["projects"]["path"],
+        json!(projects.display().to_string())
+    );
+
+    let result = rig.run(&commands, &DELETE_YES, no_question).unwrap();
+    assert_eq!(
+        result["projectsKept"],
+        json!(projects.display().to_string())
+    );
+    assert!(projects.join("site").is_dir());
+    assert!(!rig.layout.data.join("soyeht.db").exists());
+
+    let all = Options {
+        delete_projects: true,
+        ..DELETE_YES
+    };
+    let result = rig.run(&commands, &all, no_question).unwrap();
+    assert!(result.get("projectsKept").is_none());
+    assert!(!rig.layout.data.exists());
 }
 
 #[test]

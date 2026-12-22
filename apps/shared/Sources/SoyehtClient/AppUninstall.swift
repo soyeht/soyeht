@@ -4,6 +4,16 @@
   import Observation
   import SoyehtProtocol
 
+  /// The `projects` folder of the data, as `soyeht uninstall --list-projects` reports it.
+  public struct ProjectFolders: Decodable, Equatable, Sendable {
+    public let path: String
+    public let folders: Int
+  }
+
+  struct ProjectFoldersReport: Decodable {
+    let projects: ProjectFolders?
+  }
+
   /// "Uninstall Soyeht…" (ADR 0118): the question, and what becomes of the answer. The app
   /// removes nothing itself: the bundled command line does, once the app has quit. The words are
   /// those of `x-clientPolicy`, which the app of Windows and Linux says too.
@@ -18,6 +28,10 @@
     }
 
     public private(set) var phase = Phase.idle
+    /// The project folders the person may choose to delete too, once they are known.
+    public private(set) var projects: ProjectFolders?
+    /// Whether deleting the data takes them, which only the person chooses.
+    public private(set) var deletesProjects = false
     @ObservationIgnored private let command: BundledEngineService?
     @ObservationIgnored private let window: Int32
     @ObservationIgnored private let quit: @MainActor () -> Void
@@ -42,7 +56,27 @@
     public var isPresented: Bool { phase != .idle }
 
     public func ask() {
-      if isAvailable, phase == .idle { phase = .asking }
+      if isAvailable, phase == .idle {
+        (projects, deletesProjects) = (nil, false)
+        phase = .asking
+      }
+    }
+
+    /// Asks the command line for the project folders, which the sheet offers to delete. When it
+    /// does not say, nothing is offered and they stay.
+    public func listProjects() async {
+      guard let command else { return }
+      do {
+        projects = try await command.projectFolders()
+      } catch {
+        clientLogger.notice(
+          "mac.uninstall_projects_unknown kind=\(ServiceCommandError.logKind(error), privacy: .public)"
+        )
+      }
+    }
+
+    public func toggleProjects() {
+      if projects != nil, phase != .working { deletesProjects.toggle() }
     }
 
     /// Closes the question, which an uninstall under way does not do.
@@ -64,7 +98,8 @@
       guard let command, phase == .asking || phase == .notStarted else { return }
       phase = .working
       do {
-        try await command.uninstall(after: window, deletingData: deletingData)
+        try await command.uninstall(
+          after: window, deletingData: deletingData, deletingProjects: deletesProjects)
         quit()
       } catch {
         clientLogger.notice(

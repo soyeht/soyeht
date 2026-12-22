@@ -69,6 +69,7 @@ mod theme_swatch;
 mod tiles;
 mod trust_prompt;
 mod uninstall;
+pub(crate) use uninstall::Act as UninstallAct;
 mod web;
 
 pub(crate) use tiles::sizing;
@@ -178,6 +179,7 @@ impl Render for Workbench {
                 cx,
                 &self.uninstall,
                 (self.window.width, self.window.height),
+                crate::uninstall_ui::act,
             ))
             .children(pairing::pairing_sheet(self, cx, palette))
             .children(avatar_settings::sheet(self, palette, cx))

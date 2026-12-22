@@ -66,6 +66,8 @@ INSTALL_FOLDER = PROFILE["displayNames"]["windowsFolder"]
 APP_ID = PROFILE["appIds"]["windows"]
 # The login tasks of the profile: the uninstall removes them by name when the command line cannot.
 ENGINE_TASK = PROFILE["windowsTasks"]["engine"]
+# The folder below %LOCALAPPDATA% where the profile keeps its data, which the uninstaller names.
+DATA_FOLDER = PROFILE["dataDirectory"]["windows"].replace("/", "\\")
 PTYD_TASK = PROFILE["windowsTasks"]["ptyd"]
 
 ENGINE_PROGRAMS = (
@@ -291,6 +293,7 @@ def inno_arguments(plan, staging, out, signing, signtool):
         "AppName": PRODUCT_NAME,
         "AppId": APP_ID,
         "InstallFolder": INSTALL_FOLDER,
+        "DataFolder": DATA_FOLDER,
         "Version": plan.display_version,
         "VersionInfo": plan.file_version,
         "Allowed": plan.allowed,

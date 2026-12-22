@@ -94,9 +94,11 @@ other than these two.
 You can remove all of it. "Forget this Mac" in the phone app deletes the credential from the phone
 and asks the Mac to drop the phone's push token when the Mac is reachable; revoking the phone on
 the Mac ends its access and deletes its push token there. `soyeht uninstall --delete-data` removes the data
-folder on the computer, with the project folders Soyeht made and the files in them, and on a Mac
-also what the Mac app keeps outside it: its settings, the logins of its web panes and the voice
-provider keys in the Keychain (`docs/adr/0118-uninstall-keeps-data-and-a-redacted-diagnostics-report.md`).
+folder on the computer, and on a Mac also what the Mac app keeps outside it: its settings, the logins
+of its web panes and the voice provider keys in the Keychain
+(`docs/adr/0118-uninstall-keeps-data-and-a-redacted-diagnostics-report.md`). The project folders
+Soyeht made stay where they are unless you ask for them too (`--delete-projects`, or the box in the
+app's uninstall sheet).
 It leaves the dictation models in the Mac's cache folder, and what the agents and you wrote in your
 own folders.
 

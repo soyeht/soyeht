@@ -183,8 +183,9 @@ in the same folder: the task starts it, and it starts the engine or the supervis
 
 `soyeht uninstall` is the matching removal on all three systems: it stops the engine and the
 supervisor of the profile and unregisters them, and keeps the person's data. `soyeht uninstall
---delete-data` also deletes the profile's data directory, with the project folders Soyeht made in
-it, after the person types the profile's name (`--yes` skips the question for a script); on a Mac it
+--delete-data` also deletes the profile's data directory, after the person types the profile's name
+(`--yes` skips the question for a script). The project folders Soyeht made in it stay unless
+`--delete-projects` asks for them too; on a Mac it
 also deletes the app's settings, web pane logins and voice provider keys, which the Mac keeps
 outside that folder. It touches only the profile's own names and directory, all of which carry
 "next", and never the older app's. Deleting the programs themselves is the package's job
@@ -257,8 +258,9 @@ The app starts its engine from its own bundle, with the person's consent, by run
 definition is not current, so a moved app repairs its registration and a person who stopped the
 services does not find them started again. It does not register from a disk image
 or a translocated path. "Uninstall Soyeht…" in the app menu removes the registration, keeps the data
-unless asked and moves the app to the Trash; so does `soyeht uninstall` (run it before dragging the
-app to the Trash), which keeps the data; an app dragged to the Trash without it ends the engine and the
+unless asked and moves the app to the Trash. `soyeht uninstall` removes the registration and keeps
+the data, and leaves the app where it is unless `--remove-app` is given (run it before dragging the
+app to the Trash by hand); an app dragged to the Trash without it ends the engine and the
 supervisor by themselves within about a minute (ADR 0130; macOS only) and leaves an inert registration.
 
 The desktop's assets live in `apps/desktop/packaging/`. The icon is the Mac app's
@@ -393,7 +395,7 @@ the same paths in every version, so they need no re-registration.
 `soyeht uninstall` (the tasks of the production profile, `Soyeht.Next.Engine` and `Soyeht.Next.Ptyd`, are
 stopped and unregistered; ADR 0118), ends the engine and the supervisor the window started (they are in no
 task) by their process identifiers, only those whose program is in the install folder, and with "delete" runs
-`soyeht uninstall --delete-data --yes`. It then removes the programs, the shortcut and the registry key. A
+`soyeht uninstall --delete-data --yes`, which keeps the project folders (the question says where they are). It then removes the programs, the shortcut and the registry key. A
 silent removal keeps the data unless `/DELETEDATA` is given.
 
 *Signing.* With none of the variables below the installers are built **unsigned**, with a loud message on

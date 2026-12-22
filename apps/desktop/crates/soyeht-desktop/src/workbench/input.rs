@@ -68,7 +68,7 @@ impl Workbench {
         // The uninstall question takes Escape as its Cancel; no key reaches a pane under it.
         if self.uninstall.shown() {
             if trust_sheet_key(&keystroke.key) == SheetKey::Defer {
-                uninstall_ui::cancel(self, cx);
+                uninstall_ui::act(self, crate::views::UninstallAct::Cancel, cx);
             }
             cx.stop_propagation();
             return;

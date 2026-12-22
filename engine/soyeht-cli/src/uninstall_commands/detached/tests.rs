@@ -5,6 +5,8 @@ use std::cell::RefCell;
 
 const DELETE_AFTER: Options = Options {
     delete_data: true,
+    delete_projects: true,
+    list_projects: false,
     yes: true,
     remove_app: true,
     detach: false,
@@ -108,6 +110,7 @@ fn the_program_it_starts_waits_for_the_window_and_logs_in_a_private_folder() {
             "--after",
             "42",
             "--delete-data",
+            "--delete-projects",
             "--yes",
             "--remove-app",
         ]

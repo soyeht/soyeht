@@ -48,6 +48,10 @@ fn selection(requested: Option<&OsStr>, build: Option<&str>) -> Result<&'static 
         .ok_or_else(|| Error::UnknownProfile(name.into()))
 }
 
+/// The folder of a data directory that holds the project folders Soyeht made (ADR 0166): the
+/// person's own files, which an uninstall keeps unless they ask for them by name.
+pub const PROJECTS_DIRECTORY: &str = "projects";
+
 /// The data directory of `profile` below `base`, the system's directory for application data.
 pub fn data_directory(profile: &Profile, base: Option<PathBuf>) -> Result<PathBuf> {
     let mut directory = base.ok_or(Error::HomeMissing)?;

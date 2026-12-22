@@ -1,8 +1,11 @@
 #if os(macOS)
+  import AppKit
   import Foundation
   import SoyehtProtocol
-  import os
+  import SoyehtTheme
+  import SwiftUI
   import Testing
+  import os
 
   @testable import SoyehtClient
 
@@ -10,9 +13,11 @@
   private final class ScriptedUninstall: ServiceCommandRunning, Sendable {
     private let calls = OSAllocatedUnfairLock<[[String]]>(initialState: [])
     private let failure: OSAllocatedUnfairLock<ServiceCommandError?>
+    private let report: Data
 
-    init(failing: ServiceCommandError? = nil) {
+    init(failing: ServiceCommandError? = nil, report: String = #"{"projects":null}"#) {
       failure = OSAllocatedUnfairLock(initialState: failing)
+      self.report = Data(report.utf8)
     }
 
     var asked: [[String]] { calls.withLock { $0 } }
@@ -22,7 +27,7 @@
     func run(_ executable: URL, arguments: [String]) async throws -> Data {
       calls.withLock { $0.append(arguments) }
       if let error = failure.withLock({ $0 }) { throw error }
-      return Data()
+      return arguments.contains("--list-projects") ? report : Data()
     }
   }
 
@@ -101,5 +106,77 @@
     #expect(!uninstall.isAvailable)
     uninstall.ask()
     #expect(!uninstall.isPresented)
+  }
+
+  private let projectsReport =
+    #"{"projects":{"path":"/Users/person/Library/Application Support/Soyeht.next/projects","folders":2}}"#
+
+  @MainActor @Test func projectFoldersAreOfferedAndGoOnlyWhenThePersonTicksThem() async {
+    let (runner, quits) = (ScriptedUninstall(report: projectsReport), Quits())
+    let uninstall = flow(runner, quits)
+    uninstall.ask()
+    uninstall.toggleProjects()
+    #expect(!uninstall.deletesProjects, "there is nothing to choose yet")
+    await uninstall.listProjects()
+    #expect(uninstall.projects?.folders == 2)
+    #expect(!uninstall.deletesProjects)
+
+    uninstall.toggleProjects()
+    await uninstall.uninstall(deletingData: true)
+    #expect(
+      runner.asked.last == arguments(["--delete-data", "--yes", "--delete-projects"]))
+
+    // Keeping the data keeps the projects whatever was ticked, and a new question starts clean.
+    let keeping = flow(ScriptedUninstall(report: projectsReport), Quits())
+    keeping.ask()
+    await keeping.listProjects()
+    keeping.toggleProjects()
+    keeping.cancel()
+    keeping.ask()
+    #expect(keeping.projects == nil && !keeping.deletesProjects)
+  }
+
+  @MainActor @Test func keepingTheDataNeverSaysToDeleteTheProjects() async {
+    let runner = ScriptedUninstall(report: projectsReport)
+    let uninstall = flow(runner, Quits())
+    uninstall.ask()
+    await uninstall.listProjects()
+    uninstall.toggleProjects()
+    await uninstall.uninstall(deletingData: false)
+    #expect(runner.asked.last == arguments([]))
+  }
+
+  @MainActor @Test func anUnreadableListingOffersNoChoice() async {
+    let uninstall = flow(ScriptedUninstall(report: "soyeht: unknown option"), Quits())
+    uninstall.ask()
+    await uninstall.listProjects()
+    #expect(uninstall.projects == nil)
+  }
+
+  /// The sheet lays out with and without the choice, in the palette only.
+  @MainActor @Test func theSheetGrowsWithTheProjectsChoiceAndDrawsNoWhite() async throws {
+    PaneInteriorRendering.registerFonts()
+    let plain = flow(ScriptedUninstall(), Quits())
+    plain.ask()
+    let offered = flow(ScriptedUninstall(report: projectsReport), Quits())
+    offered.ask()
+    await offered.listProjects()
+
+    func height(_ uninstall: AppUninstall) -> CGFloat {
+      let view = UninstallSheetView(uninstall: uninstall).frame(width: DesignTokens.Sheet.width)
+      return NSHostingView(rootView: view).fittingSize.height
+    }
+    let without = height(plain)
+    let unticked = height(offered)
+    offered.toggleProjects()
+    let ticked = height(offered)
+    #expect(unticked > without, "the choice is drawn")
+    #expect(ticked > unticked, "ticking it says it cannot be undone")
+
+    let size = CGSize(width: DesignTokens.Sheet.width, height: ticked)
+    let view = UninstallSheetView(uninstall: offered).background(SoyehtThemeColors.active.face)
+    let bitmap = try #require(PaneInteriorRendering.bitmap(view, size: size))
+    let pixels = PaneInteriorRendering.histogram(bitmap)
+    #expect(PaneInteriorRendering.share(of: "#FFFFFF", in: pixels) == 0)
   }
 #endif

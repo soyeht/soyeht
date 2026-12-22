@@ -33,8 +33,10 @@ struct SoyehtMacApp: App {
     AvatarVoiceKit.installCatalogues()
   }
 
+  private static let mainWindow = "main"
+
   var body: some Scene {
-    Window(ActiveProfile.windowTitle, id: "main") {
+    Window(ActiveProfile.windowTitle, id: Self.mainWindow) {
       #if SOYEHT_PERFORMANCE_METER
         if let options = EditorPerformanceFixture.requestedOptions() {
           Color.clear.onAppear {
@@ -57,7 +59,7 @@ struct SoyehtMacApp: App {
           Button(ClientPolicy.appMoveMenu) { Task { await appRelocation.move() } }
         }
         if appUninstall.isAvailable {
-          Button(ClientPolicy.uninstallMenu) { appUninstall.ask() }
+          UninstallMenuItem(uninstall: appUninstall, window: Self.mainWindow)
         }
       }
       CommandGroup(after: .toolbar) {

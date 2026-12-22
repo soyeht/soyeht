@@ -79,8 +79,8 @@ app's. `defaults` and `security` do not follow `HOME`, so they also need the hom
 the one the user database names; what stayed is named in the report, and the exit status says it. The
 keys are one Keychain service for both profiles and go with the last one. The dictation
 models stay: they are in a cache folder that is not named after the app, which another application
-may share. The question and the prompt now also name the project folders, which have always been
-inside the data directory. Not verified on a Mac: `defaults delete` and `security
+may share. The question and the prompt now also name the project folders, which are inside the data
+directory (and which the next but one amendment keeps). Not verified on a Mac: `defaults delete` and `security
 delete-generic-password` ran only against the recording stand-in.
 
 ### Amendment (2026-12-21): a person uninstalls from the app
@@ -94,6 +94,14 @@ installer's uninstaller instead, which already asks the same question. The words
 `x-clientPolicy.texts`, so both windows say the same. The Mac has it in the app menu; the Windows
 and Linux app has it in the Setup page, which is where that app keeps what concerns this computer,
 since it has no application menu of its own on those systems.
+
+### Amendment (2026-12-21): the project folders are not deleted with the data
+
+The folders under `projects` hold what the person and their agents wrote, so one press on "Delete my
+data" must not take them. `--delete-data` now spares them, `--delete-projects` asks for them, and the
+two sheets offer that as a box of its own, unticked, that names the folder, how many folders are in
+it, and that it cannot be undone. The Windows installer's uninstaller keeps them and says where they
+are. Whether that stays the default is an open decision.
 
 ## Consequences
 

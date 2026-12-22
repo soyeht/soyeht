@@ -13,6 +13,7 @@ use std::{
 mod atomic;
 mod private_dir;
 mod publish;
+mod windows_open;
 #[cfg(any(windows, test))]
 mod sddl;
 #[cfg(unix)]
@@ -26,6 +27,7 @@ pub use atomic::{
 
 pub use private_dir::{PrivateDirError, check_private_dir, ensure_private_dir};
 pub use publish::publish_new;
+pub use windows_open::{announce_window, open_windows};
 
 #[cfg(unix)]
 use unix as system;

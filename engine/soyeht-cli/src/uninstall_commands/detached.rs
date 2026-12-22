@@ -3,7 +3,7 @@
 //! nothing writes the data back while it is deleted. Nobody reads that program's output, so a
 //! failure is shown in a message of the system.
 
-use super::{Failure, LEFT_BEHIND, Options, SKIPPED, app, complete, notice};
+use super::{Failure, LEFT_BEHIND, Options, SKIPPED, app, complete, notice, plan};
 use crate::args::invalid;
 use serde_json::{Value, json};
 use soyeht_cli::Result;
@@ -11,7 +11,7 @@ use soyeht_protocol::client_policy::{
     UNINSTALL_APP_LEFT, UNINSTALL_FAILED, UNINSTALL_LEFT_BEHIND, UNINSTALL_LOG, UNINSTALL_SKIPPED,
     UNINSTALL_STILL_OPEN,
 };
-use soyeht_service::{Commands, Layout, plan_removal};
+use soyeht_service::{Commands, Layout};
 use std::{
     ffi::{OsStr, OsString},
     fs, io,
@@ -53,9 +53,7 @@ pub(super) fn start(
     let Some(after) = options.after else {
         return Err(invalid("--detach needs --after PID"));
     };
-    if options.delete_data {
-        plan_removal(layout, base)?;
-    }
+    plan(layout, options, base)?;
     if options.remove_app {
         app::plan(layout, commands, base, executable)?;
     }
@@ -70,6 +68,7 @@ pub(super) fn start(
     ];
     for (given, flag) in [
         (options.delete_data, "--delete-data"),
+        (options.delete_projects, "--delete-projects"),
         (options.yes, "--yes"),
         (options.remove_app, "--remove-app"),
     ] {
