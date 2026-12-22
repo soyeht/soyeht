@@ -311,7 +311,10 @@ a `permission_request` item, and the phone answers it.
 - **Which harnesses.** Claude Code, Codex and Gemini CLI, the ones with a view and a dialog hook.
   Cursor Agent and Antigravity have their view and no hook that says a dialog is shown, and OpenCode
   has no dialog hook for a launch: they show no question, and the person opens the terminal (ADR
-  0194, "How each harness tells its question").
+  0194, "How each harness tells its question"). **The questions of Claude Code and Codex are shown
+  with no answers** until their dialogs are bound to the screen: both tell a question ahead of its
+  dialog (Codex for two calls of one reply, Claude Code for the requests of two subagents), so the
+  question held can be another one than the dialog shown, and its key would approve that one.
 
 ## 8. What is out of scope
 
@@ -336,8 +339,9 @@ a `permission_request` item, and the phone answers it.
   and followed, a client that stops reading stops the following, the clients are told when the view
   changes, and the same through a running engine (`tests/runtime/rendered_view.rs`).
 - The question: the hook's events become the item with the answers of that harness's dialog
-  (Claude Code, Codex and Gemini CLI, from payloads the programs sent), an unknown tool gets none,
-  as does a question of Gemini CLI that waits, was told with or after another, could not be read
+  (Claude Code, Codex and Gemini CLI, from payloads the programs sent), a harness that lists no tool
+  and an unknown tool get none (a test hook stands in for the list of the two that list none), as
+  does a question of Gemini CLI that waits, was told with or after another, could not be read
   or whose line the screen does not show (screens of the real program,
   `soyeht-transcript/tests/screens.rs`), an answer types its keys once and only while the question
   is held, any input or a settling hook ends it,

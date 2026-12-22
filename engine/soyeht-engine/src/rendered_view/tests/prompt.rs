@@ -84,15 +84,57 @@ fn a_question_the_harness_asks_is_shown_with_the_answers_of_its_dialog() {
 }
 
 #[test]
-fn the_hook_of_codex_asks_for_the_keys_of_its_own_dialog() {
+fn two_questions_codex_tells_together_offer_no_answer_that_could_approve_the_other() {
     let mut rig = Rig::new(false);
     let hook = rig.pane_connection();
     rig.bind(&hook, CODEX, SESSION).unwrap();
     assert_eq!(rig.read(None).unwrap()["state"], "pending");
-    rig.call_as(&hook, "pane.view.ask", asked(CODEX, "Bash"))
-        .unwrap();
+    // Two calls of one reply: both are told at once, in the order of the dialogs, and the dialog
+    // on the screen is still the first one.
+    for line in ["touch ./probe-b", "touch ./probe-a"] {
+        rig.call_as(&hook, "pane.view.ask", asked_line(CODEX, "Bash", line))
+            .unwrap();
+    }
     let item = last_item(&mut rig);
-    assert_eq!(option_ids(&item), ["y", "\u{1b}"]);
+    assert_eq!(item["tool"]["title"], "touch ./probe-a");
+    assert_eq!(item["tool"]["status"], "pending");
+    assert_eq!(item["options"], json!([]));
+    let id = id_of(&item);
+    for key in ["y", "\u{1b}"] {
+        assert_eq!(
+            kind_of(answer(&mut rig, &id, key)),
+            ErrorKind::InvalidParams
+        );
+    }
+}
+
+/// The sequence two subagents give (ADR 0194): both requests are told together while the first
+/// one's dialog is shown, and after its key one asks again while the other's dialog is shown.
+#[test]
+fn questions_claude_code_tells_ahead_of_their_dialogs_offer_no_answer() {
+    let mut rig = Rig::shipped();
+    let hook = rig.pane_connection();
+    let ask = |rig: &mut Rig, line: &str| {
+        let told = asked_line("registry.claude-acp", "Bash", line);
+        rig.call_as(&hook, "pane.view.ask", told).unwrap();
+        let item = last_item(rig);
+        assert_eq!(item["tool"]["title"], line);
+        assert_eq!(item["options"], json!([]), "{line}");
+        let id = id_of(&item);
+        for key in ["1", "\u{1b}"] {
+            assert_eq!(kind_of(answer(rig, &id, key)), ErrorKind::InvalidParams);
+        }
+    };
+    ask(&mut rig, "touch ./probe-sub-b");
+    ask(&mut rig, "touch ./probe-sub-a");
+    // The key at the computer answers the dialog shown, the first one; then the hooks say its
+    // call ran and that it asks again, while the dialog of the second is the one shown.
+    let pane = rig.pane.clone();
+    crate::rendered_view::input_sent(&mut rig.core, &pane, &STANDARD.encode("1"));
+    let ran = json!({"harness": "registry.claude-acp", "event": "settled",
+        "tool": "Bash", "summary": "touch ./probe-sub-b"});
+    rig.call_as(&hook, "pane.view.ask", ran).unwrap();
+    ask(&mut rig, "touch ./probe-sub-b");
 }
 
 #[test]
