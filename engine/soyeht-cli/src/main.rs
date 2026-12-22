@@ -26,6 +26,8 @@ use std::path::PathBuf;
 enum Output {
     Json(Value),
     Text(String),
+    /// The JSON of a command that could not do all of it: printed, with a failing exit status.
+    Incomplete(Value),
     /// Nothing more to print: the command wrote what it had to, and this is its exit status.
     Exit(i32),
 }
@@ -85,7 +87,13 @@ fn run(hook: &mut bool) -> Result<Output> {
             return connect_commands::execute(profile, directory, &args[1..]).map(Output::Exit);
         }
         Some("uninstall") => {
-            return uninstall_commands::execute(profile, directory, &args[1..]).map(Output::Json);
+            return uninstall_commands::execute(profile, directory, &args[1..]).map(|report| {
+                if report.get(uninstall_commands::LEFT_BEHIND).is_some() {
+                    Output::Incomplete(report)
+                } else {
+                    Output::Json(report)
+                }
+            });
         }
         Some("avatar") => {
             return avatar_commands::execute(directory, &args[1..]).map(Output::Json);
@@ -142,6 +150,13 @@ fn main() {
         Output::Json(value) => serde_json::to_string_pretty(&value).map_err(Error::from),
         Output::Text(text) => Ok(text.trim_end().to_owned()),
         Output::Exit(status) => std::process::exit(status),
+        Output::Incomplete(report) => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&report).map_err(Error::from)?
+            );
+            std::process::exit(1)
+        }
     });
     match printed {
         Ok(output) => println!("{output}"),
