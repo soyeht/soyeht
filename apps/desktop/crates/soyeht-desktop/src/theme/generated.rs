@@ -642,6 +642,8 @@ pub mod desktop {
     pub const EMPTY_STATE_GLYPH: f32 = 42.0;
     pub const INLINE_GLYPH: f32 = 12.0;
     pub const CHECK_GLYPH: f32 = 8.0;
+    pub const CHECK_BOX_GLYPH: f32 = 14.0;
+    pub const CHECK_BOX_RADIUS: f32 = 4.0;
     pub const DISCLOSURE_GLYPH: f32 = 10.0;
     pub const STATUS_DOT: f32 = 7.0;
     pub const CHIP_MAX_WIDTH: f32 = 180.0;
@@ -687,6 +689,7 @@ pub mod desktop {
     pub const DROP_ZONE_OPACITY: f32 = 0.24;
     pub const DRAG_GHOST_OPACITY: f32 = 0.92;
     pub const LOOP_PANEL_CONTENT_WIDTH: f32 = 372.0;
+    pub const KEEP_AWAKE_POPOVER_WIDTH: f32 = 340.0;
     pub const LOOP_PANEL_TITLE_SIZE: f32 = 14.0;
     pub const LOOP_TOGGLE_WIDTH: f32 = 40.0;
     pub const LOOP_TOGGLE_HEIGHT: f32 = 22.0;
