@@ -177,8 +177,9 @@ impl Call<'_> {
         let limits = self.limits;
         let ran = match self.input {
             None => soyeht_process::run_git_with(&self.git.probe, command, limits),
-            Some(input) => soyeht_process::require_git_with(&self.git.probe)
-                .and_then(|()| soyeht_process::run_with_input(command, input, limits)),
+            Some(input) => {
+                soyeht_process::run_git_with_input(&self.git.probe, command, input, limits)
+            }
         };
         ran.map_err(|error| Error::Command(process_error(error)))
     }

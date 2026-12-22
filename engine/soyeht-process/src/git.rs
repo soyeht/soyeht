@@ -1,6 +1,6 @@
 //! Starting `git` without opening the macOS installer. See [`soyeht_platform::git`].
 
-use crate::{Error, Limits, Output, Result, run};
+use crate::{Error, Limits, Output, Result, run, run_with_input};
 use soyeht_platform::git::{Availability, Probe};
 use std::{
     collections::BTreeSet,
@@ -32,15 +32,30 @@ pub fn run_git(command: Command, limits: Limits) -> Result<Output> {
     run_git_with(&Probe::system(), command, limits)
 }
 
-pub fn run_git_with(probe: &Probe, mut command: Command, limits: Limits) -> Result<Output> {
+/// [`run_git`] with the `git` that `probe` looks for.
+pub fn run_git_with(probe: &Probe, command: Command, limits: Limits) -> Result<Output> {
+    run(on_probe(probe, command)?, limits)
+}
+
+/// [`run_git_with`] for a command that reads `input`.
+pub fn run_git_with_input(
+    probe: &Probe,
+    command: Command,
+    input: Vec<u8>,
+    limits: Limits,
+) -> Result<Output> {
+    run_with_input(on_probe(probe, command)?, input, limits)
+}
+
+/// `command` as it starts the `git` the probe looks for, whose system configuration and version
+/// are its own. The search path is set only when it differs, so this process's own costs nothing
+/// more to start with.
+fn on_probe(probe: &Probe, mut command: Command) -> Result<Command> {
     require_git_with(probe)?;
-    // The `git` that runs is the one the probe looks for: its system configuration and its
-    // version are its own. Set only when it differs, so this process's own search path costs
-    // nothing more to start with.
     if std::env::var_os("PATH").unwrap_or_default() != probe.path {
         command.env("PATH", &probe.path);
     }
-    run(command, limits)
+    Ok(command)
 }
 
 /// A hooks folder that holds nothing: git finds no hook there.

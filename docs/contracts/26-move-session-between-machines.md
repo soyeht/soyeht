@@ -207,23 +207,25 @@ worktree and the apply write each file as its blob holds it, and download nothin
 the person's own, with their own drivers.
 
 A Git LFS file therefore arrives as a pointer. When the worktree holds one, the arrival carries the
-`arrived` warning `lfs_pointers`, which tells the person to run `git lfs pull`; that runs with their
-own credentials, when they choose. The project can name the server it asks, so the warning's
-`subject` is the host (and port) of that address when the engine can tell it without doubt, and the
-words name it before the person runs anything (`moveWarningLfsPointersFrom`). The address itself,
-which can carry a user or a token, is not sent.
+`arrived` warning `lfs_pointers`, which tells the person to check the server with `git lfs env` and
+then run `git lfs pull`; that runs with their own credentials, when they choose.
 
-The engine reads the address as git-lfs 3.7 does: `.lfsconfig` from the worktree, else from the
-index, else from `HEAD`, with its includes, line by line; `lfs.url`, else `remote.origin.lfsurl`.
-It names no host when `.lfsconfig` is not a regular file (git-lfs follows a link), when another
-remote has an address of its own and no `lfs.url` settles it, when the address is not plain
-printable ASCII of the form `http`, `https`, `ssh` or `git` URL or `user@host:path`, when it could
-be read as more than one host, or when the file cannot be read. It names none either when the
-project's file names none, and then git-lfs takes the server from the repository's remote, which in
-a clone made by the move is the address the sender gave. So the words without a host
-(`moveWarningLfsPointers`) ask the person to check the server with `git lfs env` before
-`git lfs pull`. The target's own git configuration overrides the project's file; the engine does not
-read it for this, since what it says is the person's choice.
+The project can name a server, so the warning's `subject` is the host (and port) its `.lfsconfig`
+names, when the engine can tell it without doubt (`moveWarningLfsPointersFrom`). That name is what
+the project's file asks for, and no more: the target's own git configuration can override it (an
+`lfs.url`, a `url.<base>.insteadOf`), and the engine does not read that. The address itself, which
+can carry a user or a token, is not sent.
+
+The engine reads the file as git-lfs 3.7 does: `.lfsconfig` from the worktree, else from the index,
+else from `HEAD`, with its includes, line by line, and only `lfs.url`, which git-lfs asks for every
+remote. It names no host when `.lfsconfig` is not a regular file (git-lfs follows a link); when the
+file has no `lfs.url`, a remote's own `lfsurl` included, since which remote is asked depends on the
+branch; when the address has anything but printable ASCII, or a `%`; when it is not an `http`,
+`https`, `ssh` or `git` URL or `user@host:path`, or has in brackets anything but an IPv6 address;
+when it could be read as more than one host; or when the file cannot be read, which the engine
+logs by its kind. Without a `lfs.url` git-lfs takes the server from a remote, which in a clone made
+by the move is the address the sender gave; the words without a host (`moveWarningLfsPointers`) ask
+for the same check.
 
 The bundle is verified before it is read, and a reference outside `refs/soyeht/move/<moveId>/`
 and the branch of section 5.3 is refused.

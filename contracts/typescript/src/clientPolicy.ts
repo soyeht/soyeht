@@ -462,7 +462,7 @@ export const clientPolicy = {
     "moveWarningWorktreeUntrusted": "This folder isn't trusted on {machine} yet, so its language features stay off until you trust it there.",
     "moveWarningBranchInUse": "Arrived on the branch {branch} because {original} is in use here.",
     "moveWarningLfsPointers": "Some files are Git LFS pointers. Check the server with git lfs env here, then run git lfs pull to fetch them.",
-    "moveWarningLfsPointersFrom": "Some files are Git LFS pointers. Running git lfs pull here fetches them from {name}, which the moved project's .lfsconfig names."
+    "moveWarningLfsPointersFrom": "Some files are Git LFS pointers. The moved project's .lfsconfig names {name} as their server. Check with git lfs env here before running git lfs pull."
   },
   "renderedDialogHarnesses": [
     "registry.claude-acp",

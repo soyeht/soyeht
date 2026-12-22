@@ -315,7 +315,7 @@ public enum ClientPolicy {
     public static let moveWarningWorktreeUntrusted = "This folder isn't trusted on {machine} yet, so its language features stay off until you trust it there."
     public static let moveWarningBranchInUse = "Arrived on the branch {branch} because {original} is in use here."
     public static let moveWarningLfsPointers = "Some files are Git LFS pointers. Check the server with git lfs env here, then run git lfs pull to fetch them."
-    public static let moveWarningLfsPointersFrom = "Some files are Git LFS pointers. Running git lfs pull here fetches them from {name}, which the moved project's .lfsconfig names."
+    public static let moveWarningLfsPointersFrom = "Some files are Git LFS pointers. The moved project's .lfsconfig names {name} as their server. Check with git lfs env here before running git lfs pull."
     public static let clientNameMac = "mac"
     public static let clientNameMacDev = "mac-dev"
     public static let clientNameIphone = "iphone"

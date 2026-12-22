@@ -357,7 +357,7 @@ pub const MOVE_WARNING_WORKTREE_UNTRUSTED: &str = "This folder isn't trusted on 
 pub const MOVE_WARNING_BRANCH_IN_USE: &str =
     "Arrived on the branch {branch} because {original} is in use here.";
 pub const MOVE_WARNING_LFS_POINTERS: &str = "Some files are Git LFS pointers. Check the server with git lfs env here, then run git lfs pull to fetch them.";
-pub const MOVE_WARNING_LFS_POINTERS_FROM: &str = "Some files are Git LFS pointers. Running git lfs pull here fetches them from {name}, which the moved project's .lfsconfig names.";
+pub const MOVE_WARNING_LFS_POINTERS_FROM: &str = "Some files are Git LFS pointers. The moved project's .lfsconfig names {name} as their server. Check with git lfs env here before running git lfs pull.";
 pub const CLIENT_NAME_MAC: &str = "mac";
 pub const CLIENT_NAME_MAC_DEV: &str = "mac-dev";
 pub const CLIENT_NAME_IPHONE: &str = "iphone";

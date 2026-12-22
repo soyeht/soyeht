@@ -490,6 +490,8 @@ fn the_git_of_the_probes_search_path_is_the_one_that_is_asked() {
         let probe = another_git(&root, driver, "2.50.0");
         let git = ReadOnlyGit::prepare_arrival(&probe, &root, lists()).unwrap();
         assert!(cleared(&git, driver), "{:?}", git.settings);
+        let fed = run_git_with_input(&probe, Command::new("git"), Vec::new(), lists()).unwrap();
+        assert!(String::from_utf8_lossy(&fed.stdout).contains(driver));
     }
     let old = another_git(&root, "old", "2.20.0");
     assert!(matches!(

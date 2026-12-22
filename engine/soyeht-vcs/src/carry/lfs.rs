@@ -4,7 +4,7 @@
 //! here starts `git lfs`: the pointers are read as text.
 
 use super::{Refusal, Result, git::Git, git::names_of, rules::Rules, source::Source};
-use std::{fs, io::ErrorKind, path::Path};
+use std::{fs, io::ErrorKind, net::Ipv6Addr, path::Path};
 
 const POINTER_START: &[u8] = b"version https://git-lfs.github.com/spec/v1";
 /// A pointer is a few lines; a blob larger than this is not one.
@@ -55,8 +55,9 @@ fn handed_to_lfs(git: &Git, paths: Vec<u8>) -> Result<Vec<String>> {
 /// What a checkout that downloads nothing left for the person to fetch.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LfsLeft {
-    /// The host the project's `.lfsconfig` names for `git lfs pull`, when it names one that can
-    /// be shown without doubt. `None` says nothing about where a request would go.
+    /// The host the project's `.lfsconfig` names as the server, when it names one that can be
+    /// shown without doubt. It is what the file asks for: the target's own git configuration can
+    /// override it, and is not read.
     pub server: Option<String>,
 }
 
@@ -120,28 +121,16 @@ fn server_of(git: &Git) -> Result<Option<String>> {
     Ok(None)
 }
 
-/// The address in what `git config --list` prints, read line by line as git-lfs reads it: a value
-/// with a line break gives lines of its own, the last `lfs.url` wins, and without one the
-/// `lfsurl` of the remote does.
+/// The `lfs.url` in what `git config --list` prints, read line by line as git-lfs reads it: a
+/// value with a line break gives lines of its own, and the last one wins. git-lfs asks it for
+/// every remote. A remote's own `lfsurl` is asked only when the branch follows that remote, so
+/// it names no host here.
 fn address_in(listing: &str) -> Option<&str> {
-    let lines = || listing.split('\n').filter_map(|line| line.split_once('='));
-    let last = |wanted: &str| {
-        lines()
-            .filter(|(key, _)| *key == wanted)
-            .map(|(_, value)| value)
-            .next_back()
-    };
-    last("lfs.url").or_else(|| {
-        // git-lfs asks the remote the branch follows: with an address for a remote other than
-        // `origin`, which one is asked is not known from this file.
-        let another = lines().any(|(key, _)| {
-            key.starts_with("remote.") && key.ends_with(".lfsurl") && key != ORIGIN_ADDRESS
-        });
-        last(ORIGIN_ADDRESS).filter(|_| !another)
-    })
+    listing
+        .split('\n')
+        .filter_map(|line| line.strip_prefix("lfs.url="))
+        .next_back()
 }
-
-const ORIGIN_ADDRESS: &str = "remote.origin.lfsurl";
 
 /// The schemes git-lfs reads as a URL. It takes the first word of any other as an ssh host.
 const URL_SCHEMES: [&str; 6] = ["https", "http", "ssh", "git+ssh", "ssh+git", "git"];
@@ -153,7 +142,11 @@ const HOST_CHARACTERS: usize = 253;
 /// the `user@host:path` form of ssh. An address that could be read as more than one host gives
 /// none.
 fn host_of(address: &str) -> Option<String> {
-    if !address.bytes().all(|byte| byte.is_ascii_graphic()) {
+    // git-lfs contacts nobody for an escape it cannot read.
+    if !address
+        .bytes()
+        .all(|byte| byte.is_ascii_graphic() && byte != b'%')
+    {
         return None;
     }
     let (user, host) = match address.split_once("://") {
@@ -188,7 +181,11 @@ fn host_of(address: &str) -> Option<String> {
 fn is_host(host: &str) -> bool {
     let (name, port, others) = match host.strip_prefix('[') {
         Some(bracketed) => {
-            let Some((name, port)) = bracketed.split_once(']') else {
+            // git-lfs takes only an IPv6 address in brackets, and reads another host otherwise.
+            let address = bracketed
+                .split_once(']')
+                .filter(|(name, _)| name.parse::<Ipv6Addr>().is_ok());
+            let Some((name, port)) = address else {
                 return false;
             };
             (name, port, ":.")
@@ -311,6 +308,11 @@ mod tests {
             ("https://:8443/", None),
             ("https://files.example.invalid:x/", None),
             ("https://[::1/", None),
+            ("https://[evil.example]/", None),
+            ("https://[1.2.3.4]/", None),
+            ("https://good.example/%zz", None),
+            ("https://good.example/x#%zz", None),
+            ("ssh://good.example/%zz", None),
             ("https://\u{e9}vil.example/", None),
             ("https://a b.example/", None),
             ("https://%65vil.example/", None),
@@ -343,11 +345,7 @@ mod tests {
                 "remote.origin.lfsurl=https://o/\nlfs.url=https://a/\n",
                 Some("https://a/"),
             ),
-            ("remote.origin.lfsurl=https://o/\n", Some("https://o/")),
-            (
-                "remote.origin.lfsurl=https://o/\nremote.fork.lfsurl=https://f/\n",
-                None,
-            ),
+            ("remote.origin.lfsurl=https://o/\n", None),
             ("lfs.locksverify=false\n", None),
         ] {
             assert_eq!(address_in(listing), address, "{listing}");

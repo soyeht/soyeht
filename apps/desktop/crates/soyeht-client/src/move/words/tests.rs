@@ -105,7 +105,8 @@ fn pointers_left_by_an_arrival_name_the_server_the_project_names() {
     };
     assert_eq!(said(None), MOVE_WARNING_LFS_POINTERS);
     assert!(
-        said(Some("files.example.invalid")).contains("fetches them from files.example.invalid,"),
+        said(Some("files.example.invalid"))
+            .contains(".lfsconfig names files.example.invalid as their server"),
         "{}",
         said(Some("files.example.invalid"))
     );
