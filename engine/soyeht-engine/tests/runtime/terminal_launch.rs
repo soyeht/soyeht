@@ -33,6 +33,7 @@ fn start(rig: &Rig, client: &mut Client, harness: &str, program: &str) -> (Strin
              {{ for a in \"$@\"; do printf '%s\\n' \"$a\"; done; }} > '{0}.args'\n\
              printf '%s' \"$SOYEHT_PANE_BINDING\" > '{0}.binding'\n\
              printf '%s' \"$GEMINI_CLI_SYSTEM_DEFAULTS_PATH\" > '{0}.env'\n\
+             [ -f '{0}.screen' ] && cat '{0}.screen'\n\
              : > '{0}.done'\nwhile IFS= read -r line; do :; done\n",
             record.display()
         ),
@@ -221,6 +222,12 @@ fn codex_is_given_its_hooks_for_its_launch_only() {
 fn gemini_reads_its_hook_from_the_system_defaults_file_the_environment_names() {
     let rig = Rig::with_own_search_path();
     let mut client = rig.client();
+    // The program draws the dialog of the command it asks about, as the real one does.
+    fs::write(
+        rig.path.join("gemini-launch.screen"),
+        include_str!("../../../soyeht-transcript/tests/fixtures/gemini/screens/one-60-columns.txt"),
+    )
+    .unwrap();
     let (pane, started) = start(&rig, &mut client, "registry.gemini", "gemini");
     // A machine that has Gemini defaults of its own is left alone: no hook, nothing replaced.
     let own = if cfg!(target_os = "macos") {
@@ -259,7 +266,10 @@ fn gemini_reads_its_hook_from_the_system_defaults_file_the_environment_names() {
         "notification_type":"ToolPermission","message":"m","details":{"type":"exec",
         "title":"Confirm Shell Command","command":"touch ./probe-file","rootCommand":"touch"}}),
     );
-    assert_eq!(question_options(&mut client, &pane), ["1", "\u{1b}"]);
+    // The answers come once no other question has followed and the screen shows this one.
+    wait_until("the answers were not offered", || {
+        question_options(&mut client, &pane) == ["1", "\u{1b}"]
+    });
     run(
         "AfterTool",
         json!({"session_id":SESSION,"hook_event_name":"AfterTool",

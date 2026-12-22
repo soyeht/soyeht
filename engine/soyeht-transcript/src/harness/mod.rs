@@ -20,6 +20,7 @@ use crate::{
     draft::{Decoder, PermissionChoice},
     listing::Listing,
     locate::is_session_id,
+    shown::ShownDialog,
 };
 use soyeht_protocol::PermissionOptionKind;
 use std::{
@@ -61,10 +62,11 @@ pub struct Dialog {
     /// The names the harness gives these tools in its hooks.
     pub tools: &'static [&'static str],
     pub answers: &'static [Answer],
-    /// The harness's hook tells every question of one reply at once, in no order, while its screen
-    /// shows them one at a time: a question told while another is held may not be the one on the
-    /// screen, so it has no answers.
-    pub told_at_once: bool,
+    /// Set for a harness whose hook tells every question of one reply at once, in no order, while
+    /// its screen shows them one at a time, so what a hook told last may not be what the screen
+    /// asks: the engine holds its answers back, and types one only while the screen shows the
+    /// dialog of the line told, as this draws it.
+    pub at_once: Option<&'static ShownDialog>,
 }
 
 impl Dialog {
@@ -73,7 +75,7 @@ impl Dialog {
     pub const UNSEEN: Dialog = Dialog {
         tools: &[],
         answers: &[],
-        told_at_once: false,
+        at_once: None,
     };
 }
 

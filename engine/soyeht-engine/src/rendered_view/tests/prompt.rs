@@ -3,6 +3,8 @@
 use super::*;
 use soyeht_protocol::{ErrorKind, Role};
 
+mod at_once;
+
 const CODEX: &str = "registry.codex-acp";
 
 fn asked(harness: &str, tool: &str) -> Value {
@@ -91,40 +93,6 @@ fn the_hook_of_codex_asks_for_the_keys_of_its_own_dialog() {
         .unwrap();
     let item = last_item(&mut rig);
     assert_eq!(option_ids(&item), ["y", "\u{1b}"]);
-}
-
-#[test]
-fn a_second_question_gemini_tells_while_one_is_held_leaves_no_answers() {
-    const GEMINI: &str = "registry.gemini";
-    let mut rig = Rig::new(false);
-    let hook = rig.pane_connection();
-    rig.bind(&hook, GEMINI, SESSION).unwrap();
-    rig.read(None).unwrap();
-    let ask = |rig: &mut Rig, line: &str| {
-        rig.call_as(
-            &hook,
-            "pane.view.ask",
-            asked_line(GEMINI, "run_shell_command", line),
-        )
-        .unwrap();
-        last_item(rig)
-    };
-    assert_eq!(option_ids(&ask(&mut rig, "touch ./a")), ["1", "\u{1b}"]);
-    // The calls of one reply are told together, in no order: which is on the screen is not known,
-    // so neither this one nor a third is answered.
-    for line in ["touch ./b", "touch ./c"] {
-        let item = ask(&mut rig, line);
-        assert_eq!(item["options"], json!([]), "{line}");
-        let id = id_of(&item);
-        assert_eq!(
-            kind_of(answer(&mut rig, &id, "1")),
-            ErrorKind::InvalidParams
-        );
-    }
-    // Once it is over, the next one is answered again.
-    rig.call_as(&hook, "pane.view.ask", settled(GEMINI))
-        .unwrap();
-    assert_eq!(option_ids(&ask(&mut rig, "touch ./d")), ["1", "\u{1b}"]);
 }
 
 #[test]

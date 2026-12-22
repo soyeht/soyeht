@@ -41,7 +41,7 @@ pub(super) const HARNESS: Harness = Harness {
                 kind: PermissionOptionKind::RejectOnce,
             },
         ],
-        told_at_once: false,
+        at_once: None,
     },
 };
 

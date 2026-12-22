@@ -56,7 +56,11 @@ pub(super) const HARNESS: Harness = Harness {
                 kind: PermissionOptionKind::RejectOnce,
             },
         ],
-        told_at_once: true,
+        at_once: Some(&crate::shown::ShownDialog {
+            header: "? Shell",
+            question: "Allow execution of [Shell]?",
+            allow: "1. Allow once",
+        }),
     },
 };
 
