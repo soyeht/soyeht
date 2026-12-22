@@ -8,6 +8,7 @@ fn status(state: PowerState, keep_awake: bool) -> PowerStatus {
         keep_awake,
         state,
         paused_reason: None,
+        release_at: None,
         lid_covered: true,
         battery_percent: None,
     }
