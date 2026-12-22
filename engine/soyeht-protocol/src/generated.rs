@@ -2044,6 +2044,8 @@ pub enum AgentMessageReason {
     Starting,
     #[serde(rename = "behind")]
     Behind,
+    #[serde(rename = "not_running")]
+    NotRunning,
     #[serde(rename = "turn_end")]
     TurnEnd,
     #[serde(rename = "by_hand")]

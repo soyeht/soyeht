@@ -1031,7 +1031,7 @@ export interface AgentMessageResult {
 
 export type AgentMessageDelivery = "typing_now" | "waiting" | "held" | (string & {});
 
-export type AgentMessageReason = "busy" | "draft" | "question" | "starting" | "behind" | "turn_end" | "by_hand" | "unverified" | "no_paste" | (string & {});
+export type AgentMessageReason = "busy" | "draft" | "question" | "starting" | "behind" | "not_running" | "turn_end" | "by_hand" | "unverified" | "no_paste" | (string & {});
 
 export type AgentProblemKind = "tool_failed" | "limit_reached" | "instruction_unclear" | "environment_broken" | "other";
 

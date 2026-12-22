@@ -2730,13 +2730,14 @@ public enum AgentMessageReason: RawRepresentable, Codable, Hashable, Sendable, C
     case `question`
     case `starting`
     case `behind`
+    case `not_running`
     case `turn_end`
     case `by_hand`
     case `unverified`
     case `no_paste`
     /// A value a later engine sends: shown as it comes, never an error.
     case unknown(String)
-    public static let allCases: [AgentMessageReason] = [.`busy`, .`draft`, .`question`, .`starting`, .`behind`, .`turn_end`, .`by_hand`, .`unverified`, .`no_paste`]
+    public static let allCases: [AgentMessageReason] = [.`busy`, .`draft`, .`question`, .`starting`, .`behind`, .`not_running`, .`turn_end`, .`by_hand`, .`unverified`, .`no_paste`]
     /// Never fails: a value this build does not know is `unknown`.
     public init?(rawValue: String) {
         switch rawValue {
@@ -2745,6 +2746,7 @@ public enum AgentMessageReason: RawRepresentable, Codable, Hashable, Sendable, C
         case "question": self = .`question`
         case "starting": self = .`starting`
         case "behind": self = .`behind`
+        case "not_running": self = .`not_running`
         case "turn_end": self = .`turn_end`
         case "by_hand": self = .`by_hand`
         case "unverified": self = .`unverified`
@@ -2759,6 +2761,7 @@ public enum AgentMessageReason: RawRepresentable, Codable, Hashable, Sendable, C
         case .`question`: "question"
         case .`starting`: "starting"
         case .`behind`: "behind"
+        case .`not_running`: "not_running"
         case .`turn_end`: "turn_end"
         case .`by_hand`: "by_hand"
         case .`unverified`: "unverified"

@@ -525,7 +525,7 @@ and a client learns nothing of a message from the snapshot or an event: it expir
 server tell a sender to tell the person itself. A reply (`inReplyTo`) of a harness in a
 terminal pane finds the pane that wrote the message by the same rows. The same rate holds
 as for an agent pane (`agentMessagesPerWindow` for each sender and recipient). The words, once reduced, are at
-most one terminal input (`terminalInputChunkBytes`) less the 1024 bytes kept for what the engine types around
+most one terminal input (`inputChunkBytes`) less the 1024 bytes kept for what the engine types around
 them; longer ones are `invalid_params` with the limit in the message, and a sender writes a file and sends its
 path. A pane has at most `terminalMessagesPending` open messages, of which one sender has at most
 `terminalMessagesPerSender`; the next is `pane_busy` with the count. A message is open at most

@@ -46,7 +46,8 @@ pub(crate) fn held(core: &Core, pane: &Pane) -> Option<AgentMessageReason> {
 
 /// [`held`] for the harness Soyeht `started`, or for one the person started (none). `reports` is
 /// whether one the person started tells its state now, in a pane whose supervisor can guard what
-/// is typed into a shell: its messages then wait like any other.
+/// is typed into a shell: its messages then wait like any other. What else keeps the engine from
+/// typing into such a harness is not known here yet, and comes after that in the order of reasons.
 fn held_for(started: Option<&str>, reports: bool) -> Option<AgentMessageReason> {
     match started {
         None => (!reports).then_some(AgentMessageReason::ByHand),

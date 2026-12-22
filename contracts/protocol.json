@@ -3544,8 +3544,8 @@
     },
     "AgentMessageReason": {
       "type": "string",
-      "enum": ["busy", "draft", "question", "starting", "behind", "turn_end", "by_hand", "unverified", "no_paste"],
-      "description": "Why a message to a terminal pane could not be typed now. This version stores it and types none, whatever the reason. It waits: `busy` (a turn runs, or the harness is not known to wait at its prompt), `draft` (something may be in the input line), `question` (a dialog waits for the person), `starting` (the harness is not past its start), `behind` (an earlier message is ahead), `turn_end` (only the end of the next turn can take it). It is held: `by_hand` (the person started the harness, and nothing tells Soyeht its state now or the supervisor cannot guard what is typed into a shell), `unverified` (nothing tells Soyeht when this harness waits, for its release or on this system), `no_paste` (its prompt was not seen to take a paste)."
+      "enum": ["busy", "draft", "question", "starting", "behind", "not_running", "turn_end", "by_hand", "unverified", "no_paste"],
+      "description": "Why a message to a terminal pane could not be typed now. This version stores it and types none, whatever the reason. It waits: `busy` (a turn runs, or the harness is not known to wait at its prompt), `draft` (something may be in the input line), `question` (a dialog waits for the person), `starting` (the harness is not past its start), `behind` (an earlier message is ahead), `not_running` (the harness left the pane, and the message waits for a later run of it there; a new message to such a pane is refused), `turn_end` (only the end of the next turn can take it). It is held: `by_hand` (nothing tells Soyeht the state of a harness the person started, or the supervisor cannot guard what is typed into its shell), `unverified` (nothing tells Soyeht when this harness waits, for its release or on this system), `no_paste` (its prompt was not seen to take a paste)."
     },
     "AgentProblemKind": {
       "type": "string",
