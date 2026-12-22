@@ -8,13 +8,16 @@
 
 use crate::{
     agents::{
+        auto_mode,
         hooks::{CLAUDE_HARNESS_ID, add_view_hooks, session_hook_line, terminal_hook_settings},
+        mcp::{SERVER_NAME, terminal_command},
         state::Binding,
     },
     errors::{self, Result},
 };
 use serde_json::{Value, json};
 use soyeht_platform::fs::{WriteMode, ensure_private_dir, write_atomic};
+use soyeht_protocol::handshake::PANE_BINDING_ENV;
 use soyeht_ptyd::wire::GEMINI_SYSTEM_DEFAULTS_ENV;
 use std::{
     collections::BTreeMap,
@@ -58,7 +61,11 @@ pub(super) fn start(
     hook_binding: &Binding,
 ) -> Result<Start> {
     match harness {
-        CLAUDE_HARNESS_ID => claude(data_directory, hook_binding),
+        CLAUDE_HARNESS_ID => claude(
+            data_directory,
+            hook_binding,
+            claude_managed_servers().exists(),
+        ),
         CODEX => codex(data_directory),
         GEMINI => gemini(data_directory),
         CURSOR => cursor(data_directory),
@@ -70,23 +77,52 @@ pub(super) fn start(
     }
 }
 
-/// `--settings` carries the hooks, and `--session-id` the id Soyeht chose.
-fn claude(data_directory: &Path, hook_binding: &Binding) -> Result<Start> {
+/// `--settings` carries the hooks, `--session-id` the id Soyeht chose, and `--mcp-config` the Soyeht
+/// server, which is added to the person's own and inherits the pane's environment. `--mcp-config`
+/// takes every word up to the next option, so it is never the last one. Where an administrator
+/// manages the servers (`managed`) Claude Code refuses to start with the option, so the pane starts
+/// without the server.
+fn claude(data_directory: &Path, hook_binding: &Binding, managed: bool) -> Result<Start> {
     let session_id = uuid::Uuid::new_v4().to_string();
     let mut settings = terminal_hook_settings(data_directory, hook_binding)?;
     add_view_hooks(&mut settings, data_directory)?;
+    let mut args = Vec::new();
+    if !managed {
+        let (server, server_args) = terminal_command(data_directory)?;
+        args = vec!["--mcp-config".into(), claude_servers(&server, &server_args)];
+        settings["autoMode"] = auto_mode::setting();
+    }
     let settings = serde_json::to_string(&settings)
         .map_err(|_| errors::internal("Terminal hook settings could not be encoded"))?;
+    args.extend([
+        "--settings".into(),
+        settings,
+        "--session-id".into(),
+        session_id.clone(),
+    ]);
     Ok(Start {
-        args: vec![
-            "--settings".into(),
-            settings,
-            "--session-id".into(),
-            session_id.clone(),
-        ],
+        args,
         session_id,
         ..Start::default()
     })
+}
+
+/// The file with which an administrator takes the servers of every Claude Code of the machine.
+fn claude_managed_servers() -> PathBuf {
+    let folder = if cfg!(target_os = "macos") {
+        "/Library/Application Support/ClaudeCode"
+    } else if cfg!(windows) {
+        "C:\\Program Files\\ClaudeCode"
+    } else {
+        "/etc/claude-code"
+    };
+    Path::new(folder).join("managed-mcp.json")
+}
+
+/// The Soyeht server as the value of Claude Code's `--mcp-config`.
+fn claude_servers(command: &str, args: &[String]) -> String {
+    let server = json!({"type":"stdio","command":command,"args":args});
+    json!({"mcpServers":{SERVER_NAME:server}}).to_string()
 }
 
 /// The events of Codex's hooks that tell Soyeht the session and the state of its question dialog.
@@ -103,19 +139,17 @@ const CODEX_HOOK_EVENTS: [&str; 5] = [
 /// first prompt of a session asks, once, and Codex keeps the answer. Its `SessionStart` runs when
 /// the session's first prompt is sent.
 fn codex(data_directory: &Path) -> Result<Start> {
-    if !LINE_HOOKS {
-        return Ok(Start::default());
-    }
-    let line = toml_string(&session_hook_line(data_directory, CODEX)?);
-    let args = CODEX_HOOK_EVENTS
-        .iter()
-        .flat_map(|event| {
+    let (server, server_args) = terminal_command(data_directory)?;
+    let mut args = codex_server(&server, &server_args);
+    if LINE_HOOKS {
+        let line = toml_string(&session_hook_line(data_directory, CODEX)?);
+        args.extend(CODEX_HOOK_EVENTS.iter().flat_map(|event| {
             [
                 "-c".to_owned(),
                 format!("hooks.{event}=[{{hooks=[{{type=\"command\",command={line}}}]}}]"),
             ]
-        })
-        .collect();
+        }));
+    }
     Ok(Start {
         args,
         ..Start::default()
@@ -250,6 +284,38 @@ fn hook_file(data_directory: &Path, relative: &str, content: &Value) -> Result<S
         .ok_or_else(|| errors::internal("Harness hook file path must be UTF-8"))
 }
 
+/// The Soyeht server as overrides of Codex's configuration, which join the person's own servers.
+/// Codex gives a server an allowlist of its environment only, so `env_vars` names the binding.
+/// A name of a table and a value for each key: the values are literal strings, which hold a
+/// Windows path as it is and need no double quote, the character that the script Codex may be
+/// installed as on Windows cannot be given.
+fn codex_server(command: &str, args: &[String]) -> Vec<String> {
+    let args: Vec<String> = args.iter().map(|arg| toml_literal(arg)).collect();
+    [
+        ("command", toml_literal(command)),
+        ("args", format!("[{}]", args.join(","))),
+        ("env_vars", format!("[{}]", toml_literal(PANE_BINDING_ENV))),
+    ]
+    .into_iter()
+    .flat_map(|(key, value)| {
+        [
+            "-c".to_owned(),
+            format!("mcp_servers.{SERVER_NAME}.{key}={value}"),
+        ]
+    })
+    .collect()
+}
+
+/// `text` as a TOML literal string, or as a basic one when it holds what a literal one cannot (a
+/// single quote or a control character).
+fn toml_literal(text: &str) -> String {
+    if text.contains(|character: char| character == '\'' || character.is_control()) {
+        toml_string(text)
+    } else {
+        format!("'{text}'")
+    }
+}
+
 /// `text` as a TOML basic string.
 fn toml_string(text: &str) -> String {
     let mut quoted = String::with_capacity(text.len() + 2);
@@ -290,14 +356,92 @@ mod tests {
         .unwrap()
     }
 
+    /// The arguments of Codex that give it the Soyeht server: three keys, each after a `-c`.
+    const CODEX_SERVER_WORDS: usize = 6;
+
+    #[test]
+    fn a_harness_whose_server_can_know_its_pane_is_given_the_soyeht_server_and_no_other_is() {
+        let directory = folder();
+        for (harness, given) in [
+            (CLAUDE_HARNESS_ID, true),
+            (CODEX, true),
+            // Its servers belong to a background service, which may be another pane's.
+            (OPENCODE, false),
+            // No per-launch entry of these was seen to work.
+            (CURSOR, false),
+            (GEMINI, false),
+            (ANTIGRAVITY, false),
+        ] {
+            let start = started(harness, &directory);
+            let told = start.args.join(" ");
+            assert_eq!(told.contains(SERVER_NAME), given, "{harness}");
+            assert_eq!(told.contains("soyeht-mcp"), given, "{harness}");
+            // The binding is in the environment of the process, never in what `ps` shows.
+            assert!(!start.env.contains_key(PANE_BINDING_ENV), "{harness}");
+        }
+    }
+
+    #[test]
+    fn claude_whose_servers_an_administrator_manages_starts_without_ours_and_is_not_told_of_it() {
+        let start = claude(&folder(), &Binding::generate().unwrap(), true).unwrap();
+        assert_eq!(start.args[0], "--settings");
+        assert_eq!(start.args[2], "--session-id");
+        assert_eq!(start.args.len(), 4);
+        let settings: Value = serde_json::from_str(&start.args[1]).unwrap();
+        assert!(settings.get("autoMode").is_none() && settings["hooks"].is_object());
+        assert!(claude_managed_servers().ends_with("managed-mcp.json"));
+    }
+
+    #[test]
+    fn the_server_entry_keeps_a_spaced_folder_name_whole_on_every_system() {
+        for (command, data) in [
+            ("/opt/So yeht/soyeht-mcp", "/home/a person/data"),
+            (
+                r"C:\Program Files\Soyeht\soyeht-mcp.exe",
+                r"C:\Users\A Person\AppData\Local\soyeht",
+            ),
+        ] {
+            let args = ["--data-dir".to_owned(), data.to_owned()];
+            let servers: Value = serde_json::from_str(&claude_servers(command, &args)).unwrap();
+            assert_eq!(
+                servers,
+                json!({"mcpServers":{"soyeht-workspace":
+                    {"type":"stdio","command":command,"args":["--data-dir",data]}}})
+            );
+            let codex = codex_server(command, &args);
+            assert_eq!(
+                codex,
+                [
+                    "-c",
+                    &format!("mcp_servers.soyeht-workspace.command='{command}'"),
+                    "-c",
+                    &format!("mcp_servers.soyeht-workspace.args=['--data-dir','{data}']"),
+                    "-c",
+                    "mcp_servers.soyeht-workspace.env_vars=['SOYEHT_PANE_BINDING']",
+                ]
+            );
+            assert_eq!(codex.len(), CODEX_SERVER_WORDS);
+            // What the start of a Windows script refuses in an argument is in none of them.
+            assert!(!codex.iter().any(|arg| arg.contains(['"', '%', '\n'])));
+        }
+    }
+
     #[test]
     fn claude_is_given_the_hook_and_the_session_id_it_names_its_record_by() {
         let directory = folder();
         let start = started(CLAUDE_HARNESS_ID, &directory);
-        assert_eq!(start.args[0], "--settings");
-        assert_eq!(start.args[2], "--session-id");
-        assert_eq!(start.args[3], start.session_id);
-        let settings: Value = serde_json::from_str(&start.args[1]).unwrap();
+        // `--mcp-config` takes every word up to the next option, so another one follows it.
+        assert_eq!(start.args[0], "--mcp-config");
+        assert_eq!(start.args[2], "--settings");
+        assert_eq!(start.args[4], "--session-id");
+        assert_eq!(start.args[5], start.session_id);
+        assert_eq!(start.args.len(), 6);
+        let settings: Value = serde_json::from_str(&start.args[3]).unwrap();
+        // Its auto mode is told what the server is, and no permission is granted.
+        let told = &settings["autoMode"]["environment"];
+        assert_eq!(told[0], "$defaults");
+        assert!(told[1].as_str().unwrap().contains(SERVER_NAME));
+        assert!(settings.get("permissions").is_none());
         assert_eq!(
             settings["hooks"]["SessionStart"][0]["hooks"][0]["args"][3],
             CLAUDE_HARNESS_ID
@@ -322,8 +466,9 @@ mod tests {
     fn codex_gets_an_override_of_its_configuration_for_each_event_and_no_file() {
         let directory = folder();
         let start = started(CODEX, &directory);
-        assert_eq!(start.args.len(), 2 * CODEX_HOOK_EVENTS.len());
-        for (pair, event) in start.args.chunks(2).zip(CODEX_HOOK_EVENTS) {
+        let hooks = &start.args[CODEX_SERVER_WORDS..];
+        assert_eq!(hooks.len(), 2 * CODEX_HOOK_EVENTS.len());
+        for (pair, event) in hooks.chunks(2).zip(CODEX_HOOK_EVENTS) {
             assert_eq!(pair[0], "-c");
             assert!(
                 pair[1].starts_with(&format!(
@@ -442,6 +587,9 @@ mod tests {
 
     #[test]
     fn a_text_stays_one_toml_string_whatever_it_holds() {
+        assert_eq!(toml_literal(r"C:\a b"), r"'C:\a b'");
+        assert_eq!(toml_literal("it's"), "\"it's\"");
+        assert_eq!(toml_literal("a\nb"), "\"a\\nb\"");
         assert_eq!(toml_string("a\\b\"c"), "\"a\\\\b\\\"c\"");
         // A control character would end a line of the configuration, or be refused by it.
         assert_eq!(
@@ -475,7 +623,8 @@ mod tests {
         let directory = folder();
         for harness in [CODEX, GEMINI, CURSOR] {
             let start = started(harness, &directory);
-            assert!(start.args.is_empty() && start.env.is_empty());
+            assert!(!start.args.iter().any(|arg| arg.contains("hook")));
+            assert!(start.env.is_empty());
         }
     }
 }

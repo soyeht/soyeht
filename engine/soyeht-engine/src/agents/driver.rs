@@ -42,13 +42,15 @@ fn next_prompt<S: StorePort, C: Clock + ?Sized>(
     Ok((open, next))
 }
 
-/// The `session/prompt` parameters for a queued prompt of the pane named `pane_name`. Only files
-/// this agent could take inline are read; a file that is gone or too large is linked.
+/// The `session/prompt` parameters for a queued prompt of the pane named `pane_name`, told how to
+/// answer with `reply` when it has no tool for it. Only files this agent could take inline are
+/// read; a file that is gone or too large is linked.
 fn prompt_payload(
     state: &super::state::State,
     session: &str,
     prompt: &PromptItem,
     pane_name: &str,
+    reply: Option<&str>,
 ) -> Result<Value> {
     let capabilities = state
         .initialized
@@ -76,7 +78,7 @@ fn prompt_payload(
         .collect();
     prompt::prompt_with_files(
         session,
-        &super::peer::native_text(prompt, pane_name),
+        &super::peer::native_text(prompt, pane_name, reply),
         &files,
         capabilities,
     )
@@ -658,7 +660,14 @@ impl Core {
             .events
             .push(super::methods::queued(pane, &state, self.now_ms(), None)?);
         sign_in::record_started(&mut state, saved.pane.generation, &prompt, &mut changes)?;
-        let payload = prompt_payload(&state, &session, &prompt, &saved.pane.name)?;
+        let reply = super::peer::reply_command(self, &saved.pane, &prompt)?;
+        let payload = prompt_payload(
+            &state,
+            &session,
+            &prompt,
+            &saved.pane.name,
+            reply.as_deref(),
+        )?;
         let payload = super::persona::ahead_of(
             &self.store,
             &mut state,

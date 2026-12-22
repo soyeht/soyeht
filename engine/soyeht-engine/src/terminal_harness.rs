@@ -304,15 +304,16 @@ mod tests {
 
         assert_eq!(name, "Claude Agent");
         assert_eq!(session.spawn.argv[0], "/test/bin/claude");
-        assert_eq!(session.spawn.argv[1], "--settings");
+        assert_eq!(session.spawn.argv[1], "--mcp-config");
+        assert_eq!(session.spawn.argv[3], "--settings");
         // The session id is Soyeht's, so the record the harness writes is found by it.
-        assert_eq!(session.spawn.argv[3], "--session-id");
+        assert_eq!(session.spawn.argv[5], "--session-id");
         assert_eq!(
             session.record_session(),
-            Some(session.spawn.argv[4].as_str())
+            Some(session.spawn.argv[6].as_str())
         );
-        assert_eq!(session.spawn.argv.len(), 5);
-        let settings: Value = serde_json::from_str(&session.spawn.argv[2]).unwrap();
+        assert_eq!(session.spawn.argv.len(), 7);
+        let settings: Value = serde_json::from_str(&session.spawn.argv[4]).unwrap();
         let handler = &settings["hooks"]["PermissionRequest"][0]["hooks"][0];
         assert_eq!(handler["args"][0], "--data-dir");
         assert_eq!(handler["args"][1], directory.to_string_lossy().as_ref());
@@ -322,9 +323,8 @@ mod tests {
         let start = &settings["hooks"]["SessionStart"][0]["hooks"][0];
         assert_eq!(start["args"][2], "__session-hook");
         assert_eq!(start["args"][3], CLAUDE_HARNESS_ID);
-        // Nothing configures the Soyeht server for a terminal session yet, so it is told nothing
-        // about it (`auto_mode`).
-        assert!(settings.get("autoMode").is_none());
+        // The session has the Soyeht server, so its auto mode is told about it (`auto_mode`).
+        assert!(settings.get("autoMode").is_some());
         assert_eq!(session.harness.id(), Some(CLAUDE_HARNESS_ID));
         assert_eq!(session.spawn.generation, 7);
 

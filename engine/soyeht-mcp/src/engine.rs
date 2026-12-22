@@ -78,7 +78,7 @@ impl Client {
     fn handshake(&mut self) -> Result<()> {
         handshake::expect_challenge(&self.read()?)?;
         let hello = serde_json::to_value(handshake::hello(
-            "soyeht-mcp",
+            handshake::MCP_CLIENT,
             env!("CARGO_PKG_VERSION"),
             Some(&self.binding),
         ))?;

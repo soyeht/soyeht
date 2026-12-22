@@ -452,7 +452,12 @@ it for every recipient kind (`native_text` in `agents/peer.rs`):
 - **How to reply is not repeated in every message.** The instructions the `soyeht-mcp` server gives
   its harness (and the descriptions of its tools) say once: "a message starting `[from → you · m:ID]`
   is from another Soyeht pane; answer with `message_agent` to that name". A harness that has no
-  connected `soyeht-mcp` gets one extra line in its first message: `(reply: soyeht message livia "...")`.
+  connected `soyeht-mcp` gets one extra line under the header of every message, because the line
+  differs with the sender and a harness may have dropped its first message from its context:
+  `(reply to m:F8C1 with: '<programs>/soyeht' '--data-dir' '<data>' 'message' '<sender's pane id>' "YOUR ANSWER")`.
+  The program is named by its absolute path, since the pane's search path is the supervisor's and
+  holds no folder of Soyeht's, and the sender by its pane id, since a name is text of another agent
+  and this line is run by a shell.
 - The old header was about 70 tokens, mostly three UUIDs; this one is about a fifth of that, and it
   grows only with the names.
 - The first character is `[`, which none of the four harnesses reads as a command, a shell escape, a
@@ -633,6 +638,22 @@ server inside a harness that asks for it** (Cursor's `agent mcp enable`).
 - **Consent is UX, not a security boundary.** A program of the same user can write these files itself;
   the screen exists so that nothing is written behind the person's back and so they can see and undo
   what is.
+- **A harness Soyeht starts in a terminal pane needs no connection.** Where the pane's binding can
+  reach the server, the launch carries the Soyeht server and no file of the person's is written
+  (`terminal_harness/launch.rs`); it is added to the person's own servers, not put in their place:
+
+  | Harness | For the launch | How it answers |
+  |---|---|---|
+  | Claude Code | `--mcp-config` with the one server, which inherits the pane's environment. Nothing where an administrator manages the servers (`managed-mcp.json`), since the program then refuses to start with the option | the server's tools; else the reply line |
+  | Codex | `-c mcp_servers.soyeht-workspace.command`, `args` and `env_vars=['SOYEHT_PANE_BINDING']`, since it hands a server an allowlist | the server's tools |
+  | OpenCode | nothing: its background service, which may be another pane's, starts the servers | the reply line, through its shell tool |
+  | Cursor, Antigravity, Gemini CLI | nothing: no per-launch entry was run with the pane's binding | the reply line, through its shell tool |
+
+  Run on Linux on 2026-12-22 with the real programs, a scratch home and a stand-in model: Claude Code
+  2.1.354 and Codex 0.169.0 each started the server with the pane's binding, listed the agents and sent
+  a message that reached an agent pane, and the person's own server loaded and answered beside it. The
+  background service of OpenCode 2.6.5 ran the command of the reply line and the message arrived from
+  the right pane. A person approves each tool the first time, as for any server.
 - Mechanics: two new methods of the `harness` family (list the connections; connect or disconnect
   one), used by the apps and by `soyeht harness connect|disconnect|status`. The apps stay thin: the
   engine detects and writes, on the computer that runs the harness. A phone shows the state and asks
@@ -869,9 +890,8 @@ chose a stricter one. In auto mode the classifier still judges what a message as
 entry keeps `$defaults` first, a person or a policy that replaced the built-in environment entries gets
 them back in Soyeht sessions.
 
-A Claude Code typed in a terminal pane gets the same entry when the Soyeht server is configured for it,
-which the connect step (section 4) will do; nothing configures it yet, so a terminal session gets no
-entry.
+A Claude Code that Soyeht starts in a terminal pane has the Soyeht server for its launch (section 4),
+and the same entry in the settings of that launch. One the person types in a shell has neither.
 
 The check that this works with the real Claude Code is pending: the real-harness acceptance, step
 `opencode_messages_claude`, has not been run with this change.

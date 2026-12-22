@@ -87,6 +87,16 @@ fn declaration_with_executable(
     })
 }
 
+/// The program and arguments of the Soyeht server a harness in a terminal pane starts for itself.
+/// They name no pane: the server reads the pane's binding from its environment (ADR 0165), so the
+/// binding is in no argument.
+pub(crate) fn terminal_command(data_directory: &Path) -> Result<(String, [String; 2])> {
+    Ok((
+        path_text(&sibling_executable("soyeht-mcp")?)?,
+        ["--data-dir".into(), path_text(data_directory)?],
+    ))
+}
+
 fn path_text(path: &Path) -> Result<String> {
     path.to_str()
         .map(str::to_owned)

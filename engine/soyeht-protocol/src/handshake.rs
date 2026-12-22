@@ -15,6 +15,10 @@ use serde_json::Value;
 /// inside the pane, send its value as the `binding` of their `hello`.
 pub const PANE_BINDING_ENV: &str = "SOYEHT_PANE_BINDING";
 
+/// The `client` a `soyeht-mcp` names itself by in `hello`. The engine looks for it to know that
+/// the harness of a pane has the Soyeht tools.
+pub const MCP_CLIENT: &str = "soyeht-mcp";
+
 /// What a program in a terminal pane says when the engine refuses its binding: the process the
 /// binding was made for is gone (the pane restarted), or the engine is another profile's.
 pub const PANE_BINDING_NOT_CURRENT: &str = "this pane's binding is not current, or belongs to another Soyeht profile; open a new terminal pane in Soyeht and run it again there";

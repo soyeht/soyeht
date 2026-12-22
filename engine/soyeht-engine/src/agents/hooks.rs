@@ -148,17 +148,19 @@ fn set_hook_event(settings: &mut Value, event: &str, groups: Value) -> Result<()
 /// `harness` is: `soyeht --data-dir DIRECTORY __session-hook HARNESS`. A harness whose hooks take
 /// the command as one string (it has no argument list to give) uses this.
 pub(crate) fn session_hook_line(data_directory: &Path, harness: &str) -> Result<String> {
-    let executable = super::mcp::sibling_executable("soyeht")?;
-    let parts = [
-        path_text(&executable)?,
-        "--data-dir".to_owned(),
-        path_text(data_directory)?,
-        "__session-hook".to_owned(),
-        harness.to_owned(),
-    ];
-    Ok(parts
+    soyeht_line(data_directory, &["__session-hook", harness])
+}
+
+/// `soyeht --data-dir DIRECTORY WORDS` as one text a shell runs. The program is named by its
+/// absolute path: a pane's process has the search path of the supervisor, where nothing puts the
+/// folder of Soyeht's own programs.
+pub(crate) fn soyeht_line(data_directory: &Path, words: &[&str]) -> Result<String> {
+    let executable = path_text(&super::mcp::sibling_executable("soyeht")?)?;
+    let directory = path_text(data_directory)?;
+    Ok([executable.as_str(), "--data-dir", directory.as_str()]
         .iter()
-        .map(|part| quote(part))
+        .chain(words)
+        .map(|word| quote(word))
         .collect::<Vec<_>>()
         .join(" "))
 }
