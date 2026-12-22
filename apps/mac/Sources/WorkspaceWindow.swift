@@ -58,12 +58,13 @@ struct WorkspaceWindow: View {
         let missing = client.missingWorkspaceFolder(in: workspaceId)
       {
         MissingWorkspaceFolderBanner(state: missing) { askToCloseWorkspace(workspaceId) }
+          .coversPanes("missing-folder")
           .padding(.top, DesignTokens.Layout.topBarHeight + MacTheme.Space.x16)
       }
     }
     .overlay(alignment: .bottomTrailing) {
       if crashNotice.isShowing {
-        CrashNoticeView().padding(MacTheme.Space.x18)
+        CrashNoticeView().coversPanes("crash-notice").padding(MacTheme.Space.x18)
       }
     }
     .overlay(alignment: .bottom) {
@@ -71,7 +72,7 @@ struct WorkspaceWindow: View {
       if let request = client.pairRequests.first, !showPairing {
         PairApprovalView(request: request) { client.decidePairing(request, approve: $0) }
           .padding(MacTheme.Space.x20).frame(width: 420)
-          .floatingSurface(.menu)
+          .floatingSurface(.menu).coversPanes("pairing-request")
           .padding(.bottom, 40)
       }
     }
@@ -193,6 +194,7 @@ struct WorkspaceWindow: View {
           appRail
             .frame(width: MacPaneLayoutMetrics.railWidth, height: paneViewport.height)
             .background(placement.railOverlays ? MacTheme.window : Color.clear)  // halo shows
+            .coversPanes("rail", when: placement.railOverlays)
             .offset(x: placement.railLeading - horizontalInset)
             .transition(.move(edge: .leading).combined(with: .opacity))
             .zIndex(30)

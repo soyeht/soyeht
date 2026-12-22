@@ -10,6 +10,7 @@ import Testing
   change(&facts)
   let menu = PaneMenuAvailability()
   menu.report(facts)
+  menu.reportWindow(workingSince: 0)
   return menu
 }
 
@@ -52,11 +53,12 @@ import Testing
 /// rectangle is the whole window's, the left pane included.
 @MainActor private func clickRightPane(
   _ menu: PaneMenuAvailability, at x: CGFloat, shown: Bool = true,
-  visible: CGRect = CGRect(x: -200, y: 0, width: 400, height: 232)
+  visible: CGRect = CGRect(x: -200, y: 0, width: 400, height: 232), time: TimeInterval = 30
 ) -> Bool {
-  menu.clickSelectsPane(
-    at: CGPoint(x: x, y: 100), bounds: CGRect(x: 0, y: 0, width: 200, height: 200),
-    visible: visible, paneShown: shown)
+  let click = PaneClick(
+    point: CGPoint(x: x, y: 100), bounds: CGRect(x: 0, y: 0, width: 200, height: 200),
+    visible: visible, inWindow: CGPoint(x: 200 + x, y: 100), time: time)
+  return menu.clickSelectsPane(click, paneShown: shown)
 }
 
 @MainActor @Test func aClickInsideAPaneSelectsItAndNoOther() {
@@ -82,4 +84,23 @@ import Testing
   for covered in [preferences, palette, slideShow, needsYou, sheet] {
     #expect(!clickRightPane(covered, at: 100))
   }
+}
+
+@MainActor @Test func theClickThatBringsTheWindowForwardSelectsNothing() {
+  let shown = menu()
+  shown.reportWindow(workingSince: nil)
+  #expect(!clickRightPane(shown, at: 100), "the window is not the one worked in")
+  shown.reportWindow(workingSince: 20)
+  #expect(!clickRightPane(shown, at: 100, time: 19.9), "the click that brought it forward")
+  #expect(clickRightPane(shown, at: 100, time: 20.1))
+}
+
+@MainActor @Test func aClickOnWhatFloatsOverAPaneIsNotAClickOnIt() {
+  let shown = menu()
+  shown.reportCover("rail", frame: CGRect(x: 0, y: 0, width: 260, height: 600))
+  #expect(!clickRightPane(shown, at: 30), "under the rail")
+  #expect(clickRightPane(shown, at: 100), "beside it")
+  #expect(shown.isEnabled, "the commands stay")
+  shown.reportCover("rail", frame: .null)
+  #expect(clickRightPane(shown, at: 30))
 }

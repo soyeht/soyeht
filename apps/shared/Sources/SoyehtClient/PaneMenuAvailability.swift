@@ -27,6 +27,28 @@ public struct PaneWindowFacts: Equatable, Sendable {
   }
 }
 
+/// One mouse-down of the window, as a pane's view saw it.
+public struct PaneClick: Sendable {
+  /// Where it fell and what the view covers and shows, in the view's own coordinates.
+  public var point: CGPoint
+  public var bounds: CGRect
+  public var visible: CGRect
+  /// Where it fell in the window, from the top left corner.
+  public var inWindow: CGPoint
+  /// When, in seconds since the system started.
+  public var time: TimeInterval
+
+  public init(
+    point: CGPoint, bounds: CGRect, visible: CGRect, inWindow: CGPoint, time: TimeInterval
+  ) {
+    self.point = point
+    self.bounds = bounds
+    self.visible = visible
+    self.inWindow = inWindow
+    self.time = time
+  }
+}
+
 /// Whether the Mac's pane commands act (ADR 0183), and whether a click selects the pane under it.
 /// Both are facts about the window, which the window reports here. None goes through SwiftUI's
 /// focus system, so what has the keyboard (the code editor, a terminal, a text field) cannot grey
@@ -40,6 +62,9 @@ public final class PaneMenuAvailability {
   private var needsYou = false
   private var sheet = false
   private var minimized = false
+  // Read when a click falls, drawn by no view.
+  @ObservationIgnored private var workingSince: TimeInterval?
+  @ObservationIgnored private var covers: [String: CGRect] = [:]
 
   public init() {}
 
@@ -50,18 +75,19 @@ public final class PaneMenuAvailability {
 
   /// A click inside a pane selects it, so that a command acts on the pane the person is working
   /// in, whatever drew what is under the pointer: a text view, a terminal and a web view keep
-  /// their clicks. Not while something of the window is over the panes: that click is its own.
+  /// their clicks. Not while something of the window is over the pane: that click is its own. Nor
+  /// the click that brought the window forward: a text view refuses it, so the keyboard stays
+  /// where it was.
   ///
-  /// `point`, `bounds` and `visible` are in the pane view's own coordinates. Both rectangles
-  /// count: AppKit's visible rectangle reaches past the view's bounds, over the panes beside it,
-  /// and the bounds reach past what a scrolled layout shows.
-  public func clickSelectsPane(
-    at point: CGPoint, bounds: CGRect, visible: CGRect, paneShown: Bool
-  ) -> Bool {
+  /// Both of the view's rectangles count: AppKit's visible rectangle reaches past the view's
+  /// bounds, over the panes beside it, and the bounds reach past what a scrolled layout shows.
+  public func clickSelectsPane(_ click: PaneClick, paneShown: Bool) -> Bool {
     let overlaid =
       needsYou || sheet || facts?.preferences == true || facts?.editorPalette == true
-      || facts?.slideShow == true
-    return paneShown && !overlaid && bounds.intersection(visible).contains(point)
+      || facts?.slideShow == true || covers.values.contains { $0.contains(click.inWindow) }
+    let working = workingSince.map { click.time >= $0 } == true
+    return paneShown && working && !overlaid
+      && click.bounds.intersection(click.visible).contains(click.point)
   }
 
   public func report(_ facts: PaneWindowFacts) { self.facts = facts }
@@ -73,11 +99,22 @@ public final class PaneMenuAvailability {
 
   public func report(minimized: Bool) { self.minimized = minimized }
 
+  /// Since when the window has been the one the person works in (the application's main window
+  /// while the application is active; a popover over it takes only the key), and nil while it is
+  /// not.
+  public func reportWindow(workingSince: TimeInterval?) { self.workingSince = workingSince }
+
+  /// What is drawn over the pane cards without holding the commands (the rail over a narrow
+  /// window, a floating notice), from the window's top left corner; `.null` once it is gone.
+  public func reportCover(_ name: String, frame: CGRect) { covers[name] = frame }
+
   /// No window shows the panes, so there is nothing for a pane command to act on.
   public func windowClosed() {
     facts = nil
     needsYou = false
     sheet = false
     minimized = false
+    workingSince = nil
+    covers = [:]
   }
 }

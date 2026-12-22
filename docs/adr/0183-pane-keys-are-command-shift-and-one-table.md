@@ -49,7 +49,9 @@ key for a split, the focus or closing a pane at all.
    belongs to the pane it opens from. The menu does not read any of this through SwiftUI's focus
    system, so what has the keyboard cannot grey it. A command acts on the selected pane, so a click
    inside a pane selects it, whatever drew what is under the pointer (a text view, a terminal and a
-   web view keep their clicks), and not when something of the window is over it.
+   web view keep their clicks). It does not when something of the window is over the pane (the list
+   above, the rail over a narrow window, a floating notice), nor when it is the click that brought
+   the window forward: a text view refuses that one, and the keyboard stays where it was.
 5. **The focus is a rule of its own, shared.** Where an arrow moves the focus is
    `contracts/vectors/pane-focus.json`: the nearest pane on that side, the one that shares most of
    the extent on a tie, a diagonal one when none is beside. The Mac and the iPad

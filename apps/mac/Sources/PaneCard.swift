@@ -81,11 +81,8 @@ struct PaneCard: View {
       ])
     }
     .background(
-      PaneClickReader(shown: isVisible) {
-        [menu, client, paneId = pane.paneId] point, bounds, visible, shown in
-        if menu.clickSelectsPane(at: point, bounds: bounds, visible: visible, paneShown: shown) {
-          client.select(paneId)
-        }
+      PaneClickReader(shown: isVisible) { [menu, client, paneId = pane.paneId] click, shown in
+        if menu.clickSelectsPane(click, paneShown: shown) { client.select(paneId) }
       }
     )
     .modifier(
@@ -145,7 +142,7 @@ private struct PaneClickReader: NSViewRepresentable {
   static func dismantleNSView(_ view: ReaderView, coordinator: Void) { view.stop() }
 
   final class ReaderView: NSView {
-    typealias Click = (_ point: CGPoint, _ bounds: CGRect, _ visible: CGRect, _ shown: Bool) -> Void
+    typealias Click = (_ click: PaneClick, _ shown: Bool) -> Void
     var shown = false
     var clicked: Click?
     private var monitor: Any?
@@ -162,8 +159,13 @@ private struct PaneClickReader: NSViewRepresentable {
       monitor = NSEvent.addLocalMonitorForEvents(
         matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
       ) { [weak self] event in
-        if let self, event.window === window {
-          clicked?(convert(event.locationInWindow, from: nil), bounds, visibleRect, shown)
+        if let self, event.window === window, let content = window?.contentView {
+          let location = event.locationInWindow
+          let click = PaneClick(
+            point: convert(location, from: nil), bounds: bounds, visible: visibleRect,
+            inWindow: CGPoint(x: location.x, y: content.bounds.height - location.y),
+            time: event.timestamp)
+          clicked?(click, shown)
         }
         return event
       }

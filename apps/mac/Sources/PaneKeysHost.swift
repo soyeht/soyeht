@@ -57,8 +57,35 @@ struct PaneKeysHost: ViewModifier {
   }
 }
 
+extension View {
+  /// This view floats over the pane cards: a click on it is not one on the pane beneath.
+  func coversPanes(_ name: String, when covering: Bool = true) -> some View {
+    modifier(PaneCover(name: name, covering: covering))
+  }
+}
+
+private struct PaneCover: ViewModifier {
+  let name: String
+  let covering: Bool
+  @Environment(PaneMenuAvailability.self) private var menu
+  @State private var frame = CGRect.null
+
+  func body(content: Content) -> some View {
+    content
+      .onGeometryChange(for: CGRect.self) {
+        $0.frame(in: .global)
+      } action: {
+        frame = $0
+      }
+      .onChange(of: covering ? frame : .null, initial: true) { _, cover in
+        menu.reportCover(name, frame: cover)
+      }
+      .onDisappear { menu.reportCover(name, frame: .null) }
+  }
+}
+
 /// Reports what only AppKit knows of the window: a sheet, an alert or a dialog attached to it,
-/// and whether it is in the Dock.
+/// whether it is in the Dock, and since when it is the one the person works in.
 private struct PaneWindowStateReader: NSViewRepresentable {
   let availability: PaneMenuAvailability
 
@@ -80,16 +107,30 @@ private struct PaneWindowStateReader: NSViewRepresentable {
       super.viewDidMoveToWindow()
       NotificationCenter.default.removeObserver(self)
       guard let window else { return }
-      for (name, action) in [
-        (NSWindow.willBeginSheetNotification, #selector(sheetBegan)),
-        (NSWindow.didEndSheetNotification, #selector(stateChanged)),
-        (NSWindow.didMiniaturizeNotification, #selector(stateChanged)),
-        (NSWindow.didDeminiaturizeNotification, #selector(stateChanged)),
+      let app: NSApplication = NSApp
+      for (name, action, object) in [
+        (NSWindow.willBeginSheetNotification, #selector(sheetBegan), window as AnyObject),
+        (NSWindow.didEndSheetNotification, #selector(stateChanged), window),
+        // Reads the sheet again, so that an end that was missed does not leave the menu held.
+        (NSWindow.didBecomeKeyNotification, #selector(stateChanged), window),
+        (NSWindow.didMiniaturizeNotification, #selector(stateChanged), window),
+        (NSWindow.didDeminiaturizeNotification, #selector(stateChanged), window),
+        (NSWindow.didBecomeMainNotification, #selector(cameForward), window),
+        (NSWindow.didResignMainNotification, #selector(wentBack), window),
+        (NSApplication.didBecomeActiveNotification, #selector(cameForward), app),
+        (NSApplication.didResignActiveNotification, #selector(wentBack), app),
       ] {
-        NotificationCenter.default.addObserver(self, selector: action, name: name, object: window)
+        NotificationCenter.default.addObserver(self, selector: action, name: name, object: object)
       }
+      availability.reportWindow(workingSince: app.isActive && window.isMainWindow ? 0 : nil)
       stateChanged()
     }
+
+    @objc private func cameForward() {
+      availability.reportWindow(workingSince: ProcessInfo.processInfo.systemUptime)
+    }
+
+    @objc private func wentBack() { availability.reportWindow(workingSince: nil) }
 
     /// The window has no attached sheet yet when it says one is about to begin.
     @objc private func sheetBegan() {
