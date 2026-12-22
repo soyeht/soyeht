@@ -145,14 +145,29 @@ fn no_view_collides_at_any_size() {
     );
 }
 
-/// The lines of text a frame paints, as `line_of` reads them.
+/// Drops blanks and the placeholders `line_of` puts in. A space is a sprite on macOS (read as
+/// U+2029) and nothing on Linux, so sentences are compared with every blank removed.
+fn letters(text: &str) -> String {
+    text.chars()
+        .filter(|ch| !ch.is_whitespace() && *ch != '\u{25a1}')
+        .collect()
+}
+
+/// The frame without what is not seen, so that a popover is read without the text of the pane
+/// under it, which would otherwise share its lines.
+fn seen(mut frame: Frame) -> Frame {
+    (frame.marks, frame.glyphs) = std::mem::take(&mut frame.marks)
+        .into_iter()
+        .zip(std::mem::take(&mut frame.glyphs))
+        .filter(|(mark, _)| !rules::hidden(mark, &frame.covers))
+        .unzip();
+    frame
+}
+
+/// The letters of the lines of text a frame shows, as `line_of` reads them.
 fn painted(frame: &Frame) -> Vec<String> {
     let mut lines: Vec<String> = (0..frame.marks.len())
-        .map(|index| {
-            line_of(frame, index)
-                .replace('\u{25a1}', "")
-                .replace('\u{2029}', " ")
-        })
+        .map(|index| letters(&line_of(frame, index)))
         .collect();
     lines.sort();
     lines.dedup();
@@ -167,13 +182,13 @@ fn the_keep_awake_views_are_in_the_frames_the_audit_reads() {
             .into_iter()
             .find(|scene| scene.name == name)
             .unwrap();
-        painted(&scenes::render(&scene, SIZES[0]).unwrap())
+        painted(&seen(scenes::render(&scene, SIZES[0]).unwrap()))
     };
-    let lacks =
-        |lines: &[String], sentence: &str| !lines.iter().any(|line| line.contains(sentence));
+    let lacks = |lines: &[String], sentence: &str| {
+        let sought = letters(sentence);
+        !lines.iter().any(|line| line.contains(&sought))
+    };
     let popover = said("the keep-awake popover paused at the floor");
-    // A line that shares its height with the text of a pane under the popover is read with it,
-    // so only what stands alone on its line is looked for.
     for sentence in [
         text::TITLE,
         text::BATTERY_FLOOR_ONLY,
