@@ -81,6 +81,22 @@ struct State {
     watchers: Arc<Watchers>,
 }
 
+impl State {
+    /// A supervisor over `registry`, with no process running and no engine connected.
+    fn new(directory: PathBuf, registry: Registry) -> Self {
+        Self {
+            directory,
+            supervisor_id: Uuid::new_v4().to_string(),
+            registry,
+            live: BTreeMap::new(),
+            closing: BTreeMap::new(),
+            active: None,
+            inputs: BTreeMap::new(),
+            watchers: Arc::default(),
+        }
+    }
+}
+
 fn error(kind: &str, message: &str) -> Response {
     Response::Error {
         kind: kind.into(),
@@ -123,16 +139,7 @@ pub fn run(directory: &Path) -> Result<()> {
         std::process::exit(0)
     });
     let registry = Registry::load(directory)?;
-    let state = Arc::new(Mutex::new(State {
-        directory: directory.to_owned(),
-        supervisor_id: Uuid::new_v4().to_string(),
-        registry,
-        live: BTreeMap::new(),
-        closing: BTreeMap::new(),
-        active: None,
-        inputs: BTreeMap::new(),
-        watchers: Arc::default(),
-    }));
+    let state = Arc::new(Mutex::new(State::new(directory.to_owned(), registry)));
     println!(
         "{}",
         log::record("ptyd.ready", &[("version", &VERSION.to_string())])
