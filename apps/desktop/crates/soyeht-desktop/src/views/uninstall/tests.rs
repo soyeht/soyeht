@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::theme::ThemeName;
-use gpui::{Modifiers, Render, TestAppContext, VisualTestContext, Window};
+use gpui::{Entity, Modifiers, Render, TestAppContext, VisualTestContext, Window};
 use soyeht_client::uninstall::Way;
 
 /// A view that holds the state and draws the sheet over itself, as the window does.
@@ -44,6 +44,21 @@ fn asked(projects: Option<Projects>) -> Uninstall {
     state
 }
 
+/// The sheet drawn with `projects` to offer and `sessions` running.
+fn drawn(
+    cx: &mut TestAppContext,
+    projects: Option<Projects>,
+    sessions: usize,
+) -> (Entity<Harness>, &mut VisualTestContext) {
+    let (view, cx) = cx.add_window_view(|_, _| Harness {
+        state: asked(projects),
+        sessions,
+        pressed: Vec::new(),
+    });
+    cx.run_until_parked();
+    (view, cx)
+}
+
 fn press(cx: &mut VisualTestContext, control: &'static str) {
     let bounds = cx.debug_bounds(control).expect("the control is drawn");
     cx.simulate_click(bounds.center(), Modifiers::default());
@@ -55,12 +70,7 @@ fn the_sheet_offers_the_project_folders_unticked_and_carries_each_answer(cx: &mu
         path: "/home/a/.local/share/soyeht-next/projects".into(),
         folders: 2,
     };
-    let (view, cx) = cx.add_window_view(|_, _| Harness {
-        state: asked(Some(projects)),
-        sessions: 3,
-        pressed: Vec::new(),
-    });
-    cx.run_until_parked();
+    let (view, cx) = drawn(cx, Some(projects), 3);
     assert!(cx.debug_bounds("uninstall-sessions").is_some());
     assert!(!view.read_with(cx, |harness, _| harness.state.deletes_projects()));
     press(cx, "uninstall-projects");
@@ -83,12 +93,7 @@ fn the_sheet_offers_the_project_folders_unticked_and_carries_each_answer(cx: &mu
 
 #[gpui::test]
 fn a_sheet_with_no_project_folders_offers_no_choice(cx: &mut TestAppContext) {
-    let (_, cx) = cx.add_window_view(|_, _| Harness {
-        state: asked(None),
-        sessions: 0,
-        pressed: Vec::new(),
-    });
-    cx.run_until_parked();
+    let (_, cx) = drawn(cx, None, 0);
     assert!(cx.debug_bounds("uninstall-delete").is_some());
     assert!(cx.debug_bounds("uninstall-projects").is_none());
     assert!(cx.debug_bounds("uninstall-sessions").is_none());
