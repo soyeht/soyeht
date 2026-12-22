@@ -7,7 +7,7 @@ use crate::{
     testing::vector,
 };
 use serde_json::{Value, json};
-use soyeht_protocol::MovePeer;
+use soyeht_protocol::{MovePeer, MoveRefusal};
 use std::{collections::BTreeMap, sync::Arc};
 
 fn describe(outcome: &Outcome) -> Value {
@@ -21,7 +21,11 @@ fn describe(outcome: &Outcome) -> Value {
         }
         Outcome::Refused(refused) => json!({
             "kind": "refused", "side": refused.side,
-            "reasons": refused.findings.iter().map(|finding| json!(finding.reason)).collect::<Vec<_>>(),
+            // A reason this build does not know is the one word `unknown`, in both carriers.
+            "reasons": refused.findings.iter().map(|finding| match finding.reason {
+                MoveRefusal::Unknown => json!("unknown"),
+                ref reason => json!(reason),
+            }).collect::<Vec<_>>(),
         }),
         Outcome::Stopped { cause, try_again } => json!({
             "kind": "stopped", "tryAgain": try_again,

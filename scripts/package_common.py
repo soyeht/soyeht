@@ -31,6 +31,9 @@ PACKAGE = "soyeht"
 HOMEPAGE = "https://github.com/soyeht/soyeht"
 # The programs of `engine/` that a package ships, by cargo package.
 ENGINE_PACKAGES = ("soyeht-engine", "soyeht-ptyd", "soyeht-cli", "soyeht-mcp", "soyeht-service")
+# The extension of the archive for a machine with no screen (`package_linux.py --format server`): a package
+# of a release like the others, and one the update manifest never offers, since it is installed by hand.
+SERVER_EXTENSION = "server.tar.xz"
 # The license documents every package ships: the product's license and notice, and the generated
 # notices of its third-party components (`scripts/third_party_notices.py`, ADR 0149).
 LICENSE_DOCUMENTS = ("LICENSE", "NOTICE", "THIRD-PARTY-NOTICES.txt")
@@ -437,14 +440,15 @@ def release_environment(environment=None, triple=None):
     return result
 
 
-def cargo_build(engine_target, desktop_target, triple=None):
+def cargo_build(engine_target, desktop_target, triple=None, desktop=True):
     """Release programs of both workspaces for the production profile; `--locked`, default
     features. `triple` builds for another target of the same system (Windows builds arm64 and x64
-    on either). The output is on the terminal."""
+    on either); `desktop=False` leaves the window out (the server archive). The output is on the
+    terminal."""
     target = ["--target", triple] if triple else []
     for folder, directory, extra in (
         ("engine", engine_target, [arg for name in ENGINE_PACKAGES for arg in ("-p", name)]),
-        ("apps/desktop", desktop_target, []),
+        *([("apps/desktop", desktop_target, [])] if desktop else []),
     ):
         base = dict(os.environ)
         if directory:

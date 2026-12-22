@@ -1,0 +1,12 @@
+{"role":"user","message":{"content":[{"type":"text","text":"<timestamp>Monday, Dec 1, 2026, 10:00 AM (UTC-3)</timestamp>\n<user_query>\nList the files here.\n</user_query>"}]}}
+{"role":"assistant","message":{"content":[{"type":"text","text":"I will list them."},{"type":"tool_use","name":"Shell","input":{"command":"ls -la","description":"List files"}}]}}
+{"role":"assistant","message":{"content":[{"type":"tool_use","name":"Read","input":{"path":"/work/notes.txt"}},{"type":"tool_use","name":"Glob","input":{"glob_pattern":"*.rs","target_directory":"/work"}}]}}
+{"role":"assistant","message":{"content":[{"type":"text","text":"There are two files."}]}}
+{"type":"turn_ended","status":"success"}
+{"role":"user","message":{"content":[{"type":"text","text":"<manually_attached_skills>\nSkill Name: example\n</manually_attached_skills>\n<user_query>\nFix the title.\n</user_query>"}]}}
+{"role":"assistant","message":{"content":[{"type":"tool_use","name":"StrReplace","input":{"path":"/work/notes.txt","old_string":"a","new_string":"b"}},{"type":"tool_use","name":"Unnamed","input":{}}]}}
+{"type":"turn_ended","status":"aborted"}
+{"role":"user","message":{"content":[{"type":"text","text":"<manually_attached_skills>\nSkill Name: example\n</manually_attached_skills>"},{"type":"image","source":"x"}]}}
+{"role":"assistant","message":{"content":[{"type":"text","text":"   "}]}}
+{"role":"system","message":{"content":[]}}
+{"type":"future_record"}

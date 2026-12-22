@@ -127,13 +127,14 @@ public enum NeedsYouPolicy {
     return clipped(chosen ?? state.label)
   }
 
-  /// The last non-empty line of the newest reply of the agent.
+  /// The last line of the newest reply of the agent that says something, as plain text: a reply is
+  /// Markdown, and the row is a line of it, not its asterisks (`contracts/vectors/plain-line.json`).
   static func lastReplyLine(_ messages: [TranscriptMessage]) -> String? {
     for message in messages.reversed() where message.role == .assistant && message.kind == .message
     {
-      let line = message.text.split(whereSeparator: \.isNewline)
-        .map { $0.trimmingCharacters(in: .whitespaces) }
-        .last { !$0.isEmpty }
+      let line = message.text.split(whereSeparator: \.isNewline).reversed()
+        .map { MarkdownReply.plainLine(String($0)) }
+        .first { !$0.isEmpty }
       if let line { return line }
     }
     return nil

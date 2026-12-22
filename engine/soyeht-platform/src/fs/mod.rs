@@ -416,7 +416,7 @@ pub trait OpenOptionsPrivateExt {
     fn owner_only(&mut self) -> &mut Self;
 
     /// Opens `path`, failing instead of following a symbolic link or junction at its last
-    /// component.
+    /// component. On Unix it also does not wait for the other end of a pipe at that path.
     fn open_no_follow(&self, path: &Path) -> io::Result<File>;
 }
 

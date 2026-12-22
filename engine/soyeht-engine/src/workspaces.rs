@@ -178,7 +178,10 @@ impl Core {
                 self.panes.get_mut(id),
                 "Workspace pane disappeared after its close committed",
             )
-            .map(|closing| closing.stored.closed = true)
+            .map(|closing| {
+                closing.stored.closed = true;
+                closing.stored.pane.sized_by = None;
+            })
             .and_then(|()| self.release_closed_pane(id));
             match released {
                 Ok(process) => processes.push(process),

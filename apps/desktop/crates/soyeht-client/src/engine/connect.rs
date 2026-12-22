@@ -165,6 +165,12 @@ fn serve(
         events
             .send_blocking(Event::Connected(snapshot))
             .map_err(|_| Error::Disconnected)?;
+        // A remote engine says what its machine is called, for the list of machines.
+        if let Some(machine) = session.machine().filter(|_| !target.is_local()) {
+            events
+                .send_blocking(Event::Machine(machine))
+                .map_err(|_| Error::Disconnected)?;
+        }
         session.subscribe_events(since)
     });
     match started {
