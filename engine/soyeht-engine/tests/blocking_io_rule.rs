@@ -282,8 +282,8 @@ const SUPERVISOR_WAITS: &[(&str, usize, &str)] = &[
     ),
     (
         "soyeht-engine/src/input.rs",
-        4,
-        "offloads: pane.input, and pane.view.say, whose one message takes several writes and their confirmations, all in the offload that holds the pane's input turn",
+        5,
+        "offloads: pane.input, and pane.view.say, whose paste, Enter and confirmations are written by two offloads that hold the pane's input turn",
     ),
     (
         "soyeht-engine/src/spawn_retry.rs",
