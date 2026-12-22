@@ -350,6 +350,7 @@
     "newPaneCompactFooterHeight": 64
   },
   "layout": {
+    "raceSheetMinWidth": 360,
     "railWidth": 56,
     "railButtonSize": 36,
     "railDividerWidth": 24,
@@ -567,6 +568,8 @@
     "emptyStateGlyph": 42,
     "inlineGlyph": 12,
     "checkGlyph": 8,
+    "checkBoxGlyph": 14,
+    "checkBoxRadius": 4,
     "disclosureGlyph": 10,
     "statusDot": 7,
     "chipMaxWidth": 180,
