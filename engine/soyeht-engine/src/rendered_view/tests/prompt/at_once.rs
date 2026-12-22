@@ -106,6 +106,20 @@ fn a_question_told_after_input_ended_one_has_no_answers_until_that_call_ran() {
 }
 
 #[test]
+fn the_end_of_the_last_call_told_is_not_enough_beside_one_not_shown_as_drawn() {
+    let (mut rig, hook) = gemini();
+    ask(&mut rig, &hook, "touch\t./probe-else");
+    ask(&mut rig, &hook, "touch ./probe-file");
+    let ran = json!({"harness": GEMINI, "event": "settled",
+        "tool": "run_shell_command", "summary": "touch ./probe-file"});
+    tell_ask(&mut rig, &hook, ran);
+    assert!(offered_once_shown(&mut rig, &hook, "touch ./probe-file").is_empty());
+    tell_ask(&mut rig, &hook, settled(GEMINI));
+    let options = offered_once_shown(&mut rig, &hook, "touch ./probe-file");
+    assert_eq!(options, ["1", "\u{1b}"]);
+}
+
+#[test]
 fn the_end_of_a_call_with_no_line_does_not_end_the_question_held() {
     let (mut rig, hook) = gemini();
     ask(&mut rig, &hook, "touch ./probe-else");
