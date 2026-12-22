@@ -119,7 +119,7 @@ AFTER_MERGE = (
 # the test hooks), and the TCC guard brackets the suites.
 E2E_SET = (
     "engine:build-product", "engine:build-test-engine", "e2e:tcc-snapshot", "e2e:core", "e2e:agents",
-    "e2e:tasks", "e2e:editor", "e2e:web", "e2e:writing", "e2e:tcc-check",
+    "e2e:tasks", "e2e:editor", "e2e:web", "e2e:writing", "e2e:move", "e2e:tcc-check",
 )
 # The unit tests of the gate scripts that only a change to the scripts can break.
 GATE_SCRIPT_UNITS = (
@@ -159,7 +159,7 @@ def engine_cargo_tests() -> list[str]:
     found = []
     for block in re.finditer(r"^step (\w+) \S+ (\S+) (.*(?:\\\n.*)*)", text, re.MULTILINE):
         area, step_id, command = block.groups()
-        runs_tests = re.search(r"cargo test|engine_test_changed|capture_test|run_exact_rust_test", command)
+        runs_tests = re.search(r"cargo test|engine_test_changed|engine_source_rules|capture_test|run_exact_rust_test", command)
         if runs_tests and not command.lstrip().startswith("in_dir apps/desktop") and area in ("engine", "timing"):
             found.append(step_id)
     return found
@@ -257,6 +257,28 @@ class StepListTests(unittest.TestCase):
         self.assertNotRegex(re.search(r"swift_vector_tests\(\) {.*?\n}", commands, re.S)[0], r"swift test")
         for command in (e2e_swift_client.swift_command(e2e_swift_client.TEST_NAMES[0]), gate_vectors.swift_command()):
             self.assertIn("--filter", command)
+
+    def test_the_source_rule_tests_run_before_the_merge_with_the_area_that_holds_the_code_they_read(self):
+        steps = {step_id: (area, tiers) for area, tiers, step_id in gate_steps()}
+        self.assertEqual(steps["engine:source-rules"], ("engine", "both"))
+        self.assertEqual(steps["desktop:source-rules"], ("desktop", "both"))
+        # An engine change runs all three rules (the listeners rule reads the desktop's crates too).
+        self.assertIn("engine:source-rules", listed_steps("fast", EDITOR_CRATE))
+        self.assertIn("engine:source-rules", listed_steps("fast", ENGINE_CORE))
+        # A desktop change can break the rule that reads the desktop's crates, not the engine's.
+        desktop = listed_steps("fast", DESKTOP_ONLY)
+        self.assertIn("desktop:source-rules", desktop)
+        self.assertNotIn("engine:source-rules", desktop)
+        # A change that holds no engine or desktop code builds nothing for them.
+        for step_id in ("engine:source-rules", "desktop:source-rules"):
+            self.assertNotIn(step_id, listed_steps("fast", DOCS_ONLY))
+        # Every test target they run is a file that exists, so a rename cannot leave a step empty.
+        text = (ROOT / "scripts/check_all.sh").read_text()
+        body = re.search(r"engine_source_rules\(\) {\n(.*?)\n}", text, re.S)[1]
+        targets = re.findall(r"--test (\w+)", body)
+        self.assertEqual(len(targets), 3, body)
+        for target in targets:
+            self.assertTrue(list((ROOT / "engine").glob(f"*/tests/{target}.rs")), target)
 
     def test_the_end_to_end_set_runs_in_both_tiers(self):
         steps = {step_id: (area, tiers) for area, tiers, step_id in gate_steps()}

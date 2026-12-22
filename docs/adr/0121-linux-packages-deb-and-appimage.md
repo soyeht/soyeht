@@ -177,6 +177,13 @@ the same bytes for the same commit).
   wants an administrator for lingering, the installer prints the contract's one command
   (`machineLingerCommand`) and goes on, since the engine runs without it until the last logout.
   It never uses `sudo`. A second run replaces the programs through a rename, as `AppRun` does.
+- **A way out (amendment 2026-12-21).** The installer keeps `uninstall.sh`
+  (`scripts/server_uninstall.sh`) beside the programs: the owner asked that an uninstall leave
+  nothing, and the guide's two commands left the lingering the installer had turned on. The script
+  runs `soyeht uninstall` (with `--delete-data` when asked), removes the programs, the link and the
+  folders the installer made (once empty), and turns lingering off only when the installer's marker
+  says it was the installer that turned it on. The marker is the install folder's while lingering
+  and the login services are the account's, which the guide says.
 - **A release package that is never an update.** The archive is a required package of a release
   (`release_checks.REQUIRED`), checksummed and uploaded like the others, with its own size ceiling in
   `scripts/package_sizes.json`; the update manifest skips it (`package_files`), since a window updates
