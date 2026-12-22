@@ -2,6 +2,9 @@
 //! its terminal. A console program can read its input in four ways, and each is a test here. The
 //! program is this test binary itself, started again on a pseudo console to run
 //! `reads_the_console`, which writes what it read to a file.
+//!
+//! No step of the merge gate runs these tests: they exist only on Windows, and only
+//! `scripts/check_engine_windows.ps1`, on a Windows machine, does.
 #![cfg(windows)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -21,11 +24,12 @@ use support::*;
 
 /// Files of the reading program's own folder: how it is to read (the supervisor passes only the
 /// environment it knows, so the way cannot be a variable), and what it got.
-const READING: &str = "reading.txt";
-const RESULT: &str = "read.txt";
+const READING: &str = "soyeht-console-input-way.txt";
+const RESULT: &str = "soyeht-console-input-read.txt";
 /// The last character of every text, which ends the read.
 const END: char = '~';
 const UTF8: u32 = 65001;
+const EMOJI: char = '😀';
 /// Two bytes, three bytes, a combining mark and a character outside the BMP (a surrogate pair).
 const TEXT: &str = "a→·çãé e\u{301} 😀 z~";
 const PASTE: &str = "\x1b[200~→ novo · ação 😀\x1b[201~~";
@@ -55,7 +59,7 @@ fn typed(records: &[INPUT_RECORD]) -> Vec<u16> {
 
 fn read_records(input: HANDLE) -> String {
     let mut units: Vec<u16> = Vec::new();
-    while !units.contains(&(END as u16)) || units.len() < 2 {
+    while !units.contains(&(END as u16)) {
         // SAFETY: the record is plain data and zero is a valid value for every field.
         let mut records: [INPUT_RECORD; 64] = unsafe { std::mem::zeroed() };
         let mut count = 0;
@@ -133,14 +137,14 @@ fn reads_the_console() {
     eprintln!("input code page {}", unsafe { GetConsoleCP() });
     // SAFETY: the handle is the console's.
     assert_ne!(unsafe { SetConsoleMode(input, mode) }, 0);
-    if reading == "utf8-bytes" {
+    if reading == BYTES {
         // SAFETY: a plain number.
         assert_ne!(unsafe { SetConsoleCP(UTF8) }, 0);
     }
     println!("READY");
     let read = match reading.as_str() {
         "records" | "terminal-records" => read_records(input).into_bytes(),
-        "utf8-bytes" => read_bytes(input),
+        BYTES => read_bytes(input),
         "wide" => read_wide(input).into_bytes(),
         other => panic!("unknown reading {other}"),
     };
@@ -180,42 +184,47 @@ fn reads(reading: &str, writes: &[&[u8]]) -> Vec<u8> {
     read
 }
 
-/// The ways that get every character. Bytes are not one of them: the console itself converts one
-/// UTF-16 unit at a time there, so each half of a surrogate pair becomes U+FFFD.
+/// The ways that get every character.
 const WHOLE: [&str; 3] = ["records", "terminal-records", "wide"];
+/// The way that may lose the character outside the BMP: the console itself converts one UTF-16 unit
+/// at a time there, so each half of the surrogate pair becomes U+FFFD.
+const BYTES: &str = "utf8-bytes";
 
-/// `text` without the character outside the BMP, for a program that reads bytes.
-fn in_the_bmp(text: &str) -> String {
-    text.replace('😀', "")
-}
-
-fn assert_reads(reading: &str, text: &str) {
-    let read = reads(reading, &[text.as_bytes()]);
-    assert_eq!(String::from_utf8_lossy(&read), text, "{reading}");
+/// Sends `writes`, one input each, to a program that reads in the way `reading`, and checks that it
+/// gets the text they make. For a program that reads bytes, two replacement characters in place of
+/// the emoji are right too, and nothing else is: the rest of the text must be untouched.
+fn assert_reads(reading: &str, writes: &[&[u8]]) {
+    let text = String::from_utf8(writes.concat()).unwrap();
+    let read = reads(reading, writes);
+    let replaced = text.replace(EMOJI, "\u{FFFD}\u{FFFD}");
+    assert!(
+        read == text.as_bytes() || (reading == BYTES && read == replaced.as_bytes()),
+        "{reading}: read {:?} ({read:02x?}), sent {text:?}",
+        String::from_utf8_lossy(&read)
+    );
 }
 
 #[test]
 fn every_way_of_reading_the_console_gets_the_typed_text() {
-    for reading in WHOLE {
-        assert_reads(reading, TEXT);
+    for reading in WHOLE.into_iter().chain([BYTES]) {
+        assert_reads(reading, &[TEXT.as_bytes()]);
     }
-    assert_reads("utf8-bytes", &in_the_bmp(TEXT));
 }
 
 #[test]
 fn a_framed_paste_keeps_its_markers_and_its_text() {
-    assert_reads("wide", PASTE);
-    assert_reads("utf8-bytes", &in_the_bmp(PASTE));
+    for reading in ["wide", BYTES] {
+        assert_reads(reading, &[PASTE.as_bytes()]);
+    }
 }
 
 #[test]
 fn a_character_split_between_two_inputs_arrives_whole() {
     let bytes = TEXT.as_bytes();
     // Inside `→`, whose three bytes start at 1, and inside the four bytes of the emoji.
-    let emoji = TEXT.find('😀').unwrap();
+    let emoji = TEXT.find(EMOJI).unwrap();
     let writes = [&bytes[..2], &bytes[2..emoji + 1], &bytes[emoji + 1..]];
-    for reading in WHOLE {
-        let read = reads(reading, &writes);
-        assert_eq!(String::from_utf8_lossy(&read), TEXT, "{reading}");
+    for reading in WHOLE.into_iter().chain([BYTES]) {
+        assert_reads(reading, &writes);
     }
 }

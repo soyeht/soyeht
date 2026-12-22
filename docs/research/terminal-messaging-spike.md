@@ -249,8 +249,8 @@ start pid=9088 ppid=9336 binding=probe-123 console=True chain=python.exe <- clau
 
 The Claude test also shows that on this build Claude starts its MCP servers when the interface says "Not logged in".
 
-**Correction, 2026-12-22: the mojibake was not reproduced, and nothing had to be fixed.** The case was run
-again through the real engine and supervisor (`pane.input`), on Windows 11 26H2 (build 26300.10251, ARM64),
+Correction, 2026-12-22: the mojibake was not reproduced on build 26300 (ARM64); no fix was made. The case was run
+again through the real engine and supervisor (`pane.input`), on Windows 11 build 26300.10251 (ARM64),
 with the same harness version (2.1.296), a scratch profile and a stand-in model server on loopback:
 
 | Case | Result |
