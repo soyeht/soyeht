@@ -42,14 +42,16 @@ impl FrameDenseRun {
     /// The frames the host alone made this run lose: a wait for a processor for both threads, and
     /// for the disk for the writer. A thread that sleeps or waits for a lock is the product's fault
     /// and is not in here. The time inside the store's file operations always counts as the host's;
-    /// what bounds it is the writer's processor budget and its count of flushes.
+    /// what bounds it is the writer's processor budget and its count of flushes. The processor time
+    /// of the projection counts up to the budget in each frame: the budget itself holds only the mean,
+    /// which one frame of 250 ms stays under.
     fn loss_to_the_host(&self) -> HostLoss {
         HostWaits {
             submitted: self.submitted.clone(),
             projection: self
                 .projection
                 .iter()
-                .map(|lap| lap.queued + lap.processor)
+                .map(|lap| lap.queued + lap.processor.min(PROCESSOR_BUDGET))
                 .collect(),
             writer: self
                 .writer
@@ -253,4 +255,16 @@ fn a_broken_capture_fails_on_a_loaded_host_too() {
         ..slow_disk_run()
     };
     assert!(broken(&behind).contains("the projection fell behind"));
+    // One frame that took 250 ms of processor time, on a quiet host. The mean stays under the budget.
+    let mut stalled = FrameDenseRun {
+        peak_outstanding: 34,
+        observations: 372,
+        gaps: 1,
+        dropped_bytes: 28 * 19,
+        coverage_basis_points: 9_300,
+        projection: vec![lap(130, 0, 0); 372],
+        ..quiet_run()
+    };
+    stalled.projection[100].processor = Duration::from_millis(250);
+    assert!(broken(&stalled).contains("the projection fell behind"));
 }

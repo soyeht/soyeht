@@ -332,8 +332,9 @@ unoptimized build on that host is 0.3 to 0.54 ms of processor time to project a 
   counted by replaying the two bounded queues with the waits the run measured: the time a thread
   was ready to run without a processor (which only Linux reports, so the fixture is strict
   elsewhere) and the time of the writer inside its file operations. The replay also has the
-  processor time of the projection, within its budget, because a submitting thread that wakes up
-  late sends a burst that a healthy projection cannot take at once. The raw queue is also judged by
+  processor time of the projection, at most the budget in each frame, because a submitting thread
+  that wakes up late sends a burst that a healthy projection cannot take at once. One slow frame is
+  not excused, though the mean over the run would hide it. The raw queue is also judged by
   itself, so a slow disk does not hide a slow projection. A host that makes nothing wait excuses
   nothing, and a capture thread that sleeps or waits for a lock is not in the replay, so its losses
   still fail. The time inside the file operations counts as the host's on every system, whatever

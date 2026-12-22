@@ -1,13 +1,13 @@
 //! The frames a host alone makes the capture lose: its two queues replayed with nothing but the
-//! waits the host imposed on a run and the processor time of the projection, which has a budget of
-//! its own. A capture thread that sleeps or waits for a lock is not in the replay, so what it loses
+//! waits the host imposed on a run and the processor time of the projection, at most its budget in
+//! each frame. A capture thread that sleeps or waits for a lock is not in the replay, so what it loses
 //! stays above the prediction.
 
 use super::*;
 use crate::pane_observations::{OBSERVATION_QUEUE_CAPACITY, OBSERVATION_WRITE_BATCH};
 
-/// The replay counts almost none of the product's own time, so a real queue fills a little before
-/// the replayed one: the replay takes a queue as full one batch early.
+/// Of the product's own time the replay counts at most the budget per frame, so a real queue fills a
+/// little before the replayed one: the replay takes a queue as full one batch early.
 const RAW_QUEUE: usize = PROJECTION_QUEUE_CAPACITY - OBSERVATION_WRITE_BATCH;
 const ROW_QUEUE: usize = OBSERVATION_QUEUE_CAPACITY - OBSERVATION_WRITE_BATCH;
 
