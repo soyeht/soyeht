@@ -28,7 +28,7 @@ fn shown(result: Result<CommandOutput>) -> Shown {
     match result {
         Ok(output) if output.success => Shown::Yes,
         Err(Error::Process(soyeht_process::Error::TimedOut { .. })) => Shown::Unanswered,
-        // A tool this session does not have, or one that failed: both mean "not by this one".
+        // ignored: whatever went wrong, this tool did not show the message and another may.
         Ok(_) | Err(_) => Shown::No,
     }
 }
