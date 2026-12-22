@@ -21,11 +21,8 @@ const SUBTITLE: &str =
     "A computer you reach with SSH. Soyeht runs there, and this window shows it beside this one.";
 
 /// The sheet over the whole window while a machine is being added.
-pub(super) fn machine_sheet(
-    palette: &'static Palette,
-    wb: &Workbench,
-    cx: &mut Context<Workbench>,
-) -> Option<AnyElement> {
+pub(super) fn machine_sheet(wb: &Workbench, cx: &mut Context<Workbench>) -> Option<AnyElement> {
+    let palette = wb.theme.palette();
     let adding = wb.machines.adding()?;
     let extent = sheet_extent((wb.window.width, wb.window.height));
     let close = close_button("machine-add-close", palette)

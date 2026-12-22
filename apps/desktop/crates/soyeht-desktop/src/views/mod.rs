@@ -178,7 +178,7 @@ impl Render for Workbench {
             .children(self.trust_prompt_sheet(cx, palette))
             .children(move_sheet::move_sheet(self, cx, palette))
             .children(pairing::pairing_sheet(self, cx, palette))
-            .children(machine_sheet::machine_sheet(palette, self, cx))
+            .children(machine_sheet::machine_sheet(self, cx))
             .children(avatar_settings::sheet(self, palette, cx))
             .children(resize_handles::handles(window))
             .child(crate::workbench::input_surface(&self.focus, cx));

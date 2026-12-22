@@ -110,7 +110,7 @@ fn machine_rows(
                 open,
             ));
         }
-        rows.extend(machine_notes(window, &row, cx, palette));
+        rows.extend(machine_notes(&row, window, cx));
     }
     rows.push(add_row(cx, palette));
     rows
@@ -158,12 +158,8 @@ fn workspaces_of(window: &Workbench, row: &Row<'_>) -> Vec<(String, String)> {
 }
 
 /// What the person is told of a machine that is not usable, and what they can do about it.
-fn machine_notes(
-    window: &Workbench,
-    row: &Row<'_>,
-    cx: &mut Context<Workbench>,
-    palette: &Palette,
-) -> Vec<AnyElement> {
+fn machine_notes(row: &Row<'_>, wb: &Workbench, cx: &mut Context<Workbench>) -> Vec<AnyElement> {
+    let palette = wb.theme.palette();
     let mut notes = Vec::new();
     if let Some(words) = row.presence.words() {
         notes.push(menus::note(palette, words).into_any_element());
@@ -195,7 +191,7 @@ fn machine_notes(
         let remove = move |this: &mut Workbench, cx: &mut Context<Workbench>| {
             machines::form::remove(this, &machine, cx)
         };
-        let text = if window.menus.is_armed(row.id.as_str()) {
+        let text = if wb.menus.is_armed(row.id.as_str()) {
             "Press again to remove"
         } else {
             "Remove this machine"

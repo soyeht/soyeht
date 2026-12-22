@@ -215,7 +215,6 @@ fn entry_row(
         }
     };
     row()
-        .debug_selector(|| kind.to_owned())
         .gap(px(space::X12))
         .px(px(space::X12))
         .py(px(space::X10))
@@ -232,6 +231,7 @@ fn entry_row(
                 .child(status.0),
         )
         .children(button)
+        .debug_selector(|| kind.to_owned())
         .into_any_element()
 }
 
