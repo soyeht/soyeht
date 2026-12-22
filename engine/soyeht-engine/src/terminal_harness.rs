@@ -105,6 +105,10 @@ pub(crate) struct TerminalHarnessSession {
     /// can neither be given an id nor run a hook (contract 28). Empty for the others.
     #[serde(default)]
     log: String,
+    /// The launch gave the harness the hooks of its question dialog and of its turns (contract 28,
+    /// section 7). False for a session stored before this was kept: nothing is typed unknown.
+    #[serde(default)]
+    pub(crate) question_hooks: bool,
 }
 
 impl TerminalHarnessSession {
@@ -179,6 +183,7 @@ impl TerminalHarnessSession {
                 hook_binding,
                 session_id: started.session_id,
                 log: started.log,
+                question_hooks: started.question_hooks,
             },
             launch.name,
         ))
@@ -204,6 +209,7 @@ impl TerminalHarnessSession {
             hook_binding: Binding::generate().unwrap(),
             session_id: session_id.into(),
             log: String::new(),
+            question_hooks: true,
         }
     }
 

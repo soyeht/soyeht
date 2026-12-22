@@ -47,6 +47,9 @@ pub(super) struct Start {
     pub(super) session_id: String,
     /// The log the harness writes and the engine reads its conversation from.
     pub(super) log: String,
+    /// It has the hooks that say its question dialog is shown and is over, and its turns. That it
+    /// has them is not that it runs them: a harness may ask its person to trust them first.
+    pub(super) question_hooks: bool,
 }
 
 /// The arguments and environment that make `harness` tell its session, for the pane whose process
@@ -85,6 +88,7 @@ fn claude(data_directory: &Path, hook_binding: &Binding) -> Result<Start> {
             session_id.clone(),
         ],
         session_id,
+        question_hooks: true,
         ..Start::default()
     })
 }
@@ -118,6 +122,7 @@ fn codex(data_directory: &Path) -> Result<Start> {
         .collect();
     Ok(Start {
         args,
+        question_hooks: true,
         ..Start::default()
     })
 }
@@ -336,6 +341,27 @@ mod tests {
         }
         assert!(start.session_id.is_empty());
         assert!(!directory.join(HOOK_FILES).exists());
+    }
+
+    #[test]
+    fn a_launch_says_it_gave_question_hooks_when_it_names_their_events() {
+        let directory = folder();
+        for harness in [
+            CLAUDE_HARNESS_ID,
+            CODEX,
+            GEMINI,
+            CURSOR,
+            OPENCODE,
+            ANTIGRAVITY,
+        ] {
+            let start = started(harness, &directory);
+            let given = start.args.concat();
+            assert_eq!(
+                start.question_hooks,
+                given.contains("PermissionRequest") && given.contains("UserPromptSubmit"),
+                "{harness}"
+            );
+        }
     }
 
     #[test]

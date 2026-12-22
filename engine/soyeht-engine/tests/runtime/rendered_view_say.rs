@@ -88,6 +88,13 @@ impl Harness {
         ));
     }
 
+    /// What the person types at the computer.
+    fn key(&mut self, typed: &str) {
+        let input = json!({"paneId": self.pane, "bytes": STANDARD.encode(typed),
+            "idempotencyKey": uuid::Uuid::new_v4()});
+        self.client.call("pane.input", input);
+    }
+
     fn page(&mut self) -> Value {
         self.client
             .call("pane.view.read", json!({"paneId": self.pane}))
@@ -206,21 +213,26 @@ fn a_draft_typed_at_the_computer_is_never_sent_with_a_message() {
     let mut harness = Harness::start();
     harness.session_starts();
     harness.prompt_sent();
-    let draft = json!({"paneId": harness.pane, "bytes": STANDARD.encode("half a thought"),
-        "idempotencyKey": "draft"});
-    harness.client.call("pane.input", draft);
+    harness.key("half a thought");
     harness.turn_ends();
     let page = harness.page();
     assert_eq!(page["idle"], false, "{page}");
     assert_eq!(kind(&harness.say(&page, "yes", "m-1")), "harness_busy");
     harness.wait_for_typed("half a thought");
-    // The person sends it, and the turn of that prompt ends.
+    // The person sends it and types on before the harness says so: that is a draft too.
+    harness.key("\r");
+    harness.key("and");
     harness.prompt_sent();
     harness.turn_ends();
     let page = harness.page();
-    let sent = harness.say(&page, "yes", "m-2");
+    assert_eq!(kind(&harness.say(&page, "yes", "m-2")), "harness_busy");
+    harness.key("\r");
+    harness.prompt_sent();
+    harness.turn_ends();
+    let page = harness.page();
+    let sent = harness.say(&page, "yes", "m-3");
     assert_eq!(sent["result"]["complete"], true, "{sent}");
-    harness.wait_for_typed(&("half a thought".to_owned() + &entered("yes")));
+    harness.wait_for_typed(&("half a thought\rand\r".to_owned() + &entered("yes")));
 }
 
 #[test]

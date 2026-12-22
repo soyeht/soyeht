@@ -13,7 +13,11 @@
 //!
 //! What a person typed and did not send stays in the input line, and a message typed after it
 //! would be sent with it. So a message also waits while the line may hold such a draft: from any
-//! input, which no turn's end takes back, until the harness says a prompt was sent.
+//! input, which no turn's end takes back, until the harness says a prompt was sent, and past that
+//! when something was typed after the last Enter.
+//!
+//! A harness whose hooks say none of this is typed into only when a look at its screen found its
+//! empty prompt ([`Witness`]).
 
 use crate::errors::{self, Result};
 use crate::pane_binding::require_current;
@@ -24,6 +28,7 @@ use soyeht_protocol::{
     client_policy::{RENDERED_INPUT_SUBMIT, TERMINAL_INPUT_CHUNK_BYTES},
     method, rendered_input,
 };
+use soyeht_transcript::Harness;
 
 /// What the engine was told of the screen of the harness a pane's process runs. It is kept in
 /// memory: after the engine restarts, nothing is known until a hook speaks again.
@@ -37,6 +42,8 @@ pub(super) struct Screen {
     /// The input line may hold text that was typed and not sent. No key is read for it: any input
     /// may have left some, and so may what was typed before the first word of the harness.
     drafted: bool,
+    /// Something was typed after the last Enter, so no prompt sent before now took it.
+    unsent: bool,
     /// Counts what was told and typed, so a message half typed knows whether anything was.
     changes: u64,
 }
@@ -46,6 +53,41 @@ impl Screen {
     fn takes_message(&self) -> bool {
         self.idle && !self.drafted
     }
+}
+
+/// What an input may have left in the input line.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Left {
+    /// Nothing: it answered a question.
+    Nothing,
+    /// A prompt on its way: its last key was an Enter.
+    Sent,
+    /// Text that no Enter followed.
+    Text,
+}
+
+/// The moment a pane's screen was read, as far as the engine is told of what changes it.
+#[derive(PartialEq, Eq)]
+pub(crate) struct Look {
+    terminal: TerminalInstance,
+    changes: u64,
+}
+
+/// What a look at the screen says of the harness's input prompt.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the matchers of the harnesses' prompts will say it"
+    )
+)]
+pub(crate) enum Witness {
+    /// Nothing is known of how this harness, in this release, draws its empty prompt.
+    NoMatcher,
+    /// Its empty prompt was shown at this moment, with no sign of a turn at work.
+    EmptyPrompt(Look),
+    /// The screen showed something else, or could not be read.
+    NotShown,
 }
 
 /// What a hook of a turn says of it.
@@ -74,6 +116,7 @@ fn change(core: &mut Core, terminal: &TerminalInstance, told: impl FnOnce(&mut S
         started: false,
         idle: false,
         drafted: true,
+        unsent: false,
         changes: 0,
     };
     let screen = core
@@ -102,6 +145,7 @@ pub(super) fn session_told(core: &mut Core, terminal: &TerminalInstance, ready: 
         screen.started |= ready;
         screen.idle = ready;
         screen.drafted &= !ready;
+        screen.unsent &= !ready;
     });
 }
 
@@ -118,19 +162,37 @@ pub(super) fn settled(core: &mut Core, terminal: &TerminalInstance, step: Step) 
     change(core, terminal, |screen| {
         screen.started = true;
         screen.idle = step == Step::Ended;
-        screen.drafted &= step != Step::Sent;
+        screen.drafted &= step != Step::Sent || screen.unsent;
     });
 }
 
 /// Somebody typed into the pane: a draft, a menu or a prompt on its way may be on the screen now.
-/// What went `to_dialog`, the answer of a question, left nothing in the input line.
-pub(super) fn typed(core: &mut Core, pane_id: &str, to_dialog: bool) {
-    if let Some(terminal) = current(core, pane_id).map(|screen| screen.terminal.clone()) {
+pub(super) fn typed(core: &mut Core, pane_id: &str, left: Left) {
+    if let Some(terminal) = watched(core, pane_id) {
         change(core, &terminal, |screen| {
             screen.idle = false;
-            screen.drafted |= !to_dialog;
+            if left != Left::Nothing {
+                screen.drafted = true;
+                screen.unsent = left == Left::Text;
+            }
         });
     }
+}
+
+/// The process of the pane whose screen is followed: one a harness spoke of, or one Soyeht
+/// started a harness as.
+fn watched(core: &Core, pane_id: &str) -> Option<TerminalInstance> {
+    current(core, pane_id)
+        .map(|screen| screen.terminal.clone())
+        .or_else(|| own_harness(core, pane_id).map(|(terminal, _)| terminal))
+}
+
+/// This moment of the pane, for a look at its screen that starts now.
+pub(crate) fn look(core: &Core, pane_id: &str) -> Option<Look> {
+    Some(Look {
+        terminal: watched(core, pane_id)?,
+        changes: current(core, pane_id).map_or(0, |screen| screen.changes),
+    })
 }
 
 /// Lets go of what was known of the processes that are gone.
@@ -147,24 +209,30 @@ pub(super) fn forget_stale(core: &mut Core) {
     }
 }
 
-/// Whether the engine is told of the dialogs of the harness `pane_id` runs: Soyeht started it in
-/// the pane, so with its hooks, and the engine knows its dialog. A harness a person started and
-/// wired by hand may tell its session and no dialog.
-fn reports_questions(core: &Core, pane_id: &str) -> bool {
-    let Some(session) = core.terminal_harnesses.get(pane_id) else {
-        return false;
-    };
+/// The harness Soyeht started as the process the pane still runs, and that process.
+fn own_harness(core: &Core, pane_id: &str) -> Option<(TerminalInstance, &'static Harness)> {
+    let session = core.terminal_harnesses.get(pane_id)?;
     let started = TerminalInstance {
         pane_id: pane_id.to_owned(),
         instance_key: session.spawn.instance_key.clone(),
         generation: session.spawn.generation,
     };
     let id = super::harness_of(core, pane_id);
-    require_current(&core.panes, &started).is_ok()
-        && id == session.harness.id()
-        && id
-            .and_then(soyeht_transcript::harness)
-            .is_some_and(|harness| !harness.dialog.tools.is_empty())
+    if require_current(&core.panes, &started).is_err() || id != session.harness.id() {
+        return None;
+    }
+    Some((started, soyeht_transcript::harness(id?)?))
+}
+
+/// Whether the engine is told of the dialogs of the harness `pane_id` runs: Soyeht started it in
+/// the pane, its launch gave it the hooks of its dialog, and the engine knows that dialog. A
+/// harness a person started and wired by hand may tell its session and no dialog.
+fn reports_questions(core: &Core, pane_id: &str) -> bool {
+    let sessions = &core.terminal_harnesses;
+    own_harness(core, pane_id).is_some_and(|(_, harness)| !harness.dialog.tools.is_empty())
+        && sessions
+            .get(pane_id)
+            .is_some_and(|session| session.question_hooks)
 }
 
 /// What a page says a client may send through `pane.view.say`: whether the dialogs are reported,
@@ -178,19 +246,30 @@ pub(super) fn gates(core: &Core, pane_id: &str) -> (bool, bool, bool) {
     )
 }
 
-/// Why no message may be typed into the harness of `pane_id` now, whoever it is from, apart from
-/// the harness's being busy.
+/// Whether a message may be typed into the harness of `pane_id`, whoever it is from and however
+/// the engine knows that it waits: Soyeht started it, it runs, its prompt takes a paste and it
+/// waits on no question.
 fn typeable(core: &Core, pane_id: &str) -> Result<()> {
     let pane = super::terminal_pane(core, pane_id)?;
     if pane.state == PaneState::Dead {
         return Err(errors::stale_reference("The process of the pane has ended"));
     }
-    let pastes = super::harness_of(core, pane_id)
-        .and_then(soyeht_transcript::harness)
-        .is_some_and(|harness| harness.prompt.bracketed_paste);
-    if !reports_questions(core, pane_id) || !pastes {
+    if !own_harness(core, pane_id).is_some_and(|(_, harness)| harness.prompt.bracketed_paste) {
         return Err(errors::terminal_only(
-            "The engine does not know the screens of this harness",
+            "The engine does not type into this harness",
+        ));
+    }
+    if super::prompt::is_held(core, pane_id) {
+        return Err(errors::stale_reference("The harness waits on a question"));
+    }
+    Ok(())
+}
+
+/// Whether the harness's hooks tell the engine what its screen shows, and have done so.
+fn told_by_hooks(core: &Core, pane_id: &str) -> Result<()> {
+    if !reports_questions(core, pane_id) {
+        return Err(errors::terminal_only(
+            "The engine is not told of the questions of this harness",
         ));
     }
     if !current(core, pane_id).is_some_and(|screen| screen.started) {
@@ -198,10 +277,34 @@ fn typeable(core: &Core, pane_id: &str) -> Result<()> {
             "The harness is not known to be past its start",
         ));
     }
-    if super::prompt::is_held(core, pane_id) {
-        return Err(errors::stale_reference("The harness waits on a question"));
-    }
     Ok(())
+}
+
+/// Takes in what a look at the screen says. It is the only place that does: an empty prompt says
+/// everything the hooks could, unless something was told or typed since the look, and a harness
+/// with no matcher is known by its hooks alone.
+fn witnessed(core: &mut Core, pane_id: &str, witness: Witness) -> Result<()> {
+    match witness {
+        Witness::NoMatcher => told_by_hooks(core, pane_id),
+        Witness::EmptyPrompt(seen) if look(core, pane_id).as_ref() == Some(&seen) => {
+            change(core, &seen.terminal, empty_prompt);
+            Ok(())
+        }
+        Witness::EmptyPrompt(_) => Err(errors::harness_busy(
+            "Something reached the harness since its screen was read",
+        )),
+        Witness::NotShown => Err(errors::harness_busy(
+            "The screen does not show an empty prompt",
+        )),
+    }
+}
+
+/// The harness waits at its prompt with nothing in its input line.
+fn empty_prompt(screen: &mut Screen) {
+    screen.started = true;
+    screen.idle = true;
+    screen.drafted = false;
+    screen.unsent = false;
 }
 
 /// Whether the view is still the one the person read before saying `said`.
@@ -250,16 +353,18 @@ pub(crate) fn say(core: &mut Core, connection: &str, params: &Value) -> Result<O
         key: said.idempotency_key.clone(),
         fingerprint: crate::auth::call_fingerprint(method::PANE_VIEW_SAY, params),
     };
-    type_checked(core, Typist::Client(connection), message, move |core| {
+    let check = move |core: &Core| {
         typeable(core, &said.pane_id)?;
+        told_by_hooks(core, &said.pane_id)?;
         unchanged(core, &said)
-    })
+    };
+    type_checked(core, Typist::Client(connection), message, |_| Ok(()), check)
 }
 
 /// Types the message `text` of an agent into the harness of the terminal pane `pane_id`, once for
 /// its `key`: nobody looked at a view of the pane, so what stands in for the cursor of
-/// `pane.view.say` is that the harness was last seen in front in its terminal. It answers and
-/// refuses as `pane.view.say` does.
+/// `pane.view.say` is that the harness was last seen in front in its terminal. `witness` is what
+/// the caller's look at the screen said. It answers and refuses as `pane.view.say` does.
 #[cfg_attr(
     not(test),
     expect(
@@ -272,6 +377,7 @@ pub(crate) fn type_message(
     pane_id: &str,
     text: &str,
     key: &str,
+    witness: Witness,
 ) -> Result<Outcome> {
     let message = Typed {
         pane_id: pane_id.to_owned(),
@@ -279,11 +385,13 @@ pub(crate) fn type_message(
         key: key.to_owned(),
         fingerprint: crate::auth::call_fingerprint("type_message", &json!([pane_id, text])),
     };
-    let pane_id = pane_id.to_owned();
-    type_checked(core, Typist::Engine, message, move |core| {
-        typeable(core, &pane_id)?;
-        in_foreground(core, &pane_id)
-    })
+    let checked = pane_id.to_owned();
+    let check = move |core: &Core| {
+        typeable(core, &checked)?;
+        in_foreground(core, &checked)
+    };
+    let waits = |core: &mut Core| witnessed(core, pane_id, witness);
+    type_checked(core, Typist::Engine, message, waits, check)
 }
 
 /// A message to type, with the key it is typed once for.
@@ -294,12 +402,14 @@ struct Typed {
     fingerprint: String,
 }
 
-/// Types `message` while `check` passes and the harness waits at an empty prompt: its paste, and
-/// then, when `check` passes again and nothing reached the harness meanwhile, its Enter.
+/// Types `message` while `check` passes and the harness waits at an empty prompt, which `waits`
+/// may find out first: its paste, and then, when `check` passes again and nothing reached the
+/// harness meanwhile, its Enter.
 fn type_checked(
     core: &mut Core,
     typist: Typist,
     message: Typed,
+    waits: impl FnOnce(&mut Core) -> Result<()>,
     check: impl Fn(&Core) -> Result<()> + Send + 'static,
 ) -> Result<Outcome> {
     let Typed {
@@ -312,6 +422,7 @@ fn type_checked(
         return Ok(Outcome::Reply(told));
     }
     check(core)?;
+    waits(core)?;
     if !current(core, &pane_id).is_some_and(Screen::takes_message) {
         return Err(errors::harness_busy(
             "The harness is not known to wait at an empty prompt",
@@ -324,7 +435,8 @@ fn type_checked(
     }
     let message = core.begin_message(typist, &pane_id, &paste, (key, fingerprint))?;
     // Counted with this message's own input: whatever comes after it holds the Enter back.
-    let seen = current(core, &pane_id).map(|screen| screen.changes);
+    let seen = look(core, &pane_id);
+    let whole = paste.len();
     let pauses = [
         core.hooks.view_say_before_paste(),
         core.hooks.view_say_after_paste(),
@@ -334,22 +446,23 @@ fn type_checked(
         RENDERED_INPUT_SUBMIT,
         pauses,
         move |core, pasted| {
-            let undisturbed = current(core, &pane_id).map(|screen| screen.changes) == seen;
+            let undisturbed = look(core, &pane_id).filter(|now| Some(now) == seen.as_ref());
             if pasted == 0 {
                 // Nothing reached the terminal: the screen is what it was.
-                if undisturbed && let Some(screen) = current(core, &pane_id) {
-                    let terminal = screen.terminal.clone();
-                    change(core, &terminal, |screen| {
-                        screen.idle = true;
-                        screen.drafted = false;
-                    });
+                if let Some(now) = undisturbed {
+                    change(core, &now.terminal, empty_prompt);
                 }
                 return Ok(());
             }
             check(core)?;
-            undisturbed.then_some(()).ok_or_else(|| {
+            let now = undisturbed.ok_or_else(|| {
                 errors::harness_busy("Something reached the harness while the message was typed")
-            })
+            })?;
+            if pasted == whole {
+                // Its Enter goes now: the prompt the harness will say was sent takes the message.
+                change(core, &now.terminal, |screen| screen.unsent = false);
+            }
+            Ok(())
         },
     ))
 }

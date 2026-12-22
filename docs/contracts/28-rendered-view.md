@@ -213,7 +213,7 @@ hold.
 | `pane.view.bind` with a `source` the harness table lists (`prompt.ready_starts`: Claude Code's `startup` and `clear`) | true | true | false |
 | `pane.view.bind` with another `source` or none, or another session found in the harness's log | unchanged | false | unchanged |
 | the hook of a turn's end (`settled` with `turnEnded`) | true | true | unchanged |
-| the hook of a prompt sent (`settled` with `promptSent`) | true | false | false |
+| the hook of a prompt sent (`settled` with `promptSent`) | true | false | false, or unchanged when something was typed after the last Enter |
 | any other hook of the dialog (`asked`, `settled` for a tool that ran) | true | false | unchanged |
 | the first input after a question is told, `pane.view.answer` included: the dialog takes it | unchanged | false | unchanged |
 | any other input to the pane from a person, a device or an agent | unchanged | false | true |
@@ -223,7 +223,9 @@ pointer that moves over the pane with no button held, or its wheel. A message th
 input too: until the harness says its prompt was sent, its text counts as a draft, and so does the
 text of one whose Enter was withheld. The engine reads no key to tell a draft from a menu or from a
 draft deleted again: any of them holds messages back until a prompt is sent or the session is
-cleared. A change of `idle` is announced by `pane.view.changed`.
+cleared. The one key it knows is the Enter, because the hook of a prompt comes after it: what was
+typed in between, or while the harness kept that prompt in its queue, is still in the line. A change
+of `idle` is announced by `pane.view.changed`.
 
 | Refused with | When | What a client does |
 | --- | --- | --- |
@@ -240,9 +242,10 @@ cleared. A change of `idle` is announced by `pane.view.changed`.
   fails, no Enter is written and the answer is `{acceptedBytes, complete: false, refused}`: the
   text may be left in the harness's input line at the computer, so a client says so and does not
   send it again by itself.
-- **`reportsQuestions`** (of the page): Soyeht started the harness in the pane, so with its hooks,
-  and the engine knows its dialog (section 7). A harness a person started and wired by hand may tell
-  its session and no dialog.
+- **`reportsQuestions`** (of the page): Soyeht started the harness in the pane, that launch gave it
+  the hooks of its dialog (on Windows, none for a harness whose hook is one command line), and the
+  engine knows the dialog (section 7). A harness a person started and wired by hand may tell its
+  session and no dialog. It is false too for a pane started by an engine that did not keep the fact.
 - **`started`**: the harness is past the screens that ask to trust the folder, to approve something
   or to sign in, which no hook reports. A harness whose start hook was not seen to run after them
   (Codex, whose hook also runs only with the first prompt) has its first message typed in the
@@ -266,18 +269,31 @@ cleared. A change of `idle` is announced by `pane.view.changed`.
     harness continue, background work that wakes it with no prompt) is typed into until one of its
     hooks reaches the engine;
   - a screen no hook reports that opens by itself at the prompt;
-  - a draft typed at the computer just after an Enter, before the hook of that prompt reaches the
-    engine, or typed while an earlier prompt waited in the harness's own queue: the hook that comes
-    later says the line is empty, and the message is submitted with the draft.
+  - a draft whose last key is an Enter that sent nothing (a line added to it with a backslash, the
+    choice of a menu), when the hook of an earlier prompt comes after it: the hook is taken for its
+    own, and the message is submitted with the draft.
 
 ### A message of an agent
 
 The engine can type an agent's message into the same prompt. Nobody looked at a view of the pane, so
-there is no cursor to check; everything else above holds: `started`, no question held, `idle`, the
-two writes and the second check, one typing per key. In place of the cursor, the last look at the
-terminal must have found that harness as its foreground program (`Pane.terminalHarness`), and it is
-`harness_busy` otherwise. An agent's message is never typed while a question is held, so it answers
-none, and no client can ask for it: `pane.view.say` and `pane.view.answer` stay the person's.
+there is no cursor to check; in its place, the last look at the terminal must have found that
+harness as its foreground program (`Pane.terminalHarness`), and it is `harness_busy` otherwise. The
+rest holds as above: a process Soyeht started, a prompt that takes a paste, no question held, the two
+writes and the second check, one typing per key. An agent's message is never typed while a question is
+held, so it answers none, and no client can ask for it: `pane.view.say` and `pane.view.answer` stay
+the person's.
+
+What says that the harness waits is its hooks, or a look at its screen when the engine knows how that
+harness draws its empty prompt:
+
+| The look at the screen | A harness that reports its questions | A harness that does not |
+| --- | --- | --- |
+| no shape is known for this harness and release | typed when `started` and `idle`, as for a person's message | never typed (`terminal_only`) |
+| the empty prompt is shown | typed; it says `started` and `idle`, whatever the hooks said before | typed |
+| something else is shown, or it could not be read | not typed (`harness_busy`) | not typed (`harness_busy`) |
+
+An empty prompt counts only while nothing was told or typed since the look began. No shape is known
+yet, so today only the first row happens.
 
 ## 6. The size of the terminal
 

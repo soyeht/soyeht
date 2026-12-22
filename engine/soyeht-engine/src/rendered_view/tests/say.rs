@@ -234,6 +234,7 @@ fn only_the_end_of_a_turn_says_the_harness_is_back_at_its_prompt() {
         turn_runs(&mut rig, &hook);
         input(&mut rig, bytes, key);
         refused(&mut rig, key);
+        input(&mut rig, b"\r", &format!("{key}-sent"));
     }
     // What the terminal says by itself, a pointer that only moves and its wheel change nothing.
     turn_runs(&mut rig, &hook);
@@ -249,7 +250,7 @@ fn only_the_end_of_a_turn_says_the_harness_is_back_at_its_prompt() {
     rig.changes();
     hook_says(&mut rig, &hook, json!({}));
     assert_eq!(rig.changes().len(), 1);
-    assert_eq!(terminal.typed().matches('\r').count(), 1);
+    assert_eq!(terminal.typed().matches("\u{1b}[201~\r").count(), 1);
 }
 
 #[test]
@@ -266,6 +267,7 @@ fn a_draft_typed_while_the_harness_works_holds_messages_until_a_prompt_is_sent()
         assert_eq!(kind_of(say(&mut rig, "hi", turn)), ErrorKind::HarnessBusy);
     }
     assert_eq!(terminal.typed(), left, "nothing was typed");
+    input(&mut rig, b"\r", "enter");
     // The clients are told when a message can go, not at the turn ends that change nothing.
     rig.changes();
     prompt_sent(&mut rig, &hook);
@@ -273,12 +275,41 @@ fn a_draft_typed_while_the_harness_works_holds_messages_until_a_prompt_is_sent()
     turn_ends(&mut rig, &hook);
     assert_eq!(rig.changes().len(), 1);
     say(&mut rig, "hi", "after").unwrap();
-    assert_eq!(terminal.typed(), left + &entered("hi"));
+    assert_eq!(terminal.typed(), left + "\r" + &entered("hi"));
 
     // The session cleared at its prompt has an empty line too.
     input(&mut rig, b"/clear", "clear");
     starts(&mut rig, &hook, Some("clear"));
     assert!(idle(&mut rig));
+}
+
+#[test]
+fn a_prompt_that_was_sent_takes_only_what_was_typed_before_its_enter() {
+    let (mut rig, hook, _) = started();
+    let cases: [(&[&[u8]], bool); 9] = [
+        (&[b"hello", b"\r"], true),
+        (&[b"hello\r"], true),
+        (&[b"hello", b"\x1b[13u"], true),
+        (&[b"hello\r\x1b[I"], true),
+        // Typed between the Enter and the hook of its prompt, or while that prompt is held back.
+        (&[b"hello\r", b"dr"], false),
+        (&[b"hello\rdr"], false),
+        // An Enter after it sends it too.
+        (&[b"hello\r", b"dr", b"\r"], true),
+        // A line of the message, and a paste that holds one, are no Enter.
+        (&[b"\r", b"dr\x1b\r"], false),
+        (&[b"\r", b"\x1b[200~dr\r\x1b[201~"], false),
+    ];
+    for (case, (inputs, taken)) in cases.into_iter().enumerate() {
+        for (at, bytes) in inputs.iter().enumerate() {
+            input(&mut rig, bytes, &format!("{case}-{at}"));
+        }
+        turn_runs(&mut rig, &hook);
+        assert_eq!(idle(&mut rig), taken, "case {case}");
+        input(&mut rig, b"\r", &format!("{case}-end"));
+        turn_runs(&mut rig, &hook);
+        assert!(idle(&mut rig), "case {case}");
+    }
 }
 
 #[test]
@@ -546,6 +577,7 @@ fn a_part_of_a_message_leaves_the_prompt_unknown_and_nothing_typed_leaves_it_as_
     // The part typed is in the input line until a prompt is sent.
     turn_ends(&mut rig, &hook);
     assert!(!idle(&mut rig));
+    input(&mut rig, b"\r", "enter");
     turn_runs(&mut rig, &hook);
     say(&mut rig, "hi", "m-4").unwrap();
 }

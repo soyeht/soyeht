@@ -4,7 +4,7 @@
 use super::prompt::{ask_about, kind_of};
 use super::say::*;
 use super::*;
-use crate::rendered_view::say::type_message;
+use crate::rendered_view::say::{Witness, look, type_message};
 use soyeht_protocol::{ErrorKind, TerminalHarness};
 
 const CLAUDE: &str = "registry.claude-acp";
@@ -29,14 +29,31 @@ fn waiting() -> (Rig, String, Terminal) {
     (rig, hook, terminal)
 }
 
-fn start(rig: &mut Rig, text: &str, key: &str) -> Result<Outcome> {
+fn start(rig: &mut Rig, text: &str, key: &str, witness: Witness) -> Result<Outcome> {
     let pane = rig.pane.clone();
-    type_message(&mut rig.core, &pane, text, key)
+    type_message(&mut rig.core, &pane, text, key, witness)
+}
+
+/// The launch gave the harness of the pane no hook, so it never says what its screen shows.
+fn without_hooks(rig: &mut Rig) {
+    let pane = rig.pane.clone();
+    let session = rig.core.terminal_harnesses.get_mut(&pane).unwrap();
+    session.question_hooks = false;
+    rig.core.rendered_views_mut().screens.clear();
+}
+
+/// A look at the screen, now, that found the empty prompt.
+fn empty_prompt(rig: &Rig) -> Witness {
+    Witness::EmptyPrompt(look(&rig.core, &rig.pane).unwrap())
 }
 
 /// What typing `text` is answered with, its writes made.
 fn message(rig: &mut Rig, text: &str, key: &str) -> Result<Value> {
-    let outcome = match start(rig, text, key)? {
+    message_with(rig, text, key, Witness::NoMatcher)
+}
+
+fn message_with(rig: &mut Rig, text: &str, key: &str, witness: Witness) -> Result<Value> {
+    let outcome = match start(rig, text, key, witness)? {
         Outcome::Offload(offload) => offload.run_inline(&mut rig.core)?,
         outcome => outcome,
     };
@@ -77,7 +94,12 @@ fn a_message_of_an_agent_is_typed_whole_and_once_for_its_key() {
 #[test]
 fn each_condition_that_does_not_hold_refuses_the_message_and_types_nothing() {
     type Broken = fn(&mut Rig, &str);
-    let cases: [(&str, Broken, ErrorKind); 9] = [
+    let cases: [(&str, Broken, ErrorKind); 10] = [
+        (
+            "nothing tells the engine its questions",
+            |rig, _| without_hooks(rig),
+            ErrorKind::TerminalOnly,
+        ),
         (
             "a question is held",
             |rig, hook| drop(ask_about(rig, hook, "Bash")),
@@ -145,6 +167,78 @@ fn each_condition_that_does_not_hold_refuses_the_message_and_types_nothing() {
 }
 
 #[test]
+fn what_a_look_at_the_screen_says_decides_for_a_harness_with_hooks_and_for_one_without() {
+    for hooks in [true, false] {
+        let (mut rig, _, terminal) = waiting();
+        if !hooks {
+            without_hooks(&mut rig);
+        }
+        let not_shown = message_with(&mut rig, "1", "k-1", Witness::NotShown);
+        assert_eq!(kind_of(not_shown), ErrorKind::HarnessBusy, "{hooks}");
+        // Typed since the look: the prompt it saw may hold a draft now.
+        let late = empty_prompt(&rig);
+        input(&mut rig, b"dr", "draft");
+        let refused = message_with(&mut rig, "1", "k-2", late);
+        assert_eq!(kind_of(refused), ErrorKind::HarnessBusy, "{hooks}");
+        assert_eq!(terminal.typed(), "dr", "{hooks}");
+        // The person deleted it, which no hook says and the screen shows.
+        let seen = empty_prompt(&rig);
+        message_with(&mut rig, "one", "k-3", seen).unwrap();
+        assert_eq!(terminal.typed(), "dr".to_owned() + &entered("one"));
+        // One look is good for one message, and a key between its two writes holds the Enter back.
+        let seen = empty_prompt(&rig);
+        let Outcome::Offload(offload) = start(&mut rig, "two", "k-4", seen).unwrap() else {
+            panic!("the message was answered without being typed");
+        };
+        let apply = work(offload);
+        let pane = rig.pane.clone();
+        crate::rendered_view::input_sent(&mut rig.core, &pane, &STANDARD.encode("x"));
+        assert_eq!(answered(apply(&mut rig))["refused"], "harness_busy");
+        assert_eq!(
+            kind_of(message(&mut rig, "three", "k-5")),
+            if hooks {
+                ErrorKind::HarnessBusy
+            } else {
+                ErrorKind::TerminalOnly
+            }
+        );
+    }
+    // The empty prompt takes the place of what hooks say, and of nothing else.
+    let (mut rig, hook, terminal) = waiting();
+    ask_about(&mut rig, &hook, "Bash");
+    let seen = empty_prompt(&rig);
+    let held = message_with(&mut rig, "1", "k-1", seen);
+    assert_eq!(kind_of(held), ErrorKind::StaleReference);
+    turn_ends(&mut rig, &hook);
+    in_front(&mut rig, None);
+    let seen = empty_prompt(&rig);
+    let behind = message_with(&mut rig, "1", "k-2", seen);
+    assert_eq!(kind_of(behind), ErrorKind::HarnessBusy);
+    assert_eq!(terminal.typed(), "");
+}
+
+#[test]
+fn a_process_the_engine_finds_running_holds_messages_until_a_prompt_or_its_screen_clears_it() {
+    // What the engine knows of a screen is in memory, so a restart leaves the pane without it.
+    let restarted = || {
+        let (mut rig, hook, terminal) = waiting();
+        rig.core.rendered_views_mut().screens.clear();
+        (rig, hook, terminal)
+    };
+    let (mut rig, hook, _) = restarted();
+    turn_ends(&mut rig, &hook);
+    let refused = message(&mut rig, "hi", "k-1");
+    assert_eq!(kind_of(refused), ErrorKind::HarnessBusy);
+    turn_runs(&mut rig, &hook);
+    message(&mut rig, "hi", "k-1").unwrap();
+
+    let (mut rig, _, terminal) = restarted();
+    let seen = empty_prompt(&rig);
+    message_with(&mut rig, "hi", "k-1", seen).unwrap();
+    assert_eq!(terminal.typed(), entered("hi"));
+}
+
+#[test]
 fn what_happens_before_the_enter_of_an_agents_message_holds_it_back() {
     type Event = fn(&mut Rig, &str);
     let cases: [(Event, &str); 4] = [
@@ -165,7 +259,8 @@ fn what_happens_before_the_enter_of_an_agents_message_holds_it_back() {
     ];
     for (event, refused) in cases {
         let (mut rig, hook, terminal) = waiting();
-        let Outcome::Offload(offload) = start(&mut rig, "yes", "k-1").unwrap() else {
+        let Outcome::Offload(offload) = start(&mut rig, "yes", "k-1", Witness::NoMatcher).unwrap()
+        else {
             panic!("the message was answered without being typed");
         };
         let apply = work(offload);
@@ -286,7 +381,9 @@ mod terminal {
         assert_eq!(got(&expected), expected.as_bytes());
 
         turn_runs(&mut rig, &hook);
-        let Outcome::Offload(offload) = start(&mut rig, "second", "k-2").unwrap() else {
+        let Outcome::Offload(offload) =
+            start(&mut rig, "second", "k-2", Witness::NoMatcher).unwrap()
+        else {
             panic!("the message was answered without being typed");
         };
         let apply = work(offload);
