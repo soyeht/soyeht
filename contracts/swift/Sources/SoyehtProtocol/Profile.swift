@@ -37,4 +37,6 @@ public struct ProfileValues: Sendable {
     public static let selectionEnvironment = "SOYEHT_PROFILE"
     public static let engineSocketName = "engine.sock"
     public static let ptydSocketName = "ptyd.sock"
+    /// The Keychain service of the voice provider keys, one for both profiles.
+    public static let voiceKeyService = "com.soyeht.next.voice-provider-keys"
 }

@@ -124,12 +124,51 @@ fn audit(size: (f32, f32)) -> Vec<String> {
     report
 }
 
+/// What the window does with the sheet of "Move to...": the pane's menu opens it over the
+/// computers the window reaches, none of which answers here, and closing it before "Move" ends it.
+fn the_move_sheet_opens_asks_and_closes() -> Result<(), String> {
+    let mut window = scenes::moves_window((1280.0, 800.0))?;
+    let mut opened = false;
+    window.settled()?;
+    window.update(|wb, _, cx| crate::move_ui::open(wb, "aria", cx))?;
+    window.update(|wb, _, _| opened = wb.moving.is_some())?;
+    if !opened {
+        return Err("the pane's menu did not open the sheet".into());
+    }
+    let mut failed = false;
+    for _ in 0..100 {
+        window.settled()?;
+        window.update(|wb, _, _| {
+            failed = wb.moving.as_ref().is_some_and(|ui| {
+                ui.sheet.candidates.len() == 1
+                    && ui.sheet.candidates[0].readiness == soyeht_client::r#move::Readiness::Failed
+            })
+        })?;
+        if failed {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    if !failed {
+        return Err("the computer that does not answer was never marked as such".into());
+    }
+    window.update(|wb, _, cx| crate::move_ui::act(wb, crate::move_ui::Act::Close, cx))?;
+    let mut closed = false;
+    window.update(|wb, _, _| closed = wb.moving.is_none())?;
+    if closed {
+        Ok(())
+    } else {
+        Err("closing the sheet before Move left the move open".into())
+    }
+}
+
 /// Every view at every size. One test and not one per size: the platform of a headless window is
 /// one per process, and tests that run side by side abort it.
 #[test]
 fn no_view_collides_at_any_size() {
     the_keep_awake_views_are_in_the_frames_the_audit_reads();
     let mut report = Vec::new();
+    report.extend(the_move_sheet_opens_asks_and_closes().err());
     for size in SIZES {
         report.extend(
             audit(size)
