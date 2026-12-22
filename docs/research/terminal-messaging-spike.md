@@ -248,6 +248,7 @@ start pid=9088 ppid=9336 binding=probe-123 console=True chain=python.exe <- clau
 ```
 
 The Claude test also shows that on this build Claude starts its MCP servers when the interface says "Not logged in".
+
 **Correction, 2026-12-22: the mojibake was not reproduced, and nothing had to be fixed.** The case was run
 again through the real engine and supervisor (`pane.input`), on Windows 11 26H2 (build 26300.10251, ARM64),
 with the same harness version (2.1.296), a scratch profile and a stand-in model server on loopback:
@@ -264,8 +265,8 @@ Two things were seen beside the mojibake. Claude turns `e` + U+0301 into the one
 typed as a key of its own at the end of the line; pasted, it stayed in place. The console hands both marks on unchanged.
 
 The likely cause is the rig of the spike, not the harness. Windows PowerShell 5.1 reads a UTF-8 file without a byte
-order mark as Windows-1252, and `Get-Content` on the correct 12243-byte file shows exactly `â†’` and `Â·`, whatever the
-console code page. The rig's own files are gone and its Windows build (26100) was not at hand, so this is an
+order mark as Windows-1252, and `Get-Content` on the correct 12243-byte file shows exactly `â†’` and `Â·`. The
+rig's own files are gone and its Windows build (26100) was not at hand, so this is an
 inference; what is measured is that the text arrives.
 
 What a console program reads is a test, `engine/soyeht-ptyd/tests/console_input_windows.rs`. Key records
