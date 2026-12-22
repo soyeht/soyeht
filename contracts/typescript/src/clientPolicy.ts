@@ -25,6 +25,9 @@ export const clientPolicy = {
   "terminal": {
     "inputChunkBytes": 16384,
     "inputQueueBytes": 1048576,
+    "inputRetryDelayMs": 50,
+    "inputRetryCeilingMs": 400,
+    "inputStallMs": 3000,
     "scrollbackLines": 10000,
     "outputFlushMs": 16,
     "outputFloodMs": 50,
@@ -211,6 +214,7 @@ export const clientPolicy = {
     "commitWaitMs": 30000
   },
   "texts": {
+    "terminalNotTakingInput": "The terminal is not taking input. What was typed or pasted after that point was not sent.",
     "harnessSwitchTitle": "Switch agent",
     "harnessSwitchHandover": "This starts a new agent session. Recent messages and pending prompts are handed over as historical data.",
     "harnessesLoading": "Loading agents\u2026",
