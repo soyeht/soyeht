@@ -536,7 +536,8 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   The hosted check runs the tier in two halves: `--pr-text skip` in the job `merge-gate`, once per push, and
   `--pr-text only` (the three `pr_text_steps`, the only ones that get the `--event-file`) again on every edit of
   the title, body or base, in minutes and without cancelling the gate. The newest `check-all` of the head
-  commit is the verdict (ADR 0092, amendment of 2026-12-22).
+  commit is the verdict, once it is newer than the newest `pr-text` (ADR 0092, amendment of 2026-12-22, has
+  the query for a script that lands).
   `check_all.sh --list --tier fast` shows the steps without running them. Moving a step from
   `both` to `full`, or out of the `always` area, is a weakening the verification ratchet
   watches by step id and needs `Verification change: removes step <id> because <reason>` in the PR body.

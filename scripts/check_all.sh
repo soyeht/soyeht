@@ -48,6 +48,7 @@ while (($#)); do
         --tier=*) tier="${1#--tier=}"; shift ;;
         --only) only="${2:?--only needs a step id}"; shift 2 ;;
         --pr-text) pr_text="${2:?--pr-text needs only or skip}"; shift 2 ;;
+        --pr-text=*) pr_text="${1#--pr-text=}"; : "${pr_text:?--pr-text needs only or skip}"; shift ;;
         --list) list=1; shift ;;
         --base) base="${2:?--base needs a commit}"; gate_args+=("$1" "$2"); shift 2 ;;
         --base=*) base="${1#--base=}"; gate_args+=("$1"); shift ;;

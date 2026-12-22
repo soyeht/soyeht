@@ -43,7 +43,7 @@ MONITORS = {
 }
 # What the hosted check runs beside the gate and is no step of it: the state of the build job and the
 # text the pull request has now (scripts/hosted_gate.py). Only the action of that name may call it.
-HOSTED_HELPER = re.compile(r"\buv run python scripts/hosted_gate\.py (?:event|gate)\b")
+HOSTED_HELPER = re.compile(r"\buv run python scripts/hosted_gate\.py (?:event|unchanged|gate)\b")
 HOSTED_HELPER_FILE = "pr-text/action.yml"
 MONITOR_TRIGGERS = {"schedule", "workflow_dispatch"}
 ON_KEY = re.compile(r"""^(?:on|"on"|'on')\s*:(?P<inline>.*)$""")
