@@ -169,10 +169,13 @@ mod tests {
         // tell that the file is stale, and no connection is tried (on Windows a refused one
         // takes two seconds to be reported, which is a timeout to a client).
         let (path, _silent) = silent_endpoint("gone.sock");
-        let started = Instant::now();
-        let error = connect(&path).unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::ConnectionRefused);
-        assert!(started.elapsed() < Duration::from_millis(500));
+        // A child that another test is starting shares the lock until it runs its program.
+        crate::testing::eventually("the dead listener's file is refused at once", || {
+            let started = Instant::now();
+            let refused =
+                connect(&path).is_err_and(|error| error.kind() == io::ErrorKind::ConnectionRefused);
+            refused && started.elapsed() < Duration::from_millis(500)
+        });
     }
 
     #[test]
@@ -198,10 +201,9 @@ mod tests {
         let listener = Listener::bind(&path).unwrap();
         crate::local::assert_ping(connect(&path), listener.accept());
         drop(listener);
-        assert_eq!(
-            connect(&path).unwrap_err().kind(),
-            io::ErrorKind::ConnectionRefused
-        );
+        crate::testing::eventually("the stopped listener's file is stale", || {
+            connect(&path).is_err_and(|error| error.kind() == io::ErrorKind::ConnectionRefused)
+        });
         // The next listener takes the path over and is reachable again.
         let listener = Listener::bind(&path).unwrap();
         crate::local::assert_ping(connect(&path), listener.accept());

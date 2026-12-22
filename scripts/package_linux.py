@@ -76,6 +76,7 @@ DESKTOP_PROGRAMS = ("soyeht-desktop",)
 # graphics stack.
 SERVER_PROGRAMS = ("soyeht", "soyeht-engine", "soyeht-ptyd", "soyeht-mcp")
 SERVER_INSTALLER = ROOT / "scripts/server_install.sh"
+SERVER_UNINSTALLER = ROOT / "scripts/server_uninstall.sh"
 
 # architecture -> (Debian name, type 2 runtime sha256). The runtime is the one at
 # github.com/AppImage/type2-runtime, release 20251108.
@@ -300,9 +301,11 @@ def server_folder(plan):
 
 
 def stage_server(root, plan):
-    """`<folder>/install.sh`, `<folder>/programs/*` and the license documents."""
+    """`<folder>/install.sh`, `<folder>/programs/*` (with `uninstall.sh`, which the install keeps
+    beside them) and the license documents."""
     folder = root / server_folder(plan)
     write_file(folder / "install.sh", SERVER_INSTALLER.read_bytes(), 0o755)
+    write_file(folder / "programs" / "uninstall.sh", SERVER_UNINSTALLER.read_bytes(), 0o755)
     for name in SERVER_PROGRAMS:
         write_file(folder / "programs" / name, Path(plan.programs[name]).read_bytes(), 0o755)
     for name in LICENSE_DOCUMENTS:
