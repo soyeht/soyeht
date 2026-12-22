@@ -13,13 +13,15 @@ pub enum PairingFailure {
     InvalidName,
     /// The engine sent something that is not the pairing exchange.
     Unexpected,
-    /// The engine did not prove it holds the key the link named.
+    /// The engine did not prove it holds the key the link named, or greets as another engine than
+    /// the paired one.
     NotYourMac,
     /// The engine sent no proof: it predates ADR 0132.
     EngineTooOld,
     /// The person did not allow access, or the window closed.
     Refused(String),
-    /// The saved access has no engine key (made before ADR 0132) or names another engine.
+    /// The saved access cannot check the engine: it has no engine key (made before ADR 0132), or
+    /// what it holds cannot be read.
     PairAgain,
     /// The pairing window ran out.
     Expired,

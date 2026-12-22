@@ -82,13 +82,29 @@ impl<S: Read + Write> FakeEngine<S> {
     /// The handshake of an engine that offers `capabilities` and whose snapshot has the sections
     /// of `more` after the workspace and the pane.
     pub fn handshake_offering(&mut self, capabilities: &[&str], more: &[(&str, Value)]) -> Value {
+        self.handshake_on(None, capabilities, more)
+    }
+
+    /// [`handshake`](Self::handshake) of an engine whose welcome names a machine running `system`
+    /// (`macos`, `linux`, `windows`).
+    pub fn handshake_on_system(&mut self, system: &str) {
+        self.handshake_on(Some(system), &[], &[]);
+    }
+
+    fn handshake_on(
+        &mut self,
+        system: Option<&str>,
+        capabilities: &[&str],
+        more: &[(&str, Value)],
+    ) -> Value {
         let hello = self.expect("hello");
         assert_eq!(hello["params"]["client"], CLIENT_NAME);
-        self.reply(
-            &hello,
-            json!({"engineVersion": "0", "protocolVersion": 1,
-            "connectionId": "c1", "role": "human_local", "capabilities": capabilities, "dbId": "db"}),
-        );
+        let mut welcome = json!({"engineVersion": "0", "protocolVersion": 1,
+            "connectionId": "c1", "role": "human_local", "capabilities": capabilities, "dbId": "db"});
+        if let Some(system) = system {
+            welcome["machine"] = json!({"name": "box", "system": system});
+        }
+        self.reply(&hello, welcome);
         let snapshot = self.expect("state.snapshot");
         let parts = 2 + more.len();
         self.send(&notification(
