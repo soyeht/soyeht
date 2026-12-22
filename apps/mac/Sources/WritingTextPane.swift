@@ -80,6 +80,7 @@ struct WritingTextPane: View {
       let toolbarRect = selectionToolbarRect(selectionGeometry, plan: plan)
     {
       WritingSelectionToolbar(
+        client: client,
         paneId: pane.paneId,
         actions: MacPaneLayoutMetrics.chromePolicy.plan(kind: .text, hasSelection: true)
           .selectionActions,
@@ -221,6 +222,7 @@ struct WritingTextPane: View {
 
 /// The formats of the selected text, drawn from the selection actions of the chrome plan.
 private struct WritingSelectionToolbar: View {
+  let client: EngineClient
   let paneId: String
   let actions: [WritingChromeAction]
   let connected: Bool
