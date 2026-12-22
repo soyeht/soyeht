@@ -19,6 +19,9 @@ pub enum Error {
     ProgramMissing(String),
     /// The service is not registered, so it cannot be started.
     NotRegistered,
+    /// The person's service manager gave no answer, so nothing is known about the services. The
+    /// text is what its tool printed.
+    ManagerUnreachable(String),
     /// The engine or the supervisor still answers on its endpoint, so its data is in use.
     StillRunning,
     /// The data directory is not one that may be deleted; the text says why.
@@ -47,6 +50,10 @@ impl Error {
                 )
             }
             Self::NotRegistered => "the service is not registered".to_owned(),
+            Self::ManagerUnreachable(detail) => format!(
+                "the service manager of this account does not answer, so whether the services are \
+                 registered or running is unknown: {detail}"
+            ),
             Self::StillRunning => "the engine or the supervisor still answers; quit the app or \
                  program that runs it, then run the command again (the services are unregistered \
                  and the data is untouched)"
