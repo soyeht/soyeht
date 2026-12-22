@@ -164,10 +164,11 @@ pub(super) fn bsd_info(pid: libc::pid_t) -> std::io::Result<libc::proc_bsdinfo> 
             size,
         )
     };
-    if read == size {
-        Ok(info)
-    } else {
-        Err(std::io::Error::last_os_error())
+    match read {
+        _ if read == size => Ok(info),
+        // The call worked and gave another record than the one asked for, so it set no error.
+        1.. => Err(std::io::ErrorKind::InvalidData.into()),
+        _ => Err(std::io::Error::last_os_error()),
     }
 }
 

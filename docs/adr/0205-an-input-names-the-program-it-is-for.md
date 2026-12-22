@@ -30,7 +30,8 @@ can look immediately before it writes.
      suspended (Ctrl+Z), the terminal goes on naming its group until the shell has seen the change
      and taken the terminal back. The state is read from `/proc` on Linux and with `proc_pidinfo` on
      macOS. On Linux a program that a debugger holds is refused too: a program suspended while it
-     is debugged shows the same state.
+     is debugged shows the same state. So is a program whose main thread has exited while others
+     run, which shows as ended: the guard fails closed.
    - **The guard proves which group has the terminal, not which process reads it.** A program the
      harness starts in its own group (a tool that opens `/dev/tty`, a password prompt, an editor)
      reads the terminal while the harness still leads the group, and the guard passes. Whether the
@@ -68,17 +69,18 @@ small, and does not close it:
   the shell. No check before a write can prevent this.
 
 **A paste is often several writes.** The terminal takes what it has room for, and each write is
-guarded apart. On macOS a terminal that nobody reads took 1022 bytes, so there a longer paste is split as
-a rule; on Linux it took about 11 KB. Only the first write carries the start marker, and only the last the end marker.
+guarded apart. On macOS a terminal that nobody reads took 1022 bytes, so there a longer paste is
+split as a rule; on Linux it took about 11 KB. The start marker is at the beginning of the first
+write and the end marker at the end of the last, and a write can be cut inside a marker too.
 
 What a shell does with what it finds, seen with zsh 5.9, bash 5.3 and `dash`:
 
 | Left for the shell | zsh, bash | `dash` |
 |---|---|---|
 | An Enter alone | Submits its input line: empty, or what the person typed ahead | The same |
-| A whole paste, both markers | On the input line, nothing runs | **Runs its lines**, except the first (it starts with the marker) and the last (no line break yet) |
+| A whole paste, both markers | On the input line; nothing runs **until the person presses Enter**, which runs it | **Runs its lines**, except the first (it starts with the marker) and the last (no line break yet) |
 | A later part, the program having read the start marker | **Runs every complete line** | **Runs every complete line** |
-| The start marker and some text, the rest refused | Nothing runs yet: an open paste, below | As a whole paste |
+| The start marker and some text, the rest refused | An open paste, below: nothing runs until it is closed and the person presses Enter | As a whole paste |
 
 The older bash of macOS (3.2) knows no markers, and is expected to do as `dash` does.
 
@@ -87,6 +89,10 @@ included, until an end marker comes. zsh closes it by itself after a short silen
 text on the input line, where the person's Enter runs it. An end marker written later closes it in
 bash. A shell with no open paste (zsh by then, `dash`, or any shell when the program had read the
 start marker) gets a few stray characters on its input line, and runs nothing because of it.
+
+**Text at the prompt.** "Nothing runs" holds only until the person's next Enter. A whole paste, and a
+cut one once it is closed, waits on the shell's input line, and that Enter runs it: in bash, every
+line of it.
 
 ### What the supervisor guarantees, and what it leaves to the engine
 
@@ -97,16 +103,44 @@ start marker) gets a few stray characters on its input line, and runs nothing be
 - The supervisor does not know what a paste is. It adds no marker, finishes none, and removes nothing
   from the terminal.
 - **After a refusal the engine writes no more of the text and no Enter**, and the message is the
-  person's to look at (`needs_you`, ADR 0165).
-- **Closing an open paste is the engine's choice.** When the terminal took the start marker and not
-  the end marker, the engine may write the end marker, and nothing else, as a plain `input`. That
-  frees a bash that would otherwise ignore the person, holds no line break and so can run nothing,
-  and costs those stray characters elsewhere. A guarded input cannot do it, since the program it names is
-  gone.
+  person's to look at (`needs_you`, ADR 0165). When the terminal took any of the text, that notice
+  must say that text may be at the prompt, and to look before pressing Enter. The engine cannot
+  clear it: a Ctrl+U or Ctrl+C with no guard goes to whatever has the terminal, where it can destroy
+  what the person typed or stop what they run.
+- **Closing an open paste is the engine's choice**, by a plain `input`, since the program that a
+  guarded one would name is gone. It frees a bash that would otherwise ignore the person, holds no
+  line break and so runs nothing itself, and costs those stray characters elsewhere. The counts say
+  what it may write, in bytes of the whole paste:
+
+  | The terminal took | The engine writes |
+  |---|---|
+  | Nothing of the start marker | Nothing |
+  | Part of the start marker | The rest of the start marker and the end marker: an empty paste |
+  | The start marker and nothing of the end marker | The end marker |
+  | Part of the end marker | The rest of the end marker |
+  | All of the end marker | Nothing |
+
+  It goes to whatever has the terminal by then, which may be a program the person has just started.
+  So it is written at most once, immediately after the refusal, never retried whatever its answer,
+  and only when the counts show an open paste.
+- **A terminal that is full is not a refusal.** `accepted` with fewer bytes than were sent, or with
+  0, says that the program still has the terminal and has not read what is there. It leaves a receipt
+  as any accepted input does, so the same `operation_key` gets the same count for ever and writes
+  nothing. The engine sends each remainder with a new key, and bounds how often it tries. When it
+  gives up on a harness that still has the terminal, and the start marker was taken, the harness is
+  in an open paste and would take the person's keys as pasted text: the bytes of the table are
+  still owed, as a **guarded** input and with a new key for each try.
 - **A message that fits one write** is the safe one: at a shell that knows the markers nothing of it
-  runs. The harm that is left is a longer message with complete lines in a later part, or a message of
-  three lines or more at a shell that does not know the markers, and in both a harness that ends
-  within the window. How long a message may be typed is the engine's to decide with this in mind.
+  runs by itself.
+
+**The harm that is left**, each time with a harness that ends or is suspended within the window:
+
+- a longer message with complete lines in a later part: the shell runs them;
+- a message of three lines or more at a shell that does not know the markers: it runs the inner ones;
+- a message, or the first part of one, that waits at the prompt: the person's next Enter runs it if
+  they do not see it. The notice is all there is against this.
+
+How long a message may be typed is the engine's to decide with this in mind.
 
 It is accepted because the alternative is the engine's own check, whose window is at least a round
 trip between two processes, and because every part and the Enter are guarded apart: what follows the
@@ -128,7 +162,8 @@ write, so the number it sends is recent.
 ## Consequences
 
 - The engine part (the message to a harness the person started) sends the paste and the Enter as
-  guarded inputs, and treats `foreground_changed` as "not typed".
+  guarded inputs. It treats `foreground_changed` as "this part was not typed", and goes by the counts
+  of the parts before it.
 - An empty guarded input is refused (`invalid_params`): `Foreground` is the question, and an input
   that writes nothing would only look accepted.
 - A guarded input costs three system calls on macOS, two and a read of `/proc` on Linux, and on

@@ -75,7 +75,8 @@ fn can_read(pid: u32) -> io::Result<bool> {
 fn can_read(pid: u32) -> io::Result<bool> {
     let pid = libc::pid_t::try_from(pid).map_err(io::Error::other)?;
     match crate::process::unix::bsd_info(pid) {
-        Ok(info) => Ok(info.pbi_status != libc::SSTOP),
+        // Only the states of a live process: any other, a new one of the system's included, is no.
+        Ok(info) => Ok(matches!(info.pbi_status, libc::SRUN | libc::SSLEEP)),
         Err(error) if error.raw_os_error() == Some(libc::ESRCH) => Ok(false),
         Err(error) => Err(error),
     }
