@@ -19,7 +19,7 @@ question most terminals answer. It asks once per start.
 Measured on Linux with Claude Code 2.1.354:
 
 - the answer has to come before any answer to the device attributes, and soon: after 0.5 s and 1.5 s it was
-  accepted, after 2.5 s and 3 s it was not;
+  accepted (at 1.5 s 5 of 5 in a second round), after 2.5 s, 3 s and 5 s it was not (at 2.5 s and 5 s 0 of 25);
 - the shortest answer, the question itself (`ESC ] 7501 ; ? BEL`), works as well as one that lists states;
 - with no answer it never reports in that run, whether or not the device attributes are answered;
 - today nothing in Soyeht answers either question. No client answers the device attributes (ADR 0194, as
@@ -41,7 +41,8 @@ asked is the one that reads.
    the foreground of that one pane (`Foreground`), off the Core lock, as the scan of contract 05 does. It goes
    on only when the program in front is a harness of point 2. It then writes the answer with the **guarded
    input** of ADR 0205, naming the `pid` it just read. A shell is never such a program, so no shell is
-   answered, a nested one included. That follows from the rule; the 600 tries were not repeated with it.
+   answered, a nested one included. That follows from the rule; the 600 tries were not repeated with it, but a
+   harness killed before the write left nothing at any shell, 150 of 150 (below).
    Questions cost **at most one read of the foreground a second for a pane**, however many are printed; one that
    comes inside that second waits for the next read, and point 5 still counts from when it was read. A process that
    was answered, or refused because time was up, gets nothing more. The read itself is not skipped for that: the
@@ -71,6 +72,28 @@ That run of the harness stays silent until it is started again. Nothing is retri
 (contract 29, R18, reason `by_hand`). Nothing is typed because an answer failed. The engine logs that it did
 not answer and the kind of the cause, once per change of kind, and never the bytes of the pane.
 
+### When the harness dies before it reads the answer
+
+Measured on Linux only, with zsh 5.9.1, bash 5.3 and dash 0.5.13, and the real Claude Code killed at a chosen point.
+
+- **Killed before the write**, the guard left nothing: 150 of 150.
+- **Killed between the write and the read**, the answer reaches the shell, which gets `7501;?`. That was still so in
+  16 of 20 kills 5 ms after the write, and in 1 of 20 at 20 ms (zsh, and bash inside zsh).
+
+Nothing runs by itself in any of the three shells. What the person sees:
+
+- **zsh** prints the text, drops it, and shows a new empty prompt. Enter runs nothing.
+- **bash** keeps it on its input line, and **the person's next Enter runs it** as two commands, `7501` and `?`,
+  normally "command not found" twice. But `?` is a file pattern: with one file named `w` in the folder, bash ran the
+  program `w`, 10 of 10.
+- **dash** shows nothing. If it tried to run the text is not known.
+
+**The guard cannot close this**: the bytes were written while the harness had the terminal. It is accepted because the
+window is some 20 ms once in the life of a process, the harness has to die inside it, the bytes are fixed and hold no
+newline, and to run anything takes the person's own Enter at a bash that shows the text, with a file in the folder
+whose name is one character and also a command. Without the answer Claude Code has no state at all. The short answer
+also leaves less behind than one that lists states.
+
 ## Why the engine and not the supervisor
 
 Both places were measured, with a stand-in that asks and times the answer, and with the real program.
@@ -86,9 +109,10 @@ Both places were measured, with a stand-in that asks and times the answer, and w
 
 The binding of point 3 decides it. The supervisor cannot tell a harness from any other program without the
 table, and the table changes with harness releases, while a running supervisor outlives engine updates. The
-slowest answer of the engine, 9.7 ms, is far inside the 1.5 s that was accepted. That time did not include
-the foreground read and the guard, which are two more local round trips; the change that builds this
-measures the whole.
+slowest answer of the engine in the table, 9.7 ms, is far inside the 1.5 s that was accepted. The table does not
+include the foreground read and the guard. A second round measured **the whole path** with a prototype of this ADR
+and the real Claude Code, on Linux only: about 2 ms in the one run made to time it, and up to 15.4 ms in the runs
+that killed the harness.
 
 What it costs: a Claude Code started while no engine runs, or while one restarts, is silent for that run.
 With no engine there is also nobody to show a state or deliver a message.
@@ -120,8 +144,12 @@ If 2 or 3 fails, Claude Code started by hand has no state on Windows, and its me
 
 Any program can print the question. The answer goes out only while a harness that needs it is in front, once for
 its process as long as the engine runs (after an engine restart a forged question gets one more), and holds
-nothing the program chose. The worst case is nine or ten harmless bytes sent to a harness that did not ask. What
-Claude Code does with an answer it did not ask for was not measured.
+nothing the program chose. The worst case is nine or ten bytes sent to a harness that did not ask, and Claude Code
+swallows them. In 110 runs, on Linux only, with the answer given at many moments, nothing of it was left in the
+input line and the model received exactly what was typed. A draft (15 runs), a turn at work (10) and an open
+permission dialog (15) were untouched; the host was very busy during some of these 40, and they were not repeated.
+An answer that came too late, or at the idle prompt, started no reports (0 of 40). One given 120 ms after the
+launch, before the question, started them in 2 of 10 runs, which is what the answer is for.
 
 ## Considered
 
@@ -140,10 +168,12 @@ Claude Code does with an answer it did not ask for was not measured.
   (contract 05). Its messages still go by its hooks.
 - Once answered, Claude Code stops animating the terminal's title (seen). The baseline rules of the pane-state
   experiment (ADR 0069) read that animation, so a recording made after this holds fewer of its marks.
+- Its notifications do not change (42 runs, Linux only). In a Soyeht pane, which gives no terminal name, it sends
+  none, answered or not.
 - A harness release that changes the question makes the harness silent, never wrong. The end to end run with
   the real programs (contract 29, A16) is what notices.
 
 ## Not measured
 
-macOS and Windows with a real harness; the whole path with the foreground read and the guard; what is left at
-a shell when a harness dies between its question and the answer; Cursor Agent and Antigravity.
+macOS and Windows with a real harness; what is left at the `bash` 3.2 of macOS and at `fish` when a harness dies
+before it reads the answer; an answer ended by `ESC \` at a shell's prompt; Cursor Agent and Antigravity.

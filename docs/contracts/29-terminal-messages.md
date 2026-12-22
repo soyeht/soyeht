@@ -259,6 +259,14 @@ came 0.9 s before the screen showed what it told.
 5. The supervisor has the guarded write of ADR 0205.
 6. The shell behind the harness is one that keeps a paste on its line (H10).
 
+**Open: a dead harness whose wrapper still runs** (contract 05, section 3.1). A `node` wrapper is still read as the
+harness, with the same pid, after the real program is dead (Linux only, 6 of 6). Condition 1 then holds for a dead
+harness, and so does the guard. After a kill in the middle of a turn the last report is `working`, and condition 2
+fails. After an `idle` or a `done`, **only the look at the screen (3) can withhold the message**, and it may not: by
+reasoning, not run, a killed harness leaves its last screen, which can still show an empty input line. Then the
+paste and the Enter are both written, and the shell gets them when the wrapper ends (section 14). A rule waits for a
+measurement of real npm installs.
+
 **H3. Before the Enter** the engine reads the foreground anew and looks again. The same process must be in
 front. No report since the first check may say anything but `idle` or `done` (one program answers the first
 key at its prompt with `idle` in place of `done`, so that change alone is no reason to stop). No other input
@@ -309,18 +317,22 @@ only Dismiss. A **new** message to such a pane is `not_found` (R4). The other va
 **Paste is not refused by a `blocked` report alone**, which any program can print: the engine then looks, and
 refuses Paste (`harness_busy`) when the screen shows a dialog the table knows.
 
+**A harness started through the person's own shell script gets no messages**, even while it runs: the engine sees the
+script's shell and not the harness (contract 05, section 3.1; Linux only, 6 of 6). The pane is then no recipient: it
+is not listed, a message to its name is `not_found` (R4), and there is nothing to paste. A script that ends in `exec`
+and the harness's name is recognised as usual (6 of 6).
+
 **H6. How it sends.** It has no message tools. The reply line under the header of a message it receives tells
 it how: `(reply: soyeht message NAME "...")` (R6). It runs that with its own shell tool, under its own approval
 prompt. **No hand-started harness has been seen to do it.** It needs all of these:
 
 - **the pane binding in the command's environment.** The engine gives it to every terminal pane, and the shell tool of
   Claude Code, Codex and OpenCode was seen to pass it on (macOS, Claude Code 2.1.325, Codex 0.169.0, OpenCode
-  2.2.5). Plain `codex` was not run there. It may share a background program between panes: with hooks in the
-  user's own configuration and a plain start, the hook of the second terminal saw the **first** terminal's
-  environment (Codex 0.179.0, two terminals outside Soyeht, a test variable standing for the binding, the run of
-  pull request 561, "The shared background server").
-  Whether a command its shell tool runs carries this pane's binding is not known, and until it is, Codex is not
-  told to reply this way;
+  2.2.5). **Codex can speak as another pane.** With one server shared by two panes, a command that a tool call ran in
+  pane B carried pane **A's** binding, 3 of 3 (Codex 0.179.0, Linux only, the server started by hand from pane A);
+  with `codex --no-daemon` each command had its own pane's, 6 of 6. A hook did the same outside Soyeht (pull request
+  561, "The shared background server"). Plain `codex` with the background server it starts itself is not
+  measured. So Codex is not told to reply this way;
 - **the engine's socket.** Codex's default sandbox refuses it to a command, and so does Claude Code's when the
   person turns that on (contract 28, section 7). So a Codex with its default sandbox cannot send, and nothing
   in this contract changes that;
@@ -343,12 +355,15 @@ answer. There is no answer button on the phone or anywhere else.
 engine the session of a hand-started one. The pane is `unbound`, and the phone shows its raw terminal. It is
 not guessed from the newest file. What would add this, and the tools, is listed in section 18.
 
-**H9. How long a message may be.** The whole paste (markers, header, reply line and body) is at most **1022 bytes**,
-on every system, under a limit of its own; the Enter is apart. That is what a terminal of macOS took in one write
-when nobody was reading (ADR 0205), and a message that goes in as one write is the one of which a shell that keeps
-pastes runs nothing by itself. Linux took about 11 KB, but one number is one rule for the sender. A longer message
-is `invalid_params` with the limit in words, as in R7, and the agent sends the path of a file. The terminal may
-still hold unread bytes and take the paste in parts, so R12 stays.
+**H9. How long a message may be.** The whole paste (markers, header, reply line and body) is at most **1022
+bytes**, on every system, under a limit of its own; the Enter is apart. That is what a terminal of macOS took in
+one write when nobody was reading (ADR 0205), and a message that goes in as one write is the one of which a
+shell that keeps pastes runs nothing by itself. **One write matters more than the shell's settings**: the rest
+of a paste whose start marker the harness had already read ran its first line by itself in 200 of 200 tries, in
+zsh and bash, with their bracketed paste on and off (Linux only, zsh 5.9.1, bash 5.3). Linux took about 11 KB,
+but one number is one rule for the sender. A longer message is `invalid_params` with the limit in words, as in
+R7, and the agent sends the path of a file. The terminal may still hold unread bytes and take the paste in
+parts, so R12 stays.
 
 **H10. Which shell is behind it.** When the harness ends in the moment around the write, its shell gets the
 text. So the engine types only when the pane's own shell is one **seen to keep a paste on its line**, and the
@@ -361,9 +376,12 @@ reason `unverified`. On macOS a pane whose profile names no command starts the s
 ask the pane's shell for its version by running it once with `--version`: it is the program Soyeht itself starts
 there, unlike a harness. Each further shell or release joins the list when a run has seen it.
 
-Still to measure, and **not a rule**: whether the engine can see, in the pane's output, the shell's own switch of
-bracketed paste at its last prompt (on before it reads a line, off before it runs one). That would be a fact about
-each pane, in place of a list of versions.
+**The shell's own switch of bracketed paste does not replace the list.** The engine could see it: zsh and bash write
+`ESC [ ? 2004 h` at each prompt and `ESC [ ? 2004 l` before each command, and dash never does (Linux only, zsh 5.9.1,
+bash 5.3, dash 0.5.13). But it answers another question. With the mode turned off both shells still kept a marked
+paste on the line, 240 of 240, as with it on, 160 of 160, so the engine would refuse shells that are safe. Reading it
+right also takes an exact rule, since a harness writes the same sequences, and any program can forge them. `dash`
+stays outside the list: a marked paste that ended in a line break ran its second line, 40 of 40.
 
 ## 7. A turn's end with no typing
 
@@ -641,15 +659,18 @@ These stay open, and the gate does not claim more:
   held unread bytes and took the message in parts, a later part has its complete lines run at once;
 - a message **the person pastes** has no shell check: with a shell outside the list of H10, a harness that ends in
   that moment leaves the shell complete lines, which it runs;
-- a person can turn bracketed paste off in a shell of the list of H10 (`enable-bracketed-paste off` in `bash`,
-  `zle_bracketed_paste` unset in `zsh`). That shell then runs the lines, and the engine does not know it;
+- a shell of the list of H10 whose key bindings the person changed (vi mode, a widget for pastes, the paste binding
+  removed) or whose prompt a framework draws was not run, and may not keep a paste. Turning bracketed paste off is no
+  such case: the shells kept it (H10);
+- a dead harness whose wrapper still runs can get a whole message **and its Enter** (H2). When the wrapper ends, the
+  shell gets both, and the Enter runs the lines. By reasoning, not run;
 - the guard names the process that leads the terminal, not the one that reads it: a program the harness starts
   in the harness's own group can take the text, and only the look and the check inside the input turn speak against
   it. On Windows any process of the pane passes the guard;
 - a dialog whose report reaches the engine after the Enter, and which the last look did not yet show, gets the
   Enter;
 - a harness under a runner that leads the terminal (`npx`, `script`, a container, `ssh`, `tmux`) is not known to be
-  one: the pane is no recipient and shows no state.
+  one: the pane is no recipient and shows no state. A plain shell script of the person's is one of these (H5).
 
 ## 15. Acceptance
 

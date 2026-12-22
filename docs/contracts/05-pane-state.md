@@ -103,6 +103,11 @@ sure".
   its prompt" for a message.
 - **With no known harness in front nothing is shown**, not even a hint: nothing would end it. The
   foreground stays `ssh` when the program at the other end dies, so its last word would stay for ever.
+- **A harness started through a plain shell script is never recognised**, not even while it runs. The script leads
+  the terminal's foreground group, so the read sees `bash` and not the harness (Linux only, a `bash` script named
+  `claude`, 6 of 6). Its reports are dropped, the question of ADR 0211 gets no answer, and the pane shows no harness
+  and no state. A script that ends in `exec claude` has no such trouble: it becomes the harness (6 of 6). Nor has one
+  with `set -m`, which gives the harness a group of its own (6 of 6).
 - **A question a hook told** (contract 28, section 7) also makes the pane `waiting_for_you`, with `source`
   `hook`, and wins over the reports while it is held.
 - No request exists behind a `blocked` report, so there is nothing to answer: no card, no button. The pane
@@ -118,6 +123,13 @@ sure".
   "When it is read"). A shell that gets its terminal back prints (seen 12 to 37 ms after a kill);
 - a harness brought back with `fg` is `unknown` until it reports again;
 - there is no time limit: a turn may take hours, and a harness may wait for days.
+
+**Open: a wrapper that outlives the harness.** A `node` program that starts the harness as a child is itself read as
+the harness, by its script, and it **still is, with the same pid, after the real program is dead** (Linux only, 6
+of 6). Nothing then ends the last report: after a `kill -9` it was `working`, and it stays for as long as the wrapper
+lives. A forged report would count too. How the real npm launchers behave is not known. If they end with their child,
+nothing more is needed; if not, a harness recognised by its script will also have to show a living child in the
+foreground group. That is not a rule yet.
 
 **What the clients get.** The state, `source`, `confidence` and the engine's own phrase, in the snapshot and
 `pane.updated` like any other pane. The phrase is the engine's words for the state and the kind, never the
