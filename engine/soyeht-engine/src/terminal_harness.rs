@@ -120,9 +120,12 @@ impl TerminalHarnessSession {
             .map(Path::new)
     }
 
+    /// `claude_managed` replaces the place of the administrator's file (`Hooks`).
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare(
         data_directory: &Path,
         harness_id: &str,
+        claude_managed: Option<PathBuf>,
         instance_key: String,
         generation: u32,
         cwd: String,
@@ -130,10 +133,12 @@ impl TerminalHarnessSession {
         rows: u16,
     ) -> Result<(Self, String)> {
         let (launch, command) = registry::prepare_local_terminal(data_directory, harness_id)?;
+        let tools = launch::Tools::of(data_directory, claude_managed);
         Self::prepare_resolved(
             data_directory,
             launch,
             command,
+            &tools,
             instance_key,
             generation,
             cwd,
@@ -147,6 +152,7 @@ impl TerminalHarnessSession {
         data_directory: &Path,
         launch: HarnessLaunch,
         command: PathBuf,
+        tools: &launch::Tools,
         instance_key: String,
         generation: u32,
         cwd: String,
@@ -154,7 +160,13 @@ impl TerminalHarnessSession {
         rows: u16,
     ) -> Result<(Self, String)> {
         let hook_binding = Binding::generate()?;
-        let started = launch::start(data_directory, &launch.id, &instance_key, &hook_binding)?;
+        let started = launch::start(
+            data_directory,
+            &launch.id,
+            &instance_key,
+            &hook_binding,
+            tools,
+        )?;
         let command = command
             .to_str()
             .ok_or_else(|| errors::internal("Terminal harness path must be UTF-8"))?
@@ -294,6 +306,7 @@ mod tests {
             &directory,
             launch(),
             PathBuf::from("/test/bin/claude"),
+            &launch::tests::tools(directory.join("no-managed-servers")),
             "instance-one".into(),
             7,
             "/workspace".into(),
@@ -340,6 +353,7 @@ mod tests {
         let error = TerminalHarnessSession::prepare(
             Path::new("/unused"),
             "registry.unsupported",
+            None,
             "instance".into(),
             1,
             "/workspace".into(),

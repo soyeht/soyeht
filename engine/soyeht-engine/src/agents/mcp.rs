@@ -91,10 +91,9 @@ fn declaration_with_executable(
 /// They name no pane: the server reads the pane's binding from its environment (ADR 0165), so the
 /// binding is in no argument.
 pub(crate) fn terminal_command(data_directory: &Path) -> Result<(String, [String; 2])> {
-    Ok((
-        path_text(&sibling_executable("soyeht-mcp")?)?,
-        ["--data-dir".into(), path_text(data_directory)?],
-    ))
+    let program = installed(sibling_executable("soyeht-mcp")?)?;
+    let args = ["--data-dir".into(), path_text(data_directory)?];
+    Ok((path_text(&program)?, args))
 }
 
 fn path_text(path: &Path) -> Result<String> {

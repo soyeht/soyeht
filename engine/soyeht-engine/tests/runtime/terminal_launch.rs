@@ -11,6 +11,7 @@
 use super::rendered_view_questions::question_of;
 use super::terminal_sender::{create_terminal_with, exchange, soyeht_command, stderr, tool_names};
 use super::*;
+use soyeht_protocol::handshake::PANE_BINDING_ENV;
 
 const SESSION: &str = "0190aaaa-bbbb-cccc-dddd-eeeeffff0001";
 
@@ -72,7 +73,7 @@ fn assert_offers_the_pane_tools(command: &str, args: &[String], binding: &str) {
     let server = Command::new(command)
         .args(args)
         .env_clear()
-        .env("SOYEHT_PANE_BINDING", binding)
+        .env(PANE_BINDING_ENV, binding)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -102,7 +103,7 @@ fn run_hook(rig: &Rig, started: &Started, line: &str, payload: &Value) -> std::p
     Command::new("sh")
         .args(["-c", line])
         .env_clear()
-        .env("SOYEHT_PANE_BINDING", &started.binding)
+        .env(PANE_BINDING_ENV, &started.binding)
         .stdin(fs::File::open(&input).unwrap())
         .output()
         .unwrap()
@@ -241,7 +242,7 @@ fn codex_is_given_its_hooks_for_its_launch_only() {
             .unwrap_or_else(|| panic!("no {key} in {:?}", started.args))
     };
     // The one variable Codex is told to hand to the server, which it gives no other.
-    assert_eq!(server("env_vars"), "['SOYEHT_PANE_BINDING']");
+    assert_eq!(server("env_vars"), format!("['{PANE_BINDING_ENV}']"));
     let server_args: Vec<String> = server("args")
         .trim_matches(['[', ']'])
         .split(',')
