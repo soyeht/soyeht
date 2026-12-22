@@ -381,6 +381,7 @@ impl State {
             }
             Event::Avatars(list) => self.adopt_avatar_list(list),
             Event::AvatarPackage(report) => self.package_arrived(&report),
+            Event::AvatarPackagesKeptElsewhere => Vec::new(),
             Event::Harnesses(items) => {
                 self.harnesses = items;
                 self.harnesses_loaded = true;

@@ -130,12 +130,11 @@
     return environment
   }
 
-  /// Waits for `condition`, polling every 100 ms, for up to `seconds`; a deadline, never an assertion.
-  @MainActor func until(seconds: Int = 30, _ condition: () -> Bool) async throws {
-    for _ in 0..<(seconds * 10) {
-      if condition() { return }
-      try await Task.sleep(for: .milliseconds(100))
+  /// Waits for `condition` for up to `seconds` grown with the host load; a deadline, never an
+  /// assertion.
+  @MainActor func until(seconds: Int = 60, _ condition: @MainActor () -> Bool) async throws {
+    guard await settle(within: .seconds(seconds), until: condition) else {
+      throw ClientFailure.timeout
     }
-    throw ClientFailure.timeout
   }
 #endif

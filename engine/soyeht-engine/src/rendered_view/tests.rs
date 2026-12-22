@@ -20,11 +20,20 @@ mod served;
 const SESSION: &str = "0190aaaa-bbbb-cccc-dddd-eeeeffff0001";
 
 /// The folder the records are looked for in, in place of the person's home.
-struct Home(PathBuf);
+struct Home {
+    folder: PathBuf,
+    /// Whether a question of Claude Code about a command gets answers, which the shipped engine
+    /// does not give until the dialog is bound to the screen. The answer path is tested so.
+    answers: bool,
+}
 
 impl Hooks for Home {
+    fn answering_tools(&self, id: &str) -> Option<&'static [&'static str]> {
+        (self.answers && id == "registry.claude-acp").then_some(&["Bash"])
+    }
+
     fn record_home(&self) -> Option<PathBuf> {
-        Some(self.0.clone())
+        Some(self.folder.clone())
     }
 }
 
@@ -50,10 +59,21 @@ impl Rig {
     /// A terminal pane that runs a harness Soyeht started with `SESSION` (or one it did not
     /// start: `bound` false).
     fn new(bound: bool) -> Self {
+        Self::answering(bound, true)
+    }
+
+    /// The engine a person runs: no hook stands in for a dialog's own list of tools.
+    fn shipped() -> Self {
+        Self::answering(true, false)
+    }
+
+    fn answering(bound: bool, answers: bool) -> Self {
         let directory = std::env::temp_dir().join(format!("soyeht-view-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(directory.join("home")).unwrap();
         let home = directory.join("home");
-        let mut core = Core::open_with(&directory, Arc::new(Home(home.clone()))).unwrap();
+        let folder = home.clone();
+        let hooks = Arc::new(Home { folder, answers });
+        let mut core = Core::open_with(&directory, hooks).unwrap();
         core.background = crate::offload::Background::inline();
         let clock = Arc::new(Manual(AtomicI64::new(1_000_000)));
         core.clock = clock.clone();
