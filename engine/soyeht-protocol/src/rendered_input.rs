@@ -2,14 +2,13 @@
 //! the engine (`pane.view.say`) and of the Rust clients, held to the other clients' by
 //! `contracts/vectors/rendered-input.json`.
 
-use crate::client_policy::{
-    RENDERED_INPUT_PASTE_END, RENDERED_INPUT_PASTE_START, RENDERED_INPUT_SUBMIT,
-};
+use crate::client_policy::{RENDERED_INPUT_PASTE_END, RENDERED_INPUT_PASTE_START};
 
-/// What is typed for `text`: a bracketed paste of it and Enter. Line breaks become LF, every other
-/// control character but tab is left out (so no text ends the paste or presses a key) and the
-/// blanks at both ends go. `None` when nothing is left.
-pub fn message(text: &str) -> Option<String> {
+/// What is pasted for `text`, before the Enter that submits it (`RENDERED_INPUT_SUBMIT`): a
+/// bracketed paste of it. Line breaks become LF, every other control character but tab is left
+/// out (so no text ends the paste or presses a key) and the blanks at both ends go. `None` when
+/// nothing is left.
+pub fn paste(text: &str) -> Option<String> {
     let lines = text.replace("\r\n", "\n").replace('\r', "\n");
     let clean: String = lines
         .chars()
@@ -21,7 +20,6 @@ pub fn message(text: &str) -> Option<String> {
             RENDERED_INPUT_PASTE_START,
             message,
             RENDERED_INPUT_PASTE_END,
-            RENDERED_INPUT_SUBMIT,
         ]
         .concat()
     })
@@ -30,6 +28,7 @@ pub fn message(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::client_policy::RENDERED_INPUT_SUBMIT;
     use serde_json::Value;
 
     #[test]
@@ -39,7 +38,8 @@ mod tests {
         ))
         .unwrap();
         for case in vectors["cases"].as_array().unwrap() {
-            let typed = message(case["text"].as_str().unwrap());
+            let typed =
+                paste(case["text"].as_str().unwrap()).map(|pasted| pasted + RENDERED_INPUT_SUBMIT);
             assert_eq!(typed.as_deref(), case["typed"].as_str(), "{}", case["name"]);
         }
     }

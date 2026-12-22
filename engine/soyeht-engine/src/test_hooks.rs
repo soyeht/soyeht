@@ -69,6 +69,10 @@ const CLONE_LOCAL_ORIGINS: &str = "test-clone-local-origins";
 const MOVE_CLONE_DELAY: &str = "test-move-clone-delay-ms";
 /// Written when that wait starts: git has exited, so a test can stop the engine.
 const MOVE_CLONE_REACHED: &str = "test-move-clone-reached";
+/// While it exists, `pane.view.say` waits before its paste.
+const SAY_HOLD_BEFORE_PASTE: &str = "test-say-hold-before-paste";
+/// While it exists, `pane.view.say` waits after its paste, before it checks for its Enter.
+const SAY_HOLD_AFTER_PASTE: &str = "test-say-hold-after-paste";
 const MOVE_PUSH_DELAY: &str = "test-move-push-delay-ms";
 /// Where the test agent keeps its sessions: the declaration `session_layout::of` reads.
 const SESSION_LAYOUT: &str = "test-session-layout";
@@ -205,6 +209,24 @@ impl FileHooks {
         // A marker that holds no number is the same as no marker: the hook then does nothing.
         text.trim().parse().ok()
     }
+
+    /// Waits while the marker `name` exists, at most as long as a request may take, and writes
+    /// `<name>-reached` when it starts to.
+    fn held(&self, name: &str) -> Box<dyn FnOnce() + Send> {
+        let held = self.marker(name);
+        let reached = self.marker(&format!("{name}-reached"));
+        Box::new(move || {
+            if !held.exists() {
+                return;
+            }
+            // A marker that cannot be written leaves the test waiting for it, which it reports.
+            std::fs::write(reached, "").unwrap_or_default();
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while held.exists() && std::time::Instant::now() < until {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        })
+    }
 }
 
 impl Hooks for FileHooks {
@@ -331,6 +353,14 @@ impl Hooks for FileHooks {
     fn move_push_delay(&self) -> std::time::Duration {
         self.number(MOVE_PUSH_DELAY)
             .map_or(std::time::Duration::ZERO, std::time::Duration::from_millis)
+    }
+
+    fn view_say_before_paste(&self) -> Box<dyn FnOnce() + Send> {
+        self.held(SAY_HOLD_BEFORE_PASTE)
+    }
+
+    fn view_say_after_paste(&self) -> Box<dyn FnOnce() + Send> {
+        self.held(SAY_HOLD_AFTER_PASTE)
     }
 
     fn move_clone_whole(&self) -> Box<dyn FnOnce() + Send> {

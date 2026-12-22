@@ -1,8 +1,9 @@
-//! `pane.view.say`: typed whole and once, and only while nothing the engine was told says a
-//! question of the harness may be on the screen.
+//! `pane.view.say`: typed whole and once, and only while what the engine was told says the harness
+//! waits at its prompt, checked before the paste and again before the Enter.
 
 use super::prompt::{ask_about, id_of, kind_of, last_item};
 use super::*;
+use crate::offload::Offload;
 use crate::test_panes::Answering;
 use soyeht_protocol::ErrorKind;
 use soyeht_ptyd::wire::{Request, Response};
@@ -10,11 +11,14 @@ use std::sync::{Mutex, atomic::AtomicUsize, atomic::Ordering};
 
 const CLAUDE: &str = "registry.claude-acp";
 
-/// A stand-in terminal: what it was typed, and the most bytes it takes of one write.
+/// A stand-in terminal: what it was typed, the most bytes it takes of one write, and the most it
+/// takes in all.
 #[derive(Clone)]
 struct Terminal {
     typed: Arc<Mutex<Vec<u8>>>,
+    operations: Arc<Mutex<Vec<String>>>,
     room: Arc<AtomicUsize>,
+    left: Arc<AtomicUsize>,
     lost: Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -22,23 +26,33 @@ impl Terminal {
     fn link(rig: &mut Rig) -> Self {
         let terminal = Self {
             typed: Arc::default(),
+            operations: Arc::default(),
             room: Arc::new(AtomicUsize::new(7)),
+            left: Arc::new(AtomicUsize::new(usize::MAX)),
             lost: Arc::default(),
         };
         let held = terminal.clone();
         rig.core.link_supervisor(Box::new(Answering(move |request| {
-            let Request::Input { bytes, .. } = request else {
+            let Request::Input {
+                bytes,
+                operation_key,
+                ..
+            } = request
+            else {
                 return Ok(Response::Ok);
             };
             if held.lost.load(Ordering::SeqCst) {
                 return Err(soyeht_ptyd::Error::InvalidResponse);
             }
             let bytes = STANDARD.decode(bytes).unwrap();
-            let taken = bytes.len().min(held.room.load(Ordering::SeqCst));
+            let room = held.room.load(Ordering::SeqCst);
+            let taken = bytes.len().min(room).min(held.left.load(Ordering::SeqCst));
+            held.left.fetch_sub(taken, Ordering::SeqCst);
             held.typed
                 .lock()
                 .unwrap()
                 .extend_from_slice(&bytes[..taken]);
+            held.operations.lock().unwrap().push(operation_key);
             Ok(Response::Accepted { bytes: taken })
         })));
         terminal
@@ -49,13 +63,29 @@ impl Terminal {
     }
 }
 
-/// The pane whose harness has told its session: the rig, the connection of its hook and its
-/// terminal.
+fn pasted(message: &str) -> String {
+    format!("\u{1b}[200~{message}\u{1b}[201~")
+}
+
+fn entered(message: &str) -> String {
+    pasted(message) + "\r"
+}
+
+fn starts(rig: &mut Rig, hook: &str, source: Option<&str>) {
+    let mut params = json!({"harness": CLAUDE, "sessionId": SESSION});
+    if let Some(source) = source {
+        params["source"] = json!(source);
+    }
+    rig.call_as(hook, "pane.view.bind", params).unwrap();
+}
+
+/// The pane whose harness waits at its prompt since it started: the rig, the connection of its
+/// hook and its terminal.
 fn started() -> (Rig, String, Terminal) {
     let mut rig = Rig::read_once();
     let terminal = Terminal::link(&mut rig);
     let hook = rig.pane_connection();
-    rig.bind(&hook, CLAUDE, SESSION).unwrap();
+    starts(&mut rig, &hook, Some("startup"));
     // The person is looking at the view, so a question is shown in it as it is asked.
     rig.read(None).unwrap();
     (rig, hook, terminal)
@@ -68,12 +98,14 @@ fn cursor(rig: &mut Rig) -> (String, String) {
     (text("epoch"), text("lastSeq"))
 }
 
+fn say_params(rig: &Rig, at: &(String, String), text: &str, key: &str) -> Value {
+    json!({"paneId": rig.pane, "epoch": at.0, "afterSeq": at.1, "text": text,
+        "idempotencyKey": key})
+}
+
 fn say_at(rig: &mut Rig, at: &(String, String), text: &str, key: &str) -> Result<Value> {
-    rig.call(
-        "pane.view.say",
-        json!({"paneId": rig.pane, "epoch": at.0, "afterSeq": at.1, "text": text,
-            "idempotencyKey": key}),
-    )
+    let params = say_params(rig, at, text, key);
+    rig.call("pane.view.say", params)
 }
 
 /// What saying `text` after reading the view now is answered with.
@@ -90,13 +122,61 @@ fn hook_says(rig: &mut Rig, hook: &str, told: Value) {
     rig.call_as(hook, "pane.view.ask", params).unwrap();
 }
 
+fn turn_ends(rig: &mut Rig, hook: &str) {
+    hook_says(rig, hook, json!({"turnEnded": true}));
+}
+
+fn input(rig: &mut Rig, bytes: &[u8], key: &str) {
+    rig.call(
+        "pane.input",
+        json!({"paneId": rig.pane, "bytes": STANDARD.encode(bytes), "idempotencyKey": key}),
+    )
+    .unwrap();
+}
+
+fn idle(rig: &mut Rig) -> bool {
+    rig.read(None).unwrap()["idle"].as_bool().unwrap()
+}
+
+/// The request `method` as far as its first wait off the lock.
+fn begin(rig: &mut Rig, method: &str, params: Value) -> Offload {
+    let connection = rig.connection.clone();
+    let request = json!({"jsonrpc":"2.0","id":2,"method":method,"params":params});
+    match rig.core.dispatch(&connection, request).unwrap() {
+        Outcome::Offload(offload) => offload,
+        _ => panic!("{method} did not wait"),
+    }
+}
+
+/// The work of `offload`, whose result is applied when the returned closure is called: what a
+/// test does in between happens while the engine is off the lock.
+fn work(offload: Offload) -> impl FnOnce(&mut Rig) -> Outcome {
+    let (_, work, _) = offload.into_parts();
+    let apply = work();
+    move |rig| apply(&mut rig.core).unwrap()
+}
+
+fn answered(outcome: Outcome) -> Value {
+    match outcome {
+        Outcome::Reply(value) => value,
+        _ => panic!("the message was not answered"),
+    }
+}
+
+fn entering(outcome: Outcome) -> Offload {
+    match outcome {
+        Outcome::Offload(offload) => offload,
+        _ => panic!("the message was answered without its Enter"),
+    }
+}
+
 #[test]
 fn a_message_is_typed_whole_as_one_paste_and_once_for_its_key() {
     let (mut rig, _, terminal) = started();
     let at = cursor(&mut rig);
     let text = "fix \u{1b}[201~the\r\ntest\u{3}\r";
     let sent = say_at(&mut rig, &at, text, "m-1").unwrap();
-    let typed = "\u{1b}[200~fix [201~the\ntest\u{1b}[201~\r";
+    let typed = entered("fix [201~the\ntest");
     assert_eq!(terminal.typed(), typed);
     assert_eq!(
         sent,
@@ -113,6 +193,56 @@ fn a_message_is_typed_whole_as_one_paste_and_once_for_its_key() {
 }
 
 #[test]
+fn only_the_end_of_a_turn_says_the_harness_is_back_at_its_prompt() {
+    let (mut rig, hook, terminal) = started();
+    assert!(idle(&mut rig));
+    let refused = |rig: &mut Rig, key: &str| {
+        assert!(!idle(rig), "{key}");
+        assert_eq!(
+            kind_of(say(rig, "hello", &format!("say-{key}"))),
+            ErrorKind::HarnessBusy,
+            "{key}"
+        );
+    };
+    // A message sent leaves the harness working until its turn ends.
+    say(&mut rig, "one", "m-1").unwrap();
+    refused(&mut rig, "after-say");
+    turn_ends(&mut rig, &hook);
+    assert!(idle(&mut rig));
+    // A prompt sent at the computer, a tool that ran, a key of the person: a draft, an arrow
+    // that moves in a menu, a click.
+    hook_says(&mut rig, &hook, json!({}));
+    refused(&mut rig, "prompt-sent");
+    turn_ends(&mut rig, &hook);
+    hook_says(&mut rig, &hook, json!({"tool": "Bash", "summary": "ls"}));
+    refused(&mut rig, "tool-ran");
+    for (bytes, key) in [
+        (&b"draft"[..], "draft"),
+        (b"\x1b[B", "arrow"),
+        (b"\x1b[<0;4;2M", "click"),
+    ] {
+        turn_ends(&mut rig, &hook);
+        input(&mut rig, bytes, key);
+        refused(&mut rig, key);
+    }
+    // What the terminal says by itself, a pointer that only moves and its wheel change nothing.
+    turn_ends(&mut rig, &hook);
+    for (bytes, key) in [
+        (&b"\x1b[I"[..], "focus"),
+        (b"\x1b[<35;4;2M\x1b[<35;5;2M", "pointer"),
+        (b"\x1b[<64;4;2M", "wheel"),
+    ] {
+        input(&mut rig, bytes, key);
+        assert!(idle(&mut rig), "{key}");
+    }
+    // A change of `idle` is told to the clients.
+    rig.changes();
+    hook_says(&mut rig, &hook, json!({}));
+    assert_eq!(rig.changes().len(), 1);
+    assert_eq!(terminal.typed().matches('\r').count(), 1);
+}
+
+#[test]
 fn a_question_that_appeared_after_the_read_refuses_the_message() {
     let (mut rig, hook, terminal) = started();
     let before = cursor(&mut rig);
@@ -125,101 +255,163 @@ fn a_question_that_appeared_after_the_read_refuses_the_message() {
         ErrorKind::StaleReference
     );
     assert_eq!(terminal.typed(), "");
-    // Answered from the phone: the dialog took the key. A cursor from before the question is
-    // still one that never saw it.
+    // Answered from the phone: the dialog took the key, and the harness goes on working. A
+    // cursor from before the question is still one that never saw it.
     let item = id_of(&last_item(&mut rig));
     rig.call(
         "pane.view.answer",
         json!({"paneId": rig.pane, "itemId": item, "optionId": "1", "idempotencyKey": "a-1"}),
     )
     .unwrap();
-    let late = say_at(&mut rig, &before, "yes", "m-3");
+    assert_eq!(kind_of(say(&mut rig, "yes", "m-3")), ErrorKind::HarnessBusy);
+    turn_ends(&mut rig, &hook);
+    let late = say_at(&mut rig, &before, "yes", "m-4");
     assert_eq!(kind_of(late), ErrorKind::StaleReference);
-    say(&mut rig, "go on", "m-4").unwrap();
-    assert_eq!(terminal.typed(), "1\u{1b}[200~go on\u{1b}[201~\r");
+    say(&mut rig, "go on", "m-5").unwrap();
+    assert_eq!(terminal.typed(), "1".to_owned() + &entered("go on"));
 }
 
 #[test]
-fn a_question_ended_by_input_alone_may_still_be_on_the_screen() {
-    let (mut rig, hook, terminal) = started();
-    ask_about(&mut rig, &hook, "Bash");
-    // An arrow key at the computer moves the highlight of the dialog and leaves it there.
-    rig.call(
-        "pane.input",
-        json!({"paneId": rig.pane, "bytes": STANDARD.encode(b"\x1b[B"),
-            "idempotencyKey": "arrow"}),
-    )
-    .unwrap();
-    assert_eq!(last_item(&mut rig)["tool"]["status"], "completed");
-    assert_eq!(
-        kind_of(say(&mut rig, "hello", "m-1")),
-        ErrorKind::TerminalOnly
-    );
-    // The end of another call says nothing of this one.
-    hook_says(&mut rig, &hook, json!({"tool": "Bash", "summary": "ls"}));
-    assert_eq!(
-        kind_of(say(&mut rig, "hello", "m-2")),
-        ErrorKind::TerminalOnly
-    );
-    assert_eq!(terminal.typed(), "\u{1b}[B");
-    // The end of its own call does, and so does the end of the turn.
-    hook_says(
-        &mut rig,
-        &hook,
-        json!({"tool": "Bash", "summary": "touch ./probe-file"}),
-    );
-    say(&mut rig, "hello", "m-3").unwrap();
-    ask_about(&mut rig, &hook, "Write");
-    hook_says(&mut rig, &hook, json!({}));
-    say(&mut rig, "again", "m-4").unwrap();
-    // Two calls that look the same are two dialogs: the end of one leaves the other.
-    ask_about(&mut rig, &hook, "Bash");
-    ask_about(&mut rig, &hook, "Bash");
-    let ran = json!({"tool": "Bash", "summary": "touch ./probe-file"});
-    hook_says(&mut rig, &hook, ran.clone());
-    assert_eq!(
-        kind_of(say(&mut rig, "more", "m-5")),
-        ErrorKind::TerminalOnly
-    );
-    hook_says(&mut rig, &hook, ran);
-    say(&mut rig, "more", "m-6").unwrap();
+fn what_happens_between_the_check_the_paste_and_the_enter_holds_the_enter_back() {
+    type Event = fn(&mut Rig, &str);
+    let asks: Event = |rig, hook| {
+        ask_about(rig, hook, "Bash");
+    };
+    let prompt_sent: Event = |rig, hook| hook_says(rig, hook, json!({}));
+    let turn_of_its_own: Event = |rig, hook| {
+        hook_says(rig, hook, json!({}));
+        turn_ends(rig, hook);
+    };
+    for (event, refused) in [
+        (asks, "stale_reference"),
+        (prompt_sent, "harness_busy"),
+        (turn_of_its_own, "harness_busy"),
+    ] {
+        for before_the_paste in [true, false] {
+            let (mut rig, hook, terminal) = started();
+            let at = cursor(&mut rig);
+            let params = say_params(&rig, &at, "yes", "m-1");
+            let offload = begin(&mut rig, "pane.view.say", params);
+            if before_the_paste {
+                event(&mut rig, &hook);
+            }
+            let apply = work(offload);
+            if !before_the_paste {
+                event(&mut rig, &hook);
+            }
+            let result = answered(apply(&mut rig));
+            assert_eq!(
+                result,
+                json!({"acceptedBytes": pasted("yes").len(), "complete": false,
+                    "refused": refused}),
+                "{before_the_paste}"
+            );
+            assert_eq!(terminal.typed(), pasted("yes"), "no Enter");
+            // A retry of the key is the same answer and types nothing more.
+            assert_eq!(say_at(&mut rig, &at, "yes", "m-1").unwrap(), result);
+            assert_eq!(terminal.typed(), pasted("yes"));
+        }
+    }
 }
 
 #[test]
-fn only_a_started_harness_whose_dialogs_are_reported_is_typed_for() {
+fn a_key_at_the_computer_while_the_message_is_pasted_holds_the_enter_back() {
+    let (mut rig, _, terminal) = started();
+    let at = cursor(&mut rig);
+    let params = say_params(&rig, &at, "yes", "m-1");
+    let apply = work(begin(&mut rig, "pane.view.say", params));
+    // Its bytes wait behind the message's turn.
+    let key = json!({"paneId": rig.pane, "bytes": STANDARD.encode(b"\x1b[B"),
+        "idempotencyKey": "arrow"});
+    let arrow = begin(&mut rig, "pane.input", key);
+    let result = answered(apply(&mut rig));
+    assert_eq!(result["refused"], "harness_busy", "{result}");
+    let apply = work(arrow);
+    apply(&mut rig);
+    assert_eq!(terminal.typed(), pasted("yes") + "\u{1b}[B");
+
+    // With nothing in between, the Enter follows the paste.
+    let (mut rig, _, terminal) = started();
+    let at = cursor(&mut rig);
+    let params = say_params(&rig, &at, "yes", "m-1");
+    let apply = work(begin(&mut rig, "pane.view.say", params));
+    let enter = entering(apply(&mut rig));
+    assert_eq!(terminal.typed(), pasted("yes"));
+    let apply = work(enter);
+    assert_eq!(answered(apply(&mut rig))["complete"], true);
+    assert_eq!(terminal.typed(), entered("yes"));
+}
+
+#[test]
+fn only_a_harness_known_to_wait_at_its_prompt_is_typed_for() {
     let mut rig = Rig::read_once();
     let terminal = Terminal::link(&mut rig);
     let hook = rig.pane_connection();
     // Soyeht chose the session, so the view is live; the harness may still ask to be trusted.
-    let page = rig.read(None).unwrap();
-    assert_eq!(
-        (&page["reportsQuestions"], &page["started"]),
-        (&json!(true), &json!(false))
-    );
+    // The same holds after the engine restarts, which forgets what it was told.
+    let gates = |rig: &mut Rig| {
+        let page = rig.read(None).unwrap();
+        (
+            page["reportsQuestions"] == true,
+            page["started"] == true,
+            page["idle"] == true,
+        )
+    };
+    assert_eq!(gates(&mut rig), (true, false, false));
     assert_eq!(kind_of(say(&mut rig, "1", "m-1")), ErrorKind::TerminalOnly);
-    // A turn that ends is a session that runs: how a restarted engine learns it again.
-    hook_says(&mut rig, &hook, json!({}));
-    assert_eq!(rig.read(None).unwrap()["started"], true);
-    say(&mut rig, "1", "m-2").unwrap();
+    // A start that was not seen to reach the prompt, or one with no word of how it started.
+    for source in [Some("resume"), Some("compact"), None] {
+        starts(&mut rig, &hook, source);
+        assert_eq!(gates(&mut rig), (true, false, false), "{source:?}");
+    }
+    assert_eq!(kind_of(say(&mut rig, "1", "m-2")), ErrorKind::TerminalOnly);
+    // The end of a turn says both: how a restarted engine learns it again.
+    turn_ends(&mut rig, &hook);
+    assert_eq!(gates(&mut rig), (true, true, true));
+    say(&mut rig, "1", "m-3").unwrap();
+    starts(&mut rig, &hook, Some("clear"));
+    assert_eq!(gates(&mut rig), (true, true, true));
 
     // A harness with no dialog the engine knows, started or not.
     let pane = rig.pane.clone();
     let session = rig.core.terminal_harnesses.get_mut(&pane).unwrap();
     session.harness = soyeht_pane_state::HarnessIdentity::known("registry.cursor", None).unwrap();
-    rig.bind(&hook, "registry.cursor", SESSION).unwrap();
-    let page = rig.read(None).unwrap();
-    assert_eq!(
-        (&page["reportsQuestions"], &page["started"]),
-        (&json!(false), &json!(true))
-    );
-    assert_eq!(kind_of(say(&mut rig, "1", "m-3")), ErrorKind::TerminalOnly);
+    rig.call_as(
+        &hook,
+        "pane.view.bind",
+        json!({"harness": "registry.cursor", "sessionId": SESSION}),
+    )
+    .unwrap();
+    assert!(!gates(&mut rig).0);
+    assert_eq!(kind_of(say(&mut rig, "1", "m-4")), ErrorKind::TerminalOnly);
 
     // A harness a person started may have been wired to tell its session and no dialog.
     rig.core.terminal_harnesses.remove(&pane);
-    rig.bind(&hook, CLAUDE, SESSION).unwrap();
-    assert_eq!(rig.read(None).unwrap()["reportsQuestions"], false);
-    assert_eq!(kind_of(say(&mut rig, "1", "m-4")), ErrorKind::TerminalOnly);
-    assert_eq!(terminal.typed(), "\u{1b}[200~1\u{1b}[201~\r");
+    starts(&mut rig, &hook, Some("startup"));
+    assert!(!gates(&mut rig).0);
+    assert_eq!(kind_of(say(&mut rig, "1", "m-5")), ErrorKind::TerminalOnly);
+    assert_eq!(terminal.typed(), entered("1"));
+}
+
+#[test]
+fn a_session_the_log_names_says_nothing_of_the_prompt() {
+    let harness = soyeht_transcript::harness(CLAUDE).unwrap();
+    let mut rig = Rig::read_once();
+    let pane = rig.pane.clone();
+    let other = "0190aaaa-bbbb-cccc-dddd-eeeeffff0002".to_owned();
+    crate::rendered_view::bind::adopt(&mut rig.core, &pane, harness, other).unwrap();
+    let page = rig.read(None).unwrap();
+    assert_eq!(
+        (&page["started"], &page["idle"]),
+        (&json!(false), &json!(false))
+    );
+
+    // Another session found there after a start leaves the prompt unknown.
+    let (mut rig, _, _) = started();
+    let pane = rig.pane.clone();
+    let other = "0190aaaa-bbbb-cccc-dddd-eeeeffff0002".to_owned();
+    crate::rendered_view::bind::adopt(&mut rig.core, &pane, harness, other).unwrap();
+    assert!(!idle(&mut rig));
 }
 
 #[test]
@@ -255,35 +447,61 @@ fn a_message_of_nothing_or_over_one_input_and_a_caller_that_is_no_person_are_ref
     let chunk = soyeht_protocol::client_policy::TERMINAL_INPUT_CHUNK_BYTES;
     for (text, key) in [
         (" \u{3}\n".to_owned(), "empty"),
-        ("x".repeat(chunk), "long"),
+        ("x".repeat(chunk - pasted("").len()), "long"),
     ] {
         let refused = say(&mut rig, &text, key);
         assert_eq!(kind_of(refused), ErrorKind::InvalidParams, "{key}");
     }
     let at = cursor(&mut rig);
-    let refused = rig.call_as(
-        &hook,
-        "pane.view.say",
-        json!({"paneId": rig.pane, "epoch": at.0, "afterSeq": at.1, "text": "hi",
-            "idempotencyKey": "own"}),
-    );
+    let params = say_params(&rig, &at, "hi", "own");
+    let refused = rig.call_as(&hook, "pane.view.say", params);
     assert_eq!(kind_of(refused), ErrorKind::ForbiddenRole);
     assert_eq!(terminal.typed(), "");
 }
 
 #[test]
-fn a_terminal_that_takes_nothing_is_given_up_on_and_an_unknown_outcome_is_never_typed_again() {
-    let (mut rig, _, terminal) = started();
+fn a_part_of_a_message_leaves_the_prompt_unknown_and_nothing_typed_leaves_it_as_it_was() {
+    let (mut rig, hook, terminal) = started();
     terminal.room.store(0, Ordering::SeqCst);
     let none = say(&mut rig, "hi", "m-1").unwrap();
     assert_eq!(none, json!({"acceptedBytes": 0, "complete": false}));
+    assert!(idle(&mut rig), "nothing reached the terminal");
 
-    // The write is lost: nobody knows what arrived, and the same key types nothing.
     terminal.room.store(64, Ordering::SeqCst);
+    terminal.left.store(5, Ordering::SeqCst);
+    let part = say(&mut rig, "hi", "m-2").unwrap();
+    assert_eq!(part, json!({"acceptedBytes": 5, "complete": false}));
+    terminal.left.store(usize::MAX, Ordering::SeqCst);
+    assert_eq!(kind_of(say(&mut rig, "hi", "m-3")), ErrorKind::HarnessBusy);
+    assert_eq!(terminal.typed(), &pasted("hi")[..5]);
+    turn_ends(&mut rig, &hook);
+    say(&mut rig, "hi", "m-4").unwrap();
+}
+
+#[test]
+fn a_message_whose_outcome_is_unknown_is_never_typed_again_however_late() {
+    let (mut rig, _, terminal) = started();
+    // The Enter is lost: the paste arrived, and nobody knows whether the Enter did.
+    let at = cursor(&mut rig);
+    let params = say_params(&rig, &at, "hi", "m-1");
+    let apply = work(begin(&mut rig, "pane.view.say", params));
+    let enter = entering(apply(&mut rig));
     terminal.lost.store(true, Ordering::SeqCst);
-    assert!(say(&mut rig, "hi", "m-2").is_err());
-    Terminal::link(&mut rig);
-    let again = say(&mut rig, "hi", "m-2");
+    let (_, lost, _) = enter.into_parts();
+    assert!(lost()(&mut rig.core).is_err());
+
+    let relinked = Terminal::link(&mut rig);
+    let again = say_at(&mut rig, &at, "hi", "m-1");
     assert_eq!(kind_of(again), ErrorKind::ResyncRequired);
-    assert_eq!(terminal.typed(), "");
+    assert_eq!(kind_of(say(&mut rig, "hi", "m-2")), ErrorKind::HarnessBusy);
+
+    // The supervisor still holds the operation; long after, the sweep has looked at it.
+    let operation = terminal.operations.lock().unwrap()[0].clone();
+    rig.core.watch_orphan_input(operation);
+    let later = chrono::Utc::now().timestamp() + 3_600;
+    rig.clock.0.store(later * 1_000, Ordering::SeqCst);
+    rig.core.flush_input_receipts().unwrap();
+    let again = say_at(&mut rig, &at, "hi", "m-1");
+    assert_eq!(kind_of(again), ErrorKind::ResyncRequired);
+    assert_eq!(relinked.typed(), "");
 }

@@ -42,6 +42,28 @@ pub struct Harness {
     pub decoder: fn() -> Box<dyn Decoder>,
     /// The harness's own question dialog, which the phone answers by typing into the pane.
     pub dialog: Dialog,
+    /// What was seen of its input prompt, which `pane.view.say` types into.
+    pub prompt: Prompt,
+}
+
+/// What was seen, in the program itself, of a harness's input prompt (ADR 0194). The engine does
+/// not see the screen, so a fact that was not seen is false: the message is then typed in the
+/// terminal.
+pub struct Prompt {
+    /// The prompt turns bracketed paste on, so the pasted text of a message presses no key.
+    pub bracketed_paste: bool,
+    /// The words the session-start hook gives (`source`) for the starts after which the harness
+    /// was seen to wait at this prompt, past the screens that ask to trust a folder, to approve
+    /// something or to sign in.
+    pub ready_starts: &'static [&'static str],
+}
+
+impl Prompt {
+    /// A harness whose prompt the engine has not seen.
+    pub const UNSEEN: Prompt = Prompt {
+        bracketed_paste: false,
+        ready_starts: &[],
+    };
 }
 
 /// One answer of a harness's question dialog, as the dialog takes it.

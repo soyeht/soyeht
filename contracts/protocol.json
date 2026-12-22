@@ -141,7 +141,8 @@
         "pairing_code_invalid",
         "too_many_open_files",
         "move_refused",
-        "terminal_only"
+        "terminal_only",
+        "harness_busy"
       ]
     },
     "RpcError": {
@@ -2237,7 +2238,7 @@
       "additionalProperties": true
     },
     "PaneViewBindParams": {
-      "description": "What a harness running in a terminal pane tells the engine about its own session, from one of its hooks (contract 28, section 3). `harness` is the harness's registry id; `sessionId` is the id the harness gives its session or conversation, which names its record; `transcriptPath` is the record's path as the harness reports it. The pane is the one whose binding the connection presented, so it is not a parameter. The engine finds the record by the exact name the harness gives it and never reads the reported path: it only checks that it is the same file, and the view says `unreadable` when it is not.",
+      "description": "What a harness running in a terminal pane tells the engine about its own session, from one of its hooks (contract 28, section 3). `harness` is the harness's registry id; `sessionId` is the id the harness gives its session or conversation, which names its record; `transcriptPath` is the record's path as the harness reports it. `source` is the harness's own word for how the session started, as its session-start hook gives it (`startup`, `resume`, `clear`, `compact`), and is absent when a hook gives none. The pane is the one whose binding the connection presented, so it is not a parameter. The engine finds the record by the exact name the harness gives it and never reads the reported path: it only checks that it is the same file, and the view says `unreadable` when it is not.",
       "type": "object",
       "properties": {
         "harness": {
@@ -2251,6 +2252,10 @@
         "transcriptPath": {
           "type": "string",
           "maxLength": 1024
+        },
+        "source": {
+          "type": "string",
+          "maxLength": 32
         }
       },
       "required": [
@@ -2285,7 +2290,7 @@
       ]
     },
     "PaneViewAskParams": {
-      "description": "What a harness running in a terminal pane tells the engine about a question it waits on, from one of its hooks (contract 28, section 7). `harness` is the harness's registry id; `tool` is the name the harness gives the tool the question is about, and `summary` the one line that says what the tool is asked to do (a command, a path), both for `asked` and, when the harness's own event has them, for `settled` (a `settled` that names a tool and a line ends only the question about that tool and line). `truncated` says the hook cut `summary`: a question about a line that was cut is shown with no answers. The pane is the one whose binding the connection presented. The engine decides which answers the harness's own dialog has: the hook only says that the dialog is there, and a question about a tool whose dialog the engine does not know is shown with no answers.",
+      "description": "What a harness running in a terminal pane tells the engine about a question it waits on, from one of its hooks (contract 28, section 7). `harness` is the harness's registry id; `tool` is the name the harness gives the tool the question is about, and `summary` the one line that says what the tool is asked to do (a command, a path), both for `asked` and, when the harness's own event has them, for `settled` (a `settled` that names a tool and a line ends only the question about that tool and line). `turnEnded` is true when the hook is the one the harness runs as a turn ends and it goes back to its input prompt (`Stop`), and is absent for every other event, a prompt sent among them. `truncated` says the hook cut `summary`: a question about a line that was cut is shown with no answers. The pane is the one whose binding the connection presented. The engine decides which answers the harness's own dialog has: the hook only says that the dialog is there, and a question about a tool whose dialog the engine does not know is shown with no answers.",
       "type": "object",
       "properties": {
         "harness": {
@@ -2304,6 +2309,9 @@
           "maxLength": 1024
         },
         "truncated": {
+          "type": "boolean"
+        },
+        "turnEnded": {
           "type": "boolean"
         }
       },
@@ -2388,7 +2396,7 @@
       "additionalProperties": true
     },
     "PaneViewSayResult": {
-      "description": "What the terminal took of a `pane.view.say`. `complete` is true when the whole message and its Enter went in. With `acceptedBytes` 0 nothing was typed (the terminal's input had no room) and a client may ask again with a new key; a part of a message is a terminal that stopped taking input, which a client says (`texts.terminalNotTakingInput`) and does not send again.",
+      "description": "What became of a `pane.view.say`. `complete` is true when the whole message and its Enter went in. With `refused`, the message was pasted and its Enter withheld, because what the engine had been told by then no longer allowed it (`refused` is the kind that says why): the text may be left in the harness's input line, and a client says so and never sends it again by itself. With `acceptedBytes` 0 nothing was typed (the terminal's input had no room) and a client may ask again with a new key. Any other `complete` false is a part of a message, from a terminal that stopped taking input, which a client says (`texts.terminalNotTakingInput`) and does not send again.",
       "type": "object",
       "properties": {
         "acceptedBytes": {
@@ -2398,6 +2406,9 @@
         },
         "complete": {
           "type": "boolean"
+        },
+        "refused": {
+          "$ref": "#/$defs/ErrorKind"
         }
       },
       "required": [
@@ -2407,7 +2418,7 @@
       "additionalProperties": true
     },
     "PaneViewPage": {
-      "description": "The rendered view of a terminal pane (contract 28): the items whose `seq` is above `afterSeq` (all the engine holds when absent), oldest `seq` first, at most `limit`. A cursor is the pair `epoch` and `seq`: `epoch` names the instance of the view that numbered the items (it changes when the engine starts the view anew: a restart or a rebinding; a view let go for lack of readers keeps it, and its next read says `reset`), and a client sends back the `epoch` of the page it holds the `afterSeq` of. A read whose cursor is from another epoch, or from none, or above the newest `seq`, gets `reset` and the page from the start. `harness` is the registry id of the harness whose record is read; `state` says why there may be no items: `unbound` (the engine does not know which record is this pane's, and never guesses), `pending` (it knows, and the harness has not written it yet), `live`, `unreadable` (the record is gone or is not where the harness keeps its records). `lastSeq` is the newest `seq` the engine holds; `hasMore` is true when the page stopped at `limit` or at the page's byte budget and more items are above it: the next read's `afterSeq` is then the `seq` of the last item of this page, not `lastSeq`, which would skip what the page left out; with no `hasMore`, `lastSeq` is the cursor. `earlier` is true when the record has history before the first item the engine holds. `reset` is true when the engine started the view again since `afterSeq` (the record was replaced or rewritten): a client drops what it holds and takes this page whole. `ignoredRecords` counts the records of the record the engine read and did not understand, so a client can say the view may be incomplete. `reportsQuestions` is true when the engine is told of the question dialogs of the harness the pane runs (Soyeht started it in the pane, and the engine knows its dialog), and `started` when that harness's hook has said its session started, so it is past its trust and sign-in screens: a client types through `pane.view.say` only when both are true. An engine without the `view-say` capability sends neither.",
+      "description": "The rendered view of a terminal pane (contract 28): the items whose `seq` is above `afterSeq` (all the engine holds when absent), oldest `seq` first, at most `limit`. A cursor is the pair `epoch` and `seq`: `epoch` names the instance of the view that numbered the items (it changes when the engine starts the view anew: a restart or a rebinding; a view let go for lack of readers keeps it, and its next read says `reset`), and a client sends back the `epoch` of the page it holds the `afterSeq` of. A read whose cursor is from another epoch, or from none, or above the newest `seq`, gets `reset` and the page from the start. `harness` is the registry id of the harness whose record is read; `state` says why there may be no items: `unbound` (the engine does not know which record is this pane's, and never guesses), `pending` (it knows, and the harness has not written it yet), `live`, `unreadable` (the record is gone or is not where the harness keeps its records). `lastSeq` is the newest `seq` the engine holds; `hasMore` is true when the page stopped at `limit` or at the page's byte budget and more items are above it: the next read's `afterSeq` is then the `seq` of the last item of this page, not `lastSeq`, which would skip what the page left out; with no `hasMore`, `lastSeq` is the cursor. `earlier` is true when the record has history before the first item the engine holds. `reset` is true when the engine started the view again since `afterSeq` (the record was replaced or rewritten): a client drops what it holds and takes this page whole. `ignoredRecords` counts the records of the record the engine read and did not understand, so a client can say the view may be incomplete. `reportsQuestions` is true when the engine is told of the question dialogs of the harness the pane runs (Soyeht started it in the pane, and the engine knows its dialog), and `started` when that harness is known to be past its trust and sign-in screens (a session-start hook verified to run after them, or a hook of a turn): a client offers to send a message through `pane.view.say` only when both are true, and otherwise says to type in the terminal. `idle` is true when the last thing the engine was told says the harness waits at its input prompt: `pane.view.say` is taken only then, and a client that has a message while it is false keeps it and sends it when a page says true. A change of `idle` is announced by `pane.view.changed`. An engine without the `view-say` capability sends none of the three.",
       "type": "object",
       "properties": {
         "paneId": {
@@ -2451,6 +2462,9 @@
           "type": "boolean"
         },
         "started": {
+          "type": "boolean"
+        },
+        "idle": {
           "type": "boolean"
         }
       },
@@ -18679,7 +18693,8 @@
     "pairing_code_invalid": -32048,
     "too_many_open_files": -32049,
     "move_refused": -32050,
-    "terminal_only": -32051
+    "terminal_only": -32051,
+    "harness_busy": -32052
   },
   "x-clientPolicy": {
     "timeouts": {

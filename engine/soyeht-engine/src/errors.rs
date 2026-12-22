@@ -49,6 +49,7 @@ pub enum Error {
     PushUnavailable(String),
     PairingCodeInvalid(String),
     TerminalOnly(String),
+    HarnessBusy(String),
     Internal(String),
     SnapshotTooLarge(String),
     Storage(soyeht_store::Error),
@@ -106,6 +107,7 @@ constructor!(transition_refused, TransitionRefused);
 constructor!(stale_attempt, StaleAttempt);
 constructor!(stale_reference, StaleReference);
 constructor!(terminal_only, TerminalOnly);
+constructor!(harness_busy, HarnessBusy);
 constructor!(stale_version, StaleVersion);
 constructor!(dependency_cycle, DependencyCycle);
 constructor!(dependency_open, DependencyOpen);
@@ -325,6 +327,7 @@ pub fn kind(error: &Error) -> ErrorKind {
         Error::PushUnavailable(_) => ErrorKind::PushUnavailable,
         Error::PairingCodeInvalid(_) => ErrorKind::PairingCodeInvalid,
         Error::TerminalOnly(_) => ErrorKind::TerminalOnly,
+        Error::HarnessBusy(_) => ErrorKind::HarnessBusy,
         Error::Internal(_)
         | Error::Protocol(_)
         | Error::WebSocket(_)
@@ -444,6 +447,7 @@ fn message(error: &Error) -> String {
         | Error::PushUnavailable(message)
         | Error::PairingCodeInvalid(message)
         | Error::TerminalOnly(message)
+        | Error::HarnessBusy(message)
         | Error::Internal(message)
         | Error::SnapshotTooLarge(message) => message.clone(),
         Error::RateLimited { message, .. } => message.clone(),

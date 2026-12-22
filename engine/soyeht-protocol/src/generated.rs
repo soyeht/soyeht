@@ -207,6 +207,8 @@ pub enum ErrorKind {
     MoveRefused,
     #[serde(rename = "terminal_only")]
     TerminalOnly,
+    #[serde(rename = "harness_busy")]
+    HarnessBusy,
     /// A value this build does not know (ADR 0161).
     #[cfg(feature = "open-enums")]
     #[serde(other, skip_serializing)]
@@ -1272,6 +1274,8 @@ pub struct PaneViewBindParams {
     pub session_id: String,
     #[serde(rename = "transcriptPath", skip_serializing_if = "Option::is_none")]
     pub transcript_path: Option<String>,
+    #[serde(rename = "source", skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PaneViewBindResult {
@@ -1299,6 +1303,8 @@ pub struct PaneViewAskParams {
     pub summary: Option<String>,
     #[serde(rename = "truncated", skip_serializing_if = "Option::is_none")]
     pub truncated: Option<bool>,
+    #[serde(rename = "turnEnded", skip_serializing_if = "Option::is_none")]
+    pub turn_ended: Option<bool>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PaneViewAskResult {
@@ -1337,6 +1343,8 @@ pub struct PaneViewSayResult {
     pub accepted_bytes: u32,
     #[serde(rename = "complete")]
     pub complete: bool,
+    #[serde(rename = "refused", skip_serializing_if = "Option::is_none")]
+    pub refused: Option<ErrorKind>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PaneViewPage {
@@ -1364,6 +1372,8 @@ pub struct PaneViewPage {
     pub reports_questions: Option<bool>,
     #[serde(rename = "started", skip_serializing_if = "Option::is_none")]
     pub started: Option<bool>,
+    #[serde(rename = "idle", skip_serializing_if = "Option::is_none")]
+    pub idle: Option<bool>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PaneViewChangedEvent {
@@ -11389,6 +11399,7 @@ pub fn error_code(kind: &ErrorKind) -> i64 {
         ErrorKind::TooManyOpenFiles => -32049,
         ErrorKind::MoveRefused => -32050,
         ErrorKind::TerminalOnly => -32051,
+        ErrorKind::HarnessBusy => -32052,
         #[cfg(feature = "open-enums")]
         ErrorKind::Unknown => -32018,
     }

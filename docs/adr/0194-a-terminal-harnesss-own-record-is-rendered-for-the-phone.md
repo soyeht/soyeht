@@ -69,17 +69,45 @@ option's own keys, `ESC` stops. The terminal is the one input, so a harness cann
 **The engine types the message, not the phone** (`pane.view.say`, contract 28, section 5). Typed
 with `pane.input`, a message could reach a dialog that appeared after the phone's last read (or
 while its input waited out a reconnect), and its Enter would choose the highlighted option: trust a
-folder, allow a tool. The engine checks and takes the input's turn under one hold of the Core lock,
-and fails toward typing nothing:
+folder, allow a tool. The engine does not see the screen, so it fails toward typing nothing:
 
-- it types only for a harness Soyeht started with its hooks and whose dialog is in the harness
-  table (`reportsQuestions`), and only once its hook told the session (`started`): the trust and
-  sign-in screens come before that and no hook reports them;
-- it types only when every question asked is known to be over. That a question's item ended is not
-  enough, because any key ends the item and an arrow leaves the dialog there;
+- it types only while it is told the harness **waits at its input prompt**: the last word of the
+  process is the hook of a turn's end, or of a session start the harness was seen to run with its
+  prompt up, and nothing was told or typed since. "No question is known to be open" was not enough:
+  it typed into whatever screen had not been reported;
+- only for a harness Soyeht started with its hooks, whose dialog is in the harness table and whose
+  prompt was seen to take a bracketed paste;
+- the paste and the Enter are two writes in one input turn, and the whole check runs again under
+  the Core lock between them. A withheld Enter leaves the text in the input line, which is
+  recoverable; an Enter in a dialog is not;
 - it types at most once per key. A message is never replayed: one whose outcome is not known is
   answered `resync_required` and left to the person, because typing it again could be typing it
   into what is on the screen now.
+
+A busy harness is refused with `harness_busy`, which the client can retry, so a message written on
+the phone while the agent works is sent when its turn ends. It costs refusals that are not needed:
+after an interrupt, a command that runs no turn or a draft at the computer, the phone waits for the
+next turn end.
+
+Seen in Claude Code 2.1.354, run on a Mac in a scratch home with a dummy key against a stand-in
+model server on the loopback address, with `security`, the keychain and the person's own settings
+denied to it:
+
+- the `SessionStart` hook (`source` `startup`) did not run while the folder trust, the API key,
+  the project MCP server or the Bypass Permissions screens were up; it ran once the prompt was up,
+  with a key and not signed in. The sign-in method screen of a first run could not be reached with
+  no network and was not seen. `/clear` ran it with `source` `clear`, at the prompt. `resume` and
+  `compact` were not seen, so they do not count;
+- bracketed paste is on at the prompt and also on the trust dialog. A paste alone submits nothing
+  and a `CR` written after it, with no pause, submits it, a 16 KB one included;
+- the permission dialog, and the menu of `AskUserQuestion`, are **drawn while the
+  `PermissionRequest` hook still runs**. So having `pane.view.ask` wait for a message in flight
+  would not keep the dialog off the screen, and the engine does not do it. Codex was not checked
+  for this. After Esc at the menu neither `PostToolUse` nor `Stop` ran. The dialog that approves a
+  plan also runs `PermissionRequest` (`ExitPlanMode`) while it is shown.
+
+Codex 0.169.0 turns bracketed paste on at its prompt (same sandbox). When its start hook runs
+against its own start screens was not seen, so its first message is typed in the terminal.
 
 The alternative, a condition on `pane.input` (refuse when the view's `seq` moved), was rejected:
 the raw terminal's input must not depend on the rendered view, the client would have to build the

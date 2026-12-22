@@ -630,10 +630,11 @@ fn view_page(core: &Core, pane_id: &str, ask: Ask) -> Result<Value> {
             ..filled(View::default().page(ask.after, ask.limit))
         },
     };
-    let (reports_questions, started) = say::gates(core, pane_id);
+    let (reports_questions, started, idle) = say::gates(core, pane_id);
     model::to_value(&PaneViewPage {
         reports_questions: Some(reports_questions),
         started: Some(started),
+        idle: Some(idle),
         ..page
     })
 }
@@ -653,6 +654,7 @@ fn filled(page: soyeht_transcript::Page) -> PaneViewPage {
         ignored_records: page.ignored,
         reports_questions: None,
         started: None,
+        idle: None,
     }
 }
 

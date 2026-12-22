@@ -198,6 +198,18 @@ pub trait Hooks: Send + Sync {
         None
     }
 
+    /// Run off the Core lock just before `pane.view.say` writes its paste: a test has the harness
+    /// say something between the engine's check and the write.
+    fn view_say_before_paste(&self) -> Box<dyn FnOnce() + Send> {
+        Box::new(|| {})
+    }
+
+    /// Run off the Core lock once the paste of `pane.view.say` is written, before the engine
+    /// checks again for its Enter.
+    fn view_say_after_paste(&self) -> Box<dyn FnOnce() + Send> {
+        Box::new(|| {})
+    }
+
     /// Whether [`Hooks::lock_held`] wants to hear of every hold of the Core lock. Asked as the lock
     /// is taken, so a hook that does not measure costs the hold nothing.
     fn watches_holds(&self) -> bool {

@@ -2,51 +2,35 @@
 //!
 //! The phone shows a terminal pane as a conversation, and the Enter of a message typed while the
 //! harness shows a dialog would choose the option highlighted in it: trust a folder, allow a tool.
-//! A client can only check what it last read, so the engine checks here, under the same hold of
-//! the Core lock that takes the input's turn, what it has been told up to now.
+//! The engine does not see the screen, so it types only when what it was told says the harness
+//! waits at its input prompt, and it checks that twice under the Core lock: before the message is
+//! pasted, and again before its Enter.
 //!
-//! The engine does not see the screen. It types only for a harness whose dialogs it is told of,
-//! only once that harness said its session started (a trust or sign-in screen comes before), and
-//! only while every question it asked is known to be over: the harness's hook said so, or the
-//! person chose an answer on the phone. Input of another kind ends the item of a question
-//! (`input_sent`), but it may only have moved the highlight and left the dialog there.
+//! What says the harness waits at its prompt is the hook of a turn's end, or the hook of a session
+//! start the harness was seen to run with its prompt up. Whatever is told or typed after it says
+//! so no more: a prompt sent, a question asked, a tool run, a key of any person.
 
 use crate::errors::{self, Result};
 use crate::pane_binding::require_current;
 use crate::{core::Core, dispatch::Outcome, model, model::TerminalInstance};
 use serde_json::Value;
 use soyeht_protocol::{
-    PaneState, PaneViewAskParams, PaneViewSayParams, RenderedViewState,
-    client_policy::TERMINAL_INPUT_CHUNK_BYTES, method, rendered_input,
+    PaneState, PaneViewSayParams, RenderedViewState,
+    client_policy::{RENDERED_INPUT_SUBMIT, TERMINAL_INPUT_CHUNK_BYTES},
+    method, rendered_input,
 };
 
-/// The most questions of one process kept as not known to be over; a harness shows a few at most.
-const OPEN_QUESTIONS: usize = 64;
-
-/// What the engine knows of the screen of the harness a pane's process runs.
+/// What the engine was told of the screen of the harness a pane's process runs. It is kept in
+/// memory: after the engine restarts, nothing is known until a hook speaks again.
 pub(super) struct Screen {
     /// The process these facts are of; they are nothing once the pane runs another.
     terminal: TerminalInstance,
-    session_started: bool,
-    /// The tool and line of each question asked and not yet known to be over, oldest first.
-    open: Vec<(String, String)>,
-}
-
-fn screen_of<'a>(core: &'a mut Core, terminal: &TerminalInstance) -> &'a mut Screen {
-    let fresh = || Screen {
-        terminal: terminal.clone(),
-        session_started: false,
-        open: Vec::new(),
-    };
-    let screen = core
-        .rendered_views_mut()
-        .screens
-        .entry(terminal.pane_id.clone())
-        .or_insert_with(fresh);
-    if screen.terminal != *terminal {
-        *screen = fresh();
-    }
-    screen
+    /// The harness is past the screens of its start.
+    started: bool,
+    /// The harness waits at its input prompt.
+    idle: bool,
+    /// Counts what was told and typed, so a message half typed knows whether anything was.
+    changes: u64,
 }
 
 fn current<'a>(core: &'a Core, pane_id: &str) -> Option<&'a Screen> {
@@ -56,51 +40,64 @@ fn current<'a>(core: &'a Core, pane_id: &str) -> Option<&'a Screen> {
         .filter(|screen| require_current(&core.panes, &screen.terminal).is_ok())
 }
 
-/// The harness of a process said which session it is. `changed` says it is another session than
-/// the one it said before: what the old one asked is gone with it.
-pub(super) fn session_started(core: &mut Core, terminal: &TerminalInstance, changed: bool) {
-    let screen = screen_of(core, terminal);
-    screen.session_started = true;
-    if changed {
-        screen.open.clear();
+/// Records one thing told of or typed into the process `terminal`, and tells the clients when
+/// the harness's waiting at its prompt changed with it.
+fn change(core: &mut Core, terminal: &TerminalInstance, told: impl FnOnce(&mut Screen)) {
+    let fresh = || Screen {
+        terminal: terminal.clone(),
+        started: false,
+        idle: false,
+        changes: 0,
+    };
+    let screen = core
+        .rendered_views_mut()
+        .screens
+        .entry(terminal.pane_id.clone())
+        .or_insert_with(fresh);
+    if screen.terminal != *terminal {
+        *screen = fresh();
+    }
+    let was = screen.idle;
+    told(screen);
+    screen.changes += 1;
+    if screen.idle != was {
+        errors::log_if_failed(
+            "engine.view_idle_tell_failed",
+            super::tell(core, &terminal.pane_id, None),
+        );
     }
 }
 
-/// Forgets one question about `tool` and `summary`: two calls that look the same are two dialogs.
-fn close_one(open: &mut Vec<(String, String)>, tool: &str, summary: &str) {
-    if let Some(found) = open.iter().position(|(t, s)| t == tool && s == summary) {
-        open.remove(found);
-    }
+/// The harness of a process said which session it is, or its log says it runs another one.
+/// `ready` says the word came from a start after which it waits at its prompt.
+pub(super) fn session_told(core: &mut Core, terminal: &TerminalInstance, ready: bool) {
+    change(core, terminal, |screen| {
+        screen.started |= ready;
+        screen.idle = ready;
+    });
 }
 
 /// The hook says a dialog is shown.
-pub(super) fn asked(core: &mut Core, terminal: &TerminalInstance, tool: &str, summary: &str) {
-    let open = &mut screen_of(core, terminal).open;
-    open.push((tool.to_owned(), summary.to_owned()));
-    if open.len() > OPEN_QUESTIONS {
-        open.remove(0);
-    }
+pub(super) fn asked(core: &mut Core, terminal: &TerminalInstance) {
+    change(core, terminal, |screen| {
+        screen.started = true;
+        screen.idle = false;
+    });
 }
 
-/// The hook says a dialog is over. One that names no call (a turn ended, a prompt was sent) says
-/// that none is left, and that the harness runs a session: after a restart of the engine, which
-/// forgot it, the next turn says it again. One that names a call ends that call's question alone.
-pub(super) fn settled(core: &mut Core, terminal: &TerminalInstance, told: &PaneViewAskParams) {
-    let screen = screen_of(core, terminal);
-    if told.tool.is_none() && told.summary.is_none() {
-        screen.session_started = true;
-        screen.open.clear();
-    } else {
-        let tool = told.tool.as_deref().unwrap_or_default();
-        let summary = told.summary.as_deref().unwrap_or_default();
-        close_one(&mut screen.open, tool, summary);
-    }
+/// A hook of a turn: a tool ran, a prompt was sent, or, with `turn_ended`, the turn is over and
+/// the harness is back at its prompt.
+pub(super) fn settled(core: &mut Core, terminal: &TerminalInstance, turn_ended: bool) {
+    change(core, terminal, |screen| {
+        screen.started = true;
+        screen.idle = turn_ended;
+    });
 }
 
-/// The phone's answer of the question about `tool` and `summary` reached the dialog.
-pub(super) fn answered(core: &mut Core, pane_id: &str, tool: &str, summary: &str) {
-    if let Some(screen) = core.rendered_views_mut().screens.get_mut(pane_id) {
-        close_one(&mut screen.open, tool, summary);
+/// Somebody typed into the pane: a draft, a menu or a prompt on its way may be on the screen now.
+pub(super) fn typed(core: &mut Core, pane_id: &str) {
+    if let Some(terminal) = current(core, pane_id).map(|screen| screen.terminal.clone()) {
+        change(core, &terminal, |screen| screen.idle = false);
     }
 }
 
@@ -138,14 +135,18 @@ fn reports_questions(core: &Core, pane_id: &str) -> bool {
             .is_some_and(|harness| !harness.dialog.tools.is_empty())
 }
 
-/// What a page says a client may type through `pane.view.say`: whether the dialogs are reported,
-/// and whether the session has started.
-pub(super) fn gates(core: &Core, pane_id: &str) -> (bool, bool) {
-    let started = current(core, pane_id).is_some_and(|screen| screen.session_started);
-    (reports_questions(core, pane_id), started)
+/// What a page says a client may send through `pane.view.say`: whether the dialogs are reported,
+/// whether the harness is past its start, and whether it waits at its prompt now.
+pub(super) fn gates(core: &Core, pane_id: &str) -> (bool, bool, bool) {
+    let screen = current(core, pane_id);
+    (
+        reports_questions(core, pane_id),
+        screen.is_some_and(|screen| screen.started),
+        screen.is_some_and(|screen| screen.idle),
+    )
 }
 
-/// Why the message may not be typed now, when it may not.
+/// Why the message may not be typed, apart from the harness's being busy.
 fn check(core: &Core, said: &PaneViewSayParams) -> Result<()> {
     let pane_id = said.pane_id.as_str();
     let pane = super::terminal_pane(core, pane_id)?;
@@ -156,24 +157,21 @@ fn check(core: &Core, said: &PaneViewSayParams) -> Result<()> {
     if pane.state == PaneState::Dead {
         return Err(errors::stale_reference("The process of the pane has ended"));
     }
-    let (reports, started) = gates(core, pane_id);
-    if !reports {
+    let pastes = super::harness_of(core, pane_id)
+        .and_then(soyeht_transcript::harness)
+        .is_some_and(|harness| harness.prompt.bracketed_paste);
+    if !reports_questions(core, pane_id) || !pastes {
         return Err(errors::terminal_only(
-            "The engine is not told of the questions of this harness",
+            "The engine does not know the screens of this harness",
         ));
     }
-    if !started {
+    if !current(core, pane_id).is_some_and(|screen| screen.started) {
         return Err(errors::terminal_only(
-            "The harness has not said that its session started",
+            "The harness is not known to be past its start",
         ));
     }
     if core.rendered_views().prompts.contains_key(pane_id) {
         return Err(errors::stale_reference("The harness waits on a question"));
-    }
-    if current(core, pane_id).is_some_and(|screen| !screen.open.is_empty()) {
-        return Err(errors::terminal_only(
-            "A question may still be on the screen of the harness",
-        ));
     }
     let binding = super::record_binding(core, pane_id);
     let unchanged = core
@@ -200,16 +198,46 @@ pub(crate) fn say(core: &mut Core, connection: &str, params: &Value) -> Result<O
         return Ok(Outcome::Reply(told));
     }
     check(core, &said)?;
-    let message = rendered_input::message(&said.text)
+    if !current(core, &said.pane_id).is_some_and(|screen| screen.idle) {
+        return Err(errors::harness_busy(
+            "The harness is not known to wait at its prompt",
+        ));
+    }
+    let paste = rendered_input::paste(&said.text)
         .ok_or_else(|| errors::invalid("There is no message to type"))?;
-    if message.len() > TERMINAL_INPUT_CHUNK_BYTES {
+    if paste.len() + RENDERED_INPUT_SUBMIT.len() > TERMINAL_INPUT_CHUNK_BYTES {
         return Err(errors::invalid("The message is longer than one input"));
     }
-    core.type_whole(
+    let message = core.begin_message(
         connection,
         &said.pane_id,
-        message.into_bytes(),
-        said.idempotency_key,
-        fingerprint,
-    )
+        &paste,
+        (said.idempotency_key.clone(), fingerprint),
+    )?;
+    // Counted with this message's own input: whatever comes after it holds the Enter back.
+    let seen = current(core, &said.pane_id).map(|screen| screen.changes);
+    let pauses = [
+        core.hooks.view_say_before_paste(),
+        core.hooks.view_say_after_paste(),
+    ];
+    Ok(message.type_then_submit(
+        paste.into_bytes(),
+        RENDERED_INPUT_SUBMIT,
+        pauses,
+        move |core, pasted| {
+            let undisturbed = current(core, &said.pane_id).map(|screen| screen.changes) == seen;
+            if pasted == 0 {
+                // Nothing reached the terminal: the screen is what it was.
+                if undisturbed && let Some(screen) = current(core, &said.pane_id) {
+                    let terminal = screen.terminal.clone();
+                    change(core, &terminal, |screen| screen.idle = true);
+                }
+                return Ok(());
+            }
+            check(core, &said)?;
+            undisturbed.then_some(()).ok_or_else(|| {
+                errors::harness_busy("Something reached the harness while the message was typed")
+            })
+        },
+    ))
 }

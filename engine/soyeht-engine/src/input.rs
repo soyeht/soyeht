@@ -2,7 +2,7 @@ use crate::{
     core::Core,
     dispatch::Outcome,
     errors::{self, Result},
-    input_receipts::{Waiting, operation_keys},
+    input_receipts::{MESSAGE_OPERATION, Waiting, operation_keys},
     offload::Offload,
     ports::StorePort,
     supervisor_handle::{self, Carried, Supervisor, Turn},
@@ -19,6 +19,9 @@ use soyeht_ptyd::wire::{Request, Response};
 use soyeht_store::domain::{FinishedInput, InputIntent};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
+
+/// What an input whose supervisor does not answer in time is failed with.
+const TIMED_OUT: &str = "Supervisor input timed out";
 
 /// The most the writes of one message may take in all, well inside the deadline of the request.
 const WRITE_BUDGET: Duration = Duration::from_secs(10);
@@ -64,16 +67,6 @@ impl Core {
     /// supervisor with no lock, and the receipt is made durable under it (ADR 0117). The
     /// connection answers its next request only after this one, so inputs keep their order.
     pub fn pane_input(&mut self, connection: &str, params: &Value) -> Result<Outcome> {
-        self.pane_input_then(connection, params, |_, _| {})
-    }
-
-    /// `pane.input`, telling `typed` how many bytes the terminal took once it did.
-    pub(crate) fn pane_input_then(
-        &mut self,
-        connection: &str,
-        params: &Value,
-        typed: impl FnOnce(&mut Core, usize) + Send + 'static,
-    ) -> Result<Outcome> {
         let id = errors::param_str(params, "paneId")?;
         let target = self.input_target(connection, id)?;
         let scope = self.clients[connection].scope.clone();
@@ -90,19 +83,23 @@ impl Core {
             }
             return Ok(Outcome::Reply(waiting.result.clone()));
         }
-        let input = self.begin_input(connection, id, target, (key, fingerprint), &bytes)?;
+        let operation = Uuid::new_v4().to_string();
+        let input = self.begin_input(
+            connection,
+            id,
+            target,
+            (key, fingerprint, operation),
+            &bytes,
+        )?;
         let request = Request::Input {
             instance_id: input.instance_id.clone(),
             bytes,
-            operation_key: input.operation_key.clone(),
-            fingerprint: input.fingerprint.clone(),
+            operation_key: input.receipt.operation_key.clone(),
+            fingerprint: input.receipt.fingerprint.clone(),
         };
         Ok(input.write(
             move |link, turn, carried| link.send_input(turn, carried, request),
-            move |core, taken| {
-                typed(core, taken);
-                json!({"acceptedBytes":taken})
-            },
+            |taken| json!({"acceptedBytes":taken}),
         ))
     }
 
@@ -113,7 +110,7 @@ impl Core {
         connection: &str,
         pane_id: &str,
         (instance_id, supervisor_id): (String, String),
-        (key, fingerprint): (String, String),
+        (key, fingerprint, operation_key): (String, String, String),
         bytes: &str,
     ) -> Result<Input> {
         let scope = self.clients[connection].scope.clone();
@@ -128,7 +125,7 @@ impl Core {
             (&scope, &key),
             InputIntent {
                 fingerprint: fingerprint.clone(),
-                operation_key: Uuid::new_v4().to_string(),
+                operation_key,
                 supervisor_id,
                 instance_id: instance_id.clone(),
             },
@@ -142,12 +139,14 @@ impl Core {
         let carried = self.take_later_for(&instance_id);
         let turn = self.turn(&[&instance_id]);
         Ok(Input {
-            scope,
-            key,
-            fingerprint,
-            actor,
+            receipt: Receipt {
+                scope,
+                key,
+                fingerprint,
+                actor,
+                operation_key,
+            },
             instance_id,
-            operation_key,
             link,
             carried,
             turn,
@@ -208,46 +207,66 @@ impl Core {
         }
     }
 
-    /// Types the whole of `message` into the pane, for a request the caller has checked under
-    /// this same hold of the lock, with its key and fingerprint. The terminal takes a long
-    /// message in several writes, so the engine writes until it has all of it or the terminal
-    /// takes nothing for a while, and no other input of the pane goes between them.
-    pub(crate) fn type_whole(
+    /// The start of the message `pane.view.say` types, for a request the caller has checked under
+    /// this same hold of the lock: its intent and its place in the order of the pane, with
+    /// nothing written yet. No other input of the pane goes between its writes.
+    pub(crate) fn begin_message(
         &mut self,
         connection: &str,
         pane_id: &str,
-        message: Vec<u8>,
-        key: String,
-        fingerprint: String,
-    ) -> Result<Outcome> {
+        paste: &str,
+        (key, fingerprint): (String, String),
+    ) -> Result<Message> {
         let target = self.input_target(connection, pane_id)?;
-        let bytes = STANDARD.encode(&message);
-        let input = self.begin_input(connection, pane_id, target, (key, fingerprint), &bytes)?;
-        let length = message.len();
-        let write = Write {
-            instance_id: input.instance_id.clone(),
-            message,
-            operation_key: input.operation_key.clone(),
-            fingerprint: input.fingerprint.clone(),
-        };
-        Ok(input.write(
-            move |link, turn, carried| write.send(link, turn, carried),
-            move |_, taken| json!({"acceptedBytes":taken,"complete":taken == length}),
-        ))
+        let operation = format!("{MESSAGE_OPERATION}{}", Uuid::new_v4());
+        let bytes = STANDARD.encode(paste);
+        self.begin_input(
+            connection,
+            pane_id,
+            target,
+            (key, fingerprint, operation),
+            &bytes,
+        )
+        .map(Message)
     }
 }
 
 /// An input whose intent is recorded, ready to be written off the lock.
 struct Input {
+    receipt: Receipt,
+    instance_id: String,
+    link: Supervisor,
+    carried: Carried,
+    turn: Turn,
+}
+
+/// What the outcome of an input is recorded under.
+struct Receipt {
     scope: String,
     key: String,
     fingerprint: String,
     actor: Value,
-    instance_id: String,
     operation_key: String,
-    link: Supervisor,
-    carried: Carried,
-    turn: Turn,
+}
+
+impl Receipt {
+    /// Records `result` as the outcome and replies with it. Once the supervisor accepts bytes, a
+    /// failed receipt must not tell the client to send them again: the reply leaves now, the
+    /// receipt is committed by the next tick, and the supervisor keeps the operation key until
+    /// then.
+    fn reply(self, core: &mut Core, result: Value) -> Outcome {
+        core.queue_input_receipt(
+            FinishedInput {
+                scope: self.scope,
+                key: self.key,
+                fingerprint: self.fingerprint,
+                result: result.clone(),
+                actor: self.actor,
+            },
+            self.operation_key,
+        );
+        Outcome::Reply(result)
+    }
 }
 
 impl Input {
@@ -258,14 +277,10 @@ impl Input {
         send: impl FnOnce(&Supervisor, &Turn, &Carried) -> Option<(Result<()>, Result<Response>)>
         + Send
         + 'static,
-        result: impl FnOnce(&mut Core, usize) -> Value + Send + 'static,
+        result: impl FnOnce(usize) -> Value + Send + 'static,
     ) -> Outcome {
         let Self {
-            scope,
-            key,
-            fingerprint,
-            actor,
-            operation_key,
+            receipt,
             link,
             carried,
             turn,
@@ -273,38 +288,130 @@ impl Input {
         } = self;
         let used = link.clone();
         Outcome::Offload(Offload::new(
-            "Supervisor input timed out",
+            TIMED_OUT,
             supervisor_handle::DEADLINE,
             {
                 let carried = carried.clone();
                 move || Ok(send(&link, &turn, &carried))
             },
             move |core, sent| {
-                // Whatever the work did not take is sent after all, by the follow-up job. A
-                // receipt of a link that was replaced is no receipt: the client is told.
-                core.requeue_later(&carried);
-                let sent = sent?;
-                let taken = core
-                    .settle_input(&used, &carried, sent)?
-                    .ok_or_else(|| errors::ptyd_unavailable("Supervisor link was replaced"))?;
-                let result = result(core, taken);
-                // Once the supervisor accepts bytes, a failed receipt must not tell the client to
-                // send them again. The reply leaves now; the receipt is committed by the next
-                // tick, and the supervisor keeps the operation key until then.
-                core.queue_input_receipt(
-                    FinishedInput {
-                        scope,
-                        key,
-                        fingerprint,
-                        result: result.clone(),
-                        actor,
-                    },
-                    operation_key,
-                );
-                Ok(Outcome::Reply(result))
+                let taken = settle(core, &used, &carried, sent)?;
+                Ok(receipt.reply(core, result(taken)))
             },
         ))
     }
+}
+
+/// The bytes the terminal took of what `used` sent, settled under the lock.
+fn settle(
+    core: &mut Core,
+    used: &Supervisor,
+    carried: &Carried,
+    sent: Result<Option<(Result<()>, Result<Response>)>>,
+) -> Result<usize> {
+    // Whatever the work did not take is sent after all, by the follow-up job. A receipt of a
+    // link that was replaced is no receipt: the client is told.
+    core.requeue_later(carried);
+    core.settle_input(used, carried, sent?)?
+        .ok_or_else(|| errors::ptyd_unavailable("Supervisor link was replaced"))
+}
+
+/// A message of `pane.view.say` whose intent is recorded.
+pub(crate) struct Message(Input);
+
+/// What a test runs off the lock just before and just after the paste of a message.
+pub(crate) type Pauses = [Box<dyn FnOnce() + Send>; 2];
+
+impl Message {
+    /// Writes `paste`, whole, and then, only if `still` allows it under the Core lock, `submit`,
+    /// in a second write of the same turn. `still` is told how many bytes of the paste went in.
+    /// The result is `{acceptedBytes, complete}`, with `refused` when the Enter was withheld.
+    pub(crate) fn type_then_submit(
+        self,
+        paste: Vec<u8>,
+        submit: &'static str,
+        [before, after]: Pauses,
+        still: impl FnOnce(&mut Core, usize) -> Result<()> + Send + 'static,
+    ) -> Outcome {
+        let Input {
+            receipt,
+            instance_id,
+            link,
+            carried,
+            turn,
+        } = self.0;
+        let write = Write {
+            instance_id,
+            message: paste,
+            operation_key: receipt.operation_key.clone(),
+            fingerprint: receipt.fingerprint.clone(),
+        };
+        let used = link.clone();
+        Outcome::Offload(Offload::new(
+            TIMED_OUT,
+            supervisor_handle::DEADLINE,
+            {
+                let carried = carried.clone();
+                move || {
+                    before();
+                    let sent = write.send(&link, &turn, &carried);
+                    after();
+                    Ok((sent, write, turn))
+                }
+            },
+            move |core, done| {
+                let (sent, write, turn) = match done {
+                    Ok((sent, write, turn)) => (Ok(sent), write, turn),
+                    Err(error) => {
+                        core.requeue_later(&carried);
+                        return Err(error);
+                    }
+                };
+                let pasted = settle(core, &used, &carried, sent)?;
+                let allowed = still(core, pasted);
+                let mut result = json!({"acceptedBytes":pasted,"complete":false});
+                match allowed {
+                    Ok(()) if pasted == write.message.len() => Ok(Outcome::Offload(
+                        submit_message((used, carried, turn), write, submit, receipt),
+                    )),
+                    Ok(()) => Ok(receipt.reply(core, result)),
+                    Err(error) => {
+                        result["refused"] = crate::model::to_value(&errors::kind(&error))?;
+                        Ok(receipt.reply(core, result))
+                    }
+                }
+            },
+        ))
+    }
+}
+
+/// The second write of a message: its Enter, in the turn that pasted it.
+fn submit_message(
+    (link, carried, turn): (Supervisor, Carried, Turn),
+    write: Write,
+    submit: &'static str,
+    receipt: Receipt,
+) -> Offload {
+    let used = link.clone();
+    let pasted = write.message.len();
+    Offload::new(
+        TIMED_OUT,
+        supervisor_handle::DEADLINE,
+        move || {
+            let sent = write.submit(&link, submit.as_bytes());
+            Ok((sent, turn))
+        },
+        move |core, done| {
+            // The turn ends with this step, after the Enter.
+            let (sent, _turn) = done?;
+            let taken = settle(core, &used, &carried, Ok(Some((Ok(()), sent))))?;
+            let result = json!({
+                "acceptedBytes": pasted + taken,
+                "complete": taken == submit.len(),
+            });
+            Ok(receipt.reply(core, result))
+        },
+    )
 }
 
 /// What a key that comes with other content is answered with.
@@ -330,10 +437,8 @@ impl Write {
         }
     }
 
-    /// Writes the message, again and again from where the terminal stopped, with the waits of a
-    /// client's own retries (x-clientPolicy `terminal`), and gives what it took in all as the
-    /// receipt of one input. The writes after the first are operations of their own, which are
-    /// confirmed at once: a message is never replayed.
+    /// Writes the message in the input's turn, and gives what the terminal took in all as the
+    /// receipt of one input.
     fn send(
         &self,
         link: &Supervisor,
@@ -342,14 +447,43 @@ impl Write {
     ) -> Option<(Result<()>, Result<Response>)> {
         let started = Instant::now();
         let first = self.request(self.operation_key.clone(), 0);
-        let (earlier, mut receipt) = link.send_input(turn, carried, first)?;
+        let (earlier, receipt) = link.send_input(turn, carried, first)?;
+        Some((earlier, self.rest(link, started, receipt)))
+    }
+
+    /// Writes the Enter that submits the pasted message, an operation of its own.
+    fn submit(&self, link: &Supervisor, submit: &[u8]) -> Result<Response> {
+        let enter = Self {
+            instance_id: self.instance_id.clone(),
+            message: submit.to_vec(),
+            operation_key: format!("{}.enter", self.operation_key),
+            fingerprint: self.fingerprint.clone(),
+        };
+        let started = Instant::now();
+        let receipt = link.call(enter.request(enter.operation_key.clone(), 0));
+        if receipt.is_ok() {
+            confirm(link, enter.operation_key.clone());
+        }
+        enter.rest(link, started, receipt)
+    }
+
+    /// Writes again and again from where the terminal stopped after its first answer `receipt`,
+    /// with the waits of a client's own retries (x-clientPolicy `terminal`). The writes after the
+    /// first are operations of their own, which are confirmed at once: a message is never
+    /// replayed.
+    fn rest(
+        &self,
+        link: &Supervisor,
+        started: Instant,
+        mut receipt: Result<Response>,
+    ) -> Result<Response> {
         let mut taken = 0;
         let mut writes = 0;
         let mut waited = 0;
         let mut wait = TERMINAL_INPUT_RETRY_DELAY_MS;
         loop {
             let Ok(Response::Accepted { bytes }) = receipt else {
-                return Some((earlier, receipt));
+                return receipt;
             };
             taken += bytes;
             if bytes > 0 {
@@ -358,7 +492,7 @@ impl Write {
             }
             let stalled = bytes == 0 && waited >= TERMINAL_INPUT_STALL_MS;
             if taken >= self.message.len() || stalled || started.elapsed() > WRITE_BUDGET {
-                return Some((earlier, Ok(Response::Accepted { bytes: taken })));
+                return Ok(Response::Accepted { bytes: taken });
             }
             if bytes == 0 {
                 std::thread::sleep(Duration::from_millis(wait));
@@ -369,13 +503,18 @@ impl Write {
             let operation_key = format!("{}.{writes}", self.operation_key);
             receipt = link.call(self.request(operation_key.clone(), taken));
             if receipt.is_ok() {
-                errors::log_if_failed(
-                    "engine.view_say_confirm_failed",
-                    link.call(Request::ConfirmInput { operation_key }).map(drop),
-                );
+                confirm(link, operation_key);
             }
         }
     }
+}
+
+/// Tells the supervisor it may forget the operation `operation_key` of a message.
+fn confirm(link: &Supervisor, operation_key: String) {
+    errors::log_if_failed(
+        "engine.view_say_confirm_failed",
+        link.call(Request::ConfirmInput { operation_key }).map(drop),
+    );
 }
 
 #[cfg(test)]

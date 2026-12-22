@@ -50,6 +50,9 @@ const NO_DIALOG: Dialog = Dialog {
     settled: &[],
 };
 
+/// The event a harness runs as a turn ends and it goes back to its input prompt.
+const TURN_END: &str = "Stop";
+
 /// The hooks of Claude Code and Codex name the same events for the dialog: `PermissionRequest`
 /// when it is shown, and the tool that ran, the turn that ended or the prompt the person sent
 /// when it is over.
@@ -70,6 +73,8 @@ const SUMMARY_FIELDS: &[&str] = &["command", "file_path", "path", "url", "patter
 /// 1024 and 128); the view keeps a line of the summary, and a longer one is told as `truncated`.
 const SUMMARY_CHARS: usize = 1024;
 const TOOL_CHARS: usize = 32;
+/// The most of a session start's `source` (the wire's bound); a longer word is none.
+const SOURCE_CHARS: usize = 32;
 
 /// A harness that is not listed (one the person wired by hand, for instance) names its session
 /// in one of the ways the listed ones do.
@@ -202,11 +207,11 @@ pub fn ended_quietly(error: &Error) {
 /// event after the tool ran does), which tells the engine which question is over; the others
 /// (a turn ended, a prompt was sent) end whatever is held.
 fn question(harness: &str, payload: &Value) -> Option<PaneViewAskParams> {
-    let event = payload["hook_event_name"].as_str()?;
+    let name = payload["hook_event_name"].as_str()?;
     let dialog = &fields(harness).dialog;
-    let event = if dialog.asked.contains(&event) {
+    let event = if dialog.asked.contains(&name) {
         PaneViewAskEvent::Asked
-    } else if dialog.settled.contains(&event) {
+    } else if dialog.settled.contains(&name) {
         PaneViewAskEvent::Settled
     } else {
         return None;
@@ -224,6 +229,7 @@ fn question(harness: &str, payload: &Value) -> Option<PaneViewAskParams> {
         truncated: summary
             .is_some_and(|text| text.chars().count() > SUMMARY_CHARS)
             .then_some(true),
+        turn_ended: (name == TURN_END).then_some(true),
     })
 }
 
@@ -241,6 +247,9 @@ fn told(harness: &str, payload: &Value) -> Option<PaneViewBindParams> {
         harness: harness.to_owned(),
         session_id: session.to_owned(),
         transcript_path: text(fields.path).map(str::to_owned),
+        source: text(&["source"])
+            .filter(|source| source.len() <= SOURCE_CHARS)
+            .map(str::to_owned),
     })
 }
 
@@ -288,6 +297,7 @@ mod tests {
             assert_eq!(told.harness, harness);
             assert_eq!(told.session_id, session);
             assert_eq!(told.transcript_path.as_deref(), path);
+            assert_eq!(told.source.as_deref(), payload["source"].as_str());
         }
     }
 
@@ -337,6 +347,8 @@ mod tests {
                 let settled = question(harness, &payload).unwrap();
                 assert_eq!(settled.event, PaneViewAskEvent::Settled, "{event}");
                 assert!(settled.tool.is_none() && settled.summary.is_none());
+                // Only the end of a turn says the harness is back at its prompt.
+                assert_eq!(settled.turn_ended, (event == "Stop").then_some(true));
             }
             // The event after the tool ran says which tool and line it was.
             let ran = json!({"hook_event_name":"PostToolUse","tool_name":"Bash",

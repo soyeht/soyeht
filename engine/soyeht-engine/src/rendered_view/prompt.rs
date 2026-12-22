@@ -77,12 +77,12 @@ pub(crate) fn ask(core: &mut Core, connection: &str, params: &Value) -> Result<V
     }
     match told.event {
         PaneViewAskEvent::Settled => {
-            say::settled(core, &terminal, &told);
+            say::settled(core, &terminal, told.turn_ended == Some(true));
             settle_told(core, &pane_id, &told)?;
         }
         PaneViewAskEvent::Asked => {
             let prompt = new_prompt(core, harness, terminal, &told);
-            say::asked(core, &prompt.terminal, &prompt.tool, &prompt.summary);
+            say::asked(core, &prompt.terminal);
             // A question that is asked while another is held replaces it.
             settle(core, &pane_id)?;
             core.rendered_views_mut()
@@ -183,28 +183,56 @@ fn close(entry: &mut Entry, prompt: &Prompt) {
 /// person: a window that gains focus or a screen that answers a query of the harness must not end
 /// a question that is still on the screen.
 pub(crate) fn input_sent(core: &mut Core, pane_id: &str, bytes: &str) {
-    let reports = STANDARD
-        .decode(bytes)
-        .is_ok_and(|raw| only_terminal_reports(&raw));
+    let raw = STANDARD.decode(bytes);
+    let reports = raw.as_ref().is_ok_and(|raw| made_of(raw, report_length));
     if !reports {
         errors::log_if_failed("engine.view_prompt_settle_failed", settle(core, pane_id));
     }
+    // A pointer that only moves over the pane, or its wheel, leaves the harness at its prompt.
+    let passive = raw.is_ok_and(|raw| {
+        made_of(&raw, |rest| {
+            report_length(rest).or_else(|| pointer_length(rest))
+        })
+    });
+    if !passive {
+        say::typed(core, pane_id);
+    }
 }
 
-/// Whether `raw` is made only of what a terminal answers on its own: the focus reports
+/// Whether `raw` is made only of pieces `length_of` knows. With [`report_length`] that is only
+/// what a terminal answers on its own: the focus reports
 /// (`ESC [ I`, `ESC [ O`), the position of the cursor (`ESC [ row ; column R`), the device and
 /// status reports (`ESC [ ? ... c`, `ESC [ > ... c`, `ESC [ 0 n`, `ESC [ ? ... $ y`) and the
 /// answers to a colour query (`ESC ] 1 0 ; ... BEL`, with `ESC \` as the terminator too). A key
 /// of a person (Esc alone, an arrow, a letter) is never one, so it ends the question.
-fn only_terminal_reports(raw: &[u8]) -> bool {
+fn made_of(raw: &[u8], length_of: impl Fn(&[u8]) -> Option<usize>) -> bool {
     let mut rest = raw;
     while !rest.is_empty() {
-        let Some(length) = report_length(rest) else {
+        let Some(length) = length_of(rest) else {
             return false;
         };
         rest = &rest[length..];
     }
     !raw.is_empty()
+}
+
+/// The length of the report `raw` starts with of a pointer that moves with no button held, or of
+/// its wheel (the SGR form, `ESC [ < button ; column ; row M`), when it starts with one.
+fn pointer_length(raw: &[u8]) -> Option<usize> {
+    const WHEEL: u16 = 64;
+    const MOVING_WITH_NO_BUTTON: u16 = 35;
+    let [0x1b, b'[', b'<', rest @ ..] = raw else {
+        return None;
+    };
+    let end = rest
+        .iter()
+        .position(|byte| !matches!(byte, b'0'..=b'9' | b';'))?;
+    let button = rest[..end].split(|byte| *byte == b';').next()?;
+    let button: u16 = std::str::from_utf8(button)
+        .ok()
+        .and_then(|digits| digits.parse().ok())?;
+    let passive = button & WHEEL != 0 || button & MOVING_WITH_NO_BUTTON == MOVING_WITH_NO_BUTTON;
+    (rest[end] == b'M' && passive).then_some(3 + end + 1)
 }
 
 /// The length of the report `raw` starts with, when it starts with one.
@@ -277,7 +305,6 @@ pub(crate) fn answer(core: &mut Core, connection: &str, params: &Value) -> Resul
     {
         return Err(errors::invalid("The question has no such answer"));
     }
-    let (tool, summary) = (prompt.tool.clone(), prompt.summary.clone());
     // The input settles the question as it is recorded (`input_sent`), and a refusal of it leaves
     // the question held.
     // The key is the answer's own, for this question: it is not a key of `pane.input` (the input
@@ -289,10 +316,5 @@ pub(crate) fn answer(core: &mut Core, connection: &str, params: &Value) -> Resul
         bytes: STANDARD.encode(chosen.option_id.as_bytes()),
         idempotency_key: format!("view-answer:{}:{}", chosen.item_id, chosen.idempotency_key),
     };
-    let (pane_id, keys) = (input.pane_id.clone(), chosen.option_id.len());
-    core.pane_input_then(connection, &model::to_value(&input)?, move |core, taken| {
-        if taken == keys {
-            say::answered(core, &pane_id, &tool, &summary);
-        }
-    })
+    core.pane_input(connection, &model::to_value(&input)?)
 }

@@ -105,13 +105,16 @@ fn take(core: &mut Core, connection: &str, params: &Value) -> Result<Value> {
                 .ok_or_else(|| errors::invalid("transcriptPath must be absolute"))
         })
         .transpose()?;
+    let ready = told
+        .source
+        .is_some_and(|source| harness.prompt.ready_starts.contains(&source.as_str()));
     let bound = Bound {
         harness,
         session: told.session_id,
         reported,
         terminal: terminal.clone(),
     };
-    set(core, bound)?;
+    set(core, bound, Some(ready))?;
     model::to_value(&PaneViewBindResult {
         pane_id: terminal.pane_id,
         harness: harness.id.to_owned(),
@@ -146,19 +149,23 @@ pub(super) fn adopt(
             reported: None,
             terminal,
         },
+        None,
     )
 }
 
 /// Keeps what a pane's harness said of its session, and starts the pane's view again for it when
-/// it is another than the one held.
-fn set(core: &mut Core, bound: Bound) -> Result<()> {
+/// it is another than the one held. `ready` is what the harness's own hook says of its prompt;
+/// the log says nothing of it, and another session found there leaves it unknown.
+fn set(core: &mut Core, bound: Bound, ready: Option<bool>) -> Result<()> {
     let pane_id = bound.terminal.pane_id.clone();
     let service = core.rendered_views_mut();
     let changed = service
         .bound
         .get(&pane_id)
         .is_none_or(|held| !held.same(&bound));
-    super::say::session_started(core, &bound.terminal, changed);
+    if let Some(ready) = ready.or(changed.then_some(false)) {
+        super::say::session_told(core, &bound.terminal, ready);
+    }
     let service = core.rendered_views_mut();
     if changed {
         service.bound.insert(pane_id.clone(), bound);

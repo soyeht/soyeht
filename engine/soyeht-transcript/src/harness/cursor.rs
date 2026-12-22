@@ -18,7 +18,7 @@ use std::{
 use crate::draft::{Decoder, Draft};
 use crate::locate;
 
-use super::{Dialog, Harness};
+use super::{Dialog, Harness, Prompt};
 
 pub(super) const HARNESS: Harness = Harness {
     id: "registry.cursor",
@@ -26,6 +26,7 @@ pub(super) const HARNESS: Harness = Harness {
     locate: find_chat,
     decoder: || Box::new(Chat::default()),
     dialog: Dialog::UNSEEN,
+    prompt: Prompt::UNSEEN,
 };
 
 /// The tag that holds what the person typed; the harness puts its own notes (the time, the skills
