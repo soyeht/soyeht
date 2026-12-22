@@ -4,6 +4,7 @@
 use super::*;
 use crate::terminal_foreground::tests::{Programs, Rig, program};
 use soyeht_ptyd::wire::{Instance, Program};
+use std::time::Duration;
 
 mod answers;
 
@@ -107,6 +108,13 @@ impl Scene {
 
     fn state(&self) -> PaneState {
         self.shown().state
+    }
+
+    /// How long the tick may sleep for what this module waits on.
+    fn wakes_in(&self) -> Option<Duration> {
+        let mut next = Next::default();
+        due(&self.rig.core, &mut next, self.rig.core.now_ms());
+        next.soonest()
     }
 
     fn assert_unknown(&self) {
@@ -313,22 +321,16 @@ fn a_program_that_reports_without_end_costs_one_change_a_second_and_the_newest_w
     }
     assert_eq!(scene.rig.core.store.change_counter(), written);
     assert_eq!(scene.state(), PaneState::Working);
-    let core = &scene.rig.core;
-    let mut next = Next::default();
-    due(core, &mut next, core.now_ms());
-    let wait = u128::try_from(PACE_MS - 1).unwrap();
-    assert_eq!(next.soonest().unwrap().as_millis(), wait);
-    let tracker = &core.terminal_status().trackers[&scene.pane];
+    let wait = u64::try_from(PACE_MS - 1).unwrap();
+    assert_eq!(scene.wakes_in(), Some(Duration::from_millis(wait)));
+    let tracker = &scene.rig.core.terminal_status().trackers[&scene.pane];
     assert_eq!(tracker.live.iter().count(), reports::MOST);
 
     scene.rig.advance(PACE_MS);
     advance(&mut scene.rig.core).unwrap();
     assert_eq!(scene.state(), PaneState::WaitingForYou);
     // Nothing is owed any more: the tick may sleep.
-    let core = &scene.rig.core;
-    let mut next = Next::default();
-    due(core, &mut next, core.now_ms());
-    assert!(next.soonest().is_none());
+    assert_eq!(scene.wakes_in(), None);
     scene.rig.finish();
 }
 
@@ -462,10 +464,7 @@ fn a_terminal_that_ended_shows_nothing_of_its_harness_and_is_owed_nothing() {
     scene.rig.advance(PACE_MS);
     advance(&mut scene.rig.core).unwrap();
     assert_eq!(scene.state(), PaneState::Dead);
-    let core = &scene.rig.core;
-    let mut next = Next::default();
-    due(core, &mut next, core.now_ms());
-    assert!(next.soonest().is_none());
+    assert_eq!(scene.wakes_in(), None);
     scene.rig.finish();
 }
 
