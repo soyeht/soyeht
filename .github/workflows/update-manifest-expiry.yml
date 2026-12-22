@@ -3,7 +3,7 @@ name: update-manifest-expiry
 # expiry"). The manifest is signed for 90 days and a device refuses one past its expiry, so this
 # fails the run when it expires within 21 days. It needs only the public key of
 # contracts/update.json, and it succeeds while no release exists (the address answers 404).
-# test_gate_list.py allows this one script call here and nothing else.
+# test_gate_workflows.py allows this one script call here and nothing else.
 on:
   schedule:
     - cron: "17 6 * * 1"
