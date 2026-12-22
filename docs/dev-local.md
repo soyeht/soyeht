@@ -417,3 +417,5 @@ prints it, for the exact new value:
 `{"oversized_files.engine/x.rs": {"value": 900, "reason": "..."}}`. Give
 reviewers the output of `uv run python scripts/review_report.py BASE_COMMIT`; it
 marks every relaxation with a red indicator and shows its reason.
+
+A line that proves the hosted check on an edit; this branch is never merged.
