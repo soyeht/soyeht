@@ -330,7 +330,13 @@ Built in slices F3 to F5. The engine already keeps the kind a device sends. The 
 it (`device::pair`), and its approval and list of devices say it, in the words `deviceKindPhone`,
 `deviceKindTablet` and `deviceKindComputer` of `x-clientPolicy.texts`, with `pairingFullControl`
 (the line of the last rule below) on the question: "Allow access for the computer ..." when the
-device says a kind, "Allow ..." as before when it says none.
+device says a kind, "Allow ..." as before when it says none. A computer pairs through `Set::pair`,
+which sends `computer`; the credential it returns is kept with `Set::keep_paired`. `Set::add` says
+whether the machine was written to the file (`Unsaved` when it was not). A machine a pairing made
+that cannot be written is of no use and leaves a device in the other machine's list that the person
+cannot see, so `keep_paired` removes it again, which revokes the device, and tells the person
+(`machineNotSaved`, with `machineRemoveStillListed` when the device could not be revoked). A request
+that has a kind and no comparison code shows the kind alone.
 
 A computer pairs with a remote engine as a phone does (contract 08, section 2.2): the remote
 computer opens the pairing window and shows the link, the computer takes the link as text, both show

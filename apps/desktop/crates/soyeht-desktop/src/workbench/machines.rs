@@ -405,7 +405,7 @@ fn carry_out(engine: &Engine, state: &mut State, effects: Vec<Effect>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use soyeht_client::machines::Status;
+    use soyeht_client::machines::{Status, Unsaved};
     use std::path::PathBuf;
 
     fn alone() -> Roster {
@@ -433,9 +433,13 @@ mod tests {
     fn what_belongs_to_this_computer_goes_to_its_engine_whichever_machine_is_in_view() {
         let mut roster = alone();
         let target = Target::parse("ana@box").unwrap();
-        let id = roster
+        // A replayed set keeps nothing on disk, so the machine runs and is answered as unsaved.
+        let added = roster
             .set
             .add("box", soyeht_client::machines::Route::Ssh { target });
+        let id = match added {
+            Ok(id) | Err(Unsaved(id)) => id,
+        };
         roster.current = id;
         let (in_view, local) = (roster.engine().unwrap(), roster.local_engine().unwrap());
         assert!(!std::ptr::eq(in_view, local));
