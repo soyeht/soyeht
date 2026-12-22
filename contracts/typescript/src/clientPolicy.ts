@@ -24,6 +24,7 @@ export const clientPolicy = {
   },
   "terminal": {
     "inputChunkBytes": 16384,
+    "sizeSettleMs": 100,
     "inputQueueBytes": 1048576,
     "inputRetryDelayMs": 50,
     "inputRetryCeilingMs": 400,
@@ -34,6 +35,12 @@ export const clientPolicy = {
     "outputFloodBytes": 8192,
     "interactiveWindowMs": 150,
     "outputFlushBytes": 1048576
+  },
+  "renderedInput": {
+    "pasteStart": "\u001b[200~",
+    "pasteEnd": "\u001b[201~",
+    "submit": "\r",
+    "interrupt": "\u001b"
   },
   "caps": {
     "waitingMessages": 1000,
@@ -80,6 +87,15 @@ export const clientPolicy = {
   "crashReports": {
     "folder": "crashes",
     "incomingPrefix": "incoming-"
+  },
+  "race": {
+    "promptChars": 40,
+    "minHarnesses": 2,
+    "maxHarnesses": 4,
+    "labelPrefix": "race: ",
+    "titleSeparator": " \u00b7 ",
+    "mustNotChange": "Nothing outside what the prompt asks for.",
+    "cancelReason": "Another harness was kept."
   },
   "responseAttachments": {
     "transfers": 4,
@@ -452,6 +468,10 @@ export const clientPolicy = {
     "moveWarningBranchInUse": "Arrived on the branch {branch} because {original} is in use here.",
     "moveWarningLfsPointers": "Some files are Git LFS pointers. Run git lfs pull here to fetch them."
   },
+  "renderedDialogHarnesses": [
+    "registry.claude-acp",
+    "registry.codex-acp"
+  ],
   "inlineImageTypes": [
     "image/png",
     "image/jpeg",
