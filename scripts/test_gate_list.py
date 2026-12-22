@@ -41,8 +41,7 @@ MONITORS = {
     "update-manifest-expiry.yml":
         "uv run python scripts/release_manifest.py check-expiry --allow-unpublished",
 }
-# What the hosted check runs beside the gate and is no step of it: the plan of the parts, the state of
-# the gate and the text the pull request has now (scripts/hosted_gate.py). Only its files may call it.
+# What the hosted check runs beside the gate and is no step of it. Only its files may call it.
 HOSTED_HELPER = re.compile(r"\buv run python scripts/hosted_gate\.py (?:plan|event|unchanged|gate)\b")
 HOSTED_HELPER_FILES = ("check-all.yml", "pr-text/action.yml")
 MONITOR_TRIGGERS = {"schedule", "workflow_dispatch"}
