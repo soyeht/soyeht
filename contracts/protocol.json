@@ -3535,12 +3535,12 @@
     "AgentMessageDelivery": {
       "type": "string",
       "enum": ["typing_now", "waiting", "held"],
-      "description": "What becomes of a message to a terminal pane when `agent.message` answers; absent for an agent pane. In every case the engine stored it, and none of them is a delivery. `typing_now`: nothing known keeps the engine from typing it. `waiting`: the engine types it later, and `reason` says what it waits for. `held`: the engine cannot type into this harness safely, `reason` says why, and the person pastes the message."
+      "description": "What becomes of a message to a terminal pane when `agent.message` answers; absent for an agent pane. In every case the engine stored it, and none of them is a delivery: this version does not type the message and no app shows it to the person, so it expires unread, and a sender tells the person itself what it says. `typing_now` (never answered by this version): nothing known keeps the engine from typing it. `waiting`: the harness is one the engine can type into once it waits at its prompt, and `reason` says what stands in the way now. `held`: the engine cannot type into this harness safely, and `reason` says why."
     },
     "AgentMessageReason": {
       "type": "string",
       "enum": ["busy", "draft", "question", "starting", "behind", "turn_end", "by_hand", "unverified", "no_paste"],
-      "description": "Why a message to a terminal pane is not typed now. It waits: `busy` (a turn runs, or the harness is not known to wait at its prompt), `draft` (something may be in the input line), `question` (a dialog waits for the person), `starting` (the harness is not past its start), `behind` (an earlier message is ahead), `turn_end` (only the end of the next turn can take it). It is held: `by_hand` (the person started the harness, so Soyeht is not told of its turns), `unverified` (nothing tells Soyeht when this harness waits, for its release or on this system), `no_paste` (its prompt was not seen to take a paste)."
+      "description": "Why a message to a terminal pane could not be typed now. This version stores it and types none, whatever the reason. It waits: `busy` (a turn runs, or the harness is not known to wait at its prompt), `draft` (something may be in the input line), `question` (a dialog waits for the person), `starting` (the harness is not past its start), `behind` (an earlier message is ahead), `turn_end` (only the end of the next turn can take it). It is held: `by_hand` (the person started the harness, and nothing tells Soyeht its state now or the supervisor cannot guard what is typed into a shell), `unverified` (nothing tells Soyeht when this harness waits, for its release or on this system), `no_paste` (its prompt was not seen to take a paste)."
     },
     "AgentProblemKind": {
       "type": "string",

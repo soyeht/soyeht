@@ -220,7 +220,10 @@ impl Core {
             return super::pane_open::open(self, connection, params);
         }
         let sender = self.agent_sender(connection)?;
-        if !terminal_inbox::may_address(self, &sender, &model::typed_params(params)?) {
+        // Parameters that do not parse are for the method to refuse, in its own words.
+        let for_terminal = model::typed_params(params)
+            .is_ok_and(|params| terminal_inbox::may_address(self, &sender, &params));
+        if !for_terminal {
             return self
                 .agent_peer_method(connection, method, params)
                 .map(Outcome::Reply);

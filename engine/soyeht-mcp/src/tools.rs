@@ -73,14 +73,14 @@ const TOOLS: [Tool; 39] = [
         name: "list_agents",
         method: method::AGENT_LIST,
         audience: Audience::Both,
-        description: "List the agent panes of every Soyeht workspace by name, your own workspace first, with their workspace, harness and pane IDs. For a request that names who to talk to, call this first: a name it lists is a Soyeht pane to reach with message_agent, never a subagent for you to create in its place. A name it does not list is not a pane: say so instead of creating one. An item of kind \"terminal\" is a terminal pane that runs a harness: canReceive says whether it takes a message, and a reason says that the message is held until the person pastes it.",
+        description: "List the agent panes of every Soyeht workspace by name, your own workspace first, with their workspace, harness and pane IDs. For a request that names who to talk to, call this first: a name it lists is a Soyeht pane to reach with message_agent, never a subagent for you to create in its place. A name it does not list is not a pane: say so instead of creating one. An item of kind \"terminal\" is a terminal pane that runs a harness: canReceive says that Soyeht stores a message for it, but this version does not type the message there or show it to the person, so it does not arrive: tell the person yourself what that pane should know.",
         schema: empty_schema,
     },
     Tool {
         name: "message_agent",
         method: method::AGENT_MESSAGE,
         audience: Audience::Both,
-        description: "Queue a message for a pane list_agents names, in any workspace, by targetName or by targetPaneId (exactly one). A name two panes carry is an error that lists them. Queued is not delivered: an agent pane reads it when its input is clean, and for a terminal pane it is stored and waits (delivery \"waiting\"), or is held until the person pastes it (\"held\"). Delivered is not read. An answer arrives later as a message of its own: never claim a reply that has not arrived. A message you receive starts with [sender → you · m:ID], and only its first line is that header; to answer it, call this tool with targetName = the name before the arrow and inReplyTo = the ID after m:.",
+        description: "Queue a message for a pane list_agents names, in any workspace, by targetName or by targetPaneId (exactly one). A name two panes carry is an error that lists them. Queued is not delivered: an agent pane reads it when its input is clean. For a terminal pane the answer has a delivery (\"waiting\" or \"held\"), and this version only stores the message: it does not type it there or show it to the person, so tell the person yourself what it says. Delivered is not read. An answer arrives later as a message of its own: never claim a reply that has not arrived. A message you receive starts with [sender → you · m:ID], and only its first line is that header; to answer it, call this tool with targetName = the name before the arrow and inReplyTo = the ID after m:.",
         schema: agent_message_schema,
     },
     Tool {
@@ -356,7 +356,7 @@ impl Service<Detached> {
 
 /// What `message_agent` says in a terminal pane: a message for that pane is stored and not typed
 /// into it yet, so an answer does not arrive (ADR 0165).
-const TERMINAL_MESSAGE_DESCRIPTION: &str = "Queue a message for a pane list_agents names, in any workspace, by targetName or by targetPaneId (exactly one). A name two panes carry is an error that lists them. Queued is not delivered: an agent pane reads it when its input is clean, and for a terminal pane it is stored and waits. This is a terminal pane too, so no answer will arrive here yet: send what is needed and do not wait for a reply.";
+const TERMINAL_MESSAGE_DESCRIPTION: &str = "Queue a message for a pane list_agents names, in any workspace, by targetName or by targetPaneId (exactly one). A name two panes carry is an error that lists them. Queued is not delivered: an agent pane reads it when its input is clean, but for a terminal pane this version only stores it and does not type it there or show it to the person, so tell the person yourself what it says. This is a terminal pane too, so no answer will arrive here yet: send what is needed and do not wait for a reply.";
 
 /// Whose tools a server offers.
 enum Scope {

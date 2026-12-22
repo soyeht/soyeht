@@ -4,11 +4,11 @@
 //! written in the transaction that answers the sender, and it is what a restart finds.
 
 use crate::database::{Change, Error, Result, Store};
-use rusqlite::{Params, params};
+use rusqlite::{Connection, Params, params};
 use serde::{Serialize, de::DeserializeOwned};
 use soyeht_protocol::{AgentMessageDelivery, AgentMessageReason, AgentMessageSource, limits};
 
-/// How long a row is kept after the last change of a message that ended, so its sender can still
+/// How long a message waits, and how long its row is kept after it ended, so its sender can still
 /// ask what became of it and a reply to it finds who wrote it.
 const KEPT_MS: i64 = limits::TERMINAL_MESSAGE_TTL_SEC as i64 * 1_000;
 
@@ -35,7 +35,8 @@ pub enum TerminalMessageState {
     Handed,
     /// The harness told, or its record shows, that it took the message.
     Delivered,
-    /// Typed and submitted, in a harness that has nothing that can confirm it.
+    /// Typed and submitted, or pasted, in a harness that has nothing that can confirm it. For one
+    /// the person started, a turn began after it and nothing proves with which text.
     Unconfirmed,
     /// The engine does not type it again, and the person has to look: the text may be in the
     /// input line.
@@ -46,7 +47,8 @@ pub enum TerminalMessageState {
     Expired,
     /// The person dismissed it.
     Dismissed,
-    /// The pane, or the process the message waited for, went away.
+    /// The pane, or the process the message waited for, went away. For a harness the person
+    /// started that process is the pane's shell: the message waits for a later run of the harness.
     Closed,
 }
 
@@ -282,7 +284,10 @@ pub fn set_state_in(change: &Change<'_>, id: &str, step: &StateChange<'_>) -> Re
 /// Gives up, at `now_ms`, on every message of any pane that can expire and was accepted at
 /// `through_ms` or before, and answers their ids, oldest first.
 pub fn expire_in(change: &Change<'_>, through_ms: i64, now_ms: i64) -> Result<Vec<String>> {
-    let connection = change.connection();
+    expire(change.connection(), through_ms, now_ms)
+}
+
+fn expire(connection: &Connection, through_ms: i64, now_ms: i64) -> Result<Vec<String>> {
     let expired = connection
         .prepare_cached(&format!(
             "SELECT id FROM terminal_messages WHERE state IN {EXPIRES} AND accepted_ms<=?1 ORDER BY seq"
@@ -300,11 +305,14 @@ pub fn expire_in(change: &Change<'_>, through_ms: i64, now_ms: i64) -> Result<Ve
     Ok(expired)
 }
 
-/// Removes the messages that ended so long ago that nobody asks for them.
-pub(crate) fn prune(connection: &rusqlite::Connection, now_ms: i64) -> Result<()> {
+/// Gives up on the messages that waited their time, whether or not anyone sends again, and removes
+/// those that ended so long ago that nobody asks for them.
+pub(crate) fn prune(connection: &Connection, now_ms: i64) -> Result<()> {
+    let through_ms = now_ms.saturating_sub(KEPT_MS);
+    expire(connection, through_ms, now_ms)?;
     connection.execute(
         &format!("DELETE FROM terminal_messages WHERE state IN {FINAL} AND changed_ms<?1"),
-        [now_ms.saturating_sub(KEPT_MS)],
+        [through_ms],
     )?;
     Ok(())
 }
@@ -461,6 +469,20 @@ mod tests {
         }
         assert_eq!(received(&store, "elsewhere", "QUEUED").unwrap(), None);
         assert!(State::parse("lost").is_err());
+        // Each word the statements list is a state, and only a pasted one is neither open nor final.
+        let listed = |list: &str| -> Vec<&'static str> {
+            let words = list.trim_matches(['(', ')']).split(',');
+            words
+                .map(|word| State::parse(word.trim_matches('\'')).unwrap().as_str())
+                .collect()
+        };
+        assert_eq!(listed(EXPIRES), ["queued", "needs_you", "pasted"]);
+        let (open_words, final_words) = (listed(OPEN), listed(FINAL));
+        for state in State::ALL {
+            let lists = [&open_words, &final_words].map(|list| list.contains(&state.as_str()));
+            let expected = usize::from(state != State::Pasted);
+            assert_eq!(lists.into_iter().filter(|held| *held).count(), expected);
+        }
         // Queued, typing, typed, handed and needs_you, accepted at 1 to 4 and 7. The time given
         // is the last that is too old.
         assert_eq!(open(&store, "typed", 0), (5, 1, true));
@@ -491,31 +513,26 @@ mod tests {
     }
 
     #[test]
-    fn a_message_expires_when_it_waited_its_time_and_its_row_is_kept_as_long_again() {
+    fn pruning_expires_a_message_that_waited_its_time_and_keeps_its_row_as_long_again() {
         let (mut store, path) = store();
         let now = chrono::Utc::now().timestamp_millis();
         accept(
             &mut store,
             &[
-                message("old", "shell", "plans", now - KEPT_MS - 1),
+                message("old", "shell", "plans", now - 3 * KEPT_MS),
                 message("limit", "elsewhere", "plans", now - KEPT_MS),
-                message("young", "shell", "plans", now - KEPT_MS + 1),
+                message("young", "shell", "plans", now - KEPT_MS + 60_000),
             ],
         );
-        // One that waits is never removed, however old: it expires first, and is told.
+        // Nobody sends again. One that waited is not removed at once, however old: it ends now.
         store.prune().unwrap();
-        let through = now - KEPT_MS;
-        let expired = change(&mut store, |change| expire_in(change, through, now)).unwrap();
-        assert_eq!(expired, ["old", "limit"]);
-        assert!(
-            change(&mut store, |change| expire_in(change, through, now))
-                .unwrap()
-                .is_empty()
-        );
+        store.prune().unwrap();
+        for (pane, id) in [("shell", "OLD"), ("elsewhere", "LIMIT")] {
+            let ended = received(&store, pane, id).unwrap().unwrap();
+            assert_eq!(ended.state, State::Expired);
+            assert!(ended.changed_ms >= now);
+        }
         assert_eq!(next(&store, "shell").as_deref(), Some("young"));
-        assert_eq!(next(&store, "elsewhere"), None);
-        store.prune().unwrap();
-        assert!(has_message_id(&store, "OLD").unwrap());
 
         // Ended at the moment 1, long ago.
         step(&mut store, "young", State::Queued, State::Delivered, None);

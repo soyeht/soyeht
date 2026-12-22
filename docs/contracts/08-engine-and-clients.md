@@ -502,17 +502,19 @@ restart; a repeat by the same sender with the same `idempotencyKey` gives the fi
 the answer `promptId` is the stored message, `messageId` differs from that of every stored message (one character
 longer when the short ones are crowded), and none of it is a delivery: `delivery` is `waiting` for a harness Soyeht
 started with hooks that tell its turns, with a `reason` (`behind`, `question`, else `busy`), and `held` for any other,
-whose message is the person's to paste, with a `reason`: `by_hand` for a harness the person started, `unverified` for
+whose message is the person's to paste, with a `reason`: `by_hand` for a harness the person started and
+whose state nothing tells now (every one, until the engine reads what a harness reports), `unverified` for
 one Soyeht started that nothing tells the turns of, which on Windows is every one. `agent.list` gives the reason of a
 held one too. No part of the engine types a message yet, none offers the paste, so none is answered `typing_now`,
-and a client learns nothing of a message from the snapshot or an event. A reply (`inReplyTo`) of a harness in a
+and a client learns nothing of a message from the snapshot or an event: it expires unread, so the texts of the MCP
+server tell a sender to tell the person itself. A reply (`inReplyTo`) of a harness in a
 terminal pane finds the pane that wrote the message by the same rows. The same rate holds
 as for an agent pane (`agentMessagesPerWindow` for each sender and recipient). The words, once reduced, are at
-most 15360 bytes, which is one terminal input (`terminalInputChunkBytes`) less what the engine types around
+most one terminal input (`terminalInputChunkBytes`) less the 1024 bytes kept for what the engine types around
 them; longer ones are `invalid_params` with the limit in the message, and a sender writes a file and sends its
 path. A pane has at most `terminalMessagesPending` open messages, of which one sender has at most
 `terminalMessagesPerSender`; the next is `pane_busy` with the count. A message is open at most
-`terminalMessageTtlSec`, after which it is `expired`; one that ended is kept as long again, so a reply to it still
+`terminalMessageTtlSec`, after which it is `expired`, whether or not anyone sends again; one that ended is kept as long again, so a reply to it still
 resolves. The recipient's permission mode is not asked (the harness's own approval prompts decide).
 
 `agent.report_problem {kind, text, idempotencyKey}` → `{attentionId, message}` (an agent or chief pane,

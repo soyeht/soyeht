@@ -38,10 +38,18 @@ pub(crate) fn receives(pane: &Pane) -> bool {
 }
 
 /// Why the engine cannot type into the harness of `pane` safely, so that a message is the person's
-/// to paste, or none when it is told of the harness's turns.
+/// to paste, or none when something tells it whether the harness waits.
 pub(crate) fn held(core: &Core, pane: &Pane) -> Option<AgentMessageReason> {
-    match terminal_harness::started(core, pane) {
-        None => Some(AgentMessageReason::ByHand),
+    // Nothing reads the state a harness writes into its terminal yet, so none is known by it.
+    held_for(terminal_harness::started(core, pane), false)
+}
+
+/// [`held`] for the harness Soyeht `started`, or for one the person started (none). `reports` is
+/// whether one the person started tells its state now, in a pane whose supervisor can guard what
+/// is typed into a shell: its messages then wait like any other.
+fn held_for(started: Option<&str>, reports: bool) -> Option<AgentMessageReason> {
+    match started {
+        None => (!reports).then_some(AgentMessageReason::ByHand),
         Some(harness) => {
             (!terminal_harness::tells_turns(harness)).then_some(AgentMessageReason::Unverified)
         }

@@ -148,6 +148,9 @@ async fn a_message_by_name_or_id_is_stored_reduced_with_its_sender_and_is_not_a_
 
 #[tokio::test]
 async fn the_sender_is_told_why_a_message_is_held_or_what_it_waits_for() {
+    // One the person started is held only while nothing tells its state.
+    assert_eq!(held_for(None, false), Some(AgentMessageReason::ByHand));
+    assert_eq!(held_for(None, true), None);
     let mut rig = Rig::new();
     let listed = |rig: &Rig| {
         let sender = rig.core.panes["sender"].stored.pane.clone();
@@ -173,7 +176,8 @@ async fn the_sender_is_told_why_a_message_is_held_or_what_it_waits_for() {
     assert_eq!(second.delivery, Some(AgentMessageDelivery::Waiting));
     assert_eq!(second.reason, Some(AgentMessageReason::Behind));
     // One Soyeht starts with no hook that tells its turns.
-    assert!(!terminal_harness::tells_turns("registry.opencode"));
+    let untold = held_for(Some("registry.opencode"), false);
+    assert_eq!(untold, Some(AgentMessageReason::Unverified));
     rig.finish();
 }
 
@@ -255,6 +259,29 @@ async fn a_name_a_terminal_and_an_agent_carry_is_an_error_that_tells_them_apart(
     let running = rig.core.panes.get_mut("Reviews-pane").unwrap();
     running.stored.pane.terminal_harness = None;
     assert_eq!(rig.message_reviews("hello").unwrap().delivery, None);
+    rig.finish();
+}
+
+#[tokio::test]
+async fn a_malformed_request_is_told_what_it_always_was() {
+    let mut rig = Rig::new();
+    rig.agent("other");
+    let sender = rig.sender.clone();
+    let one = "Give exactly one of targetPaneId and targetName";
+    for (params, words) in [
+        (json!({"text":"hello"}), one),
+        (json!({"targetName":7,"text":"hello"}), one),
+        (
+            json!({"targetPaneId":"other","targetName":"other","text":"hello"}),
+            one,
+        ),
+        (json!({"targetPaneId":"other"}), "text must be a string"),
+    ] {
+        let answer = rig.core.agent_peer(&sender, method::AGENT_MESSAGE, &params);
+        let error = answer.err().unwrap();
+        assert_eq!(errors::kind(&error), ErrorKind::InvalidParams, "{params}");
+        assert_eq!(error.to_string(), words, "{params}");
+    }
     rig.finish();
 }
 

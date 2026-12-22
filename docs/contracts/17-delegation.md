@@ -283,7 +283,7 @@ creates a pane); those are the workspace's ordinary web panes and count against 
 is a worker, never the chief. Delegated helpers are left out of every other pane's `agent.list`.
 
 **What `agent.list` lists.** The agent panes the caller can message, in every workspace with its own first, and the
-terminal panes whose foreground program is a known harness (Claude Code, Codex, OpenCode or Cursor Agent), each as
+terminal panes whose foreground program is a known harness (Claude Code, Codex, OpenCode, Cursor Agent or Antigravity), each as
 `{paneId, name, harness, kind, workspaceName}` with `kind` `agent` or `terminal`, and for a terminal the harness's name
 as `harness`, `canReceive` and a `reason` (contract 08, ADR 0165, contract 05 "The harness a terminal pane runs"). A terminal that runs a shell or
 any other program is not listed. The terminals are as fresh as one second: a list asked after a longer quiet waits for a
