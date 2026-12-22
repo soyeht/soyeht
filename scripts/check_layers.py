@@ -48,6 +48,7 @@ BLOCKS = (
     "soyeht-avatar",
     "soyeht-image",
     "soyeht-transcript",
+    "soyeht-harness-config",
 )
 LAYERS: dict[str, set[str]] = {
     # Layer 2: wire models and rules, and the operating-system seams.

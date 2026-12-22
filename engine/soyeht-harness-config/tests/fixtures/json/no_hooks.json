@@ -1,0 +1,6 @@
+{
+  "model": "person-model",
+  "permissions": {
+    "allow": ["Bash(ls)", "Read"]
+  }
+}

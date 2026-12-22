@@ -51,6 +51,10 @@ Each layer depends only on the layers listed above it.
      `soyeht-vcs` (whose only Soyeht dependencies are `soyeht-platform`, for
      canonical paths, and `soyeht-process`).
    - `soyeht-skills`: the skill folders (`SKILL.md`) shared by every harness.
+   - `soyeht-harness-config`: the edits of a harness's own configuration file, which the person
+     owns, when Soyeht connects it: entries are spliced into JSON or TOML and taken out again by
+     record or by signature, never re-serialising the file. Pure functions with no IO; it has no
+     Soyeht dependencies.
    - `soyeht-transcript`: the rendered view of a terminal pane (ADR 0194): a bounded reader of a
      harness's own record, one decoder per harness, and the versioned view of its items. It also runs
      a harness's own program through `soyeht-process` for a harness that keeps its conversation in a
