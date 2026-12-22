@@ -17,6 +17,7 @@
 
 mod budget;
 mod file_refs;
+mod plain_line;
 mod preview;
 mod streaming;
 mod surface;
@@ -26,12 +27,13 @@ pub use budget::{
     EARLIER_HIDDEN, PAGE_WEIGHT, SHOW_MORE, Shown, shown, shown_tail, text_weight, weight_of,
 };
 pub use file_refs::link_references;
+pub use plain_line::plain_line;
 pub use preview::{Preview, Refusal};
 pub use surface::Surface;
 pub use web_links::{bare_addresses, link_blocks};
 
 use crate::bounded_map::BoundedMap;
-use crate::file_links::Reference;
+use crate::file_links::{Dialect, Reference};
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use std::sync::Arc;
 
@@ -449,6 +451,7 @@ pub struct Cache {
 struct Entry {
     text: String,
     streaming: bool,
+    dialect: Option<Dialect>,
     blocks: Arc<[Block]>,
 }
 
@@ -458,20 +461,34 @@ impl Cache {
         self.entries.remove(owner);
     }
 
-    /// The blocks of the message `owner` with this text, parsed only when they changed.
-    pub fn blocks(&mut self, owner: &str, text: &str, streaming: bool) -> Arc<[Block]> {
+    /// The blocks of the message `owner` with this text, parsed only when they changed. File
+    /// references are marked as `dialect` reads them, and none without one.
+    pub fn blocks(
+        &mut self,
+        owner: &str,
+        text: &str,
+        streaming: bool,
+        dialect: Option<Dialect>,
+    ) -> Arc<[Block]> {
         if let Some(entry) = self.entries.get(owner)
             && entry.streaming == streaming
+            && entry.dialect == dialect
             && entry.text == text
         {
             return Arc::clone(&entry.blocks);
         }
-        let blocks: Arc<[Block]> = link_references(link_blocks(parse(text, streaming))).into();
+        let linked = link_blocks(parse(text, streaming));
+        let blocks: Arc<[Block]> = match dialect {
+            Some(dialect) => link_references(linked, dialect),
+            None => linked,
+        }
+        .into();
         self.entries.insert(
             owner.to_owned(),
             Entry {
                 text: text.to_owned(),
                 streaming,
+                dialect,
                 blocks: Arc::clone(&blocks),
             },
         );
@@ -487,12 +504,12 @@ mod tests {
     #[test]
     fn a_reply_that_did_not_change_is_not_parsed_again() {
         let mut cache = Cache::default();
-        let first = cache.blocks("m1", "a **b**", false);
-        let again = cache.blocks("m1", "a **b**", false);
+        let first = cache.blocks("m1", "a **b**", false, None);
+        let again = cache.blocks("m1", "a **b**", false, None);
         assert!(Arc::ptr_eq(&first, &again));
-        let grown = cache.blocks("m1", "a **b** c", false);
+        let grown = cache.blocks("m1", "a **b** c", false, None);
         assert!(!Arc::ptr_eq(&first, &grown));
-        let finished = cache.blocks("m1", "a **b** c", true);
+        let finished = cache.blocks("m1", "a **b** c", true, None);
         assert!(
             !Arc::ptr_eq(&grown, &finished),
             "streaming changes the parse"
@@ -502,26 +519,47 @@ mod tests {
     #[test]
     fn a_forgotten_owner_is_parsed_again_and_the_rest_are_kept() {
         let mut cache = Cache::default();
-        let gone = cache.blocks("gone", "a **b**", false);
-        let kept = cache.blocks("kept", "c", false);
+        let gone = cache.blocks("gone", "a **b**", false, None);
+        let kept = cache.blocks("kept", "c", false, None);
         cache.forget("gone");
         cache.forget("never there");
         assert_eq!(cache.entries.kept(), 1);
-        assert!(!Arc::ptr_eq(&gone, &cache.blocks("gone", "a **b**", false)));
-        assert!(Arc::ptr_eq(&kept, &cache.blocks("kept", "c", false)));
+        assert!(!Arc::ptr_eq(
+            &gone,
+            &cache.blocks("gone", "a **b**", false, None)
+        ));
+        assert!(Arc::ptr_eq(&kept, &cache.blocks("kept", "c", false, None)));
+    }
+
+    #[test]
+    fn file_references_are_marked_as_the_dialect_reads_them_and_not_without_one() {
+        let mut cache = Cache::default();
+        let mut marked = |dialect| {
+            let blocks = cache.blocks("m", r"see src\a.rs:3", false, dialect);
+            format!("{blocks:?}")
+        };
+        assert!(marked(Some(Dialect::Windows)).contains(r#"path: "src/a.rs""#));
+        assert!(!marked(None).contains("Reference"));
+        assert!(marked(Some(Dialect::Posix)).contains(r#"path: "a.rs""#));
     }
 
     #[test]
     fn a_cache_that_grew_too_large_drops_only_the_oldest_parse() {
         let mut cache = Cache::default();
-        let oldest = cache.blocks("0", "text", false);
+        let oldest = cache.blocks("0", "text", false, None);
         for index in 1..=CACHE_ENTRIES {
-            cache.blocks(&index.to_string(), "text", false);
+            cache.blocks(&index.to_string(), "text", false, None);
         }
         assert_eq!(cache.entries.kept(), CACHE_ENTRIES);
-        assert!(!Arc::ptr_eq(&oldest, &cache.blocks("0", "text", false)));
-        let kept = cache.blocks("1000", "text", false);
-        assert!(Arc::ptr_eq(&kept, &cache.blocks("1000", "text", false)));
+        assert!(!Arc::ptr_eq(
+            &oldest,
+            &cache.blocks("0", "text", false, None)
+        ));
+        let kept = cache.blocks("1000", "text", false, None);
+        assert!(Arc::ptr_eq(
+            &kept,
+            &cache.blocks("1000", "text", false, None)
+        ));
     }
 
     #[test]

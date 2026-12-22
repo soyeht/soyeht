@@ -342,7 +342,7 @@ private func binding(
   let model = bench.model
   model.toggleVoiceTest()
   #expect(model.voiceTest.isSpeaking)
-  for _ in 0..<200 where bench.audio.played.isEmpty { await Task.yield() }
+  await settle { !bench.audio.played.isEmpty }
   #expect(bench.audio.played.count == 1 && bench.audio.playbackOnlyCount == 1)
 
   model.toggleVoiceTest()

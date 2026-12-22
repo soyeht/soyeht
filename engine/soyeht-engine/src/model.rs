@@ -179,6 +179,7 @@ pub(crate) fn new_pane(
         terminal_harness: None,
         r#move: None,
         arrival: None,
+        sized_by: None,
     }
 }
 

@@ -12,7 +12,7 @@ struct MacAvatarStage: View {
   var body: some View {
     AvatarPaneStage(
       session: session, style: MacTheme.agentConversation, background: MacTheme.canvas,
-      visible: !covered, shrinks: true
+      visible: !covered, docked: true
     )
     .background(WindowCover(covered: $covered))
     .onChange(of: isVisible, initial: true) { _, shown in session.setStageShown(shown) }

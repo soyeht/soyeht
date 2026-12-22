@@ -15,10 +15,11 @@ use crate::{
 };
 use serde_json::Value;
 use soyeht_protocol::{
-    AttachmentRef, AuthChallengeEvent, ClientCapability, EventName, EventsSubscribeParams,
-    HelloParams, PaneClosedEvent, Request, RpcError, StateSnapshotParams, StateSnapshotResult,
-    StreamInfo, WebCommandParams, Welcome, attachment::attachment_header, client_policy,
-    frame::Frame, handshake, method, snapshot::SnapshotAssembler,
+    AttachmentRef, AuthChallengeEvent, ClientCapability, EngineMachine, EventName,
+    EventsSubscribeParams, HelloParams, MachineSystem, PaneClosedEvent, Request, RpcError,
+    StateSnapshotParams, StateSnapshotResult, StreamInfo, WebCommandParams, Welcome,
+    attachment::attachment_header, client_policy, frame::Frame, handshake, method,
+    snapshot::SnapshotAssembler,
 };
 use std::{
     io::Read,
@@ -49,6 +50,11 @@ pub struct Session {
     /// the requests and drops everything else the other end sends, so a server that has not proved
     /// itself cannot put state in the replica.
     accepted: Arc<AtomicBool>,
+    /// The welcome said the engine runs on a Mac. A Mac reached by `ssh` is the one machine whose
+    /// refusals for the role are the signed app's decision (contract 22, section 3).
+    on_a_mac: AtomicBool,
+    /// What the engine called its machine in `welcome`, when it did.
+    machine: Mutex<Option<EngineMachine>>,
 }
 
 impl Session {
@@ -104,13 +110,28 @@ impl Session {
             hosting,
             challenge,
             accepted,
+            on_a_mac: AtomicBool::new(false),
+            machine: Mutex::new(None),
         })
+    }
+
+    /// Whether the accepted welcome named a Mac.
+    pub(crate) fn on_a_mac(&self) -> bool {
+        self.on_a_mac.load(Ordering::Relaxed)
     }
 
     /// The engine id of the greeting: what the engine says it is, which a client checks and never
     /// keeps anything under (contract 22, section 3).
     pub fn engine_id(&self) -> &str {
         &self.challenge.engine_id
+    }
+
+    /// The machine the engine named in `welcome`, once the handshake has passed.
+    pub fn machine(&self) -> Option<EngineMachine> {
+        self.machine
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// `hello`, then the full state. Afterwards [`Session::subscribe_events`] starts the feed.
@@ -140,6 +161,14 @@ impl Session {
     /// The welcome passed every check: the engine may now push events.
     fn accept(&self, welcome: &Welcome, client: &str) {
         self.rpc.identify(welcome.role.clone(), client);
+        self.on_a_mac.store(
+            welcome
+                .machine
+                .as_ref()
+                .is_some_and(|machine| machine.system == MachineSystem::Macos),
+            Ordering::Relaxed,
+        );
+        *self.machine.lock().unwrap_or_else(PoisonError::into_inner) = welcome.machine.clone();
         self.accepted.store(true, Ordering::Release);
     }
 

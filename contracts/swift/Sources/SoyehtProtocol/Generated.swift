@@ -461,7 +461,8 @@ public struct Pane: Codable, Sendable {
     public var `terminalHarness`: TerminalHarness?
     public var `move`: PaneMove?
     public var `arrival`: PaneArrival?
-    public init(`paneId`: Id, `workspaceId`: Id, `name`: String, `cwd`: String, `mode`: PaneMode, `state`: PaneState, `source`: StateSource, `confidence`: Double, `phrase`: String, `generation`: UInt32, `cols`: UInt32, `rows`: UInt32, `record`: Bool, `experimentCapture`: PaneExperimentCapture? = nil, `pid`: UInt32? = nil, `exitCode`: Int64? = nil, `streamId`: Id? = nil, `agent`: AgentSession? = nil, `url`: String? = nil, `title`: String? = nil, `viewport`: WebViewport? = nil, `projectPath`: String? = nil, `incognito`: Bool? = nil, `webSession`: WebSessionState? = nil, `writingKind`: WritingKind? = nil, `writingSection`: WritingSection? = nil, `terminalHarness`: TerminalHarness? = nil, `move`: PaneMove? = nil, `arrival`: PaneArrival? = nil) {
+    public var `sizedBy`: PaneSizedBy?
+    public init(`paneId`: Id, `workspaceId`: Id, `name`: String, `cwd`: String, `mode`: PaneMode, `state`: PaneState, `source`: StateSource, `confidence`: Double, `phrase`: String, `generation`: UInt32, `cols`: UInt32, `rows`: UInt32, `record`: Bool, `experimentCapture`: PaneExperimentCapture? = nil, `pid`: UInt32? = nil, `exitCode`: Int64? = nil, `streamId`: Id? = nil, `agent`: AgentSession? = nil, `url`: String? = nil, `title`: String? = nil, `viewport`: WebViewport? = nil, `projectPath`: String? = nil, `incognito`: Bool? = nil, `webSession`: WebSessionState? = nil, `writingKind`: WritingKind? = nil, `writingSection`: WritingSection? = nil, `terminalHarness`: TerminalHarness? = nil, `move`: PaneMove? = nil, `arrival`: PaneArrival? = nil, `sizedBy`: PaneSizedBy? = nil) {
         self.`paneId` = `paneId`
         self.`workspaceId` = `workspaceId`
         self.`name` = `name`
@@ -491,6 +492,7 @@ public struct Pane: Codable, Sendable {
         self.`terminalHarness` = `terminalHarness`
         self.`move` = `move`
         self.`arrival` = `arrival`
+        self.`sizedBy` = `sizedBy`
     }
 }
 
@@ -1607,6 +1609,219 @@ public struct PowerStatus: Codable, Sendable {
         self.`pausedReason` = `pausedReason`
         self.`lidCovered` = `lidCovered`
         self.`batteryPercent` = `batteryPercent`
+    }
+}
+
+public enum RenderedViewState: RawRepresentable, Codable, Hashable, Sendable, CaseIterable {
+    case `unbound`
+    case `pending`
+    case `live`
+    case `unreadable`
+    /// A value a later engine sends: shown as it comes, never an error.
+    case unknown(String)
+    public static let allCases: [RenderedViewState] = [.`unbound`, .`pending`, .`live`, .`unreadable`]
+    /// Never fails: a value this build does not know is `unknown`.
+    public init?(rawValue: String) {
+        switch rawValue {
+        case "unbound": self = .`unbound`
+        case "pending": self = .`pending`
+        case "live": self = .`live`
+        case "unreadable": self = .`unreadable`
+        default: self = .unknown(rawValue)
+        }
+    }
+    public var rawValue: String {
+        switch self {
+        case .`unbound`: "unbound"
+        case .`pending`: "pending"
+        case .`live`: "live"
+        case .`unreadable`: "unreadable"
+        case .unknown(let value): value
+        }
+    }
+    public init(from decoder: any Decoder) throws {
+        let text = try decoder.singleValueContainer().decode(String.self)
+        self = RenderedViewState(rawValue: text) ?? .unknown(text)
+    }
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+}
+
+public enum RenderedItemKind: RawRepresentable, Codable, Hashable, Sendable, CaseIterable {
+    case `user_message`
+    case `assistant_text`
+    case `tool_call`
+    case `permission_request`
+    case `turn_end`
+    /// A value a later engine sends: shown as it comes, never an error.
+    case unknown(String)
+    public static let allCases: [RenderedItemKind] = [.`user_message`, .`assistant_text`, .`tool_call`, .`permission_request`, .`turn_end`]
+    /// Never fails: a value this build does not know is `unknown`.
+    public init?(rawValue: String) {
+        switch rawValue {
+        case "user_message": self = .`user_message`
+        case "assistant_text": self = .`assistant_text`
+        case "tool_call": self = .`tool_call`
+        case "permission_request": self = .`permission_request`
+        case "turn_end": self = .`turn_end`
+        default: self = .unknown(rawValue)
+        }
+    }
+    public var rawValue: String {
+        switch self {
+        case .`user_message`: "user_message"
+        case .`assistant_text`: "assistant_text"
+        case .`tool_call`: "tool_call"
+        case .`permission_request`: "permission_request"
+        case .`turn_end`: "turn_end"
+        case .unknown(let value): value
+        }
+    }
+    public init(from decoder: any Decoder) throws {
+        let text = try decoder.singleValueContainer().decode(String.self)
+        self = RenderedItemKind(rawValue: text) ?? .unknown(text)
+    }
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+}
+
+public struct RenderedItem: Codable, Sendable {
+    public var `localId`: Id
+    public var `seq`: Decimal
+    public var `order`: Decimal
+    public var `kind`: RenderedItemKind
+    public var `at`: String?
+    public var `text`: String?
+    public var `truncated`: Bool?
+    public var `tool`: ToolCall?
+    public var `options`: [PermissionOption]?
+    public var `stopReason`: TurnStopReason?
+    public init(`localId`: Id, `seq`: Decimal, `order`: Decimal, `kind`: RenderedItemKind, `at`: String? = nil, `text`: String? = nil, `truncated`: Bool? = nil, `tool`: ToolCall? = nil, `options`: [PermissionOption]? = nil, `stopReason`: TurnStopReason? = nil) {
+        self.`localId` = `localId`
+        self.`seq` = `seq`
+        self.`order` = `order`
+        self.`kind` = `kind`
+        self.`at` = `at`
+        self.`text` = `text`
+        self.`truncated` = `truncated`
+        self.`tool` = `tool`
+        self.`options` = `options`
+        self.`stopReason` = `stopReason`
+    }
+}
+
+public struct PaneViewReadParams: Codable, Sendable {
+    public var `paneId`: Id
+    public var `afterSeq`: Decimal?
+    public var `epoch`: String?
+    public var `limit`: UInt32?
+    public init(`paneId`: Id, `afterSeq`: Decimal? = nil, `epoch`: String? = nil, `limit`: UInt32? = nil) {
+        self.`paneId` = `paneId`
+        self.`afterSeq` = `afterSeq`
+        self.`epoch` = `epoch`
+        self.`limit` = `limit`
+    }
+}
+
+public struct PaneViewBindParams: Codable, Sendable {
+    public var `harness`: String
+    public var `sessionId`: String
+    public var `transcriptPath`: String?
+    public init(`harness`: String, `sessionId`: String, `transcriptPath`: String? = nil) {
+        self.`harness` = `harness`
+        self.`sessionId` = `sessionId`
+        self.`transcriptPath` = `transcriptPath`
+    }
+}
+
+public struct PaneViewBindResult: Codable, Sendable {
+    public var `paneId`: Id
+    public var `harness`: String
+    public init(`paneId`: Id, `harness`: String) {
+        self.`paneId` = `paneId`
+        self.`harness` = `harness`
+    }
+}
+
+public enum PaneViewAskEvent: String, Codable, Sendable, CaseIterable {
+    case `asked` = "asked"
+    case `settled` = "settled"
+}
+
+public struct PaneViewAskParams: Codable, Sendable {
+    public var `harness`: String
+    public var `event`: PaneViewAskEvent
+    public var `tool`: String?
+    public var `summary`: String?
+    public var `truncated`: Bool?
+    public init(`harness`: String, `event`: PaneViewAskEvent, `tool`: String? = nil, `summary`: String? = nil, `truncated`: Bool? = nil) {
+        self.`harness` = `harness`
+        self.`event` = `event`
+        self.`tool` = `tool`
+        self.`summary` = `summary`
+        self.`truncated` = `truncated`
+    }
+}
+
+public struct PaneViewAskResult: Codable, Sendable {
+    public var `paneId`: Id
+    public var `shown`: Bool
+    public init(`paneId`: Id, `shown`: Bool) {
+        self.`paneId` = `paneId`
+        self.`shown` = `shown`
+    }
+}
+
+public struct PaneViewAnswerParams: Codable, Sendable {
+    public var `paneId`: Id
+    public var `itemId`: Id
+    public var `optionId`: String
+    public var `idempotencyKey`: Id
+    public init(`paneId`: Id, `itemId`: Id, `optionId`: String, `idempotencyKey`: Id) {
+        self.`paneId` = `paneId`
+        self.`itemId` = `itemId`
+        self.`optionId` = `optionId`
+        self.`idempotencyKey` = `idempotencyKey`
+    }
+}
+
+public struct PaneViewPage: Codable, Sendable {
+    public var `paneId`: Id
+    public var `harness`: String?
+    public var `state`: RenderedViewState
+    public var `items`: [RenderedItem]
+    public var `epoch`: String
+    public var `lastSeq`: Decimal
+    public var `hasMore`: Bool
+    public var `earlier`: Bool
+    public var `reset`: Bool
+    public var `ignoredRecords`: UInt32
+    public init(`paneId`: Id, `harness`: String? = nil, `state`: RenderedViewState, `items`: [RenderedItem], `epoch`: String, `lastSeq`: Decimal, `hasMore`: Bool, `earlier`: Bool, `reset`: Bool, `ignoredRecords`: UInt32) {
+        self.`paneId` = `paneId`
+        self.`harness` = `harness`
+        self.`state` = `state`
+        self.`items` = `items`
+        self.`epoch` = `epoch`
+        self.`lastSeq` = `lastSeq`
+        self.`hasMore` = `hasMore`
+        self.`earlier` = `earlier`
+        self.`reset` = `reset`
+        self.`ignoredRecords` = `ignoredRecords`
+    }
+}
+
+public struct PaneViewChangedEvent: Codable, Sendable {
+    public var `paneId`: Id
+    public var `state`: RenderedViewState
+    public var `lastSeq`: Decimal
+    public init(`paneId`: Id, `state`: RenderedViewState, `lastSeq`: Decimal) {
+        self.`paneId` = `paneId`
+        self.`state` = `state`
+        self.`lastSeq` = `lastSeq`
     }
 }
 
@@ -9317,6 +9532,63 @@ public struct MoveInfo: Codable, Sendable {
     }
 }
 
+public struct PaneSizedBy: Codable, Sendable {
+    public var `deviceId`: Id
+    public var `name`: String
+    public var `since`: String
+    public var `cols`: UInt32
+    public var `rows`: UInt32
+    public init(`deviceId`: Id, `name`: String, `since`: String, `cols`: UInt32, `rows`: UInt32) {
+        self.`deviceId` = `deviceId`
+        self.`name` = `name`
+        self.`since` = `since`
+        self.`cols` = `cols`
+        self.`rows` = `rows`
+    }
+}
+
+public struct PaneSizeClaimParams: Codable, Sendable {
+    public var `paneId`: Id
+    public var `cols`: UInt32
+    public var `rows`: UInt32
+    public var `idempotencyKey`: Id
+    public init(`paneId`: Id, `cols`: UInt32, `rows`: UInt32, `idempotencyKey`: Id) {
+        self.`paneId` = `paneId`
+        self.`cols` = `cols`
+        self.`rows` = `rows`
+        self.`idempotencyKey` = `idempotencyKey`
+    }
+}
+
+public struct PaneSizeClaimResult: Codable, Sendable {
+    public var `cols`: UInt32
+    public var `rows`: UInt32
+    public var `sizedBy`: PaneSizedBy
+    public init(`cols`: UInt32, `rows`: UInt32, `sizedBy`: PaneSizedBy) {
+        self.`cols` = `cols`
+        self.`rows` = `rows`
+        self.`sizedBy` = `sizedBy`
+    }
+}
+
+public struct PaneSizeReleaseParams: Codable, Sendable {
+    public var `paneId`: Id
+    public var `idempotencyKey`: Id
+    public init(`paneId`: Id, `idempotencyKey`: Id) {
+        self.`paneId` = `paneId`
+        self.`idempotencyKey` = `idempotencyKey`
+    }
+}
+
+public struct PaneSizeReleaseResult: Codable, Sendable {
+    public var `cols`: UInt32
+    public var `rows`: UInt32
+    public init(`cols`: UInt32, `rows`: UInt32) {
+        self.`cols` = `cols`
+        self.`rows` = `rows`
+    }
+}
+
 public struct PaneMove: Codable, Sendable {
     public var `moveId`: Id
     public var `state`: MoveState
@@ -9660,6 +9932,8 @@ public enum RequestMethod: String, Codable, Sendable, CaseIterable {
     case paneClose = "pane.close"
     case paneFocus = "pane.focus"
     case paneRename = "pane.rename"
+    case paneSizeClaim = "pane.size.claim"
+    case paneSizeRelease = "pane.size.release"
     case paneResize = "pane.resize"
     case paneInput = "pane.input"
     case paneStreamSubscribe = "pane.stream.subscribe"
@@ -9685,6 +9959,10 @@ public enum RequestMethod: String, Codable, Sendable, CaseIterable {
     case settingsSet = "settings.set"
     case powerStatus = "power.status"
     case panePrompt = "pane.prompt"
+    case paneViewRead = "pane.view.read"
+    case paneViewBind = "pane.view.bind"
+    case paneViewAsk = "pane.view.ask"
+    case paneViewAnswer = "pane.view.answer"
     case agentList = "agent.list"
     case agentMessage = "agent.message"
     case agentReportProblem = "agent.report_problem"
@@ -9875,6 +10153,7 @@ public enum EventName: String, Codable, Sendable, CaseIterable {
     case paneNeedsLogin = "pane.needs_login"
     case paneAuthFinished = "pane.auth_finished"
     case paneUpdate = "pane.update"
+    case paneViewChanged = "pane.view.changed"
     case paneCommandsChanged = "pane.commands_changed"
     case skillsChanged = "skills.changed"
     case attentionChanged = "attention.changed"
@@ -9971,6 +10250,7 @@ public let eventRegistry: [EventName: EventDescriptor] = [
     .paneNeedsLogin: EventDescriptor(paramsType: "PaneNeedsLoginEvent", durable: true),
     .paneAuthFinished: EventDescriptor(paramsType: "PaneAuthFinishedEvent", durable: true),
     .paneUpdate: EventDescriptor(paramsType: "PaneUpdateEvent", durable: true),
+    .paneViewChanged: EventDescriptor(paramsType: "PaneViewChangedEvent", durable: false),
     .paneCommandsChanged: EventDescriptor(paramsType: "PaneCommandsChangedEvent", durable: true),
     .skillsChanged: EventDescriptor(paramsType: "SkillsChangedEvent", durable: false),
     .attentionChanged: EventDescriptor(paramsType: "AttentionChangedEvent", durable: true),
