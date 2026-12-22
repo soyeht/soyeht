@@ -2,8 +2,8 @@ use super::super::tests::{Rig, Yes};
 use super::*;
 use std::{cell::RefCell, path::PathBuf};
 
-const PTYD: &str = "soyeht-next-ptyd.service";
-const ENGINE: &str = "soyeht-next-engine.service";
+const PTYD: &str = soyeht_protocol::profile::PROD.ptyd_systemd_unit;
+const ENGINE: &str = soyeht_protocol::profile::PROD.engine_systemd_unit;
 
 /// The `/proc/self/cgroup` of a process in the user manager's unit `unit`.
 fn in_unit(unit: &str) -> String {
@@ -19,7 +19,8 @@ fn a_command_the_uninstall_would_end_is_told_from_one_it_would_not() {
         assert_eq!(way(System::Linux, &in_unit(unit), None), Way::Unit);
     }
     // Another profile's unit and a desktop's scope are not this profile's units.
-    for other in ["soyeht-next-dev-ptyd.service", "app-gnome-terminal.scope"] {
+    let dev = soyeht_protocol::profile::DEV.ptyd_systemd_unit;
+    for other in [dev, "app-gnome-terminal.scope"] {
         assert_eq!(way(System::Linux, &in_unit(other), Some(7)), Way::Stays);
     }
     // A supervisor the window started is found by the parents.

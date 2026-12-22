@@ -16,10 +16,6 @@ use std::{
     path::Path,
 };
 
-/// The variables that say where the person's folders are. The run of its own gets them as this
-/// command has them, empty when unset, so both find the same data, units and log.
-const FOLDER_VARIABLES: [&str; 3] = ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"];
-
 /// What a terminal is told when it cannot hand the work on.
 const STUCK: &str = "This is a Soyeht terminal, and ending Soyeht would end this command half \
     way. Run `soyeht uninstall` from a terminal outside Soyeht; nothing was changed";
@@ -148,6 +144,17 @@ pub(super) fn in_a_session(program: &Path, arguments: &[&OsStr], log: &Path) -> 
         .map(drop)
 }
 
+/// The variables that say where the person's folders are. The run of its own gets them as this
+/// command has them, empty when unset, so both find the same data, units and log.
+fn folders() -> [(&'static str, OsString); 3] {
+    [
+        ("XDG_CONFIG_HOME", std::env::var_os("XDG_CONFIG_HOME")),
+        ("XDG_DATA_HOME", std::env::var_os("XDG_DATA_HOME")),
+        ("XDG_STATE_HOME", std::env::var_os("XDG_STATE_HOME")),
+    ]
+    .map(|(name, value)| (name, value.unwrap_or_default()))
+}
+
 /// Starts `program` as a transient unit of the person's systemd manager, outside the units it
 /// is about to end, writing to `log`.
 pub(super) fn in_a_unit(
@@ -172,8 +179,7 @@ pub(super) fn in_a_unit(
         format!("--property=StandardOutput=append:{log}"),
         format!("--property=StandardError=append:{log}"),
     ];
-    for name in FOLDER_VARIABLES {
-        let value = std::env::var_os(name).unwrap_or_default();
+    for (name, value) in folders() {
         words.push(format!("--setenv={name}={}", text(&value)?));
     }
     words.extend(["--".to_owned(), text(program.as_os_str())?]);

@@ -23,6 +23,18 @@ fn running_programs(layout: &Layout) -> Held {
     held
 }
 
+/// A systemd manager that refuses to disable the engine's unit and does everything else.
+fn engine_stays_enabled(layout: &Layout) -> Recorder {
+    let engine = layout.profile.engine_systemd_unit;
+    Recorder::answering(move |line| {
+        if line.join(" ").contains(&format!("disable --now {engine}")) {
+            no()
+        } else {
+            ok("")
+        }
+    })
+}
+
 #[test]
 fn uninstall_ends_the_programs_the_window_started_engine_first() {
     let (_scratch, layout) = installed(
@@ -165,14 +177,7 @@ fn uninstall_unregisters_the_other_service_when_one_registration_cannot_be_remov
         &Recorder::default(),
         &BOTH,
     );
-    let engine = layout.profile.engine_systemd_unit;
-    let recorder = Recorder::answering(move |line| {
-        if line.join(" ").contains(&format!("disable --now {engine}")) {
-            no()
-        } else {
-            ok("")
-        }
-    });
+    let recorder = engine_stays_enabled(&layout);
     let error = Manager::new(&layout, &recorder)
         .uninstall(&BOTH)
         .unwrap_err();
@@ -318,14 +323,7 @@ fn an_uninstall_that_failed_leaves_no_record() {
         &Recorder::default(),
         &BOTH,
     );
-    let engine = layout.profile.engine_systemd_unit;
-    let recorder = Recorder::answering(move |line| {
-        if line.join(" ").contains(&format!("disable --now {engine}")) {
-            no()
-        } else {
-            ok("")
-        }
-    });
+    let recorder = engine_stays_enabled(&layout);
     assert!(Manager::new(&layout, &recorder).uninstall(&BOTH).is_err());
     assert_eq!(
         soyeht_platform::fs::uninstall_record(&layout.data).unwrap(),
