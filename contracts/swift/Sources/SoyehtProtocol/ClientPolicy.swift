@@ -206,6 +206,7 @@ public enum ClientPolicy {
     public static let machineNoTailnet = "Tailscale is not connected on this computer."
     public static let machineSignedAppOnly = "On a Mac this is done in its own Soyeht app. Do it there, or pair this computer with that Mac."
     public static let machineNoWebPane = "A web pane opens on the machine itself. This window cannot show one from another machine yet."
+    public static let machineFolderNotChoosable = "A folder of another machine cannot be chosen here yet."
     public static let machineLocalAddress = "This address is on that machine, not on this computer."
     public static let machineLinkNotOpened = "This link was not opened. From another machine, only a web or mail address that can be checked opens here."
     public static let machineRemoveStillListed = "This computer stays in that machine's list of devices until it is revoked there."

@@ -310,6 +310,28 @@ pub fn caption(palette: &Palette) -> Div {
         .text_color(rgb(palette.secondary))
 }
 
+/// The line that stands where a folder would be chosen, for a machine whose folders this window
+/// cannot choose.
+pub fn folder_refusal_line(palette: &Palette, words: &'static str) -> Div {
+    caption(palette)
+        .debug_selector(|| "folder-refusal".to_owned())
+        .child(words)
+}
+
+/// The row of a menu that chooses a folder, or in its place why none can be chosen.
+pub fn folder_row(
+    palette: &Palette,
+    refusal: Option<&'static str>,
+    row: impl FnOnce() -> AnyElement,
+) -> AnyElement {
+    match refusal {
+        Some(words) => folder_refusal_line(palette, words)
+            .px(px(space::X10))
+            .into_any_element(),
+        None => row(),
+    }
+}
+
 /// The column an empty place centres its content in, `gap` between its parts.
 fn stage(gap: f32) -> Div {
     column()

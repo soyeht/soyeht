@@ -268,7 +268,9 @@ impl Workbench {
 
     /// The address or the file reference at a cell, whether or not the file is there.
     fn link_at_cell(&mut self, pane_id: &str, at: &Located) -> Option<Link> {
-        self.state.screen_mut(pane_id)?.link_at(at.row, at.column)
+        let dialect = self.machines.in_view_dialect();
+        let screen = self.state.screen_mut(pane_id)?;
+        screen.link_at(at.row, at.column, dialect)
     }
 
     /// Opens a link: an address in the system browser (`open_pane_address` says when another
@@ -494,6 +496,23 @@ mod tests {
             let opened = cx.read(|cx| workbench.read(cx).destination == Destination::Editor);
             // The workspace's folder is not on this computer: only its own engine has the file.
             assert_eq!(opened, remote);
+        }
+    }
+
+    #[gpui::test]
+    fn a_remote_terminals_references_are_read_as_its_machine_writes_paths(cx: &mut TestAppContext) {
+        for (system, path) in [
+            ("windows", Some("src/main.rs")),
+            ("linux", Some("main.rs")),
+            ("a system this build does not know", None),
+        ] {
+            let workbench = terminal(cx, true, r"src\main.rs:12");
+            let read = workbench.update(cx, |this, cx| {
+                testing::tell(this, vec![testing::runs(system)], cx);
+                let link = this.link_at_point("t", point(px(45.0), px(10.0)))?;
+                link.file.map(|file| file.path)
+            });
+            assert_eq!(read.as_deref(), path, "{system}");
         }
     }
 

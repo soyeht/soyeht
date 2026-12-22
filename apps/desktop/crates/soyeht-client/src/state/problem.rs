@@ -21,6 +21,7 @@ pub mod kind {
     pub const FOLDER_NAME_NOT_TEXT: &str = "folder_name_not_text";
     pub const FOLDER_PATH_INVALID: &str = "folder_path_invalid";
     pub const FOLDER_PICKER_FAILED: &str = "folder_picker_failed";
+    pub const FOLDER_NOT_CHOOSABLE: &str = "folder_not_choosable";
     pub const LAYOUT_NOT_EQUALIZED: &str = "layout_not_equalized";
     pub const LAYOUT_NOT_MOVED: &str = "layout_not_moved";
     pub const LAYOUT_NOT_RESIZED: &str = "layout_not_resized";
