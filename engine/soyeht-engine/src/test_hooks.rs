@@ -74,6 +74,8 @@ const MOVE_PUSH_DELAY: &str = "test-move-push-delay-ms";
 const SESSION_LAYOUT: &str = "test-session-layout";
 /// The folder the harnesses' records are looked for in: the path this file holds.
 const RECORD_HOME: &str = "test-record-home";
+/// A question of Claude Code about a command gets answers while this file exists.
+const ANSWER_CLAUDE_DIALOG: &str = "test-answer-claude-dialog";
 /// Recording what an arrival's step made fails when this file holds the step's name (`branch` or
 /// `worktree`).
 const FAIL_MOVE_RECORD: &str = "test-fail-move-record";
@@ -309,6 +311,11 @@ impl Hooks for FileHooks {
 
     fn session_layout(&self, harness: &str) -> Option<crate::Layout> {
         session_layout::of(&self.marker(SESSION_LAYOUT), harness)
+    }
+
+    fn answering_tools(&self, id: &str) -> Option<&'static [&'static str]> {
+        let asked = id == "registry.claude-acp" && self.marker(ANSWER_CLAUDE_DIALOG).is_file();
+        asked.then_some(&["Bash"])
     }
 
     fn record_home(&self) -> Option<PathBuf> {
