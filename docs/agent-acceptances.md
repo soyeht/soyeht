@@ -164,3 +164,23 @@ Native load replaces its bounded history after confirmation. The regression
 compares the ordered user and assistant messages before and after supervisor
 loss, including a cancelled turn with no response text. An empty native replay
 chunk must preserve the role boundary without adding an empty visible message.
+
+## Moving a session between machines
+
+`scripts/e2e_move.py` (gate step `e2e:move`) runs two disposable services on one host, one for each
+computer, with a bare repository as their `origin` and a clone of it for each, and the scripted
+adapter as the harness. The script is the carrier: it speaks the wire of contract 26 to both engines,
+and the engines never see each other. It starts the test engine (`soyeht-engine-test`), whose hooks
+(ADR 0091) shorten the lease and delay the commit and the packing; no marker lives in the product.
+
+Run it after building the workspace and the test engine:
+
+```sh
+uv run python scripts/e2e_move.py --report .cache/e2e-move.json
+```
+
+Each case holds a rule that must hold in every case: the source's files are byte for byte what they
+were, the source's agent process is gone while the move is open, the source ends `committed` or
+`released`, and the engine logs no contract mismatch. The cases are listed in the script and in
+section 11 of the contract. Like the other suites, it runs under `tcc_guard.py` and uses an empty
+`HOME`, so it never reads the person's accounts.
