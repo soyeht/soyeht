@@ -6,6 +6,16 @@ use tungstenite::{Message, WebSocket, accept};
 
 pub type Socket = WebSocket<TcpStream>;
 
+/// An empty folder of this test's own.
+#[allow(dead_code)]
+pub fn scratch(name: &str) -> std::path::PathBuf {
+    let path = std::env::temp_dir().join(format!("soyeht-{name}-{}", std::process::id()));
+    // ignored: there is nothing to remove the first time.
+    let _ = std::fs::remove_dir_all(&path);
+    std::fs::create_dir_all(&path).unwrap();
+    path
+}
+
 /// Runs `script` on the first connection to a loopback port, after the WebSocket handshake.
 #[allow(dead_code)]
 pub fn serve<T: Send + 'static>(

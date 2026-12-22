@@ -18434,6 +18434,7 @@
     "inkDurationMs": "The longest a stroke point's time since the first point of the writing may be in an `ink.recognize` request, in milliseconds.",
     "inkCandidateBytes": "The longest text (in UTF-8 bytes) of one candidate the engine answers `ink.recognize` with; a longer one is cut at a character.",
     "inkDeadlineSec": "The longest the engine takes to answer one `ink.recognize` request, the wait behind other recognitions included; one that outlives it is answered with `internal_error`.",
+    "powerLockWaitSec": "The longest the engine waits for the system to take or let go of the wake lock before it answers `settings.set` of `power.keepAwake` with an error; a client waits this long, and the margin of `x-clientPolicy`, for the answer.",
     "avatarCount": "The most avatars the library holds. `avatar.create` beyond it is `invalid_params`.",
     "avatarNameChars": "The longest avatar name (in characters); the `maxLength` of `Avatar.name`.",
     "avatarPictureBytes": "The largest source picture (a PNG) `avatar.create` takes; a larger one is `attachment_limit_exceeded`.",
@@ -18486,7 +18487,8 @@
     "renderedViewSummaryChars": "The most characters of the one line that says what a tool call or a `permission_request` of the rendered view does (a command, a path). A longer line is cut, and a `permission_request` whose line was cut, or is not one plain line, is shown with no answers and `truncated` set: a person never answers a question about a command they were not shown as it runs.",
     "renderedViewChoiceLabelChars": "The most characters of the name of one answer of a `permission_request`; a longer name is cut.",
     "paneMaxCells": "The most columns, and the most rows, a terminal pane is sized to (`pane.resize` and `pane.size.claim`).",
-    "paneSizedByNameChars": "The most characters of a device's name that `sizedBy` of a pane carries."
+    "paneSizedByNameChars": "The most characters of a device's name that `sizedBy` of a pane carries.",
+    "lspIdleGraceMs": "How long the engine keeps a language server that nothing needs (no editor of its language open, no work unfinished) before it stops it, in milliseconds. Three minutes: enough to look at another file and come back without the server indexing the project again, short enough that an abandoned one gives its memory back."
   },
   "x-limits": {
     "jsonBytes": 1048576,
@@ -18607,6 +18609,7 @@
     "inkDurationMs": 3600000,
     "inkCandidateBytes": 2048,
     "inkDeadlineSec": 10,
+    "powerLockWaitSec": 30,
     "avatarCount": 200,
     "avatarNameChars": 80,
     "avatarPictureBytes": 10485760,
@@ -18659,7 +18662,8 @@
     "renderedViewChoiceLabelChars": 80,
     "renderedViewSummaryChars": 200,
     "paneMaxCells": 1000,
-    "paneSizedByNameChars": 64
+    "paneSizedByNameChars": 64,
+    "lspIdleGraceMs": 180000
   },
   "x-settings": {
     "terminal.defaultCols": {
@@ -18861,6 +18865,9 @@
     "terminal": {
       "inputChunkBytes": 16384,
       "inputQueueBytes": 1048576,
+      "inputRetryDelayMs": 50,
+      "inputRetryCeilingMs": 400,
+      "inputStallMs": 3000,
       "scrollbackLines": 10000,
       "outputFlushMs": 16,
       "outputFloodMs": 50,
@@ -19047,6 +19054,7 @@
       "commitWaitMs": 30000
     },
     "texts": {
+      "terminalNotTakingInput": "The terminal is not taking input. What was typed or pasted after that point was not sent.",
       "harnessSwitchTitle": "Switch agent",
       "harnessSwitchHandover": "This starts a new agent session. Recent messages and pending prompts are handed over as historical data.",
       "harnessesLoading": "Loading agents…",
@@ -19175,8 +19183,11 @@
       "machineNoTailnet": "Tailscale is not connected on this computer.",
       "machineSignedAppOnly": "On a Mac this is done in its own Soyeht app. Do it there, or pair this computer with that Mac.",
       "machineNoWebPane": "A web pane opens on the machine itself. This window cannot show one from another machine yet.",
+      "machineFolderNotChoosable": "A folder of another machine cannot be chosen here yet.",
       "machineLocalAddress": "This address is on that machine, not on this computer.",
+      "machineLinkNotOpened": "This link was not opened. From another machine, only a web or mail address that can be checked opens here.",
       "machineRemoveStillListed": "This computer stays in that machine's list of devices until it is revoked there.",
+      "machineNotSaved": "This computer could not save the machine, so it was not added.",
       "machineRemoveWaitsADay": "After you remove it, this computer cannot pair with that machine again for 24 hours.",
       "deviceKindPhone": "phone",
       "deviceKindTablet": "tablet",
