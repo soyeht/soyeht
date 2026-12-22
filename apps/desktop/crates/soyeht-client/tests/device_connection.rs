@@ -7,7 +7,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use ed25519_dalek::{Signer as _, SigningKey, VerifyingKey};
 use paired_engine::{answered_state, verified_hello};
 use serde_json::json;
-use soyeht_client::{Engine, Event, State, device::Credential};
+use soyeht_client::{Engine, Event, PackageFolder, State, device::Credential};
 use soyeht_protocol::device_auth;
 use std::{
     net::SocketAddr,
@@ -141,6 +141,7 @@ fn run(welcome: Welcome) -> (Event, Vec<String>, State) {
         credential(address, &signer.verifying_key(), &device),
         "android-dev",
         None,
+        PackageFolder::Elsewhere,
     );
     let mut state = State::default();
     let outcome = first_outcome(&inbox, &mut state);
