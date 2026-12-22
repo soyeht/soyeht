@@ -38,6 +38,25 @@ class MacEnvironmentTests(unittest.TestCase):
         self.assertEqual(len(found), 1)
         self.assertIn("Window.swift:1", found[0])
 
+    def test_rejects_state_read_through_the_focus_system(self) -> None:
+        for line in (
+            "@FocusedValue(\\.paneKeys) private var keys",
+            "body.focusedSceneValue(\\.paneKeys, true)",
+            "body.focusedValue(\\.paneKeys, true)",
+            "@FocusedObject var model: Model",
+            "struct Key: FocusedValueKey {}",
+        ):
+            files = {ROOT_FILE: ROOT, "apps/mac/Sources/Commands.swift": line}
+            self.assertEqual(len(violations(files)), 1, line)
+
+    def test_accepts_the_keyboard_focus_of_a_field_and_a_comment(self) -> None:
+        files = {
+            ROOT_FILE: ROOT,
+            "apps/mac/Sources/Find.swift": "@FocusState private var focus: Field?\n"
+            "// Not a focusedSceneValue.\n.focused($focus, equals: kind)\n",
+        }
+        self.assertEqual(violations(files), [])
+
 
 if __name__ == "__main__":
     unittest.main()
