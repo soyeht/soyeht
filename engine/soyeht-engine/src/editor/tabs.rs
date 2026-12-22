@@ -144,6 +144,8 @@ impl Core {
                     replaced.saved;
                 self.finish_close(&id)?;
             }
+            // A server in its grace that this editor needs stays.
+            crate::languages::parking::release_all_idle(self);
         }
         Ok(mutation.result)
     }

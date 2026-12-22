@@ -120,9 +120,12 @@ impl TerminalHarnessSession {
             .map(Path::new)
     }
 
+    /// `claude_managed` replaces the place of the administrator's file (`Hooks`).
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare(
         data_directory: &Path,
         harness_id: &str,
+        claude_managed: Option<PathBuf>,
         instance_key: String,
         generation: u32,
         cwd: String,
@@ -130,10 +133,12 @@ impl TerminalHarnessSession {
         rows: u16,
     ) -> Result<(Self, String)> {
         let (launch, command) = registry::prepare_local_terminal(data_directory, harness_id)?;
+        let tools = launch::Tools::of(data_directory, &launch.id, claude_managed);
         Self::prepare_resolved(
             data_directory,
             launch,
             command,
+            &tools,
             instance_key,
             generation,
             cwd,
@@ -147,6 +152,7 @@ impl TerminalHarnessSession {
         data_directory: &Path,
         launch: HarnessLaunch,
         command: PathBuf,
+        tools: &launch::Tools,
         instance_key: String,
         generation: u32,
         cwd: String,
@@ -160,6 +166,7 @@ impl TerminalHarnessSession {
             &command,
             &instance_key,
             &hook_binding,
+            tools,
         )?;
         let command = command
             .to_str()
@@ -300,6 +307,7 @@ mod tests {
             &directory,
             launch(),
             PathBuf::from("/test/bin/claude"),
+            &launch::tests::tools(directory.join("no-managed-servers")),
             "instance-one".into(),
             7,
             "/workspace".into(),
@@ -310,15 +318,16 @@ mod tests {
 
         assert_eq!(name, "Claude Agent");
         assert_eq!(session.spawn.argv[0], "/test/bin/claude");
-        assert_eq!(session.spawn.argv[1], "--settings");
+        assert_eq!(session.spawn.argv[1], "--mcp-config");
+        assert_eq!(session.spawn.argv[3], "--settings");
         // The session id is Soyeht's, so the record the harness writes is found by it.
-        assert_eq!(session.spawn.argv[3], "--session-id");
+        assert_eq!(session.spawn.argv[5], "--session-id");
         assert_eq!(
             session.record_session(),
-            Some(session.spawn.argv[4].as_str())
+            Some(session.spawn.argv[6].as_str())
         );
-        assert_eq!(session.spawn.argv.len(), 5);
-        let settings: Value = serde_json::from_str(&session.spawn.argv[2]).unwrap();
+        assert_eq!(session.spawn.argv.len(), 7);
+        let settings: Value = serde_json::from_str(&session.spawn.argv[4]).unwrap();
         let handler = &settings["hooks"]["PermissionRequest"][0]["hooks"][0];
         assert_eq!(handler["args"][0], "--data-dir");
         assert_eq!(handler["args"][1], directory.to_string_lossy().as_ref());
@@ -328,9 +337,8 @@ mod tests {
         let start = &settings["hooks"]["SessionStart"][0]["hooks"][0];
         assert_eq!(start["args"][2], "__session-hook");
         assert_eq!(start["args"][3], CLAUDE_HARNESS_ID);
-        // Nothing configures the Soyeht server for a terminal session yet, so it is told nothing
-        // about it (`auto_mode`).
-        assert!(settings.get("autoMode").is_none());
+        // The session has the Soyeht server, so its auto mode is told about it (`auto_mode`).
+        assert!(settings.get("autoMode").is_some());
         assert_eq!(session.harness.id(), Some(CLAUDE_HARNESS_ID));
         assert_eq!(session.spawn.generation, 7);
 
@@ -346,6 +354,7 @@ mod tests {
         let error = TerminalHarnessSession::prepare(
             Path::new("/unused"),
             "registry.unsupported",
+            None,
             "instance".into(),
             1,
             "/workspace".into(),
