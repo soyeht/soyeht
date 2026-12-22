@@ -222,11 +222,11 @@ impl<'a, C: Commands> Manager<'a, C> {
             || !components
                 .iter()
                 .any(|component| self.file(*component).is_file())
-            || self.systemd_answers()
         {
             return Ok(());
         }
-        Err(Error::ManagerUnreachable)
+        self.systemd_silence()
+            .map_or(Ok(()), |detail| Err(Error::ManagerUnreachable(detail)))
     }
 
     /// Ends the program of `component` when one still runs, after its registration is gone: a
@@ -282,7 +282,14 @@ impl<'a, C: Commands> Manager<'a, C> {
     pub fn start(&self, components: &[Component]) -> Result<()> {
         self.start_implied_supervisor(components)?;
         for component in ordered(components) {
-            if self.status(component)?.running || self.program_runs(component)? {
+            let running = match self.status(component) {
+                // The question is not the start: the task is run without the answer, and one that
+                // runs is not started twice. On the other systems the tool that did not answer is
+                // the one that would start it.
+                Err(Error::ManagerUnreachable(_)) if self.layout.system == System::Windows => false,
+                status => status?.running,
+            };
+            if running || self.program_runs(component)? {
                 continue;
             }
             match self.layout.system {
@@ -388,6 +395,23 @@ impl<'a, C: Commands> Manager<'a, C> {
         })
     }
 
+    /// What the app's own files say of `component`, asking nobody: registered while its definition
+    /// is in place, running while its program holds its lock. For the report of a command that
+    /// worked, when the service manager does not say.
+    pub fn seen(&self, component: Component) -> Status {
+        let lock = soyeht_platform::fs::singleton_held(&self.layout.data, component.lock());
+        let running = lock.unwrap_or_else(|error| {
+            soyeht_platform::log::failure("service.lock_unreadable", &error);
+            false
+        });
+        Status {
+            component,
+            name: self.layout.name(component),
+            registered: self.file(component).is_file(),
+            running,
+        }
+    }
+
     /// Makes the data and log folders owner-only and the log files present, so the system's
     /// manager (which will not make a folder) has somewhere to append to.
     fn prepare_folders(&self, components: impl Iterator<Item = Component>) -> Result<()> {
@@ -464,3 +488,5 @@ mod start_tests;
 mod tests;
 #[cfg(test)]
 mod uninstall_tests;
+#[cfg(test)]
+mod unreachable_tests;

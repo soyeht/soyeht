@@ -224,10 +224,8 @@ fn uninstall(
     } else {
         None
     };
+    handover::require_manager(layout, commands).map_err(Failure::unchanged)?;
     let manager = Manager::new(layout, commands);
-    manager
-        .require_manager(&Component::START_ORDER)
-        .map_err(Failure::unchanged)?;
     confirm(layout, options, ask).map_err(Failure::Unchanged)?;
     manager
         .uninstall(&Component::START_ORDER)

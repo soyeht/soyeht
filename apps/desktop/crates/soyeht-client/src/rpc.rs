@@ -35,6 +35,9 @@ fn answer_deadline(request: &Request) -> Duration {
     let engine_seconds = match request {
         Request::PaneHarnessSwitch(_) => limits::HARNESS_SWITCH_TIMEOUT_SEC,
         Request::PaneConfigSet(_) => limits::NO_SIGNAL_SEC,
+        // The source pushes to the person's origin with its own access, which can take longer
+        // than a request; the engine answers when it has finished or at this deadline.
+        Request::MovePush(_) => limits::MOVE_PUSH_TIMEOUT_SEC,
         Request::SettingsSet(params) if params.key == setting::POWER_KEEP_AWAKE => {
             limits::POWER_LOCK_WAIT_SEC
         }
@@ -291,6 +294,17 @@ mod tests {
             Duration::from_secs(limits::NO_SIGNAL_SEC as u64)
                 + Duration::from_millis(client_policy::ENGINE_DEADLINE_MARGIN_MS)
         );
+    }
+
+    #[test]
+    fn a_push_of_the_branch_waits_for_the_engines_deadline_and_its_margin() {
+        let push = request("move.push", json!({"paneId": "p", "idempotencyKey": "k"}));
+        assert_eq!(
+            answer_deadline(&push),
+            Duration::from_secs(limits::MOVE_PUSH_TIMEOUT_SEC as u64)
+                + Duration::from_millis(client_policy::ENGINE_DEADLINE_MARGIN_MS)
+        );
+        assert!(answer_deadline(&push) > REQUEST_TIMEOUT * 4);
     }
 
     #[test]
