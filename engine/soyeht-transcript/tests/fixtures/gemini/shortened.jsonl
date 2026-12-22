@@ -1,0 +1,9 @@
+{"sessionId":"55555555-aaaa-4bbb-8ccc-666666666666","projectHash":"0000000000000000000000000000000000000000000000000000000000000000","startTime":"2026-12-03T10:00:00.000Z","lastUpdated":"2026-12-03T10:00:00.000Z","kind":"main"}
+{"id":"u1","timestamp":"2026-12-03T10:00:01.000Z","type":"user","content":"First question."}
+{"id":"g1","timestamp":"2026-12-03T10:00:02.000Z","type":"gemini","content":"First answer.","model":"synthetic-model","toolCalls":[{"id":"call_1","name":"read_file","args":{"file_path":"/tmp/a.txt"},"status":"success"}]}
+{"id":"u2","timestamp":"2026-12-03T10:00:03.000Z","type":"user","content":"Second question."}
+{"id":"g2","timestamp":"2026-12-03T10:00:04.000Z","type":"gemini","content":"Second answer.","model":"synthetic-model"}
+{"$set":{"messages":[{"id":"u1","timestamp":"2026-12-03T10:00:01.000Z","type":"user","content":"First question."},{"id":"g1","timestamp":"2026-12-03T10:00:02.000Z","type":"gemini","content":"First answer.","model":"synthetic-model","toolCalls":[{"id":"call_1","name":"read_file","args":{"file_path":"/tmp/a.txt"},"status":"success"}]}],"lastUpdated":"2026-12-03T10:00:05.000Z"}}
+{"id":"u3","timestamp":"2026-12-03T10:00:06.000Z","type":"user","content":"Third question."}
+{"id":"g3","timestamp":"2026-12-03T10:00:07.000Z","type":"gemini","content":"Third answer.","model":"synthetic-model"}
+{"id":"u4","timestamp":"2026-12-03T10:00:08.000Z","type":"user","content":"Fourth question."}

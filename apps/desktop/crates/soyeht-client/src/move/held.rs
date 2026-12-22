@@ -36,13 +36,6 @@ pub struct Computers {
 }
 
 impl Computers {
-    /// What the warnings and the banner of a move call this computer.
-    pub fn this_name(&self) -> &str {
-        self.this
-            .as_ref()
-            .map_or("this computer", |this| this.peer.name.as_str())
-    }
-
     /// The others a session can move to: this computer must offer `session-move` too.
     pub fn targets(&self) -> Vec<&Computer> {
         match &self.this {
@@ -82,14 +75,11 @@ impl Computers {
 /// commit and the other end is a computer this window reaches. A move that committed is a record,
 /// which the banner does not show.
 pub fn finds_again(state: &State, computers: &Computers, move_id: &str) -> bool {
-    state
-        .unfinished_moves(computers.this_name(), &[])
-        .iter()
-        .any(|open| {
-            open.move_id == move_id
-                && matches!(open.state, MoveState::Preparing | MoveState::Prepared)
-                && computers.holds_other_end(open).is_some()
-        })
+    state.unfinished_moves(&[]).iter().any(|open| {
+        open.move_id == move_id
+            && matches!(open.state, MoveState::Preparing | MoveState::Prepared)
+            && computers.holds_other_end(open).is_some()
+    })
 }
 
 /// What the person presses on the sheet.
@@ -101,10 +91,6 @@ pub enum Act {
     Cancel,
     Computer(usize),
     Project(usize),
-    /// "Clone it there", in place of a project of the computer.
-    CloneIt,
-    /// "Push the branch", when the work is over the limits.
-    Push,
     /// A computer that did not answer is asked again.
     CheckAgain,
     SameRepository,
@@ -180,7 +166,7 @@ impl Held {
         deliver: impl Fn(Update) + Send + Sync + 'static,
     ) -> Option<Self> {
         let open = state
-            .unfinished_moves(computers.this_name(), &[])
+            .unfinished_moves(&[])
             .into_iter()
             .find(|open| open.move_id == move_id)?;
         let index = computers.holds_other_end(&open)?;
@@ -229,18 +215,24 @@ impl Held {
         self.sheet.pane_id == pane_id
     }
 
+    /// Whether the sheet refuses `act` now: a paused sheet is not closed or cancelled unless
+    /// `finds_again`, because closing it would lose a move the person could not find again. The
+    /// view dims the X by this and the press obeys it: one rule.
+    pub fn refuses(&self, act: Act, finds_again: bool) -> bool {
+        matches!(act, Act::Close | Act::Cancel)
+            && matches!(self.sheet.stage, Stage::Ended(Ended::Paused { .. }))
+            && !finds_again
+    }
+
     /// What a press on the sheet does to it. `true` when the move is over with, and the window
     /// forgets it. `finds_again` says whether the banner would offer this move to be finished
     /// ([`finds_again`]): a sheet paused on a move the person could not find again is not closed,
     /// because the session would run nowhere with no way back (section 10.5).
     pub fn press(&mut self, act: Act, finds_again: bool) -> bool {
-        let sheet = &mut self.sheet;
-        if matches!(act, Act::Close | Act::Cancel)
-            && matches!(sheet.stage, Stage::Ended(Ended::Paused { .. }))
-            && !finds_again
-        {
+        if self.refuses(act, finds_again) {
             return false;
         }
+        let sheet = &mut self.sheet;
         match act {
             Act::Reopen => self.shown = true,
             // Before "Move" the sheet ends; after, the move goes on behind the chip.
@@ -253,15 +245,6 @@ impl Held {
             },
             Act::Computer(index) => sheet.choose(index),
             Act::Project(index) => sheet.choose_project(index),
-            Act::CloneIt => sheet.choose_clone(),
-            Act::Push => {
-                // A sheet with no mover (a replay) has nothing to push with: it stays as it was.
-                if let Some(mover) = &self.mover
-                    && sheet.begin_push()
-                {
-                    mover.push(&sheet.pane_id);
-                }
-            }
             Act::CheckAgain => {
                 for candidate in &mut sheet.candidates {
                     if candidate.readiness == Readiness::Failed {
@@ -316,12 +299,7 @@ impl Held {
     /// it again: the person has to read what happened. `true` when the move is over with and the
     /// window forgets it (one that moved, behind a closed sheet).
     pub fn told(&mut self, update: Update) -> bool {
-        let pushed = matches!(update, Update::Pushed(Ok(_)));
         self.sheet.apply(update);
-        // The branch is on its origin: every computer is asked afresh, for the bundle is smaller.
-        if pushed && self.sheet.stage == Stage::Choosing {
-            self.check();
-        }
         let Stage::Ended(ended) = &self.sheet.stage else {
             return false;
         };

@@ -30,6 +30,9 @@ struct PaneCardBody: View {
       openAvatarSettings: {
         NotificationCenter.default.post(name: .showSoyehtAvatarSettings, object: pane.workspaceId)
       },
+      conversationMinimumWidth: CGFloat(
+        (MacPaneLayoutMetrics.surfaceFloors[.agent]?.width ?? 0)
+          - 2 * PaneLayoutContentMetrics.paneCardInset),
       task: { taskRow },
       banner: {
         // A moved session says where it went or came from; the agent that stopped is not news.

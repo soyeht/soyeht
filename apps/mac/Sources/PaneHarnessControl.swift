@@ -36,5 +36,6 @@ struct PaneHarnessControl: View {
     .popover(isPresented: $presented, arrowEdge: .bottom) {
       AgentHarnessSwitchPicker(client: client, pane: pane, isPresented: $presented)
     }
+    .returnsFocusToComposer(whenClosed: presented)
   }
 }

@@ -160,6 +160,8 @@ extension AgentConversationView where HarnessControl == EmptyView {
   @State private var viewer = AgentPaneViewer()
   @State private var follow = AgentConversationFollow()
   @State private var bottomVisibleId: String?
+  /// Whether the transcript follows its newest line (`AgentTranscriptPin`).
+  @State private var pin = AgentTranscriptPin()
   @State private var subagents = AgentSubagentDisclosure()
   @FocusState private var promptFocused: Bool
   @State private var placeCaretAtEnd = false
@@ -224,6 +226,9 @@ extension AgentConversationView where HarnessControl == EmptyView {
     }
     .background(style.face).foregroundStyle(style.ink)
     .overlayScrollersWithin()
+    #if os(macOS)
+      .environment(\.composerFocusReturn, ComposerFocusReturn { promptFocused = true })
+    #endif
     .modifier(AgentAttachmentDropTarget(attachments: attachments, style: style))
     .task(id: prompt.isEmpty) {
       guard !prompt.isEmpty else { return }
@@ -239,6 +244,11 @@ extension AgentConversationView where HarnessControl == EmptyView {
       #endif
     }
     #if os(macOS)
+      .onChange(of: client.selectedPaneId == paneId && isVisible, initial: true) { _, selected in
+        if InitialComposerFocus.shared.claim(selectedAndShown: selected) {
+          Task { @MainActor in promptFocused = true }
+        }
+      }
       .onChange(of: promptFocused) { _, focused in
         // The field was drawn anew and took the keyboard: it selects what is typed, and the next
         // key would replace it. The cursor goes after the draft.
@@ -337,10 +347,13 @@ extension AgentConversationView where HarnessControl == EmptyView {
             row: { transcriptEntry($0, in: snapshot) })
           if let newest = entries.last { transcriptEntry(newest, in: snapshot).id(newest.id) }
           AgentSubagentWaitingStatus(entries: entries, style: style)
-          Color.clear.frame(height: 1).id(AgentConversationFollow.bottomAnchor)
+          // The end of the content, padding included: a scroll to it leaves the last line whole
+          // above the composer, with the same room under it as above the first row.
+          Color.clear.frame(height: PaneInteriorMetrics.cardVerticalPadding)
+            .id(AgentConversationFollow.bottomAnchor)
         }.scrollTargetLayout()
           .padding(.horizontal, inset)
-          .padding(.vertical, PaneInteriorMetrics.cardVerticalPadding)
+          .padding(.top, PaneInteriorMetrics.cardVerticalPadding)
       }
       .defaultScrollAnchor(view.scroll.place == .bottom ? .bottom : nil)
       .scrollPosition(id: $bottomVisibleId, anchor: .bottom)
@@ -349,11 +362,24 @@ extension AgentConversationView where HarnessControl == EmptyView {
       }
       .task { await restoreScroll(proxy) }
       .onDisappear { view.scroll.isRestoring = true }
-      .onChange(of: view.messages.count) { _, _ in
-        guard follow.messagesChanged(isVisible: isVisible) else { return }
+      .keepsAtBottom(proxy, pin: $pin)
+      .onChange(of: newestRow) { _, _ in
+        // What the person sent is shown even from higher up; what the agent adds only to
+        // someone who is following it.
+        if view.messages.last?.role == .user { pin.repin() }
+        guard follow.messagesChanged(isVisible: isVisible, staysAtBottom: pin.isPinned) else {
+          return
+        }
         withAnimation(.easeOut(duration: 0.18)) {
           proxy.scrollTo(AgentConversationFollow.bottomAnchor, anchor: .bottom)
         }
+      }
+      .onChange(of: view.harnessSwitch?.phase) { _, phase in
+        // The conversation was handed to another harness and its rows are replaced: the person
+        // reads it from its end, wherever the old one was left.
+        guard phase == .restarted else { return }
+        pin.repin()
+        proxy.scrollTo(AgentConversationFollow.bottomAnchor, anchor: .bottom)
       }
       .task(id: revealKey) {
         let key = revealKey
@@ -403,6 +429,10 @@ extension AgentConversationView where HarnessControl == EmptyView {
           group: group, style: style, disclosure: $subagents,
           entry: { transcriptEntry($0, in: snapshot) }))
     }
+  }
+
+  private var newestRow: AgentTranscriptNewest {
+    AgentTranscriptNewest(count: view.messages.count, id: view.messages.last?.localId)
   }
 
   private var revealKey: AgentConversationFollow.RevealKey {

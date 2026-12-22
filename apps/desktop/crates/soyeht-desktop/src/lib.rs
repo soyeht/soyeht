@@ -59,6 +59,8 @@ mod switch_flow;
 mod tasks_ui;
 mod terminal_input;
 mod terminal_view;
+#[cfg(test)]
+mod test_sources;
 pub mod theme;
 mod update_checks;
 mod views;

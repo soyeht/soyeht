@@ -3,6 +3,12 @@
 
 mod gate;
 mod greeting;
+mod host_files;
+mod names;
+mod own_address;
+mod paired;
+mod pane_links;
+mod presence;
 mod registry;
 mod revoke;
 mod route_end;
@@ -10,14 +16,22 @@ mod saved;
 mod set;
 mod ssh;
 mod target;
+mod wake;
 
 pub use gate::{Admission, Gate, Held};
 pub use greeting::{Greeting, Preamble};
+pub use host_files::{folder_dialog_refusal, paths_dialect, stage_file, web_pane_refusal};
+pub use names::scrub;
+pub use own_address::remote_own_address;
+pub(crate) use paired::{dial_failed, reason as paired_reason};
+pub use pane_links::{address_refusal, file_opening};
+pub use presence::{Named, Presence, Status};
 pub use route_end::{Exit, Reason};
 pub use saved::{MachineId, Route, Saved};
-pub use set::{Machine, Removal, Set};
+pub use set::{Cause, Machine, NotAdded, NotKept, Pairing, Removal, Set};
 pub use ssh::{RouteEnd, Ssh, connect, program};
 pub use target::Target;
+pub use wake::Clock;
 
 #[cfg(test)]
 mod tests;

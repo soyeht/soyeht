@@ -56,6 +56,7 @@ chrono = { version = "0.4", default-features = false, features = ["std"] }
 # The QR code of a pairing window: the one encoder, with no dependency of its own (default features
 # off leave out its image and SVG writers), MIT OR Apache-2.0 (ADR 0149).
 qrcode = { version = "0.14", default-features = false }
+url = "2"
 # System notifications: the D-Bus Notify call on Linux (over `zbus`, which GPUI already uses) and a
 # toast on Windows. The `z` feature is the pure-Rust D-Bus client; the others pull in a C library.
 notify-rust = { version = "4.18", default-features = false, features = ["z"] }

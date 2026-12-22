@@ -949,8 +949,10 @@ and can finish it from the engines' states alone.
   `too_large`, the first page and the page of that refusal carry **Push the branch** (`movePushIt`):
   it calls `move.push` on the source, the sheet says "Pushing the branch to its origin"
   (`movePushing`) until the source answers, and then asks every computer again, because the bundle
-  is smaller. A push that did not work ends on `push_failed` with "Try again". The button is not
-  offered a second time in the same sheet: a second push would not make the move smaller.
+  is smaller. A push that did not work ends on `push_failed` with "Try again"; a push still running
+  answers `pane_busy`, which says `movePushBusy`. The button is not offered a second time in the
+  same sheet: a second push would not make the move smaller. The Mac offers both; the Windows and
+  Linux app does not yet.
 - **Progress.** The sheet becomes the progress, and the pane's header carries a chip with the phase
   so the person can close the sheet: "Stopping the agent", "Packing the work", "Sending 12 of 40
   MB", "Setting it up on {machine}", "Starting the agent". A failure says what happened, then
@@ -1001,12 +1003,13 @@ and the client shows the pause that says so: a move the source holds only `prepa
 (or that the client has not yet read) waits at its copy, a `committing` or `committed` one waits at
 the target that does not answer, and a move the source has `released`, or does not know, is cancelled.
 
-A paused sheet may be closed only when the banner finds the move again from the engines' states
-(a move the source holds `preparing` or `prepared`, whose other end the client reaches): the banner
-reopens the sheet on that move's page with Finish and Cancel the move. A paused move the source
-committed (the session runs nowhere, and a committed source is the record) stays on the sheet until
-the person answers. A client that cannot reach the other end of an unfinished move says it without
-the buttons.
+A paused sheet may be closed only when the person can find the move again outside it. The banner
+finds a move the source holds `preparing` or `prepared` whose other end the client reaches: it
+reopens the sheet on that move's page with Finish and Cancel the move. A move the source committed
+(the session runs nowhere, and a committed source is the record) is found on the pane that became
+its record, whose card has "Bring it back"; a client that does not draw that button yet keeps the
+paused sheet of a committed move open until the person answers. A client that cannot reach the
+other end of an unfinished move says it without the buttons.
 
 Known gap (slice M4 closes it): until `move.status` carries the manifest, a client that did not
 receive the source's `move.updated` event `prepared` (it connected after it, and the event cursor
