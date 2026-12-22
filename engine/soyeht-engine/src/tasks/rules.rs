@@ -70,6 +70,7 @@ pub fn new_task(
         created_by: actor,
         version: 1,
         phrase: "available to claim".into(),
+        race_id: params.race_id.clone(),
         review_badge: None,
         summary: None,
         contract_changes: None,
@@ -207,6 +208,9 @@ pub fn apply_move(
     ) {
         updated.owner_pane_id = None;
     }
+    if updated.state == TaskState::Todo {
+        updated.race_id = None;
+    }
     updated.review_badge = review_badge(&updated, updated.owner_pane_id.is_some());
     updated.phrase = phrase(&updated, &PhraseFacts::default());
     Ok((updated, movement))
@@ -321,6 +325,7 @@ pub fn apply_release(task: &Task) -> Result<Task> {
     let mut updated = task.clone();
     updated.state = TaskState::Todo;
     updated.owner_pane_id = None;
+    updated.race_id = None;
     updated.review_badge = None;
     updated.version = next_version(task)?;
     updated.phrase = phrase(&updated, &PhraseFacts::default());
@@ -338,6 +343,8 @@ pub fn apply_owner_loss(task: &Task) -> Result<Task> {
     let mut updated = task.clone();
     if task.state == TaskState::InProgress {
         updated.state = TaskState::Todo;
+        // A pane closed by hand leaves its race: the task is a plain one, whoever claims it next.
+        updated.race_id = None;
     }
     updated.owner_pane_id = None;
     updated.review_badge = review_badge(&updated, false);
@@ -406,6 +413,7 @@ pub(crate) mod tests {
             created_by: "you".into(),
             version: 3,
             phrase: String::new(),
+            race_id: None,
             review_badge: None,
             summary: None,
             contract_changes: None,
@@ -426,8 +434,45 @@ pub(crate) mod tests {
             permission_mode: Some("ask".into()),
             dependencies: None,
             dispatch: None,
+            race_id: None,
             idempotency_key: "key-1".into(),
         }
+    }
+
+    #[test]
+    fn a_task_that_goes_back_to_todo_leaves_its_race() {
+        let mut raced = task_fixture(TaskState::InProgress);
+        raced.owner_pane_id = Some("pane-1".into());
+        raced.race_id = Some("race-1".into());
+        assert_eq!(apply_owner_loss(&raced).unwrap().race_id, None);
+        assert_eq!(apply_release(&raced).unwrap().race_id, None);
+        let moved = |to| {
+            apply_move(&raced, to, "you".into(), "r".into(), "now".into(), &[])
+                .unwrap()
+                .0
+        };
+        assert_eq!(moved(TaskState::Todo).race_id, None);
+        // A cancelled task is out of the race by its state, and keeps the id for the record.
+        assert_eq!(
+            moved(TaskState::Cancelled).race_id.as_deref(),
+            Some("race-1")
+        );
+        let mut review = raced.clone();
+        review.state = TaskState::InReview;
+        assert_eq!(
+            apply_owner_loss(&review).unwrap().race_id.as_deref(),
+            Some("race-1")
+        );
+    }
+
+    #[test]
+    fn a_task_made_for_a_race_keeps_the_id_the_race_shares() {
+        let mut params = create_params();
+        params.race_id = Some("race-1".into());
+        let task = new_task(&params, "WS-1".into(), "you".into(), "now".into()).unwrap();
+        assert_eq!(task.race_id.as_deref(), Some("race-1"));
+        let plain = new_task(&create_params(), "WS-2".into(), "you".into(), "now".into()).unwrap();
+        assert_eq!(plain.race_id, None);
     }
 
     #[test]
