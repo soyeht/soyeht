@@ -35,10 +35,6 @@ private typealias Fixture = RenderedViewFixture
   return client
 }
 
-@MainActor func until(_ condition: () -> Bool) async {
-  for _ in 0..<1000 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
-}
-
 /// Lets what is already queued run: a read that should not happen has had its chance.
 @MainActor private func quiet() async { try? await Task.sleep(for: .milliseconds(80)) }
 

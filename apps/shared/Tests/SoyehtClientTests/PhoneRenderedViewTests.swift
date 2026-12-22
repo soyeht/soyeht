@@ -176,7 +176,7 @@ private func pane(_ foreground: String? = "registry.claude-acp") -> Pane {
   let client = try phone(engine)
   let owner = RenderedViewOwner()
   client.showRenderedView("p", owner: owner)
-  await until { client.renderedViews.isCurrent("p") }
+  await settle { client.renderedViews.isCurrent("p") }
   return (engine, client, owner)
 }
 
@@ -185,7 +185,7 @@ private func pane(_ foreground: String? = "registry.claude-acp") -> Pane {
   #expect(!client.answerRenderedQuestion("p", itemId: "ask-1", optionId: "9"), "not offered")
   #expect(client.answerRenderedQuestion("p", itemId: "ask-1", optionId: "1"))
   #expect(!client.answerRenderedQuestion("p", itemId: "ask-1", optionId: "2"), "on its way")
-  await until { client.renderedViews.answer(to: "ask-1", of: "p") == .answered }
+  await settle { client.renderedViews.answer(to: "ask-1", of: "p") == .answered }
   #expect(!client.answerRenderedQuestion("p", itemId: "ask-1", optionId: "1"))
 
   #expect(engine.count(.paneViewAnswer) == 1)
@@ -209,7 +209,7 @@ private func pane(_ foreground: String? = "registry.claude-acp") -> Pane {
     let (engine, client, owner) = try await showing([question()])
     engine.refusal[.paneViewAnswer] = kind.rawValue
     #expect(client.answerRenderedQuestion("p", itemId: "ask-1", optionId: "1"))
-    await until { client.renderedViews.answer(to: "ask-1", of: "p") == outcome }
+    await settle { client.renderedViews.answer(to: "ask-1", of: "p") == outcome }
     #expect(client.renderedViews.answer(to: "ask-1", of: "p") == outcome)
     #expect(client.answerRenderedQuestion("p", itemId: "ask-1", optionId: "1") == again)
     #expect(client.problem == nil, "the card says it, not an alert")
@@ -250,9 +250,9 @@ private actor Typed {
   let typed = recordInput(client)
   #expect(!client.sendRenderedMessage(" \n ", to: "p"))
   #expect(client.sendRenderedMessage("fix \u{1b}[201~this\r\nand that\u{3}", to: "p"))
-  await until { client.terminalInput.isIdle }
+  await settle { client.terminalInput.isIdle }
   #expect(client.interruptRenderedTurn("p"))
-  await until { client.terminalInput.isIdle }
+  await settle { client.terminalInput.isIdle }
 
   let pieces = await typed.pieces
   #expect(pieces.map(\.paneId) == ["p", "p"])
@@ -267,7 +267,7 @@ private actor Typed {
   let typed = recordInput(client)
   #expect(!client.sendRenderedMessage("hi", to: "p"))
   #expect(!client.interruptRenderedTurn("p"))
-  await until { client.terminalInput.isIdle }
+  await settle { client.terminalInput.isIdle }
   #expect(await typed.pieces.isEmpty)
   return client.renderedInputBlock("p")
 }
@@ -291,7 +291,7 @@ private actor Typed {
   // A read that fails leaves a view that may miss a question.
   engine.refusal[.paneViewRead] = ErrorKind.internal_error.rawValue
   client.resumeRenderedViews()
-  await until { client.renderedViews.view(of: "p").readFailed }
+  await settle { client.renderedViews.view(of: "p").readFailed }
   #expect(await refused(client) == .notLive)
   client.hideRenderedView("p", owner: owner)
   #expect(await refused(client) == .notLive, "a view nobody shows says nothing")
@@ -305,7 +305,7 @@ private actor Typed {
     let client = try phone(engine)
     let owner = RenderedViewOwner()
     client.showRenderedView("p", owner: owner)
-    await until { client.renderedViews.isCurrent("p") }
+    await settle { client.renderedViews.isCurrent("p") }
     #expect(await refused(client) == .notLive, "\(state)")
     client.hideRenderedView("p", owner: owner)
   }
@@ -317,7 +317,7 @@ private actor Typed {
   let long = String(repeating: "x", count: ClientPolicy.terminalInputChunkBytes)
   #expect(client.renderedInputBlock("p", message: long) == .tooLong)
   #expect(!client.sendRenderedMessage(long, to: "p"))
-  await until { client.terminalInput.isIdle }
+  await settle { client.terminalInput.isIdle }
   #expect(await typed.pieces.isEmpty)
   client.hideRenderedView("p", owner: owner)
 }
@@ -342,7 +342,7 @@ private actor Typed {
   let host = TerminalHost(client: client, paneId: "p", acceptsInput: true)
   host.updateSizeClaim("p")
   host.send(source: TerminalView(frame: .zero), data: ArraySlice("ls\r".utf8))
-  await until { client.terminalInput.isIdle }
+  await settle { client.terminalInput.isIdle }
   let pieces = await typed.pieces
   #expect(pieces.map(\.text) == ["ls\r"] && pieces.map(\.paneId) == ["p"])
 }
@@ -374,28 +374,28 @@ private func grid(_ cols: Int, _ rows: Int) -> TerminalGrid { TerminalGrid(cols:
 
   // The conversation is on screen: nothing asks for a size.
   sizes.report("p", grid: grid(48, 30))
-  await until { sizes.isIdle }
+  await settle { sizes.isIdle }
   #expect(engine.asked.isEmpty)
 
   sizes.hold("p", owner: terminal)
-  await until { sizes.isIdle }
+  await settle { sizes.isIdle }
   #expect(claimed(engine) == [grid(48, 30)])
   tell(client, heldBy: "phone")
   // A rotation is the same device asking for another size.
   sizes.report("p", grid: grid(100, 2000))
-  await until { sizes.isIdle }
+  await settle { sizes.isIdle }
   #expect(claimed(engine).last == grid(100, ProtocolLimits.paneMaxCells))
 
   sizes.letGo("p", owner: terminal)
-  await until { sizes.isIdle }
+  await settle { sizes.isIdle }
   #expect(engine.asked.map(\.method) == [.paneSizeClaim, .paneSizeClaim, .paneSizeRelease])
   tell(client, heldBy: nil)
 
   // Back to the terminal: the same screen's size is asked again, and given back again.
   sizes.hold("p", owner: terminal)
-  await until { sizes.isIdle }
+  await settle { sizes.isIdle }
   sizes.letGo("p", owner: terminal)
-  await until { sizes.isIdle }
+  await settle { sizes.isIdle }
   #expect(
     engine.asked.map(\.method).suffix(2) == [.paneSizeClaim, .paneSizeRelease])
   // The engine restores the computer's size by itself; the phone never resizes it.
@@ -410,15 +410,15 @@ private func grid(_ cols: Int, _ rows: Int) -> TerminalGrid { TerminalGrid(cols:
   sizes.report("p", grid: grid(48, 30))
   sizes.hold("p", owner: old)
   sizes.hold("p", owner: new)
-  await until { sizes.isIdle }
+  await settle { sizes.isIdle }
   sizes.letGo("p", owner: old)
-  await until { sizes.isIdle }
+  await settle { sizes.isIdle }
   #expect(engine.asked.map(\.method) == [.paneSizeClaim])
   // Leaving at once, before the claim went: nothing is left claimed.
   sizes.letGo("p", owner: new)
   sizes.hold("p", owner: new)
   sizes.letGo("p", owner: new)
-  await until { sizes.isIdle }
+  await settle { sizes.isIdle }
   #expect(engine.asked.map(\.method) == [.paneSizeClaim, .paneSizeRelease])
 }
 
@@ -429,15 +429,15 @@ private func grid(_ cols: Int, _ rows: Int) -> TerminalGrid { TerminalGrid(cols:
   let sizes = client.paneSizes
   sizes.report("p", grid: grid(48, 30))
   sizes.hold("p", owner: terminal)
-  await until { sizes.isIdle }
+  await settle { sizes.isIdle }
   tell(client, heldBy: "phone")
   sizes.used("p")
   tell(client, heldBy: nil)
-  await until { sizes.isIdle }
+  await settle { sizes.isIdle }
   #expect(claimed(engine).count == 1, "the computer is not fought")
 
   sizes.used("p")
-  await until { sizes.isIdle }
+  await settle { sizes.isIdle }
   #expect(claimed(engine) == [grid(48, 30), grid(48, 30)])
 }
 
@@ -450,10 +450,10 @@ private func grid(_ cols: Int, _ rows: Int) -> TerminalGrid { TerminalGrid(cols:
   tell(client, heldBy: "tablet")
   sizes.report("p", grid: grid(48, 30))
   sizes.hold("p", owner: terminal)
-  await until { sizes.isIdle }
+  await settle { sizes.isIdle }
   #expect(sizes.busy == ["p"])
   sizes.letGo("p", owner: terminal)
-  await until { sizes.isIdle }
+  await settle { sizes.isIdle }
   #expect(engine.count(.paneSizeRelease) == 0)
   // The other device lets go: the pane is no longer busy, and is not asked for by itself.
   tell(client, heldBy: nil)
@@ -464,9 +464,9 @@ private func grid(_ cols: Int, _ rows: Int) -> TerminalGrid { TerminalGrid(cols:
   // A claim that was accepted and then taken over by another device is not released either.
   engine.refusal = [:]
   sizes.hold("p", owner: terminal)
-  await until { sizes.isIdle }
+  await settle { sizes.isIdle }
   sizes.letGo("p", owner: terminal)
-  await until { sizes.isIdle }
+  await settle { sizes.isIdle }
   #expect(engine.count(.paneSizeRelease) == 0)
 }
 
@@ -477,14 +477,14 @@ private func grid(_ cols: Int, _ rows: Int) -> TerminalGrid { TerminalGrid(cols:
   let terminal = RenderedViewOwner()
   sizes.report("p", grid: grid(48, 30))
   sizes.hold("p", owner: terminal)
-  await until { sizes.isIdle }
+  await settle { sizes.isIdle }
   client.connected = false
   sizes.cancelInFlight()
   sizes.used("p")
   #expect(sizes.isIdle)
   client.connected = true
   sizes.resume()
-  await until { sizes.isIdle }
+  await settle { sizes.isIdle }
   #expect(engine.asked.map(\.method) == [.paneSizeClaim, .paneSizeClaim])
 }
 
@@ -496,15 +496,15 @@ private func grid(_ cols: Int, _ rows: Int) -> TerminalGrid { TerminalGrid(cols:
   sizes.releaseRetryDelay = .milliseconds(5)
   sizes.report("p", grid: grid(48, 30))
   sizes.hold("p", owner: terminal)
-  await until { sizes.isIdle }
+  await settle { sizes.isIdle }
   engine.refusal[.paneSizeRelease] = ErrorKind.internal_error.rawValue
   sizes.letGo("p", owner: terminal)
-  await until { engine.count(.paneSizeRelease) >= 2 }
+  await settle { engine.count(.paneSizeRelease) >= 2 }
   #expect(engine.count(.paneSizeRelease) >= 2)
   engine.refusal = [:]
   let failed = engine.count(.paneSizeRelease)
-  await until { engine.count(.paneSizeRelease) > failed }
-  await until { sizes.isIdle }
+  await settle { engine.count(.paneSizeRelease) > failed }
+  await settle { sizes.isIdle }
   let asked = engine.count(.paneSizeRelease)
   try await Task.sleep(for: .milliseconds(80))
   #expect(engine.count(.paneSizeRelease) == asked, "once it went through it is not asked again")
@@ -513,11 +513,11 @@ private func grid(_ cols: Int, _ rows: Int) -> TerminalGrid { TerminalGrid(cols:
   engine.refusal[.paneSizeRelease] = ErrorKind.internal_error.rawValue
   sizes.releaseRetryDelay = .seconds(3600)
   sizes.hold("p", owner: terminal)
-  await until { sizes.isIdle }
+  await settle { sizes.isIdle }
   sizes.letGo("p", owner: terminal)
-  await until { sizes.isIdle }
+  await settle { sizes.isIdle }
   let claims = engine.count(.paneSizeClaim)
   sizes.hold("p", owner: terminal)
-  await until { sizes.isIdle }
+  await settle { sizes.isIdle }
   #expect(engine.count(.paneSizeClaim) == claims + 1)
 }
