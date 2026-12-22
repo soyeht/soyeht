@@ -58,18 +58,21 @@ struct WorkspaceWindow: View {
     } message: {
       Text(client.problem ?? "")
     }
+    // What an overlay draws over the pane cards says so with `coversPanes`, or is a fact of
+    // `PaneWindowFacts`: otherwise a click on it selects the pane beneath (ADR 0183).
     .overlay(alignment: .top) { MachineStripOverlay(machines: machines) }
     .overlay(alignment: .top) {
       if let workspaceId = selectedTaskWorkspaceId,
         let missing = client.missingWorkspaceFolder(in: workspaceId)
       {
         MissingWorkspaceFolderBanner(state: missing) { askToCloseWorkspace(workspaceId) }
+          .coversPanes("missing-folder")
           .padding(.top, DesignTokens.Layout.topBarHeight + MacTheme.Space.x16)
       }
     }
     .overlay(alignment: .bottomTrailing) {
       if crashNotice.isShowing {
-        CrashNoticeView().padding(MacTheme.Space.x18)
+        CrashNoticeView().coversPanes("crash-notice").padding(MacTheme.Space.x18)
       }
     }
     .overlay(alignment: .bottom) {
@@ -77,7 +80,7 @@ struct WorkspaceWindow: View {
       if let request = client.pairRequests.first, !showPairing {
         PairApprovalView(request: request) { client.decidePairing(request, approve: $0) }
           .padding(MacTheme.Space.x20).frame(width: 420)
-          .floatingSurface(.menu)
+          .floatingSurface(.menu).coversPanes("pairing-request")
           .padding(.bottom, 40)
       }
     }
@@ -105,11 +108,7 @@ struct WorkspaceWindow: View {
         .zIndex(60)
       }
     }
-    .background(
-      EditorDoubleShiftMonitor {
-        editorPaletteMode = .everywhere
-      }
-    )
+    .background(EditorDoubleShiftMonitor { editorPaletteMode = .everywhere })
     .environment(
       \.filePathOpenAction,
       FilePathOpenAction(dialect: client.filePathDialect) { workspaceId, reference in
@@ -192,6 +191,7 @@ struct WorkspaceWindow: View {
           appRail
             .frame(width: MacPaneLayoutMetrics.railWidth, height: paneViewport.height)
             .background(placement.railOverlays ? MacTheme.window : Color.clear)  // halo shows
+            .coversPanes("rail", when: placement.railOverlays)
             .offset(x: placement.railLeading - horizontalInset)
             .transition(.move(edge: .leading).combined(with: .opacity))
             .zIndex(30)
@@ -203,26 +203,11 @@ struct WorkspaceWindow: View {
     .padding(.bottom, CGFloat(policy.paneVerticalInset))
     .padding(.horizontal, CGFloat(horizontalInset))
     .frame(width: windowSize.width, height: windowSize.height)
-    .focusedSceneValue(\.paneKeysActive, navigation.destination == .agents && !sheetShown)
     .modifier(
       PaneKeysHost(
         zoom: $zoom, client: client, workspaceId: selectedTaskWorkspaceId, viewport: contentSize,
-        agentsPlace: navigation.destination == .agents, sheetShown: sheetShown)
+        facts: paneFacts, onNew: presentNewPane, onSplit: presentSplit, onClose: askToClosePane)
     )
-    .onReceive(NotificationCenter.default.publisher(for: .splitSoyehtPane)) { note in
-      guard navigation.destination == .agents, let axis = note.object as? PaneSplitAxis,
-        let paneId = client.selectedPaneId
-      else { return }
-      presentSplit(paneId, axis)
-    }
-    .onReceive(NotificationCenter.default.publisher(for: .newSoyehtPane)) { _ in
-      guard navigation.destination == .agents else { return }
-      presentNewPane()
-    }
-    .onReceive(NotificationCenter.default.publisher(for: .closeSoyehtPane)) { _ in
-      guard navigation.destination == .agents, let paneId = client.selectedPaneId else { return }
-      askToClosePane(paneId)
-    }
   }
 
   private var appRail: some View {
@@ -355,10 +340,20 @@ struct WorkspaceWindow: View {
     client.beginPairing()
     showPairing = true
   }
-  /// A sheet, an alert or a question is over the window: the pane keys wait for it.
-  private var sheetShown: Bool {
-    showPairing || showPreferences || paneToClose != nil || workspaceToClose != nil
-      || deviceToRevoke != nil
+  /// What `PaneMenuAvailability` is told about this window.
+  private var paneFacts: PaneWindowFacts {
+    var facts = PaneWindowFacts(destination: navigation.destination)
+    facts.pairing = showPairing
+    facts.preferences = showPreferences
+    facts.closingPane = paneToClose != nil
+    facts.closingWorkspace = workspaceToClose != nil
+    facts.revokingDevice = deviceToRevoke != nil
+    facts.slideShow = slideShow.isPresenting
+    facts.editorPalette = editorPaletteMode != nil
+    // As `PaneGrid` draws it: a chooser left for another workspace is not on screen.
+    facts.newPaneChooser =
+      newPaneDraft != nil && newPaneDraft?.workspaceId == selectedTaskWorkspaceId
+    return facts
   }
 
   private func presentNewPane() {
