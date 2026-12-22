@@ -193,10 +193,12 @@ after it makes a new `check-all`, red when a line it needs is gone.
 **Reading the verdict by API.** GitHub keeps the earlier checks of a head, and creates the `check-all` of an
 edit only when its `pr-text` has ended, about a minute later or more when runners are scarce. So a
 head may land when its newest `check-all` passed and is newer than its newest `pr-text`, which passed
-too; this prints 1 then, and 0 otherwise, also for a head with more than 100 checks:
+too. Newest is by the start: when one job is run again, GitHub gives the other jobs of its run new checks,
+with higher ids and their old results and times. This prints 1 when the head may land and 0 otherwise,
+also for a head with more than 100 checks:
 
 ```sh
-gh api "repos/soyeht/soyeht/commits/$sha/check-runs?per_page=100" -q 'def newest($name): [.check_runs[] | select(.name == $name and .app.slug == "github-actions")] | max_by(.id); newest("pr-text") as $text | newest("check-all") as $verdict | if .total_count <= 100 and $text.conclusion == "success" and $verdict.conclusion == "success" and $text.id < $verdict.id then 1 else 0 end'
+gh api "repos/soyeht/soyeht/commits/$sha/check-runs?per_page=100" -q 'def newest($name): [.check_runs[] | select(.name == $name and .app.slug == "github-actions")] | max_by(.started_at // "9"); newest("pr-text") as $text | newest("check-all") as $verdict | if .total_count <= 100 and $text.conclusion == "success" and $verdict.conclusion == "success" and $text.started_at < $verdict.started_at then 1 else 0 end'
 ```
 
 What remains is the time GitHub takes to create the run of an edit, some seconds. **A gate that failed only for a line

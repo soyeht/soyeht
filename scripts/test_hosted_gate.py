@@ -22,8 +22,9 @@ ACTION = (hosted_gate.ROOT / ".github/actions/pr-text/action.yml").read_text()
 OLD, NEW = "a" * 40, "b" * 40
 
 
-def check(number: int, conclusion: str | None, *, base: str = OLD, name: str | None = None, app: str = "github-actions"):
-    return {"id": number, "name": name or f"merge-gate (base {base})", "app": {"slug": app},
+def check(number: int, conclusion: str | None, *, base: str = OLD, name: str | None = None, app: str = "github-actions",
+          started: int | None = None):
+    return {"id": number, "started_at": f"2026-12-22T05:{started or number:02}:00Z", "name": name or f"merge-gate (base {base})", "app": {"slug": app},
             "status": "completed" if conclusion else "in_progress", "conclusion": conclusion}
 
 
@@ -35,6 +36,9 @@ class NewestGateTests(unittest.TestCase):
             ([check(1, "success"), check(2, "failure")], (FAILURE, OLD)),
             ([check(1, "success"), check(2, "cancelled")], (FAILURE, OLD)),
             ([check(1, "success"), check(2, None)], (WAITING, OLD)),
+            # The run of the first gate had another job run again: its green check was copied.
+            ([check(3, "success", started=1), check(2, "failure")], (FAILURE, OLD)),
+            ([check(1, "success"), {**check(2, None), "started_at": None}], (WAITING, OLD)),
         ):
             with self.subTest(checks=checks):
                 self.assertEqual(hosted_gate.newest_gate(checks), expected)
