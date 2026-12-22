@@ -204,6 +204,50 @@ mod tests {
         assert_refused(&workbench, cx);
     }
 
+    #[gpui::test]
+    fn the_new_pane_menu_says_why_it_opens_no_web_page_for_another_machine(
+        cx: &mut TestAppContext,
+    ) {
+        for remote in [true, false] {
+            let workbench = testing::window(cx, remote);
+            workbench.update(cx, |this, cx| this.toggle_menu(Menu::NewPane, cx));
+            // Only a system that draws web panes has the row at all.
+            let said = testing::draws(cx, &workbench, "web-refusal");
+            assert_eq!(said, remote && soyeht_webview::supported());
+        }
+    }
+
+    #[gpui::test]
+    fn the_start_form_of_another_machine_names_it(cx: &mut TestAppContext) {
+        for remote in [true, false] {
+            let workbench = testing::window(cx, remote);
+            workbench.update(cx, Workbench::open_start);
+            assert_eq!(testing::draws(cx, &workbench, "start-machine-box"), remote);
+        }
+    }
+
+    #[gpui::test]
+    fn a_terminal_of_another_machine_is_not_shortened_with_this_computers_home(
+        cx: &mut TestAppContext,
+    ) {
+        let home = std::env::home_dir().unwrap().display().to_string();
+        // The selectors of the line, which `debug_bounds` takes for the whole run.
+        let whole: &'static str = format!("folder-line-{home}/proj").leak();
+        for remote in [true, false] {
+            let workbench = testing::window(cx, remote);
+            let mut under_home = testing::snapshot("terminal");
+            under_home.panes[0].cwd = format!("{home}/proj");
+            workbench.update(cx, |this, cx| {
+                testing::tell(this, vec![Event::Connected(under_home)], cx);
+            });
+            assert_eq!(testing::draws(cx, &workbench, whole), remote);
+            assert_eq!(
+                testing::draws(cx, &workbench, "folder-line-~/proj"),
+                !remote
+            );
+        }
+    }
+
     /// Whether the window that `prepare` leads to draws the line that says why no folder can be
     /// chosen.
     fn says_why(

@@ -254,7 +254,7 @@ impl Workbench {
             .map(|action| self.header_button(pane, action, palette, cx))
             .collect();
         let doing = match pane.mode {
-            PaneMode::Terminal => folder_line(&pane.cwd, palette),
+            PaneMode::Terminal => folder_line(&pane.cwd, self.machines.in_view_is_local(), palette),
             _ => ticker_line(&pane.pane_id, &ticker, elapsed, palette),
         };
         header_bar(pane_layout::HEADER_HEIGHT)
@@ -560,10 +560,12 @@ impl Workbench {
     }
 }
 
-/// A terminal's folder after its name, in mono and cut to the room there is.
-fn folder_line(cwd: &str, palette: &Palette) -> AnyElement {
-    let home = std::env::home_dir();
+/// A terminal's folder after its name, in mono and cut to the room there is. Only a folder of
+/// this computer (`local`) is shortened with its home folder: another machine's home is not known.
+fn folder_line(cwd: &str, local: bool, palette: &Palette) -> AnyElement {
+    let home = local.then(std::env::home_dir).flatten();
     let label = cwd_label(cwd, home.as_deref().and_then(std::path::Path::to_str));
+    let selector = format!("folder-line-{label}");
     div()
         .flex_1()
         .min_w_0()
@@ -571,6 +573,7 @@ fn folder_line(cwd: &str, palette: &Palette) -> AnyElement {
         .text_color(rgb(palette.secondary))
         .mono()
         .text_size(px(type_scale::SMALL))
+        .debug_selector(move || selector)
         .child(SharedString::from(label))
         .into_any_element()
 }

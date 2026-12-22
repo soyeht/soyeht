@@ -22,7 +22,7 @@ use crate::{
 };
 use gpui::{AnyElement, Context, FontWeight, SharedString, div, px, rgb};
 use gpui::{InteractiveElement, IntoElement, ParentElement, Styled};
-use soyeht_client::{Connection, new_agent::NewAgent, state::name_of};
+use soyeht_client::{Connection, machines::scrub, new_agent::NewAgent, state::name_of};
 use std::rc::Rc;
 
 const DETAIL: &str = "Pick a folder and an agent, then describe it. An app, a presentation, a \
@@ -42,7 +42,9 @@ impl Workbench {
         let blocker = form.blocker(self.state.harnesses());
         let can_start = self.state.connection == Connection::Connected && blocker.is_none();
         let (folder, agent) = self.start_chips(&form, palette, cx);
-        // Another machine's form says it is one, and with no folder why none can be chosen.
+        // Another machine's form names it, and with no folder says why none can be chosen.
+        let machine = (!self.machines.in_view_is_local())
+            .then(|| SharedString::from(scrub(&self.machines.in_view_name())));
         let refusal = self.folder_refusal();
         let card = focus_on_press(
             card_frame(palette)
@@ -59,7 +61,14 @@ impl Workbench {
             row()
                 .gap(px(composer::CONTROL_SPACING))
                 .child(folder)
-                .children(refusal.map(|_| caption(palette).child("Remote")))
+                .children(machine.map(|name| {
+                    let selector = format!("start-machine-{name}");
+                    caption(palette)
+                        .debug_selector(move || selector)
+                        .max_w(px(desktop::CHIP_MAX_WIDTH))
+                        .truncate()
+                        .child(name)
+                }))
                 .child(agent)
                 .child(div().flex_1())
                 .child(caption(palette).child("Enter"))

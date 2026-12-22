@@ -9,8 +9,8 @@ use super::{
     top_bar_popup::{inbox_button, popup_button, with_body},
     ui::{
         ChromeBold, HoverFill, OwnPress, Typeface, chrome_text, edge_fades, folder_row,
-        hidden_ends, hint, icon, id, row, spacer, text_width, top_bar_button, waiting_badge,
-        working_dot,
+        hidden_ends, hint, icon, id, refusal_line, row, spacer, text_width, top_bar_button,
+        waiting_badge, working_dot,
     },
     window_controls,
 };
@@ -27,7 +27,7 @@ use gpui::{
     ObjectFit, ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage,
     Window, div, img, point, prelude::FluentBuilder, px, rgb,
 };
-use soyeht_client::{Connection, avatar_settings::initial, safe_defaults::TrustChip};
+use soyeht_client::{Connection, avatar_settings::initial, machines, safe_defaults::TrustChip};
 use soyeht_protocol::client_policy::PaneShortcut;
 use std::rc::Rc;
 
@@ -563,8 +563,15 @@ impl Workbench {
         }
         let pick: Pick = Rc::new(|this, harness, cx| this.open_pane(Some(harness.to_owned()), cx));
         rows.push(menus::heading(palette, "Open a pane").into_any_element());
+        // A web pane is drawn by the app on its own machine: for another one its row says so.
+        let no_web = machines::web_pane_refusal(Some(self.machines.in_view()));
         for (id, label, open) in open_pane_entries() {
-            rows.push(menus::on_pick(menus::item(palette, id, label), cx, open));
+            rows.push(match no_web.filter(|_| id == "web") {
+                Some(words) => refusal_line(palette, "web-refusal", words)
+                    .px(px(space::X10))
+                    .into_any_element(),
+                None => menus::on_pick(menus::item(palette, id, label), cx, open),
+            });
         }
         rows.extend(self.harness_rows(Picker::default(), palette, &pick, cx));
         // The avatar of the workspace, from an engine that has avatars: a workspace with none has no
