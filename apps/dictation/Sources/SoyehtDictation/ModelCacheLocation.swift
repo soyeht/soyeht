@@ -15,15 +15,25 @@ struct ModelCacheLocation: Sendable {
   /// so deleting the data deletes them; on a phone or tablet it is `qwen3-speech` in the caches of
   /// the app's container, which goes with the app.
   let base: URL
+  /// Where an earlier build kept the models, when that is not `base`: the downloader's shared
+  /// cache on a Mac. It is read only to find a copy this app marked, and nothing in it is deleted
+  /// unless the person asks.
+  let older: URL?
 
   private let exclude: @Sendable (URL) throws -> Void
 
+  /// The model where the app keeps it.
+  init(modelId: String) {
+    self.init(modelId: modelId, base: Self.defaultBase(), older: Self.olderBase())
+  }
+
   init(
-    modelId: String, base: URL = Self.defaultBase(),
+    modelId: String, base: URL, older: URL? = nil,
     exclude: @escaping @Sendable (URL) throws -> Void = Self.excludeFromBackups
   ) {
     self.modelId = modelId
     self.base = base
+    self.older = older
     self.exclude = exclude
   }
 
@@ -89,6 +99,40 @@ struct ModelCacheLocation: Sendable {
     }
   }
 
+  /// This model's folders in `older` that carry this app's marker. A folder without it may be
+  /// another application's, and is never counted or removed.
+  private var olderCopies: [URL] {
+    guard let older else { return [] }
+    let earlier = ModelCacheLocation(modelId: modelId, base: older)
+    return [earlier.flat, earlier.hub].filter {
+      FileManager.default.fileExists(atPath: $0.appendingPathComponent(Self.installedMarker).path)
+    }
+  }
+
+  /// The bytes of the files an earlier build left, or nil when it left none.
+  func olderCopyBytes() -> Int64? {
+    let copies = olderCopies
+    return copies.isEmpty ? nil : copies.reduce(0) { $0 + Self.bytes(in: $1) }
+  }
+
+  /// Deletes what an earlier build left, and nothing around it.
+  func removeOlderCopy() throws {
+    for copy in olderCopies {
+      try FileManager.default.removeItem(at: copy)
+    }
+  }
+
+  private static func bytes(in folder: URL) -> Int64 {
+    let files = FileManager.default.enumerator(
+      at: folder, includingPropertiesForKeys: [.fileSizeKey])
+    var total: Int64 = 0
+    while let file = files?.nextObject() as? URL {
+      // A file that cannot be asked about is left out of the size shown.
+      total += Int64((try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
+    }
+    return total
+  }
+
   private static func isEmptyDirectory(_ url: URL, _ fileManager: FileManager) -> Bool {
     // A folder that cannot be listed is kept: the cleanup only removes what it can see is empty.
     (try? fileManager.contentsOfDirectory(atPath: url.path))?.isEmpty == true
@@ -96,7 +140,7 @@ struct ModelCacheLocation: Sendable {
 
   /// Where the models are kept when the caller names no folder. The downloader's own default, a
   /// cache folder that is not named after this app and that another app may share, is not used:
-  /// nothing is read from it, moved out of it or deleted in it.
+  /// no model is loaded from it or moved out of it.
   static func defaultBase() -> URL {
     #if os(macOS)
       return ActiveProfile.dataDirectory.appending(
@@ -106,6 +150,16 @@ struct ModelCacheLocation: Sendable {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
         ?? FileManager.default.temporaryDirectory
       return root.appendingPathComponent("qwen3-speech", isDirectory: true)
+    #endif
+  }
+
+  /// The folder an earlier build of the Mac app kept the models in. A phone's is still `base`.
+  static func olderBase() -> URL? {
+    #if os(macOS)
+      return FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+        .appendingPathComponent("qwen3-speech", isDirectory: true)
+    #else
+      return nil
     #endif
   }
 }

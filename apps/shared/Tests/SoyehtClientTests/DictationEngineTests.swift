@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import os
 
 @testable import SoyehtClient
 
@@ -244,6 +245,19 @@ private final class FakeModel: @unchecked Sendable {
 private enum FakeModelFailure: LocalizedError {
   case network
   var errorDescription: String? { "No network." }
+}
+
+@MainActor @Test func theOlderCopyIsShownUntilThePersonRemovesIt() {
+  let left = OSAllocatedUnfairLock<Int64?>(initialState: 642)
+  let older = OlderModelCopy(
+    bytes: { left.withLock { $0 } }, remove: { left.withLock { $0 = nil } })
+  let store = DictationModelStore(
+    DictationModelInfo(
+      sizeDescription: "10 MB", licenseName: "Test", install: { _ in }, isInstalled: { false },
+      remove: {}, olderCopy: older))
+  #expect(store.olderCopyBytes == 642)
+  store.removeOlderCopy()
+  #expect(store.olderCopyBytes == nil && store.removalFailure == nil)
 }
 
 @MainActor @Test func appleIsTheDefaultAndNothingDownloadsWithoutConsent() async {

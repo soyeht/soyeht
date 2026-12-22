@@ -122,6 +122,37 @@ private func make(_ url: URL) throws {
   }
 }
 
+@Test func onlyAMarkedCopyInTheOlderFolderIsCountedAndRemoved() throws {
+  try inScratchCache { root, location in
+    let older = root.appendingPathComponent("qwen3-speech", isDirectory: true)
+    let now = ModelCacheLocation(modelId: modelId, base: location.base, older: older)
+    let theirs = ModelCacheLocation(modelId: modelId, base: older).directory
+    let another = older.appendingPathComponent("models/aufklarer/Other-Model")
+    try make(another)
+    try make(theirs)
+    try Data(count: 7).write(to: theirs.appendingPathComponent("weights"))
+    // Without the marker it may be another application's.
+    #expect(now.olderCopyBytes() == nil)
+    try now.removeOlderCopy()
+    #expect(exists(theirs.appendingPathComponent("weights")))
+
+    try Data().write(to: theirs.appendingPathComponent(".soyeht-installed"))
+    #expect(now.olderCopyBytes() == 7)
+    #expect(!now.isInstalled, "nothing loads from the older folder")
+    try now.removeOlderCopy()
+    #expect(!exists(theirs))
+    #expect(exists(another))
+    #expect(now.olderCopyBytes() == nil)
+  }
+}
+
+#if os(macOS)
+  @Test func theOlderFolderIsTheSharedCacheAndOnlyForTheAppsOwnLocation() {
+    #expect(ModelCacheLocation(modelId: modelId).older?.lastPathComponent == "qwen3-speech")
+    #expect(ModelCacheLocation(modelId: modelId, base: URL(fileURLWithPath: "/tmp/b")).older == nil)
+  }
+#endif
+
 /// Whether the system was told to leave `folder` out of backups, asked anew from the disk.
 private func isLeftOutOfBackups(_ folder: URL) throws -> Bool {
   let fresh = URL(fileURLWithPath: folder.path, isDirectory: true)

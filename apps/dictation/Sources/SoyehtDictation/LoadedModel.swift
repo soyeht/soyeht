@@ -92,4 +92,11 @@ class LocalModelHolder<Model>: @unchecked Sendable {
   }
 
   func remove() throws { try loaded.remove(files: location) }
+
+  /// The copy of this model an earlier build left, which its row offers to remove.
+  var olderCopy: OlderModelCopy {
+    OlderModelCopy(
+      bytes: { [location] in location.olderCopyBytes() },
+      remove: { [location] in try location.removeOlderCopy() })
+  }
 }

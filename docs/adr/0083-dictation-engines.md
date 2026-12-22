@@ -64,9 +64,14 @@ cause of the crash fixed in #465).
   deleting the data with the app's uninstall deletes the models. On a phone or tablet it is in
   the caches of the app's container, which goes with the app. The downloader's default folder
   (`Library/Caches/qwen3-speech` on a Mac) is not used: it is not named after this app and
-  another one may share it, so nothing is read from it, moved out of it or deleted in it. A Mac
-  that installed a model there before shows it as not installed and downloads it again on
-  Install. Each profile downloads its own.
+  another one may share it, so no model is loaded from it or moved out of it. A Mac that
+  installed a model there before shows it as not installed and downloads it again on Install.
+  Its row says how much that older copy takes and offers "Remove it": only the model's folders
+  there that carry the app's `.soyeht-installed` mark are removed, only when the person presses
+  it, and nothing else there is touched. Each profile downloads its own.
+- There is no check of the free disk space before a download: the downloader reports a fraction
+  and not the size in advance. A full disk fails the download, and the row shows the system's
+  error with Retry.
 - Remove download deletes the model's files and drops it from memory. The engine is
   deselected and Apple's takes over. It is not offered while an install runs.
 - An engine that cannot run on the device is listed with the reason and cannot be picked.
