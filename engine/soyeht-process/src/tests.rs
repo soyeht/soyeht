@@ -44,6 +44,22 @@ fn helper() {
             let command = helper_command(&format!("hang:{argument}"));
             drop(run(command, Limits::new(Duration::from_secs(30), 1024)));
         }
+        // The same with a shell script, leading a group or a session.
+        #[cfg(unix)]
+        "shell" | "session-shell" => {
+            let mut command = Command::new("/bin/sh");
+            command.args(["-c", argument]);
+            let limits = Limits::new(Duration::from_secs(30), 1024);
+            drop(match mode {
+                "shell" => run(command, limits),
+                _ => run_in_new_session(command, limits),
+            });
+        }
+        #[cfg(unix)]
+        "leads-session" => {
+            // SAFETY: identity-only calls.
+            print!("{}", unsafe { libc::getsid(0) == libc::getpid() });
+        }
         // Leaves a sleeping background process behind and ends at once.
         "detach" => {
             let descendant = helper_command("sleep").spawn().unwrap();
@@ -144,42 +160,99 @@ fn a_hung_command_is_killed_with_its_descendants_and_reported() {
     fs::remove_file(pidfile).unwrap();
 }
 
+/// Looks every few milliseconds until `done`; false once `deadline` passed.
+fn holds_by(deadline: Instant, mut done: impl FnMut() -> bool) -> bool {
+    while !done() {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    true
+}
+
+/// Starts a helper in `mode`, waits until the command it runs has written a pid to `pidfile`,
+/// kills the helper as a crash would, and returns that pid.
+fn kill_starter_once_written(mode: &str, pidfile: &Path) -> u32 {
+    let _ = fs::remove_file(pidfile);
+    let mut command = helper_command(mode);
+    command.stdout(std::process::Stdio::null());
+    let mut starter = starting("helper", || command.spawn()).unwrap().unwrap();
+    let mut pid = None;
+    let started = holds_by(Instant::now() + Duration::from_secs(30), || {
+        // ignored: the file is not there, or not written whole, until the command runs.
+        pid = fs::read_to_string(pidfile)
+            .ok()
+            .and_then(|text| text.trim().parse::<u32>().ok());
+        pid.is_some()
+    });
+    assert!(started, "the command did not start");
+    starter.kill().unwrap();
+    starter.wait().unwrap();
+    fs::remove_file(pidfile).unwrap();
+    pid.unwrap()
+}
+
+fn assert_ends(pid: u32) {
+    if !holds_by(Instant::now() + Duration::from_secs(30), || !alive(pid)) {
+        end_process(pid);
+        panic!("process {pid} outlived the killed starter");
+    }
+}
+
 #[test]
 fn a_command_that_runs_when_its_starter_is_killed_does_not_outlive_it() {
     let pidfile = scratch("orphaned");
-    let _ = fs::remove_file(&pidfile);
-    let mut command = helper_command(&format!("starter:{}", pidfile.display()));
-    command.stdout(std::process::Stdio::null());
-    let mut starter = starting("helper", || command.spawn()).unwrap().unwrap();
-    let deadline = Instant::now() + Duration::from_secs(30);
-    let descendant = loop {
-        // ignored: the file is not there, or not written whole, until the descendant runs.
-        if let Some(pid) = fs::read_to_string(&pidfile)
-            .ok()
-            .and_then(|text| text.parse::<u32>().ok())
-        {
-            break pid;
-        }
-        assert!(Instant::now() < deadline, "the command did not start");
-        thread::sleep(Duration::from_millis(10));
-    };
-    starter.kill().unwrap();
-    starter.wait().unwrap();
-    let survived = loop {
-        if !alive(descendant) {
-            break false;
-        }
-        if Instant::now() >= deadline {
-            end_process(descendant);
-            break true;
-        }
-        thread::sleep(Duration::from_millis(10));
-    };
-    fs::remove_file(pidfile).unwrap();
-    assert!(
-        !survived,
-        "descendant {descendant} outlived the killed starter"
+    let mode = format!("starter:{}", pidfile.display());
+    assert_ends(kill_starter_once_written(&mode, &pidfile));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_command_whose_starter_is_killed_is_asked_to_stop_and_has_time_to_clean_up() {
+    let pidfile = scratch("cleanup");
+    let cleaned = scratch("cleaned");
+    let _ = fs::remove_file(&cleaned);
+    // The cleanup takes a while, as removing a lock or a half-made folder may.
+    let script = format!(
+        "trap 'sleep 0.3; echo done > \'{}\'; exit 0' TERM; sleep 30 & echo $$ > '{}'; wait",
+        cleaned.display(),
+        pidfile.display()
     );
+    let leader = kill_starter_once_written(&format!("shell:{script}"), &pidfile);
+    assert_ends(leader);
+    assert!(
+        cleaned.exists(),
+        "the command was killed before it cleaned up"
+    );
+    fs::remove_file(cleaned).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_command_that_ignores_the_request_to_stop_is_killed_and_so_is_one_in_its_own_session() {
+    for (mode, label) in [("shell", "deaf"), ("session-shell", "deaf-session")] {
+        let pidfile = scratch(label);
+        // What is ignored is ignored by what the shell starts.
+        let script = format!(
+            "trap '' TERM; sleep 30 & echo $! > '{}'; wait",
+            pidfile.display()
+        );
+        assert_ends(kill_starter_once_written(
+            &format!("{mode}:{script}"),
+            &pidfile,
+        ));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_command_in_a_new_session_leads_it() {
+    let limits = Limits::new(Duration::from_secs(30), 8192);
+    let inside = run_in_new_session(helper_command("leads-session"), limits).unwrap();
+    assert!(String::from_utf8_lossy(&inside.stdout).contains("true"));
+    let beside = run(helper_command("leads-session"), limits).unwrap();
+    assert!(String::from_utf8_lossy(&beside.stdout).contains("false"));
 }
 
 #[test]
@@ -190,6 +263,7 @@ fn a_command_that_finishes_leaves_its_background_process_running() {
         Running::spawn(
             helper_command(&format!("detach:{}", pidfile.display())),
             false,
+            Leads::Group,
         )
     })
     .unwrap()
