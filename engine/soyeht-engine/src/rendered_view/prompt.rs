@@ -77,7 +77,7 @@ pub(crate) fn ask(core: &mut Core, connection: &str, params: &Value) -> Result<V
     }
     match told.event {
         PaneViewAskEvent::Settled => {
-            say::settled(core, &terminal, told.turn_ended == Some(true));
+            say::settled(core, &terminal, step(&told));
             settle_told(core, &pane_id, &told)?;
         }
         PaneViewAskEvent::Asked => {
@@ -96,6 +96,17 @@ pub(crate) fn ask(core: &mut Core, connection: &str, params: &Value) -> Result<V
         shown: core.rendered_views().prompts.contains_key(&pane_id),
         pane_id,
     })
+}
+
+/// What a `settled` says the turn of the harness does.
+fn step(told: &PaneViewAskParams) -> say::Step {
+    if told.turn_ended == Some(true) {
+        say::Step::Ended
+    } else if told.prompt_sent == Some(true) {
+        say::Step::Sent
+    } else {
+        say::Step::Working
+    }
 }
 
 fn new_prompt(
@@ -183,6 +194,8 @@ fn close(entry: &mut Entry, prompt: &Prompt) {
 /// person: a window that gains focus or a screen that answers a query of the harness must not end
 /// a question that is still on the screen.
 pub(crate) fn input_sent(core: &mut Core, pane_id: &str, bytes: &str) {
+    // The first input after a dialog is told goes to the dialog, not to the input line.
+    let to_dialog = is_held(core, pane_id);
     let raw = STANDARD.decode(bytes);
     let reports = raw.as_ref().is_ok_and(|raw| made_of(raw, report_length));
     if !reports {
@@ -195,8 +208,16 @@ pub(crate) fn input_sent(core: &mut Core, pane_id: &str, bytes: &str) {
         })
     });
     if !passive {
-        say::typed(core, pane_id);
+        say::typed(core, pane_id, to_dialog);
     }
+}
+
+/// Whether the process the pane runs now waits on a question.
+pub(super) fn is_held(core: &Core, pane_id: &str) -> bool {
+    core.rendered_views()
+        .prompts
+        .get(pane_id)
+        .is_some_and(|prompt| require_current(&core.panes, &prompt.terminal).is_ok())
 }
 
 /// Whether `raw` is made only of pieces `length_of` knows. With [`report_length`] that is only

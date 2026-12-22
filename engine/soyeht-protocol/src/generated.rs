@@ -1305,6 +1305,8 @@ pub struct PaneViewAskParams {
     pub truncated: Option<bool>,
     #[serde(rename = "turnEnded", skip_serializing_if = "Option::is_none")]
     pub turn_ended: Option<bool>,
+    #[serde(rename = "promptSent", skip_serializing_if = "Option::is_none")]
+    pub prompt_sent: Option<bool>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PaneViewAskResult {

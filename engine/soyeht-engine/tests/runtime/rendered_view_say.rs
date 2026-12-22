@@ -73,6 +73,10 @@ impl Harness {
         hook(&self.rig, &self.binding, &payload);
     }
 
+    fn prompt_sent(&self) {
+        self.says(json!({"hook_event_name": "UserPromptSubmit", "session_id": SESSION}));
+    }
+
     fn turn_ends(&self) {
         self.says(json!({"hook_event_name": "Stop", "session_id": SESSION}));
     }
@@ -156,7 +160,7 @@ fn the_engine_types_the_message_of_a_harness_at_its_prompt_whole_and_once() {
     let page = harness.page();
     assert_eq!(harness.say(&page, text, "m-1")["result"], sent["result"]);
     // The harness works until its turn ends.
-    harness.says(json!({"hook_event_name": "UserPromptSubmit", "session_id": SESSION}));
+    harness.prompt_sent();
     let page = harness.page();
     assert_eq!(page["idle"], false, "{page}");
     assert_eq!(kind(&harness.say(&page, "next", "m-2")), "harness_busy");
@@ -168,6 +172,7 @@ fn the_engine_types_the_message_of_a_harness_at_its_prompt_whole_and_once() {
     let sent = harness.say(&page, &long, "m-3");
     assert_eq!(sent["result"]["complete"], true, "{sent}");
     harness.wait_for_typed(&(first.clone() + &entered(&long)));
+    harness.prompt_sent();
     harness.turn_ends();
     let over = "y".repeat(16_380);
     assert_eq!(kind(&harness.say(&page, &over, "m-4")), "invalid_params");
@@ -194,6 +199,28 @@ fn a_question_that_appears_after_the_read_is_never_answered_by_a_message() {
     let sent = harness.say(&page, "go on", "m-5");
     assert_eq!(sent["result"]["complete"], true, "{sent}");
     harness.wait_for_typed(&entered("go on"));
+}
+
+#[test]
+fn a_draft_typed_at_the_computer_is_never_sent_with_a_message() {
+    let mut harness = Harness::start();
+    harness.session_starts();
+    harness.prompt_sent();
+    let draft = json!({"paneId": harness.pane, "bytes": STANDARD.encode("half a thought"),
+        "idempotencyKey": "draft"});
+    harness.client.call("pane.input", draft);
+    harness.turn_ends();
+    let page = harness.page();
+    assert_eq!(page["idle"], false, "{page}");
+    assert_eq!(kind(&harness.say(&page, "yes", "m-1")), "harness_busy");
+    harness.wait_for_typed("half a thought");
+    // The person sends it, and the turn of that prompt ends.
+    harness.prompt_sent();
+    harness.turn_ends();
+    let page = harness.page();
+    let sent = harness.say(&page, "yes", "m-2");
+    assert_eq!(sent["result"]["complete"], true, "{sent}");
+    harness.wait_for_typed(&("half a thought".to_owned() + &entered("yes")));
 }
 
 #[test]

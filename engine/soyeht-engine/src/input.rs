@@ -62,14 +62,44 @@ fn resolve_intent(
     ))
 }
 
+/// Who an input is typed for: what its key is kept under and what its receipt names.
+#[derive(Clone, Copy)]
+pub(crate) enum Typist<'a> {
+    /// The client of this connection.
+    Client(&'a str),
+    /// The engine itself, for a message an agent sent to the harness of a terminal pane.
+    Engine,
+}
+
+/// What the keys of the messages the engine types for agents are kept under: no client has it.
+const ENGINE_SCOPE: &str = "engine:terminal-message";
+
+impl Typist<'_> {
+    fn scope(self, core: &Core) -> String {
+        match self {
+            Self::Client(connection) => core.clients[connection].scope.clone(),
+            Self::Engine => ENGINE_SCOPE.to_owned(),
+        }
+    }
+
+    /// The actor of the receipt; the engine's own has none.
+    fn actor(self, core: &Core) -> Result<Value> {
+        match self {
+            Self::Client(connection) => core.actor_json(connection),
+            Self::Engine => Ok(Value::Null),
+        }
+    }
+}
+
 impl Core {
     /// `pane.input`: the durable intent is recorded under the lock, the bytes go to the
     /// supervisor with no lock, and the receipt is made durable under it (ADR 0117). The
     /// connection answers its next request only after this one, so inputs keep their order.
     pub fn pane_input(&mut self, connection: &str, params: &Value) -> Result<Outcome> {
         let id = errors::param_str(params, "paneId")?;
-        let target = self.input_target(connection, id)?;
-        let scope = self.clients[connection].scope.clone();
+        let typist = Typist::Client(connection);
+        let target = self.input_target(typist, id)?;
+        let scope = typist.scope(self);
         let key = errors::param_str(params, "idempotencyKey")?.to_owned();
         let fingerprint = STANDARD.encode(crate::auth::token_hash(
             &json!([PANE_INPUT, params]).to_string(),
@@ -84,13 +114,7 @@ impl Core {
             return Ok(Outcome::Reply(waiting.result.clone()));
         }
         let operation = Uuid::new_v4().to_string();
-        let input = self.begin_input(
-            connection,
-            id,
-            target,
-            (key, fingerprint, operation),
-            &bytes,
-        )?;
+        let input = self.begin_input(typist, id, target, (key, fingerprint, operation), &bytes)?;
         let request = Request::Input {
             instance_id: input.instance_id.clone(),
             bytes,
@@ -107,14 +131,14 @@ impl Core {
     /// intent, the end of the question it may answer, and its place in the order of its process.
     fn begin_input(
         &mut self,
-        connection: &str,
+        typist: Typist,
         pane_id: &str,
         (instance_id, supervisor_id): (String, String),
         (key, fingerprint, operation_key): (String, String, String),
         bytes: &str,
     ) -> Result<Input> {
-        let scope = self.clients[connection].scope.clone();
-        let actor = self.actor_json(connection)?;
+        let scope = typist.scope(self);
+        let actor = typist.actor(self)?;
         // Before the intent: with no supervisor nothing is sent, and the key may be tried again.
         let link = self.supervisor()?;
         // The durable intent precedes the irreversible supervisor write. Only
@@ -154,8 +178,8 @@ impl Core {
     }
 
     /// The process an input to the pane `id` goes to, and its supervisor: an open terminal pane
-    /// that no move holds. Typing ends the size another device holds of the pane.
-    fn input_target(&mut self, connection: &str, id: &str) -> Result<(String, String)> {
+    /// that no move holds. A client's typing ends the size another device holds of the pane.
+    fn input_target(&mut self, typist: Typist, id: &str) -> Result<(String, String)> {
         let saved = self
             .panes
             .get(id)
@@ -167,7 +191,9 @@ impl Core {
         if saved.pane.mode != soyeht_protocol::PaneMode::Terminal {
             return Err(errors::invalid("Raw input requires a terminal pane"));
         }
-        crate::pane_size::computer_acted(self, connection, id);
+        if let Typist::Client(connection) = typist {
+            crate::pane_size::computer_acted(self, connection, id);
+        }
         let instance = saved
             .instance_id
             .ok_or_else(|| errors::pane_busy("Pane is recovering"))?;
@@ -184,14 +210,22 @@ impl Core {
     /// view whether it arrived.
     pub(crate) fn typed_before(
         &self,
-        connection: &str,
+        typist: Typist,
         key: &str,
         fingerprint: &str,
     ) -> Result<Option<Value>> {
-        let scope = &self.clients[connection].scope;
+        let scope = &typist.scope(self);
         if let Some(waiting) = self.queued_input_outcome(scope, key) {
             return (waiting.fingerprint == fingerprint)
                 .then(|| Some(waiting.result.clone()))
+                .ok_or_else(reused);
+        }
+        // A request's own durable outcome is answered before it gets here; the engine's is not.
+        if let Some(recorded) =
+            StorePort::idempotency_receipt(&self.store, scope, key).map_err(errors::storage)?
+        {
+            return (recorded.fingerprint == fingerprint)
+                .then_some(Some(recorded.result))
                 .ok_or_else(reused);
         }
         match self
@@ -207,21 +241,21 @@ impl Core {
         }
     }
 
-    /// The start of the message `pane.view.say` types, for a request the caller has checked under
-    /// this same hold of the lock: its intent and its place in the order of the pane, with
-    /// nothing written yet. No other input of the pane goes between its writes.
+    /// The start of a message the engine types into a harness's prompt, which the caller has
+    /// checked under this same hold of the lock: its intent and its place in the order of the
+    /// pane, with nothing written yet. No other input of the pane goes between its writes.
     pub(crate) fn begin_message(
         &mut self,
-        connection: &str,
+        typist: Typist,
         pane_id: &str,
         paste: &str,
         (key, fingerprint): (String, String),
     ) -> Result<Message> {
-        let target = self.input_target(connection, pane_id)?;
+        let target = self.input_target(typist, pane_id)?;
         let operation = format!("{MESSAGE_OPERATION}{}", Uuid::new_v4());
         let bytes = STANDARD.encode(paste);
         self.begin_input(
-            connection,
+            typist,
             pane_id,
             target,
             (key, fingerprint, operation),

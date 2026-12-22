@@ -14,7 +14,7 @@ const CLAUDE: &str = "registry.claude-acp";
 /// A stand-in terminal: what it was typed, the most bytes it takes of one write, and the most it
 /// takes in all.
 #[derive(Clone)]
-struct Terminal {
+pub(super) struct Terminal {
     typed: Arc<Mutex<Vec<u8>>>,
     operations: Arc<Mutex<Vec<String>>>,
     room: Arc<AtomicUsize>,
@@ -23,7 +23,7 @@ struct Terminal {
 }
 
 impl Terminal {
-    fn link(rig: &mut Rig) -> Self {
+    pub(super) fn link(rig: &mut Rig) -> Self {
         let terminal = Self {
             typed: Arc::default(),
             operations: Arc::default(),
@@ -58,20 +58,20 @@ impl Terminal {
         terminal
     }
 
-    fn typed(&self) -> String {
+    pub(super) fn typed(&self) -> String {
         String::from_utf8(self.typed.lock().unwrap().clone()).unwrap()
     }
 }
 
-fn pasted(message: &str) -> String {
+pub(super) fn pasted(message: &str) -> String {
     format!("\u{1b}[200~{message}\u{1b}[201~")
 }
 
-fn entered(message: &str) -> String {
+pub(super) fn entered(message: &str) -> String {
     pasted(message) + "\r"
 }
 
-fn starts(rig: &mut Rig, hook: &str, source: Option<&str>) {
+pub(super) fn starts(rig: &mut Rig, hook: &str, source: Option<&str>) {
     let mut params = json!({"harness": CLAUDE, "sessionId": SESSION});
     if let Some(source) = source {
         params["source"] = json!(source);
@@ -81,7 +81,7 @@ fn starts(rig: &mut Rig, hook: &str, source: Option<&str>) {
 
 /// The pane whose harness waits at its prompt since it started: the rig, the connection of its
 /// hook and its terminal.
-fn started() -> (Rig, String, Terminal) {
+pub(super) fn started() -> (Rig, String, Terminal) {
     let mut rig = Rig::read_once();
     let terminal = Terminal::link(&mut rig);
     let hook = rig.pane_connection();
@@ -114,7 +114,7 @@ fn say(rig: &mut Rig, text: &str, key: &str) -> Result<Value> {
     say_at(rig, &at, text, key)
 }
 
-fn hook_says(rig: &mut Rig, hook: &str, told: Value) {
+pub(super) fn hook_says(rig: &mut Rig, hook: &str, told: Value) {
     let mut params = json!({"harness": CLAUDE, "event": "settled"});
     for (name, value) in told.as_object().unwrap() {
         params[name] = value.clone();
@@ -122,11 +122,21 @@ fn hook_says(rig: &mut Rig, hook: &str, told: Value) {
     rig.call_as(hook, "pane.view.ask", params).unwrap();
 }
 
-fn turn_ends(rig: &mut Rig, hook: &str) {
+pub(super) fn turn_ends(rig: &mut Rig, hook: &str) {
     hook_says(rig, hook, json!({"turnEnded": true}));
 }
 
-fn input(rig: &mut Rig, bytes: &[u8], key: &str) {
+/// A prompt is sent at the computer and its turn runs to the end.
+pub(super) fn turn_runs(rig: &mut Rig, hook: &str) {
+    prompt_sent(rig, hook);
+    turn_ends(rig, hook);
+}
+
+pub(super) fn prompt_sent(rig: &mut Rig, hook: &str) {
+    hook_says(rig, hook, json!({"promptSent": true}));
+}
+
+pub(super) fn input(rig: &mut Rig, bytes: &[u8], key: &str) {
     rig.call(
         "pane.input",
         json!({"paneId": rig.pane, "bytes": STANDARD.encode(bytes), "idempotencyKey": key}),
@@ -139,7 +149,7 @@ fn idle(rig: &mut Rig) -> bool {
 }
 
 /// The request `method` as far as its first wait off the lock.
-fn begin(rig: &mut Rig, method: &str, params: Value) -> Offload {
+pub(super) fn begin(rig: &mut Rig, method: &str, params: Value) -> Offload {
     let connection = rig.connection.clone();
     let request = json!({"jsonrpc":"2.0","id":2,"method":method,"params":params});
     match rig.core.dispatch(&connection, request).unwrap() {
@@ -150,20 +160,20 @@ fn begin(rig: &mut Rig, method: &str, params: Value) -> Offload {
 
 /// The work of `offload`, whose result is applied when the returned closure is called: what a
 /// test does in between happens while the engine is off the lock.
-fn work(offload: Offload) -> impl FnOnce(&mut Rig) -> Outcome {
+pub(super) fn work(offload: Offload) -> impl FnOnce(&mut Rig) -> Outcome {
     let (_, work, _) = offload.into_parts();
     let apply = work();
     move |rig| apply(&mut rig.core).unwrap()
 }
 
-fn answered(outcome: Outcome) -> Value {
+pub(super) fn answered(outcome: Outcome) -> Value {
     match outcome {
         Outcome::Reply(value) => value,
         _ => panic!("the message was not answered"),
     }
 }
 
-fn entering(outcome: Outcome) -> Offload {
+pub(super) fn entering(outcome: Outcome) -> Offload {
     match outcome {
         Outcome::Offload(offload) => offload,
         _ => panic!("the message was answered without its Enter"),
@@ -207,11 +217,11 @@ fn only_the_end_of_a_turn_says_the_harness_is_back_at_its_prompt() {
     // A message sent leaves the harness working until its turn ends.
     say(&mut rig, "one", "m-1").unwrap();
     refused(&mut rig, "after-say");
-    turn_ends(&mut rig, &hook);
+    turn_runs(&mut rig, &hook);
     assert!(idle(&mut rig));
     // A prompt sent at the computer, a tool that ran, a key of the person: a draft, an arrow
     // that moves in a menu, a click.
-    hook_says(&mut rig, &hook, json!({}));
+    prompt_sent(&mut rig, &hook);
     refused(&mut rig, "prompt-sent");
     turn_ends(&mut rig, &hook);
     hook_says(&mut rig, &hook, json!({"tool": "Bash", "summary": "ls"}));
@@ -221,12 +231,12 @@ fn only_the_end_of_a_turn_says_the_harness_is_back_at_its_prompt() {
         (b"\x1b[B", "arrow"),
         (b"\x1b[<0;4;2M", "click"),
     ] {
-        turn_ends(&mut rig, &hook);
+        turn_runs(&mut rig, &hook);
         input(&mut rig, bytes, key);
         refused(&mut rig, key);
     }
     // What the terminal says by itself, a pointer that only moves and its wheel change nothing.
-    turn_ends(&mut rig, &hook);
+    turn_runs(&mut rig, &hook);
     for (bytes, key) in [
         (&b"\x1b[I"[..], "focus"),
         (b"\x1b[<35;4;2M\x1b[<35;5;2M", "pointer"),
@@ -240,6 +250,62 @@ fn only_the_end_of_a_turn_says_the_harness_is_back_at_its_prompt() {
     hook_says(&mut rig, &hook, json!({}));
     assert_eq!(rig.changes().len(), 1);
     assert_eq!(terminal.typed().matches('\r').count(), 1);
+}
+
+#[test]
+fn a_draft_typed_while_the_harness_works_holds_messages_until_a_prompt_is_sent() {
+    let (mut rig, hook, terminal) = started();
+    prompt_sent(&mut rig, &hook);
+    input(&mut rig, b"half a thought", "draft");
+    let left = terminal.typed();
+    // Neither a tool that ran nor the end of the turn says the draft is gone, however many.
+    for turn in ["first", "second"] {
+        hook_says(&mut rig, &hook, json!({"tool": "Bash", "summary": "ls"}));
+        turn_ends(&mut rig, &hook);
+        assert!(!idle(&mut rig), "{turn}");
+        assert_eq!(kind_of(say(&mut rig, "hi", turn)), ErrorKind::HarnessBusy);
+    }
+    assert_eq!(terminal.typed(), left, "nothing was typed");
+    // The clients are told when a message can go, not at the turn ends that change nothing.
+    rig.changes();
+    prompt_sent(&mut rig, &hook);
+    assert_eq!(rig.changes().len(), 0);
+    turn_ends(&mut rig, &hook);
+    assert_eq!(rig.changes().len(), 1);
+    say(&mut rig, "hi", "after").unwrap();
+    assert_eq!(terminal.typed(), left + &entered("hi"));
+
+    // The session cleared at its prompt has an empty line too.
+    input(&mut rig, b"/clear", "clear");
+    starts(&mut rig, &hook, Some("clear"));
+    assert!(idle(&mut rig));
+}
+
+#[test]
+fn only_what_can_leave_text_in_the_input_line_counts_as_a_draft() {
+    let (mut rig, hook, _) = started();
+    let after = |rig: &mut Rig, bytes: &[u8], key: &str| {
+        input(rig, bytes, key);
+        turn_ends(rig, &hook);
+        idle(rig)
+    };
+    // What the terminal says by itself, and a pointer that only passes.
+    prompt_sent(&mut rig, &hook);
+    for (bytes, key) in [
+        (&b"\x1b[I"[..], "focus"),
+        (b"\x1b[12;40R", "cursor"),
+        (b"\x1b[?62;4c", "device"),
+        (b"\x1b[<35;4;2M", "pointer"),
+        (b"\x1b[<64;4;2M", "wheel"),
+    ] {
+        assert!(after(&mut rig, bytes, key), "{key}");
+    }
+    // The first key after a question answers it; one after that may be a draft.
+    ask_about(&mut rig, &hook, "Bash");
+    assert!(after(&mut rig, b"1", "answer"));
+    ask_about(&mut rig, &hook, "Bash");
+    input(&mut rig, b"1", "answer-again");
+    assert!(!after(&mut rig, b"x", "draft"));
 }
 
 #[test]
@@ -365,8 +431,11 @@ fn only_a_harness_known_to_wait_at_its_prompt_is_typed_for() {
         assert_eq!(gates(&mut rig), (true, false, false), "{source:?}");
     }
     assert_eq!(kind_of(say(&mut rig, "1", "m-2")), ErrorKind::TerminalOnly);
-    // The end of a turn says both: how a restarted engine learns it again.
+    // The end of a turn says both, once a prompt was sent: how a restarted engine learns it
+    // again. A draft may have been typed before it knew the process.
     turn_ends(&mut rig, &hook);
+    assert_eq!(gates(&mut rig), (true, true, false));
+    turn_runs(&mut rig, &hook);
     assert_eq!(gates(&mut rig), (true, true, true));
     say(&mut rig, "1", "m-3").unwrap();
     starts(&mut rig, &hook, Some("clear"));
@@ -474,7 +543,10 @@ fn a_part_of_a_message_leaves_the_prompt_unknown_and_nothing_typed_leaves_it_as_
     terminal.left.store(usize::MAX, Ordering::SeqCst);
     assert_eq!(kind_of(say(&mut rig, "hi", "m-3")), ErrorKind::HarnessBusy);
     assert_eq!(terminal.typed(), &pasted("hi")[..5]);
+    // The part typed is in the input line until a prompt is sent.
     turn_ends(&mut rig, &hook);
+    assert!(!idle(&mut rig));
+    turn_runs(&mut rig, &hook);
     say(&mut rig, "hi", "m-4").unwrap();
 }
 

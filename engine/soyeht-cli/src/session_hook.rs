@@ -53,17 +53,15 @@ const NO_DIALOG: Dialog = Dialog {
 /// The event a harness runs as a turn ends and it goes back to its input prompt.
 const TURN_END: &str = "Stop";
 
+/// The event a harness runs as the person's prompt is sent, which empties its input line.
+const PROMPT_SENT: &str = "UserPromptSubmit";
+
 /// The hooks of Claude Code and Codex name the same events for the dialog: `PermissionRequest`
 /// when it is shown, and the tool that ran, the turn that ended or the prompt the person sent
 /// when it is over.
 const HOOKED_DIALOG: Dialog = Dialog {
     asked: &["PermissionRequest"],
-    settled: &[
-        "PostToolUse",
-        "PostToolUseFailure",
-        "Stop",
-        "UserPromptSubmit",
-    ],
+    settled: &["PostToolUse", "PostToolUseFailure", TURN_END, PROMPT_SENT],
 };
 
 /// The fields of the payload that say what a tool is asked to do, the first present first.
@@ -230,6 +228,7 @@ fn question(harness: &str, payload: &Value) -> Option<PaneViewAskParams> {
             .is_some_and(|text| text.chars().count() > SUMMARY_CHARS)
             .then_some(true),
         turn_ended: (name == TURN_END).then_some(true),
+        prompt_sent: (name == PROMPT_SENT).then_some(true),
     })
 }
 
@@ -349,6 +348,11 @@ mod tests {
                 assert!(settled.tool.is_none() && settled.summary.is_none());
                 // Only the end of a turn says the harness is back at its prompt.
                 assert_eq!(settled.turn_ended, (event == "Stop").then_some(true));
+                // Only a prompt sent says the input line is empty.
+                assert_eq!(
+                    settled.prompt_sent,
+                    (event == "UserPromptSubmit").then_some(true)
+                );
             }
             // The event after the tool ran says which tool and line it was.
             let ran = json!({"hook_event_name":"PostToolUse","tool_name":"Bash",

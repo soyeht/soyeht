@@ -13,6 +13,7 @@ use std::{
     sync::{Arc, atomic::AtomicI64},
 };
 
+mod message;
 mod prompt;
 mod say;
 
