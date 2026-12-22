@@ -285,7 +285,7 @@ pub(super) fn all() -> Vec<Scene> {
             crate::avatar_settings_ui::open(wb, "ws-ci", cx)
         }),
     );
-    scenes.extend(power_scenes());
+    scenes.extend(power_scenes().into_iter().chain(picker_scenes()));
     scenes.push(Scene::new("trust this folder", false, "ws-ci").untrusted());
     scenes.push(
         Scene::new("pairing", false, "ws-ci").prepared(|wb, _, cx| crate::pairing_ui::open(wb, cx)),
@@ -321,25 +321,27 @@ pub(super) fn all() -> Vec<Scene> {
         Scene::new("the question closing a workspace", false, "ws-ci")
             .prepared(|wb, _, _| wb.closing_workspace = Some("ws-ci".to_owned())),
     );
-    scenes.push(
-        Scene::new("the folder picker of another machine", false, "ws-ci").prepared(|wb, _, cx| {
+    scenes
+}
+
+/// The picker of another machine's folders, with a listing and with none.
+fn picker_scenes() -> [Scene; 2] {
+    let listed = Scene::new("the folder picker of another machine", false, "ws-ci");
+    let failed = Scene::new("the folder picker that could list nothing", false, "ws-ci");
+    [
+        listed.prepared(|wb, _, cx| {
             picker(wb, cx, |wb, ticket| {
                 crate::folder_flow::listed(wb, ticket, long_folders())
             });
         }),
-    );
-    scenes.push(
-        Scene::new("the folder picker that could list nothing", false, "ws-ci").prepared(
-            |wb, _, cx| {
-                picker(wb, cx, |wb, ticket| {
-                    // The longest of its sentences.
-                    let why = soyeht_protocol::client_policy::FOLDER_PICKER_NO_ANSWER;
-                    crate::folder_flow::not_listed(wb, ticket, why);
-                });
-            },
-        ),
-    );
-    scenes
+        failed.prepared(|wb, _, cx| {
+            picker(wb, cx, |wb, ticket| {
+                // The longest of its sentences.
+                let why = soyeht_protocol::client_policy::FOLDER_PICKER_NO_ANSWER;
+                crate::folder_flow::not_listed(wb, ticket, why);
+            });
+        }),
+    ]
 }
 
 /// Opens the folder picker and has `hear` answer what it asked for.
