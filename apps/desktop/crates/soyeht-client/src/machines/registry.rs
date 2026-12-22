@@ -117,10 +117,23 @@ impl Registry {
             .filter_map(|member| member.saved.as_ref())
     }
 
+    /// Whether `engine_id` is the engine of this computer or of a paired machine, which a pairing
+    /// would not win over. An `ssh` route only claims its id.
+    pub fn holds_as_own_or_paired(&self, engine_id: &str) -> bool {
+        self.members.iter().any(|member| {
+            member.standing != Standing::Ssh
+                && member
+                    .claim
+                    .as_ref()
+                    .is_some_and(|claim| claim.engine_id == engine_id)
+        })
+    }
+
     /// Keeps a machine the person adds.
-    pub fn add(&mut self, record: Saved) {
+    /// Whether the machine is kept: written to the file, so that it is there at the next start.
+    pub fn add(&mut self, record: Saved) -> bool {
         self.push(record);
-        self.persist();
+        self.persist()
     }
 
     /// Forgets a machine, and the engine id it held.
@@ -209,17 +222,20 @@ impl Registry {
         old.map(|claim| claim.engine_id)
     }
 
-    fn persist(&self) {
+    /// Writes the machines, and says whether they are written.
+    fn persist(&self) -> bool {
         if !self.intact {
             // The file held something this version could not read at all; the machines of this
             // session are not written over it.
             soyeht_platform::log::event("desktop.machines_not_saved", &[]);
-            return;
+            return false;
         }
         let saved: Vec<Saved> = self.saved().cloned().collect();
         if let Err(error) = Saved::store(&self.directory, &saved, &self.foreign) {
             soyeht_platform::log::failure("desktop.machines_unsaved", &error);
+            return false;
         }
+        true
     }
 }
 
