@@ -396,7 +396,8 @@ impl Command {
             Self::Writing(writing) => writing.failure(),
             Self::ListFolder { ticket, .. } => Some(Event::FolderListFailed {
                 ticket: *ticket,
-                why: crate::folder_picker::why(error),
+                // The worker says it again with what it knows of the machine.
+                why: crate::folder_picker::why(error, false),
             }),
             Self::SetProjectTrust { .. } => Some(Event::ProjectTrustFailed {
                 refusal: match error {
@@ -455,6 +456,16 @@ impl Command {
             || matches!(self, Self::Editor(editor) if crate::editor::commands::refused(editor, error).is_some())
     }
 
+    /// The worker that runs the command. A folder listing has one of its own: it can wait seconds
+    /// on a question on the engine's screen, and what is fetched must not wait behind it.
+    pub(crate) fn lane(&self) -> Lane {
+        match self {
+            Self::ListFolder { .. } => Lane::Listings,
+            _ if self.is_background() => Lane::Fetches,
+            _ => Lane::Commands,
+        }
+    }
+
     /// Fetches that the interface does not wait on. They run apart from the commands that carry
     /// the person's typing, so a burst of them never delays a keystroke.
     pub fn is_background(&self) -> bool {
@@ -477,10 +488,17 @@ impl Command {
                 | Self::LoadCommands { .. }
                 | Self::LoadReadiness
                 | Self::LoadSupervisor
-                | Self::ListFolder { .. }
         ) || matches!(self, Self::Editor(editor) if editor.is_background())
             || matches!(self, Self::Writing(writing) if writing.is_background())
     }
+}
+
+/// Which of a connection's workers runs a command; each takes its own in order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Lane {
+    Commands,
+    Fetches,
+    Listings,
 }
 
 #[cfg(test)]

@@ -14,7 +14,7 @@ use crate::folder_flow::{self, FolderChoice};
 use crate::shortcuts;
 use crate::theme::{Palette, desktop, menu, space, type_scale};
 use gpui::uniform_list;
-use soyeht_client::machines::scrub;
+use soyeht_client::{folder_picker::Row, machines::scrub};
 use soyeht_protocol::client_policy::{
     CANCEL, FOLDER_PICKER_CHOOSE, FOLDER_PICKER_CUT, FOLDER_PICKER_EMPTY, FOLDER_PICKER_HINT,
     FOLDER_PICKER_HINT_EMPTY, FOLDER_PICKER_LOADING, FOLDER_PICKER_MACHINE, FOLDER_PICKER_TITLE,
@@ -85,13 +85,13 @@ fn where_line(
     )
 }
 
-/// The folders of the folder shown, or why there are none to show.
+/// The rows of the folder shown (the other roots and its folders), or why there are none.
 fn folder_list(
     choice: &FolderChoice,
     palette: &'static Palette,
     cx: &mut Context<Workbench>,
 ) -> AnyElement {
-    let Some(listing) = choice.picker().listing() else {
+    if choice.picker().listing().is_none() {
         return match choice.picker().failure() {
             Some(why) => column()
                 .gap(px(space::X8))
@@ -117,15 +117,15 @@ fn folder_list(
                 .child(FOLDER_PICKER_LOADING)
                 .into_any_element(),
         };
-    };
-    if listing.folders.is_empty() {
+    }
+    if choice.picker().rows() == 0 {
         return caption(palette)
             .debug_selector(|| "folder-picker-empty".to_owned())
             .child(FOLDER_PICKER_EMPTY)
             .into_any_element();
     }
     let drawn = cx.processor(|this, range, _, cx| rows(this, range, cx));
-    uniform_list("folder-picker-list", listing.folders.len(), drawn)
+    uniform_list("folder-picker-list", choice.picker().rows(), drawn)
         .size_full()
         .track_scroll(choice.scroll())
         .into_any_element()
@@ -145,16 +145,15 @@ fn rows(
     else {
         return Vec::new();
     };
-    let names = picker.listing().map_or(&[][..], |listing| &listing.folders);
     range
-        .filter_map(|at| Some((at, names.get(at)?)))
-        .map(|(at, name)| folder_row(at, name, at == picker.row(), palette, cx))
+        .filter_map(|at| Some((at, picker.at(at)?)))
+        .map(|(at, to)| folder_row(at, to, at == picker.row(), palette, cx))
         .collect()
 }
 
 fn folder_row(
     at: usize,
-    name: &str,
+    to: Row,
     highlighted: bool,
     palette: &'static Palette,
     cx: &mut Context<Workbench>,
@@ -171,7 +170,13 @@ fn folder_row(
     .own_press()
     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| folder_flow::enter(this, at, cx)))
     .child(icon(Icon::Folder, desktop::INLINE_GLYPH, palette.secondary))
-    .child(label_cell(scrub(name).into()))
+    .child(label_cell(
+        scrub(match to {
+            Row::Root(path) => path,
+            Row::Folder(name) => name,
+        })
+        .into(),
+    ))
     .child(row_chevron(palette))
     .into_any_element()
 }
@@ -182,7 +187,7 @@ fn note(choice: &FolderChoice, palette: &Palette) -> Div {
     let listed = choice.picker().listing();
     let failed = listed.and(choice.picker().failure());
     // Where there is no folder to open, the keys named are the one that chooses.
-    let empty = listed.is_some_and(|listing| listing.folders.is_empty());
+    let empty = listed.is_some() && choice.picker().rows() == 0;
     let keys = if empty {
         FOLDER_PICKER_HINT_EMPTY
     } else {

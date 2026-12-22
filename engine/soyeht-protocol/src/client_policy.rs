@@ -226,7 +226,8 @@ pub const FOLDER_PICKER_CUT: &str = "Not every folder here is listed.";
 pub const FOLDER_PICKER_GONE: &str = "This folder is no longer there.";
 pub const FOLDER_PICKER_UNREADABLE: &str = "This folder cannot be read.";
 pub const FOLDER_PICKER_FAILED: &str = "The folders of this machine could not be read.";
-pub const FOLDER_PICKER_NO_ANSWER: &str =
+pub const FOLDER_PICKER_NO_ANSWER: &str = "This folder took too long to read.";
+pub const FOLDER_PICKER_NO_ANSWER_MACOS: &str =
     "The machine did not answer. It may be asking for permission on its own screen.";
 pub const MACHINE_LOCAL_ADDRESS: &str = "This address is on that machine, not on this computer.";
 pub const MACHINE_LINK_NOT_OPENED: &str = "This link was not opened. From another machine, only a web or mail address that can be checked opens here.";

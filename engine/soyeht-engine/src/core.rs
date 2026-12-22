@@ -88,6 +88,7 @@ pub struct Core {
     pub editor: crate::editor::Service,
     pub(crate) project_watches: crate::editor::ProjectWatches,
     pub(crate) skill_watches: crate::skills::Watches,
+    pub(crate) folder_reads: crate::folder_list::Reads,
     /// What the tick remembers between its runs (ADR 0147, step 1b).
     tick: crate::tick_due::State,
     pub languages: crate::languages::Service,
@@ -238,6 +239,7 @@ impl Core {
             ))),
             project_watches: Default::default(),
             skill_watches: Default::default(),
+            folder_reads: Default::default(),
             tick: Default::default(),
             languages: crate::languages::Service::restore(language_servers)?,
             task_revision_due: BTreeMap::new(),

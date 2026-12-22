@@ -184,6 +184,7 @@ fn serve(
             matches!(target, Target::Ssh { .. }) && session.on_a_mac(),
             Ordering::Relaxed,
         );
+        shared.on_a_mac.store(session.on_a_mac(), Ordering::Relaxed);
         events
             .send_blocking(Event::Connected(snapshot))
             .map_err(|_| Error::Disconnected)?;

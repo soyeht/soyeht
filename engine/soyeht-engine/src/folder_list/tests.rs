@@ -25,7 +25,21 @@ fn asked(path: Option<&Path>, name: Option<&str>) -> FolderListParams {
 }
 
 fn listed(request: &FolderListParams, home: &Path) -> Result<FolderListResult> {
-    list(request, Some(home.to_owned()), limits::PROJECT_TREE_ENTRIES)
+    read_beside(&Reads::default(), request, Some(home.to_owned()))
+}
+
+/// A machine with one root.
+fn no_roots() -> io::Result<Vec<PathBuf>> {
+    Ok(Vec::new())
+}
+
+/// As a request reads, beside the reads of `reads`.
+fn read_beside(
+    reads: &Reads,
+    request: &FolderListParams,
+    home: Option<PathBuf>,
+) -> Result<FolderListResult> {
+    list(request, home, reads, no_roots, limits::PROJECT_TREE_ENTRIES)
 }
 
 #[test]
@@ -69,7 +83,7 @@ fn a_relative_path_a_missing_folder_and_a_file_are_refused() {
         kind(asked(Some(&home.join("notes.txt")), None)),
         ErrorKind::InvalidParams
     );
-    let no_home = list(&asked(None, None), None, 1).unwrap_err();
+    let no_home = read_beside(&Reads::default(), &asked(None, None), None).unwrap_err();
     assert_eq!(errors::kind(&no_home), ErrorKind::NotFound);
 }
 
@@ -81,7 +95,8 @@ fn the_root_has_no_parent_and_a_long_folder_is_cut_and_says_so() {
         listed(&asked(Some(root), None), &home).unwrap().parent,
         None
     );
-    let cut = list(&asked(Some(&home), None), None, 2).unwrap();
+    let reads = Reads::default();
+    let cut = list(&asked(Some(&home), None), None, &reads, no_roots, 2).unwrap();
     assert_eq!(cut.folders, ["api", "Work"]);
     assert!(cut.truncated);
 }
@@ -146,7 +161,7 @@ fn the_person_lists_and_is_told_the_engine_does_and_an_agent_may_not() {
 fn a_listing_that_is_late_says_that_the_folder_was_not_read_in_time() {
     let (mut core, directory) = test_panes::core_with_workspace("folders-late");
     let _directory = Folder::new(directory);
-    let Ok(Outcome::Offload(offload)) = request(&json!({})) else {
+    let Ok(Outcome::Offload(offload)) = request(&core, &json!({})) else {
         panic!("the listing held the Core lock");
     };
     let (deadline, _work, late) = offload.into_parts();
@@ -208,4 +223,101 @@ fn a_drive_and_a_path_with_a_backslash_are_not_names() {
     for name in ["C:", "a\\b", "..\\x"] {
         assert!(plain_name(name).is_err(), "{name}");
     }
+}
+
+#[test]
+fn at_a_root_the_roots_are_sent_where_the_machine_has_more_than_one() {
+    let home = home();
+    let root = home.ancestors().last().unwrap();
+    let sent = |path: &Path, roots: &[&str]| {
+        let machine = || Ok(roots.iter().map(PathBuf::from).collect());
+        let request = asked(Some(path), None);
+        list(&request, None, &Reads::default(), machine, 1)
+            .unwrap()
+            .roots
+    };
+    assert_eq!(
+        sent(root, &["C:", "D:"]),
+        Some(vec!["C:".to_owned(), "D:".to_owned()])
+    );
+    assert_eq!(sent(root, &["C:"]), None);
+    assert_eq!(sent(&home, &["C:", "D:"]), None, "not a root");
+}
+
+#[test]
+fn a_folder_still_being_read_is_not_read_again_however_it_is_written() {
+    let home = home();
+    let reads = Reads::default();
+    let root = home.ancestors().last().unwrap();
+    let mut others = vec![root.to_owned()];
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(root, home.join("to-the-root")).unwrap();
+        others.push(home.join("to-the-root"));
+    }
+    // The roots are asked for while the read of the root still runs.
+    let meanwhile = || {
+        for folder in &others {
+            let refused = read_beside(&reads, &asked(Some(folder), None), None).unwrap_err();
+            assert_eq!(errors::kind(&refused), ErrorKind::FolderUnanswered);
+        }
+        read_beside(&reads, &asked(Some(&home), None), None).unwrap();
+        no_roots()
+    };
+    list(&asked(Some(root), None), None, &reads, meanwhile, 1).unwrap();
+    read_beside(&reads, &asked(Some(root), None), None).unwrap();
+}
+
+#[test]
+fn a_folder_being_read_is_refused_before_the_system_is_asked_about_it() {
+    let home = home();
+    let reads = Reads::default();
+    let gone = home.join("gone");
+    let mut held = reads.start().unwrap();
+    held.of(&gone).unwrap();
+    let refused = read_beside(&reads, &asked(Some(&gone), None), None).unwrap_err();
+    assert_eq!(errors::kind(&refused), ErrorKind::FolderUnanswered);
+    drop(held);
+    let missing = read_beside(&reads, &asked(Some(&gone), None), None).unwrap_err();
+    assert_eq!(errors::kind(&missing), ErrorKind::NotFound);
+}
+
+#[test]
+fn a_read_that_fails_gives_its_place_back() {
+    let home = home();
+    let reads = Reads::default();
+    for _ in 0..=MOST_READS {
+        let file = asked(Some(&home.join("notes.txt")), None);
+        let refused = read_beside(&reads, &file, None).unwrap_err();
+        assert_eq!(errors::kind(&refused), ErrorKind::InvalidParams);
+    }
+    read_beside(&reads, &asked(Some(&home), None), None).unwrap();
+}
+
+#[test]
+fn no_more_reads_than_the_limit_run_at_once_for_all_who_ask() {
+    let (mut core, directory) = test_panes::core_with_workspace("folders-busy");
+    let _directory = Folder::new(directory);
+    let home = home();
+    let mut held: Vec<_> = (0..MOST_READS)
+        .map(|_| core.folder_reads.start().unwrap())
+        .collect();
+    let ask = |core: &mut Core| {
+        let request = json!({"path": &home.to_str().unwrap()});
+        request_outcome(core, &request)
+    };
+    let Err(refused) = ask(&mut core) else {
+        panic!("one read over the limit ran");
+    };
+    assert_eq!(errors::kind(&refused), ErrorKind::FolderUnanswered);
+    held.pop();
+    assert!(ask(&mut core).is_ok());
+}
+
+/// What `folder.list` answers for `params`, its work run here.
+fn request_outcome(core: &mut Core, params: &Value) -> Result<Outcome> {
+    let Outcome::Offload(offload) = request(core, params)? else {
+        panic!("the listing held the Core lock");
+    };
+    offload.run_inline(core)
 }

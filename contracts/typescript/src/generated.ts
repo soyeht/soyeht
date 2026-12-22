@@ -2787,6 +2787,7 @@ export interface FolderListParams {
 export interface FolderListResult {
   "path": string;
   "parent"?: string;
+  "roots"?: Array<string>;
   "folders": Array<string>;
   "truncated": boolean;
 }

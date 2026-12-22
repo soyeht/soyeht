@@ -118,14 +118,22 @@ pub(super) fn available_space(path: &Path) -> io::Result<u64> {
     Ok(available)
 }
 
-/// Drops the `\\?\` of a drive path; a network path (`\\?\UNC\...`) keeps its form.
+/// Writes an extended path (`\\?\C:\...`, `\\?\UNC\server\share\...`) as a person does.
 pub(super) fn readable(canonical: std::path::PathBuf) -> std::path::PathBuf {
-    match canonical.to_str() {
-        Some(text) if !text.starts_with(r"\\?\UNC\") => text
-            .strip_prefix(r"\\?\")
-            .map_or(canonical.clone(), std::path::PathBuf::from),
-        _ => canonical,
+    match canonical.to_str().and_then(super::without_extended_prefix) {
+        Some(plain) => plain.into(),
+        None => canonical,
     }
+}
+
+pub(super) fn roots() -> io::Result<Vec<std::path::PathBuf>> {
+    use windows_sys::Win32::Storage::FileSystem::GetLogicalDrives;
+    // SAFETY: the call takes nothing and returns a mask.
+    let mask = unsafe { GetLogicalDrives() };
+    if mask == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(super::drives(mask))
 }
 
 /// Whether another name leads to the file `file` is open on, by the count of names the file system

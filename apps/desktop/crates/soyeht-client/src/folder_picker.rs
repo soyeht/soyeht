@@ -2,13 +2,29 @@
 //! that machine's engine listed it (`folder.list`, section 6), and the row the keys are on. Every
 //! path here is the engine's, written as its system writes it: none is joined or cut here.
 
-use crate::{Command, Error, state::name_of};
+use crate::{Command, Error, Event, state::name_of};
 use soyeht_protocol::{
     ErrorKind, FolderListResult,
     client_policy::{
-        FOLDER_PICKER_FAILED, FOLDER_PICKER_GONE, FOLDER_PICKER_NO_ANSWER, FOLDER_PICKER_UNREADABLE,
+        FOLDER_PICKER_FAILED, FOLDER_PICKER_GONE, FOLDER_PICKER_NO_ANSWER,
+        FOLDER_PICKER_NO_ANSWER_MACOS, FOLDER_PICKER_UNREADABLE,
     },
 };
+
+/// A row of the list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Row<'a> {
+    /// Another root of the machine's file systems, offered at a root.
+    Root(&'a str),
+    /// A folder inside the one shown, by its name.
+    Folder(&'a str),
+}
+
+/// The roots the list offers: all that were sent but the one shown.
+fn other_roots(listing: &FolderListResult) -> impl Iterator<Item = &str> {
+    let roots = listing.roots.iter().flatten().map(String::as_str);
+    roots.filter(|root| *root != listing.path)
+}
 
 /// The picker of one machine's folders.
 #[derive(Debug)]
@@ -56,6 +72,21 @@ impl FolderPicker {
         self.row
     }
 
+    /// How many rows the list has: the other roots, then the folders.
+    pub fn rows(&self) -> usize {
+        self.listing.as_ref().map_or(0, |listing| {
+            other_roots(listing).count() + listing.folders.len()
+        })
+    }
+
+    pub fn at(&self, row: usize) -> Option<Row<'_>> {
+        let listing = self.listing.as_ref()?;
+        match row.checked_sub(other_roots(listing).count()) {
+            Some(folder) => listing.folders.get(folder).map(|name| Row::Folder(name)),
+            None => other_roots(listing).nth(row).map(Row::Root),
+        }
+    }
+
     /// The folder "Choose" takes: the one shown, unless another is on its way.
     pub fn folder(&self) -> Option<&str> {
         let listing = self.listing.as_ref()?;
@@ -67,12 +98,13 @@ impl FolderPicker {
         if self.loading() {
             return None;
         }
-        let listing = self.listing.as_ref()?;
-        let name = listing.folders.get(row)?.clone();
-        let path = listing.path.clone();
+        let (path, name) = match self.at(row)? {
+            Row::Root(root) => (root.to_owned(), None),
+            Row::Folder(name) => (self.listing.as_ref()?.path.clone(), Some(name.to_owned())),
+        };
         self.row = row;
         self.left = None;
-        Some(self.ask(ticket, Some(path), Some(name)))
+        Some(self.ask(ticket, Some(path), name))
     }
 
     /// Asks for the folder that holds the one shown. None at a root, and while one is on its way.
@@ -93,14 +125,8 @@ impl FolderPicker {
 
     /// Moves the highlight by `by` rows, and stays at the first and the last.
     pub fn step(&mut self, by: isize) {
-        let rows = self
-            .listing
-            .as_ref()
-            .map_or(0, |listing| listing.folders.len());
-        self.row = self
-            .row
-            .saturating_add_signed(by)
-            .min(rows.saturating_sub(1));
+        let last = self.rows().saturating_sub(1);
+        self.row = self.row.saturating_add_signed(by).min(last);
     }
 
     /// The answer to request `ticket`. False when the picker no longer waits for it.
@@ -110,9 +136,10 @@ impl FolderPicker {
         }
         self.awaited = None;
         let left = self.left.take();
-        self.row = left
-            .and_then(|left| listing.folders.iter().position(|name| *name == left))
-            .unwrap_or_default();
+        let folder = left.and_then(|left| listing.folders.iter().position(|name| *name == left));
+        // The first folder, where there is one, rather than a root offered above it.
+        let first = (!listing.folders.is_empty()).then(|| folder.unwrap_or_default());
+        self.row = first.map_or(0, |folder| other_roots(&listing).count() + folder);
         self.listing = Some(listing);
         true
     }
@@ -136,8 +163,21 @@ impl FolderPicker {
     }
 }
 
-/// What the picker says when a folder could not be listed because of `error`.
-pub fn why(error: &Error) -> &'static str {
+/// `event`, the failure of a command, in the words of the machine it is of: a listing that was
+/// late says of a Mac that it may be asking there.
+pub(crate) fn told_of(event: Event, error: &Error, on_a_mac: bool) -> Event {
+    match event {
+        Event::FolderListFailed { ticket, .. } => Event::FolderListFailed {
+            ticket,
+            why: why(error, on_a_mac),
+        },
+        other => other,
+    }
+}
+
+/// What the picker says when a folder could not be listed because of `error`, by an engine that
+/// runs on a Mac or not. Only a Mac can be waiting for an answer to a question on its own screen.
+pub fn why(error: &Error, on_a_mac: bool) -> &'static str {
     let kind = match error {
         Error::Remote(refusal) => Some(&refusal.data.kind),
         _ => None,
@@ -145,6 +185,7 @@ pub fn why(error: &Error) -> &'static str {
     match kind {
         Some(ErrorKind::NotFound) => FOLDER_PICKER_GONE,
         Some(ErrorKind::InvalidParams) => FOLDER_PICKER_UNREADABLE,
+        Some(ErrorKind::FolderUnanswered) if on_a_mac => FOLDER_PICKER_NO_ANSWER_MACOS,
         Some(ErrorKind::FolderUnanswered) => FOLDER_PICKER_NO_ANSWER,
         _ => FOLDER_PICKER_FAILED,
     }
@@ -154,7 +195,8 @@ pub fn why(error: &Error) -> &'static str {
 mod tests {
     use super::*;
     use crate::{
-        Event, Snapshot, State,
+        Snapshot, State,
+        commands::Lane,
         testing::{folders, refused},
     };
     use serde_json::json;
@@ -267,12 +309,12 @@ mod tests {
             panic!("not a folder.list");
         };
         assert_eq!((params.path, params.name), (text("/home"), text("ana")));
-        assert!(command.is_background());
+        assert_eq!(command.lane(), Lane::Listings);
         assert!(command.failure_is_shown_in_place(&Error::Disconnected));
         let failed = command.failure(&refused(ErrorKind::NotFound));
         assert!(
             matches!(failed, Some(Event::FolderListFailed { ticket: 7, why: w })
-            if w == "This folder is no longer there.")
+            if w == FOLDER_PICKER_GONE)
         );
         let answer = json!({"path": "/home/ana", "folders": ["web"], "truncated": true});
         let Ok(Some(Event::FolderListed { ticket: 7, listing })) =
@@ -304,10 +346,59 @@ mod tests {
             (ErrorKind::InvalidParams, FOLDER_PICKER_UNREADABLE),
             (ErrorKind::FolderUnanswered, FOLDER_PICKER_NO_ANSWER),
         ] {
-            assert_eq!(why(&refused(kind)), words);
+            assert_eq!(why(&refused(kind), false), words);
         }
         for error in [Error::Disconnected, refused(ErrorKind::InternalError)] {
-            assert_eq!(why(&error), FOLDER_PICKER_FAILED);
+            assert_eq!(why(&error, true), FOLDER_PICKER_FAILED);
         }
+    }
+
+    #[test]
+    fn only_a_mac_may_be_asking_on_its_own_screen() {
+        let late = refused(ErrorKind::FolderUnanswered);
+        let told = Command::ListFolder {
+            path: None,
+            name: None,
+            ticket: 3,
+        }
+        .failure(&late)
+        .unwrap();
+        for (mac, words) in [
+            (false, FOLDER_PICKER_NO_ANSWER),
+            (true, FOLDER_PICKER_NO_ANSWER_MACOS),
+        ] {
+            let said = told_of(told.clone(), &late, mac);
+            assert!(matches!(said, Event::FolderListFailed { ticket: 3, why } if why == words));
+        }
+    }
+
+    /// The root of one drive of a machine with three.
+    fn at_a_drive(folders_of_it: &[&str]) -> FolderPicker {
+        let (mut picker, _) = FolderPicker::open(1);
+        let mut shown = folders("D:\\", None, folders_of_it);
+        shown.roots = Some(["C:\\", "D:\\", "E:\\"].map(str::to_owned).to_vec());
+        assert!(picker.listed(1, shown));
+        picker
+    }
+
+    #[test]
+    fn at_a_root_the_other_roots_are_rows_above_the_folders() {
+        let mut picker = at_a_drive(&["work"]);
+        let rows: Vec<_> = (0..=picker.rows()).map(|row| picker.at(row)).collect();
+        assert_eq!(
+            rows,
+            [
+                Some(Row::Root("C:\\")),
+                Some(Row::Root("E:\\")),
+                Some(Row::Folder("work")),
+                None
+            ]
+        );
+        assert_eq!(picker.row(), 2, "the first folder is highlighted");
+        picker.step(1);
+        assert_eq!(picker.row(), 2);
+        assert_eq!(asked(picker.enter(1, 2)), (text("E:\\"), None));
+        let empty = at_a_drive(&[]);
+        assert_eq!((empty.rows(), empty.row()), (2, 0));
     }
 }

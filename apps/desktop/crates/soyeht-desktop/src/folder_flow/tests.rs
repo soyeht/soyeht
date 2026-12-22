@@ -14,6 +14,7 @@ fn listing(path: &str, parent: &str, folders: &[&str]) -> FolderListResult {
     FolderListResult {
         path: path.to_owned(),
         parent: Some(parent.to_owned()),
+        roots: None,
         folders: folders.iter().map(|name| (*name).to_owned()).collect(),
         truncated: false,
     }
@@ -214,6 +215,37 @@ fn the_picker_draws_that_it_reads_then_the_folders_or_that_there_are_none(cx: &m
             .debug_bounds("folder-picker-no-folder-keys")
             .is_some()
     );
+}
+
+/// The root of `drive` on a machine with two.
+fn drive(drive: &str) -> FolderListResult {
+    FolderListResult {
+        path: drive.to_owned(),
+        parent: None,
+        roots: Some(vec![r"C:\".to_owned(), r"D:\".to_owned()]),
+        folders: Vec::new(),
+        truncated: false,
+    }
+}
+
+#[gpui::test]
+fn at_the_root_of_a_drive_the_other_drive_is_a_row_to_go_to(cx: &mut TestAppContext) {
+    let (workbench, window) = picking(cx);
+    answer(window, &workbench, drive(r"C:\"));
+    assert!(window.debug_bounds("folder-row-0").is_some());
+    assert!(window.debug_bounds("folder-row-1").is_none());
+    assert!(window.debug_bounds("folder-picker-empty").is_none());
+    assert!(
+        window
+            .debug_bounds("folder-picker-no-folder-keys")
+            .is_none()
+    );
+
+    click(window, "folder-row-0");
+    answer(window, &workbench, drive(r"D:\"));
+    assert_eq!(shown(window, &workbench).as_deref(), Some(r"D:\"));
+    press(window, &workbench, "enter", drive(r"C:\"));
+    assert_eq!(shown(window, &workbench).as_deref(), Some(r"C:\"));
 }
 
 #[gpui::test]

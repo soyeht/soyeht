@@ -21,6 +21,7 @@ use crate::{
     device::Credential,
     editor,
     event::Event,
+    folder_picker,
     input_send::PaneInputs,
     keep_awake,
     machines::{self, Gate, Held},
@@ -112,6 +113,8 @@ struct Shared {
     /// It comes from the `system` the remote engine's own welcome names, so it is that engine's
     /// word: it chooses the words of a refusal and nothing else.
     signed_app_machine: AtomicBool,
+    /// The last welcome named a Mac: like the above, it only chooses words.
+    on_a_mac: AtomicBool,
     /// The folder of avatar packages these commands work in.
     packages: PackageFolder,
     /// The set of machines is removing this one: the connection's end is its doing, and nothing is
@@ -185,8 +188,10 @@ fn probe(rpc: &Rpc, shared: &Shared) {
 pub struct Engine {
     shared: Arc<Shared>,
     commands: mpsc::SyncSender<Command>,
-    /// Fetches wait in a queue of their own, served by a second worker.
+    /// Fetches wait in a queue of their own, served by a second worker, and folder listings in
+    /// another, served by a third ([`commands::Lane`]).
     fetches: mpsc::SyncSender<Command>,
+    listings: mpsc::SyncSender<Command>,
 }
 
 impl Engine {
@@ -285,6 +290,7 @@ impl Engine {
         let (events, inbox) = async_channel::bounded(EVENT_QUEUE);
         let (commands, queue) = mpsc::sync_channel(COMMAND_QUEUE);
         let (fetches, fetch_queue) = mpsc::sync_channel(COMMAND_QUEUE);
+        let (listings, listing_queue) = mpsc::sync_channel(COMMAND_QUEUE);
         let shared = Arc::new(Shared {
             host,
             gate,
@@ -297,8 +303,9 @@ impl Engine {
             std::thread::spawn(move || supervise(&target, client, &autostart, &events, &shared));
         }
         // One worker for what the person does, one for fetching: a transcript per pane, usage and
-        // the harness list queue up at every connection and must not delay a keystroke.
-        for queue in [queue, fetch_queue] {
+        // the harness list queue up at every connection and must not delay a keystroke. One for
+        // folder listings, which must not delay a fetch.
+        for queue in [queue, fetch_queue, listing_queue] {
             let (shared, events) = (Arc::clone(&shared), events.clone());
             std::thread::spawn(move || work(&queue, &events, &shared));
         }
@@ -307,6 +314,7 @@ impl Engine {
                 shared,
                 commands,
                 fetches,
+                listings,
             },
             inbox,
         )
@@ -320,10 +328,10 @@ impl Engine {
     /// Queues a command. It runs after the ones before it. Never blocks the interface: when the
     /// queue is full the command is refused and the caller tells the user.
     pub fn send(&self, command: Command) -> Result<()> {
-        let queue = if command.is_background() {
-            &self.fetches
-        } else {
-            &self.commands
+        let queue = match command.lane() {
+            commands::Lane::Commands => &self.commands,
+            commands::Lane::Fetches => &self.fetches,
+            commands::Lane::Listings => &self.listings,
         };
         Ok(queue.try_send(command)?)
     }
@@ -531,8 +539,10 @@ fn work(queue: &mpsc::Receiver<Command>, events: &EventSink, shared: &Arc<Shared
                     events.send_blocking(Event::OpenFailed { ticket }).is_ok()
                 });
                 // An editor command that failed leaves the replica waiting for its answer.
+                let mac = shared.on_a_mac.load(Ordering::Relaxed);
                 let told = command
                     .failure(&error)
+                    .map(|event| folder_picker::told_of(event, &error, mac))
                     .is_none_or(|event| events.send_blocking(event).is_ok());
                 // What only the signed app of the engine's own machine may do is said as that,
                 // wherever the command would have shown its failure.

@@ -6427,11 +6427,13 @@ public struct FolderListParams: Codable, Sendable {
 public struct FolderListResult: Codable, Sendable {
     public var `path`: String
     public var `parent`: String?
+    public var `roots`: [String]?
     public var `folders`: [String]
     public var `truncated`: Bool
-    public init(`path`: String, `parent`: String? = nil, `folders`: [String], `truncated`: Bool) {
+    public init(`path`: String, `parent`: String? = nil, `roots`: [String]? = nil, `folders`: [String], `truncated`: Bool) {
         self.`path` = `path`
         self.`parent` = `parent`
+        self.`roots` = `roots`
         self.`folders` = `folders`
         self.`truncated` = `truncated`
     }

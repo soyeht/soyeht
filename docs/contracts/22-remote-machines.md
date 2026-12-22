@@ -443,15 +443,30 @@ call it, and an agent's binding may not: whoever may call it may already open a 
 **A folder that is not read in time says so.** The engine reads it off the Core lock, beside the
 requests behind it, for at most `folderListTimeoutSec`, and then answers `folder_unanswered`. On a
 Mac the first read of a protected folder (Desktop, Documents, Downloads, a removable or network
-volume) waits while macOS asks on that Mac's own screen, and a slow disk or share can take as long.
-A client says that the machine did not answer and may be asking for permission on its screen, and
-lets the person ask again. It waits for this answer for that time and its margin before it gives the
-request up. A refusal at that question answers `invalid_params`, as any folder the account may not
-read.
+volume) waits while macOS asks on that Mac's own screen; on any system a slow disk or a share that
+is gone can take as long. A client says that the folder took too long to read, and of an engine
+whose `welcome` named a Mac that it may be asking for permission on its screen, and lets the person
+ask again. It waits for this answer for that time and its margin before it gives the request up. A
+refusal at that question answers `invalid_params`, as any folder the account may not read.
 
-**Known limit.** From the root of a drive of a Windows machine there is no way to another drive or
-to a network share yet: a root has no `parent`, and the list names only the folders inside one
-folder.
+The system cannot be told to stop such a read, so it goes on after its request was answered. The
+engine runs one read of a folder at a time and a small number of reads in all, and answers
+`folder_unanswered` at once to a request beyond that, however many clients ask. A folder that is
+slower than the time limit, not waiting on a question, therefore cannot be listed.
+
+**At a root, the other roots.** Where a machine has more than one root (the drives of a Windows
+machine, a mapped network drive among them), the answer for a root carries `roots`, every one of
+them as a `path` to ask for; a client offers those that are not the folder shown. It is absent
+everywhere else, and on macOS and Linux, where one root holds everything. The drives are those the
+engine's own session sees.
+
+**A network folder is written `\\server\share\...`.** `path` and `parent` never carry Windows'
+extended `\\?\` or `\\?\UNC\` form, so a mapped drive that leads to a share reads as the share, and
+that is what a `workspace.create` receives. A share's own root has no `parent`, so `roots` leads
+back to the drives. Windows' `cmd.exe` does not start in a network folder.
+
+**Known limit.** A network share that is no drive cannot be reached from the list: the picker has
+no field to write a path in.
 
 **A kind the engine does not know does not fail the pairing.** `pair.begin.deviceKind` is text, not
 the enum: the engine keeps a value it knows and keeps no kind for any other, so a later device with

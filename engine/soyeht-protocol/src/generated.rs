@@ -5208,6 +5208,8 @@ pub struct FolderListResult {
     pub path: String,
     #[serde(rename = "parent", skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
+    #[serde(rename = "roots", skip_serializing_if = "Option::is_none")]
+    pub roots: Option<Vec<String>>,
     #[serde(rename = "folders")]
     pub folders: Vec<String>,
     #[serde(rename = "truncated")]

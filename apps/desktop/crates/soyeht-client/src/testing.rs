@@ -74,6 +74,7 @@ pub fn folders(
     soyeht_protocol::FolderListResult {
         path: path.to_owned(),
         parent: parent.map(str::to_owned),
+        roots: None,
         folders: names.iter().map(|name| (*name).to_owned()).collect(),
         truncated: false,
     }

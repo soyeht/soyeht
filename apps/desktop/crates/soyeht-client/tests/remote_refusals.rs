@@ -245,6 +245,40 @@ fn the_local_engine_that_refuses_the_same_is_not_told_as_another_machines() {
     engine.stop();
 }
 
+#[test]
+fn a_listing_that_is_late_says_of_a_mac_that_it_may_be_asking_there() {
+    for (system, words) in [
+        ("macos", client_policy::FOLDER_PICKER_NO_ANSWER_MACOS),
+        ("linux", client_policy::FOLDER_PICKER_NO_ANSWER),
+    ] {
+        let name = format!("late-{system}");
+        let (engine, inbox, mut remote, ssh) = remote_on(&name, Some(system));
+        engine
+            .send(Command::ListFolder {
+                path: None,
+                name: None,
+                ticket: 4,
+            })
+            .unwrap();
+        let asked = remote.request();
+        assert_eq!(asked["method"], method::FOLDER_LIST, "{asked}");
+        remote.refuse(
+            &asked,
+            "folder_unanswered",
+            error_code(&ErrorKind::FolderUnanswered),
+            "The folder was not read in time",
+        );
+        let failed = wait_for(&inbox, |event| {
+            matches!(event, Event::FolderListFailed { .. })
+        });
+        assert!(
+            matches!(failed, Event::FolderListFailed { ticket: 4, why } if why == words),
+            "{system}"
+        );
+        finish(engine, remote, &ssh);
+    }
+}
+
 /// A folder for the packages of a test, with one package in it. Nothing here is the profile's.
 fn scratch_packages(name: &str) -> std::path::PathBuf {
     let root = std::env::temp_dir().join(format!("soyeht-packages-{name}-{}", std::process::id()));
