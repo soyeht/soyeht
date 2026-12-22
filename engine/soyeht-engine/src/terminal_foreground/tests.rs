@@ -223,7 +223,7 @@ fn a_terminal_that_runs_a_known_harness_is_recorded_with_its_version_and_cleared
         rig.harness_of(&pane),
         Some(TerminalHarness {
             id: "registry.claude-acp".into(),
-            name: "Claude Code".into(),
+            name: "Claude".into(),
             version: Some("2.1.325".into()),
         })
     );
@@ -239,7 +239,7 @@ fn a_terminal_that_runs_a_known_harness_is_recorded_with_its_version_and_cleared
             .terminal_harness
             .as_ref()
             .map(|harness| harness.name.as_str()),
-        Some("Claude Code")
+        Some("Claude")
     );
 
     // The person leaves the harness: the shell is in the foreground again.
@@ -397,7 +397,7 @@ fn agent_list_names_the_terminals_that_run_a_harness_and_leaves_the_others_out()
     expected.sort_unstable();
     assert_eq!(described, expected);
     let terminal = items.iter().find(|item| item["paneId"] == running).unwrap();
-    assert_eq!(terminal["harness"], "Cursor Agent");
+    assert_eq!(terminal["harness"], "Cursor");
     assert_eq!(terminal["name"], "busy");
     assert_eq!(rig.programs.asked(), 1);
 

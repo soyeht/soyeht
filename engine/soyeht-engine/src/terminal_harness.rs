@@ -1,5 +1,7 @@
 mod launch;
 
+pub(crate) use launch::GEMINI as GEMINI_HARNESS_ID;
+
 use crate::{
     agents::{naming, registry, state::Binding},
     core::Core,
@@ -17,11 +19,12 @@ const LAUNCH_TYPE: &str = "terminal_harness";
 /// The log event of a harness log that could not be removed when its pane closed.
 const LOG_REMOVE_FAILED: &str = "engine.harness_log_remove_failed";
 
-/// Whether a terminal pane can start `entry` now: there is a way to make it tell its session, and
-/// its own program is on this machine. `harness.list` says it (`startsInTerminal`), so a client
-/// offers no harness that `pane.create` would refuse. It reads the disk: call it off the Core lock.
+/// Whether a terminal pane started with `entry` would start bound now: there is a way to make it
+/// tell its session on this system, and its own program is on this machine. `harness.list` says it
+/// (`startsInTerminal`), so a client offers no harness that `pane.create` would refuse or that
+/// would run untold. It reads the disk: call it off the Core lock.
 pub(crate) fn can_start(entry: &registry::RegistryEntry) -> bool {
-    launch::knows(&entry.launch.id) && registry::terminal_program(entry).is_some()
+    launch::starts_bound(&entry.launch.id) && registry::terminal_program(entry).is_some()
 }
 
 /// Removes the logs in `directory` of harness processes no pane holds any more: a pane that closed

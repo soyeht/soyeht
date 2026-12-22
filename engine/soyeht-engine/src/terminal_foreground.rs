@@ -1,7 +1,7 @@
 //! Which harness a terminal pane runs (ADR 0165, slice 2).
 //!
 //! A terminal pane has a harness when the foreground program of its terminal is one the engine
-//! knows: Claude Code, Codex, OpenCode or Cursor Agent. The supervisor reports the programs
+//! knows (the table of [`harnesses`]). The supervisor reports the programs
 //! (`Foreground`), [`harnesses`] tells which is a harness, and the install path says its version
 //! (no program is ever run to ask). The result is `Pane.terminalHarness`, which `agent.list` also
 //! reads to list the pane.
@@ -124,6 +124,12 @@ impl Scan {
     }
 }
 
+/// Whether the scan can name a harness, for the tests of the table of what a pane can start.
+#[cfg(test)]
+pub(crate) fn knows(harness: &str) -> bool {
+    harnesses::KNOWN.iter().any(|known| known.id == harness)
+}
+
 /// The folders of the person's `PATH`, as the matcher compares them.
 fn person_path_folders() -> Vec<String> {
     std::env::split_paths(&crate::agents::environment::launch_path())
@@ -136,7 +142,7 @@ fn harness_of(programs: &[Program], on_path: &dyn Fn(&str) -> bool) -> Option<Te
     let matched = harnesses::pick(programs, on_path)?;
     Some(TerminalHarness {
         id: matched.known.id.into(),
-        name: matched.known.name.into(),
+        name: matched.known.name().into(),
         version: matched.version(),
     })
 }

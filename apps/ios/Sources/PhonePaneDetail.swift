@@ -55,7 +55,7 @@ private struct PhonePane: View {
           HStack {
             PhoneTerminalHarnessLabel(pane: pane)
             Text(pane.phrase)
-            if pane.generation > 1 { Text("· new shell") }
+            if let note = TerminalHarnessModel.restartNote(pane: pane) { Text(note) }
             Spacer()
           }.font(.caption).padding(12).foregroundStyle(PhonePalette.secondary)
           PhoneTerminal(

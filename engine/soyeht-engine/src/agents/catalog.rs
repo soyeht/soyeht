@@ -243,6 +243,7 @@ pub(crate) fn prepare_catalog(
         let mut resolve_ms = 0;
         let mut prepare_ms = 0;
         let mut installed_ms = 0;
+        let mut terminal_ms = 0;
         let entries = registry::listed_entries(&directory)?
             .into_iter()
             .map(|entry| {
@@ -259,7 +260,9 @@ pub(crate) fn prepare_catalog(
                 let installed_without_success = registry::locally_installed(&entry, false);
                 let installed_with_success = registry::locally_installed(&entry, true);
                 installed_ms += step.elapsed().as_millis();
+                let step = Instant::now();
                 let starts_in_terminal = crate::terminal_harness::can_start(&entry);
+                terminal_ms += step.elapsed().as_millis();
                 PreparedHarness {
                     entry,
                     resolved,
@@ -277,6 +280,7 @@ pub(crate) fn prepare_catalog(
             .field("resolveMs", resolve_ms)
             .field("prepareMs", prepare_ms)
             .field("installedMs", installed_ms)
+            .field("terminalMs", terminal_ms)
             .field("totalMs", started.elapsed().as_millis())
             .emit();
         return Ok(PreparedCatalog::Harness { entries, issue });

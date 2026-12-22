@@ -4440,7 +4440,7 @@
         },
         "startsInTerminal": {
           "type": "boolean",
-          "description": "True when a terminal pane can start this harness now (`pane.create` with `mode` terminal and `harness`, contract 28, section 3): the engine has a way to make it tell its session and finds the harness's own program. Absent from an engine that does not say, where a client offers no harness for a terminal."
+          "description": "True when a terminal pane started with this harness now would tell which session it is (`pane.create` with `mode` terminal and `harness`, contract 28, section 3): the engine has a way to make it on this system and finds the harness's own program. Absent from an engine that does not say, where a client offers no harness for a terminal."
         }
       },
       "required": [
