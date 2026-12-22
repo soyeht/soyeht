@@ -862,13 +862,24 @@ on three systems) are not built. In their place:
 Contract 29 (the contract this ADR's "Protocol changes" calls 19) holds the result of the later
 slices too. Kept: the message is stored first, one queue per recipient, at least once with `repeat`,
 honest states, a status call, the note to the sender at 60 seconds, the strip with its person's
-actions, the connect step with its one consent, and Claude's channel with no typing, with its
-receiving check. Changed: a body is at most one terminal input; one sender holds at most 10 of a
-recipient's 50 open messages; the guarded write is for a harness in a shell pane only; the watchdog
-is replaced by the needs-you count; there is no waiting count on tool results. Two statements above
-no longer hold: a name in a header carries no workspace (`name@workspace` was never built), and a
-message is not kept across a harness change or a restart of the pane (it is closed). Contract 29,
-section 17, lists the choices the owner has to confirm.
+actions. Section 4, "Connecting the harnesses", and "Claude's native channel" stand, with the
+mechanism of contract 29, sections 6 and 7:
+
+- the engine's answer to the turn-end call the hook already makes carries the message, so there is
+  no separate pull, acknowledgement or lease; nothing is handed when a prompt is sent; a continued
+  turn is given the next message too, and only the harness's own cap ends a chain;
+- Claude Code and Codex connect at launch; the other harnesses once a probe or a signed-in run has
+  shown their files;
+- the person's file is changed by splicing text into it and never serialised again, and uninstall
+  removes by record and by signature;
+- the hook's deadline inside a pane is 5 seconds.
+
+Changed besides: a body is at most one terminal input; one sender holds at most 10 of a recipient's
+50 open messages; there is no receiving check of the exact bytes; the guarded write is for a harness
+in a shell pane only; the watchdog is replaced by the needs-you count; there is no waiting count on
+tool results. Two statements above no longer hold: a name in a header carries no workspace
+(`name@workspace` was never built), and a message is not kept across a harness change or a restart
+of the pane (it is closed). Contract 29, section 17, lists the choices the owner has to confirm.
 
 ## Alternatives considered
 

@@ -88,7 +88,7 @@ provisional choice for the owner (section 17).
 
 **R8. Bound.** The inbox holds at most `terminalMessagesPending` (50) open messages for one
 recipient, of which one sender holds at most `terminalMessagesPerSender` (10). **Open** is
-`queued`, `typing`, `typed`, `handing` and `needs_you` (section 8). The next one is refused with
+`queued`, `typing`, `typed`, `handed` and `needs_you` (section 8). The next one is refused with
 `pane_busy` and the count. The engine's own notes (R24) count toward neither.
 
 **R9. Sending from a terminal harness.** A harness started from Soyeht's new-pane form gets the
@@ -96,7 +96,8 @@ Soyeht MCP server for that launch only, with no file of the person's edited, und
 name as in an agent pane: `--mcp-config` for Claude Code, and for Codex the `-c mcp_servers...`
 overrides with `env_vars` naming the pane binding, which its server environment would otherwise
 lack. The auto-mode environment entry of ADR 0165 goes into the same per-launch settings. A
-connected harness started by hand has the entry the connection wrote. The others send with
+connected harness started by hand has the entry the connection wrote (section 6). The others send
+with
 `soyeht message` from their shell tool, which holds the binding. That way is promised for a harness
 only once it is seen to work under the harness's **default** sandbox. Codex's default sandbox, and
 Claude Code's when the person turns it on, refuse the engine's socket to a command (contract 28,
@@ -116,9 +117,9 @@ paste.
 
 1. The pane runs that harness: Soyeht started it and the pane still runs that process, or it is a
    connected harness started by hand whose written hooks have spoken since it came to the front (an
-   engine restart forgets that they did). In both, the newest read of the pane's foreground program says that harness. Accepting and
-   typing a message read the foreground anew, off the lock, when the last read is older than a
-   second, and delivery does not need a connected app.
+   engine restart forgets that they did). In both, the newest read of the pane's foreground program
+   says that harness. Accepting and typing a message read the foreground anew, off the lock, when
+   the last read is older than a second, and delivery does not need a connected app.
 2. The harness is past the screens of its start and waits at its input prompt, and no question is
    held (contract 28, sections 5 and 7). Section 5 says what tells the engine so.
 3. `drafted` is false. When the harness table holds an empty-prompt shape that applies to the
@@ -135,9 +136,10 @@ checks again as R11 says, and only then writes the Enter, both in one input turn
 other input's bytes go between them. When the second check fails, no Enter is written: the text
 stays in the input line and the message is `needs_you`. A message is never typed unframed, the
 engine builds the bytes, and no write holds the Core lock (ADR 0079). In a shell pane (a harness
-started by hand) each of the two writes is made only if the supervisor finds, at the instant of the
-write, that harness still in front (the guarded input of ADR 0165), so that no paste or Enter
-reaches the shell; a supervisor without that guard types nothing into such a pane.
+started by hand) each of the two writes names the foreground process group it expects (on Windows,
+the process of the pane's job), and the supervisor writes it only if that still holds at the instant
+of the write, so that no paste or Enter reaches the shell; a supervisor without that guard types
+nothing into such a pane.
 
 **R13. `drafted`.**
 
@@ -191,111 +193,165 @@ this (contract 28, section 3).
 
 **R18. Held.** A harness the engine cannot type into safely, and that has no hand-over of section 7,
 still receives. That is one with no verified shape for its release where R11 or R17 asks one, one
-whose prompt was not seen to take a bracketed paste, and one **started by hand** with no written
-hooks that have spoken: not connected, or connected with no hooks. The message is accepted, stored and shown on the pane, and the
-person presses **Paste**, which writes the same bracketed paste with **no Enter**. Paste is refused
-while a question is held, or when the foreground, read anew, does not show a harness; in a shell
-pane it is written by the guarded write of R12 where the supervisor has it. The person may also press Paste or Dismiss on an open message of any terminal harness in the states R21
+whose prompt was not seen to take a bracketed paste, and one **started by hand** that is not
+connected (or whose written hooks have not spoken yet). The message is accepted, stored and shown on
+the pane, and the person presses **Paste**, which writes the same bracketed paste with **no Enter**.
+Paste is refused while a question is held, or when the foreground, read anew, does not show a
+harness; in a shell pane it is written by the guarded write of R12 where the supervisor has it. The
+person may also press Paste or Dismiss on an open message of any terminal harness in the states R21
 allows, and Dismiss all the messages of one sender at once. Only the person's own client and a
 paired device may do either (the phone shows no strip at launch), and a repeat of the same request
 pastes once.
 
-## 6. Connect once
+## 6. Connecting a harness
 
-This is the consent of ADR 0165 (decision 5 and slice 7). It is what makes a harness the person
-starts by hand bound, able to send and able to receive. A pane of the new-pane form keeps the
-per-launch way (R9) and needs no connection.
+This is the one consent the owner decided on (ADR 0165, decision 5 and slice 7). It is what lets a
+harness the person types in a terminal pane tell the engine its session, its turns and its
+questions through the same `soyeht __session-hook` command, and have the Soyeht message tools. A
+pane of the new-pane form keeps the per-launch way (R9) and needs no connection.
 
-**C1. One consent.** At install, or the first time Soyeht offers it, Soyeht looks for the installed
-harnesses and shows one screen: each harness found (name, version, where), the exact files its
-connection writes with the change to each, and one switch per harness. Nothing is written before
-the person agrees. The consent is asked **once per harness, not per launch**, and it covers the
-approval a harness asks for before it runs the server. A harness installed later is offered once.
-Preferences keeps the list, to connect or disconnect.
+**At launch Claude Code and Codex connect**, the two whose user-level formats are documented and
+run without a sign-in. Cursor Agent and Antigravity are offered once a signed-in run has shown their
+files and events. OpenCode is offered only if the probe of the user-level formats shows that a
+plugin file of Soyeht's can tell which pane it runs in.
 
-**C2. What is written.** For Claude Code and Codex, one MCP server entry for `soyeht-mcp` (absolute
-path, `--data-dir` for the profile, the server name of an agent pane; Codex's names `env_vars`) and
-the hooks that run `soyeht __session-hook` for the session, a question, a prompt sent and a turn's
-end, as a launch gives them; Claude Code also gets the auto-mode environment entry. Codex's hooks
-are written on macOS and Linux only, until its hook line is proven on Windows. Cursor Agent gets the
-MCP entry and its approval. **OpenCode gets no MCP entry**: its background service starts the
-server, which would speak for whichever pane started the service (the spike); it sends with
-`soyeht message`. Antigravity is not offered until its files are proven.
+**C1. One consent, once per harness.** The engine detects the harnesses installed on its computer
+and offers each one once, the first time it finds it and it was never offered; a setting remembers
+that it was. Never at a launch, and never again after "not now" except from Preferences. A harness
+installed later is offered once, the same way.
 
-| Harness | Files, under the person's home (`%USERPROFILE%` on Windows) |
-| --- | --- |
-| Claude Code | `~/.claude.json` (server), `~/.claude/settings.json` (hooks, auto-mode entry) |
-| Codex | `~/.codex/config.toml` (server), `~/.codex/hooks.json` (hooks), or those of `CODEX_HOME` |
-| Cursor Agent | `~/.cursor/mcp.json`, and the file its own approval command writes |
+**C2. Where and what it says.** On the Mac and on the app for Windows and Linux: a row of the
+first-run setup list ("Connect your harnesses"), and a "Harnesses" group of the settings with one
+row per harness, its state (connected, not connected, needs your look, not installed), a switch and
+"Show change". The surface is flat, in palette roles and shared tokens. The phone shows the state
+and never writes. For each harness the words are, with the real paths the engine found:
+"Connect NAME to Soyeht. Sessions of NAME that you start yourself in a Soyeht terminal then show on
+your phone, receive messages from your other agents and can send them. Soyeht adds hook entries and
+one MCP server to these files: PATHS. Nothing else in those files changes. Outside Soyeht the hooks
+do nothing. Disconnect here at any time; uninstalling Soyeht removes them." Codex gets one more
+line: it will ask the person once to review these hooks. "Show change" shows the exact text the
+engine will insert. Nothing is written before the person agrees, and the consent covers the
+approval a harness asks for before it runs the server.
 
-The screen shows the real paths, which are pinned per harness version before it is offered. A
-harness inside WSL is not connected.
+**C3. The files.** The paths are under the person's home (`%USERPROFILE%` on Windows), and the
+harness's own variable for its folder is honoured (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`). A harness
+inside WSL is not connected.
 
-**C3. How.** Each file is written atomically, keeping everything else in it, and a file that does
-not parse is not written. The engine records, per harness, each file and the exact entry it added.
-It never reads for change, edits or removes an entry, a file or an identifier of the older app
-(`scripts/legacy_guard.py` names them). A server name already taken by the person or by another
-profile is shown, and nothing is written over it.
+| Harness | What is written | Where |
+| --- | --- | --- |
+| Claude Code | one hook group for each of `SessionStart`, `UserPromptSubmit`, `PermissionRequest`, `PostToolUse`, `PostToolUseFailure`, `Stop` and `SessionEnd`, as a program and its arguments (no shell); the auto-mode entry of ADR 0165 | `settings.json` of `~/.claude` |
+| Claude Code | the server, added and removed by the program's own `claude mcp add --scope user` and `claude mcp remove`, so Soyeht never edits that file | `~/.claude.json` |
+| Codex | one handler for each of `SessionStart`, `UserPromptSubmit`, `PermissionRequest`, `PostToolUse`, `Stop` and `SessionEnd`, as one command line, with its Windows line | `hooks.json` of `~/.codex`, or the hook tables of `config.toml` when that file already uses them |
+| Codex | the server table, with `env_vars` naming the pane binding (whether the program's own `mcp add` can write it is decided by the probe of the user-level formats) | `config.toml` of `~/.codex` |
 
-**C4. Removal.** Disconnect removes what was recorded and nothing else; an entry the person edited
-is shown and asked about. `soyeht uninstall` disconnects every connected harness first, with no
-engine running, and **leaves nothing**: an edited entry that still runs a Soyeht program is removed
-too, a file that Soyeht created and holds nothing else is deleted, and a file it cannot rewrite
-makes the command fail and name it. `soyeht service uninstall` does not disconnect.
+The server runs `soyeht-mcp` by absolute path with `--data-dir` for the profile. Its name is the one
+of an agent pane, unless the probe of the user-level formats shows that a user-level entry of that
+name takes an agent pane's session away from the engine's own server. The hooks run the `soyeht`
+program by a stable absolute path with no version in it, so the line does not change between app
+versions and Codex does not ask for its review again. On Windows each line is quoted for the shell
+its harness runs it in and proven on a Windows VM; until then Codex gets no hooks there.
 
-**C5. Quiet outside Soyeht.** A written hook runs the `soyeht` program, which exits 0 and prints
-nothing when the environment holds no pane binding, when no engine answers within 1.5 s, and when
-the program is gone (the written command survives that). Outside a terminal pane the server gives
-no tools. So in an agent pane or a plain terminal nothing changes. A pane of the new-pane form in a
-connected harness is told twice; a repeated fact changes nothing, and a message is taken once.
+**C4. One source of hooks.** For a connected harness the launcher of the new-pane form passes no
+hooks of its own, only the session id, so no hook can run twice.
 
-**C6. A connected harness started by hand** in a terminal pane is bound by the pane binding and its
-session hook. Claude Code and Codex then send and receive: typed under the gate (R11, R12) and, for
-Claude Code, handed over at a turn's end (section 7); before their hooks spoke they are held. Cursor
-Agent sends and is held. OpenCode sends with `soyeht message` and is held.
+**C5. The splice rule.** The person's file is never serialised again. A parser that gives the byte
+ranges of values finds the place (the end of the event's array, of the hooks object or of the root
+object) and the entry is inserted there, in the file's own indentation and line ending; every other
+byte stays as it was. A file that does not parse, or whose hooks value has another shape, is left
+untouched and the screen says which file and line. A server name already taken by the person or by
+another profile is shown, and nothing is written over it.
 
-**C7. Wire and clients.** Two methods of the harness family: **list the connections**, answering
-`{harness, name, version?, connectable, connected, edited, files: [{path, change}]}` for each, and
-**set one**, `{harness, connected, idempotencyKey}`, answering that item. The person's own client
-sets; a paired device only reads; anything else is `forbidden_role`. The command line has
-`soyeht harness connect`, `disconnect` and `status`. The consent screen is on the Mac and on the app
-for Windows and Linux, and that it was offered is a setting. Consent is not a security boundary: a
-program of the same user can write these files itself. It is there so that nothing is written
-behind the person's back, and so that they see and can undo what is.
+**C6. The write.** The engine reads, builds the new bytes and writes them atomically in the same
+folder, keeping the file's mode. Just before the rename it reads the file again, and when the bytes
+changed it starts over (three tries). A file that is a symbolic link is written at its target and
+the link stays. A file that did not exist is created with only the entry, and recorded as created.
+No file IO and no command runs under the Core lock.
 
-## 7. Delivery at a turn's end with no typing
+**C7. The record.** One owner-only file of the data directory holds, per harness, the files, the
+exact text inserted, the containers that had to be created, the harness's version and the time of
+consent. The engine reads it, and so does `soyeht uninstall` with the engine stopped. No step reads
+for change, edits or removes an entry, a file or an identifier of the older app
+(`scripts/legacy_guard.py` names them).
 
-This is Claude Code's channel of ADR 0165 (decision 3 and slice 6), for a Claude Code given the
-hooks, by a launch or by the connection. It does not touch the input line, so a message arrives
-while the person holds a draft.
+**C8. Disconnect** removes exactly the recorded handlers by splice, then a container Soyeht created
+that is now empty, then a file Soyeht created that now holds nothing, and removes the server by the
+way it was added. A handler the person edited is shown and asked about, never silently removed.
 
-**T1.** When a turn ends, the hook takes the oldest queued message of its pane and gives it to the
-harness as the reason to continue. It takes before it tells the end, so the engine does not type at
-an end the hand-over uses. When the person sends a prompt, the hook gives the message as added
-context. The text is the header and body of R6. Nothing is typed.
+**C9. Uninstall leaves nothing.** `soyeht uninstall` disconnects every harness before it deletes the
+data directory, with no engine running. Besides the record it removes **by signature**: any handler
+whose command is this profile's `soyeht` program with `__session-hook`, and the server entry that
+runs this profile's `soyeht-mcp`, so a lost record still leaves nothing. A file it cannot parse is
+reported by path and left. Every packaged removal (the Linux package's removal script, the Windows
+uninstaller, the Mac instructions) runs it. An app removed without it leaves entries that point at
+nothing: the hook line then ends quietly (how, for each harness, is decided by the probe of the
+user-level formats), and the next install repairs or removes them. `soyeht service uninstall` does
+not disconnect.
 
-**T2.** Two calls of the pane's own binding, and of no other connection. **Take**:
-`{at, continuation}`, where `at` is a turn's end or a prompt sent, answering `{messageId, text}`
-or nothing. It takes one message, only when none of the pane is in flight, and makes it `handing`
-with a lease of `terminalLeaseSec` (10). **Acknowledge**: `{messageId}`, answering
-`{messageId, state}`; the message is `delivered`. No acknowledgement in the lease is `needs_you`. A
-message taken one way is never also typed.
+**C10. Repair.** The engine compares the files with the record, off the Core lock, when it starts,
+when a terminal's foreground first shows that harness and when a client asks for the list. Entries
+missing **and** an installed version that differs from the recorded one: the harness's update
+rewrote the file, and the entries are written again with no new prompt. Entries missing with the
+same version: the person removed them, so the harness is "not connected" and nothing is rewritten.
+Entries changed: "needs your look".
 
-**T3.** A turn that is itself the continuation of a turn this hook continued (`stop_hook_active`)
-takes nothing, so a message never starts a chain of its own.
+**C11. Quiet outside Soyeht.** The first thing the hook command does is read the pane binding. With
+none it exits 0 at once: no output, no log, no socket and no read of its input. So in a plain
+terminal or an agent pane it changes nothing, and the server there gives no tools. Inside a pane it
+keeps its deadline of 5 seconds and ends quietly when no engine answers.
 
-**T4.** After a message is handed over at a turn's end, the harness does not count as waiting until
-an end told as that continuation, or an end after a later prompt.
+**C12. A connected harness started by hand** in a terminal pane sends at once. It receives, typed
+under the gate or handed over at a turn's end, once a hook of the pane's current process has told
+its session and the foreground says that harness; from then on the engine also takes its question
+hooks as for one it started. Its session-end hook tells the engine when it leaves. A shell is behind
+it, so the foreground is read anew before the paste and before the Enter, and the supervisor writes
+them only with the guard of R12, a feature of its welcome (ADR 0122).
 
-**T5. Receiving check.** Before a paste into such a harness the engine records the digest of the
-exact bytes with the attempt. The prompt hook compares: a prompt whose first line is the header of
-the message just typed and whose text is not the message is blocked before the model sees it and
-reported. A blocked prompt is no evidence under R22: the message is not delivered, and is typed
-again within the same attempts. A prompt that does not begin with that header is never blocked:
-it may hold the person's own words.
+**C13. Wire and clients.** Two methods of the harness family: **list the connections**, answering
+`{harness, name, version?, connectable, state, files: [{path, change}]}` for each, and **set one**,
+`{harness, connected, idempotencyKey}`, answering that item. The person's own client sets; a paired
+device only reads; anything else is `forbidden_role`. The command line has
+`soyeht harness connect`, `disconnect` and `status`. Consent is not a security boundary: a program
+of the same user can write these files itself. It is there so that nothing is written behind the
+person's back, and so that they see and can undo what is.
 
-**T6.** The hook obeys C5. These behaviours are the harness's own, seen for a version, and the end
-to end test pins them.
+## 7. A turn's end with no typing
+
+For Claude Code given the hooks, by a launch or by the connection; for Codex if the probe of the
+turn-end hand-back confirms that it acts on the same answer. The other harnesses follow their own
+probes. It does not touch the input line, so a message arrives while the person holds a draft.
+
+**T1. The hand-over.** The hook that says a turn ended already calls `pane.view.ask`. The answer to
+that call gets one optional member: the oldest `queued` message of the pane, as the header and body
+of R6. The engine gives it only when the caller's binding is the pane's current process, no question
+is held, the message is the head of the queue (R20) and its text fits what the harness documents for
+hook text (for Claude Code at most 10,000 characters, until the probe of the turn-end hand-back
+shows that the form used takes more; a longer one waits to be typed). **`drafted` and "waits at its
+prompt" are not asked**: nothing is typed. The message becomes `handed` in the same commit as the
+answer, so it is recorded before it leaves (ADR 0117). The command prints the harness's documented
+answer, which keeps the turn going with that text, and exits 0. Which of the documented forms is
+printed is decided by the same probe.
+
+**T2. Confirmation.** No prompt hook fires for a continued turn. The evidence is the next hook of
+that process that can only follow one (a tool hook, or a turn's end that says the turn was already
+continued), or the record showing the text. Then the message is `delivered`.
+
+**T3. No sign.** With none `terminalConfirmMs` (8000) after the answer, the message returns to
+`queued` with one attempt used and `· repeat` in its header, and goes by whichever way is next
+allowed, handed or typed, within `terminalMessageAttempts`. A sign that comes later still makes it
+`delivered`, and it is not sent again; a turn's end applies its evidence before it takes a message.
+
+**T4. No round counting.** One message is handed per turn's end, the queue is finite, and what
+enters it is bounded by the rate of R5. The engine counts no rounds and does not refuse a message
+because the turn was already a continuation. The only cap is the harness's own, and a message it
+cuts off is sent at the next chance (T3).
+
+**T5. After a hand-over** the harness does not count as waiting until a turn's end told after it,
+or the screen witness says so (R16).
+
+**T6.** The command obeys C11. These behaviours are the harness's own, seen for a version, and the
+end to end test pins them. Whether the model acts on a message that arrives as hook text, and
+whether Claude Code's auto mode lets the reply through, is decided by a signed-in run; the auto-mode
+entry describes the header arriving both as a prompt and as hook text.
 
 ## 8. The inbox
 
@@ -307,7 +363,7 @@ touched.
 **R20. Order.** One queue per recipient, in the order the engine accepted the messages under the
 Core lock, whoever sent them. One message is in flight per recipient, and the next is typed when
 the harness waits again, so two senders take turns by arrival, one per turn of the recipient. The
-engine does not poll: it tries at a turn-end hook, a prompt hook, a take or a bind, and for the
+engine does not poll: it tries at a turn-end hook, a prompt hook or a bind, and for the
 screen witness on the existing tick, at most one look a tick, while a message waits.
 
 **R21. States.**
@@ -317,8 +373,8 @@ screen witness on the existing tick, at most one look a tick, while a message wa
 | `queued` | Stored, not typed. A held message stays here. |
 | `typing` | The attempt is recorded with its input's intent, in one commit (ADR 0117), and is being written. |
 | `typed` | The Enter was written. |
-| `handing` | A hook took it and has not acknowledged it (section 7). |
-| `delivered` | The harness's prompt hook reported this message's header as its first line, its record holds a `user_message` that begins with it, or the hook that took it acknowledged it. |
+| `handed` | The engine gave it to a turn-end hook and has no sign yet that the turn went on (section 7). |
+| `delivered` | The harness's prompt hook reported this message's header as its first line, its record holds a `user_message` that begins with it, or a hand-over was confirmed (T2). |
 | `unconfirmed` | The Enter was written and this harness has nothing that can confirm. |
 | `needs_you` | The engine will not type it again: the Enter was withheld or its outcome is not known (so the text may be in the input line), only part of the paste went in, or the attempts ran out. |
 | `pasted` | The person pressed Paste. |
@@ -328,15 +384,16 @@ screen witness on the existing tick, at most one look a tick, while a message wa
 
 `needs_you` here is a state of a message; contract 24 has a row state of the same name.
 
-- `queued` → `typing` (the gate holds), `handing`, `pasted`, `needs_you` (a Paste that went in
-  part), `dismissed`, `expired`, `closed`.
+- `queued` → `typing` (the gate holds), `handed`, `pasted`, `needs_you` (a Paste that went in
+  part), `delivered` (a late sign of an earlier attempt), `dismissed`, `expired`, `closed`.
 - `typing` → `queued` (the terminal took nothing), `typed`, `needs_you` (part pasted, Enter
   withheld, outcome unknown, engine restart), `closed`.
 - `typed` → `delivered`; → `unconfirmed` at `terminalConfirmMs` (8000) where neither a hook nor a
   record can confirm; → `typing` again (R22); → `needs_you` when the attempts ran out, or when it
   is neither confirmed nor typed again `terminalTypedHoldSec` (60) after its Enter (reason: it may
   be in the input line); → `closed`.
-- `handing` → `delivered`, `needs_you` (the lease ran out), `closed`.
+- `handed` → `delivered`; → `queued` when no sign came (T3); → `needs_you` when the attempts ran
+  out; → `closed`.
 - `needs_you` → `delivered` (the header is reported later), `pasted`, `dismissed`, `expired`,
   `closed`.
 - `pasted` → `delivered`, `dismissed`, `expired`, `closed`.
@@ -344,7 +401,9 @@ screen witness on the existing tick, at most one look a tick, while a message wa
   header still makes `unconfirmed` and `expired` `delivered` while the row is kept.
 - Paste is taken in `queued` and `needs_you`; Dismiss in `queued`, `needs_you` and `pasted`;
   elsewhere `stale_reference`.
-- Only `typing`, `typed` and `handing` hold the queue.
+- Only `typing`, `typed` and `handed` hold the queue. A `handed` message resolves within
+  `terminalConfirmMs`, so expiry is applied to it only once it is `queued` again, and it sends no
+  note.
 
 An attempt of which the terminal took nothing, and one refused because the harness is busy, leave
 the message `queued`. In a shell, the harness's exit does not end the pane's process: its messages
@@ -356,7 +415,7 @@ it resolves.
 the prompt the hook saw, when it is a header (begins with `[`, bounded in length), or the start of a
 `user_message` of the record. An id never confirms another message. A message whose header appears
 anywhere in a later prompt or `user_message` is not typed again; only a first-line match makes it
-`delivered`. The one exception is a prompt that T5 blocked. A `typed` message with no confirmation after `terminalConfirmMs` (8000) is typed again
+`delivered`. A `typed` message with no confirmation after `terminalConfirmMs` (8000) is typed again
 when the gate holds again and the record, where there is one, read anew off the lock for this
 retry, does not hold it, with `· repeat` in the header
 (`[sender → recipient · m:ID · repeat]`), at most `terminalMessageAttempts` (3) in all. A hook can
@@ -365,8 +424,7 @@ silent loss.
 
 **Engine restart.** Rows survive. `queued` stays queued and waits for a hook or the screen witness.
 `typing` with no recorded outcome becomes `needs_you`: it is never typed again by itself. `typed`
-keeps its attempts and follows the same transitions, and `handing` becomes `needs_you` when its
-lease has run out.
+and `handed` keep their attempts and follow the same transitions.
 
 ## 9. The wire
 
@@ -421,11 +479,11 @@ and no note is written about a note.
 
 **R25.** A strip on the recipient pane, only while a message waits, needs the person, or was pasted
 and nothing has confirmed it: the sender, the preview, the reason, **Paste** and **Dismiss** where
-R21 takes them, and Dismiss all from that sender when it has several. On a `needs_you` it says that the text may already be in the input line. It is flat, in
-palette roles and shared tokens, and follows the snapshot and event of W3, so a client that
-connects again shows it. A pane with a held or `needs_you` message counts in the needs-you list and
-badge of contract 24. A delivered message is simply in the terminal (and a `user_message` in the
-rendered view).
+R21 takes them, and Dismiss all from that sender when it has several. On a `needs_you` that came
+from typing it says that the text may already be in the input line. It is flat, in palette roles and
+shared tokens, and follows the snapshot and event of W3, so a client that connects again shows it. A
+pane with a held or `needs_you` message counts in the needs-you list and badge of contract 24. A
+delivered message is simply in the terminal (and a `user_message` in the rendered view).
 
 **R26.** At launch the strip is on the Mac and on the app for Windows and Linux. The phone and the
 iPad show delivered messages in the conversation and nothing for waiting ones (a provisional choice
@@ -438,11 +496,11 @@ program; until then it is held.
 
 | Harness | Turn hooks | Prompt hook | How "waits" is known | Receives | Confirmed by | Sends | Verified by |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Claude Code | launch or connection, all three systems | yes | hooks, ready start, and the witness | typed, and handed over at a turn's end | the hand-over's acknowledgement, the prompt hook or the record | MCP server | a test VM with a stand-in model, all three systems |
-| Codex | launch or connection, macOS and Linux, after the person trusts them once | yes, where hooks run | hooks and the witness; before a hook spoke, R17 | typed on macOS and Linux; **held on Windows** until the hook line is proven there | the prompt hook or the record | MCP server | a test VM with a stand-in model, macOS and Linux |
-| OpenCode | none | no | record and witness | typed once its prompt shape is captured and its paste fact entered; held when started by hand | the record | `soyeht message` from its shell tool | a test VM in a scratch home |
-| Cursor Agent | a launch could give them (read, never run) | not proven | not proven | held until captured | nothing proven | MCP server of the connection, not proven; else the reply line | a signed-in session on a test VM |
-| Antigravity | none | no | record and witness; no interactive session seen | held until captured | the record, not proven | the reply line, under its default sandbox if seen | a signed-in session on a test VM |
+| Claude Code | launch or connection, all three systems | yes | hooks, ready start, and the witness | typed, and handed over at a turn's end | a sign of the continued turn, the prompt hook or the record | MCP server | a test VM with a stand-in model, all three systems |
+| Codex | launch or connection, macOS and Linux, after the person trusts them once | yes, where hooks run | hooks and the witness; before a hook spoke, R17 | typed on macOS and Linux, and handed over if the hand-back probe confirms it; **held on Windows** until the hook line is proven there | the prompt hook or the record | MCP server | a test VM with a stand-in model, macOS and Linux |
+| OpenCode | none | no | record and witness | typed once its prompt shape is captured and its paste fact entered; held when started by hand, unless the formats probe allows its connection | the record | `soyeht message` from its shell tool | a test VM in a scratch home |
+| Cursor Agent | a launch could give them (read, never run) | not proven | not proven | held until captured; connection after a signed-in run | nothing proven | MCP server of the connection, not proven; else the reply line | a signed-in session on a test VM |
+| Antigravity | none | no | record and witness; no interactive session seen | held until captured; connection after a signed-in run | the record, not proven | the reply line, under its default sandbox if seen | a signed-in session on a test VM |
 
 On Windows the harnesses whose hook is one command line get none, so they have neither turn hooks
 nor, for those bound by a hook, a record to read: the screen witness alone types nothing for them
@@ -453,8 +511,8 @@ section 6, Windows 11 24H2), but non-ASCII characters pasted into the one harnes
 arrived as other characters, the header's `→` and `·` among what that concerns. So automatic
 delivery **by typing** on Windows is held until the header is seen to arrive there as it was
 written. Until then a message there is `held` with the reason `unverified`, except for a Claude Code
-with its hooks, which is `waiting` with the reason `turn_end` and takes it by the hand-over, so an
-idle one receives only when the person next sends it a prompt. An older Windows console host is not
+with its hooks and a message the hand-over can carry, which is `waiting` with the reason `turn_end`,
+so an idle one receives it only at the end of its next turn. An older Windows console host is not
 measured.
 
 ## 13. Security
@@ -479,8 +537,8 @@ These stay open, and the gate does not claim more:
   the prompt, are typed into;
 - for a release with no shape: a prompt held back by the harness while the person ended a later
   line with Enter that did not submit (a line continuation, a menu choice) is counted as sent;
-- any program of a pane holds its binding, so it can take and acknowledge that pane's messages
-  (contract 08, the same limit as for sending);
+- any program of a pane holds its binding, so it can make the turn-end call and be given that
+  pane's next message (contract 08, the same limit as for sending);
 - in a pane whose harness Soyeht started, the foreground program is read, not guarded at the
   instant of the write.
 
@@ -520,7 +578,8 @@ when no server is connected; two ids never collide.
 A7. A swallowed Enter ends retried with `repeat` or `needs_you`, never more than three attempts; a
 duplicate id never confirms another message; confirmation by hook and by record each work; a
 partial paste, an unconfirmable harness and a harness that exits in a shell give their states; no
-message is typed into a shell.
+message is typed into a shell, also when a hand-typed harness exits between the paste and the
+Enter.
 
 A8. An engine restart in each state gives the state section 8 names; the row answers status and
 resolves a reply after a final state; a message is stored before the answer (the engine killed just
@@ -541,16 +600,18 @@ A12. Sending works per harness from a new-pane form pane and from a connected ha
 and the shell-tool way under the harness's default sandbox; a launch changes no file of the
 person's.
 
-A13. Connect: nothing is written before consent; the files written are the ones shown; a file that
-does not parse and a taken name are left alone; the older app's entries are untouched; Disconnect
-and `soyeht uninstall` leave each file as before the connection, an edited entry included; the
-written hooks are quiet outside a pane and with the program removed; an agent pane of a connected
-harness shows one server and no hook message.
+A13. Connect: nothing is written before consent; the bytes written are the ones shown and every
+other byte is as it was; a file that does not parse, another shape and a taken name are left alone;
+a change between read and rename starts over; a link is written at its target; the older app's
+entries are untouched; Disconnect restores the bytes; `soyeht uninstall` does the same with the
+engine stopped, also with the record deleted first; the repair rule in its three cases; outside a
+pane the hook command creates no file and opens no socket; a connected harness started from the
+form runs each hook once; an agent, a binding and a paired device cannot connect.
 
-A14. Turn's end: a message arrives with a draft in the line, which is unchanged; one per turn; a
-continued turn takes nothing; nothing is typed while the continuation runs; a lease with no
-acknowledgement is `needs_you`; a prompt that differs from the message typed is blocked and one
-that does not begin with its header never is.
+A14. Turn's end: with a draft in the line a message is handed and nothing is written to the
+terminal; only the head of the queue, none while a question is held, a text over the size waits to
+be typed; a hand-back the harness ignores is delivered later with `repeat`; a late sign confirms and
+nothing is sent twice; a restart in `handed`; messages keep being handed in continued turns.
 
 A15. End to end with real programs, on macOS, a Linux VM and a Windows VM, per the table of section
 12. A harness that needs a sign-in is named and fails the run that claims it; it is never skipped.
@@ -567,7 +628,8 @@ Each is amended in the same pull request as the code that makes it true:
 | Contract 17 | a terminal harness is no longer only listed | makes a terminal pane a recipient |
 | Contract 24 | a terminal pane with a held or `needs_you` message is listed and counted | adds the open messages to the wire |
 | Contract 28, section 5 | points to R11 to R13 for an agent's message; a turn may go on by a hand-over | builds the gate, and builds the hand-over |
-| Contract 13 and ADR 0118 | uninstall disconnects the harnesses | builds the connection |
+| Contract 13 and ADR 0118 | uninstall disconnects the harnesses | adds the uninstall step |
+| ADR 0122 (the supervisor's welcome) | the guarded write is a feature | adds the guard |
 
 ## 17. Provisional choices, and what changes from ADR 0165
 
@@ -576,9 +638,11 @@ For the owner to confirm:
 - A message is capped at **one terminal input** (about 16 KiB) at launch; ADR 0165 had 60000 bytes.
 - The waiting-message strip is on the **Mac and the app for Windows and Linux** at launch, not on
   the phone.
-- **Connect once** (section 6) and **delivery at a turn's end with no typing** (section 7) are at
+- **Connecting a harness** (section 6) and **a turn's end with no typing** (section 7) are at
   launch, as he decided on 2026-11-14. He may move these two after launch; a harness started by
   hand would then be held with Paste.
+- At launch the connection covers Claude Code and Codex; Cursor Agent, Antigravity and OpenCode
+  follow their probes.
 - Cursor Agent and Antigravity ship **held** if no signed-in session is available to capture them.
 
 Changed from ADR 0165 besides:
@@ -586,7 +650,12 @@ Changed from ADR 0165 besides:
 - One sender holds at most 10 of the 50 open messages of a recipient, and a name in a header carries
   no workspace.
 - The screen alone no longer decides: hooks, or the record with the screen. So a harness started by
-  hand with no hooks (all but Claude Code and Codex) is held with Paste.
+  hand and not connected is held with Paste.
+- A turn's end hands the message in the answer to the call the hook already makes: there is no pull,
+  acknowledgement or lease, nothing is handed when a prompt is sent, and a continued turn is not
+  refused a message.
+- There is no check of the exact bytes that blocks a clipped paste: the header is the evidence.
+- The hook's deadline inside a pane is 5 seconds, not 1.5.
 - Codex's hooks are written by the connection at launch (ADR 0165 had them after), OpenCode gets no
   MCP entry, and Antigravity is new.
 - No terminal model, profiles of 1000 screens or echo check. The guarded write stays for shell
@@ -600,4 +669,5 @@ Changed from ADR 0165 besides:
 ## 18. After launch
 
 Bodies up to `agentMessageBytes`, the strip on the phone and the iPad, several waiting messages in
-one paste, and a channel with no typing for harnesses other than Claude Code.
+one paste, the connection of the harnesses whose probes had not passed, and a turn's end with no
+typing for them.
