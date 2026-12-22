@@ -31,7 +31,6 @@ pub(super) fn move_sheet(
     palette: &'static Palette,
 ) -> Option<AnyElement> {
     let ui = wb.moving.as_ref().filter(|ui| ui.shown)?;
-    let (width, height) = super::trust_prompt::sheet_extent((wb.window.width, wb.window.height));
     let card = &ui.sheet;
     let close = close_button("move-close", palette);
     // The X is dimmed and does nothing while the sheet refuses it: a pause the person could not
@@ -50,16 +49,15 @@ pub(super) fn move_sheet(
         Stage::Moving { .. } => moving_page(card, cx, palette),
         Stage::Ended(ended) => ended_page(ended, card, palette, cx),
     };
-    let panel = sheet::panel(palette, "move-sheet", (width, height))
-        .child(sheet::header(palette, MOVE_TITLE, subtitle, close))
-        .children(body);
-    Some(
-        sheet::centered_layer(palette)
-            .id("move-sheet-overlay")
-            .occlude()
-            .child(panel)
-            .into_any_element(),
-    )
+    Some(sheet::over_window(
+        wb,
+        "move-sheet-overlay",
+        |palette, extent| {
+            sheet::panel(palette, "move-sheet", extent)
+                .child(sheet::header(palette, MOVE_TITLE, subtitle, close))
+                .children(body)
+        },
+    ))
 }
 
 /// The first page: where to, what goes, and "Move".

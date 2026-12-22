@@ -177,7 +177,7 @@ impl Render for Workbench {
                 self.prefs_open()
                     .then(|| self.preferences_overlay(palette, window.viewport_size(), cx)),
             )
-            .children(folder_picker::sheet(self, cx, palette))
+            .children(folder_picker::sheet(self, cx))
             .children(self.trust_prompt_sheet(cx, palette))
             .children(move_sheet::move_sheet(self, cx, palette))
             .children(pairing::pairing_sheet(self, cx, palette))

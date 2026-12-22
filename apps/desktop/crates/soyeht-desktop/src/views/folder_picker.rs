@@ -7,7 +7,6 @@ use super::{
     menus::{label_cell, row_chevron, row_frame},
     prelude::*,
     sheet::{self, role_button},
-    trust_prompt::sheet_extent,
     ui::{caption, grow, pressable},
 };
 use crate::folder_flow::{self, FolderChoice};
@@ -22,13 +21,19 @@ use soyeht_protocol::client_policy::{
 };
 
 /// The sheet while the picker is open, drawn over the whole window.
-pub(super) fn sheet(
+pub(super) fn sheet(workbench: &Workbench, cx: &mut Context<Workbench>) -> Option<AnyElement> {
+    let choice = workbench.folder_choice.as_ref()?;
+    let card = |palette, extent| card(workbench, choice, extent, cx, palette);
+    Some(sheet::over_window(workbench, "folder-picker-overlay", card))
+}
+
+fn card(
     workbench: &Workbench,
+    choice: &FolderChoice,
+    extent: (f32, f32),
     cx: &mut Context<Workbench>,
     palette: &'static Palette,
-) -> Option<AnyElement> {
-    let choice = workbench.folder_choice.as_ref()?;
-    let extent = sheet_extent((workbench.window.width, workbench.window.height));
+) -> gpui::Stateful<Div> {
     let close = close_button("folder-picker-close", palette)
         .debug_selector(|| "folder-picker-close".to_owned())
         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| folder_flow::close(this, cx)));
@@ -39,20 +44,13 @@ pub(super) fn sheet(
         .h(px(desktop::FOLDER_LIST_HEIGHT))
         .min_h_0()
         .child(folder_list(choice, palette, cx));
-    let card = sheet::panel(palette, "folder-picker", extent)
+    sheet::panel(palette, "folder-picker", extent)
         .debug_selector(|| "folder-picker".to_owned())
         .child(sheet::header(palette, FOLDER_PICKER_TITLE, machine, close))
         .child(where_line(choice, palette, cx))
         .child(list)
         .child(note(choice, palette))
-        .child(footer(choice, palette, cx));
-    Some(
-        sheet::centered_layer(palette)
-            .id("folder-picker-overlay")
-            .occlude()
-            .child(card)
-            .into_any_element(),
-    )
+        .child(footer(choice, palette, cx))
 }
 
 /// The way up, and the folder shown. A path too long keeps its end.
