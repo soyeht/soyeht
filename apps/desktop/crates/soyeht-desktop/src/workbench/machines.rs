@@ -20,7 +20,8 @@ use gpui::{Context, Task};
 use soyeht_client::{
     Command, Effect, Engine, Error, Event, State,
     attention::Cursor,
-    machines::{Clock, MachineId, Presence, Set, Target},
+    file_links::Dialect,
+    machines::{self, Clock, MachineId, Presence, Set, Target},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -203,6 +204,11 @@ impl Roster {
             .find(|row| row.in_view)
             .map(|row| row.name)
             .unwrap_or_default()
+    }
+
+    /// How the paths shown by the machine in view are written; none while it has not said.
+    pub(crate) fn in_view_dialect(&self) -> Option<Dialect> {
+        machines::paths_dialect(&self.current, self.presence())
     }
 
     /// The presence of the machine in view.
@@ -402,18 +408,130 @@ fn carry_out(engine: &Engine, state: &mut State, effects: Vec<Effect>) {
     }
 }
 
+/// Sets of machines, and a window with a second one, for the tests here and of the places a
+/// person clicks.
 #[cfg(test)]
-mod tests {
+pub(crate) mod testing {
     use super::*;
-    use soyeht_client::machines::Status;
+    use serde_json::{Value, json};
+    use soyeht_client::{
+        Snapshot,
+        machines::{NotAdded, Route},
+    };
     use std::path::PathBuf;
 
-    fn alone() -> Roster {
+    /// This computer alone, with nothing to reach.
+    pub(super) fn replayed() -> Set {
         let (engine, unreached) = Engine::start(PathBuf::from("no-engine.sock"));
         // Its threads stop when nobody listens: the receiver lives as long as the test.
         std::mem::forget(unreached);
         let (_, events) = async_channel::unbounded();
-        Roster::new(Set::replay(engine, events))
+        Set::replay(engine, events)
+    }
+
+    /// Adds a machine reached by `ssh`, which a replayed set runs and does not save.
+    pub(super) fn add_ssh(set: &mut Set) -> MachineId {
+        let target = Target::parse("ana@box").unwrap();
+        match set.add("box", Route::Ssh { target }) {
+            Ok(id) | Err(NotAdded::Unsaved(id)) => id,
+            Err(refused) => panic!("{refused:?}"),
+        }
+    }
+
+    fn typed<T: serde::de::DeserializeOwned>(value: Value) -> T {
+        serde_json::from_value(value).unwrap()
+    }
+
+    /// An engine that lists one workspace, at a folder that is not on this computer, with the
+    /// pane `t` of `mode`.
+    pub(crate) fn snapshot(mode: &str) -> Snapshot {
+        Snapshot {
+            workspaces: vec![typed(json!({
+                "workspaceId": "w", "name": "w", "path": "/not-here/work", "layout": {}
+            }))],
+            panes: vec![typed(json!({
+                "paneId": "t", "workspaceId": "w", "name": "t", "cwd": "/not-here/work",
+                "mode": mode, "state": "idle", "source": "none", "confidence": 0.0,
+                "phrase": "", "generation": 1, "cols": 80, "rows": 24, "record": false
+            }))],
+            ..Snapshot::default()
+        }
+    }
+
+    /// What the engine of the machine in view tells the window.
+    pub(crate) fn tell(window: &mut Workbench, events: Vec<Event>, cx: &mut Context<Workbench>) {
+        let machine = window.machines.current.clone();
+        apply_from(window, &machine, events, cx);
+    }
+
+    /// The event of an engine that says its machine runs `system`.
+    pub(crate) fn runs(system: &str) -> Event {
+        Event::Machine(typed(json!({ "name": "box", "system": system })))
+    }
+
+    /// Draws the window and says whether something drawn carries `selector`.
+    pub(crate) fn draws(
+        cx: &mut gpui::TestAppContext,
+        workbench: &gpui::Entity<Workbench>,
+        selector: &'static str,
+    ) -> bool {
+        draw(cx, workbench).debug_bounds(selector).is_some()
+    }
+
+    /// Draws the window.
+    pub(crate) fn draw<'a>(
+        cx: &'a mut gpui::TestAppContext,
+        workbench: &gpui::Entity<Workbench>,
+    ) -> &'a mut gpui::VisualTestContext {
+        struct Root(gpui::Entity<Workbench>);
+        impl gpui::Render for Root {
+            fn render(
+                &mut self,
+                _: &mut gpui::Window,
+                _: &mut Context<Self>,
+            ) -> impl gpui::IntoElement {
+                self.0.clone()
+            }
+        }
+        let workbench = workbench.clone();
+        let (_, window) = cx.add_window_view(|_, _| Root(workbench));
+        window.run_until_parked();
+        window
+    }
+
+    /// A window that has this computer and a machine reached by `ssh`, which runs Linux, with the
+    /// latter in view when `remote`. The machine in view lists the terminal pane `t`
+    /// (`snapshot`).
+    pub(crate) fn window(cx: &mut gpui::TestAppContext, remote: bool) -> gpui::Entity<Workbench> {
+        use gpui::AppContext;
+        let mut set = replayed();
+        let ssh = add_ssh(&mut set);
+        let workbench = cx.new(|cx| {
+            let mut workbench = Workbench::new(set, cx);
+            // GPUI's test scheduler fails when an engine's own thread wakes a task of the window.
+            workbench.machines.listeners.clear();
+            workbench
+        });
+        let mut told = vec![Event::Connected(snapshot("terminal"))];
+        if remote {
+            told.push(runs("linux"));
+        }
+        let in_view = if remote { ssh } else { MachineId::local() };
+        workbench.update(cx, |this, cx| {
+            switch(this, &in_view, cx);
+            tell(this, told, cx);
+        });
+        workbench
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use soyeht_client::machines::Status;
+
+    fn alone() -> Roster {
+        Roster::new(testing::replayed())
     }
 
     #[test]
@@ -432,11 +550,7 @@ mod tests {
     #[test]
     fn what_belongs_to_this_computer_goes_to_its_engine_whichever_machine_is_in_view() {
         let mut roster = alone();
-        let target = Target::parse("ana@box").unwrap();
-        let id = roster
-            .set
-            .add("box", soyeht_client::machines::Route::Ssh { target });
-        roster.current = id;
+        roster.current = testing::add_ssh(&mut roster.set);
         let (in_view, local) = (roster.engine().unwrap(), roster.local_engine().unwrap());
         assert!(!std::ptr::eq(in_view, local));
         assert!(!roster.in_view_is_local());
