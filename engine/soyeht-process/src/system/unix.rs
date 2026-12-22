@@ -1,7 +1,10 @@
-//! A command that leads its own process group, which is killed as a whole.
+//! A command that leads its own process group, which is killed as a whole: at its deadline by
+//! [`Running::kill`], and by the [`guard`] when this process ends while it runs.
+
+mod guard;
 
 use crate::Streams;
-use soyeht_platform::process::{end_child, kill_tree};
+use soyeht_platform::process::{end_child, has_exited, kill_tree};
 use std::{
     fs::File,
     io,
@@ -20,7 +23,12 @@ impl Running {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .process_group(0);
-        command.spawn().map(Self)
+        // The guard is there before the command is, so a starter killed before the command is
+        // listed leaves it running only in the time of one write.
+        guard::ready();
+        let child = command.spawn()?;
+        guard::watch(child.id());
+        Ok(Self(child))
     }
 
     /// The command's pipes, once.
@@ -33,13 +41,20 @@ impl Running {
         }
     }
 
+    /// The command's exit status, once it has ended. The guard forgets its group first, while
+    /// the leader is not reaped yet and the group's number is therefore still the command's.
     pub(crate) fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        if !has_exited(self.0.id())? {
+            return Ok(None);
+        }
+        guard::forget(self.0.id());
         self.0.try_wait()
     }
 
     /// Ends the command with everything it started and reaps it.
     pub(crate) fn kill(&mut self) {
         kill_tree(self.0.id());
+        guard::forget(self.0.id());
         // The caller reports the timeout; a child that cannot be ended is logged by `end_child`.
         end_child(&mut self.0);
     }

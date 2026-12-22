@@ -5,6 +5,11 @@
 //! (its process group on Unix, its job object on Windows) and reported as
 //! [`Error::TimedOut`].
 //!
+//! A command does not outlive the process that started it, however that process ends, since
+//! nobody would be left to hold it to its deadline: on Windows the job ends with the last handle
+//! to it, and on Unix a small shell kills the groups still running when its pipe from the
+//! starter closes (`system/guard.rs`). What a command that finished left running is not ended.
+//!
 //! Every start in the engine process goes through one lock, [`starting`], so that no command
 //! inherits the pipes of another that is starting at the same moment.
 //!

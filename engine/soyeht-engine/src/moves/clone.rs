@@ -7,7 +7,9 @@
 //! the project here). It runs off the Core lock through `soyeht_vcs::carry::clone`, in a folder of
 //! the move's own that the move's row names and that takes the project's name only when it is
 //! whole, so a clone that fails or is cut by a stop of the engine leaves no project behind, and a
-//! name is never free while git may still write under it. The origin is the sender's text: only the address
+//! name is never free while git may still write under it. A killed engine takes its git with it
+//! (`soyeht_process`), and a folder that stayed all the same is removed by the sweep (`sweep`).
+//! The origin is the sender's text: only the address
 //! of a remote repository is cloned, never a path or a program (`remote`).
 
 use super::{
@@ -37,6 +39,10 @@ const CLONE_DEADLINE: Duration = Duration::from_secs(1800);
 const OUTPUT_BYTES: usize = 16 << 20;
 /// The protocols a clone may speak. A program-backed one (`ext::`) is not among them.
 const PROTOCOLS: &str = "https:ssh:git";
+/// What the folder of a clone's own is named before the id of its move.
+const STAGING_PREFIX: &str = ".soyeht-clone-";
+/// How often the folders of clones are looked over, in seconds, after the look at the start.
+const SWEEP_EVERY: i64 = 600;
 
 /// Whether `origin` is the address of a remote repository that a clone may be asked for. `local`
 /// also takes a path or a `file` address, which only a test has.
@@ -96,7 +102,53 @@ fn name_of(origin: &str) -> String {
 /// The folder the clone of a move is made in, beside the projects: the move's own, so no other
 /// folder, and no other move, ever has its name.
 fn staging_of(projects: &Path, move_id: &str) -> PathBuf {
-    projects.join(format!(".soyeht-clone-{move_id}"))
+    projects.join(format!("{STAGING_PREFIX}{move_id}"))
+}
+
+/// The clone folders in `projects`, each with the id of its move.
+fn staged(projects: &Path) -> Result<Vec<(String, PathBuf)>> {
+    let entries = match std::fs::read_dir(projects) {
+        Ok(entries) => entries,
+        // No project was ever made here.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(errors::io(error)),
+    };
+    let mut found = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(errors::io)?;
+        let name = entry.file_name();
+        if let Some(move_id) = name
+            .to_str()
+            .and_then(|name| name.strip_prefix(STAGING_PREFIX))
+        {
+            found.push((move_id.to_owned(), entry.path()));
+        }
+    }
+    Ok(found)
+}
+
+/// At the first tick and then every [`SWEEP_EVERY`] seconds: removes the clone folders that no
+/// move is cloning into. A move that ends removes its own (`after_cancel`); this is for one whose
+/// removal failed, or that something wrote again after it.
+pub(super) fn sweep(core: &mut Core) -> Result<()> {
+    let now_ms = core.now_ms();
+    if !core.move_progress().sweep_due(now_ms, SWEEP_EVERY) {
+        return Ok(());
+    }
+    let projects = core.directory.join(project_folder::PROJECTS_DIRECTORY);
+    core.spawn_background(
+        "move-clone-sweep".into(),
+        move || staged(&projects),
+        |core, found| {
+            for (move_id, folder) in found? {
+                if materializing(core, &move_id)?.is_none() {
+                    soyeht_platform::log::event("engine.move_clone_swept", &[]);
+                    remove(core, folder)?;
+                }
+            }
+            Ok(())
+        },
+    )
 }
 
 /// What `move.materialize` of a move with no project here does: the answer is `materializing`
