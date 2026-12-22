@@ -1800,9 +1800,15 @@
     },
     "PairBeginParams": {
       "type": "object",
+      "description": "The window is named by exactly one of `codeId` and `code` (contract 08 section 2.2, ADR 0132).",
       "properties": {
         "code": {
-          "type": "string"
+          "type": "string",
+          "description": "The window's code, from a device whose link carries a canonical code (an engine from before `codeId`), or from a device from before `codeId`. A device never sends it with a link whose code is not canonical."
+        },
+        "codeId": {
+          "$ref": "#/$defs/ByteString",
+          "description": "Names the window without disclosing its code: SHA-256 of `soyeht-pair-window-v1` followed by the code. An engine takes it for any open window. The link alone says which of the two a device sends: this one when the code is not canonical base64url (the last character is none of `AEIMQUYcgkosw048`), which no engine from before this field writes. Vectors: `contracts/vectors/engine-proof.json` (the id) and `pairing-link.json` (`sendsCodeId`)."
         },
         "deviceName": {
           "type": "string"
@@ -1820,7 +1826,6 @@
         }
       },
       "required": [
-        "code",
         "deviceName",
         "devicePublicKey",
         "idempotencyKey"
@@ -18948,6 +18953,7 @@
     },
     "terminal": {
       "inputChunkBytes": 16384,
+      "sizeSettleMs": 100,
       "inputQueueBytes": 1048576,
       "inputRetryDelayMs": 50,
       "inputRetryCeilingMs": 400,
@@ -19377,6 +19383,10 @@
       "moveWarningBranchInUse": "Arrived on the branch {branch} because {original} is in use here.",
       "moveWarningLfsPointers": "Some files are Git LFS pointers. Run git lfs pull here to fetch them."
     },
+    "renderedDialogHarnesses": [
+      "registry.claude-acp",
+      "registry.codex-acp"
+    ],
     "inlineImageTypes": [
       "image/png",
       "image/jpeg",

@@ -986,8 +986,10 @@ pub struct PushUnregisterResult {
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PairBeginParams {
-    #[serde(rename = "code")]
-    pub code: String,
+    #[serde(rename = "code", skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    #[serde(rename = "codeId", skip_serializing_if = "Option::is_none")]
+    pub code_id: Option<ByteString>,
     #[serde(rename = "deviceName")]
     pub device_name: String,
     #[serde(rename = "devicePublicKey")]

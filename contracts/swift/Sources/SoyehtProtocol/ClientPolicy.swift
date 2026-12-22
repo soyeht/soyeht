@@ -38,6 +38,8 @@ public enum ClientPolicy {
     public static let webReadSettlePollSeconds: Double = 0.08
     public static let webReadDeadlineShare: Double = 0.8
     public static let terminalInputChunkBytes = 16384
+    public static let terminalSizeSettleMs = 100
+    public static let terminalSizeSettleSeconds: Double = 0.1
     public static let terminalInputQueueBytes = 1048576
     public static let terminalInputRetryDelayMs = 50
     public static let terminalInputRetryDelaySeconds: Double = 0.05
@@ -463,6 +465,8 @@ public enum ClientPolicy {
     public static let moveCommitWaitMs = 30000
     public static let moveCommitWaitSeconds: Double = 30.0
 
+    /// The harnesses whose question dialogs the engine reports (contract 28, section 7).
+    public static let renderedDialogHarnesses = ["registry.claude-acp", "registry.codex-acp"]
     /// Image types that claude-agent-acp and codex-acp forward as model input and that both
     /// providers accept; any other image is linked.
     public static let inlineImageTypes = ["image/png", "image/jpeg", "image/gif", "image/webp"]
