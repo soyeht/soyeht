@@ -85,8 +85,8 @@ pub(super) fn asked(core: &mut Core, terminal: &TerminalInstance) {
     });
 }
 
-/// A hook of a turn: a tool ran, a prompt was sent, or, with `turn_ended`, the turn is over and
-/// the harness is back at its prompt.
+/// A hook of a turn: a tool or a subagent started, a tool ran, a prompt was sent, or, with
+/// `turn_ended`, the turn is over and the harness is back at its prompt.
 pub(super) fn settled(core: &mut Core, terminal: &TerminalInstance, turn_ended: bool) {
     change(core, terminal, |screen| {
         screen.started = true;

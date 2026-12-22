@@ -20,7 +20,7 @@ use crate::{
     errors::{self, Result},
 };
 use soyeht_ptyd::wire::Request;
-use soyeht_store::domain::FinishedInput;
+use soyeht_store::{database::MESSAGE_OPERATION, domain::FinishedInput};
 
 /// How long an outcome waits for the next input before it is recorded alone. A person who is
 /// typing pauses for less than this between keys, so the keys share their commits: one commit a
@@ -33,9 +33,6 @@ pub(crate) const LINGER_MS: i64 = 3_000;
 /// How long after it was recorded an intent whose operation the supervisor holds is left for its
 /// client to retry before it is forgotten: a client retries within seconds.
 const ORPHAN_AFTER_S: i64 = 60;
-/// What the operation of a message of `pane.view.say` starts with. Its intent is never forgotten:
-/// a message is never typed a second time, however late its key comes back.
-pub(crate) const MESSAGE_OPERATION: &str = "say-";
 /// How long the sweep leaves an intent that is not old enough yet alone.
 const ORPHAN_RECHECK_MS: i64 = 10_000;
 

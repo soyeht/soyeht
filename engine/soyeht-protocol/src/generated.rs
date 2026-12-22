@@ -1290,6 +1290,8 @@ pub enum PaneViewAskEvent {
     Asked,
     #[serde(rename = "settled")]
     Settled,
+    #[serde(rename = "working")]
+    Working,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PaneViewAskParams {

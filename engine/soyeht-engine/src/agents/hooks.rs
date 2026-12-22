@@ -86,9 +86,12 @@ pub(crate) fn terminal_hook_settings(
     }))
 }
 
-/// The events of Claude Code's question dialog (contract 28, section 7): the one that shows it, and
-/// the ones after which it is over. They are the events the settings of a pane already hook.
-const DIALOG_EVENTS: [&str; 5] = [
+/// The events the engine is told of in a Claude Code pane (contract 28, sections 5 and 7): the one
+/// that shows its question dialog, the ones after which it is over, and the start of a tool or of a
+/// subagent, which says it is at work again, a turn that goes on after its end included.
+const DIALOG_EVENTS: [&str; 7] = [
+    "PreToolUse",
+    "SubagentStart",
     "PermissionRequest",
     "PostToolUse",
     "PostToolUseFailure",
@@ -355,7 +358,13 @@ pub(crate) mod tests {
             add_view_hooks(&mut settings, Path::new("/data")).unwrap();
             let group = &settings["hooks"]["PermissionRequest"][0]["hooks"];
             assert_eq!(group.as_array().map(Vec::len), Some(hooks), "{settings}");
-            assert!(settings["hooks"]["SessionStart"][0]["hooks"][0]["args"].is_array());
+            // The start of a tool and of a subagent is told as well, to the pane's own hook.
+            for event in ["SessionStart", "PreToolUse", "SubagentStart"] {
+                assert_eq!(
+                    settings["hooks"][event][0]["hooks"][0]["args"][2], "__session-hook",
+                    "{event}"
+                );
+            }
         }
     }
 

@@ -41,11 +41,12 @@ pub(super) const HARNESS: Harness = Harness {
             },
         ],
     },
-    // Seen in 0.169.0: the prompt turns bracketed paste on. When its start hook runs, against the
-    // screens before the prompt, was not seen, so no start counts.
+    // The prompt turns bracketed paste on. When its start hook runs, against the screens before
+    // the prompt, was not seen, so no start counts.
     prompt: Prompt {
         bracketed_paste: true,
         ready_starts: &[],
+        seen_in: "0.169.0",
     },
 };
 

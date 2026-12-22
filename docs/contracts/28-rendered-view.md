@@ -200,7 +200,9 @@ the terminal.
 **The premise.** The prompt takes a bracketed paste: the pasted text presses no key, and the Enter
 that follows it submits the message. The harness table says for which harnesses that was seen
 (`prompt.bracketed_paste`, `soyeht-transcript`). The paste mode alone is no sign of the prompt:
-a trust dialog of Claude Code has it on too.
+a trust dialog of Claude Code has it on too. The facts of `prompt` are pinned to the release they
+were seen in (`prompt.seen_in`: Claude Code 2.1.354, Codex 0.169.0). The engine does not ask the
+running program which release it is, and types for a later one all the same.
 
 **When the harness is known to wait at its prompt** (`idle` of the page), in the memory of the
 engine, for the process the pane runs:
@@ -212,6 +214,7 @@ engine, for the process the pane runs:
 | `pane.view.bind` with another `source` or none, or another session found in the harness's log | unchanged | false |
 | the hook of a turn's end (`settled` with `turnEnded`) | true | true |
 | any other hook of the dialog (`asked`, `settled` for a tool that ran or a prompt sent) | true | false |
+| the hook of a tool or a subagent that starts (`working`: Claude Code's `PreToolUse` and `SubagentStart`; it ends no question) | true | false |
 | any input to the pane from a person, a device or an agent | unchanged | false |
 
 A focus, cursor, device or colour report that the terminal sends by itself is not input, nor is a
@@ -232,7 +235,11 @@ input too. A change of `idle` is announced by `pane.view.changed`.
   them. The second check also asks that **nothing was told or typed since the first**. When it
   fails, no Enter is written and the answer is `{acceptedBytes, complete: false, refused}`: the
   text may be left in the harness's input line at the computer, so a client says so and does not
-  send it again by itself.
+  send it again by itself. `refused` says that the engine wrote no Enter, not that the text was
+  never submitted: input that waited behind the message's turn, an Enter typed at the computer
+  for one, submits it with what it finds in the input line. The engine writes its Enter **once**:
+  a terminal with no room for it at that moment gets none (`complete` false, no `refused`),
+  because a later try would come after the check.
 - **`reportsQuestions`** (of the page): Soyeht started the harness in the pane, so with its hooks,
   and the engine knows its dialog (section 7). A harness a person started and wired by hand may tell
   its session and no dialog.
@@ -242,20 +249,27 @@ input too. A change of `idle` is announced by `pane.view.changed`.
   terminal.
 - **After an interrupt** at the computer no hook says the turn ended, so the phone is refused
   (`harness_busy`) until the next turn ends. The same holds after a command of the harness that
-  runs no turn, after a draft or a menu at the computer, and after the engine restarts.
+  runs no turn, after a draft or a menu at the computer, after the engine restarts, and while a
+  subagent in the background starts tools after the turn's end.
 - **Once.** A repeat of the key is answered with the first outcome and types nothing, whatever
   cursor it carries. A key whose outcome is not known is never typed again, however late: its
-  record is not forgotten as that of other inputs is. The result is `{acceptedBytes, complete}`,
-  with `refused` when the Enter was withheld. The terminal takes a long message in several writes,
-  which the engine makes itself; a terminal that takes nothing for `terminalInputStallMs` is given
-  up on (`complete` false: with `acceptedBytes` 0 nothing was typed, the pane stays as it was and a
-  new key may ask again; with a part typed, the prompt is unknown until a turn ends).
+  record is not forgotten as that of other inputs is, but kept as long as a receipt (24 hours).
+  The result is `{acceptedBytes, complete}`, with `refused` when the Enter was withheld. The
+  terminal takes a long message in several writes, which the engine makes itself; a terminal that
+  takes nothing for `terminalInputStallMs` is given up on (`complete` false: with `acceptedBytes`
+  0 nothing was typed, the pane stays as it was and a new key may ask again; with a part typed,
+  the prompt is unknown until a turn ends). A paste of which a part went in is ended with
+  `pasteEnd`, so what the person types next is not taken as pasted text; a terminal that takes
+  nothing for that either keeps the paste open. When a failure typed nothing (the supervisor
+  refused the first write, or the step ran past its deadline before it took the input), the pane
+  stays as it was too.
 - **What it cannot see.** The engine does not see the screen, and these stay open:
   - a dialog drawn before its hook reaches the engine (Claude Code draws the permission dialog
     while its hook still runs) gets the Enter if it appears between the second check and the Enter;
   - a turn that goes on after its end was told (a `Stop` hook of the person's own that makes the
     harness continue, background work that wakes it with no prompt) is typed into until one of its
-    hooks reaches the engine;
+    hooks reaches the engine: in Claude Code at the latest the start of its first tool or
+    subagent, in Codex, which does not tell a start, the end of its first tool;
   - a screen no hook reports that opens by itself at the prompt;
   - a draft typed at the computer while the harness worked stays in its input line, and the message
     is submitted with it.
@@ -314,7 +328,8 @@ a `permission_request` item, and the phone answers it.
   `soyeht __session-hook <registry id>`: for the event that shows the dialog it calls
   `pane.view.ask` with `event` `asked`, the harness's name of the tool and one line that says what
   the tool is asked to do (a command, a path); for an event after which the dialog is over (the
-  tool ran, the turn ended, the person sent a prompt) it calls it with `settled`. The method is the
+  tool ran, the turn ended, the person sent a prompt) it calls it with `settled`; for a tool or a
+  subagent that starts it calls it with `working`, which ends no question (section 5). The method is the
   pane's own process's, as `pane.view.bind` is: the connection presents the pane's binding, and
   every other connection is refused.
 - **The item.** An `asked` makes a `permission_request` item whose `tool` is `pending` and whose

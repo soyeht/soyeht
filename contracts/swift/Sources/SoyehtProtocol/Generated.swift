@@ -1756,6 +1756,7 @@ public struct PaneViewBindResult: Codable, Sendable {
 public enum PaneViewAskEvent: String, Codable, Sendable, CaseIterable {
     case `asked` = "asked"
     case `settled` = "settled"
+    case `working` = "working"
 }
 
 public struct PaneViewAskParams: Codable, Sendable {

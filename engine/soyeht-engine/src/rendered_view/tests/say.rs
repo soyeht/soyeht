@@ -20,6 +20,7 @@ struct Terminal {
     room: Arc<AtomicUsize>,
     left: Arc<AtomicUsize>,
     lost: Arc<std::sync::atomic::AtomicBool>,
+    refuses: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Terminal {
@@ -30,6 +31,7 @@ impl Terminal {
             room: Arc::new(AtomicUsize::new(7)),
             left: Arc::new(AtomicUsize::new(usize::MAX)),
             lost: Arc::default(),
+            refuses: Arc::default(),
         };
         let held = terminal.clone();
         rig.core.link_supervisor(Box::new(Answering(move |request| {
@@ -44,10 +46,25 @@ impl Terminal {
             if held.lost.load(Ordering::SeqCst) {
                 return Err(soyeht_ptyd::Error::InvalidResponse);
             }
+            if held.refuses.load(Ordering::SeqCst) {
+                return Ok(Response::Error {
+                    kind: soyeht_ptyd::wire_kind::PROCESS_EXITED.to_owned(),
+                    message: "process has exited".to_owned(),
+                });
+            }
             let bytes = STANDARD.decode(bytes).unwrap();
             let room = held.room.load(Ordering::SeqCst);
-            let taken = bytes.len().min(room).min(held.left.load(Ordering::SeqCst));
-            held.left.fetch_sub(taken, Ordering::SeqCst);
+            // The end of a paste is taken by a terminal that has room again.
+            let ends = operation_key.ends_with(".end");
+            let left = if ends {
+                usize::MAX
+            } else {
+                held.left.load(Ordering::SeqCst)
+            };
+            let taken = bytes.len().min(room).min(left);
+            if !ends {
+                held.left.fetch_sub(taken, Ordering::SeqCst);
+            }
             held.typed
                 .lock()
                 .unwrap()
@@ -225,6 +242,10 @@ fn only_the_end_of_a_turn_says_the_harness_is_back_at_its_prompt() {
         input(&mut rig, bytes, key);
         refused(&mut rig, key);
     }
+    // A turn that goes on after its end, at its first tool.
+    turn_ends(&mut rig, &hook);
+    hook_says(&mut rig, &hook, json!({"event": "working"}));
+    refused(&mut rig, "tool-starts");
     // What the terminal says by itself, a pointer that only moves and its wheel change nothing.
     turn_ends(&mut rig, &hook);
     for (bytes, key) in [
@@ -278,6 +299,7 @@ fn what_happens_between_the_check_the_paste_and_the_enter_holds_the_enter_back()
         ask_about(rig, hook, "Bash");
     };
     let prompt_sent: Event = |rig, hook| hook_says(rig, hook, json!({}));
+    let tool_starts: Event = |rig, hook| hook_says(rig, hook, json!({"event": "working"}));
     let turn_of_its_own: Event = |rig, hook| {
         hook_says(rig, hook, json!({}));
         turn_ends(rig, hook);
@@ -285,6 +307,7 @@ fn what_happens_between_the_check_the_paste_and_the_enter_holds_the_enter_back()
     for (event, refused) in [
         (asks, "stale_reference"),
         (prompt_sent, "harness_busy"),
+        (tool_starts, "harness_busy"),
         (turn_of_its_own, "harness_busy"),
     ] {
         for before_the_paste in [true, false] {
@@ -460,6 +483,79 @@ fn a_message_of_nothing_or_over_one_input_and_a_caller_that_is_no_person_are_ref
 }
 
 #[test]
+fn a_tool_that_starts_ends_no_question() {
+    let (mut rig, hook, _) = started();
+    ask_about(&mut rig, &hook, "Bash");
+    let asked = last_item(&mut rig);
+    hook_says(&mut rig, &hook, json!({"event": "working"}));
+    assert_eq!(last_item(&mut rig), asked);
+    assert_eq!(
+        kind_of(say(&mut rig, "yes", "m-1")),
+        ErrorKind::StaleReference
+    );
+}
+
+#[test]
+fn a_terminal_with_no_room_for_the_enter_gets_it_once_and_never_later() {
+    let (mut rig, _, terminal) = started();
+    let at = cursor(&mut rig);
+    let params = say_params(&rig, &at, "yes", "m-1");
+    let apply = work(begin(&mut rig, "pane.view.say", params));
+    let enter = entering(apply(&mut rig));
+    // The terminal fills while the message is between its two writes.
+    terminal.left.store(0, Ordering::SeqCst);
+    let apply = work(enter);
+    assert_eq!(
+        answered(apply(&mut rig)),
+        json!({"acceptedBytes": pasted("yes").len(), "complete": false})
+    );
+    assert_eq!(terminal.typed(), pasted("yes"));
+    let operations = terminal.operations.lock().unwrap().clone();
+    let entered = operations.iter().filter(|key| key.contains(".enter"));
+    assert_eq!(entered.count(), 1, "{operations:?}");
+    assert!(operations.last().unwrap().ends_with(".enter"));
+}
+
+#[test]
+fn a_failure_that_wrote_nothing_leaves_the_prompt_as_it_was() {
+    // The supervisor refuses the paste.
+    let (mut rig, _, terminal) = started();
+    terminal.refuses.store(true, Ordering::SeqCst);
+    say(&mut rig, "hi", "m-1").unwrap_err();
+    assert!(idle(&mut rig));
+    terminal.refuses.store(false, Ordering::SeqCst);
+    say(&mut rig, "hi", "m-2").unwrap();
+    assert_eq!(terminal.typed(), entered("hi"));
+
+    // The work is late before it took the input, and then writes nothing.
+    let (mut rig, _, terminal) = started();
+    let at = cursor(&mut rig);
+    let params = say_params(&rig, &at, "hi", "m-1");
+    let (_, work, expire) = begin(&mut rig, "pane.view.say", params).into_parts();
+    assert!(expire(&mut rig.core).is_err());
+    assert!(idle(&mut rig));
+    let _ = work();
+    assert_eq!(terminal.typed(), "");
+
+    // The answer to the paste is lost: nobody knows what was typed.
+    let (mut rig, _, terminal) = started();
+    terminal.lost.store(true, Ordering::SeqCst);
+    say(&mut rig, "hi", "m-1").unwrap_err();
+    Terminal::link(&mut rig);
+    assert!(!idle(&mut rig));
+
+    // Something came meanwhile: the failure restores nothing.
+    let (mut rig, hook, terminal) = started();
+    terminal.refuses.store(true, Ordering::SeqCst);
+    let at = cursor(&mut rig);
+    let params = say_params(&rig, &at, "hi", "m-1");
+    let apply = begin(&mut rig, "pane.view.say", params);
+    hook_says(&mut rig, &hook, json!({"event": "working"}));
+    apply.run_inline(&mut rig.core).map(drop).unwrap_err();
+    assert!(!idle(&mut rig));
+}
+
+#[test]
 fn a_part_of_a_message_leaves_the_prompt_unknown_and_nothing_typed_leaves_it_as_it_was() {
     let (mut rig, hook, terminal) = started();
     terminal.room.store(0, Ordering::SeqCst);
@@ -473,9 +569,21 @@ fn a_part_of_a_message_leaves_the_prompt_unknown_and_nothing_typed_leaves_it_as_
     assert_eq!(part, json!({"acceptedBytes": 5, "complete": false}));
     terminal.left.store(usize::MAX, Ordering::SeqCst);
     assert_eq!(kind_of(say(&mut rig, "hi", "m-3")), ErrorKind::HarnessBusy);
+    // Not even the start of the paste went in: there is no paste to end.
     assert_eq!(terminal.typed(), &pasted("hi")[..5]);
     turn_ends(&mut rig, &hook);
     say(&mut rig, "hi", "m-4").unwrap();
+
+    // A paste the terminal took a part of is ended, so what is typed next is not pasted text.
+    turn_ends(&mut rig, &hook);
+    terminal.typed.lock().unwrap().clear();
+    terminal.left.store(7, Ordering::SeqCst);
+    let part = say(&mut rig, "hi", "m-5").unwrap();
+    assert_eq!(part, json!({"acceptedBytes": 7, "complete": false}));
+    assert_eq!(
+        terminal.typed(),
+        pasted("hi")[..7].to_owned() + "\u{1b}[201~"
+    );
 }
 
 #[test]

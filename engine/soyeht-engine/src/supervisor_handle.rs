@@ -459,10 +459,11 @@ impl Core {
     }
 
     /// Puts back the sends an input took and its work never sent, in front of the queue. A size
-    /// that a newer one has replaced meanwhile is dropped.
-    pub(crate) fn requeue_later(&mut self, carried: &Carried) {
+    /// that a newer one has replaced meanwhile is dropped. Returns whether the work had not taken
+    /// them: it then finds none and writes nothing.
+    pub(crate) fn requeue_later(&mut self, carried: &Carried) -> bool {
         let Some(unsent) = carried.take() else {
-            return;
+            return false;
         };
         let mut queue: Vec<Request> = unsent
             .into_iter()
@@ -475,6 +476,7 @@ impl Core {
         queue.append(&mut self.supervisor_later);
         self.supervisor_later = queue;
         self.flush_later();
+        true
     }
 
     /// For the engine that is stopping, with no tick left to do it: settles the follow-up job that

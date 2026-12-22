@@ -10,6 +10,10 @@ use uuid::Uuid;
 mod migrations;
 
 pub const SCHEMA_VERSION: u32 = 42;
+/// What the operation key of a message of `pane.view.say` starts with. The engine's orphan sweep
+/// leaves its intent for [`Store::prune`]: a message is never typed a second time while its key is
+/// remembered.
+pub const MESSAGE_OPERATION: &str = "say-";
 
 #[derive(Debug)]
 pub enum Error {
@@ -712,9 +716,13 @@ impl Store {
                 Utc::now().timestamp() - 7 * 86400
             ],
         )?;
+        let day_ago = Utc::now().timestamp() - 86400;
+        tx.execute("DELETE FROM idempotency WHERE created_unix<?1", [day_ago])?;
+        // A message of `pane.view.say` whose outcome nobody recorded is remembered as long as a
+        // receipt; the intents of other inputs are the engine's sweep's to drop.
         tx.execute(
-            "DELETE FROM idempotency WHERE created_unix<?1",
-            [Utc::now().timestamp() - 86400],
+            "DELETE FROM input_intents WHERE operation_key LIKE ?1 AND created_unix<?2",
+            params![format!("{MESSAGE_OPERATION}%"), day_ago],
         )?;
         tx.execute(
             "DELETE FROM pair_requests WHERE expires_unix<=?1",

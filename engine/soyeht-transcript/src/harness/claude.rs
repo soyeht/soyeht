@@ -42,11 +42,12 @@ pub(super) const HARNESS: Harness = Harness {
             },
         ],
     },
-    // Seen in 2.1.354: the start hook ran once the prompt was up, after the trust, key, project
-    // server and permission-mode screens. `resume` and `compact` were not seen.
+    // The start hook ran once the prompt was up, after the trust, key, project server and
+    // permission-mode screens (ADR 0194). `resume` and `compact` were not seen.
     prompt: Prompt {
         bracketed_paste: true,
         ready_starts: &["startup", "clear"],
+        seen_in: "2.1.354",
     },
 };
 

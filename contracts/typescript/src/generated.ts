@@ -646,7 +646,7 @@ export interface PaneViewBindResult {
   "harness": string;
 }
 
-export type PaneViewAskEvent = "asked" | "settled";
+export type PaneViewAskEvent = "asked" | "settled" | "working";
 
 export interface PaneViewAskParams {
   "harness": string;

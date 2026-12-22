@@ -224,6 +224,21 @@ fn a_question_asked_while_the_message_is_on_its_way_gets_no_enter() {
 }
 
 #[test]
+fn a_tool_or_a_subagent_that_starts_says_the_harness_is_at_work() {
+    let mut harness = Harness::start();
+    harness.session_starts();
+    for (event, key) in [("PreToolUse", "m-1"), ("SubagentStart", "m-2")] {
+        harness.turn_ends();
+        assert_eq!(harness.page()["idle"], true, "{event}");
+        harness.says(json!({"hook_event_name": event, "session_id": SESSION}));
+        let page = harness.page();
+        assert_eq!(page["idle"], false, "{event}");
+        assert_eq!(kind(&harness.say(&page, "yes", key)), "harness_busy");
+    }
+    assert_eq!(harness.typed(), "");
+}
+
+#[test]
 fn a_harness_soyeht_did_not_start_is_typed_for_in_the_terminal() {
     let rig = Rig::new();
     let mut client = rig.client();

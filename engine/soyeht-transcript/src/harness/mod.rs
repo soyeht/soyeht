@@ -56,6 +56,9 @@ pub struct Prompt {
     /// was seen to wait at this prompt, past the screens that ask to trust a folder, to approve
     /// something or to sign in.
     pub ready_starts: &'static [&'static str],
+    /// The release of the program the facts above were seen in; empty when none was. Another
+    /// release is typed for all the same: the engine does not ask the program which one it is.
+    pub seen_in: &'static str,
 }
 
 impl Prompt {
@@ -63,6 +66,7 @@ impl Prompt {
     pub const UNSEEN: Prompt = Prompt {
         bracketed_paste: false,
         ready_starts: &[],
+        seen_in: "",
     };
 }
 
@@ -153,4 +157,18 @@ pub const SERVED: &[Served] = &[opencode::SERVED];
 /// The served harness with this registry id, when it has a decoder.
 pub fn served(id: &str) -> Option<&'static Served> {
     SERVED.iter().find(|harness| harness.id == id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_start_counts_and_a_paste_is_taken_only_in_a_release_they_were_seen_in() {
+        for harness in HARNESSES {
+            let prompt = &harness.prompt;
+            let claims = prompt.bracketed_paste || !prompt.ready_starts.is_empty();
+            assert_eq!(!prompt.seen_in.is_empty(), claims, "{}", harness.id);
+        }
+    }
 }

@@ -42,12 +42,16 @@ struct Fields {
 struct Dialog {
     asked: &'static [&'static str],
     settled: &'static [&'static str],
+    /// The events of a tool or a subagent that starts: the harness is at work, and no question is
+    /// over.
+    working: &'static [&'static str],
 }
 
 /// A harness whose hooks say nothing of a dialog.
 const NO_DIALOG: Dialog = Dialog {
     asked: &[],
     settled: &[],
+    working: &[],
 };
 
 /// The event a harness runs as a turn ends and it goes back to its input prompt.
@@ -64,6 +68,7 @@ const HOOKED_DIALOG: Dialog = Dialog {
         "Stop",
         "UserPromptSubmit",
     ],
+    working: &["PreToolUse", "SubagentStart"],
 };
 
 /// The fields of the payload that say what a tool is asked to do, the first present first.
@@ -213,6 +218,8 @@ fn question(harness: &str, payload: &Value) -> Option<PaneViewAskParams> {
         PaneViewAskEvent::Asked
     } else if dialog.settled.contains(&name) {
         PaneViewAskEvent::Settled
+    } else if dialog.working.contains(&name) {
+        PaneViewAskEvent::Working
     } else {
         return None;
     };
@@ -349,6 +356,13 @@ mod tests {
                 assert!(settled.tool.is_none() && settled.summary.is_none());
                 // Only the end of a turn says the harness is back at its prompt.
                 assert_eq!(settled.turn_ended, (event == "Stop").then_some(true));
+            }
+            // A tool or a subagent that starts says the harness is at work, and ends nothing.
+            for event in ["PreToolUse", "SubagentStart"] {
+                let payload = json!({"session_id":"s1","hook_event_name":event});
+                let working = question(harness, &payload).unwrap();
+                assert_eq!(working.event, PaneViewAskEvent::Working, "{event}");
+                assert_eq!(working.turn_ended, None);
             }
             // The event after the tool ran says which tool and line it was.
             let ran = json!({"hook_event_name":"PostToolUse","tool_name":"Bash",

@@ -80,6 +80,8 @@ pub(crate) fn ask(core: &mut Core, connection: &str, params: &Value) -> Result<V
             say::settled(core, &terminal, told.turn_ended == Some(true));
             settle_told(core, &pane_id, &told)?;
         }
+        // It ends no question: the one held may be of a call before the one that starts.
+        PaneViewAskEvent::Working => say::settled(core, &terminal, false),
         PaneViewAskEvent::Asked => {
             let prompt = new_prompt(core, harness, terminal, &told);
             say::asked(core, &prompt.terminal);

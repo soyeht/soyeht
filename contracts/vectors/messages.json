@@ -2901,6 +2901,7 @@
   {"name": "ErrorKind:terminal_only", "type": "ErrorKind", "value": "terminal_only"},
   {"name": "ErrorKind:harness_busy", "type": "ErrorKind", "value": "harness_busy"},
   {"name": "PaneViewSayResult:withheld", "type": "PaneViewSayResult", "value": {"acceptedBytes": 15, "complete": false, "refused": "harness_busy"}},
+  {"name": "PaneViewAskParams:working", "type": "PaneViewAskParams", "value": {"harness": "registry.claude-acp", "event": "working"}},
   {"name": "PaneViewAskParams:turn-end", "type": "PaneViewAskParams", "value": {"harness": "registry.claude-acp", "event": "settled", "turnEnded": true}},
   {"name": "PaneViewBindParams:source", "type": "PaneViewBindParams", "value": {"harness": "registry.claude-acp", "sessionId": "s-1", "source": "startup"}},
   {"name": "PaneViewAskParams", "type": "PaneViewAskParams", "value": {"harness": "registry.codex-acp", "event": "settled"}},
