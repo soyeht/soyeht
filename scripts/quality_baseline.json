@@ -1,6 +1,6 @@
 {
   "central_objects": {
-    "core_impl_files": 101,
+    "core_impl_files": 102,
     "core_open_fields": 42,
     "engine_client_extension_files": 45,
     "workbench_impl_files": 76
@@ -28,7 +28,7 @@
     },
     "engine": {
       "clones": 259,
-      "duplicated_lines": 1943
+      "duplicated_lines": 1942
     },
     "ios": {
       "clones": 4,
