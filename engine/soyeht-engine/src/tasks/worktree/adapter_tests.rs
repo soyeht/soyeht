@@ -180,8 +180,8 @@ fn only_a_received_branch_is_checked_out_with_every_filter_off() {
                 Some(format!("{key}={value}"))
             })
             .collect();
-        let skips = variables.get("GIT_LFS_SKIP_SMUDGE").copied();
-        (settings, skips.map(str::to_owned))
+        let skips = variables.get("GIT_LFS_SKIP_SMUDGE").unwrap_or(&"unset");
+        (settings, (*skips).to_owned())
     };
 
     adapter.prepare_received(directory.path(), "moved").unwrap();
@@ -194,7 +194,7 @@ fn only_a_received_branch_is_checked_out_with_every_filter_off() {
     ] {
         assert!(settings.iter().any(|told| told == setting), "{settings:?}");
     }
-    assert_eq!(skips.as_deref(), Some("1"));
+    assert_eq!(skips, "1");
 
     adapter.prepare(directory.path(), "moved").unwrap();
     let (settings, skips) = told();
@@ -202,5 +202,6 @@ fn only_a_received_branch_is_checked_out_with_every_filter_off() {
         !settings.iter().any(|told| told.starts_with("filter.lfs.")),
         "{settings:?}"
     );
-    assert_eq!(skips, std::env::var("GIT_LFS_SKIP_SMUDGE").ok());
+    let inherited = std::env::var("GIT_LFS_SKIP_SMUDGE").unwrap_or_else(|_| "unset".into());
+    assert_eq!(skips, inherited);
 }
