@@ -291,13 +291,12 @@ extension EngineClient {
   }
 
   /// Why a link of this engine's text is not opened on this computer, when it is not: an address
-  /// of the machine itself (`localhost`, a loopback address) points at that machine, not here
-  /// (contract 22, section 7). A phone's engine is another computer too.
+  /// of the machine itself (`localhost`, a loopback address) points at that machine, not here, and
+  /// what is no web or mail address is not opened on another machine's word (`MachineAddress`,
+  /// contract 22, section 7). A phone's engine is another computer too.
   func systemLinkRefusal(for url: URL) -> String? {
-    guard remote.isRemote || pairedDevice, RemoteMachineState.isMachineLocal(url) else {
-      return nil
-    }
-    return ClientPolicy.machineLocalAddress
+    guard remote.isRemote || pairedDevice else { return nil }
+    return MachineAddress.refusal(of: url.absoluteString)?.text
   }
 
   /// Runs a request and shows a refusal of a remote engine in the client's words when it is the

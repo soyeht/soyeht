@@ -19,6 +19,8 @@ pub enum Error {
     Invalid(&'static str),
     /// A device could not pair with, or trust, the engine it dials (ADR 0134).
     Pairing(crate::device::PairingFailure),
+    /// This client does not ask that of this engine; the words say why (contract 22, section 7).
+    NotOffered(&'static str),
     /// The terminal took none of a piece of input for `TERMINAL_INPUT_STALL_MS`; the rest was not sent.
     TerminalNotTakingInput,
     /// The command queue is full: the engine answers more slowly than the user acts.
@@ -40,6 +42,7 @@ impl fmt::Display for Error {
                 write!(formatter, "The engine sent an invalid message: {reason}.")
             }
             Self::Pairing(failure) => failure.fmt(formatter),
+            Self::NotOffered(words) => formatter.write_str(words),
             Self::TerminalNotTakingInput => {
                 formatter.write_str(soyeht_protocol::client_policy::TERMINAL_NOT_TAKING_INPUT)
             }
@@ -66,6 +69,7 @@ impl soyeht_platform::log::Failure for Error {
             Self::Disconnected => "disconnected".to_owned(),
             Self::Invalid(_) => "invalid".to_owned(),
             Self::Pairing(failure) => failure.failure_kind(),
+            Self::NotOffered(_) => "not_offered".to_owned(),
             Self::TerminalNotTakingInput => "terminal_not_taking_input".to_owned(),
             Self::Busy => "busy".to_owned(),
         }
