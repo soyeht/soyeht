@@ -26,7 +26,9 @@ use gpui::{
     ObjectFit, ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage,
     Window, div, img, point, prelude::FluentBuilder, px, rgb,
 };
-use soyeht_client::{Connection, avatar_settings::initial, safe_defaults::TrustChip};
+use soyeht_client::{
+    Connection, avatar_settings::initial, safe_defaults::TrustChip, state::name_of,
+};
 use soyeht_protocol::client_policy::PaneShortcut;
 use std::rc::Rc;
 
@@ -99,10 +101,7 @@ impl Workbench {
             .iter()
             .map(|w| (w.workspace_id.clone(), w.name.clone()))
             .collect();
-        let folders: Vec<String> = workspaces
-            .iter()
-            .map(|w| folder_name(&w.path).to_owned())
-            .collect();
+        let folders: Vec<String> = workspaces.iter().map(|w| name_of(&w.path)).collect();
         let selected = self
             .state
             .selected_workspace()
@@ -724,14 +723,6 @@ enum Beside {
 
 /// The room a strip that clips its tabs leaves around them.
 const TAB_CLEARANCE: f32 = space::X2;
-
-/// The last folder of a workspace's path.
-fn folder_name(path: &str) -> &str {
-    path.trim_end_matches(['/', '\\'])
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(path)
-}
 
 fn reconnecting_note(palette: &Palette) -> AnyElement {
     row()
