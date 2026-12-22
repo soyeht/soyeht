@@ -130,6 +130,7 @@ pub const FULL_CONTROL: &str = policy::PAIRING_FULL_CONTROL;
 /// A line of the list of devices with what the device says it is in front of it.
 pub fn with_kind(kind: Option<&DeviceKind>, note: String) -> String {
     match kind_word(kind) {
+        Some(word) if note.is_empty() => word.to_owned(),
         Some(word) => format!("{word} \u{b7} {note}"),
         None => note,
     }

@@ -37,7 +37,7 @@ pub(super) fn supervise(
     // (`autostart::ensure`).
     let mut watch = Watch::begin(autostart);
     let mut last_end: Option<String> = None;
-    while !shared.stopped.load(Ordering::Relaxed) {
+    while !shared.stopped.load(Ordering::Relaxed) && !shared.retired.load(Ordering::Acquire) {
         let Ended {
             error: ended,
             route,
@@ -55,6 +55,10 @@ pub(super) fn supervise(
         shared.set(None);
         shared.disarm();
         shared.connected.store(false, Ordering::Relaxed);
+        // What ended the connection of a machine being removed is the removal.
+        if shared.retired.load(Ordering::Acquire) {
+            return;
+        }
         if let Some(end) = &route {
             // A route that ends the same way again and again is told once, and again when the way
             // changes or after a connection was made.
