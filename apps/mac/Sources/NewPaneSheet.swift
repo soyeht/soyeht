@@ -87,7 +87,7 @@ struct NewPaneSheet: View {
               .onTapGesture { promptFocused = true }
             } else {
               HStack(alignment: .top) {
-                Text("Open a terminal in the directory selected below.")
+                Text(current.terminalNote(harnesses: client.harnesses))
                   .font(MacTheme.ui(MacTheme.TypeScale.body))
                   .foregroundStyle(MacTheme.muted)
                 Spacer()
@@ -103,30 +103,15 @@ struct NewPaneSheet: View {
                 Button {
                   showsAgentPicker.toggle()
                 } label: {
-                  HStack(spacing: MacTheme.Space.x6) {
-                    Image(systemName: "cpu")
-                    Text(current.agentLabel(harnesses: client.harnesses, catalogue: catalogue))
-                      .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .bold))
-                    if !form.effort.isEmpty {
-                      Text("·").foregroundStyle(MacTheme.muted)
-                      Text(form.effort.capitalized)
-                        .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .semibold))
-                        .foregroundStyle(MacTheme.secondary)
-                    }
-                    Image(systemName: "chevron.down")
-                      .font(.system(size: PaneLayoutContentMetrics.newPaneChevronGlyphSize))
-                      .foregroundStyle(MacTheme.muted)
-                  }
+                  choiceChip(
+                    systemImage: "cpu",
+                    title: current.agentLabel(
+                      harnesses: client.harnesses, catalogue: catalogue),
+                    detail: form.effort.capitalized)
                 }
                 .popover(isPresented: $showsAgentPicker, arrowEdge: .bottom) { agentPicker }
               } else {
-                Button(action: create) {
-                  Text("Terminal")
-                    .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .bold))
-                }
-                .buttonStyle(.plain)
-                .disabled(!canCreate)
-                .accessibilityHint("Open a terminal in the selected directory")
+                terminalHarnessPicker
               }
               Spacer()
               Button(action: create) {
@@ -239,6 +224,46 @@ struct NewPaneSheet: View {
     .font(MacTheme.ui(MacTheme.TypeScale.control, weight: .semibold))
     .foregroundStyle(MacTheme.secondary)
     .frame(maxWidth: .infinity)
+  }
+
+  /// The chip under the message that names a choice and opens its picker.
+  private func choiceChip(systemImage: String, title: String, detail: String = "") -> some View {
+    HStack(spacing: MacTheme.Space.x6) {
+      Image(systemName: systemImage)
+      Text(title)
+        .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .bold))
+        .lineLimit(1)
+      if !detail.isEmpty {
+        Text("·").foregroundStyle(MacTheme.muted)
+        Text(detail)
+          .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .semibold))
+          .foregroundStyle(MacTheme.secondary)
+      }
+      Image(systemName: "chevron.down")
+        .font(.system(size: PaneLayoutContentMetrics.newPaneChevronGlyphSize))
+        .foregroundStyle(MacTheme.muted)
+    }
+  }
+
+  /// What the terminal runs: a plain shell, or a harness with its hooks.
+  private var terminalHarnessPicker: some View {
+    FloatingMenuPopover {
+      choiceChip(
+        systemImage: "terminal",
+        title: TerminalHarnessModel.title(client.harnesses, chosen: form.terminalHarness))
+    } choices: { dismiss in
+      TerminalHarnessModel.choices(client.harnesses, chosen: form.terminalHarness).map { choice in
+        FloatingMenuChoice(choice.title, selected: choice.selected) {
+          form.terminalHarness = choice.id
+          dismiss()
+        }
+      }
+    }
+    .accessibilityLabel(TerminalHarnessModel.controlLabel)
+    .accessibilityValue(
+      TerminalHarnessModel.title(client.harnesses, chosen: form.terminalHarness)
+    )
+    .accessibilityIdentifier("new-pane-terminal-harness")
   }
 
   private var agentPicker: some View {

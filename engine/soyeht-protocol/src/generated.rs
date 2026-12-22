@@ -2399,6 +2399,8 @@ pub struct HarnessInfo {
     pub package: Option<String>,
     #[serde(rename = "packageLocked", skip_serializing_if = "Option::is_none")]
     pub package_locked: Option<bool>,
+    #[serde(rename = "startsInTerminal", skip_serializing_if = "Option::is_none")]
+    pub starts_in_terminal: Option<bool>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ModelRefusal {

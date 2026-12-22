@@ -1,0 +1,236 @@
+{
+  "description": "The terminal half of the new-pane surface: which harnesses a new terminal can be started with, in the order they are listed (`offered`), and what it starts when the person picks none (`default`, empty for a plain shell, whatever harness the person prefers for agents). Offered: harnesses the engine says a terminal pane can start (`startsInTerminal`; a custom entry never is) that are `available` and ready, that is `setupState` `ready`, or `not_checked` with `installed` not false. The order is the pickers': by name without regard to case, then by id. A client passes the harness id as `pane.create`'s `harness` with `mode` `terminal`, and no model, effort, permission mode or package acknowledgement. `blockers`: what stops the pane from being created with `chosen`; a chosen harness that is no longer offered stops it, and no plain shell replaces it. Each case's harnesses name entries of catalogue.",
+  "catalogue": {
+    "ready": {
+      "id": "registry.zeta",
+      "name": "Zeta",
+      "available": true,
+      "installed": true,
+      "source": "built_in",
+      "setupState": "ready",
+      "capabilities": [],
+      "options": [],
+      "authMethods": [],
+      "startsInTerminal": true
+    },
+    "found": {
+      "id": "registry.alpha",
+      "name": "alpha",
+      "available": true,
+      "installed": true,
+      "source": "built_in",
+      "setupState": "not_checked",
+      "capabilities": [],
+      "options": [],
+      "authMethods": [],
+      "startsInTerminal": true
+    },
+    "signIn": {
+      "id": "registry.beta",
+      "name": "Beta",
+      "available": true,
+      "installed": true,
+      "source": "built_in",
+      "setupState": "sign_in",
+      "capabilities": [],
+      "options": [],
+      "authMethods": [],
+      "startsInTerminal": true
+    },
+    "broken": {
+      "id": "registry.delta",
+      "name": "Delta",
+      "available": true,
+      "installed": true,
+      "source": "built_in",
+      "setupState": "check_setup",
+      "capabilities": [],
+      "options": [],
+      "authMethods": [],
+      "startsInTerminal": true
+    },
+    "absent": {
+      "id": "registry.gone",
+      "name": "Gone",
+      "available": false,
+      "installed": false,
+      "source": "built_in",
+      "setupState": "not_installed",
+      "capabilities": [],
+      "options": [],
+      "authMethods": [],
+      "startsInTerminal": true
+    },
+    "download": {
+      "id": "registry.runner",
+      "name": "Runner",
+      "available": true,
+      "installed": false,
+      "source": "built_in",
+      "setupState": "not_checked",
+      "capabilities": [],
+      "options": [],
+      "authMethods": [],
+      "startsInTerminal": true
+    },
+    "custom": {
+      "id": "custom.mine",
+      "name": "Mine",
+      "available": true,
+      "installed": true,
+      "source": "custom",
+      "setupState": "ready",
+      "capabilities": [],
+      "options": [],
+      "authMethods": []
+    },
+    "noTerminal": {
+      "id": "registry.plain",
+      "name": "Plain",
+      "available": true,
+      "installed": true,
+      "source": "built_in",
+      "setupState": "ready",
+      "startsInTerminal": false,
+      "capabilities": [],
+      "options": [],
+      "authMethods": []
+    }
+  },
+  "cases": [
+    {
+      "name": "ready and found built-in harnesses are offered by name",
+      "harnesses": [
+        "ready",
+        "found"
+      ],
+      "preferred": null,
+      "offered": [
+        "registry.alpha",
+        "registry.zeta"
+      ],
+      "default": ""
+    },
+    {
+      "name": "a preferred harness does not preselect the terminal",
+      "harnesses": [
+        "ready",
+        "found"
+      ],
+      "preferred": "registry.zeta",
+      "offered": [
+        "registry.alpha",
+        "registry.zeta"
+      ],
+      "default": ""
+    },
+    {
+      "name": "a harness that needs a sign-in, a look or an install is not offered",
+      "harnesses": [
+        "signIn",
+        "broken",
+        "absent",
+        "download",
+        "ready"
+      ],
+      "preferred": null,
+      "offered": [
+        "registry.zeta"
+      ],
+      "default": ""
+    },
+    {
+      "name": "a harness the engine does not say a terminal can start is not offered",
+      "harnesses": [
+        "noTerminal",
+        "ready"
+      ],
+      "preferred": null,
+      "offered": [
+        "registry.zeta"
+      ],
+      "default": ""
+    },
+    {
+      "name": "a custom harness is not offered: no terminal can start it",
+      "harnesses": [
+        "custom",
+        "ready"
+      ],
+      "preferred": "custom.mine",
+      "offered": [
+        "registry.zeta"
+      ],
+      "default": ""
+    },
+    {
+      "name": "with no harness to offer there is only the plain shell",
+      "harnesses": [
+        "custom",
+        "absent"
+      ],
+      "preferred": null,
+      "offered": [],
+      "default": ""
+    }
+  ],
+  "blockers": [
+    {
+      "name": "a plain shell, the default, needs only a folder",
+      "directory": "/work",
+      "chosen": "",
+      "harnesses": [
+        "absent"
+      ],
+      "blocker": null
+    },
+    {
+      "name": "a harness without a folder needs the folder first",
+      "directory": "",
+      "chosen": "registry.zeta",
+      "harnesses": [
+        "ready"
+      ],
+      "blocker": "noFolder"
+    },
+    {
+      "name": "an offered harness starts",
+      "directory": "/work",
+      "chosen": "registry.zeta",
+      "harnesses": [
+        "ready",
+        "found"
+      ],
+      "blocker": null
+    },
+    {
+      "name": "a harness that is no longer installed does not start, and no plain shell replaces it",
+      "directory": "/work",
+      "chosen": "registry.gone",
+      "harnesses": [
+        "ready",
+        "absent"
+      ],
+      "blocker": "terminalHarnessUnavailable"
+    },
+    {
+      "name": "a harness a terminal cannot start does not start",
+      "directory": "/work",
+      "chosen": "registry.plain",
+      "harnesses": [
+        "ready",
+        "noTerminal"
+      ],
+      "blocker": "terminalHarnessUnavailable"
+    },
+    {
+      "name": "a harness the list does not know does not start",
+      "directory": "/work",
+      "chosen": "registry.unknown",
+      "harnesses": [
+        "ready"
+      ],
+      "blocker": "terminalHarnessUnavailable"
+    }
+  ]
+}

@@ -4266,6 +4266,10 @@
         "packageLocked": {
           "type": "boolean",
           "description": "True when the engine installs that package once from a lockfile it carries, with every dependency checked by integrity; false when the runner downloads it and its dependencies on the first start, unchecked."
+        },
+        "startsInTerminal": {
+          "type": "boolean",
+          "description": "True when a terminal pane can start this harness now (`pane.create` with `mode` terminal and `harness`, contract 28, section 3): the engine has a way to make it tell its session and finds the harness's own program. Absent from an engine that does not say, where a client offers no harness for a terminal."
         }
       },
       "required": [

@@ -119,6 +119,13 @@ wrong view is worse than none.
 A pane whose harness the engine does not know, or with no id of the first kind, is `unbound` and the
 engine looks for nothing.
 
+**Which harnesses a person can start in a terminal.** `harness.list` marks with `startsInTerminal`
+the ones `pane.create` takes: the engine has one of the ways below for it and finds the harness's own
+program (a package runner is not one). The new-pane form offers those of them that are ready, and a
+plain shell, which is the default. An engine that does not say so is offered no harness. Claude Code,
+Codex, OpenCode, Antigravity and Cursor Agent panes then say which harness runs in them
+(`Pane.terminalHarness`, ADR 0165), and the pane header names it.
+
 | Harness | Registry id | Where the record is | Found by | Decoder |
 | --- | --- | --- | --- | --- |
 | Claude Code | `registry.claude-acp` | `~/.claude/projects/<folder>/<session>.jsonl` | the session id | done; binding: `--session-id` and a `SessionStart` hook given as `--settings` |

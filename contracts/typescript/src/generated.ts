@@ -1251,6 +1251,7 @@ export interface HarnessInfo {
   "lastReadyAtMs"?: Decimal;
   "package"?: string;
   "packageLocked"?: boolean;
+  "startsInTerminal"?: boolean;
 }
 
 export interface ModelRefusal {
