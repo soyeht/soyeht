@@ -87,6 +87,10 @@ const MOVE_IDLE: &str = "test-move-idle-sec";
 const MOVE_STAGE: &str = "test-move-stage-sec";
 /// Holds the editor's autosaves.
 const PAUSE_EDITOR_AUTOSAVE: &str = "test-pause-editor-autosave";
+/// Milliseconds a language server that nothing needs stays running.
+const LANGUAGE_IDLE_GRACE: &str = "test-language-idle-grace-ms";
+/// Holds the writes to language servers while it exists: they stay unconfirmed.
+const HOLD_LANGUAGE_WRITES: &str = "test-hold-language-writes";
 /// While this marker exists every local client counts as the signed Mac app.
 const ATTEST_LOCAL_UI: &str = "test-attest-local-ui";
 /// Holds the way a pairing is approved (`signed-app`, `persons-code`, `refused` or `system`) in place
@@ -288,6 +292,16 @@ impl Hooks for FileHooks {
 
     fn pause_editor_autosave(&self) -> bool {
         self.marker(PAUSE_EDITOR_AUTOSAVE).is_file()
+    }
+
+    fn language_idle_grace_ms(&self) -> i64 {
+        self.number(LANGUAGE_IDLE_GRACE)
+            .and_then(|value| i64::try_from(value).ok())
+            .unwrap_or(soyeht_protocol::limits::LSP_IDLE_GRACE_MS as i64)
+    }
+
+    fn hold_language_write(&self) -> bool {
+        self.marker(HOLD_LANGUAGE_WRITES).is_file()
     }
 
     fn move_commit_delay(&self) -> std::time::Duration {

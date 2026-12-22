@@ -7,7 +7,7 @@ use super::{
     rules::Rules,
 };
 use std::{
-    fs,
+    fs, io,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -24,19 +24,35 @@ impl TempIndex {
         let real = git_path(git, "index")?;
         let directory = real.parent().ok_or(Refusal::NoRepository)?;
         let number = COPIES.fetch_add(1, Ordering::Relaxed);
-        let copy = directory.join(format!("soyeht-move-{}-{number}.index", std::process::id()));
-        match fs::copy(&real, &copy) {
-            Ok(_) => {}
+        let name = format!("soyeht-move-{}-{number}.index", std::process::id());
+        // Made before the file, so a copy that fails halfway is removed too.
+        let copy = Self(directory.join(name));
+        match copy_with_its_time(&real, &copy.0) {
+            Ok(()) => {}
             // A repository with no index yet has nothing staged: the copy starts empty.
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
         }
-        Ok(Self(copy))
+        Ok(copy)
     }
 
     pub(super) fn path(&self) -> &Path {
         &self.0
     }
+}
+
+/// Copies an index with its modification time, which is part of what it says. Git reads a file
+/// again when the file is not older than the index, because a change of the same size made then
+/// leaves the recorded size and times as they were. Beside a copy dated now, a file changed right
+/// after it was staged passes for the staged one, and the move leaves the change behind. The time
+/// is read before the copy, so an index rewritten meanwhile only makes git read more files.
+fn copy_with_its_time(real: &Path, copy: &Path) -> io::Result<()> {
+    let written = fs::metadata(real)?.modified()?;
+    fs::copy(real, copy)?;
+    fs::File::options()
+        .write(true)
+        .open(copy)?
+        .set_modified(written)
 }
 
 impl Drop for TempIndex {
