@@ -346,10 +346,8 @@ impl State {
                 self.connection = Connection::Starting;
                 Vec::new()
             }
-            // The reason a machine's route ended is the machine's, shown with its name where the
-            // machines are listed (contract 22, slice F4); this engine's state is the same.
+            // Shown by the window, not kept here: a machine's route (contract 22) and a listing.
             Event::RouteEnded(_) | Event::Held(_) | Event::Machine(_) => Vec::new(),
-            // What a folder picker is shown is the window's: the replica keeps none of it.
             Event::FolderListed { .. } | Event::FolderListFailed { .. } => Vec::new(),
             Event::Notification { name, params } => self.notify(name, params),
             Event::Terminal(output) => {
