@@ -283,6 +283,10 @@ class Services:
         require(not self.launcher.exists(component), "test service already exists")
         self.launcher.start(component)
 
+    def stop(self, component):
+        if self.launcher.exists(component):
+            self.launcher.stop(component)
+
     def stop_engine(self):
         self.launcher.stop("engine")
 
@@ -341,22 +345,27 @@ class Services:
 
     def close(self, last=lambda: None):
         """Stops the run and removes its folder; `last` runs between the two, for what a pane's
-        program left running outside its pane."""
-        for client in self.clients:
-            client.close()
-        if self.launcher.exists("engine"):
-            self.launcher.stop("engine")
-        mismatches = self.contract_mismatches()
-        try:
-            try:
-                self.close_supervised_processes()
-            finally:
-                if self.launcher.exists("ptyd"):
-                    self.launcher.stop("ptyd")
-                last()
-        finally:
+        program left running outside its pane. A step that fails does not keep the next ones from
+        running: the first failure is raised at the end, and a later one is printed."""
+        mismatches, failure = [], None
+        for step in (
+            *(client.close for client in self.clients),
+            lambda: self.stop("engine"),
+            lambda: mismatches.extend(self.contract_mismatches()),
+            self.close_supervised_processes,
+            lambda: self.stop("ptyd"),
+            last,
             # Every service has exited by now, so no process holds a file of the folder.
-            remove_directory(self.data)
+            lambda: remove_directory(self.data),
+        ):
+            try:
+                step()
+            except BaseException as error:
+                if failure:
+                    print(f"the cleanup of the run also failed: {describe_failure(error)}", flush=True)
+                failure = failure or error
+        if failure:
+            raise failure
         require(not mismatches, "the engine sent what the contract does not describe: " + "".join(mismatches[:1]))
 
     def contract_mismatches(self):

@@ -195,22 +195,32 @@ def stop(harness, home):
         print(f"{harness.key} did not stop its background service: {problem}", flush=True)
 
 
-def leftovers():
-    """The other processes of this process's network (Linux). After `leave_network` that is the
-    run's own network, so once the services are gone they are what a harness left behind."""
-    def network(pid):
-        try:
-            return os.readlink(f"/proc/{pid}/ns/net")
-        except OSError:
-            return None  # it ended meanwhile, or it is another user's
+def network(pid):
+    """Which network a process is in (Linux), or `None`: it ended, or it is not ours to ask."""
+    try:
+        return os.readlink(f"/proc/{pid}/ns/net")
+    except OSError:
+        return None
 
+
+# The network this process was started in, which it shares with whatever else the person runs. It is
+# read here because it cannot be asked for later: from inside a network of its own a process may not
+# look at its parent's.
+SHARED_NETWORK = network("self")
+
+
+def leftovers():
+    """The other processes of this process's network. After `leave_network` that is the run's own
+    network, so once the services are gone they are what a harness left behind."""
     own = network("self")
     return [pid for pid in map(int, filter(str.isdigit, os.listdir("/proc")))
             if pid != os.getpid() and network(pid) == own]
 
 
 def end_leftovers():
-    """Ends by its id each process a harness left in the run's own network, and says which."""
+    """Ends by its id each process a harness left in the run's own network, and says which. In the
+    network this process was started in that would be every process of the account: it refuses."""
+    require(network("self") not in (None, SHARED_NETWORK), "this process has no network of its own")
     for number in (signal.SIGTERM, signal.SIGKILL):
         left = leftovers()
         for pid in left:
@@ -219,6 +229,8 @@ def end_leftovers():
                 os.kill(pid, number)
             except ProcessLookupError:
                 pass  # it ended on its own
+            except PermissionError:
+                print(f"process {pid} is not ours to end", flush=True)
         deadline = time.monotonic() + END_SECONDS
         while any(map(process_exists, left)) and time.monotonic() < deadline:
             time.sleep(0.05)

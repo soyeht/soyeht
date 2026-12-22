@@ -1,3 +1,4 @@
+import contextlib
 import hmac
 import io
 import json
@@ -519,6 +520,34 @@ class WaitEvent(unittest.TestCase):
             self.assertIn(part, text)
         self.assertEqual(len(self.client.pending), 2)
         self.assertIsNone(self.near.gettimeout())
+
+
+class ServicesClose(unittest.TestCase):
+    def test_every_step_runs_and_the_first_failure_is_the_one_raised(self):
+        # The step that fails first; the folder is removed and `last` runs whichever it is.
+        for failing in ("client", "engine", "log", "ptyd", "last"):
+            with self.subTest(failing=failing), tempfile.TemporaryDirectory() as temporary:
+                services, ran = e2e.Services.__new__(e2e.Services), []
+
+                def step(name, *_):
+                    ran.append(name)
+                    if name in (failing, "ptyd"):
+                        raise OSError(name)
+                    return []
+
+                services.data = Path(temporary) / "run"
+                services.data.mkdir()
+                services.clients = [mock.Mock(close=lambda: step("client"))]
+                services.launcher = mock.Mock(exists=lambda _: True, stop=step)
+                services.contract_mismatches = lambda: step("log")
+                services.close_supervised_processes = lambda: step("processes")
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output), self.assertRaises(OSError) as raised:
+                    services.close(lambda: step("last"))
+                self.assertEqual(ran, ["client", "engine", "log", "processes", "ptyd", "last"])
+                self.assertFalse(services.data.exists())
+                self.assertEqual(str(raised.exception), "ptyd" if failing == "last" else failing)
+                self.assertEqual(output.getvalue().count("also failed"), int(failing != "ptyd"))
 
 
 class FakeServices:

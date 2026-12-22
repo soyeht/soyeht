@@ -156,10 +156,35 @@ class HarnessesTest(unittest.TestCase):
         self.addCleanup(child.kill)
         self.assertIn(child.pid, harnesses.leftovers())
         with (patch.object(harnesses, "leftovers", side_effect=[[child.pid], []]),
+              patch.object(harnesses, "SHARED_NETWORK", "net:[0]"),
               patch.object(harnesses, "process_exists", lambda _: child.poll() is None),
               contextlib.redirect_stdout(io.StringIO())):
             harnesses.end_leftovers()
         self.assertIsNotNone(child.poll())
+
+    def test_a_process_that_is_not_ours_does_not_stop_the_sweep(self):
+        answers = {1: PermissionError(), 2: ProcessLookupError(), 3: None}
+        asked = []
+
+        def kill(pid, _):
+            asked.append(pid)
+            if answers[pid]:
+                raise answers[pid]
+
+        output = io.StringIO()
+        with (patch.object(harnesses, "network", return_value="net:[1]"),
+              patch.object(harnesses, "leftovers", side_effect=[[1, 2, 3], []]),
+              patch.object(harnesses, "process_exists", return_value=False),
+              patch.object(harnesses.os, "kill", kill), contextlib.redirect_stdout(output)):
+            harnesses.end_leftovers()
+        self.assertEqual(asked, [1, 2, 3])
+        self.assertIn("process 1 is not ours to end", output.getvalue())
+
+    def test_nothing_is_ended_in_the_network_the_process_was_started_in(self):
+        with patch.object(harnesses.os, "kill") as kill:
+            with self.assertRaisesRegex(AssertionError, "no network of its own"):
+                harnesses.end_leftovers()
+        kill.assert_not_called()
 
     def test_a_skipped_harness_fails_only_the_run_that_requires_it(self):
         keys = [harness.key for harness in harnesses.HARNESSES]
