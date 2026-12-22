@@ -55,15 +55,6 @@ private func error(_ body: () throws -> Any) -> AvatarPackageErrorKind? {
   }
 }
 
-/// Wait for a condition of the main actor, polling, up to a minute (a debug build is slow).
-@MainActor private func eventually(_ condition: () -> Bool) async -> Bool {
-  for _ in 0..<6000 {
-    if condition() { return true }
-    do { try await Task.sleep(for: .milliseconds(10)) } catch { return false }
-  }
-  return condition()
-}
-
 @Test func theEngineDrawsTheFirstStepAndAnIdleHeadLivesAtAboutEveryThirdStepOfSixty() async throws {
   let made = try AvatarFixture.make(canvas: 128)
   let loaded = AvatarLoadedPackage(package: made.package, images: made.images)
@@ -137,7 +128,7 @@ private func error(_ body: () throws -> Any) -> AvatarPackageErrorKind? {
   model.setViewing(one, true)
   model.setViewing(two, true)
   #expect(model.isRunning)
-  #expect(await eventually { model.image != nil })
+  #expect(await settle { model.image != nil })
   #expect(model.pictureSize == CGSize(width: 64, height: 64))
   // One view leaves: the other still shows the model, and the loop goes on.
   model.setViewing(one, false)
@@ -152,12 +143,12 @@ private func error(_ body: () throws -> Any) -> AvatarPackageErrorKind? {
   model.reducesMotion = true
   let viewer = UUID()
   model.setViewing(viewer, true)
-  #expect(await eventually { model.image != nil })
+  #expect(await settle { model.image != nil })
   let still = model.image
   try await Task.sleep(for: .milliseconds(700))
   #expect(model.image === still)
   model.state = .thinking
-  #expect(await eventually { model.image !== still })
+  #expect(await settle { model.image !== still })
   model.setViewing(viewer, false)
 }
 
@@ -168,11 +159,11 @@ private func error(_ body: () throws -> Any) -> AvatarPackageErrorKind? {
     let model = AvatarStageModel(folder: folder)
     let viewer = UUID()
     model.setViewing(viewer, true)
-    let shown = await eventually { model.image != nil }
+    let shown = await settle { model.image != nil }
     model.setViewing(viewer, false)
     let broken = AvatarStageModel(folder: folder.appendingPathComponent("missing"))
     broken.setViewing(viewer, true)
-    let failed = await eventually { broken.failure != nil }
+    let failed = await settle { broken.failure != nil }
     broken.setViewing(viewer, false)
     return (shown && failed, broken.failure)
   }
@@ -389,7 +380,7 @@ extension AvatarBitmap {
     let model = AvatarStageModel(folder: folder)
     let viewer = UUID()
     model.setViewing(viewer, true)
-    _ = await eventually { model.failure != nil }
+    _ = await settle { model.failure != nil }
     model.setViewing(viewer, false)
     return model.failureText
   }
@@ -404,7 +395,7 @@ extension AvatarBitmap {
     model.setViewing(viewer, false)
   }
   model.setViewing(viewer, true)
-  #expect(await eventually { model.image != nil })
+  #expect(await settle { model.image != nil })
   #expect(model.loadsStarted == 1)
   model.setViewing(viewer, false)
 }

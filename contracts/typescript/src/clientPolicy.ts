@@ -25,6 +25,9 @@ export const clientPolicy = {
   "terminal": {
     "inputChunkBytes": 16384,
     "inputQueueBytes": 1048576,
+    "inputRetryDelayMs": 50,
+    "inputRetryCeilingMs": 400,
+    "inputStallMs": 3000,
     "scrollbackLines": 10000,
     "outputFlushMs": 16,
     "outputFloodMs": 50,
@@ -211,6 +214,7 @@ export const clientPolicy = {
     "commitWaitMs": 30000
   },
   "texts": {
+    "terminalNotTakingInput": "The terminal is not taking input. What was typed or pasted after that point was not sent.",
     "harnessSwitchTitle": "Switch agent",
     "harnessSwitchHandover": "This starts a new agent session. Recent messages and pending prompts are handed over as historical data.",
     "harnessesLoading": "Loading agents\u2026",
@@ -339,8 +343,11 @@ export const clientPolicy = {
     "machineNoTailnet": "Tailscale is not connected on this computer.",
     "machineSignedAppOnly": "On a Mac this is done in its own Soyeht app. Do it there, or pair this computer with that Mac.",
     "machineNoWebPane": "A web pane opens on the machine itself. This window cannot show one from another machine yet.",
+    "machineFolderNotChoosable": "A folder of another machine cannot be chosen here yet.",
     "machineLocalAddress": "This address is on that machine, not on this computer.",
+    "machineLinkNotOpened": "This link was not opened. From another machine, only a web or mail address that can be checked opens here.",
     "machineRemoveStillListed": "This computer stays in that machine's list of devices until it is revoked there.",
+    "machineNotSaved": "This computer could not save the machine, so it was not added.",
     "machineRemoveWaitsADay": "After you remove it, this computer cannot pair with that machine again for 24 hours.",
     "deviceKindPhone": "phone",
     "deviceKindTablet": "tablet",

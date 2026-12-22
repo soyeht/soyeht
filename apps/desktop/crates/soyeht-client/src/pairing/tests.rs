@@ -606,4 +606,10 @@ fn a_request_and_a_device_say_what_they_are_and_one_that_says_nothing_reads_as_b
         "tablet \u{b7} Added"
     );
     assert_eq!(copy::with_kind(None, "Added".to_owned()), "Added");
+    // A request with a kind and no comparison code shows the kind alone, with no separator after it.
+    assert_eq!(
+        copy::with_kind(Some(&DeviceKind::Computer), String::new()),
+        "computer"
+    );
+    assert_eq!(copy::with_kind(None, String::new()), "");
 }
