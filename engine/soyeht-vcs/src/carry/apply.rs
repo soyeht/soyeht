@@ -16,7 +16,9 @@ use std::path::Path;
 /// did not put there, and it checks the result against the commits.
 ///
 /// The paths are checked first, and a refusal leaves the worktree as it was. The worktree is the
-/// engine's to make and to clean; this never touches another folder.
+/// engine's to make and to clean; this never touches another folder, with one exception: when
+/// `Rules::fold_case` is `None` the module asks the file system by writing and removing a hidden
+/// file in the folder above the repository. A caller that knows the answer passes it.
 pub fn apply(worktree: &Path, rules: &Rules, received: &Received) -> Result<()> {
     require_modern_git(rules.limits.command)?;
     let worktree = soyeht_platform::fs::canonicalize(worktree)?;

@@ -84,9 +84,11 @@ public struct AgentConversationFollow: Equatable, Sendable {
 
   public init() {}
 
-  /// Records a transcript change; returns whether to scroll to the bottom now.
-  public mutating func messagesChanged(isVisible: Bool) -> Bool {
-    if isVisible { return true }
+  /// Records a transcript change; returns whether to scroll to the bottom now. `staysAtBottom` is
+  /// whether the person was at the bottom or sent what changed: a person who scrolled up to read
+  /// is not taken back down by what the agent adds.
+  public mutating func messagesChanged(isVisible: Bool, staysAtBottom: Bool) -> Bool {
+    if isVisible { return staysAtBottom }
     hasUnseenMessages = true
     return false
   }

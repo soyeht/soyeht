@@ -85,9 +85,16 @@ fn owned(handle: HANDLE) -> io::Result<OwnedHandle> {
 
 /// A pipe: `(read end, write end)`, neither inheritable.
 pub fn pipe() -> io::Result<(OwnedHandle, OwnedHandle)> {
+    pipe_holding(0)
+}
+
+/// A pipe whose buffer holds `bytes` (0 is the system default, 4 KiB). A write that does not wait
+/// for room (`PIPE_NOWAIT`) is taken whole or not at all, so a write larger than the buffer is
+/// never taken, however empty the pipe is.
+pub fn pipe_holding(bytes: u32) -> io::Result<(OwnedHandle, OwnedHandle)> {
     let (mut read, mut write): (HANDLE, HANDLE) = (ptr::null_mut(), ptr::null_mut());
-    // SAFETY: both out pointers live for the call; default security and buffer size.
-    check(unsafe { CreatePipe(&mut read, &mut write, ptr::null(), 0) })?;
+    // SAFETY: both out pointers live for the call; default security.
+    check(unsafe { CreatePipe(&mut read, &mut write, ptr::null(), bytes) })?;
     Ok((owned(read)?, owned(write)?))
 }
 

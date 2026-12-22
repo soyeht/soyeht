@@ -62,6 +62,8 @@ struct NewPaneSheet: View {
                   .font(MacTheme.ui(MacTheme.TypeScale.body))
                   .foregroundStyle(MacTheme.ink)
                   .focused($promptFocused)
+                  // Return creates the pane, as it sends in the agent's own composer.
+                  .onSubmit(create)
                   .padding(.trailing, PaneLayoutContentMetrics.newPanePromptTrailingInset)
                   .keepsHostPathsOut(of: $form.prompt, for: client)
                   .accessibilityLabel("Ask anything")

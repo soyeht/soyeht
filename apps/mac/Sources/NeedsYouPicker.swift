@@ -60,6 +60,7 @@ struct NeedsYouPicker: View {
       Spacer()
       ForEach(NeedsYouFilter.allCases, id: \.self) { option in
         Button(option.title) { filter = option }
+          .buttonStyle(.plain)
           .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .semibold))
           .foregroundStyle(filter == option ? MacTheme.ink : MacTheme.secondary)
           .padding(.horizontal, MacTheme.Space.x10)
@@ -115,7 +116,11 @@ struct NeedsYouPicker: View {
   }
 }
 
-private struct NeedsYouRowView: View {
+/// A row of the needs-you picker (contract 24): the state dot, `workspace · pane` over what the
+/// agent said, and the state's word. The row the keyboard is on has the `hover` fill and a check at
+/// its trailing edge, never a fill of its own; every row keeps the room for the check so the
+/// states line up (ADR 0191, as `FloatingMenuRow` and the Windows and Linux app draw it).
+struct NeedsYouRowView: View {
   let row: NeedsYouRow
   let isChosen: Bool
   let action: () -> Void
@@ -138,18 +143,33 @@ private struct NeedsYouRowView: View {
         Text(row.state.label)
           .font(MacTheme.mono(MacTheme.TypeScale.micro, weight: .semibold))
           .foregroundStyle(MacTheme.muted)
+        check
       }
       .padding(.horizontal, MacTheme.Space.x10)
       .frame(height: DesignTokens.Layout.needsYouRowHeight)
       .frame(maxWidth: .infinity, alignment: .leading)
       .background(
-        isChosen ? MacTheme.well : MacTheme.face,
-        in: RoundedRectangle(cornerRadius: MacTheme.Radius.control)
+        isChosen ? MacTheme.hover : Color.clear,
+        in: RoundedRectangle(cornerRadius: DesignTokens.Menu.rowRadius, style: .continuous)
       )
       .contentShape(Rectangle())
     }
+    .buttonStyle(.plain)
     .accessibilityLabel("\(row.workspaceName), \(row.paneName), \(row.state.label)")
     .accessibilityValue(row.summary)
+    .accessibilityAddTraits(isChosen ? .isSelected : [])
+  }
+
+  @ViewBuilder private var check: some View {
+    let size = DesignTokens.Menu.checkSize
+    if isChosen {
+      Image(systemName: "checkmark")
+        .font(.system(size: DesignTokens.Menu.checkGlyphSize, weight: .semibold))
+        .foregroundStyle(MacTheme.accent)
+        .frame(width: size, height: size)
+    } else {
+      Color.clear.frame(width: size, height: size)
+    }
   }
 }
 

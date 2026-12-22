@@ -22,7 +22,10 @@
 //! caller that holds a lock of its own makes it off that lock.
 
 use crate::log::Failure;
+use std::path::Path;
 
+#[cfg(any(windows, test))]
+mod lid;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
@@ -108,10 +111,20 @@ pub fn source() -> Source {
     system::source()
 }
 
+/// Puts right what a run that ended while it held left changed, from the record in `home`. It is
+/// called when the engine starts, and does nothing on a system that changes nothing.
+pub fn recover(home: &Path) {
+    system::recover(home);
+}
+
 /// Asks the system not to sleep for lack of activity, naming `reason` where the system shows what
 /// keeps it awake. It may block for a moment.
-pub fn keep_awake(reason: &str) -> Result<Hold, Error> {
-    let (held, lid_covered) = system::acquire(reason)?;
+///
+/// `home` is the folder where a system that changes a setting of its own while it holds keeps what
+/// it must put back, which only Windows does (the lid action of the power plan); the engine's data
+/// directory.
+pub fn keep_awake(reason: &str, home: &Path) -> Result<Hold, Error> {
+    let (held, lid_covered) = system::acquire(reason, home)?;
     Ok(Hold {
         _system: held,
         lid_covered,

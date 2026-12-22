@@ -3,7 +3,7 @@
 
 use super::*;
 
-fn git(directory: &Path, arguments: &[&str]) -> String {
+pub(crate) fn git(directory: &Path, arguments: &[&str]) -> String {
     let output = Command::new("git")
         .current_dir(directory)
         .args([
@@ -26,7 +26,7 @@ fn git(directory: &Path, arguments: &[&str]) -> String {
 }
 
 /// A bare origin and a clone of it with one commit pushed, in `base`; the clone's path.
-fn clone_of_origin(base: &Path) -> (PathBuf, PathBuf) {
+pub(crate) fn clone_of_origin(base: &Path) -> (PathBuf, PathBuf) {
     let origin = base.join("origin.git");
     let work = base.join("work");
     fs::create_dir_all(&origin).unwrap();
@@ -45,11 +45,11 @@ fn clone_of_origin(base: &Path) -> (PathBuf, PathBuf) {
     (origin, work)
 }
 
-fn check(client: &mut Client, pane: &str) -> Value {
+pub(super) fn check(client: &mut Client, pane: &str) -> Value {
     client.call("move.check", json!({"paneId":pane}))
 }
 
-fn reasons(answer: &Value) -> Vec<String> {
+pub(super) fn reasons(answer: &Value) -> Vec<String> {
     answer["refusals"]
         .as_array()
         .unwrap()
@@ -59,9 +59,25 @@ fn reasons(answer: &Value) -> Vec<String> {
 }
 
 /// An agent pane in a new workspace over `folder`.
-fn agent_over(rig: &Rig, client: &mut Client, folder: &Path, key: &str) -> (String, String) {
+pub(crate) fn agent_over(
+    rig: &Rig,
+    client: &mut Client,
+    folder: &Path,
+    key: &str,
+) -> (String, String) {
+    agent_over_with(rig, client, folder, key, &["--modes", "config"])
+}
+
+/// [`agent_over`] with the fake agent started with `arguments`.
+pub(crate) fn agent_over_with(
+    rig: &Rig,
+    client: &mut Client,
+    folder: &Path,
+    key: &str,
+    arguments: &[&str],
+) -> (String, String) {
     let workspace = client.add_workspace(folder, key);
-    rig.install_fake_harness("config");
+    rig.install_fake_harness_with(arguments);
     let pane = create_agent_pane(client, &json!(workspace), "test-agent");
     wait_until("the agent session", || {
         client.pane(&pane)["agent"]["sessionId"].is_string()

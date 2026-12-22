@@ -64,9 +64,8 @@ public struct AgentACPTickerSource: AgentTickerSource {
     items += history.map { tool in
       AgentTickerItem(id: "tool-\(tool.toolCallId)", text: Self.describe(tool))
     }
-    if let title = context.pane?.title?.trimmingCharacters(in: .whitespacesAndNewlines),
-      !title.isEmpty
-    {
+    // The title is the agent's own words, in Markdown like its replies.
+    if let title = context.pane?.title.map(MarkdownReply.plainLine), !title.isEmpty {
       items.append(AgentTickerItem(id: "title", text: title))
     }
     // An entry that an earlier one already says is left out.
@@ -111,7 +110,8 @@ public struct AgentACPTickerSource: AgentTickerSource {
       let step = plan.firstIndex(where: { $0.status == .in_progress })
         ?? plan.firstIndex(where: { $0.status == .pending })
     {
-      parts.append("Step \(step + 1)/\(plan.count): \(plan[step].content)")
+      parts.append(
+        "Step \(step + 1)/\(plan.count): \(MarkdownReply.plainLine(plan[step].content))")
     }
     if let tool = latestTool {
       parts.append(Self.describe(tool))

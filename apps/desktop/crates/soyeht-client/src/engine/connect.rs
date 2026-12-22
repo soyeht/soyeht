@@ -10,7 +10,7 @@ use crate::{
     transport::{self, Link},
     web_host::Host,
 };
-use soyeht_protocol::ErrorKind;
+use soyeht_protocol::{EngineCapability, ErrorKind};
 use std::{
     path::PathBuf,
     sync::{
@@ -37,7 +37,7 @@ impl Target {
     }
 }
 
-/// How a connection ended, and for the `ssh` route the reason of it.
+/// How a connection ended, and for a route to another machine the reason of it.
 pub(super) struct Ended {
     pub(super) error: Error,
     pub(super) route: Option<RouteEnd>,
@@ -86,10 +86,12 @@ pub(super) fn run_connection(
     let (error, admission) = serve(target, link, client, events, shared, host);
     // The `ssh` of the route ends with the route.
     drop(ssh);
-    let route = matches!(target, Target::Ssh { .. }).then(|| RouteEnd {
-        reason: route_reason(&error),
-        kind: None,
-    });
+    let route = match target {
+        Target::Ssh { .. } => Some(route_reason(&error)),
+        Target::Device(_) => Some(machines::paired_reason(&error)),
+        Target::Local(_) => None,
+    }
+    .map(|reason| RouteEnd { reason, kind: None });
     // A hold the set of machines put on this connection while it was up ends it the same way.
     let held = admission.or_else(|| shared.take_hold());
     Ended { error, route, held }
@@ -130,8 +132,20 @@ fn open(
                 });
         }
     };
-    link.map(|link| (link, None))
-        .map_err(|error| Box::new(Ended::from(error)))
+    link.map(|link| (link, None)).map_err(|error| {
+        let route = match target {
+            // The engine could not be reached: this computer's own tailnet may be what is missing.
+            Target::Device(credential) => Some(RouteEnd {
+                reason: machines::dial_failed(credential),
+                kind: None,
+            }),
+            Target::Local(_) | Target::Ssh { .. } => None,
+        };
+        Box::new(Ended {
+            route,
+            ..Ended::from(error)
+        })
+    })
 }
 
 fn serve(
@@ -142,7 +156,7 @@ fn serve(
     shared: &Shared,
     host: Option<Arc<Host>>,
 ) -> (Error, Option<Held>) {
-    let session = match Session::open(link, events.clone(), host) {
+    let session = match Session::open(link, events.clone(), host, Arc::clone(&shared.moves)) {
         Ok(session) => session,
         Err(error) => return (error, None),
     };
@@ -160,10 +174,21 @@ fn serve(
     };
     let started = handshake.and_then(|snapshot| {
         shared.set(Some(Arc::clone(&session.rpc)));
+        shared.set_capabilities(snapshot.capabilities.clone());
         let since = snapshot.cursor;
+        shared.asks_for_code.store(
+            crate::snapshot::offers(&snapshot.capabilities, EngineCapability::PairingCode),
+            Ordering::Relaxed,
+        );
         events
             .send_blocking(Event::Connected(snapshot))
             .map_err(|_| Error::Disconnected)?;
+        // A remote engine says what its machine is called, for the list of machines.
+        if let Some(machine) = session.machine().filter(|_| !target.is_local()) {
+            events
+                .send_blocking(Event::Machine(machine))
+                .map_err(|_| Error::Disconnected)?;
+        }
         session.subscribe_events(since)
     });
     match started {
