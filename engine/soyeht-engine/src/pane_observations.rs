@@ -11,7 +11,7 @@ use std::{
 };
 
 pub const OBSERVATION_QUEUE_CAPACITY: usize = 32;
-const OBSERVATION_WRITE_BATCH: usize = 8;
+pub(crate) const OBSERVATION_WRITE_BATCH: usize = 8;
 const OBSERVATION_WRITE_MAX_WAIT_MS: u64 = 50;
 const OBSERVATION_WRITE_MAX_WAIT: Duration = Duration::from_millis(OBSERVATION_WRITE_MAX_WAIT_MS);
 const LABEL_WRITE_TIMEOUT_SECONDS: u64 = 30;
@@ -167,7 +167,7 @@ type SharedRecorder = Arc<(Mutex<RecorderState>, Condvar)>;
 
 /// A test's view of the queue between a recorder and its writer thread.
 #[cfg(test)]
-pub(crate) struct RecorderQueueProbe(SharedRecorder);
+pub(crate) struct RecorderQueueProbe(SharedRecorder, Arc<crate::stage_laps::Laps>);
 
 #[cfg(test)]
 impl RecorderQueueProbe {
@@ -181,6 +181,11 @@ impl RecorderQueueProbe {
             .unwrap();
         !waited.timed_out()
     }
+
+    /// What each batch the writer thread wrote has cost so far.
+    pub(crate) fn laps(&self) -> Vec<crate::stage_laps::Lap> {
+        self.1.all()
+    }
 }
 
 pub struct ObservationRecorder {
@@ -189,6 +194,8 @@ pub struct ObservationRecorder {
     harness: HarnessIdentity,
     shared: SharedRecorder,
     worker: Option<JoinHandle<Result<()>>>,
+    #[cfg(test)]
+    laps: Arc<crate::stage_laps::Laps>,
 }
 
 impl ObservationRecorder {
@@ -198,7 +205,7 @@ impl ObservationRecorder {
 
     #[cfg(test)]
     pub(crate) fn queue_probe(&self) -> RecorderQueueProbe {
-        RecorderQueueProbe(Arc::clone(&self.shared))
+        RecorderQueueProbe(Arc::clone(&self.shared), Arc::clone(&self.laps))
     }
 
     fn open_with_capacity(store: SegmentStore, capacity: usize) -> Result<Self> {
@@ -229,11 +236,20 @@ impl ObservationRecorder {
             Condvar::new(),
         ));
         let worker_shared = Arc::clone(&shared);
+        #[cfg(test)]
+        let laps = Arc::new(crate::stage_laps::Laps::default());
+        #[cfg(test)]
+        let worker_laps = Arc::clone(&laps);
         let worker = thread::Builder::new()
             .name("pane-observation-writer".into())
             .spawn(move || {
                 before_worker();
-                recorder_loop(store, worker_shared)
+                recorder_loop(
+                    store,
+                    worker_shared,
+                    #[cfg(test)]
+                    &worker_laps,
+                )
             })?;
         Ok(Self {
             pane_id,
@@ -241,6 +257,8 @@ impl ObservationRecorder {
             harness,
             shared,
             worker: Some(worker),
+            #[cfg(test)]
+            laps,
         })
     }
 
@@ -391,13 +409,24 @@ impl Drop for ObservationRecorder {
     }
 }
 
-fn recorder_loop(mut store: SegmentStore, shared: SharedRecorder) -> Result<()> {
+fn recorder_loop(
+    mut store: SegmentStore,
+    shared: SharedRecorder,
+    #[cfg(test)] laps: &crate::stage_laps::Laps,
+) -> Result<()> {
+    #[cfg(test)]
+    let mut clock = crate::stage_laps::LapClock::new();
     loop {
         let rows = next_recorded_rows(&shared)?;
         let Some(rows) = rows else {
             return store.close();
         };
-        if let Err(error) = store.append_batch(rows) {
+        #[cfg(test)]
+        clock.begin();
+        let appended = store.append_batch(rows);
+        #[cfg(test)]
+        clock.end(laps);
+        if let Err(error) = appended {
             let (lock, wake) = &*shared;
             if let Ok(mut state) = lock.lock() {
                 state.failure = Some(error.to_string());

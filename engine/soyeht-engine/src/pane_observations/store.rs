@@ -234,6 +234,8 @@ impl SegmentStore {
     }
 
     fn append_bytes(&mut self, bytes: &[u8]) -> Result<()> {
+        #[cfg(test)]
+        let _on_disk = crate::stage_laps::OnDisk::writing();
         let segment = self
             .segments
             .back_mut()
@@ -254,6 +256,8 @@ impl SegmentStore {
     }
 
     fn sync_current(&self) -> Result<()> {
+        #[cfg(test)]
+        let _on_disk = crate::stage_laps::OnDisk::flushing();
         let segment = self
             .segments
             .back()
@@ -508,6 +512,8 @@ fn deletion_receipt(paths: &[PathBuf]) -> Result<DeletionReceipt> {
 }
 
 pub(super) fn create_segment_file(directory: &Path, number: u64, header: &[u8]) -> Result<()> {
+    #[cfg(test)]
+    let _on_disk = crate::stage_laps::OnDisk::writing();
     let path = directory.join(segment_filename(number));
     let mut file = OpenOptions::new()
         .write(true)

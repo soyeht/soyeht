@@ -68,6 +68,8 @@ pub mod settings;
 pub mod skills;
 mod slow_holds;
 mod spawn_retry;
+#[cfg(test)]
+mod stage_laps;
 pub mod streak;
 pub mod streams;
 pub mod supervisor_handle;

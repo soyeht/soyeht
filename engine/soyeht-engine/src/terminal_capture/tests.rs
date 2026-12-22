@@ -1,5 +1,7 @@
 mod cadence_stats;
 mod drains;
+mod headroom;
+mod host_loss;
 
 use cadence_stats::{
     CADENCE_MEDIAN_PERCENT_LIMIT, CADENCE_TAIL_MICROSECOND_LIMIT, CadencePool, CadenceVerdict,
@@ -15,6 +17,7 @@ use crate::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use drains::{wait_for_processed, wait_for_projection_worker, wait_for_recorder};
+use headroom::{FRAME_DENSE_INTERVAL, FRAME_DENSE_OBSERVATIONS, FrameDenseRun};
 use soyeht_pane_state::RecordedRow;
 use soyeht_platform::testing::load_scaled;
 use soyeht_ptyd::wire::{Output, Response};
@@ -28,8 +31,6 @@ const CADENCE_WARMUP_PAIRS: usize = 3;
 const CADENCE_FIXTURE_BYTES: usize = 13_367_794;
 const CADENCE_STEADY_BYTES: usize = 9_406_002;
 const CADENCE_WARMUP_DRAIN: Duration = Duration::from_millis(60);
-const FRAME_DENSE_INTERVAL: Duration = Duration::from_millis(5);
-const FRAME_DENSE_OBSERVATIONS: usize = 400;
 
 fn log_cadence_attempt(
     attempt: usize,
@@ -537,14 +538,15 @@ fn frame_dense_worker_headroom_reports_queue_pressure_and_time_coverage() {
     .unwrap();
     let metrics = Arc::clone(&capture.test_queue_metrics);
     let started = Instant::now();
-    let mut submitted_bytes = 0_usize;
+    let (mut frame_bytes, mut submitted) = (0, Vec::new());
     for index in 0..FRAME_DENSE_OBSERVATIONS {
         let target = started + FRAME_DENSE_INTERVAL * u32::try_from(index).unwrap();
         if let Some(remaining) = target.checked_duration_since(Instant::now()) {
             thread::sleep(remaining);
         }
         let bytes = format!("\rcompile frame {index:04}").into_bytes();
-        submitted_bytes += bytes.len();
+        frame_bytes = bytes.len();
+        submitted.push(started.elapsed());
         capture
             .record(
                 i64::try_from(started.elapsed().as_millis()).unwrap(),
@@ -552,9 +554,8 @@ fn frame_dense_worker_headroom_reports_queue_pressure_and_time_coverage() {
             )
             .unwrap();
     }
-    let submission_wall_ms = started.elapsed().as_millis();
+    let span = started.elapsed();
     drop(capture);
-    let peak_outstanding = peak_outstanding(&metrics);
     let rows = SegmentStore::open(
         &directory,
         "frame-dense-pane",
@@ -585,17 +586,22 @@ fn frame_dense_worker_headroom_reports_queue_pressure_and_time_coverage() {
         .sum::<u64>();
     let dropped_bytes = gaps.iter().filter_map(|gap| gap.dropped_bytes).sum::<u64>();
     let row_refs = rows.iter().collect::<Vec<_>>();
-    let coverage_basis_points = recorded_time_coverage_basis_points(&row_refs);
-    eprintln!(
-        "capture headroom submitted_bytes={submitted_bytes} submission_wall_ms={submission_wall_ms} observations={observations} gaps={} dropped_observations={dropped_observations} dropped_bytes={dropped_bytes} peak_outstanding={peak_outstanding} time_coverage_basis_points={coverage_basis_points}",
-        gaps.len()
-    );
     assert!(!rows.is_empty());
-    assert!(peak_outstanding <= PROJECTION_QUEUE_CAPACITY + 1);
-    assert!(
-        coverage_basis_points >= 9_500,
-        "frame-dense capture fell below the predeclared 95 percent coverage floor"
-    );
+    FrameDenseRun {
+        span,
+        submitted,
+        peak_outstanding: peak_outstanding(&metrics),
+        observations,
+        gaps: gaps.len(),
+        dropped_observations,
+        dropped_bytes,
+        frame_bytes,
+        coverage_basis_points: recorded_time_coverage_basis_points(&row_refs),
+        projection: metrics.laps.all(),
+        writer: metrics.recorder.get().unwrap().laps(),
+    }
+    .verdict()
+    .unwrap();
     fs::remove_dir_all(directory).unwrap();
 }
 

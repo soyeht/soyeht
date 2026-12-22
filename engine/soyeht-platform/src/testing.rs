@@ -123,6 +123,19 @@ pub fn load_average() -> Option<[f64; 3]> {
     None
 }
 
+/// How long the calling thread has been ready to run and waiting for a processor since it began,
+/// where the system says; only Linux does.
+pub fn run_queue_delay() -> Option<Duration> {
+    let Ok(statistics) = std::fs::read_to_string("/proc/thread-self/schedstat") else {
+        return None;
+    };
+    // The time on a processor, the time waiting for one (both in nanoseconds) and the turns taken.
+    let waiting = statistics.split_whitespace().nth(1)?;
+    waiting
+        .parse()
+        .map_or(None, |nanos| Some(Duration::from_nanos(nanos)))
+}
+
 /// The most a test deadline grows under load: the ratio between the base and the ceiling of the
 /// duplication scan's deadline (`scripts/quality_core.py`).
 const LOAD_FACTOR_CEILING: f64 = 6.0;
@@ -254,5 +267,13 @@ mod tests {
         assert_eq!(scaled(quiet, 8.0, 8), quiet);
         assert_eq!(scaled(quiet, 20.0, 8), Duration::from_secs(25));
         assert_eq!(scaled(quiet, 500.0, 8), Duration::from_secs(60));
+    }
+
+    #[test]
+    fn the_wait_for_a_processor_is_known_on_linux_and_never_shrinks() {
+        let before = run_queue_delay();
+        assert_eq!(before.is_some(), cfg!(target_os = "linux"));
+        thread::yield_now();
+        assert!(run_queue_delay() >= before);
     }
 }
