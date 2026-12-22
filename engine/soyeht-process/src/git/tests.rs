@@ -407,6 +407,7 @@ fn the_settings_come_after_the_ones_the_environment_carries() {
     let git = ReadOnlyGit {
         repository: PathBuf::from("/r"),
         settings: vec!["core.fsmonitor=false".to_owned()],
+        environment: &[],
     };
     let mut command = Command::new("true");
     git.harden_environment(&mut command).unwrap();
@@ -595,6 +596,7 @@ fn a_count_in_the_environment_that_cannot_be_added_to_fails() {
     let git = ReadOnlyGit {
         repository: PathBuf::from("/r"),
         settings: vec!["a=b".to_owned(), "c=d".to_owned()],
+        environment: &[],
     };
     let hardened = |inherited: Option<&str>| {
         let mut command = Command::new("true");

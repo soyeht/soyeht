@@ -21,7 +21,7 @@ pub(super) struct Pair {
     pub(super) to: Client,
     pub(super) app: Client,
     pub(super) workspace: String,
-    clone: PathBuf,
+    pub(super) clone: PathBuf,
     /// The origin of the repository, a bare repository of the source's rig.
     pub(super) origin: PathBuf,
 }
@@ -35,7 +35,7 @@ pub(super) struct Side<'a> {
     pub(super) layout: Option<&'a str>,
 }
 
-const PLAIN: Side<'static> = Side {
+pub(super) const PLAIN: Side<'static> = Side {
     arguments: &["--modes", "config"],
     layout: None,
 };
@@ -63,6 +63,17 @@ impl Pair {
 }
 
 pub(super) fn pair_with(name: &str, from_side: &Side<'_>, to_side: &Side<'_>) -> Pair {
+    pair_in(name, from_side, to_side, |_| Vec::new())
+}
+
+/// [`pair_with`] with variables set for the target's engine, made from the source's rig (which
+/// exists first, so a file they name can live in it).
+pub(super) fn pair_in(
+    name: &str,
+    from_side: &Side<'_>,
+    to_side: &Side<'_>,
+    target_environment: impl FnOnce(&Rig) -> Vec<(String, String)>,
+) -> Pair {
     let source = Rig::new();
     from_side
         .layout
@@ -81,7 +92,12 @@ pub(super) fn pair_with(name: &str, from_side: &Side<'_>, to_side: &Side<'_>) ->
     wait_until("the conversation", || {
         transcript_items(&mut from, &pane).len() >= 2
     });
-    let target = source.alongside();
+    let environment = target_environment(&source);
+    let environment: Vec<(&str, &str)> = environment
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    let target = source.alongside_with(&environment);
     to_side
         .layout
         .iter()

@@ -49,9 +49,22 @@ pub(super) struct Git {
 
 impl Git {
     pub(super) fn open(directory: &Path, limits: Limits) -> Result<Self> {
+        Self::prepared(ReadOnlyGit::prepare_with, directory, limits)
+    }
+
+    /// For the commands that write the sender's files on this machine, where no filter driver
+    /// runs: see [`ReadOnlyGit::prepare_arrival`].
+    pub(super) fn open_arrival(directory: &Path, limits: Limits) -> Result<Self> {
+        Self::prepared(ReadOnlyGit::prepare_arrival, directory, limits)
+    }
+
+    fn prepared(
+        prepare: fn(&Probe, &Path, Limits) -> soyeht_process::Result<ReadOnlyGit>,
+        directory: &Path,
+        limits: Limits,
+    ) -> Result<Self> {
         let probe = Probe::system();
-        let hardened =
-            ReadOnlyGit::prepare_with(&probe, directory, limits).map_err(process_error)?;
+        let hardened = prepare(&probe, directory, limits).map_err(process_error)?;
         Ok(Self {
             probe,
             hardened,
@@ -148,9 +161,6 @@ impl Call<'_> {
             command.env_remove(name);
         }
         command.env("GIT_TERMINAL_PROMPT", "0");
-        // A carried `.gitattributes` and `.lfsconfig` can name a Git LFS server of the sender's
-        // choosing; a checkout must leave the pointers as they are and contact nobody.
-        soyeht_process::leave_lfs_pointers(&mut command);
         if let Some(index) = &self.index {
             command.env("GIT_INDEX_FILE", index);
         }

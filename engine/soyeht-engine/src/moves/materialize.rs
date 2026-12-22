@@ -174,6 +174,15 @@ pub(super) fn begin(
     )
 }
 
+/// Checks out the branch of an arrival, whose commits another machine sent.
+pub(super) fn checkout(
+    worktrees: &SharedPort<dyn WorktreePort>,
+    repository: &Path,
+    branch: &str,
+) -> Result<PreparedWorktree> {
+    worktrees.with(|port| port.prepare_received(repository, branch))
+}
+
 /// The second step: the worktree.
 fn prepare(
     core: &mut Core,
@@ -186,10 +195,7 @@ fn prepare(
     let (step, name) = (Arc::clone(&job), planned.plan.name.clone());
     core.spawn_background(
         work_key(&id, "worktree"),
-        move || {
-            step.worktrees
-                .with(|port| port.prepare_received(&step.repository, &name))
-        },
+        move || checkout(&step.worktrees, &step.repository, &name),
         move |core, prepared| {
             let Some(mut row) = materializing(core, &id)? else {
                 return Ok(());
@@ -225,9 +231,15 @@ fn write(
         work_key(&id, "files"),
         move || {
             std::thread::sleep(delay);
-            carry::apply(Path::new(&prepared.path), &rules(), &planned.received)
-                .map_err(refusal)?;
+            let worktree = Path::new(&prepared.path);
+            carry::apply(worktree, &rules(), &planned.received).map_err(refusal)?;
+            // The work is written: what cannot be looked for is a warning less, not a move lost.
+            let lfs = carry::pointers_left(worktree, &rules()).unwrap_or_else(|error| {
+                soyeht_platform::log::failure("engine.move_lfs_not_read", &refusal(error));
+                None
+            });
             Ok(Landing {
+                lfs,
                 cwd: cwd_of(&prepared.path, subfolder.as_deref()),
                 worktree: prepared.path,
                 plan: planned.plan,

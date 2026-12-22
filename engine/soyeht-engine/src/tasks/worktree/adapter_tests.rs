@@ -132,35 +132,75 @@ fn wt_is_found_on_the_launch_path_when_the_process_path_lacks_it() {
         ..soyeht_platform::git::Probe::system()
     };
     soyeht_process::require_git_with(&probe).expect("git is found on the path without `wt`");
-    let found = adapter.wt_on(&with, repository.path(), &["list"], LIST_TIMEOUT);
+    let list = |path: &std::ffi::OsStr| {
+        adapter.wt_on(
+            soyeht_process::ReadOnlyGit::prepare_with,
+            path,
+            repository.path(),
+            &["list"],
+            LIST_TIMEOUT,
+        )
+    };
+    let found = list(&with);
     assert!(found.unwrap().status.success());
     // The git check before it passed (above), so it is `wt` that cannot start.
-    let missing = adapter.wt_on(&without, repository.path(), &["list"], LIST_TIMEOUT);
+    let missing = list(&without);
     assert!(
         missing.is_err(),
         "no `wt` on a path that has git and not the folder"
     );
 }
 
-/// A move's arrival checks out commits another machine sent, whose `.lfsconfig` can name a Git LFS
-/// server: the git that `wt` starts for it is told to leave the pointers as they are. A task's
-/// worktree is the person's own branch and gets its large files as always.
+/// A move's arrival checks out commits another machine sent, whose `.gitattributes` chooses the
+/// filter a file goes to and whose `.lfsconfig` can name a server: the git that `wt` starts for it
+/// is told to run no filter and to download nothing. A task's worktree is the person's own branch
+/// and gets its large files as always.
 #[cfg(unix)]
 #[test]
-fn only_a_received_branch_is_checked_out_without_downloading_large_files() {
+fn only_a_received_branch_is_checked_out_with_every_filter_off() {
     let (directory, executable, worktree) = wt_folder();
     let seen = directory.path().join("seen");
     let script = format!(
-        "#!/bin/sh\ncase \" $* \" in\n  *\" switch \"*) printf '%s\\n' \"${{GIT_LFS_SKIP_SMUDGE-unset}}\" >> '{}'; printf '%s' '{{\"branch\":\"moved\",\"path\":\"{}\"}}' ;;\n  *) printf '%s' '{{\"schema\":2,\"items\":[]}}' ;;\nesac\n",
+        "#!/bin/sh\ncase \" $* \" in\n  *\" switch \"*) env | grep -E '^GIT_(CONFIG|LFS)' > '{}'; printf '%s' '{{\"branch\":\"moved\",\"path\":\"{}\"}}' ;;\n  *) printf '%s' '{{\"schema\":2,\"items\":[]}}' ;;\nesac\n",
         seen.display(),
         worktree.display(),
     );
     let mut adapter = fake_adapter(&executable, &script);
+    // What the git that the last `switch` could start was told, as `key=value`.
+    let told = || {
+        let environment = fs::read_to_string(&seen).unwrap();
+        let variables: std::collections::HashMap<&str, &str> = environment
+            .lines()
+            .filter_map(|line| line.split_once('='))
+            .collect();
+        let settings: Vec<String> = (0..)
+            .map_while(|number| {
+                let key = variables.get(format!("GIT_CONFIG_KEY_{number}").as_str())?;
+                let value = variables.get(format!("GIT_CONFIG_VALUE_{number}").as_str())?;
+                Some(format!("{key}={value}"))
+            })
+            .collect();
+        let skips = variables.get("GIT_LFS_SKIP_SMUDGE").copied();
+        (settings, skips.map(str::to_owned))
+    };
+
     adapter.prepare_received(directory.path(), "moved").unwrap();
+    let (settings, skips) = told();
+    for setting in [
+        "filter.lfs.smudge=",
+        "filter.lfs.process=",
+        "filter.lfs.required=false",
+        "submodule.recurse=false",
+    ] {
+        assert!(settings.iter().any(|told| told == setting), "{settings:?}");
+    }
+    assert_eq!(skips.as_deref(), Some("1"));
+
     adapter.prepare(directory.path(), "moved").unwrap();
-    let inherited = std::env::var("GIT_LFS_SKIP_SMUDGE").unwrap_or_else(|_| "unset".into());
-    assert_eq!(
-        fs::read_to_string(seen).unwrap(),
-        format!("1\n{inherited}\n")
+    let (settings, skips) = told();
+    assert!(
+        !settings.iter().any(|told| told.starts_with("filter.lfs.")),
+        "{settings:?}"
     );
+    assert_eq!(skips, std::env::var("GIT_LFS_SKIP_SMUDGE").ok());
 }

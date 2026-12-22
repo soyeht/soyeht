@@ -1,7 +1,7 @@
-//! A carried `.gitattributes` can hand a file to a filter, and a carried `.lfsconfig` can name the
-//! server Git LFS asks for it. The checkout on the target must leave pointers as they are and
-//! contact nobody. The filter below behaves as `git lfs smudge` does: it honours
-//! `GIT_LFS_SKIP_SMUDGE`, and otherwise leaves a mark where it would have gone to the network.
+//! A carried `.gitattributes` chooses the filter a file goes to, and a carried `.lfsconfig` names
+//! the server Git LFS asks for it. The checkout on the target must run no filter, whoever
+//! configured it, leave pointers as they are, and say what it left. The filters below write a mark
+//! whenever they are started at all.
 //!
 //! One test, because it sets the process's environment.
 #![cfg(unix)]
@@ -10,54 +10,58 @@
 mod common;
 
 use common::*;
-use soyeht_vcs::carry::{self, Received};
-use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+use soyeht_vcs::carry::{self, LfsLeft, Received};
+use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::Command};
+
+const POINTER: &str = "version https://git-lfs.github.com/spec/v1\noid sha256:\
+    4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393\nsize 12345\n";
+
+/// A machine-wide configuration with two drivers, one of them Git LFS's name. Each program of
+/// theirs appends its name to `marks`.
+fn machine_config(lab: &Lab, marks: &Path) -> std::path::PathBuf {
+    let mut config = String::new();
+    for (driver, programs) in [
+        ("lfs", &["smudge", "clean", "process"][..]),
+        ("mine", &["smudge", "clean"][..]),
+    ] {
+        config.push_str(&format!("[filter \"{driver}\"]\n\trequired = true\n"));
+        for program in programs {
+            let script = lab.path(&format!("{driver}-{program}.sh"));
+            fs::write(
+                &script,
+                format!(
+                    "#!/bin/sh\necho {driver}-{program} >> '{}'\ncat\n",
+                    marks.display()
+                ),
+            )
+            .unwrap();
+            fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+            config.push_str(&format!("\t{program} = {}\n", script.display()));
+        }
+    }
+    let file = lab.path("machine-gitconfig");
+    fs::write(&file, config).unwrap();
+    file
+}
 
 #[test]
-fn the_checkout_on_the_target_never_asks_a_server_the_sender_chose() {
+fn the_checkout_on_the_target_runs_no_filter_and_says_what_it_left() {
     let pair = pair();
-    let markers = pair.lab.path("markers");
-    fs::create_dir_all(&markers).unwrap();
-    let smudge = pair.lab.path("smudge.sh");
-    fs::write(
-        &smudge,
-        format!(
-            "#!/bin/sh\nif [ -z \"$GIT_LFS_SKIP_SMUDGE\" ]; then echo asked >> '{}/server'; fi\ncat\n",
-            markers.display()
-        ),
-    )
-    .unwrap();
-    fs::set_permissions(&smudge, fs::Permissions::from_mode(0o755)).unwrap();
-    let global = pair.lab.path("gitconfig");
-    fs::write(
-        &global,
-        format!(
-            "[filter \"lfs\"]\n\tsmudge = {}\n\tclean = cat\n",
-            smudge.display()
-        ),
-    )
-    .unwrap();
-    // The machine's own settings stay out: a system `filter.lfs.process` (`git lfs install
-    // --system`) is run in place of the `smudge` above, and an inherited `GIT_LFS_SKIP_SMUDGE`
-    // would hide whether the move sets it.
-    // SAFETY: this file holds one test, so no other thread reads or writes the environment.
-    unsafe {
-        std::env::set_var("GIT_CONFIG_GLOBAL", &global);
-        std::env::set_var("GIT_CONFIG_SYSTEM", "/dev/null");
-        std::env::remove_var("GIT_LFS_SKIP_SMUDGE");
-    }
-
     let head = git(&pair.target, &["rev-parse", "HEAD"]);
     let work = craft_commit(
         &pair.target,
         &head,
         &[
-            (".gitattributes", Node::File("*.bin filter=lfs\n")),
+            (
+                ".gitattributes",
+                Node::File("*.bin filter=lfs\n*.dat filter=mine\n"),
+            ),
             (
                 ".lfsconfig",
-                Node::File("[lfs]\n\turl = http://127.0.0.1:9/\n"),
+                Node::File("[lfs]\n\turl = https://token@files.example.invalid:8443/store\n"),
             ),
-            ("x.bin", Node::File("pointer\n")),
+            ("a.dat", Node::File("data\n")),
+            ("x.bin", Node::File(POINTER)),
             ("a.txt", Node::File("one\ntwo\nthree\n")),
         ],
     );
@@ -68,51 +72,60 @@ fn the_checkout_on_the_target_never_asks_a_server_the_sender_chose() {
         staged: None,
         work: Some(work.clone()),
     };
+    let worktree = |name: &str| {
+        let folder = pair.lab.path(name);
+        git(
+            &pair.target,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "--detach",
+                folder.to_str().unwrap(),
+                &head,
+            ],
+        );
+        folder
+    };
+    let control = worktree("control");
+    let arrival = worktree("arrival");
 
-    // The control: the same checkout with no care asks.
-    let control = pair.lab.path("control");
-    git(
-        &pair.target,
-        &[
-            "worktree",
-            "add",
-            "-q",
-            "--detach",
-            control.to_str().unwrap(),
-            &head,
-        ],
-    );
-    let status = Command::new("git")
+    let marks = pair.lab.path("marks");
+    let machine = machine_config(&pair.lab, &marks);
+    // SAFETY: this file holds one test, so no other thread reads or writes the environment.
+    unsafe {
+        std::env::set_var("GIT_CONFIG_SYSTEM", &machine);
+        std::env::set_var("GIT_CONFIG_GLOBAL", "/dev/null");
+        std::env::remove_var("GIT_CONFIG_NOSYSTEM");
+    }
+
+    // The control: the same checkout with no care starts them. Its result does not matter (the
+    // stand-in does not speak the protocol of a `process` filter).
+    Command::new("git")
         .current_dir(&control)
         .args(["read-tree", "-m", "-u", &head, &work])
-        .status()
+        .output()
         .unwrap();
-    assert!(status.success());
+    let started = fs::read_to_string(&marks).unwrap_or_default();
     assert!(
-        markers.join("server").exists(),
-        "the control must reach the server"
+        started.contains("mine-smudge") && started.contains("lfs-process"),
+        "the control starts the filters: {started}"
     );
-    fs::remove_file(markers.join("server")).unwrap();
+    fs::remove_file(&marks).unwrap();
 
-    let arrival = pair.lab.path("arrival");
-    git(
-        &pair.target,
-        &[
-            "worktree",
-            "add",
-            "-q",
-            "--detach",
-            arrival.to_str().unwrap(),
-            &head,
-        ],
-    );
     carry::apply(&arrival, &rules(), &received).unwrap();
-    assert!(
-        !markers.join("server").exists(),
-        "the move reached for a server"
-    );
+    let left = carry::pointers_left(&arrival, &rules()).unwrap();
+    let started = fs::read_to_string(&marks).unwrap_or_default();
+    assert!(started.is_empty(), "the move started: {started}");
+    assert_eq!(fs::read_to_string(arrival.join("x.bin")).unwrap(), POINTER);
+    assert_eq!(fs::read_to_string(arrival.join("a.dat")).unwrap(), "data\n");
     assert_eq!(
-        fs::read_to_string(arrival.join("x.bin")).unwrap(),
-        "pointer\n"
+        left,
+        Some(LfsLeft {
+            server: Some("files.example.invalid:8443".to_owned()),
+        })
     );
+    // No pointer, nothing to say.
+    fs::write(arrival.join("x.bin"), "the file itself\n").unwrap();
+    assert_eq!(carry::pointers_left(&arrival, &rules()).unwrap(), None);
 }

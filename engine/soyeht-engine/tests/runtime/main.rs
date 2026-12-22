@@ -68,6 +68,9 @@ mod language_and_project_search;
 mod move_arrival;
 mod move_check;
 mod move_clone;
+// Its filters are shell scripts, and it reads which git started one from `ps`.
+#[cfg(unix)]
+mod move_lfs;
 mod move_native;
 mod move_push;
 mod move_source;

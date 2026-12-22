@@ -122,8 +122,10 @@ the protocol:
   hooks, the file monitor and every filter program the repository's own configuration names, and
   the module adds no signing and no background upkeep. The filter drivers of the person's own global
   and system configuration (Git LFS) stay, as for every other use of `ReadOnlyGit`, so a tracked
-  file under such a driver is read as that driver reads it. The module has a runner of its own and
-  does not use `CommandPort`, which is the editor's seam.
+  file under such a driver is read as that driver reads it. The commands that write the sender's
+  files on the target (the clone, the apply) switch every driver off instead
+  (`ReadOnlyGit::prepare_arrival`, section 5.2). The module has a runner of its own and does not use
+  `CommandPort`, which is the editor's seam.
 - **`soyeht-engine`** owns the worktree: it makes and removes the move's worktree through
   `tasks::worktree::WorktreePort` (`prepare_received` and `clean`, which run `wt`, ADR 0029), and passes the
   carry module the limits and names the generated `soyeht_protocol` code holds.
@@ -186,8 +188,8 @@ At `move.materialize`, the target:
    left out, from its own `origin` with its own credentials. The head must be reachable from a
    commit the target's repository already held or fetched itself. If it cannot be, the move is
    refused with `base_missing`.
-3. Chooses the branch (section 5.3) and makes a **worktree** for it through `WorktreePort::prepare`,
-   never in the person's existing checkout and never touching a dirty one. The worktree is named
+3. Chooses the branch (section 5.3) and makes a **worktree** for it through
+   `WorktreePort::prepare_received`, never in the person's existing checkout and never touching a dirty one. The worktree is named
    from the branch and `moveId`, and making it is idempotent by `moveId`.
 4. Puts the carried commits in the new worktree and the index as it was, so the changes appear as
    they were on the source: tracked files modified, new files untracked, staged files staged.
@@ -195,13 +197,23 @@ At `move.materialize`, the target:
    only by case on a case-insensitive file system, a component `.git` in any case, a control
    character, or a trailing dot or space (`unsafe_path`, with the first name).
 
-Hooks, filters (so a Git LFS pointer arrives as a pointer, and the arrival's first message says to
-run `git lfs pull`, which the person's own machine does with its own credentials), the file
-monitor and every configured program are off for these steps; the built-in line-ending conversion
-is on. No checkout on the target downloads Git LFS content, the one that makes the arrival's
-worktree included: a carried `.lfsconfig` can name the server it would ask, so those steps run
-with `GIT_LFS_SKIP_SMUDGE=1`, which the person's own `git-lfs` driver honours. The bundle is
-verified before it is read, and a reference outside `refs/soyeht/move/<moveId>/`
+Hooks, filters, the file monitor and every configured program are off for these steps; the
+built-in line-ending conversion is on. "Filters" means every filter driver of every scope, the
+person's global and system ones included, Git LFS among them (`smudge`, `clean` and `process` are
+cleared, `required` is off and `submodule.recurse` is off): a carried `.gitattributes` would choose
+which of them a file of the sender's goes to. So the clone, the checkout that makes the arrival's
+worktree and the apply write each file as its blob holds it, and download nothing
+(`GIT_LFS_SKIP_SMUDGE=1` says so again to `git-lfs`). What git does in that folder afterwards is
+the person's own, with their own drivers.
+
+A Git LFS file therefore arrives as a pointer. When the worktree holds one, the arrival carries the
+`arrived` warning `lfs_pointers`, which tells the person to run `git lfs pull`; that runs with their
+own credentials, when they choose. A carried `.lfsconfig` can name the server it asks, so its host
+(and port) is the warning's `subject`, and the words name it before the person runs anything
+(`moveWarningLfsPointersFrom`). The address itself, which can carry a user or a token, is not sent.
+Only that file is read: a server the target's own configuration names is the person's choice.
+
+The bundle is verified before it is read, and a reference outside `refs/soyeht/move/<moveId>/`
 and the branch of section 5.3 is refused.
 
 ### 5.3 The branch, and the old copy
@@ -791,8 +803,8 @@ checked out in, found by listing only (a worktree is never made to be removed) a
 it is not the project's own folder (compared as the system names both). A listing that fails, or a
 branch with no worktree, or one checked out in the project's own folder (which `move.worktree.clean` answers as refused), removes nothing and is never `worktree_kept`: that reason always means a
 worktree that stayed. Not in this slice, and not told
-by `arrived.warnings`: `model_not_offered`, `effort_not_offered`, `mode_not_carried` (the pane
-starts in the harness's own model and effort) and `lfs_pointers`.
+by `arrived.warnings`: `model_not_offered`, `effort_not_offered` and `mode_not_carried` (the pane
+starts in the harness's own model and effort).
 
 ### 9.3 Events
 

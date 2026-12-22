@@ -43,13 +43,6 @@ const NO_HOOKS: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 /// the driver's conversions and its long-running process.
 const FILTER_PROGRAMS: [&str; 3] = ["clean", "smudge", "process"];
 
-/// Makes the git that `command` is, or starts, leave Git LFS pointers as they are, so that a
-/// checkout downloads nothing. For commits another machine sent: their `.lfsconfig` names a server
-/// of that machine's choosing. The person's own `git-lfs` driver stays and honours this.
-pub fn leave_lfs_pointers(command: &mut Command) {
-    command.env("GIT_LFS_SKIP_SMUDGE", "1");
-}
-
 /// What it takes to run `git` on one repository so that it reads it and starts nothing the
 /// repository configures. Prepare it once for a series of commands on the same repository, and
 /// take a [`command`](Self::command) from it for each; the caller adds the arguments and runs the
@@ -80,6 +73,11 @@ pub fn leave_lfs_pointers(command: &mut Command) {
 /// `gpg.program` and the merge drivers. A caller that starts worktrunk's `merge` or `step`, or any
 /// command that diffs, signs or merges, must cover them first.
 ///
+/// A checkout of commits another machine sent is prepared with
+/// [`prepare_arrival`](Self::prepare_arrival) instead: their `.gitattributes` chooses which of this
+/// machine's drivers a file goes to, so every driver of every scope is off, Git LFS among them,
+/// and nothing recurses into a submodule.
+///
 /// The drivers are listed once, when this is prepared. A configuration that changes after that, by
 /// another process that writes the repository's config, is not seen by the commands taken from it:
 /// the check and the use are not one step, and what is ruled out is the configuration the
@@ -87,17 +85,51 @@ pub fn leave_lfs_pointers(command: &mut Command) {
 pub struct ReadOnlyGit {
     repository: PathBuf,
     settings: Vec<String>,
+    /// Variables every command is given beside the settings.
+    environment: &'static [(&'static str, &'static str)],
 }
+
+/// Whose filter drivers a prepared git turns off.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Drivers {
+    Repository,
+    Every,
+}
+
+/// What `git-lfs` reads to download nothing, should a driver of it start all the same.
+const NO_LFS_DOWNLOAD: &[(&str, &str)] = &[("GIT_LFS_SKIP_SMUDGE", "1")];
 
 impl ReadOnlyGit {
     pub fn prepare_with(probe: &Probe, repository: &Path, limits: Limits) -> Result<Self> {
-        let names = repository_drivers(probe, repository, limits)?;
+        Self::prepare_without(Drivers::Repository, probe, repository, limits)
+    }
+
+    /// For a checkout of commits another machine sent: no filter driver runs, whoever configured
+    /// it, so no file is converted and nothing is downloaded.
+    pub fn prepare_arrival(probe: &Probe, repository: &Path, limits: Limits) -> Result<Self> {
+        Self::prepare_without(Drivers::Every, probe, repository, limits)
+    }
+
+    fn prepare_without(
+        drivers: Drivers,
+        probe: &Probe,
+        repository: &Path,
+        limits: Limits,
+    ) -> Result<Self> {
+        let mut names = configured_drivers(drivers, probe, repository, limits)?;
         // No hook runs either: a command that only reads starts none, and one that changes a
         // checkout (a worktree add) must not start the program a repository names for it.
         let mut settings = vec![
             "core.fsmonitor=false".to_owned(),
             format!("core.hooksPath={NO_HOOKS}"),
         ];
+        let mut environment: &[_] = &[];
+        if drivers == Drivers::Every {
+            // Named whether or not the listing found it: it is the driver that downloads.
+            names.insert("lfs".to_owned());
+            settings.push("submodule.recurse=false".to_owned());
+            environment = NO_LFS_DOWNLOAD;
+        }
         for name in &names {
             for setting in FILTER_PROGRAMS {
                 settings.push(format!("filter.{name}.{setting}="));
@@ -107,6 +139,7 @@ impl ReadOnlyGit {
         Ok(Self {
             repository: repository.to_owned(),
             settings,
+            environment,
         })
     }
 
@@ -125,7 +158,8 @@ impl ReadOnlyGit {
         command
             .env("GIT_OPTIONAL_LOCKS", "0")
             .env("GIT_LITERAL_PATHSPECS", "1")
-            .env("GIT_PAGER", "cat");
+            .env("GIT_PAGER", "cat")
+            .envs(self.environment.iter().copied());
         command
     }
 }
@@ -162,6 +196,7 @@ impl ReadOnlyGit {
         let total = inherited
             .checked_add(self.settings.len())
             .ok_or_else(|| refused("GIT_CONFIG_COUNT leaves no room for the settings"))?;
+        command.envs(self.environment.iter().copied());
         command.env("GIT_CONFIG_COUNT", total.to_string());
         for (index, setting) in self.settings.iter().enumerate() {
             // `prepare_with` wrote every setting as `key=value`.
@@ -204,14 +239,15 @@ fn git_version(text: &str) -> Option<(u32, u32)> {
     Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
 }
 
-/// The filter drivers the repository's own configuration names.
+/// The filter drivers the repository's own configuration names, or those of every scope.
 ///
 /// The configuration is read with `--no-includes`, so that each entry shows the file it is in and
 /// the `include.path` and `includeIf.<condition>.path` entries show where they point. Entries of
 /// the repository's scopes (`local`, `worktree`) count, and so does everything in a file those
 /// point to, at any depth: the condition of an `includeIf` is not evaluated, because it can be
 /// true only in a worktree that is made later (`gitdir:` of a worktree, `onbranch:`).
-fn repository_drivers(
+fn configured_drivers(
+    drivers: Drivers,
     probe: &Probe,
     repository: &Path,
     limits: Limits,
@@ -248,7 +284,9 @@ fn repository_drivers(
     let in_repository = listed.iter().any(|entry| entry.scope == "local");
     let mut pending: Vec<(ConfigEntry, usize)> = listed
         .into_iter()
-        .filter(|entry| matches!(entry.scope.as_str(), "local" | "worktree"))
+        .filter(|entry| {
+            drivers == Drivers::Every || matches!(entry.scope.as_str(), "local" | "worktree")
+        })
         .map(|entry| (entry, 0))
         .collect();
     // With `extensions.worktreeConfig`, each worktree has a `config.worktree` of its own that git

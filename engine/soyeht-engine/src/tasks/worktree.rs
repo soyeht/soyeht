@@ -4,7 +4,7 @@ use super::clip::{DESCRIPTION_BYTES, FIELD_BYTES, clipped};
 use crate::errors::{self, Result};
 use serde::Deserialize;
 use serde_json::Value;
-use soyeht_process::{Limits, Output};
+use soyeht_process::{Limits, Output, ReadOnlyGit};
 use soyeht_protocol::{Comment, Subitem, Task, TaskExecutor, limits};
 use soyeht_store::tasks::DispatchCheckpoint;
 use std::{
@@ -40,7 +40,7 @@ pub struct CleanOutcome {
 pub trait WorktreePort: Send {
     fn prepare(&mut self, repository: &Path, branch: &str) -> Result<PreparedWorktree>;
     /// [`prepare`](Self::prepare) for a branch whose commits another machine sent: the checkout
-    /// downloads no Git LFS content.
+    /// runs no filter driver and downloads nothing.
     fn prepare_received(&mut self, repository: &Path, branch: &str) -> Result<PreparedWorktree>;
     /// Where `branch` is checked out, by listing only: it makes no worktree and changes nothing.
     fn locate(&mut self, repository: &Path, branch: &str) -> Result<Option<PathBuf>>;
@@ -49,14 +49,17 @@ pub trait WorktreePort: Send {
 
 pub struct CommandWorktree {
     executable: String,
-    leave_lfs_pointers: bool,
 }
+
+/// How the git that `wt` starts is hardened: [`ReadOnlyGit::prepare_with`] for the person's own
+/// work, [`ReadOnlyGit::prepare_arrival`] for a checkout of commits another machine sent.
+type Harden =
+    fn(&soyeht_platform::git::Probe, &Path, Limits) -> soyeht_process::Result<ReadOnlyGit>;
 
 impl Default for CommandWorktree {
     fn default() -> Self {
         Self {
             executable: soyeht_platform::worktrunk::PROGRAM.into(),
-            leave_lfs_pointers: false,
         }
     }
 }
@@ -64,26 +67,30 @@ impl Default for CommandWorktree {
 impl CommandWorktree {
     #[cfg(all(test, unix))]
     fn using(executable: String) -> Self {
-        Self {
-            executable,
-            leave_lfs_pointers: false,
-        }
+        Self { executable }
     }
 
-    fn run(&self, repository: &Path, args: &[&str]) -> Result<Output> {
+    fn run(&self, harden: Harden, repository: &Path, args: &[&str]) -> Result<Output> {
         validate_target(repository, args.last().copied().unwrap_or_default())?;
-        self.wt(repository, args, CHANGE_TIMEOUT)
+        self.wt(harden, repository, args, CHANGE_TIMEOUT)
     }
 
-    fn wt(&self, repository: &Path, args: &[&str], timeout: Duration) -> Result<Output> {
+    fn wt(
+        &self,
+        harden: Harden,
+        repository: &Path,
+        args: &[&str],
+        timeout: Duration,
+    ) -> Result<Output> {
         let path = crate::agents::environment::launch_search_path();
-        self.wt_on(&path, repository, args, timeout)
+        self.wt_on(harden, &path, repository, args, timeout)
     }
 
     /// Runs `wt` and the git it starts with `path` as their search path: the launch `PATH`, so an
     /// engine started at login finds the `wt` the person's shell finds (ADR 0135).
     fn wt_on(
         &self,
+        harden: Harden,
         path: &OsStr,
         repository: &Path,
         args: &[&str],
@@ -102,8 +109,7 @@ impl CommandWorktree {
         // Git before 2.31 ignores the settings, which would leave `wt` unhardened: it is not run.
         soyeht_process::require_config_environment(&probe, limits)
             .map_err(errors::worktree_process)?;
-        let git = soyeht_process::ReadOnlyGit::prepare_with(&probe, repository, limits)
-            .map_err(errors::worktree_process)?;
+        let git = harden(&probe, repository, limits).map_err(errors::worktree_process)?;
         let mut command = Command::new(&self.executable);
         command
             .env("PATH", path)
@@ -112,15 +118,18 @@ impl CommandWorktree {
             .args(args);
         git.harden_environment(&mut command)
             .map_err(errors::worktree_process)?;
-        if self.leave_lfs_pointers {
-            soyeht_process::leave_lfs_pointers(&mut command);
-        }
         bounded_command(command, timeout)
     }
 
-    fn list(&self, repository: &Path, branch: &str) -> Result<(Value, BranchLocation)> {
+    fn list(
+        &self,
+        harden: Harden,
+        repository: &Path,
+        branch: &str,
+    ) -> Result<(Value, BranchLocation)> {
         validate_target(repository, branch)?;
         let output = self.wt(
+            harden,
             repository,
             &["list", "--format=json", "--branches"],
             LIST_TIMEOUT,
@@ -129,11 +138,15 @@ impl CommandWorktree {
         let location = find_branch(&value, branch).unwrap_or(BranchLocation::Missing);
         Ok((value, location))
     }
-}
 
-impl WorktreePort for CommandWorktree {
-    fn prepare(&mut self, repository: &Path, branch: &str) -> Result<PreparedWorktree> {
-        let (_, location) = self.list(repository, branch)?;
+    /// Where `branch` is checked out, making the worktree when it has none.
+    fn prepare_with(
+        &self,
+        harden: Harden,
+        repository: &Path,
+        branch: &str,
+    ) -> Result<PreparedWorktree> {
+        let (_, location) = self.list(harden, repository, branch)?;
         if let BranchLocation::Worktree(path) = location {
             return checked_prepared(path, branch);
         }
@@ -142,7 +155,7 @@ impl WorktreePort for CommandWorktree {
             args.push("--create");
         }
         args.push(branch);
-        let value = checked_json(self.run(repository, &args)?)?;
+        let value = checked_json(self.run(harden, repository, &args)?)?;
         let answer: SwitchAnswer = serde_json::from_value(value)
             .map_err(|_| errors::worktree_unavailable("Invalid worktree response"))?;
         if answer.branch.as_deref() != Some(branch) {
@@ -152,24 +165,28 @@ impl WorktreePort for CommandWorktree {
         }
         checked_prepared(answer.path, branch)
     }
+}
+
+impl WorktreePort for CommandWorktree {
+    fn prepare(&mut self, repository: &Path, branch: &str) -> Result<PreparedWorktree> {
+        self.prepare_with(ReadOnlyGit::prepare_with, repository, branch)
+    }
 
     fn prepare_received(&mut self, repository: &Path, branch: &str) -> Result<PreparedWorktree> {
-        Self {
-            executable: self.executable.clone(),
-            leave_lfs_pointers: true,
-        }
-        .prepare(repository, branch)
+        self.prepare_with(ReadOnlyGit::prepare_arrival, repository, branch)
     }
 
     fn locate(&mut self, repository: &Path, branch: &str) -> Result<Option<PathBuf>> {
-        Ok(match self.list(repository, branch)?.1 {
-            BranchLocation::Worktree(path) => Some(PathBuf::from(path)),
-            BranchLocation::Missing | BranchLocation::BranchOnly => None,
-        })
+        Ok(
+            match self.list(ReadOnlyGit::prepare_with, repository, branch)?.1 {
+                BranchLocation::Worktree(path) => Some(PathBuf::from(path)),
+                BranchLocation::Missing | BranchLocation::BranchOnly => None,
+            },
+        )
     }
 
     fn clean(&mut self, repository: &Path, worktree: &Path, branch: &str) -> Result<CleanOutcome> {
-        let (listing, location) = self.list(repository, branch)?;
+        let (listing, location) = self.list(ReadOnlyGit::prepare_with, repository, branch)?;
         match location {
             BranchLocation::BranchOnly => {
                 return Ok(CleanOutcome {
@@ -192,6 +209,7 @@ impl WorktreePort for CommandWorktree {
             return refused("A process is using the worktree");
         }
         let output = self.run(
+            ReadOnlyGit::prepare_with,
             repository,
             &[
                 "remove",
