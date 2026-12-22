@@ -2,15 +2,10 @@
 //! surface; the header and everything under it are flat.
 
 use super::{
-    cards::{Role, button},
     chip_menu::header_mode_chip,
-    editor::strip,
     menus,
     message_flow::{message_chip, message_rim},
-    ui::{
-        OwnPress, Typeface, column, grow, header_bar, hint, icon, id, pane_card_shell, pressable,
-        row, rule,
-    },
+    ui::{OwnPress, Typeface, column, header_bar, hint, icon, id, pane_card_shell, row, rule},
 };
 use crate::{
     assets::Icon,
@@ -30,8 +25,8 @@ use gpui::{
 use soyeht_client::{
     agent::{TICKER_SEPARATOR, elapsed_text, status_word},
     message_flow::Direction,
-    pane_close::Closing,
     pane_header::cwd_label,
+    pane_reset,
     safe_defaults::permission_chip,
     terminal_state::{self, Severity},
 };
@@ -45,6 +40,8 @@ use std::time::Instant;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Action {
     Loop,
+    /// Start the conversation of an avatar pane over.
+    NewConversation,
     /// Start the slide show of a presentation.
     Present,
     /// Open an agent beside a document.
@@ -61,6 +58,7 @@ impl Action {
     fn icon(self) -> Icon {
         match self {
             Self::Loop => Icon::Timer,
+            Self::NewConversation => Icon::Plus,
             Self::Present => Icon::Play,
             Self::Companion => Icon::Cpu,
             Self::Tasks => Icon::List,
@@ -74,6 +72,7 @@ impl Action {
     fn name(self) -> &'static str {
         match self {
             Self::Loop => "loop",
+            Self::NewConversation => "new-conversation",
             Self::Present => "present",
             Self::Companion => "companion",
             Self::Tasks => "tasks",
@@ -88,6 +87,7 @@ impl Action {
     fn title(self) -> &'static str {
         match self {
             Self::Loop => "Loop and lead controls",
+            Self::NewConversation => pane_reset::ACTION,
             Self::Present => "Present",
             Self::Companion => "Open an agent beside this document",
             Self::Tasks => "Open workspace tasks",
@@ -160,6 +160,11 @@ impl Workbench {
             .get(&pane.pane_id)
             .and_then(|ui| ui.closing.clone())
             .map(|closing| self.close_question(&pane.pane_id, &closing, palette, cx));
+        let starting_over = self
+            .panes
+            .get(&pane.pane_id)
+            .is_some_and(|ui| ui.starting_over)
+            .then(|| self.start_over_question(&pane.pane_id, palette, cx));
         let received = self
             .state
             .message_flow(&pane.pane_id)
@@ -174,46 +179,11 @@ impl Workbench {
             .child(header)
             .child(rule(palette.well, desktop::HAIRLINE))
             .children(question)
+            .children(starting_over)
             .child(body)
             .when(received, |card| card.child(message_rim(palette)));
         self.drop_target(card, &pane.pane_id, palette, cx)
             .into_any_element()
-    }
-
-    /// The question closing a pane asks, in a line under its header: the Mac's alert, with the
-    /// same words, and Cancel and the close word for answers.
-    fn close_question(
-        &mut self,
-        pane_id: &str,
-        closing: &Closing,
-        palette: &'static Palette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let owner = pane_id.to_owned();
-        close_question_strip(pane_id, closing, palette, cx, move |this, close, cx| {
-            this.answer_close(&owner, close, cx);
-        })
-    }
-
-    /// The question closing a workspace asks, in a line under the top bar, while the person has
-    /// not answered it. A workspace the engine closed meanwhile takes its question with it.
-    pub(super) fn workspace_close_question(
-        &mut self,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let palette = self.theme.palette();
-        let workspace_id = self.closing_workspace.clone()?;
-        let Some(closing) = self.workspace_question(&workspace_id) else {
-            self.closing_workspace = None;
-            return None;
-        };
-        Some(close_question_strip(
-            &format!("workspace-close-{workspace_id}"),
-            &closing,
-            palette,
-            cx,
-            |this, close, cx| this.answer_workspace_close(close, cx),
-        ))
     }
 
     /// The header of a terminal, agent or web pane: the state dot and the name, then what the
@@ -410,7 +380,7 @@ impl Workbench {
                                 Action::Present => this.present(&pane_id, cx),
                                 Action::Companion => this.open_companion(&pane_id, cx),
                                 Action::Tasks => this.open_tasks(cx),
-                                Action::Loop | Action::More => {}
+                                Action::Loop | Action::NewConversation | Action::More => {}
                             }
                         }
                     }))
@@ -466,6 +436,15 @@ impl Workbench {
                 (Action::Loop, "loop", None),
                 true,
                 Box::new(move |this, cx| this.toggle_menu(loop_menu.clone(), cx)),
+            ));
+        }
+        let avatar = self.state.avatar_binding_of(pane).is_some();
+        if pane_reset::offered(&pane.mode, avatar) {
+            let asked = pane.pane_id.clone();
+            rows.push(row(
+                (Action::NewConversation, "new-conversation", None),
+                connected,
+                Box::new(move |this, cx| this.ask_before_starting_over(&asked, cx)),
             ));
         }
         let split = pane.pane_id.clone();
@@ -699,42 +678,6 @@ pub(super) fn dot_color(dot: StateDot, palette: &Palette) -> u32 {
     }
 }
 
-/// The line that asks `closing` and takes Cancel or the close word for an answer; `answer`
-/// gets whether to close. `key` tells its buttons from those of other questions on the screen.
-pub(super) fn close_question_strip(
-    key: &str,
-    closing: &Closing,
-    palette: &'static Palette,
-    cx: &mut Context<Workbench>,
-    answer: impl Fn(&mut Workbench, bool, &mut Context<Workbench>) + Clone + 'static,
-) -> AnyElement {
-    let Closing::Confirm {
-        title,
-        message,
-        confirm_title,
-    } = closing
-    else {
-        return div().into_any_element();
-    };
-    let mut answers = Vec::new();
-    for (close, role, text) in [
-        (false, Role::Secondary, "Cancel"),
-        (true, Role::Destructive, confirm_title.as_str()),
-    ] {
-        let answer = answer.clone();
-        answers.push(pressable(
-            button(id(text, key), role, text, palette),
-            true,
-            cx,
-            move |this, cx| answer(this, close, cx),
-        ));
-    }
-    strip(palette)
-        .child(grow().child(SharedString::from(format!("{title} {message}"))))
-        .children(answers)
-        .into_any_element()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -775,6 +718,7 @@ mod tests {
             ["Split pane into columns", "More", "Close this pane"]
         );
         assert_eq!(Action::Loop.title(), "Loop and lead controls");
+        assert_eq!(Action::NewConversation.title(), "New conversation");
         assert_eq!(Action::Tasks.title(), "Open workspace tasks");
         assert_eq!(Action::SplitRows.title(), "Split pane into rows");
     }

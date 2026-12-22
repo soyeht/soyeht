@@ -142,7 +142,7 @@ fn prompt_queued(
 }
 
 /// Gives a paused queue back and tells the clients; a queue that is not paused changes nothing.
-fn resume_queue(pane: &str, state: &mut super::state::State, changes: &mut Changes) {
+pub(super) fn resume_queue(pane: &str, state: &mut super::state::State, changes: &mut Changes) {
     if state.queue_paused {
         state.queue_paused = false;
         changes.events.push((

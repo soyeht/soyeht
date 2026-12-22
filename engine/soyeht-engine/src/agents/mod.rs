@@ -46,6 +46,7 @@ pub mod purpose;
 pub mod questions;
 pub mod recovery;
 pub mod registry;
+mod reset;
 pub mod responses;
 pub mod roster;
 mod sign_in;
@@ -101,6 +102,8 @@ pub struct Changes {
     pub completed_user: Option<pending::Completion>,
     pub replay_messages: bool,
     pub clear_replay: bool,
+    /// The stored transcript goes: the person starts the conversation over.
+    pub clear_transcript: bool,
     pub publish_replay: bool,
     pub retire_instance: Option<(String, String)>,
     pub messages: Vec<TranscriptMessage>,
@@ -364,6 +367,9 @@ impl AgentPersistence<'_> {
         }
         if self.changes.clear_replay {
             agents::discard_replay(tx, self.id)?;
+        }
+        if self.changes.clear_transcript {
+            agents::clear_transcript(tx, self.id)?;
         }
         for prompt in self.old_queue {
             if !self

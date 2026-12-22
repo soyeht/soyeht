@@ -276,6 +276,10 @@ pub enum Command {
     ResumeQueue {
         pane_id: String,
     },
+    /// Start the avatar pane's conversation over, once the person confirmed it.
+    ResetConversation {
+        pane_id: String,
+    },
     /// Answer the agent's question with the fields the person filled in, or decline it.
     AnswerElicitation {
         pane_id: String,

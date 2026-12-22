@@ -4989,6 +4989,35 @@
       ],
       "additionalProperties": true
     },
+    "PaneSessionResetParams": {
+      "type": "object",
+      "description": "A person starts the conversation of a workspace's avatar pane over (contract 19, section 6.1): a turn that is running is cancelled, the queued messages and the transcript are dropped, and a new process of the same harness opens a new session. The pane, its name, role, avatar, model, effort and mode stay.",
+      "properties": {
+        "paneId": {
+          "$ref": "#/$defs/Id"
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "paneId",
+        "idempotencyKey"
+      ],
+      "additionalProperties": true
+    },
+    "PaneSessionResetResult": {
+      "type": "object",
+      "properties": {
+        "paneId": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "paneId"
+      ],
+      "additionalProperties": true
+    },
     "PaneHarnessSwitchParams": {
       "type": "object",
       "properties": {
@@ -16487,6 +16516,15 @@
       },
       "result": {
         "$ref": "#/$defs/PaneHarnessSwitchResult"
+      },
+      "mutation": true
+    },
+    "pane.session.reset": {
+      "params": {
+        "$ref": "#/$defs/PaneSessionResetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/PaneSessionResetResult"
       },
       "mutation": true
     },

@@ -204,6 +204,25 @@ limits (`avatarPersonaChars`, `avatarNameChars`) the block is within `promptByte
 in the project folder: a workspace can be a folder the person already has. The persona is never part of
 a log line.
 
+### 6.1 Starting the conversation over
+
+`pane.session.reset {paneId, idempotencyKey}` → `{paneId}` starts the conversation of an avatar pane
+over. It is a person's call (at the computer or from an approved device); an agent and a chief are
+refused. The pane stays, with its name, role, avatar, harness, model, effort and permission mode, and
+everything of the conversation goes:
+
+- a turn that is running ends as `cancelled`, and its open questions are decided by the system;
+- the queued messages are dropped (a paused queue is given back, empty);
+- the stored transcript is deleted, with the harness session: nothing of it is carried to the next one;
+- the harness process is closed and a new one opens a new session (a new pane generation), which is
+  given the persona again as in section 6.
+
+A pane that is not an avatar's is refused (`invalid_params`): what such a pane was told to be is in
+the conversation that would go. A pane that waits for a sign-in, has failed, is recovering, has a
+configuration change or a harness switch pending, or is being moved is refused (`pane_busy` or the
+move's error), and keeps its conversation. A client asks the person first, since nothing brings the
+conversation back, and reads the transcript again on `pane.session_started`.
+
 ## 7. The build and the package (slice 9b)
 
 The frames of an avatar (`soyeht avatar frame`, ADR 0166 section 4) become its package with

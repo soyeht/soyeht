@@ -1,0 +1,14 @@
+{
+  "description": "Starting an avatar pane's conversation over (`pane.session.reset`, contract 19 section 6.1), shared by the Mac client (PaneResetPolicy) and the client for Linux and Windows (soyeht_client::pane_reset). `action` is the words of the menu item, `confirm` the question asked first, and `offered` the panes whose header menu has the item: an agent pane that is its workspace's avatar.",
+  "action": "New conversation",
+  "confirm": {
+    "title": "Start a new conversation?",
+    "message": "This conversation is deleted and cannot be brought back. A running turn is stopped and waiting messages are dropped.",
+    "confirmTitle": "New conversation"
+  },
+  "offered": [
+    { "name": "the avatar's pane", "mode": "agent", "avatar": true, "offered": true },
+    { "name": "another agent pane", "mode": "agent", "avatar": false, "offered": false },
+    { "name": "a terminal", "mode": "terminal", "avatar": false, "offered": false }
+  ]
+}

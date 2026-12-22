@@ -154,6 +154,18 @@ impl AgentView {
         }
     }
 
+    /// The session was opened again (loaded from a replay, or started over): the engine's
+    /// transcript is the conversation now, and the newest page read from here on replaces what the
+    /// view holds. It is read again whether or not anything follows the pane.
+    pub(crate) fn expect_replacement(&mut self) {
+        let before = self.read_epoch;
+        self.expect_read();
+        if self.read_epoch == before {
+            self.read_epoch += 1;
+        }
+        self.replacing = true;
+    }
+
     /// See `read_epoch`.
     pub fn read_epoch(&self) -> u64 {
         self.read_epoch
@@ -250,6 +262,13 @@ impl AgentView {
         next: Option<String>,
         newest: Option<u64>,
     ) -> Result<()> {
+        if newest == Some(self.read_epoch) && std::mem::take(&mut self.replacing) {
+            self.messages.clear();
+            self.revisions.clear();
+            self.edits += 1;
+            self.viewing = None;
+            self.cards.older = None;
+        }
         let newest_held = self.messages.last().and_then(|last| last.seq.parse().ok());
         self.cards.older = older(self.cards.older.as_deref(), next, newest_held);
         self.merge_page(page)?;

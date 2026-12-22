@@ -238,6 +238,11 @@ fn the_queue_the_question_and_the_sign_in_use_the_engines_methods() {
         pane_id: "p".into(),
     });
     assert_eq!(resume["method"], "pane.queue.resume");
+    let reset = body(Command::ResetConversation {
+        pane_id: "p".into(),
+    });
+    assert_eq!(reset["method"], "pane.session.reset");
+    assert_eq!(reset["params"]["paneId"], "p");
     let answer = body(Command::AnswerElicitation {
         pane_id: "p".into(),
         request_id: "e".into(),

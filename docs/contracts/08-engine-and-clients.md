@@ -329,6 +329,7 @@ only from the engine of its own computer (contract 22, section 7).
 | view everything in the workspace | yes | yes | own task/pane only | yes |
 | `pane.input` (type into raw terminal) | yes | yes | no | no |
 | `pane.prompt`, `pane.cancel`, permission, mode, config | yes | yes | no | no |
+| `pane.session.reset` (contract 19 section 6.1) | yes | yes | no | no |
 | `task.create/comment/subitem/block/release/request_review/complete` | yes | yes | own task only | yes |
 | `task.next` | no | no | yes | no |
 | `task.dispatch`, `task.unblock`, `task.list` | yes | yes | no | yes |
@@ -461,6 +462,8 @@ answered by any permission mode),
 `pane.config.set {configId, value}` → `{applied: bool, effective, sessionPreserved: bool}`,
 `pane.harness.switch {paneId, harness, model?, effort?, idempotencyKey}` →
 `{paneId, fromHarness, toHarness, newSessionId, markerSeq}`,
+`pane.session.reset {paneId, idempotencyKey}` → `{paneId}` (an avatar pane's conversation starts
+over, contract 19 section 6.1),
 `loop.set {paneId, prompt, interval, maxRounds, stopWhen, enabled}`,
 `pane.role.set {role: "chief"|"worker"}`,
 `pane.auth.start` → opens login or, on a signed-in pane, an account switch (contract 04 §7);

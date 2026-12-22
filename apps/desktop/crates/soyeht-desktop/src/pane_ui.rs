@@ -61,6 +61,8 @@ pub(crate) struct PaneUi {
     pub writing: WritingUi,
     /// Closing the pane waits for the person's answer to this question.
     pub closing: Option<Closing>,
+    /// Starting the pane's conversation over waits for the person's answer.
+    pub starting_over: bool,
     /// What a web pane keeps: the page on screen and the address line.
     pub web: WebUi,
     /// The conversation and the face of the pane when it is its workspace's avatar.
@@ -343,6 +345,7 @@ mod tests {
             terminal: Default::default(),
             writing: WritingUi::default(),
             closing: Some(Closing::Immediately),
+            starting_over: true,
             web: WebUi::default(),
             avatar: Some(crate::avatar::pane::AvatarUi::new(
                 "avatar",

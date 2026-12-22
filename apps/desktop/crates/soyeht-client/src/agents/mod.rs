@@ -507,9 +507,9 @@ impl State {
                 }
                 if let Some(view) = self.agents.get_mut(&event.pane_id) {
                     view.notice = None;
-                    // The session was loaded again: the transcript the engine keeps is the replay,
-                    // with messages of other ids, so what follows it reads the page as a new one.
-                    view.expect_read();
+                    // The session was loaded again, or started over: the transcript the engine
+                    // keeps is the replay, or nothing, so the page read next is the conversation.
+                    view.expect_replacement();
                 }
                 let mut effects = self.reload_transcript(&params);
                 effects.push(Effect::LoadHarnesses);
@@ -719,5 +719,7 @@ pub(crate) fn observe_turn(view: &mut AgentView, pane: &Pane) {
 
 #[cfg(test)]
 mod hidden_tests;
+#[cfg(test)]
+mod session_tests;
 #[cfg(test)]
 mod tests;

@@ -2749,6 +2749,18 @@ pub struct PaneConfigSetResult {
     pub session_preserved: bool,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PaneSessionResetParams {
+    #[serde(rename = "paneId")]
+    pub pane_id: Id,
+    #[serde(rename = "idempotencyKey")]
+    pub idempotency_key: Id,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PaneSessionResetResult {
+    #[serde(rename = "paneId")]
+    pub pane_id: Id,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PaneHarnessSwitchParams {
     #[serde(rename = "paneId")]
     pub pane_id: Id,
@@ -8175,6 +8187,8 @@ pub enum Request {
     PaneConfigSet(PaneConfigSetParams),
     #[serde(rename = "pane.harness.switch")]
     PaneHarnessSwitch(PaneHarnessSwitchParams),
+    #[serde(rename = "pane.session.reset")]
+    PaneSessionReset(PaneSessionResetParams),
     #[serde(rename = "pane.auth.start")]
     PaneAuthStart(PaneAuthStartParams),
     #[serde(rename = "pane.auth.cancel")]
@@ -8705,6 +8719,12 @@ pub const METHODS: &[(&str, &str, &str, bool)] = &[
         "pane.harness.switch",
         "PaneHarnessSwitchParams",
         "PaneHarnessSwitchResult",
+        true,
+    ),
+    (
+        "pane.session.reset",
+        "PaneSessionResetParams",
+        "PaneSessionResetResult",
         true,
     ),
     (
@@ -9285,6 +9305,7 @@ pub const PANE_ROUTE_METHODS: &[(&str, &str)] = &[
     ("pane.elicitation.answer", "paneId"),
     ("pane.config.set", "paneId"),
     ("pane.harness.switch", "paneId"),
+    ("pane.session.reset", "paneId"),
     ("pane.auth.start", "paneId"),
     ("pane.auth.cancel", "paneId"),
     ("pane.auth.logout", "paneId"),
@@ -10948,6 +10969,7 @@ pub mod method {
     pub const PANE_ELICITATION_ANSWER: &str = "pane.elicitation.answer";
     pub const PANE_CONFIG_SET: &str = "pane.config.set";
     pub const PANE_HARNESS_SWITCH: &str = "pane.harness.switch";
+    pub const PANE_SESSION_RESET: &str = "pane.session.reset";
     pub const PANE_AUTH_START: &str = "pane.auth.start";
     pub const PANE_AUTH_CANCEL: &str = "pane.auth.cancel";
     pub const PANE_AUTH_LOGOUT: &str = "pane.auth.logout";

@@ -4,6 +4,7 @@ import SoyehtProtocol
 /// label in the compact actions menu, so every header icon is named the same way everywhere.
 public enum PaneHeaderAction: String, CaseIterable, Sendable {
   case loop
+  case newConversation
   case tasks
   case splitColumns
   case splitRows
@@ -12,6 +13,7 @@ public enum PaneHeaderAction: String, CaseIterable, Sendable {
   public var title: String {
     switch self {
     case .loop: "Loop and lead controls"
+    case .newConversation: PaneResetPolicy.action
     case .tasks: "Open workspace tasks"
     case .splitColumns: "Split pane into columns"
     case .splitRows: "Split pane into rows"
@@ -24,6 +26,7 @@ public enum PaneHeaderAction: String, CaseIterable, Sendable {
   public var systemImage: String {
     switch self {
     case .loop: "timer"
+    case .newConversation: "square.and.pencil"
     case .tasks: "line.3.horizontal.decrease"
     case .splitColumns: "rectangle.split.2x1"
     case .splitRows: "rectangle.split.1x2"
@@ -34,6 +37,7 @@ public enum PaneHeaderAction: String, CaseIterable, Sendable {
   public func accessibilityIdentifier(paneId: String) -> String {
     switch self {
     case .loop: "pane-loop-\(paneId)"
+    case .newConversation: "pane-new-conversation-\(paneId)"
     case .tasks: "pane-tasks-\(paneId)"
     case .splitColumns: "split-pane-columns-\(paneId)"
     case .splitRows: "split-pane-rows-\(paneId)"
@@ -47,13 +51,16 @@ public enum PaneHeaderAction: String, CaseIterable, Sendable {
 ///
 /// The header draws three controls (the approved redesign): split, a "…" menu and close. The menu
 /// holds what is not split or close, so the header stays quiet and every action stays one click
-/// away. `actions` is all of them in one list, for the menu a narrow header folds everything into.
+/// away. An avatar pane's menu also starts its conversation over (`PaneResetPolicy`). `actions` is all of them in one list, for the menu a narrow header folds everything into.
 public struct PaneHeaderControls: Equatable, Sendable {
   public let actions: [PaneHeaderAction]
 
-  public init(mode: PaneMode) {
-    actions = (mode == .agent ? [.loop] : []) + [.tasks, .splitColumns, .splitRows, .close]
-    overflow = (mode == .agent ? [.loop] : []) + [.splitRows, .tasks]
+  public init(mode: PaneMode, isAvatar: Bool = false) {
+    let conversation: [PaneHeaderAction] =
+      (mode == .agent ? [.loop] : [])
+      + (PaneResetPolicy.isOffered(mode: mode, isAvatar: isAvatar) ? [.newConversation] : [])
+    actions = conversation + [.tasks, .splitColumns, .splitRows, .close]
+    overflow = conversation + [.splitRows, .tasks]
   }
 
   /// The controls a wide header draws in the row: the split, the "…" menu and close.

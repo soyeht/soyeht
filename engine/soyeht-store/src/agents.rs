@@ -690,6 +690,15 @@ pub fn discard_replay(change: &Change<'_>, pane: &str) -> Result<()> {
     Ok(())
 }
 
+/// Drops the whole stored transcript of `pane`: the person starts its conversation over
+/// (contract 19, section 6.1). The running byte total follows by trigger.
+pub fn clear_transcript(change: &Change<'_>, pane: &str) -> Result<()> {
+    change
+        .connection()
+        .execute("DELETE FROM agent_transcript WHERE pane_id=?1", [pane])?;
+    Ok(())
+}
+
 pub fn publish_replay(change: &Change<'_>, pane: &str, generation: u32) -> Result<()> {
     let tx = change.connection();
     generation_matches(tx, pane, generation)?;

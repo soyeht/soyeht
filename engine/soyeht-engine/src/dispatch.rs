@@ -444,6 +444,7 @@ impl Core {
             method::PANE_VIEW_ASK => rendered_view::ask(self, connection, params)?,
             method::PANE_VIEW_ANSWER => return rendered_view::answer(self, connection, params),
             method::PANE_HARNESS_SWITCH => self.agent_harness_switch(connection, params)?,
+            method::PANE_SESSION_RESET => self.agent_session_reset(connection, params)?,
             method::PANE_ROLE_SET => self.pane_role_set(connection, params)?,
             method::PANE_AUTH_START | method::PANE_AUTH_CANCEL | method::PANE_AUTH_LOGOUT => {
                 return self.agent_auth(connection, method, params);

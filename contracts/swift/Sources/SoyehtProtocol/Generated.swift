@@ -3561,6 +3561,22 @@ public struct PaneConfigSetResult: Codable, Sendable {
     }
 }
 
+public struct PaneSessionResetParams: Codable, Sendable {
+    public var `paneId`: Id
+    public var `idempotencyKey`: Id
+    public init(`paneId`: Id, `idempotencyKey`: Id) {
+        self.`paneId` = `paneId`
+        self.`idempotencyKey` = `idempotencyKey`
+    }
+}
+
+public struct PaneSessionResetResult: Codable, Sendable {
+    public var `paneId`: Id
+    public init(`paneId`: Id) {
+        self.`paneId` = `paneId`
+    }
+}
+
 public struct PaneHarnessSwitchParams: Codable, Sendable {
     public var `paneId`: Id
     public var `harness`: Id
@@ -9955,6 +9971,7 @@ public enum RequestMethod: String, Codable, Sendable, CaseIterable {
     case paneElicitationAnswer = "pane.elicitation.answer"
     case paneConfigSet = "pane.config.set"
     case paneHarnessSwitch = "pane.harness.switch"
+    case paneSessionReset = "pane.session.reset"
     case paneAuthStart = "pane.auth.start"
     case paneAuthCancel = "pane.auth.cancel"
     case paneAuthLogout = "pane.auth.logout"

@@ -267,6 +267,8 @@ pub(super) fn roundtrip(name: &str, value: &Value) -> Result<Value, Mismatch> {
         "PaneElicitationAnswerResult" => decode_encode::<PaneElicitationAnswerResult>(name, value),
         "PaneConfigSetParams" => decode_encode::<PaneConfigSetParams>(name, value),
         "PaneConfigSetResult" => decode_encode::<PaneConfigSetResult>(name, value),
+        "PaneSessionResetParams" => decode_encode::<PaneSessionResetParams>(name, value),
+        "PaneSessionResetResult" => decode_encode::<PaneSessionResetResult>(name, value),
         "PaneHarnessSwitchParams" => decode_encode::<PaneHarnessSwitchParams>(name, value),
         "PaneHarnessSwitchResult" => decode_encode::<PaneHarnessSwitchResult>(name, value),
         "PaneHarnessSwitchStartedEvent" => {

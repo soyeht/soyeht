@@ -47,6 +47,7 @@ mod paging;
 pub mod pairing;
 pub mod pane_close;
 pub mod pane_header;
+pub mod pane_reset;
 pub mod pane_zoom;
 pub mod permission_preview;
 mod preference_requests;

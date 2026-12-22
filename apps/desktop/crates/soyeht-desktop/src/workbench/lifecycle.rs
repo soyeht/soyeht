@@ -92,6 +92,23 @@ impl Workbench {
         cx.notify();
     }
 
+    /// Asks before the avatar pane's conversation is started over.
+    pub(crate) fn ask_before_starting_over(&mut self, pane_id: &str, cx: &mut Context<Self>) {
+        self.panes.of(pane_id).starting_over = true;
+        cx.notify();
+    }
+
+    /// The answer to the question starting over asked.
+    pub(crate) fn answer_start_over(&mut self, pane_id: &str, start: bool, cx: &mut Context<Self>) {
+        self.panes.of(pane_id).starting_over = false;
+        if start {
+            self.send(Command::ResetConversation {
+                pane_id: pane_id.to_owned(),
+            });
+        }
+        cx.notify();
+    }
+
     /// The answer to the question closing asked.
     pub(crate) fn answer_close(&mut self, pane_id: &str, close: bool, cx: &mut Context<Self>) {
         self.panes.of(pane_id).closing = None;

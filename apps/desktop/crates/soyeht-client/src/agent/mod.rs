@@ -87,6 +87,9 @@ pub struct AgentView {
     /// How many times the page that covers it was asked for since the pane was marked: a read that
     /// does not land is asked again, a few times (`AgentView::retry_read`).
     read_tries: usize,
+    /// The session was opened again: the next newest page of the epoch replaces what is held,
+    /// as on the Mac, instead of being folded into it.
+    replacing: bool,
     /// How long the running turn has been going.
     pub turn: TurnClock,
     /// The request the agent is waiting on, if any.

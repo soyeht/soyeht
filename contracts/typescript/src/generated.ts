@@ -1456,6 +1456,15 @@ export interface PaneConfigSetResult {
   "sessionPreserved": boolean;
 }
 
+export interface PaneSessionResetParams {
+  "paneId": Id;
+  "idempotencyKey": Id;
+}
+
+export interface PaneSessionResetResult {
+  "paneId": Id;
+}
+
 export interface PaneHarnessSwitchParams {
   "paneId": Id;
   "harness": Id;
@@ -4428,6 +4437,7 @@ export interface Methods {
   "pane.elicitation.answer": { params: PaneElicitationAnswerParams; result: PaneElicitationAnswerResult };
   "pane.config.set": { params: PaneConfigSetParams; result: PaneConfigSetResult };
   "pane.harness.switch": { params: PaneHarnessSwitchParams; result: PaneHarnessSwitchResult };
+  "pane.session.reset": { params: PaneSessionResetParams; result: PaneSessionResetResult };
   "pane.auth.start": { params: PaneAuthStartParams; result: PaneAuthStartResult };
   "pane.auth.cancel": { params: PaneAuthCancelParams; result: PaneAuthCancelResult };
   "pane.auth.logout": { params: PaneAuthLogoutParams; result: PaneAuthLogoutResult };
