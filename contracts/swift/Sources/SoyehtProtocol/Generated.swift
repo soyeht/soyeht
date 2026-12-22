@@ -4840,11 +4840,12 @@ public struct TaskRecord: Codable, Sendable {
     public var `createdBy`: String
     public var `version`: UInt32
     public var `phrase`: String
+    public var `raceId`: Id?
     public var `reviewBadge`: TaskReviewBadge?
     public var `summary`: String?
     public var `contractChanges`: [ContractChange]?
     public var `outOfScopeEdits`: [OutOfScopeEdit]?
-    public init(`workspaceId`: Id, `taskId`: Id, `title`: String, `description`: String, `howToVerify`: String? = nil, `mustNotChange`: String, `state`: TaskState, `priority`: TaskPriority, `plannedOwner`: Id? = nil, `ownerPaneId`: Id? = nil, `executor`: TaskExecutor? = nil, `dependencies`: [String], `worktree`: TaskWorktree? = nil, `currentAttempt`: UInt32, `blocking`: Blocking? = nil, `pr`: TaskPullRequest? = nil, `prContract`: Bool, `createdAt`: String, `createdBy`: String, `version`: UInt32, `phrase`: String, `reviewBadge`: TaskReviewBadge? = nil, `summary`: String? = nil, `contractChanges`: [ContractChange]? = nil, `outOfScopeEdits`: [OutOfScopeEdit]? = nil) {
+    public init(`workspaceId`: Id, `taskId`: Id, `title`: String, `description`: String, `howToVerify`: String? = nil, `mustNotChange`: String, `state`: TaskState, `priority`: TaskPriority, `plannedOwner`: Id? = nil, `ownerPaneId`: Id? = nil, `executor`: TaskExecutor? = nil, `dependencies`: [String], `worktree`: TaskWorktree? = nil, `currentAttempt`: UInt32, `blocking`: Blocking? = nil, `pr`: TaskPullRequest? = nil, `prContract`: Bool, `createdAt`: String, `createdBy`: String, `version`: UInt32, `phrase`: String, `raceId`: Id? = nil, `reviewBadge`: TaskReviewBadge? = nil, `summary`: String? = nil, `contractChanges`: [ContractChange]? = nil, `outOfScopeEdits`: [OutOfScopeEdit]? = nil) {
         self.`workspaceId` = `workspaceId`
         self.`taskId` = `taskId`
         self.`title` = `title`
@@ -4866,6 +4867,7 @@ public struct TaskRecord: Codable, Sendable {
         self.`createdBy` = `createdBy`
         self.`version` = `version`
         self.`phrase` = `phrase`
+        self.`raceId` = `raceId`
         self.`reviewBadge` = `reviewBadge`
         self.`summary` = `summary`
         self.`contractChanges` = `contractChanges`
@@ -4885,8 +4887,9 @@ public struct TaskCreateParams: Codable, Sendable {
     public var `permissionMode`: Id?
     public var `dependencies`: [String]?
     public var `dispatch`: Bool?
+    public var `raceId`: Id?
     public var `idempotencyKey`: Id
-    public init(`workspaceId`: Id, `title`: String, `description`: String? = nil, `howToVerify`: String? = nil, `mustNotChange`: String, `executor`: TaskExecutor? = nil, `priority`: TaskPriority? = nil, `createWorktree`: Bool? = nil, `permissionMode`: Id? = nil, `dependencies`: [String]? = nil, `dispatch`: Bool? = nil, `idempotencyKey`: Id) {
+    public init(`workspaceId`: Id, `title`: String, `description`: String? = nil, `howToVerify`: String? = nil, `mustNotChange`: String, `executor`: TaskExecutor? = nil, `priority`: TaskPriority? = nil, `createWorktree`: Bool? = nil, `permissionMode`: Id? = nil, `dependencies`: [String]? = nil, `dispatch`: Bool? = nil, `raceId`: Id? = nil, `idempotencyKey`: Id) {
         self.`workspaceId` = `workspaceId`
         self.`title` = `title`
         self.`description` = `description`
@@ -4898,6 +4901,7 @@ public struct TaskCreateParams: Codable, Sendable {
         self.`permissionMode` = `permissionMode`
         self.`dependencies` = `dependencies`
         self.`dispatch` = `dispatch`
+        self.`raceId` = `raceId`
         self.`idempotencyKey` = `idempotencyKey`
     }
 }
