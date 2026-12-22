@@ -176,7 +176,7 @@ impl Core {
             let started = self.follow_language_trust(&key, None).and_then(|changed| {
                 let startable = changed
                     && language(&self.languages, &key)?.refusal().is_none()
-                    && self.language_server_requires_process(&key)?;
+                    && super::parking::requires_process(self, &key)?;
                 if startable {
                     self.spawn_language_server(&key)?;
                 }
