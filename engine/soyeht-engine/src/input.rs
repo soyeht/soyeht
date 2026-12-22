@@ -236,6 +236,10 @@ impl Core {
     }
 }
 
+/// What a write off the lock brings back: the follow-up sends it carried and the supervisor's
+/// answer, or nothing when it came too late for its turn.
+type Sent = Option<(Result<()>, Result<Response>)>;
+
 /// An input whose intent is recorded, ready to be written off the lock.
 struct Input {
     receipt: Receipt,
@@ -279,9 +283,7 @@ impl Input {
     /// replies with what `result` makes of the number of bytes the terminal took.
     fn write(
         self,
-        send: impl FnOnce(&Supervisor, &Turn, &Carried) -> Option<(Result<()>, Result<Response>)>
-        + Send
-        + 'static,
+        send: impl FnOnce(&Supervisor, &Turn, &Carried) -> Sent + Send + 'static,
         result: impl FnOnce(usize) -> Value + Send + 'static,
     ) -> Outcome {
         let Self {
@@ -312,7 +314,7 @@ fn settle(
     core: &mut Core,
     used: &Supervisor,
     carried: &Carried,
-    sent: Result<Option<(Result<()>, Result<Response>)>>,
+    sent: Result<Sent>,
 ) -> Result<usize> {
     // Whatever the work did not take is sent after all, by the follow-up job. A receipt of a
     // link that was replaced is no receipt: the client is told.
@@ -379,7 +381,7 @@ impl Message {
                     Ok(pasted) => pasted,
                     Err(error) => {
                         // A write the supervisor refused, none taken before it, wrote nothing.
-                        if taken == 0 && errors::supervisor_refused(&error) {
+                        if taken == 0 && refused(&error) {
                             still(core, 0)?;
                         }
                         return Err(error);
@@ -403,6 +405,14 @@ impl Message {
             },
         ))
     }
+}
+
+/// Whether the supervisor answered and refused the write, which then wrote nothing.
+fn refused(error: &errors::Error) -> bool {
+    matches!(
+        error,
+        errors::Error::Supervisor(soyeht_ptyd::Error::Remote { .. })
+    )
 }
 
 /// The result of `pane.view.say`: the bytes the terminal took, whether they are the whole message
@@ -467,12 +477,7 @@ impl Write {
     /// Writes the message in the input's turn, and gives what the terminal took in all as the
     /// receipt of one input, with the bytes taken even when a later write failed. A paste the
     /// terminal took a part of is ended.
-    fn send(
-        &self,
-        link: &Supervisor,
-        turn: &Turn,
-        carried: &Carried,
-    ) -> (Option<(Result<()>, Result<Response>)>, usize) {
+    fn send(&self, link: &Supervisor, turn: &Turn, carried: &Carried) -> (Sent, usize) {
         let started = Instant::now();
         let first = self.request(self.operation_key.clone(), 0);
         let Some((earlier, receipt)) = link.send_input(turn, carried, first) else {

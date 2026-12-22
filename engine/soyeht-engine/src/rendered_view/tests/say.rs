@@ -187,6 +187,13 @@ fn entering(outcome: Outcome) -> Offload {
     }
 }
 
+/// The message `text` with its paste in the terminal and its Enter still to be written.
+fn between_the_writes(rig: &mut Rig, at: &(String, String), text: &str) -> Offload {
+    let params = say_params(rig, at, text, "m-1");
+    let apply = work(begin(rig, "pane.view.say", params));
+    entering(apply(rig))
+}
+
 #[test]
 fn a_message_is_typed_whole_as_one_paste_and_once_for_its_key() {
     let (mut rig, _, terminal) = started();
@@ -356,9 +363,7 @@ fn a_key_at_the_computer_while_the_message_is_pasted_holds_the_enter_back() {
     // With nothing in between, the Enter follows the paste.
     let (mut rig, _, terminal) = started();
     let at = cursor(&mut rig);
-    let params = say_params(&rig, &at, "yes", "m-1");
-    let apply = work(begin(&mut rig, "pane.view.say", params));
-    let enter = entering(apply(&mut rig));
+    let enter = between_the_writes(&mut rig, &at, "yes");
     assert_eq!(terminal.typed(), pasted("yes"));
     let apply = work(enter);
     assert_eq!(answered(apply(&mut rig))["complete"], true);
@@ -499,9 +504,7 @@ fn a_tool_that_starts_ends_no_question() {
 fn a_terminal_with_no_room_for_the_enter_gets_it_once_and_never_later() {
     let (mut rig, _, terminal) = started();
     let at = cursor(&mut rig);
-    let params = say_params(&rig, &at, "yes", "m-1");
-    let apply = work(begin(&mut rig, "pane.view.say", params));
-    let enter = entering(apply(&mut rig));
+    let enter = between_the_writes(&mut rig, &at, "yes");
     // The terminal fills while the message is between its two writes.
     terminal.left.store(0, Ordering::SeqCst);
     let apply = work(enter);
@@ -591,9 +594,7 @@ fn a_message_whose_outcome_is_unknown_is_never_typed_again_however_late() {
     let (mut rig, _, terminal) = started();
     // The Enter is lost: the paste arrived, and nobody knows whether the Enter did.
     let at = cursor(&mut rig);
-    let params = say_params(&rig, &at, "hi", "m-1");
-    let apply = work(begin(&mut rig, "pane.view.say", params));
-    let enter = entering(apply(&mut rig));
+    let enter = between_the_writes(&mut rig, &at, "hi");
     terminal.lost.store(true, Ordering::SeqCst);
     let (_, lost, _) = enter.into_parts();
     assert!(lost()(&mut rig.core).is_err());

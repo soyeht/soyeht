@@ -369,11 +369,6 @@ pub fn supervisor_link_lost(error: &Error) -> bool {
     )
 }
 
-/// Whether the supervisor answered and refused the request, which then did nothing.
-pub fn supervisor_refused(error: &Error) -> bool {
-    matches!(error, Error::Supervisor(soyeht_ptyd::Error::Remote { .. }))
-}
-
 pub fn missing_supervisor_instance(error: &Error) -> bool {
     matches!(
         error,
