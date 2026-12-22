@@ -1,5 +1,5 @@
 //! The popover of the composer's send button when it is right-clicked: the ready harnesses to
-//! race the prompt on, and the button that starts the race (contract 27).
+//! race the prompt on, and the button that starts the race (contract 30).
 
 use super::{
     cards::Role,

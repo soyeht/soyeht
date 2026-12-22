@@ -1,4 +1,4 @@
-//! "Keep this one" of a harness race (contract 27): the button on a pane of the race and the
+//! "Keep this one" of a harness race (contract 30): the button on a pane of the race and the
 //! question it asks under the header.
 
 use super::{

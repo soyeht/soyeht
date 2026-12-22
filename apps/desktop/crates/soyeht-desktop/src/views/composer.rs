@@ -273,7 +273,7 @@ impl Workbench {
             Action::Stop { enabled } => (true, enabled),
         };
         // The secondary button races the prompt on several harnesses, as the Mac's menu of this
-        // button does (contract 27).
+        // button does (contract 30).
         let race = Menu::Race(pane_id.clone());
         let racing = (!stopping && enabled).then(|| race.clone());
         let can_race = racing.is_some();
