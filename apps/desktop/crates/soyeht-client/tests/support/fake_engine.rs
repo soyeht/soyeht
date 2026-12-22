@@ -4,7 +4,10 @@
 
 use serde_json::{Value, json};
 use soyeht_client::{CLIENT_NAME, Event};
-use soyeht_platform::local::{Listener, Stream};
+use soyeht_platform::{
+    local::{Listener, Stream},
+    testing::load_scaled,
+};
 use soyeht_protocol::frame::{read_json, write_json};
 use std::{
     io::{Read, Write},
@@ -155,9 +158,9 @@ pub fn listen(name: &str) -> (Listener, PathBuf) {
     (Listener::bind(&path).unwrap(), path)
 }
 
-/// The next event that satisfies `wanted`, within ten seconds.
+/// The next event that satisfies `wanted`, within ten seconds, more on a loaded host.
 pub fn wait_for(inbox: &async_channel::Receiver<Event>, wanted: impl Fn(&Event) -> bool) -> Event {
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + load_scaled(Duration::from_secs(10));
     while std::time::Instant::now() < deadline {
         match inbox.try_recv() {
             Ok(event) if wanted(&event) => return event,

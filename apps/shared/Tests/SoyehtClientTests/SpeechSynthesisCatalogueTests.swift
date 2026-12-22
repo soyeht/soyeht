@@ -95,7 +95,7 @@ private final class FakeVoiceModel: @unchecked Sendable {
   #expect(!store.isInstalled)
   #expect(model.downloadCount == 0)
   store.install()
-  for _ in 0..<200 where !store.isReady { await Task.yield() }
+  await settle { store.isReady }
   #expect(store.isReady)
   #expect(store.isInstalled)
   #expect(model.downloadCount == 1)
