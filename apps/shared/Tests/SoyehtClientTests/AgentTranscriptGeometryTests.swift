@@ -351,11 +351,12 @@ private struct Scroller {
       view.report(content: content - CGFloat(step * 2), offset: view.now.offsetY - 2)
     }
   }
+  // The first content is taller than any scrolled to yet; all after it are not.
   drift(from: 5000)
-  #expect(view.followed == TranscriptFollowBudget.burst)
+  #expect(view.followed == TranscriptFollowBudget.burst + 1)
   view.time += TranscriptFollowBudget.window
   drift(from: 4800)
-  #expect(view.followed == 2 * TranscriptFollowBudget.burst)
+  #expect(view.followed == 2 * TranscriptFollowBudget.burst + 1)
   // Refused for now, not for good: the keeper asks again when the window is over.
   view.time += TranscriptFollowBudget.window
   view.report(content: 4700)

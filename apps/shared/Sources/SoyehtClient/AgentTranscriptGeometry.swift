@@ -91,9 +91,10 @@ struct AgentTranscriptPin: Equatable, Sendable {
 }
 
 /// How often the transcript may be taken to its end. A scroll that lands short is asked again,
-/// with two bounds: one content in one room is taken there `limit` times, and whatever changes,
-/// `burst` times in a `window`. A lazy stack estimates its height again as it is scrolled, so
-/// each scroll can report another content, and only the second bound stops that loop.
+/// and one content in one room is taken there `limit` times. A lazy stack estimates its height
+/// again as it is scrolled, so each scroll can report another content and reset that count: a
+/// content that has not grown since the last scroll is also held to `burst` scrolls in a
+/// `window`. A reply that streams grows, and is followed chunk after chunk.
 /// It is not part of the pin, so that counting a scroll redraws nothing.
 struct TranscriptFollowBudget {
   static let limit = 8
@@ -102,7 +103,7 @@ struct TranscriptFollowBudget {
 
   enum Verdict: Equatable {
     case follow
-    /// Too many scrolls in a row: ask again after a while.
+    /// Too many scrolls in a row with nothing new: ask again after a while.
     case later
     /// This content in this room was asked for enough.
     case stop
@@ -111,6 +112,8 @@ struct TranscriptFollowBudget {
   private var content: CGFloat = -1
   private var container: CGFloat = -1
   private var spent = 0
+  /// The content's height at the last scroll.
+  private var followed: CGFloat = -1
   private var windowStart: ContinuousClock.Instant?
   private var inWindow = 0
 
@@ -123,13 +126,16 @@ struct TranscriptFollowBudget {
       spent = 0
     }
     guard spent < Self.limit else { return .stop }
-    if let windowStart, windowStart.duration(to: now) < Self.window {
-      guard inWindow < Self.burst else { return .later }
-    } else {
-      windowStart = now
-      inWindow = 0
+    if geometry.contentHeight <= followed {
+      if let windowStart, windowStart.duration(to: now) < Self.window {
+        guard inWindow < Self.burst else { return .later }
+      } else {
+        windowStart = now
+        inWindow = 0
+      }
+      inWindow += 1
     }
-    inWindow += 1
+    followed = geometry.contentHeight
     spent += 1
     return .follow
   }
