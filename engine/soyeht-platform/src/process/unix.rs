@@ -208,22 +208,46 @@ fn parent_links() -> Vec<(u32, u32)> {
     pids.into_iter()
         .filter(|pid| *pid > 0)
         .filter_map(|pid| {
-            // SAFETY: proc_bsdinfo is plain data that the call fills.
-            let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
-            let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
-            // SAFETY: the buffer is a proc_bsdinfo of `size` bytes.
-            let read = unsafe {
-                libc::proc_pidinfo(
-                    pid,
-                    libc::PROC_PIDTBSDINFO,
-                    0,
-                    std::ptr::from_mut(&mut info).cast(),
-                    size,
-                )
-            };
-            (read == size).then_some((pid as u32, info.pbi_ppid))
+            // ignored: the process may have exited since the listing
+            let info = bsd_info(pid).ok()?;
+            Some((pid as u32, info.pbi_ppid))
         })
         .collect()
+}
+
+/// What the system's process table says of `pid`: its state, its parent and the rest. A process
+/// that has ended is not found, although its parent has not collected it.
+#[cfg(target_os = "macos")]
+pub(super) fn bsd_info(pid: libc::pid_t) -> std::io::Result<libc::proc_bsdinfo> {
+    // SAFETY: proc_bsdinfo is plain data that the call fills.
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    // SAFETY: the buffer is a proc_bsdinfo of `size` bytes.
+    let read = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            std::ptr::from_mut(&mut info).cast(),
+            size,
+        )
+    };
+    match read {
+        _ if read == size => Ok(info),
+        // The call worked and gave another record than the one asked for, so it set no error.
+        1.. => Err(std::io::ErrorKind::InvalidData.into()),
+        _ => Err(std::io::Error::last_os_error()),
+    }
+}
+
+/// What `/proc/PID/stat` says of a process after its name: the state, the parent and the rest. The
+/// name stands in parentheses and can contain any character, a parenthesis included.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(super) fn stat_after_name(pid: u32) -> std::io::Result<String> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat"))?;
+    stat.rsplit_once(')')
+        .map(|(_, after)| after.to_owned())
+        .ok_or_else(|| std::io::ErrorKind::InvalidData.into())
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -236,10 +260,8 @@ fn parent_links() -> Vec<(u32, u32)> {
             // ignored: processes exit during the scan, so an entry that cannot be read is skipped
             let pid: u32 = entry.ok()?.file_name().to_str()?.parse().ok()?;
             // ignored: the process may have exited since the listing
-            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-            // The command name is parenthesized and may contain whitespace.
-            let after_name = stat.rsplit_once(')')?.1;
-            let parent = after_name.split_whitespace().nth(1)?.parse().ok()?;
+            let stat = stat_after_name(pid).ok()?;
+            let parent = stat.split_whitespace().nth(1)?.parse().ok()?;
             Some((pid, parent))
         })
         .collect()

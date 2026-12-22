@@ -219,6 +219,7 @@ impl Core {
                 crate::terminal_harness::TerminalHarnessSession::prepare(
                     &self.directory,
                     harness,
+                    self.hooks.claude_managed_servers(),
                     instance_key.clone(),
                     pane.generation,
                     pane.cwd.clone(),

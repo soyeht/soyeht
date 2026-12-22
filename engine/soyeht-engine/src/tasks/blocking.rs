@@ -72,6 +72,9 @@ fn dependency_action(task: &Task, dependency: &Task) -> Result<BlockingAction> {
             updated.blocking = None;
             updated.state = TaskState::Todo;
             updated.owner_pane_id = None;
+            // The task is free to be claimed again, so it is no part of the race it was in
+            // (ADR 0185, decision 5).
+            updated.race_id = None;
             updated.review_badge = None;
             updated.version = next_version(task)?;
             updated.phrase = phrase(&updated, &PhraseFacts::default());
@@ -407,6 +410,7 @@ mod tests {
             dependency_task_id: Some("WS-2".into()),
             retry_count: None,
         });
+        blocked.race_id = Some("race-1".into());
         let completed = task_fixture(TaskState::Completed);
         let BlockingAction::DependencyCompleted(released) =
             dependency_action(&blocked, &completed).unwrap()
@@ -416,6 +420,10 @@ mod tests {
         assert_eq!(released.state, TaskState::Todo);
         assert!(released.owner_pane_id.is_none());
         assert!(released.blocking.is_none());
+        assert!(
+            released.race_id.is_none(),
+            "a released task leaves its race"
+        );
 
         let cancelled = task_fixture(TaskState::Cancelled);
         let BlockingAction::DependencyCancelled(waiting) =

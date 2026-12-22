@@ -72,8 +72,20 @@ pub fn verifying_key(bytes: &[u8; 32]) -> Option<VerifyingKey> {
     }
 }
 
-/// The MAC that proves a device knows the pairing code without sending it: keyed by the hash of the
-/// code and the device's key, over the engine's challenge and the name the person will see.
+/// What names a pairing window in `pair.begin` without disclosing its code (ADR 0132): the server
+/// the device dialed reads it before it has proved to be the engine. It opens a request on the
+/// window but proves nothing: `pair.prove` still needs the code.
+pub fn pair_code_id(code: &str) -> String {
+    let mut derivation = Sha256::new();
+    derivation.update(b"soyeht-pair-window-v1");
+    derivation.update(code.as_bytes());
+    STANDARD.encode(derivation.finalize())
+}
+
+/// The MAC of `pair.prove`, which proves a device knows the pairing code: keyed by the hash of the
+/// code and the device's key, over the engine's challenge and the name the person will see. It does
+/// not carry the code, and a device sends it only after the engine has proved itself. A device from
+/// before [`pair_code_id`] had already sent the code in `pair.begin`.
 fn pair_mac(
     code: &str,
     device_key: &[u8; 32],
@@ -183,6 +195,15 @@ mod tests {
         assert!(
             key.verify_strict(&welcome, &signature(&vectors, "engineHelloProof"))
                 .is_ok()
+        );
+    }
+
+    #[test]
+    fn the_id_of_a_pairing_window_is_the_one_the_vectors_hold() {
+        let vectors: serde_json::Value = serde_json::from_str(VECTORS).unwrap();
+        assert_eq!(
+            pair_code_id(&field(&vectors, "pairCode")),
+            field(&vectors, "pairCodeId")
         );
     }
 
