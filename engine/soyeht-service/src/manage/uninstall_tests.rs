@@ -302,7 +302,7 @@ fn uninstall_changes_nothing_when_the_service_manager_cannot_be_asked() {
     let error = Manager::new(&layout, &recorder)
         .uninstall(&BOTH)
         .unwrap_err();
-    assert!(matches!(error, Error::ManagerUnreachable), "{error}");
+    assert!(matches!(error, Error::ManagerUnreachable(_)), "{error}");
     assert_eq!(recorder.lines(), ["systemctl --user show-environment"]);
     assert!(recorder.terminated.borrow().is_empty());
     assert!(layout.definition_file(Component::Ptyd).is_file());

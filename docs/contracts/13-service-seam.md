@@ -145,6 +145,20 @@ The commands, all printing the state of the services after they ran as JSON
 `registered` means the system will start it at login: the definition is in place (macOS), the
 unit is enabled (Linux), the task exists (Windows). `running` means it runs now.
 
+A service manager that gives no answer is an error, never a no: with a unit file in place and no
+user manager to ask (a shell without `XDG_RUNTIME_DIR`, `sudo -u`), or a Task Scheduler question
+that prints neither of its two words, `status` prints a sentence and exits with a non-zero status.
+With no unit file nothing is asked: that service is not registered.
+
+A command that changes something acts first and reports after. When it worked and only the report
+could not be made, it exits with 0: the report then has a `"warning"`, the sentence with the reason,
+and its states are what the app's own files say (`registered`: the definition is in place;
+`running`: the program holds its lock, which one that was just started may not yet). On Windows
+`start` runs the task without knowing whether it runs (the scheduler starts no second one), and
+`stop` ends it, and fails only when the program is still there. On Linux the tool that does not
+answer is the one that would act, so the command itself usually fails; one that worked is reported
+this way on every system.
+
 ## 4. How the app finds an engine
 
 The Linux and Windows app does this (ADR 0102, ADR 0136). The Mac app has no start of its own

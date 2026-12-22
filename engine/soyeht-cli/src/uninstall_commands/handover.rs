@@ -97,7 +97,7 @@ pub(super) fn hand_over(
         return Err(invalid(STUCK));
     }
     let (base, executable, logs) = places;
-    Manager::new(layout, commands).require_manager(&Component::START_ORDER)?;
+    require_manager(layout, commands)?;
     detached::preflight(layout, commands, options, base, executable)?;
     confirm(layout, options, ask)?;
     let after = std::process::id();
@@ -200,12 +200,28 @@ pub(super) fn in_a_unit(
     if output.success {
         Ok(())
     } else {
-        Err(invalid(format!(
-            "The user service manager cannot be reached from here, so nothing was changed; run \
-             `soyeht uninstall` from a terminal outside Soyeht. {}",
-            output.stderr.trim()
-        )))
+        Err(unreachable(&output.stderr))
     }
+}
+
+/// The refusal of an uninstall whose user service manager cannot be reached: the units would be
+/// left behind, to start the programs again.
+fn unreachable(detail: &str) -> soyeht_cli::Error {
+    invalid(format!(
+        "The user service manager cannot be reached from here, so nothing was changed; run \
+         `soyeht uninstall` from a terminal outside Soyeht. {}",
+        detail.trim()
+    ))
+}
+
+/// [`Manager::require_manager`] for both programs, refusing as [`unreachable`] says.
+pub(super) fn require_manager(layout: &Layout, commands: &impl Commands) -> Result<()> {
+    Manager::new(layout, commands)
+        .require_manager(&Component::START_ORDER)
+        .map_err(|error| match error {
+            soyeht_service::Error::ManagerUnreachable(detail) => unreachable(&detail),
+            error => error.into(),
+        })
 }
 
 #[cfg(test)]
