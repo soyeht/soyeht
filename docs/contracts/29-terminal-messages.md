@@ -218,8 +218,10 @@ pastes once.
 
 The person types the harness's name in a pane's shell. **Soyeht installs nothing for it and writes nothing
 into the person's files.** An earlier text of this section connected a harness once, by writing hook entries
-and a tool server into its user-level configuration after one consent. The owner declined that on 2026-12-22
-(ADR 0165). Its rules C1 to C13 are retired and their numbers are not used again.
+and a tool server into its user-level configuration after one consent. That is not built for the
+launch: the owner called a way that writes nothing into the person's files more user friendly, and the harnesses
+were measured reporting their state with nothing installed. The owner confirms or reverses it (section 17, ADR
+0165). Its rules C1 to C13 are retired and their numbers are not used again.
 
 A harness opened from the new-pane form is not concerned: it gets its hooks and its tool server for that
 launch only (R9), and stays the way with everything. This section says what a hand-started one can do
@@ -710,6 +712,8 @@ Each is amended in the same pull request as the code that makes it true:
 
 For the owner to confirm:
 
+- **The connection of a harness is not built for the launch.** The project decided it on 2026-12-22, on the
+  preference he stated and on the measurement (section 6, ADR 0165). He confirms or reverses it.
 - A message is capped at **one terminal input** (about 16 KiB) at launch; ADR 0165 had 60000 bytes.
 - The waiting-message strip is on the **Mac and the app for Windows and Linux** at launch, not on
   the phone.
@@ -721,8 +725,8 @@ For the owner to confirm:
 - A message typed into a harness started by hand is **never shown as delivered** (H4).
 - Cursor Agent and Antigravity ship **held** if no signed-in session is available to capture them.
 
-Decided by the owner on 2026-12-22: Soyeht writes nothing into the person's harness configuration, so there is no
-connection, no consent screen, no `soyeht harness` command, no record to repair and nothing of it to uninstall.
+Decided by the project on 2026-12-22, the first item above: Soyeht writes nothing into the person's harness
+configuration, so there is no connection, no consent screen, no `soyeht harness` command, no record to repair and nothing of it to uninstall.
 
 Changed from ADR 0165 besides:
 

@@ -3,8 +3,8 @@
 - Status: accepted (the owner's decisions of 2026-11-14, see "Scope"; receiving and sending land
   before 0.1.0). Slices 0 to 2 are built. Amended on 2026-12-22: what is left is built from contract
   29, not from the delivery design below; read "What replaced slices 3 and 4" first. **Superseded on the
-  same day by the owner: the one consent to connect the harnesses** (decision 5, section 4, slice 7); read
-  "Nothing is written into the person's files"
+  same day, for the owner to confirm: the one consent to connect the harnesses** (decision 5, section 4,
+  slice 7); read "Nothing is written into the person's files"
 - Date: 2026-11-14
 - Builds on ADR 0148 and contract 17 (agents message and delegate to agents), contract 04 R17 (the
   attributed queued prompt and the full-access refusal between agent panes, #169), contract 08
@@ -889,9 +889,12 @@ of the pane (it is closed). Contract 29, section 17, lists the choices the owner
 
 On 2026-11-14 the owner decided that Soyeht connects the harnesses once, on one consent, by writing hook
 entries and a tool server into each harness's user-level configuration (decision 5, section 4 and slice 7).
-**On 2026-12-22 he withdrew that.** He looked at how competing products reach a harness and prefers that
-nothing is written into the person's files; he called a way that works for each launch "more user friendly".
-What changes:
+**On 2026-12-22 the project decided not to build that for the launch.** The owner had compared the connection
+with a way that starts the harness with its hooks for that launch only, writes nothing into the person's files
+and leaves nothing to uninstall. He said that way "looks more user friendly" and asked for it to be verified.
+He did not rule on dropping the connection. The project drops it on that preference, and because the harnesses
+were measured reporting their state with nothing installed. **The owner confirms or reverses this**
+(contract 29, section 17). What changes:
 
 - **The connection is not built**: no consent screen, no switch per harness, no `soyeht harness` command, no
   record of written entries, no repair and no removal at uninstall. Contract 29's rules C1 to C13 are retired.
@@ -905,7 +908,8 @@ What changes:
   no answer buttons, no confirmed delivery and no hand-over at a turn's end. It has no message tools, so it can
   only send by command, and that was not seen to work yet. Contract 29, section 6, says each.
 - A command of the harness's name on the pane's `PATH` could add those without a file. It was measured and has
-  limits. Whether it is built is an open decision of the owner (contract 29, section 18).
+  limits. Whether it is built, for the launch or after it, is an open decision of the owner (contract 29,
+  section 18).
 
 Statements above that rest on the connection no longer hold: that Claude's hooks and the server entry come from
 the connect step, that a harness installed later is offered once, and that `soyeht uninstall` disconnects.
@@ -924,7 +928,7 @@ the connect step, that a harness installed later is offered once, and that `soye
 - **Classify each connection by the process behind it, and refuse the person's powers to panes.** The
   owner declined it for launch (Scope); the command-line path is a documented limitation.
 - **A shim of `claude` on the pane's `PATH`.** It changes what the person runs and breaks for an alias
-  or an absolute path. (Open again since 2026-12-22, for after launch: contract 29, section 18.)
+  or an absolute path. (Open again since 2026-12-22: contract 29, section 18.)
 - **Per-launch flags for every harness.** The connection screen was to replace them. Since 2026-12-22 they are the
   way for a harness Soyeht starts, and there is no connection screen.
 - **A wrapper that hosts every harness behind a pty of its own.** It would make the harness a child of

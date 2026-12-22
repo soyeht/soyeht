@@ -123,8 +123,8 @@ harness that did not ask. What Claude Code does with an answer it did not ask fo
 - **Raw mode, and the foreground is not the pane's own shell.** No gain was seen: 179 of 600 in the same nested
   shell, which has a process group of its own.
 - **Give Claude Code its hooks instead.** That is the per-launch way, and it stays for a harness that Soyeht
-  starts. For one started by hand it means writing into the person's files, which the owner declined on
-  2026-12-22 (ADR 0165).
+  starts. For one started by hand it means writing into the person's files, which is not built
+  for the launch (ADR 0165, for the owner to confirm).
 
 ## Consequences
 
