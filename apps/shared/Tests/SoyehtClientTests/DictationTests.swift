@@ -73,7 +73,7 @@ import Testing
 
 /// Lets the authorization task run.
 @MainActor private func settle(_ controller: DictationController) async {
-  await settle { controller.state != .authorizing }
+  for _ in 0..<20 where controller.state == .authorizing { await Task.yield() }
 }
 
 @MainActor @Test func nothingTouchesTheRecognizerUntilTheFirstTap() {

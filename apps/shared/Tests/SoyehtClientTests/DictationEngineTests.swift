@@ -48,7 +48,6 @@ import Testing
   (session.recognizer as? StubRecognizer)?.engineID
 }
 
-/// Lets the main actor run the tasks the model store started.
 // MARK: Catalogue
 
 @MainActor @Test func theFallbackStaysFirstAndDuplicateIdsAreIgnored() {

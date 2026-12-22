@@ -401,14 +401,6 @@ object PaneLayout {
     const val headerActionWidth: Float = 24.0f
     const val headerModeChipWidth: Float = 112.0f
     const val headerTickerMinimumWidth: Float = 80.0f
-    const val webAddressMinimum: Float = 180.0f
-    const val webAddressWithServerLabel: Float = 320.0f
-    const val webBarControlWidth: Float = 20.0f
-    const val webBarZoomWidth: Float = 40.0f
-    const val webBarPickLabelWidth: Float = 120.0f
-    const val webBarPickIconWidth: Float = 34.0f
-    const val webStatusCharacterWidth: Float = 7.0f
-    const val webStatusIconWidth: Float = 18.0f
     const val terminalFontSize: Float = 13.0f
     const val terminalFontSizeMinimum: Float = 8.0f
     const val terminalFontSizeMaximum: Float = 32.0f

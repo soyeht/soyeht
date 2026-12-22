@@ -20,7 +20,10 @@ use crate::{
     pane_binding::require_current,
 };
 use serde_json::Value;
-use soyeht_platform::fs::canonicalize;
+use soyeht_platform::{
+    fs::canonicalize,
+    log::{self, Failure as _},
+};
 use soyeht_protocol::{
     PaneViewBindParams, PaneViewBindResult, PaneViewChangedEvent, RenderedViewState, event,
 };
@@ -47,16 +50,46 @@ impl Bound {
     }
 }
 
-/// `pane.view.bind`.
+/// The log event of a harness's report the engine did not take.
+const BIND_REFUSED: &str = "engine.view_bind_refused";
+/// The log event of the first report taken after a refused one.
+const BIND_RECOVERED: &str = "engine.view_bind_recovered";
+
+/// `pane.view.bind`. A harness's hook is the only caller and shows its person nothing of a
+/// refusal, so the engine's log is where a binding that never takes can be found.
 pub(crate) fn bind(core: &mut Core, connection: &str, params: &Value) -> Result<Value> {
-    let told: PaneViewBindParams = model::typed_params(params)?;
-    let terminal = core
+    let pane = core
         .clients
         .get(connection)
-        .and_then(|client| client.terminal_instance.clone())
-        .ok_or_else(|| {
-            errors::forbidden_role("Only the harness of a terminal pane tells its session")
-        })?;
+        .and_then(|client| client.terminal_instance.as_ref())
+        .map(|terminal| terminal.pane_id.clone())
+        .unwrap_or_default();
+    let answer = take(core, connection, params);
+    let service = core.rendered_views_mut();
+    match &answer {
+        Err(error) => {
+            let kind = error.failure_kind();
+            if service.refused.get(&pane) != Some(&kind) {
+                log::failure(BIND_REFUSED, error);
+                service.refused.insert(pane, kind);
+            }
+        }
+        Ok(_) => {
+            if service.refused.remove(&pane).is_some() {
+                log::event(BIND_RECOVERED, &[]);
+            }
+        }
+    }
+    answer
+}
+
+fn take(core: &mut Core, connection: &str, params: &Value) -> Result<Value> {
+    let told: PaneViewBindParams = model::typed_params(params)?;
+    let terminal = super::terminal_of(
+        core,
+        connection,
+        "Only the harness of a terminal pane tells its session",
+    )?;
     let harness = soyeht_transcript::harness(&told.harness)
         .ok_or_else(|| errors::invalid("No rendered view for this harness"))?;
     if !is_session_id(&told.session_id) {
@@ -78,27 +111,66 @@ pub(crate) fn bind(core: &mut Core, connection: &str, params: &Value) -> Result<
         reported,
         terminal: terminal.clone(),
     };
+    set(core, bound)?;
+    model::to_value(&PaneViewBindResult {
+        pane_id: terminal.pane_id,
+        harness: harness.id.to_owned(),
+    })
+}
+
+/// Binds the pane to the conversation its harness's log names (contract 28, section 3, the third
+/// way): the same as if the harness had told it, for the process the pane runs now.
+pub(super) fn adopt(
+    core: &mut Core,
+    pane_id: &str,
+    harness: &'static Harness,
+    session: String,
+) -> Result<()> {
+    let Some(running) = core
+        .panes
+        .get(pane_id)
+        .filter(|running| !running.stored.closed)
+    else {
+        return Ok(());
+    };
+    let terminal = TerminalInstance {
+        pane_id: pane_id.to_owned(),
+        instance_key: running.stored.instance_key.clone(),
+        generation: running.stored.pane.generation,
+    };
+    set(
+        core,
+        Bound {
+            harness,
+            session,
+            reported: None,
+            terminal,
+        },
+    )
+}
+
+/// Keeps what a pane's harness said of its session, and starts the pane's view again for it when
+/// it is another than the one held.
+fn set(core: &mut Core, bound: Bound) -> Result<()> {
+    let pane_id = bound.terminal.pane_id.clone();
     let service = core.rendered_views_mut();
     let changed = service
         .bound
-        .get(&terminal.pane_id)
+        .get(&pane_id)
         .is_none_or(|held| !held.same(&bound));
     if changed {
-        service.bound.insert(terminal.pane_id.clone(), bound);
+        service.bound.insert(pane_id.clone(), bound);
         // What was read for the old session is not this pane's any more; a client that reads
         // takes the new one up.
-        service.entries.remove(&terminal.pane_id);
+        service.entries.remove(&pane_id);
         let changed = PaneViewChangedEvent {
-            pane_id: terminal.pane_id.clone(),
+            pane_id,
             state: RenderedViewState::Pending,
             last_seq: "0".into(),
         };
         core.transient_event(event::PANE_VIEW_CHANGED, model::to_value(&changed)?)?;
     }
-    model::to_value(&PaneViewBindResult {
-        pane_id: terminal.pane_id,
-        harness: harness.id.to_owned(),
-    })
+    Ok(())
 }
 
 /// What `pane_id`'s harness told the engine, while the pane runs the process that told it.
@@ -109,6 +181,12 @@ pub(super) fn told(core: &Core, pane_id: &str) -> Option<Binding> {
         session: bound.session.clone(),
         reported: bound.reported.clone(),
     })
+}
+
+/// The registry id of the harness the process of `pane_id` told the engine it is.
+pub(super) fn told_harness<'a>(core: &'a Core, pane_id: &str) -> Option<&'a str> {
+    let bound = core.rendered_views().bound.get(pane_id)?;
+    current(core, bound).then_some(bound.harness.id)
 }
 
 /// Lets go of what the panes that closed, or that run another process now, were told.
