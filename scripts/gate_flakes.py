@@ -1,13 +1,13 @@
 """The flake ledger of the post-merge gate (ADR 0089).
 
-A step that failed and then passed on the same commit (or could not be judged on a busy host) is
-a flake: it blames nobody, so nothing else remembers it. `post_merge.py` appends every run to
+A step that failed and then passed on the same commit, that fails on a commit it passed on before, or
+that could not be judged on a busy host is a flake: it blames nobody, so nothing else remembers it. `post_merge.py` appends every run to
 `<health-dir>/flakes.json`, and `main_watch.py` reports in `watch.json` a step that flaked
 `CHRONIC_FLAKES` times in the last `CHRONIC_WINDOW` runs as `chronic`: it is fixed, never skipped.
 
     {"runs":   [{"sha": ..., "date": ...}, ...],                  oldest first
      "flakes": [{"step": ..., "sha": ..., "load": {...} | null,
-                 "date": ..., "kind": "passed-on-rerun" | "inconclusive"}, ...]}
+                 "date": ..., "kind": "passed-on-rerun" | "inconclusive" | "failed-on-green"}, ...]}
 
 This module reads and writes that file and chooses the steps a flaky run still has to run. It
 runs nothing.
@@ -24,6 +24,7 @@ CHRONIC_WINDOW = 10  # runs
 CHRONIC_FLAKES = 2  # flakes of one step in the window
 RUN_HISTORY = 50  # runs the file keeps; older runs and their flakes go
 PASSED_ON_RERUN, INCONCLUSIVE = "passed-on-rerun", "inconclusive"
+FAILED_ON_GREEN = "failed-on-green"  # the step fails on a commit it passed on: the last green main, or a parent
 
 
 def unrun_steps(areas: dict[str, str] | None, ran: list[dict]) -> list[str] | None:

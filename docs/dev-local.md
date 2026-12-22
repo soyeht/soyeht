@@ -284,8 +284,8 @@ per run, `latest.json`, `last_green.json`, `watch.json`, `flakes.json`. It is `-
 `scripts/gate_base.py` is the only place that resolves it, and `gate_plan.py` uses it too, so the fast
 plan reads the directory the operator writes. Set `SOYEHT_MAIN_HEALTH_DIR` for the operator scripts
 and for any gate run that should print the warning. The plan prints `WARNING: main is RED ...` when
-`latest.json` says `fail`, `NOTE: main is FLAKY ...` when it says `flaky`, and `NOTE: the post-merge gate failed ... the host or its
-environment` when it says `host`.
+`latest.json` says `fail`, `NOTE: main is FLAKY ...` when it says `flaky`, and `NOTE: the post-merge gate failed ... the host, its
+environment or a flaky step` when it says `host`.
 
 A red step is also run on the last green main (the control run, with the steps it reads from earlier in the
 run; once more when it fails). A step that fails there both times is the host's or the environment's: the
@@ -295,14 +295,16 @@ after `HOST_RETRY_SECONDS` (30 minutes), or at once with `--force`; fix the envi
 that cannot run blames nobody either, and the note lists the commits since. The result is `host` too when
 the control passes and the search ends at a commit that cannot reach the failing step (ADR 0092): the
 record keeps that commit under `cleared`, and the host's load in `load_after_search` (a
-timing-sensitive step also has `load`, from before its rerun).
+timing-sensitive step also has `load`, from before its rerun). Before a commit is named, the step runs
+once more on the commit before it and then on it (`recheck` in the record): a failure before it is `host`
+too, a pass on it is `flaky`, and a run that says nothing leaves the commit under `candidates`.
 
 A step that fails and passes when run again on the same commit is `flaky` and blames nobody. The gate
 stops at its first failure, so `post_merge.py` then runs the steps the failed run never reached and
 records that they passed (`the steps after it ran and passed`), or that they could not run and are
 unverified. A later step that fails is judged in its turn: rerun once, then the culprit search.
 Every flake (`flaky_steps` of the record) is added to `flakes.json` (`step`, `sha`, `load`, `date`,
-`kind`: `passed-on-rerun` or `inconclusive`, with the runs in order). `watch.json` lists as `chronic`
+`kind`: `passed-on-rerun`, `inconclusive` or `failed-on-green`, with the runs in order). `watch.json` lists as `chronic`
 every step with 2 or more flakes in the last 10 runs. A chronic step is fixed (a deterministic wait,
 a retry loop like the capture cadence test's), never skipped.
 

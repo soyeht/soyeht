@@ -145,8 +145,10 @@ def blame(root: Path, worktree: Path, scratch: Path, health: Path, record: dict,
           command: list[str], remote: Remote | None, persistent: bool, again: Rerun,
           budget: WaitBudget, areas: dict[str, str] | None) -> None:
     """The failing step failed again: run it on the last green main, and only when it passes there
-    name the commit that broke it, or the candidates. A commit that cannot reach the step is not named."""
+    name the commit that broke it, or the candidates. A commit that cannot reach the step is not named,
+    nor is one that a last run of the step on it and on the commit before it does not confirm."""
     sha, step = record["sha"], record["failed_step"]
+    earlier = [flake["step"] for flake in record.get("flaky_steps", [])]
     green = last_green(health, since)
     commits = search_range(root, green, sha)
     if green is None:
@@ -157,15 +159,17 @@ def blame(root: Path, worktree: Path, scratch: Path, health: Path, record: dict,
     else:
         # Also for one commit: the step has not been run on the last green main on this host yet.
         result = locate_culprit(root, worktree, green, commits, step, command, scratch, remote, persistent,
-                                again.measure if is_timing_sensitive(step, areas) else None, budget)
+                                again.measure if is_timing_sensitive(step, areas) else None, budget,
+                                lambda commit: can_be_culprit(root, worktree, commit, (areas or {}).get(step),
+                                                              persistent))
         settle_control(root, record, green, commits, result)
-        if result.culprit and not can_be_culprit(root, worktree, result.culprit, (areas or {}).get(step),
-                                                 persistent):
+        if result.cleared:
             clear_culprit(record, again.measure())
+        elif result.recheck:
+            settle_recheck(root, record, result)
     notes = [record.get("note"), f"the rerun also failed ({again.note})" if again.note else None]
-    if record.get("flaky_steps"):
-        flaked = ", ".join(flake["step"] for flake in record["flaky_steps"])
-        notes.append(f"{flaked} flaked earlier in this run and passed when run again")
+    if earlier:
+        notes.append(f"{', '.join(earlier)} flaked earlier in this run and passed when run again")
     if any(notes):
         record["note"] = "; ".join(note for note in notes if note)
 
@@ -176,6 +180,7 @@ def settle_control(root: Path, record: dict, green: str, commits: list[str], res
     record["control"] = {"sha": green, "result": result.control}
     if result.control == BAD:
         record["result"] = HOST_RESULT
+        note_flake(record, gate_flakes.FAILED_ON_GREEN)
         record["note"] = (f"step {step} fails on the last green main {green[:12]} too, on this host (twice): "
                           "the failure is the host's or the environment's, no commit is blamed and "
                           "nothing is reverted")
@@ -186,13 +191,50 @@ def settle_control(root: Path, record: dict, green: str, commits: list[str], res
                           f"the host, so no commit is blamed (commits since: {changed})")
     elif result.culprit:
         record["culprit"] = commit_info(root, result.culprit)
-    else:
+    elif not result.suspect:
         record["candidates"] = [commit_info(root, c) for c in result.candidates]
         record["note"] = "some commits cannot run the failing step alone"
     if result.control_flaked:
         record["control"]["flaked"] = True
         record["note"] = "; ".join(filter(None, [record.get("note"), f"the control run of {step} on "
                                   f"{green[:12]} failed once and passed when run again"]))
+
+
+def note_flake(record: dict, kind: str) -> None:
+    """Count the failing step in the flake ledger, which is what makes a step `chronic`."""
+    record.setdefault("flaky_steps", []).append(gate_flakes.flaky_step(record["failed_step"], record,
+                                                                       record.get("load"), kind))
+
+
+def settle_recheck(root: Path, record: dict, result: Search) -> None:
+    """Write what the last runs, on the commit before the suspect and on the suspect, decided.
+
+    A step that fails on the commit before it, where it passed earlier in this search, is recorded as
+    `host` and not as `flaky`: both blame nobody, count toward `chronic` and leave the last green main
+    where it is, but a `flaky` pass is closed while a `host` run is done again after
+    `HOST_RETRY_SECONDS`, and the steps after the failing one have not run on this head."""
+    step = record["failed_step"]
+    record["recheck"] = [{"sha": commit, "result": outcome} for commit, outcome in result.recheck.items()]
+    if not result.suspect:
+        return
+    suspect, (parent, before) = commit_info(root, result.suspect), next(iter(result.recheck.items()))
+    named = f"{suspect['sha'][:12]} ({suspect['subject']})"
+    if before == BAD:
+        record["result"] = HOST_RESULT
+        note_flake(record, gate_flakes.FAILED_ON_GREEN)
+        text = (f"step {step} also fails on {parent[:12]}, the commit before {named}, where it passed earlier in "
+                "this search: the host or a flaky test, not a commit, so nothing is reverted")
+    elif result.recheck.get(result.suspect) == GOOD:
+        record["result"] = "flaky"
+        note_flake(record, gate_flakes.PASSED_ON_RERUN)
+        text = (f"step {step} passed when run once more on {named}, where the search ended: it is flaky, no "
+                "commit is blamed, and the steps after it have not run on this commit")
+    else:
+        record["candidates"] = [suspect]
+        where = parent[:12] if before != GOOD else named
+        text = (f"the search ended at {named}, but the last run of step {step} on {where} says nothing (it could "
+                "not run, or the host was busy), so the commit is not confirmed and is not reverted")
+    record["note"] = "; ".join(filter(None, [record.get("note"), text]))
 
 
 def clear_culprit(record: dict, load: Load | None) -> None:

@@ -1,7 +1,7 @@
 # ADR 0092: A cheap gate before the merge, a continuous gate after it, and an automatic revert
 
-- Status: accepted; the desktop and e2e steps of the fast tier, and the commits the culprit search may
-  name, are amended at the end
+- Status: accepted; the desktop and e2e steps of the fast tier, the commits the culprit search may
+  name and the last runs before one is named are amended at the end
 - Date: 2026-10-16
 
 ## Context
@@ -194,3 +194,26 @@ that of a timing-sensitive step also has `load`, from before its rerun.
   sees a path built at run time.
 - Only the commit the search ends at is asked about. A range with several candidates is reported as
   before, and reverts nothing.
+
+## Amendment (2026-12-22): a commit is named only after the step passes before it and fails on it again
+
+Two audio tests of `swift:test-shared` failed on main `c70f86751` while other test runs used the Mac's
+audio device, and the search planned the revert of `4d0d8c223`. That commit changes the package the step
+builds, so its paths say nothing. The control and the probes run once each, minutes apart: a host that
+breaks and recovers in between, or a test that fails now and then, blames whatever commit it met.
+
+So before a commit is named, the step runs once more on the commit before it (the last green main when
+the commit is the first since) and, when it passes there, once more on the commit.
+
+- It passes before and fails on the commit: the commit is the culprit, as before.
+- It fails before: the result is `host`, with no culprit and no candidate. `host` and not `flaky`, because
+  the pass must stay open: a `host` run is done again after 30 minutes, and the steps after the failing
+  one have not run on this head. The step enters `flakes.json` (`failed-on-green`), so a second time in
+  ten runs makes it `chronic`. The last green main does not move, and the gate plan prints a note, not the
+  warning that main is red.
+- It passes on the commit: the result is `flaky`, counted in the same way.
+- A run that says nothing (the gate cannot run, or a timing step fails on a busy host): the commit stays
+  a candidate, which nobody reverts.
+
+A control that fails twice is counted in `flakes.json` too: it is the same evidence. The cost is at most
+two more runs of one step, only when a commit is about to be named.

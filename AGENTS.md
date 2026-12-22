@@ -583,6 +583,9 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   everything for, and no engine step reads) and `READ_BY_ENGINE_TESTS` (`apps/desktop/crates/`, which an
   engine test walks: it can break the `engine` steps, never a `timing` one).
   The run is recorded as `host`, with that commit under `cleared` and the host's load after the search.
+  Any other commit is named only when the step, run once more, passes on the commit before it and then
+  fails on it again. A failure before it is `host` and a pass on it is `flaky` (both count toward
+  `chronic`); a run that says nothing leaves the commit a candidate, which is never reverted.
   `main_watch.py --apply` then reverts a
   single confirmed culprit: a branch `main-watch/revert-<sha>`, a pull request "Revert <subject>" naming the failing step, the
   two commits and the log file (no text of the log, which is local and unscanned), merged with

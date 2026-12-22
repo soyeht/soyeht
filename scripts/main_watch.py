@@ -11,7 +11,8 @@ once, a pass is `flaky` and blames nobody. Otherwise the failing step runs on th
 as a control: a step that fails there too is the host's or the environment's (result `host`, nothing
 is reverted, and the pass stays open: post_merge runs it again after `HOST_RETRY_SECONDS`), and one that passes there starts a search over the commits since, which names one
 culprit, or several candidates when commits cannot run the failing step. A search that ends at a commit
-that cannot reach the failing step names nobody: that result is `host` too.
+that cannot reach the failing step names nobody: that result is `host` too. So does one whose commit the
+last two runs of the step, on the commit before it and on it, do not confirm (`host`, `flaky` or a candidate).
 
 On a confirmed culprit, with `--apply`, it reverts that commit: a branch `main-watch/revert-<sha>`
 from `origin/main` with `git revert`, pushed as a new branch, a pull request titled

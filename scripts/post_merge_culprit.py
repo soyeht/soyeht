@@ -2,7 +2,9 @@
 the last green main, probing each with only the failing step (`check_all.sh --only STEP`). It
 starts with a control run: the same probe on the last green main itself, on today's host. A step
 that fails there too is the host's or the environment's failure, and no commit is blamed. So is one
-whose search ends at a commit that cannot reach the step (`can_be_culprit`).
+whose search ends at a commit that cannot reach the step (`can_be_culprit`). Any other commit the search
+ends at is checked again before it is blamed (`recheck`): the commit before it still passes the step and
+it still fails it.
 """
 
 from __future__ import annotations
@@ -31,6 +33,9 @@ class Search:
     probes: dict[str, str] = field(default_factory=dict)
     control: str = GOOD  # the probe of the last green main: BAD is the host's failure, SKIP unknown
     control_flaked: bool = False  # the control failed once and passed when run again
+    cleared: bool = False  # `culprit` cannot reach the failing step, so nothing was run again
+    suspect: str | None = None  # the commit the recheck did not confirm; `culprit` is None then
+    recheck: dict[str, str] = field(default_factory=dict)  # the last runs, the commit before it first
 
 
 def find_culprit(commits: list[str], probe: Callable[[str], str]) -> Search:
@@ -56,6 +61,21 @@ def find_culprit(commits: list[str], probe: Callable[[str], str]) -> Search:
     if high - low == 1:
         return Search(commits[high], [commits[high]], probes)
     return Search(None, commits[low + 1 : high + 1], probes)
+
+
+def recheck(search: Search, parent: str, probe: Callable[[str], str]) -> None:
+    """Before `search.culprit` is blamed, the step runs once more on `parent`, the commit before it, and,
+    when it passes there, once more on the commit. Only a pass and then a failure confirm it: the runs
+    that led here can be minutes old, and a host that broke and recovered in between, or a test that
+    fails now and then, blames whatever commit it met. A run that says nothing (SKIP) leaves the commit
+    a candidate, which nobody reverts."""
+    suspect = search.culprit
+    for commit, confirms in ((parent, GOOD), (suspect, BAD)):
+        result = search.recheck[commit] = probe(commit)
+        if result != confirms:
+            search.culprit, search.suspect = None, suspect
+            search.candidates = [suspect] if result == SKIP else []
+            return
 
 
 def supports_only(root: Path, sha: str) -> bool:
@@ -103,7 +123,8 @@ def can_be_culprit(root: Path, worktree: Path, commit: str, area: str | None, pe
 def locate_culprit(root: Path, worktree: Path, green: str, commits: list[str], step: str,
                    command: list[str], scratch: Path, remote: Remote | None = None,
                    persistent: bool = False, measure: Callable[[], Load | None] | None = None,
-                   budget: WaitBudget | None = None) -> Search:
+                   budget: WaitBudget | None = None,
+                   can_be: Callable[[str], bool] = lambda commit: True) -> Search:
     """The control run first: `step` on `green`, the last green main, with the probe every commit
     gets, and once more when it fails: a flake on the green commit must not hide a real regression,
     so the host is blamed only for a failure that repeats. Only when it passes there does the search over `commits` (oldest to newest, the newest
@@ -112,7 +133,10 @@ def locate_culprit(root: Path, worktree: Path, green: str, commits: list[str], s
 
     `measure` (a timing step) reads the load of the host the probes run on: a probe waits for it
     to be quiet, and one that fails on a host that is (or turned) busy is skipped, so a busy host
-    never blames a commit; one that passes is good wherever it ran."""
+    never blames a commit; one that passes is good wherever it ran.
+
+    `can_be` says whether the commit the search ends at can be the culprit: one that cannot is `cleared`
+    with no further run, and any other goes through `recheck`."""
     probe = probe_of(root, worktree, step, command, scratch, remote, persistent, measure, budget)
     control = probe(green)
     flaked = False
@@ -123,6 +147,10 @@ def locate_culprit(root: Path, worktree: Path, green: str, commits: list[str], s
         return Search(None, [], {green: control}, control)
     search = find_culprit(commits, probe)
     search.control_flaked = flaked
+    if search.culprit:
+        search.cleared = not can_be(search.culprit)
+        if not search.cleared:
+            recheck(search, [green, *commits][commits.index(search.culprit)], probe)
     return search
 
 

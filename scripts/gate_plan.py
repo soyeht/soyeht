@@ -519,7 +519,7 @@ def main_health_warning(health: Path) -> str | None:
     if latest.get("result") == "host":
         return (
             f"NOTE: the post-merge gate failed at {head} (step {latest.get('failed_step')}) and the "
-            "culprit search says it is the host or its environment, not a commit; "
+            "culprit search says it is the host, its environment or a flaky step, not a commit; "
             "main is not proven green"
         )
     if latest.get("result") != "fail":

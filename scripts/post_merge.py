@@ -34,7 +34,8 @@ Only when it passes there does it find the culprit among the first-parent commit
 green main, running only the failing step (`check_all.sh --only STEP_ID`, with the steps it depends on) on a binary search of
 them. When the search ends at a commit whose paths cannot select the area of the failing step
 (`gate_plan.can_break`), the result is `host` as well: the step ran the same code there as on the commit
-before it. It never pushes, reverts or edits main: it reports the culprit commit, the failing
+before it. Any other commit is named only when the step, run once more, passes on the commit before it
+and then fails on it again (`post_merge_culprit.recheck`). It never pushes, reverts or edits main: it reports the culprit commit, the failing
 step and the log, and exits 1. A commit that cannot run the step, or cannot be checked
 out, is skipped; if that leaves several candidates, all of them are reported.
 

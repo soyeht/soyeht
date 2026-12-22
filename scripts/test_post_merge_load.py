@@ -270,6 +270,18 @@ class LoadRuleTests(RemoteHostCase):
         self.assertNotIn("culprit", record)
         self.assertEqual([c["subject"] for c in record["candidates"]], ["slows it down", "four"])
 
+    def test_a_recheck_that_fails_on_a_busy_host_confirms_nothing(self):
+        self.add("two", {"b": "2"})
+        self.add("slows it down", {"broken": "x"})
+        head = self.add("four", {"c": "3"})
+        # Quiet for the record, the rerun (2), the control (1), the probe that passes (1), the one that
+        # fails (2) and the commit before it (1); busy from the last run of the commit on.
+        readings = iter([QUIET] * 8)
+        record = self.probe_record(head, lambda: next(readings, BUSY))
+        self.assertEqual([run["result"] for run in record["recheck"]], ["good", "skip"])
+        self.assertNotIn("culprit", record)
+        self.assertEqual([c["subject"] for c in record["candidates"]], ["slows it down"])
+
     def test_a_host_that_cannot_say_its_load_is_rerun_at_once(self):
         self.once.write_text("")  # the step fails once on the host, whatever its load
         with mock.patch.object(post_merge_hosts, "remote_load", lambda remote: None):

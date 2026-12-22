@@ -217,6 +217,27 @@ class RevertTests(WatchCase):
         self.assertIn("no commit is blamed", status["note"])
         self.assertEqual(self.gh_calls(), [])
 
+    def test_a_culprit_that_the_last_runs_do_not_confirm_is_not_reverted(self):
+        # The rerun, the control and the two probes go by the commits; then the recheck of each case.
+        exits = self.base / "exits.txt"
+        _, head = self.red_main()
+        opened = {"fails before it too": ("1", "host", self.start), "passes on it": ("0\n0", "flaky", head),
+                  "cannot run before it": ("71", "red-ambiguous", head),
+                  "cannot run on it": ("0\n71", "red-ambiguous", head)}
+        for name, (codes, result, last) in opened.items():
+            with self.subTest(name):
+                exits.write_text(f"-\n-\n-\n-\n{codes}\n")
+                (self.health / f"{head}.json").unlink(missing_ok=True)
+                status = self.status()
+                (self.health / main_watch.STATUS_FILE).write_text(json.dumps({**status, "last_sha": self.start}))
+                with mock.patch.dict(os.environ, {"FAKE_ONLY_EXITS": str(exits)}):
+                    self.assertEqual(self.watch("--apply"), main_watch.RED_EXIT)
+                status = self.status()
+                self.assertEqual((status["result"], status["revert"], status["culprit"]), (result, None, None))
+                self.assertEqual(status["last_sha"], last, "only a `host` pass stays open")
+                self.assertEqual(self.gh_calls(), [])
+                self.assertEqual(self.origin_head(), head)
+
     def test_a_host_result_is_tried_again_by_a_later_pass_but_not_in_a_hurry(self):
         self.assertEqual(self.watch("--apply"), 0)
         head = self.land("two", {"b": "2"})
