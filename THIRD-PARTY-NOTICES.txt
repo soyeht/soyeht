@@ -12,9 +12,9 @@ apps/desktop/ and apps/android/, the Package.resolved files of the Swift package
 apps/android/app/build.gradle.kts and scripts/third_party/. Do not edit it:
     uv run python scripts/third_party_notices.py generate
 
-1. Components (943)
+1. Components (957)
 
-Rust crates (862)
+Rust crates (876)
   accesskit 0.24.1  (MIT OR Apache-2.0)  [apps/desktop]
       following: MIT
       https://github.com/AccessKit/accesskit
@@ -606,7 +606,7 @@ Rust crates (862)
       following: MIT
       https://github.com/madsmtm/objc2
       Copyright (c) Mads Marquart, Mary (named by the package metadata)
-  displaydoc 0.2.7  (MIT OR Apache-2.0)  [apps/desktop, engine]
+  displaydoc 0.2.7  (MIT OR Apache-2.0)  [apps/android, apps/desktop, engine]
       following: MIT
       https://github.com/yaahc/displaydoc
   dlib 0.5.3  (MIT)  [apps/desktop]
@@ -776,7 +776,7 @@ Rust crates (862)
       following: MIT
       https://github.com/sfackler/foreign-types
       Copyright (c) 2017 The foreign-types Developers
-  form_urlencoded 1.2.2  (MIT OR Apache-2.0)  [apps/desktop, engine]
+  form_urlencoded 1.2.2  (MIT OR Apache-2.0)  [apps/android, apps/desktop, engine]
       following: MIT
       https://github.com/servo/rust-url
       Copyright (c) 2013-2016 The rust-url developers
@@ -1001,23 +1001,37 @@ Rust crates (862)
       Copyright (c) 2020 Andrew D. Straw
   icu_collections 2.3.0  (Unicode-3.0)  [apps/desktop, engine]
       https://github.com/unicode-org/icu4x
+  icu_collections 2.4.0  (Unicode-3.0)  [apps/android]
+      https://github.com/unicode-org/icu4x
   icu_locale_core 2.3.0  (Unicode-3.0)  [apps/desktop, engine]
+      https://github.com/unicode-org/icu4x
+  icu_locale_core 2.4.0  (Unicode-3.0)  [apps/android]
       https://github.com/unicode-org/icu4x
   icu_normalizer 2.3.0  (Unicode-3.0)  [apps/desktop, engine]
       https://github.com/unicode-org/icu4x
+  icu_normalizer 2.4.0  (Unicode-3.0)  [apps/android]
+      https://github.com/unicode-org/icu4x
   icu_normalizer_data 2.3.0  (Unicode-3.0)  [apps/desktop, engine]
+      https://github.com/unicode-org/icu4x
+  icu_normalizer_data 2.4.0  (Unicode-3.0)  [apps/android]
       https://github.com/unicode-org/icu4x
   icu_properties 2.3.0  (Unicode-3.0)  [apps/desktop, engine]
       https://github.com/unicode-org/icu4x
+  icu_properties 2.4.0  (Unicode-3.0)  [apps/android]
+      https://github.com/unicode-org/icu4x
   icu_properties_data 2.3.0  (Unicode-3.0)  [apps/desktop, engine]
+      https://github.com/unicode-org/icu4x
+  icu_properties_data 2.4.0  (Unicode-3.0)  [apps/android]
       https://github.com/unicode-org/icu4x
   icu_provider 2.3.1  (Unicode-3.0)  [apps/desktop, engine]
       https://github.com/unicode-org/icu4x
-  idna 1.1.0  (MIT OR Apache-2.0)  [apps/desktop, engine]
+  icu_provider 2.4.0  (Unicode-3.0)  [apps/android]
+      https://github.com/unicode-org/icu4x
+  idna 1.1.0  (MIT OR Apache-2.0)  [apps/android, apps/desktop, engine]
       following: MIT
       https://github.com/servo/rust-url/
       Copyright (c) 2013-2025 The rust-url developers
-  idna_adapter 1.2.2  (Apache-2.0 OR MIT)  [apps/desktop, engine]
+  idna_adapter 1.2.2  (Apache-2.0 OR MIT)  [apps/android, apps/desktop, engine]
       following: MIT
       https://github.com/hsivonen/idna_adapter
       Copyright (c) The rust-url developers
@@ -1183,7 +1197,7 @@ Rust crates (862)
   linux-raw-sys 0.4.15  (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT)  [apps/desktop]
       following: MIT
       https://github.com/sunfishcode/linux-raw-sys
-  litemap 0.8.3  (Unicode-3.0)  [apps/desktop, engine]
+  litemap 0.8.3  (Unicode-3.0)  [apps/android, apps/desktop, engine]
       https://github.com/unicode-org/icu4x
   litrs 1.0.0  (MIT OR Apache-2.0)  [apps/desktop]
       following: MIT
@@ -1624,7 +1638,7 @@ Rust crates (862)
   postage 0.5.0  (MIT)  [apps/desktop]
       https://github.com/austinjones/postage-rs
       Copyright (c) 2022 Austin Jones
-  potential_utf 0.1.6  (Unicode-3.0)  [apps/desktop, engine]
+  potential_utf 0.1.6  (Unicode-3.0)  [apps/android, apps/desktop, engine]
       https://github.com/unicode-org/icu4x
   powerfmt 0.2.1  (MIT OR Apache-2.0)  [apps/desktop]
       following: MIT
@@ -2074,6 +2088,10 @@ Rust crates (862)
       following: MIT
       https://github.com/servo/rust-smallvec
       Copyright (c) 2018 The Servo Project Developers
+  smallvec 1.16.6  (MIT OR Apache-2.0)  [apps/android]
+      following: MIT
+      https://github.com/smallvec/smallvec
+      Copyright (c) 2018 The Servo Project Developers
   smawk 0.3.3  (MIT)  [apps/android]
       https://github.com/mgeisler/smawk
       Copyright (c) 2017 Martin Geisler
@@ -2102,7 +2120,7 @@ Rust crates (862)
   sqlite-wasm-rs 0.5.5  (MIT)  [engine]
       https://github.com/Spxg/sqlite-wasm-rs
       Copyright (c) 2024 Spxg
-  stable_deref_trait 1.2.1  (MIT OR Apache-2.0)  [apps/desktop, engine]
+  stable_deref_trait 1.2.1  (MIT OR Apache-2.0)  [apps/android, apps/desktop, engine]
       following: MIT
       https://github.com/storyyeller/stable_deref_trait
       Copyright (c) 2017 Robert Grosse
@@ -2204,7 +2222,7 @@ Rust crates (862)
   synstructure 0.13.2  (MIT)  [engine]
       https://github.com/mystor/synstructure
       Copyright 2016 Nika Layzell
-  synstructure 0.14.0  (MIT)  [apps/desktop]
+  synstructure 0.14.0  (MIT)  [apps/android, apps/desktop]
       https://github.com/mystor/synstructure
       Copyright 2016 Nika Layzell
   sys-locale 0.3.2  (MIT OR Apache-2.0)  [apps/desktop]
@@ -2274,6 +2292,8 @@ Rust crates (862)
       Copyright (c) 2011 Google Inc. All rights reserved.
       Copyright (c) 2020 Yevhenii Reizner All rights reserved.
   tinystr 0.8.4  (Unicode-3.0)  [apps/desktop, engine]
+      https://github.com/unicode-org/icu4x
+  tinystr 0.8.5  (Unicode-3.0)  [apps/android]
       https://github.com/unicode-org/icu4x
   tinyvec 1.13.3  (Zlib OR Apache-2.0 OR MIT)  [apps/desktop]
       following: MIT
@@ -2464,7 +2484,7 @@ Rust crates (862)
   untrusted 0.9.0  (ISC)  [engine]
       https://github.com/briansmith/untrusted
       Copyright (c) Brian Smith (named by the package metadata)
-  url 2.5.8  (MIT OR Apache-2.0)  [apps/desktop, engine]
+  url 2.5.8  (MIT OR Apache-2.0)  [apps/android, apps/desktop, engine]
       following: MIT
       https://github.com/servo/rust-url
       Copyright (c) 2013-2025 The rust-url developers
@@ -2475,6 +2495,14 @@ Rust crates (862)
   utf8_iter 1.0.4  (Apache-2.0 OR MIT)  [apps/desktop, engine]
       following: MIT
       https://github.com/hsivonen/utf8_iter
+      Copyright Mozilla Foundation
+  utf8_iter 1.1.0  (Apache-2.0 OR MIT)  [apps/android]
+      following: MIT
+      https://github.com/hsivonen/utf8_iter
+      Copyright Mozilla Foundation
+  utf_types 1.0.0  (Apache-2.0 OR MIT)  [apps/android]
+      following: MIT
+      https://github.com/hsivonen/utf_types
       Copyright Mozilla Foundation
   util_macros 0.1.0  (Apache-2.0)  [apps/desktop]
   uuid 1.26.1  (Apache-2.0 OR MIT)  [engine]
@@ -2904,7 +2932,7 @@ Rust crates (862)
   wit-bindgen 0.57.1  (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT)  [apps/desktop]
       following: MIT
       https://github.com/bytecodealliance/wit-bindgen
-  writeable 0.6.4  (Unicode-3.0)  [apps/desktop, engine]
+  writeable 0.6.4  (Unicode-3.0)  [apps/android, apps/desktop, engine]
       https://github.com/unicode-org/icu4x
   x11 2.21.0  (MIT)  [apps/desktop]
       https://github.com/AltF02/x11-rs.git
@@ -2958,9 +2986,11 @@ Rust crates (862)
       Copyright 2013 The Servo Project Developers.
   yoke 0.8.3  (Unicode-3.0)  [apps/desktop, engine]
       https://github.com/unicode-org/icu4x
+  yoke 0.8.4  (Unicode-3.0)  [apps/android]
+      https://github.com/unicode-org/icu4x
   yoke-derive 0.8.2  (Unicode-3.0)  [engine]
       https://github.com/unicode-org/icu4x
-  yoke-derive 0.8.4  (Unicode-3.0)  [apps/desktop]
+  yoke-derive 0.8.4  (Unicode-3.0)  [apps/android, apps/desktop]
       https://github.com/unicode-org/icu4x
   zbus 5.19.0  (MIT)  [apps/desktop]
       https://github.com/z-galaxy/zbus/
@@ -3010,11 +3040,11 @@ Rust crates (862)
       following: MIT
       https://github.com/google/zerocopy
       Copyright 2023 The Fuchsia Authors
-  zerofrom 0.1.8  (Unicode-3.0)  [apps/desktop, engine]
+  zerofrom 0.1.8  (Unicode-3.0)  [apps/android, apps/desktop, engine]
       https://github.com/unicode-org/icu4x
   zerofrom-derive 0.1.7  (Unicode-3.0)  [engine]
       https://github.com/unicode-org/icu4x
-  zerofrom-derive 0.1.8  (Unicode-3.0)  [apps/desktop]
+  zerofrom-derive 0.1.8  (Unicode-3.0)  [apps/android, apps/desktop]
       https://github.com/unicode-org/icu4x
   zeroize 1.9.0  (Apache-2.0 OR MIT)  [engine]
       following: MIT
@@ -3028,11 +3058,15 @@ Rust crates (862)
       following: MIT
       https://github.com/RustCrypto/utils
       Copyright (c) 2019-2026 The RustCrypto Project Developers
-  zerotrie 0.2.5  (Unicode-3.0)  [apps/desktop, engine]
+  zerotrie 0.2.5  (Unicode-3.0)  [apps/android, apps/desktop, engine]
       https://github.com/unicode-org/icu4x
   zerovec 0.11.8  (Unicode-3.0)  [apps/desktop, engine]
       https://github.com/unicode-org/icu4x
+  zerovec 0.11.9  (Unicode-3.0)  [apps/android]
+      https://github.com/unicode-org/icu4x
   zerovec-derive 0.11.6  (Unicode-3.0)  [apps/desktop, engine]
+      https://github.com/unicode-org/icu4x
+  zerovec-derive 0.11.7  (Unicode-3.0)  [apps/android]
       https://github.com/unicode-org/icu4x
   zip 9.9.0  (MIT)  [apps/desktop, engine]
       https://github.com/zip-rs/zip2
@@ -6962,8 +6996,8 @@ Used by: accesskit 0.24.1, accesskit_atspi_common 0.18.1, accesskit_consumer 0.3
     (aufklarer/Silero-VAD-v6.2.1-CoreML) 523876545a57961474fee9df913e833e130560b8, Silero VAD ONNX
     (snakers4/silero-vad, silero_vad.onnx) 7e30209a3e901f9842f81b225f3e93d8199902b1, simd-adler32
     0.3.10, simd_cesu8 1.2.0, simd_helpers 0.1.0, simplecss 0.2.2, siphasher 1.0.4, skrifa 0.40.0,
-    skrifa 0.44.0, slab 0.4.12, smallvec 1.16.0, smallvec 1.16.2, smawk 0.3.3, smol 2.0.2, smol_str
-    0.3.6, socket2 0.6.5, spin 0.10.1, spin 0.9.9, spki 0.7.3, sqlite-wasm-rs 0.5.5,
+    skrifa 0.44.0, slab 0.4.12, smallvec 1.16.0, smallvec 1.16.2, smallvec 1.16.6, smawk 0.3.3, smol
+    2.0.2, smol_str 0.3.6, socket2 0.6.5, spin 0.10.1, spin 0.9.9, spki 0.7.3, sqlite-wasm-rs 0.5.5,
     stable_deref_trait 1.2.1, stacker 0.1.25, static_assertions 1.1.0, streaming-iterator 0.1.9,
     strength_reduce 0.2.4, strict-num 0.1.1, strsim 0.11.1, strum 0.27.2, strum_macros 0.27.2, sval
     2.22.0, sval_buffer 2.22.0, sval_dynamic 2.22.0, sval_fmt 2.22.0, sval_json 2.22.0, sval_nested
@@ -6983,18 +7017,19 @@ Used by: accesskit 0.24.1, accesskit_atspi_common 0.18.1, accesskit_consumer 0.3
     unicode-bidi 0.3.18, unicode-bidi-mirroring 0.4.0, unicode-ccc 0.4.0, unicode-ident 1.0.24,
     unicode-ident 1.0.26, unicode-ident 1.0.27, unicode-properties 0.1.4, unicode-script 0.5.8,
     unicode-segmentation 1.13.3, unicode-vo 0.1.0, unicode-width 0.2.2, unicode-width 0.2.3,
-    unicode-xid 0.2.6, url 2.5.8, usvg 0.46.0, utf8_iter 1.0.4, uuid 1.26.1, uuid 1.27.0, uuid
-    1.29.0, value-bag 1.14.1, value-bag-serde1 1.14.1, value-bag-sval2 1.14.1, vt100 0.16.2, vte
-    0.15.0, wait-timeout 0.2.1, waker-fn 1.2.0, walkdir 2.5.0, wasi 0.11.1+wasi-snapshot-preview1,
-    wasip2 1.0.4+wasi-0.2.12, wasm-bindgen 0.2.128, wasm-bindgen 0.2.129, wasm-bindgen 0.2.130,
-    wasm-bindgen-futures 0.4.79, wasm-bindgen-macro 0.2.128, wasm-bindgen-macro 0.2.129,
-    wasm-bindgen-macro 0.2.130, wasm-bindgen-macro-support 0.2.128, wasm-bindgen-macro-support
-    0.2.129, wasm-bindgen-macro-support 0.2.130, wasm-bindgen-shared 0.2.128, wasm-bindgen-shared
-    0.2.129, wasm-bindgen-shared 0.2.130, wasm_thread 0.3.3, wayland-backend 0.3.17, wayland-client
-    0.31.15, wayland-cursor 0.31.14, wayland-protocols 0.32.13, wayland-protocols-wlr 0.3.12,
-    wayland-scanner 0.31.11, wayland-sys 0.31.11, web-sys 0.3.106, web-time 1.1.0, webview2-com
-    0.39.1, webview2-com-macros 0.8.1, webview2-com-sys 0.39.1, weedle2 5.0.0, weezl 0.1.12, wgpu
-    29.0.3, wgpu-core 29.0.3, wgpu-core-deps-apple 29.0.3, wgpu-core-deps-emscripten 29.0.3,
+    unicode-xid 0.2.6, url 2.5.8, usvg 0.46.0, utf8_iter 1.0.4, utf8_iter 1.1.0, utf_types 1.0.0,
+    uuid 1.26.1, uuid 1.27.0, uuid 1.29.0, value-bag 1.14.1, value-bag-serde1 1.14.1,
+    value-bag-sval2 1.14.1, vt100 0.16.2, vte 0.15.0, wait-timeout 0.2.1, waker-fn 1.2.0, walkdir
+    2.5.0, wasi 0.11.1+wasi-snapshot-preview1, wasip2 1.0.4+wasi-0.2.12, wasm-bindgen 0.2.128,
+    wasm-bindgen 0.2.129, wasm-bindgen 0.2.130, wasm-bindgen-futures 0.4.79, wasm-bindgen-macro
+    0.2.128, wasm-bindgen-macro 0.2.129, wasm-bindgen-macro 0.2.130, wasm-bindgen-macro-support
+    0.2.128, wasm-bindgen-macro-support 0.2.129, wasm-bindgen-macro-support 0.2.130,
+    wasm-bindgen-shared 0.2.128, wasm-bindgen-shared 0.2.129, wasm-bindgen-shared 0.2.130,
+    wasm_thread 0.3.3, wayland-backend 0.3.17, wayland-client 0.31.15, wayland-cursor 0.31.14,
+    wayland-protocols 0.32.13, wayland-protocols-wlr 0.3.12, wayland-scanner 0.31.11, wayland-sys
+    0.31.11, web-sys 0.3.106, web-time 1.1.0, webview2-com 0.39.1, webview2-com-macros 0.8.1,
+    webview2-com-sys 0.39.1, weedle2 5.0.0, weezl 0.1.12, wgpu 29.0.3, wgpu-core 29.0.3,
+    wgpu-core-deps-apple 29.0.3, wgpu-core-deps-emscripten 29.0.3,
     wgpu-core-deps-windows-linux-android 29.0.3, wgpu-hal 29.0.3, wgpu-naga-bridge 29.0.3,
     wgpu-types 29.0.3, which 6.0.3, Whisper small ONNX, int8 (onnx-community/whisper-small; weights
     of openai/whisper-small) 36050c46d777d46dc4b5f43f6d90574fc38f8732, whisperkit 1.1.0, winapi
@@ -10276,11 +10311,13 @@ authorization of the copyright holder.
 
 ----------------------------------------------------------------------------------------------------
 Text 91 of 94: Unicode-3.0
-Used by: icu_collections 2.3.0, icu_locale_core 2.3.0, icu_normalizer 2.3.0, icu_normalizer_data
-    2.3.0, icu_properties 2.3.0, icu_properties_data 2.3.0, icu_provider 2.3.1, litemap 0.8.3,
-    potential_utf 0.1.6, tinystr 0.8.4, writeable 0.6.4, yoke 0.8.3, yoke-derive 0.8.2, yoke-derive
-    0.8.4, zerofrom 0.1.8, zerofrom-derive 0.1.7, zerofrom-derive 0.1.8, zerotrie 0.2.5, zerovec
-    0.11.8, zerovec-derive 0.11.6
+Used by: icu_collections 2.3.0, icu_collections 2.4.0, icu_locale_core 2.3.0, icu_locale_core 2.4.0,
+    icu_normalizer 2.3.0, icu_normalizer 2.4.0, icu_normalizer_data 2.3.0, icu_normalizer_data
+    2.4.0, icu_properties 2.3.0, icu_properties 2.4.0, icu_properties_data 2.3.0,
+    icu_properties_data 2.4.0, icu_provider 2.3.1, icu_provider 2.4.0, litemap 0.8.3, potential_utf
+    0.1.6, tinystr 0.8.4, tinystr 0.8.5, writeable 0.6.4, yoke 0.8.3, yoke 0.8.4, yoke-derive 0.8.2,
+    yoke-derive 0.8.4, zerofrom 0.1.8, zerofrom-derive 0.1.7, zerofrom-derive 0.1.8, zerotrie 0.2.5,
+    zerovec 0.11.8, zerovec 0.11.9, zerovec-derive 0.11.6, zerovec-derive 0.11.7
 ----------------------------------------------------------------------------------------------------
 UNICODE LICENSE V3
 

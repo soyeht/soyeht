@@ -74,21 +74,18 @@ private struct Refused: LocalizedError {
       paneId: "p", workspaceId: "w", avatarId: "a1", host: host, stage: nil, preferences: defaults,
       makeLoop: {
         let made = VoiceLoopController(
-          audio: audio, recognizer: { recognizer }, synthesizer: voice, activity: activity)
+          audio: audio, recognizer: { recognizer }, synthesizer: voice, activity: activity,
+          options: .onFakeAudio)
         box.loop = made
         return made
       })
     session.onReply = { [weak self] in self?.replies.append($0) }
   }
 
-  func eventually(_ condition: @MainActor () -> Bool) async throws {
-    // Counted in turns of the loop, not in time: a busy main actor must not use up the wait.
-    var turns = 0
-    while !condition(), turns < 2_000 {
-      turns += 1
-      try await Task.sleep(for: .milliseconds(5))
-    }
-    #expect(condition())
+  func eventually(
+    _ condition: @MainActor () -> Bool, sourceLocation: SourceLocation = #_sourceLocation
+  ) async throws {
+    try await waitUntil(condition, sourceLocation: sourceLocation)
   }
 
   func say(_ text: String, complete: Bool = true, id: String = "m1") {
@@ -205,9 +202,7 @@ private struct Refused: LocalizedError {
 
   loop.replyUpdated("Hello there, friend. How are you?", final: true, id: "m1")
   for expected in 1...2 {
-    for _ in 0..<400 where audio.played.count < expected {
-      try await Task.sleep(for: .milliseconds(5))
-    }
+    await settle { audio.played.count >= expected }
     #expect(audio.played.count == expected)
     audio.finishPlayback()
   }
