@@ -12,6 +12,21 @@ public struct PairingLink: Sendable {
   /// What a QR code carries in place of the link (ADR 0153): not a URL, so the system camera hands
   /// it to no app that has claimed the link's scheme. The scanner in the app reads both.
   static let qrPrefix = "SOYEHT-PAIR 1 "
+  /// The last characters of a canonical code: 32 bytes in base64url leave the two low bits of the
+  /// last character zero. An engine from before `codeId` writes no other.
+  private static let canonicalCodeEndings = Set("AEIMQUYcgkosw048")
+  /// What the device names the window by instead of its code (`soyeht_protocol::device_auth`), when
+  /// the engine that wrote the link takes it. A value means the code is never sent. It is read from
+  /// the link and not from anything the dialed server says, so that a server that is not the Mac
+  /// cannot ask for the code.
+  var codeId: String? {
+    guard let last = code.last, !Self.canonicalCodeEndings.contains(last) else { return nil }
+    return Self.codeId(of: code)
+  }
+  static func codeId(of code: String) -> String {
+    Data(SHA256.hash(data: Data("soyeht-pair-window-v1".utf8) + Data(code.utf8)))
+      .base64EncodedString()
+  }
   public init(_ text: String) throws {
     // Whitespace around the text is not part of it: the same rule as `PairingLink::parse` in Rust.
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
