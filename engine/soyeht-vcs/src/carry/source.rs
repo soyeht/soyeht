@@ -3,7 +3,7 @@
 
 use super::{
     Operation, Refusal, Result,
-    git::{Git, text_of},
+    git::{Git, origin_of, text_of},
     rules::Rules,
 };
 use std::{
@@ -73,11 +73,7 @@ impl Source {
         if !unmerged.stdout.is_empty() {
             return Err(Refusal::Conflicts.into());
         }
-        let origin = git.call(["remote", "get-url", "origin"]).run_any()?;
-        if !origin.status.success() {
-            return Err(Refusal::NoOrigin.into());
-        }
-        let origin = text_of(origin)?.trim().to_owned();
+        let origin = origin_of(&git)?;
         Ok(Self {
             git,
             subfolder,
@@ -87,6 +83,18 @@ impl Source {
             index,
         })
     }
+}
+
+/// The repository of `folder` with its branch and head, for what needs no copy of the index: the
+/// refusals that say there is nothing to push (no repository, git in the middle of something, no
+/// branch, no origin).
+pub(super) fn open_branch(folder: &Path, rules: &Rules) -> Result<(Git, String, String)> {
+    let (git, _) = discover(folder, rules)?;
+    check_busy(&git)?;
+    let branch = current_branch(&git)?;
+    let head = head_commit(&git)?;
+    origin_of(&git)?;
+    Ok((git, branch, head))
 }
 
 /// The repository's root, hardened git on it, and the folder's place under the root.

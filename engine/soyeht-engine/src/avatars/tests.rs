@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::{outbox, test_panes};
-use soyeht_protocol::{Actor, ErrorKind, Role, attachment::attachment_header};
+use soyeht_protocol::{ErrorKind, Role, attachment::attachment_header};
 
 type Answer = std::result::Result<Outcome, errors::Error>;
 
@@ -72,25 +72,7 @@ impl Rig {
 
     /// A connection that has said `hello`: the person at the computer, or another role.
     fn connect(&mut self, role: Role, device: Option<&str>) -> String {
-        let (outbox, receiver) = outbox::channel();
-        // The test never reads this connection's notifications.
-        std::mem::forget(receiver);
-        let connection = self.core.connect(true, true, outbox).unwrap();
-        if role == Role::HumanLocal {
-            let hello = json!({"jsonrpc":"2.0","id":1,"method":"hello","params":{
-                "client":"avatar-test","clientVersion":"1","protocolVersion":1}});
-            self.core.dispatch(&connection, hello).unwrap();
-            return connection;
-        }
-        let client = self.core.clients.get_mut(&connection).unwrap();
-        client.scope = format!("device:{}", device.unwrap_or("test"));
-        client.actor = Some(Actor {
-            role,
-            client: "test".into(),
-            device_id: device.map(str::to_owned),
-            pane_id: None,
-        });
-        connection
+        test_panes::connect_as(&mut self.core, role, device)
     }
 
     fn outcome(&mut self, connection: &str, method: &str, mut params: Value) -> Answer {

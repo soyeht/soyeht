@@ -134,6 +134,24 @@ pub(super) fn sync_directory(path: &Path) -> io::Result<()> {
     File::open(path)?.sync_all()
 }
 
+pub(super) fn available_space(path: &Path) -> io::Result<u64> {
+    use std::os::unix::ffi::OsStrExt as _;
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+    let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: `path` is NUL-terminated and outlives the call, and `stat` is a buffer the size of the
+    // structure the call fills.
+    let result = unsafe { libc::statvfs(path.as_ptr(), stat.as_mut_ptr()) };
+    if result != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the call succeeded, so it filled the structure.
+    let stat = unsafe { stat.assume_init() };
+    // The two fields are `u32` and `u64` on some systems and `u64` on others: widening either way.
+    #[allow(clippy::unnecessary_cast, clippy::cast_lossless)]
+    Ok((stat.f_bavail as u64).saturating_mul(stat.f_frsize as u64))
+}
+
 pub(super) fn readable(canonical: std::path::PathBuf) -> std::path::PathBuf {
     canonical
 }
@@ -161,6 +179,12 @@ pub(super) fn is_link(metadata: &fs::Metadata) -> bool {
     metadata.file_type().is_symlink()
 }
 
+/// Whether another name leads to the file `file` is open on.
+pub(super) fn has_other_links(file: &File) -> io::Result<bool> {
+    use std::os::unix::fs::MetadataExt as _;
+    Ok(file.metadata()?.nlink() > 1)
+}
+
 /// Opens `path` for reading without following a link, and without waiting for a writer when it is
 /// a pipe (the caller then sees that it is not a regular file).
 pub(super) fn open_regular(path: &Path) -> io::Result<File> {
@@ -176,7 +200,12 @@ pub(super) fn open_regular_held(path: &Path) -> io::Result<File> {
 }
 
 pub(super) fn open_no_follow(options: &OpenOptions, path: &Path) -> io::Result<File> {
-    options.clone().custom_flags(libc::O_NOFOLLOW).open(path)
+    // Never waits for the other end of a pipe: a path that names one opens at once, and the caller
+    // that wants a regular file finds it is not one.
+    options
+        .clone()
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
 }
 
 /// Takes the exclusive lock of `file`; `false` when another process holds it.
@@ -192,6 +221,23 @@ pub(super) fn try_lock(file: &File) -> io::Result<bool> {
 mod tests {
     use super::*;
     use crate::testing::scratch_dir as scratch;
+
+    #[test]
+    fn opening_a_pipe_without_a_link_or_a_wait_gives_a_handle_that_is_not_a_file() {
+        use std::os::unix::ffi::OsStrExt;
+        let directory = scratch("open-no-follow-pipe");
+        fs::create_dir_all(&directory).unwrap();
+        let pipe = directory.join("pipe");
+        let name = std::ffi::CString::new(pipe.as_os_str().as_bytes()).unwrap();
+        // SAFETY: `name` is a valid NUL-terminated path.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        // A read open of a pipe nobody writes to would wait for ever without the flag.
+        let opened = open_no_follow(OpenOptions::new().read(true), &pipe).unwrap();
+        assert!(!opened.metadata().unwrap().is_file());
+        let link = directory.join("link");
+        std::os::unix::fs::symlink(&pipe, &link).unwrap();
+        assert!(open_no_follow(OpenOptions::new().read(true), &link).is_err());
+    }
 
     #[test]
     fn a_file_is_private_to_its_owner_with_no_mode_bit_for_others_and_to_no_one_else() {

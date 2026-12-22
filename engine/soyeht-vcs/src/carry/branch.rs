@@ -3,7 +3,7 @@
 
 use super::{
     Error, Result,
-    git::{Git, is_move_id, text_of},
+    git::{Git, is_move_id, is_object_id, text_of},
     receive::Received,
     rules::Rules,
 };
@@ -38,16 +38,59 @@ pub struct BranchPlan {
 /// Reads the repository and says which row of the branch table applies. It changes nothing; the
 /// caller keeps the answer with the move, so that a repeated step is the same step.
 pub fn plan_branch(repository: &Path, rules: &Rules, received: &Received) -> Result<BranchPlan> {
-    if !is_move_id(&received.move_id) {
+    plan_of(
+        repository,
+        rules,
+        (&received.move_id, &received.branch, Some(&received.head)),
+        false,
+    )
+}
+
+/// What `plan_branch` would say before the move's commits are here: the branch a session of
+/// `branch` arrives on, as far as this repository tells. A head this repository does not have yet
+/// cannot be compared with a branch that is free, so such a branch is taken to advance; the plan
+/// made when the work arrives is the one that holds.
+pub fn expect_branch(
+    repository: &Path,
+    rules: &Rules,
+    move_id: &str,
+    branch: &str,
+    head: Option<&str>,
+) -> Result<BranchPlan> {
+    plan_of(repository, rules, (move_id, branch, head), true)
+}
+
+/// `estimate` is true only for a plan made before the work is here: a head that is not in the
+/// repository then says nothing against a free branch. A plan the work is written by never
+/// trusts a head it cannot compare, since it moves the branch and could orphan commits.
+fn plan_of(
+    repository: &Path,
+    rules: &Rules,
+    named: (&str, &str, Option<&str>),
+    estimate: bool,
+) -> Result<BranchPlan> {
+    let (move_id, branch, head) = named;
+    if !is_move_id(move_id) || head.is_some_and(|head| !is_object_id(head)) {
         return Err(Error::ManifestInvalid);
     }
     let git = open(repository, rules)?;
-    let reference = format!("refs/heads/{}", received.branch);
+    if branch.starts_with('-')
+        || !git
+            .call(["check-ref-format", &format!("refs/heads/{branch}")])
+            .succeeds()?
+    {
+        return Err(Error::ManifestInvalid);
+    }
+    let reference = format!("refs/heads/{branch}");
     let kind = match current(&git, &reference)? {
         None => BranchKind::New,
         Some(from) => {
             let free = !checked_out(&git, &reference)?;
-            if free && is_ancestor(&git, &from, &received.head)? {
+            let behind = match head {
+                Some(head) if has_commit(&git, head)? => is_ancestor(&git, &from, head)?,
+                _ => estimate,
+            };
+            if free && behind {
                 BranchKind::Advance { from }
             } else {
                 BranchKind::MoveBranch
@@ -55,14 +98,19 @@ pub fn plan_branch(repository: &Path, rules: &Rules, received: &Received) -> Res
         }
     };
     let name = match kind {
-        BranchKind::MoveBranch => move_branch(&received.branch, &received.move_id),
-        _ => received.branch.clone(),
+        BranchKind::MoveBranch => move_branch(branch, move_id),
+        _ => branch.to_owned(),
     };
     Ok(BranchPlan {
         name,
-        original: received.branch.clone(),
+        original: branch.to_owned(),
         kind,
     })
+}
+
+fn has_commit(git: &Git, id: &str) -> Result<bool> {
+    git.call(["cat-file", "-e", &format!("{id}^{{commit}}")])
+        .succeeds()
 }
 
 impl BranchPlan {

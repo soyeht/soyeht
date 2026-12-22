@@ -1,7 +1,7 @@
 use super::{Resizer, Session};
 use crate::{
     child::Child,
-    io::{Output, input_without_waiting},
+    io::{Output, input_pipe, input_without_waiting},
 };
 use soyeht_platform::process::{
     inspect::Program,
@@ -18,7 +18,7 @@ pub(super) fn foreground(_terminal: &Terminal, child: &Child) -> io::Result<Vec<
 }
 
 pub(super) fn spawn(command: Command, rows: u16, cols: u16) -> io::Result<Session> {
-    let (input_read, input_write) = winproc::pipe()?;
+    let (input_read, input_write) = input_pipe()?;
     let (output_read, output_write) = winproc::pipe()?;
     let console = Arc::new(
         Console::new(rows, cols, &input_read, &output_write).map_err(crate::error::setup_failed)?,

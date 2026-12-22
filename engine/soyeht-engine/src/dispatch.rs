@@ -6,7 +6,7 @@ use crate::{
     moves,
     outbox::Outbox,
     pane_binding::{Bound, identify, require_current},
-    ports::StorePort,
+    project_folder, rendered_view,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
@@ -118,7 +118,8 @@ impl Core {
     /// detaching its web host fails; that failure is returned for the log.
     pub fn disconnect(&mut self, id: &str) -> Result<()> {
         let web_result = self.disconnect_web_host(id);
-        self.clients.remove(id);
+        let gone = self.clients.remove(id);
+        crate::pane_size::device_left(self, gone.as_ref());
         self.pairing.windows.release(id);
         self.agents.forget_connection(id);
         self.language_waiters.retain(|_, waiters| {
@@ -332,7 +333,13 @@ impl Core {
             // A terminal pane's binding speaks for the process it was made for, and for
             // messaging only (ADR 0165); the task and web families stay with the agent panes.
             require_current(&self.panes, bound)?;
-            if !matches!(method, method::AGENT_LIST | method::AGENT_MESSAGE) {
+            if !matches!(
+                method,
+                method::AGENT_LIST
+                    | method::AGENT_MESSAGE
+                    | method::PANE_VIEW_BIND
+                    | method::PANE_VIEW_ASK
+            ) {
                 return Err(errors::forbidden_role(
                     "Agent binding method is not allowed",
                 ));
@@ -344,8 +351,13 @@ impl Core {
             && !method_family::WEB.contains(&method)
             && !matches!(
                 method,
-                method::AGENT_LIST | method::AGENT_MESSAGE | method::AGENT_REPORT_PROBLEM
+                method::AGENT_LIST
+                    | method::AGENT_MESSAGE
+                    | method::AGENT_REPORT_PROBLEM
             )
+            // The harness of a terminal pane tells which session it is (contract 28).
+            && !(matches!(method, method::PANE_VIEW_BIND | method::PANE_VIEW_ASK)
+                && client.terminal_instance.is_some())
             && !matches!(
                 method,
                 method::WRITING_STRUCTURE | method::WRITING_VARIANT_ADD
@@ -419,16 +431,18 @@ impl Core {
                 self.workspace_request(connection, method, params)?
             }
             method::PANE_CREATE => return self.pane_create(connection, params),
-            method::PANE_CLOSE
-            | method::PANE_FOCUS
-            | method::PANE_RENAME
-            | method::PANE_RESIZE
-            | method::PANE_RECORD_SET
-            | method::PANE_EXPERIMENT_DELETE => self.pane_edit(connection, method, params)?,
+            method if crate::panes::edits(method) => self.pane_edit(connection, method, params)?,
+            method::PANE_SIZE_CLAIM | method::PANE_SIZE_RELEASE => {
+                crate::pane_size::request(self, connection, method, params)?
+            }
             method::PANE_EXPERIMENT_SET => return self.pane_experiment_set(connection, params),
             method::PANE_EXPERIMENT_EXPORT => self.export_experiment(connection, params)?,
             method::PANE_EXPERIMENT_HOOK => return self.pane_experiment_hook(connection, params),
             method::PANE_INPUT => return self.pane_input(connection, params),
+            method::PANE_VIEW_READ => return rendered_view::read(self, params),
+            method::PANE_VIEW_BIND => rendered_view::bind(self, connection, params)?,
+            method::PANE_VIEW_ASK => rendered_view::ask(self, connection, params)?,
+            method::PANE_VIEW_ANSWER => return rendered_view::answer(self, connection, params),
             method::PANE_HARNESS_SWITCH => self.agent_harness_switch(connection, params)?,
             method::PANE_ROLE_SET => self.pane_role_set(connection, params)?,
             method::PANE_AUTH_START | method::PANE_AUTH_CANCEL | method::PANE_AUTH_LOGOUT => {
@@ -477,9 +491,7 @@ impl Core {
             method::WRITING_SECTION_LIST => return self.writing_section_list(params),
             method::FILE_SEARCH => return self.file_search(connection, params),
             method::PROJECT_TREE_WATCH => return self.project_tree_watch(connection, params),
-            method::PROJECT_FOLDER_CREATE => {
-                crate::project_folder::create(self, connection, params)?
-            }
+            method::PROJECT_FOLDER_CREATE => project_folder::create(self, connection, params)?,
             method::PROJECT_ENTRY_RENAME | method::PROJECT_ENTRY_DELETE => {
                 return self.project_entry_request(connection, method, params, None);
             }
@@ -506,7 +518,7 @@ impl Core {
             }
             method::ENGINE_STATUS => self.engine_status(),
             method::SETTINGS_GET => self.setting_get(params)?,
-            method if moves::handles(method) => return moves::request(self, method, params),
+            m if moves::handles(m) => return moves::request(self, connection, m, params),
             method::SETTINGS_SET => return self.setting_set(connection, params),
             method::POWER_STATUS => crate::keep_awake::status(self)?,
             method::DEVICE_LIST => json!({"items":self.snapshot_section("devices")?}),
@@ -522,23 +534,6 @@ impl Core {
             return self.native_rpc_result(connection, request_id, method, params, result);
         }
         Ok(Outcome::Reply(result))
-    }
-
-    fn permission_answer(
-        &mut self,
-        connection: &str,
-        method: &str,
-        params: &Value,
-    ) -> Result<Value> {
-        let request_id = errors::param_str(params, "requestId")?;
-        if StorePort::web_permission_request(&self.store, request_id)
-            .map_err(errors::storage)?
-            .is_some()
-        {
-            self.web_permission_answer(connection, params)
-        } else {
-            self.agent_answer(connection, method, params)
-        }
     }
 
     fn snapshot_section(&mut self, section: &str) -> Result<Value> {
@@ -602,6 +597,9 @@ impl Core {
                 params,
             });
         }
+        if method == method::MOVE_PART_PUT {
+            return moves::part_put(self, connection, &params, attachments.move_part);
+        }
         if crate::avatars::handles(method) {
             return crate::avatars::avatar_request(
                 self,
@@ -638,6 +636,7 @@ impl Core {
         sections.push(("capabilities".into(), json!(self.capabilities())));
         sections.push(("writing".into(), self.writing_snapshot()?));
         sections.push(("trust".into(), self.project_trust_snapshot()?));
+        sections.push(("moves".into(), moves::snapshot(self)?));
         let streams:Vec<_>=self.panes.values().filter(|p|!p.stored.closed && p.stored.pane.mode == soyeht_protocol::PaneMode::Terminal).map(|p|json!({"paneId":p.stored.pane.pane_id,"streamId":p.stored.pane.stream_id,"generation":p.stored.pane.generation,"firstRetainedOffset":p.screen.first_offset().to_string(),"nextOffset":p.screen.next_offset().to_string(),"binaryPaneRef":0})).collect();
         sections.push(("streams".into(), json!(streams)));
         let snapshot_id = Uuid::new_v4().to_string();

@@ -96,7 +96,8 @@ class MoveRulesTests(unittest.TestCase):
     def test_the_rules_both_carriers_share_are_the_contracts(self):
         self.assertEqual(
             SCHEMA["x-clientPolicy"]["move"],
-            {"partsInFlight": 2, "partRetries": 3, "progressMs": 250, "forceReleaseAfterMs": 120000},
+            {"partsInFlight": 2, "partRetries": 3, "progressMs": 250, "forceReleaseAfterMs": 120000,
+             "commitWaitMs": 30000},
         )
 
     def test_the_carriers_cases_name_the_methods_states_and_reasons_the_schema_has(self):
@@ -132,7 +133,8 @@ class MoveRulesTests(unittest.TestCase):
                     self.assertIn(state, states, name)
             for outcome in case["outcomes"]:
                 for reason in outcome.get("reasons", []):
-                    self.assertIn(reason, reasons, name)
+                    # `unknown` is how both carriers name a reason their build has never heard of.
+                    self.assertIn(reason, reasons | {"unknown"}, name)
             for fault in case.get("faults", []):
                 end, method, *_ = fault["on"].split(" ")
                 self.assertIn(end, ("source", "target"), name)
