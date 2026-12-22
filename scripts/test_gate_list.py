@@ -112,7 +112,7 @@ AFTER_MERGE = (
 # the test hooks), and the TCC guard brackets the suites.
 E2E_SET = (
     "engine:build-product", "engine:build-test-engine", "e2e:tcc-snapshot", "e2e:core", "e2e:agents",
-    "e2e:tasks", "e2e:editor", "e2e:web", "e2e:writing", "e2e:tcc-check",
+    "e2e:tasks", "e2e:editor", "e2e:web", "e2e:writing", "e2e:move", "e2e:tcc-check",
 )
 # The unit tests of the gate scripts that only a change to the scripts can break.
 GATE_SCRIPT_UNITS = (
