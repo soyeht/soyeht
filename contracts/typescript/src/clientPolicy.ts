@@ -24,6 +24,7 @@ export const clientPolicy = {
   },
   "terminal": {
     "inputChunkBytes": 16384,
+    "sizeSettleMs": 100,
     "inputQueueBytes": 1048576,
     "inputRetryDelayMs": 50,
     "inputRetryCeilingMs": 400,
@@ -34,6 +35,12 @@ export const clientPolicy = {
     "outputFloodBytes": 8192,
     "interactiveWindowMs": 150,
     "outputFlushBytes": 1048576
+  },
+  "renderedInput": {
+    "pasteStart": "\u001b[200~",
+    "pasteEnd": "\u001b[201~",
+    "submit": "\r",
+    "interrupt": "\u001b"
   },
   "caps": {
     "waitingMessages": 1000,
@@ -448,6 +455,10 @@ export const clientPolicy = {
     "moveWarningLfsPointers": "Some files are Git LFS pointers. Check the server with git lfs env here, then run git lfs pull to fetch them.",
     "moveWarningLfsPointersFrom": "Some files are Git LFS pointers. Running git lfs pull here fetches them from {name}, which the moved project's .lfsconfig names."
   },
+  "renderedDialogHarnesses": [
+    "registry.claude-acp",
+    "registry.codex-acp"
+  ],
   "inlineImageTypes": [
     "image/png",
     "image/jpeg",

@@ -21,6 +21,7 @@ pub const RENDERED_VIEW_KEEP_ALIVE_MS: u64 = 10000;
 pub const WEB_READ_SETTLE_POLL_MS: u64 = 80;
 pub const WEB_READ_DEADLINE_SHARE: f64 = 0.8;
 pub const TERMINAL_INPUT_CHUNK_BYTES: usize = 16384;
+pub const TERMINAL_SIZE_SETTLE_MS: u64 = 100;
 pub const TERMINAL_INPUT_QUEUE_BYTES: usize = 1048576;
 pub const TERMINAL_INPUT_RETRY_DELAY_MS: u64 = 50;
 pub const TERMINAL_INPUT_RETRY_CEILING_MS: u64 = 400;
@@ -31,6 +32,10 @@ pub const TERMINAL_OUTPUT_FLOOD_MS: u64 = 50;
 pub const TERMINAL_OUTPUT_FLOOD_BYTES: usize = 8192;
 pub const TERMINAL_INTERACTIVE_WINDOW_MS: u64 = 150;
 pub const TERMINAL_OUTPUT_FLUSH_BYTES: usize = 1048576;
+pub const RENDERED_INPUT_PASTE_START: &str = "\u{001b}[200~";
+pub const RENDERED_INPUT_PASTE_END: &str = "\u{001b}[201~";
+pub const RENDERED_INPUT_SUBMIT: &str = "\r";
+pub const RENDERED_INPUT_INTERRUPT: &str = "\u{001b}";
 pub const CAPS_WAITING_MESSAGES: usize = 1000;
 pub const CAPS_FILE_LINKS: usize = 128;
 pub const CAPS_WEB_LINKS: usize = 128;
@@ -481,6 +486,8 @@ pub const MOVE_PART_RETRIES: u64 = 3;
 pub const MOVE_PROGRESS_MS: u64 = 250;
 pub const MOVE_FORCE_RELEASE_AFTER_MS: u64 = 120000;
 pub const MOVE_COMMIT_WAIT_MS: u64 = 30000;
+/// The harnesses whose question dialogs the engine reports (contract 28, section 7).
+pub const RENDERED_DIALOG_HARNESSES: &[&str] = &["registry.claude-acp", "registry.codex-acp"];
 /// Image types that claude-agent-acp and codex-acp forward as model input and that both
 /// providers accept; any other image is linked.
 pub const INLINE_IMAGE_TYPES: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/webp"];
