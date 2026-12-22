@@ -196,7 +196,6 @@ mod tests {
     #[test]
     fn the_foreground_of_a_terminal_is_the_program_that_leads_its_group() {
         let _serial = serialize_processes();
-        let _forks = crate::spawning();
         let mut master = -1;
         let mut slave = -1;
         // SAFETY: openpty gets live out pointers and no name, termios or size.

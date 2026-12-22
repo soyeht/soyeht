@@ -225,7 +225,6 @@ mod tests {
     #[test]
     fn kill_tree_ends_the_group_and_a_descendant_that_left_it() {
         let _serial = crate::testing::serialize_processes();
-        let _forks = crate::spawning();
         let (mut leader, [in_group, escaped]) = tree_with_an_escaped_child();
         // Give perl time to leave the group before the tree is read.
         thread::sleep(Duration::from_millis(500));
@@ -244,7 +243,6 @@ mod tests {
     #[test]
     fn kill_trees_ends_every_tree_it_is_given_and_refuses_pid_zero_and_one() {
         let _serial = crate::testing::serialize_processes();
-        let _forks = crate::spawning();
         let trees: Vec<_> = (0..3).map(|_| tree_with_an_escaped_child()).collect();
         // Give perl time to leave the groups before the trees are read.
         thread::sleep(Duration::from_millis(500));
@@ -264,7 +262,6 @@ mod tests {
     #[test]
     fn the_descendants_of_a_process_are_found_by_parent_links() {
         let _serial = crate::testing::serialize_processes();
-        let _forks = crate::spawning();
         let mut shell = Command::new("sh")
             .args(["-c", "sleep 60 & wait"])
             .spawn()
