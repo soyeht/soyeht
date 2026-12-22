@@ -6,6 +6,10 @@
 //! group's leader. On Windows a pseudo console has no foreground group; the job object that holds
 //! the pane's processes lists them instead (`windows::Spawned::programs`), in tree order. Both
 //! give [`Program`]s, so everything above reads one shape.
+//!
+//! Before the supervisor writes a guarded input (ADR 0205) it asks the narrower question whether one
+//! process it named is still there: [`foreground_is_led_by`] on macOS and Linux,
+//! `windows::Spawned::holds_running` on Windows.
 
 #[cfg(any(windows, test))]
 use std::collections::{HashMap, HashSet};
@@ -14,7 +18,7 @@ use std::collections::{HashMap, HashSet};
 mod unix;
 
 #[cfg(unix)]
-pub use unix::foreground_of_terminal;
+pub use unix::{foreground_is_led_by, foreground_of_terminal};
 
 /// The most arguments of a program that are kept. The matcher needs `argv[0]` and the first
 /// argument that is not an option (the script a host program runs), which stands within the

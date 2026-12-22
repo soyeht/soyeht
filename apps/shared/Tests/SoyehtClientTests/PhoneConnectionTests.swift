@@ -92,6 +92,8 @@
     try await phoneWait { local.pairCode != nil }
     let pairing = PairingSession()
     let uri = try #require(local.pairCode?.uri)
+    // This engine takes the window's id: what follows pairs without the code on the wire.
+    #expect(try PairingLink(uri).codeId != nil)
     let pair = Task { try await pairing.pair(uri, deviceName: "Test iPhone") }
     defer {
       pair.cancel()
@@ -272,9 +274,40 @@
     try await phoneWait("phone screen has no writer output") {
       String(decoding: screen, as: UTF8.self).contains("PHONE_WRITER_OK")
     }
+    let shell = try #require(reader.selectedPane?.paneId)
+    // A shell has no live session, so the conversation types nothing into it: its Enter would run
+    // the message as a command. The terminal face is how a phone types there.
+    #expect(!reader.sendRenderedMessage("printf 'PHONE_REFUSED_%s\\n' RAN", to: shell))
+    #expect(reader.renderedInputBlock(shell) == .notLive)
+    reader.input(Data("printf 'PHONE_MESSAGE_%s\\n' OK\r".utf8), paneId: shell)
+    try await phoneWait("the phone's keys were not typed") {
+      String(decoding: screen, as: UTF8.self).contains("PHONE_MESSAGE_OK")
+    }
+    #expect(!String(decoding: screen, as: UTF8.self).contains("PHONE_REFUSED_RAN"))
+    try await exerciseSizeClaim(local: local, reader: reader, paneId: shell)
     try await exerciseAgentPane(local: local, reader: reader, data: fixture.data)
     try await reconnectAndRevoke(
       local: local, reader: reader, credential: credential, data: fixture.data)
+  }
+
+  /// The phone sizes the pane to itself while it shows the terminal, and the engine gives the
+  /// computer its size back when it stops (contract 28, section 6).
+  @MainActor private func exerciseSizeClaim(
+    local: EngineClient, reader: EngineClient, paneId: String
+  ) async throws {
+    let before = try #require(local.pane(paneId))
+    let terminal = NSObject()
+    reader.paneSizes.hold(paneId, owner: terminal)
+    reader.paneSizes.report(paneId, grid: TerminalGrid(cols: 47, rows: 19))
+    try await phoneWait("the pane was not sized to the phone") {
+      let pane = local.pane(paneId)
+      return pane?.cols == 47 && pane?.rows == 19 && pane?.sizedBy != nil
+    }
+    reader.paneSizes.letGo(paneId, owner: terminal)
+    try await phoneWait("the computer's size did not come back") {
+      let pane = local.pane(paneId)
+      return pane?.cols == before.cols && pane?.rows == before.rows && pane?.sizedBy == nil
+    }
   }
 
   @MainActor private func phoneWait(

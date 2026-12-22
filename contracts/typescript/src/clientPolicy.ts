@@ -24,6 +24,7 @@ export const clientPolicy = {
   },
   "terminal": {
     "inputChunkBytes": 16384,
+    "sizeSettleMs": 100,
     "inputQueueBytes": 1048576,
     "inputRetryDelayMs": 50,
     "inputRetryCeilingMs": 400,
@@ -34,6 +35,12 @@ export const clientPolicy = {
     "outputFloodBytes": 8192,
     "interactiveWindowMs": 150,
     "outputFlushBytes": 1048576
+  },
+  "renderedInput": {
+    "pasteStart": "\u001b[200~",
+    "pasteEnd": "\u001b[201~",
+    "submit": "\r",
+    "interrupt": "\u001b"
   },
   "caps": {
     "waitingMessages": 1000,
@@ -80,6 +87,15 @@ export const clientPolicy = {
   "crashReports": {
     "folder": "crashes",
     "incomingPrefix": "incoming-"
+  },
+  "race": {
+    "promptChars": 40,
+    "minHarnesses": 2,
+    "maxHarnesses": 4,
+    "labelPrefix": "race: ",
+    "titleSeparator": " \u00b7 ",
+    "mustNotChange": "Nothing outside what the prompt asks for.",
+    "cancelReason": "Another harness was kept."
   },
   "responseAttachments": {
     "transfers": 4,
@@ -376,6 +392,11 @@ export const clientPolicy = {
     "deviceKindTablet": "tablet",
     "deviceKindComputer": "computer",
     "pairingFullControl": "This device will be able to do everything you can do at this computer.",
+    "moveMenu": "Move to\u2026",
+    "moveNoComputers": "Add another computer to move a session to it.",
+    "moveChecking": "Checking\u2026",
+    "moveReady": "Ready",
+    "moveCheckFailed": "{machine} did not answer.",
     "moveTitle": "Move this session",
     "moveSheetMachine": "Computer",
     "moveSheetProject": "Project on {machine}",
@@ -384,6 +405,7 @@ export const clientPolicy = {
     "moveContinue": "Continue the work",
     "moveWait": "Wait for me",
     "moveStopTurn": "Stop the turn and move",
+    "moveTrustNotice": "This copy will be trusted on {machine}, like the folder it comes from.",
     "moveButton": "Move",
     "moveProgressStopping": "Stopping the agent",
     "moveProgressPacking": "Packing the work",
@@ -464,6 +486,10 @@ export const clientPolicy = {
     "moveWarningBranchInUse": "Arrived on the branch {branch} because {original} is in use here.",
     "moveWarningLfsPointers": "Some files are Git LFS pointers. Run git lfs pull here to fetch them."
   },
+  "renderedDialogHarnesses": [
+    "registry.claude-acp",
+    "registry.codex-acp"
+  ],
   "inlineImageTypes": [
     "image/png",
     "image/jpeg",

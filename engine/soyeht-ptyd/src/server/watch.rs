@@ -10,7 +10,8 @@ use crate::{
     Result,
     wire::{
         FEATURE_CLOSE_MANY, FEATURE_FOREGROUND, FEATURE_GEMINI_SYSTEM_DEFAULTS,
-        FEATURE_PANE_BINDING, FEATURE_WATCH, Readable, Request, Response, VERSION, Watched,
+        FEATURE_GUARDED_INPUT, FEATURE_PANE_BINDING, FEATURE_WATCH, Readable, Request, Response,
+        VERSION, Watched,
     },
     wire_kind,
 };
@@ -171,6 +172,7 @@ pub(super) fn welcome(state: &State) -> Response {
             FEATURE_FOREGROUND.into(),
             FEATURE_CLOSE_MANY.into(),
             FEATURE_GEMINI_SYSTEM_DEFAULTS.into(),
+            FEATURE_GUARDED_INPUT.into(),
         ],
     }
 }
