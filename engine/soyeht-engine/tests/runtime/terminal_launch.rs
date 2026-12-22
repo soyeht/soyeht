@@ -23,9 +23,21 @@ struct Started {
 
 /// Starts a terminal pane with `harness`, whose program is the stand-in `program`.
 fn start(rig: &Rig, client: &mut Client, harness: &str, program: &str) -> (String, Started) {
+    let file = rig.path.join("bin").join(program);
+    start_installed(rig, client, harness, program, &file)
+}
+
+/// As [`start`], with the stand-in written to `file`, where the command `program` leads.
+fn start_installed(
+    rig: &Rig,
+    client: &mut Client,
+    harness: &str,
+    program: &str,
+    file: &Path,
+) -> (String, Started) {
     let record = rig.path.join(format!("{program}-launch"));
     write_script(
-        &rig.path.join("bin").join(program),
+        file,
         &format!(
             // The engine runs a harness with `--version` to learn it is there, and that run must
             // not write over what the start of the pane recorded.
@@ -219,9 +231,23 @@ fn codex_is_given_its_hooks_for_its_launch_only() {
     assert_unanswerable(&mut client, &pane, "touch probe-file", "completed");
 }
 
+/// Gemini CLI of `release` as npm installs it: the command in the search path is a link to a file
+/// of the package, whose manifest says the release. Returns that file.
+#[cfg(unix)]
+fn install_gemini(rig: &Rig, release: &str) -> PathBuf {
+    let package = rig.path.join("npm/lib/node_modules/@google/gemini-cli");
+    fs::create_dir_all(package.join("bundle")).unwrap();
+    let manifest = json!({"name":"@google/gemini-cli","version":release});
+    fs::write(package.join("package.json"), manifest.to_string()).unwrap();
+    let file = package.join("bundle/gemini.js");
+    fs::create_dir_all(rig.path.join("bin")).unwrap();
+    std::os::unix::fs::symlink(&file, rig.path.join("bin/gemini")).unwrap();
+    file
+}
+
 #[cfg(unix)]
 #[test]
-fn gemini_reads_its_hook_from_the_system_defaults_file_the_environment_names() {
+fn gemini_before_0_60_reads_its_hook_from_the_system_defaults_file_the_environment_names() {
     let rig = Rig::with_own_search_path();
     let mut client = rig.client();
     // The program draws the dialog of the command it asks about, as the real one does.
@@ -230,7 +256,8 @@ fn gemini_reads_its_hook_from_the_system_defaults_file_the_environment_names() {
         include_str!("../../../soyeht-transcript/tests/fixtures/gemini/screens/one-60-columns.txt"),
     )
     .unwrap();
-    let (pane, started) = start(&rig, &mut client, "registry.gemini", "gemini");
+    let file = install_gemini(&rig, "0.46.0");
+    let (pane, started) = start_installed(&rig, &mut client, "registry.gemini", "gemini", &file);
     // A machine that has Gemini defaults of its own is left alone: no hook, nothing replaced.
     let own = if cfg!(target_os = "macos") {
         "/Library/Application Support/GeminiCli/system-defaults.json"
@@ -278,6 +305,51 @@ fn gemini_reads_its_hook_from_the_system_defaults_file_the_environment_names() {
         "tool_name":"run_shell_command","tool_input":{"command":"touch ./probe-file"}}),
     );
     assert!(question_options(&mut client, &pane).is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn gemini_from_0_60_is_given_the_session_id_its_record_is_found_by_and_no_file() {
+    let rig = Rig::with_own_search_path();
+    let mut client = rig.client();
+    let file = install_gemini(&rig, "0.74.1");
+    let (pane, started) = start_installed(&rig, &mut client, "registry.gemini", "gemini", &file);
+    assert_eq!(started.args.len(), 2, "{:?}", started.args);
+    let chosen = after(&started, "--session-id");
+    assert!(chosen.len() == 36 && soyeht_transcript::is_session_id(chosen));
+    // No variable the program would warn about, and no file for it.
+    assert!(started.env.is_empty());
+    assert!(!rig.path.join("harness-hooks").exists());
+    assert_eq!(
+        bound_harness(&mut client, &pane).as_deref(),
+        Some("registry.gemini")
+    );
+    // The record the program writes under that id, as it was seen to write it.
+    let chats = rig.path.join("home/.gemini/tmp/project/chats");
+    fs::create_dir_all(&chats).unwrap();
+    let header = json!({"sessionId":chosen,"projectHash":"p","startTime":"2026-12-22T02:49:49.537Z",
+        "lastUpdated":"2026-12-22T02:49:49.537Z","kind":"main"});
+    let said = json!({"id":"m1","timestamp":"2026-12-22T02:49:58.114Z","type":"user",
+        "content":[{"text":"say hello"}]});
+    fs::write(
+        chats.join(format!("session-2026-12-22T02-49-{}.jsonl", &chosen[..8])),
+        format!("{header}\n{said}\n"),
+    )
+    .unwrap();
+    wait_until("the record was not read", || {
+        let page = client.call("pane.view.read", json!({"paneId":pane}));
+        page["items"].to_string().contains("say hello")
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn a_gemini_whose_release_cannot_be_told_starts_untold() {
+    let rig = Rig::with_own_search_path();
+    let mut client = rig.client();
+    let (pane, started) = start(&rig, &mut client, "registry.gemini", "gemini");
+    assert!(started.args.is_empty() && started.env.is_empty());
+    assert_eq!(bound_harness(&mut client, &pane), None);
 }
 
 #[cfg(unix)]

@@ -96,7 +96,7 @@ each launch. The versions and what was done to check each are those of 2026-12-2
 | --- | --- | --- | --- |
 | Claude Code 2.1.348 | `--settings` with a `SessionStart` hook, and `--session-id` | `session_id`, `transcript_path` | Run in a scratch home with a dummy key (`-p`): the hook fired at startup with `session_id`, `transcript_path`, `cwd`, `hook_event_name`, `source` |
 | Codex 0.169.0 | `-c hooks.SessionStart=[{hooks=[{type="command",command="..."}]}]` | `session_id`, `transcript_path` (may be null) | Run in a scratch home, `exec` and the interactive screen in a pty: payload `session_id`, `transcript_path`, `cwd`, `hook_event_name`, `model`, `permission_mode`, `source` (`startup`, `resume`, `clear`, `compact`, `fork`), and the schema read from the program. **The override adds to the person's hooks, it does not replace them**: with one `SessionStart` hook in `config.toml` and another in `hooks.json` of the Codex home, a run with the override fired all three, and a run without it fired the two (checked by running). The hook is **trust-gated**: with no trust it did not fire (compared with and without); the first time the person sees "Hooks need review" and chooses to trust, Codex itself keeps the decision, and later launches do not ask. It fires when the first prompt is sent, not at the launch. Soyeht never bypasses the trust |
-| Gemini CLI 0.46.0 | the **system-defaults** file Soyeht writes, named by `GEMINI_CLI_SYSTEM_DEFAULTS_PATH`, with `hooks.SessionStart` (`timeout` in ms) | `session_id`, `transcript_path` (may be empty) | Run in a scratch home (`-p`, dummy key): payload `session_id`, `transcript_path`, `cwd`, `hook_event_name`, `timestamp`, `source`. The system-defaults scope has the lowest precedence, and the hooks of every scope are put together: with the person's own user hook beside it, a run fired both (checked by running with this variable, after the system-settings variable was found to be the highest-precedence scope and rejected). The variable also moves the place Gemini looks for the system-defaults file, so a machine where the variable is set, or a `system-defaults.json` sits beside the system settings, leaves the pane unbound and the file is not replaced |
+| Gemini CLI before 0.60.0 (run: 0.46.0, 0.59.0; from 0.60.0 see below) | the **system-defaults** file Soyeht writes, named by `GEMINI_CLI_SYSTEM_DEFAULTS_PATH`, with `hooks.SessionStart` (`timeout` in ms) | `session_id`, `transcript_path` (may be empty) | Run in a scratch home (`-p`, dummy key): payload `session_id`, `transcript_path`, `cwd`, `hook_event_name`, `timestamp`, `source`. The system-defaults scope has the lowest precedence, and the hooks of every scope are put together: with the person's own user hook beside it, a run fired both (checked by running with this variable, after the system-settings variable was found to be the highest-precedence scope and rejected). The variable also moves the place Gemini looks for the system-defaults file, so a machine where the variable is set, or a `system-defaults.json` sits beside the system settings, leaves the pane unbound and the file is not replaced |
 | Cursor Agent 2026.09.02 | a plugin folder Soyeht writes (`.cursor-plugin/plugin.json`, `hooks/hooks.json` with `sessionStart`), loaded by `--plugin-dir` | `conversation_id` (before `session_id`, which may differ), `transcript_path` | **Read, not run**: the program's help (`--plugin-dir` loads a local plugin for the launch), the plugin loader and the payload builder in the installed program (`conversation_id`, optional `session_id`, `hook_event_name`, `cursor_version`, `workspace_roots`, `transcript_path`, `generation_id`, `model`). The program refuses before any session without a login, so no payload was captured |
 | OpenCode v2.2.5 | Soyeht chooses the id: `--session ses_<26 characters>` | none (no hook) | Run in a scratch home with `--standalone`: sessions were created under the chosen ids; an id without the `ses` prefix is refused. `is_session_id` allows `_` for these ids |
 | Antigravity 1.1.27 | `--log-file <data>/harness-logs/<instance>.log`, read by the engine | none (no start hook) | The flag was run (the program wrote the file). The hook list of the program has no start event (`PreToolUse`, `PostToolUse`, `PreInvocation`, `PostInvocation`, `Stop`) and no per-launch way to add one, so the log is the source: its lines `Created conversation <id>`, `Streaming conversation <id>`, `Starting conversation update stream for <id>`, `Sending user message to conversation <id>` were seen in 15 logs of earlier print-mode runs. **Not verified**: an interactive session, `/clear` and a resume (no login, so no interactive log exists on this machine) |
@@ -132,6 +132,52 @@ Why these choices:
   of the data directory), because a hook's standard error is not kept anywhere. The engine logs a
   refused `pane.view.bind` (`engine.view_bind_refused`, when its kind changes).
 
+### Gemini CLI from 0.60.0
+
+Release 0.60.0 began to load a system-defaults or system-settings file only when the file and every
+folder above it belong to root and nobody else can write them (`loadSystemFile` of the bundle, read
+in 0.60.0 to 0.74.1; no variable or setting turns the check off). Anything else is skipped with
+"Security Warning: Skipping system defaults file ... is not owned by root (uid 0)" at every start.
+Run on 2026-12-21 (Linux, a scratch home, a dummy key, a stand-in model server on the loopback
+address, the interactive screen in a pseudo-terminal), with the same user hooks and the same
+defaults file in each:
+
+| Release | Defaults file named by the variable | The person's own hooks |
+| --- | --- | --- |
+| 0.46.0, 0.59.0 | its `SessionStart`, `BeforeAgent` and `AfterAgent` hooks ran; no warning | ran |
+| 0.60.0, 0.74.1 | none ran; the warning was on the screen | ran |
+
+The other places a hook could come from, read in 0.74.1:
+
+| Way | Why not |
+| --- | --- |
+| `GEMINI_CLI_SYSTEM_SETTINGS_PATH` | The same root check, and it would win over the person's settings |
+| `GEMINI_CLI_HOME` pointing at a folder of Soyeht's | Moves the person's settings, sign-in, trusted folders and chat records with it |
+| An extension with hooks (`--extensions`, `gemini extensions link`) | Extensions load only from the person's own folder, so it has to be written there; the flag only chooses among them by name |
+| A project `.gemini/settings.json` | A file left in the person's repository |
+| A flag for settings or hooks | There is none |
+| A file of root's | Needs administrator rights |
+
+So from 0.60.0 the pane's session is **given the id Soyeht chooses**, `--session-id <uuid>`, with no
+variable and no file. Run on 0.46.0 and 0.74.1: the record was
+`~/.gemini/tmp/<project>/chats/session-<time>-<first 8 of the id>.jsonl` with that `sessionId` in its
+header, there was no warning, and the person's own hooks ran. A `/clear` in that pane (0.74.1) wrote
+a new record under another id, which the view does not follow. No question is told on these
+releases: that needs a hook.
+
+Run through the engine itself the same day (a temporary test, not kept: the engine started each
+release in a terminal pane, the message was typed by `pane.input` and the view read by
+`pane.view.read`): on 0.46.0, 0.59.0, 0.60.0 and 0.74.1 the view was `live` with the message and
+the reply, the person's own hook ran, no warning was on the screen, and the defaults file was
+written for the first two only.
+
+The release is read, at the launch, from the `package.json` of `@google/gemini-cli` above the program
+the pane runs, with no program run (the launch is built under the Core lock). A program outside
+such a folder (a version manager's shim, a wrapper script) is given neither the variable nor the
+flag: the flag does not exist before 0.42.0 and the variable is warned about from 0.60.0, so the
+pane starts as the program would by itself and is `unbound`, and the engine logs
+`engine.harness_release_unknown`.
+
 ## How each harness tells its question
 
 Slice 3 shows the question a harness waits on (contract 28, section 7). The hook of a harness says
@@ -145,7 +191,7 @@ and the keys are what was typed at the dialog.
 | --- | --- | --- | --- |
 | Claude Code 2.1.353 | `PermissionRequest` in `--settings`, beside the experiment's hook; settled by `PostToolUse`, `PostToolUseFailure`, `Stop`, `UserPromptSubmit`. Payload: `session_id`, `transcript_path`, `tool_name`, `tool_input`, `permission_suggestions`. | None for now (see the last column); the dialog takes `1` Yes and Esc No | The dialogs of a command ("Do you want to proceed?") and of a file written ("Do you want to create ...?") list Yes first and No last; `1` ran the tool and Esc ended it ("Interrupted"). Its other options (always allow, switch mode) vary with the tool and are not offered. The dialog of a file written takes the same keys, but its hook says only the path and never what is written, so it is shown with no answers (the person opens the terminal). Two tool calls in one reply (run, with the stand-in server answering two `Bash` calls at once): the dialogs came one at a time, and the second `PermissionRequest` fired after the first call's `PostToolUse` (45 ms later in the run), so the question held is the one on the screen. `PermissionRequest` has no `tool_use_id`; `PostToolUse` has one. Two subagents (run on 2.1.354 with the stand-in server starting two, each asking for one command): both `PermissionRequest` hooks fired 2 ms apart while only the first dialog was shown ("1 of 2"), and a subagent that asked again did so while the other's dialog was shown. The requests of subagents carry `agent_id`, but a request of the main agent queued behind one of them carries none, so it does not tell them apart. **No answers are offered** until the dialog is bound to the screen. |
 | Codex 0.169.0 | `PermissionRequest`, `PostToolUse`, `UserPromptSubmit`, `Stop` as `-c hooks.<Event>=...`, added to the person's own hooks (checked: all fire). Payload: `session_id`, `turn_id`, `transcript_path`, `tool_name` (`Bash`), `tool_input`. | None for now (see the last column); the dialog takes `y` to proceed and Esc to decline, with no Enter | The dialog names its hotkeys ("Yes, proceed (y)", "No, and tell Codex what to do differently (esc)"); `y` ran the command and Esc cancelled it. Codex asks the person once to trust hooks it has not seen: the new events ask again, once. Two calls in one reply (run on 0.169.0 with the stand-in server asking for two commands at once): both `PermissionRequest` hooks fired 1 ms apart while only the first dialog was shown, and the second dialog, shown after `y`, was not told again. **No answers are offered** until the dialog is bound to the screen. |
-| Gemini CLI 0.46.0 | `Notification` in the system-defaults file (beside `SessionStart`): `notification_type` `ToolPermission`, `details.type` `exec` and `details.command` for the shell tool; settled by `AfterTool` and `AfterAgent`, and a cancel sends neither. The payload names no tool: the engine takes `exec` for `run_shell_command` and any other kind (`edit`, `mcp`, `info`, ...) by its own name, which has no answers. | `1` allow once, Esc declines, for `run_shell_command`; no Enter | Verified as above. The shell dialog lists "Allow once" first and "No, suggest changes (esc)" last; `1` ran the command and Esc cancelled it. **Two calls in one reply**: both `Notification` hooks ran together (0 to 12 ms apart over five runs, in either order; 3 to 171 ms over twelve runs with the program and its hooks on two cores shared with sixteen busy loops) while the screen showed the first ("1 of 2"), and the second dialog told nothing again, and a hook can be late or fail, so the answers of this harness are held to its screen (below). Calls made to wait for the one before (`wait_for_previous`) are told one at a time, and the first of them still says "1 of 2". A command with a `dir_path` shows that folder neither in the dialog nor in the payload. |
+| Gemini CLI before 0.60.0 (run: 0.46.0) | `Notification` in the system-defaults file (beside `SessionStart`): `notification_type` `ToolPermission`, `details.type` `exec` and `details.command` for the shell tool; settled by `AfterTool` and `AfterAgent`, and a cancel sends neither. The payload names no tool: the engine takes `exec` for `run_shell_command` and any other kind (`edit`, `mcp`, `info`, ...) by its own name, which has no answers. | `1` allow once, Esc declines, for `run_shell_command`; no Enter | Verified as above. The shell dialog lists "Allow once" first and "No, suggest changes (esc)" last; `1` ran the command and Esc cancelled it. **Two calls in one reply**: both `Notification` hooks ran together (0 to 12 ms apart over five runs, in either order; 3 to 171 ms over twelve runs with the program and its hooks on two cores shared with sixteen busy loops) while the screen showed the first ("1 of 2"), and the second dialog told nothing again, and a hook can be late or fail, so the answers of this harness are held to its screen (below). Calls made to wait for the one before (`wait_for_previous`) are told one at a time, and the first of them still says "1 of 2". A command with a `dir_path` shows that folder neither in the dialog nor in the payload. From 0.60.0 no hook can be given at all ("Gemini CLI from 0.60.0" above), so such a pane shows no question. |
 | Cursor Agent 2026.09.02 | None: its hooks run before a shell command, which does not say that a dialog is shown (a command may run unasked). The program maps another harness's `PermissionRequest` and `Notification` hooks to none of its own, and its hook documentation lists no such event. | none | **Read, not run** (it needs a login): the hook names in the installed program, and the documentation. The person opens the terminal. |
 | OpenCode | None per launch: its questions are in its server's API, the source of its own slice. | none | Not run. The person opens the terminal. |
 | Antigravity 1.6.1 | None: its hook events are `SessionStart`, `PreToolUse`, `PostToolUse`, `PreInvocation`, `PostInvocation` and `Stop`. None says a dialog is shown, and `PreToolUse` runs for a call whether or not the person is asked. | none | **Read, not run** (it needs a login): the program's help and the event names in it, and the hook documentation. The person opens the terminal. |
@@ -235,7 +281,8 @@ no wire handling. Alternatives:
   `soyeht __session-hook`, and the person's own hooks are not edited by Soyeht (below). What the
   engine was told is kept in memory, so after an engine restart the view waits for the next hook.
 - A session the person clears or resumes inside the pane changes the harness's session id, and the
-  record Soyeht named stops growing; the view shows what that record held. `SessionStart` rebinds it.
+  record Soyeht named stops growing; the view shows what that record held. `SessionStart` rebinds it
+  (Gemini CLI from 0.60.0 runs no hook of Soyeht's, so its view stays on the record).
 - Claude Code may refuse `--session-id` for an id that already has a record, so a pane's terminal
   must not be started again with the same argument list. Today a terminal harness that ended is not
   restarted by the engine (it becomes a dead pane), and a pane made again gets a new id; a feature
