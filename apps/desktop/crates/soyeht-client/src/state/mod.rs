@@ -78,6 +78,9 @@ pub struct State {
     pub(crate) tasks: Vec<Task>,
     /// The detail of each task the person opened, by workspace and task id.
     pub(crate) task_details: HashMap<(String, String), TaskShowResult>,
+    /// The panes of the race tasks being cancelled, which close once the engine says so
+    /// (`race`): the workspace and task, and the pane.
+    pub(crate) race_closing: HashMap<(String, String), String>,
     /// What needs the person's attention, by workspace.
     pub(crate) attention: HashMap<String, Vec<AttentionItem>>,
     pub(crate) usage: Vec<UsageReading>,
@@ -149,6 +152,7 @@ impl Default for State {
             loops: HashMap::new(),
             tasks: Vec::new(),
             task_details: HashMap::new(),
+            race_closing: HashMap::new(),
             attention: HashMap::new(),
             usage: Vec::new(),
             avatars: Avatars::default(),
@@ -309,6 +313,8 @@ impl State {
     fn disconnected(&mut self, reason: String) -> Vec<Effect> {
         self.connection = Connection::Disconnected(reason);
         self.forget_requests();
+        // A cancel in flight is lost with the connection, and so is the pane it would close.
+        self.race_closing.clear();
         self.editors.connection_lost();
         self.trust.connection_lost();
         self.pairing.connection_lost();
@@ -338,20 +344,8 @@ impl State {
             Event::Problem { cause, message } => self.request_failed(&cause, message),
             event @ Event::Transcript { .. } => self.transcript_page(event),
             Event::ConversationStartedOver { pane_id } => self.conversation_started_over(&pane_id),
-            Event::Task(update) => self.apply_task_update(update),
-            Event::TaskPane {
-                task,
-                ticket,
-                pane_id,
-            } => {
-                self.upsert_task(task);
-                match pane_id {
-                    Some(pane_id) => self.opened(ticket, pane_id),
-                    None => {
-                        self.expected.retain(|expected| expected.ticket != ticket);
-                        Vec::new()
-                    }
-                }
+            event @ (Event::Task(_) | Event::TaskMoveFailed { .. } | Event::TaskPane { .. }) => {
+                self.task_event(event)
             }
             Event::LoopSet { pane_id, config } => {
                 self.set_loop(pane_id, config);

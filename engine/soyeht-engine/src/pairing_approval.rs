@@ -252,6 +252,11 @@ impl Windows {
         }
     }
 
+    /// The codes of the windows a connection holds.
+    pub(crate) fn held(&self) -> impl Iterator<Item = &str> {
+        self.bound.keys().map(String::as_str)
+    }
+
     pub(crate) fn is_bound(&self, window: &str) -> bool {
         self.bound.contains_key(window)
     }
