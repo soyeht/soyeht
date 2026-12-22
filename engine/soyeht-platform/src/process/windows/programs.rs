@@ -1,7 +1,7 @@
 //! The processes of a job, as [`Program`]s in tree order: what a pane on Windows runs, as the
 //! pseudo console has no foreground process group to ask.
 
-use super::{Spawned, check, open_process};
+use super::{Spawned, check, open_existing, open_process};
 use crate::process::inspect::{
     Listed, Program, bounded, bounded_executable, split_command_line, tree_order,
 };
@@ -75,10 +75,8 @@ impl Spawned {
     /// The system's error when the process exists and may not be asked (an elevated one).
     pub fn holds_running(&self, pid: u32) -> io::Result<bool> {
         let access = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE;
-        let process = match open_process(pid, access) {
-            Ok(process) => process,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-            Err(error) => return Err(error),
+        let Some(process) = open_existing(pid, access)? else {
+            return Ok(false);
         };
         let mut in_job = 0;
         // SAFETY: both handles are open for the call and `in_job` is an out pointer.
