@@ -75,6 +75,8 @@ const MOVE_PUSH_DELAY: &str = "test-move-push-delay-ms";
 const SESSION_LAYOUT: &str = "test-session-layout";
 /// The folder the harnesses' records are looked for in: the path this file holds.
 const RECORD_HOME: &str = "test-record-home";
+/// An administrator manages the servers of Claude Code while this file exists.
+const CLAUDE_MANAGED_SERVERS: &str = "test-claude-managed-servers";
 /// A question of Claude Code about a command gets answers while this file exists.
 const ANSWER_CLAUDE_DIALOG: &str = "test-answer-claude-dialog";
 /// Recording what an arrival's step made fails when this file holds the step's name (`branch` or
@@ -88,6 +90,10 @@ const MOVE_IDLE: &str = "test-move-idle-sec";
 const MOVE_STAGE: &str = "test-move-stage-sec";
 /// Holds the editor's autosaves.
 const PAUSE_EDITOR_AUTOSAVE: &str = "test-pause-editor-autosave";
+/// Milliseconds a language server that nothing needs stays running.
+const LANGUAGE_IDLE_GRACE: &str = "test-language-idle-grace-ms";
+/// Holds the writes to language servers while it exists: they stay unconfirmed.
+const HOLD_LANGUAGE_WRITES: &str = "test-hold-language-writes";
 /// While this marker exists every local client counts as the signed Mac app.
 const ATTEST_LOCAL_UI: &str = "test-attest-local-ui";
 /// Holds the way a pairing is approved (`signed-app`, `persons-code`, `refused` or `system`) in place
@@ -303,6 +309,16 @@ impl Hooks for FileHooks {
         self.marker(PAUSE_EDITOR_AUTOSAVE).is_file()
     }
 
+    fn language_idle_grace_ms(&self) -> i64 {
+        self.number(LANGUAGE_IDLE_GRACE)
+            .and_then(|value| i64::try_from(value).ok())
+            .unwrap_or(soyeht_protocol::limits::LSP_IDLE_GRACE_MS as i64)
+    }
+
+    fn hold_language_write(&self) -> bool {
+        self.marker(HOLD_LANGUAGE_WRITES).is_file()
+    }
+
     fn move_commit_delay(&self) -> std::time::Duration {
         self.number(MOVE_COMMIT_DELAY)
             .map_or(std::time::Duration::ZERO, std::time::Duration::from_millis)
@@ -337,6 +353,10 @@ impl Hooks for FileHooks {
             return None;
         };
         Some(PathBuf::from(text.trim())).filter(|home| home.is_absolute())
+    }
+
+    fn claude_managed_servers(&self) -> Option<PathBuf> {
+        Some(self.marker(CLAUDE_MANAGED_SERVERS))
     }
 
     fn fail_move_arrival(&self) -> bool {

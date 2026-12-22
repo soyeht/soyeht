@@ -293,8 +293,11 @@ deadline. The folder takes the project's name (named from the repository's name 
 the project, so a name is never free while a git that outlived an engine may still write under it.
 A move that ends while its row names a folder no workspace owns (the move is `cancelled`, or the
 engine stopped in the middle of the clone and its next start cancelled it as interrupted) removes
-that folder, off the lock, so no stop leaves a half project behind. The new project is a workspace
-of the target, trusted as the person decided, and the arrival goes on exactly as in section 5.2.
+that folder, off the lock, so no stop leaves a half project behind. An engine that is killed or
+crashes takes its git with it (ADR 0079), and a sweep at the start and every ten minutes removes the
+folders of `projects/.soyeht-clone-*` whose move is not cloning, so a removal that failed is made
+again. The new project is a workspace of the target, trusted as the person decided, and the arrival
+goes on exactly as in section 5.2.
 
 `move.cancel` does not end a move that is cloning (it answers that the move is working): the clone
 ends by its own deadline, and a person who does not want it waits for that or stops the engine. The
@@ -815,8 +818,11 @@ words of `moveRefusalOther`, never as a failure to decode.
 
 ### 9.5 Texts, secret names and client policy
 
-`x-clientPolicy.texts` gains the keys named in this file (`moveTitle`, `moveSheetMachine`,
-`moveSheetProject`, `moveDataNotice`, `moveContinueAfter`, `moveContinue`, `moveWait`,
+`x-clientPolicy.texts` gains the keys named in this file (`moveMenu` and `moveNoComputers` (the
+menu row, and why it is dimmed with no other computer), `moveChecking`, `moveReady` and
+`moveCheckFailed` (a computer the sheet is asking, one that can receive the session, and one that did
+not answer), `moveTrustNotice` (the line of section 7.1 the sheet says before "Move"), `moveTitle`,
+`moveSheetMachine`, `moveSheetProject`, `moveDataNotice`, `moveContinueAfter`, `moveContinue`, `moveWait`,
 `moveStopTurn`, `moveButton`, `moveProgress<Phase>`, `moveDone`, `moveRecord`, `moveOpenThere`,
 `moveBringBack`, `moveArrived` (and `moveArrivedNoTime`, for an arrival whose time is not known),
 `moveAgoNow` and `moveAgo` (how long before now a record or an arrival happened, `{duration}` being
@@ -951,6 +957,10 @@ and can finish it from the engines' states alone.
   waiting. It never takes the focus of a window that did not start the move.
 - **Tokens.** The sheet's size, the chip and the card use the tokens of `contracts/design-tokens.json`
   (a sheet both clients draw is a token of a shared section); the interior of the pane is flat.
+- **Left for later.** The Windows and Linux app does not yet have the command palette's
+  "Move to..." entry, nor the action beside "Add another computer" (contract 22), and "Bring it back"
+  and "Open there" on the record are drawn dimmed with their reason until the window holds the other
+  computers' panes (contract 22, slice F4), which is also when the window can offer a move at all.
 
 ### 10.3 The phone
 
