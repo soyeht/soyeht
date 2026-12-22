@@ -25,6 +25,8 @@ pub struct Paired {
     /// The requests the engine got after the handshake, other than the snapshot and the
     /// subscription.
     pub asked: Receiver<Value>,
+    /// The `hello` of each connection the engine read.
+    pub hellos: Receiver<Value>,
 }
 
 /// The credential of an engine at `address`, which is the engine `engine_id`.
@@ -122,30 +124,41 @@ fn serving(
         SigningKey::from_bytes(&[7; 32]),
     );
     let (tell, asked) = channel();
+    let (tell_hello, hellos) = channel();
     let (id, signer, verifier) = (greets_as.to_owned(), engine.clone(), device.verifying_key());
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let address = listener.local_addr().unwrap();
     let revoked = Arc::new(AtomicBool::new(false));
+    let engine = Engine {
+        id,
+        signer,
+        device: verifier,
+        tell,
+        hellos: tell_hello,
+        revoke,
+        revoked,
+        capabilities,
+    };
     std::thread::spawn(move || {
         for _ in 0..4 {
             let Ok((stream, _)) = listener.accept() else {
                 return;
             };
-            let Some(mut socket) = accept_socket(stream) else {
-                continue;
-            };
-            let engine = Engine {
-                id: &id,
-                signer: &signer,
-                device: &verifier,
-                tell: &tell,
-                revoke,
-                revoked: &revoked,
-                capabilities,
-            };
-            script(&mut socket, &engine);
-            if revoke == Revoke::ClosesFirstAndGoesAway && revoked.load(Ordering::Acquire) {
-                return;
+            let engine = engine.clone();
+            let revoked = Arc::clone(&engine.revoked);
+            // Connections are served side by side, as an engine serves them. One that goes away is
+            // served here, so that nothing is accepted after it.
+            let connection = std::thread::spawn(move || {
+                if let Some(mut socket) = accept_socket(stream) {
+                    script(&mut socket, &engine);
+                }
+            });
+            if revoke == Revoke::ClosesFirstAndGoesAway {
+                // ignored: a connection that panicked has failed its test already.
+                let _ = connection.join();
+                if revoked.load(Ordering::Acquire) {
+                    return;
+                }
             }
         }
     });
@@ -157,6 +170,7 @@ fn serving(
             &device,
         ),
         asked,
+        hellos,
     }
 }
 
@@ -174,24 +188,28 @@ pub fn dead_credential(engine_id: &str) -> Credential {
 }
 
 /// What one connection of the engine needs.
-struct Engine<'a> {
-    id: &'a str,
-    signer: &'a SigningKey,
-    device: &'a ed25519_dalek::VerifyingKey,
-    tell: &'a Sender<Value>,
+#[derive(Clone)]
+struct Engine {
+    id: String,
+    signer: SigningKey,
+    device: ed25519_dalek::VerifyingKey,
+    tell: Sender<Value>,
+    hellos: Sender<Value>,
     revoke: Revoke,
-    revoked: &'a AtomicBool,
-    capabilities: &'a [&'a str],
+    revoked: Arc<AtomicBool>,
+    capabilities: &'static [&'static str],
 }
 
-fn script(socket: &mut Socket, engine: &Engine<'_>) {
+fn script(socket: &mut Socket, engine: &Engine) {
     let nonce = [9_u8; 32];
     send(
         socket,
         &json!({"jsonrpc": "2.0", "method": "auth.challenge",
-        "params": {"nonce": STANDARD.encode(nonce), "engineId": engine.id}}),
+        "params": {"nonce": STANDARD.encode(nonce), "engineId": &engine.id}}),
     );
     let Some(hello) = read(socket) else { return };
+    // ignored: a test that no longer listens has nothing to be told.
+    let _ = engine.hellos.send(hello.clone());
     if engine.revoked.load(Ordering::Acquire) {
         send(
             socket,
@@ -201,13 +219,14 @@ fn script(socket: &mut Socket, engine: &Engine<'_>) {
         );
         return;
     }
-    let theirs = verified_hello(&hello, &nonce, engine.id, engine.device);
-    let answer = device_auth::engine_hello_bytes(&nonce, &theirs, engine.id, DEVICE_ID);
+    let theirs = verified_hello(&hello, &nonce, &engine.id, &engine.device);
+    let answer = device_auth::engine_hello_bytes(&nonce, &theirs, &engine.id, DEVICE_ID);
     send(
         socket,
         &json!({"jsonrpc": "2.0", "id": hello["id"], "result": {
         "engineVersion": "0", "protocolVersion": 1, "connectionId": "c1", "role": "human_device",
         "capabilities": [], "dbId": "db",
+        "machine": {"name": "mac", "system": "macos"},
         "engineProof": STANDARD.encode(engine.signer.sign(&answer).to_bytes())}}),
     );
     while let Some(request) = read(socket) {
@@ -223,12 +242,7 @@ fn script(socket: &mut Socket, engine: &Engine<'_>) {
                     Revoke::ClosesFirst | Revoke::ClosesFirstAndGoesAway => return,
                     Revoke::Fails => {
                         engine.revoked.store(false, Ordering::Release);
-                        send(
-                            socket,
-                            &json!({"jsonrpc": "2.0", "id": request["id"], "error": {
-                            "code": error_code(&ErrorKind::InternalError), "message": "No",
-                            "data": {"kind": ErrorKind::InternalError}}}),
-                        );
+                        refuse(socket, &request, &ErrorKind::InternalError, "No");
                         continue;
                     }
                     Revoke::AnswersThenCloses => {}
@@ -241,6 +255,16 @@ fn script(socket: &mut Socket, engine: &Engine<'_>) {
                 // The device's connection closes after the answer.
                 return;
             }
+            method::PROJECT_TRUST_SET => {
+                // What a paired engine says of a decision it does not give this device.
+                refuse(
+                    socket,
+                    &request,
+                    &ErrorKind::ForbiddenRole,
+                    "This device does not decide that",
+                );
+                continue;
+            }
             _ => continue,
         };
         send(
@@ -248,6 +272,15 @@ fn script(socket: &mut Socket, engine: &Engine<'_>) {
             &json!({"jsonrpc": "2.0", "id": request["id"], "result": result}),
         );
     }
+}
+
+/// Answers `request` with an error of `kind`.
+fn refuse(socket: &mut Socket, request: &Value, kind: &ErrorKind, message: &str) {
+    send(
+        socket,
+        &json!({"jsonrpc": "2.0", "id": request["id"], "error": {
+        "code": error_code(kind), "message": message, "data": {"kind": kind}}}),
+    );
 }
 
 /// The nonce of the device's `hello`, once its proof is checked: the bytes of `device_auth`, signed

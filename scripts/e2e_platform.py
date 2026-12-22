@@ -63,6 +63,34 @@ def user_cache_directory():
     return path
 
 
+def process_exists(pid):
+    """Whether a process with this id is running. Signal 0 does not probe a process on Windows (it
+    is CTRL_C_EVENT, which can interrupt the whole console group), so there the process is opened
+    and asked whether it has an exit code yet."""
+    if not WINDOWS:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        return True
+    import ctypes
+
+    query_limited_information, still_active = 0x1000, 259
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.restype = ctypes.c_void_p
+    handle = kernel.OpenProcess(query_limited_information, False, pid)
+    if not handle:
+        # Access denied means the process is there; anything else (invalid parameter) means it is not.
+        return ctypes.get_last_error() == 5
+    try:
+        code = ctypes.c_ulong()
+        return bool(kernel.GetExitCodeProcess(ctypes.c_void_p(handle), ctypes.byref(code))) and code.value == still_active
+    finally:
+        kernel.CloseHandle(ctypes.c_void_p(handle))
+
+
 def raise_file_limit():
     """Raise the open-file limit toward 4096 where the system has one."""
     try:

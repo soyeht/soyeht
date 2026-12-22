@@ -45,6 +45,13 @@ pub trait Hooks: Send + Sync {
         None
     }
 
+    /// The tools of the harness `id` whose questions get answers, in place of the ones its
+    /// dialog lists (contract 28, section 7): the answer path of a harness that lists none stays
+    /// under test with this. `None` is the shipped engine's.
+    fn answering_tools(&self, _id: &str) -> Option<&'static [&'static str]> {
+        None
+    }
+
     /// Whether closing the process a harness switch retired fails.
     fn fail_old_close(&self) -> bool {
         false
@@ -153,8 +160,20 @@ pub trait Hooks: Send + Sync {
         soyeht_protocol::limits::MOVE_STAGE_DAYS as u64 * 86400
     }
 
+    /// How long a language server that nothing needs stays running before it is stopped, in
+    /// milliseconds. A test shortens it.
+    fn language_idle_grace_ms(&self) -> i64 {
+        soyeht_protocol::limits::LSP_IDLE_GRACE_MS as i64
+    }
+
     /// Whether the editor holds its autosaves.
     fn pause_editor_autosave(&self) -> bool {
+        false
+    }
+
+    /// Whether writes to language servers are held back: they stay pending and are asked for
+    /// again, so a test can close an editor or restart the engine while one is unconfirmed.
+    fn hold_language_write(&self) -> bool {
         false
     }
 

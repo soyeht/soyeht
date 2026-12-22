@@ -106,6 +106,10 @@ fn new_prompt(
     terminal: TerminalInstance,
     told: &PaneViewAskParams,
 ) -> Prompt {
+    let listed = core
+        .hooks
+        .answering_tools(harness.id)
+        .unwrap_or(harness.dialog.tools);
     let service = core.rendered_views_mut();
     service.asked += 1;
     let tool = told.tool.clone().unwrap_or_default();
@@ -118,7 +122,7 @@ fn new_prompt(
         id: format!("ask-{}", service.asked),
         terminal,
         choices: if answerable {
-            harness.answers(&tool)
+            harness.answers_listing(listed, &tool)
         } else {
             Vec::new()
         },
