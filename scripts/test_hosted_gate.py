@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import os
 import re
 import subprocess
@@ -122,15 +123,99 @@ class GateStateTests(unittest.TestCase):
             self.assertIn("below.txt", errors)
             self.assertIn("close and reopen", errors)
 
-    def test_a_checkout_of_another_head_establishes_nothing(self):
+    def test_a_later_gate_of_the_same_head_that_failed_overrules_the_result_of_this_run(self):
         self.merge_onto("below")
+        for later, state in (("failure", FAILURE), ("success", SUCCESS), (None, SUCCESS)):
+            checks = [check(1, "success", base=self.below), check(2, later, base=self.below)]
+            self.assertEqual(self.state("success", checks)[0], state)
+
+    def test_a_head_that_never_had_a_gate_says_how_to_get_one(self):
+        self.merge_onto("below")
+        state, errors = self.state(checks=[check(1, "success", name="check-all")])
+        self.assertEqual(state, WAITING)
+        self.assertIn("close and reopen", errors)
+        self.assertEqual(self.state(checks=[check(1, None)]), (WAITING, ""))
+
+    def test_a_base_that_cannot_be_fetched_is_an_error_that_says_what_to_do(self):
+        self.merge_onto("below")
+        with self.assertRaisesRegex(hosted_gate.HostedGateError, "close and reopen"):
+            self.state(checks=[check(1, "success", base=OLD)])
+
+    def merged_base(self, ref: str, sha: str) -> str:
+        """For a pull request whose base is `sha` of the branch `ref` now."""
+        for branch in ("main", "below"):
+            self.git("update-ref", f"refs/remotes/origin/{branch}", branch)
+        request = {"head": {"sha": self.head}, "base": {"ref": ref, "sha": sha}}
+        return hosted_gate.merged_base({"pull_request": request}, self.root)
+
+    def test_the_steps_compare_with_the_base_branch_as_the_merge_has_it(self):
+        old = self.git("rev-parse", "main")
+        self.git("checkout", "-q", "main")
+        landed = self.commit("landed-since.txt")
+        self.merge_onto("main")
+        self.assertEqual(self.merged_base("main", old), landed)
+
+    def test_a_merge_of_another_head_or_with_the_base_before_a_retarget_is_refused(self):
+        main = self.git("rev-parse", "main")
+        for merged_onto, ref, sha in (("below", "main", main), ("main", "below", self.below)):
+            self.merge_onto(merged_onto)
+            with self.subTest(ref=ref), self.assertRaisesRegex(hosted_gate.HostedGateError, "not yet the merge"):
+                self.merged_base(ref, sha)
         self.head = self.below
-        with self.assertRaises(hosted_gate.HostedGateError):
-            self.state("success")
+        with self.assertRaisesRegex(hosted_gate.HostedGateError, "newer head"):
+            self.merged_base("main", main)
 
     def test_a_push_has_no_text(self):
         self.assertEqual(hosted_gate.gate_state({}, "success", "o/r"), SUCCESS)
         self.assertEqual(hosted_gate.gate_state({}, "failure", "o/r"), FAILURE)
+
+
+class CommandTests(unittest.TestCase):
+    """The commands as the action calls them, with the API answered by a `gh` of the test."""
+
+    NOW = {"number": 7, "head": {"sha": NEW}, "title": "t", "body": "b", "base": {"sha": OLD, "ref": "main"}}
+
+    def setUp(self):
+        self.scratch = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        event = self.scratch / "event.json"
+        event.write_text(json.dumps({"pull_request": {**self.NOW, "body": "of the event"}}))
+        environment = {"GITHUB_EVENT_PATH": str(event), "GITHUB_REPOSITORY": "o/r"}
+        self.enterContext(mock.patch.dict(hosted_gate.os.environ, environment))
+        self.enterContext(mock.patch.object(hosted_gate, "merged_base", return_value=OLD))
+
+    def run_command(self, *arguments: str, now: dict) -> tuple[int, str, str]:
+        output, errors = io.StringIO(), io.StringIO()
+        with mock.patch.object(hosted_gate, "api", return_value=[now]) as api, \
+                contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            code = hosted_gate.main(list(arguments))
+        api.assert_called_once_with("repos/o/r/pulls/7")
+        return code, output.getvalue(), errors.getvalue()
+
+    def test_an_edit_while_the_text_is_judged_fails_the_job(self):
+        out = self.scratch / "live.json"
+        code, output, _ = self.run_command("event", "--out", str(out), now=self.NOW)
+        values = dict(line.split("=", 1) for line in output.splitlines())
+        self.assertEqual((code, values["base"]), (0, OLD))
+        self.assertEqual(json.loads(out.read_text())["pull_request"], self.NOW)
+        for change, expected in (
+            ({}, 0), ({"title": "u"}, 1), ({"body": "c"}, 1), ({"body": None}, 1),
+            ({"base": {"sha": OLD, "ref": "below"}}, 1), ({"base": {"sha": NEW, "ref": "main"}}, 0),
+            ({"head": {"sha": OLD}}, 1),
+        ):
+            with self.subTest(change=change):
+                code, output, errors = self.run_command("unchanged", "--digest", values["digest"], now={**self.NOW, **change})
+                self.assertEqual((code, output), (expected, ""))
+                self.assertEqual(bool(errors), bool(expected))
+
+    def test_the_api_is_asked_again_and_then_given_up(self):
+        failed = subprocess.CompletedProcess([], 1, "", "HTTP 502")
+        page = subprocess.CompletedProcess([], 0, '[{"a": 1}]', "")
+        with mock.patch.object(hosted_gate.time, "sleep"), mock.patch.object(hosted_gate.subprocess, "run") as run:
+            run.side_effect = [failed, page]
+            self.assertEqual(hosted_gate.api("x"), [{"a": 1}])
+            run.side_effect = [failed] * hosted_gate.API_ATTEMPTS
+            with self.assertRaisesRegex(hosted_gate.HostedGateError, "HTTP 502"):
+                hosted_gate.api("x")
 
 
 class PullRequestTextTests(unittest.TestCase):
@@ -157,7 +242,7 @@ class PullRequestTextTests(unittest.TestCase):
         self.assertFalse([step_id for step_id, command in commands.items() if "event" in command and "-file" in command])
 
     def test_bad_combinations_are_usage_errors(self):
-        for arguments in (["--pr-text", "some"], ["--pr-text", "only", "--only", "layers:check"]):
+        for arguments in (["--pr-text", "some"], ["--pr-text=some"], ["--pr-text", "only", "--only", "layers:check"]):
             with self.subTest(arguments=arguments):
                 result = subprocess.run(["bash", "scripts/check_all.sh", "--list", *arguments],
                                         cwd=hosted_gate.ROOT, capture_output=True, text=True)
@@ -225,6 +310,52 @@ class PartsTests(unittest.TestCase):
         self.assertNotIn("SOYEHT_GATE_FILES_FROM", os.environ)
 
 
+class CacheTests(unittest.TestCase):
+    """Main saves the build caches, once a day and for each set of locked dependencies."""
+
+    def plan_command(self, *arguments: str, cached: list[str]) -> tuple[bool, dict[str, str]]:
+        """Whether every area was planned, and the lines printed."""
+        output, page = io.StringIO(), {"actions_caches": [{"key": key} for key in cached]}
+        rows = [{"part": "checks", "runner": "", "steps": ""}, {"part": "engine", "runner": "", "steps": ""}]
+        with mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/r"}), contextlib.redirect_stdout(output), \
+                mock.patch.object(hosted_gate, "api", return_value=[page]), \
+                mock.patch.object(hosted_gate, "plan", return_value=(rows, "-p x")) as plan:
+            self.assertEqual(hosted_gate.main(["plan", *arguments]), 0)
+        return plan.call_args.args[1], dict(line.split("=", 1) for line in output.getvalue().splitlines())
+
+    def test_main_plans_everything_only_when_a_part_has_no_cache_of_the_day(self):
+        _, lines = self.plan_command(cached=[])
+        keys = [hosted_gate.cache_prefix(part) + lines["day"] for part in hosted_gate.CACHED_PARTS]
+        for cached, everything in ((keys, False), (keys[1:], True), ([], True), ([key[:-1] for key in keys], True)):
+            with self.subTest(cached=cached):
+                self.assertEqual(self.plan_command("--fill-caches", cached=cached)[0], everything)
+        self.assertFalse(self.plan_command("--base", OLD, cached=[])[0])
+
+    def test_a_part_that_compiles_has_the_prefix_of_its_cache(self):
+        rows = json.loads(self.plan_command(cached=[])[1]["parts"])
+        self.assertEqual([row["cache"] for row in rows], ["", hosted_gate.cache_prefix("engine")])
+
+    def test_the_key_follows_every_lockfile_and_the_toolchain(self):
+        locked = subprocess.run(["git", "ls-files", "*Cargo.lock"], cwd=hosted_gate.ROOT, capture_output=True, text=True)
+        self.assertEqual(set(hosted_gate.CACHE_INPUTS), {"rust-toolchain.toml", *locked.stdout.split()})
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for path in hosted_gate.CACHE_INPUTS:
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
+            (root / path).write_text("1")
+        keys = {hosted_gate.cache_prefix("engine", root), hosted_gate.cache_prefix("mac", root)}
+        for path in hosted_gate.CACHE_INPUTS:
+            (root / path).write_text("2")
+            keys.add(hosted_gate.cache_prefix("engine", root))
+        self.assertEqual(len(keys), 2 + len(hosted_gate.CACHE_INPUTS))
+
+    def test_only_main_saves_a_cache_and_never_a_target_directory(self):
+        self.assertEqual(re.findall(r"uses: actions/cache(\S*)@", WORKFLOW), ["/restore", "/save"])
+        save = WORKFLOW.split("- name: Save the build cache\n")[1].split("\n      - ")[0]
+        self.assertIn("if: github.ref == 'refs/heads/main' && !cancelled()", save)
+        self.assertNotIn("/target", WORKFLOW)
+        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", WORKFLOW)
+
+
 class WorkflowTests(unittest.TestCase):
     """What the workflow must keep saying for the script above to be right."""
 
@@ -237,20 +368,35 @@ class WorkflowTests(unittest.TestCase):
                               capture_output=True).returncode
 
     def test_the_verdict_passes_only_when_both_passed(self):
-        for edited, gate, text, passes in (
+        for named_waiting, gate, text, passes in (
             ("false", "success", "success", True), ("true", "success", "success", True),
             ("false", "success", "failure", False), ("false", "failure", "success", False),
             ("false", "", "success", False), ("false", "success", "skipped", False),
-            # A gate still running: the job has another name than `check-all`, and only after an edit.
+            # A gate that runs passes only under the other name.
             ("true", "waiting", "success", True), ("true", "waiting", "failure", False),
             ("false", "waiting", "success", False), ("true", "", "success", False), ("", "", "", False),
         ):
-            with self.subTest(edited=edited, gate=gate, text=text):
-                self.assertEqual(self.verdict(EDITED=edited, GATE=gate, TEXT=text) == 0, passes)
+            with self.subTest(named_waiting=named_waiting, gate=gate, text=text):
+                self.assertEqual(self.verdict(NAMED_WAITING=named_waiting, GATE=gate, TEXT=text) == 0, passes)
 
-    def test_a_waiting_verdict_is_not_called_check_all(self):
-        self.assertIn("name: check-all${{ needs.pr-text.outputs.gate == 'waiting' && ' (waiting for merge-gate)' || '' }}",
-                      WORKFLOW)
+    @staticmethod
+    def evaluate(expression: str, **values: str):
+        """A workflow expression of `==`, `&&` and `||`, with a value for each context it reads."""
+        for context, value in {"needs.pr-text.result": values["text"], "needs.pr-text.outputs.gate": values["gate"]}.items():
+            expression = expression.replace(context, repr(value))
+        return eval(expression.replace("&&", "and").replace("||", "or"), {"__builtins__": {}})
+
+    def test_only_a_text_that_passed_waits_and_a_failed_one_is_called_check_all(self):
+        name = re.search(r"\n    name: check-all\$\{\{ (.*) \}\}\n", WORKFLOW)[1]
+        waiting = re.search(r"NAMED_WAITING: \$\{\{ (.*) \}\}\n", WORKFLOW)[1]
+        for text in ("success", "failure", "cancelled", "skipped"):
+            for gate in ("waiting", "success", "failure", ""):
+                with self.subTest(text=text, gate=gate):
+                    waits = text == "success" and gate == "waiting"
+                    self.assertEqual(self.evaluate(name, text=text, gate=gate), " (waiting for merge-gate)" if waits else "")
+                    self.assertEqual(self.evaluate(waiting, text=text, gate=gate), waits)
+                    self.assertEqual(self.verdict(NAMED_WAITING=str(waits).lower(), GATE=gate, TEXT=text) == 0,
+                                     text == "success" and gate in ("success", "waiting"))
 
     def test_an_edit_starts_no_gate_and_cancels_none(self):
         self.assertIn("group: check-all-${{ github.ref }}${{ github.event.action == 'edited' && '-text' || '' }}", WORKFLOW)
@@ -279,7 +425,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("pull_request_target", WORKFLOW)
         for text in (WORKFLOW, ACTION):
             for action in re.findall(r"uses: (\S+)", text):
-                self.assertRegex(action, r"^(\./\.github/actions/\S+|actions/[\w-]+@[0-9a-f]{40})$")
+                self.assertRegex(action, r"^(\./\.github/actions/\S+|actions/[\w/-]+@[0-9a-f]{40})$")
 
 
 if __name__ == "__main__":

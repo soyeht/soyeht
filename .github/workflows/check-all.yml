@@ -8,8 +8,9 @@ name: check-all
 # `check-all` is the verdict: `merge-gate` and the steps that read the text passed, on the text
 # read after the gate ended. An edit of the title, the body or the base runs only the cheap jobs,
 # in a concurrency group of its own, so that it never cancels a gate; it takes the state of
-# `merge-gate` from the checks of the head commit. The newest `check-all` of a head decides
-# (ADR 0092, amendment of 2026-12-22).
+# `merge-gate` from the checks of the head commit. The newest `check-all` of a head decides, when it
+# is newer than the newest `pr-text`: between the two, an edit is not judged yet (ADR 0092,
+# amendment of 2026-12-22, has the query).
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited]
@@ -19,7 +20,8 @@ permissions:
   contents: read
 concurrency:
   group: check-all-${{ github.ref }}${{ github.event.action == 'edited' && '-text' || '' }}
-  cancel-in-progress: true
+  # A push to main may be filling the build caches: it ends, and only the newest push waits for it.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
   # The merge of the head with the base the pull request has now, or the pushed commit.
   MERGE_REF: ${{ github.event.pull_request && format('refs/pull/{0}/merge', github.event.pull_request.number) || github.sha }}
@@ -32,15 +34,23 @@ jobs:
     outputs:
       parts: ${{ steps.plan.outputs.parts }}
       engine-tests: ${{ steps.plan.outputs.engine-tests }}
+      day: ${{ steps.plan.outputs.day }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
       - run: pipx install uv==0.14.0
       - id: plan
+        shell: bash
         env:
           BASE_OID: ${{ github.event.pull_request.base.sha }}
-        run: uv run python scripts/hosted_gate.py plan --base "$BASE_OID" | tee -a "$GITHUB_OUTPUT"
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -n "$BASE_OID" ]; then
+            uv run python scripts/hosted_gate.py plan --base "$BASE_OID" | tee -a "$GITHUB_OUTPUT"
+          else
+            uv run python scripts/hosted_gate.py plan --fill-caches | tee -a "$GITHUB_OUTPUT"
+          fi
   part:
     name: gate ${{ matrix.part }}
     needs: plan
@@ -56,6 +66,37 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
+      # Compiled crates by the content they were compiled from (sccache), never a target directory:
+      # cargo trusts file times, which a checkout does not keep. A run of a pull request restores what
+      # main saved and saves nothing.
+      - name: Restore the build cache
+        id: cache
+        if: matrix.cache != ''
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: &cached |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/gate-sccache
+          key: ${{ matrix.cache }}${{ needs.plan.outputs.day }}
+          restore-keys: |
+            ${{ matrix.cache }}
+            gate-${{ matrix.part }}-${{ matrix.runner }}-
+      - name: Compiler cache
+        if: matrix.cache != ''
+        env:
+          BUILD: ${{ matrix.part == 'mac' && 'aarch64-apple-darwin' || 'x86_64-unknown-linux-musl' }}
+          SHA256: ${{ matrix.part == 'mac' && '6dc66b4708994e0fae454f290ec010cb54eb3e1d409580c1c4bd5e99aad0d2ab' || '4b3f16ecc0fb2062961848ec79443fe1a925be80b9d1f9a6985a4fbd839e357c' }}
+          SIZE: ${{ matrix.part == 'desktop' && '2G' || '1G' }}
+        run: |
+          mkdir "$RUNNER_TEMP/sccache"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/sccache.tar.gz" \
+            "https://github.com/mozilla/sccache/releases/download/v0.22.0/sccache-v0.22.0-$BUILD.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/sccache.tar.gz" | shasum -a 256 -c -
+          tar -xzf "$RUNNER_TEMP/sccache.tar.gz" -C "$RUNNER_TEMP/sccache" --strip-components 1
+          echo "$RUNNER_TEMP/sccache" >> "$GITHUB_PATH"
+          { echo "SCCACHE_DIR=$HOME/gate-sccache"; echo "SCCACHE_CACHE_SIZE=$SIZE"; } >> "$GITHUB_ENV"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         if: matrix.part == 'checks'
         with:
@@ -98,6 +139,12 @@ jobs:
           else
             bash scripts/check_all.sh --tier fast --pr-text skip --only "$STEPS"
           fi
+      - name: Save the build cache
+        if: github.ref == 'refs/heads/main' && !cancelled() && matrix.cache != '' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: *cached
+          key: ${{ steps.cache.outputs.cache-primary-key }}
   merge-gate:
     # A later run reads from the name which base this gate compared with (scripts/hosted_gate.py).
     name: merge-gate${{ github.event.pull_request && format(' (base {0})', github.event.pull_request.base.sha) || '' }}
@@ -132,31 +179,35 @@ jobs:
           gate: ${{ github.event.action == 'edited' && 'lookup' || '' }}
   check-all:
     # While the gate of this head still runs, an edit cannot give the verdict: its job has another
-    # name, and the run of the gate reads the new text when it ends.
-    name: check-all${{ needs.pr-text.outputs.gate == 'waiting' && ' (waiting for merge-gate)' || '' }}
+    # name, and the run of the gate reads the new text when it ends. A text that failed is a
+    # verdict: it is red under the name that a landing reads.
+    name: check-all${{ needs.pr-text.result == 'success' && needs.pr-text.outputs.gate == 'waiting' && ' (waiting for merge-gate)' || '' }}
     needs: [merge-gate, pr-text]
+    # Also when the run is cancelled: without a verdict of its own, an earlier green `check-all` of
+    # the same head would stay the newest.
     if: always() && github.event.pull_request.state != 'closed'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - if: github.event.action != 'edited' && !cancelled()
+      - if: "!cancelled()"
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ env.MERGE_REF }}
           fetch-depth: 0
+      # Judged again after an edit too: this job may start, or be run again, long after `pr-text`.
       - id: text
-        if: github.event.action != 'edited' && !cancelled()
+        if: "!cancelled()"
         uses: ./.github/actions/pr-text
         with:
           vocabulary: ${{ secrets.FORBIDDEN_TERMS }}
-          gate: ${{ needs.merge-gate.result }}
+          gate: ${{ github.event.action == 'edited' && 'lookup' || needs.merge-gate.result }}
       - name: Verdict
         if: always()
         env:
-          EDITED: ${{ github.event.action == 'edited' }}
-          GATE: ${{ github.event.action == 'edited' && needs.pr-text.outputs.gate || steps.text.outputs.gate }}
-          TEXT: ${{ github.event.action == 'edited' && needs.pr-text.result || steps.text.outcome }}
+          NAMED_WAITING: ${{ needs.pr-text.result == 'success' && needs.pr-text.outputs.gate == 'waiting' }}
+          GATE: ${{ steps.text.outputs.gate }}
+          TEXT: ${{ steps.text.outcome }}
         run: |
           echo "merge gate: ${GATE:-unknown}; pull request text: ${TEXT:-unknown}"
           [ "$TEXT" = success ] || exit 1
-          [ "$GATE" = success ] || { [ "$EDITED" = true ] && [ "$GATE" = waiting ]; }
+          [ "$GATE" = success ] || { [ "$NAMED_WAITING" = true ] && [ "$GATE" = waiting ]; }

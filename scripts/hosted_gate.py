@@ -7,27 +7,35 @@ text of the pull request. The steps that do read it run in the cheap Linux jobs
 (`check_all.sh --pr-text only`), also when only the title, the body or the base branch changes. This
 script gives those jobs what an event cannot tell them:
 
-    hosted_gate.py plan [--base SHA] [--everything]
-        prints `parts=JSON` and `engine-tests=ARGS`: the steps `check_all.sh --list` names for the
-        change, each in one part (`PARTS`), which the part's job runs with `check_all.sh --only`, as
-        `gate_remote.py` runs the two halves of the local gate. `--everything` plans every area,
-        for a push to main that has no build cache to give to the pull requests.
+    hosted_gate.py plan [--base SHA] [--fill-caches]
+        prints `parts=JSON`, `engine-tests=ARGS` and `day=DATE`: the steps `check_all.sh --list` names
+        for the change, each in one part (`LINUX_PARTS`), which the part's job runs with
+        `check_all.sh --only`, as `gate_remote.py` runs the two halves of the local gate. A part that
+        compiles Rust has the prefix of its build cache; the day ends the key. `--fill-caches`, for a
+        push to main, plans every area when main has no cache of the day for one of the parts: only
+        main saves caches, and the pull requests restore them.
     hosted_gate.py event --out FILE
         writes the event with the title, body and base the pull request has now: an event file
-        holds the text of the moment the run was created, also in a rerun. Prints `base=SHA`.
+        holds the text of the moment the run was created, also in a rerun. Prints `base=SHA`, the
+        first parent of the merge commit, and `digest=HEX` of that text and base.
+    hosted_gate.py unchanged --digest HEX
+        fails when the pull request no longer has the text and the base of that digest.
     hosted_gate.py gate [--result RESULT]
         prints `gate=success|failure|waiting`, the state of `merge-gate` for this head. RESULT is
         the result of the job in this run; without it (an edit starts no gate) the state is that of
-        the newest `merge-gate` check of the head commit. A green gate counts only when it covered
+        the newest `merge-gate` check of the head commit, which also overrules a RESULT when a
+        later gate of the same head failed. A green gate counts only when it covered
         every file the pull request changes against its base now (`uncovered`).
 
-The last two read GITHUB_REPOSITORY and GITHUB_EVENT_PATH, ask the API through `gh` and run in a
-checkout of the pull request's merge commit. The lines printed are for `$GITHUB_OUTPUT`.
+`plan` needs the checkout, and the API for `--fill-caches`. The others read GITHUB_REPOSITORY and
+GITHUB_EVENT_PATH, ask the API through `gh` and run in a checkout of the pull request's merge commit.
+The lines printed are for `$GITHUB_OUTPUT`.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -35,6 +43,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 from gate_base import resolve_base
@@ -54,6 +63,9 @@ LINUX_PARTS = {
     "desktop": ("desktop", "android_core"),
 }
 MAC_PART = "mac"
+CACHED_PARTS = ("engine", "desktop", MAC_PART)
+# What the compiled dependencies, most of a build cache, are a function of.
+CACHE_INPUTS = ("rust-toolchain.toml", "engine/Cargo.lock", "apps/desktop/Cargo.lock", "apps/android/Cargo.lock")
 LINUX_RUNNER, MAC_RUNNER = "ubuntu-24.04", "macos-26"
 CHECK_ALL = ("bash", "scripts/check_all.sh", "--pr-text", "skip")
 # A changed path that selects every code area (`gate_plan.forces_everything`).
@@ -61,6 +73,7 @@ EVERYTHING = "engine/Cargo.lock"
 API_ATTEMPTS = 3
 API_PAUSE_SECONDS = 5
 SUCCESS, FAILURE, WAITING = "success", "failure", "waiting"
+RUN_AGAIN = "push, or close and reopen the pull request, to run it again"
 
 
 class HostedGateError(RuntimeError):
@@ -86,6 +99,28 @@ def live_event(event: dict, now: dict) -> dict:
     return {**event, "pull_request": {**request, **{key: now[key] for key in ("title", "body", "base")}}}
 
 
+def digest(event: dict) -> str:
+    """What the text steps judged. The base is its branch: every edit changes the digest, and a commit
+    on the base branch, which starts no run, does not."""
+    request = event["pull_request"]
+    return hashlib.sha256(json.dumps([request["title"], request["body"], request["base"]["ref"]]).encode()).hexdigest()
+
+
+def merged_base(event: dict, root: Path = ROOT) -> str:
+    """The commit of the base branch that the checkout merges the head into, for the steps to compare
+    with. The base commit of the API is older while the base branch moves (GitHub refreshes it on a push
+    or a retarget): against it, what other pull requests landed since would count as a change of this one.
+    After a retarget GitHub makes the merge commit again; the one with the branch before is refused."""
+    head, base = (event["pull_request"][side] for side in ("head", "base"))
+    if git(root, "rev-parse", "HEAD^2") != head["sha"]:
+        raise HostedGateError("the checkout is not the merge of this run's head; the run of the newer head decides")
+    merged = git(root, "rev-parse", "HEAD^1")
+    for older, newer in ((base["sha"], merged), (merged, f"origin/{base['ref']}")):
+        if subprocess.run(["git", "merge-base", "--is-ancestor", older, newer], cwd=root, capture_output=True).returncode:
+            raise HostedGateError(f"the checkout is not yet the merge with {base['ref']}; run this job again")
+    return merged
+
+
 def newest_gate(checks: list[dict]) -> tuple[str, str | None]:
     """(state, base) of the newest `merge-gate` check of a commit. A run that an edit started skips
     the job, and says nothing; a gate that is queued, running or not created yet is `waiting`."""
@@ -109,10 +144,13 @@ def uncovered(base: str, head: str, root: Path = ROOT) -> list[str]:
     while the base branch only moves, or when the branch below a stacked pull request lands; there
     are some when the pull request is retargeted to a branch that lacks the commits below it."""
     if subprocess.run(["git", "cat-file", "-e", f"{base}^{{commit}}"], cwd=root, capture_output=True).returncode:
-        git(root, "fetch", "--quiet", "origin", base)
+        try:
+            git(root, "fetch", "--quiet", "origin", base)
+        except RuntimeError as error:
+            raise HostedGateError(f"cannot fetch {base}, the base the gate compared with ({error}); {RUN_AGAIN}") from error
     merged = subprocess.run(["git", "merge-tree", "--write-tree", base, head], cwd=root, capture_output=True, text=True)
     if merged.returncode:
-        raise HostedGateError(f"cannot rebuild what the gate compared with base {base}")
+        raise HostedGateError(f"cannot rebuild what the gate compared with base {base}; {RUN_AGAIN}")
     names = ("diff", "--name-only", "--no-renames")
     then = git(root, *names, base, merged.stdout.split()[0]).splitlines()
     now = git(root, *names, "HEAD^1", "HEAD").splitlines()
@@ -126,8 +164,26 @@ def divide(areas: dict[str, str]) -> list[dict[str, str]]:
     steps: dict[str, list[str]] = {}
     for step_id, area in areas.items():
         steps.setdefault(part_of.get(area, MAC_PART), []).append(step_id)
-    return [{"part": part, "runner": MAC_RUNNER if part == MAC_PART else LINUX_RUNNER, "steps": ",".join(ids)}
-            for part, ids in steps.items()]
+    return [{"part": part, "runner": runner(part), "steps": ",".join(ids)} for part, ids in steps.items()]
+
+
+def runner(part: str) -> str:
+    return MAC_RUNNER if part == MAC_PART else LINUX_RUNNER
+
+
+def cache_prefix(part: str, root: Path = ROOT) -> str:
+    """The key of a part's build cache without its day, or nothing for a part that has none."""
+    if part not in CACHED_PARTS:
+        return ""
+    inputs = hashlib.sha256(b"".join((root / path).read_bytes() for path in CACHE_INPUTS))
+    return f"gate-{part}-{runner(part)}-{inputs.hexdigest()[:16]}-"
+
+
+def lacks_a_cache(day: str, repository: str) -> bool:
+    """Whether main has no build cache of `day` for one of the parts that have one."""
+    pages = api(f"repos/{repository}/actions/caches?ref=refs/heads/main&key=gate-&per_page=100")
+    present = {cache["key"] for page in pages for cache in page["actions_caches"]}
+    return any(cache_prefix(part) + day not in present for part in CACHED_PARTS)
 
 
 def plan(base: str | None, everything: bool, root: Path = ROOT) -> tuple[list[dict[str, str]], str]:
@@ -151,20 +207,22 @@ def gate_state(event: dict, result: str | None, repository: str, root: Path = RO
     if request is None:  # a push has no text and no other base
         return SUCCESS if result == SUCCESS else FAILURE
     head = request["head"]["sha"]
-    if git(root, "rev-parse", "HEAD^2") != head:
-        raise HostedGateError("the checkout is not the merge of this run's head; the run of the newer head decides")
-    if result:
-        state, base = SUCCESS if result == SUCCESS else FAILURE, request["base"]["sha"]
-    else:
-        pages = api(f"repos/{repository}/commits/{head}/check-runs?filter=all&per_page=100")
-        state, base = newest_gate([check for page in pages for check in page["check_runs"]])
+    if result and result != SUCCESS:
+        return FAILURE
+    pages = api(f"repos/{repository}/commits/{head}/check-runs?filter=all&per_page=100")
+    state, base = newest_gate([check for page in pages for check in page["check_runs"]])
+    if result and state != FAILURE:
+        state, base = SUCCESS, request["base"]["sha"]
+    if state == WAITING and base is None:
+        print("hosted_gate: no merge-gate has started for this head commit. If none is about to (the head was "
+              "pushed before the hosted check had this job, or while it conflicted with its base), nothing will end "
+              f"this wait: {RUN_AGAIN}", file=sys.stderr)
     if state != SUCCESS:
         return state
     missing = uncovered(base, head, root)
     if missing:
         print(f"hosted_gate: the gate compared this head with {base}, before the base branch changed, and did "
-              f"not cover {len(missing)} of its files ({', '.join(missing[:5])}); push, or close and reopen the "
-              "pull request, to run it again", file=sys.stderr)
+              f"not cover {len(missing)} of its files ({', '.join(missing[:5])}); {RUN_AGAIN}", file=sys.stderr)
         return FAILURE
     return SUCCESS
 
@@ -174,23 +232,34 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     planner = commands.add_parser("plan")
     planner.add_argument("--base", help="full commit OID (default: merge-base of origin/main and HEAD)")
-    planner.add_argument("--everything", action="store_true")
+    planner.add_argument("--fill-caches", action="store_true")
     commands.add_parser("event").add_argument("--out", type=Path, required=True)
+    commands.add_parser("unchanged").add_argument("--digest", required=True)
     commands.add_parser("gate").add_argument("--result", help="the result of `merge-gate` in this run")
     arguments = parser.parse_args(argv)
     if arguments.command == "plan":
-        parts, engine_tests = plan(arguments.base or None, arguments.everything)
-        print(f"parts={json.dumps(parts)}\nengine-tests={engine_tests}")
+        day = datetime.now(UTC).date().isoformat()
+        everything = arguments.fill_caches and lacks_a_cache(day, os.environ["GITHUB_REPOSITORY"])
+        parts, engine_tests = plan(arguments.base or None, everything)
+        parts = [{**row, "cache": cache_prefix(row["part"])} for row in parts]
+        print(f"parts={json.dumps(parts)}\nengine-tests={engine_tests}\nday={day}")
         return 0
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     repository = os.environ["GITHUB_REPOSITORY"]
-    if arguments.command == "event":
-        now = api(f"repos/{repository}/pulls/{event['pull_request']['number']}")[0]
-        live = live_event(event, now)
-        arguments.out.write_text(json.dumps(live))
-        print(f"base={live['pull_request']['base']['sha']}")
-    else:
-        print(f"gate={gate_state(event, arguments.result, repository)}")
+    try:
+        if "pull_request" in event:
+            live = live_event(event, api(f"repos/{repository}/pulls/{event['pull_request']['number']}")[0])
+            if arguments.command == "unchanged" and digest(live) != arguments.digest:
+                raise HostedGateError("the title, body or base changed while it was judged; the run of that edit decides")
+            base = merged_base(live)
+        if arguments.command == "gate":
+            print(f"gate={gate_state(event, arguments.result, repository)}")
+        elif arguments.command == "event":
+            arguments.out.write_text(json.dumps(live))
+            print(f"base={base}\ndigest={digest(live)}")
+    except RuntimeError as error:
+        print(f"hosted_gate: {error}", file=sys.stderr)
+        return 1
     return 0
 
 
