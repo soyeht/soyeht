@@ -5,6 +5,7 @@ use crate::{
     io::Output,
     pipe_guard::{self, Guard},
     pty::{self, MAX_DIMENSION, Resizer},
+    session::Session,
     wire::{ProcessKind, Spawn},
 };
 use soyeht_protocol::handshake::PANE_BINDING_ENV;
@@ -24,7 +25,13 @@ pub struct Spawned {
     pub guard: Option<Guard>,
 }
 
-pub fn spawn(config: &Spawn, directory: &Path, instance_id: &str) -> Result<Spawned> {
+/// Starts the process `config` asks for. A terminal is given the variables of `session` too.
+pub(crate) fn spawn(
+    config: &Spawn,
+    directory: &Path,
+    instance_id: &str,
+    session: &Session,
+) -> Result<Spawned> {
     if config.argv.is_empty()
         || config.cols == 0
         || config.rows == 0
@@ -36,13 +43,16 @@ pub fn spawn(config: &Spawn, directory: &Path, instance_id: &str) -> Result<Spaw
     if matches!(config.kind, ProcessKind::PipesAcp | ProcessKind::PipesLsp) {
         return pipe_guard::spawn(config, directory, instance_id);
     }
-    let session = pty::spawn(command(config)?, config.rows, config.cols)?;
+    let mut command = command(config)?;
+    // No name the engine may set is one of these, so nothing it asked for is replaced.
+    command.envs(session.variables());
+    let terminal = pty::spawn(command, config.rows, config.cols)?;
     Ok(Spawned {
-        pid: session.child.id(),
-        child: session.child,
-        input: session.input,
-        output: session.output,
-        resizer: Some(session.resizer),
+        pid: terminal.child.id(),
+        child: terminal.child,
+        input: terminal.input,
+        output: terminal.output,
+        resizer: Some(terminal.resizer),
         guard: None,
     })
 }
@@ -54,7 +64,20 @@ fn inherited() -> impl Iterator<Item = &'static str> {
         "HOME", "USER", "LOGNAME", "PATH", "LANG", "LC_ALL", "TMPDIR", "SHELL", "ZDOTDIR",
     ]
     .into_iter()
+    .chain(USER_FOLDERS.iter().copied())
 }
+
+/// Where the person keeps their settings and data when it is not the default place under `HOME`
+/// (the XDG base directories): a program that is not told looks at an empty folder.
+#[cfg(all(unix, not(target_os = "macos")))]
+const USER_FOLDERS: &[&str] = &[
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_STATE_HOME",
+    "XDG_CACHE_HOME",
+];
+#[cfg(target_os = "macos")]
+const USER_FOLDERS: &[&str] = &[];
 
 /// The variables a Windows program needs to start at all: where the system and the user's
 /// folders are.

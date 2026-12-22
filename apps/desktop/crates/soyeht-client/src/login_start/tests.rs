@@ -65,6 +65,7 @@ fn what_the_command_line_prints_is_what_the_window_reads() {
             running: false,
             current: None,
         }],
+        warning: Some("the command worked; nobody says whether it runs".into()),
     })
     .unwrap();
     assert_eq!(registration(&printed), Ok(Registration::Full));
