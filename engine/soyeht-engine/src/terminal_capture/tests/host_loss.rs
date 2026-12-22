@@ -1,17 +1,20 @@
 //! The frames a host alone makes the capture lose: its two queues replayed with nothing but the
-//! waits the host imposed on a run. A capture thread that is slow by itself is not in the replay,
-//! so what it loses stays above the prediction.
+//! waits the host imposed on a run and the processor time of the projection, which has a budget of
+//! its own. A capture thread that sleeps or waits for a lock is not in the replay, so what it loses
+//! stays above the prediction.
 
 use super::*;
 use crate::pane_observations::{OBSERVATION_QUEUE_CAPACITY, OBSERVATION_WRITE_BATCH};
 
-/// The replay counts none of the product's own time, so a real queue fills a little before the
-/// replayed one: the replay takes a queue as full one batch early.
+/// The replay counts almost none of the product's own time, so a real queue fills a little before
+/// the replayed one: the replay takes a queue as full one batch early.
 const RAW_QUEUE: usize = PROJECTION_QUEUE_CAPACITY - OBSERVATION_WRITE_BATCH;
 const ROW_QUEUE: usize = OBSERVATION_QUEUE_CAPACITY - OBSERVATION_WRITE_BATCH;
 
-/// The waits of one run, in order: when each frame was submitted, how long the projection waited
-/// before each frame it took, and the writer in each batch it took.
+/// The delays of one run, in order: when each frame was submitted, how long each frame kept the
+/// projection (its wait and its processor time: a submitting thread that woke up late sends a burst,
+/// and the raw queue fills while the projection works through it), and how long the writer waited
+/// in each batch.
 #[derive(Default)]
 pub(super) struct HostWaits {
     pub(super) submitted: Vec<Duration>,

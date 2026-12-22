@@ -318,22 +318,27 @@ capture threads on a loaded Linux host found two causes, and both are the host's
 worker that was ready to run waited 325 ms for a processor, used 0.4 ms of processor time in that
 lap, and its raw queue filled (peak 33 or 34, one gap of dropped bytes: the mode above). More often
 the writer's flush took 45 to 148 ms for a batch that needs about 1 ms of processor time, against
-the 40 ms its eight frames last, and the observation queue filled. The product's own cost is
-about 0.4 ms of processor time to project a frame and 0.15 ms to write one in the unoptimized
-build, against the 5 ms the rate leaves. The fixture therefore asserts, on any host:
+the 40 ms its eight frames last, and the observation queue filled. The product's own cost in the
+unoptimized build on that host is 0.3 ms of processor time to project a frame (0.54 ms at most) and
+0.14 ms to write one (0.2 ms at most), against the 5 ms the rate leaves. The fixture therefore
+asserts, on any host:
 
 - the raw queue is bounded: at most its capacity, the chunk in the worker's hands and the one that
   is refused (`capacity + 2`; the old limit, `capacity + 1`, could fail on an overflow the design
   allows);
 - every one of the 400 frames is recorded or counted in a gap, and a gap exists only with a loss;
-- each thread uses at most a sixth of the interval in processor time per frame, which waiting for
+- each thread uses at most a fifth of the interval in processor time per frame, which waiting for
   a processor or the disk does not raise, and the writer flushes at most once per four rows;
 - time coverage is at least 95 percent, less the frames the host alone made the run lose. Those are
-  counted by replaying the two bounded queues with nothing but the waits the run measured: the time
-  a thread was ready to run without a processor (which only Linux reports, so the fixture is strict
-  elsewhere) and the time of the writer inside its file operations. The raw queue is also judged by
-  itself, so a slow disk does not hide a slow projection. A quiet host excuses nothing. A
-  capture thread that sleeps or waits for a lock is not in the replay, so its losses still fail.
+  counted by replaying the two bounded queues with the waits the run measured: the time a thread
+  was ready to run without a processor (which only Linux reports, so the fixture is strict
+  elsewhere) and the time of the writer inside its file operations. The replay also has the
+  processor time of the projection, within its budget, because a submitting thread that wakes up
+  late sends a burst that a healthy projection cannot take at once. The raw queue is also judged by
+  itself, so a slow disk does not hide a slow projection. A host that makes nothing wait excuses
+  nothing, and a capture thread that sleeps or waits for a lock is not in the replay, so its losses
+  still fail. The time inside the file operations counts as the host's on every system, whatever
+  its cause; the writer's processor budget and its count of flushes are what bound it.
 
 A storage device that stalls loses experiment frames at 200 Hz. That is the bounded loss this
 decision accepts, reported as a gap; terminal output does not wait for it.

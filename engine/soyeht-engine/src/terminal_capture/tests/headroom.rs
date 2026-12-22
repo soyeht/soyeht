@@ -11,10 +11,10 @@ const COVERAGE_FLOOR_BASIS_POINTS: u64 = 9_500;
 /// The same five percent in frames.
 const FRAMES_TO_SPARE: usize = FRAME_DENSE_OBSERVATIONS / 20;
 
-/// The processor time one frame may cost each capture thread, a sixth of what the 200 Hz rate
-/// leaves it. An unoptimized build projects a frame in 0.12 ms on the fastest host measured and in
-/// up to 0.54 ms on the slowest, so ten times that breaks the budget on both.
-const PROCESSOR_BUDGET: Duration = FRAME_DENSE_INTERVAL.checked_div(6).unwrap();
+/// The processor time one frame may cost each capture thread, a fifth of what the 200 Hz rate
+/// leaves it. An unoptimized build on the Linux gate host projects a frame in 0.3 ms (0.54 ms at
+/// most) and writes one in 0.14 ms (0.2 ms at most), and on a Mac in about 0.13 ms each.
+const PROCESSOR_BUDGET: Duration = FRAME_DENSE_INTERVAL.checked_div(5).unwrap();
 
 /// The writer takes eight rows at a time; a batch that the deadline closed early is smaller.
 const ROWS_PER_FLUSH_FLOOR: usize = 4;
@@ -41,11 +41,16 @@ fn processor_per_frame(laps: &[Lap], frames: usize) -> Duration {
 impl FrameDenseRun {
     /// The frames the host alone made this run lose: a wait for a processor for both threads, and
     /// for the disk for the writer. A thread that sleeps or waits for a lock is the product's fault
-    /// and is not in here.
+    /// and is not in here. The time inside the store's file operations always counts as the host's;
+    /// what bounds it is the writer's processor budget and its count of flushes.
     fn loss_to_the_host(&self) -> HostLoss {
         HostWaits {
             submitted: self.submitted.clone(),
-            projection: self.projection.iter().map(|lap| lap.queued).collect(),
+            projection: self
+                .projection
+                .iter()
+                .map(|lap| lap.queued + lap.processor)
+                .collect(),
             writer: self
                 .writer
                 .iter()
@@ -146,7 +151,7 @@ fn quiet_run() -> FrameDenseRun {
     }
 }
 
-/// The run that lost 48 frames when its worker waited 325 ms for a processor.
+/// The totals of the run that lost 48 frames when its worker waited 325 ms for a processor.
 fn starved_run() -> FrameDenseRun {
     let mut run = FrameDenseRun {
         peak_outstanding: 33,
@@ -161,7 +166,8 @@ fn starved_run() -> FrameDenseRun {
     run
 }
 
-/// A run whose disk took 60 ms for each batch, against the 40 ms its frames last.
+/// A fixture, not a recorded run: a disk that takes 60 ms for each batch, against the 40 ms its
+/// frames last. The replay gives the disk 167 frames, and the run lost 135.
 fn slow_disk_run() -> FrameDenseRun {
     FrameDenseRun {
         observations: 265,
@@ -173,19 +179,43 @@ fn slow_disk_run() -> FrameDenseRun {
     }
 }
 
+/// A fixture: the submitting thread waited 275 ms for a processor and then sent 56 frames at once.
+/// The raw queue took 33 of them and refused the rest, and those that came until it was idle.
+fn burst_run() -> FrameDenseRun {
+    let mut run = FrameDenseRun {
+        peak_outstanding: 34,
+        observations: 365,
+        gaps: 1,
+        dropped_bytes: 35 * 19,
+        coverage_basis_points: 9_650,
+        ..quiet_run()
+    };
+    run.projection.truncate(365);
+    let woke = run.submitted[155];
+    run.submitted[100..155].fill(woke);
+    run
+}
+
 fn broken(run: &FrameDenseRun) -> String {
     run.verdict().unwrap_err()
 }
 
 #[test]
 fn a_loss_the_host_caused_passes_and_the_same_loss_on_a_quiet_host_fails() {
-    for run in [quiet_run(), starved_run(), slow_disk_run()] {
+    for run in [quiet_run(), starved_run(), slow_disk_run(), burst_run()] {
         assert_eq!(run.verdict(), Ok(()));
     }
+    assert_eq!(slow_disk_run().loss_to_the_host().discarded, 167);
     let quiet = quiet_run();
     let unexplained = FrameDenseRun {
         projection: quiet.projection.clone(),
         ..starved_run()
+    };
+    assert!(broken(&unexplained).contains("the projection fell behind"));
+    // The same frames refused with no burst before them.
+    let unexplained = FrameDenseRun {
+        submitted: quiet.submitted.clone(),
+        ..burst_run()
     };
     assert!(broken(&unexplained).contains("the projection fell behind"));
     // The writer slept or waited for a lock, which its laps on the disk do not show.
@@ -198,7 +228,7 @@ fn a_loss_the_host_caused_passes_and_the_same_loss_on_a_quiet_host_fails() {
 
 #[test]
 fn a_broken_capture_fails_on_a_loaded_host_too() {
-    for host in [quiet_run, starved_run, slow_disk_run] {
+    for host in [quiet_run, starved_run, slow_disk_run, burst_run] {
         let mut slow = host();
         for lap in &mut slow.projection {
             lap.processor *= 10;

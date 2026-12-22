@@ -270,9 +270,11 @@ mod tests {
     }
 
     #[test]
-    fn the_wait_for_a_processor_is_known_on_linux_and_never_shrinks() {
+    fn the_wait_for_a_processor_is_known_where_the_kernel_counts_it_and_never_shrinks() {
         let before = run_queue_delay();
-        assert_eq!(before.is_some(), cfg!(target_os = "linux"));
+        // A Linux kernel built without the count, or a sandbox that hides it, has no such file.
+        let counted = Path::new("/proc/thread-self/schedstat").exists();
+        assert_eq!(before.is_some(), counted);
         thread::yield_now();
         assert!(run_queue_delay() >= before);
     }
