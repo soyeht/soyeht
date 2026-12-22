@@ -3,6 +3,13 @@ name: check-all
 # before a merge. The full tier needs the VM1 editor measurement and the owner's hosts and
 # runs after the merge (scripts/main_watch.py). Add gate steps to scripts/check_all.sh,
 # never here (scripts/test_gate_list.py enforces it).
+#
+# A push runs the build and the tests (`merge-gate`), which read no text of the pull request.
+# `check-all` is the verdict: `merge-gate` and the steps that read the text passed, on the text
+# read after the gate ended. An edit of the title, the body or the base runs only the cheap jobs,
+# in a concurrency group of its own, so that it never cancels a gate; it takes the state of
+# `merge-gate` from the checks of the head commit. The newest `check-all` of a head decides
+# (ADR 0092, amendment of 2026-12-22).
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited]
@@ -11,10 +18,16 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: check-all-${{ github.ref }}
+  group: check-all-${{ github.ref }}${{ github.event.action == 'edited' && '-text' || '' }}
   cancel-in-progress: true
+env:
+  # The merge of the head with the base the pull request has now, or the pushed commit.
+  MERGE_REF: ${{ github.event.pull_request && format('refs/pull/{0}/merge', github.event.pull_request.number) || github.sha }}
 jobs:
-  check-all:
+  merge-gate:
+    # A later run reads from the name which base this gate compared with (scripts/hosted_gate.py).
+    name: merge-gate${{ github.event.pull_request && format(' (base {0})', github.event.pull_request.base.sha) || '' }}
+    if: github.event.action != 'edited'
     runs-on: macos-26
     timeout-minutes: 120
     env:
@@ -37,11 +50,57 @@ jobs:
           cargo install cargo-machete --version 0.9.2 --locked
       - name: Merge gate
         env:
-          FORBIDDEN_TERMS: ${{ secrets.FORBIDDEN_TERMS }}
           BASE_OID: ${{ github.event.pull_request.base.sha }}
         run: |
           if [ -n "$BASE_OID" ]; then
-            bash scripts/check_all.sh --tier fast --base "$BASE_OID" --event-file "$GITHUB_EVENT_PATH"
+            bash scripts/check_all.sh --tier fast --pr-text skip --base "$BASE_OID"
           else
-            bash scripts/check_all.sh --tier fast
+            bash scripts/check_all.sh --tier fast --pr-text skip
           fi
+  # The text at once: a missing line is red in minutes, not after the gate.
+  pr-text:
+    if: github.event.pull_request.state != 'closed'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      gate: ${{ steps.text.outputs.gate }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.MERGE_REF }}
+          fetch-depth: 0
+      - id: text
+        uses: ./.github/actions/pr-text
+        with:
+          vocabulary: ${{ secrets.FORBIDDEN_TERMS }}
+          gate: ${{ github.event.action == 'edited' && 'lookup' || '' }}
+  check-all:
+    # While the gate of this head still runs, an edit cannot give the verdict: its job has another
+    # name, and the run of the gate reads the new text when it ends.
+    name: check-all${{ needs.pr-text.outputs.gate == 'waiting' && ' (waiting for merge-gate)' || '' }}
+    needs: [merge-gate, pr-text]
+    if: always() && github.event.pull_request.state != 'closed'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - if: github.event.action != 'edited' && !cancelled()
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.MERGE_REF }}
+          fetch-depth: 0
+      - id: text
+        if: github.event.action != 'edited' && !cancelled()
+        uses: ./.github/actions/pr-text
+        with:
+          vocabulary: ${{ secrets.FORBIDDEN_TERMS }}
+          gate: ${{ needs.merge-gate.result }}
+      - name: Verdict
+        if: always()
+        env:
+          EDITED: ${{ github.event.action == 'edited' }}
+          GATE: ${{ github.event.action == 'edited' && needs.pr-text.outputs.gate || steps.text.outputs.gate }}
+          TEXT: ${{ github.event.action == 'edited' && needs.pr-text.result || steps.text.outcome }}
+        run: |
+          echo "merge gate: ${GATE:-unknown}; pull request text: ${TEXT:-unknown}"
+          [ "$TEXT" = success ] || exit 1
+          [ "$GATE" = success ] || { [ "$EDITED" = true ] && [ "$GATE" = waiting ]; }

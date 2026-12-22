@@ -1,0 +1,54 @@
+name: pr-text
+description: >-
+  Judge the text the pull request has now: the steps of `check_all.sh --pr-text only`, and with
+  `gate` the state of the build and tests of the same head.
+inputs:
+  vocabulary:
+    description: The restricted vocabulary.
+    required: true
+  gate:
+    description: >-
+      The result of `merge-gate` in this run, `lookup` to ask for the newest one of the head commit
+      (an edit starts no gate), or nothing to leave the gate out.
+    default: ""
+outputs:
+  gate:
+    description: success, failure or waiting; empty when it could not be established.
+    value: ${{ steps.gate.outputs.gate }}
+runs:
+  using: composite
+  steps:
+    - name: Install uv
+      shell: bash
+      run: pipx install uv==0.14.0
+    - id: gate
+      name: State of the merge gate
+      if: inputs.gate != ''
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GATE: ${{ inputs.gate }}
+      run: |
+        if [ "$GATE" = lookup ]; then
+          uv run python scripts/hosted_gate.py gate | tee -a "$GITHUB_OUTPUT"
+        else
+          uv run python scripts/hosted_gate.py gate --result "$GATE" | tee -a "$GITHUB_OUTPUT"
+        fi
+    - id: event
+      name: The text the pull request has now
+      if: github.event_name == 'pull_request'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: uv run python scripts/hosted_gate.py event --out "$RUNNER_TEMP/event.json" >> "$GITHUB_OUTPUT"
+    - name: The steps that read it
+      shell: bash
+      env:
+        FORBIDDEN_TERMS: ${{ inputs.vocabulary }}
+        BASE_OID: ${{ steps.event.outputs.base }}
+      run: |
+        if [ -n "$BASE_OID" ]; then
+          bash scripts/check_all.sh --tier fast --pr-text only --base "$BASE_OID" --event-file "$RUNNER_TEMP/event.json"
+        else
+          bash scripts/check_all.sh --tier fast --pr-text only
+        fi

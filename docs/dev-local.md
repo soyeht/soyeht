@@ -17,6 +17,14 @@ to the gate scripts or the workflow runs the full tier (`gate_plan.py`), which t
 runner cannot finish (the editor measurement on VM1, the app builds), so it stays a local
 and post-merge run.
 
+The hosted check has three jobs: `merge-gate` builds and tests a pushed head (`--pr-text skip`), `pr-text`
+runs the steps that read the title and body (`--pr-text only`), and `check-all` is the verdict on both. An
+edit of the title, body or base runs only the cheap ones and never restarts or cancels `merge-gate`, so a
+missing `Verification change:` or `Test growth allowance:` line is fixed by editing the body: no commit and no
+rerun. The newest `check-all` of the head commit decides; an earlier green one stays listed beside a later
+red one. `check-all (waiting for merge-gate)` means that the text passed and the gate still runs (ADR 0092,
+amendment of 2026-12-22).
+
 The editor performance proof is collected separately on VM1, from the same
 checkout as the PR. Set `SOYEHT_EDITOR_METER_VM=1` and a locally configured
 `SOYEHT_DEVELOPMENT_TEAM` in the VM (never commit either value), then run

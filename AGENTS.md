@@ -523,7 +523,7 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   this Mac; about one to two minutes), so an engine change that
   breaks the Swift client's integration test fails before the merge, not after it. The unit tests
   of the gate scripts (`post_merge*`, `main_watch*`, `check_quality`, `gate_list`,
-  `gate_timings`) are the `gate_scripts` area: a change under
+  `gate_timings`, `hosted_gate`) are the `gate_scripts` area: a change under
   `scripts/`, `contracts/*.py` or `.githooks/` selects it. The fast tier leaves out the engine
   integration tests (`tests/` directories), the rest of the Swift tests and the dictation tests,
   the Mac and iOS app builds, the editor measurement on the VM and the ignored timing tests: they
@@ -533,6 +533,10 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   (`scripts/test_*.py`) does not. A file that another directory reads (an `include_str!`, a
   font) goes in `CROSS_READS` of `gate_plan.py`; a test fails when a read is missing. A CI
   workflow calls the script and never lists steps of its own (`test_gate_list.py`).
+  The hosted check runs the tier in two halves: `--pr-text skip` in the job `merge-gate`, once per push, and
+  `--pr-text only` (the three `pr_text_steps`, the only ones that get the `--event-file`) again on every edit of
+  the title, body or base, in minutes and without cancelling the gate. The newest `check-all` of the head
+  commit is the verdict (ADR 0092, amendment of 2026-12-22).
   `check_all.sh --list --tier fast` shows the steps without running them. Moving a step from
   `both` to `full`, or out of the `always` area, is a weakening the verification ratchet
   watches by step id and needs `Verification change: removes step <id> because <reason>` in the PR body.

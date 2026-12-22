@@ -21,6 +21,7 @@ import post_merge_hosts
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
+ACTIONS = ROOT / ".github/actions"
 GATE_CALL = re.compile(r"\bbash\s+scripts/check_all\.sh\b")
 # Commands that are gate steps; a workflow running one keeps a second list.
 OWN_STEPS = re.compile(
@@ -40,6 +41,10 @@ MONITORS = {
     "update-manifest-expiry.yml":
         "uv run python scripts/release_manifest.py check-expiry --allow-unpublished",
 }
+# What the hosted check runs beside the gate and is no step of it: the state of the build job and the
+# text the pull request has now (scripts/hosted_gate.py). Only the action of that name may call it.
+HOSTED_HELPER = re.compile(r"\buv run python scripts/hosted_gate\.py (?:event|gate)\b")
+HOSTED_HELPER_FILE = "pr-text/action.yml"
 MONITOR_TRIGGERS = {"schedule", "workflow_dispatch"}
 ON_KEY = re.compile(r"""^(?:on|"on"|'on')\s*:(?P<inline>.*)$""")
 NAME = re.compile(r"[A-Za-z_][A-Za-z_-]*")
@@ -72,6 +77,8 @@ def gate_list_problems(name: str, text: str) -> list[str]:
     commands = "\n".join(
         line for line in text.splitlines() if not line.lstrip().startswith("#")
     )
+    if name == HOSTED_HELPER_FILE:
+        commands = HOSTED_HELPER.sub("", commands)
     if name in MONITORS:
         problems = [
             f"{name}: runs its own gate step `{found.group()}`; add it to scripts/check_all.sh"
@@ -119,7 +126,7 @@ GATE_SCRIPT_UNITS = (
     "post-merge:unit", "post-merge-editor:unit", "post-merge-flakes:unit", "post-merge-remote:unit",
     "post-merge-halves:unit", "post-merge-load:unit", "post-merge-waiver:unit", "post-merge-prerequisites:unit",
     "post-merge-control:unit", "e2e-real-harnesses:unit", "main-watch:unit", "quality:unit",
-    "gate-list:unit", "gate-timings:unit", "e2e-swift-client:unit",
+    "gate-list:unit", "gate-timings:unit", "hosted-gate:unit", "e2e-swift-client:unit",
 )
 # One sample change per kind: files that `gate_plan.py` maps to areas.
 DESKTOP_ONLY = ["apps/desktop/crates/soyeht-client/src/lib.rs"]
@@ -132,12 +139,12 @@ ANDROID_CORE_STEPS = ("android-core:fmt", "android-core:clippy", "android-core:t
 ANDROID_APP_STEPS = ("android-app:build", "android-app:test")
 
 
-def listed_steps(tier: str, files: list[str]) -> list[str]:
+def listed_steps(tier: str, files: list[str], *arguments: str) -> list[str]:
     """The ids `check_all.sh --list` prints for a change of `files`, in the order they run."""
     changed = Path(tempfile.mkdtemp()) / "changed.txt"
     changed.write_text("\n".join(files) + "\n")
     result = subprocess.run(
-        ["bash", "scripts/check_all.sh", "--list", "--tier", tier],
+        ["bash", "scripts/check_all.sh", "--list", "--tier", tier, *arguments],
         cwd=ROOT, capture_output=True, text=True,
         env={**os.environ, "SOYEHT_GATE_FILES_FROM": str(changed)},
     )
@@ -553,6 +560,15 @@ class VocabularySkipTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("SOYEHT_SKIP_FORBIDDEN_TERMS", result.stderr)
 
+    def test_a_run_that_leaves_the_scan_out_needs_no_vocabulary_and_says_what_it_left_out(self):
+        result, timings = self.run_script("--only", "gate-timings:unit", "--pr-text", "skip")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("without the steps that read the pull request text: forbidden-terms:scan", result.stdout)
+        self.assertIn("pr-text-skipped", timings.read_text())
+        result, _ = self.run_script("--pr-text", "only")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("SOYEHT_SKIP_FORBIDDEN_TERMS", result.stderr)
+
     def test_a_skipped_run_passes_but_says_and_records_that_it_is_not_merge_grade(self):
         result, timings = self.run_script("--only", "gate-timings:unit", SOYEHT_SKIP_FORBIDDEN_TERMS="1")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -730,6 +746,10 @@ class GateListTests(unittest.TestCase):
             for path in sorted(WORKFLOWS.glob("*.y*ml"))
             for problem in gate_list_problems(path.name, path.read_text())
         ]
+        actions = sorted(ACTIONS.rglob("*.y*ml"))
+        self.assertTrue(actions)
+        for path in actions:
+            problems += gate_list_problems(path.relative_to(ACTIONS).as_posix(), path.read_text())
         self.assertEqual(problems, [])
 
     def test_a_workflow_with_its_own_steps_is_rejected(self):
@@ -761,6 +781,12 @@ class GateListTests(unittest.TestCase):
         self.assertIn("does not run", "\n".join(gate_list_problems(name, "on:\n  schedule:\n")))
         # The same call in a workflow that is not a named monitor is a gate step.
         self.assertEqual(len(gate_list_problems("other.yml", monitor)), 2)
+
+    def test_the_hosted_helper_is_called_only_from_its_action(self):
+        call = "  - run: uv run python scripts/hosted_gate.py gate\n  - run: bash scripts/check_all.sh --pr-text only\n"
+        self.assertEqual(gate_list_problems(HOSTED_HELPER_FILE, call), [])
+        self.assertEqual(len(gate_list_problems("check-all.yml", call)), 1)
+        self.assertEqual(len(gate_list_problems(HOSTED_HELPER_FILE, call + "  - run: cargo test\n")), 1)
 
     def test_tool_setup_is_not_a_gate_step(self):
         setup = (
