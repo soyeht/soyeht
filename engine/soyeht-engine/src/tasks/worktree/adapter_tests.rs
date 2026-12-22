@@ -42,19 +42,41 @@ impl TestDirectory {
 #[cfg(unix)]
 impl Drop for TestDirectory {
     fn drop(&mut self) {
+        // ignored: a temporary folder left behind fails nothing.
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+/// A folder for a fake `wt`, with where the program goes and the worktree it answers with.
+#[cfg(unix)]
+fn wt_folder() -> (TestDirectory, PathBuf, PathBuf) {
+    let directory = TestDirectory::new();
+    let executable = directory.path().join("fake-wt");
+    let worktree = directory.path().join("tree");
+    fs::create_dir(&worktree).unwrap();
+    (directory, executable, worktree)
+}
+
+#[cfg(unix)]
+fn fake_program(path: &Path, script: &str) {
+    fs::write(path, script).unwrap();
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    fs::set_permissions(path, mode).unwrap();
+}
+
+/// The adapter over a fake `wt` that runs `script`.
+#[cfg(unix)]
+fn fake_adapter(executable: &Path, script: &str) -> CommandWorktree {
+    fake_program(executable, script);
+    CommandWorktree::using(executable.to_string_lossy().into())
 }
 
 #[cfg(unix)]
 #[test]
 fn command_adapter_uses_machine_output_and_never_deletes_the_branch() {
-    let directory = TestDirectory::new();
-    let executable = directory.path().join("fake-wt");
-    let worktree = directory.path().join("task-tree");
+    let (directory, executable, worktree) = wt_folder();
     let calls = directory.path().join("calls");
     let state = directory.path().join("created");
-    fs::create_dir(&worktree).unwrap();
     let script = format!(
         "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\ncase \" $* \" in\n  *\" list \"*) if [ -e '{}' ]; then printf '%s' '{{\"schema\":2,\"items\":[{{\"branch\":\"task/ws-9\",\"head\":{{\"sha\":\"abc\"}},\"worktree\":{{\"path\":\"{}\",\"changes\":{{\"staged\":false,\"modified\":false,\"untracked\":false,\"renamed\":false,\"deleted\":false}}}},\"default_branch\":{{\"integration\":{{\"reason\":\"ancestor\"}}}}}}]}}'; else printf '%s' '{{\"schema\":2,\"items\":[]}}'; fi ;;\n  *\" switch \"*) touch '{}'; printf '%s' '{{\"action\":\"created\",\"branch\":\"task/ws-9\",\"path\":\"{}\"}}' ;;\n  *\" remove \"*) printf '%s' '{{\"kind\":\"worktree\",\"branch\":\"task/ws-9\",\"path\":\"{}\",\"branch_outcome\":\"not_attempted\"}}' ;;\nesac\n",
         calls.display(),
@@ -64,11 +86,7 @@ fn command_adapter_uses_machine_output_and_never_deletes_the_branch() {
         worktree.display(),
         worktree.display(),
     );
-    fs::write(&executable, script).unwrap();
-    let mut permissions = fs::metadata(&executable).unwrap().permissions();
-    std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
-    fs::set_permissions(&executable, permissions).unwrap();
-    let mut adapter = CommandWorktree::using(executable.to_string_lossy().into());
+    let mut adapter = fake_adapter(&executable, &script);
     let prepared = adapter.prepare(directory.path(), "task/ws-9").unwrap();
     assert_eq!(prepared.path, worktree.to_string_lossy());
     assert!(
@@ -91,10 +109,7 @@ fn command_adapter_uses_machine_output_and_never_deletes_the_branch() {
 fn wt_is_found_on_the_launch_path_when_the_process_path_lacks_it() {
     let folder = TestDirectory::new();
     let wt = folder.path().join("wt");
-    fs::write(&wt, "#!/bin/sh\necho '{\"schema\":2,\"items\":[]}'\n").unwrap();
-    let mut permissions = fs::metadata(&wt).unwrap().permissions();
-    std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
-    fs::set_permissions(&wt, permissions).unwrap();
+    fake_program(&wt, "#!/bin/sh\necho '{\"schema\":2,\"items\":[]}'\n");
     let process_path = std::env::var_os("PATH").unwrap_or_default();
     assert!(
         !std::env::split_paths(&process_path).any(|entry| entry == folder.path()),
@@ -133,21 +148,14 @@ fn wt_is_found_on_the_launch_path_when_the_process_path_lacks_it() {
 #[cfg(unix)]
 #[test]
 fn only_a_received_branch_is_checked_out_without_downloading_large_files() {
-    let directory = TestDirectory::new();
-    let executable = directory.path().join("fake-wt");
-    let worktree = directory.path().join("tree");
+    let (directory, executable, worktree) = wt_folder();
     let seen = directory.path().join("seen");
-    fs::create_dir(&worktree).unwrap();
     let script = format!(
         "#!/bin/sh\ncase \" $* \" in\n  *\" switch \"*) printf '%s\\n' \"${{GIT_LFS_SKIP_SMUDGE-unset}}\" >> '{}'; printf '%s' '{{\"branch\":\"moved\",\"path\":\"{}\"}}' ;;\n  *) printf '%s' '{{\"schema\":2,\"items\":[]}}' ;;\nesac\n",
         seen.display(),
         worktree.display(),
     );
-    fs::write(&executable, script).unwrap();
-    let mut permissions = fs::metadata(&executable).unwrap().permissions();
-    std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
-    fs::set_permissions(&executable, permissions).unwrap();
-    let mut adapter = CommandWorktree::using(executable.to_string_lossy().into());
+    let mut adapter = fake_adapter(&executable, &script);
     adapter.prepare_received(directory.path(), "moved").unwrap();
     adapter.prepare(directory.path(), "moved").unwrap();
     let inherited = std::env::var("GIT_LFS_SKIP_SMUDGE").unwrap_or_else(|_| "unset".into());
