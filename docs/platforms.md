@@ -47,6 +47,10 @@ does nothing silently.
 - Terminals run on a pseudo console (ConPTY). Every process the supervisor starts
   lives in a job object that ends with the supervisor, so no guardian process exists
   and closing a terminal also ends processes the person detached from its shell.
+- Typed and pasted text reaches a console program unchanged, accents and characters outside the BMP
+  included, as the UTF-8 the supervisor is given: no code page has to be set and no key record is made.
+  Measured on Windows 11 26H2 (build 26300); no older build was measured for this. A program that reads its
+  console as bytes, not as key records or wide characters, gets U+FFFD for a character outside the BMP.
 - Data folders get a protected ACL for the user and the system. Agent file access
   opens each folder and file as the link it may be and refuses links; it cannot be
   descriptor-relative, so a folder swapped for a link between two steps is the one

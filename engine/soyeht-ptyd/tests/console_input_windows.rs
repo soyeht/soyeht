@@ -19,9 +19,10 @@ use windows_sys::Win32::{
 mod support;
 use support::*;
 
-/// How the reading program reads, and where it writes what it got. Set only for that program.
-const READING: &str = "CONSOLE_READING";
-const RESULT: &str = "CONSOLE_RESULT";
+/// Files of the reading program's own folder: how it is to read (the supervisor passes only the
+/// environment it knows, so the way cannot be a variable), and what it got.
+const READING: &str = "reading.txt";
+const RESULT: &str = "read.txt";
 /// The last character of every text, which ends the read.
 const END: char = '~';
 const UTF8: u32 = 65001;
@@ -118,7 +119,7 @@ fn read_wide(input: HANDLE) -> String {
 /// The reading program. In an ordinary run of the tests it has nothing to read and does nothing.
 #[test]
 fn reads_the_console() {
-    let (Ok(reading), Some(result)) = (std::env::var(READING), std::env::var_os(RESULT)) else {
+    let Ok(reading) = fs::read_to_string(READING) else {
         return;
     };
     // SAFETY: asks for a handle of this process.
@@ -139,11 +140,11 @@ fn reads_the_console() {
     println!("READY");
     let read = match reading.as_str() {
         "records" | "terminal-records" => read_records(input).into_bytes(),
-        "utf8-bytes" | "bytes" => read_bytes(input),
+        "utf8-bytes" => read_bytes(input),
         "wide" => read_wide(input).into_bytes(),
         other => panic!("unknown reading {other}"),
     };
-    let result = Path::new(&result);
+    let result = Path::new(RESULT);
     fs::write(result.with_extension("part"), read).unwrap();
     fs::rename(result.with_extension("part"), result).unwrap();
 }
@@ -152,7 +153,8 @@ fn reads_the_console() {
 /// input each.
 fn reads(reading: &str, writes: &[&[u8]]) -> Vec<u8> {
     let (daemon, mut client) = Daemon::start();
-    let result = daemon.directory.join("read.txt");
+    fs::write(daemon.directory.join(READING), reading).unwrap();
+    let result = daemon.directory.join(RESULT);
     let mut config = daemon.shell();
     config.argv = vec![
         std::env::current_exe().unwrap().to_string_lossy().into(),
@@ -160,11 +162,6 @@ fn reads(reading: &str, writes: &[&[u8]]) -> Vec<u8> {
         "reads_the_console".into(),
         "--nocapture".into(),
     ];
-    config.env = std::env::vars().collect();
-    config.env.insert(READING.into(), reading.into());
-    config
-        .env
-        .insert(RESULT.into(), result.to_string_lossy().into());
     let instance = spawn(&mut client, config);
     let mut offset = 0;
     let shown = wait_text(&mut client, &instance.instance_id, &mut offset, "READY");
@@ -183,20 +180,32 @@ fn reads(reading: &str, writes: &[&[u8]]) -> Vec<u8> {
     read
 }
 
+/// The ways that get every character. Bytes are not one of them: the console itself converts one
+/// UTF-16 unit at a time there, so each half of a surrogate pair becomes U+FFFD.
+const WHOLE: [&str; 3] = ["records", "terminal-records", "wide"];
+
+/// `text` without the character outside the BMP, for a program that reads bytes.
+fn in_the_bmp(text: &str) -> String {
+    text.replace('😀', "")
+}
+
+fn assert_reads(reading: &str, text: &str) {
+    let read = reads(reading, &[text.as_bytes()]);
+    assert_eq!(String::from_utf8_lossy(&read), text, "{reading}");
+}
+
 #[test]
 fn every_way_of_reading_the_console_gets_the_typed_text() {
-    for reading in ["records", "terminal-records", "utf8-bytes", "wide"] {
-        let read = reads(reading, &[TEXT.as_bytes()]);
-        assert_eq!(String::from_utf8_lossy(&read), TEXT, "{reading}");
+    for reading in WHOLE {
+        assert_reads(reading, TEXT);
     }
+    assert_reads("utf8-bytes", &in_the_bmp(TEXT));
 }
 
 #[test]
 fn a_framed_paste_keeps_its_markers_and_its_text() {
-    for reading in ["utf8-bytes", "wide"] {
-        let read = reads(reading, &[PASTE.as_bytes()]);
-        assert_eq!(String::from_utf8_lossy(&read), PASTE, "{reading}");
-    }
+    assert_reads("wide", PASTE);
+    assert_reads("utf8-bytes", &in_the_bmp(PASTE));
 }
 
 #[test]
@@ -205,7 +214,7 @@ fn a_character_split_between_two_inputs_arrives_whole() {
     // Inside `→`, whose three bytes start at 1, and inside the four bytes of the emoji.
     let emoji = TEXT.find('😀').unwrap();
     let writes = [&bytes[..2], &bytes[2..emoji + 1], &bytes[emoji + 1..]];
-    for reading in ["records", "utf8-bytes"] {
+    for reading in WHOLE {
         let read = reads(reading, &writes);
         assert_eq!(String::from_utf8_lossy(&read), TEXT, "{reading}");
     }
