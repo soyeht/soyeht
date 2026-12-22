@@ -27,6 +27,7 @@ extension EngineClient {
   @discardableResult func upsertPane(_ pane: Pane) -> Bool {
     guard !closedPaneIds.contains(pane.paneId) else { return false }
     paneStore.upsert(pane)
+    paneSizes.holderChanged(pane.paneId)
     return true
   }
 
@@ -68,6 +69,7 @@ extension EngineClient {
     closedPaneIds.insert(paneId)
     avatarPanes.close(paneId)
     renderedViews.forget(paneId)
+    paneSizes.forget(paneId)
     let closing = pane(paneId)
     let workspaceId = closing?.workspaceId
     paneStore.remove(paneId)

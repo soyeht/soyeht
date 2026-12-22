@@ -32,6 +32,8 @@ mod login_start;
 mod loop_panel;
 mod markdown;
 mod message_flow;
+mod move_cards;
+mod move_sheet;
 pub(crate) use markdown::Replies;
 mod avatar_face;
 mod avatar_settings;
@@ -55,6 +57,8 @@ mod prefs_voice_cloud;
 mod prefs_voice_runtime;
 mod prelude;
 mod presentation;
+mod race_keep;
+mod race_popover;
 mod rail;
 mod readiness;
 mod resize_handles;
@@ -173,6 +177,7 @@ impl Render for Workbench {
                     .then(|| self.preferences_overlay(palette, window.viewport_size(), cx)),
             )
             .children(self.trust_prompt_sheet(cx, palette))
+            .children(move_sheet::move_sheet(self, cx, palette))
             .children(pairing::pairing_sheet(self, cx, palette))
             .children(avatar_settings::sheet(self, palette, cx))
             .children(resize_handles::handles(window))
@@ -196,6 +201,7 @@ impl Workbench {
     ) -> Option<AnyElement> {
         self.workspace_close_question(cx)
             .or_else(|| self.problem_line(cx, palette))
+            .or_else(|| move_cards::unfinished_banner(palette, self, cx))
             .or_else(|| {
                 self.crash_notice_row(palette, cx)
                     .map(IntoElement::into_any_element)

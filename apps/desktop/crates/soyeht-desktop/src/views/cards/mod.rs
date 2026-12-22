@@ -4,6 +4,7 @@
 //! wording and the rules are the Mac's and come from `soyeht_client::cards`.
 
 mod elicitation;
+mod moved;
 mod queue;
 mod sign_in;
 mod transcript;
@@ -127,6 +128,9 @@ impl Workbench {
             return Vec::new();
         };
         let mut cards: Vec<AnyElement> = Vec::new();
+        cards.extend(
+            moved::move_cards(self, pane, palette).map(|card| lane(card).into_any_element()),
+        );
         if let Some(silent_since) = pane.agent.as_ref().and_then(|a| a.silent_since.as_deref()) {
             cards.push(lane(self.silence_card(pane, silent_since, palette, cx)).into_any_element());
         }
