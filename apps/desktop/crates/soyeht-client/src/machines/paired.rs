@@ -6,7 +6,7 @@ use crate::{
     Error,
     device::{Credential, PairingFailure},
 };
-use soyeht_protocol::ErrorKind;
+use soyeht_protocol::{ErrorKind, pairing_link::tailnet_address};
 use std::net::{IpAddr, SocketAddr, UdpSocket};
 
 /// The reason a connection that was made, or tried, ended with `error`.
@@ -43,21 +43,10 @@ pub(crate) fn dial_failed(credential: &Credential) -> Reason {
 /// This computer has no tailnet address when the engine is on the tailnet and the way to it does not
 /// start from one (`source`, none when the system has no way at all).
 fn reason_of_dial(engine: IpAddr, source: Option<IpAddr>) -> Reason {
-    if on_tailnet(engine) && !source.is_some_and(on_tailnet) {
+    if tailnet_address(engine) && !source.is_some_and(tailnet_address) {
         Reason::NoTailnet
     } else {
         Reason::Unreachable
-    }
-}
-
-/// Whether `address` is one Tailscale hands out: `100.64.0.0/10`, or `fd7a:115c:a1e0::/48`.
-fn on_tailnet(address: IpAddr) -> bool {
-    match address {
-        IpAddr::V4(address) => {
-            let [first, second, ..] = address.octets();
-            first == 100 && second & 0xC0 == 0x40
-        }
-        IpAddr::V6(address) => address.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0],
     }
 }
 

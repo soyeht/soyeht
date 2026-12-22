@@ -310,6 +310,28 @@ pub fn caption(palette: &Palette) -> Div {
         .text_color(rgb(palette.secondary))
 }
 
+/// The line that stands where a folder would be chosen, for a machine whose folders this window
+/// cannot choose.
+pub fn folder_refusal_line(palette: &Palette, words: &'static str) -> Div {
+    caption(palette)
+        .debug_selector(|| "folder-refusal".to_owned())
+        .child(words)
+}
+
+/// The row of a menu that chooses a folder, or in its place why none can be chosen.
+pub fn folder_row(
+    palette: &Palette,
+    refusal: Option<&'static str>,
+    row: impl FnOnce() -> AnyElement,
+) -> AnyElement {
+    match refusal {
+        Some(words) => folder_refusal_line(palette, words)
+            .px(px(space::X10))
+            .into_any_element(),
+        None => row(),
+    }
+}
+
 /// The column an empty place centres its content in, `gap` between its parts.
 fn stage(gap: f32) -> Div {
     column()
@@ -747,27 +769,7 @@ mod tests {
             "views/sheet.rs",
             "views/avatar_settings.rs",
         ];
-        fn sources(directory: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
-            for entry in std::fs::read_dir(directory).unwrap() {
-                let path = entry.unwrap().path();
-                if path.is_dir() {
-                    sources(&path, found);
-                } else if path.extension().is_some_and(|extension| extension == "rs") {
-                    found.push(path);
-                }
-            }
-        }
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let mut files = Vec::new();
-        sources(&root.join("views"), &mut files);
-        for file in files {
-            let name = file
-                .strip_prefix(&root)
-                .unwrap()
-                .to_string_lossy()
-                // The list names files with slashes, on every system.
-                .replace('\\', "/");
-            let text = std::fs::read_to_string(&file).unwrap();
+        for (name, text) in crate::test_sources::rust_sources("views") {
             let own = [
                 ".overflow_y_scroll()",
                 ".overflow_x_scroll()",
