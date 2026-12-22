@@ -12,6 +12,20 @@ fn ask(rig: &mut Rig, hook: &str, line: &str) {
     tell_ask(rig, hook, asked_line(GEMINI, "run_shell_command", line));
 }
 
+/// Tells the hook that the shell tool ran `line`.
+fn ran(rig: &mut Rig, hook: &str, line: &str) {
+    let call = json!({"harness": GEMINI, "event": "settled",
+        "tool": "run_shell_command", "summary": line});
+    tell_ask(rig, hook, call);
+}
+
+/// Ends the turn: the next question shown is answered again.
+fn answered_after_the_turn(rig: &mut Rig, hook: &str) {
+    tell_ask(rig, hook, settled(GEMINI));
+    let options = offered_once_shown(rig, hook, "touch ./probe-file");
+    assert_eq!(options, ["1", "\u{1b}"]);
+}
+
 /// What the phone is offered for `line` once it was asked, its dialog is on the screen and every
 /// wait is over.
 fn offered_once_shown(rig: &mut Rig, hook: &str, line: &str) -> Vec<String> {
@@ -72,9 +86,7 @@ fn two_questions_told_together_leave_no_answers_until_the_turn_ends() {
             ErrorKind::InvalidParams
         );
     }
-    tell_ask(&mut rig, &hook, settled(GEMINI));
-    let options = offered_once_shown(&mut rig, &hook, "touch ./probe-file");
-    assert_eq!(options, ["1", "\u{1b}"]);
+    answered_after_the_turn(&mut rig, &hook);
 }
 
 #[test]
@@ -97,9 +109,7 @@ fn a_question_told_after_input_ended_one_has_no_answers_until_that_call_ran() {
     // The hook of the second call of the reply arrives only now.
     assert!(offered_once_shown(&mut rig, &hook, "touch ./probe-file").is_empty());
     // The tool of the last question told ran: every dialog before it is over.
-    let ran = json!({"harness": GEMINI, "event": "settled",
-        "tool": "run_shell_command", "summary": "touch ./probe-file"});
-    tell_ask(&mut rig, &hook, ran);
+    ran(&mut rig, &hook, "touch ./probe-file");
     ask(&mut rig, &hook, "touch ./probe-file");
     wait_out(&mut rig);
     assert_eq!(offered(&mut rig), ["1", "\u{1b}"]);
@@ -110,13 +120,9 @@ fn the_end_of_the_last_call_told_is_not_enough_beside_one_not_shown_as_drawn() {
     let (mut rig, hook) = gemini();
     ask(&mut rig, &hook, "touch\t./probe-else");
     ask(&mut rig, &hook, "touch ./probe-file");
-    let ran = json!({"harness": GEMINI, "event": "settled",
-        "tool": "run_shell_command", "summary": "touch ./probe-file"});
-    tell_ask(&mut rig, &hook, ran);
+    ran(&mut rig, &hook, "touch ./probe-file");
     assert!(offered_once_shown(&mut rig, &hook, "touch ./probe-file").is_empty());
-    tell_ask(&mut rig, &hook, settled(GEMINI));
-    let options = offered_once_shown(&mut rig, &hook, "touch ./probe-file");
-    assert_eq!(options, ["1", "\u{1b}"]);
+    answered_after_the_turn(&mut rig, &hook);
 }
 
 #[test]
