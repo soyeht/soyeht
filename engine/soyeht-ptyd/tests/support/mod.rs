@@ -64,14 +64,19 @@ impl Daemon {
         (daemon, socket)
     }
 
-    pub fn launch(directory: &PathBuf) -> Child {
-        Command::new(env!("CARGO_BIN_EXE_soyeht-ptyd"))
+    /// The supervisor's command line for `directory`.
+    pub fn command(directory: &PathBuf) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_soyeht-ptyd"));
+        command
             .arg("--data-dir")
             .arg(directory)
             .stdout(Stdio::null())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .unwrap()
+            .stderr(Stdio::inherit());
+        command
+    }
+
+    pub fn launch(directory: &PathBuf) -> Child {
+        Self::command(directory).spawn().unwrap()
     }
 
     pub fn connect(&self, generation: u64) -> Client {
