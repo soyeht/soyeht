@@ -1602,12 +1602,14 @@ public struct PowerStatus: Codable, Sendable {
     public var `keepAwake`: Bool
     public var `state`: PowerState
     public var `pausedReason`: PowerPauseReason?
+    public var `releaseAt`: String?
     public var `lidCovered`: Bool
     public var `batteryPercent`: UInt32?
-    public init(`keepAwake`: Bool, `state`: PowerState, `pausedReason`: PowerPauseReason? = nil, `lidCovered`: Bool, `batteryPercent`: UInt32? = nil) {
+    public init(`keepAwake`: Bool, `state`: PowerState, `pausedReason`: PowerPauseReason? = nil, `releaseAt`: String? = nil, `lidCovered`: Bool, `batteryPercent`: UInt32? = nil) {
         self.`keepAwake` = `keepAwake`
         self.`state` = `state`
         self.`pausedReason` = `pausedReason`
+        self.`releaseAt` = `releaseAt`
         self.`lidCovered` = `lidCovered`
         self.`batteryPercent` = `batteryPercent`
     }

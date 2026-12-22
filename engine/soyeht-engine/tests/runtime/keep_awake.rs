@@ -7,9 +7,15 @@ use super::*;
 /// Long enough to see the lock still held after the turn on a busy machine.
 const GRACE: Duration = Duration::from_secs(3);
 
-fn state(client: &mut Client) -> (Value, Value) {
+/// The state, why it is paused, and whether a time of release is told.
+fn state(client: &mut Client) -> (Value, Value, bool) {
     let status = client.call("power.status", json!({}));
-    (status["state"].clone(), status["pausedReason"].clone())
+    let release = status["releaseAt"].is_string();
+    (
+        status["state"].clone(),
+        status["pausedReason"].clone(),
+        release,
+    )
 }
 
 fn set(client: &mut Client, key: &str, value: bool) {
@@ -26,7 +32,7 @@ fn the_computer_is_kept_awake_while_the_agent_works_and_for_the_grace_after() {
     let (mut client, pane) = rig.agent();
     set(&mut client, "power.keepAwakeOnlyWhileAgentsWork", true);
     set(&mut client, "power.keepAwake", true);
-    let idle = (json!("paused"), json!("no_agent_working"));
+    let idle = (json!("paused"), json!("no_agent_working"), false);
     assert_eq!(state(&mut client), idle);
 
     // A turn that goes on until it is cancelled.
@@ -35,7 +41,7 @@ fn the_computer_is_kept_awake_while_the_agent_works_and_for_the_grace_after() {
         json!({"paneId":pane,"text":"silent","idempotencyKey":"work"}),
     );
     wait_until("the lock was not taken for the turn", || {
-        state(&mut client) == (json!("held"), Value::Null)
+        state(&mut client) == (json!("held"), Value::Null, false)
     });
 
     let stopped = Instant::now();
@@ -47,7 +53,7 @@ fn the_computer_is_kept_awake_while_the_agent_works_and_for_the_grace_after() {
         client.pane(&pane)["state"] == "idle"
     });
     wait_until("the grace was not told", || {
-        state(&mut client) == (json!("held"), json!("no_agent_working"))
+        state(&mut client) == (json!("held"), Value::Null, true)
     });
     wait_until("the lock was not let go after the grace", || {
         state(&mut client) == idle

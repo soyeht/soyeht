@@ -355,12 +355,7 @@ impl Core {
             .agent_open_requests(pane)
             .map_err(errors::storage)?
             .iter()
-            .any(|r| {
-                matches!(
-                    r.method.as_str(),
-                    "session/request_permission" | "elicitation/create"
-                )
-            });
+            .any(|r| super::questions::asks_the_person(&r.method));
         // Parsed protocol state decides whether the turn has produced output.
         // Elapsed time only escalates a non-destructive presentation; it never
         // infers activity, cancels, restarts, or otherwise acts on the turn.

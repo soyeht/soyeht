@@ -207,10 +207,10 @@ impl Core {
     }
 
     /// Whether the panes are read as they print: an app subscribed to events watches them, or
-    /// the computer is kept awake only while an agent works (contract 27), which has to know
-    /// which terminals run a harness with every window closed.
+    /// the computer is kept awake only while an agent works (contract 27) and a harness in a
+    /// terminal would make a difference, which has to be known with every window closed.
     fn watched(&self) -> bool {
-        self.host.power.follows_work() || self.clients.values().any(|client| client.events)
+        self.host.power.scans_terminals() || self.clients.values().any(|client| client.events)
     }
 
     /// The tick's scan: when the panes are watched and panes printed since they were read, reads those

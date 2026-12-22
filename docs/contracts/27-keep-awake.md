@@ -47,10 +47,11 @@ offers exactly `Setting.powerBatteryFloorPercentChoices` (Swift) or
 - `state`: `off` (not asked), `held`, `paused` (asked, and let go for the reason in
   `pausedReason`; the engine holds again by itself), `unsupported` (this system cannot be kept
   awake; nothing is held) or `failed` (the system said no; the engine tries again within a minute);
-- `pausedReason`: `battery_floor` (the charge reached the floor), `battery_only` (the floor is
-  "never on battery" and the computer runs on its battery) or `no_agent_working` (the lock was
-  asked for only while an agent works and none does, section 7; this one value is also sent with
-  `held`, while the lock is still kept);
+- `pausedReason`, only while `paused`: `battery_floor` (the charge reached the floor),
+  `battery_only` (the floor is "never on battery" and the computer runs on its battery) or
+  `no_agent_working` (the lock was asked for only while an agent works and none does, section 7);
+- `releaseAt`, only while `held` with no agent at work (section 7): when the lock is let go if no
+  agent starts meanwhile (RFC 3339);
 - `lidCovered`: `true` only while `held`, and when closing the lid is covered too;
 - `batteryPercent`: the charge, when the computer runs on a battery.
 
@@ -154,10 +155,11 @@ pane or harness it is, so the helpers a chief started count like any other:
   to; none of these counts for a session that failed or needs a sign-in;
 - an agent pane with subagents its harness reported still going, whatever the pane's own state,
   until it is dead or closed. A pane that waits for the person counts them unless every one of them
-  is itself asking;
+  is itself asking the person something (a file or terminal request the engine is answering is not
+  a question);
 - a move of a session (contract 26): the engine's own work on it (packing, cloning, placing the
   files, starting the agent, pushing), and each request that carries its data (`move.receive`,
-  `move.part.get`, `move.part.put`);
+  `move.part.get`, `move.part.put`), once the engine accepted it;
 - a terminal pane that runs a harness the engine knows, from the moment it prints. A harness in a
   terminal tells the engine of no turn: it draws while it works and is still at its prompt, so its
   output is the sign. What a person types there, or a redraw after a resize, counts too. While this
@@ -165,28 +167,35 @@ pane or harness it is, so the helpers a chief started count like any other:
 
 A plain shell is not at work, whatever it prints.
 
-**A pane that waits for the person** (`waiting_for_you`) is not at work, and still keeps the
-computer awake for `powerAgentWaitingHoldSec` after it started waiting, so that the question can be
-answered from a phone; a sleeping computer cannot be reached. Then it is let go. The battery floor
-applies first.
+**A question for the person** (a permission or a form, `waiting_for_you`) is not work, and still
+keeps the computer awake for `powerAgentWaitingHoldSec` after it was asked, so that it can be
+answered from a phone; a sleeping computer cannot be reached. Then it is let go. Each question has
+its own hold, so an agent that asks again within the hold keeps the computer awake down to the
+battery floor. A pane that waits with no question (a sign-in) holds nothing beyond the grace. The
+battery floor applies first.
 
 **The grace.** The lock is wanted until `powerAgentGraceSec` after the last sign of work, so the
 computer does not go to sleep between two turns. There is no timer of its own: the engine looks
-when a pane changes, and the end of the grace and of a wait are deadlines of its tick.
+when a pane changes, and the end of the grace and of a hold are deadlines of its tick.
 
-**What the clients are told.** While an agent is at work the state is `held` with no
-`pausedReason`; with `power.keepAwakeOnlyWhileAgentsWork` on, a client says `keepAwakeAgentWorking`.
-When none is and the lock is still kept (the grace, or a pane that waits), the state is `held` with
-`pausedReason` `no_agent_working`; when it is let go, `paused` with the same reason. In both a
-client says `keepAwakeAgentIdle` and reads it as quiet, not as a warning. The grace of a terminal
-harness reads as work, because nothing tells its end from a pause in its drawing. The battery rule
-of section 3 applies first: at the floor the reason is the battery's, whether an agent works or not.
+**What the clients are told.** While an agent is at work the state is `held`; with
+`power.keepAwakeOnlyWhileAgentsWork` on, a client says `keepAwakeAgentWorking`. When none is and
+the lock is still kept (the grace, or a question), the state is `held` with `releaseAt`, the time
+it is let go if nothing starts, and a client says `keepAwakeAgentIdle` and reads it as quiet, not
+as a warning. When it is let go, the state is `paused` with `pausedReason` `no_agent_working`, and
+a client says the same. The grace of a terminal harness reads as work, because nothing tells its
+end from a pause in its drawing. The battery rule of section 3 applies first: at the floor the
+reason is the battery's, whether an agent works or not. At the floor, and on a system that cannot
+be held, the engine also stops reading which programs the terminals run for this mode.
 
 **What this does not see:**
 
 - a harness run headless in a terminal pane that prints nothing for longer than the grace;
 - commands an agent left running in the background after its turn ended;
-- a harness in a terminal that repaints while idle keeps the computer awake for as long as it does;
+- a tool call that runs beside one that asks (parallel tool calls): the pane waits for the person,
+  so once the hold ends the computer may sleep while the other call still runs;
+- a subagent its harness never reports as finished keeps the computer awake down to the battery
+  floor, as does a harness in a terminal that repaints while idle;
 - an agent turn that hangs keeps the computer awake until it is cancelled or the battery floor.
 
 **The lid note** (`keepAwakeLidNote`) speaks of the computer Soyeht's engine runs on, which is not

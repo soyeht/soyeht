@@ -2744,7 +2744,7 @@
     "value": {
       "keepAwake": true,
       "state": "held",
-      "pausedReason": "no_agent_working",
+      "releaseAt": "2026-01-01T00:02:00.000Z",
       "lidCovered": true
     }
   },

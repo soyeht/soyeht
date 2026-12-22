@@ -146,9 +146,6 @@ pub(crate) fn request(
     method: &str,
     params: &Value,
 ) -> Result<Outcome> {
-    if matches!(method, method::MOVE_RECEIVE | method::MOVE_PART_GET) {
-        crate::keep_awake::note_work(core);
-    }
     match method {
         method::MOVE_CHECK => check::check(core, params),
         method::MOVE_TARGET_CHECK => target::target_check(core, params),

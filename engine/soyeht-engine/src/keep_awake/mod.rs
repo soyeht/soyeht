@@ -39,6 +39,7 @@ use crate::{
     errors::{self, Result},
     model,
     offload::{Offload, SharedPort},
+    ports::timestamp_of,
     settings,
     streak::Streak,
 };
@@ -48,7 +49,7 @@ use soyeht_platform::{
     log::{self, Failure as _},
     power::{self, Source},
 };
-use soyeht_protocol::{PowerPauseReason, PowerState, PowerStatus, event, setting};
+use soyeht_protocol::{PowerState, PowerStatus, event, setting};
 use std::{
     sync::{
         Arc,
@@ -95,6 +96,7 @@ impl State {
                 keep_awake: false,
                 state: PowerState::Off,
                 paused_reason: None,
+                release_at: None,
                 lid_covered: false,
                 battery_percent: None,
             },
@@ -183,21 +185,26 @@ fn pass(turn: &Turn, wish: Wish, floor: i64) -> Result<Option<Pass>> {
 /// What a pass leaves as the state, in the protocol's words.
 fn status_after(pass: &Pass) -> PowerStatus {
     let (state, paused_reason, lid_covered) = match (&pass.applied, pass.want.clone()) {
-        (Ok(applied), Want::Hold) if applied.held => {
-            // Kept, and no agent works: the grace, or a pane that waits for the person.
-            let lingering = pass.wish.only_while_working && pass.wish.agents == Agents::Lingering;
-            let reason = lingering.then_some(PowerPauseReason::NoAgentWorking);
-            (PowerState::Held, reason, applied.lid_covered)
-        }
+        (Ok(applied), Want::Hold) if applied.held => (PowerState::Held, None, applied.lid_covered),
         (Ok(_), Want::Pause(reason)) => (PowerState::Paused, Some(reason), false),
         (Ok(_), _) => (PowerState::Off, None, false),
         (Err(power::Error::Unsupported), _) => (PowerState::Unsupported, None, false),
         (Err(_), _) => (PowerState::Failed, None, false),
     };
+    // Held with no agent at work: the clients are told when it is let go.
+    let release_at = match pass.wish.agents {
+        Agents::Lingering { until_ms }
+            if pass.wish.only_while_working && state == PowerState::Held =>
+        {
+            Some(timestamp_of(until_ms))
+        }
+        _ => None,
+    };
     PowerStatus {
         keep_awake: pass.wish.keep_awake,
         state,
         paused_reason,
+        release_at,
         lid_covered,
         battery_percent: pass
             .source

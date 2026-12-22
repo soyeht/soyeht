@@ -14,14 +14,14 @@
 
 use super::{State, policy::Agents};
 use crate::{
-    agents::{state::Phase, subagents},
+    agents::{questions, state::Phase, subagents},
     core::Core,
     errors::{self, Result},
     model::RunningPane,
     ports::StorePort,
     tick_due::Next,
 };
-use soyeht_protocol::{PaneState, limits};
+use soyeht_protocol::{PaneState, PowerPauseReason, PowerState, limits};
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::Duration,
@@ -43,7 +43,8 @@ pub(super) struct Work {
     /// Whether an agent was at work when last looked, so that the grace counts from the look
     /// that found it stopped.
     working: bool,
-    /// The agent panes that wait for the person, and since when each was first seen to.
+    /// The agent panes with a question for the person, and when the oldest open one of each was
+    /// asked.
     waiting: BTreeMap<String, i64>,
     /// What the last pass that was planned was told of the agents.
     pub(super) planned: Agents,
@@ -85,19 +86,30 @@ impl Work {
             .printed_ms
             .is_some_and(|printed| now.saturating_sub(printed) < self.grace_ms);
         if working || printing {
-            Agents::Working
-        } else if self.ends().any(|end| end > now) {
-            Agents::Lingering
-        } else {
-            Agents::Idle
+            return Agents::Working;
+        }
+        // The computer is kept until the last of the reasons runs out.
+        match self.ends().filter(|end| *end > now).max() {
+            Some(until_ms) => Agents::Lingering { until_ms },
+            None => Agents::Idle,
         }
     }
 }
 
 impl State {
-    /// Whether the mode that follows the agents' work is the one asked for.
-    pub(crate) fn follows_work(&self) -> bool {
-        self.work.followed
+    /// Whether the mode has to know which terminals run a harness: it is the one asked for, and
+    /// what an agent does can still make a difference to the lock. At the battery floor, or on a
+    /// system that cannot be held, it cannot.
+    pub(crate) fn scans_terminals(&self) -> bool {
+        let settled = matches!(
+            (&self.status.state, &self.status.paused_reason),
+            (PowerState::Unsupported, _)
+                | (
+                    PowerState::Paused,
+                    Some(PowerPauseReason::BatteryFloor | PowerPauseReason::BatteryOnly)
+                )
+        );
+        self.work.followed && !settled
     }
 
     /// Turns the mode on as the settings would, for a test of what else it turns on.
@@ -125,6 +137,7 @@ fn helper_goes_on(core: &Core, id: &str, state: &crate::agents::state::State) ->
         .map_err(errors::storage)?;
     let asking: BTreeSet<&str> = open
         .iter()
+        .filter(|request| questions::asks_the_person(&request.method))
         .filter_map(|request| request.params.get("sessionId")?.as_str())
         .collect();
     Ok(subagents::any_running_besides(state, &asking))
@@ -148,50 +161,52 @@ fn pane_is_working(core: &Core, id: &str, running: &RunningPane) -> Result<bool>
     if waiting {
         return Ok(false);
     }
-    // The process is being started, which installs its adapter first when it has to.
-    let starting = core
-        .background
-        .is_active(&crate::process_start::pane_start_job(
-            id,
-            &running.stored.instance_key,
-        ));
     let goes_on = !matches!(state.phase, Phase::Faulted | Phase::NeedsLogin);
-    Ok(starting
-        || goes_on
-            && (state.active.is_some() || state.queued_work() || state.harness_switch.is_some()))
+    if goes_on && (state.active.is_some() || state.queued_work() || state.harness_switch.is_some())
+    {
+        return Ok(true);
+    }
+    // The process is being started, which installs its adapter first when it has to.
+    let job = crate::process_start::pane_start_job(id, &running.stored.instance_key);
+    Ok(core.background.is_active(&job))
 }
 
-/// Notes since when each agent pane has waited for the person, and says whether one stopped
-/// while it still kept the computer awake.
-fn note_waiting(core: &mut Core, now: i64) -> bool {
-    let waiting: BTreeSet<&String> = core
-        .panes
-        .iter()
-        .filter(|(id, running)| {
-            !running.stored.closed
-                && running.stored.pane.state == PaneState::WaitingForYou
-                && core.agents.has(id)
-        })
-        .map(|(id, _)| id)
-        .collect();
-    let work = &mut core.host.power.work;
-    let hold = work.waiting_hold_ms;
-    let mut answered = false;
-    work.waiting.retain(|id, since| {
-        let still = waiting.contains(id);
-        answered |= !still && now.saturating_sub(*since) < hold;
-        still
-    });
-    for id in waiting {
-        work.waiting.entry(id.clone()).or_insert(now);
+/// Notes when the oldest open question of each agent pane that waits was asked, and says whether
+/// one was answered while it still kept the computer awake. Each question has its own hold.
+fn note_waiting(core: &mut Core, now: i64) -> Result<bool> {
+    let mut asked = BTreeMap::new();
+    for (id, running) in &core.panes {
+        let pane = &running.stored.pane;
+        if running.stored.closed || pane.state != PaneState::WaitingForYou || !core.agents.has(id) {
+            continue;
+        }
+        let open = core
+            .store
+            .agent_open_requests(id)
+            .map_err(errors::storage)?;
+        // The store gives them in the order they were asked.
+        let oldest = open
+            .iter()
+            .find(|request| questions::asks_the_person(&request.method));
+        if let Some(question) = oldest {
+            let at = question
+                .expires_ms
+                .saturating_sub(questions::QUESTION_TIMEOUT_MS);
+            asked.insert(id.clone(), at);
+        }
     }
-    answered
+    let work = &mut core.host.power.work;
+    let answered = work.waiting.iter().any(|(id, since)| {
+        asked.get(id) != Some(since) && now.saturating_sub(*since) < work.waiting_hold_ms
+    });
+    work.waiting = asked;
+    Ok(answered)
 }
 
 /// Looks at the moves and the panes and says what the agents are at.
 pub(super) fn at_work(core: &mut Core) -> Result<Agents> {
     let now = core.now_ms();
-    let answered = note_waiting(core, now);
+    let answered = note_waiting(core, now)?;
     let mut working = crate::moves::working(core);
     for (id, running) in &core.panes {
         if working {
@@ -206,10 +221,8 @@ pub(super) fn at_work(core: &mut Core) -> Result<Agents> {
 /// watch is woken to make one.
 pub(crate) fn observe(core: &mut Core) -> Result<()> {
     if !core.host.power.work.followed {
-        // Since when a pane has waited is kept whatever the mode, for the person to choose it.
-        let now = core.now_ms();
-        note_waiting(core, now);
         core.host.power.work.working = false;
+        core.host.power.work.waiting.clear();
         return Ok(());
     }
     if at_work(core)? != core.host.power.work.planned {

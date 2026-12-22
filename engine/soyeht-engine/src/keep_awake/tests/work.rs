@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::{
+    agents::{questions::QUESTION_TIMEOUT_MS, state::Phase},
     keep_awake::work,
     ports::{Clock, StorePort},
     test_panes,
@@ -31,6 +32,8 @@ impl Clock for Hands {
 struct Office {
     rig: Rig,
     clock: Arc<Hands>,
+    /// How many native requests the harnesses have sent.
+    requests: u64,
 }
 
 impl Office {
@@ -43,7 +46,11 @@ impl Office {
         for pane in ["first", "second"] {
             test_panes::insert_agent_pane(&mut rig.core, &root, pane, "office");
         }
-        Self { rig, clock }
+        Self {
+            rig,
+            clock,
+            requests: 0,
+        }
     }
 
     /// The person asks for the lock only while an agent works.
@@ -90,24 +97,43 @@ impl Office {
         self.agent(pane).subagents.insert(session.into(), run);
     }
 
-    /// The subagent `session` of the pane asks the person something that is not answered.
-    fn ask(&mut self, pane: &str, session: &str) {
+    /// A native request `id` of the subagent `session`, of `method`, that is not answered.
+    fn open(&mut self, pane: &str, id: &str, session: &str, method: &str) {
         let generation = self.rig.core.panes[pane].stored.pane.generation;
-        let asked = StorePort::agent_open_requests(&self.rig.core.store, pane).unwrap();
+        self.requests += 1;
         let request = soyeht_store::agents::NativeRequest {
-            request_id: session.into(),
+            request_id: id.into(),
             pane_id: pane.into(),
             generation,
-            source_seq: asked.len() as u64,
-            native_id: json!(session),
-            method: "session/request_permission".into(),
+            source_seq: self.requests,
+            native_id: json!(id),
+            method: method.into(),
             params: json!({"sessionId": session}),
             public: json!({}),
-            expires_ms: i64::MAX,
+            expires_ms: self.rig.core.now_ms() + QUESTION_TIMEOUT_MS,
             result: None,
         };
-        StorePort::mutate(&mut self.rig.core.store, "test", session, "ask", |change| {
+        StorePort::mutate(&mut self.rig.core.store, "test", id, "open", |change| {
             soyeht_store::agents::receive(change, &request)?;
+            Ok((json!({}), Vec::new()))
+        })
+        .unwrap();
+    }
+
+    /// The subagent `session` of the pane asks the person something.
+    fn ask(&mut self, pane: &str, session: &str) {
+        self.open(pane, session, session, "session/request_permission");
+    }
+
+    /// The pane's agent asks the person the question `id`, and waits.
+    fn question(&mut self, pane: &str, id: &str) {
+        self.ask(pane, id);
+        self.state(pane, PaneState::WaitingForYou);
+    }
+
+    fn answer(&mut self, id: &str) {
+        StorePort::mutate(&mut self.rig.core.store, "answer", id, "answer", |change| {
+            soyeht_store::agents::answer(change, id, &json!({}))?;
             Ok((json!({}), Vec::new()))
         })
         .unwrap();
@@ -132,10 +158,21 @@ impl Office {
         woken
     }
 
-    /// The state the clients are told.
-    fn told(&mut self) -> (PowerState, Option<PowerPauseReason>) {
+    /// The state the clients are told, and whether with a time of release.
+    fn told(&mut self) -> Told {
         let status = self.rig.status();
-        (status.state, status.paused_reason)
+        (
+            status.state,
+            status.paused_reason,
+            status.release_at.is_some(),
+        )
+    }
+
+    /// The time of release the clients are told, as the engine's clock reads it.
+    fn release_ms(&mut self) -> Option<i64> {
+        let at = self.rig.status().release_at?;
+        let at = chrono::DateTime::parse_from_rfc3339(&at).unwrap();
+        Some(at.timestamp_millis())
     }
 }
 
@@ -147,12 +184,16 @@ fn prompt() -> soyeht_protocol::PromptItem {
     .unwrap()
 }
 
-const HELD: (PowerState, Option<PowerPauseReason>) = (PowerState::Held, None);
-/// Kept with no agent at work.
-const KEPT: (PowerState, Option<PowerPauseReason>) =
-    (PowerState::Held, Some(PowerPauseReason::NoAgentWorking));
-const IDLE: (PowerState, Option<PowerPauseReason>) =
-    (PowerState::Paused, Some(PowerPauseReason::NoAgentWorking));
+type Told = (PowerState, Option<PowerPauseReason>, bool);
+
+const HELD: Told = (PowerState::Held, None, false);
+/// Kept with no agent at work, until a time.
+const KEPT: Told = (PowerState::Held, None, true);
+const IDLE: Told = (
+    PowerState::Paused,
+    Some(PowerPauseReason::NoAgentWorking),
+    false,
+);
 
 #[test]
 fn with_no_agent_at_work_nothing_is_held_and_the_state_says_idle() {
@@ -184,6 +225,8 @@ fn the_first_agent_at_work_takes_the_lock_and_the_grace_after_the_last_lets_it_g
     office.state("second", PaneState::Idle);
     assert!(office.look(), "the grace is told");
     assert_eq!(office.told(), KEPT);
+    let release = office.rig.core.now_ms() + GRACE_MS;
+    assert_eq!(office.release_ms(), Some(release));
     assert_eq!(office.rig.told_of_state(), 1);
     office.later(GRACE_MS - 1);
     assert!(!office.look());
@@ -327,8 +370,11 @@ fn a_queued_prompt_a_switch_and_a_start_are_work_of_a_session_that_can_go_on() {
     office.agent("first").queue_paused = true;
     assert!(!office.look(), "the person paused the queue");
     office.agent("first").queue_paused = false;
-    office.agent("first").phase = crate::agents::state::Phase::NeedsLogin;
-    assert!(!office.look(), "nothing runs before a sign-in");
+    office.agent("first").active = Some(prompt());
+    for phase in [Phase::NeedsLogin, Phase::Faulted] {
+        office.agent("first").phase = phase;
+        assert!(!office.look(), "nothing runs before a sign-in or a restart");
+    }
 }
 
 #[test]
@@ -343,14 +389,62 @@ fn a_move_of_a_session_is_work() {
     office.look();
     assert_eq!(office.told(), IDLE);
 
-    // A part carried in, with no job between two of them.
+    // A part carried out, with no job between two of them. A request that is refused is no sign.
     let params = json!({"moveId": "one", "artifact": "transcript", "index": 0});
     assert!(
-        office.rig.call("move.part.get", params).is_err(),
+        office.rig.call("move.part.get", params.clone()).is_err(),
         "no such move"
     );
+    assert!(!office.look());
+    assert_eq!(office.told(), IDLE);
+
+    prepared_move(&mut office, "one");
+    // The part's file is not there, which the read after the validation finds.
+    assert!(office.rig.call("move.part.get", params).is_err());
     assert!(office.look());
     assert_eq!(office.told(), KEPT);
+}
+
+/// A move `id` of this computer's side that has its parts ready to be read.
+fn prepared_move(office: &mut Office, id: &str) {
+    let hash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    let row = serde_json::from_value(json!({
+        "moveId": id, "repoKey": "host/a/b", "origin": "https://host/a/b.git", "branch": "main",
+        "head": "4b825dc642cb6eb9a060e54bf8d69288fbee4904", "subfolder": "",
+        "artifacts": [{"kind": "transcript", "bytes": "1", "sha256": hash, "parts": 1,
+                       "partHashes": [hash]}],
+        "pane": {"name": "first", "harness": "one"},
+        "leftBehind": {"ignored": 0, "large": {"names": [], "count": 0},
+                       "secret": {"names": [], "count": 0}},
+        "sourceName": "here", "at": "2026-01-01T00:00:00Z",
+    }))
+    .map(|manifest| soyeht_store::moves::MoveRow {
+        move_id: id.into(),
+        side: soyeht_protocol::MoveSide::Source,
+        state: soyeht_protocol::MoveState::Prepared,
+        pane_id: None,
+        workspace_id: None,
+        peer: soyeht_protocol::MovePeer {
+            engine_id: "there".into(),
+            name: "there".into(),
+        },
+        reason: None,
+        branch: None,
+        repository: None,
+        worktree: None,
+        head: None,
+        manifest: Some(manifest),
+        commit_seq: None,
+        committed_unix: None,
+        created_unix: 0,
+        updated_unix: 0,
+    })
+    .unwrap();
+    StorePort::mutate(&mut office.rig.core.store, "test", id, "move", |change| {
+        soyeht_store::moves::save(change, &row)?;
+        Ok((json!({}), Vec::new()))
+    })
+    .unwrap();
 }
 
 #[test]
@@ -368,6 +462,9 @@ fn helpers_go_on_under_a_parent_that_waits_unless_each_of_them_asks() {
     office.helper("first", "one");
     office.helper("first", "two");
     office.ask("first", "one");
+    // A request the engine answers is no question, however long it takes.
+    office.open("first", "command", "two", "terminal/wait_for_exit");
+    office.open("first", "read", "two", "fs/read_text_file");
     office.state("first", PaneState::WaitingForYou);
     office.look();
     assert_eq!(office.told(), HELD, "the other helper goes on");
@@ -383,24 +480,39 @@ fn helpers_go_on_under_a_parent_that_waits_unless_each_of_them_asks() {
 }
 
 #[test]
-fn a_pane_that_waits_for_the_person_keeps_the_computer_for_a_bounded_time() {
+fn a_question_for_the_person_keeps_the_computer_for_a_bounded_time() {
     let mut office = Office::only_while_working();
     office.state("first", PaneState::WaitingForYou);
+    assert!(!office.look(), "a sign-in asks no question");
+
+    office.question("first", "one");
+    let asked = office.rig.core.now_ms();
     assert!(office.look());
     assert_eq!(office.told(), KEPT);
+    assert_eq!(office.release_ms(), Some(asked + WAITING_MS));
     office.later(WAITING_MS - 1);
     assert!(!office.look());
     assert!(office.rig.held());
     office.later(1);
     assert!(office.look());
     assert_eq!(office.told(), IDLE);
+}
 
-    // Another question has its own time, and an answer is followed by the grace.
-    office.state("first", PaneState::Idle);
+#[test]
+fn each_question_has_its_own_time_and_an_answer_is_followed_by_the_grace() {
+    let mut office = Office::only_while_working();
+    office.question("first", "one");
     office.look();
-    office.state("first", PaneState::WaitingForYou);
+    office.later(WAITING_MS / 2);
+    // Asked again while the pane never stopped waiting.
+    office.answer("one");
+    office.question("first", "two");
+    let asked = office.rig.core.now_ms();
     office.look();
+    assert_eq!(office.release_ms(), Some(asked + WAITING_MS));
+
     office.later(WAITING_MS - 1);
+    office.answer("two");
     office.state("first", PaneState::Idle);
     office.look();
     office.later(GRACE_MS - 1);
@@ -409,13 +521,30 @@ fn a_pane_that_waits_for_the_person_keeps_the_computer_for_a_bounded_time() {
 }
 
 #[test]
-fn a_wait_counts_from_when_it_began_whatever_the_mode_was() {
+fn a_question_counts_from_when_it_was_asked_whatever_the_mode_was() {
     let mut office = Office::new();
-    office.state("first", PaneState::WaitingForYou);
+    office.question("first", "one");
     office.look();
     office.later(WAITING_MS);
     office.follow_work();
     assert!(!office.rig.held());
+}
+
+#[test]
+fn the_terminals_are_not_read_for_a_lock_that_no_agent_can_change() {
+    let mut office = Office::only_while_working();
+    assert!(office.rig.core.host.power.scans_terminals());
+    office.rig.on_battery(Some(19));
+    office.rig.watch_once();
+    assert!(!office.rig.core.host.power.scans_terminals());
+    office.rig.on_mains();
+    office.rig.watch_once();
+    assert!(office.rig.core.host.power.scans_terminals());
+
+    office.rig.system.lock().unwrap().refuse = Some(power::Error::Unsupported);
+    office.state("first", PaneState::Working);
+    office.look();
+    assert!(!office.rig.core.host.power.scans_terminals());
 }
 
 #[test]
@@ -427,7 +556,11 @@ fn the_battery_floor_applies_to_an_agent_at_work() {
     assert!(!office.rig.held());
     assert_eq!(
         office.told(),
-        (PowerState::Paused, Some(PowerPauseReason::BatteryFloor))
+        (
+            PowerState::Paused,
+            Some(PowerPauseReason::BatteryFloor),
+            false
+        )
     );
     office.rig.on_mains();
     office.rig.watch_once();
@@ -524,7 +657,7 @@ fn a_refusal_is_not_logged_again_after_the_agents_rest() {
     let mut office = Office::only_while_working();
     office.rig.system.lock().unwrap().refuse = Some(power::Error::Refused);
     office.state("first", PaneState::Working);
-    let Office { rig, clock } = office;
+    let Office { rig, clock, .. } = office;
     let core = rig.core;
     let shared: Shared = Arc::new(Mutex::new(core));
     let runtime = runtime();
