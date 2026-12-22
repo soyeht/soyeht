@@ -14,17 +14,19 @@ use crate::{
         state::Binding,
     },
     errors::{self, Result},
+    streak::{Streak, first_failure},
 };
 use serde_json::{Value, json};
 use soyeht_platform::{
     fs::{WriteMode, ensure_private_dir, write_atomic},
-    log,
+    log::{self, Failure as _},
 };
 use soyeht_protocol::handshake::PANE_BINDING_ENV;
 use soyeht_ptyd::wire::GEMINI_SYSTEM_DEFAULTS_ENV;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
+    sync::Mutex,
 };
 
 const CODEX: &str = "registry.codex-acp";
@@ -77,25 +79,49 @@ pub(super) fn start(
     }
 }
 
+/// The launches that went without a server they could have had: logged at the first and at each
+/// change of reason, not at every pane.
+static WITHOUT_SERVER: Mutex<Streak> = Mutex::new(Streak::once());
+
+/// Logs that a launch goes without the Soyeht server, unless `streak` told this `reason` last.
+/// Returns whether it did.
+fn report_without_server(streak: &Mutex<Streak>, reason: &str) -> bool {
+    let first = first_failure(streak, reason);
+    if first {
+        log::event("engine.terminal_tools_unavailable", &[("reason", reason)]);
+    }
+    first
+}
+
 /// What the machine has for the Soyeht server of a launch.
 pub(super) struct Tools {
-    /// The program and arguments of the server; `None` when it is not installed.
+    /// The program and arguments of the server; `None` when it is not installed, or when the
+    /// harness is one that is given no server.
     server: Option<(String, [String; 2])>,
     /// The file with which an administrator takes the servers of every Claude Code of the machine.
     claude_managed: PathBuf,
 }
 
 impl Tools {
-    /// The tools of this machine. `claude_managed` replaces the place of the administrator's file.
-    /// A server that cannot be given is logged and left out: the harness runs without it.
-    pub(super) fn of(data_directory: &Path, claude_managed: Option<PathBuf>) -> Self {
-        let server = match terminal_command(data_directory) {
-            Ok(server) => Some(server),
-            Err(error) => {
-                log::failure("engine.terminal_tools_unavailable", &error);
-                None
-            }
-        };
+    /// The tools this machine has for `harness`. `claude_managed` replaces the place of the
+    /// administrator's file. A server that cannot be given is logged and left out: the harness
+    /// runs without it.
+    pub(super) fn of(
+        data_directory: &Path,
+        harness: &str,
+        claude_managed: Option<PathBuf>,
+    ) -> Self {
+        let server = [CLAUDE_HARNESS_ID, CODEX]
+            .contains(&harness)
+            .then(|| terminal_command(data_directory))
+            .and_then(|command| match command {
+                Ok(server) => Some(server),
+                Err(error) => {
+                    let reason = format!("program:{}", error.failure_kind());
+                    report_without_server(&WITHOUT_SERVER, &reason);
+                    None
+                }
+            });
         Self {
             server,
             claude_managed: claude_managed.unwrap_or_else(claude_managed_servers),
@@ -167,7 +193,13 @@ const CODEX_HOOK_EVENTS: [&str; 5] = [
 /// the session's first prompt is sent.
 fn codex(data_directory: &Path, tools: &Tools) -> Result<Start> {
     let mut args = match &tools.server {
-        Some((server, server_args)) => codex_server(server, server_args, cfg!(windows)),
+        Some((server, server_args)) => {
+            let overrides = codex_server(server, server_args, cfg!(windows));
+            if overrides.is_none() {
+                report_without_server(&WITHOUT_SERVER, "script_argument");
+            }
+            overrides.unwrap_or_default()
+        }
         None => Vec::new(),
     };
     if LINE_HOOKS {
@@ -320,8 +352,8 @@ fn hook_file(data_directory: &Path, relative: &str, content: &Value) -> Result<S
 ///
 /// Codex may be installed as a script on Windows (`windows`), and the start of a script with a
 /// double quote, a percent sign or a line break in an argument is refused. Folders that bring one
-/// (`C:\Users\O'Brien`) leave the server out, so the pane starts as it did without it.
-fn codex_server(command: &str, args: &[String], windows: bool) -> Vec<String> {
+/// (`C:\Users\O'Brien`) leave the server out (`None`), so the pane starts as it did without it.
+fn codex_server(command: &str, args: &[String], windows: bool) -> Option<Vec<String>> {
     let args: Vec<String> = args.iter().map(|arg| toml_literal(arg)).collect();
     let overrides: Vec<String> = [
         ("command", toml_literal(command)),
@@ -337,10 +369,7 @@ fn codex_server(command: &str, args: &[String], windows: bool) -> Vec<String> {
     })
     .collect();
     let refused = |word: &String| word.contains(['"', '%', '\r', '\n']);
-    if windows && overrides.iter().any(refused) {
-        return Vec::new();
-    }
-    overrides
+    (!windows || !overrides.iter().any(refused)).then_some(overrides)
 }
 
 /// `text` as a TOML literal string, or as a basic one when it holds what a literal one cannot (a
@@ -449,6 +478,17 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_missing_server_is_left_out_and_logged_once() {
+        // The unit tests run where no `soyeht-mcp` is installed.
+        for harness in [CLAUDE_HARNESS_ID, OPENCODE] {
+            assert!(Tools::of(&folder(), harness, None).server.is_none());
+        }
+        let streak = Mutex::new(Streak::once());
+        assert!(report_without_server(&streak, "program:internal"));
+        assert!(!report_without_server(&streak, "program:internal"));
+    }
+
+    #[test]
     fn the_server_entry_keeps_a_spaced_folder_name_whole_on_every_system() {
         for (command, data) in [
             ("/opt/So yeht/soyeht-mcp", "/home/a person/data"),
@@ -465,7 +505,7 @@ pub(super) mod tests {
                     {"type":"stdio","command":command,"args":["--data-dir",data]}}})
             );
             // The rule of a Windows script refuses none of these.
-            let codex = codex_server(command, &args, true);
+            let codex = codex_server(command, &args, true).unwrap();
             assert_eq!(
                 codex,
                 [
@@ -486,8 +526,8 @@ pub(super) mod tests {
         let command = r"C:\Program Files\Soyeht\soyeht-mcp.exe";
         for data in [r"C:\Users\O'Brien\soyeht", r"C:\Users\100%\soyeht"] {
             let args = ["--data-dir".to_owned(), data.to_owned()];
-            assert!(codex_server(command, &args, true).is_empty(), "{data}");
-            let elsewhere = codex_server(command, &args, false);
+            assert_eq!(codex_server(command, &args, true), None, "{data}");
+            let elsewhere = codex_server(command, &args, false).unwrap();
             assert_eq!(elsewhere.len(), CODEX_SERVER_WORDS, "{data}");
         }
     }

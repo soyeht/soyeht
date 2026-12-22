@@ -133,7 +133,7 @@ impl TerminalHarnessSession {
         rows: u16,
     ) -> Result<(Self, String)> {
         let (launch, command) = registry::prepare_local_terminal(data_directory, harness_id)?;
-        let tools = launch::Tools::of(data_directory, claude_managed);
+        let tools = launch::Tools::of(data_directory, &launch.id, claude_managed);
         Self::prepare_resolved(
             data_directory,
             launch,

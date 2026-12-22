@@ -641,7 +641,7 @@ server inside a harness that asks for it** (Cursor's `agent mcp enable`).
   | Harness | For the launch |
   |---|---|
   | Claude Code | `--mcp-config` with the one server, which inherits the pane's environment. Nothing where an administrator manages the servers (`managed-mcp.json`), since the program then refuses to start with the option |
-  | Codex | `-c mcp_servers.soyeht-workspace.command`, `args` and `env_vars=['SOYEHT_PANE_BINDING']`, since it hands a server an allowlist. Nothing on Windows when a folder's name holds a quote or a percent sign, which the start of a script there refuses |
+  | Codex | `-c mcp_servers.soyeht-workspace.command`, `args` and `env_vars=['SOYEHT_PANE_BINDING']`, since it hands a server an allowlist. Nothing on Windows when a folder's name holds a single or double quote or a control character, or a percent sign: the start of a script there refuses the argument |
   | OpenCode | nothing: its background service, which may be another pane's, starts the servers |
   | Cursor, Antigravity, Gemini CLI | nothing: no per-launch entry was run with the pane's binding |
 
@@ -651,9 +651,9 @@ server inside a harness that asks for it** (Cursor's `agent mcp enable`).
   approves each tool the first time, as for any server.
 - **A connection must not write the name of the per-launch entry.** That entry is named
   `soyeht-workspace` (`SERVER_NAME`). An entry a later change writes in the person's configuration takes
-  another name until it is probed what each program does with two entries of one name: Codex merges the
-  override's keys into the person's table key by key, so the result could mix the two, and Claude Code
-  picks one of them.
+  another name until it is probed what each program does with two entries of one name. What is reported,
+  and not probed: Codex merges the override's keys into the person's table key by key, so the result
+  could mix the two, and Claude Code picks one of them.
 - Mechanics: two new methods of the `harness` family (list the connections; connect or disconnect
   one), used by the apps and by `soyeht harness connect|disconnect|status`. The apps stay thin: the
   engine detects and writes, on the computer that runs the harness. A phone shows the state and asks
