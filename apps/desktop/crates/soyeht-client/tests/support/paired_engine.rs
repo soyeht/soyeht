@@ -129,27 +129,36 @@ fn serving(
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let address = listener.local_addr().unwrap();
     let revoked = Arc::new(AtomicBool::new(false));
+    let engine = Engine {
+        id,
+        signer,
+        device: verifier,
+        tell,
+        hellos: tell_hello,
+        revoke,
+        revoked,
+        capabilities,
+    };
     std::thread::spawn(move || {
         for _ in 0..4 {
             let Ok((stream, _)) = listener.accept() else {
                 return;
             };
-            let Some(mut socket) = accept_socket(stream) else {
-                continue;
-            };
-            let engine = Engine {
-                id: &id,
-                signer: &signer,
-                device: &verifier,
-                tell: &tell,
-                hellos: &tell_hello,
-                revoke,
-                revoked: &revoked,
-                capabilities,
-            };
-            script(&mut socket, &engine);
-            if revoke == Revoke::ClosesFirstAndGoesAway && revoked.load(Ordering::Acquire) {
-                return;
+            let engine = engine.clone();
+            let revoked = Arc::clone(&engine.revoked);
+            // Connections are served side by side, as an engine serves them. One that goes away is
+            // served here, so that nothing is accepted after it.
+            let connection = std::thread::spawn(move || {
+                if let Some(mut socket) = accept_socket(stream) {
+                    script(&mut socket, &engine);
+                }
+            });
+            if revoke == Revoke::ClosesFirstAndGoesAway {
+                // ignored: a connection that panicked has failed its test already.
+                let _ = connection.join();
+                if revoked.load(Ordering::Acquire) {
+                    return;
+                }
             }
         }
     });
@@ -179,23 +188,24 @@ pub fn dead_credential(engine_id: &str) -> Credential {
 }
 
 /// What one connection of the engine needs.
-struct Engine<'a> {
-    id: &'a str,
-    signer: &'a SigningKey,
-    device: &'a ed25519_dalek::VerifyingKey,
-    tell: &'a Sender<Value>,
-    hellos: &'a Sender<Value>,
+#[derive(Clone)]
+struct Engine {
+    id: String,
+    signer: SigningKey,
+    device: ed25519_dalek::VerifyingKey,
+    tell: Sender<Value>,
+    hellos: Sender<Value>,
     revoke: Revoke,
-    revoked: &'a AtomicBool,
-    capabilities: &'a [&'a str],
+    revoked: Arc<AtomicBool>,
+    capabilities: &'static [&'static str],
 }
 
-fn script(socket: &mut Socket, engine: &Engine<'_>) {
+fn script(socket: &mut Socket, engine: &Engine) {
     let nonce = [9_u8; 32];
     send(
         socket,
         &json!({"jsonrpc": "2.0", "method": "auth.challenge",
-        "params": {"nonce": STANDARD.encode(nonce), "engineId": engine.id}}),
+        "params": {"nonce": STANDARD.encode(nonce), "engineId": &engine.id}}),
     );
     let Some(hello) = read(socket) else { return };
     // ignored: a test that no longer listens has nothing to be told.
@@ -209,8 +219,8 @@ fn script(socket: &mut Socket, engine: &Engine<'_>) {
         );
         return;
     }
-    let theirs = verified_hello(&hello, &nonce, engine.id, engine.device);
-    let answer = device_auth::engine_hello_bytes(&nonce, &theirs, engine.id, DEVICE_ID);
+    let theirs = verified_hello(&hello, &nonce, &engine.id, &engine.device);
+    let answer = device_auth::engine_hello_bytes(&nonce, &theirs, &engine.id, DEVICE_ID);
     send(
         socket,
         &json!({"jsonrpc": "2.0", "id": hello["id"], "result": {
