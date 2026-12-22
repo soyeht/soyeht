@@ -92,18 +92,21 @@ fn a_bind_the_engine_did_not_answer_is_told_again() {
     let started = Instant::now();
     let (listener, hook) = run_hook(&directory, "SessionStart");
     let (told, binds) = mpsc::channel();
-    // Two connections that each take the bind and close with no answer.
+    // The first connection takes the bind and says nothing; the second takes it and closes.
     std::thread::spawn(move || {
-        for _ in 0..2 {
-            let mut engine = listener.accept().unwrap();
-            greet(&mut engine);
-            let request: serde_json::Value = read_json(&mut engine).unwrap().unwrap();
+        let bind = |engine: &mut Stream| {
+            greet(engine);
+            let request: serde_json::Value = read_json(engine).unwrap().unwrap();
             told.send(request["method"].clone()).unwrap();
-        }
+        };
+        let mut silent = listener.accept().unwrap();
+        bind(&mut silent);
+        bind(&mut listener.accept().unwrap());
+        drop(silent);
     });
     for _ in 0..2 {
-        let bind = binds.recv_timeout(Duration::from_secs(HOOK_TIMEOUT_SECONDS));
-        assert_eq!(bind.unwrap(), "pane.view.bind");
+        let told = binds.recv_timeout(Duration::from_secs(HOOK_TIMEOUT_SECONDS));
+        assert_eq!(told.unwrap(), "pane.view.bind");
     }
     ends_quietly(hook, started);
     std::fs::remove_dir_all(directory).unwrap();

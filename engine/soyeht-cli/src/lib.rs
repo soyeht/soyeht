@@ -48,8 +48,8 @@ const SESSION_HOOK: Patience = Patience {
     io: handshake::HOOK_IO_TIMEOUT,
     attempts: 1,
 };
-/// [`SESSION_HOOK`] with one retry, for the bind of the session: no later hook says it again. The
-/// two tries of a silent engine end inside the time the harness gives the hook.
+/// [`SESSION_HOOK`] with one retry, for the bind of the session: no later hook says it again. Two
+/// tries of a silent engine and the wait between them take most of the time the harness gives.
 const SESSION_BIND: Patience = Patience {
     io: handshake::HOOK_IO_TIMEOUT,
     attempts: 2,
