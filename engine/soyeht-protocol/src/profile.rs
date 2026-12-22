@@ -94,6 +94,8 @@ pub const SELECTION_ENV: &str = "SOYEHT_PROFILE";
 pub const BUILD_PROFILE: Option<&str> = option_env!("SOYEHT_BUILD_PROFILE");
 pub const ENGINE_SOCKET: &str = "engine.sock";
 pub const PTYD_SOCKET: &str = "ptyd.sock";
+/// The Keychain service of the voice provider keys the Apple apps save, one for both profiles.
+pub const MAC_VOICE_KEY_SERVICE: &str = "com.soyeht.next.voice-provider-keys";
 /// The file the engine's output is appended to, in the `logs` folder of the data directory.
 pub const ENGINE_LOG: &str = "engine.log";
 /// The file the supervisor's output is appended to, beside [`ENGINE_LOG`].

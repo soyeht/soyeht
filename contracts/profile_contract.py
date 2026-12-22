@@ -123,8 +123,15 @@ def _validate_service_names(names, what, noun, pattern):
 
 
 def validate_profiles(document):
-    if set(document) != {"version", "selection", "sockets", "logs", "profiles"} or document["version"] != 2:
-        raise ValueError("Profiles document must have version 2, selection, sockets, logs and profiles")
+    expected = {"version", "macVoiceKeyService", "selection", "sockets", "logs", "profiles"}
+    if set(document) != expected or document["version"] != 2:
+        raise ValueError(
+            "Profiles document must have version 2, macVoiceKeyService, selection, sockets, logs and profiles"
+        )
+    service = _text(document["macVoiceKeyService"], "macVoiceKeyService")
+    if not re.fullmatch(r"[a-z0-9]+(?:[.-][a-z0-9]+)+", service):
+        raise ValueError("macVoiceKeyService must be a reverse-DNS name")
+    _next_marked(service, "macVoiceKeyService")
     selection = _keys(document["selection"], ("environment", "buildEnvironment"), "selection")
     for field, value in selection.items():
         if not re.fullmatch(r"SOYEHT_[A-Z0-9_]+", _text(value, f"selection {field}")):
@@ -189,6 +196,7 @@ def profile_values(document):
         "desktop_log": document["logs"]["desktop"],
         "environment": document["selection"]["environment"],
         "build_environment": document["selection"]["buildEnvironment"],
+        "mac_voice_key_service": document["macVoiceKeyService"],
     }
 
 
@@ -291,6 +299,8 @@ pub const SELECTION_ENV: &str = {json.dumps(value["environment"])};
 pub const BUILD_PROFILE: Option<&str> = option_env!({json.dumps(value["build_environment"])});
 pub const ENGINE_SOCKET: &str = {json.dumps(value["engine_socket"])};
 pub const PTYD_SOCKET: &str = {json.dumps(value["ptyd_socket"])};
+/// The Keychain service of the voice provider keys the Apple apps save, one for both profiles.
+pub const MAC_VOICE_KEY_SERVICE: &str = {json.dumps(value["mac_voice_key_service"])};
 /// The file the engine's output is appended to, in the `logs` folder of the data directory.
 pub const ENGINE_LOG: &str = {json.dumps(value["engine_log"])};
 /// The file the supervisor's output is appended to, beside [`ENGINE_LOG`].
@@ -315,6 +325,8 @@ public struct ProfileValues: Sendable {{
     public static let selectionEnvironment = {json.dumps(value["environment"])}
     public static let engineSocketName = {json.dumps(value["engine_socket"])}
     public static let ptydSocketName = {json.dumps(value["ptyd_socket"])}
+    /// The Keychain service of the voice provider keys, one for both profiles.
+    public static let voiceKeyService = {json.dumps(value["mac_voice_key_service"])}
 }}
 '''
     python_profiles = {

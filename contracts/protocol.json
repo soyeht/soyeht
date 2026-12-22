@@ -1798,9 +1798,15 @@
     },
     "PairBeginParams": {
       "type": "object",
+      "description": "The window is named by exactly one of `codeId` and `code` (contract 08 section 2.2, ADR 0132).",
       "properties": {
         "code": {
-          "type": "string"
+          "type": "string",
+          "description": "The window's code, from a device whose link carries a canonical code (an engine from before `codeId`), or from a device from before `codeId`. A device never sends it with a link whose code is not canonical."
+        },
+        "codeId": {
+          "$ref": "#/$defs/ByteString",
+          "description": "Names the window without disclosing its code: SHA-256 of `soyeht-pair-window-v1` followed by the code. An engine takes it for any open window. The link alone says which of the two a device sends: this one when the code is not canonical base64url (the last character is none of `AEIMQUYcgkosw048`), which no engine from before this field writes. Vectors: `contracts/vectors/engine-proof.json` (the id) and `pairing-link.json` (`sendsCodeId`)."
         },
         "deviceName": {
           "type": "string"
@@ -1818,7 +1824,6 @@
         }
       },
       "required": [
-        "code",
         "deviceName",
         "devicePublicKey",
         "idempotencyKey"
@@ -7199,6 +7204,10 @@
         "phrase": {
           "type": "string"
         },
+        "raceId": {
+          "$ref": "#/$defs/Id",
+          "description": "Present on a task made for a race (contract 30): the id the tasks of that race share."
+        },
         "reviewBadge": {
           "$ref": "#/$defs/TaskReviewBadge"
         },
@@ -7276,6 +7285,10 @@
         },
         "dispatch": {
           "type": "boolean"
+        },
+        "raceId": {
+          "$ref": "#/$defs/Id",
+          "description": "The race this task belongs to (contract 30, ADR 0185): the tasks of one race carry the same id, each on its own harness and worktree. The engine only records it."
         },
         "idempotencyKey": {
           "$ref": "#/$defs/Id"
@@ -18656,6 +18669,7 @@
     },
     "terminal": {
       "inputChunkBytes": 16384,
+      "sizeSettleMs": 100,
       "inputQueueBytes": 1048576,
       "inputRetryDelayMs": 50,
       "inputRetryCeilingMs": 400,
@@ -18666,6 +18680,12 @@
       "outputFloodBytes": 8192,
       "interactiveWindowMs": 150,
       "outputFlushBytes": 1048576
+    },
+    "renderedInput": {
+      "pasteStart": "\u001b[200~",
+      "pasteEnd": "\u001b[201~",
+      "submit": "\r",
+      "interrupt": "\u001b"
     },
     "caps": {
       "waitingMessages": 1000,
@@ -18712,6 +18732,15 @@
     "crashReports": {
       "folder": "crashes",
       "incomingPrefix": "incoming-"
+    },
+    "race": {
+      "promptChars": 40,
+      "minHarnesses": 2,
+      "maxHarnesses": 4,
+      "labelPrefix": "race: ",
+      "titleSeparator": " \u00b7 ",
+      "mustNotChange": "Nothing outside what the prompt asks for.",
+      "cancelReason": "Another harness was kept."
     },
     "responseAttachments": {
       "transfers": 4,
@@ -18992,6 +19021,11 @@
       "deviceKindTablet": "tablet",
       "deviceKindComputer": "computer",
       "pairingFullControl": "This device will be able to do everything you can do at this computer.",
+      "moveMenu": "Move to…",
+      "moveNoComputers": "Add another computer to move a session to it.",
+      "moveChecking": "Checking…",
+      "moveReady": "Ready",
+      "moveCheckFailed": "{machine} did not answer.",
       "moveTitle": "Move this session",
       "moveSheetMachine": "Computer",
       "moveSheetProject": "Project on {machine}",
@@ -19000,6 +19034,7 @@
       "moveContinue": "Continue the work",
       "moveWait": "Wait for me",
       "moveStopTurn": "Stop the turn and move",
+      "moveTrustNotice": "This copy will be trusted on {machine}, like the folder it comes from.",
       "moveButton": "Move",
       "moveProgressStopping": "Stopping the agent",
       "moveProgressPacking": "Packing the work",
@@ -19080,6 +19115,7 @@
       "moveWarningBranchInUse": "Arrived on the branch {branch} because {original} is in use here.",
       "moveWarningLfsPointers": "Some files are Git LFS pointers. Run git lfs pull here to fetch them."
     },
+    "renderedDialogHarnesses": ["registry.claude-acp", "registry.codex-acp"],
     "inlineImageTypes": ["image/png", "image/jpeg", "image/gif", "image/webp"],
     "paneStates": {
       "starting": { "turnRunning": false, "dot": "secondary" },
