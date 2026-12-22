@@ -158,11 +158,7 @@ pub(crate) fn ask(core: &mut Core, connection: &str, params: &Value) -> Result<V
     })
 }
 
-fn new_prompt(
-    harness: &Harness,
-    terminal: TerminalInstance,
-    told: &PaneViewAskParams,
-) -> Prompt {
+fn new_prompt(harness: &Harness, terminal: TerminalInstance, told: &PaneViewAskParams) -> Prompt {
     let tool = told.tool.clone().unwrap_or_default();
     let summary = told.summary.clone().unwrap_or_default();
     // What the person would allow is the line, and a person is only asked to allow what they saw:
