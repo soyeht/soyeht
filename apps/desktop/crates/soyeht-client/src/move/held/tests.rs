@@ -321,6 +321,14 @@ fn an_arrival_that_has_not_started_is_moving_but_has_no_chip() {
     assert!(state.move_chip("p").is_none());
 }
 
+/// The sheet of `held` ends paused, the session left nowhere.
+fn paused(held: &mut Held) {
+    held.sheet.apply(Update::Ended {
+        index: 0,
+        outcome: crate::r#move::Outcome::Paused(crate::r#move::Pause::Nowhere),
+    });
+}
+
 fn banner_state(side: &str, state: &str, moved_to: &str) -> State {
     state_with(
         "agent",
@@ -334,37 +342,22 @@ fn the_banner_finds_a_move_again_before_its_commit_and_while_the_other_end_is_in
     let all = computers();
     for state in ["preparing", "prepared"] {
         assert!(
-            finds_again(&banner_state("source", state, "e1"), &all, "m1"),
+            finds_again(&banner_state("source", state, "e1"), &all, "p", "m1"),
             "{state}"
         );
     }
-    assert!(!finds_again(
-        &banner_state("source", "prepared", "e1"),
-        &all,
-        "other"
-    ));
-    // The record, a move this computer holds the target of, and an end the window does not reach
-    // are not offered by the banner.
-    assert!(!finds_again(
-        &banner_state("source", "committed", "e1"),
-        &all,
-        "m1"
-    ));
-    assert!(!finds_again(
-        &banner_state("target", "arrived", "e1"),
-        &all,
-        "m1"
-    ));
-    assert!(!finds_again(
-        &banner_state("source", "prepared", "e2"),
-        &all,
-        "m1"
-    ));
-    assert!(!finds_again(
-        &banner_state("source", "prepared", "e1"),
-        &Computers::default(),
-        "m1"
-    ));
+    let prepared = banner_state("source", "prepared", "e1");
+    assert!(!finds_again(&prepared, &all, "p", "other"));
+    // A move this computer holds the target of, and an end the window does not reach, are not
+    // offered by the banner.
+    let arrived = banner_state("target", "arrived", "e1");
+    assert!(!finds_again(&arrived, &all, "p", "m1"));
+    let unreached = banner_state("source", "prepared", "e2");
+    assert!(!finds_again(&unreached, &all, "p", "m1"));
+    assert!(!finds_again(&prepared, &Computers::default(), "p", "m1"));
+    // A move that committed is not the banner's: the pane is its record, which finds it.
+    let committed = banner_state("source", "committed", "e1");
+    assert!(finds_again(&committed, &Computers::default(), "p", "m1"));
 }
 
 #[test]
@@ -376,13 +369,80 @@ fn a_paused_sheet_refuses_close_and_cancel_unless_the_move_is_found_again() {
         "before Move the sheet closes"
     );
     held.sheet.begin();
-    held.sheet.apply(Update::Ended {
-        index: 0,
-        outcome: crate::r#move::Outcome::Paused(crate::r#move::Pause::Nowhere),
-    });
+    paused(&mut held);
     for act in [Act::Close, Act::Cancel] {
         assert!(held.refuses(act, false));
         assert!(!held.refuses(act, true));
     }
     assert!(!held.refuses(Act::Reopen, false));
+}
+
+fn record_of(moved_to: &str) -> State {
+    state_with(
+        "agent",
+        json!({"moveId": "m1", "state": "committed", "peer": peer(moved_to)}),
+        json!([{"moveId": "m1", "side": "source", "state": "committed", "paneId": "p", "peer": peer(moved_to)}]),
+    )
+}
+
+#[test]
+fn bring_it_back_opens_the_sheet_on_the_record_over_the_computer_the_session_went_to() {
+    let state = record_of("e3");
+    let held = Held::bringing_back(&state, &computers(), "p", |_| {}).unwrap();
+    assert!(held.shown && held.is_of("p"));
+    assert_eq!(held.move_id(), Some("m1"));
+    assert_eq!(held.sheet.chosen, Some(1), "e3 is the second target");
+    assert!(matches!(held.sheet.stage, Stage::Moving { .. }));
+}
+
+#[test]
+fn bring_it_back_is_not_offered_where_the_record_is_not_or_its_computer_is_not_reached() {
+    let all = computers();
+    // A computer the window does not reach (e2 offers no session move).
+    assert!(all.reaches(&record_move("e2")).is_none());
+    assert!(Held::bringing_back(&record_of("e2"), &all, "p", |_| {}).is_none());
+    // A pane that is no record, and a move that has not committed.
+    let free = state_with("agent", Value::Null, json!([]));
+    assert!(Held::bringing_back(&free, &all, "p", |_| {}).is_none());
+    let copying = state_with(
+        "agent",
+        json!({"moveId": "m1", "state": "prepared", "peer": peer("e1")}),
+        json!([]),
+    );
+    assert!(Held::bringing_back(&copying, &all, "p", |_| {}).is_none());
+    assert_eq!(all.reaches(&record_move("e1")), Some(0));
+}
+
+fn record_move(moved_to: &str) -> MoveRecord {
+    record_of(moved_to).move_record("p").unwrap()
+}
+
+#[test]
+fn a_pause_closes_while_the_pane_is_the_record_of_that_move_and_not_otherwise() {
+    let all = computers();
+    let record = record_of("e1");
+    assert!(finds_again(&record, &all, "p", "m1"));
+    assert!(!finds_again(&record, &all, "p", "other"), "another move");
+    assert!(!finds_again(&record, &all, "q", "m1"), "another pane");
+    // A move that is still copying is found again by the banner, and by nothing else.
+    let open = json!([{"moveId": "m2", "side": "source", "state": "prepared", "paneId": "p", "peer": peer("e1")}]);
+    let copying = state_with(
+        "agent",
+        json!({"moveId": "m2", "state": "prepared", "peer": peer("e1")}),
+        open,
+    );
+    assert!(finds_again(&copying, &all, "p", "m2"));
+    let away = Computers {
+        others: Vec::new(),
+        ..computers()
+    };
+    assert!(
+        !finds_again(&copying, &away, "p", "m2"),
+        "the other end is not here"
+    );
+    // The record closes a paused sheet at "Close" and at "Cancel".
+    let mut held = Held::bringing_back(&record, &all, "p", |_| {}).unwrap();
+    paused(&mut held);
+    let finds = finds_again(&record, &all, "p", "m1");
+    assert!(held.press(Act::Close, finds));
 }

@@ -108,6 +108,7 @@ pub struct Arrival {
 /// The record a pane became (section 5.3).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Record {
+    pub move_id: String,
     pub peer: MovePeer,
     /// "Moved to {machine}, {time}".
     pub text: String,
@@ -233,6 +234,7 @@ impl State {
             .filter(|held| held.state == MoveState::Committed)?;
         let time = self.when(&held.move_id);
         Some(Record {
+            move_id: held.move_id.clone(),
             peer: held.peer.clone(),
             text: words::record(&held.peer.name, time.as_deref()),
         })

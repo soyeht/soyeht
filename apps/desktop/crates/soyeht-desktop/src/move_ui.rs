@@ -1,8 +1,8 @@
 //! What the window does for "Move to..." (contract 26, section 10.2): it holds the move the
 //! client holds (`soyeht_client::move::Held`, which owns every rule and runs in tests without a
-//! window), starts the thread that hears the carrier, and draws. The window holds one engine, the
-//! one on this computer, until the machines of contract 22 add the others: `computers` lists them
-//! and the row of the pane's menu says so when there are none.
+//! window), starts the thread that hears the carrier, and draws. `computers` lists the computers a
+//! session can move to. The machines of the window (contract 22) are not handed to it yet, so it is
+//! empty and the row of the pane's menu says so.
 
 use crate::workbench::Workbench;
 use gpui::Context;
@@ -35,11 +35,16 @@ pub(crate) fn act(window: &mut Workbench, act: Act, cx: &mut Context<Workbench>)
 
 /// Whether the person can find the window's move again once its sheet is closed.
 fn finds_again(window: &Workbench) -> bool {
-    window
-        .moving
-        .as_ref()
-        .and_then(Held::move_id)
-        .is_some_and(|id| soyeht_client::r#move::finds_again(&window.state, &window.computers, id))
+    window.moving.as_ref().is_some_and(|held| {
+        held.move_id().is_some_and(|id| {
+            soyeht_client::r#move::finds_again(
+                &window.state,
+                &window.computers,
+                &held.sheet.pane_id,
+                id,
+            )
+        })
+    })
 }
 
 /// Whether the sheet refuses `act` now, for its X to be drawn dimmed as the press ignores it.
@@ -87,6 +92,14 @@ pub(crate) fn decide_unfinished(
 ) {
     begin_held(window, cx, |state, computers, deliver| {
         Held::over_unfinished(state, computers, (move_id, decision), deliver)
+    });
+}
+
+/// "Bring it back" on the record of a pane: the sheet opens on the move, over the computer the
+/// session went to, and cancels it. With a move already open, that move's sheet is shown instead.
+pub(crate) fn bring_back(window: &mut Workbench, pane_id: &str, cx: &mut Context<Workbench>) {
+    begin_held(window, cx, |state, computers, deliver| {
+        Held::bringing_back(state, computers, pane_id, deliver)
     });
 }
 
