@@ -73,8 +73,6 @@ pub(crate) struct Service {
     prompts: BTreeMap<String, prompt::Prompt>,
     /// The panes whose harness's hooks no longer say which of its dialogs the screen shows.
     unsure: BTreeMap<String, prompt::Unsure>,
-    /// How many questions the engine has held, which names the next.
-    asked: u64,
 }
 
 /// One pane's record: what binds it, what has been read of it and what the clients are told.

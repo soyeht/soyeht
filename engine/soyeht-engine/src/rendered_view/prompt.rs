@@ -133,7 +133,7 @@ pub(crate) fn ask(core: &mut Core, connection: &str, params: &Value) -> Result<V
     match told.event {
         PaneViewAskEvent::Settled => settle_told(core, &pane_id, &told)?,
         PaneViewAskEvent::Asked => {
-            let mut prompt = new_prompt(core, harness, terminal, &told);
+            let mut prompt = new_prompt(harness, terminal, &told);
             if prompt.at_once {
                 hold_back(core, &pane_id, &mut prompt, told.summary.is_none());
             }
@@ -159,13 +159,10 @@ pub(crate) fn ask(core: &mut Core, connection: &str, params: &Value) -> Result<V
 }
 
 fn new_prompt(
-    core: &mut Core,
     harness: &Harness,
     terminal: TerminalInstance,
     told: &PaneViewAskParams,
 ) -> Prompt {
-    let service = core.rendered_views_mut();
-    service.asked += 1;
     let tool = told.tool.clone().unwrap_or_default();
     let summary = told.summary.clone().unwrap_or_default();
     // What the person would allow is the line, and a person is only asked to allow what they saw:
@@ -176,7 +173,8 @@ fn new_prompt(
         shown: harness.dialog.shown,
         at_once: harness.dialog.at_once,
         waiting: None,
-        id: format!("ask-{}", service.asked),
+        // Never one an earlier start of the engine gave: a client may still hold that one.
+        id: format!("ask-{}", uuid::Uuid::new_v4().simple()),
         terminal,
         choices: if answerable {
             harness.answers(&tool)

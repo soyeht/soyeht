@@ -53,10 +53,12 @@ pub enum ShownDialog {
         footer: (&'static str, &'static str),
     },
     /// The line after a shell's mark, alone between blank rows, above the answers, at the bottom
-    /// of the screen.
+    /// of the screen, with nothing between the title and it but what the dialog puts there.
     ///
     /// ```text
     ///   Would you like to run the following command?
+    ///
+    ///   Reason: what it is for
     ///
     ///   $ touch ./probe-a
     ///
@@ -68,6 +70,9 @@ pub enum ShownDialog {
     Listed {
         /// The row that opens the dialog.
         title: &'static str,
+        /// The blocks of rows the dialog may put between its title and the command, in their
+        /// order, by how the first row of each starts. One blank row follows each.
+        above: &'static [&'static str],
         /// What the row of the command starts with, before the line.
         mark: &'static str,
         /// The first answer of the list, without the mark of the selected one.
@@ -99,10 +104,11 @@ impl ShownDialog {
             } => ruled(&rows, line, title, question, allow, footer),
             Self::Listed {
                 title,
+                above,
                 mark,
                 allow,
                 footer,
-            } => listed(&rows, line, title, mark, allow, footer),
+            } => listed(&rows, line, (title, above), mark, allow, footer),
         };
         shown.is_some()
     }
@@ -167,14 +173,16 @@ fn ruled(
         .then_some(())
 }
 
-/// Read from the bottom up. The row of the command is the last one above the answers and alone
-/// between blank rows, and it is the only row of the dialog that starts as a command: a line of a
-/// longer command, of the reason or of what was printed before starts with the mark too, and then
-/// which row is the command is not known.
+/// Read from the bottom up to the command, and from the topmost title down to it: the row of the
+/// command is the last one above the answers and alone between blank rows, and between it and the
+/// title stand only the blocks the dialog itself puts there. A longer command than the one told
+/// starts in that place, whatever its last line reads: the program draws the mark alone on an
+/// empty first line. A title drawn above the dialog's own, in a reply or in a command, leaves
+/// rows in between and offers nothing.
 fn listed(
     rows: &[&str],
     line: &str,
-    title: &str,
+    (title, above): (&str, &[&str]),
     mark: &str,
     allow: &str,
     footer: &str,
@@ -187,20 +195,23 @@ fn listed(
         .iter()
         .rposition(|row| row.trim_start_matches([' ', '›']) == allow)?;
     let shown = rows[..first].iter().rposition(|row| !row.is_empty())?;
-    let above = shown.checked_sub(1)?;
-    if rows[shown].trim_start_matches(' ').strip_prefix(mark) != Some(line)
-        || !rows[above].is_empty()
-    {
+    if rows[shown].trim_start_matches(' ').strip_prefix(mark) != Some(line) {
         return None;
     }
-    let opened = rows[..above]
+    let opened = rows[..shown]
         .iter()
         .position(|row| row.trim_start_matches(' ') == title)?;
-    let marked = rows[opened..first]
-        .iter()
-        .filter(|row| row.trim_start_matches(' ').starts_with(mark))
-        .count();
-    (marked == 1).then_some(())
+    // The program leaves a blank row above its title and one below it.
+    if !(rows[opened.checked_sub(1)?].is_empty() && rows.get(opened + 1)?.is_empty()) {
+        return None;
+    }
+    let mut at = opened + 2;
+    for start in above {
+        if rows.get(at)?.trim_start_matches(' ').starts_with(start) {
+            at += rows[at..].iter().position(|row| row.is_empty())? + 1;
+        }
+    }
+    (at == shown).then_some(())
 }
 
 /// What a row of a box holds between its sides.

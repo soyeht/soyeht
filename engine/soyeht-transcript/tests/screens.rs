@@ -292,7 +292,17 @@ fn a_listed_dialog_shows_no_line_it_draws_otherwise_and_no_other_dialog_shows_on
     let mid = format!("touch ./probe-{}", "m".repeat(60));
     let long = format!("echo {}&& touch ./probe-long", "0123456789 ".repeat(14));
     let two = ["touch ./probe-a", "touch ./probe-b"];
-    let cases: [(Vec<String>, Vec<&str>); 11] = [
+    let cases: [(Vec<String>, Vec<&str>); 13] = [
+        // A command whose first row has nothing: the line its last row ends in is not it.
+        (
+            screen!("codex", "leading-blank-line"),
+            vec!["touch ./probe-safe"],
+        ),
+        // A command the program cut to fit a short pane.
+        (
+            screen!("codex", "ten-lines-12-rows"),
+            vec!["echo line-1", "echo line-10"],
+        ),
         // The title wraps.
         (
             screen!("codex", "command-36-columns"),

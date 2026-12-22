@@ -43,6 +43,7 @@ pub(super) const HARNESS: Harness = Harness {
         ],
         shown: Some(&crate::shown::ShownDialog::Listed {
             title: "Would you like to run the following command?",
+            above: &["Environment: ", "Reason: "],
             mark: "$ ",
             allow: "1. Yes, proceed (y)",
             footer: "Press enter to confirm or esc to cancel",

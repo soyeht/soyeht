@@ -242,9 +242,12 @@ fn unread(harness: &str, payload: &[u8]) -> Option<PaneViewAskParams> {
     }
     let members = leading(payload);
     let event = members.get("hook_event_name").and_then(Value::as_str);
+    // A tool's end names its call by both: with one missing it could read as a turn's end.
+    let call = ["tool_name", "tool_input"]
+        .iter()
+        .all(|name| members.contains_key(*name));
     let ends = event.is_some_and(|event| {
-        dialog.ended.contains(&event)
-            || (dialog.ran.contains(&event) && members.contains_key("tool_input"))
+        dialog.ended.contains(&event) || (dialog.ran.contains(&event) && call)
     });
     let other = event.is_some_and(|event| !dialog.asked.contains(&event));
     if ends {
@@ -589,6 +592,7 @@ mod tests {
         for nothing in [
             &br#"{"hook_event_name":"AfterTool","tool_response":""#[..],
             br#"{"hook_event_name":"AfterTool","tool_name":"write_file","tool_input":{"content":""#,
+            br#"{"hook_event_name":"AfterTool","tool_input":{},"tool_response":""#,
             br#"{"hook_event_name":"SessionStart","source":""#,
         ] {
             assert!(unread("registry.gemini", nothing).is_none());

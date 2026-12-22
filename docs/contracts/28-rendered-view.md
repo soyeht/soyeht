@@ -282,9 +282,9 @@ a `permission_request` item, and the phone answers it.
   opens the terminal. So does a file written (`Write`), whose hook says only the path and not what
   is written, and so does **any question whose line was not shown whole**: the line is the one line
   of at most `renderedViewSummaryChars` characters the view shows (the blanks collapsed), and it must
-  be **one plain line**: a line that holds a line break, a control character (an escape, a carriage
-  return), an invisible or direction-changing one (zero-width, a direction override) or a blank
-  other than a space or a tab reads as another thing than it runs (`echo ok #`, a line break and a
+  be **one plain line**: a line that holds a line break, a control or format character (an escape, a
+  carriage return, a tab), an invisible or direction-changing one (zero-width, a direction override)
+  or a blank other than a space reads as another thing than it runs (`echo ok #`, a line break and a
   command after it read as a comment). A longer line, one that is not plain, one the hook cut
   (`truncated`) and a missing one give an item with no options, and `truncated` set (for all but the
   missing one), because the person would be allowing what they did not read. Keys of one dialog are never typed into another, because a digit that is "Yes"
@@ -300,7 +300,8 @@ a `permission_request` item, and the phone answers it.
   the engine had let the view go.
 - **Answering.** `pane.view.answer {paneId, itemId, optionId, idempotencyKey}` types `optionId`
   into the pane as `pane.input` does (the same receipt and ordering, ADR 0117), **only while
-  `itemId` is the question held and `optionId` is one of its options**. A question that is over, or
+  `itemId` is the question held and `optionId` is one of its options**. The id of a question is
+  never given twice, not by a later start of the engine either. A question that is over, or
   another one, is refused as `stale_reference`; a key the dialog does not offer is
   `invalid_params`. Nothing is typed in either case. Only the person's own client and a paired
   device may call it: an agent, a chief and a pane's own process are refused, so no program can
@@ -320,9 +321,11 @@ a `permission_request` item, and the phone answers it.
   - **A bounded look.** The screen is replayed from the newest 256 KiB of output within 50 ms; a
     pane whose output takes longer (nothing but clears or scrolls, on a large grid) shows no line.
   - **What "shows" means** is read from each program (ADR 0194): the line is the one row of the
-    command in the dialog of a command, with the dialog's own question and first answer. A command
-    that wraps, has several rows, is cut or scrolled out of the screen, or is drawn otherwise than
-    it is (a control character, a tab) has no options, and no other dialog (a file written or
+    command in the dialog of a command, with the dialog's own question and first answer. Where the
+    command stands alone between blank rows, only the rows the dialog itself puts there may stand
+    between its title and the command, so the last row of a longer command is not read as the
+    command. A command that wraps, has several rows, is cut or scrolled out of the screen, or is
+    drawn otherwise than it is has no options, and no other dialog (a file written or
     edited, a fetch, a plan, a question to the person) shows a line. Gemini CLI's dialog must also
     start right under the top of its own box, and be the only one (it says `1 of 2` otherwise).
   - **What is left.** The screen is the output the engine has taken in from the supervisor, and the
