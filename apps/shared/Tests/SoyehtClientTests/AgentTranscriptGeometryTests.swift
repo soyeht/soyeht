@@ -347,8 +347,8 @@ private struct Scroller {
   // new content each time, about ninety scrolls in 200 ms.
   func drift(from content: CGFloat) {
     for step in 1...60 {
-      view.landsShort = [8]
-      view.report(content: content - CGFloat(step * 2), offset: view.now.offsetY - 2)
+      let shorter = content - CGFloat(step * 2)
+      view.report(content: shorter, offset: shorter - 408)
     }
   }
   // The first content is taller than any scrolled to yet; all after it are not.
