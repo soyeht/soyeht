@@ -4,7 +4,7 @@
 //! run of the tick; the sweep marks it once a second whatever the notices said. Without the watch
 //! it is read on every run, as it always was.
 
-use crate::{core::Core, read_ahead, tick_due::Next};
+use crate::{core::Core, languages::parking, read_ahead, tick_due::Next};
 
 /// The processes of the language servers that run, for the sweep.
 pub(crate) fn instances(core: &Core) -> Vec<String> {
@@ -30,10 +30,16 @@ pub(crate) fn has_work(core: &Core, key: &str) -> bool {
         || core.watch.is_marked(instance_id)
 }
 
-/// When the tick must poll the language servers: now, while one has work. Their output, and the
-/// end of their process, are announced by the supervisor and raise the tick.
+/// When the tick must look at the language servers: now, while one has work, and when the grace
+/// of an idle one ends. Their output, and the end of their process, are announced by the
+/// supervisor and raise the tick.
 pub(crate) fn due(core: &Core, next: &mut Next) {
     if core.languages.keys().iter().any(|key| has_work(core, key)) {
         next.now();
+    }
+    for server in core.languages.values() {
+        if let Some(due) = parking::due_ms(core, server) {
+            next.at_ms(core.now_ms(), due);
+        }
     }
 }

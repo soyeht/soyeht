@@ -22,6 +22,7 @@ use crate::{
     editor,
     event::Event,
     input_send::PaneInputs,
+    keep_awake,
     machines::{self, Gate, Held},
     r#move::Inbox,
     paging, pairing, preferences,
@@ -574,6 +575,7 @@ fn execute(rpc: &Rpc, command: &Command) -> Result<Option<Event>> {
         Command::Writing(writing) => return writing::commands::run(rpc, writing),
         Command::Pairing(command) => return pairing::run(rpc, command),
         Command::Avatar(command) => return avatar_settings::run(rpc, command),
+        Command::KeepAwake(command) => return keep_awake::run(rpc, command),
         Command::LoadQueue { pane_id } => return paging::queue(rpc, pane_id).map(Some),
         Command::LoadTasks { workspace_id } => return paging::tasks(rpc, workspace_id).map(Some),
         // A harness whose models cannot be read is told apart from a failed request: the

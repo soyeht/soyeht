@@ -7,7 +7,11 @@ mod common;
 
 use common::*;
 use soyeht_vcs::carry::{self, CaptureRequest, capture};
-use std::fs;
+use std::{
+    fs,
+    path::Path,
+    time::{Duration, SystemTime},
+};
 
 fn assert_same(pair: &Pair, arrival: &Arrival) {
     assert_eq!(
@@ -71,6 +75,45 @@ fn staged_unstaged_and_new_files_arrive_as_they_were() {
     ] {
         assert!(after.contains(line), "{line} in {after}");
     }
+}
+
+/// Git trusts the size and times its index recorded for a file only when the file is older than
+/// the index; one written in the index's own second or later is read again. The move reads a copy
+/// of the index, and a copy dated later than the index would take such a change for none. The two
+/// writes are given one modification time here, so the test does not depend on the clock.
+#[test]
+fn a_change_made_in_the_second_the_index_was_written_travels_with_the_move() {
+    let pair = pair();
+    let source = &pair.source;
+    // The change time of a file cannot be set, so git is told not to read it.
+    git(source, &["config", "core.trustctime", "false"]);
+    let file = source.join("a.txt");
+    let written = SystemTime::now() - Duration::from_secs(60);
+    let same_size_at_that_time = |content: &str| {
+        write(source, "a.txt", content);
+        set_modified(&file, written);
+    };
+    same_size_at_that_time("one\nTWO\nthree\n");
+    git(source, &["add", "a.txt"]);
+    set_modified(&source.join(".git/index"), written);
+    same_size_at_that_time("one\nTWO\nTHREE\n");
+    let arrival = carry_over(&pair, &rules());
+    assert_eq!(
+        fs::read_to_string(arrival.worktree.join("a.txt")).unwrap(),
+        "one\nTWO\nTHREE\n",
+        "the unstaged change arrives"
+    );
+    same_size_at_that_time("one\nTWO\nThree\n");
+    assert!(!arrival.capture.unchanged(source, &rules()).unwrap());
+    assert!(!arrival.capture.confirm(source, &rules()).unwrap());
+    same_size_at_that_time("one\nTWO\nTHREE\n");
+    assert!(arrival.capture.unchanged(source, &rules()).unwrap());
+    assert_same(&pair, &arrival);
+}
+
+fn set_modified(path: &Path, time: SystemTime) {
+    let file = fs::File::options().write(true).open(path).unwrap();
+    file.set_modified(time).unwrap();
 }
 
 #[cfg(unix)]
@@ -241,10 +284,10 @@ fn references_older_than_the_limit_are_removed() {
     write(&pair.source, "a.txt", "changed\n");
     let arrival = carry_over(&pair, &rules());
     assert!(arrival.capture.confirm(&pair.source, &rules()).unwrap());
-    let kept = std::time::Duration::from_secs(3600);
+    let kept = Duration::from_secs(3600);
     assert_eq!(carry::expire(&pair.source, &rules(), kept).unwrap(), 0);
-    std::thread::sleep(std::time::Duration::from_millis(1100));
-    let removed = carry::expire(&pair.source, &rules(), std::time::Duration::ZERO).unwrap();
+    std::thread::sleep(Duration::from_millis(1100));
+    let removed = carry::expire(&pair.source, &rules(), Duration::ZERO).unwrap();
     assert_eq!(removed, 2, "the work, and the note");
     assert!(git(&pair.source, &["for-each-ref", "refs/soyeht"]).is_empty());
 }
