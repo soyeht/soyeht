@@ -24,8 +24,10 @@ public final class PairingSession {
     }
     let identity = PairingIdentity()
     fingerprint = identity.fingerprint
+    // A link of an engine that takes the window's id gets the id and never the code.
+    let codeId = link.codeId
     let begin = PairBeginParams(
-      code: link.code, deviceName: deviceName,
+      code: codeId == nil ? link.code : nil, codeId: codeId, deviceName: deviceName,
       devicePublicKey: identity.publicKey, idempotencyKey: UUID().uuidString)
     var prove: PairProveParams?
     let deadline = Date().addingTimeInterval(TimeInterval(ProtocolLimits.pairingWindowSeconds))
@@ -53,7 +55,7 @@ public final class PairingSession {
         else { throw ClientFailure.invalidFrame }
         let result = try await request(.pairBegin, .encoded(begin)).decoded(PairBeginResult.self)
         // Only the engine whose key the QR named can sign this; anything else is refused before
-        // the device proves the code (ADR 0132).
+        // the device proves that it knows the code (ADR 0132).
         guard let challenge = Data(base64Encoded: result.challenge), challenge.count == 32 else {
           throw ClientFailure.invalidFrame
         }
