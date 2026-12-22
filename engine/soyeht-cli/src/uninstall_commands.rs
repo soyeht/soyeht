@@ -256,10 +256,8 @@ fn uninstall(
 ) -> std::result::Result<Value, Failure> {
     let (base, wait) = place;
     let removal = plan(layout, options, base).map_err(Failure::Unchanged)?;
+    handover::require_manager(layout, commands).map_err(Failure::unchanged)?;
     let manager = Manager::new(layout, commands);
-    manager
-        .require_manager(&Component::START_ORDER)
-        .map_err(Failure::unchanged)?;
     confirm(layout, options, ask).map_err(Failure::Unchanged)?;
     refuse_other_windows(layout, options)?;
     manager

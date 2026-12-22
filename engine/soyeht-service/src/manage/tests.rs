@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     commands::{
         CommandOutput,
-        fake::{Recorder, no, ok},
+        fake::{Recorder, no, ok, state},
     },
     layout::test_layout,
     testing::Scratch,
@@ -387,7 +387,7 @@ fn linux_status_needs_the_file_and_asks_systemd() {
         if call.contains(&"is-enabled") {
             ok("enabled")
         } else {
-            no()
+            state("inactive")
         }
     });
     let status = Manager::new(&layout, &enabled_only)
