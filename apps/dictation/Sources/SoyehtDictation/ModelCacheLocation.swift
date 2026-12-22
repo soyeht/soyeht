@@ -80,7 +80,8 @@ struct ModelCacheLocation: Sendable {
   /// nothing is read from it, moved out of it or deleted in it.
   static func defaultBase() -> URL {
     #if os(macOS)
-      return ActiveProfile.dataDirectory.appending(path: "speech-models", directoryHint: .isDirectory)
+      return ActiveProfile.dataDirectory.appending(
+        path: "speech-models", directoryHint: .isDirectory)
     #else
       let root =
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
