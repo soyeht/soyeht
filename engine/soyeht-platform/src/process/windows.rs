@@ -69,12 +69,20 @@ fn open_process(pid: u32, access: u32) -> io::Result<OwnedHandle> {
     })
 }
 
+/// [`open_process`], where a process that does not exist is `None`: what a caller that asks
+/// whether it runs reads as "no".
+fn open_existing(pid: u32, access: u32) -> io::Result<Option<OwnedHandle>> {
+    match open_process(pid, access) {
+        Ok(process) => Ok(Some(process)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 /// Whether the process `pid` has not ended yet, for [`super::wait_for_exit`].
 pub(super) fn running(pid: u32) -> io::Result<bool> {
-    let process = match open_process(pid, PROCESS_SYNCHRONIZE) {
-        Ok(process) => process,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(error),
+    let Some(process) = open_existing(pid, PROCESS_SYNCHRONIZE)? else {
+        return Ok(false);
     };
     // SAFETY: the handle stays open for the call, which does not wait.
     match unsafe { WaitForSingleObject(process.as_raw_handle() as HANDLE, 0) } {
