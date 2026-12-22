@@ -17,18 +17,6 @@ pub(super) fn not_offered(command: &Command) -> Option<&'static str> {
     }
 }
 
-/// Whether `command` is about the packages of avatars, which this window keeps for the engine of
-/// this computer only: they live in one folder of the profile, named by avatar, and a remote
-/// engine's list of avatars would otherwise prune the ones of this computer's own.
-pub(super) fn is_avatar_package(command: &Command) -> bool {
-    matches!(
-        command,
-        Command::FetchAvatarPackage(_)
-            | Command::KeepAvatarPackages(_)
-            | Command::ForgetAvatarPackage(_)
-    )
-}
-
 /// Whether a remote engine's refusal of `command` for the role is the signed app's decision, said
 /// in the client's words. Only the commands whose decision is the signed app's of that machine
 /// count (contract 22, sections 3 and 7): trusting a folder (`project.trust.set`) and opening or
