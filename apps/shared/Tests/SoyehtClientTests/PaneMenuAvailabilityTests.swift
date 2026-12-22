@@ -10,7 +10,7 @@ import Testing
   change(&facts)
   let menu = PaneMenuAvailability()
   menu.report(facts)
-  menu.reportWindow(workingSince: 0)
+  menu.reportWindow(main: true, appActive: true, at: 0)
   return menu
 }
 
@@ -53,11 +53,12 @@ import Testing
 /// rectangle is the whole window's, the left pane included.
 @MainActor private func clickRightPane(
   _ menu: PaneMenuAvailability, at x: CGFloat, shown: Bool = true,
-  visible: CGRect = CGRect(x: -200, y: 0, width: 400, height: 232), time: TimeInterval = 30
+  visible: CGRect = CGRect(x: -200, y: 0, width: 400, height: 232), time: TimeInterval = 30,
+  intoField: Bool = false
 ) -> Bool {
   let click = PaneClick(
     point: CGPoint(x: x, y: 100), bounds: CGRect(x: 0, y: 0, width: 200, height: 200),
-    visible: visible, inWindow: CGPoint(x: 200 + x, y: 100), time: time)
+    visible: visible, inWindow: CGPoint(x: 200 + x, y: 100), time: time, intoField: intoField)
   return menu.clickSelectsPane(click, paneShown: shown)
 }
 
@@ -88,11 +89,27 @@ import Testing
 
 @MainActor @Test func theClickThatBringsTheWindowForwardSelectsNothing() {
   let shown = menu()
-  shown.reportWindow(workingSince: nil)
+  shown.reportWindow(main: false, appActive: false, at: 10)
   #expect(!clickRightPane(shown, at: 100), "the window is not the one worked in")
-  shown.reportWindow(workingSince: 20)
+  shown.reportWindow(main: true, appActive: true, at: 20)
   #expect(!clickRightPane(shown, at: 100, time: 19.9), "the click that brought it forward")
   #expect(clickRightPane(shown, at: 100, time: 20.1))
+  // A field takes the click that brings the window forward, and the keyboard goes there.
+  #expect(clickRightPane(shown, at: 100, time: 19.9, intoField: true))
+  shown.reportSheet(attached: true)
+  #expect(!clickRightPane(shown, at: 100, time: 19.9, intoField: true), "under a sheet")
+}
+
+@MainActor @Test func theWindowIsWorkedInOnlyWhileItIsMainAndTheApplicationActive() {
+  let shown = menu()
+  shown.reportWindow(main: false, appActive: true, at: 10)
+  #expect(!clickRightPane(shown, at: 100), "active, but another window is the main one")
+  shown.reportWindow(main: true, appActive: false, at: 11)
+  #expect(!clickRightPane(shown, at: 100), "main, in an application left behind")
+  shown.reportWindow(main: true, appActive: true, at: 20)
+  #expect(!clickRightPane(shown, at: 100, time: 15), "since both hold: the later report")
+  shown.reportWindow(main: true, appActive: true, at: 25)
+  #expect(clickRightPane(shown, at: 100, time: 22), "a repeated report does not move the time")
 }
 
 @MainActor @Test func aClickOnWhatFloatsOverAPaneIsNotAClickOnIt() {
@@ -101,6 +118,10 @@ import Testing
   #expect(!clickRightPane(shown, at: 30), "under the rail")
   #expect(clickRightPane(shown, at: 100), "beside it")
   #expect(shown.isEnabled, "the commands stay")
+  // The window closes and opens again: a view that lived through it has not reported anew.
+  shown.windowClosed()
+  shown.reportWindow(main: true, appActive: true, at: 0)
+  #expect(!clickRightPane(shown, at: 30), "still under the rail")
   shown.reportCover("rail", frame: .null)
   #expect(clickRightPane(shown, at: 30))
 }

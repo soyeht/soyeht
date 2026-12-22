@@ -51,7 +51,11 @@ key for a split, the focus or closing a pane at all.
    inside a pane selects it, whatever drew what is under the pointer (a text view, a terminal and a
    web view keep their clicks). It does not when something of the window is over the pane (the list
    above, the rail over a narrow window, a floating notice), nor when it is the click that brought
-   the window forward: a text view refuses that one, and the keyboard stays where it was.
+   the window forward: a text view refuses that one, and the keyboard stays where it was. A text
+   field that accepts that click (the composer) takes the keyboard, so its pane is selected. Covering
+   is opt-in: a new overlay of the window reports its frame (`coversPanes`) or is a fact of
+   `PaneWindowFacts`. A popover closed by a click in another pane does not give the keyboard back
+   to the composer it opened from: the pane clicked has it.
 5. **The focus is a rule of its own, shared.** Where an arrow moves the focus is
    `contracts/vectors/pane-focus.json`: the nearest pane on that side, the one that shares most of
    the extent on a tie, a diagonal one when none is beside. The Mac and the iPad

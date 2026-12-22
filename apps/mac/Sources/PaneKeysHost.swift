@@ -115,22 +115,24 @@ private struct PaneWindowStateReader: NSViewRepresentable {
         (NSWindow.didBecomeKeyNotification, #selector(stateChanged), window),
         (NSWindow.didMiniaturizeNotification, #selector(stateChanged), window),
         (NSWindow.didDeminiaturizeNotification, #selector(stateChanged), window),
-        (NSWindow.didBecomeMainNotification, #selector(cameForward), window),
-        (NSWindow.didResignMainNotification, #selector(wentBack), window),
-        (NSApplication.didBecomeActiveNotification, #selector(cameForward), app),
-        (NSApplication.didResignActiveNotification, #selector(wentBack), app),
+        (NSWindow.didBecomeMainNotification, #selector(useChanged), window),
+        (NSWindow.didResignMainNotification, #selector(useChanged), window),
+        (NSApplication.didBecomeActiveNotification, #selector(useChanged), app),
+        (NSApplication.didResignActiveNotification, #selector(useChanged), app),
       ] {
         NotificationCenter.default.addObserver(self, selector: action, name: name, object: object)
       }
-      availability.reportWindow(workingSince: app.isActive && window.isMainWindow ? 0 : nil)
+      // A window already worked in when this view reaches it has been so from the start.
+      reportUse(at: 0)
       stateChanged()
     }
 
-    @objc private func cameForward() {
-      availability.reportWindow(workingSince: ProcessInfo.processInfo.systemUptime)
-    }
+    @objc private func useChanged() { reportUse(at: ProcessInfo.processInfo.systemUptime) }
 
-    @objc private func wentBack() { availability.reportWindow(workingSince: nil) }
+    private func reportUse(at time: TimeInterval) {
+      guard let window else { return }
+      availability.reportWindow(main: window.isMainWindow, appActive: NSApp.isActive, at: time)
+    }
 
     /// The window has no attached sheet yet when it says one is about to begin.
     @objc private func sheetBegan() {

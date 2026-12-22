@@ -164,11 +164,18 @@ private struct PaneClickReader: NSViewRepresentable {
           let click = PaneClick(
             point: convert(location, from: nil), bounds: bounds, visible: visibleRect,
             inWindow: CGPoint(x: location.x, y: content.bounds.height - location.y),
-            time: event.timestamp)
+            time: event.timestamp,
+            intoField: takesKeyboardAtOnce(content.hitTest(location), event))
           clicked?(click, shown)
         }
         return event
       }
+    }
+
+    /// A field of SwiftUI's (the composer) accepts the first mouse; a text view does not.
+    private func takesKeyboardAtOnce(_ view: NSView?, _ event: NSEvent) -> Bool {
+      let editable = (view as? NSTextField)?.isEditable ?? (view as? NSTextView)?.isEditable
+      return editable == true && view?.acceptsFirstMouse(for: event) == true
     }
 
     func stop() {

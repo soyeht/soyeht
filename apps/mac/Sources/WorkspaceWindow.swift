@@ -53,6 +53,8 @@ struct WorkspaceWindow: View {
     } message: {
       Text(client.problem ?? "")
     }
+    // What an overlay draws over the pane cards says so with `coversPanes`, or is a fact of
+    // `PaneWindowFacts`: otherwise a click on it selects the pane beneath (ADR 0183).
     .overlay(alignment: .top) {
       if let workspaceId = selectedTaskWorkspaceId,
         let missing = client.missingWorkspaceFolder(in: workspaceId)
@@ -100,11 +102,7 @@ struct WorkspaceWindow: View {
         .zIndex(60)
       }
     }
-    .background(
-      EditorDoubleShiftMonitor {
-        editorPaletteMode = .everywhere
-      }
-    )
+    .background(EditorDoubleShiftMonitor { editorPaletteMode = .everywhere })
     .environment(
       \.filePathOpenAction,
       FilePathOpenAction { workspaceId, reference in
