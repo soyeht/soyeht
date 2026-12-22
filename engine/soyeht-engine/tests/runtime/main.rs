@@ -65,6 +65,7 @@ mod harness_switch;
 mod harness_switch_names_and_failures;
 mod ink_recognition;
 mod language_and_project_search;
+mod language_idle;
 mod move_arrival;
 mod move_check;
 mod move_clone;

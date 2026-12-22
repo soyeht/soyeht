@@ -17,7 +17,7 @@ use soyeht_protocol::{
 };
 use soyeht_ptyd::wire::{Instance, Request};
 use soyeht_store::editor::EditorFile;
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 use uuid::Uuid;
 
 impl Core {
@@ -55,7 +55,7 @@ impl Core {
                 .get(&key)
                 .is_some_and(|server| server.instance_id.is_some())
         });
-        if !running && !self.editor.is_open(&file.file_id) {
+        if !running && !parking::is_open(self, &file.file_id) {
             return;
         }
         if let Err(error) = self.ensure_language_server(file) {
@@ -194,7 +194,10 @@ impl Core {
                 continue;
             }
             let held = existing.map(|instance| instance.instance_id.clone());
-            if parking::park_if_idle(self, &key, held.clone())? {
+            // A server in its grace keeps its process over a new link; after a restart of the
+            // engine nothing is warm, and an idle one is parked at once.
+            let warm = held.is_some() && language(&self.languages, &key)?.idle_since_ms.is_some();
+            if !warm && parking::park_if_idle(self, &key, held.clone())? {
                 continue;
             }
             if language(&self.languages, &key)?.refusal().is_some() {
@@ -233,6 +236,7 @@ impl Core {
                 self.persist_language_server(&key, Vec::new())?;
                 self.resume_language_writes(&key)?;
                 self.publish_language_completions(&key)?;
+                parking::release_idle(self, &key);
             } else if let Err(error) =
                 self.restart_language_server(&key, "Language server process was lost")
             {
@@ -254,6 +258,7 @@ impl Core {
 
     pub(crate) fn advance_language_servers(&mut self) {
         for key in self.languages.keys() {
+            parking::park_when_due(self, &key);
             if !super::watching::has_work(self, &key) {
                 continue;
             }
@@ -332,12 +337,6 @@ impl Core {
     pub(super) fn language_failed(&mut self, key: &str, error: &errors::Error) {
         let marked = self.mark_language_unavailable(key, &error.to_string());
         errors::log_if_failed("engine.lsp_mark_unavailable_failed", marked);
-        let failed = self.fail_language_waiters(
-            key,
-            errors::harness_unavailable("Language server became unavailable"),
-        );
-        // A failure here can leave editor requests waiting: it must reach the log.
-        errors::log_if_failed("engine.lsp_fail_waiters_failed", failed);
         log::failure("engine.lsp_failed", error);
     }
 
@@ -356,10 +355,12 @@ impl Core {
     fn activate_language_server(&mut self, key: &str) -> Result<()> {
         self.send_language_value(key, &soyeht_lsp::initialized())?;
         // A new process is told of the files that are open, not of the ones closed since.
-        let editor = &self.editor;
+        let open: BTreeSet<String> = parking::open_editor_files(self)
+            .map(|file| file.file_id.clone())
+            .collect();
         language_mut(&mut self.languages, key)?
             .documents
-            .retain(|_, document| editor.is_open(&document.file_id));
+            .retain(|_, document| open.contains(&document.file_id));
         let file_ids: Vec<_> = language(&self.languages, key)?
             .documents
             .values()
@@ -496,7 +497,7 @@ impl Core {
         self.fail_language_contexts(&contexts, error)
     }
 
-    fn fail_language_contexts(
+    pub(super) fn fail_language_contexts(
         &mut self,
         contexts: &[String],
         error: crate::errors::Error,
@@ -644,8 +645,16 @@ impl Core {
     }
 
     fn mark_language_unavailable(&mut self, key: &str, detail: &str) -> Result<()> {
+        let failed = self.fail_language_waiters(
+            key,
+            errors::harness_unavailable("Language server became unavailable"),
+        );
+        // A failure here can leave editor requests waiting: it must reach the log.
+        errors::log_if_failed("engine.lsp_fail_waiters_failed", failed);
         let pending = self.close_language_process(key)?;
         let server = language_mut(&mut self.languages, key)?;
+        // They have their answer: a request nobody waits for must not keep a server.
+        server.drop_unanswered(|_| true);
         server.restart(detail)?;
         server.state = soyeht_protocol::LspState::Unavailable;
         server.detail = Some(detail.chars().take(1024).collect());

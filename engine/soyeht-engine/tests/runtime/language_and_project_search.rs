@@ -1,3 +1,4 @@
+use super::language_idle::shorten_the_idle_grace;
 use super::*;
 
 #[test]
@@ -86,8 +87,8 @@ fn closed_editor_checkpoint_does_not_block_supervisor_reconnect_when_workspace_i
         "pane.close",
         json!({"paneId":pane_id,"idempotencyKey":"close-language-pane"}),
     );
-    // Closing the last editor of the language ends its server, with no restart needed.
-    assert_no_open_language_server(&rig);
+    // The server stays for its grace; a restarted engine has nothing warm and ends it at once.
+    assert_eq!(open_language_instances(&rig).len(), 1);
 
     drop(client);
     rig.kill_engine();
@@ -113,7 +114,7 @@ fn closed_editor_checkpoint_does_not_block_supervisor_reconnect_when_workspace_i
 
 /// The engine asks the supervisor to close a language server it no longer wants and goes on
 /// without the answer, so the close is waited for in the supervisor's registry, not read once.
-fn assert_no_open_language_server(rig: &Rig) {
+pub(super) fn assert_no_open_language_server(rig: &Rig) {
     wait_until("the language server's process is closed", || {
         open_language_instances(rig).is_empty()
     });
@@ -137,6 +138,7 @@ fn a_language_server_kept_for_an_unconfirmed_write_is_parked_once_the_write_sett
     wait_lsp_ready(&mut client, &workspace, 1);
     wait_for_lsp_revision(&rig, "1");
 
+    shorten_the_idle_grace(&rig);
     let hold = rig.path.join("test-hold-language-writes");
     fs::write(&hold, "").unwrap();
     edit_first_line(&mut client, &file_id, (0, 0), "// x\n", "held-write");
@@ -293,7 +295,7 @@ fn every_editor_revision_is_synchronized_with_the_live_language_server() {
     );
 }
 
-fn wait_for_lsp_revision(rig: &Rig, revision: &str) {
+pub(super) fn wait_for_lsp_revision(rig: &Rig, revision: &str) {
     let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
     loop {
         if rig
@@ -314,7 +316,7 @@ fn wait_for_lsp_revision(rig: &Rig, revision: &str) {
 
 /// The person trusts the folder of `workspace`. The test program stands for the signed app here
 /// (its local client is attested), as it does for pairing.
-fn trust_folder(rig: &Rig, workspace: &str) {
+pub(super) fn trust_folder(rig: &Rig, workspace: &str) {
     decide_folder(rig, workspace, "trusted");
 }
 
@@ -327,7 +329,7 @@ pub(super) fn decide_folder(rig: &Rig, workspace: &str, trust: &str) -> Value {
     )
 }
 
-fn wait_lsp_ready(client: &mut Client, workspace: &str, generation: u64) -> Value {
+pub(super) fn wait_lsp_ready(client: &mut Client, workspace: &str, generation: u64) -> Value {
     let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
     loop {
         let result = client.call(

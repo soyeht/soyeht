@@ -153,6 +153,12 @@ pub trait Hooks: Send + Sync {
         soyeht_protocol::limits::MOVE_STAGE_DAYS as u64 * 86400
     }
 
+    /// How long a language server that nothing needs stays running before it is stopped, in
+    /// milliseconds. A test shortens it.
+    fn language_idle_grace_ms(&self) -> i64 {
+        soyeht_protocol::limits::LSP_IDLE_GRACE_MS as i64
+    }
+
     /// Whether the editor holds its autosaves.
     fn pause_editor_autosave(&self) -> bool {
         false

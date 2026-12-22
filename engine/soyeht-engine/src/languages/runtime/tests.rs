@@ -488,6 +488,30 @@ fn process_is_held(core: &Core, key: &str) -> bool {
         .is_some()
 }
 
+fn trust(core: &mut Core, directory: &std::path::Path) {
+    let root = crate::project_trust::root_of(&directory.to_string_lossy());
+    let choice = soyeht_protocol::ProjectTrustChoice::Trusted;
+    crate::ports::StorePort::mutate(
+        &mut core.store,
+        "test",
+        "trust",
+        "transition",
+        move |change| {
+            soyeht_store::project_trust::decide(change, &root, &choice)?;
+            Ok((serde_json::Value::Null, Vec::new()))
+        },
+    )
+    .unwrap();
+}
+
+/// Moves the engine's clock to the end of the grace that starts now, and lets the tick look.
+fn pass_the_grace(core: &mut Core) {
+    let end = core.now_ms() + soyeht_protocol::limits::LSP_IDLE_GRACE_MS as i64;
+    core.clock = Arc::new(crate::ports::testing::FixedClock(end));
+    core.advance_language_servers();
+    apply_until_idle(core);
+}
+
 /// A server with no pending write that waits for the answer of a request for symbols.
 fn with_a_request_for_symbols(core: &mut Core, key: &str) {
     let server = language_mut(&mut core.languages, key).unwrap();
@@ -514,10 +538,57 @@ fn a_confirmed_write_parks_the_server_unless_an_editor_of_its_language_is_open()
     assert!(process_is_held(&core, &key));
 
     let (mut core, _directory, key, closed) = core_recording_closes();
+    core.watch.pretend_active();
     core.settle_language_write(&key, "op".into(), 4, Ok(Some(4)));
-    apply_until_idle(&mut core);
+    // Nothing needs it: it runs until the grace ends, and the tick is told when that is.
+    let mut next = crate::tick_due::Next::default();
+    crate::languages::watching::due(&core, &mut next);
+    let grace = soyeht_protocol::limits::LSP_IDLE_GRACE_MS as u64;
+    assert_eq!(
+        next.soonest(),
+        Some(std::time::Duration::from_millis(grace))
+    );
+    assert!(process_is_held(&core, &key));
+
+    pass_the_grace(&mut core);
     assert!(!process_is_held(&core, &key));
     assert_eq!(*closed.lock().unwrap(), ["language-process"]);
+}
+
+#[test]
+fn a_server_needed_again_within_the_grace_forgets_it() {
+    let (mut core, _directory, key, closed) = core_recording_closes();
+    core.settle_language_write(&key, "op".into(), 4, Ok(Some(4)));
+    open_rust_file(&mut core, "reopened");
+
+    pass_the_grace(&mut core);
+
+    assert!(process_is_held(&core, &key));
+    assert_eq!(language(&core.languages, &key).unwrap().idle_since_ms, None);
+    assert!(closed.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_new_link_keeps_the_process_of_a_server_in_its_grace() {
+    let (mut core, directory, key, closed) = core_recording_closes();
+    // A new link reads the folder's trust from the store.
+    trust(&mut core, &directory);
+    language_mut(&mut core.languages, &key)
+        .unwrap()
+        .trust_recorded = true;
+    core.settle_language_write(&key, "op".into(), 4, Ok(Some(4)));
+    // The process as this engine would start it now, which is what a new link adopts.
+    let mut held = language_process(&core, &key, "language-process");
+    held.spawn = core.language_launch(&key).unwrap().spawn;
+
+    core.reconcile_language_servers(&[held]).unwrap();
+    apply_until_idle(&mut core);
+    assert!(process_is_held(&core, &key));
+    assert_eq!(*closed.lock().unwrap(), Vec::<String>::new());
+
+    // The supervisor that held it is gone: there is nothing warm left to keep.
+    core.reconcile_language_servers(&[]).unwrap();
+    assert!(!process_is_held(&core, &key));
 }
 
 #[test]
@@ -531,10 +602,32 @@ fn a_request_with_no_editor_keeps_the_server_only_until_it_is_answered() {
     link_counting_spawns(&mut core, answer, false);
     core.advance_language_servers();
     core.advance_language_servers();
+    assert!(
+        language(&core.languages, &key)
+            .unwrap()
+            .completed("symbols:closed:1")
+            .is_some()
+    );
 
-    let server = language(&core.languages, &key).unwrap();
-    assert!(server.completed("symbols:closed:1").is_some());
-    assert!(server.instance_id.is_none());
+    pass_the_grace(&mut core);
+    assert!(!process_is_held(&core, &key));
+}
+
+#[test]
+fn a_request_ends_when_its_file_closes_or_its_server_fails() {
+    let (mut core, _directory, key) = core_with_a_pending_write();
+    with_a_request_for_symbols(&mut core, &key);
+    parking::files_left(&mut core, &["closed".into()]);
+    assert!(!language(&core.languages, &key).unwrap().has_pending_work());
+
+    let (mut core, _directory, key) = core_with_a_pending_write();
+    with_a_request_for_symbols(&mut core, &key);
+    let server = language_mut(&mut core.languages, &key).unwrap();
+    server
+        .pending_writes
+        .insert("op".into(), STANDARD.encode("abcd"));
+    core.settle_language_write(&key, "op".into(), 4, Err(errors::ptyd_unavailable("lost")));
+    assert!(!language(&core.languages, &key).unwrap().has_pending_work());
 }
 
 #[test]
@@ -565,6 +658,7 @@ fn the_late_save_of_a_closed_file_does_not_start_a_parked_server() {
     core.settle_language_write(&key, "op".into(), 4, Ok(Some(4)));
     core.editor.remove_pane("agent");
     parking::release_all_idle(&mut core);
+    pass_the_grace(&mut core);
     assert!(!process_is_held(&core, &key));
 
     core.track_language_file(&file);
