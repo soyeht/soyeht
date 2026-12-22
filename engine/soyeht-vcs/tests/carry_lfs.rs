@@ -72,10 +72,10 @@ fn server_is_read_where_git_lfs_reads_it(arrival: &Path) {
     .unwrap();
     fs::write(&file, "[include]\n\tpath = more\n").unwrap();
     assert_eq!(server(), Some("included.example.invalid".to_owned()));
-    let long = format!("[lfs]\n\turl = https://{}/\n", "a".repeat(8192));
+    let long = format!("[lfs]\n\turl = https://{}/\n", "a".repeat(64 * 1024));
     fs::write(&file, long).unwrap();
     let mut small = rules();
-    small.limits.command.stdout_bytes = 4096;
+    small.limits.command.stdout_bytes = 32 * 1024;
     assert_eq!(told(&small), None, "an address over the output limit");
 }
 
