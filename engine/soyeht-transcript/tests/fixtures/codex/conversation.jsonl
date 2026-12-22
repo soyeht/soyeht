@@ -1,0 +1,17 @@
+{"timestamp":"2026-12-01T10:00:00.000Z","type":"session_meta","payload":{"id":"t1","cwd":"/work"}}
+{"timestamp":"2026-12-01T10:00:01.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"turn-1"}}
+{"timestamp":"2026-12-01T10:00:01.100Z","type":"response_item","payload":{"type":"message","id":"m0","role":"developer","content":[{"type":"input_text","text":"base instructions"}]}}
+{"timestamp":"2026-12-01T10:00:01.200Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>cwd</environment_context>"}]}}
+{"timestamp":"2026-12-01T10:00:02.000Z","type":"response_item","payload":{"type":"message","id":"m1","role":"user","content":[{"type":"input_text","text":"Run the tests."}]}}
+{"timestamp":"2026-12-01T10:00:03.000Z","type":"response_item","payload":{"type":"reasoning","id":"r1","summary":[]}}
+{"timestamp":"2026-12-01T10:00:04.000Z","type":"response_item","payload":{"type":"function_call","call_id":"call_1","name":"shell","arguments":"{\"command\":[\"cargo\",\"test\"]}"}}
+{"timestamp":"2026-12-01T10:00:05.000Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_1","output":"{\"output\":\"ok\",\"metadata\":{\"exit_code\":0}}"}}
+{"timestamp":"2026-12-01T10:00:06.000Z","type":"response_item","payload":{"type":"custom_tool_call","call_id":"call_2","name":"apply_patch","input":"*** Begin Patch"}}
+{"timestamp":"2026-12-01T10:00:07.000Z","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"call_3","output":"never called"}}
+{"timestamp":"2026-12-01T10:00:08.000Z","type":"response_item","payload":{"type":"function_call","call_id":"call_4","name":"shell","arguments":"{\"command\":\"false\"}"}}
+{"timestamp":"2026-12-01T10:00:09.000Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_4","output":"{\"output\":\"\",\"metadata\":{\"exit_code\":1}}"}}
+{"timestamp":"2026-12-01T10:00:10.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Tests pass."}]}}
+{"timestamp":"2026-12-01T10:00:11.000Z","type":"event_msg","payload":{"type":"token_count","info":null}}
+{"timestamp":"2026-12-01T10:00:12.000Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"turn-1"}}
+{"timestamp":"2026-12-01T10:00:13.000Z","type":"event_msg","payload":{"type":"turn_aborted","turn_id":"turn-2"}}
+{"timestamp":"2026-12-01T10:00:14.000Z","type":"mystery","payload":{}}

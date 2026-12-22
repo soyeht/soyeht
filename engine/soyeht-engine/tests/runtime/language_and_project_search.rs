@@ -109,16 +109,12 @@ fn closed_editor_checkpoint_does_not_block_supervisor_reconnect_when_workspace_i
     assert_no_open_language_server(&rig);
 }
 
+/// The engine asks the supervisor to close a language server it no longer wants and goes on
+/// without the answer, so the close is waited for in the supervisor's registry, not read once.
 fn assert_no_open_language_server(rig: &Rig) {
-    let registry: Value =
-        serde_json::from_slice(&fs::read(rig.path.join("ptyd-registry.json")).unwrap()).unwrap();
-    assert!(
-        registry["instances"]
-            .as_object()
-            .unwrap()
-            .values()
-            .all(|instance| instance["spawn"]["kind"] != "pipes_lsp" || instance["closed"] == true)
-    );
+    wait_until("the language server's process is closed", || {
+        open_language_instances(rig).is_empty()
+    });
 }
 
 fn assert_language_queries(client: &mut Client, workspace: &str, file_id: &str) {

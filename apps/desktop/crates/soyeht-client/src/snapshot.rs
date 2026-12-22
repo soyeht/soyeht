@@ -4,8 +4,8 @@
 use crate::{Error, Result};
 use serde_json::Value;
 use soyeht_protocol::{
-    ClientFocus, Device, EngineCapability, FileDocument, Pane, ProjectTrustEntry, SnapshotSection,
-    Workspace, WritingDocument, snapshot,
+    ClientFocus, Device, EngineCapability, FileDocument, MoveInfo, Pane, ProjectTrustEntry,
+    SnapshotSection, Workspace, WritingDocument, snapshot,
 };
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -29,6 +29,8 @@ pub struct Snapshot {
     pub trust: Vec<ProjectTrustEntry>,
     /// The devices paired with this computer.
     pub devices: Vec<Device>,
+    /// The moves of sessions that are not final.
+    pub moves: Vec<MoveInfo>,
     /// What the engine offers, by the names it gives (`pairing-code` among them).
     pub capabilities: Vec<Value>,
     /// The event cursor to subscribe from.
@@ -58,6 +60,7 @@ impl Snapshot {
             writing: decode(pages.take(&SnapshotSection::Writing))?,
             trust: decode(pages.take(&SnapshotSection::Trust))?,
             devices: decode(pages.take(&SnapshotSection::Devices))?,
+            moves: decode(pages.take(&SnapshotSection::Moves))?,
             capabilities: pages.take(&SnapshotSection::Capabilities),
             focus: pages.metadata.focus,
             cursor,

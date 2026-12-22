@@ -326,7 +326,7 @@ impl Core {
             .map(|pane| &pane.stored)
             .ok_or_else(|| errors::not_found("Target pane not found"))?;
         match pane.pane.mode {
-            PaneMode::Agent => Ok(pane.clone()),
+            PaneMode::Agent => crate::moves::refuse_message(&pane.pane).map(|()| pane.clone()),
             PaneMode::Web => Err(errors::not_found(WEB_PANE_REASON)),
             PaneMode::Terminal => Err(errors::not_found(TERMINAL_PANE_REASON)),
             PaneMode::Editor | PaneMode::Writing => {
@@ -618,6 +618,7 @@ impl Core {
         let mut changes = Changes::default();
         let now_ms = self.now_ms();
         let timestamp = self.timestamp();
+        crate::moves::refuse_busy_for(method, &saved.pane)?;
         if let Some(result) = read_agent_state(&self.store, method, params, pane, &state, now_ms)? {
             return Ok(result);
         }

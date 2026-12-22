@@ -18,6 +18,7 @@ import package_common
 import release_checks
 import release_flow
 import release_manifest
+from package_common import SERVER_EXTENSION
 import update_manifest as manifest
 import ed25519
 
@@ -118,10 +119,9 @@ class FlowCase(unittest.TestCase):
     def all_packages(self, signed=True):
         (self.dist / release_checks.BUILD_SHA).write_text(SHA + "\n")
         self.package("macos", "aarch64", "dmg")
-        self.package("linux", "x86_64", "deb")
-        self.package("linux", "x86_64", "AppImage")
-        self.package("linux", "aarch64", "deb")
-        self.package("linux", "aarch64", "AppImage")
+        for architecture in ("x86_64", "aarch64"):
+            for extension in ("AppImage", "deb", SERVER_EXTENSION):
+                self.package("linux", architecture, extension)
         self.package("windows", "x86_64", "exe", pe(signed))
         self.package("windows", "aarch64", "exe", pe(signed))
 
@@ -188,8 +188,8 @@ class CollectTests(FlowCase):
         (self.dist / "ad-hoc" / release_checks.BUILD_SHA).write_text(SHA + "\n")
         (self.dist / "ad-hoc" / release_checks.package_name(VERSION, "macos", "aarch64", "dmg")).write_bytes(b"adhoc")
         for architecture in ("x86_64", "aarch64"):
-            self.package("linux", architecture, "deb")
-            self.package("linux", architecture, "AppImage")
+            for extension in ("AppImage", "deb", SERVER_EXTENSION):
+                self.package("linux", architecture, extension)
         with self.assertRaises(release_flow.Refused):
             self.quiet(self.collect, "--without", "windows")  # not allowed for a release
         self.quiet(self.collect, "--allow-unsigned", "--without", "windows", tool=ad_hoc_tool)
@@ -197,7 +197,7 @@ class CollectTests(FlowCase):
 
     def test_one_linux_architecture_can_be_left_out_and_the_manifest_lists_the_rest(self):
         self.all_packages()
-        for extension in ("deb", "AppImage"):
+        for extension in ("deb", "AppImage", SERVER_EXTENSION):
             (self.dist / release_checks.package_name(VERSION, "linux", "aarch64", extension)).unlink()
         with self.assertRaises(release_flow.Refused) as caught:
             self.quiet(self.collect)
@@ -211,13 +211,14 @@ class CollectTests(FlowCase):
 
     def test_without_names_a_system_or_one_architecture_of_it(self):
         folder, names = self.dist, lambda *left: release_checks.missing_packages(folder, VERSION, left)
-        self.assertEqual(len(names()), 7)
+        self.assertEqual(len(names()), 9)
         self.assertEqual(len(names("linux")), 3)
-        self.assertEqual(len(names("linux-aarch64")), 5)
+        self.assertEqual(len(names("linux-aarch64")), 6)
         self.assertEqual(len(names("linux-x86_64", "linux-aarch64")), 3)
         self.assertEqual(len(names("linux", "linux-aarch64")), 3)
         self.assertEqual([n for n in names("macos", "windows", "linux-x86_64")], [
-            release_checks.package_name(VERSION, "linux", "aarch64", extension) for extension in ("deb", "AppImage")])
+            release_checks.package_name(VERSION, "linux", "aarch64", extension)
+            for extension in ("deb", "AppImage", SERVER_EXTENSION)])
         self.assertEqual(release_flow.WITHOUT, ("macos", "linux", "windows", "linux-x86_64", "linux-aarch64"))
 
     def test_the_other_machines_packages_are_copied_in_and_another_version_is_refused(self):
@@ -440,8 +441,8 @@ class PublishTests(FlowCase):
         self.assertEqual(Path(command[command.index("--notes-file") + 1]).name, release_checks.NOTES)
         assets = [Path(part).name for part in command if str(self.dist) in part and not part.endswith(".md")]
         self.assertEqual(assets[-2:], [release_checks.CHECKSUMS, "update-manifest.json"])
-        self.assertEqual(len(assets), 9)  # seven packages, the checksums and the manifest
-        self.assertEqual(sum("-linux-aarch64." in name for name in assets), 2)
+        self.assertEqual(len(assets), 11)  # nine packages, the checksums and the manifest
+        self.assertEqual(sum("-linux-aarch64." in name for name in assets), 3)
         self.assertIn("--draft=false", out)
 
     def test_a_pre_release_is_marked_and_going_live_is_explicit(self):

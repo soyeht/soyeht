@@ -1,0 +1,44 @@
+//! What a test waits for or reads of an agent pane.
+
+use super::*;
+
+pub fn transcript_items(client: &mut Client, pane: &str) -> Vec<Value> {
+    client.call("pane.transcript", json!({"paneId":pane}))["items"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+pub fn create_agent_pane(client: &mut Client, workspace: &Value, harness: &str) -> String {
+    client.call(
+        "pane.create",
+        json!({"workspaceId":workspace,"mode":"agent",
+        "harness":harness,"idempotencyKey":Uuid::new_v4().to_string()}),
+    )["paneId"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+pub fn wait_until(what: &str, mut ready: impl FnMut() -> bool) {
+    let deadline = Instant::now() + assertion_timeout();
+    while !ready() {
+        assert!(Instant::now() < deadline, "timed out waiting for: {what}");
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+pub fn wait_for_user_message(client: &mut Client, pane: &str, text: &str) -> Vec<Value> {
+    let deadline = Instant::now() + assertion_timeout();
+    loop {
+        let items = transcript_items(client, pane);
+        if items
+            .iter()
+            .any(|message| message["role"] == "user" && message["text"] == text)
+        {
+            return items;
+        }
+        assert!(Instant::now() < deadline, "{text} was not recorded");
+        thread::sleep(Duration::from_millis(20));
+    }
+}

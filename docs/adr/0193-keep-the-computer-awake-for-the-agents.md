@@ -1,7 +1,7 @@
 # ADR 0193: The engine keeps the computer awake for the agents
 
-- Status: accepted (the engine, the Linux lock and the assertions of macOS and Windows; the lid of
-  macOS and of Windows land in the slices named in "Slices")
+- Status: accepted (the engine, the Linux lock, the assertions of macOS and Windows and the lid of
+  Windows; the lid of macOS lands in the slice named in "Slices")
 - Date: 2026-12-17
 
 ## Context
@@ -55,13 +55,27 @@ enough on those two.
   Soyeht does it with a small helper (`soyeht-powerd`), a launchd daemon inside the app bundle that the
   app registers with `SMAppService` and the person approves once in System Settings; the app never
   asks for or types a password. The helper's rules are in "The helper" below.
-- *Windows* (slice "windows lid"): the lid action of the active power plan is a setting of the
+- *Windows*: the lid action of the active power plan is a setting of the
   current user's plan; while the switch is on it is set to "do nothing" and what it was is written
   to a file in the engine's data directory, to be put back when the switch goes off, when the engine
   ends, and at the next engine start when the file is still there (the engine crashed). Only the two
   values the engine changed are written back, and only when they are still what the engine set: a
-  plan the person edited meanwhile is left alone. If setting it needs elevation, the slice uses the
-  same one-time approval as the Mac and this ADR is amended.
+  plan the person edited meanwhile is left alone. The record is written, and made durable, before
+  the plan is changed. Setting the action needs no elevation: the plan in use is the user's own
+  (`PowerWriteACValueIndex` and `PowerWriteDCValueIndex` through `powrprof`, then
+  `PowerSetActiveScheme`), which was checked on Windows 11 from a process that was not elevated. A plan that
+  is not the one in use when the record is read is written back too, without being made active.
+  The record stays until every side it names is written back or holds a value the person chose,
+  and nothing is covered over a record that is still there. Task Scheduler ends the engine's
+  process, which runs no destructor, so the service seam puts the settings back itself once the
+  engine is gone, when it stops the engine and when it removes the task (`Commands::put_power_back`,
+  which calls `power::recover`), and a graceful engine end lets go of the lock before it exits.
+  A plan that was deleted meanwhile has nothing to put back and settles the record. The service
+  takes the engine's singleton lock while it puts the settings back, so that a window that starts
+  the engine again waits for it.
+  Two things are not covered: a plan the person switches to during the hold keeps its own lid
+  action, and a person who sets "do nothing" on a covered side during the hold gets the old value
+  back at the end, since the plan cannot say who wrote it.
 
 **The battery protects the lid.** Running closed on a battery drains it and a bag can heat up. The
 floor applies to it as to everything else, the UI says so (`keepAwakeBatteryNote`), and the Mac
@@ -100,7 +114,7 @@ its slice is reviewed as such.
 
 1. This ADR, contract 27, the settings, the status and the event, the platform seam, the engine and
    the Linux inhibitors: the lid is covered on Linux.
-2. The Windows lid action.
+2. The Windows lid action (`power/lid.rs`, the pure save and restore rule, and `power/windows/plan.rs`).
 3. `soyeht-powerd` and the Mac's registration.
 4. The switch and its popover on the Mac, in `apps/shared` and `apps/mac`.
 5. The switch and its popover in the Windows and Linux app.

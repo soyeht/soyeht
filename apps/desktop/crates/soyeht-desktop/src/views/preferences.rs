@@ -40,6 +40,7 @@ impl Workbench {
             Section::Usage => self.usage_page(palette, cx),
             Section::Skills => self.skills_page(palette, cx),
             Section::Voice => super::prefs_voice::voice_page(self, palette, cx),
+            Section::Privacy => super::prefs_privacy::privacy_page(palette),
         };
         let sidebar = self.sidebar(section, palette, cx);
         sheet::centered_layer(palette)
@@ -173,6 +174,7 @@ fn section_icon(section: Section) -> Icon {
         Section::Usage => Icon::Gauge,
         Section::Skills => Icon::Skills,
         Section::Voice => Icon::Mic,
+        Section::Privacy => Icon::Shield,
     }
 }
 
