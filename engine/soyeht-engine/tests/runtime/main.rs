@@ -66,9 +66,13 @@ mod harness_switch_names_and_failures;
 mod ink_recognition;
 mod keep_awake;
 mod language_and_project_search;
+mod language_idle;
 mod move_arrival;
 mod move_check;
 mod move_clone;
+// Its `ssh` is a `#!/bin/sh` script, which Windows does not run.
+#[cfg(unix)]
+mod move_clone_crash;
 mod move_native;
 mod move_push;
 mod move_source;
