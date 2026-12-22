@@ -35,6 +35,9 @@ pub(crate) struct SystemAwake {
     /// it must put back.
     home: PathBuf,
     hold: Option<power::Hold>,
+    /// What the last hold said of the lid. A Mac whose helper waited for the approval says so
+    /// from the start of the next hold, not a minute into it.
+    lid: Lid,
 }
 
 impl SystemAwake {
@@ -45,6 +48,7 @@ impl SystemAwake {
         Self {
             home: home.to_owned(),
             hold: None,
+            lid: Lid::Uncovered,
         }
     }
 }
@@ -52,7 +56,10 @@ impl SystemAwake {
 impl AwakePort for SystemAwake {
     fn apply(&mut self, hold: bool, helper: Helper<'_>) -> Result<Applied, Error> {
         if !hold {
-            self.hold = None;
+            // The heartbeat may have changed what the helper said since the last pass.
+            if let Some(held) = self.hold.take() {
+                self.lid = held.lid();
+            }
             return Ok(Applied {
                 held: false,
                 lid: Lid::Uncovered,
@@ -62,10 +69,11 @@ impl AwakePort for SystemAwake {
             self.hold = Some(power::keep_awake(REASON, &self.home)?);
         }
         let hold = self.hold.as_mut().ok_or(Error::Io)?;
-        hold.cover_lid(helper.socket, helper.floor_percent);
+        hold.cover_lid(helper.socket, helper.floor_percent, self.lid);
+        self.lid = hold.lid();
         Ok(Applied {
             held: true,
-            lid: hold.lid(),
+            lid: self.lid,
         })
     }
 

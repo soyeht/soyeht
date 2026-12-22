@@ -118,9 +118,9 @@ impl Hold {
     /// letting go at `floor_percent` of a battery, and says so again every few seconds for as
     /// long as this hold lives. A second call only moves the floor. It does nothing on a system
     /// that is not a Mac. The helper not being there is not an error: [`Hold::lid`] says what
-    /// came of it.
+    /// came of it. `last` is what the hold before this one last said of the lid.
     #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
-    pub fn cover_lid(&mut self, socket: &std::path::Path, floor_percent: u8) {
+    pub fn cover_lid(&mut self, socket: &std::path::Path, floor_percent: u8, last: Lid) {
         #[cfg(target_os = "macos")]
         match &self.helper {
             Some(helper) => helper.set_floor(floor_percent),
@@ -134,6 +134,7 @@ impl Hold {
                     socket.to_path_buf(),
                     floor_percent,
                     missing,
+                    last,
                 ));
             }
         }
