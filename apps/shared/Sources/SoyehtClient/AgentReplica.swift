@@ -359,7 +359,7 @@ extension EngineClient {
       refreshAgent(event.paneId, replacing: true)
       refreshHarnesses()
     case .paneSessionReset:
-      try startConversationOver(params.decoded(PaneSessionResetEvent.self).paneId)
+      try dropConversation(params.decoded(PaneSessionResetEvent.self).paneId)
     case .paneTurnEnded:
       let event = try params.decoded(PaneTurnEndedEvent.self)
       agentPanes.noteTurnEnded(event.paneId, stopReason: event.stopReason)

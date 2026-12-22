@@ -162,7 +162,7 @@ extension EngineClient {
   }
 
   /// The engine dropped the pane's transcript: the view is emptied, then read again.
-  func startConversationOver(_ paneId: String) {
+  func dropConversation(_ paneId: String) {
     // What streamed before the reset is written first, so it is dropped with the rest.
     partials.flush()
     agentPanes.update(paneId) {
