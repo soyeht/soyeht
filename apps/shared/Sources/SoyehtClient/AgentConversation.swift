@@ -160,10 +160,11 @@ extension AgentConversationView where HarnessControl == EmptyView {
   @State private var follow = AgentConversationFollow()
   @State private var bottomVisibleId: String?
   /// Whether the transcript follows its newest line (`AgentTranscriptPin`).
-  @State private var pin = AgentTranscriptPin()
+  @State private var pin: AgentTranscriptPin
   /// Counts what this view sent: each takes the transcript to its end.
   @State private var sends = 0
-  @State private var subagents = AgentSubagentDisclosure()
+  @State private var subagents = AgentRowDisclosure()
+  @State private var thoughts = AgentRowDisclosure()
   @FocusState private var promptFocused: Bool
   @State private var placeCaretAtEnd = false
 
@@ -181,6 +182,8 @@ extension AgentConversationView where HarnessControl == EmptyView {
     self.style = style
     self.onExplicitRemoteAction = onExplicitRemoteAction
     self.harnessControl = harnessControl()
+    _pin = State(
+      initialValue: client.agentPanes.model(paneId)?.openingPin ?? AgentTranscriptPin())
   }
 
   private var pane: Pane? { client.pane(paneId) }
@@ -370,6 +373,8 @@ extension AgentConversationView where HarnessControl == EmptyView {
       .task { await restoreScroll(proxy) }
       .onDisappear { view.scroll.isRestoring = true }
       .keepsAtBottom(proxy, pin: $pin)
+      // VoiceOver's and a switch's scroll, which no input of the pointer or keyboard tells.
+      .accessibilityScrollAction { page(toward: $0, proxy) }
       .onChange(of: sends) { _, _ in
         // The person's message may reach the transcript together with the reply's first rows.
         pin.repin()
@@ -396,9 +401,22 @@ extension AgentConversationView where HarnessControl == EmptyView {
         guard follow.scrollsOnReveal(key) else { return }
         await Task.yield()
         guard !Task.isCancelled else { return }
+        pin.repin()
         proxy.scrollTo(AgentConversationFollow.bottomAnchor, anchor: .bottom)
         follow.revealed()
       }
+    }
+  }
+
+  private func page(toward edge: Edge, _ proxy: ScrollViewProxy) {
+    guard edge == .top || edge == .bottom else { return }
+    switch AgentTranscriptScroll.page(groupedEntries, from: bottomVisibleId, up: edge == .top) {
+    case .bottom:
+      pin.repin()
+      proxy.scrollTo(AgentConversationFollow.bottomAnchor, anchor: .bottom)
+    case .row(let id):
+      pin.release()
+      proxy.scrollTo(id, anchor: .bottom)
     }
   }
 
@@ -417,7 +435,7 @@ extension AgentConversationView where HarnessControl == EmptyView {
   /// next ones, once rows have been laid out, land closer.
   private func restoreScroll(_ proxy: ScrollViewProxy) async {
     view.scroll.isRestoring = true
-    pin = .opened(at: view.scroll.place)
+    pin = .opened(on: view.scroll, rowIds: groupedEntries.map(\.id))
     for _ in 0..<AgentTranscriptScroll.restorePasses {
       // Sleep throws only when the view goes away, which ends the restore.
       do { try await Task.sleep(for: .milliseconds(AgentTranscriptScroll.restorePassMs)) } catch {
@@ -425,7 +443,9 @@ extension AgentConversationView where HarnessControl == EmptyView {
       }
       let rows = groupedEntries.map(\.id)
       switch view.scroll.restoration(rowIds: rows) {
-      case .bottom: proxy.scrollTo(AgentConversationFollow.bottomAnchor, anchor: .bottom)
+      case .bottom:
+        pin.repin()
+        proxy.scrollTo(AgentConversationFollow.bottomAnchor, anchor: .bottom)
       case .row(let id): proxy.scrollTo(id, anchor: .bottom)
       }
     }
@@ -442,7 +462,8 @@ extension AgentConversationView where HarnessControl == EmptyView {
       AnyView(
         AgentTranscriptRow(
           message: message, revision: snapshot.view.revision(of: message.localId),
-          workspaceId: snapshot.workspaceId, workspaceRoot: snapshot.workspaceRoot, style: style
+          workspaceId: snapshot.workspaceId, workspaceRoot: snapshot.workspaceRoot, style: style,
+          thoughts: $thoughts
         ).equatable())
     case .subagent(let group):
       AnyView(

@@ -12,7 +12,7 @@ private func row(_ id: String, _ kind: TranscriptKind = .message, lines: Int = 1
       text: Array(repeating: "A line.", count: lines).joined(separator: "\n"), complete: true))
 }
 
-/// The index of the first row laid out with its real height.
+/// The index of the first row laid out with its real height; the last of `rows` is the newest.
 private func start(_ rows: [AgentTranscriptEntry]) -> Int { AgentTranscriptTail.start(rows) }
 
 @Test func theRowsOfAShortTranscriptAreAllLaidOutExactly() {
@@ -34,13 +34,14 @@ private func start(_ rows: [AgentTranscriptEntry]) -> Int { AgentTranscriptTail.
 }
 
 @Test func aReplyThatFillsTheViewByItselfLeavesTheRowsBeforeItLazy() {
-  let rows = (1...20).map { row("old\($0)", lines: 3) } + [row("reply", lines: 200)]
-  #expect(start(rows) == rows.count - 1)
+  let rows =
+    (1...20).map { row("old\($0)", lines: 3) } + [row("reply", lines: 200), row("usage", .usage)]
+  #expect(start(rows) == 20)
 }
 
 @Test func manyShortRowsAreLaidOutExactlyOnlyUpToTheirBound() {
   let rows = (1...500).map { row("tool\($0)", .tool) }
-  #expect(start(rows) == rows.count - AgentTranscriptTail.rows)
+  #expect(start(rows) == rows.count - 1 - AgentTranscriptTail.rows)
 }
 
 @Test func aLongLineCountsAsTheLinesItWrapsInto() {
@@ -48,13 +49,23 @@ private func start(_ rows: [AgentTranscriptEntry]) -> Int { AgentTranscriptTail.
     TranscriptMessage(
       localId: "long", generation: 1, seq: "long", role: .assistant, kind: .message,
       text: String(repeating: "word ", count: 2000), complete: true))
-  #expect(start([row("1"), row("2"), long]) == 2)
+  #expect(start([row("1"), row("2"), long, row("newest")]) == 2)
 }
 
 @Test func aUsageReportDrawsNoLineAndAThoughtOrAToolCallDrawsOne() {
   let usage = (1...10).map { row("usage\($0)", .usage) }
   let rows =
-    [row("first"), row("reply", lines: 79)] + usage + [row("thought", .thought, lines: 40)]
-  // The thought is folded (one line) and the usage reports are not drawn: the reply is needed.
-  #expect(start(rows) == 1)
+    [row("first"), row("reply", lines: AgentTranscriptTail.lines - 2)] + usage
+    + [row("thought", .thought, lines: 40), row("newest")]
+  // The thought is folded (one line) and the usage reports are not drawn: the reply and the
+  // line before it are needed. A line for each report, or the thought's 40, would do with less.
+  #expect(start(rows) == 0)
+}
+
+@Test func theBoundaryStaysWhileTheNewestRowStreamsAndMovesWhenARowIsAdded() {
+  let settled = (1...60).map { row("old\($0)", lines: 3) }
+  let first = start(settled + [row("reply")])
+  #expect(start(settled + [row("reply", lines: 40)]) == first)
+  #expect(start(settled + [row("reply", lines: 400)]) == first)
+  #expect(start(settled + [row("reply", lines: 400), row("tool", .tool)]) > first)
 }

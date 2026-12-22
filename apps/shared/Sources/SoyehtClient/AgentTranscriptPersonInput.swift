@@ -19,7 +19,8 @@ import SwiftUI
   static let lingering: TimeInterval = 0.4
 
   private var lastInput: TimeInterval = -.infinity
-  private var liveScrolls = 0
+  /// The scroll views a live scroll was heard to begin in and not yet to end in.
+  private var liveScrolls: Set<ObjectIdentifier> = []
   private var holdsScroller = false
 
   func note(at now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
@@ -27,9 +28,23 @@ import SwiftUI
   }
 
   /// A scroll the system tracks (a scroller being dragged, a gesture) began or ended.
-  func liveScroll(began: Bool, at now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
-    liveScrolls = max(0, liveScrolls + (began ? 1 : -1))
+  /// The end of one whose beginning was not heard is not of this transcript.
+  func liveScroll(
+    _ scroll: ObjectIdentifier, began: Bool,
+    at now: TimeInterval = ProcessInfo.processInfo.systemUptime
+  ) {
+    if began {
+      liveScrolls.insert(scroll)
+    } else if liveScrolls.remove(scroll) == nil {
+      return
+    }
     note(at: now)
+  }
+
+  /// Nobody watches any more: an end that was not heard must not hold the pin released.
+  func forget() {
+    liveScrolls = []
+    holdsScroller = false
   }
 
   /// The scroller was pressed: the drag that follows is tracked without events this can see.
@@ -45,7 +60,7 @@ import SwiftUI
       holdsScroller = false
       note(at: now)
     }
-    return holdsScroller || liveScrolls > 0 || now - lastInput < Self.lingering
+    return holdsScroller || !liveScrolls.isEmpty || now - lastInput < Self.lingering
   }
 
   var isActiveNow: Bool {
@@ -82,6 +97,8 @@ import SwiftUI
     private let input: TranscriptPersonInput
     private var monitor: Any?
     private var observers: [NSObjectProtocol] = []
+    /// Whether the button went down in the transcript, so that a drag of it selects its text.
+    private var selects = false
 
     init(input: TranscriptPersonInput) {
       self.input = input
@@ -100,9 +117,18 @@ import SwiftUI
         self?.saw(event)
         return event
       }
-      watch(NSScrollView.willStartLiveScrollNotification) { $0.liveScroll(began: true) }
-      watch(NSScrollView.didLiveScrollNotification) { $0.note() }
-      watch(NSScrollView.didEndLiveScrollNotification) { $0.liveScroll(began: false) }
+      watch(NSScrollView.willStartLiveScrollNotification) { view, scroll in
+        if view.isTranscript(scroll) {
+          view.input.liveScroll(ObjectIdentifier(scroll), began: true)
+        }
+      }
+      watch(NSScrollView.didLiveScrollNotification) { view, scroll in
+        if view.isTranscript(scroll) { view.input.note() }
+      }
+      // Heard wherever the scroll view lies by now: it may have moved, or left the window.
+      watch(NSScrollView.didEndLiveScrollNotification) { view, scroll in
+        view.input.liveScroll(ObjectIdentifier(scroll), began: false)
+      }
     }
 
     func stop() {
@@ -110,11 +136,32 @@ import SwiftUI
       monitor = nil
       observers.forEach(NotificationCenter.default.removeObserver)
       observers = []
+      input.forget()
     }
 
-    /// Hears a live scroll of a scroll view that lies where this view does.
+    /// Whether `scroll` is the transcript's own scroll view, which lies exactly where this view
+    /// does: a block that scrolls inside a row is not it, nor is another pane's.
+    private func isTranscript(_ scroll: NSScrollView) -> Bool {
+      guard scroll.window === window else { return false }
+      let theirs = scroll.convert(scroll.bounds, to: nil)
+      let ours = convert(bounds, to: nil)
+      return abs(theirs.minX - ours.minX) < 2 && abs(theirs.minY - ours.minY) < 2
+        && abs(theirs.width - ours.width) < 2 && abs(theirs.height - ours.height) < 2
+    }
+
+    /// Whether the keyboard is in the transcript, so that a key moves it.
+    private func holdsKeyboard(_ responder: NSResponder?) -> Bool {
+      var view = responder as? NSView
+      while let current = view {
+        if let scroll = current as? NSScrollView, isTranscript(scroll) { return true }
+        view = current.superview
+      }
+      return false
+    }
+
     private func watch(
-      _ name: Notification.Name, _ tell: @escaping @MainActor (TranscriptPersonInput) -> Void
+      _ name: Notification.Name,
+      _ tell: @escaping @MainActor (TranscriptInputView, NSScrollView) -> Void
     ) {
       observers.append(
         NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) {
@@ -122,30 +169,35 @@ import SwiftUI
           let scroll = notification.object as? NSScrollView
           // AppKit posts these on the main thread, where the scroll happens.
           MainActor.assumeIsolated {
-            guard let self, let scroll, scroll.window === self.window,
-              scroll.convert(scroll.bounds, to: nil).intersects(self.convert(self.bounds, to: nil))
-            else { return }
-            tell(self.input)
+            guard let self, let scroll else { return }
+            tell(self, scroll)
           }
         })
     }
 
-    private func saw(_ event: NSEvent) {
+    func saw(_ event: NSEvent) {
       guard let window, event.window === window else { return }
       if event.type == .keyDown {
+        guard holdsKeyboard(window.firstResponder) else { return }
         let editing = window.firstResponder is NSText
         if TranscriptPersonInput.keyScrolls(event.keyCode, editingText: editing) { input.note() }
         return
       }
-      guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+      let point = convert(event.locationInWindow, from: nil)
       switch event.type {
       case .scrollWheel:
-        if event.scrollingDeltaY != 0 { input.note() }
+        if bounds.contains(point) && event.scrollingDeltaY != 0 { input.note() }
       case .leftMouseDown:
+        selects = bounds.contains(point)
+        guard selects else { return }
         let hit = window.contentView?.superview?.hitTest(event.locationInWindow)
-        if hit is NSScroller { input.holdScroller() }
-      // A selection dragged past an edge scrolls the transcript with it.
-      case .leftMouseDragged: input.note()
+        if let scroll = (hit as? NSScroller)?.superview as? NSScrollView, isTranscript(scroll) {
+          input.holdScroller()
+        }
+      // A selection dragged past the top or bottom edge scrolls the transcript with it; one
+      // that stays inside moves nothing.
+      case .leftMouseDragged:
+        if selects && (point.y < bounds.minY || point.y > bounds.maxY) { input.note() }
       default: break
       }
     }

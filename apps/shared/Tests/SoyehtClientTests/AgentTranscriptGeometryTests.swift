@@ -1,4 +1,6 @@
 import CoreGraphics
+import Foundation
+import SoyehtProtocol
 import SwiftUI
 import Testing
 
@@ -370,6 +372,35 @@ private struct Scroller {
   #expect(!view.showsTheLastLine)
 }
 
+@Test func aTranscriptRestoredToARowThatIsGoneOpensPinnedAtItsEnd() {
+  let scroll = AgentTranscriptScroll()
+  scroll.record(bottomVisibleId: "7")
+  #expect(AgentTranscriptPin.opened(on: scroll, rowIds: ["8", "9"]).isPinned)
+  if #available(macOS 15, iOS 18, *) {
+    #expect(!AgentTranscriptPin.opened(on: scroll, rowIds: ["7", "8"]).isPinned)
+    // Before the rows are there, the saved place is all there is to go by.
+    #expect(!AgentTranscriptPin.opened(on: scroll, rowIds: []).isPinned)
+  }
+}
+
+@Test func aPageOfAssistiveScrollingPassesWholeRowsAndEndsAtTheBottom() {
+  let rows = (1...30).map { number in
+    AgentTranscriptEntry.message(
+      TranscriptMessage(
+        localId: "\(number)", generation: 1, seq: "\(number)", role: .assistant, kind: .message,
+        text: "A line.", complete: true))
+  }
+  let page = AgentTranscriptScroll.pageLines
+  #expect(AgentTranscriptScroll.page(rows, from: nil, up: true) == .row("\(30 - page)"))
+  #expect(AgentTranscriptScroll.page(rows, from: "5", up: true) == .row("1"))
+  #expect(AgentTranscriptScroll.page(rows, from: "5", up: false) == .row("\(5 + page)"))
+  #expect(AgentTranscriptScroll.page(rows, from: "25", up: false) == .bottom)
+  #expect(AgentTranscriptScroll.page([], from: nil, up: true) == .bottom)
+  var pin = AgentTranscriptPin()
+  pin.release()
+  #expect(!pin.isPinned)
+}
+
 @Test func aTranscriptOpenedAtItsEndOrOnASystemThatDoesNotReportIsPinned() {
   #expect(AgentTranscriptPin.opened(at: .bottom).isPinned)
   if #available(macOS 15, iOS 18, *) {
@@ -401,11 +432,25 @@ private struct Scroller {
 
 @MainActor @Test func aLiveScrollIsThePersonsUntilItEnds() {
   let input = TranscriptPersonInput()
-  input.liveScroll(began: true, at: 10)
+  let (first, second) = (NSObject(), NSObject())
+  input.liveScroll(ObjectIdentifier(first), began: true, at: 10)
+  input.liveScroll(ObjectIdentifier(first), began: true, at: 11)
   #expect(input.isActive(at: 60, buttonsDown: false))
-  input.liveScroll(began: false, at: 60)
-  #expect(input.isActive(at: 60.1, buttonsDown: false))
-  #expect(!input.isActive(at: 61, buttonsDown: false))
+  // An end whose beginning was not heard ends nothing.
+  input.liveScroll(ObjectIdentifier(second), began: false, at: 60)
+  #expect(input.isActive(at: 70, buttonsDown: false))
+  input.liveScroll(ObjectIdentifier(first), began: false, at: 70)
+  #expect(input.isActive(at: 70.1, buttonsDown: false))
+  #expect(!input.isActive(at: 71, buttonsDown: false))
+}
+
+@MainActor @Test func forgettingDropsAScrollWhoseEndWasNotHeard() {
+  let input = TranscriptPersonInput()
+  let scroll = NSObject()
+  input.liveScroll(ObjectIdentifier(scroll), began: true, at: 10)
+  input.holdScroller(at: 10)
+  input.forget()
+  #expect(!input.isActive(at: 60, buttonsDown: true))
 }
 
 @MainActor @Test func aPressedScrollerIsThePersonsWhileTheButtonIsDown() {

@@ -38,6 +38,27 @@ public final class AgentTranscriptScroll: @unchecked Sendable {
       ? .bottom : .row(bottomVisibleId)
   }
 
+  /// How many lines a page of an assistive technology's scroll passes, at least.
+  static let pageLines = 10
+
+  /// Where a scroll by a page goes from `bottomId`, the row at the viewport's bottom edge (the
+  /// newest one when no row is reported there). A page is whole rows: at least one.
+  static func page(_ rows: [AgentTranscriptEntry], from bottomId: String?, up: Bool) -> Place {
+    guard !rows.isEmpty else { return .bottom }
+    var index = rows.firstIndex { $0.id == bottomId } ?? rows.count - 1
+    var passed = 0
+    while passed < pageLines && (up ? index > 0 : index < rows.count - 1) {
+      if up {
+        passed += AgentTranscriptTail.height(rows[index])
+        index -= 1
+      } else {
+        index += 1
+        passed += AgentTranscriptTail.height(rows[index])
+      }
+    }
+    return !up && index == rows.count - 1 ? .bottom : .row(rows[index].id)
+  }
+
   /// Where to scroll when the pane returns. A row that is no longer in the transcript
   /// (older messages not loaded) falls back to the bottom.
   public func restoration(rowIds: [String]) -> Place {

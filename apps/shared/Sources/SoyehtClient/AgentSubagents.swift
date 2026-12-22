@@ -73,17 +73,23 @@ public enum AgentTranscriptGrouping {
   }
 }
 
-/// Which subagent rows are open. Rows start closed so parallel subagents stay
-/// one line each; opening one shows its activity.
-public struct AgentSubagentDisclosure: Equatable, Sendable {
+/// Which rows of a transcript are open: subagents and thoughts. Rows start closed, so that
+/// parallel subagents stay one line each. The conversation view holds it, not the row, which is
+/// made anew when it moves into or out of the lazy stack.
+public struct AgentRowDisclosure: Equatable, Sendable {
   private var expanded: Set<String> = []
 
   public init() {}
 
-  public func isExpanded(_ subagentId: String) -> Bool { expanded.contains(subagentId) }
+  public func isExpanded(_ id: String) -> Bool { expanded.contains(id) }
 
-  public mutating func toggle(_ subagentId: String) {
-    if expanded.remove(subagentId) == nil { expanded.insert(subagentId) }
+  public mutating func toggle(_ id: String) {
+    if expanded.remove(id) == nil { expanded.insert(id) }
+  }
+
+  subscript(open id: String) -> Bool {
+    get { isExpanded(id) }
+    set { if newValue != isExpanded(id) { toggle(id) } }
   }
 }
 
@@ -191,7 +197,7 @@ struct AgentSubagentWaitingStatus: View {
 struct AgentSubagentRow<Entry: View>: View {
   let group: AgentSubagentGroup
   let style: AgentConversationStyle
-  @Binding var disclosure: AgentSubagentDisclosure
+  @Binding var disclosure: AgentRowDisclosure
   let entry: (AgentTranscriptEntry) -> Entry
 
   private var expanded: Bool { disclosure.isExpanded(group.subagentId) }

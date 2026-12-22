@@ -212,7 +212,9 @@ private func counting(to count: Int) -> String {
   let message = reply("text")
   func row(_ revision: UInt64, _ workspace: String = "w") -> AgentTranscriptRow {
     AgentTranscriptRow(
-      message: message, revision: revision, workspaceId: workspace, workspaceRoot: nil, style: style
+      message: message, revision: revision, workspaceId: workspace, workspaceRoot: nil,
+      style: style,
+      thoughts: .constant(AgentRowDisclosure())
     )
   }
   #expect(row(1) == row(1))

@@ -22,8 +22,9 @@ struct AgentTranscriptGeometry: Equatable, Sendable {
 /// measures them. In each the scroll view is for a moment short of its end, and a pinned
 /// transcript is taken there again by every report that finds it short of it.
 ///
-/// It is taken back when the person scrolls down to the end, by what the person sends, or by a
-/// harness switch (`repin`).
+/// It is taken back when the person scrolls down to the end, and whenever the app takes the
+/// transcript there itself: for what the person sends, a request that waits for an answer, a
+/// restoration that ends at the bottom or a harness switch (`repin`).
 struct AgentTranscriptPin: Equatable, Sendable {
   /// How near the end counts as reaching it when the person scrolls down to it: a rounding, and a
   /// line the person stops just short of.
@@ -46,9 +47,21 @@ struct AgentTranscriptPin: Equatable, Sendable {
     return AgentTranscriptPin(following: place == .bottom)
   }
 
-  /// Pins the transcript again: the person sent a message, or the conversation was replaced.
+  /// The pin for the view that restores `scroll` over these rows: where the restoration goes,
+  /// which is the end when the row the person left is gone. With no row to judge by yet, the
+  /// saved place says.
+  static func opened(on scroll: AgentTranscriptScroll, rowIds: [String]) -> AgentTranscriptPin {
+    opened(at: rowIds.isEmpty ? scroll.place : scroll.restoration(rowIds: rowIds))
+  }
+
+  /// Pins the transcript again: the app takes it to its end.
   mutating func repin() {
     isPinned = true
+  }
+
+  /// Lets go of the newest line: a scroll the person asked for by other means than the pointer.
+  mutating func release() {
+    isPinned = false
   }
 
   /// Records what the scroll view reported; returns whether the transcript must be taken to its
@@ -133,8 +146,9 @@ extension ScrollPhase {
   }
 }
 
-/// What the keeper remembers of the reports without redrawing anything for it.
-@MainActor private final class TranscriptReports {
+/// What the keeper remembers without redrawing anything for it.
+@MainActor private final class TranscriptKeeperMemory {
+  let input = TranscriptPersonInput()
   var latest: AgentTranscriptGeometry?
   var budget = TranscriptFollowBudget()
 }
@@ -144,8 +158,7 @@ private struct TranscriptBottomKeeper: ViewModifier {
   let proxy: ScrollViewProxy
   @Binding var pin: AgentTranscriptPin
   @State private var byPhase = false
-  @State private var input = TranscriptPersonInput()
-  @State private var reports = TranscriptReports()
+  @State private var memory = TranscriptKeeperMemory()
   /// Counts the reports a person's input kept from being followed, to look again once it is over.
   @State private var deferred = 0
 
@@ -158,8 +171,8 @@ private struct TranscriptBottomKeeper: ViewModifier {
         contentHeight: geometry.contentSize.height, containerHeight: geometry.containerSize.height,
         offsetY: geometry.contentOffset.y)
     } action: { old, new in
-      reports.latest = new
-      let byPerson = byPhase || input.isActiveNow
+      memory.latest = new
+      let byPerson = byPhase || memory.input.isActiveNow
       var next = pin
       let follow = next.observe(from: old, to: new, byPerson: byPerson)
       if next != pin { pin = next }
@@ -171,20 +184,20 @@ private struct TranscriptBottomKeeper: ViewModifier {
       do {
         try await Task.sleep(for: .seconds(TranscriptPersonInput.lingering))
       } catch { return }
-      guard let latest = reports.latest, !byPhase, !input.isActiveNow, pin.isShort(latest)
+      guard let latest = memory.latest, !byPhase, !memory.input.isActiveNow, pin.isShort(latest)
       else { return }
       scrollToEnd(latest)
     }
   }
 
   private func scrollToEnd(_ geometry: AgentTranscriptGeometry) {
-    guard reports.budget.spend(on: geometry) else { return }
+    guard memory.budget.spend(on: geometry) else { return }
     proxy.scrollTo(AgentConversationFollow.bottomAnchor, anchor: .bottom)
   }
 
   @ViewBuilder private func watched(_ content: Content) -> some View {
     #if os(macOS)
-      content.background(TranscriptInputWatcher(input: input))
+      content.background(TranscriptInputWatcher(input: memory.input))
     #else
       content
     #endif

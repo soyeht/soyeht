@@ -19,7 +19,8 @@ struct AgentTranscriptRow: View, Equatable {
   /// The folder of the pane's workspace, which a tool row's paths are shown relative to.
   let workspaceRoot: String?
   let style: AgentConversationStyle
-  @State private var showsThought = false
+  /// Read only by a thought's row, which follows it by itself.
+  @Binding var thoughts: AgentRowDisclosure
 
   nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
     lhs.message.localId == rhs.message.localId && lhs.revision == rhs.revision
@@ -39,7 +40,7 @@ struct AgentTranscriptRow: View, Equatable {
         .font(style.captionFont).foregroundStyle(style.secondary)
         .frame(maxWidth: .infinity, alignment: .leading)
       case .thought:
-        DisclosureGroup("Thought", isExpanded: $showsThought) {
+        DisclosureGroup("Thought", isExpanded: $thoughts[open: message.localId]) {
           AgentMarkdownText(
             text: message.text, streaming: !message.complete, workspaceId: workspaceId,
             style: style, ink: style.secondary

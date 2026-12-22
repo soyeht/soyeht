@@ -51,6 +51,14 @@ public final class AgentPaneModel {
     return entries
   }
 
+  /// The pin a new view of this pane starts with, read without following the pane: the view's
+  /// parent makes it, and must not be drawn again by each chunk.
+  var openingPin: AgentTranscriptPin {
+    guard case .row = _view.scroll.place else { return AgentTranscriptPin() }
+    let rows = grouped ?? group(_view.messages)
+    return .opened(on: _view.scroll, rowIds: rows.map(\.id))
+  }
+
   private func viewChanged() {
     grouped = nil
     let next = AgentPaneAttention(view)
