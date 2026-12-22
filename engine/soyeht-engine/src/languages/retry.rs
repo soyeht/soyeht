@@ -105,67 +105,65 @@ pub(super) fn due(core: &Core, next: &mut Next) {
     }
 }
 
-impl Core {
-    /// Leaves the server unavailable and fails the editor requests waiting for it, after a failure
-    /// that stops it.
-    pub(super) fn language_failed(&mut self, key: &str, error: &errors::Error) {
-        let now = self.now_ms();
-        let logged = self.languages.retries.fail(key, &error.failure_kind(), now);
-        let marked = self.mark_language_unavailable(key, &error.to_string());
-        errors::log_if_failed("engine.lsp_mark_unavailable_failed", marked);
-        if logged {
-            log::failure("engine.lsp_failed", error);
-        }
+/// Leaves the server unavailable and fails the editor requests waiting for it, after a failure
+/// that stops it.
+pub(super) fn failed(core: &mut Core, key: &str, error: &errors::Error) {
+    let now = core.now_ms();
+    let logged = core.languages.retries.fail(key, &error.failure_kind(), now);
+    let marked = core.mark_language_unavailable(key, &error.to_string());
+    errors::log_if_failed("engine.lsp_mark_unavailable_failed", marked);
+    if logged {
+        log::failure("engine.lsp_failed", error);
     }
+}
 
-    /// The server's process ended, or its output was lost. It starts again at once the first
-    /// time; after that it is unavailable until its wait ends.
-    pub(super) fn language_ended(&mut self, key: &str, kind: &str, detail: &str) -> Result<()> {
-        let now = self.now_ms();
-        if self.languages.retries.fail(key, kind, now) {
-            log::event("engine.lsp_ended", &[("kind", kind)]);
-        }
-        if self.languages.retries.waiting(key, now) {
-            self.mark_language_unavailable(key, detail)
-        } else {
-            self.restart_language_server(key, detail)
-        }
+/// The server's process ended, or its output was lost. It starts again at once the first
+/// time; after that it is unavailable until its wait ends.
+pub(super) fn ended(core: &mut Core, key: &str, kind: &str, detail: &str) -> Result<()> {
+    let now = core.now_ms();
+    if core.languages.retries.fail(key, kind, now) {
+        log::event("engine.lsp_ended", &[("kind", kind)]);
     }
+    if core.languages.retries.waiting(key, now) {
+        core.mark_language_unavailable(key, detail)
+    } else {
+        core.restart_language_server(key, detail)
+    }
+}
 
-    /// Starts the server `key` again when its wait is over and something still needs it.
-    pub(super) fn retry_language_server(&mut self, key: &str) {
-        let now = self.now_ms();
-        if !self.languages.retries.take_due(key, now) {
-            return;
-        }
-        if let Err(error) = self.start_after_wait(key) {
-            self.language_failed(key, &error);
-        }
+/// Starts the server `key` again when its wait is over and something still needs it.
+pub(super) fn start_when_due(core: &mut Core, key: &str) {
+    let now = core.now_ms();
+    if !core.languages.retries.take_due(key, now) {
+        return;
     }
+    if let Err(error) = start_after_wait(core, key) {
+        failed(core, key, &error);
+    }
+}
 
-    fn start_after_wait(&mut self, key: &str) -> Result<()> {
-        let server = language(&self.languages, key)?;
-        if server.instance_id.is_some()
-            || server.refusal().is_some()
-            || !parking::requires_process(self, key)?
-        {
-            return Ok(());
-        }
-        language_mut(&mut self.languages, key)?.state = soyeht_protocol::LspState::Restarting;
-        self.spawn_language_server(key)
+fn start_after_wait(core: &mut Core, key: &str) -> Result<()> {
+    let server = language(&core.languages, key)?;
+    if server.instance_id.is_some()
+        || server.refusal().is_some()
+        || !parking::requires_process(core, key)?
+    {
+        return Ok(());
     }
+    language_mut(&mut core.languages, key)?.state = soyeht_protocol::LspState::Restarting;
+    core.spawn_language_server(key)
+}
 
-    /// Answers at once a request that no process can take now: there is no supervisor, or the
-    /// server is waiting to be started again.
-    pub(super) fn require_language_process(&self, key: &str) -> Result<()> {
-        self.supervisor()?;
-        if language(&self.languages, key)?.instance_id.is_none()
-            && self.languages.retries.waiting(key, self.now_ms())
-        {
-            return Err(errors::harness_unavailable(
-                "The language server keeps failing and will be started again shortly",
-            ));
-        }
-        Ok(())
+/// Answers at once a request that no process can take now: there is no supervisor, or the
+/// server is waiting to be started again.
+pub(super) fn require_process(core: &Core, key: &str) -> Result<()> {
+    core.supervisor()?;
+    if language(&core.languages, key)?.instance_id.is_none()
+        && core.languages.retries.waiting(key, core.now_ms())
+    {
+        return Err(errors::harness_unavailable(
+            "The language server keeps failing and will be started again shortly",
+        ));
     }
+    Ok(())
 }

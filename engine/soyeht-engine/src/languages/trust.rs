@@ -184,7 +184,7 @@ impl Core {
                 Ok(())
             });
             if let Err(error) = started {
-                self.language_failed(&key, &error);
+                super::retry::failed(self, &key, &error);
             }
         }
     }

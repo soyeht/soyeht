@@ -25,19 +25,13 @@ impl Core {
         if let Some(result) = self.complete_language_format(&key, &context)? {
             return Ok(Outcome::Reply(result));
         }
-        self.require_language_process(&key)?;
-        let outbound = self
-            .languages
-            .get_mut(&key)
-            .ok_or_else(|| errors::internal("Language server disappeared"))?
-            .queue(&context, query)?;
-        if let Some(value) = outbound {
-            self.send_language_value(&key, &value)?;
-        } else {
-            self.persist_language_server(&key, Vec::new())?;
-        }
-        self.add_language_waiter(&context, connection, request_id, method::FILE_FORMAT)?;
-        Ok(Outcome::Queued)
+        self.ask_language_server(
+            &key,
+            query,
+            &context,
+            connection,
+            (request_id, method::FILE_FORMAT),
+        )
     }
 
     pub(super) fn complete_language_format(

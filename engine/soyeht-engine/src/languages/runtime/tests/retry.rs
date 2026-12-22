@@ -22,14 +22,13 @@ fn link_with_servers_that_exit_at_once(core: &mut Core) -> Spawns {
                     exit_code: None,
                 })
             }
-            Request::Drain { from_seq, .. } => Response::Output(soyeht_ptyd::wire::Output {
-                from_seq,
-                next_seq: from_seq,
-                end_seq: from_seq,
-                bytes: String::new(),
-                gap: None,
-                exited: true,
-            }),
+            Request::Drain { from_seq, .. } => {
+                let mut read = quiet_read(from_seq);
+                if let Response::Output(output) = &mut read {
+                    output.exited = true;
+                }
+                read
+            }
             Request::Input { bytes, .. } => Response::Accepted {
                 bytes: STANDARD.decode(bytes).map_or(0, |bytes| bytes.len()),
             },
@@ -82,7 +81,7 @@ fn a_server_that_exits_at_once_is_started_again_with_a_growing_wait() {
     crate::languages::watching::due(&core, &mut next);
     assert_eq!(next.soonest(), Some(std::time::Duration::from_secs(1)));
     assert!(matches!(
-        core.require_language_process(&key),
+        crate::languages::retry::require_process(&core, &key),
         Err(errors::Error::HarnessUnavailable(_))
     ));
 
@@ -122,7 +121,7 @@ fn with_no_supervisor_link_a_server_waits_and_is_not_counted_as_failing() {
     }
     assert_eq!(status(&core, &key), (LspState::Starting, 1));
     assert!(matches!(
-        core.require_language_process(&key),
+        crate::languages::retry::require_process(&core, &key),
         Err(errors::Error::PtydUnavailable(_))
     ));
 
