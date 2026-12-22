@@ -68,9 +68,12 @@ impl Core {
         if bytes.is_empty() {
             return self.finish_outbox_page(pane, prior, operation_key, 0, Ok(Some(0)));
         }
+        let encoded = STANDARD.encode(bytes);
+        // Whatever question a harness of this pane showed is over once input reaches it.
+        crate::rendered_view::input_sent(self, pane, &encoded);
         let request = Request::Input {
             instance_id: prior.instance_id.clone(),
-            bytes: STANDARD.encode(bytes),
+            bytes: encoded,
             operation_key: operation_key.clone(),
             fingerprint: format!("{:x}", Sha256::digest(bytes)),
         };

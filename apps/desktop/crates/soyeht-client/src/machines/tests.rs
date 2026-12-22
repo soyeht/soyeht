@@ -123,14 +123,8 @@ fn the_reasons_and_the_ones_a_timer_dials_again_are_the_vectors() {
     ];
     let names: Vec<String> = all.iter().map(|reason| reason.name()).collect();
     assert_eq!(names, strings(&file["reasons"]));
-    let mut retried: Vec<String> = all
-        .iter()
-        .filter(|reason| reason.retried_by_timer())
-        .map(|reason| reason.name())
-        .collect();
-    retried.sort_unstable();
-    let mut wanted = strings(&file["retried"]);
-    wanted.sort_unstable();
+    let retried = route_end::retried_names(&all);
+    let wanted = route_end::sorted(strings(&file["retried"]));
     assert_eq!(retried, wanted);
     assert!(all.iter().all(|reason| !reason.text().is_empty()));
 }

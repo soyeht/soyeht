@@ -28,6 +28,19 @@ enum PreparedExperimentCapture {
     Agent(crate::agent_capture::AgentCapture),
 }
 
+/// The methods `pane_edit` answers.
+pub(crate) fn edits(method: &str) -> bool {
+    matches!(
+        method,
+        method::PANE_CLOSE
+            | method::PANE_FOCUS
+            | method::PANE_RENAME
+            | method::PANE_RESIZE
+            | method::PANE_RECORD_SET
+            | method::PANE_EXPERIMENT_DELETE
+    )
+}
+
 fn pane_defaults(store: &impl StorePort) -> Result<PaneDefaults> {
     let cols = settings::read(store, setting::TERMINAL_DEFAULT_COLS)?
         .as_u64()
@@ -294,6 +307,42 @@ impl Core {
         self.agent_to_start(connection, create).map(drop)
     }
 
+    /// The pane and the agent `create` describes with no process to start for them, and the
+    /// screen storage opened for it: what a move's arrival is made of (contract 26). Nothing is
+    /// stored or started; [`Core::adopt_unstarted_pane`] takes the pane once its change is made.
+    pub(crate) fn unstarted_agent_pane(
+        &self,
+        create: &PaneCreateParams,
+    ) -> Result<(StoredPane, crate::agents::state::State, Screen)> {
+        let defaults = pane_defaults(&self.store)?;
+        let (agent, _) = self.agent_to_start("", create)?;
+        let agent = errors::required(agent, "An agent pane needs a harness")?;
+        let (saved, _) = self.prepare_process_pane(create, &defaults, Some(&agent))?;
+        let screen = Screen::open(
+            &self.directory.join("sessions").join(&saved.pane.pane_id),
+            saved.pane.record,
+        )?;
+        Ok((saved, agent, screen))
+    }
+
+    /// Takes a pane [`Core::unstarted_agent_pane`] made, once the change that stores it is made.
+    pub(crate) fn adopt_unstarted_pane(
+        &mut self,
+        saved: StoredPane,
+        agent: crate::agents::state::State,
+        screen: Screen,
+    ) {
+        let id = saved.pane.pane_id.clone();
+        self.panes.insert(
+            id.clone(),
+            RunningPane {
+                stored: saved,
+                screen,
+            },
+        );
+        self.agents.track(id, agent);
+    }
+
     /// Creates the process pane `create` describes, in one change with whatever `extras` adds. The
     /// request that asked for it is `(method, params)`, whose idempotency key makes a repeat answer
     /// with the stored reply and start nothing.
@@ -369,6 +418,8 @@ impl Core {
         events: &mut Vec<(String, Value)>,
     ) -> Result<Option<soyeht_protocol::Workspace>> {
         saved.closed = true;
+        // A closed pane holds no one's size.
+        saved.pane.sized_by = None;
         let workspace =
             self.workspace_after_closing_pane(&saved.pane.workspace_id, &saved.pane.pane_id)?;
         events.push(model::pane_closed(
@@ -390,6 +441,7 @@ impl Core {
         }
         let id = errors::param_str(params, "paneId")?;
         if method == method::PANE_CLOSE && self.agents.has(id) {
+            crate::moves::refuse_close(&self.pane(id)?.stored.pane)?;
             return self.close_agent(connection, params);
         }
         if method == method::PANE_CLOSE {
@@ -437,11 +489,7 @@ impl Core {
                 json!({"pane":saved.pane})
             }
             method::PANE_RESIZE => {
-                saved.pane.cols = u32::try_from(errors::param_u64(params, "cols")?)
-                    .map_err(|_| errors::invalid("Pane columns exceed the supported range"))?;
-                saved.pane.rows = u32::try_from(errors::param_u64(params, "rows")?)
-                    .map_err(|_| errors::invalid("Pane rows exceed the supported range"))?;
-                json!({"cols":saved.pane.cols,"rows":saved.pane.rows})
+                crate::pane_size::resize(self, connection, &mut saved.pane, params)?
             }
             method::PANE_RECORD_SET => {
                 if saved.pane.mode == soyeht_protocol::PaneMode::Agent {
@@ -466,6 +514,7 @@ impl Core {
                 json!({"capture":saved.pane.experiment_capture})
             }
             method::PANE_FOCUS => {
+                crate::pane_size::computer_acted(self, connection, id);
                 let scope =
                     errors::invariant(self.clients.get(connection), "Pane connection disappeared")?
                         .scope
@@ -543,17 +592,26 @@ impl Core {
         if saved.closed {
             self.finish_close(id)?;
         }
-        if method == method::PANE_RESIZE && saved.pane.mode == PaneMode::Terminal {
-            self.resize_terminal_capture(id)?;
-            if let Some(instance_id) = saved.instance_id {
-                // Best effort: the size is already durable, and a lost supervisor is
-                // recorded when the request is sent.
-                self.send_later(Request::Resize {
-                    instance_id,
-                    cols: saved.pane.cols as u16,
-                    rows: saved.pane.rows as u16,
-                });
-            }
+        if method == method::PANE_RESIZE {
+            self.apply_terminal_size(id, &saved)?;
+        }
+        Ok(())
+    }
+
+    /// Tells what holds a terminal pane's process the size the pane has now.
+    pub(crate) fn apply_terminal_size(&mut self, id: &str, saved: &StoredPane) -> Result<()> {
+        if saved.pane.mode != PaneMode::Terminal {
+            return Ok(());
+        }
+        self.resize_terminal_capture(id)?;
+        if let Some(instance_id) = saved.instance_id.clone() {
+            // Best effort: the size is already durable, and a lost supervisor is
+            // recorded when the request is sent.
+            self.send_later(Request::Resize {
+                instance_id,
+                cols: saved.pane.cols as u16,
+                rows: saved.pane.rows as u16,
+            });
         }
         Ok(())
     }
@@ -571,6 +629,8 @@ impl Core {
         self.web.pages.forget(id);
         self.terminal_captures.remove(id);
         self.agent_captures.remove(id);
+        crate::terminal_harness::release(self, id);
+        crate::rendered_view::forget_pane(self, id);
         self.forget_reads(&crate::read_ahead::agent(id));
         for client in self.clients.values_mut() {
             client.streams.remove(id);

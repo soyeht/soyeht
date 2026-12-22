@@ -69,6 +69,8 @@ pub(crate) struct State {
     pub(crate) streams_behind: bool,
     /// The scans of what the terminal panes run (ADR 0165).
     pub(crate) foreground: crate::terminal_foreground::Service,
+    /// The records of the harnesses in terminal panes that clients read (contract 28).
+    pub(crate) rendered_views: crate::rendered_view::Service,
 }
 
 /// How long the tick may sleep, from the end of a run: the earliest deadline of every subsystem
@@ -114,6 +116,7 @@ fn supervisor_dues(core: &Core, next: &mut Next, now: i64) {
     core.retries_due(next, now);
     core.output_due(next, now);
     core.foreground_due(next, now);
+    crate::rendered_view::dues(core, next, now);
     crate::languages::watching::due(core, next);
     if core.agents.has_switches()
         || !core.terminal_captures.is_empty()

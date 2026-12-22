@@ -75,11 +75,8 @@ private func pane(_ id: String, mode: PaneMode = .terminal, cwd: String = "/repo
 
 /// Waits for the layout the split stores, which the controller persists in the background.
 @MainActor private func storedLayout(_ seen: Seen) async -> JsonValue? {
-  for _ in 0..<200 {
-    if seen.layoutSets > 0, let layout = seen.requests(.workspaceLayoutSet).last { return layout }
-    try? await Task.sleep(for: .milliseconds(10))
-  }
-  return nil
+  await settle { seen.layoutSets > 0 && !seen.requests(.workspaceLayoutSet).isEmpty }
+  return seen.requests(.workspaceLayoutSet).last
 }
 
 @MainActor @Test func aSplitMakesTheShellInTheSameWorkspaceAndFolderWhateverTheSpelling()

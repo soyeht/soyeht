@@ -6,7 +6,8 @@ device). What is built: the wire fields of section 6, their generated types and 
 values of the route in `x-clientPolicy` (`remote`, and the `machine…` texts), the vector files
 `contracts/vectors/ssh-route.json` and the `wake` rule of `reconnect.json`, the engine's side of
 the wire fields (it names its machine, answers about the logout, and keeps the kind of a device),
-the bridge of section 4.1, `soyeht connect`, and, in the Rust client, the `ssh` route of
+the bridge of section 4.1, `soyeht connect`, the archive of the engine programs for a server
+(`docs/server.md`) and, in the Rust client, the `ssh` route of
 section 4 (`soyeht_client::machines`: the target, the arguments, the greeting, the reason of every
 end, and `Engine::start_ssh`), the `wake` rule (`Engine::wake`), the check of which engine answered
 before anything is said to it, and the set of engines of a session (`machines::Set`: the local
@@ -384,6 +385,15 @@ person's code on Linux, ADR 0164).
 | another engine answered | the proof is absent or does not verify (`not_your_mac` on a phone), or the greeting names another engine than the paired one (`engine_identity_changed`) | `machineNotPairedEngine` | by the timer: only the paired engine's own refusal stops the route |
 | revoked | the paired engine refuses the signed `hello` (`unauthorized`) | `machineRevoked` | no: the person pairs again |
 | version | `protocol_version_unsupported` | `machineVersion` | no |
+
+The client reports each of these as the end of the route, with the reasons of `ssh-route.json` and
+these: `no_tailnet`, `not_paired_engine` and `revoked`. What ends a connection, and the reason it
+gets, are the cases of `contracts/vectors/paired-route.json`; the no-tailnet case is a failed dial
+to a tailnet address (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`) when the way to it from this computer
+starts from none (a datagram socket connected to the address says which address that is, and sends
+nothing). A saved access that cannot check the engine is `revoked`: the person pairs again. An engine
+that greets as another engine than the paired one (an address handed to another engine), or says
+`engine_identity_changed`, is `not_paired_engine` like one whose proof fails: the timer dials again.
 
 A pairing that is refused shows the reason the engine gave (`expired`, `consumed`, `bad_proof`,
 `denied`, `revoked`, or the refusal in words of an engine that asks for the person's code).

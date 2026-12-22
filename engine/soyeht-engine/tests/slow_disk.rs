@@ -11,6 +11,7 @@
 mod support;
 
 use serde_json::{Value, json};
+use soyeht_platform::testing::load_scaled;
 use std::{
     fs, thread,
     time::{Duration, Instant},
@@ -174,7 +175,7 @@ fn closing_a_tab_during_a_slow_save_finishes_it_without_stalling_the_engine() {
 
     // Both saves are slow and the second starts when the first ends: give it time to land.
     let note = folder.join("note.txt");
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + load_scaled(Duration::from_secs(10));
     while fs::read_to_string(&note).unwrap() != "one two three\n" {
         assert!(Instant::now() < deadline, "the closed file was never saved");
         thread::sleep(Duration::from_millis(100));

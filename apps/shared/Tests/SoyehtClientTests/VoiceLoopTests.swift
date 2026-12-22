@@ -137,6 +137,16 @@ struct ScriptedEndOfTurn: EndOfTurnDetecting {
 }
 
 /// Everything a test of the loop needs, wired.
+extension VoiceLoopOptions {
+  /// The options of a loop on a `FakeAudio`, which delivers no buffer unless a test says so: the
+  /// start deadline of 10 s, in real time, must not end the loop of a test on a loaded machine.
+  static var onFakeAudio: VoiceLoopOptions {
+    var options = VoiceLoopOptions()
+    options.firstBuffer = .seconds(3_600)
+    return options
+  }
+}
+
 @MainActor private final class Rig {
   let audio = FakeAudio()
   let voice: FakeVoice
@@ -150,11 +160,9 @@ struct ScriptedEndOfTurn: EndOfTurnDetecting {
     voiceDelay: Duration = .zero, endOfTurn: any EndOfTurnDetecting = SilenceEndOfTurn(),
     options requested: VoiceLoopOptions = VoiceLoopOptions(), recognizer: LoopFakeRecognizer? = nil
   ) {
-    // The fake never delivers a buffer unless a test says so: the real 10 s start deadline, in real
-    // time, must not end the loop of a test on a loaded machine.
     var options = requested
     if options.firstBuffer == VoiceLoopOptions().firstBuffer {
-      options.firstBuffer = .seconds(3_600)
+      options.firstBuffer = VoiceLoopOptions.onFakeAudio.firstBuffer
     }
     voice = FakeVoice(delay: voiceDelay)
     let made = box
@@ -177,9 +185,10 @@ struct ScriptedEndOfTurn: EndOfTurnDetecting {
     await controller.feed([Float](repeating: 0, count: frames * VoiceFrames.size))
   }
 
-  func eventually(_ condition: @MainActor () -> Bool) async throws {
-    for _ in 0..<400 where !condition() { try await Task.sleep(for: .milliseconds(5)) }
-    #expect(condition())
+  func eventually(
+    _ condition: @MainActor () -> Bool, sourceLocation: SourceLocation = #_sourceLocation
+  ) async throws {
+    try await waitUntil(condition, sourceLocation: sourceLocation)
   }
 
   /// A turn answered, the first sentence of the reply playing.
@@ -629,7 +638,7 @@ private let reply = "Hi there, friend. How can I help you today?"
     try await controller.start()
     #expect(audio.started)
   }
-  for _ in 0..<200 where audio.started { try await Task.sleep(for: .milliseconds(5)) }
+  await settle { !audio.started }
   #expect(weakController == nil)
   #expect(!audio.started)
 }

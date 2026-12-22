@@ -140,7 +140,7 @@
   }
 
   /// Whether `condition` held before the deadline; a wait, never an assertion on elapsed time.
-  @MainActor private func settles(seconds: Int, _ condition: () -> Bool) async -> Bool {
+  @MainActor private func settles(seconds: Int, _ condition: @MainActor () -> Bool) async -> Bool {
     do {
       try await until(seconds: seconds, condition)
       return true
