@@ -1,7 +1,8 @@
 # ADR 0165: A message reaches a harness that runs in a terminal pane, and agents talk to each other by name
 
-- Status: accepted (the owner's decisions of 2026-11-14, see "Scope"; phase 1 is this design only,
-  nothing here is built yet, and receiving and sending land before 0.1.0)
+- Status: accepted (the owner's decisions of 2026-11-14, see "Scope"; receiving and sending land
+  before 0.1.0). Slices 0 to 2 are built. Amended on 2026-12-22: what is left is built from contract
+  29, not from the delivery design below; read "What replaced slices 3 and 4" first
 - Date: 2026-11-14
 - Builds on ADR 0148 and contract 17 (agents message and delegate to agents), contract 04 R17 (the
   attributed queued prompt and the full-access refusal between agent panes, #169), contract 08
@@ -824,6 +825,48 @@ Android show nothing until later; the message still works), the Windows e2e dept
 integration tests stay), the Preferences copy of the connection screen (the first offer stays).
 Receiving for all four harnesses, Claude's
 sending and the retry and confirmation rules are not cut.
+
+## Status of the slices (2026-12-22)
+
+| Slice | State | Landed in |
+|---|---|---|
+| 0, the spike | done: `docs/research/terminal-messaging-spike.md`. Cursor Agent's interface, Codex and OpenCode on Windows, and Linux were not measured, and non-ASCII input on Windows is open | pull request 254 |
+| 0b, the short header and the text reduction | done | pull request 255 |
+| 1, sender and names | done: the binding, `soyeht-mcp` in a terminal pane, `soyeht message`, names across workspaces. A harness Soyeht starts still gets no MCP entry of its own; that is contract 29, R9 | pull request 259 |
+| 2, foreground and listing | done | pull request 264 |
+
+## What replaced slices 3 and 4
+
+The design above decides "safe to type" from the screen alone. Two pieces written since say it
+better. The hooks a harness is given at its launch say when it is started, at work, asking a
+question or back at its prompt, and the engine types a person's message from that in two checked
+writes (contract 28, section 5, and ADR 0194; pull request 534, open on this date). The engine also
+reads the rows a pane's screen shows, to hold a question's answer to the dialog on it (ADR 0194;
+pull request 545, open on this date).
+
+So slice 3 (a terminal model off the lock with its own paste-mode tracking, a profile per harness, a
+decision function, a guarded write and an echo check) and slice 4 (1000 labelled screens per harness
+on three systems) are not built. In their place:
+
+- the engine types by the gate of contract 29: what the hooks told, one new fact (`drafted`, so a
+  draft is never submitted with a message) and the foreground program;
+- the screen is a second witness, not the only one: a shape of the empty prompt per harness, held by
+  captured screens that must not match. It gets a harness with hooks going again after nothing told
+  it is back at its prompt, and with the harness's record it serves one with no hooks;
+- there is no echo check: the spike shows that a harness collapses a paste above about 800 bytes on
+  screen, so the echo proves nothing. Confirmation is the harness's prompt hook or its record;
+- the engine keeps what this ADR says of the bytes: never unframed, built by the engine, and every
+  doubt ends in nothing typed.
+
+The later slices change with it, and contract 29 (the contract this ADR's "Protocol changes" calls
+19) holds the result. Kept: the message is stored first, one queue per recipient, at least once with
+`repeat`, honest states, a status call, the strip with its person's actions. Changed: a body is at
+most one terminal input. Left for after launch: the lease, the pull and acknowledgement, the waiting
+count on tool results, the note at 60 seconds and the watchdog, Claude's channel with no typing, and
+the connect step with its one consent (a harness Soyeht starts gets its MCP server per launch; one
+typed by hand in a shell is held until the person pastes its message). Leaving the channel with no
+typing and the consent step for later changes two of the decisions under "Scope", and is provisional
+until the owner confirms it (contract 29, section 13).
 
 ## Alternatives considered
 
