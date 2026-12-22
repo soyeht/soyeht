@@ -82,14 +82,17 @@ def merged_base(event: dict, root: Path = ROOT) -> str:
     """The commit of the base branch that the checkout merges the head into, for the steps to compare
     with. The base commit of the API is older while the base branch moves (GitHub refreshes it on a push
     or a retarget): against it, what other pull requests landed since would count as a change of this one.
-    After a retarget GitHub makes the merge commit again; the one with the branch before is refused."""
+    After a retarget GitHub makes the merge commit again; the one with the branch before is refused, and so
+    is one with commits that the base branch no longer has."""
     head, base = (event["pull_request"][side] for side in ("head", "base"))
     if git(root, "rev-parse", "HEAD^2") != head["sha"]:
         raise HostedGateError("the checkout is not the merge of this run's head; the run of the newer head decides")
     merged = git(root, "rev-parse", "HEAD^1")
     for older, newer in ((base["sha"], merged), (merged, f"origin/{base['ref']}")):
         if subprocess.run(["git", "merge-base", "--is-ancestor", older, newer], cwd=root, capture_output=True).returncode:
-            raise HostedGateError(f"the checkout is not yet the merge with {base['ref']}; run this job again")
+            raise HostedGateError(
+                f"the checkout is not the merge with {base['ref']} as it is now. After a retarget, run this job again; "
+                f"if that branch was rewritten, that does not help: {RUN_AGAIN}")
     return merged
 
 

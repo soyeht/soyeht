@@ -159,8 +159,16 @@ class GateStateTests(unittest.TestCase):
         main = self.git("rev-parse", "main")
         for merged_onto, ref, sha in (("below", "main", main), ("main", "below", self.below)):
             self.merge_onto(merged_onto)
-            with self.subTest(ref=ref), self.assertRaisesRegex(hosted_gate.HostedGateError, "not yet the merge"):
+            with self.subTest(ref=ref), self.assertRaisesRegex(hosted_gate.HostedGateError, "not the merge with"):
                 self.merged_base(ref, sha)
+        self.merge_onto("below")
+        merge = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "below")
+        self.git("commit", "-q", "--amend", "-m", "rewritten")
+        self.git("checkout", "-q", merge)
+        with self.assertRaisesRegex(hosted_gate.HostedGateError, "was rewritten.*push, or close and reopen"):
+            self.merged_base("below", self.git("rev-parse", "below"))
+        self.merge_onto("main")
         self.head = self.below
         with self.assertRaisesRegex(hosted_gate.HostedGateError, "newer head"):
             self.merged_base("main", main)
