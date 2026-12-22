@@ -9,8 +9,9 @@
 //! seen to send; no program here needs a login.
 
 use super::rendered_view_questions::question_of;
-use super::terminal_sender::{create_terminal_with, soyeht_command, stderr};
+use super::terminal_sender::{create_terminal_with, exchange, soyeht_command, stderr, tool_names};
 use super::*;
+use soyeht_protocol::handshake::PANE_BINDING_ENV;
 
 const SESSION: &str = "0190aaaa-bbbb-cccc-dddd-eeeeffff0001";
 
@@ -65,6 +66,35 @@ fn after<'a>(started: &'a Started, flag: &str) -> &'a str {
     &started.args[position + 1]
 }
 
+/// Starts the Soyeht server a harness was given (`command` and `args`) as the harness does, with
+/// the pane's binding, and checks that it speaks for the pane: it connects, offers the tools that
+/// list and message the other panes, and lists them.
+fn assert_offers_the_pane_tools(command: &str, args: &[String], binding: &str) {
+    let server = Command::new(command)
+        .args(args)
+        .env_clear()
+        .env(PANE_BINDING_ENV, binding)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let request = |id: u32, method: &str, params: Value| json!({"jsonrpc":"2.0","id":id,"method":method,"params":params});
+    let replies = exchange(
+        server,
+        &[
+            request(1, "initialize", json!({})),
+            request(2, "tools/list", json!({})),
+            request(
+                3,
+                "tools/call",
+                json!({"name":"list_agents","arguments":{}}),
+            ),
+        ],
+    );
+    assert_eq!(tool_names(&replies[1]), ["list_agents", "message_agent"]);
+    assert_eq!(replies[2]["result"]["isError"], false, "{}", replies[2]);
+}
+
 /// Runs `line`, the command a harness's hook runs, with `payload` on its standard input and the
 /// environment of the pane's process.
 fn run_hook(rig: &Rig, started: &Started, line: &str, payload: &Value) -> std::process::Output {
@@ -73,7 +103,7 @@ fn run_hook(rig: &Rig, started: &Started, line: &str, payload: &Value) -> std::p
     Command::new("sh")
         .args(["-c", line])
         .env_clear()
-        .env("SOYEHT_PANE_BINDING", &started.binding)
+        .env(PANE_BINDING_ENV, &started.binding)
         .stdin(fs::File::open(&input).unwrap())
         .output()
         .unwrap()
@@ -122,6 +152,15 @@ fn claude_is_given_the_session_id_and_the_hook_in_its_arguments() {
     // Its dialog events tell the same command, beside the hook of the experiment.
     let asking = &settings["hooks"]["PermissionRequest"][0]["hooks"][1];
     assert_eq!(asking["args"][2], "__session-hook");
+    // Its Soyeht server, for this launch, reads the pane's binding from the environment it inherits.
+    let servers: Value = serde_json::from_str(after(&started, "--mcp-config")).unwrap();
+    let server = &servers["mcpServers"]["soyeht-workspace"];
+    let server_args: Vec<String> = serde_json::from_value(server["args"].clone()).unwrap();
+    assert_offers_the_pane_tools(
+        server["command"].as_str().unwrap(),
+        &server_args,
+        &started.binding,
+    );
     let chosen = after(&started, "--session-id");
     assert!(chosen.len() == 36 && soyeht_transcript::is_session_id(chosen));
     // The id Soyeht chose is the pane's record before the harness says a word.
@@ -130,7 +169,8 @@ fn claude_is_given_the_session_id_and_the_hook_in_its_arguments() {
         Some("registry.claude-acp")
     );
     // What it sends when its dialog is shown (read from the program's own hook): the phone gets
-    // the keys of that dialog, and the hook that says the tool ran settles it.
+    // the question, with no answers (contract 28, section 7), and the hook that says the tool ran
+    // settles it.
     let words: Vec<&str> = asking["args"]
         .as_array()
         .unwrap()
@@ -151,12 +191,12 @@ fn claude_is_given_the_session_id_and_the_hook_in_its_arguments() {
         "tool_name":"Bash","tool_input":{"command":"touch ./probe-file","description":"probe"},
         "permission_suggestions":[{"type":"setMode","mode":"acceptEdits","destination":"session"}]}),
     );
-    assert_eq!(question_options(&mut client, &pane), ["1", "\u{1b}"]);
+    assert_unanswerable(&mut client, &pane, "touch ./probe-file", "pending");
     run(
         json!({"session_id":chosen,"hook_event_name":"PostToolUse","tool_name":"Bash",
         "tool_input":{"command":"touch ./probe-file","description":"probe"},"tool_use_id":"toolu_01"}),
     );
-    assert!(question_options(&mut client, &pane).is_empty());
+    assert_unanswerable(&mut client, &pane, "touch ./probe-file", "completed");
 }
 
 /// The command line the `-c` override of `event` gives Codex as its hook.
@@ -172,12 +212,13 @@ fn codex_line(started: &Started, event: &str) -> String {
         .replace("\\\\", "\\")
 }
 
-/// The question a hook told, as the phone reads it: the keys of the newest `permission_request`.
-fn question_options(client: &mut Client, pane: &str) -> Vec<String> {
+/// The question a hook told, as the phone reads it: the newest `permission_request`, which shows
+/// `title` in the state `status` and has nothing to tap.
+fn assert_unanswerable(client: &mut Client, pane: &str, title: &str, status: &str) {
     let item = question_of(client, pane).expect("no question was shown");
-    let item: soyeht_protocol::RenderedItem = serde_json::from_value(item).unwrap();
-    let options = item.options.unwrap_or_default();
-    options.into_iter().map(|option| option.option_id).collect()
+    assert_eq!(item["tool"]["title"], title);
+    assert_eq!(item["tool"]["status"], status);
+    assert_eq!(item["options"], json!([]));
 }
 
 #[cfg(unix)]
@@ -189,8 +230,30 @@ fn codex_is_given_its_hooks_for_its_launch_only() {
     assert_eq!(started.args[0], "-c");
     let line = codex_line(&started, "SessionStart");
     assert!(line.contains("__session-hook") && line.ends_with("registry.codex-acp'"));
-    // One override for each event, and nothing of the person's own configuration is written.
-    assert_eq!(started.args.len(), 10);
+    // One override for each event and three for its Soyeht server, and nothing of the person's own
+    // configuration is written.
+    assert_eq!(started.args.len(), 16);
+    let server = |key: &str| {
+        let prefix = format!("mcp_servers.soyeht-workspace.{key}=");
+        started
+            .args
+            .iter()
+            .find_map(|arg| arg.strip_prefix(&prefix))
+            .unwrap_or_else(|| panic!("no {key} in {:?}", started.args))
+    };
+    // The one variable Codex is told to hand to the server, which it gives no other.
+    assert_eq!(server("env_vars"), format!("['{PANE_BINDING_ENV}']"));
+    let server_args: Vec<String> = server("args")
+        .trim_matches(['[', ']'])
+        .split(',')
+        .map(|arg| arg.trim_matches('\'').to_owned())
+        .collect();
+    assert_eq!(server_args, ["--data-dir", rig.path.to_str().unwrap()]);
+    assert_offers_the_pane_tools(
+        server("command").trim_matches('\''),
+        &server_args,
+        &started.binding,
+    );
     assert_eq!(bound_harness(&mut client, &pane), None);
     // What Codex sends at the first prompt of a session, with the path of its record.
     let payload = json!({"session_id":SESSION,"transcript_path":null,"cwd":"/w",
@@ -198,7 +261,7 @@ fn codex_is_given_its_hooks_for_its_launch_only() {
     let said = run_hook(&rig, &started, &line, &payload);
     assert_told(&rig, &mut client, &pane, "registry.codex-acp", said);
     // What it sends when its dialog is shown (read from the program's own hook): the phone gets
-    // the keys of that dialog.
+    // the question, with no answers (contract 28, section 7).
     let ask = json!({"session_id":SESSION,"turn_id":"t","transcript_path":null,"cwd":"/w",
         "hook_event_name":"PermissionRequest","model":"m","permission_mode":"default",
         "tool_name":"Bash","tool_input":{"command":"touch probe-file","description":"probe"}});
@@ -209,11 +272,11 @@ fn codex_is_given_its_hooks_for_its_launch_only() {
         &ask,
     );
     assert!(said.status.success(), "{}", stderr(&said));
-    assert_eq!(question_options(&mut client, &pane), ["y", "\u{1b}"]);
+    assert_unanswerable(&mut client, &pane, "touch probe-file", "pending");
     let over = json!({"session_id":SESSION,"hook_event_name":"PostToolUse","tool_name":"Bash",
         "tool_input":{"command":"touch probe-file","description":"probe"}});
     run_hook(&rig, &started, &codex_line(&started, "PostToolUse"), &over);
-    assert!(question_options(&mut client, &pane).is_empty());
+    assert_unanswerable(&mut client, &pane, "touch probe-file", "completed");
 }
 
 #[cfg(unix)]

@@ -27,6 +27,7 @@ extension EngineClient {
   @discardableResult func upsertPane(_ pane: Pane) -> Bool {
     guard !closedPaneIds.contains(pane.paneId) else { return false }
     paneStore.upsert(pane)
+    paneSizes.holderChanged(pane.paneId)
     return true
   }
 
@@ -68,6 +69,7 @@ extension EngineClient {
     closedPaneIds.insert(paneId)
     avatarPanes.close(paneId)
     renderedViews.forget(paneId)
+    paneSizes.forget(paneId)
     let closing = pane(paneId)
     let workspaceId = closing?.workspaceId
     paneStore.remove(paneId)
@@ -79,6 +81,9 @@ extension EngineClient {
     }
     AgentPromptDrafts.shared.discard(paneId)
     discardTerminalPane(paneId)
+    // Only a pane that is gone ends its input: a view going away (a tab or workspace switch)
+    // does not cut off a paste that is still on its way.
+    terminalInput.cancel(paneId: paneId)
     discardAgentPane(paneId)
     agentTranscriptRevisions.removeValue(forKey: paneId)
     agentSessionStarts.removeValue(forKey: paneId)

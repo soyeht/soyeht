@@ -6,6 +6,7 @@ use super::{
     scenes::{self, SIZES},
 };
 use serde_json::Value;
+use soyeht_client::keep_awake::text;
 
 const VECTORS: &str = include_str!("../../../../../../contracts/vectors/layout-overlap.json");
 
@@ -123,11 +124,92 @@ fn audit(size: (f32, f32)) -> Vec<String> {
     report
 }
 
+/// What the window does with the sheet of "Move to...": the pane's menu opens it over the
+/// computers the window reaches, none of which answers here, and closing it before "Move" ends it.
+fn the_move_sheet_opens_asks_and_closes() -> Result<(), String> {
+    let mut window = scenes::moves_window((1280.0, 800.0))?;
+    let mut opened = false;
+    window.settled()?;
+    window.update(|wb, _, cx| crate::move_ui::open(wb, "aria", cx))?;
+    window.update(|wb, _, _| opened = wb.moving.is_some())?;
+    if !opened {
+        return Err("the pane's menu did not open the sheet".into());
+    }
+    let mut failed = false;
+    for _ in 0..100 {
+        window.settled()?;
+        window.update(|wb, _, _| {
+            failed = wb.moving.as_ref().is_some_and(|ui| {
+                ui.sheet.candidates.len() == 1
+                    && ui.sheet.candidates[0].readiness == soyeht_client::r#move::Readiness::Failed
+            })
+        })?;
+        if failed {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    if !failed {
+        return Err("the computer that does not answer was never marked as such".into());
+    }
+    window.update(|wb, _, cx| crate::move_ui::act(wb, crate::move_ui::Act::Close, cx))?;
+    let mut closed = false;
+    window.update(|wb, _, _| closed = wb.moving.is_none())?;
+    if closed {
+        Ok(())
+    } else {
+        Err("closing the sheet before Move left the move open".into())
+    }
+}
+
+/// What the window does with "Bring it back" on the record of a pane: the sheet opens over the
+/// computer the session went to and cancels the move, and a pause over it closes, because the
+/// record is where the person finds the move again.
+fn bring_it_back_opens_on_the_record_and_closes_where_the_record_finds_it() -> Result<(), String> {
+    use soyeht_client::r#move::{Outcome, Pause, Update};
+    let mut window = scenes::moves_window((1280.0, 800.0))?;
+    window.settled()?;
+    let mut opened = None;
+    window.update(|wb, _, cx| {
+        crate::move_ui::bring_back(wb, "codex", cx);
+        opened = wb.moving.as_ref().map(|ui| {
+            (
+                ui.sheet.move_id.clone(),
+                matches!(ui.sheet.stage, soyeht_client::r#move::Stage::Moving { .. }),
+            )
+        });
+    })?;
+    if opened != Some((Some("mv-record".to_owned()), true)) {
+        return Err(format!(
+            "Bring it back did not open on the record: {opened:?}"
+        ));
+    }
+    let mut stayed = false;
+    window.update(|wb, _, cx| {
+        if let Some(ui) = wb.moving.as_mut() {
+            ui.told(Update::Ended {
+                index: 0,
+                outcome: Outcome::Paused(Pause::Nowhere),
+            });
+        }
+        crate::move_ui::act(wb, crate::move_ui::Act::Close, cx);
+        stayed = wb.moving.is_some();
+    })?;
+    if stayed {
+        Err("a pause over the record could not be closed".into())
+    } else {
+        Ok(())
+    }
+}
+
 /// Every view at every size. One test and not one per size: the platform of a headless window is
 /// one per process, and tests that run side by side abort it.
 #[test]
 fn no_view_collides_at_any_size() {
+    the_keep_awake_views_are_in_the_frames_the_audit_reads();
     let mut report = Vec::new();
+    report.extend(the_move_sheet_opens_asks_and_closes().err());
+    report.extend(bring_it_back_opens_on_the_record_and_closes_where_the_record_finds_it().err());
     for size in SIZES {
         report.extend(
             audit(size)
@@ -141,4 +223,67 @@ fn no_view_collides_at_any_size() {
         report.len(),
         report.join("\n")
     );
+}
+
+/// Drops blanks and the placeholders `line_of` puts in. A space is a sprite on macOS (read as
+/// U+2029) and nothing on Linux, so sentences are compared with every blank removed.
+fn letters(text: &str) -> String {
+    text.chars()
+        .filter(|ch| !ch.is_whitespace() && *ch != '\u{25a1}')
+        .collect()
+}
+
+/// The frame without what is not seen, so that a popover is read without the text of the pane
+/// under it, which would otherwise share its lines.
+fn seen(mut frame: Frame) -> Frame {
+    (frame.marks, frame.glyphs) = std::mem::take(&mut frame.marks)
+        .into_iter()
+        .zip(std::mem::take(&mut frame.glyphs))
+        .filter(|(mark, _)| !rules::hidden(mark, &frame.covers))
+        .unzip();
+    frame
+}
+
+/// The letters of the lines of text a frame shows, as `line_of` reads them.
+fn painted(frame: &Frame) -> Vec<String> {
+    let mut lines: Vec<String> = (0..frame.marks.len())
+        .map(|index| letters(&line_of(frame, index)))
+        .collect();
+    lines.sort();
+    lines.dedup();
+    lines
+}
+
+/// The audit must see the popover and the panel: a scene that drew nothing of them would pass.
+/// It runs inside the audit's test, since two headless windows at once abort the process.
+fn the_keep_awake_views_are_in_the_frames_the_audit_reads() {
+    let said = |name: &str| {
+        let scene = scenes::all()
+            .into_iter()
+            .find(|scene| scene.name == name)
+            .unwrap();
+        painted(&seen(scenes::render(&scene, SIZES[0]).unwrap()))
+    };
+    let lacks = |lines: &[String], sentence: &str| {
+        let sought = letters(sentence);
+        !lines.iter().any(|line| line.contains(&sought))
+    };
+    let popover = said("the keep-awake popover paused at the floor");
+    for sentence in [
+        text::TITLE,
+        text::BATTERY_FLOOR_ONLY,
+        "Paused: battery at 19%.",
+    ] {
+        assert!(
+            !lacks(&popover, sentence),
+            "the popover lacks {sentence:?}: {popover:#?}"
+        );
+    }
+    let panel = said("the keep-awake panel of setup held, with the notes");
+    for sentence in [text::TITLE, text::BATTERY_FLOOR_ONLY] {
+        assert!(
+            !lacks(&panel, sentence),
+            "the panel lacks {sentence:?}: {panel:#?}"
+        );
+    }
 }

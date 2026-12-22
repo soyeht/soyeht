@@ -61,13 +61,18 @@ mod chief_opens_panes;
 mod editor_agent_writes;
 mod editor_drafts_and_web_panes;
 mod harness_catalogue_and_mcp;
+mod harness_race;
 mod harness_switch;
 mod harness_switch_names_and_failures;
 mod ink_recognition;
 mod language_and_project_search;
+mod language_idle;
 mod move_arrival;
 mod move_check;
 mod move_clone;
+// Its `ssh` is a `#!/bin/sh` script, which Windows does not run.
+#[cfg(unix)]
+mod move_clone_crash;
 mod move_native;
 mod move_push;
 mod move_source;
@@ -96,7 +101,7 @@ mod writing_documents;
 /// Polls `observe` until it returns `Ok`; at the deadline the test fails with `what` and the
 /// last `Err`, the state it saw.
 fn eventually<T>(what: &str, mut observe: impl FnMut() -> Result<T, String>) -> T {
-    let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
+    let deadline = Instant::now() + assertion_timeout();
     loop {
         match observe() {
             Ok(value) => return value,
@@ -367,7 +372,7 @@ impl TaskLifecycleRig {
     }
 
     fn wait_review_stage(&self, task: &Task, stage: ReviewStage) -> TaskReviewRecord<Value> {
-        let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
+        let deadline = Instant::now() + assertion_timeout();
         loop {
             let review = self.review(task);
             if review.stage == stage {
@@ -430,7 +435,7 @@ fn request_permission(client: &mut Client, pane: &str) -> Value {
         "pane.prompt",
         json!({"paneId":pane,"text":"permission-null","idempotencyKey":"permission-prompt"}),
     );
-    let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
+    let deadline = Instant::now() + assertion_timeout();
     loop {
         let (_, parts) = client.snapshot();
         if let Some(question) = parts
@@ -554,7 +559,7 @@ fn wait_for_editor_file(
     file_id: &str,
     condition: impl Fn(&Value) -> bool,
 ) -> Value {
-    let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
+    let deadline = Instant::now() + assertion_timeout();
     loop {
         let file = client
             .section("files")

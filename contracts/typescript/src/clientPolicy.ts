@@ -24,13 +24,23 @@ export const clientPolicy = {
   },
   "terminal": {
     "inputChunkBytes": 16384,
+    "sizeSettleMs": 100,
     "inputQueueBytes": 1048576,
+    "inputRetryDelayMs": 50,
+    "inputRetryCeilingMs": 400,
+    "inputStallMs": 3000,
     "scrollbackLines": 10000,
     "outputFlushMs": 16,
     "outputFloodMs": 50,
     "outputFloodBytes": 8192,
     "interactiveWindowMs": 150,
     "outputFlushBytes": 1048576
+  },
+  "renderedInput": {
+    "pasteStart": "\u001b[200~",
+    "pasteEnd": "\u001b[201~",
+    "submit": "\r",
+    "interrupt": "\u001b"
   },
   "caps": {
     "waitingMessages": 1000,
@@ -40,6 +50,7 @@ export const clientPolicy = {
     "tickerHistory": 3,
     "inboxSummaryChars": 120,
     "heldMessages": 300,
+    "heldMoveNotes": 32,
     "offscreenMessages": 50,
     "followedReadTries": 3,
     "diagnosticsReportBytes": 4194304,
@@ -77,6 +88,15 @@ export const clientPolicy = {
   "crashReports": {
     "folder": "crashes",
     "incomingPrefix": "incoming-"
+  },
+  "race": {
+    "promptChars": 40,
+    "minHarnesses": 2,
+    "maxHarnesses": 4,
+    "labelPrefix": "race: ",
+    "titleSeparator": " \u00b7 ",
+    "mustNotChange": "Nothing outside what the prompt asks for.",
+    "cancelReason": "Another harness was kept."
   },
   "responseAttachments": {
     "transfers": 4,
@@ -211,6 +231,7 @@ export const clientPolicy = {
     "commitWaitMs": 30000
   },
   "texts": {
+    "terminalNotTakingInput": "The terminal is not taking input. What was typed or pasted after that point was not sent.",
     "harnessSwitchTitle": "Switch agent",
     "harnessSwitchHandover": "This starts a new agent session. Recent messages and pending prompts are handed over as historical data.",
     "harnessesLoading": "Loading agents\u2026",
@@ -339,13 +360,21 @@ export const clientPolicy = {
     "machineNoTailnet": "Tailscale is not connected on this computer.",
     "machineSignedAppOnly": "On a Mac this is done in its own Soyeht app. Do it there, or pair this computer with that Mac.",
     "machineNoWebPane": "A web pane opens on the machine itself. This window cannot show one from another machine yet.",
+    "machineFolderNotChoosable": "A folder of another machine cannot be chosen here yet.",
     "machineLocalAddress": "This address is on that machine, not on this computer.",
+    "machineLinkNotOpened": "This link was not opened. From another machine, only a web or mail address that can be checked opens here.",
     "machineRemoveStillListed": "This computer stays in that machine's list of devices until it is revoked there.",
+    "machineNotSaved": "This computer could not save the machine, so it was not added.",
     "machineRemoveWaitsADay": "After you remove it, this computer cannot pair with that machine again for 24 hours.",
     "deviceKindPhone": "phone",
     "deviceKindTablet": "tablet",
     "deviceKindComputer": "computer",
     "pairingFullControl": "This device will be able to do everything you can do at this computer.",
+    "moveMenu": "Move to\u2026",
+    "moveNoComputers": "Add another computer to move a session to it.",
+    "moveChecking": "Checking\u2026",
+    "moveReady": "Ready",
+    "moveCheckFailed": "{machine} did not answer.",
     "moveTitle": "Move this session",
     "moveSheetMachine": "Computer",
     "moveSheetProject": "Project on {machine}",
@@ -354,6 +383,7 @@ export const clientPolicy = {
     "moveContinue": "Continue the work",
     "moveWait": "Wait for me",
     "moveStopTurn": "Stop the turn and move",
+    "moveTrustNotice": "This copy will be trusted on {machine}, like the folder it comes from.",
     "moveButton": "Move",
     "moveProgressStopping": "Stopping the agent",
     "moveProgressPacking": "Packing the work",
@@ -396,6 +426,8 @@ export const clientPolicy = {
     "moveUnreachable": "{machine} is not answering. Soyeht keeps trying.",
     "moveCloneIt": "Clone it there",
     "movePushIt": "Push the branch",
+    "movePushing": "Pushing the branch to its origin",
+    "movePushBusy": "The branch is still being pushed. Try again in a moment.",
     "moveRefusalEngineTooOld": "{machine} runs a version of Soyeht that can't receive a session. Update it there.",
     "moveRefusalRepositoryNotFound": "{machine} doesn't have this project open. Open it there first, then move.",
     "moveRefusalNoOrigin": "This project has no origin remote, so Soyeht can't tell whether {machine} has the same one.",
@@ -434,6 +466,10 @@ export const clientPolicy = {
     "moveWarningBranchInUse": "Arrived on the branch {branch} because {original} is in use here.",
     "moveWarningLfsPointers": "Some files are Git LFS pointers. Run git lfs pull here to fetch them."
   },
+  "renderedDialogHarnesses": [
+    "registry.claude-acp",
+    "registry.codex-acp"
+  ],
   "inlineImageTypes": [
     "image/png",
     "image/jpeg",

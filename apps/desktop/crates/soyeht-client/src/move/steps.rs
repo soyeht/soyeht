@@ -151,8 +151,8 @@ impl Call<'_, '_> {
         }
     }
 
-    /// `move.receive` of the run's manifest into the project the person chose. The desktop does not
-    /// yet offer to clone the repository on the target, so it never sends `clone`.
+    /// `move.receive` of the run's manifest into the project the person chose, or with `clone` when
+    /// the person chose to clone it on the target (never both, section 5.6).
     pub(super) fn receive_request(
         &self,
         run: &Run,
@@ -163,8 +163,8 @@ impl Call<'_, '_> {
             move_id: run.move_id.clone(),
             manifest,
             peer: self.source.peer.clone(),
-            workspace_id: Some(run.choice.workspace_id.clone()),
-            clone: None,
+            workspace_id: (!run.choice.clone_project).then(|| run.choice.workspace_id.clone()),
+            clone: run.choice.clone_project.then_some(true),
             confirm_same_repository: run.choice.confirm_same_repository.then_some(true),
             idempotency_key,
         })

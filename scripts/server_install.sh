@@ -10,6 +10,8 @@
 # prints the one command to run and goes on. Run it again to upgrade: the programs are replaced
 # beside the old ones, and a running engine keeps the file it has until it is restarted.
 set -eu
+# With CDPATH set, `cd` prints the folder it goes to, which would end up in the path below.
+unset CDPATH
 
 here=$(cd "$(dirname "$0")" && pwd)
 prefix="${HOME:?HOME is not set}/.local"
@@ -53,7 +55,15 @@ esac
 programs="$prefix/lib/soyeht-next"
 upgrade=no
 [ -e "$programs/soyeht-engine" ] && upgrade=yes
+made_prefix=no made_lib=no made_bin=no
+[ -d "$prefix" ] || made_prefix=yes
+[ -d "$prefix/lib" ] || made_lib=yes
+[ -d "$prefix/bin" ] || made_bin=yes
 mkdir -p "$programs" "$prefix/bin"
+# What uninstall.sh takes away again, if empty by then: only the folders made here.
+[ "$made_prefix" = no ] || : >"$programs/.made-prefix"
+[ "$made_lib" = no ] || : >"$programs/.made-lib"
+[ "$made_bin" = no ] || : >"$programs/.made-bin"
 for source in "$here"/programs/*; do
     name=$(basename "$source")
     # Written under a name of its own and renamed over the old one, so a program that runs is
@@ -83,7 +93,10 @@ if [ "$register" = yes ]; then
     if [ "$(uname -s)" = Linux ] && command -v loginctl >/dev/null 2>&1; then
         user=$(id -un)
         if ! loginctl show-user "$user" --property=Linger 2>/dev/null | grep -qx 'Linger=yes'; then
-            if ! loginctl enable-linger --no-ask-password "$user" 2>/dev/null; then
+            if loginctl enable-linger --no-ask-password "$user" 2>/dev/null; then
+                # What uninstall.sh puts back: only the lingering this install turned on.
+                : >"$programs/.linger-turned-on"
+            else
                 echo "The programs stop when this account's last session ends. To keep them running, an" >&2
                 echo "administrator runs this once:" >&2
                 echo '    sudo loginctl enable-linger "$USER"' >&2
@@ -104,3 +117,4 @@ case ":$PATH:" in
     ;;
 esac
 echo "Done. From the computer you work on, add this machine in Soyeht (docs/server.md)."
+echo "To remove Soyeht from this machine later: $programs/uninstall.sh"

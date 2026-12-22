@@ -111,7 +111,12 @@ impl Credential {
         version: &str,
         challenge: &AuthChallengeEvent,
     ) -> Result<(HelloParams, Expected)> {
-        let nonce = bytes32(&challenge.nonce).filter(|_| challenge.engine_id == self.engine_id);
+        // Another engine at this address is not an access gone bad: it fails like a proof that does
+        // not verify, and the route is dialled again (contract 22, section 5).
+        if challenge.engine_id != self.engine_id {
+            return Err(Error::Pairing(PairingFailure::NotYourMac));
+        }
+        let nonce = bytes32(&challenge.nonce);
         let engine_key = self
             .engine_key
             .as_deref()
@@ -144,20 +149,16 @@ impl Credential {
     }
 
     /// Whether the engine's refusal of `hello` means this access is no good, so that reconnecting is
-    /// pointless until the person pairs again. A server that fails to prove itself is not such a
-    /// refusal.
+    /// pointless until the person pairs again. A server that fails to prove itself, or greets as
+    /// another engine than the paired one, is not such a refusal: the paired engine may be back.
     pub fn refused_by(error: &Error) -> bool {
         Self::refused_cause(&error.failure_kind())
     }
 
     /// The same rule for the cause an [`Event::Problem`](crate::Event::Problem) carries, which is the
-    /// failure's kind: the engine's `unauthorized` or `engine_identity_changed`, or this device's own
-    /// "pair again".
+    /// failure's kind: the engine's `unauthorized`, or this device's own "pair again".
     pub fn refused_cause(cause: &str) -> bool {
-        let refusing = [ErrorKind::Unauthorized, ErrorKind::EngineIdentityChanged];
-        refusing
-            .iter()
-            .any(|kind| serde_json::to_value(kind).is_ok_and(|text| text == cause))
+        serde_json::to_value(ErrorKind::Unauthorized).is_ok_and(|text| text == cause)
             || cause == PairingFailure::PairAgain.failure_kind()
     }
 }
@@ -256,20 +257,25 @@ mod tests {
         assert!(Credential::refused_by(
             &old.hello("android", "1", &challenge()).err().unwrap()
         ));
+    }
+
+    #[test]
+    fn a_greeting_of_another_engine_is_no_refusal_and_the_route_is_dialled_again() {
         let mut other = challenge();
         other.engine_id = "someone-else".to_owned();
-        assert!(Credential::refused_by(
-            &credential().hello("android", "1", &other).err().unwrap()
-        ));
+        let error = credential().hello("android", "1", &other).err().unwrap();
+        assert!(matches!(error, Error::Pairing(PairingFailure::NotYourMac)));
+        assert!(!Credential::refused_by(&error));
     }
 
     #[test]
     fn only_the_engines_refusal_of_the_access_and_the_need_to_pair_again_are_a_refusal() {
-        for cause in ["unauthorized", "engine_identity_changed", "pair_again"] {
+        for cause in ["unauthorized", "pair_again"] {
             assert!(Credential::refused_cause(cause), "{cause}");
         }
         for cause in [
             "not_your_mac",
+            "engine_identity_changed",
             "timeout",
             "disconnected",
             "io:ConnectionRefused",
