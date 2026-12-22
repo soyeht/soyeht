@@ -156,6 +156,8 @@ public enum ClientPolicy {
     public static let uninstallFailedTitle = "Soyeht was not fully uninstalled"
     public static let uninstallStillOpen = "Soyeht was still open, so nothing was changed. Quit it and try again."
     public static let uninstallFailed = "Soyeht could not finish uninstalling. Open Soyeht and try again."
+    public static let uninstallPartly = "The uninstall stopped part way: Soyeht may no longer start when you log in. Open Soyeht and try again."
+    public static let uninstallPartlyData = "Some of your data may already be removed."
     public static let uninstallLeftBehind = "Soyeht was uninstalled, but some of what it kept could not be removed:"
     public static let uninstallAppLeft = "Soyeht was uninstalled, but its app could not be removed. Remove it yourself."
     public static let uninstallSkipped = "Soyeht was uninstalled, but some of what the Mac app kept was not removed."

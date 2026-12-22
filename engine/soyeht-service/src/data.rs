@@ -15,7 +15,10 @@ use crate::{
     guard,
     layout::Layout,
 };
-use soyeht_platform::{fs::canonicalize, local::connect};
+use soyeht_platform::{
+    fs::{canonicalize, remove_link},
+    local::connect,
+};
 use soyeht_protocol::{
     data_directory::data_directory,
     profile::{ENGINE_SOCKET, PROFILES, PTYD_SOCKET},
@@ -164,23 +167,6 @@ fn remove_all(path: &Path) -> io::Result<()> {
     } else {
         fs::remove_file(path)
     }
-}
-
-/// A link to a folder is removed like a folder on Windows (`RemoveDirectory`), and like a file
-/// elsewhere.
-#[cfg(windows)]
-fn remove_link(path: &Path, meta: &fs::Metadata) -> io::Result<()> {
-    use std::os::windows::fs::FileTypeExt as _;
-    if meta.file_type().is_symlink_dir() {
-        fs::remove_dir(path)
-    } else {
-        fs::remove_file(path)
-    }
-}
-
-#[cfg(not(windows))]
-fn remove_link(path: &Path, _: &fs::Metadata) -> io::Result<()> {
-    fs::remove_file(path)
 }
 
 #[cfg(test)]

@@ -106,6 +106,7 @@ impl Rig {
             (&self.root.join("base"), Duration::ZERO),
             ask,
         )
+        .map_err(Failure::into_error)
     }
 }
 

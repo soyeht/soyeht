@@ -127,10 +127,13 @@ pub fn execute(profile: &'static Profile, directory: PathBuf, args: &[String]) -
     .map_err(Failure::into_error)
 }
 
-/// Which half of [`complete`] did not work, which a window's uninstall tells the person.
+/// Which part of [`complete`] did not work, which a window's uninstall tells the person.
 #[derive(Debug)]
 enum Failure {
-    Uninstall(soyeht_cli::Error),
+    /// Nothing was changed.
+    Unchanged(soyeht_cli::Error),
+    /// The uninstall had begun: a service may be unregistered and some of the data gone.
+    Partly(soyeht_cli::Error),
     /// The services and the data are as asked, and the app's own files are still there.
     App(soyeht_cli::Error),
 }
@@ -138,8 +141,18 @@ enum Failure {
 impl Failure {
     fn into_error(self) -> soyeht_cli::Error {
         match self {
-            Self::Uninstall(error) | Self::App(error) => error,
+            Self::Unchanged(error) | Self::Partly(error) | Self::App(error) => error,
         }
+    }
+
+    /// For an error met before anything changed.
+    fn unchanged(error: impl Into<soyeht_cli::Error>) -> Self {
+        Self::Unchanged(error.into())
+    }
+
+    /// For an error met once the uninstall had begun.
+    fn partly(error: impl Into<soyeht_cli::Error>) -> Self {
+        Self::Partly(error.into())
     }
 }
 
@@ -154,12 +167,11 @@ fn complete(
     ask: impl FnOnce(&Layout) -> Result<String>,
 ) -> std::result::Result<Value, Failure> {
     let app = if options.remove_app {
-        app::plan(layout, commands, place.0, executable).map_err(Failure::Uninstall)?
+        app::plan(layout, commands, place.0, executable).map_err(Failure::Unchanged)?
     } else {
         None
     };
-    let mut result =
-        uninstall(layout, commands, options, place, ask).map_err(Failure::Uninstall)?;
+    let mut result = uninstall(layout, commands, options, place, ask)?;
     let removed = match &app {
         Some(app) => app.remove(commands).map_err(Failure::App)?,
         None => false,
@@ -178,24 +190,28 @@ fn uninstall(
     options: &Options,
     place: (&Path, Duration),
     ask: impl FnOnce(&Layout) -> Result<String>,
-) -> Result<Value> {
+) -> std::result::Result<Value, Failure> {
     let (base, wait) = place;
     let removal = if options.delete_data {
-        plan_removal(layout, base)?
+        plan_removal(layout, base).map_err(Failure::unchanged)?
     } else {
         None
     };
     if options.delete_data && !options.yes {
-        let answer = ask(layout)?;
+        let answer = ask(layout).map_err(Failure::Unchanged)?;
         if !confirms(&answer, layout.profile.name) {
-            return Err(invalid("Not confirmed; nothing was changed"));
+            return Err(Failure::Unchanged(invalid(
+                "Not confirmed; nothing was changed",
+            )));
         }
     }
     let manager = Manager::new(layout, commands);
-    manager.uninstall(&Component::START_ORDER)?;
+    manager
+        .uninstall(&Component::START_ORDER)
+        .map_err(Failure::partly)?;
     let deleted = match removal {
         Some(removal) => {
-            removal.execute(wait)?;
+            removal.execute(wait).map_err(Failure::partly)?;
             true
         }
         None => false,
@@ -207,7 +223,7 @@ fn uninstall(
     } else {
         MacAppData::default()
     };
-    let mut result = report(&manager, &Component::START_ORDER)?;
+    let mut result = report(&manager, &Component::START_ORDER).map_err(Failure::partly)?;
     result["dataDeleted"] = json!(deleted);
     if let Some(skipped) = app.skipped {
         result[SKIPPED] = json!(skipped);

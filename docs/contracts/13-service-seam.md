@@ -334,10 +334,11 @@ own (`soyeht_platform::process::detached`, started in the temporary folder, away
 deletes) and returns. That program waits for `PID` to end, at most 60 seconds, so nothing writes the
 data back while it is deleted, and then runs the steps above. It has no terminal, so it asks nothing
 and shows what did not work in a message of the system: a window that stayed open (nothing changed),
-an uninstall that did not finish, data that stayed behind (`leftBehind`), what was left alone
-(`skipped`), or app files that could not be removed. The message stays until the person closes it (the
-command that shows it has a deadline of a day), and a tool that reaches that deadline is not followed
-by another.
+an uninstall that did not finish (and, once it had begun, that part of it was done), data that stayed behind (`leftBehind`), what was left alone
+(`skipped`), or app files that could not be removed. The message stays until the person closes it. On
+macOS and Linux the command that shows it is given a day, and a tool that reaches that deadline is not
+followed by another; the box of Windows has no deadline. On Linux `notify-send`, the last resort,
+returns once the notification is queued, so nothing says it was read.
 
 What the program prints goes to a log in a private folder of the person's own,
 `soyeht-next-uninstall/<profile>-<PID>.log` under `~/Library/Logs` (macOS),

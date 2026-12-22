@@ -80,6 +80,12 @@ pub fn symlink(target: impl AsRef<Path>, link: impl AsRef<Path>) -> io::Result<(
     system::symlink(target.as_ref(), link.as_ref())
 }
 
+/// Removes the link at `path`, whose own metadata (not its target's) is `found`, and never what
+/// it points to.
+pub fn remove_link(path: &Path, found: &std::fs::Metadata) -> io::Result<()> {
+    system::remove_link(path, found)
+}
+
 /// Reads the whole of a regular file, at most `limit` bytes, that lies under `root` at the plain
 /// relative path `relative` (names only: no `..`, no root, no drive). No component of the path is
 /// a link (a junction counts on Windows), the file is opened without following one and without
