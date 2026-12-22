@@ -113,9 +113,9 @@ pub(crate) fn remove(window: &mut Workbench, id: &MachineId, cx: &mut Context<Wo
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::workbench::machines::testing;
-    use gpui::TestAppContext;
+    use super::{MachineId, NOT_A_TARGET, open, remove, submit};
+    use crate::workbench::{Workbench, machines::testing};
+    use gpui::{Context, TestAppContext};
 
     /// Fills the sheet's address with `text` and presses Add.
     fn add(window: &mut Workbench, text: &str, cx: &mut Context<Workbench>) {
