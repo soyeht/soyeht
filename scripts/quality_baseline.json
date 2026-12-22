@@ -19,8 +19,8 @@
       "duplicated_lines": 0
     },
     "desktop_views": {
-      "clones": 97,
-      "duplicated_lines": 442
+      "clones": 96,
+      "duplicated_lines": 438
     },
     "dictation": {
       "clones": 0,
@@ -28,7 +28,7 @@
     },
     "engine": {
       "clones": 260,
-      "duplicated_lines": 1951
+      "duplicated_lines": 1950
     },
     "ios": {
       "clones": 4,
@@ -59,7 +59,7 @@
       "system_font_size": 2
     },
     "apps/ios/Sources/PhonePaneDetail.swift": {
-      "padding": 3,
+      "padding": 1,
       "system_font_size": 1
     },
     "apps/ios/Sources/PhoneSettings.swift": {
