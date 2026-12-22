@@ -47,6 +47,12 @@ does nothing silently.
 - Terminals run on a pseudo console (ConPTY). Every process the supervisor starts
   lives in a job object that ends with the supervisor, so no guardian process exists
   and closing a terminal also ends processes the person detached from its shell.
+- A console program that reads its input as key records or wide characters gets typed and pasted text
+  unchanged, accents and characters outside the BMP included. One that reads bytes gets them in the code
+  page it has set; with UTF-8 that is the same text, except that a character outside the BMP (an emoji)
+  becomes two replacement characters (U+FFFD). The supervisor writes the UTF-8 it is given, sets no code
+  page and makes no key records. Measured on Windows 11 build 26300, ARM64 only: the x86_64 build was compiled
+  and not run, and builds 26100 and 26200 were not measured.
 - Data folders get a protected ACL for the user and the system. Agent file access
   opens each folder and file as the link it may be and refuses links; it cannot be
   descriptor-relative, so a folder swapped for a link between two steps is the one
@@ -183,10 +189,12 @@ in the same folder: the task starts it, and it starts the engine or the supervis
 
 `soyeht uninstall` is the matching removal on all three systems: it stops the engine and the
 supervisor of the profile and unregisters them, and keeps the person's data. `soyeht uninstall
---delete-data` also deletes the profile's data directory after the person types the profile's name
-(`--yes` skips the question for a script). It touches only the profile's own names and directory,
-all of which carry "next", and never the older app's. Deleting the programs themselves is the
-package's job (docs/contracts/13-service-seam.md, section 7).
+--delete-data` also deletes the profile's data directory, with the project folders Soyeht made in
+it, after the person types the profile's name (`--yes` skips the question for a script); on a Mac it
+also deletes the app's settings, web pane logins and voice provider keys, which the Mac keeps
+outside that folder. It touches only the profile's own names and directory, all of which carry
+"next", and never the older app's. Deleting the programs themselves is the package's job
+(docs/contracts/13-service-seam.md, section 7, which lists what stays).
 
 When something breaks, `soyeht diagnostics` prints a report to paste into an issue: the product
 version, the system, the profile, whether the engine and the supervisor run, the readiness

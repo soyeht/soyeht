@@ -28,6 +28,16 @@ pub fn name() -> io::Result<Option<String>> {
     system::name()
 }
 
+/// The home folder the user database names for this account, whatever `HOME` says. `None` when
+/// the account has no entry.
+///
+/// # Errors
+/// The error of the user database when it could not be read; `Unsupported` on Windows, which
+/// has no such database.
+pub fn account_home() -> io::Result<Option<PathBuf>> {
+    system::account_home()
+}
+
 /// The shell a person's terminals and shell probes start, chosen by one rule on every caller.
 ///
 /// On Unix: `$SHELL` when it names an existing absolute file (the login sets it; a program a
@@ -123,6 +133,11 @@ mod system {
     fn login_shell() -> io::Result<Option<PathBuf>> {
         Ok(account_field(|record| record.pw_shell)?
             .map(|shell| PathBuf::from(OsStr::from_bytes(&shell))))
+    }
+
+    pub(super) fn account_home() -> io::Result<Option<PathBuf>> {
+        Ok(account_field(|record| record.pw_dir)?
+            .map(|home| PathBuf::from(OsStr::from_bytes(&home))))
     }
 
     pub(super) fn name() -> io::Result<Option<String>> {
@@ -350,6 +365,10 @@ mod system {
         Err(io::ErrorKind::Unsupported.into())
     }
 
+    pub(super) fn account_home() -> io::Result<Option<PathBuf>> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
     pub(super) fn name() -> io::Result<Option<String>> {
         Ok(std::env::var_os("USERNAME")
             .map(|name| name.to_string_lossy().into_owned())
@@ -414,6 +433,13 @@ mod tests {
     #[test]
     fn the_user_has_an_identity() {
         assert!(!super::id().unwrap().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_account_home_of_the_user_database_is_a_full_path() {
+        let home = super::account_home().unwrap();
+        assert!(home.is_none_or(|home| home.is_absolute()));
     }
 
     #[cfg(windows)]

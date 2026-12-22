@@ -22,7 +22,7 @@ use soyeht_protocol::{ProjectFolderCreateParams, ProjectFolderCreateResult, limi
 use std::path::{Path, PathBuf};
 
 /// The folder of the data directory that holds one folder per project.
-const PROJECTS_DIRECTORY: &str = "projects";
+pub(crate) const PROJECTS_DIRECTORY: &str = "projects";
 /// The folder name of a project whose name has no letter or digit.
 const FALLBACK_NAME: &str = "project";
 /// How many folders of one name `project.folder.create` tells apart before it gives up.

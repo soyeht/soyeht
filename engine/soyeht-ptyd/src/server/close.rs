@@ -130,78 +130,12 @@ pub(super) fn record_exit(state: &mut State, key: &str, code: i32) -> bool {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use crate::{
-        registry::Registry,
-        retention::Retention,
-        server::{OutputState, watch::Watchers},
-        wire::{Instance, ProcessKind, Spawn},
-    };
-    use std::sync::{Mutex, atomic::AtomicBool};
-
-    fn state_with_one_process() -> (State, std::path::PathBuf) {
-        let directory = std::env::temp_dir().join(format!("soyeht-close-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&directory).unwrap();
-        let spawn = Spawn {
-            instance_key: "key".into(),
-            generation: 1,
-            kind: ProcessKind::Pty,
-            cwd: "/".into(),
-            argv: vec!["sleep".into()],
-            env: Default::default(),
-            cols: 80,
-            rows: 24,
-        };
-        let instance = Instance {
-            instance_id: "one".into(),
-            supervisor_id: "s".into(),
-            spawn,
-            pid: 1,
-            closed: false,
-            exit_code: None,
-        };
-        let live = Live {
-            master: Mutex::new(std::fs::File::open("/dev/null").unwrap()),
-            resizer: None,
-            child: Mutex::new(Child::new(
-                std::process::Command::new("sleep")
-                    .arg("60")
-                    .spawn()
-                    .unwrap(),
-            )),
-            output: Mutex::new(OutputState {
-                retention: Retention::new(1024).unwrap(),
-                pending: None,
-                told: false,
-            }),
-            guard: None,
-            exited: AtomicBool::new(false),
-            read_done: AtomicBool::new(false),
-            instance_id: "one".into(),
-            watchers: Arc::default(),
-            exit_announced: AtomicBool::new(false),
-            foreground_unreadable: AtomicBool::new(false),
-        };
-        let state = State {
-            directory: directory.clone(),
-            supervisor_id: "s".into(),
-            registry: Registry {
-                version: 1,
-                engine_generation: 0,
-                supervisor_generation: 1,
-                instances: [("key".to_owned(), instance)].into(),
-            },
-            live: [("one".to_owned(), Arc::new(live))].into(),
-            closing: Default::default(),
-            active: None,
-            inputs: Default::default(),
-            watchers: Arc::<Watchers>::default(),
-        };
-        (state, directory)
-    }
+    use crate::server::test_rig::state_with_one_process;
+    use std::fs::File;
 
     #[test]
     fn a_second_close_gets_the_process_the_first_is_still_ending_and_nothing_after() {
-        let (mut state, directory) = state_with_one_process();
+        let (mut state, directory) = state_with_one_process(File::open("/dev/null").unwrap(), None);
         let ids = ["one".to_owned()];
 
         let first = mark_closed(&mut state, &ids).unwrap();
