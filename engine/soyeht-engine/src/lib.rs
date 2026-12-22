@@ -70,7 +70,7 @@ mod slow_holds;
 mod spawn_retry;
 #[cfg(test)]
 mod stage_laps;
-pub mod streak;
+pub use soyeht_platform::log::streak;
 pub mod streams;
 pub mod supervisor_handle;
 mod supervisor_link;
