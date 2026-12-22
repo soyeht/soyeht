@@ -88,6 +88,7 @@ fn stop(core: &mut Core, key: &str, process: Option<String>) -> Result<()> {
         core.close_process(instance_id);
     }
     core.forget_reads(&crate::read_ahead::language(key));
+    core.languages.retries.forget(key);
     let server = language_mut(&mut core.languages, key)?;
     let unconfirmed = server.pending_writes.keys().cloned().collect();
     server.restart("No open editor pane requires this language server")?;

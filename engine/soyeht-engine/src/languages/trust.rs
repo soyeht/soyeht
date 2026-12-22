@@ -146,6 +146,7 @@ impl Core {
             .cloned()
             .collect();
         self.forget_reads(&crate::read_ahead::language(key));
+        self.languages.retries.forget(key);
         language_mut(&mut self.languages, key)?.set_trusted(trusted)?;
         self.persist_language_server(key, Vec::new())?;
         self.confirm_language_writes(pending);

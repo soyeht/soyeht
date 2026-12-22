@@ -33,6 +33,7 @@ impl Core {
         if let Some(result) = self.language_result(&key, &context)? {
             return Ok(Outcome::Reply(result));
         }
+        self.require_language_process(&key)?;
         let outbound = self
             .languages
             .get_mut(&key)

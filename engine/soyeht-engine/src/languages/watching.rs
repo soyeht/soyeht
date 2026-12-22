@@ -34,6 +34,7 @@ pub(crate) fn has_work(core: &Core, key: &str) -> bool {
 /// of an idle one ends. Their output, and the end of their process, are announced by the
 /// supervisor and raise the tick.
 pub(crate) fn due(core: &Core, next: &mut Next) {
+    super::retry::due(core, next);
     if core.languages.keys().iter().any(|key| has_work(core, key)) {
         next.now();
     }

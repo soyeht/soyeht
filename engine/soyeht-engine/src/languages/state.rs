@@ -99,6 +99,7 @@ pub struct DiagnosticUpdate {
 #[derive(Default)]
 pub struct Service {
     servers: BTreeMap<String, Server>,
+    pub(super) retries: super::retry::Retries,
 }
 
 impl Server {

@@ -25,6 +25,7 @@ impl Core {
         if let Some(result) = self.complete_language_format(&key, &context)? {
             return Ok(Outcome::Reply(result));
         }
+        self.require_language_process(&key)?;
         let outbound = self
             .languages
             .get_mut(&key)

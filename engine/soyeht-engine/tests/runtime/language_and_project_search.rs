@@ -54,6 +54,8 @@ fn language_server_is_scoped_publishes_diagnostics_and_survives_engine_restart()
     rig.kill_engine();
     rig.start();
     let mut restored = rig.client();
+    // A query is answered through the supervisor, which the engine connects to after it starts.
+    wait_for_supervisor(&mut restored);
     let status = wait_lsp_ready(&mut restored, &workspace, 1);
     assert_eq!(status["generation"], 1);
     assert_eq!(language_registry_instance(&rig)["instance_id"], instance_id);
@@ -94,10 +96,7 @@ fn closed_editor_checkpoint_does_not_block_supervisor_reconnect_when_workspace_i
     rig.kill_engine();
     rig.start();
     let mut parked = rig.client();
-    assert_eq!(
-        parked.call("engine.status", json!({}))["ptyd"]["connected"],
-        true
-    );
+    wait_for_supervisor(&mut parked);
     assert_no_open_language_server(&rig);
 
     drop(parked);
@@ -107,9 +106,16 @@ fn closed_editor_checkpoint_does_not_block_supervisor_reconnect_when_workspace_i
     rig.start();
 
     let mut restored = rig.client();
-    let status = restored.call("engine.status", json!({}));
-    assert_eq!(status["ptyd"]["connected"], true);
+    wait_for_supervisor(&mut restored);
     assert_no_open_language_server(&rig);
+}
+
+/// The engine connects to the supervisor after it starts to answer: what needs the link waits
+/// until the engine says it has it.
+fn wait_for_supervisor(client: &mut Client) {
+    wait_until("the engine is connected to the supervisor", || {
+        client.call("engine.status", json!({}))["ptyd"]["connected"] == true
+    });
 }
 
 /// The engine asks the supervisor to close a language server it no longer wants and goes on
@@ -151,10 +157,7 @@ fn a_language_server_kept_for_an_unconfirmed_write_is_parked_once_the_write_sett
     rig.kill_engine();
     rig.start();
     let mut restored = rig.client();
-    assert_eq!(
-        restored.call("engine.status", json!({}))["ptyd"]["connected"],
-        true
-    );
+    wait_for_supervisor(&mut restored);
     // The write has no receipt yet: the server is adopted for it, with no editor open.
     assert_eq!(open_language_instances(&rig).len(), 1);
 

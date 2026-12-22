@@ -3,6 +3,7 @@
 mod api;
 mod format;
 pub(crate) mod parking;
+mod retry;
 mod runtime;
 mod state;
 mod trust;
