@@ -300,7 +300,7 @@ fn no_more_reads_than_the_limit_run_at_once_for_all_who_ask() {
     let _directory = Folder::new(directory);
     let home = home();
     let mut held: Vec<_> = (0..MOST_READS)
-        .map(|_| core.folder_reads.start().unwrap())
+        .map(|_| core.background.folder_reads().start().unwrap())
         .collect();
     let ask = |core: &mut Core| {
         let request = json!({"path": &home.to_str().unwrap()});

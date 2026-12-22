@@ -224,6 +224,8 @@ pub struct Background {
     /// Keys a request holds while its work runs as an `Offload`, each until the time it gives: a
     /// request whose connection ends is dropped without its last step, which would never let go.
     held: BTreeMap<String, Instant>,
+    /// The folder reads that are still running, their requests answered or not.
+    folder_reads: crate::folder_list::Reads,
     /// Keys whose next job runs on a thread of its own (see `run_alone`).
     alone: BTreeSet<String>,
     /// The signal of each job running alone, so a request can wait for it off the lock.
@@ -331,6 +333,11 @@ impl Background {
     fn deactivate(&mut self, key: &str) {
         self.active.remove(key);
         *self.turned.entry(key.to_owned()).or_default() += 1;
+    }
+
+    /// The count of folder reads, for one more to take its place in.
+    pub(crate) fn folder_reads(&self) -> crate::folder_list::Reads {
+        self.folder_reads.clone()
     }
 
     /// Holds `key` for a request whose work runs as an `Offload` and must not run twice at once,

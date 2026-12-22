@@ -102,7 +102,7 @@ impl Drop for Read {
 pub(crate) fn request(core: &Core, params: &Value) -> Result<Outcome> {
     let request: FolderListParams = model::typed_params(params)?;
     let home = std::env::home_dir().filter(|home| home.is_absolute());
-    let reads = core.folder_reads.clone();
+    let reads = core.background.folder_reads();
     Ok(Outcome::Offload(
         Offload::new(
             errors::folder_unanswered("The folder was not read in time"),
