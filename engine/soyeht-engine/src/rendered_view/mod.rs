@@ -410,7 +410,7 @@ fn tell(core: &mut Core, pane_id: &str, before: Option<(RenderedViewState, u64)>
 pub(crate) fn advance(core: &mut Core) -> Result<()> {
     bind::forget_stale(core);
     prompt::forget_stale(core);
-    prompt::offer(core)?;
+    prompt::offer(core);
     let now = core.now_ms();
     let live: Vec<String> = core.rendered_views().entries.keys().cloned().collect();
     for id in live {

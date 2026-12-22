@@ -44,9 +44,6 @@ fn bound_pane(rig: &Rig, client: &mut Client) -> (String, String) {
     let workspace = create_workspace(client, "Ask", &rig.path, "ask-workspace");
     let pane = create_terminal(client, &workspace, "ask-pane");
     let binding = pane_binding(rig, client, &pane, "binding.txt");
-    // The answers of a dialog, which the shipped engine holds back until the dialog is bound to
-    // the screen (contract 28, section 7).
-    fs::write(rig.path.join("test-answer-claude-dialog"), "").unwrap();
     let (_, record) = record_in_home(rig);
     fs::write(&record, line("u1", "user", "hello")).unwrap();
     hook(
@@ -71,20 +68,7 @@ fn a_question_a_hook_tells_is_answered_from_the_phone_once_and_only_while_it_is_
     let rig = Rig::new();
     let mut client = rig.client();
     let (pane, binding) = bound_pane(&rig, &mut client);
-    // The shell stands for the harness's dialog: it takes one key as it is typed, with no Enter,
-    // and keeps it where the test reads it.
-    let typed = rig.path.join("typed.txt");
-    client.call(
-        "pane.input",
-        json!({"paneId": pane, "idempotencyKey": "stand-in",
-        "bytes": STANDARD.encode(format!(
-            "stty raw -echo; dd bs=1 count=1 of='{}' 2>/dev/null\n",
-            typed.display()
-        ))}),
-    );
-    wait_until("the record was not read", || {
-        client.call("pane.view.read", json!({"paneId": pane}))["state"] == "live"
-    });
+    let typed = stand_in_dialog(&rig, &mut client, &pane, CLAUDE_DIALOG);
 
     let said = hook(
         &rig,
@@ -92,7 +76,7 @@ fn a_question_a_hook_tells_is_answered_from_the_phone_once_and_only_while_it_is_
         &permission_request("Bash", json!({"command": "touch ./probe-file"})),
     );
     assert_eq!(said, json!({}));
-    let question = question_of(&mut client, &pane).expect("the question was not shown");
+    let question = question_offering(&mut client, &pane, "1");
     assert_eq!(question["tool"]["title"], "touch ./probe-file");
     assert_eq!(question["options"][0]["optionId"], "1");
     assert_eq!(question["options"][1]["optionId"], "\u{1b}");
@@ -109,9 +93,6 @@ fn a_question_a_hook_tells_is_answered_from_the_phone_once_and_only_while_it_is_
         refused["error"]["data"]["kind"], "stale_reference",
         "{refused}"
     );
-    // (`dd` makes its file as it starts: nothing was typed while the file is empty. A shell that
-    // has not started it yet has made no file, so the test waits for it.)
-    wait_until("the stand-in dialog did not start", || typed.exists());
     assert!(fs::read(&typed).is_ok_and(|bytes| bytes.is_empty()));
 
     let accepted = answer(&mut client, &pane, &item, "1", "k-yes");
@@ -177,12 +158,13 @@ fn the_person_typing_at_the_computer_ends_the_question_the_phone_shows() {
     let rig = Rig::new();
     let mut client = rig.client();
     let (pane, binding) = bound_pane(&rig, &mut client);
+    stand_in_dialog(&rig, &mut client, &pane, CLAUDE_DIALOG);
     hook(
         &rig,
         &binding,
         &permission_request("Bash", json!({"command": "touch ./probe-file"})),
     );
-    let question = question_of(&mut client, &pane).expect("the question was not shown");
+    let question = question_offering(&mut client, &pane, "1");
     let item = question["localId"].as_str().unwrap().to_owned();
     // The person answers in the terminal itself (the same `pane.input` every client types with).
     client.call(
@@ -242,12 +224,24 @@ fn gemini_dialog(rig: &Rig, client: &mut Client) -> (String, String, PathBuf) {
         &json!({"hook_event_name": "SessionStart", "session_id": SESSION,
             "transcript_path": soyeht_platform::fs::canonicalize(&record).unwrap()}),
     );
-    let screen = rig.path.join("dialog.txt");
-    fs::write(
-        &screen,
+    let typed = stand_in_dialog(
+        rig,
+        client,
+        &pane,
         include_str!("../../../soyeht-transcript/tests/fixtures/gemini/screens/one-60-columns.txt"),
-    )
-    .unwrap();
+    );
+    (pane, binding, typed)
+}
+
+/// The real dialog of Claude Code for `touch ./probe-file`.
+const CLAUDE_DIALOG: &str =
+    include_str!("../../../soyeht-transcript/tests/fixtures/claude/screens/command-60-columns.txt");
+
+/// The shell of the pane now stands for a harness's dialog: its screen shows `dialog`, and it
+/// keeps every byte typed into it, as it is typed, in the file returned.
+fn stand_in_dialog(rig: &Rig, client: &mut Client, pane: &str, dialog: &str) -> PathBuf {
+    let screen = rig.path.join("dialog.txt");
+    fs::write(&screen, dialog).unwrap();
     let typed = rig.path.join("typed.txt");
     client.call(
         "pane.input",
@@ -262,7 +256,15 @@ fn gemini_dialog(rig: &Rig, client: &mut Client) -> (String, String, PathBuf) {
     wait_until("the record was not read", || {
         client.call("pane.view.read", json!({"paneId": pane}))["state"] == "live"
     });
-    (pane, binding, typed)
+    typed
+}
+
+/// The question of the pane once its first answer is `key`.
+fn question_offering(client: &mut Client, pane: &str, key: &str) -> Value {
+    wait_until("the answers were not offered", || {
+        question_of(client, pane).is_some_and(|item| item["options"][0]["optionId"] == key)
+    });
+    question_of(client, pane).unwrap()
 }
 
 /// What the question of the pane offers once every wait the engine gives it is over.
@@ -280,10 +282,7 @@ fn a_gemini_question_is_answered_with_exactly_one_key_and_no_enter() {
     let mut client = rig.client();
     let (pane, binding, typed) = gemini_dialog(&rig, &mut client);
     run_hook(&rig, &binding, GEMINI, &shell_notice("touch ./probe-file"));
-    wait_until("the answers were not offered", || {
-        question_of(&mut client, &pane).is_some_and(|item| item["options"][0]["optionId"] == "1")
-    });
-    let item = question_of(&mut client, &pane).unwrap()["localId"]
+    let item = question_offering(&mut client, &pane, "1")["localId"]
         .as_str()
         .unwrap()
         .to_owned();

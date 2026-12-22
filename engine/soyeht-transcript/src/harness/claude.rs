@@ -28,10 +28,9 @@ pub(super) const HARNESS: Harness = Harness {
         // only the path and never what is written, so the phone could not show what it allows:
         // that question is shown with no answers. The others (an edit, a fetch, a tool of a
         // server, a plan, a question put to the person) list other options.
-        // No tool is listed: the requests of two subagents are told together while the first
-        // one's dialog is on the screen, so the question held can be another's. Answers return
-        // when the dialog is bound to the screen.
-        tools: &[],
+        // The requests of two subagents are told together while the first one's dialog is on
+        // the screen, so the dialog is told from the screen.
+        tools: &["Bash"],
         answers: &[
             Answer {
                 keys: "1",
@@ -44,7 +43,13 @@ pub(super) const HARNESS: Harness = Harness {
                 kind: PermissionOptionKind::RejectOnce,
             },
         ],
-        at_once: None,
+        shown: Some(&crate::shown::ShownDialog::Ruled {
+            title: "Bash command",
+            question: "Do you want to proceed?",
+            allow: "1. Yes",
+            footer: ("tab to amend", "esc to cancel"),
+        }),
+        at_once: false,
     },
 };
 

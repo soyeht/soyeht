@@ -136,9 +136,9 @@ and the keys are what was typed at the dialog.
 
 | Harness | Detection (per launch) | Answer typed | Verified |
 | --- | --- | --- | --- |
-| Claude Code 2.1.353 | `PermissionRequest` in `--settings`, beside the experiment's hook; settled by `PostToolUse`, `PostToolUseFailure`, `Stop`, `UserPromptSubmit`. Payload: `session_id`, `transcript_path`, `tool_name`, `tool_input`, `permission_suggestions`. | `1` Yes, Esc No, for `Bash` | The dialogs of a command ("Do you want to proceed?") and of a file written ("Do you want to create ...?") list Yes first and No last; `1` ran the tool and Esc ended it ("Interrupted"). Its other options (always allow, switch mode) vary with the tool and are not offered. The dialog of a file written takes the same keys, but its hook says only the path and never what is written, so it is shown with no answers (the person opens the terminal). Two tool calls in one reply (run, with the stand-in server answering two `Bash` calls at once): the dialogs came one at a time, and the second `PermissionRequest` fired after the first call's `PostToolUse` (45 ms later in the run), so the question held is the one on the screen. `PermissionRequest` has no `tool_use_id`; `PostToolUse` has one. |
-| Codex 0.169.0 | `PermissionRequest`, `PostToolUse`, `UserPromptSubmit`, `Stop` as `-c hooks.<Event>=...`, added to the person's own hooks (checked: all fire). Payload: `session_id`, `turn_id`, `transcript_path`, `tool_name` (`Bash`), `tool_input`. | `y` proceeds, Esc declines, for `Bash`; no Enter | The dialog names its hotkeys ("Yes, proceed (y)", "No, and tell Codex what to do differently (esc)"); `y` ran the command and Esc cancelled it. Codex asks the person once to trust hooks it has not seen: the new events ask again, once. |
-| Gemini CLI 0.46.0 | `Notification` in the system-defaults file (beside `SessionStart`): `notification_type` `ToolPermission`, `details.type` `exec` and `details.command` for the shell tool; settled by `AfterTool` and `AfterAgent`, and a cancel sends neither. The payload names no tool: the engine takes `exec` for `run_shell_command` and any other kind (`edit`, `mcp`, `info`, ...) by its own name, which has no answers. | `1` allow once, Esc declines, for `run_shell_command`; no Enter | Verified as above. The shell dialog lists "Allow once" first and "No, suggest changes (esc)" last; `1` ran the command and Esc cancelled it. **Two calls in one reply**: both `Notification` hooks ran together (0 to 12 ms apart over five runs, in either order; 3 to 171 ms over twelve runs with the program and its hooks on two cores shared with sixteen busy loops) while the screen showed the first ("1 of 2"), and the second dialog told nothing again, and a hook can be late or fail, so the answers of this harness are held to its screen (below). Calls made to wait for the one before (`wait_for_previous`) are told one at a time, and the first of them still says "1 of 2". A command with a `dir_path` shows that folder neither in the dialog nor in the payload. |
+| Claude Code 2.1.353 | `PermissionRequest` in `--settings`, beside the experiment's hook; settled by `PostToolUse`, `PostToolUseFailure`, `Stop`, `UserPromptSubmit`. Payload: `session_id`, `transcript_path`, `tool_name`, `tool_input`, `permission_suggestions`. | `1` Yes, Esc No, for `Bash` | The dialogs of a command ("Do you want to proceed?") and of a file written ("Do you want to create ...?") list Yes first and No last; `1` ran the tool and Esc ended it ("Interrupted"). Its other options (always allow, switch mode) vary with the tool and are not offered. The dialog of a file written takes the same keys, but its hook says only the path and never what is written, so it is shown with no answers (the person opens the terminal). Two tool calls in one reply (run, with the stand-in server answering two `Bash` calls at once): the dialogs came one at a time, and the second `PermissionRequest` fired after the first call's `PostToolUse` (45 ms later in the run). **Two subagents** (2.1.354, the stand-in server starting two, run in the background by default, each asking for one command): both `PermissionRequest` hooks fired 2 ms apart while only the first dialog was shown ("1 of 2"), and one that asked again did so while the other's was shown, so the question held is not always the one shown (their payloads carry `agent_id`; a request of the main agent queued behind one carries none). A command's dialog is the title "Bash command" under a rule, the command alone between two dashed rules, "Do you want to proceed?", "1. Yes" and, on the last row, "tab to amend … esc to cancel". A command of several rows or one that wraps is drawn otherwise, a tab is drawn as blanks, and a dialog taller than the screen loses its top. `PermissionRequest` has no `tool_use_id`; `PostToolUse` has one. |
+| Codex 0.169.0 | `PermissionRequest`, `PostToolUse`, `UserPromptSubmit`, `Stop` as `-c hooks.<Event>=...`, added to the person's own hooks (checked: all fire). Payload: `session_id`, `turn_id`, `transcript_path`, `tool_name` (`Bash`), `tool_input`. | `y` proceeds, Esc declines, for `Bash`; no Enter | The dialog names its hotkeys ("Yes, proceed (y)", "No, and tell Codex what to do differently (esc)"); `y` ran the command and Esc cancelled it. Codex asks the person once to trust hooks it has not seen: the new events ask again, once. **Two calls in one reply** (0.169.0, the stand-in server asking for two commands at once): both `PermissionRequest` hooks fired 1 ms apart while only the first dialog was shown, and the second, shown after `y`, was not told again. A command's dialog is "Would you like to run the following command?", a row `$ command` alone between blank rows, "1. Yes, proceed (y)" and, on the last row, "Press enter to confirm or esc to cancel". A command that wraps or has several rows adds rows, a tab and a carriage return are not drawn, and a long command is cut with "[… N lines]". |
+| Gemini CLI 0.46.0 | `Notification` in the system-defaults file (beside `SessionStart`): `notification_type` `ToolPermission`, `details.type` `exec` and `details.command` for the shell tool; settled by `AfterTool`, `AfterAgent` and, at the next prompt, `BeforeAgent`; a cancel sends neither of the first two. The payload names no tool: the engine takes `exec` for `run_shell_command` and any other kind (`edit`, `mcp`, `info`, ...) by its own name, which has no answers. | `1` allow once, Esc declines, for `run_shell_command`; no Enter | Verified as above. The shell dialog lists "Allow once" first and "No, suggest changes (esc)" last; `1` ran the command and Esc cancelled it. **Two calls in one reply**: both `Notification` hooks ran together (0 to 12 ms apart over five runs, in either order; 3 to 171 ms over twelve runs with the program and its hooks on two cores shared with sixteen busy loops) while the screen showed the first ("1 of 2"), and the second dialog told nothing again, and a hook can be late or fail, so the answers of this harness are held to its screen (below). Calls made to wait for the one before (`wait_for_previous`) are told one at a time, and the first of them still says "1 of 2". A command with a `dir_path` shows that folder neither in the dialog nor in the payload. 0.74.1 draws the same dialog (its screen is a fixture). |
 | Cursor Agent 2026.09.02 | None: its hooks run before a shell command, which does not say that a dialog is shown (a command may run unasked). The program maps another harness's `PermissionRequest` and `Notification` hooks to none of its own, and its hook documentation lists no such event. | none | **Read, not run** (it needs a login): the hook names in the installed program, and the documentation. The person opens the terminal. |
 | OpenCode | None per launch: its questions are in its server's API, the source of its own slice. | none | Not run. The person opens the terminal. |
 | Antigravity 1.6.1 | None: its hook events are `SessionStart`, `PreToolUse`, `PostToolUse`, `PreInvocation`, `PostInvocation` and `Stop`. None says a dialog is shown, and `PreToolUse` runs for a call whether or not the person is asked. | none | **Read, not run** (it needs a login): the program's help and the event names in it, and the hook documentation. The person opens the terminal. |
@@ -148,26 +148,41 @@ The item and the answer, whatever the harness:
 - A question about a tool whose dialog the engine has not seen has **no answers**. Typing the
   keys of a dialog into another is the one thing this feature must never do: `1` is "Yes" in the
   dialog of a command and an option of a plan or a question in another.
-- **A harness that tells its questions at once** (Gemini CLI) is also held to its screen, because
-  the question its hooks told last can be another than the one it asks. Its answers come 750 ms
-  after the question is told (several times the spread of two hooks measured under load, and time
-  for the dialog, drawn after the hook returns) and only if the screen shows that dialog for that
-  line; `pane.view.answer` checks the screen again, parsing the newest output the engine holds in
-  memory (at most 256 KiB, no disk) at the pane's size. The dialog must hold the line as one row,
-  with nothing beside it in the header, so a command that wraps in a narrow pane is answered in the
-  terminal. Two told together, one that could not be read whole, or input that ended one holds back
-  every answer until `AfterAgent` or the `AfterTool` of the last one told. The interval and the
-  hold are not the guarantee (a hook that dies looks like a reply with one call); the screen is,
-  and what it does not show (the folder of a command) the phone does not know either. What it
-  costs: the matcher follows how one version of the program draws, and a new drawing gives no
-  answers until it is read again.
+- **Every answer is held to the screen.** A hook can tell a question before its dialog is shown
+  (two calls of one reply, the requests of two subagents, the calls of Gemini CLI), and a hook can
+  be late, lost or too long, so the question held is not always the one the harness asks, and its
+  key would approve the other. The answers come 750 ms after the question is told and only if the
+  screen shows that harness's dialog for exactly that line; `pane.view.answer` checks the screen
+  again. Each harness's dialog is data in its descriptor (`soyeht-transcript`, `ShownDialog`), with
+  the real screens as fixtures: the dialogs of a file written or edited, a fetch and a question to
+  the person take the same keys and match no line. The matchers read from the bottom of the screen
+  or take the lowest question, so that what a model writes above a dialog is not the dialog. A
+  program writing to the pane's terminal can still draw those rows, as it can replace the question
+  held (below). The screen is what the engine has taken in from the supervisor, and the key is
+  written after the lock: a dialog that changes with no input in that window is not seen. What it
+  costs: a matcher follows how one version of the program draws, and a new drawing gives no answers
+  until it is read again. A look parses the newest output the engine holds in memory (at most
+  256 KiB, no disk) into a grid of the pane's size, under the Core lock. Ordinary output took 5 to
+  55 ms from 200 x 50 to 1000 x 1000 cells (release build, a 56-core Linux host), but each clear
+  and each scroll costs what the grid holds: 256 KiB of clears took 1.1 s at 200 x 50 and, at
+  1000 x 1000, over three minutes by the 5.5 ms of one. A look therefore gives up after 50 ms,
+  looking at the clock every 256 bytes (which lets the worst slice at the largest pane run to
+  about 0.4 s), and a screen it gave up on offers no answer.
+- **A harness that tells its questions at once** (Gemini CLI: the questions of all the calls of a
+  reply, in no order, one dialog shown at a time) holds more back: two told together, one that
+  could not be read whole, or input that ended one holds back every answer until the turn ends
+  (`AfterAgent`), the next begins (`BeforeAgent`) or the last one told ran (`AfterTool`). Read in
+  the program (0.46.0): `BeforeAgent` is awaited once for a prompt, before the model is asked, so
+  every dialog told before it is over; subagents do not send it. A decline sends neither other
+  event.
+- A payload past the command's bound (64 KiB) still says what came whole at its start: the event,
+  and for a tool that ran its name and input, which the harnesses write before its result.
 - `AfterTool` starts the `soyeht` command and one request to the engine after every tool call of
   Gemini CLI, and the program waits for it (about 2 ms for the process itself in a release build on Linux, plus the request). It is what tells the engine a question is
   over while the turn goes on; without it the hold would last until the turn ends.
-- The engine does not see the screen of the other two. The question is held until the harness's hook says it is over,
-  or input reaches the pane, or its process ends (a dismissal by any means leaves one of these), and
-  an answer for a question that is not the one held types nothing. The checks fail toward typing
-  nothing and showing the person's own terminal as the truth.
+- The question is held until the harness's hook says it is over, or input reaches the pane, or its
+  process ends, and an answer for a question that is not the one held types nothing. The checks
+  fail toward typing nothing and showing the person's own terminal as the truth.
 - Only a person's client or a paired device answers (`pane.view.answer`); an agent, a chief, and the
   pane's own process cannot. The hook is the pane's own process, like `pane.view.bind`, and the same
   trust: a command the harness runs holds the same binding (the variable is inherited, and the

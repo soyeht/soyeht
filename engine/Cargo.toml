@@ -70,6 +70,13 @@ debug = 0
 [profile.dev.package.sha2]
 opt-level = 3
 
+# A pane's screen is replayed under the Core lock, within a bound of time. Unoptimized, the output
+# of an ordinary session passes the bound and no answer of the rendered view is offered.
+[profile.dev.package.vt100]
+opt-level = 3
+[profile.dev.package.vte]
+opt-level = 3
+
 # The avatar build lines up, blurs and mixes whole pictures, a pixel at a time, and reads and
 # writes about twenty PNGs: unoptimized, one build of the tests' small face takes seconds instead
 # of a fraction of one.

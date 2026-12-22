@@ -9,7 +9,8 @@
 //! The command speaks for the pane whose binding is in its environment (ADR 0165).
 
 use crate::args::{invalid, rpc};
-use serde_json::{Value, json};
+use serde::de::DeserializeOwned;
+use serde_json::{Map, Value, json};
 use soyeht_cli::{Client, Error, Result};
 use soyeht_platform::log;
 use soyeht_protocol::{
@@ -41,7 +42,10 @@ struct Fields {
 /// The events of a harness's question dialog.
 struct Dialog {
     asked: &'static [&'static str],
-    settled: &'static [&'static str],
+    /// The events of a tool that ran, which end the question of that call.
+    ran: &'static [&'static str],
+    /// The events of a turn that ended or began, which end whatever is held.
+    ended: &'static [&'static str],
     /// Set when the event that says the dialog is a notification, which holds the dialog's
     /// details in place of the tool's name and input.
     notice: Option<Notice>,
@@ -49,7 +53,9 @@ struct Dialog {
 
 impl Dialog {
     fn has(&self, event: &str) -> bool {
-        self.asked.contains(&event) || self.settled.contains(&event)
+        [self.asked, self.ran, self.ended]
+            .iter()
+            .any(|events| events.contains(&event))
     }
 }
 
@@ -67,7 +73,8 @@ struct Notice {
 /// A harness whose hooks say nothing of a dialog.
 const NO_DIALOG: Dialog = Dialog {
     asked: &[],
-    settled: &[],
+    ran: &[],
+    ended: &[],
     notice: None,
 };
 
@@ -76,12 +83,8 @@ const NO_DIALOG: Dialog = Dialog {
 /// when it is over.
 const HOOKED_DIALOG: Dialog = Dialog {
     asked: &["PermissionRequest"],
-    settled: &[
-        "PostToolUse",
-        "PostToolUseFailure",
-        "Stop",
-        "UserPromptSubmit",
-    ],
+    ran: &["PostToolUse", "PostToolUseFailure"],
+    ended: &["Stop", "UserPromptSubmit"],
     notice: None,
 };
 
@@ -93,7 +96,10 @@ const SUMMARY_FIELDS: &[&str] = &["command", "file_path", "path", "url", "patter
 /// knows.
 const GEMINI_DIALOG: Dialog = Dialog {
     asked: &["Notification"],
-    settled: &["AfterTool", "AfterAgent"],
+    ran: &["AfterTool"],
+    // `BeforeAgent` comes once for a prompt of the person, before the model is asked: a decline
+    // sends neither other event, and no dialog of the turn before is left to be shown.
+    ended: &["AfterAgent", "BeforeAgent"],
     notice: Some(Notice {
         permission: "ToolPermission",
         tools: &[("exec", "run_shell_command")],
@@ -224,22 +230,27 @@ fn parse(payload: &[u8]) -> Result<Value> {
     Ok(serde_json::from_slice(payload)?)
 }
 
-/// What a hook whose payload cannot be read whole tells the engine, for a harness with a dialog:
-/// a question with no line, which has no answers and leaves none to the ones told around it
-/// (contract 28, section 7). Nothing when the start of the payload names an event that asks
-/// nothing: the harnesses write the event's name before what the call holds.
+/// What a hook whose payload cannot be read whole tells the engine, for a harness with a dialog,
+/// from the members that came whole (the harnesses write the event's name and the call before what
+/// the tool returned). A turn's event, and a tool's whose call is whole, end their question as
+/// ever. What may have been a question is told as one with no line, which has no answers and
+/// leaves none to the ones told around it (contract 28, section 7). Another event says nothing.
 fn unread(harness: &str, payload: &[u8]) -> Option<PaneViewAskParams> {
     let dialog = &fields(harness).dialog;
     if dialog.asked.is_empty() {
         return None;
     }
-    let start = String::from_utf8_lossy(payload);
-    let named = start
-        .split_once("\"hook_event_name\"")
-        .and_then(|(_, rest)| rest.trim_start().strip_prefix(':'))
-        .and_then(|rest| rest.trim_start().strip_prefix('"'))
-        .and_then(|rest| rest.split_once('"'));
-    if named.is_some_and(|(event, _)| !dialog.asked.contains(&event)) {
+    let members = leading(payload);
+    let event = members.get("hook_event_name").and_then(Value::as_str);
+    let ends = event.is_some_and(|event| {
+        dialog.ended.contains(&event)
+            || (dialog.ran.contains(&event) && members.contains_key("tool_input"))
+    });
+    let other = event.is_some_and(|event| !dialog.asked.contains(&event));
+    if ends {
+        return question(harness, &Value::Object(members));
+    }
+    if other {
         return None;
     }
     Some(PaneViewAskParams {
@@ -249,6 +260,43 @@ fn unread(harness: &str, payload: &[u8]) -> Option<PaneViewAskParams> {
         summary: None,
         truncated: Some(true),
     })
+}
+
+/// The members of the object `payload` starts with that came whole, up to where it is cut or
+/// stops being JSON. Only its own members: what a call holds cannot name the event.
+fn leading(payload: &[u8]) -> Map<String, Value> {
+    let mut members = Map::new();
+    let Some(mut rest) = payload.trim_ascii_start().strip_prefix(b"{") else {
+        return members;
+    };
+    while let Some((name, after)) = first::<String>(rest) {
+        let Some(after) = after.trim_ascii_start().strip_prefix(b":") else {
+            break;
+        };
+        let Some((value, after)) = first::<Value>(after) else {
+            break;
+        };
+        // A number cut in two reads as a number: a member counts once something follows it.
+        let after = after.trim_ascii_start();
+        if !(after.starts_with(b",") || after.starts_with(b"}")) {
+            break;
+        }
+        members.insert(name, value);
+        let Some(next) = after.strip_prefix(b",") else {
+            break;
+        };
+        rest = next;
+    }
+    members
+}
+
+/// The JSON value `text` starts with, and what follows it.
+fn first<T: DeserializeOwned>(text: &[u8]) -> Option<(T, &[u8])> {
+    let mut values = serde_json::Deserializer::from_slice(text).into_iter::<T>();
+    let Some(Ok(value)) = values.next() else {
+        return None;
+    };
+    Some((value, &text[values.byte_offset()..]))
 }
 
 /// The file the hook command's own log lines go to, in the profile's `logs` folder: a harness
@@ -296,7 +344,7 @@ fn question(harness: &str, payload: &Value) -> Option<PaneViewAskParams> {
     let dialog = &fields(harness).dialog;
     let event = if dialog.asked.contains(&event) {
         PaneViewAskEvent::Asked
-    } else if dialog.settled.contains(&event) {
+    } else if dialog.ran.contains(&event) || dialog.ended.contains(&event) {
         PaneViewAskEvent::Settled
     } else {
         return None;
@@ -536,11 +584,47 @@ mod tests {
             assert_eq!(asked.truncated, Some(true));
             assert!(asked.tool.is_none() && asked.summary.is_none());
         }
-        // An event that asks nothing says nothing, however long it is, and a harness with no
-        // dialog never asks.
-        let ran = br#"{"hook_event_name":"AfterTool","tool_response":""#;
-        assert!(unread("registry.gemini", ran).is_none());
+        // A tool that ran says nothing while its call is not whole, an event that asks nothing says
+        // nothing, and a harness with no dialog never asks.
+        for nothing in [
+            &br#"{"hook_event_name":"AfterTool","tool_response":""#[..],
+            br#"{"hook_event_name":"AfterTool","tool_name":"write_file","tool_input":{"content":""#,
+            br#"{"hook_event_name":"SessionStart","source":""#,
+        ] {
+            assert!(unread("registry.gemini", nothing).is_none());
+        }
         assert!(unread("registry.cursor", cut).is_none());
+        // The name of the event is the payload's own, not one inside what the call holds.
+        let inside = br#"{"details":{"hook_event_name":"AfterAgent"},"hook_event_name":"Notific"#;
+        assert_eq!(
+            unread("registry.gemini", inside).unwrap().event,
+            PaneViewAskEvent::Asked
+        );
+    }
+
+    #[test]
+    fn what_came_whole_of_a_long_payload_still_ends_its_question() {
+        // The result of the tool is past the bound; what was called comes before it.
+        let ran = br#"{"session_id":"s","hook_event_name":"PostToolUse","tool_name":"Bash",
+            "tool_input":{"command":"touch ./probe-a"},"duration_ms": 12,"tool_response":{"out":"xx"#;
+        for harness in ["registry.claude-acp", "registry.codex-acp"] {
+            let settled = unread(harness, ran).unwrap();
+            assert_eq!(settled.event, PaneViewAskEvent::Settled);
+            assert_eq!(settled.tool.as_deref(), Some("Bash"));
+            assert_eq!(settled.summary.as_deref(), Some("touch ./probe-a"));
+        }
+        for (harness, event) in [
+            ("registry.claude-acp", "Stop"),
+            ("registry.codex-acp", "UserPromptSubmit"),
+            ("registry.gemini", "AfterAgent"),
+            ("registry.gemini", "BeforeAgent"),
+        ] {
+            let turn = format!(r#"{{"hook_event_name":"{event}","prompt":"xx"#);
+            let settled = unread(harness, turn.as_bytes()).unwrap();
+            assert_eq!(settled.event, PaneViewAskEvent::Settled, "{event}");
+            assert!(settled.tool.is_none() && settled.summary.is_none());
+        }
+        assert_eq!(leading(b"{\"a\":1,\"b\":23").len(), 1);
     }
 
     #[test]
