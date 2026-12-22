@@ -125,6 +125,11 @@ pub(crate) fn handles(method: &str) -> bool {
     )
 }
 
+/// Whether the engine is at a step of a move: every job and hold of one has a key that begins so.
+pub(crate) fn working(core: &Core) -> bool {
+    core.background.any_under("move-")
+}
+
 /// The work of the tick: the packing and the fences of the moves that begin here, and the end of
 /// the moves nobody carries on.
 pub(crate) fn advance(core: &mut Core) -> Result<()> {

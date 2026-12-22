@@ -214,6 +214,7 @@ impl Core {
         self.watch.note_read(&started.instance_id, &summary);
         if taken {
             self.foreground_mut().note_output(id);
+            crate::keep_awake::note_output(self, id);
         }
         self.acknowledge_when_durable(id, &started.instance_id)?;
         if let Some(bytes) = capture_bytes {

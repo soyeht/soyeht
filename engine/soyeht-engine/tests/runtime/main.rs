@@ -64,6 +64,7 @@ mod harness_catalogue_and_mcp;
 mod harness_switch;
 mod harness_switch_names_and_failures;
 mod ink_recognition;
+mod keep_awake;
 mod language_and_project_search;
 mod move_arrival;
 mod move_check;

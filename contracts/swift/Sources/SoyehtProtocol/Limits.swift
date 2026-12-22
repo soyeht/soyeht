@@ -228,6 +228,10 @@ public enum ProtocolLimits {
     public static let renderedViewIdlePollMs = 2000
     /// How long after its last `pane.view.read` the engine keeps looking for new lines in a pane's record.
     public static let renderedViewWatchSec = 30
+    /// With `power.keepAwakeOnlyWhileAgentsWork`, how long after the last sign of an agent at work the engine keeps the computer awake, so that it does not sleep between two turns (contract 27, section 7).
+    public static let powerAgentGraceSec = 120
+    /// With `power.keepAwakeOnlyWhileAgentsWork`, how long after the question was asked a pane that waits for the person keeps the computer awake, so that it can be answered from another device (contract 27, section 7).
+    public static let powerAgentWaitingHoldSec = 1800
     /// The most answers one `permission_request` of the rendered view offers; the ones after it are dropped.
     public static let renderedViewChoices = 8
     /// The most bytes (UTF-8) of the text one answer types into the pane (its `optionId`). An answer with more is dropped whole, never cut, because cut keys would type something else.
