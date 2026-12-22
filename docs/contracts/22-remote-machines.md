@@ -342,7 +342,9 @@ route), and a credential refused then has its device revoked like one that could
 the local id is still unknown at that moment, the paired route is closed once the local engine
 connects (section 3) and the device stays in the other list until the machine is removed. A machine
 that revoked this computer is removed before it is paired again. `Set::add` says
-whether the machine was written to the file (`NotAdded::Unsaved` when it was not). A machine a pairing made
+whether the machine was written to the file (`NotAdded::Unsaved` when it was not). No client keeps a
+machine for one session only: one added by its `ssh` target that cannot be written is removed again, and
+the sheet that added it says so (`machineNotSaved`). A machine a pairing made
 that cannot be written is of no use and leaves a device in the other machine's list that the person
 cannot see, so `keep_paired` removes it again, which revokes the device, and tells the person
 (`machineNotSaved`, with `machineRemoveStillListed` when the device could not be revoked). A request

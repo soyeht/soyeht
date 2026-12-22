@@ -21,7 +21,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, div, px, rgb,
 };
 use soyeht_protocol::client_policy::{
-    MACHINE_ENGINE_CHANGED_CONFIRM, MACHINE_LINGER_WARNING, MACHINE_NOT_SAVED, TRY_AGAIN,
+    MACHINE_ENGINE_CHANGED_CONFIRM, MACHINE_LINGER_WARNING, TRY_AGAIN,
 };
 
 /// The dot that marks something not as it should be: a connection that is not up.
@@ -52,8 +52,7 @@ pub(super) fn machines_button(
     let away = window
         .machines
         .presence()
-        .is_some_and(|presence| !presence.is_connected())
-        || window.machines.is_unsaved(window.machines.in_view());
+        .is_some_and(|presence| !presence.is_connected());
     let button = top_bar_button(radius::PILL, layout::TOP_BAR_CONTROL_HEIGHT)
         .id("machines")
         .bg(rgb(palette.face))
@@ -111,7 +110,7 @@ fn machine_rows(
                 open,
             ));
         }
-        rows.extend(machine_notes(&row, cx, palette));
+        rows.extend(machine_notes(window, &row, cx, palette));
     }
     rows.push(add_row(cx, palette));
     rows
@@ -159,7 +158,12 @@ fn workspaces_of(window: &Workbench, row: &Row<'_>) -> Vec<(String, String)> {
 }
 
 /// What the person is told of a machine that is not usable, and what they can do about it.
-fn machine_notes(row: &Row<'_>, cx: &mut Context<Workbench>, palette: &Palette) -> Vec<AnyElement> {
+fn machine_notes(
+    window: &Workbench,
+    row: &Row<'_>,
+    cx: &mut Context<Workbench>,
+    palette: &Palette,
+) -> Vec<AnyElement> {
     let mut notes = Vec::new();
     if let Some(words) = row.presence.words() {
         notes.push(menus::note(palette, words).into_any_element());
@@ -167,20 +171,17 @@ fn machine_notes(row: &Row<'_>, cx: &mut Context<Workbench>, palette: &Palette) 
             notes.push(menus::note(palette, kind).into_any_element());
         }
     }
-    if row.unsaved {
-        notes.push(menus::note(palette, MACHINE_NOT_SAVED).into_any_element());
-    }
     if let Some(command) = row.presence.command(row.target.as_ref()) {
         notes.push(command_line(palette, &command).into_any_element());
     }
-    if row.presence.waits_for_person() {
+    if row.presence.offers_try_again() {
         let machine = row.id.clone();
         let again = move |this: &mut Workbench, cx: &mut Context<Workbench>| {
             machines::try_again(this, &machine, cx)
         };
         notes.push(pick(palette, "again", row, TRY_AGAIN, None, cx, again));
     }
-    if let Some(linger) = row.presence.linger().filter(|_| !row.local) {
+    if let Some(linger) = row.linger() {
         notes.push(menus::note(palette, MACHINE_LINGER_WARNING).into_any_element());
         notes.push(command_line(palette, &linger.command).into_any_element());
         let machine = row.id.clone();
@@ -194,15 +195,12 @@ fn machine_notes(row: &Row<'_>, cx: &mut Context<Workbench>, palette: &Palette) 
         let remove = move |this: &mut Workbench, cx: &mut Context<Workbench>| {
             machines::form::remove(this, &machine, cx)
         };
-        notes.push(pick(
-            palette,
-            "remove",
-            row,
-            "Remove this machine",
-            None,
-            cx,
-            remove,
-        ));
+        let text = if window.menus.is_armed(row.id.as_str()) {
+            "Press again to remove"
+        } else {
+            "Remove this machine"
+        };
+        notes.push(pick(palette, "remove", row, text, None, cx, remove));
     }
     if row.presence.changed_to().is_some() {
         let machine = row.id.clone();

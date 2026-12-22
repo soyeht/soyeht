@@ -114,26 +114,27 @@ fn compact(fingerprint: &str) -> String {
 
 /// The place of the rail that holds the phones: what the Mac's "iPhone or iPad" place holds, the
 /// button that pairs one, the requests that wait for the person while the sheet is closed, and
-/// the devices already paired.
+/// the devices already paired. A machine reached by `ssh` shows its devices only: neither the button
+/// nor the requests, since a pairing is approved at the machine (contract 22, section 3).
 pub(super) fn phone_place(
     wb: &mut Workbench,
     cx: &mut Context<Workbench>,
     palette: &'static Palette,
 ) -> AnyElement {
     let connected = wb.state.connection == Connection::Connected;
-    let pair = pressable(
-        make_pill("pair-phone", palette, copy::PAIR_BUTTON),
-        connected,
-        cx,
-        ui::open,
-    );
+    let pairs = !wb.machines.in_view_by_ssh();
+    let pair = pairs.then(|| {
+        let pill = make_pill("pair-phone", palette, copy::PAIR_BUTTON)
+            .debug_selector(|| "pair-phone".to_owned());
+        pressable(pill, connected, cx, ui::open)
+    });
     let notice = (
         wb.state.pairing.notice().to_vec(),
         wb.state.pairing.notice_failure().map(str::to_owned),
     );
     let waiting: Vec<Request> = wb.state.pairing.requests().to_vec();
     let devices: Vec<Device> = wb.state.pairing.devices().to_vec();
-    let waiting = waiting.iter().filter(|request| !request.closed);
+    let waiting = waiting.iter().filter(|request| pairs && !request.closed);
     let mut rows: Vec<AnyElement> = waiting
         .map(|request| entry_row(Entry::Waiting(request), palette, cx))
         .collect();
@@ -152,7 +153,7 @@ pub(super) fn phone_place(
             palette,
             copy::PHONE_TITLE,
             copy::PHONE_SUBTITLE,
-            pair,
+            div().children(pair),
         ))
         .children(notice_card(notice, palette, cx))
         .children(revoke_question(wb, palette, cx))
@@ -174,6 +175,10 @@ fn entry_row(
     palette: &'static Palette,
     cx: &mut Context<Workbench>,
 ) -> AnyElement {
+    let kind = match entry {
+        Entry::Waiting(_) => "pairing-waiting",
+        Entry::Paired(_) => "paired-device",
+    };
     let (name, note, status, button) = match entry {
         Entry::Waiting(request) => (
             request.device_name.clone(),
@@ -210,6 +215,7 @@ fn entry_row(
         }
     };
     row()
+        .debug_selector(|| kind.to_owned())
         .gap(px(space::X12))
         .px(px(space::X12))
         .py(px(space::X10))
@@ -598,7 +604,42 @@ fn request_card(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::theme::ThemeName;
+    use crate::{destination::Destination, theme::ThemeName, workbench::machines::testing};
+    use serde_json::json;
+    use soyeht_client::Event;
+    use soyeht_protocol::EventName;
+
+    #[gpui::test]
+    fn a_machine_reached_by_ssh_shows_its_devices_and_offers_no_pairing(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        // The window has this computer and a machine reached by `ssh`, which is in view or not.
+        for by_ssh in [true, false] {
+            let workbench = testing::window(cx, by_ssh);
+            let told = |name, params| Event::Notification { name, params };
+            let events = vec![
+                told(
+                    EventName::DevicePaired,
+                    json!({ "eventId": "1", "at": "now", "device": {
+                        "deviceId": "d", "name": "Tablet", "fingerprint": "f", "revoked": false
+                    } }),
+                ),
+                told(
+                    EventName::DevicePairRequested,
+                    json!({ "eventId": "2", "at": "now", "requestId": "r",
+                        "deviceName": "Phone", "fingerprint": "e" }),
+                ),
+            ];
+            workbench.update(cx, |this, cx| {
+                this.destination = Destination::Phone;
+                testing::tell(this, events, cx);
+                assert_eq!(this.state.pairing.requests().len(), 1);
+            });
+            assert!(testing::draws(cx, &workbench, "paired-device"));
+            assert_eq!(testing::draws(cx, &workbench, "pair-phone"), !by_ssh);
+            assert_eq!(testing::draws(cx, &workbench, "pairing-waiting"), !by_ssh);
+        }
+    }
 
     #[test]
     fn a_qr_code_is_dark_on_light_in_every_theme() {

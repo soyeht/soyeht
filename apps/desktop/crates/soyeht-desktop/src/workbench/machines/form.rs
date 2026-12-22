@@ -77,8 +77,6 @@ pub(crate) fn submit(window: &mut Workbench, cx: &mut Context<Workbench>) {
     } else {
         named
     };
-    // A machine that could not be written to the file runs all the same, and the list says so
-    // (`MACHINE_NOT_SAVED`).
     match window.machines.keep(&name, target) {
         Ok(id) => {
             window.machines.adding = None;
@@ -94,17 +92,26 @@ pub(crate) fn submit(window: &mut Workbench, cx: &mut Context<Workbench>) {
     }
 }
 
-/// Forgets a machine reached by `ssh`: nothing waits for it, and what the window kept for it goes.
-/// The machine in view, when it is the one forgotten, first gives the view back to this computer.
+/// "Remove this machine", which asks for a second press: forgets a machine reached by `ssh`, and what
+/// the window kept for it goes. The machine in view, when it is the one forgotten, first gives the
+/// view back to this computer.
 pub(crate) fn remove(window: &mut Workbench, id: &MachineId, cx: &mut Context<Workbench>) {
     if window.machines.set.target(id).is_none() {
         return;
     }
+    if !window.menus.confirm(id.as_str()) {
+        cx.notify();
+        return;
+    }
+    // The list may have no button left to close it with.
+    window.menus.close();
     if id == window.machines.in_view() {
         switch(window, &MachineId::local(), cx);
     }
+    // `Set::remove` waits for the engine to revoke this computer's device, which only a paired
+    // machine has. One reached by `ssh` (checked above) has none: its engine is told to stop and
+    // the file is written, so this runs on the interface's own thread.
     window.machines.set.remove(id);
-    window.machines.unsaved.remove(id);
     window.machines.presences.remove(id);
     window.machines.parked.remove(id);
     window.machines.listeners.remove(id);
@@ -113,9 +120,12 @@ pub(crate) fn remove(window: &mut Workbench, id: &MachineId, cx: &mut Context<Wo
 
 #[cfg(test)]
 mod tests {
-    use super::{MachineId, NOT_A_TARGET, open, remove, submit};
+    use super::{MachineId, NOT_A_TARGET, Roster, open, remove, submit};
     use crate::workbench::{Workbench, machines::testing};
     use gpui::{Context, TestAppContext};
+    use soyeht_client::{autostart::Autostart, machines::Set};
+    use soyeht_protocol::client_policy::MACHINE_NOT_SAVED;
+    use std::path::PathBuf;
 
     /// Fills the sheet's address with `text` and presses Add.
     fn add(window: &mut Workbench, text: &str, cx: &mut Context<Workbench>) {
@@ -130,8 +140,14 @@ mod tests {
     fn a_text_that_is_no_target_stays_in_the_sheet_and_a_target_is_added_and_shown(
         cx: &mut TestAppContext,
     ) {
+        let kept = std::env::temp_dir().join(format!("soyeht-add-machine-{}", std::process::id()));
+        std::fs::create_dir_all(&kept).unwrap();
         let workbench = testing::window(cx, false);
         workbench.update(cx, |this, cx| {
+            // A set that writes its file, with no `ssh` to start.
+            let socket = kept.join("engine.sock");
+            let set = Set::open_with(socket, Autostart::Off, None, PathBuf::new());
+            this.machines = Roster::new(set);
             let before = this.machines.rows(None).len();
             open(this, cx);
             assert!(this.sheet_is_modal());
@@ -142,6 +158,24 @@ mod tests {
             assert!(this.machines.adding().is_none() && !this.sheet_is_modal());
             assert_eq!(this.machines.rows(None).len(), before + 1);
             assert_eq!(this.machines.in_view_name(), "ana@gpu:2222");
+        });
+        std::fs::remove_dir_all(&kept).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_machine_that_could_not_be_saved_is_not_added_and_the_sheet_says_so(
+        cx: &mut TestAppContext,
+    ) {
+        let workbench = testing::window(cx, false);
+        workbench.update(cx, |this, cx| {
+            // The set of the tests writes nothing.
+            let before = this.machines.rows(None).len();
+            open(this, cx);
+            add(this, "ana@gpu", cx);
+            let form = this.machines.adding().unwrap();
+            assert_eq!(form.error, Some(MACHINE_NOT_SAVED));
+            assert_eq!(this.machines.rows(None).len(), before);
+            assert!(this.machines.in_view_is_local());
         });
     }
 
@@ -155,6 +189,9 @@ mod tests {
                 this.state.report("test", "said by the machine in view");
                 let id = this.machines.rows(None)[1].id.clone();
                 remove(this, &MachineId::local(), cx);
+                remove(this, &id, cx);
+                assert!(this.machines.has_remote(), "the first press only asks");
+                assert!(this.menus.is_armed(id.as_str()));
                 remove(this, &id, cx);
                 assert!(this.machines.in_view_is_local() && !this.machines.has_remote());
                 assert!(this.machines.parked_state(&id).is_none());

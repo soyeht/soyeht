@@ -156,9 +156,10 @@ impl Presence {
         }
     }
 
-    /// Whether nothing dials again until the person says so: a reason that needs them, or a held
-    /// connection. The window then offers "Try again" (and, for a changed engine, to use it).
-    pub fn waits_for_person(&self) -> bool {
+    /// Whether the window offers "Try again" (and, for a changed engine, to use it): a reason that
+    /// needs the person or a held connection, which nothing else dials again, and an engine that is
+    /// down, which a timer may dial too (this computer's) but the person need not wait for.
+    pub fn offers_try_again(&self) -> bool {
         match &self.status {
             Status::Away(end) => !end.reason.retried_by_timer(),
             Status::Held(_) | Status::Down(_) => true,
@@ -235,12 +236,12 @@ mod tests {
         assert!(presence.is_connected() && presence.words().is_none());
         lost(&mut presence, Reason::Unreachable);
         assert_eq!(presence.words(), Some(policy::MACHINE_UNREACHABLE));
-        assert!(!presence.waits_for_person(), "a timer dials it again");
+        assert!(!presence.offers_try_again(), "a timer dials it again");
         lost(&mut presence, Reason::NotInstalled);
         assert_eq!(presence.words(), Some(policy::MACHINE_NOT_INSTALLED));
-        assert!(presence.waits_for_person());
+        assert!(presence.offers_try_again());
         presence.apply(&Event::Connected(Snapshot::default()));
-        assert!(presence.words().is_none() && !presence.waits_for_person());
+        assert!(presence.words().is_none() && !presence.offers_try_again());
     }
 
     #[test]
@@ -254,7 +255,7 @@ mod tests {
         presence.apply(&Event::Disconnected("held".into()));
         assert_eq!(presence.words(), Some(policy::MACHINE_ENGINE_CHANGED));
         assert_eq!(presence.changed_to(), Some("b"));
-        assert!(presence.waits_for_person());
+        assert!(presence.offers_try_again());
         presence.apply(&Event::Held(Held::SameEngine));
         presence.apply(&Event::Disconnected("held".into()));
         assert_eq!(presence.words(), Some(policy::MACHINE_SAME_ENGINE));
@@ -342,6 +343,6 @@ mod tests {
         let mut presence = Presence::default();
         presence.apply(&Event::Disconnected("closed".into()));
         assert_eq!(presence.words(), Some(policy::MACHINE_UNREACHABLE));
-        assert!(presence.waits_for_person());
+        assert!(presence.offers_try_again());
     }
 }

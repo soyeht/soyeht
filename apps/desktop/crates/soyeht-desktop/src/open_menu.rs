@@ -56,6 +56,8 @@ pub struct OpenMenu {
     open: Option<Menu>,
     /// The "More agents" entry of the open harness picker is expanded.
     more_harnesses: bool,
+    /// The button of the open menu that waits for its second press.
+    armed: Option<String>,
     /// What a click elsewhere closed, and when.
     dismissed: Option<(Menu, Instant)>,
 }
@@ -85,7 +87,7 @@ impl OpenMenu {
         {
             return false;
         }
-        self.more_harnesses = false;
+        self.start_over();
         self.open = if self.is_open(&menu) {
             None
         } else {
@@ -96,13 +98,13 @@ impl OpenMenu {
 
     /// Closes the open menu. Returns whether one was open.
     pub fn close(&mut self) -> bool {
-        self.more_harnesses = false;
+        self.start_over();
         self.open.take().is_some()
     }
 
     /// A click outside the open menu closed it at `now`.
     pub fn dismiss(&mut self, now: Instant) -> bool {
-        self.more_harnesses = false;
+        self.start_over();
         match self.open.take() {
             Some(menu) => {
                 self.dismissed = Some((menu, now));
@@ -110,6 +112,25 @@ impl OpenMenu {
             }
             None => false,
         }
+    }
+
+    /// What was open inside a menu, or armed there, goes with it.
+    fn start_over(&mut self) {
+        self.more_harnesses = false;
+        self.armed = None;
+    }
+
+    /// The press on a button that asks for a second one, named by `key`: true at the second. The
+    /// press of another such button, and the menu closing, begin again.
+    pub fn confirm(&mut self, key: &str) -> bool {
+        let confirmed = self.is_armed(key);
+        self.armed = (!confirmed).then(|| key.to_owned());
+        confirmed
+    }
+
+    /// Whether the button `key` had its first press and waits for the second.
+    pub fn is_armed(&self, key: &str) -> bool {
+        self.armed.as_deref() == Some(key)
     }
 
     /// Escape: closes the open menu. Returns whether there was one, that is, whether the key
@@ -222,5 +243,18 @@ mod tests {
         menus.dismiss(now);
         menus.toggle(Menu::NewPane, now + SAME_CLICK * 2);
         assert!(!menus.more_harnesses());
+    }
+
+    #[test]
+    fn a_button_that_asks_twice_is_confirmed_by_its_second_press_in_the_same_menu() {
+        let now = Instant::now();
+        let mut menus = OpenMenu::default();
+        menus.toggle(Menu::Machines, now);
+        assert!(!menus.confirm("a") && menus.is_armed("a"));
+        assert!(!menus.confirm("b") && !menus.is_armed("a"), "another one");
+        assert!(menus.confirm("b") && !menus.is_armed("b"));
+        assert!(!menus.confirm("a"));
+        menus.dismiss(now);
+        assert!(!menus.is_armed("a"), "the menu closed");
     }
 }

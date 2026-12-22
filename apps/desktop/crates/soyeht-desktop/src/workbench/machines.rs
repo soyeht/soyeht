@@ -23,13 +23,10 @@ use soyeht_client::{
     Command, Effect, Engine, Error, Event, State,
     attention::Cursor,
     file_links::Dialect,
-    machines::{self, Clock, MachineId, NotAdded, Presence, Route, Set, Target},
+    machines::{self, Clock, Linger, MachineId, NotAdded, Presence, Route, Set, Target},
 };
-use soyeht_protocol::client_policy::MACHINE_SAME_ENGINE;
-use std::{
-    collections::{HashMap, HashSet},
-    time::SystemTime,
-};
+use soyeht_protocol::client_policy::{MACHINE_NOT_SAVED, MACHINE_SAME_ENGINE};
+use std::{collections::HashMap, time::SystemTime};
 
 /// What a machine that is not in view keeps of the window: its replica, and each part of the
 /// window that holds one of its ids. [`Parked::exchange`] puts it in place of the machine in view.
@@ -128,9 +125,6 @@ pub(crate) struct Roster {
     listeners: HashMap<MachineId, Task<()>>,
     /// The sheet that adds a machine, while it is open.
     adding: Option<form::AddForm>,
-    /// The machines that run for this session only, because the file that keeps them could not be
-    /// written (`Set::add` answered `NotAdded::Unsaved`): the list says so.
-    unsaved: HashSet<MachineId>,
 }
 
 /// One machine as the list of machines shows it.
@@ -144,8 +138,14 @@ pub(crate) struct Row<'a> {
     pub in_view: bool,
     pub presence: &'a Presence,
     pub target: Option<Target>,
-    /// The machine runs for this session only: the file that keeps machines could not be written.
-    pub unsaved: bool,
+}
+
+impl Row<'_> {
+    /// The warning that the machine's programs stop at the last logout. It is said of another
+    /// machine only: the person is logged in to this one.
+    pub(crate) fn linger(&self) -> Option<Linger> {
+        (!self.local).then(|| self.presence.linger()).flatten()
+    }
 }
 
 impl Roster {
@@ -166,36 +166,21 @@ impl Roster {
             clock: Clock::starting(SystemTime::now()),
             listeners: HashMap::new(),
             adding: None,
-            unsaved: HashSet::new(),
         }
     }
 
     /// Keeps a machine the person adds by its `ssh` target, or says why it was not added. One that
-    /// could not be written to the file still runs for this session, and the list says so.
+    /// could not be written to the file would be gone at the next start: it is taken out again, as
+    /// `Set::keep_paired` does, so that no machine is here for one session only.
     fn keep(&mut self, name: &str, target: Target) -> Result<MachineId, &'static str> {
-        let answer = self.set.add(name, Route::Ssh { target });
-        self.noted(answer)
-    }
-
-    /// Records what `Set::add` answered. A write that worked keeps every machine, so an earlier
-    /// one that could not be saved is saved now.
-    fn noted(&mut self, answer: Result<MachineId, NotAdded>) -> Result<MachineId, &'static str> {
-        match answer {
-            Ok(id) => {
-                self.unsaved.clear();
-                Ok(id)
-            }
+        match self.set.add(name, Route::Ssh { target }) {
+            Ok(id) => Ok(id),
             Err(NotAdded::Unsaved(id)) => {
-                self.unsaved.insert(id.clone());
-                Ok(id)
+                self.set.remove(&id);
+                Err(MACHINE_NOT_SAVED)
             }
             Err(NotAdded::SameEngine(_)) => Err(MACHINE_SAME_ENGINE),
         }
-    }
-
-    /// Whether the machine runs for this session only (`MACHINE_NOT_SAVED`).
-    pub(crate) fn is_unsaved(&self, id: &MachineId) -> bool {
-        self.unsaved.contains(id)
     }
 
     /// The engine of the machine in view.
@@ -223,6 +208,12 @@ impl Roster {
         self.current == MachineId::local()
     }
 
+    /// Whether the machine in view is reached by `ssh`. A pairing is not offered there (contract 22,
+    /// section 3): its code is meant to be typed at the machine.
+    pub(crate) fn in_view_by_ssh(&self) -> bool {
+        self.set.target(&self.current).is_some()
+    }
+
     /// Every machine, the local one first, as the list shows them.
     pub(crate) fn rows<'a>(&'a self, window_state: Option<&'a State>) -> Vec<Row<'a>> {
         self.set
@@ -247,7 +238,6 @@ impl Roster {
                     in_view,
                     presence: self.presences.get(&machine.id)?,
                     target: self.set.target(&machine.id),
-                    unsaved: self.unsaved.contains(&machine.id),
                 })
             })
             .collect()
@@ -614,7 +604,7 @@ pub(crate) mod testing {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use soyeht_client::machines::{Removal, Status};
+    use soyeht_client::machines::Status;
 
     fn alone() -> Roster {
         Roster::new(testing::replayed())
@@ -643,40 +633,20 @@ mod tests {
     }
 
     #[test]
-    fn a_machine_that_could_not_be_saved_runs_and_is_marked_until_it_is_forgotten() {
+    fn a_machine_that_could_not_be_saved_is_taken_out_again_and_the_answer_says_so() {
         // A replayed set writes nothing, so `Set::add` answers `NotAdded::Unsaved` for each.
         let mut roster = alone();
         let target = Target::parse("ana@box").unwrap();
-        let id = roster.keep("box", target).unwrap();
-        assert!(
-            roster.set.machine(&id).is_some(),
-            "it runs for this session"
-        );
-        assert!(roster.is_unsaved(&id));
-        // The window gives the machine its presence when it attaches it.
-        roster.presences.insert(id.clone(), Presence::default());
-        let row = roster.rows(None).into_iter().find(|row| row.id == id);
-        assert!(row.is_some_and(|row| row.unsaved));
-        assert!(!roster.rows(None)[0].unsaved, "this computer is not marked");
-        roster.unsaved.remove(&id);
-        assert!(!roster.is_unsaved(&id));
+        assert_eq!(roster.keep("box", target), Err(MACHINE_NOT_SAVED));
+        assert!(!roster.has_remote());
     }
 
     #[test]
-    fn a_write_that_worked_saved_the_machines_that_could_not_be_saved_before() {
+    fn only_a_machine_reached_by_ssh_is_in_view_by_ssh() {
         let mut roster = alone();
-        let mut unsaved = || {
-            roster
-                .noted(Err(NotAdded::Unsaved(MachineId::new())))
-                .unwrap()
-        };
-        let (first, second) = (unsaved(), unsaved());
-        assert!(roster.is_unsaved(&first) && roster.is_unsaved(&second));
-        let refused = roster.noted(Err(NotAdded::SameEngine(Removal::Removed)));
-        assert_eq!(refused, Err(MACHINE_SAME_ENGINE));
-        assert!(roster.is_unsaved(&first), "nothing was written");
-        let third = roster.noted(Ok(MachineId::new())).unwrap();
-        assert!(!roster.is_unsaved(&first) && !roster.is_unsaved(&second));
-        assert!(!roster.is_unsaved(&third));
+        let ssh = testing::add_ssh(&mut roster.set);
+        assert!(!roster.in_view_by_ssh(), "it is there and not in view");
+        roster.current = ssh;
+        assert!(roster.in_view_by_ssh());
     }
 }
