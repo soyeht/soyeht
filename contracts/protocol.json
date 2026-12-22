@@ -2110,14 +2110,16 @@
       ]
     },
     "PowerPauseReason": {
+      "description": "Why a wake lock the person asked for is let go (contract 27): the charge reached the floor, the floor is never on battery, or the person asked for it only while an agent works and none is.",
       "type": "string",
       "enum": [
         "battery_floor",
-        "battery_only"
+        "battery_only",
+        "no_agent_working"
       ]
     },
     "PowerStatus": {
-      "description": "Whether this computer is kept awake for the agents (contract 27). `keepAwake` is the setting `power.keepAwake`, what the person asked for, kept across an engine restart. `state` is what the engine did about it: `off` (not asked), `held` (the system will not go to sleep on its own for lack of activity; the screen may still turn off), `paused` (asked, and let go for the reason in `pausedReason`; the engine holds again by itself when the reason ends), `unsupported` (this system cannot be held, and nothing is kept) `failed` (the system refused, and the engine tries again within a minute) or `needs_approval` (the computer is kept awake as in `held`, but closing the lid is not covered until the person approves the Mac helper once, in System Settings, General, Login Items; the engine looks again every few seconds). `lidCovered` is true only while `held` and when closing the lid is covered too. `batteryPercent` is the charge when the computer runs on a battery, and is absent on mains power or when there is none.",
+      "description": "Whether this computer is kept awake for the agents (contract 27). `keepAwake` is the setting `power.keepAwake`, what the person asked for, kept across an engine restart. `state` is what the engine did about it: `off` (not asked), `held` (the system will not go to sleep on its own for lack of activity; the screen may still turn off), `paused` (asked, and let go for the reason in `pausedReason`; the engine holds again by itself when the reason ends), `unsupported` (this system cannot be held, and nothing is kept), `failed` (the system refused, and the engine tries again within a minute) or `needs_approval` (the computer is kept awake as in `held`, but closing the lid is not covered until the person approves the Mac helper once, in System Settings, General, Login Items; the engine looks again every few seconds). `lidCovered` is true only while `held` and when closing the lid is covered too. `releaseAt` is present only while `held` or `needs_approval` with `power.keepAwakeOnlyWhileAgentsWork` when no agent is at work (the grace, or a question for the person): the time, RFC 3339, at which the lock is let go if no agent starts meanwhile. `batteryPercent` is the charge when the computer runs on a battery, and is absent on mains power or when there is none.",
       "type": "object",
       "properties": {
         "keepAwake": {
@@ -2128,6 +2130,9 @@
         },
         "pausedReason": {
           "$ref": "#/$defs/PowerPauseReason"
+        },
+        "releaseAt": {
+          "type": "string"
         },
         "lidCovered": {
           "type": "boolean"
@@ -18297,6 +18302,8 @@
     "renderedViewPollMs": "How often the engine looks for new lines in a record a client is reading, in milliseconds.",
     "renderedViewIdlePollMs": "How often it looks once a record has given nothing new for a few looks, in milliseconds; the first new line takes it back to `renderedViewPollMs`.",
     "renderedViewWatchSec": "How long after its last `pane.view.read` the engine keeps looking for new lines in a pane's record.",
+    "powerAgentGraceSec": "With `power.keepAwakeOnlyWhileAgentsWork`, how long after the last sign of an agent at work the engine keeps the computer awake, so that it does not sleep between two turns (contract 27, section 7).",
+    "powerAgentWaitingHoldSec": "With `power.keepAwakeOnlyWhileAgentsWork`, how long after the question was asked a pane that waits for the person keeps the computer awake, so that it can be answered from another device (contract 27, section 7).",
     "renderedViewChoices": "The most answers one `permission_request` of the rendered view offers; the ones after it are dropped.",
     "renderedViewChoiceKeysBytes": "The most bytes (UTF-8) of the text one answer types into the pane (its `optionId`). An answer with more is dropped whole, never cut, because cut keys would type something else.",
     "renderedViewSummaryChars": "The most characters of the one line that says what a tool call or a `permission_request` of the rendered view does (a command, a path). A longer line is cut, and a `permission_request` whose line was cut, or is not one plain line, is shown with no answers and `truncated` set: a person never answers a question about a command they were not shown as it runs.",
@@ -18471,6 +18478,8 @@
     "renderedViewPollMs": 500,
     "renderedViewIdlePollMs": 2000,
     "renderedViewWatchSec": 30,
+    "powerAgentGraceSec": 120,
+    "powerAgentWaitingHoldSec": 1800,
     "renderedViewChoices": 8,
     "renderedViewChoiceKeysBytes": 16,
     "renderedViewChoiceLabelChars": 80,
@@ -18496,6 +18505,10 @@
       "default": true
     },
     "power.keepAwake": {
+      "type": "boolean",
+      "default": false
+    },
+    "power.keepAwakeOnlyWhileAgentsWork": {
       "type": "boolean",
       "default": false
     },
@@ -18851,9 +18864,14 @@
       "diagnosticsCopied": "Diagnostics copied. Paste them into your message.",
       "diagnosticsFailed": "Soyeht could not collect the diagnostics.",
       "diagnosticsUnavailable": "This copy of Soyeht has no diagnostics program.",
+      "keepAwakeModeOff": "Off",
+      "keepAwakeModeAlways": "Always",
+      "keepAwakeModeWhileWorking": "While an agent works",
+      "keepAwakeAgentWorking": "Awake: an agent is working.",
+      "keepAwakeAgentIdle": "Idle: no agent is working.",
       "keepAwakeTitle": "Keep awake",
       "keepAwakeHelp": "Keep the computer awake for agents. The screen can still turn off.",
-      "keepAwakeLidNote": "Closing the lid may still put this computer to sleep.",
+      "keepAwakeLidNote": "Closing the lid of the computer Soyeht runs on may still put it to sleep.",
       "keepAwakeBatteryNote": "On battery, a closed lid drains the charge and can heat up a bag.",
       "keepAwakePausedFloor": "Paused: battery at {percent}%.",
       "keepAwakePausedBatteryOnly": "Paused: running on battery.",
