@@ -66,6 +66,23 @@ programs from its own folder (ADR 0102) and runs `curl` through the bounded runn
 client that cannot find the program says so, and a failure is said in one sentence and logged by
 kind, never by message.
 
+### Amendment (2026-12-21): the Mac app's own data goes too
+
+The owner asked that an uninstall leave nothing. An inventory of what an install and a first run
+create found that on a Mac `--delete-data` removed the data directory and kept what the app itself
+writes: its settings (user defaults), the cookies and storage of its web panes, its caches and saved
+window state, and the voice provider keys in the Keychain. The Windows and Linux app keeps all of
+these inside the data directory, so the option already removed them there. It now removes them on a
+Mac as well (`soyeht_service::remove_mac_app_data`, contract 13 section 7), only when the data
+directory is the profile's own, so a test or a script with its own folder reaches none of the real
+app's. `defaults` and `security` do not follow `HOME`, so they also need the home of the run to be
+the one the user database names; what stayed is named in the report, and the exit status says it. The
+keys are one Keychain service for both profiles and go with the last one. The dictation
+models stay: they are in a cache folder that is not named after the app, which another application
+may share. The question and the prompt now also name the project folders, which have always been
+inside the data directory. Not verified on a Mac: `defaults delete` and `security
+delete-generic-password` ran only against the recording stand-in.
+
 ## Consequences
 
 - A launch installer calls `soyeht uninstall`, and `--delete-data --yes` when the person ticked

@@ -293,8 +293,11 @@ deadline. The folder takes the project's name (named from the repository's name 
 the project, so a name is never free while a git that outlived an engine may still write under it.
 A move that ends while its row names a folder no workspace owns (the move is `cancelled`, or the
 engine stopped in the middle of the clone and its next start cancelled it as interrupted) removes
-that folder, off the lock, so no stop leaves a half project behind. The new project is a workspace
-of the target, trusted as the person decided, and the arrival goes on exactly as in section 5.2.
+that folder, off the lock, so no stop leaves a half project behind. An engine that is killed or
+crashes takes its git with it (ADR 0079), and a sweep at the start and every ten minutes removes the
+folders of `projects/.soyeht-clone-*` whose move is not cloning, so a removal that failed is made
+again. The new project is a workspace of the target, trusted as the person decided, and the arrival
+goes on exactly as in section 5.2.
 
 `move.cancel` does not end a move that is cloning (it answers that the move is working): the clone
 ends by its own deadline, and a person who does not want it waits for that or stops the engine. The
