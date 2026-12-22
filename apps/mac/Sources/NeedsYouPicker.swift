@@ -182,9 +182,14 @@ struct NeedsYouHost: ViewModifier {
   @Bindable var client: EngineClient
   let onOpen: (NeedsYouRow) -> Void
   @State private var shown = false
+  @State private var owner = UUID()
+  @Environment(PaneMenuAvailability.self) private var menu
 
   func body(content: Content) -> some View {
     content
+      .onAppear { menu.reportNeedsYou(shown: shown, by: owner) }
+      .onChange(of: shown) { _, shown in menu.reportNeedsYou(shown: shown, by: owner) }
+      .onDisappear { menu.reportNeedsYou(shown: false, by: owner) }
       .onReceive(NotificationCenter.default.publisher(for: .showSoyehtNeedsYou)) { _ in
         shown.toggle()
       }

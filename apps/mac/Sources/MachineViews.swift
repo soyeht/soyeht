@@ -131,6 +131,7 @@ struct MachineStripOverlay: View {
     {
       MachineStrip(machines: machines, handle: handle)
         .frame(maxWidth: DesignTokens.Layout.machineStripMaxWidth)
+        .coversPanes("machine-strip")
         .padding(.top, DesignTokens.Layout.topBarHeight + MacTheme.Space.x16)
         .zIndex(20)
     }
