@@ -118,6 +118,15 @@ pub(crate) mod fake {
         CommandOutput::default()
     }
 
+    /// What `systemctl is-enabled` or `is-active` says of a unit that is not: its state, and a
+    /// failure.
+    pub(crate) fn state(word: &str) -> CommandOutput {
+        CommandOutput {
+            stdout: format!("{word}\n"),
+            ..CommandOutput::default()
+        }
+    }
+
     impl Recorder {
         pub(crate) fn answering(answer: impl Fn(&[&str]) -> CommandOutput + 'static) -> Self {
             Self {

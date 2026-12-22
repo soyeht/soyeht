@@ -23,16 +23,33 @@ impl<C: Commands> Manager<'_, C> {
         Ok(self.ask(SCHTASKS, &["/Query", "/TN", name])?.success)
     }
 
+    /// Whether the task runs now. The script prints one of two words; anything else is a scheduler
+    /// or a PowerShell that did not answer, which says nothing about the task.
     fn task_runs(&self, component: Component) -> Result<bool> {
         // The names of a profile are letters, digits and dots (the generator checks), so they
         // need no quoting inside the single quotes.
         let script = format!(
-            "if ((Get-ScheduledTask -TaskName '{}').State -eq 'Running') {{ 'running' }} else {{ 'stopped' }}",
+            "$ErrorActionPreference = 'Stop'; if ((Get-ScheduledTask -TaskName '{}').State -eq 'Running') {{ 'running' }} else {{ 'stopped' }}",
             self.name(component)
         );
         let arguments = ["-NoProfile", "-NonInteractive", "-Command", &script];
         let output = self.ask(POWERSHELL, &arguments)?;
-        Ok(output.success && output.stdout.trim() == "running")
+        match output.stdout.trim() {
+            "running" => Ok(true),
+            "stopped" => Ok(false),
+            _ => Err(Error::ManagerUnreachable(output.stderr)),
+        }
+    }
+
+    /// Whether the task is known to run. An install and an uninstall go on without the answer: a
+    /// task that runs is not started twice (one instance), and a deleted one no longer runs.
+    fn task_known_to_run(&self, component: Component) -> bool {
+        matches!(self.task_runs(component), Ok(true))
+    }
+
+    fn task_end(&self, component: Component) -> Result<()> {
+        let name = self.name(component);
+        self.require("schtasks end", SCHTASKS, &["/End", "/TN", name])
     }
 
     /// Runs the task now.
@@ -51,7 +68,7 @@ impl<C: Commands> Manager<'_, C> {
         let name = self.name(component);
         let arguments = ["/Create", "/TN", name, "/XML", path_text(&file)?, "/F"];
         self.require("schtasks create", SCHTASKS, &arguments)?;
-        if !install.start || self.task_runs(component)? {
+        if !install.start || self.task_known_to_run(component) {
             Ok(())
         } else {
             self.task_run(component)
@@ -68,15 +85,16 @@ impl<C: Commands> Manager<'_, C> {
 
     pub(super) fn task_stop(&self, component: Component) -> Result<()> {
         if self.task_exists(component)? && self.task_runs(component)? {
-            let name = self.name(component);
-            self.require("schtasks end", SCHTASKS, &["/End", "/TN", name])?;
+            self.task_end(component)?;
         }
         Ok(())
     }
 
     pub(super) fn task_uninstall(&self, component: Component) -> Result<()> {
         if self.task_exists(component)? {
-            self.task_stop(component)?;
+            if self.task_known_to_run(component) {
+                self.task_end(component)?;
+            }
             let name = self.name(component);
             self.require("schtasks delete", SCHTASKS, &["/Delete", "/TN", name, "/F"])?;
         }

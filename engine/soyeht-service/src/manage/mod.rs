@@ -439,3 +439,5 @@ mod start_tests;
 mod tests;
 #[cfg(test)]
 mod uninstall_tests;
+#[cfg(test)]
+mod unreachable_tests;
