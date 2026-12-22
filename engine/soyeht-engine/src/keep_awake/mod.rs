@@ -39,7 +39,6 @@ use crate::{
     errors::{self, Result},
     model,
     offload::{Offload, SharedPort},
-    ports::timestamp_of,
     settings,
     streak::Streak,
 };
@@ -196,7 +195,7 @@ fn status_after(pass: &Pass) -> PowerStatus {
         Agents::Lingering { until_ms }
             if pass.wish.only_while_working && state == PowerState::Held =>
         {
-            Some(timestamp_of(until_ms))
+            Some(model::timestamp_of(until_ms))
         }
         _ => None,
     };
