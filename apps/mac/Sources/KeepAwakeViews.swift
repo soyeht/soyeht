@@ -68,6 +68,9 @@ struct KeepAwakePanel: View {
     if let line = shown.statusLine {
       note(line, tone: shown.tone, identifier: "keep-awake-status")
     }
+    if let line = shown.releaseLine {
+      note(line, tone: .quiet, identifier: "keep-awake-release")
+    }
     if let line = shown.lidNote {
       note(line, tone: .quiet, identifier: "keep-awake-lid-note")
     }

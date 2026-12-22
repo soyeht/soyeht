@@ -59,6 +59,8 @@ public struct KeepAwakePresentation: Equatable, Sendable {
   public let isPending: Bool
   /// Why the switch is paused, failed or unsupported.
   public let statusLine: String?
+  /// "Stays awake until HH:MM", while the lock is kept with no agent at work.
+  public let releaseLine: String?
   /// "Closing the lid may still put this computer to sleep", while held and the lid is not covered.
   public let lidNote: String?
   /// "On battery, a closed lid drains the charge", while held with the lid covered on a battery.
@@ -78,7 +80,9 @@ public struct KeepAwakePresentation: Equatable, Sendable {
   ) {
     let mode = Self.mode(status, helperNeedsApproval: helperNeedsApproval, connected: connected)
     self.mode = mode
-    self.tone = Self.tone(of: mode)
+    // Let go because no agent works is what the person asked for: quiet, not a warning.
+    self.tone =
+      mode == .paused && status?.pausedReason == .no_agent_working ? .quiet : Self.tone(of: mode)
     self.symbol = Self.symbol(of: mode)
     self.title = ClientPolicy.keepAwakeTitle
     self.help = ClientPolicy.keepAwakeHelp
@@ -86,6 +90,7 @@ public struct KeepAwakePresentation: Equatable, Sendable {
     self.isPending = pendingKeepAwake != nil
     self.isAsked = pendingKeepAwake ?? status?.keepAwake ?? false
     self.statusLine = Self.statusLine(mode, status: status, floorPercent: floorPercent)
+    self.releaseLine = mode == .on || mode == .needsApproval ? Self.releaseLine(status) : nil
     let covered = status?.lidCovered ?? false
     self.lidNote = mode == .on && !covered ? ClientPolicy.keepAwakeLidNote : nil
     self.batteryNote =
@@ -113,7 +118,7 @@ public struct KeepAwakePresentation: Equatable, Sendable {
 
   /// The one sentence the window shows under the switch, or its tooltip.
   public var summary: String {
-    statusLine ?? approval?.text ?? lidNote ?? help
+    statusLine ?? approval?.text ?? releaseLine ?? lidNote ?? help
   }
 
   private static func mode(
@@ -150,14 +155,23 @@ public struct KeepAwakePresentation: Equatable, Sendable {
     }
   }
 
+  private static func releaseLine(_ status: PowerStatus?) -> String? {
+    guard let at = status?.releaseAt, let date = UsageTimestamp.date(from: at) else { return nil }
+    return ClientPolicy.keepAwakeStaysUntil.replacingOccurrences(
+      of: "{time}", with: date.formatted(date: .omitted, time: .shortened))
+  }
+
   private static func statusLine(_ mode: Mode, status: PowerStatus?, floorPercent: Int) -> String? {
     switch mode {
     case .paused:
       switch status?.pausedReason {
       case .battery_only: ClientPolicy.keepAwakePausedBatteryOnly
-      default:
+      case .battery_floor:
         ClientPolicy.keepAwakePausedFloor.replacingOccurrences(
           of: "{percent}", with: String(floorPercent))
+      case .no_agent_working: ClientPolicy.keepAwakeAgentIdle
+      // A reason a later engine sends: paused, with nothing this build can say of it.
+      default: nil
       }
     case .unsupported: ClientPolicy.keepAwakeUnsupported
     case .failed: ClientPolicy.keepAwakeFailed

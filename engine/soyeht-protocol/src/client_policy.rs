@@ -83,6 +83,7 @@ pub const KEEP_AWAKE_MODE_ALWAYS: &str = "Always";
 pub const KEEP_AWAKE_MODE_WHILE_WORKING: &str = "While an agent works";
 pub const KEEP_AWAKE_AGENT_WORKING: &str = "Awake: an agent is working.";
 pub const KEEP_AWAKE_AGENT_IDLE: &str = "Idle: no agent is working.";
+pub const KEEP_AWAKE_STAYS_UNTIL: &str = "Stays awake until {time}.";
 pub const KEEP_AWAKE_TITLE: &str = "Keep awake";
 pub const KEEP_AWAKE_HELP: &str =
     "Keep the computer awake for agents. The screen can still turn off.";

@@ -99,6 +99,7 @@ public enum ClientPolicy {
     public static let keepAwakeModeWhileWorking = "While an agent works"
     public static let keepAwakeAgentWorking = "Awake: an agent is working."
     public static let keepAwakeAgentIdle = "Idle: no agent is working."
+    public static let keepAwakeStaysUntil = "Stays awake until {time}."
     public static let keepAwakeTitle = "Keep awake"
     public static let keepAwakeHelp = "Keep the computer awake for agents. The screen can still turn off."
     public static let keepAwakeLidNote = "Closing the lid of the computer Soyeht runs on may still put it to sleep."

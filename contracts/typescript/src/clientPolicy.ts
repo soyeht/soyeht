@@ -239,6 +239,7 @@ export const clientPolicy = {
     "keepAwakeModeWhileWorking": "While an agent works",
     "keepAwakeAgentWorking": "Awake: an agent is working.",
     "keepAwakeAgentIdle": "Idle: no agent is working.",
+    "keepAwakeStaysUntil": "Stays awake until {time}.",
     "keepAwakeTitle": "Keep awake",
     "keepAwakeHelp": "Keep the computer awake for agents. The screen can still turn off.",
     "keepAwakeLidNote": "Closing the lid of the computer Soyeht runs on may still put it to sleep.",

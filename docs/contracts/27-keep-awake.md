@@ -61,7 +61,10 @@ offers exactly `Setting.powerBatteryFloorPercentChoices` (Swift) or
 What a client says comes from `x-clientPolicy.texts` (`keepAwakeTitle`, `keepAwakeHelp`,
 `keepAwakeLidNote`, `keepAwakeBatteryNote`, `keepAwakePausedFloor` with `{percent}`,
 `keepAwakePausedBatteryOnly`, `keepAwakeBatteryFloorTitle`, `keepAwakeBatteryFloorOnly`,
-`keepAwakeUnsupported`, `keepAwakeFailed`, `keepAwakeNeedsApproval`, `keepAwakeApprove`). The
+`keepAwakeUnsupported`, `keepAwakeFailed`, `keepAwakeNeedsApproval`, `keepAwakeApprove`,
+`keepAwakeAgentIdle`, `keepAwakeStaysUntil` with `{time}`). On the Mac, a `releaseAt` is said as
+`keepAwakeStaysUntil` and a lock let go with `no_agent_working` as `keepAwakeAgentIdle`, both
+quietly. The
 button in the window reads on while the state is `held` or `needs_approval`. A `paused` one shows the reason
 ("Paused: battery at 20%.", the floor the person chose), a `failed` or `unsupported` one the
 matching text, and `keepAwakeLidNote` is shown while `held` and `lidCovered` is false. The popover

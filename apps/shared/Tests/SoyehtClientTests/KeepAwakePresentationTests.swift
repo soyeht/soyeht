@@ -5,11 +5,11 @@ import Testing
 
 private func status(
   _ state: PowerState, asked: Bool = true, reason: PowerPauseReason? = nil,
-  lidCovered: Bool = false, battery: UInt32? = nil
+  lidCovered: Bool = false, battery: UInt32? = nil, releaseAt: String? = nil
 ) -> PowerStatus {
   PowerStatus(
-    keepAwake: asked, state: state, pausedReason: reason, lidCovered: lidCovered,
-    batteryPercent: battery)
+    keepAwake: asked, state: state, pausedReason: reason, releaseAt: releaseAt,
+    lidCovered: lidCovered, batteryPercent: battery)
 }
 
 private func presentation(
@@ -69,6 +69,24 @@ private func presentation(
       == ClientPolicy.keepAwakePausedFloor.replacingOccurrences(of: "{percent}", with: "20"))
   #expect(shown.statusLine?.contains("{percent}") == false)
   #expect(shown.lidNote == nil)
+}
+
+@Test func keptWithNoAgentAtWorkSaysUntilWhenAndAHeldLockWithoutATimeSaysNothing() throws {
+  let at = "2026-01-01T12:34:00.000Z"
+  let time = try #require(UsageTimestamp.date(from: at)).formatted(date: .omitted, time: .shortened)
+  let line = ClientPolicy.keepAwakeStaysUntil.replacingOccurrences(of: "{time}", with: time)
+  for state in [PowerState.held, .needs_approval] {
+    #expect(presentation(status(state, releaseAt: at)).releaseLine == line)
+  }
+  #expect(presentation(status(.held)).releaseLine == nil)
+}
+
+@Test func pausedWithNoAgentAtWorkIsQuietAndSaysSo() {
+  let shown = presentation(status(.paused, reason: .no_agent_working))
+
+  #expect(shown.mode == .paused)
+  #expect(shown.tone == .quiet)
+  #expect(shown.statusLine == ClientPolicy.keepAwakeAgentIdle)
 }
 
 @Test func pausedByNeverOnBatterySaysItRunsOnBattery() {
