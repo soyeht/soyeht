@@ -26,7 +26,10 @@ use soyeht_client::{
     machines::{self, Clock, Linger, MachineId, NotAdded, Presence, Route, Set, Target},
 };
 use soyeht_protocol::client_policy::{MACHINE_NOT_SAVED, MACHINE_SAME_ENGINE};
-use std::{collections::HashMap, time::SystemTime};
+use std::{
+    collections::{HashMap, HashSet},
+    time::SystemTime,
+};
 
 /// What a machine that is not in view keeps of the window: its replica, and each part of the
 /// window that holds one of its ids. [`Parked::exchange`] puts it in place of the machine in view.
