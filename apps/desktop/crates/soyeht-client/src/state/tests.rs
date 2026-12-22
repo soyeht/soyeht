@@ -600,6 +600,16 @@ fn a_trust_the_engine_refused_for_the_role_is_told_in_the_engines_words() {
 }
 
 #[test]
+fn a_remote_macs_refused_trust_ends_in_the_words_of_the_signed_app() {
+    let (mut state, _) = connected(with_trust(&["w1"], &[("w1", ProjectTrust::Undecided)]));
+    let words = soyeht_protocol::client_policy::MACHINE_SIGNED_APP_ONLY;
+    let refusal = Some("the engine's sentence".into());
+    state.apply(Event::ProjectTrustFailed { refusal });
+    state.apply(problem_event(words));
+    assert_eq!(state.problem(), Some(words));
+}
+
+#[test]
 fn a_closed_workspace_is_no_longer_asked_about() {
     let (mut state, _) = two_undecided_workspaces();
     state.apply(notification(
