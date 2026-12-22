@@ -14,28 +14,16 @@ struct AgentTranscriptGeometry: Equatable, Sendable {
 
 /// Whether a transcript follows its newest line, and the rule that keeps it there.
 ///
-/// A transcript is pinned until the person scrolls up, and stays pinned however the content
-/// changes: it does not ask where the scroll view happens to be. A reply streams in, rows are
-/// measured after the scroll to the bottom already ran (rows not laid out have estimated
-/// heights), a "Thought" row collapses, a harness switch replaces the rows, the composer grows
-/// with a long draft, a pane is added beside it; in each, the scroll view is for a moment short
-/// of its end, and often moves its own offset (it keeps a row in place while the rows around it
-/// change size). A pin read from that position, or released by an offset that went down, would
-/// be lost and never taken back, which left the answer under the composer.
+/// A transcript is pinned until the person scrolls up (`TranscriptPersonInput`), and stays pinned
+/// however the content and the offset change otherwise. It does not ask where the scroll view
+/// happens to be: a reply streams in, a "Thought" row collapses, the composer grows with a long
+/// draft, a pane is added beside it, the rows are replaced, and the lazy stack that lays them out
+/// only estimates the height of those it has not drawn, so it moves the offset by itself as it
+/// measures them. In each the scroll view is for a moment short of its end, and a pinned
+/// transcript is taken there again by every report that finds it short of it.
 ///
-/// The transcript is *settling* from a change of the content or the room, or from a scroll to its
-/// end being asked, until a report shows it at its end. While settling, a pinned transcript is
-/// taken to its end by every report that finds it short of it: a scroll to the bottom that lands
-/// short (estimated row heights) is asked again by the report of where it landed, and an offset
-/// the scroll view moves by itself does not release the pin.
-///
-/// Outside settling, and in every report a person is driving (`byPerson`: a finger or a wheel,
-/// told by the scroll phase), an offset that moves up releases the pin. The scroll phase can miss
-/// a person (a mouse wheel in lines, a click in the scrollbar track, the keyboard, VoiceOver), so
-/// a move up at rest is a person whatever the phase says; and a person is never followed.
-///
-/// It is taken back when the person scrolls down to the end, or by what the person sends, or by
-/// a harness switch (`repin`).
+/// It is taken back when the person scrolls down to the end, by what the person sends, or by a
+/// harness switch (`repin`).
 struct AgentTranscriptPin: Equatable, Sendable {
   /// How near the end counts as reaching it when the person scrolls down to it: a rounding, and a
   /// line the person stops just short of.
@@ -44,7 +32,6 @@ struct AgentTranscriptPin: Equatable, Sendable {
   static let settledDistance: CGFloat = 1
 
   private(set) var isPinned: Bool
-  private(set) var isSettling = false
 
   /// A pin that follows the newest line, or one that starts where the person left it higher up
   /// (`opened(at:)`).
@@ -59,36 +46,55 @@ struct AgentTranscriptPin: Equatable, Sendable {
     return AgentTranscriptPin(following: place == .bottom)
   }
 
-  /// Pins the transcript again: the person sent a message, or the conversation was replaced. The
-  /// scroll to the end that comes with it is a settling one.
+  /// Pins the transcript again: the person sent a message, or the conversation was replaced.
   mutating func repin() {
     isPinned = true
-    isSettling = true
   }
 
   /// Records what the scroll view reported; returns whether the transcript must be taken to its
-  /// end now. `byPerson` is whether a person is driving the scroll view as it reports.
+  /// end now. `byPerson` is whether a person is moving the scroll view as it reports.
   mutating func observe(
     from old: AgentTranscriptGeometry, to new: AgentTranscriptGeometry, byPerson: Bool
   ) -> Bool {
-    let resized =
-      old.contentHeight != new.contentHeight || old.containerHeight != new.containerHeight
-    // Where the scroll view stays when the content or the room changes under it.
-    let held = min(old.offsetY, new.maxOffsetY)
-    let movedUp = new.offsetY < held && new.distanceFromBottom > Self.settledDistance
-    if movedUp && (byPerson || (!resized && !isSettling)) {
-      isPinned = false
-    } else if new.offsetY > old.offsetY + Self.settledDistance,
-      new.distanceFromBottom <= Self.reachedDistance
-    {
-      isPinned = true
+    if byPerson {
+      // Where the scroll view stays when the content or the room changes under it.
+      let held = min(old.offsetY, new.maxOffsetY)
+      if new.offsetY < held && new.distanceFromBottom > Self.settledDistance {
+        isPinned = false
+      } else if new.offsetY > old.offsetY + Self.settledDistance,
+        new.distanceFromBottom <= Self.reachedDistance
+      {
+        repin()
+      }
+      return false
     }
-    if isPinned && resized { isSettling = true }
-    let follows =
-      isPinned && !byPerson && isSettling && new.distanceFromBottom > Self.settledDistance
-    // At its end: not short of it, and not past it by an offset the scroll view has yet to clamp.
-    if !isPinned || abs(new.offsetY - new.maxOffsetY) <= Self.settledDistance { isSettling = false }
-    return follows
+    return old != new && isShort(new)
+  }
+
+  /// Whether a transcript at `geometry` is pinned and short of its end.
+  func isShort(_ geometry: AgentTranscriptGeometry) -> Bool {
+    isPinned && geometry.distanceFromBottom > Self.settledDistance
+  }
+}
+
+/// How many more times one content in one room may be taken to its end: a scroll to the bottom
+/// that lands short is asked again, and a scroll view that keeps moving back cannot make a loop.
+/// It is not part of the pin, so that counting a scroll redraws nothing.
+struct TranscriptFollowBudget {
+  static let limit = 8
+
+  private var content: CGFloat = -1
+  private var container: CGFloat = -1
+  private var spent = 0
+
+  mutating func spend(on geometry: AgentTranscriptGeometry) -> Bool {
+    if geometry.contentHeight != content || geometry.containerHeight != container {
+      content = geometry.contentHeight
+      container = geometry.containerHeight
+      spent = 0
+    }
+    spent += 1
+    return spent <= Self.limit
   }
 }
 
@@ -101,9 +107,8 @@ struct AgentTranscriptNewest: Equatable, Sendable {
 
 extension View {
   /// Takes the transcript to its end whenever it is pinned and a report finds it short of it
-  /// (`AgentTranscriptPin`); a person's scroll, told by the scroll phase, releases the pin.
-  /// Before macOS 15 and iOS 18 the scroll view does not say where it is, and the transcript
-  /// follows only a new message.
+  /// (`AgentTranscriptPin`); a person's scroll releases the pin. Before macOS 15 and iOS 18 the
+  /// scroll view does not say where it is, and the transcript follows only a new message.
   @ViewBuilder func keepsAtBottom(_ proxy: ScrollViewProxy, pin: Binding<AgentTranscriptPin>)
     -> some View
   {
@@ -128,24 +133,60 @@ extension ScrollPhase {
   }
 }
 
+/// What the keeper remembers of the reports without redrawing anything for it.
+@MainActor private final class TranscriptReports {
+  var latest: AgentTranscriptGeometry?
+  var budget = TranscriptFollowBudget()
+}
+
 @available(macOS 15, iOS 18, *)
 private struct TranscriptBottomKeeper: ViewModifier {
   let proxy: ScrollViewProxy
   @Binding var pin: AgentTranscriptPin
-  @State private var byPerson = false
+  @State private var byPhase = false
+  @State private var input = TranscriptPersonInput()
+  @State private var reports = TranscriptReports()
+  /// Counts the reports a person's input kept from being followed, to look again once it is over.
+  @State private var deferred = 0
 
   func body(content: Content) -> some View {
-    content.onScrollPhaseChange { _, phase in
-      byPerson = phase.isPerson
+    watched(content).onScrollPhaseChange { _, phase in
+      byPhase = phase.isPerson
+      if !byPhase { deferred += 1 }
     }.onScrollGeometryChange(for: AgentTranscriptGeometry.self) { geometry in
       AgentTranscriptGeometry(
         contentHeight: geometry.contentSize.height, containerHeight: geometry.containerSize.height,
         offsetY: geometry.contentOffset.y)
     } action: { old, new in
+      reports.latest = new
+      let byPerson = byPhase || input.isActiveNow
       var next = pin
       let follow = next.observe(from: old, to: new, byPerson: byPerson)
       if next != pin { pin = next }
-      if follow { proxy.scrollTo(AgentConversationFollow.bottomAnchor, anchor: .bottom) }
+      if follow { scrollToEnd(new) }
+      if byPerson && next.isPinned { deferred += 1 }
+    }.task(id: deferred) {
+      // A pinned transcript that grew under a person's input, without being moved off its end,
+      // is taken there once the input is over: no other report may come.
+      do {
+        try await Task.sleep(for: .seconds(TranscriptPersonInput.lingering))
+      } catch { return }
+      guard let latest = reports.latest, !byPhase, !input.isActiveNow, pin.isShort(latest)
+      else { return }
+      scrollToEnd(latest)
     }
+  }
+
+  private func scrollToEnd(_ geometry: AgentTranscriptGeometry) {
+    guard reports.budget.spend(on: geometry) else { return }
+    proxy.scrollTo(AgentConversationFollow.bottomAnchor, anchor: .bottom)
+  }
+
+  @ViewBuilder private func watched(_ content: Content) -> some View {
+    #if os(macOS)
+      content.background(TranscriptInputWatcher(input: input))
+    #else
+      content
+    #endif
   }
 }

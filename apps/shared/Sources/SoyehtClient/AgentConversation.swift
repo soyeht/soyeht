@@ -161,6 +161,8 @@ extension AgentConversationView where HarnessControl == EmptyView {
   @State private var bottomVisibleId: String?
   /// Whether the transcript follows its newest line (`AgentTranscriptPin`).
   @State private var pin = AgentTranscriptPin()
+  /// Counts what this view sent: each takes the transcript to its end.
+  @State private var sends = 0
   @State private var subagents = AgentSubagentDisclosure()
   @FocusState private var promptFocused: Bool
   @State private var placeCaretAtEnd = false
@@ -322,25 +324,34 @@ extension AgentConversationView where HarnessControl == EmptyView {
   private var transcript: some View {
     ScrollViewReader { proxy in
       ScrollView {
-        LazyVStack(spacing: PaneInteriorMetrics.stackSpacing) {
-          if view.hasOlderMessages {
-            Button(AgentTranscriptLabels.loadEarlier) { client.loadOlderAgentMessages(paneId) }
-              .buttonStyle(PanePillButtonStyle(.secondary, style: style))
-          }
-          if let notice = view.notice {
-            Label(notice, systemImage: "exclamationmark.triangle")
-              .font(style.captionFont).foregroundStyle(style.warning)
-              .frame(maxWidth: .infinity, alignment: .leading)
-          }
-          let entries = groupedEntries
-          // Read here, once, and handed to the rows: a read inside the row closure makes every
-          // row follow the pane, so each streamed chunk would invalidate each row of the transcript.
-          let snapshot = TranscriptSnapshot(
-            view: view, workspaceId: pane?.workspaceId ?? "", workspaceRoot: workspaceRoot)
-          // The rows before the newest are drawn by a view that is the same while none of them
+        let entries = groupedEntries
+        // Read here, once, and handed to the rows: a read inside the row closure makes every
+        // row follow the pane, so each streamed chunk would invalidate each row of the transcript.
+        let snapshot = TranscriptSnapshot(
+          view: view, workspaceId: pane?.workspaceId ?? "", workspaceRoot: workspaceRoot)
+        let exact = AgentTranscriptTail.start(entries)
+        let settled = entries.dropLast()
+        // Only the older rows are lazy; the newest are laid out with their real heights
+        // (`AgentTranscriptTail`), so the end of the content is where its last line is drawn.
+        VStack(spacing: PaneInteriorMetrics.stackSpacing) {
+          LazyVStack(spacing: PaneInteriorMetrics.stackSpacing) {
+            if view.hasOlderMessages {
+              Button(AgentTranscriptLabels.loadEarlier) { client.loadOlderAgentMessages(paneId) }
+                .buttonStyle(PanePillButtonStyle(.secondary, style: style))
+            }
+            if let notice = view.notice {
+              Label(notice, systemImage: "exclamationmark.triangle")
+                .font(style.captionFont).foregroundStyle(style.warning)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            AgentSettledRows(
+              entries: Array(settled.prefix(exact)), snapshot: snapshot, style: style,
+              row: { transcriptEntry($0, in: snapshot) })
+          }.scrollTargetLayout()
+          // The rows before the newest are drawn by views that are the same while none of them
           // changed, so a streamed chunk evaluates the newest row and not the whole transcript.
           AgentSettledRows(
-            entries: Array(entries.dropLast()), snapshot: snapshot, style: style,
+            entries: Array(settled.dropFirst(exact)), snapshot: snapshot, style: style,
             row: { transcriptEntry($0, in: snapshot) })
           if let newest = entries.last { transcriptEntry(newest, in: snapshot).id(newest.id) }
           AgentSubagentWaitingStatus(entries: entries, style: style)
@@ -354,12 +365,16 @@ extension AgentConversationView where HarnessControl == EmptyView {
       }
       .defaultScrollAnchor(view.scroll.place == .bottom ? .bottom : nil)
       .scrollPosition(id: $bottomVisibleId, anchor: .bottom)
-      .onChange(of: bottomVisibleId) { _, id in
-        if !view.scroll.isRestoring { view.scroll.record(bottomVisibleId: id) }
-      }
+      .onChange(of: bottomVisibleId) { _, _ in recordPlace() }
+      .onChange(of: pin.isPinned) { _, _ in recordPlace() }
       .task { await restoreScroll(proxy) }
       .onDisappear { view.scroll.isRestoring = true }
       .keepsAtBottom(proxy, pin: $pin)
+      .onChange(of: sends) { _, _ in
+        // The person's message may reach the transcript together with the reply's first rows.
+        pin.repin()
+        proxy.scrollTo(AgentConversationFollow.bottomAnchor, anchor: .bottom)
+      }
       .onChange(of: newestRow) { _, _ in
         // What the person sent is shown even from higher up; what the agent adds only to
         // someone who is following it.
@@ -384,6 +399,16 @@ extension AgentConversationView where HarnessControl == EmptyView {
         proxy.scrollTo(AgentConversationFollow.bottomAnchor, anchor: .bottom)
         follow.revealed()
       }
+    }
+  }
+
+  /// A pinned transcript is left at its end, whatever row the viewport reports there.
+  private func recordPlace() {
+    guard !view.scroll.isRestoring else { return }
+    if #available(macOS 15, iOS 18, *), pin.isPinned {
+      view.scroll.record(bottomVisibleId: AgentConversationFollow.bottomAnchor)
+    } else {
+      view.scroll.record(bottomVisibleId: bottomVisibleId)
     }
   }
 
@@ -579,7 +604,10 @@ extension AgentConversationView where HarnessControl == EmptyView {
     let catalog = client.slashCatalog(paneId: paneId)
     let sent = AgentPromptDrafts.shared.submit(
       paneId, to: client, expanding: catalog.prompt(for:), beforeSend: onExplicitRemoteAction)
-    if sent { promptFocused = true }
+    if sent {
+      sends += 1
+      promptFocused = true
+    }
   }
 
   private func configValue(_ value: ConfigValue) -> String {

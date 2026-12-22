@@ -11,9 +11,11 @@ private func geometry(content: CGFloat, container: CGFloat = 400, offset: CGFloa
 }
 
 /// A transcript as the scroll view reports it: each step is what it reported next, and the pin
-/// says whether the view must be taken to its end after that report.
+/// and its follow budget say whether the view must be taken to its end after that report, as
+/// the view's keeper asks them.
 private struct Scroller {
   var pin = AgentTranscriptPin()
+  var budget = TranscriptFollowBudget()
   var now: AgentTranscriptGeometry
   /// How many times the transcript was taken to its end.
   var followed = 0
@@ -21,7 +23,7 @@ private struct Scroller {
   /// estimated heights); none left, it lands on the end.
   var landsShort: [CGFloat] = []
   /// How many reports one report may be followed by before the pin is called a loop.
-  static let rounds = 10
+  static let rounds = 20
 
   init(content: CGFloat, container: CGFloat = 400, offset: CGFloat) {
     now = geometry(content: content, container: container, offset: offset)
@@ -43,7 +45,7 @@ private struct Scroller {
       }
       let follows = pin.observe(from: now, to: next, byPerson: byPerson)
       now = next
-      guard follows else { return }
+      guard follows, budget.spend(on: now) else { return }
       followed += 1
       next = now
       next.offsetY = now.maxOffsetY - (landsShort.isEmpty ? 0 : landsShort.removeFirst())
@@ -276,36 +278,63 @@ private struct Scroller {
   #expect(view.now.offsetY == 560)
 }
 
-@Test func anOffsetThatMovesUpAtRestIsAPersonWhateverThePhaseSays() {
-  // A line-unit wheel, a click in the scrollbar track, PageUp, VoiceOver: SwiftUI may report the
-  // phase as idle or animating. At the end and not settling, a move up is a person.
-  var view = Scroller(content: 1000, offset: 600)
-  view.report(offset: 560)
-  #expect(!view.pin.isPinned)
-  view.report(content: 1060)
-  #expect(view.followed == 0)
-}
-
-@Test func anOffsetThatMovesUpWhileSettlingIsTheScrollViewAndNotAPerson() {
-  var view = Scroller(content: 1000, offset: 600)
-  // A row above collapses: the content shrinks under the offset (the view is settling), and the
-  // scroll view moves its own offset in a report of its own.
-  view.report(content: 700)
-  #expect(view.pin.isSettling)
-  view.report(offset: 250)
+@Test func anOffsetTheScrollViewMovesUpAtRestIsFollowedBack() {
+  // Recorded on the first turn of a new conversation: with the content unchanged, the lazy
+  // stack moved the offset from 42 to 40, and from 42 to 0, as it measured its rows. Read as a
+  // person scrolling up, it released the pin and the answer stayed under the composer.
+  var view = Scroller(content: 394, container: 352, offset: 42)
+  view.report(offset: 40)
   #expect(view.pin.isPinned)
   #expect(view.showsTheLastLine)
-  #expect(!view.pin.isSettling)
+  view.report(offset: 0)
+  #expect(view.pin.isPinned)
+  #expect(view.showsTheLastLine)
+  view.report(content: 900)
+  #expect(view.showsTheLastLine)
 }
 
-@Test func aScrollToTheEndThatIsAskedForIsSettlingUntilTheEndIsShown() {
-  var view = Scroller(content: 2000, offset: 600)
-  view.pin.repin()
-  #expect(view.pin.isSettling)
-  view.landsShort = [120]
-  view.report(offset: 640)
+@Test func aRestoredConversationThatArrivesAfterTheViewOpensAtItsEnd() {
+  // A relaunch: the pane is drawn empty, then its page of the transcript arrives, and the rows
+  // are measured while the offset moves back on its own.
+  var view = Scroller(content: 24, container: 352, offset: 0)
+  view.report(content: 413, offset: 61)
+  view.report(content: 486, offset: 134)
+  view.report(content: 3753, offset: 3401)
+  view.report(offset: 3394)
+  view.report(content: 3753, offset: 1200)
+  #expect(view.pin.isPinned)
   #expect(view.showsTheLastLine)
-  #expect(!view.pin.isSettling)
+}
+
+@Test func aReconnectThatEmptiesTheTranscriptAndFillsItAgainEndsOnTheLastLine() {
+  var view = Scroller(content: 8000, container: 352, offset: 7648)
+  view.report(content: 24, offset: 0)
+  view.report(content: 7600, offset: 0)
+  view.report(content: 7900)
+  #expect(view.pin.isPinned)
+  #expect(view.showsTheLastLine)
+}
+
+@Test func aContentHeightThatIsEstimatedAgainWhileAReplyStreamsKeepsThePin() {
+  var view = Scroller(content: 4479, container: 352, offset: 4127)
+  view.report(content: 4279, offset: 3900)
+  view.report(content: 4463)
+  view.report(content: 39308, offset: 4000)
+  view.report(content: 12949, offset: 3990)
+  #expect(view.pin.isPinned)
+  #expect(view.showsTheLastLine)
+}
+
+@Test func aScrollViewThatKeepsMovingBackIsNotTakenToItsEndForever() {
+  var view = Scroller(content: 1000, offset: 600)
+  // Every scroll lands short, somewhere else each time, and the content stays as it is.
+  view.landsShort = (1...20).map { CGFloat(200 - $0 * 5) }
+  view.report(offset: 500)
+  #expect(view.followed == TranscriptFollowBudget.limit)
+  // The next change of the content is followed again.
+  view.landsShort = []
+  view.report(content: 1040)
+  #expect(view.showsTheLastLine)
 }
 
 @Test func aSlowScrollUpInStepsOfAPointOrLessReleasesThePinAndIsNeverPulledBack() {
@@ -353,9 +382,52 @@ private struct Scroller {
 @available(macOS 15, iOS 18, *)
 @Test func theScrollPhasesOfAFingerAreAPersonAndTheOthersAreNot() {
   // Only what a finger or a trackpad's momentum drives; the scroll the transcript asked for and
-  // a layout pass are not a person. A wheel or a scrollbar the phase does not tell is covered by
-  // the rule of a move up at rest.
+  // a layout pass are not a person. A wheel or a scroller the phase does not tell is what
+  // `TranscriptPersonInput` sees.
   let person = [ScrollPhase.tracking, .interacting, .decelerating].filter(\.isPerson)
   #expect(person.count == 3)
   #expect([ScrollPhase.idle, .animating].allSatisfy { !$0.isPerson })
 }
+
+// MARK: What tells that a person is scrolling
+
+@MainActor @Test func aWheelNotchOrAKeyIsThePersonsForAShortWhileAfterIt() {
+  let input = TranscriptPersonInput()
+  #expect(!input.isActive(at: 10, buttonsDown: false))
+  input.note(at: 10)
+  #expect(input.isActive(at: 10.2, buttonsDown: false))
+  #expect(!input.isActive(at: 10 + TranscriptPersonInput.lingering, buttonsDown: false))
+}
+
+@MainActor @Test func aLiveScrollIsThePersonsUntilItEnds() {
+  let input = TranscriptPersonInput()
+  input.liveScroll(began: true, at: 10)
+  #expect(input.isActive(at: 60, buttonsDown: false))
+  input.liveScroll(began: false, at: 60)
+  #expect(input.isActive(at: 60.1, buttonsDown: false))
+  #expect(!input.isActive(at: 61, buttonsDown: false))
+}
+
+@MainActor @Test func aPressedScrollerIsThePersonsWhileTheButtonIsDown() {
+  let input = TranscriptPersonInput()
+  input.holdScroller(at: 10)
+  #expect(input.isActive(at: 30, buttonsDown: true))
+  // Released: the offset the drag moved is still reported for a moment.
+  #expect(input.isActive(at: 30.1, buttonsDown: false))
+  #expect(!input.isActive(at: 31, buttonsDown: false))
+}
+
+#if os(macOS)
+  @MainActor @Test func pageKeysScrollAndArrowsOnlyWhenNoTextFieldTakesThem() {
+    for key: UInt16 in [116, 121, 115, 119] {
+      #expect(TranscriptPersonInput.keyScrolls(key, editingText: true))
+    }
+    for key: UInt16 in [125, 126] {
+      #expect(!TranscriptPersonInput.keyScrolls(key, editingText: true))
+      #expect(TranscriptPersonInput.keyScrolls(key, editingText: false))
+    }
+    // A letter or Return types; it moves nothing.
+    #expect(!TranscriptPersonInput.keyScrolls(0, editingText: false))
+    #expect(!TranscriptPersonInput.keyScrolls(36, editingText: false))
+  }
+#endif
