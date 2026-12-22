@@ -9,6 +9,47 @@ use serde_json::Value;
 
 const VECTORS: &str = include_str!("../../../../../../contracts/vectors/layout-overlap.json");
 
+/// How far apart, down, the middles of two glyphs of one line can be.
+const LINE_SPREAD: f32 = 5.0;
+
+/// What the frame reads, one string for each line from the top: the glyphs in sight that are at
+/// one height, left to right. A space paints nothing, so there is none. The marks of a frame are
+/// not in reading order: the renderer draws the glyphs of one kind together.
+fn lines_read(frame: &Frame) -> Vec<String> {
+    let middle = |index: usize| {
+        let rect = &frame.marks[index].rect;
+        rect.y + rect.h / 2.0
+    };
+    let in_sight = |index: usize| {
+        let mark = &frame.marks[index];
+        mark.rect.intersect(&mark.mask).is_some_and(|seen| {
+            !frame
+                .covers
+                .iter()
+                .any(|cover| cover.order > mark.order && cover.rect.contains(&seen))
+        })
+    };
+    let mut seen: Vec<usize> = (0..frame.marks.len())
+        .filter(|index| frame.glyphs[*index].is_some() && in_sight(*index))
+        .collect();
+    seen.sort_by(|a, b| middle(*a).total_cmp(&middle(*b)));
+    let mut lines = Vec::new();
+    while let Some(&first) = seen.first() {
+        let count = seen
+            .iter()
+            .take_while(|index| middle(**index) - middle(first) < LINE_SPREAD)
+            .count();
+        let mut line: Vec<usize> = seen.drain(..count).collect();
+        line.sort_by(|a, b| frame.marks[*a].rect.x.total_cmp(&frame.marks[*b].rect.x));
+        lines.push(
+            line.iter()
+                .filter_map(|index| frame.glyphs[*index])
+                .collect(),
+        );
+    }
+    lines
+}
+
 /// The text a mark belongs to, for a finding to say where it is: the marks on its line that run
 /// into it, left to right.
 fn line_of(frame: &Frame, index: usize) -> String {
@@ -110,6 +151,20 @@ fn audit(size: (f32, f32)) -> Vec<String> {
                         frame.panes.len(),
                         scene.bodies
                     ));
+                }
+                // The smallest window scrolls a long menu, as it does its panes.
+                if size.0 >= 1000.0 {
+                    let lines = lines_read(&frame);
+                    report.extend(
+                        scene
+                            .shows
+                            .iter()
+                            .filter(|text| {
+                                let inked: String = text.split_whitespace().collect();
+                                !lines.iter().any(|line| line.contains(&inked))
+                            })
+                            .map(|text| format!("{}: {text:?} is not painted", scene.name)),
+                    );
                 }
                 report.extend(
                     collisions(&frame, &window, &rules)

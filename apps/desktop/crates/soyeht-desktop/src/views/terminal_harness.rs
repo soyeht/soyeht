@@ -5,7 +5,7 @@
 
 use super::{
     menus,
-    ui::{logo, row},
+    ui::{column, logo, row},
 };
 use crate::{
     assets,
@@ -50,18 +50,26 @@ pub(super) fn menu_rows(
 }
 
 /// One harness of the open list, its logo in the menu's icon column. One that stopped being
-/// ready takes no press.
+/// ready takes no press, and says why under its name.
 fn harness_row(
     choice: Choice,
     palette: &'static Palette,
     cx: &mut Context<Workbench>,
 ) -> AnyElement {
-    let Choice { id, title, ready } = choice;
+    let Choice { id, title, blocker } = choice;
     let mark = assets::logo_path(&id)
         .map(|path| logo(path, menu::ICON_SIZE, palette.ink).into_any_element());
-    let entry = menus::marked_item(palette, &format!("terminal-{id}"), mark, (title, ready));
-    if !ready {
-        return entry.into_any_element();
+    let entry = menus::marked_item(
+        palette,
+        &format!("terminal-{id}"),
+        mark,
+        (title, blocker.is_none()),
+    );
+    if let Some(blocker) = blocker {
+        return column()
+            .child(entry)
+            .child(menus::note(palette, blocker.explanation()))
+            .into_any_element();
     }
     menus::on_pick(entry, cx, move |this, cx| {
         this.open_terminal_running(id.clone(), cx);

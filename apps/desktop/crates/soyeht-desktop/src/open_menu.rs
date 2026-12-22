@@ -3,6 +3,7 @@
 //! harnesses" entry and the "+" menu's terminal harnesses start collapsed) are plain state, so
 //! they are unit tests and not window behaviour.
 
+use soyeht_client::new_terminal::Listed;
 use std::time::{Duration, Instant};
 
 /// A popup menu: the control that opens it and what it belongs to.
@@ -58,7 +59,7 @@ struct Expanded {
     more_harnesses: bool,
     /// The harnesses a new terminal can run, in the "+" menu, as listed when the person opened
     /// the list; `None` while it is folded, when a terminal is a plain shell.
-    terminal_harnesses: Option<Vec<String>>,
+    terminal_harnesses: Option<Vec<Listed>>,
 }
 
 #[derive(Debug, Default)]
@@ -86,7 +87,7 @@ impl OpenMenu {
 
     /// What the open menu listed for a new terminal when the person opened that list; `None`
     /// while it is folded.
-    pub fn terminal_harnesses(&self) -> Option<&[String]> {
+    pub fn terminal_harnesses(&self) -> Option<&[Listed]> {
         self.open.as_ref()?;
         self.expanded.terminal_harnesses.as_deref()
     }
@@ -142,7 +143,7 @@ impl OpenMenu {
     }
 
     /// Lists the harnesses a new terminal can run, `listed` now, or folds the list.
-    pub fn toggle_terminal_harnesses(&mut self, listed: Vec<String>) {
+    pub fn toggle_terminal_harnesses(&mut self, listed: Vec<Listed>) {
         if self.open.is_some() {
             let folded = self.expanded.terminal_harnesses.is_none();
             self.expanded.terminal_harnesses = folded.then_some(listed);
@@ -232,7 +233,10 @@ mod tests {
     fn a_terminal_is_a_plain_shell_until_its_harnesses_are_listed_and_again_once_closed() {
         let now = Instant::now();
         let mut menus = OpenMenu::default();
-        let listed = vec!["registry.some".to_owned()];
+        let listed = vec![Listed {
+            id: "registry.some".to_owned(),
+            name: "Some".to_owned(),
+        }];
         menus.toggle_terminal_harnesses(listed.clone());
         assert_eq!(
             menus.terminal_harnesses(),

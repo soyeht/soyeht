@@ -4,7 +4,8 @@ use super::{Render, capture::Frame};
 use crate::{fixture, open_menu::Menu, theme::ThemeName, workbench::Workbench};
 use gpui::Context;
 use serde_json::{Value, json};
-use soyeht_client::login_start::Registration;
+use soyeht_client::{Event, login_start::Registration};
+use soyeht_protocol::EventName;
 use std::path::{Path, PathBuf};
 
 /// The sizes of a window people use, and the smallest the window can be.
@@ -54,6 +55,8 @@ pub(super) struct Scene {
     /// How many panes the audit must find laid out in their slots, to know the check of a pane's
     /// body ran (0 for a scene that does not claim it).
     pub bodies: usize,
+    /// Text the frame must paint, to know the scene drew the state it is named after.
+    pub shows: &'static [&'static str],
 }
 
 impl Scene {
@@ -67,6 +70,7 @@ impl Scene {
             undecided_trust: false,
             prepare: None,
             bodies: 0,
+            shows: &[],
         }
     }
 
@@ -87,6 +91,11 @@ impl Scene {
 
     fn with_bodies(mut self, count: usize) -> Scene {
         self.bodies = count;
+        self
+    }
+
+    fn showing(mut self, shows: &'static [&'static str]) -> Scene {
+        self.shows = shows;
         self
     }
 
@@ -134,6 +143,8 @@ fn software_note() -> String {
     };
     crate::graphics::software_note(Some(&specs)).unwrap_or_default()
 }
+
+const LONG_HARNESS_NAME: &str = "A harness whose name is far longer than a menu or a header holds";
 
 /// The views of the audit.
 pub(super) fn all() -> Vec<Scene> {
@@ -205,6 +216,55 @@ pub(super) fn all() -> Vec<Scene> {
             wb.toggle_menu(Menu::NewPane, cx);
             wb.toggle_terminal_harnesses(cx);
         }),
+    );
+    scenes.push(
+        Scene::new(
+            "a new terminal's harnesses, no longer ready",
+            false,
+            "ws-ci",
+        )
+        .prepared(|wb, _, cx| {
+            wb.toggle_menu(Menu::NewPane, cx);
+            wb.toggle_terminal_harnesses(cx);
+            // With the list open, one harness leaves the engine's list and one cannot start.
+            let mut harnesses = wb.state.harnesses().to_vec();
+            harnesses.retain(|harness| harness.id != "registry.codex-acp");
+            for harness in &mut harnesses {
+                harness.available &= harness.id != "registry.cursor-acp";
+            }
+            wb.state.apply(Event::Harnesses(harnesses));
+        })
+        .showing(&[
+            "Codex (not ready)",
+            "Cursor (not ready)",
+            // The sentence wraps in the menu: its first words.
+            "This harness is not ready",
+        ]),
+    );
+    scenes.push(
+        Scene::new("a long harness name", false, "ws-cinema")
+            .prepared(|wb, _, cx| {
+                let mut harnesses = wb.state.harnesses().to_vec();
+                for harness in &mut harnesses {
+                    if harness.id == "registry.claude-acp" {
+                        harness.name = LONG_HARNESS_NAME.into();
+                    }
+                }
+                wb.state.apply(Event::Harnesses(harnesses));
+                // The same name in the header of the terminal that runs it.
+                if let Some(mut pane) = wb.state.pane("t1").cloned()
+                    && let Some(running) = &mut pane.terminal_harness
+                {
+                    running.name = LONG_HARNESS_NAME.into();
+                    wb.state.apply(Event::Notification {
+                        name: EventName::PaneUpdated,
+                        params: json!({"eventId": "9", "at": "now", "pane": pane}),
+                    });
+                }
+                wb.toggle_menu(Menu::NewPane, cx);
+                wb.toggle_terminal_harnesses(cx);
+            })
+            .showing(&["A harness whose"]),
     );
     scenes.push(Scene::new("trust this folder", false, "ws-ci").untrusted());
     scenes.push(

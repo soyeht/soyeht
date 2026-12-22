@@ -39,7 +39,7 @@ impl Rect {
         })
     }
 
-    fn contains(&self, other: &Rect) -> bool {
+    pub fn contains(&self, other: &Rect) -> bool {
         self.x <= other.x + EDGE
             && self.y <= other.y + EDGE
             && self.right() + EDGE >= other.right()

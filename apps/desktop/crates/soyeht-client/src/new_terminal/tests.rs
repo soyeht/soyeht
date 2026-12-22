@@ -63,35 +63,56 @@ fn a_terminal_is_not_created_while_the_vector_says_something_blocks_it() {
     }
 }
 
-#[test]
-fn a_harness_that_stops_being_ready_stays_listed_and_creates_nothing() {
-    let vector = testing::vector("new-pane-terminal");
-    let case = json!({"harnesses":["ready","found"]});
-    let mut state = state_of(&vector, &case);
-    let listed: Vec<String> = choices(state.harnesses(), &[])
+/// The title of each row and the sentence under it.
+fn rows(state: &State, listed: &[Listed]) -> Vec<(String, Option<&'static str>)> {
+    choices(state.harnesses(), listed)
         .into_iter()
-        .map(|choice| choice.id)
-        .collect();
-    assert_eq!(listed, ["registry.alpha", "registry.zeta"]);
+        .map(|choice| (choice.title, choice.blocker.map(Blocker::explanation)))
+        .collect()
+}
 
-    let mut harnesses = testing::case_harnesses(&vector, &case);
+#[test]
+fn a_listed_harness_that_stops_being_offered_keeps_its_row_and_creates_nothing() {
+    let vector = testing::vector("new-pane-terminal");
+    let both = json!({"harnesses":["found","ready"]});
+    let mut state = state_of(&vector, &both);
+    let opened = listed(state.harnesses());
+
+    // One leaves the engine's list and the other can no longer start.
+    let mut harnesses = testing::case_harnesses(&vector, &json!({"harnesses":["ready"]}));
     harnesses[0].available = false;
     state.apply(crate::Event::Harnesses(harnesses));
-    let rows: Vec<(String, bool)> = choices(state.harnesses(), &listed)
-        .into_iter()
-        .map(|choice| (choice.title, choice.ready))
-        .collect();
+    let why = Some(Blocker::TerminalHarnessUnavailable.explanation());
     assert_eq!(
-        rows,
+        rows(&state, &opened),
         [
-            ("alpha".to_owned(), true),
-            ("Zeta (not ready)".to_owned(), false)
+            ("alpha (not ready)".to_owned(), why),
+            ("Zeta (not ready)".to_owned(), why)
         ]
     );
+    for gone in ["registry.alpha", "registry.zeta"] {
+        assert_eq!(
+            state.open_harness_terminal_request("w".into(), gone.into(), 1),
+            None
+        );
+    }
+}
+
+#[test]
+fn a_harness_offered_after_the_list_opened_comes_after_the_listed_ones() {
+    let vector = testing::vector("new-pane-terminal");
+    let mut state = state_of(&vector, &json!({"harnesses":["ready"]}));
+    let opened = listed(state.harnesses());
+    state.apply(crate::Event::Harnesses(testing::case_harnesses(
+        &vector,
+        &json!({"harnesses":["ready","found"]}),
+    )));
     assert_eq!(
-        state.open_harness_terminal_request("w".into(), "registry.zeta".into(), 1),
-        None
+        rows(&state, &opened),
+        [("Zeta".to_owned(), None), ("alpha".to_owned(), None)]
     );
+    // A folded list has the pickers' order.
+    assert_eq!(rows(&state, &[])[0].0, "alpha");
 }
 
 #[test]

@@ -3,7 +3,10 @@
 //! stops being offered, is the rule of `contracts/vectors/new-pane-terminal.json`, which every
 //! client that offers them follows.
 
-use crate::harness_picker::{self, Group};
+use crate::{
+    harness_picker::{self, Group},
+    new_agent,
+};
 use soyeht_protocol::HarnessInfo;
 
 /// Why a terminal is not created.
@@ -13,13 +16,43 @@ pub enum Blocker {
     TerminalHarnessUnavailable,
 }
 
+impl Blocker {
+    /// What to tell the person.
+    pub fn explanation(self) -> &'static str {
+        match self {
+            Self::NoFolder => new_agent::Blocker::NoFolder.explanation(),
+            Self::TerminalHarnessUnavailable => {
+                "This harness is not ready. Choose another or a plain shell."
+            }
+        }
+    }
+}
+
+/// A harness as a list showed it when the person opened it, which names its row if the engine
+/// stops listing it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+    pub id: String,
+    pub name: String,
+}
+
 /// One harness of the list a new terminal is picked from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Choice {
     pub id: String,
     pub title: String,
-    /// Whether picking it starts a terminal.
-    pub ready: bool,
+    /// Why picking it starts nothing; `None` when it starts a terminal.
+    pub blocker: Option<Blocker>,
+}
+
+impl Choice {
+    fn ready(harness: &HarnessInfo) -> Self {
+        Self {
+            id: harness.id.clone(),
+            title: harness.name.clone(),
+            blocker: None,
+        }
+    }
 }
 
 /// The harnesses a new terminal can run, in the order the pickers list them: the ready ones that
@@ -44,26 +77,38 @@ pub fn blocker(harnesses: &[HarnessInfo], directory: &str, chosen: &str) -> Opti
     (!offered).then_some(Blocker::TerminalHarnessUnavailable)
 }
 
-/// The rows of an open list: what is offered now, then each harness of `listed` (what the list
-/// showed when it was opened) that no longer is, which stays and says it is not ready.
-pub fn choices(harnesses: &[HarnessInfo], listed: &[String]) -> Vec<Choice> {
-    let ready = offered(harnesses);
-    let gone = harnesses.iter().filter(|harness| {
-        listed.contains(&harness.id) && !ready.iter().any(|other| other.id == harness.id)
-    });
-    ready
-        .iter()
-        .map(|harness| Choice {
+/// What a list that is opened now shows.
+pub fn listed(harnesses: &[HarnessInfo]) -> Vec<Listed> {
+    offered(harnesses)
+        .into_iter()
+        .map(|harness| Listed {
             id: harness.id.clone(),
-            title: harness.name.clone(),
-            ready: true,
+            name: harness.name.clone(),
         })
-        .chain(gone.map(|harness| Choice {
-            id: harness.id.clone(),
-            title: format!("{} (not ready)", harness.name),
-            ready: false,
-        }))
         .collect()
+}
+
+/// The rows of a list: each harness of `listed` (what it showed when it was opened) in its place,
+/// which says it is not ready once it is no longer offered, whether or not the engine still lists
+/// it; then what has been offered since. A folded list has no `listed`.
+pub fn choices(harnesses: &[HarnessInfo], listed: &[Listed]) -> Vec<Choice> {
+    let offered = offered(harnesses);
+    let before =
+        listed.iter().map(
+            |entry| match offered.iter().find(|harness| harness.id == entry.id) {
+                Some(harness) => Choice::ready(harness),
+                None => Choice {
+                    id: entry.id.clone(),
+                    title: format!("{} (not ready)", entry.name),
+                    blocker: Some(Blocker::TerminalHarnessUnavailable),
+                },
+            },
+        );
+    let since = offered
+        .iter()
+        .filter(|harness| !listed.iter().any(|entry| entry.id == harness.id))
+        .map(|harness| Choice::ready(harness));
+    before.chain(since).collect()
 }
 
 #[cfg(test)]
