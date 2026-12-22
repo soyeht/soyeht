@@ -49,8 +49,9 @@ and the only way for one the person started by hand.
 **Measured** on Linux with the real programs in a real Soyeht pane (Claude Code 2.1.354, Codex 0.179.0,
 OpenCode 2.2.5): 233 sequences in 12 runs, all of them read whole by the engine, usually within 0.2 s of
 what they tell. Codex and OpenCode report always. Claude Code reports only when the terminal answers its
-question first; ADR 0211 says who answers, when, and what happens when nobody does. **Not measured:** any
-harness on macOS or Windows, Cursor Agent and Antigravity.
+question first; ADR 0211 says who answers, when, and what happens when nobody does. Codex ran with
+`--no-daemon`. **Not measured:** plain `codex`, which shares a background program between panes; any
+harness on macOS or Windows; Cursor Agent and Antigravity.
 
 **A report is a hint, never permission.** Any program in the pane, a file shown with `cat` or a remote
 machine can print one. It may change what the pane shows, and it may hold a message back. It never
@@ -67,7 +68,8 @@ words of the conversation, so they are not shown, stored, sent or logged.
 **Whose report it is.** The table that knows the harnesses holds the `app` name each one reports
 (`claude-code`, `codex`, `opencode`). A report counts only when that harness is the foreground program of the
 terminal. The engine then ties the report to that process, by its pid. A report whose `app` names
-another program, or none, is dropped. (`clear` carries no `app` and applies to what is held.)
+another program is dropped, and so is a root report with none; one with an `id` and no `app` takes the
+root's, as the protocol says. (`clear` carries no `app` and applies to what is held.)
 
 **Records.** A report with no `id` is the program's own (the root). One with an `id` is about a part of it:
 a session, a screen of its start. A new report replaces the one of the same `id`, `clear` removes it and

@@ -79,9 +79,9 @@ Both places were measured, with a stand-in that asks and times the answer, and w
 
 The binding of point 3 decides it. The supervisor cannot tell a harness from any other program without the
 table, and the table changes with harness releases, while a running supervisor outlives engine updates. The
-measured engine is 50 to 1000 times inside the limit. The engine's time above did not include the
-foreground read and the guard, which are two more local round trips; the change that builds this measures
-the whole.
+slowest answer of the engine, 9.7 ms, is far inside the 1.5 s that was accepted. That time did not include
+the foreground read and the guard, which are two more local round trips; the change that builds this
+measures the whole.
 
 What it costs: a Claude Code started while no engine runs, or while one restarts, is silent for that run.
 With no engine there is also nobody to show a state or deliver a message.

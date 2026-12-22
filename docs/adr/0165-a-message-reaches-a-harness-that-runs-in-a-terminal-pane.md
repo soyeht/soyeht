@@ -2,7 +2,9 @@
 
 - Status: accepted (the owner's decisions of 2026-11-14, see "Scope"; receiving and sending land
   before 0.1.0). Slices 0 to 2 are built. Amended on 2026-12-22: what is left is built from contract
-  29, not from the delivery design below; read "What replaced slices 3 and 4" first
+  29, not from the delivery design below; read "What replaced slices 3 and 4" first. **Superseded on the
+  same day by the owner: the one consent to connect the harnesses** (decision 5, section 4, slice 7); read
+  "Nothing is written into the person's files"
 - Date: 2026-11-14
 - Builds on ADR 0148 and contract 17 (agents message and delegate to agents), contract 04 R17 (the
   attributed queued prompt and the full-access refusal between agent panes, #169), contract 08
@@ -43,8 +45,9 @@ them.
   refuses a message because of it. What the owner does care about is not corrupting what the person is
   typing.
 - **Windows works at launch**, with the same pieces as the other systems.
-- Soyeht **connects the harnesses** with one consent screen, as the Pencil design app does, instead of
-  per-launch flags: shown at install or the first time Soyeht offers it, and then it just runs.
+- (Superseded on 2026-12-22.) Soyeht **connects the harnesses** with one consent screen, as the Pencil
+  design app does, instead of per-launch flags: shown at install or the first time Soyeht offers it, and
+  then it just runs.
 - **Build the plumbing, not the behaviour.** Agents are intelligent: anything an agent does correctly
   when told in plain words ("send it and don't reply", "do three rounds together", "Claude plans,
   Codex reviews at most twice", who plays which role) is **not** code here. There are no role or
@@ -52,7 +55,7 @@ them.
   limit is the one the engine already has: 6 messages a minute per sender and recipient.
 - A rare visible duplicate (a retry marked `repeat`) is accepted in exchange for never losing a
   message.
-- The person consents **once** to connecting the harnesses (at install, or the first time Soyeht offers
+- (Superseded on 2026-12-22.) The person consents **once** to connecting the harnesses (at install, or the first time Soyeht offers
   it), including approving the Soyeht MCP server inside a harness that asks (Cursor), and after that it
   just runs: no per-launch prompt.
 - Native channels other than Claude's hooks come after launch.
@@ -256,8 +259,9 @@ Read from the code, the tests and the history of that branch (200 commits in two
 4. **Messaging is autonomous and unrestricted by design**: no person approves a message, any messageable
    pane of any workspace can be named, and the only limit is the 6 a minute per sender and recipient that
    the engine already enforces.
-5. **Soyeht connects the harnesses** it finds installed, on the person's one consent, writing each
-   one's user-level MCP configuration; reversible.
+5. (Superseded on 2026-12-22, see "Nothing is written into the person's files".) **Soyeht connects the
+   harnesses** it finds installed, on the person's one consent, writing each one's user-level MCP
+   configuration; reversible.
 6. **Additive protocol** (ADR 0161).
 
 ### 1. The sender
@@ -599,6 +603,9 @@ harness's own transcript.
 
 ### 4. Connecting the harnesses
 
+**Superseded on 2026-12-22 and not built**: see "Nothing is written into the person's files". Kept as the
+record of what was decided first.
+
 Like the Pencil design app: **once, at install or the first time Soyeht offers it, Soyeht looks for the
 harnesses that are installed and shows one consent screen.** It lists each harness found (name, version, where it was
 found), the **exact file each connection writes** with a "Show change" view of the entry, and one
@@ -800,7 +807,7 @@ Sizes are an agent's working days: S 1, M 2 to 3, L 4 to 6. The first two are sm
 | 4 | **Calibration**: the collection scenarios on four real harnesses on three systems, the 1000-screen vectors, the paste-size runs, the thresholds, the other three profiles, held to the bar | L | 3, the recorder |
 | 5 | **The inbox and delivery**: the store table, the states, the claim and lease, evidence-based retry, confirmation by screen, the watchdog and the notes to the sender, the waiting count on `soyeht-mcp` results, pull and ack, status, the event and the snapshot fields, the limits, generated outputs, contracts 04, 08, 17 and 19 | L | 1, 2, 3 |
 | 6 | **Claude's hooks**: the native channel, the exact-byte receiving check, `stop_hook_active`, the 1.5 s ceiling and the launcher that survives a moved binary | M | 5 |
-| 7 | **Connect** (one consent, then it runs): detection and the writing and removal of each of the four harnesses' entries on three systems, the recorded entries, the two methods, `soyeht harness connect`, `soyeht uninstall` disconnecting | L | 1 |
+| 7 | (Superseded on 2026-12-22, not built.) **Connect** (one consent, then it runs): detection and the writing and removal of each of the four harnesses' entries on three systems, the recorded entries, the two methods, `soyeht harness connect`, `soyeht uninstall` disconnecting | L | 1 |
 | 8 | **The apps**: the consent screen (first run and Preferences), the message strip with Deliver now and Dismiss, on the Mac and the desktop; the state and the strip on the iPhone, iPad and Android | L | 5, 7 |
 | 9 | **End to end**: `e2e_real_terminal_messaging.py` for the four harnesses, the cross pairs, the owner's plan-review-implement workflow on three systems, the Windows and Linux VM runs, `docs/platforms.md` | L | 4, 5, 6, 7 |
 
@@ -832,7 +839,7 @@ sending and the retry and confirmation rules are not cut.
 |---|---|---|
 | 0, the spike | done: `docs/research/terminal-messaging-spike.md`. Cursor Agent's interface, Codex and OpenCode on Windows, and Linux were not measured, and non-ASCII input on Windows is open | pull request 254 |
 | 0b, the short header and the text reduction | done | pull request 255 |
-| 1, sender and names | done: the binding, `soyeht-mcp` in a terminal pane, `soyeht message`, names across workspaces. A harness Soyeht starts still gets no MCP entry of its own; that is contract 29, R9 and section 6 | pull request 259 |
+| 1, sender and names | done: the binding, `soyeht-mcp` in a terminal pane, `soyeht message`, names across workspaces. A harness Soyeht starts still gets no MCP entry of its own; that is contract 29, R9 | pull request 259 |
 | 2, foreground and listing | done | pull request 264 |
 
 ## What replaced slices 3 and 4
@@ -853,7 +860,8 @@ on three systems) are not built. In their place:
   prompt exists for the release, a look at the screen made for that attempt;
 - the screen is a second witness, not the only one: a shape of the empty prompt per harness, held by
   captured screens that must not match. It also gets a harness with hooks going again after nothing
-  told it is back at its prompt, and with the harness's record it serves one with no hooks;
+  told it is back at its prompt, and with the harness's record it serves one with no hooks. With the
+  harness's own status reports it serves one the person started by hand (contract 29, section 6);
 - there is no echo check: the spike shows that a harness collapses a paste above about 800 bytes on
   screen, so the echo proves nothing. Confirmation is the harness's prompt hook or its record;
 - the engine keeps what this ADR says of the bytes: never unframed, built by the engine, and every
@@ -862,16 +870,12 @@ on three systems) are not built. In their place:
 Contract 29 (the contract this ADR's "Protocol changes" calls 19) holds the result of the later
 slices too. Kept: the message is stored first, one queue per recipient, at least once with `repeat`,
 honest states, a status call, the note to the sender at 60 seconds, the strip with its person's
-actions. Section 4, "Connecting the harnesses", and "Claude's native channel" stand, with the
-mechanism of contract 29, sections 6 and 7:
+actions. "Claude's native channel" stands for a harness Soyeht started, with the mechanism of contract 29,
+section 7:
 
 - the engine's answer to the turn-end call the hook already makes carries the message, so there is
   no separate pull, acknowledgement or lease; nothing is handed when a prompt is sent; a continued
   turn is given the next message too, and only the harness's own cap ends a chain;
-- Claude Code and Codex connect at launch; the other harnesses once a probe or a signed-in run has
-  shown their files;
-- the person's file is changed by splicing text into it and never serialised again, and uninstall
-  removes by record and by signature;
 - the hook's deadline inside a pane is 5 seconds.
 
 Changed besides: a body is at most one terminal input; one sender holds at most 10 of a recipient's
@@ -880,6 +884,31 @@ in a shell pane only; the watchdog is replaced by the needs-you count; there is 
 tool results. Two statements above no longer hold: a name in a header carries no workspace
 (`name@workspace` was never built), and a message is not kept across a harness change or a restart
 of the pane (it is closed). Contract 29, section 17, lists the choices the owner has to confirm.
+
+## Nothing is written into the person's files (2026-12-22)
+
+On 2026-11-14 the owner decided that Soyeht connects the harnesses once, on one consent, by writing hook
+entries and a tool server into each harness's user-level configuration (decision 5, section 4 and slice 7).
+**On 2026-12-22 he withdrew that.** He looked at how competing products reach a harness and prefers that
+nothing is written into the person's files; he called a way that works for each launch "more user friendly".
+What changes:
+
+- **The connection is not built**: no consent screen, no switch per harness, no `soyeht harness` command, no
+  record of written entries, no repair and no removal at uninstall. Contract 29's rules C1 to C13 are retired.
+- **The per-launch way stays as it is** and is the one with everything: a pane opened from the new-pane form
+  gets its hooks and its tool server for that launch only (contract 29, R9).
+- **A harness started by hand tells its state by itself.** Three of the harness programs write a status report
+  into their terminal with no hook and no setting: measured on 2026-12-22 on Linux, in real Soyeht panes, in 233
+  reports of 12 runs. One of them needs the terminal to answer a question first (ADR 0211). With that report,
+  the look at the screen and the guarded write of ADR 0205, such a harness can receive a message.
+- **What it costs.** Without hooks and a session, a harness started by hand has no conversation view on the phone,
+  no answer buttons, no confirmed delivery and no hand-over at a turn's end. It has no message tools, so it can
+  only send by command, and that was not seen to work yet. Contract 29, section 6, says each.
+- A command of the harness's name on the pane's `PATH` could add those without a file. It was measured and has
+  limits. Whether it is built is an open decision of the owner (contract 29, section 18).
+
+Statements above that rest on the connection no longer hold: that Claude's hooks and the server entry come from
+the connect step, that a harness installed later is offered once, and that `soyeht uninstall` disconnects.
 
 ## Alternatives considered
 
@@ -895,9 +924,9 @@ of the pane (it is closed). Contract 29, section 17, lists the choices the owner
 - **Classify each connection by the process behind it, and refuse the person's powers to panes.** The
   owner declined it for launch (Scope); the command-line path is a documented limitation.
 - **A shim of `claude` on the pane's `PATH`.** It changes what the person runs and breaks for an alias
-  or an absolute path.
-- **Per-launch flags for every harness.** The connection screen replaces them; they remain only as a
-  spike-chosen fallback for a harness whose MCP server does not see the pane's environment.
+  or an absolute path. (Open again since 2026-12-22, for after launch: contract 29, section 18.)
+- **Per-launch flags for every harness.** The connection screen was to replace them. Since 2026-12-22 they are the
+  way for a harness Soyeht starts, and there is no connection screen.
 - **A wrapper that hosts every harness behind a pty of its own.** It would make the harness a child of
   Soyeht's program and replace four TUIs' behaviour with ours.
 
@@ -925,9 +954,9 @@ chose a stricter one. In auto mode the classifier still judges what a message as
 entry keeps `$defaults` first, a person or a policy that replaced the built-in environment entries gets
 them back in Soyeht sessions.
 
-A Claude Code typed in a terminal pane gets the same entry when the Soyeht server is configured for it,
-which the connect step (section 4) will do; nothing configures it yet, so a terminal session gets no
-entry.
+A Claude Code that Soyeht starts in a terminal pane gets the same entry in its per-launch settings, with the
+Soyeht server (contract 29, R9; not built on this date). One the person starts by hand gets neither, so in auto
+mode the classifier judges its reply with no such context.
 
 The check that this works with the real Claude Code is pending: the real-harness acceptance, step
 `opencode_messages_claude`, has not been run with this change.
@@ -946,4 +975,3 @@ The check that this works with the real Claude Code is pending: the real-harness
   prompts, if it has them on, are the protection, as for any prompt.
 - Agents talking to each other without a person is the point; the 6 a minute and the agents' own
   instructions are the only brakes, by the owner's decision.
-- Consent to connect is not a security boundary (section 4).
