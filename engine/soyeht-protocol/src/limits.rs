@@ -241,6 +241,8 @@ pub const RENDERED_VIEW_SUMMARY_CHARS: usize = 200;
 pub const PANE_MAX_CELLS: usize = 1000;
 /// The most characters of a device's name that `sizedBy` of a pane carries.
 pub const PANE_SIZED_BY_NAME_CHARS: usize = 64;
+/// How long the engine keeps a language server that nothing needs (no editor of its language open, no work unfinished) before it stops it, in milliseconds. Three minutes: enough to look at another file and come back without the server indexing the project again, short enough that an abandoned one gives its memory back.
+pub const LSP_IDLE_GRACE_MS: usize = 180000;
 pub const FRAME_KIND_JSON: u8 = 1;
 pub const FRAME_KIND_TERMINAL: u8 = 2;
 pub const FRAME_KIND_ATTACHMENT: u8 = 3;

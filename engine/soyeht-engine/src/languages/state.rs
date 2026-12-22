@@ -54,6 +54,10 @@ pub struct Server {
     /// The writes made so far, which orders `pending_writes` by creation (see `next_write_key`).
     #[serde(default)]
     pub writes_made: u64,
+    /// When the running server was first found with nothing that needs it, by the engine's
+    /// clock. Not stored: after a restart of the engine nothing is warm.
+    #[serde(skip)]
+    pub idle_since_ms: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -124,6 +128,7 @@ impl Server {
             completed: BTreeMap::new(),
             completed_order: VecDeque::new(),
             writes_made: 0,
+            idle_since_ms: None,
         })
     }
 
@@ -155,6 +160,7 @@ impl Server {
         self.instance_key = Uuid::new_v4().to_string();
         self.instance_id = None;
         self.supervisor_id = None;
+        self.idle_since_ms = None;
         self.next_seq = 0;
         self.state = LspState::Restarting;
         self.detail = Some(detail.into());
@@ -166,6 +172,30 @@ impl Server {
             self.detail = Some(reason.into());
         }
         Ok(())
+    }
+
+    /// Whether something waits on the process: a write the supervisor has not confirmed, or a
+    /// request not answered yet. An answered request stays in `requests` as a cache.
+    pub fn has_pending_work(&self) -> bool {
+        !self.pending_writes.is_empty()
+            || self
+                .requests
+                .keys()
+                .any(|context| !self.completed.contains_key(context))
+    }
+
+    /// Drops the requests with no answer yet that `unwanted` picks, and returns their contexts,
+    /// for their waiters to be told.
+    pub fn drop_unanswered(&mut self, unwanted: impl Fn(&Query) -> bool) -> Vec<String> {
+        let dropped: Vec<_> = self
+            .requests
+            .iter()
+            .filter(|(context, query)| !self.completed.contains_key(*context) && unwanted(query))
+            .map(|(context, _)| context.clone())
+            .collect();
+        self.requests
+            .retain(|context, _| !dropped.contains(context));
+        dropped
     }
 
     pub fn status(&self) -> LspServerStatus {
