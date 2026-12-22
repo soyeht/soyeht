@@ -174,6 +174,11 @@ struct MoveOpenMovesTests {
     let told = try #require(MoveSheetEntry.banner(for: "p", in: client))
     #expect(!told.canFinish, "no computer is reachable: the move is told and not offered")
     #expect(MoveSheetEntry.reopening(banner.move, doing: .finish, in: client) == nil)
+    // An arrival names this computer, also in an app that does not know its computers yet.
+    try client.openMoves.load(snapshot([info("m2", .target, .arrived)]))
+    #expect(
+      MoveSheetEntry.banner(for: "p", in: client)?.move.text
+        == "A move to this computer didn't finish.")
   }
 
   /// A pane whose session moved: the move it holds, and the time the pane carries for it.

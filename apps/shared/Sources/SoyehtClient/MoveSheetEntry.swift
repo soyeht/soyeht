@@ -42,8 +42,14 @@ public enum MoveSheetEntry {
   public static func banner(for paneId: String?, in client: EngineClient) -> MoveBanner? {
     guard let paneId, client.connected else { return nil }
     return client.openMoves.banner(
-      of: paneId, reaching: engineIds(in: client),
-      here: client.moveRoute?()?.source.peer.name ?? "")
+      of: paneId, reaching: engineIds(in: client), here: thisComputer(in: client))
+  }
+
+  /// What the words of a move call this computer: the name its route gives it, once the app knows
+  /// the computers of the person.
+  @MainActor
+  private static func thisComputer(in client: EngineClient) -> String {
+    client.moveRoute?()?.source.peer.name ?? "this computer"
   }
 
   @MainActor
