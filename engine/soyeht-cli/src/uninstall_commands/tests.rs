@@ -125,6 +125,18 @@ impl Drop for Rig {
     }
 }
 
+#[cfg(unix)]
+impl Rig {
+    /// An engine that keeps answering on the rig's socket while the listener lives.
+    pub(super) fn engine_answers(&self) -> std::os::unix::net::UnixListener {
+        let socket = self
+            .layout
+            .data
+            .join(soyeht_protocol::profile::ENGINE_SOCKET);
+        std::os::unix::net::UnixListener::bind(socket).unwrap()
+    }
+}
+
 fn no_question(_: &Layout) -> Result<String> {
     Err(invalid("asked a question"))
 }
@@ -382,12 +394,7 @@ fn a_refused_deletion_leaves_the_services_registered_and_asks_nothing() {
 #[test]
 fn programs_that_do_not_stop_keep_the_data_and_the_message_says_what_happened() {
     let rig = Rig::new("running");
-    let _engine = std::os::unix::net::UnixListener::bind(
-        rig.layout
-            .data
-            .join(soyeht_protocol::profile::ENGINE_SOCKET),
-    )
-    .unwrap();
+    let _engine = rig.engine_answers();
     let commands = Yes::default();
     let error = rig.refusal(&commands, &DELETE_YES);
     assert!(error.contains("services are unregistered"), "{error}");

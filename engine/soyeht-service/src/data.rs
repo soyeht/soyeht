@@ -84,18 +84,18 @@ pub fn project_folders(data: &Path) -> Result<Option<ProjectFolders>> {
 /// the exact one first. A Mac's and a Windows folder may be spelled `Projects` on disk and still
 /// be the one that answers to `projects`, so the case of ASCII letters does not count.
 fn projects_entries(data: &Path) -> io::Result<Vec<OsString>> {
-    let entries = match fs::read_dir(data) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+    let wanted = |name: &io::Result<OsString>| {
+        name.as_ref()
+            .map_or(true, |name| name.eq_ignore_ascii_case(PROJECTS_DIRECTORY))
+    };
+    let mut found = match fs::read_dir(data) {
+        Ok(entries) => entries
+            .map(|entry| entry.map(|entry| entry.file_name()))
+            .filter(wanted)
+            .collect::<io::Result<Vec<_>>>()?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
         Err(error) => return Err(error),
     };
-    let mut found = Vec::new();
-    for entry in entries {
-        let name = entry?.file_name();
-        if name.eq_ignore_ascii_case(PROJECTS_DIRECTORY) {
-            found.push(name);
-        }
-    }
     found.sort_by_key(|name| name != PROJECTS_DIRECTORY);
     Ok(found)
 }
@@ -356,6 +356,15 @@ mod tests {
         plan.execute(Duration::ZERO).unwrap()
     }
 
+    /// A folder outside the data directory, with a file that must survive.
+    #[cfg(any(unix, windows))]
+    fn outside(scratch: &Scratch) -> PathBuf {
+        let outside = scratch.0.join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("precious"), "x").unwrap();
+        outside
+    }
+
     fn refused(result: Result<bool>) -> String {
         result.unwrap_err().to_string()
     }
@@ -489,9 +498,7 @@ mod tests {
         let scratch = Scratch::short("projlink");
         let layout = data_layout(&scratch);
         fill(&layout.data);
-        let outside = scratch.0.join("outside");
-        fs::create_dir_all(&outside).unwrap();
-        fs::write(outside.join("precious"), "x").unwrap();
+        let outside = outside(&scratch);
         let link = layout.data.join(PROJECTS_DIRECTORY);
         std::os::unix::fs::symlink(&outside, &link).unwrap();
         assert_eq!(keep_projects(&layout, &base(&scratch)), Some(link.clone()));
@@ -648,9 +655,7 @@ mod tests {
         let scratch = Scratch::short("alias");
         let mut layout = data_layout(&scratch);
         fill(&layout.data);
-        let outside = scratch.0.join("outside");
-        fs::create_dir_all(&outside).unwrap();
-        fs::write(outside.join("precious"), "x").unwrap();
+        let outside = outside(&scratch);
         std::os::unix::fs::symlink(&outside, layout.data.join("inside")).unwrap();
         // The profile's folder named through another spelling of its parent.
         let alias = scratch.0.join("alias-base");
@@ -708,9 +713,7 @@ mod tests {
     fn a_link_to_a_folder_inside_is_removed_without_following_it() {
         let scratch = Scratch::short("winlink");
         let layout = data_layout(&scratch);
-        let outside = scratch.0.join("outside");
-        fs::create_dir_all(&outside).unwrap();
-        fs::write(outside.join("precious"), "x").unwrap();
+        let outside = outside(&scratch);
         // A link needs a privilege or developer mode; without one there is nothing to test.
         if std::os::windows::fs::symlink_dir(&outside, layout.data.join("inside")).is_err() {
             return;
