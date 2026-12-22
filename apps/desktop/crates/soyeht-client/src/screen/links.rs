@@ -31,7 +31,7 @@ pub struct Link {
 }
 
 /// The link that takes the cell at `at`, if there is one.
-pub(crate) fn link_at(lines: &mut Lines, at: Point) -> Option<Link> {
+pub(crate) fn link_at(lines: &mut Lines, at: Point, dialect: Option<Dialect>) -> Option<Link> {
     let logical = Logical::around(lines, at.line);
     let index = logical.index_of(at.line, at.column)?;
     let glyphs = &logical.glyphs;
@@ -58,7 +58,7 @@ pub(crate) fn link_at(lines: &mut Lines, at: Point) -> Option<Link> {
         // Past the address, the next one starts after it.
         start += length.max(1);
     }
-    let found = file_links::find_at(Dialect::HOST, &characters, index)?;
+    let found = file_links::find_at(dialect?, &characters, index)?;
     let mut link = link_of(glyphs, found.range.start, found.range.len());
     link.file = Some(found.reference);
     Some(link)
@@ -146,7 +146,9 @@ mod tests {
     fn url_in(rows: u16, cols: u16, output: &str, row: u16, column: u16) -> Option<String> {
         let mut screen = TerminalScreen::new(rows, cols);
         screen.feed(output.as_bytes());
-        screen.link_at(row, column).map(|link| link.url)
+        screen
+            .link_at(row, column, Some(Dialect::HOST))
+            .map(|link| link.url)
     }
 
     fn text(address: &str) -> Vec<char> {
@@ -215,7 +217,7 @@ mod tests {
         assert_eq!(first, second);
         let mut screen = TerminalScreen::new(4, 20);
         screen.feed(output.as_bytes());
-        let link = screen.link_at(1, 0).unwrap();
+        let link = screen.link_at(1, 0, Some(Dialect::HOST)).unwrap();
         assert_eq!(link.span.start, Point { line: 0, column: 2 });
         assert_eq!(link.span.end.line, 2);
     }
@@ -247,7 +249,7 @@ mod tests {
         let output = "error at src/main.rs:12:5 here";
         let mut screen = TerminalScreen::new(2, 60);
         screen.feed(output.as_bytes());
-        let link = screen.link_at(0, 14).unwrap();
+        let link = screen.link_at(0, 14, Some(Dialect::HOST)).unwrap();
         assert_eq!(link.url, "src/main.rs:12:5");
         assert_eq!(link.span.start, Point { line: 0, column: 9 });
         assert_eq!(
@@ -262,7 +264,7 @@ mod tests {
         assert_eq!((reference.line, reference.column), (11, Some(4)));
         // The words around it are not part of it.
         assert_eq!(url_in(2, 60, output, 0, 3), None);
-        assert!(screen.link_at(0, 26).is_none());
+        assert!(screen.link_at(0, 26, Some(Dialect::HOST)).is_none());
     }
 
     #[test]
@@ -270,7 +272,7 @@ mod tests {
         let output = "see http://localhost:3000/app.js:4 now";
         let mut screen = TerminalScreen::new(2, 60);
         screen.feed(output.as_bytes());
-        let link = screen.link_at(0, 20).unwrap();
+        let link = screen.link_at(0, 20, Some(Dialect::HOST)).unwrap();
         assert_eq!(link.file, None);
         assert_eq!(link.url, "http://localhost:3000/app.js:4");
     }
@@ -280,8 +282,8 @@ mod tests {
         let output = "x packages/pkg-name/src/index.ts:40:2";
         let mut screen = TerminalScreen::new(4, 20);
         screen.feed(output.as_bytes());
-        let first = screen.link_at(0, 6).unwrap();
-        let second = screen.link_at(1, 6).unwrap();
+        let first = screen.link_at(0, 6, Some(Dialect::HOST)).unwrap();
+        let second = screen.link_at(1, 6, Some(Dialect::HOST)).unwrap();
         assert_eq!(first.url, "packages/pkg-name/src/index.ts:40:2");
         assert_eq!(first, second);
     }
@@ -312,10 +314,13 @@ mod tests {
         let mut screen = TerminalScreen::new(5, 40);
         screen.feed(output.as_bytes());
         // The view is at the bottom, where the address is no longer shown.
-        assert_eq!(screen.link_at(0, 0), None);
+        assert_eq!(screen.link_at(0, 0, Some(Dialect::HOST)), None);
         screen.scroll(100);
         assert_eq!(
-            screen.link_at(0, 5).map(|link| link.url).as_deref(),
+            screen
+                .link_at(0, 5, Some(Dialect::HOST))
+                .map(|link| link.url)
+                .as_deref(),
             Some("https://example.com/old")
         );
     }

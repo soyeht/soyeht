@@ -35,7 +35,9 @@ fn version() -> Output {
     Output::Json(json!({"version":env!("CARGO_PKG_VERSION")}))
 }
 
-fn run() -> Result<Output> {
+/// Runs the command line. `hook` says whether it is the session hook, which ends quietly
+/// whatever stopped it (see `session_hook::ended_quietly`); it is known once the command is.
+fn run(hook: &mut bool) -> Result<Output> {
     let mut requested = std::env::var_os(SELECTION_ENV);
     let mut directory = None;
     let mut args = std::env::args().skip(1).peekable();
@@ -56,6 +58,7 @@ fn run() -> Result<Output> {
         }
     }
     let args: Vec<_> = args.collect();
+    *hook = args.first().is_some_and(|arg| arg == "__session-hook");
     // The version needs no profile and no engine.
     if args.first().is_some_and(|arg| arg == "version") {
         return match args.len() {
@@ -68,6 +71,9 @@ fn run() -> Result<Output> {
         directory,
         soyeht_platform::dirs::data_base(),
     )?;
+    if *hook {
+        session_hook::keep_log(&directory);
+    }
     // These commands talk to the system's service manager and the files of the profile, not to
     // the engine, which may not be running (yet, or any more). `avatar` reads its catalogue and
     // the pictures it is given.
@@ -126,14 +132,15 @@ fn run() -> Result<Output> {
 }
 
 fn main() {
-    let printed = run().and_then(|output| match output {
+    let mut hook = false;
+    let printed = run(&mut hook).and_then(|output| match output {
         Output::Json(value) => serde_json::to_string_pretty(&value).map_err(Error::from),
         Output::Text(text) => Ok(text.trim_end().to_owned()),
         Output::Exit(status) => std::process::exit(status),
     });
     match printed {
         Ok(output) => println!("{output}"),
-        Err(error) if session_hook::is_running() => {
+        Err(error) if hook => {
             session_hook::ended_quietly(&error);
             println!("{{}}");
         }

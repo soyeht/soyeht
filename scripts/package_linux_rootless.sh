@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds the Linux packages in an Ubuntu 22.04 userland, with no root (ADR 0121).
 #
-#   scripts/package_linux_rootless.sh [--format deb|appimage|all]
+#   scripts/package_linux_rootless.sh [--format deb|appimage|server|all]
 #
 # A program needs the glibc of the machine that built it, and `package_linux.py` refuses more than
 # Ubuntu 22.04's. This script makes that machine: it unpacks the Ubuntu 22.04 base image into

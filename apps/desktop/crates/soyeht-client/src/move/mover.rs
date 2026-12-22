@@ -15,7 +15,7 @@ use super::{
     outcome::{Outcome, Report},
     start::Decision,
 };
-use soyeht_protocol::{MovePeer, MovePushResult};
+use soyeht_protocol::MovePeer;
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 
 /// One end of a move: the engine, and who this computer says it is to the other end.
@@ -37,13 +37,10 @@ pub enum Update {
     Report { index: usize, report: Report },
     /// How a run, or a call to finish one, ended.
     Ended { index: usize, outcome: Outcome },
-    /// "Push the branch" ended: the branch is on its origin, or why it is not.
-    Pushed(Result<MovePushResult, Box<Outcome>>),
 }
 
 enum Command {
     Check(String),
-    Push(String),
     Run {
         index: usize,
         choice: Choice,
@@ -89,11 +86,6 @@ impl Mover {
     /// Asks every target whether the pane can move to it (step 1 of section 10.1).
     pub fn check(&self, pane_id: &str) {
         self.send(Command::Check(pane_id.to_owned()));
-    }
-
-    /// "Push the branch": the source pushes the pane's branch to its origin.
-    pub fn push(&self, pane_id: &str) {
-        self.send(Command::Push(pane_id.to_owned()));
     }
 
     /// Steps 3 to 8 for a new move to the target `index`.
@@ -172,14 +164,6 @@ fn serve(
                         scope.spawn(move || {
                             let answer = carrier.check(&pane_id).map(Box::new);
                             deliver(Update::Checked { index, answer });
-                        });
-                    }
-                }
-                Command::Push(pane_id) => {
-                    // The source is the same for every carrier: the first one asks it.
-                    if let Some(carrier) = carriers.first() {
-                        scope.spawn(move || {
-                            deliver(Update::Pushed(carrier.push(&pane_id)));
                         });
                     }
                 }

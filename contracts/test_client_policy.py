@@ -195,6 +195,11 @@ class ClientPolicyTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertGreaterEqual(held, limits[name])
 
+    def test_a_viewed_rendered_view_is_read_again_before_the_engine_stops_following_it(self):
+        beat_ms = SCHEMA["x-clientPolicy"]["timeouts"]["renderedViewKeepAliveMs"]
+        watch_ms = SCHEMA["x-limits"]["renderedViewWatchSec"] * 1000
+        self.assertLess(beat_ms, watch_ms)
+
 
 if __name__ == "__main__":
     unittest.main()

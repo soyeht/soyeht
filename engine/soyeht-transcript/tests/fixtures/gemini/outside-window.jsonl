@@ -1,0 +1,5 @@
+{"sessionId":"77777777-aaaa-4bbb-8ccc-888888888888","projectHash":"0000000000000000000000000000000000000000000000000000000000000000","startTime":"2026-12-04T10:00:00.000Z","lastUpdated":"2026-12-04T10:00:00.000Z","kind":"main"}
+{"id":"u1","timestamp":"2026-12-04T10:00:01.000Z","type":"user","content":"Kept until the rewind."}
+{"id":"g1","timestamp":"2026-12-04T10:00:02.000Z","type":"gemini","content":"Answer."}
+{"$rewindTo":"gone-from-the-window"}
+{"id":"u2","timestamp":"2026-12-04T10:00:03.000Z","type":"user","content":"After the rewind."}

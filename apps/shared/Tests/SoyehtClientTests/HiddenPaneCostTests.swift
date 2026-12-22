@@ -155,9 +155,7 @@ private func stateChanged(_ paneId: String, _ state: PaneState) throws -> JsonVa
   #expect(client.agentPanes[id]?.messages.contains { $0.localId == reply.localId } == false)
 
   showPane(client, id)
-  for _ in 0..<200 where client.agentPanes[id]?.messages.last?.text != reply.text {
-    await Task.yield()
-  }
+  await settle { client.agentPanes[id]?.messages.last?.text == reply.text }
   #expect(reads == 1)
   #expect(client.agentPanes[id]?.messages.last?.text == reply.text)
 
@@ -205,6 +203,10 @@ private func subagentRow(_ paneId: String, status: SubagentStatus) throws -> Jso
   let viewer = AgentPaneViewer()
   client.agentPaneShown(viewer, paneId, true)
   return (client, viewer)
+}
+
+@MainActor private func settle(_ done: @MainActor () -> Bool) async {
+  for _ in 0..<2000 where !done() { await Task.yield() }
 }
 
 @MainActor @Test func aLongRunInAHiddenPaneLeavesNoHoleWhenItIsShown() async throws {

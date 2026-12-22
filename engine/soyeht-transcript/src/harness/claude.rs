@@ -5,13 +5,13 @@
 //! reply: text, thinking or a tool call; the last block of a reply carries its `stop_reason`) or
 //! bookkeeping the view does not draw.
 
-use super::Harness;
+use super::{Answer, Dialog, Harness};
 use crate::{
     draft::{Decoder, Draft},
     locate,
 };
 use serde_json::Value;
-use soyeht_protocol::TurnStopReason;
+use soyeht_protocol::{PermissionOptionKind, TurnStopReason};
 use std::{
     io,
     path::{Path, PathBuf},
@@ -22,6 +22,29 @@ pub(super) const HARNESS: Harness = Harness {
     slug: "claude",
     locate: find,
     decoder: || Box::new(Claude),
+    dialog: Dialog {
+        // Seen in the program's own dialog (ADR 0194): `1` is "Yes" and Esc declines, in the
+        // dialog of a command. The dialog of a file written has the same keys, but its hook says
+        // only the path and never what is written, so the phone could not show what it allows:
+        // that question is shown with no answers. The others (an edit, a fetch, a tool of a
+        // server, a plan, a question put to the person) list other options.
+        // No tool is listed: the requests of two subagents are told together while the first
+        // one's dialog is on the screen, so the question held can be another's. Answers return
+        // when the dialog is bound to the screen.
+        tools: &[],
+        answers: &[
+            Answer {
+                keys: "1",
+                label: "Yes",
+                kind: PermissionOptionKind::AllowOnce,
+            },
+            Answer {
+                keys: "\u{1b}",
+                label: "No",
+                kind: PermissionOptionKind::RejectOnce,
+            },
+        ],
+    },
 };
 
 /// The kinds of line that are the harness's own bookkeeping, which the view has nothing to draw

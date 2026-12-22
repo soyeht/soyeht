@@ -475,6 +475,10 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
 - Use only the approved fonts (`check_mac_text_fonts.py`).
 - A Mac `Text` literal that interpolates an identifier (a port, a pid, a line number) does so
   explicitly (`check_mac_identifier_text.py`).
+- A representable's `updateNSView`/`updateUIView` (and `make...`) writes no stored property of an
+  `@Observable` class that SwiftUI observes, directly or through a method it calls: the update
+  invalidates itself and the window never opens. Bookkeeping no view draws is
+  `@ObservationIgnored`; an observed write goes in a `Task` (`check_representable_updates.py`).
 
 ## Commands
 

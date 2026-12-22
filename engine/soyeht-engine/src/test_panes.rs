@@ -13,7 +13,7 @@ use crate::{
 };
 use serde_json::json;
 use soyeht_pane_state::{EngineBuild, HarnessIdentity, ObservationPaneKind, RecordedRow};
-use soyeht_protocol::{Pane, PaneMode, Workspace};
+use soyeht_protocol::{Actor, Pane, PaneMode, Role, Workspace};
 use soyeht_ptyd::{
     Error as PtydError,
     wire::{Instance, ProcessKind, Request, Response, Spawn},
@@ -479,4 +479,52 @@ pub(crate) fn handshaken_connection(core: &mut Core) -> (String, outbox::Receive
         Outcome::Reply(_)
     ));
     (connection, receiver)
+}
+
+/// A connection of `role` that has said `hello` (the computer) or been given its actor (a device,
+/// with `device` as its id); its notifications are never read.
+pub(crate) fn connect_as(core: &mut Core, role: Role, device: Option<&str>) -> String {
+    let (outbox, receiver) = outbox::channel();
+    std::mem::forget(receiver);
+    let connection = core.connect(true, true, outbox).unwrap();
+    if role == Role::HumanLocal {
+        let hello = json!({"jsonrpc":"2.0","id":1,"method":"hello","params":{
+            "client":"test","clientVersion":"1","protocolVersion":1}});
+        core.dispatch(&connection, hello).unwrap();
+        return connection;
+    }
+    let client = core.clients.get_mut(&connection).unwrap();
+    client.scope = format!("device:{}", device.unwrap_or("test"));
+    client.actor = Some(Actor {
+        role,
+        client: "test".into(),
+        device_id: device.map(str::to_owned),
+        pane_id: None,
+    });
+    connection
+}
+
+/// The notifications (the method and the params of each) a connection was sent, until it has been
+/// quiet for a moment.
+pub(crate) fn notifications(receiver: &mut outbox::Receiver) -> Vec<(String, serde_json::Value)> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    let mut found = Vec::new();
+    loop {
+        let next = runtime.block_on(async {
+            tokio::time::timeout(std::time::Duration::from_millis(20), receiver.next()).await
+        });
+        let Ok(Ok(Some(packet))) = next else {
+            return found;
+        };
+        if let soyeht_protocol::frame::Frame::Json(bytes) = packet.frame {
+            let message: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            found.push((
+                message["method"].as_str().unwrap_or("").to_owned(),
+                message["params"].clone(),
+            ));
+        }
+    }
 }

@@ -53,6 +53,7 @@ public final class EngineClient {
   public let avatars = AvatarReplica()
   /// What making a face needs on the engine: the image providers and the face models.
   public let avatarFace = AvatarFaceReplica()
+  public let renderedViews = RenderedViewReplica()
   /// The conversations with the avatars, one per avatar pane.
   public let avatarPanes = AvatarPanes()
   /// The packages of the avatars this device keeps and relays.
@@ -483,7 +484,7 @@ public final class EngineClient {
       try applyTaskEvent(eventName, params)
     case .attentionChanged: try applyAttentionEvent(params)
     case .loopTick, .loopStopped: try applyLoopEvent(eventName, params)
-    case .usageChanged, .projectTrustChanged: try applyReplicaEvent(eventName, params)
+    case .usageChanged, .projectTrustChanged, .paneViewChanged: try applyReplica(eventName, params)
     case .skillsChanged, .paneCommandsChanged: try applySlashEvent(eventName, params)
     case .fileChangedOnDisk, .fileSaved, .fileSaveFailed, .fileConflict, .lspDiagnostics,
       .editorAgentCursor, .editorReviewRequested, .editorTabsUpdated, .projectEntryRenamed,
@@ -506,8 +507,8 @@ public final class EngineClient {
       .ptydReconnected, .ptydLost, .paneConfigChanging, .paneConfigChanged,
       // The progress of a move is told by the phases of its updates (contract 26).
       .moveProgress,
-      // The keep-awake switch (contract 27) and the rendered view (contract 28) read these later.
-      .powerChanged, .paneViewChanged:
+      // The keep-awake switch (contract 27) reads this later.
+      .powerChanged:
       break
     case .writingChanged: try applyWritingEvent(params)
     case .moveUpdated: moves.accept(eventName, params)

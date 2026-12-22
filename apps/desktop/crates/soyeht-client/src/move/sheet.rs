@@ -11,13 +11,12 @@ use super::{
     words::{self, Names},
 };
 use soyeht_protocol::{
-    ErrorKind, MoveFinding, MovePhase, MovePushResult, MoveRefusal, MoveWorkspace,
+    MoveFinding, MovePhase, MoveRefusal, MoveWorkspace,
     client_policy::{
         MOVE_CANCELLED, MOVE_FORCED, MOVE_NOTHING_LOST, MOVE_PAUSED_CANCELLING,
         MOVE_PAUSED_CANCELLING_HERE, MOVE_PAUSED_CANNOT_FINISH, MOVE_PAUSED_COMMITTING,
-        MOVE_PAUSED_COPYING, MOVE_PAUSED_NOWHERE, MOVE_PUSH_BUSY, MOVE_REFUSAL_LEASE_RUNNING,
-        MOVE_REFUSAL_OTHER, MOVE_REFUSAL_PUSH_FAILED, MOVE_TRUST_NOTICE, MOVE_UNREACHABLE,
-        MOVE_WAITING_SOURCE, MOVE_WAITING_TARGET,
+        MOVE_PAUSED_COPYING, MOVE_PAUSED_NOWHERE, MOVE_REFUSAL_LEASE_RUNNING, MOVE_REFUSAL_OTHER,
+        MOVE_TRUST_NOTICE, MOVE_UNREACHABLE, MOVE_WAITING_SOURCE, MOVE_WAITING_TARGET,
     },
 };
 
@@ -38,8 +37,6 @@ pub struct Candidate {
     pub engine_id: String,
     pub name: String,
     pub readiness: Readiness,
-    /// The session's work is over the limits, which pushing the branch can lift (section 8.4).
-    pub too_large: bool,
 }
 
 /// A project of the chosen computer: a workspace there that has this repository, or one that has
@@ -82,8 +79,6 @@ pub enum Ended {
     Refused {
         lines: Vec<String>,
         turn_running: bool,
-        /// The work is over the limits: "Push the branch" is the person's way on (section 8.4).
-        too_large: bool,
     },
     /// The session is where it was; `lines` say what happened.
     Stopped {
@@ -112,8 +107,6 @@ pub enum Notice {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Stage {
     Choosing,
-    /// "Push the branch" runs on the source: a visible step of its own, and not a move.
-    Pushing,
     Moving {
         phase: Option<MovePhase>,
         /// Bytes sent of the bytes to send.
@@ -132,10 +125,6 @@ pub struct Sheet {
     pub candidates: Vec<Candidate>,
     pub chosen: Option<usize>,
     pub project: Option<usize>,
-    /// "Clone it there" is chosen in place of a project of the computer (section 5.6).
-    pub clone_it: bool,
-    /// The branch was pushed during this sheet: pushing it again would not make the move smaller.
-    pub pushed: bool,
     pub confirm_same_repository: bool,
     pub stop_turn: bool,
     pub continue_work: bool,
@@ -156,13 +145,10 @@ impl Sheet {
                     engine_id: engine_id.clone(),
                     name: name.clone(),
                     readiness: Readiness::Checking,
-                    too_large: false,
                 })
                 .collect(),
             chosen: None,
             project: None,
-            clone_it: false,
-            pushed: false,
             confirm_same_repository: false,
             stop_turn: false,
             move_id: None,
@@ -227,8 +213,6 @@ impl Sheet {
         self.project = (!self.projects().is_empty())
             .then_some(0)
             .filter(|_| self.checked().is_some());
-        // No project of the repository there, and the computer can clone it: that is the choice.
-        self.clone_it = self.project.is_none() && self.can_clone();
         if let Some(checked) = self.checked() {
             self.continue_work = checked.summary.turn_running;
         }
@@ -237,49 +221,8 @@ impl Sheet {
     pub fn choose_project(&mut self, index: usize) {
         if index < self.projects().len() && self.stage == Stage::Choosing {
             self.project = Some(index);
-            self.clone_it = false;
             self.confirm_same_repository = false;
         }
-    }
-
-    /// The chosen computer has no project of the repository open and can clone it.
-    pub fn can_clone(&self) -> bool {
-        self.checked().is_some_and(|checked| {
-            checked.target.cloneable == Some(true) && checked.target.workspaces.is_empty()
-        })
-    }
-
-    /// "Clone it there", in place of a project of the computer.
-    pub fn choose_clone(&mut self) {
-        if self.can_clone() && self.stage == Stage::Choosing {
-            self.clone_it = true;
-            self.project = None;
-            self.confirm_same_repository = false;
-        }
-    }
-
-    /// "Push the branch" is offered: a computer was refused because the work is over the limits,
-    /// and the branch has not been pushed since.
-    pub fn can_push(&self) -> bool {
-        self.stage == Stage::Choosing
-            && !self.pushed
-            && self.candidates.iter().any(|candidate| candidate.too_large)
-    }
-
-    /// The person pressed "Push the branch": the sheet shows the step until the source answers.
-    pub fn begin_push(&mut self) -> bool {
-        let pushable = self.can_push()
-            || matches!(
-                self.stage,
-                Stage::Ended(Ended::Refused {
-                    too_large: true,
-                    ..
-                })
-            ) && !self.pushed;
-        if pushable {
-            self.stage = Stage::Pushing;
-        }
-        pushable
     }
 
     /// The chosen project is of another origin, so the person must say it is the same one.
@@ -298,7 +241,7 @@ impl Sheet {
     /// What the sheet says before "Move": the copy is trusted on the computer like the folder it
     /// comes from (contract 26, section 7.1). `trustWorktree` is sent only with this said.
     pub fn trust_notice(&self) -> Option<String> {
-        self.project.or(self.clone_it.then_some(0))?;
+        self.project?;
         Some(words::fill(
             MOVE_TRUST_NOTICE,
             &[("machine", self.names_of_chosen())],
@@ -308,7 +251,7 @@ impl Sheet {
     /// Whether "Move" does something.
     pub fn can_move(&self) -> bool {
         self.stage == Stage::Choosing
-            && (self.project.is_some() || self.clone_it)
+            && self.project.is_some()
             && (!self.needs_confirmation() || self.confirm_same_repository)
             && (!self.turn_running() || self.stop_turn)
     }
@@ -335,21 +278,12 @@ impl Sheet {
     }
 
     fn made(&self) -> Option<(usize, Choice)> {
-        let workspace_id = if self.clone_it {
-            String::new()
-        } else {
-            self.projects()
-                .into_iter()
-                .nth(self.project?)?
-                .workspace
-                .workspace_id
-        };
+        let project = self.projects().into_iter().nth(self.project?)?;
         Some((
             self.chosen?,
             Choice {
                 pane_id: self.pane_id.clone(),
-                workspace_id,
-                clone_project: self.clone_it,
+                workspace_id: project.workspace.workspace_id,
                 confirm_same_repository: self.confirm_same_repository,
                 // The sheet says it (`trust_notice`) wherever a move can begin, so the answer is
                 // the person's when they press "Move" (contract 26, section 7.1).
@@ -366,11 +300,9 @@ impl Sheet {
     pub fn try_again(&mut self) {
         for candidate in &mut self.candidates {
             candidate.readiness = Readiness::Checking;
-            candidate.too_large = false;
         }
         self.chosen = None;
         self.project = None;
-        self.clone_it = false;
         self.confirm_same_repository = false;
         self.move_id = None;
         self.stage = Stage::Choosing;
@@ -432,49 +364,14 @@ impl Sheet {
                 let ended = self.ended(index, outcome);
                 self.stage = Stage::Ended(ended);
             }
-            Update::Pushed(answer) => self.pushed_answer(answer),
-        }
-    }
-
-    /// The source answered "Push the branch": the first page again, over computers that are asked
-    /// afresh (the bundle is smaller now), or why it did not work.
-    fn pushed_answer(&mut self, answer: Result<MovePushResult, Box<Outcome>>) {
-        if self.stage != Stage::Pushing {
-            return;
-        }
-        match answer {
-            Ok(_) => {
-                self.try_again();
-                self.pushed = true;
-            }
-            Err(outcome) => {
-                let lines = match *outcome {
-                    Outcome::Refused(Refused { findings, .. }) => self.lines(0, &findings),
-                    // A push of this pane is still running (the one whose answer the client did
-                    // not wait for): it is not a failure, and asking again soon is the way on.
-                    Outcome::Stopped {
-                        cause: Cause::Failed(kind),
-                        ..
-                    } if is_busy(&kind) => vec![MOVE_PUSH_BUSY.to_owned()],
-                    _ => vec![MOVE_REFUSAL_PUSH_FAILED.to_owned()],
-                };
-                self.stage = Stage::Ended(Ended::Stopped {
-                    lines,
-                    try_again: true,
-                });
-            }
         }
     }
 
     fn checked_answer(&mut self, index: usize, answer: Result<Box<Checked>, Box<Outcome>>) {
-        let mut too_large = false;
         let readiness = match answer {
             Ok(checked) => Readiness::Ready(checked),
             Err(outcome) => match *outcome {
                 Outcome::Refused(Refused { findings, .. }) => {
-                    too_large = findings
-                        .iter()
-                        .any(|finding| finding.reason == MoveRefusal::TooLarge);
                     Readiness::Refused(self.lines(index, &findings))
                 }
                 _ => Readiness::Failed,
@@ -484,7 +381,6 @@ impl Sheet {
             return;
         };
         candidate.readiness = readiness;
-        candidate.too_large = too_large;
         // The first computer that is ready is the choice, until the person picks another.
         if self.chosen.is_none() && matches!(candidate.readiness, Readiness::Ready(_)) {
             self.choose(index);
@@ -522,10 +418,6 @@ impl Sheet {
                     .findings
                     .iter()
                     .any(|finding| finding.reason == MoveRefusal::TurnRunning),
-                too_large: refused
-                    .findings
-                    .iter()
-                    .any(|finding| finding.reason == MoveRefusal::TooLarge),
                 lines: self.lines(index, &refused.findings),
             },
             Outcome::Stopped { cause, try_again } => Ended::Stopped {
@@ -586,12 +478,6 @@ impl Sheet {
             (None, _) => None,
         }
     }
-}
-
-/// Whether the kind of a failure (as the carrier logs it) is the engine's `pane_busy`.
-fn is_busy(kind: &str) -> bool {
-    serde_json::from_value::<ErrorKind>(serde_json::Value::String(kind.to_owned()))
-        .is_ok_and(|kind| kind == ErrorKind::PaneBusy)
 }
 
 /// What happened when the session stayed where it was, and that nothing was lost. A release by

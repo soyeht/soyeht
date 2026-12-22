@@ -40,7 +40,8 @@ private final class FakeModel: @unchecked Sendable {
         }
         if held {
           report(.downloading(0.4))
-          try await Task.sleep(for: .seconds(86_400))
+          // Only the person's cancel ends a held download: longer than any run of the suite.
+          try await Task.sleep(for: .seconds(3600))
         }
         self.lock.withLock { self.state.installed = true }
       },

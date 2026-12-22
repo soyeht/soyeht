@@ -6,21 +6,32 @@ use crate::{
     hooks::Hooks, outbox, supervisor_link::tests::Manual, terminal_harness::TerminalHarnessSession,
     test_panes::insert_terminal_pane,
 };
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::json;
-use soyeht_protocol::frame::Frame;
 use std::{
     io::Write,
     sync::{Arc, atomic::AtomicI64},
 };
 
+mod prompt;
+
 const SESSION: &str = "0190aaaa-bbbb-cccc-dddd-eeeeffff0001";
 
 /// The folder the records are looked for in, in place of the person's home.
-struct Home(PathBuf);
+struct Home {
+    folder: PathBuf,
+    /// Whether a question of Claude Code about a command gets answers, which the shipped engine
+    /// does not give until the dialog is bound to the screen. The answer path is tested so.
+    answers: bool,
+}
 
 impl Hooks for Home {
+    fn answering_tools(&self, id: &str) -> Option<&'static [&'static str]> {
+        (self.answers && id == "registry.claude-acp").then_some(&["Bash"])
+    }
+
     fn record_home(&self) -> Option<PathBuf> {
-        Some(self.0.clone())
+        Some(self.folder.clone())
     }
 }
 
@@ -46,10 +57,21 @@ impl Rig {
     /// A terminal pane that runs a harness Soyeht started with `SESSION` (or one it did not
     /// start: `bound` false).
     fn new(bound: bool) -> Self {
+        Self::answering(bound, true)
+    }
+
+    /// The engine a person runs: no hook stands in for a dialog's own list of tools.
+    fn shipped() -> Self {
+        Self::answering(true, false)
+    }
+
+    fn answering(bound: bool, answers: bool) -> Self {
         let directory = std::env::temp_dir().join(format!("soyeht-view-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(directory.join("home")).unwrap();
         let home = directory.join("home");
-        let mut core = Core::open_with(&directory, Arc::new(Home(home.clone()))).unwrap();
+        let folder = home.clone();
+        let hooks = Arc::new(Home { folder, answers });
+        let mut core = Core::open_with(&directory, hooks).unwrap();
         core.background = crate::offload::Background::inline();
         let clock = Arc::new(Manual(AtomicI64::new(1_000_000)));
         core.clock = clock.clone();
@@ -177,28 +199,9 @@ impl Rig {
         )
     }
 
-    /// The names of the notifications the connection was sent since the last call.
+    /// The notifications the connection was sent since the last call.
     fn notifications(&mut self) -> Vec<(String, Value)> {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_time()
-            .build()
-            .unwrap();
-        let mut found = Vec::new();
-        loop {
-            let next = runtime.block_on(async {
-                tokio::time::timeout(Duration::from_millis(20), self.receiver.next()).await
-            });
-            let Ok(Ok(Some(packet))) = next else {
-                return found;
-            };
-            if let Frame::Json(bytes) = packet.frame {
-                let message: Value = serde_json::from_slice(&bytes).unwrap();
-                found.push((
-                    message["method"].as_str().unwrap_or("").to_owned(),
-                    message["params"].clone(),
-                ));
-            }
-        }
+        crate::test_panes::notifications(&mut self.receiver)
     }
 
     fn changes(&mut self) -> Vec<Value> {
@@ -439,7 +442,7 @@ fn the_path_a_harness_reports_must_be_the_record_its_session_names() {
     let mut rig = Rig::new(false);
     rig.append(&user_line("a"));
     let hook = rig.pane_connection();
-    let right = std::fs::canonicalize(rig.record()).unwrap();
+    let right = soyeht_platform::fs::canonicalize(&rig.record()).unwrap();
     let told = |path: &std::path::Path| {
         json!({"harness": "registry.claude-acp", "sessionId": SESSION,
                "transcriptPath": path.to_string_lossy()})
@@ -598,4 +601,26 @@ fn a_step_that_comes_back_to_an_entry_made_again_is_let_go() {
     // Nothing of the old step's path or tail reached the new entry.
     let entry = &rig.core.rendered_views().entries[&rig.pane];
     assert!(entry.path.is_none() && entry.tail.is_none());
+}
+
+#[test]
+fn what_is_kept_of_a_refused_hook_goes_with_its_pane() {
+    let mut rig = Rig::new(false);
+    let hook = rig.pane_connection();
+    let error = rig
+        .call_as(
+            &hook,
+            "pane.view.bind",
+            json!({"harness": "registry.nothing", "sessionId": SESSION}),
+        )
+        .unwrap_err();
+    assert_eq!(
+        errors::kind(&error),
+        soyeht_protocol::ErrorKind::InvalidParams
+    );
+    assert!(rig.core.rendered_views().refused.contains_key(&rig.pane));
+    let pane = rig.pane.clone();
+    rig.core.panes.get_mut(&pane).unwrap().stored.closed = true;
+    rig.core.release_closed_pane(&pane).unwrap();
+    assert!(!rig.core.rendered_views().refused.contains_key(&pane));
 }
