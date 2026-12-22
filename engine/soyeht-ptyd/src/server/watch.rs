@@ -68,9 +68,10 @@ impl Watch {
         })
     }
 
-    /// Ends the watch's writer, and leaves its connection as it is: the connection's own thread
-    /// ends it with the half-close and the read of `server::linger`, which a connection already
-    /// shut down in both directions would not get.
+    /// Asks the watch's writer to end once it has written what it already took, and leaves its
+    /// connection as it is: the connection's own thread waits for the writer and then ends it with
+    /// the half-close and the read of `server::linger`, which a connection already shut down in
+    /// both directions would not get.
     fn stop(&self) {
         self.change(|pending| pending.closed = true);
     }
@@ -84,8 +85,12 @@ impl Watch {
             .unwrap_or_else(PoisonError::into_inner)
             .take();
         if let Some(stream) = stream {
-            // ignored: the peer may have closed it already; either way the watch ends here.
-            let _ = stream.shutdown(Shutdown::Both);
+            // One side at a time: macOS refuses to shut both once the peer has ended its own side,
+            // and a write in progress would go on.
+            for side in [Shutdown::Write, Shutdown::Read] {
+                // ignored: the peer may have closed it already; either way the watch ends here.
+                let _ = stream.shutdown(side);
+            }
         }
     }
 }
@@ -257,9 +262,15 @@ pub(super) fn serve(
     stream.set_read_timeout(None)?;
     stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
     watchers.add(&watch);
-    write_notices(stream.try_clone()?, Arc::clone(&watch));
+    let writer = write_notices(stream.try_clone()?, Arc::clone(&watch));
     let result = answer_requests(stream, shared, &watch);
     watch.stop();
+    // The caller half-closes the connection next, which must not cut the frame being written. The
+    // watch stays in the list meanwhile, so a newer watch or generation can still close it and end
+    // a write to a peer that reads too slowly.
+    if writer.join().is_err() {
+        log::event("ptyd.watch_writer_panicked", &[]);
+    }
     watchers.remove(&watch);
     result
 }
@@ -312,7 +323,7 @@ fn level(shared: &Arc<Mutex<State>>, instances: &[Watched]) -> Result<Vec<Readab
     Ok(readable)
 }
 
-fn write_notices(mut stream: Stream, watch: Arc<Watch>) {
+fn write_notices(mut stream: Stream, watch: Arc<Watch>) -> thread::JoinHandle<()> {
     thread::spawn(move || {
         loop {
             let (replies, notices) = {
@@ -342,12 +353,102 @@ fn write_notices(mut stream: Stream, watch: Arc<Watch>) {
                 }
             }
         }
-    });
+    })
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::{connection, linger};
     use super::*;
+    use crate::{registry::Registry, wire::Role};
+    use soyeht_platform::local::pair;
+    use soyeht_protocol::limits;
+    use std::io::{Read, Write};
+    use std::time::Instant;
+
+    /// A supervisor with no process and no engine before it. A watch never writes the registry,
+    /// so the folder is never made.
+    fn idle_state() -> Arc<Mutex<State>> {
+        let registry = Registry {
+            version: 1,
+            engine_generation: 0,
+            supervisor_generation: 0,
+            instances: BTreeMap::new(),
+        };
+        let directory = std::env::temp_dir().join("soyeht-watch-without-registry");
+        Arc::new(Mutex::new(State::new(directory, registry)))
+    }
+
+    /// A watch being served whose writer is in the middle of a frame far larger than the socket
+    /// holds, after its engine sent a frame that never ends: the supervisor is ending the
+    /// connection. Returns the watches, the engine's end with what it has read of the large frame,
+    /// and the thread that serves the connection.
+    fn ending_mid_frame() -> (
+        Arc<Watchers>,
+        Stream,
+        Vec<u8>,
+        thread::JoinHandle<Result<()>>,
+    ) {
+        let shared = idle_state();
+        let watchers = Arc::clone(&lock(&shared, "state").unwrap().watchers);
+        let (mut engine, ours) = pair().unwrap();
+        engine
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let serving =
+            thread::spawn(move || linger::after(ours, |stream| connection(stream, shared)));
+        let hello = Request::Hello {
+            version: VERSION,
+            engine_generation: 0,
+            role: Role::Watch,
+        };
+        write_json(&mut engine, &hello).unwrap();
+        assert!(matches!(
+            read_json::<Response>(&mut engine).unwrap(),
+            Some(Response::Welcome { .. })
+        ));
+        let started = Instant::now();
+        while !watchers.any() {
+            assert!(started.elapsed() < Duration::from_secs(10), "no watch");
+            thread::sleep(Duration::from_millis(1));
+        }
+        watchers.announce(&Readable {
+            instance_id: "x".repeat(limits::JSON_BYTES / 4),
+            end_seq: 1,
+            exited: false,
+        });
+        let mut frame = vec![0; 5];
+        engine.read_exact(&mut frame).unwrap();
+        engine.write_all(&[1, 0, 0]).unwrap();
+        engine.shutdown(Shutdown::Write).unwrap();
+        // Time for the supervisor to get to that end while the frame is still being written.
+        thread::sleep(Duration::from_millis(200));
+        (watchers, engine, frame, serving)
+    }
+
+    #[test]
+    fn a_watch_that_ends_while_a_frame_is_written_sends_the_whole_frame() {
+        let (_, mut engine, mut frame, serving) = ending_mid_frame();
+        engine.read_to_end(&mut frame).unwrap();
+        assert!(matches!(
+            read_json::<Response>(frame.as_slice()),
+            Ok(Some(Response::Readable(_)))
+        ));
+        assert!(serving.join().unwrap().is_err(), "the broken frame");
+    }
+
+    // Unix: there a shutdown ends a write that another thread is blocked in.
+    #[cfg(unix)]
+    #[test]
+    fn a_newer_generation_still_closes_a_watch_that_is_ending() {
+        let (watchers, _engine, _, serving) = ending_mid_frame();
+        let started = Instant::now();
+        watchers.close_all();
+        // ignored: how the read ended depends on whether the close came before it.
+        let _ = serving.join().unwrap();
+        let took = started.elapsed();
+        assert!(took < WRITE_TIMEOUT / 2, "{took:?}");
+    }
 
     #[test]
     fn a_watch_with_a_queue_of_answers_is_over_the_limit_at_the_seventeenth() {

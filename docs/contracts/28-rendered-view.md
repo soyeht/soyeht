@@ -286,6 +286,10 @@ a `permission_request` item, and the phone answers it.
   harness the pane runs: `pane.view.ask` with another harness's id is refused.
 - **Which harnesses.** Claude Code and Codex, the ones with a view and a dialog hook. The others
   (ADR 0194, "How each harness tells its question") show no question until their decoder lands.
+  **Their questions are shown with no answers** until the dialog is bound to the screen: both
+  tell a question ahead of its dialog (Codex for two calls of one reply, Claude Code for the
+  requests of two subagents), so the question held can be another one than the dialog shown, and
+  its key would approve that one.
 
 ## 8. What is out of scope
 
@@ -309,8 +313,9 @@ a `permission_request` item, and the phone answers it.
 - The engine: a pane with no id of Soyeht's is `unbound` whatever files exist, the record is found
   and followed, a client that stops reading stops the following, the clients are told when the view
   changes, and the same through a running engine (`tests/runtime/rendered_view.rs`).
-- The question: the hook's events become the item with the answers of that harness's dialog
-  (Claude Code and Codex, from payloads the programs sent), an unknown tool gets none, an answer
+- The question: the hook's events become the item (Claude Code and Codex, from payloads the
+  programs sent), a harness that lists no tool and an unknown tool get no answers, with a test hook
+  standing in for the list an answer
   types its keys once and only while the question is held, any input or a settling hook ends it,
   the keys of an answer are bounded and never cut, and the real `soyeht` command from a harness's
   own hook line does it through a running engine (`tests/runtime/rendered_view_questions.rs`,

@@ -1,0 +1,28 @@
+{
+  "description": "How a paired route to another computer ends and what the person is told (contract 22, section 5). `ends` says, for each way a connection ends, the reason: `cause` names how it ended, in terms every client has (the engine's refusal by its error kind, a failure of the engine's proof, the connection lost after it was up). `dials` says, for a connection that could not be made to the `engine` address, with `source` the address of this computer the way to it starts from (null when the system has no way), which reason it is: `no_tailnet` when the engine is on the tailnet (100.64.0.0/10 or fd7a:115c:a1e0::/48) and the source is not, `unreachable` otherwise. `states` are the reasons this route adds to those of ssh-route.json, `retried` the reasons of both a timer dials again, every other waits for the person. The texts are x-clientPolicy.texts: no_tailnet is machineNoTailnet, not_paired_engine is machineNotPairedEngine, revoked is machineRevoked, version is machineVersion, and ended and unreachable are machineUnreachable.",
+  "states": ["no_tailnet", "not_paired_engine", "revoked"],
+  "retried": ["ended", "unreachable", "no_tailnet", "not_paired_engine"],
+  "ends": [
+    {"cause": "connection_lost", "reason": "ended", "why": "a route that was up and ended is dialled again"},
+    {"cause": "engine_not_proved", "reason": "not_paired_engine", "why": "the proof of the engine does not verify with the key the pairing named"},
+    {"cause": "engine_sent_no_proof", "reason": "not_paired_engine", "why": "an engine that sends no proof is not the paired one"},
+    {"cause": "unauthorized", "reason": "revoked", "why": "the paired engine refuses the signed hello"},
+    {"cause": "engine_identity_changed", "reason": "not_paired_engine", "why": "the greeting names another engine than the paired one: another engine answered, and the timer dials again"},
+    {"cause": "saved_access_cannot_check", "reason": "revoked", "why": "the saved access has no engine key or names no address: pair again"},
+    {"cause": "protocol_version_unsupported", "reason": "version", "why": "the engine refuses the protocol version"},
+    {"cause": "protocol_version_greeted", "reason": "version", "why": "the engine greets with a protocol version this client cannot speak"}
+  ],
+  "dials": [
+    {"engine": "100.64.0.1", "source": "192.168.1.20", "reason": "no_tailnet", "why": "Tailscale is off: the way to a tailnet address leaves by the local network"},
+    {"engine": "100.64.0.1", "source": null, "reason": "no_tailnet", "why": "no way at all to a tailnet address"},
+    {"engine": "100.64.0.1", "source": "100.100.1.2", "reason": "unreachable", "why": "this computer is on the tailnet and the machine does not answer"},
+    {"engine": "100.127.255.254", "source": "192.168.1.20", "reason": "no_tailnet", "why": "the last address of 100.64.0.0/10"},
+    {"engine": "100.63.255.255", "source": "192.168.1.20", "reason": "unreachable", "why": "just below the tailnet range"},
+    {"engine": "100.128.0.1", "source": "192.168.1.20", "reason": "unreachable", "why": "just above the tailnet range"},
+    {"engine": "192.168.1.20", "source": "192.168.1.21", "reason": "unreachable", "why": "an engine on the local network is no tailnet engine"},
+    {"engine": "127.0.0.1", "source": null, "reason": "unreachable", "why": "a loopback engine is no tailnet engine"},
+    {"engine": "fd7a:115c:a1e0::1", "source": "192.168.1.20", "reason": "no_tailnet", "why": "the tailnet range of IPv6"},
+    {"engine": "fd7a:115c:a1e0::1", "source": "fd7a:115c:a1e0::2", "reason": "unreachable", "why": "this computer is on the tailnet over IPv6"},
+    {"engine": "fd7a:115c:a1e1::1", "source": "192.168.1.20", "reason": "unreachable", "why": "next to the IPv6 range, not in it"}
+  ]
+}

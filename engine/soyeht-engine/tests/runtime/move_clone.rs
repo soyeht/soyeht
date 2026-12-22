@@ -8,7 +8,7 @@ use super::move_source::{prepare, status, updated};
 use super::*;
 
 /// A pair whose target may clone an origin that is a path, and a move carried to be cloned.
-fn pair_to_clone(name: &str, id: &str) -> Pair {
+pub(super) fn pair_to_clone(name: &str, id: &str) -> Pair {
     let mut pair = pair(name);
     fs::write(pair.target.path.join("test-clone-local-origins"), "").unwrap();
     pair.carry_to_clone(id);
@@ -139,19 +139,29 @@ fn a_clone_cut_short_by_a_stop_leaves_no_folder_and_frees_no_name_that_git_may_s
     );
     // The clone is whole and waits for its name: it sits in the folder of the move's own, which the
     // move's row names, and no project of the origin's name exists.
+    // The engine says when git has exited: git makes `.git` first and writes for a while after. A
+    // stop while git still runs is `move_clone_crash`'s.
     let staging = pair.target.path.join("projects/.soyeht-clone-clone-stop");
+    let whole = pair.target.path.join("test-move-clone-reached");
     wait_until("the clone is whole in the folder of its own", || {
-        staging.join(".git").exists()
+        whole.exists()
     });
+    assert!(staging.join(".git").exists());
     assert!(!pair.target.path.join("projects/origin").exists());
     fs::remove_file(pair.target.path.join("test-move-clone-delay-ms")).unwrap();
     pair.target.kill_engine();
+    start_ends_the_clone(&mut pair, "clone-stop", &staging);
+}
+
+/// Starts the target again after it stopped in the middle of the clone of move `id`: the move
+/// ends as interrupted, and nothing is left in the projects folder, so the name is free.
+pub(super) fn start_ends_the_clone(pair: &mut Pair, id: &str, staging: &Path) {
     pair.target.start();
     let mut client = pair.target.subscribed_client();
     wait_until("the next start ends the move that was cloning", || {
-        status(&mut client, "clone-stop")["state"] == "cancelled"
+        status(&mut client, id)["state"] == "cancelled"
     });
-    assert_eq!(status(&mut client, "clone-stop")["reason"], "interrupted");
+    assert_eq!(status(&mut client, id)["reason"], "interrupted");
     wait_until("the folder of the move is removed", || !staging.exists());
     assert!(
         fs::read_dir(pair.target.path.join("projects"))
