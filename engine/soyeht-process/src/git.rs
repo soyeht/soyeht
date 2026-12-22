@@ -43,6 +43,13 @@ const NO_HOOKS: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 /// the driver's conversions and its long-running process.
 const FILTER_PROGRAMS: [&str; 3] = ["clean", "smudge", "process"];
 
+/// Makes the git that `command` is, or starts, leave Git LFS pointers as they are, so that a
+/// checkout downloads nothing. For commits another machine sent: their `.lfsconfig` names a server
+/// of that machine's choosing. The person's own `git-lfs` driver stays and honours this.
+pub fn leave_lfs_pointers(command: &mut Command) {
+    command.env("GIT_LFS_SKIP_SMUDGE", "1");
+}
+
 /// What it takes to run `git` on one repository so that it reads it and starts nothing the
 /// repository configures. Prepare it once for a series of commands on the same repository, and
 /// take a [`command`](Self::command) from it for each; the caller adds the arguments and runs the

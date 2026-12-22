@@ -150,7 +150,7 @@ impl Call<'_> {
         command.env("GIT_TERMINAL_PROMPT", "0");
         // A carried `.gitattributes` and `.lfsconfig` can name a Git LFS server of the sender's
         // choosing; a checkout must leave the pointers as they are and contact nobody.
-        command.env("GIT_LFS_SKIP_SMUDGE", "1");
+        soyeht_process::leave_lfs_pointers(&mut command);
         if let Some(index) = &self.index {
             command.env("GIT_INDEX_FILE", index);
         }

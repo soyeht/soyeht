@@ -188,7 +188,7 @@ fn prepare(
         work_key(&id, "worktree"),
         move || {
             step.worktrees
-                .with(|port| port.prepare(&step.repository, &name))
+                .with(|port| port.prepare_received(&step.repository, &name))
         },
         move |core, prepared| {
             let Some(mut row) = materializing(core, &id)? else {

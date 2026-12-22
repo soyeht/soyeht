@@ -125,7 +125,7 @@ the protocol:
   file under such a driver is read as that driver reads it. The module has a runner of its own and
   does not use `CommandPort`, which is the editor's seam.
 - **`soyeht-engine`** owns the worktree: it makes and removes the move's worktree through
-  `tasks::worktree::WorktreePort` (`prepare` and `clean`, which run `wt`, ADR 0029), and passes the
+  `tasks::worktree::WorktreePort` (`prepare_received` and `clean`, which run `wt`, ADR 0029), and passes the
   carry module the limits and names the generated `soyeht_protocol` code holds.
 - **`soyeht-protocol`** holds the generated names, limits and secret names (section 5.4).
 
@@ -198,7 +198,10 @@ At `move.materialize`, the target:
 Hooks, filters (so a Git LFS pointer arrives as a pointer, and the arrival's first message says to
 run `git lfs pull`, which the person's own machine does with its own credentials), the file
 monitor and every configured program are off for these steps; the built-in line-ending conversion
-is on. The bundle is verified before it is read, and a reference outside `refs/soyeht/move/<moveId>/`
+is on. No checkout on the target downloads Git LFS content, the one that makes the arrival's
+worktree included: a carried `.lfsconfig` can name the server it would ask, so those steps run
+with `GIT_LFS_SKIP_SMUDGE=1`, which the person's own `git-lfs` driver honours. The bundle is
+verified before it is read, and a reference outside `refs/soyeht/move/<moveId>/`
 and the branch of section 5.3 is refused.
 
 ### 5.3 The branch, and the old copy

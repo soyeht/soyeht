@@ -37,8 +37,15 @@ fn the_checkout_on_the_target_never_asks_a_server_the_sender_chose() {
         ),
     )
     .unwrap();
+    // The machine's own settings stay out: a system `filter.lfs.process` (`git lfs install
+    // --system`) is run in place of the `smudge` above, and an inherited `GIT_LFS_SKIP_SMUDGE`
+    // would hide whether the move sets it.
     // SAFETY: this file holds one test, so no other thread reads or writes the environment.
-    unsafe { std::env::set_var("GIT_CONFIG_GLOBAL", &global) };
+    unsafe {
+        std::env::set_var("GIT_CONFIG_GLOBAL", &global);
+        std::env::set_var("GIT_CONFIG_SYSTEM", "/dev/null");
+        std::env::remove_var("GIT_LFS_SKIP_SMUDGE");
+    }
 
     let head = git(&pair.target, &["rev-parse", "HEAD"]);
     let work = craft_commit(

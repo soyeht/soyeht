@@ -246,6 +246,14 @@ mod tests {
             })
         }
 
+        fn prepare_received(
+            &mut self,
+            repository: &Path,
+            branch: &str,
+        ) -> Result<PreparedWorktree> {
+            self.prepare(repository, branch)
+        }
+
         fn locate(&mut self, _: &Path, _: &str) -> Result<Option<PathBuf>> {
             self.found
                 .clone()
