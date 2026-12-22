@@ -139,8 +139,8 @@ fn a_clone_cut_short_by_a_stop_leaves_no_folder_and_frees_no_name_that_git_may_s
     );
     // The clone is whole and waits for its name: it sits in the folder of the move's own, which the
     // move's row names, and no project of the origin's name exists.
-    // The engine says when git has exited: git makes `.git` first and writes for a while after,
-    // and a stop before that would leave git writing on its own.
+    // The engine says when git has exited: git makes `.git` first and writes for a while after. A
+    // stop while git still runs is `move_clone_crash`'s.
     let staging = pair.target.path.join("projects/.soyeht-clone-clone-stop");
     let whole = pair.target.path.join("test-move-clone-reached");
     wait_until("the clone is whole in the folder of its own", || {
