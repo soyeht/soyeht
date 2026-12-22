@@ -125,8 +125,16 @@ engine looks for nothing.
 | Codex | `registry.codex-acp` | `~/.codex/sessions/<year>/<month>/<day>/rollout-<time>-<thread>.jsonl` | the thread id | done; binding: a `SessionStart` hook given as `-c hooks.SessionStart=...` for the launch (Codex asks the person once to trust it) |
 | Antigravity | `registry.antigravity-acp` | `~/.gemini/antigravity-cli/brain/<conversation>/.system_generated/logs/transcript.jsonl` | the conversation id | next; binding: the log of the process (3) |
 | Cursor Agent | `registry.cursor` | a line file per chat in the harness's own folder of the working directory | the chat id | next; binding: a `sessionStart` hook of a plugin given as `--plugin-dir` for the launch |
-| Gemini CLI | `registry.gemini` | `~/.gemini/tmp/<project>/chats/session-*.jsonl` | the session id | next; binding: a `SessionStart` hook in a system-defaults file named by `GEMINI_CLI_SYSTEM_DEFAULTS_PATH` (the lowest-precedence scope; a machine with its own is left unbound) |
+| Gemini CLI | `registry.gemini` | `~/.gemini/tmp/<project>/chats/session-*.jsonl` | the session id | done; binding by release (below): from 0.60.0 Soyeht chooses the id (`--session-id`); before it, a `SessionStart` hook in a system-defaults file named by `GEMINI_CLI_SYSTEM_DEFAULTS_PATH` (the lowest-precedence scope; a machine with its own is left unbound) |
 | OpenCode | `registry.opencode` | the server's API and its database, not a line file | the server's session id | reader done; binding: Soyeht chooses the id (`--session ses_...`) |
+
+**Gemini CLI by release** (ADR 0194, "Gemini CLI from 0.60.0"). From 0.60.0 the program reads a
+system-defaults file only when the file and every folder above it are root's, and warns about any
+other, so Soyeht names none: the pane's session is given an id (`--session-id`). Such a pane does not
+follow a `/clear` or a resume made inside it (the view keeps the record of the id), and shows no
+question, which needs a hook. The release is read from the manifest of the installed package; a
+program that is not inside it (a version manager's shim, a script) is given nothing and the pane is
+`unbound`.
 
 A harness read through its own program (OpenCode) has a caution for the binding that follows.
 `opencode api` talks to the person's background service and starts it when it is not running, so
