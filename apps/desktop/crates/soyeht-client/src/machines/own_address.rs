@@ -6,23 +6,40 @@
 //! spellings a browser accepts for the same host are the same host here: `127.1`, `2130706433`,
 //! `0x7f.0.0.1`, `0177.0.0.1`, `0`, `%6c%6f%63%61%6c%68%6f%73%74`, a full-width `ｌｏｃａｌｈｏｓｔ`,
 //! `\` read as `/`, and credentials before the last `@`.
+//!
+//! A link opens here only when it is known to lead somewhere else: a web address (`http`, `https`,
+//! `ws`, `wss`) whose host is read and is not the machine's own, or a `mailto:` address. Anything
+//! else stays unopened: text the rules reject, and every other scheme, whose host they keep as
+//! written (`ssh://127.0.0.1`) or do not see at all (`localhost:3000`, `file://localhost/x`), and
+//! which would start another program or a file share.
 
 use soyeht_protocol::client_policy;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use url::{Host, Url};
 
-/// What a click on `address` does in a pane of a machine that is not this computer: the words for
-/// where the address is when it is the machine's own, none when it can open here.
+/// What a click on `address` does in a pane of a machine that is not this computer: none when it
+/// opens here, else the words for why it does not.
 pub fn remote_own_address(address: &str) -> Option<&'static str> {
-    // Text the URL rules reject names no host, so it is no address of the machine's own; nothing
-    // opens it either, so there is no link here to refuse.
-    let url = Url::parse(address).ok()?;
-    let own = match url.host()? {
+    let Ok(url) = Url::parse(address) else {
+        // Which rule the text broke changes nothing: where it leads is not known.
+        return Some(client_policy::MACHINE_LINK_NOT_OPENED);
+    };
+    match url.scheme() {
+        "mailto" => None,
+        "http" | "https" | "ws" | "wss" => url
+            .host()
+            .is_none_or(|host| is_own_host(&host))
+            .then_some(client_policy::MACHINE_LOCAL_ADDRESS),
+        _ => Some(client_policy::MACHINE_LINK_NOT_OPENED),
+    }
+}
+
+fn is_own_host(host: &Host<&str>) -> bool {
+    match *host {
         Host::Domain(name) => is_own_name(name),
         Host::Ipv4(address) => is_own_v4(address),
         Host::Ipv6(address) => is_own_v6(address),
-    };
-    own.then_some(client_policy::MACHINE_LOCAL_ADDRESS)
+    }
 }
 
 /// `localhost` and every name under it name the machine. The parser has lower-cased the name and
@@ -54,15 +71,16 @@ mod tests {
     use crate::testing::cases;
 
     #[test]
-    fn a_remote_machines_own_address_is_not_opened_here_and_any_other_is() {
+    fn only_an_address_known_to_lead_elsewhere_opens_here() {
         for case in cases("own-address", "addresses") {
             let address = case["address"].as_str().unwrap();
-            let expected = case["own"].as_bool().unwrap();
-            assert_eq!(
-                remote_own_address(address),
-                expected.then_some(client_policy::MACHINE_LOCAL_ADDRESS),
-                "{case}"
-            );
+            let words = if case["unread"].as_bool().unwrap_or(false) {
+                client_policy::MACHINE_LINK_NOT_OPENED
+            } else {
+                client_policy::MACHINE_LOCAL_ADDRESS
+            };
+            let expected = case["own"].as_bool().unwrap().then_some(words);
+            assert_eq!(remote_own_address(address), expected, "{case}");
         }
     }
 }
