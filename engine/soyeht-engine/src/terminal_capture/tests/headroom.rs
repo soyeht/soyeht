@@ -12,8 +12,8 @@ const COVERAGE_FLOOR_BASIS_POINTS: u64 = 9_500;
 const FRAMES_TO_SPARE: usize = FRAME_DENSE_OBSERVATIONS / 20;
 
 /// The processor time one frame may cost each capture thread, a fifth of what the 200 Hz rate
-/// leaves it. An unoptimized build on the Linux gate host projects a frame in 0.3 ms (0.54 ms at
-/// most) and writes one in 0.14 ms (0.2 ms at most), and on a Mac in about 0.13 ms each.
+/// leaves it. An unoptimized build on the Linux gate host projects a frame in 0.3 to 0.54 ms and
+/// writes one in 0.13 to 0.2 ms, and on a Mac in about 0.13 ms each.
 const PROCESSOR_BUDGET: Duration = FRAME_DENSE_INTERVAL.checked_div(5).unwrap();
 
 /// The writer takes eight rows at a time; a batch that the deadline closed early is smaller.

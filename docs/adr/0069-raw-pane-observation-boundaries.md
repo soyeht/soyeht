@@ -319,9 +319,8 @@ worker that was ready to run waited 325 ms for a processor, used 0.4 ms of proce
 lap, and its raw queue filled (peak 33 or 34, one gap of dropped bytes: the mode above). More often
 the writer's flush took 45 to 148 ms for a batch that needs about 1 ms of processor time, against
 the 40 ms its eight frames last, and the observation queue filled. The product's own cost in the
-unoptimized build on that host is 0.3 ms of processor time to project a frame (0.54 ms at most) and
-0.14 ms to write one (0.2 ms at most), against the 5 ms the rate leaves. The fixture therefore
-asserts, on any host:
+unoptimized build on that host is 0.3 to 0.54 ms of processor time to project a frame and 0.13 to
+0.2 ms to write one, against the 5 ms the rate leaves. The fixture therefore asserts, on any host:
 
 - the raw queue is bounded: at most its capacity, the chunk in the worker's hands and the one that
   is refused (`capacity + 2`; the old limit, `capacity + 1`, could fail on an overflow the design
