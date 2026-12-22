@@ -173,5 +173,6 @@ export const limits = {
   "renderedViewChoiceLabelChars": 80,
   "renderedViewSummaryChars": 200,
   "paneMaxCells": 1000,
-  "paneSizedByNameChars": 64
+  "paneSizedByNameChars": 64,
+  "lspIdleGraceMs": 180000
 } as const;

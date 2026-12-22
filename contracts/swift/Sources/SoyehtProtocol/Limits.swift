@@ -246,6 +246,8 @@ public enum ProtocolLimits {
     public static let paneMaxCells = 1000
     /// The most characters of a device's name that `sizedBy` of a pane carries.
     public static let paneSizedByNameChars = 64
+    /// How long the engine keeps a language server that nothing needs (no editor of its language open, no work unfinished) before it stops it, in milliseconds. Three minutes: enough to look at another file and come back without the server indexing the project again, short enough that an abandoned one gives its memory back.
+    public static let lspIdleGraceMs = 180000
 }
 
 public enum ProtocolVersion {
