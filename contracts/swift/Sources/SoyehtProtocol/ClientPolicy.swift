@@ -456,6 +456,13 @@ public enum ClientPolicy {
     public static let remoteSshAliveMisses = 4
     public static let remoteBridgeGreeting = "soyeht-connect 1"
     public static let remoteBridgeCommand = "exec sh -c 'PATH=\"$PATH:$HOME/.local/bin\" exec soyeht connect --start'"
+    public static let racePromptChars = 40
+    public static let raceMinHarnesses = 2
+    public static let raceMaxHarnesses = 4
+    public static let raceLabelPrefix = "race: "
+    public static let raceTitleSeparator = " · "
+    public static let raceMustNotChange = "Nothing outside what the prompt asks for."
+    public static let raceCancelReason = "Another harness was kept."
     public static let permissionFullAccessKind = "full_access"
     public static let movePartsInFlight = 2
     public static let movePartRetries = 3

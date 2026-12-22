@@ -88,6 +88,15 @@ export const clientPolicy = {
     "folder": "crashes",
     "incomingPrefix": "incoming-"
   },
+  "race": {
+    "promptChars": 40,
+    "minHarnesses": 2,
+    "maxHarnesses": 4,
+    "labelPrefix": "race: ",
+    "titleSeparator": " \u00b7 ",
+    "mustNotChange": "Nothing outside what the prompt asks for.",
+    "cancelReason": "Another harness was kept."
+  },
   "responseAttachments": {
     "transfers": 4,
     "bytes": 4194304,
