@@ -528,7 +528,7 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   integration tests (`tests/` directories), the rest of the Swift tests and the dictation tests,
   the Mac and iOS app builds, the editor measurement on the VM and the ignored timing tests: they
   are `full` steps. A change to the gate scripts (`check_all.sh`,
-  `gate_*`, `post_merge*`, `main_watch*`, `remote_gate*`, `e2e*`, the app build scripts) runs
+  `gate_*`, `hosted_gate`, `post_merge*`, `main_watch*`, `remote_gate*`, `e2e*`, the app build scripts) runs
   the full tier instead, and the log says why; a change to their unit tests alone
   (`scripts/test_*.py`) does not. A file that another directory reads (an `include_str!`, a
   font) goes in `CROSS_READS` of `gate_plan.py`; a test fails when a read is missing. A CI

@@ -30,6 +30,8 @@ import sys
 import time
 from pathlib import Path
 
+from gate_worktree import git
+
 ROOT = Path(__file__).resolve().parents[1]
 # The name of the job in the workflow: the base commit the gate compared with is part of it, which
 # is how a later run learns what the gate covered.
@@ -41,13 +43,6 @@ SUCCESS, FAILURE, WAITING = "success", "failure", "waiting"
 
 class HostedGateError(RuntimeError):
     """The state cannot be established: the job fails, and nothing counts as a pass."""
-
-
-def git(*arguments: str, root: Path = ROOT) -> str:
-    result = subprocess.run(["git", *arguments], cwd=root, capture_output=True, text=True)
-    if result.returncode:
-        raise HostedGateError(f"git {arguments[0]} failed: {result.stderr.strip()}")
-    return result.stdout.strip()
 
 
 def api(path: str) -> list[dict]:
@@ -92,13 +87,13 @@ def uncovered(base: str, head: str, root: Path = ROOT) -> list[str]:
     while the base branch only moves, or when the branch below a stacked pull request lands; there
     are some when the pull request is retargeted to a branch that lacks the commits below it."""
     if subprocess.run(["git", "cat-file", "-e", f"{base}^{{commit}}"], cwd=root, capture_output=True).returncode:
-        git("fetch", "--quiet", "origin", base, root=root)
+        git(root, "fetch", "--quiet", "origin", base)
     merged = subprocess.run(["git", "merge-tree", "--write-tree", base, head], cwd=root, capture_output=True, text=True)
     if merged.returncode:
         raise HostedGateError(f"cannot rebuild what the gate compared with base {base}")
     names = ("diff", "--name-only", "--no-renames")
-    then = git(*names, base, merged.stdout.split()[0], root=root).splitlines()
-    now = git(*names, "HEAD^1", "HEAD", root=root).splitlines()
+    then = git(root, *names, base, merged.stdout.split()[0]).splitlines()
+    now = git(root, *names, "HEAD^1", "HEAD").splitlines()
     return sorted(set(now) - set(then))
 
 
@@ -107,7 +102,7 @@ def gate_state(event: dict, result: str | None, repository: str, root: Path = RO
     if request is None:  # a push has no text and no other base
         return SUCCESS if result == SUCCESS else FAILURE
     head = request["head"]["sha"]
-    if git("rev-parse", "HEAD^2", root=root) != head:
+    if git(root, "rev-parse", "HEAD^2") != head:
         raise HostedGateError("the checkout is not the merge of this run's head; the run of the newer head decides")
     if result:
         state, base = SUCCESS if result == SUCCESS else FAILURE, request["base"]["sha"]
@@ -146,6 +141,6 @@ def main(argv: list[str] | None = None) -> int:
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (HostedGateError, KeyError, OSError, ValueError) as error:
+    except (RuntimeError, KeyError, OSError, ValueError) as error:
         print(f"hosted_gate: {type(error).__name__}: {error}", file=sys.stderr)
         sys.exit(1)

@@ -64,9 +64,7 @@ class GateStateTests(unittest.TestCase):
     """In a repository with main, a branch `below` and the pull request's branch on top of it."""
 
     def setUp(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.git("init", "-q", "-b", "main")
         self.commit("main.txt")
         self.git("checkout", "-q", "-b", "below")
@@ -76,7 +74,7 @@ class GateStateTests(unittest.TestCase):
 
     def git(self, *arguments: str) -> str:
         identity = ("-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false")
-        return hosted_gate.git(*identity, *arguments, root=self.root)
+        return hosted_gate.git(self.root, *identity, *arguments)
 
     def commit(self, name: str) -> str:
         (self.root / name).write_text(name + "\n")
