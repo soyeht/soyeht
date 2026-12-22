@@ -1,11 +1,16 @@
 """Stand-ins the packaging tests share, in a test module with no case of its own: the result of a
 command, a built Mac bundle, and the bundle check with `codesign` replaced by recorded answers
-(`test_package_mac.py`, `test_package_ios.py`, `test_release_identity.py`)."""
+(`test_package_mac.py`, `test_package_ios.py`, `test_release_identity.py`), and the Linux programs
+and plan that `test_package_linux.py` and its server cases build packages from."""
 
+import io
+import lzma
 import plistlib
+import tarfile
 from pathlib import Path
 from unittest.mock import patch
 
+import package_linux
 import package_mac
 
 
@@ -81,3 +86,21 @@ def verify_recorded(app, signing, details, requirement=lambda path: ""):
         ),
     ):
         return package_mac.verify_bundle(app, signing, package_mac.release.current())
+
+
+def fake_programs(directory, content=b"program"):
+    """One file per shipped program, standing in for the release build."""
+    programs = {}
+    for name in package_linux.ENGINE_PROGRAMS + package_linux.DESKTOP_PROGRAMS:
+        path = directory / name
+        path.write_bytes(content + name.encode())
+        programs[name] = path
+    return programs
+
+
+def make_plan(programs, arch="x86_64", revision=0):
+    return package_linux.Plan("0.1.0", revision, arch, 1_700_000_000, programs)
+
+
+def read_tar(data):
+    return tarfile.open(fileobj=io.BytesIO(lzma.decompress(data)))

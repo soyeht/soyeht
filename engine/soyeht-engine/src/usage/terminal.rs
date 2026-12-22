@@ -506,7 +506,8 @@ mod tests {
             .trim()
             .parse()
             .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline =
+            Instant::now() + soyeht_platform::testing::load_scaled(Duration::from_secs(5));
         while exists(pid) && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(20));
         }

@@ -41,6 +41,12 @@ pub use {
 // effect rather than assuming it will occur within one scheduling quantum.
 pub const ASYNC_ASSERTION_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// How long a wait of the rig lasts: [`ASYNC_ASSERTION_TIMEOUT`] grown with the host load, so a
+/// loaded machine is given time and a hang still fails.
+pub fn assertion_timeout() -> Duration {
+    soyeht_platform::testing::load_scaled(ASYNC_ASSERTION_TIMEOUT)
+}
+
 // This is a negative observation window, so increasing it would slow the
 // passing suite and weaken the assertion that backpressure remains bounded.
 pub const BACKPRESSURE_OBSERVATION_WINDOW: Duration = Duration::from_secs(6);
@@ -144,7 +150,7 @@ impl Rig {
                 .spawn()
                 .unwrap(),
         );
-        let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
+        let deadline = Instant::now() + assertion_timeout();
         while connect(&self.path.join("engine.sock")).is_err() {
             let exit = self.engine.as_mut().unwrap().try_wait();
             assert!(
@@ -233,7 +239,7 @@ impl Rig {
         harness: &str,
     ) -> (Client, String) {
         let pane = create_agent_pane(&mut client, workspace, harness);
-        let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
+        let deadline = Instant::now() + assertion_timeout();
         loop {
             let view = client.pane(&pane);
             if view["agent"]["sessionId"].is_string() {
@@ -346,7 +352,7 @@ impl Rig {
             .stdout(Stdio::null())
             .spawn()
             .unwrap();
-        let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
+        let deadline = Instant::now() + assertion_timeout();
         while connect(&self.path.join("ptyd.sock")).is_err() {
             assert!(Instant::now() < deadline, "ptyd ready timeout");
             thread::sleep(Duration::from_millis(10));
@@ -520,7 +526,7 @@ pub fn restart_and_wait_for_replay(rig: &mut Rig, pane: &str, live: &[Value]) ->
     rig.restart_ptyd();
     rig.start();
     let mut restored = rig.client();
-    let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
+    let deadline = Instant::now() + assertion_timeout();
     loop {
         let items = transcript_items(&mut restored, pane);
         if !items.is_empty()
@@ -558,7 +564,7 @@ impl Client {
         method: &str,
         accept: impl Fn(&Value) -> bool,
     ) -> Value {
-        let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
+        let deadline = Instant::now() + assertion_timeout();
         loop {
             self.call("engine.status", json!({}));
             if let Some(params) = self.notifications(method).into_iter().find(&accept) {
@@ -569,7 +575,7 @@ impl Client {
         }
     }
     pub fn wait_state(&mut self, pane: &str, state: &str) -> Value {
-        let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
+        let deadline = Instant::now() + assertion_timeout();
         loop {
             let view = self.pane(pane);
             if view["state"] == state && !(state == "idle" && has_pending_turn(&view)) {
@@ -595,12 +601,8 @@ impl Client {
     }
     pub fn new_named(path: PathBuf, name: &str, capabilities: Value) -> Self {
         let socket = connect(&path).unwrap();
-        socket
-            .set_read_timeout(Some(ASYNC_ASSERTION_TIMEOUT))
-            .unwrap();
-        socket
-            .set_write_timeout(Some(ASYNC_ASSERTION_TIMEOUT))
-            .unwrap();
+        socket.set_read_timeout(Some(assertion_timeout())).unwrap();
+        socket.set_write_timeout(Some(assertion_timeout())).unwrap();
         let mut client = Self {
             socket,
             next: 0,
@@ -731,7 +733,7 @@ impl Client {
             .as_str()
             .unwrap()
             .into();
-        let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
+        let deadline = Instant::now() + assertion_timeout();
         while self.pane(&pane)["pid"].is_null() {
             assert!(Instant::now() < deadline);
             thread::sleep(Duration::from_millis(10));

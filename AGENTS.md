@@ -325,8 +325,8 @@ ADR when you change a boundary.
   `soyeht_ptyd::child::Child::end`. Do not write `let _ = child.kill(); let _ = child.wait();`.
 - Logging: every log line is written by `soyeht_platform::log` (`event`, `failure`,
   `failure_with`, or a `Line` built now and emitted later). A failure logs its kind, never
-  its message text, which can carry paths. A failure that can repeat keeps an engine
-  `Streak` (`streak.rs`): it carries the retry backoff and says when to log, which is the
+  its message text, which can carry paths. A failure that can repeat keeps a
+  `Streak` (`soyeht_platform::log::streak`): it carries the retry backoff and says when to log, which is the
   first failure and each change of kind; the caller logs the recovery when it wants to.
   A repeating condition that is not a failure follows the same idea: a slow Core lock hold
   logs the first, a hold twice as long, and a summary each minute with the count and the
@@ -478,6 +478,10 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
 - Use only the approved fonts (`check_mac_text_fonts.py`).
 - A Mac `Text` literal that interpolates an identifier (a port, a pid, a line number) does so
   explicitly (`check_mac_identifier_text.py`).
+- A representable's `updateNSView`/`updateUIView` (and `make...`) writes no stored property of an
+  `@Observable` class that SwiftUI observes, directly or through a method it calls: the update
+  invalidates itself and the window never opens. Bookkeeping no view draws is
+  `@ObservationIgnored`; an observed write goes in a `Task` (`check_representable_updates.py`).
 
 ## Commands
 
