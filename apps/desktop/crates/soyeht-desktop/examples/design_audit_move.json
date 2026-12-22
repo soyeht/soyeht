@@ -1,0 +1,3081 @@
+{
+  "gaps": [
+    "t1"
+  ],
+  "focus": {
+    "workspaceId": "ws-ci"
+  },
+  "workspaces": [
+    {
+      "workspaceId": "ws-ci",
+      "name": "Soyeht CI",
+      "path": "/home/dev/soyeht",
+      "layout": {
+        "version": 2,
+        "mode": "custom",
+        "tree": {
+          "axis": "horizontal",
+          "children": [
+            {
+              "weight": 1.0,
+              "node": {
+                "paneId": "claude",
+                "kind": "agent"
+              }
+            },
+            {
+              "weight": 1.0,
+              "node": {
+                "paneId": "codex",
+                "kind": "agent"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "workspaceId": "ws-mix",
+      "name": "Soyeht Apps",
+      "path": "/home/dev/soyeht",
+      "layout": {
+        "version": 2,
+        "mode": "custom",
+        "tree": {
+          "axis": "horizontal",
+          "children": [
+            {
+              "weight": 1.0,
+              "node": {
+                "paneId": "victoria",
+                "kind": "terminal"
+              }
+            },
+            {
+              "weight": 1.0,
+              "node": {
+                "paneId": "aria",
+                "kind": "agent"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "workspaceId": "ws-cinema",
+      "name": "Cinema",
+      "path": "/home/dev/soyeht",
+      "layout": {
+        "version": 2,
+        "mode": "custom",
+        "tree": {
+          "axis": "horizontal",
+          "children": [
+            {
+              "weight": 1.0,
+              "node": {
+                "axis": "vertical",
+                "children": [
+                  {
+                    "weight": 1.0,
+                    "node": {
+                      "paneId": "t1",
+                      "kind": "terminal"
+                    }
+                  },
+                  {
+                    "weight": 1.0,
+                    "node": {
+                      "paneId": "t2",
+                      "kind": "terminal"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "weight": 1.0,
+              "node": {
+                "axis": "vertical",
+                "children": [
+                  {
+                    "weight": 1.0,
+                    "node": {
+                      "paneId": "claude2",
+                      "kind": "agent"
+                    }
+                  },
+                  {
+                    "weight": 1.0,
+                    "node": {
+                      "paneId": "t3",
+                      "kind": "terminal"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "workspaceId": "ws-pdf",
+      "name": "PDFs",
+      "path": "/home/dev/soyeht",
+      "layout": {}
+    },
+    {
+      "workspaceId": "ws-arch",
+      "name": "Arquiteturas de Agentes",
+      "path": "/home/dev/soyeht",
+      "layout": {}
+    },
+    {
+      "workspaceId": "ws-aulas",
+      "name": "Aulas de IA",
+      "path": "/home/dev/soyeht",
+      "layout": {}
+    },
+    {
+      "workspaceId": "ws-kaggle",
+      "name": "Kaggle",
+      "path": "/home/dev/soyeht",
+      "layout": {}
+    },
+    {
+      "workspaceId": "ws-rows",
+      "name": "Rows",
+      "path": "/home/dev/soyeht",
+      "layout": {
+        "version": 2,
+        "mode": "custom",
+        "tree": {
+          "axis": "horizontal",
+          "children": [
+            {
+              "weight": 1.0,
+              "node": {
+                "paneId": "rows-a",
+                "kind": "agent"
+              }
+            },
+            {
+              "weight": 1.0,
+              "node": {
+                "paneId": "rows-b",
+                "kind": "agent"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "workspaceId": "ws-empty",
+      "name": "Empty",
+      "path": "/home/dev/soyeht",
+      "layout": {}
+    },
+    {
+      "workspaceId": "ws-markdown",
+      "name": "Markdown",
+      "path": "/home/dev/soyeht",
+      "layout": {
+        "version": 2,
+        "mode": "custom",
+        "tree": {
+          "axis": "horizontal",
+          "children": [
+            {
+              "weight": 1.0,
+              "node": {
+                "paneId": "md-a",
+                "kind": "agent"
+              }
+            },
+            {
+              "weight": 1.0,
+              "node": {
+                "paneId": "md-b",
+                "kind": "agent"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "workspaceId": "ws-auth",
+      "name": "Sign in",
+      "path": "/home/dev/soyeht",
+      "layout": {
+        "version": 2,
+        "mode": "custom",
+        "tree": {
+          "axis": "horizontal",
+          "children": [
+            {
+              "weight": 1.0,
+              "node": {
+                "paneId": "gem",
+                "kind": "agent"
+              }
+            },
+            {
+              "weight": 1.0,
+              "node": {
+                "paneId": "gem-wait",
+                "kind": "agent"
+              }
+            },
+            {
+              "weight": 1.0,
+              "node": {
+                "paneId": "gem-failed",
+                "kind": "agent"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "workspaceId": "ws-editor",
+      "name": "Soyeht Editor",
+      "path": "/home/dev/soyeht",
+      "layout": {
+        "version": 2,
+        "mode": "custom",
+        "tree": {
+          "paneId": "ed-main",
+          "kind": "editor"
+        }
+      }
+    }
+  ],
+  "panes": [
+    {
+      "paneId": "claude",
+      "workspaceId": "ws-ci",
+      "name": "Claude",
+      "cwd": "/home/dev/soyeht",
+      "mode": "agent",
+      "state": "idle",
+      "source": "protocol",
+      "confidence": 1.0,
+      "phrase": "",
+      "generation": 1,
+      "cols": 80,
+      "rows": 24,
+      "record": false,
+      "agent": {
+        "harness": "registry.claude-acp",
+        "version": "1.0",
+        "fingerprint": "f",
+        "sessionId": "s-registry.claude-acp",
+        "options": [
+          {
+            "id": "model",
+            "name": "Model",
+            "category": "model",
+            "type": "select",
+            "currentValue": "opus",
+            "options": [
+              {
+                "value": "opus",
+                "name": "Opus 5 (1M)"
+              },
+              {
+                "value": "sonnet",
+                "name": "Sonnet 5.5"
+              },
+              {
+                "value": "haiku",
+                "name": "Haiku 5"
+              }
+            ]
+          },
+          {
+            "id": "effort",
+            "name": "Effort",
+            "category": "thought_level",
+            "type": "select",
+            "currentValue": "high",
+            "options": [
+              {
+                "value": "low",
+                "name": "low"
+              },
+              {
+                "value": "medium",
+                "name": "medium"
+              },
+              {
+                "value": "high",
+                "name": "high"
+              },
+              {
+                "value": "max",
+                "name": "max"
+              }
+            ]
+          },
+          {
+            "id": "mode",
+            "name": "Mode",
+            "category": "mode",
+            "type": "select",
+            "currentValue": "acceptEdits",
+            "options": [
+              {
+                "value": "default",
+                "name": "Manual"
+              },
+              {
+                "value": "acceptEdits",
+                "name": "Accept edits"
+              },
+              {
+                "value": "plan",
+                "name": "Plan"
+              },
+              {
+                "value": "auto",
+                "name": "Auto"
+              },
+              {
+                "value": "bypass",
+                "name": "Bypass"
+              }
+            ]
+          }
+        ],
+        "authMethods": [],
+        "queue": [],
+        "draft": false,
+        "activePromptId": null,
+        "role": "worker",
+        "reauthMethods": [
+          {
+            "id": "login",
+            "name": "Claude subscription",
+            "terminal": true
+          },
+          {
+            "id": "console",
+            "name": "Console",
+            "description": "Pay as you go",
+            "terminal": true
+          }
+        ],
+        "canSignOut": true
+      },
+      "title": "Implement the ACP v2 client (+84 -3), asked Codex to run the contract tests",
+      "move": {
+        "moveId": "mv-chip",
+        "state": "prepared",
+        "peer": {
+          "engineId": "e-studio",
+          "name": "Studio"
+        }
+      }
+    },
+    {
+      "paneId": "codex",
+      "workspaceId": "ws-ci",
+      "name": "Codex",
+      "cwd": "/home/dev/soyeht",
+      "mode": "agent",
+      "state": "waiting_for_you",
+      "source": "protocol",
+      "confidence": 1.0,
+      "phrase": "",
+      "generation": 1,
+      "cols": 80,
+      "rows": 24,
+      "record": false,
+      "agent": {
+        "harness": "registry.codex-acp",
+        "version": "1.0",
+        "fingerprint": "f",
+        "sessionId": "s-registry.codex-acp",
+        "options": [
+          {
+            "id": "model",
+            "name": "Model",
+            "category": "model",
+            "type": "select",
+            "currentValue": "gpt-6-astra",
+            "options": [
+              {
+                "value": "gpt-6-astra",
+                "name": "gpt-6-astra"
+              },
+              {
+                "value": "gpt-6-mini",
+                "name": "gpt-6-mini"
+              }
+            ]
+          },
+          {
+            "id": "reasoning_effort",
+            "name": "Effort",
+            "category": "thought_level",
+            "type": "select",
+            "currentValue": "medium",
+            "options": [
+              {
+                "value": "low",
+                "name": "low"
+              },
+              {
+                "value": "medium",
+                "name": "medium"
+              },
+              {
+                "value": "high",
+                "name": "high"
+              },
+              {
+                "value": "xhigh",
+                "name": "extra high"
+              }
+            ]
+          },
+          {
+            "id": "mode",
+            "name": "Mode",
+            "category": "mode",
+            "type": "select",
+            "currentValue": "ask",
+            "options": [
+              {
+                "value": "ask",
+                "name": "Ask for approval"
+              },
+              {
+                "value": "auto",
+                "name": "Approve for me"
+              },
+              {
+                "value": "full",
+                "name": "Full access"
+              }
+            ]
+          }
+        ],
+        "authMethods": [],
+        "queue": [],
+        "draft": false,
+        "activePromptId": "p-1",
+        "role": "worker"
+      },
+      "title": "Green ACP contract tests",
+      "move": {
+        "moveId": "mv-record",
+        "state": "committed",
+        "peer": {
+          "engineId": "e-studio",
+          "name": "Studio"
+        }
+      }
+    },
+    {
+      "paneId": "victoria",
+      "workspaceId": "ws-mix",
+      "name": "victoria",
+      "cwd": "/home/dev/soyeht",
+      "mode": "terminal",
+      "state": "idle",
+      "source": "protocol",
+      "confidence": 1.0,
+      "phrase": "",
+      "generation": 1,
+      "cols": 80,
+      "rows": 24,
+      "record": false
+    },
+    {
+      "paneId": "aria",
+      "workspaceId": "ws-mix",
+      "name": "aria",
+      "cwd": "/home/dev/soyeht",
+      "mode": "agent",
+      "state": "working",
+      "source": "protocol",
+      "confidence": 1.0,
+      "phrase": "",
+      "generation": 1,
+      "cols": 80,
+      "rows": 24,
+      "record": false,
+      "agent": {
+        "harness": "registry.claude-acp",
+        "version": "1.0",
+        "fingerprint": "f",
+        "sessionId": "s-registry.claude-acp",
+        "options": [
+          {
+            "id": "model",
+            "name": "Model",
+            "category": "model",
+            "type": "select",
+            "currentValue": "opus",
+            "options": [
+              {
+                "value": "opus",
+                "name": "Opus 5 (1M)"
+              },
+              {
+                "value": "sonnet",
+                "name": "Sonnet 5.5"
+              },
+              {
+                "value": "haiku",
+                "name": "Haiku 5"
+              }
+            ]
+          },
+          {
+            "id": "effort",
+            "name": "Effort",
+            "category": "thought_level",
+            "type": "select",
+            "currentValue": "high",
+            "options": [
+              {
+                "value": "low",
+                "name": "low"
+              },
+              {
+                "value": "medium",
+                "name": "medium"
+              },
+              {
+                "value": "high",
+                "name": "high"
+              },
+              {
+                "value": "max",
+                "name": "max"
+              }
+            ]
+          },
+          {
+            "id": "mode",
+            "name": "Mode",
+            "category": "mode",
+            "type": "select",
+            "currentValue": "acceptEdits",
+            "options": [
+              {
+                "value": "default",
+                "name": "Manual"
+              },
+              {
+                "value": "acceptEdits",
+                "name": "Accept edits"
+              },
+              {
+                "value": "plan",
+                "name": "Plan"
+              },
+              {
+                "value": "auto",
+                "name": "Auto"
+              },
+              {
+                "value": "bypass",
+                "name": "Bypass"
+              }
+            ]
+          }
+        ],
+        "authMethods": [],
+        "queue": [],
+        "draft": false,
+        "activePromptId": "p-aria",
+        "role": "worker"
+      },
+      "title": "ACP adapter: session, prompt, permissions"
+    },
+    {
+      "paneId": "t1",
+      "workspaceId": "ws-cinema",
+      "name": "build",
+      "cwd": "/home/dev/soyeht",
+      "mode": "terminal",
+      "state": "idle",
+      "source": "protocol",
+      "confidence": 1.0,
+      "phrase": "",
+      "generation": 1,
+      "cols": 80,
+      "rows": 24,
+      "record": false
+    },
+    {
+      "paneId": "t2",
+      "workspaceId": "ws-cinema",
+      "name": "logs",
+      "cwd": "/home/dev/soyeht",
+      "mode": "terminal",
+      "state": "dead",
+      "source": "protocol",
+      "confidence": 1.0,
+      "phrase": "",
+      "generation": 1,
+      "cols": 80,
+      "rows": 24,
+      "record": false
+    },
+    {
+      "paneId": "claude2",
+      "workspaceId": "ws-cinema",
+      "name": "Claude",
+      "cwd": "/home/dev/soyeht",
+      "mode": "agent",
+      "state": "idle",
+      "source": "protocol",
+      "confidence": 1.0,
+      "phrase": "",
+      "generation": 1,
+      "cols": 80,
+      "rows": 24,
+      "record": false,
+      "agent": {
+        "harness": "registry.claude-acp",
+        "version": "1.0",
+        "fingerprint": "f",
+        "sessionId": "s-registry.claude-acp",
+        "options": [
+          {
+            "id": "model",
+            "name": "Model",
+            "category": "model",
+            "type": "select",
+            "currentValue": "opus",
+            "options": [
+              {
+                "value": "opus",
+                "name": "Opus 5 (1M)"
+              },
+              {
+                "value": "sonnet",
+                "name": "Sonnet 5.5"
+              },
+              {
+                "value": "haiku",
+                "name": "Haiku 5"
+              }
+            ]
+          },
+          {
+            "id": "effort",
+            "name": "Effort",
+            "category": "thought_level",
+            "type": "select",
+            "currentValue": "high",
+            "options": [
+              {
+                "value": "low",
+                "name": "low"
+              },
+              {
+                "value": "medium",
+                "name": "medium"
+              },
+              {
+                "value": "high",
+                "name": "high"
+              },
+              {
+                "value": "max",
+                "name": "max"
+              }
+            ]
+          },
+          {
+            "id": "mode",
+            "name": "Mode",
+            "category": "mode",
+            "type": "select",
+            "currentValue": "acceptEdits",
+            "options": [
+              {
+                "value": "default",
+                "name": "Manual"
+              },
+              {
+                "value": "acceptEdits",
+                "name": "Accept edits"
+              },
+              {
+                "value": "plan",
+                "name": "Plan"
+              },
+              {
+                "value": "auto",
+                "name": "Auto"
+              },
+              {
+                "value": "bypass",
+                "name": "Bypass"
+              }
+            ]
+          }
+        ],
+        "authMethods": [],
+        "queue": [],
+        "draft": false,
+        "activePromptId": null,
+        "role": "worker"
+      }
+    },
+    {
+      "paneId": "t3",
+      "workspaceId": "ws-cinema",
+      "name": "shell",
+      "cwd": "/home/dev/soyeht",
+      "mode": "terminal",
+      "state": "no_signal",
+      "source": "protocol",
+      "confidence": 1.0,
+      "phrase": "",
+      "generation": 1,
+      "cols": 80,
+      "rows": 24,
+      "record": false
+    },
+    {
+      "paneId": "t4",
+      "workspaceId": "ws-pdf",
+      "name": "shell",
+      "cwd": "/home/dev/soyeht",
+      "mode": "terminal",
+      "state": "idle",
+      "source": "protocol",
+      "confidence": 1.0,
+      "phrase": "",
+      "generation": 1,
+      "cols": 80,
+      "rows": 24,
+      "record": false
+    },
+    {
+      "paneId": "rows-a",
+      "workspaceId": "ws-rows",
+      "name": "Claude",
+      "cwd": "/home/dev/soyeht",
+      "mode": "agent",
+      "state": "idle",
+      "source": "protocol",
+      "confidence": 1.0,
+      "phrase": "",
+      "generation": 1,
+      "cols": 80,
+      "rows": 24,
+      "record": false,
+      "agent": {
+        "harness": "registry.claude-acp",
+        "version": "1.0",
+        "fingerprint": "f",
+        "sessionId": "s-registry.claude-acp",
+        "options": [
+          {
+            "id": "model",
+            "name": "Model",
+            "category": "model",
+            "type": "select",
+            "currentValue": "opus",
+            "options": [
+              {
+                "value": "opus",
+                "name": "Opus 5 (1M)"
+              },
+              {
+                "value": "sonnet",
+                "name": "Sonnet 5.5"
+              },
+              {
+                "value": "haiku",
+                "name": "Haiku 5"
+              }
+            ]
+          },
+          {
+            "id": "effort",
+            "name": "Effort",
+            "category": "thought_level",
+            "type": "select",
+            "currentValue": "high",
+            "options": [
+              {
+                "value": "low",
+                "name": "low"
+              },
+              {
+                "value": "medium",
+                "name": "medium"
+              },
+              {
+                "value": "high",
+                "name": "high"
+              },
+              {
+                "value": "max",
+                "name": "max"
+              }
+            ]
+          },
+          {
+            "id": "mode",
+            "name": "Mode",
+            "category": "mode",
+            "type": "select",
+            "currentValue": "acceptEdits",
+            "options": [
+              {
+                "value": "default",
+                "name": "Manual"
+              },
+              {
+                "value": "acceptEdits",
+                "name": "Accept edits"
+              },
+              {
+                "value": "plan",
+                "name": "Plan"
+              },
+              {
+                "value": "auto",
+                "name": "Auto"
+              },
+              {
+                "value": "bypass",
+                "name": "Bypass"
+              }
+            ]
+          }
+        ],
+        "authMethods": [],
+        "queue": [],
+        "draft": false,
+        "activePromptId": null,
+        "role": "worker"
+      },
+      "title": "Rows of the transcript"
+    },
+    {
+      "paneId": "rows-b",
+      "workspaceId": "ws-rows",
+      "name": "Claude 2",
+      "cwd": "/home/dev/soyeht",
+      "mode": "agent",
+      "state": "working",
+      "source": "protocol",
+      "confidence": 1.0,
+      "phrase": "",
+      "generation": 1,
+      "cols": 80,
+      "rows": 24,
+      "record": false,
+      "agent": {
+        "harness": "registry.claude-acp",
+        "version": "1.0",
+        "fingerprint": "f",
+        "sessionId": "s-registry.claude-acp",
+        "options": [
+          {
+            "id": "model",
+            "name": "Model",
+            "category": "model",
+            "type": "select",
+            "currentValue": "opus",
+            "options": [
+              {
+                "value": "opus",
+                "name": "Opus 5 (1M)"
+              },
+              {
+                "value": "sonnet",
+                "name": "Sonnet 5.5"
+              },
+              {
+                "value": "haiku",
+                "name": "Haiku 5"
+              }
+            ]
+          },
+          {
+            "id": "effort",
+            "name": "Effort",
+            "category": "thought_level",
+            "type": "select",
+            "currentValue": "high",
+            "options": [
+              {
+                "value": "low",
+                "name": "low"
+              },
+              {
+                "value": "medium",
+                "name": "medium"
+              },
+              {
+                "value": "high",
+                "name": "high"
+              },
+              {
+                "value": "max",
+                "name": "max"
+              }
+            ]
+          },
+          {
+            "id": "mode",
+            "name": "Mode",
+            "category": "mode",
+            "type": "select",
+            "currentValue": "acceptEdits",
+            "options": [
+              {
+                "value": "default",
+                "name": "Manual"
+              },
+              {
+                "value": "acceptEdits",
+                "name": "Accept edits"
+              },
+              {
+                "value": "plan",
+                "name": "Plan"
+              },
+              {
+                "value": "auto",
+                "name": "Auto"
+              },
+              {
+                "value": "bypass",
+                "name": "Bypass"
+              }
+            ]
+          }
+        ],
+        "authMethods": [],
+        "queue": [],
+        "draft": false,
+        "activePromptId": "p-rows",
+        "role": "worker"
+      },
+      "title": "More rows"
+    },
+    {
+      "paneId": "md-a",
+      "workspaceId": "ws-markdown",
+      "name": "Claude",
+      "cwd": "/home/dev/soyeht",
+      "mode": "agent",
+      "state": "idle",
+      "source": "protocol",
+      "confidence": 1.0,
+      "phrase": "",
+      "generation": 1,
+      "cols": 80,
+      "rows": 24,
+      "record": false,
+      "agent": {
+        "harness": "registry.claude-acp",
+        "version": "1.0",
+        "fingerprint": "f",
+        "sessionId": "s-registry.claude-acp",
+        "options": [
+          {
+            "id": "model",
+            "name": "Model",
+            "category": "model",
+            "type": "select",
+            "currentValue": "opus",
+            "options": [
+              {
+                "value": "opus",
+                "name": "Opus 5 (1M)"
+              },
+              {
+                "value": "sonnet",
+                "name": "Sonnet 5.5"
+              },
+              {
+                "value": "haiku",
+                "name": "Haiku 5"
+              }
+            ]
+          },
+          {
+            "id": "effort",
+            "name": "Effort",
+            "category": "thought_level",
+            "type": "select",
+            "currentValue": "high",
+            "options": [
+              {
+                "value": "low",
+                "name": "low"
+              },
+              {
+                "value": "medium",
+                "name": "medium"
+              },
+              {
+                "value": "high",
+                "name": "high"
+              },
+              {
+                "value": "max",
+                "name": "max"
+              }
+            ]
+          },
+          {
+            "id": "mode",
+            "name": "Mode",
+            "category": "mode",
+            "type": "select",
+            "currentValue": "acceptEdits",
+            "options": [
+              {
+                "value": "default",
+                "name": "Manual"
+              },
+              {
+                "value": "acceptEdits",
+                "name": "Accept edits"
+              },
+              {
+                "value": "plan",
+                "name": "Plan"
+              },
+              {
+                "value": "auto",
+                "name": "Auto"
+              },
+              {
+                "value": "bypass",
+                "name": "Bypass"
+              }
+            ]
+          }
+        ],
+        "authMethods": [],
+        "queue": [],
+        "draft": false,
+        "activePromptId": null,
+        "role": "worker"
+      },
+      "title": "Rows of the transcript"
+    },
+    {
+      "paneId": "md-b",
+      "workspaceId": "ws-markdown",
+      "name": "Codex",
+      "cwd": "/home/dev/soyeht",
+      "mode": "agent",
+      "state": "idle",
+      "source": "protocol",
+      "confidence": 1.0,
+      "phrase": "",
+      "generation": 1,
+      "cols": 80,
+      "rows": 24,
+      "record": false,
+      "agent": {
+        "harness": "registry.codex-acp",
+        "version": "1.0",
+        "fingerprint": "f",
+        "sessionId": "s-registry.codex-acp",
+        "options": [
+          {
+            "id": "model",
+            "name": "Model",
+            "category": "model",
+            "type": "select",
+            "currentValue": "opus",
+            "options": [
+              {
+                "value": "opus",
+                "name": "Opus 5 (1M)"
+              },
+              {
+                "value": "sonnet",
+                "name": "Sonnet 5.5"
+              },
+              {
+                "value": "haiku",
+                "name": "Haiku 5"
+              }
+            ]
+          },
+          {
+            "id": "effort",
+            "name": "Effort",
+            "category": "thought_level",
+            "type": "select",
+            "currentValue": "high",
+            "options": [
+              {
+                "value": "low",
+                "name": "low"
+              },
+              {
+                "value": "medium",
+                "name": "medium"
+              },
+              {
+                "value": "high",
+                "name": "high"
+              },
+              {
+                "value": "max",
+                "name": "max"
+              }
+            ]
+          },
+          {
+            "id": "mode",
+            "name": "Mode",
+            "category": "mode",
+            "type": "select",
+            "currentValue": "acceptEdits",
+            "options": [
+              {
+                "value": "default",
+                "name": "Manual"
+              },
+              {
+                "value": "acceptEdits",
+                "name": "Accept edits"
+              },
+              {
+                "value": "plan",
+                "name": "Plan"
+              },
+              {
+                "value": "auto",
+                "name": "Auto"
+              },
+              {
+                "value": "bypass",
+                "name": "Bypass"
+              }
+            ]
+          }
+        ],
+        "authMethods": [],
+        "queue": [],
+        "draft": false,
+        "activePromptId": null,
+        "role": "worker"
+      },
+      "title": "Rows of the transcript"
+    },
+    {
+      "paneId": "gem",
+      "workspaceId": "ws-auth",
+      "name": "Gemini",
+      "cwd": "/home/dev/soyeht",
+      "mode": "agent",
+      "state": "idle",
+      "source": "protocol",
+      "confidence": 1.0,
+      "phrase": "",
+      "generation": 1,
+      "cols": 80,
+      "rows": 24,
+      "record": false,
+      "agent": {
+        "harness": "registry.gemini-acp",
+        "version": "1.0",
+        "fingerprint": "f",
+        "options": [],
+        "authMethods": [
+          {
+            "id": "login",
+            "name": "Google account",
+            "description": "Opens the sign-in in a terminal pane next to the agent.",
+            "terminal": true
+          },
+          {
+            "id": "key",
+            "name": "API key",
+            "terminal": false
+          }
+        ],
+        "queue": [],
+        "draft": false,
+        "role": "worker"
+      }
+    },
+    {
+      "paneId": "gem-wait",
+      "workspaceId": "ws-auth",
+      "name": "Gemini 2",
+      "cwd": "/home/dev/soyeht",
+      "mode": "agent",
+      "state": "idle",
+      "source": "protocol",
+      "confidence": 1.0,
+      "phrase": "",
+      "generation": 1,
+      "cols": 80,
+      "rows": 24,
+      "record": false,
+      "agent": {
+        "harness": "registry.gemini-acp",
+        "version": "1.0",
+        "fingerprint": "f",
+        "options": [],
+        "authMethods": [
+          {
+            "id": "login",
+            "name": "Google account",
+            "description": "Opens the sign-in in a terminal pane next to the agent.",
+            "terminal": true
+          },
+          {
+            "id": "key",
+            "name": "API key",
+            "terminal": false
+          }
+        ],
+        "queue": [],
+        "draft": false,
+        "role": "worker",
+        "login": {
+          "phase": "waiting",
+          "terminalPaneId": "gem-term"
+        }
+      }
+    },
+    {
+      "paneId": "gem-failed",
+      "workspaceId": "ws-auth",
+      "name": "Claude 3",
+      "cwd": "/home/dev/soyeht",
+      "mode": "agent",
+      "state": "idle",
+      "source": "protocol",
+      "confidence": 1.0,
+      "phrase": "",
+      "generation": 1,
+      "cols": 80,
+      "rows": 24,
+      "record": false,
+      "agent": {
+        "harness": "registry.claude-acp",
+        "version": "1.0",
+        "fingerprint": "f",
+        "options": [],
+        "authMethods": [],
+        "queue": [],
+        "draft": false,
+        "role": "worker",
+        "canSignOut": true,
+        "reauthMethods": [
+          {
+            "id": "login",
+            "name": "Google account",
+            "description": "Opens the sign-in in a terminal pane next to the agent.",
+            "terminal": true
+          },
+          {
+            "id": "key",
+            "name": "API key",
+            "terminal": false
+          }
+        ]
+      }
+    },
+    {
+      "paneId": "ed-main",
+      "workspaceId": "ws-editor",
+      "name": "main.rs",
+      "cwd": "/home/dev/soyeht",
+      "mode": "editor",
+      "state": "idle",
+      "source": "none",
+      "confidence": 0.0,
+      "phrase": "",
+      "generation": 1,
+      "cols": 80,
+      "rows": 24,
+      "record": false
+    },
+    {
+      "paneId": "ed-lib",
+      "workspaceId": "ws-editor",
+      "name": "lib.rs",
+      "cwd": "/home/dev/soyeht",
+      "mode": "editor",
+      "state": "idle",
+      "source": "none",
+      "confidence": 0.0,
+      "phrase": "",
+      "generation": 1,
+      "cols": 80,
+      "rows": 24,
+      "record": false
+    }
+  ],
+  "requests": [
+    {
+      "kind": "permission",
+      "request": {
+        "requestId": "r1",
+        "paneId": "codex",
+        "generation": 1,
+        "promptId": "p-1",
+        "title": "Codex asks to run",
+        "detail": "",
+        "presentation": {
+          "command": "$ cargo test -p acp contract_session_new",
+          "executionDetails": [
+            "cwd /home/dev/soyeht"
+          ],
+          "fileChanges": [],
+          "previewOmitted": false
+        },
+        "expiresAt": "2030-01-01T00:00:00Z",
+        "options": [
+          {
+            "optionId": "allow",
+            "kind": "allow_once",
+            "name": "Allow"
+          },
+          {
+            "optionId": "always",
+            "kind": "allow_always",
+            "name": "Always in this pane"
+          },
+          {
+            "optionId": "deny",
+            "kind": "reject_once",
+            "name": "Deny"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "permission",
+      "request": {
+        "requestId": "r2",
+        "paneId": "aria",
+        "generation": 1,
+        "promptId": "p-1",
+        "title": "aria asks to edit",
+        "detail": "",
+        "presentation": {
+          "targetPath": "engine/acp/client.rs",
+          "fileChanges": [
+            {
+              "path": "engine/acp/client.rs",
+              "oldText": "let session = self.open(params)?;",
+              "newText": "let session = self.open(params).await?;"
+            }
+          ],
+          "previewOmitted": false
+        },
+        "expiresAt": "2030-01-01T00:00:00Z",
+        "options": [
+          {
+            "optionId": "allow",
+            "kind": "allow_once",
+            "name": "Allow"
+          },
+          {
+            "optionId": "always",
+            "kind": "allow_always",
+            "name": "Always in this pane"
+          },
+          {
+            "optionId": "deny",
+            "kind": "reject_once",
+            "name": "Deny"
+          }
+        ]
+      }
+    }
+  ],
+  "transcripts": {
+    "claude": [
+      {
+        "localId": "m1",
+        "generation": 1,
+        "seq": "1",
+        "role": "user",
+        "kind": "message",
+        "text": "Ask Codex to run the ACP contract tests on its side and tell me the result.",
+        "complete": true
+      },
+      {
+        "localId": "m2",
+        "generation": 1,
+        "seq": "2",
+        "role": "assistant",
+        "kind": "thought",
+        "text": "The person wants the contract tests run by the other agent. I should send a message to Codex through Soyeht and wait.",
+        "complete": true
+      },
+      {
+        "localId": "m3",
+        "generation": 1,
+        "seq": "3",
+        "role": "assistant",
+        "kind": "message",
+        "text": "Sent to Codex through Soyeht. I'll continue once it answers.",
+        "complete": true
+      },
+      {
+        "localId": "m4",
+        "generation": 1,
+        "seq": "4",
+        "role": "assistant",
+        "kind": "tool",
+        "text": "",
+        "complete": true,
+        "tool": {
+          "toolCallId": "c4",
+          "title": "schema/v2/meta.json",
+          "kind": "read",
+          "status": "completed",
+          "locations": []
+        }
+      },
+      {
+        "localId": "m5",
+        "generation": 1,
+        "seq": "5",
+        "role": "assistant",
+        "kind": "tool",
+        "text": "",
+        "complete": true,
+        "tool": {
+          "toolCallId": "c5",
+          "title": "engine/acp/client.rs  +84 -3",
+          "kind": "edit",
+          "status": "completed",
+          "locations": []
+        }
+      },
+      {
+        "localId": "m6",
+        "generation": 1,
+        "seq": "6",
+        "role": "assistant",
+        "kind": "tool",
+        "text": "",
+        "complete": true,
+        "tool": {
+          "toolCallId": "c6",
+          "title": "Soyeht message_agent -> Codex",
+          "kind": "other",
+          "status": "completed",
+          "locations": []
+        }
+      },
+      {
+        "localId": "m7",
+        "generation": 1,
+        "seq": "7",
+        "role": "assistant",
+        "kind": "usage",
+        "text": "",
+        "complete": true,
+        "usage": {
+          "inputTokens": "70000",
+          "outputTokens": "14000",
+          "totalTokens": "84000",
+          "contextSize": "200000"
+        }
+      }
+    ],
+    "rows-a": [
+      {
+        "localId": "m1",
+        "generation": 1,
+        "seq": "1",
+        "role": "user",
+        "kind": "message",
+        "text": "Run the contract tests and fix whatever they report.",
+        "complete": true
+      },
+      {
+        "localId": "m2",
+        "generation": 1,
+        "seq": "2",
+        "role": "assistant",
+        "kind": "thought",
+        "text": "Plan first, then run the tests.",
+        "complete": true
+      },
+      {
+        "localId": "m3",
+        "generation": 1,
+        "seq": "3",
+        "role": "assistant",
+        "kind": "message",
+        "text": "Starting with the plan.",
+        "complete": true
+      },
+      {
+        "localId": "m4",
+        "generation": 1,
+        "seq": "4",
+        "role": "assistant",
+        "kind": "tool",
+        "text": "",
+        "complete": true,
+        "tool": {
+          "toolCallId": "c4",
+          "title": "schema/v2/meta.json",
+          "kind": "read",
+          "status": "completed",
+          "locations": []
+        }
+      },
+      {
+        "localId": "m5",
+        "generation": 1,
+        "seq": "5",
+        "role": "assistant",
+        "kind": "tool",
+        "text": "",
+        "complete": true,
+        "tool": {
+          "toolCallId": "c5",
+          "title": "engine/acp/client.rs  +84 -3",
+          "kind": "edit",
+          "status": "completed",
+          "locations": [
+            {
+              "path": "engine/acp/client.rs",
+              "line": 41
+            }
+          ]
+        }
+      },
+      {
+        "localId": "m6",
+        "generation": 1,
+        "seq": "6",
+        "role": "assistant",
+        "kind": "tool",
+        "text": "",
+        "complete": true,
+        "tool": {
+          "toolCallId": "c6",
+          "title": "Soyeht message_agent -> Codex",
+          "kind": "other",
+          "status": "completed",
+          "locations": []
+        }
+      },
+      {
+        "localId": "m7",
+        "generation": 1,
+        "seq": "7",
+        "role": "assistant",
+        "kind": "plan",
+        "text": "",
+        "complete": true,
+        "plan": [
+          {
+            "content": "Read the v2 schema and the SDK",
+            "priority": "high",
+            "status": "completed"
+          },
+          {
+            "content": "Write the session/new and session/prompt handlers",
+            "priority": "high",
+            "status": "completed"
+          },
+          {
+            "content": "Ask Codex to run the contract tests",
+            "priority": "medium",
+            "status": "in_progress"
+          },
+          {
+            "content": "Fix whatever the tests report",
+            "priority": "medium",
+            "status": "pending"
+          }
+        ]
+      },
+      {
+        "localId": "m8",
+        "generation": 1,
+        "seq": "8",
+        "role": "assistant",
+        "kind": "usage",
+        "text": "",
+        "complete": true,
+        "usage": {
+          "inputTokens": "30000",
+          "outputTokens": "6000",
+          "totalTokens": "36000",
+          "contextSize": "200000"
+        }
+      }
+    ],
+    "rows-b": [
+      {
+        "localId": "m1",
+        "generation": 1,
+        "seq": "1",
+        "role": "assistant",
+        "kind": "tool",
+        "text": "",
+        "complete": false,
+        "tool": {
+          "toolCallId": "c1",
+          "title": "cargo test -p acp contract_session_new",
+          "kind": "execute",
+          "status": "in_progress",
+          "locations": []
+        }
+      },
+      {
+        "localId": "m2",
+        "generation": 1,
+        "seq": "2",
+        "role": "assistant",
+        "kind": "tool",
+        "text": "",
+        "complete": true,
+        "tool": {
+          "toolCallId": "c2",
+          "title": "Grep session/new in rust-sdk/src with a rather long title that has to be cut by the row",
+          "kind": "search",
+          "status": "failed",
+          "locations": []
+        }
+      },
+      {
+        "localId": "m3",
+        "generation": 1,
+        "seq": "3",
+        "role": "assistant",
+        "kind": "tool",
+        "text": "",
+        "complete": false,
+        "tool": {
+          "toolCallId": "c3",
+          "title": "https://example.com/spec",
+          "kind": "fetch",
+          "status": "pending",
+          "locations": []
+        }
+      },
+      {
+        "localId": "m4",
+        "generation": 1,
+        "seq": "4",
+        "role": "assistant",
+        "kind": "terminal",
+        "text": "",
+        "complete": true,
+        "terminal": {
+          "terminalId": "term-1",
+          "bytes": "cnVubmluZyAzIHRlc3RzCnRlc3QgY29udHJhY3Q6OnNlc3Npb25fbmV3IC4uLiBvawp0ZXN0IGNvbnRyYWN0OjpzZXNzaW9uX3Byb21wdCAuLi4gb2sKdGVzdCBjb250cmFjdDo6cGVybWlzc2lvbnMgLi4uIEZBSUxFRAoKZmFpbHVyZXM6CiAgICBjb250cmFjdDo6cGVybWlzc2lvbnMKCnRlc3QgcmVzdWx0OiBGQUlMRUQuIDIgcGFzc2VkOyAxIGZhaWxlZAo=",
+          "offset": "0",
+          "truncated": false,
+          "exitCode": 1
+        }
+      },
+      {
+        "localId": "m5",
+        "generation": 1,
+        "seq": "5",
+        "role": "system",
+        "kind": "system",
+        "text": "The agent was restarted after the last turn.",
+        "complete": true
+      },
+      {
+        "localId": "m6",
+        "generation": 1,
+        "seq": "6",
+        "role": "assistant",
+        "kind": "handover",
+        "text": "Codex",
+        "complete": true
+      },
+      {
+        "localId": "m7",
+        "generation": 1,
+        "seq": "7",
+        "role": "assistant",
+        "kind": "usage",
+        "text": "",
+        "complete": true,
+        "usage": {
+          "inputTokens": "70000",
+          "outputTokens": "14000",
+          "totalTokens": "84000",
+          "contextSize": "200000"
+        }
+      }
+    ],
+    "codex": [
+      {
+        "localId": "m1",
+        "generation": 1,
+        "seq": "1",
+        "role": "user",
+        "kind": "message",
+        "text": "Please run cargo test -p acp contract_session_new and tell me if it passes.",
+        "complete": true,
+        "agentMessage": {
+          "paneId": "claude",
+          "name": "Claude",
+          "harness": "claude"
+        }
+      },
+      {
+        "localId": "m2",
+        "generation": 1,
+        "seq": "2",
+        "role": "assistant",
+        "kind": "message",
+        "text": "Running the contract tests now.",
+        "complete": true
+      },
+      {
+        "localId": "m3",
+        "generation": 1,
+        "seq": "3",
+        "role": "assistant",
+        "kind": "tool",
+        "text": "",
+        "complete": true,
+        "tool": {
+          "toolCallId": "c3",
+          "title": "schema/v2/meta.json",
+          "kind": "read",
+          "status": "completed",
+          "locations": []
+        }
+      },
+      {
+        "localId": "m4",
+        "generation": 1,
+        "seq": "4",
+        "role": "assistant",
+        "kind": "tool",
+        "text": "",
+        "complete": false,
+        "tool": {
+          "toolCallId": "c4",
+          "title": "cargo test -p acp contract_session_new",
+          "kind": "execute",
+          "status": "in_progress",
+          "locations": []
+        }
+      },
+      {
+        "localId": "m5",
+        "generation": 1,
+        "seq": "5",
+        "role": "assistant",
+        "kind": "usage",
+        "text": "",
+        "complete": true,
+        "usage": {
+          "inputTokens": "30000",
+          "outputTokens": "6000",
+          "totalTokens": "36000",
+          "contextSize": "200000"
+        }
+      }
+    ],
+    "aria": [
+      {
+        "localId": "m1",
+        "generation": 1,
+        "seq": "1",
+        "role": "user",
+        "kind": "message",
+        "text": "Implement the ACP client in the engine: initialize, session/new, session/prompt and session/update. Start with the contract tests, and keep the diff small enough to review.",
+        "complete": true
+      },
+      {
+        "localId": "m2",
+        "generation": 1,
+        "seq": "2",
+        "role": "assistant",
+        "kind": "message",
+        "text": "I read the v2 schema and the SDK. I will start with the handshake and the session/new contract test, then the prompt turn.\n\nThe update stream is the part with the most edge cases, so it comes last.",
+        "complete": true
+      },
+      {
+        "localId": "m3",
+        "generation": 1,
+        "seq": "3",
+        "role": "assistant",
+        "kind": "tool",
+        "text": "",
+        "complete": true,
+        "tool": {
+          "toolCallId": "c3",
+          "title": "schema/v2/meta.json",
+          "kind": "read",
+          "status": "completed",
+          "locations": []
+        }
+      },
+      {
+        "localId": "m4",
+        "generation": 1,
+        "seq": "4",
+        "role": "assistant",
+        "kind": "tool",
+        "text": "",
+        "complete": true,
+        "tool": {
+          "toolCallId": "c4",
+          "title": "session/new  rust-sdk/src",
+          "kind": "search",
+          "status": "completed",
+          "locations": []
+        }
+      },
+      {
+        "localId": "m5",
+        "generation": 1,
+        "seq": "5",
+        "role": "assistant",
+        "kind": "tool",
+        "text": "",
+        "complete": true,
+        "tool": {
+          "toolCallId": "c5",
+          "title": "engine/acp/client.rs  +84 -3",
+          "kind": "edit",
+          "status": "completed",
+          "locations": [
+            {
+              "path": "engine/acp/client.rs",
+              "line": 41
+            }
+          ]
+        }
+      },
+      {
+        "localId": "m6",
+        "generation": 1,
+        "seq": "6",
+        "role": "assistant",
+        "kind": "tool",
+        "text": "",
+        "complete": false,
+        "tool": {
+          "toolCallId": "c6",
+          "title": "cargo test -p acp contract_session_new",
+          "kind": "execute",
+          "status": "in_progress",
+          "locations": []
+        }
+      },
+      {
+        "localId": "m7",
+        "generation": 1,
+        "seq": "7",
+        "role": "assistant",
+        "kind": "usage",
+        "text": "",
+        "complete": true,
+        "usage": {
+          "inputTokens": "40000",
+          "outputTokens": "5000",
+          "totalTokens": "45000",
+          "contextSize": "200000"
+        }
+      }
+    ],
+    "claude2": [
+      {
+        "localId": "m1",
+        "generation": 1,
+        "seq": "1",
+        "role": "user",
+        "kind": "message",
+        "text": "oi",
+        "complete": true
+      },
+      {
+        "localId": "m2",
+        "generation": 1,
+        "seq": "2",
+        "role": "assistant",
+        "kind": "message",
+        "text": "Hello! How can I help?",
+        "complete": true
+      }
+    ],
+    "md-a": [
+      {
+        "localId": "m1",
+        "generation": 1,
+        "seq": "1",
+        "role": "user",
+        "kind": "message",
+        "text": "Summarize the change and show the new render function.",
+        "complete": true
+      },
+      {
+        "localId": "m2",
+        "generation": 1,
+        "seq": "2",
+        "role": "assistant",
+        "kind": "message",
+        "text": "## What changed\n\nI made **two changes** to `src/main.rs`, and *both* pass `cargo test`. ~~The old path~~ is gone.\n\n1. Parse the reply into blocks\n2. Draw each block in the pane\n   - nested bullet with a [link](https://example.com/docs)\n   - another with `inline code`\n\n> A quoted note about streaming replies.\n\n```rust\nfn render(block: &Block) -> Element {\n    // flat, in the palette\n}\n```\n\n| Part | Status |\n| --- | --- |\n| Parser | **done** |\n| Views | `ready` |\n\n---\n\nThat is all. The notes are at https://example.com/docs/reply.",
+        "complete": true
+      },
+      {
+        "localId": "m3",
+        "generation": 1,
+        "seq": "3",
+        "role": "assistant",
+        "kind": "message",
+        "text": "Next I will **run the full suit",
+        "complete": false
+      }
+    ],
+    "md-b": [
+      {
+        "localId": "m1",
+        "generation": 1,
+        "seq": "1",
+        "role": "user",
+        "kind": "message",
+        "text": "Explain what you are running.",
+        "complete": true
+      },
+      {
+        "localId": "m2",
+        "generation": 1,
+        "seq": "2",
+        "role": "assistant",
+        "kind": "message",
+        "text": "I am running **the contract tests** with `cargo test -p acp`:\n\n- first the schema check\n- then `contract_session_new`",
+        "complete": true
+      },
+      {
+        "localId": "m3",
+        "generation": 1,
+        "seq": "3",
+        "role": "assistant",
+        "kind": "message",
+        "text": "Now the fix:\n\n```rust\nfn main() {\n    let x = `par",
+        "complete": false
+      }
+    ],
+    "gem": [],
+    "gem-wait": [],
+    "gem-failed": []
+  },
+  "terminals": {
+    "victoria": "\u001b[1m$\u001b[0m mkdir -p ~/soyeht/design && ls -la\r\ntotal 8\r\ndrwx------  3 dev  dev   96 Sep 10 00:02 \u001b[34m.\u001b[0m\r\n-rw-------  1 dev  dev   33 Sep 10 00:02 soyeht-desktop.pen\r\n\u001b[32m$\u001b[0m cargo test -p acp\r\n\u001b[2mrunning 3 tests\u001b[0m\r\ntest contract::session_new ... \u001b[32mok\u001b[0m\r\ntest contract::permissions ... \u001b[31mFAILED\u001b[0m\r\n$ ",
+    "t1": "$ ls\r\nCargo.toml  src  target\r\n$ ",
+    "t2": "$ tail -f log\r\nlog: stream closed\r\n",
+    "t3": "$ ",
+    "t4": "$ "
+  },
+  "usage": [
+    {
+      "provider": "claude",
+      "state": "ok",
+      "source": "claude_oauth_endpoint",
+      "fetchedAt": "2026-10-11T08:55:00Z",
+      "primary": {
+        "used": 0.42,
+        "resetsAt": "now+9000",
+        "label": "Session (5 h)"
+      },
+      "secondary": {
+        "used": 0.73,
+        "resetsAt": "now+388800",
+        "label": "Week"
+      }
+    },
+    {
+      "provider": "codex",
+      "state": "stale",
+      "source": "codex_app_server",
+      "fetchedAt": "2026-10-11T07:00:00Z",
+      "unavailableReason": "rate_limited",
+      "primary": {
+        "used": 0.21,
+        "resetsAt": "now+388800",
+        "label": "Week"
+      }
+    },
+    {
+      "provider": "cursor",
+      "state": "login_needed",
+      "source": "cursor_current_period",
+      "fetchedAt": "2026-10-11T08:00:00Z",
+      "unavailableReason": "login_needed"
+    }
+  ],
+  "harnesses": [
+    {
+      "id": "registry.claude-acp",
+      "name": "Claude",
+      "available": true,
+      "installed": true,
+      "version": "0.76.0",
+      "capabilities": [],
+      "options": [
+        {
+          "id": "model",
+          "name": "Model",
+          "category": "model",
+          "type": "select",
+          "currentValue": "opus",
+          "options": [
+            {
+              "value": "opus",
+              "name": "Opus 5 (1M)"
+            },
+            {
+              "value": "sonnet",
+              "name": "Sonnet 5.5"
+            },
+            {
+              "value": "haiku",
+              "name": "Haiku 5"
+            }
+          ]
+        },
+        {
+          "id": "effort",
+          "name": "Effort",
+          "category": "thought_level",
+          "type": "select",
+          "currentValue": "high",
+          "options": [
+            {
+              "value": "low",
+              "name": "Low"
+            },
+            {
+              "value": "medium",
+              "name": "Medium"
+            },
+            {
+              "value": "high",
+              "name": "High"
+            },
+            {
+              "value": "max",
+              "name": "Max"
+            }
+          ]
+        },
+        {
+          "id": "mode",
+          "name": "Mode",
+          "category": "mode",
+          "type": "select",
+          "currentValue": "acceptEdits",
+          "options": [
+            {
+              "value": "default",
+              "name": "Manual"
+            },
+            {
+              "value": "acceptEdits",
+              "name": "Accept edits"
+            },
+            {
+              "value": "plan",
+              "name": "Plan"
+            },
+            {
+              "value": "auto",
+              "name": "Auto"
+            },
+            {
+              "value": "bypass",
+              "name": "Bypass",
+              "kind": "full_access"
+            }
+          ]
+        }
+      ],
+      "authMethods": [],
+      "setupState": "ready"
+    },
+    {
+      "id": "registry.codex-acp",
+      "name": "Codex",
+      "available": true,
+      "installed": true,
+      "version": "1.11.0",
+      "capabilities": [],
+      "options": [
+        {
+          "id": "model",
+          "name": "Model",
+          "category": "model",
+          "type": "select",
+          "currentValue": "gpt-6-astra",
+          "options": [
+            {
+              "value": "gpt-6-astra",
+              "name": "gpt-6-astra"
+            },
+            {
+              "value": "gpt-6-mini",
+              "name": "gpt-6-mini"
+            }
+          ]
+        },
+        {
+          "id": "effort",
+          "name": "Effort",
+          "category": "thought_level",
+          "type": "select",
+          "currentValue": "medium",
+          "options": [
+            {
+              "value": "low",
+              "name": "Low"
+            },
+            {
+              "value": "medium",
+              "name": "Medium"
+            },
+            {
+              "value": "high",
+              "name": "High"
+            }
+          ]
+        },
+        {
+          "id": "mode",
+          "name": "Mode",
+          "category": "mode",
+          "type": "select",
+          "currentValue": "ask",
+          "options": [
+            {
+              "value": "ask",
+              "name": "Ask for approval"
+            },
+            {
+              "value": "auto",
+              "name": "Approve for me"
+            },
+            {
+              "value": "full",
+              "name": "Full access",
+              "kind": "full_access"
+            }
+          ]
+        }
+      ],
+      "authMethods": [],
+      "setupState": "ready"
+    },
+    {
+      "id": "registry.cursor-acp",
+      "name": "Cursor",
+      "available": true,
+      "installed": true,
+      "version": "1.0",
+      "capabilities": [],
+      "options": [],
+      "authMethods": [],
+      "setupState": "not_checked"
+    },
+    {
+      "id": "registry.gemini-acp",
+      "name": "Gemini CLI",
+      "available": true,
+      "installed": true,
+      "version": "1.0",
+      "capabilities": [],
+      "options": [],
+      "authMethods": [
+        {
+          "id": "login",
+          "name": "Google account",
+          "terminal": true
+        }
+      ],
+      "setupState": "sign_in",
+      "setupReason": "authentication_required"
+    },
+    {
+      "id": "registry.goose-acp",
+      "name": "Goose",
+      "available": false,
+      "installed": false,
+      "version": "1.0",
+      "capabilities": [],
+      "options": [],
+      "authMethods": [],
+      "setupState": "not_installed"
+    },
+    {
+      "id": "registry.opencode-acp",
+      "name": "OpenCode",
+      "available": false,
+      "installed": false,
+      "version": "1.0",
+      "capabilities": [],
+      "options": [],
+      "authMethods": [],
+      "setupState": "not_installed"
+    }
+  ],
+  "catalogues": {
+    "registry.claude-acp": {
+      "items": [
+        {
+          "id": "opus",
+          "name": "Opus 5 (1M)"
+        },
+        {
+          "id": "sonnet",
+          "name": "Sonnet 5.5"
+        },
+        {
+          "id": "haiku",
+          "name": "Haiku 5"
+        }
+      ],
+      "options": [
+        {
+          "id": "model",
+          "name": "Model",
+          "category": "model",
+          "type": "select",
+          "currentValue": "opus",
+          "options": [
+            {
+              "value": "opus",
+              "name": "Opus 5 (1M)"
+            },
+            {
+              "value": "sonnet",
+              "name": "Sonnet 5.5"
+            },
+            {
+              "value": "haiku",
+              "name": "Haiku 5"
+            }
+          ]
+        },
+        {
+          "id": "effort",
+          "name": "Effort",
+          "category": "thought_level",
+          "type": "select",
+          "currentValue": "high",
+          "options": [
+            {
+              "value": "low",
+              "name": "Low"
+            },
+            {
+              "value": "medium",
+              "name": "Medium"
+            },
+            {
+              "value": "high",
+              "name": "High"
+            },
+            {
+              "value": "max",
+              "name": "Max"
+            }
+          ]
+        },
+        {
+          "id": "mode",
+          "name": "Mode",
+          "category": "mode",
+          "type": "select",
+          "currentValue": "acceptEdits",
+          "options": [
+            {
+              "value": "default",
+              "name": "Manual"
+            },
+            {
+              "value": "acceptEdits",
+              "name": "Accept edits"
+            },
+            {
+              "value": "plan",
+              "name": "Plan"
+            },
+            {
+              "value": "auto",
+              "name": "Auto"
+            },
+            {
+              "value": "bypass",
+              "name": "Bypass",
+              "kind": "full_access"
+            }
+          ]
+        }
+      ],
+      "source": "native_session"
+    },
+    "registry.codex-acp": {
+      "items": [
+        {
+          "id": "gpt-6-astra",
+          "name": "gpt-6-astra"
+        },
+        {
+          "id": "gpt-6-mini",
+          "name": "gpt-6-mini",
+          "observedRefusal": {
+            "reason": "The account has no access to this model.",
+            "observedAt": "2026-10-08T00:00:00Z"
+          }
+        }
+      ],
+      "options": [
+        {
+          "id": "model",
+          "name": "Model",
+          "category": "model",
+          "type": "select",
+          "currentValue": "gpt-6-astra",
+          "options": [
+            {
+              "value": "gpt-6-astra",
+              "name": "gpt-6-astra"
+            },
+            {
+              "value": "gpt-6-mini",
+              "name": "gpt-6-mini"
+            }
+          ]
+        },
+        {
+          "id": "effort",
+          "name": "Effort",
+          "category": "thought_level",
+          "type": "select",
+          "currentValue": "medium",
+          "options": [
+            {
+              "value": "low",
+              "name": "Low"
+            },
+            {
+              "value": "medium",
+              "name": "Medium"
+            },
+            {
+              "value": "high",
+              "name": "High"
+            }
+          ]
+        },
+        {
+          "id": "mode",
+          "name": "Mode",
+          "category": "mode",
+          "type": "select",
+          "currentValue": "ask",
+          "options": [
+            {
+              "value": "ask",
+              "name": "Ask for approval"
+            },
+            {
+              "value": "auto",
+              "name": "Approve for me"
+            },
+            {
+              "value": "full",
+              "name": "Full access",
+              "kind": "full_access"
+            }
+          ]
+        }
+      ],
+      "source": "native_session"
+    },
+    "registry.cursor-acp": {
+      "items": [],
+      "options": [],
+      "source": "not_probed"
+    }
+  },
+  "settings": {
+    "harness.preferredId": "registry.claude-acp",
+    "harness.defaultMode.registry.claude-acp": "acceptEdits"
+  },
+  "commands": {
+    "rows-a": [
+      {
+        "name": "compact",
+        "description": "Clear the history but keep a summary"
+      },
+      {
+        "name": "review",
+        "description": "Review a pull request"
+      },
+      {
+        "name": "init",
+        "description": "Write an AGENTS.md for this folder",
+        "inputHint": "[focus]"
+      },
+      {
+        "name": "release-notes",
+        "description": "Harness copy of a Soyeht skill"
+      }
+    ]
+  },
+  "drafts": {
+    "rows-a": "/re"
+  },
+  "skills": {
+    "items": [
+      {
+        "name": "review-pr",
+        "scope": "user",
+        "path": "/home/dev/.soyeht/skills/review-pr",
+        "description": "Review a pull request: read the diff, run the tests, list findings by severity."
+      },
+      {
+        "name": "release-notes",
+        "scope": "user",
+        "path": "/home/dev/.soyeht/skills/release-notes",
+        "description": "Write release notes from the merged pull requests since the last tag.",
+        "allowedTools": "Bash(git log:*)"
+      },
+      {
+        "name": "broken-skill",
+        "scope": "user",
+        "path": "/home/dev/.soyeht/skills/broken-skill",
+        "problem": "SKILL.md has no description."
+      }
+    ],
+    "userDirectory": "/home/dev/.soyeht/skills"
+  },
+  "files": [
+    {
+      "fileId": "f-main",
+      "paneId": "ed-main",
+      "workspaceId": "ws-editor",
+      "path": "src/main.rs",
+      "language": "rust",
+      "revision": "3",
+      "diskRevision": "1",
+      "lineCount": 20,
+      "byteCount": "483",
+      "dirty": true,
+      "conflicted": false,
+      "watching": true
+    },
+    {
+      "fileId": "f-lib",
+      "paneId": "ed-lib",
+      "workspaceId": "ws-editor",
+      "path": "src/lib.rs",
+      "language": "rust",
+      "revision": "1",
+      "diskRevision": "1",
+      "lineCount": 7,
+      "byteCount": "119",
+      "dirty": false,
+      "conflicted": false,
+      "watching": true
+    }
+  ],
+  "pages": {
+    "f-main": {
+      "file": {
+        "fileId": "f-main",
+        "paneId": "ed-main",
+        "workspaceId": "ws-editor",
+        "path": "src/main.rs",
+        "language": "rust",
+        "revision": "3",
+        "diskRevision": "1",
+        "lineCount": 20,
+        "byteCount": "483",
+        "dirty": true,
+        "conflicted": false,
+        "watching": true
+      },
+      "source": "buffer",
+      "fromLine": 0,
+      "toLine": 20,
+      "lines": [
+        {
+          "line": 0,
+          "text": "//! The Soyeht desktop client.",
+          "highlights": [
+            {
+              "startColumn": 0,
+              "endColumn": 30,
+              "kind": "comment"
+            }
+          ]
+        },
+        {
+          "line": 1,
+          "text": "use std::path::PathBuf;",
+          "highlights": [
+            {
+              "startColumn": 0,
+              "endColumn": 3,
+              "kind": "keyword"
+            },
+            {
+              "startColumn": 15,
+              "endColumn": 22,
+              "kind": "type"
+            }
+          ]
+        },
+        {
+          "line": 2,
+          "text": "",
+          "highlights": []
+        },
+        {
+          "line": 3,
+          "text": "fn main() {",
+          "highlights": [
+            {
+              "startColumn": 0,
+              "endColumn": 2,
+              "kind": "keyword"
+            },
+            {
+              "startColumn": 3,
+              "endColumn": 7,
+              "kind": "function"
+            }
+          ]
+        },
+        {
+          "line": 4,
+          "text": "    let socket = match profile::engine_socket() {",
+          "highlights": [
+            {
+              "startColumn": 4,
+              "endColumn": 7,
+              "kind": "keyword"
+            },
+            {
+              "startColumn": 17,
+              "endColumn": 22,
+              "kind": "keyword"
+            },
+            {
+              "startColumn": 32,
+              "endColumn": 45,
+              "kind": "function"
+            }
+          ]
+        },
+        {
+          "line": 5,
+          "text": "        Ok(path) => path,",
+          "highlights": [
+            {
+              "startColumn": 8,
+              "endColumn": 10,
+              "kind": "type"
+            }
+          ]
+        },
+        {
+          "line": 6,
+          "text": "        Err(error) => {",
+          "highlights": [
+            {
+              "startColumn": 8,
+              "endColumn": 11,
+              "kind": "type"
+            }
+          ]
+        },
+        {
+          "line": 7,
+          "text": "            eprintln!(\"soyeht: {error}\");",
+          "highlights": [
+            {
+              "startColumn": 12,
+              "endColumn": 21,
+              "kind": "function"
+            },
+            {
+              "startColumn": 22,
+              "endColumn": 39,
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "line": 8,
+          "text": "            std::process::exit(2);",
+          "highlights": [
+            {
+              "startColumn": 26,
+              "endColumn": 30,
+              "kind": "function"
+            },
+            {
+              "startColumn": 31,
+              "endColumn": 32,
+              "kind": "number"
+            }
+          ]
+        },
+        {
+          "line": 9,
+          "text": "        }",
+          "highlights": []
+        },
+        {
+          "line": 10,
+          "text": "    };",
+          "highlights": []
+        },
+        {
+          "line": 11,
+          "text": "    // Four blanks, or a tab, indent a line.",
+          "highlights": [
+            {
+              "startColumn": 4,
+              "endColumn": 44,
+              "kind": "comment"
+            }
+          ]
+        },
+        {
+          "line": 12,
+          "text": "\tlet retries: u32 = 3;",
+          "highlights": [
+            {
+              "startColumn": 1,
+              "endColumn": 4,
+              "kind": "keyword"
+            },
+            {
+              "startColumn": 14,
+              "endColumn": 17,
+              "kind": "type"
+            },
+            {
+              "startColumn": 20,
+              "endColumn": 21,
+              "kind": "number"
+            }
+          ]
+        },
+        {
+          "line": 13,
+          "text": "    soyeht_desktop::run(socket, retries);",
+          "highlights": [
+            {
+              "startColumn": 20,
+              "endColumn": 23,
+              "kind": "function"
+            }
+          ]
+        },
+        {
+          "line": 14,
+          "text": "}",
+          "highlights": []
+        },
+        {
+          "line": 15,
+          "text": "",
+          "highlights": []
+        },
+        {
+          "line": 16,
+          "text": "/// Where the engine listens.",
+          "highlights": [
+            {
+              "startColumn": 0,
+              "endColumn": 29,
+              "kind": "comment"
+            }
+          ]
+        },
+        {
+          "line": 17,
+          "text": "fn engine_socket() -> PathBuf {",
+          "highlights": [
+            {
+              "startColumn": 0,
+              "endColumn": 2,
+              "kind": "keyword"
+            },
+            {
+              "startColumn": 3,
+              "endColumn": 16,
+              "kind": "function"
+            },
+            {
+              "startColumn": 22,
+              "endColumn": 29,
+              "kind": "type"
+            }
+          ]
+        },
+        {
+          "line": 18,
+          "text": "    PathBuf::from(\"/run/soyeht/engine.sock\")",
+          "highlights": [
+            {
+              "startColumn": 4,
+              "endColumn": 11,
+              "kind": "type"
+            },
+            {
+              "startColumn": 13,
+              "endColumn": 17,
+              "kind": "function"
+            },
+            {
+              "startColumn": 18,
+              "endColumn": 43,
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "line": 19,
+          "text": "}",
+          "highlights": []
+        }
+      ]
+    },
+    "f-lib": {
+      "file": {
+        "fileId": "f-lib",
+        "paneId": "ed-lib",
+        "workspaceId": "ws-editor",
+        "path": "src/lib.rs",
+        "language": "rust",
+        "revision": "1",
+        "diskRevision": "1",
+        "lineCount": 7,
+        "byteCount": "119",
+        "dirty": false,
+        "conflicted": false,
+        "watching": true
+      },
+      "source": "buffer",
+      "fromLine": 0,
+      "toLine": 7,
+      "lines": [
+        {
+          "line": 0,
+          "text": "pub mod account;",
+          "highlights": [
+            {
+              "startColumn": 0,
+              "endColumn": 3,
+              "kind": "keyword"
+            },
+            {
+              "startColumn": 4,
+              "endColumn": 7,
+              "kind": "keyword"
+            }
+          ]
+        },
+        {
+          "line": 1,
+          "text": "pub mod agent;",
+          "highlights": [
+            {
+              "startColumn": 0,
+              "endColumn": 3,
+              "kind": "keyword"
+            },
+            {
+              "startColumn": 4,
+              "endColumn": 7,
+              "kind": "keyword"
+            }
+          ]
+        },
+        {
+          "line": 2,
+          "text": "mod engine;",
+          "highlights": [
+            {
+              "startColumn": 0,
+              "endColumn": 3,
+              "kind": "keyword"
+            }
+          ]
+        },
+        {
+          "line": 3,
+          "text": "pub mod state;",
+          "highlights": [
+            {
+              "startColumn": 0,
+              "endColumn": 3,
+              "kind": "keyword"
+            },
+            {
+              "startColumn": 4,
+              "endColumn": 7,
+              "kind": "keyword"
+            }
+          ]
+        },
+        {
+          "line": 4,
+          "text": "",
+          "highlights": []
+        },
+        {
+          "line": 5,
+          "text": "pub use engine::Engine;",
+          "highlights": [
+            {
+              "startColumn": 0,
+              "endColumn": 3,
+              "kind": "keyword"
+            },
+            {
+              "startColumn": 4,
+              "endColumn": 7,
+              "kind": "keyword"
+            },
+            {
+              "startColumn": 16,
+              "endColumn": 22,
+              "kind": "type"
+            }
+          ]
+        },
+        {
+          "line": 6,
+          "text": "pub use state::{Connection, State};",
+          "highlights": [
+            {
+              "startColumn": 0,
+              "endColumn": 3,
+              "kind": "keyword"
+            },
+            {
+              "startColumn": 4,
+              "endColumn": 7,
+              "kind": "keyword"
+            },
+            {
+              "startColumn": 16,
+              "endColumn": 26,
+              "kind": "type"
+            },
+            {
+              "startColumn": 28,
+              "endColumn": 33,
+              "kind": "type"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "tabs": {
+    "ws-editor": [
+      {
+        "paneId": "ed-main",
+        "fileId": "f-main",
+        "path": "src/main.rs",
+        "preview": false
+      },
+      {
+        "paneId": "ed-lib",
+        "fileId": "f-lib",
+        "path": "src/lib.rs",
+        "preview": true,
+        "previewRevision": "1"
+      }
+    ]
+  },
+  "trees": [
+    {
+      "workspaceId": "ws-editor",
+      "path": "",
+      "truncated": false,
+      "entries": [
+        {
+          "name": "docs",
+          "path": "docs",
+          "kind": "directory",
+          "ignored": false
+        },
+        {
+          "name": "src",
+          "path": "src",
+          "kind": "directory",
+          "ignored": false
+        },
+        {
+          "name": "target",
+          "path": "target",
+          "kind": "directory",
+          "ignored": true
+        },
+        {
+          "name": "Cargo.toml",
+          "path": "Cargo.toml",
+          "kind": "file",
+          "ignored": false
+        },
+        {
+          "name": "README.md",
+          "path": "README.md",
+          "kind": "file",
+          "ignored": false
+        }
+      ]
+    },
+    {
+      "workspaceId": "ws-editor",
+      "path": "src",
+      "truncated": false,
+      "entries": [
+        {
+          "name": "account.rs",
+          "path": "src/account.rs",
+          "kind": "file",
+          "ignored": false
+        },
+        {
+          "name": "agent.rs",
+          "path": "src/agent.rs",
+          "kind": "file",
+          "ignored": false
+        },
+        {
+          "name": "lib.rs",
+          "path": "src/lib.rs",
+          "kind": "file",
+          "ignored": false
+        },
+        {
+          "name": "main.rs",
+          "path": "src/main.rs",
+          "kind": "file",
+          "ignored": false
+        },
+        {
+          "name": "state.rs",
+          "path": "src/state.rs",
+          "kind": "file",
+          "ignored": false
+        }
+      ]
+    }
+  ],
+  "notifications": [
+    {
+      "name": "pane.auth_finished",
+      "params": {
+        "eventId": "1",
+        "at": "2026-10-10T00:00:00Z",
+        "paneId": "gem-failed",
+        "ok": false,
+        "reason": "Sign-in was cancelled in the browser."
+      }
+    },
+    {
+      "name": "move.progress",
+      "params": {
+        "moveId": "mv-chip",
+        "phase": "sending",
+        "done": 12000000,
+        "total": 40000000
+      }
+    },
+    {
+      "name": "move.updated",
+      "params": {
+        "eventId": "3",
+        "at": "now-300",
+        "moveId": "mv-record",
+        "side": "source",
+        "state": "committed",
+        "paneId": "codex",
+        "peer": {
+          "engineId": "e-studio",
+          "name": "Studio"
+        }
+      }
+    },
+    {
+      "name": "move.updated",
+      "params": {
+        "eventId": "4",
+        "at": "now-300",
+        "moveId": "mv-arrival",
+        "side": "target",
+        "state": "started",
+        "paneId": "aria",
+        "peer": {
+          "engineId": "e-server",
+          "name": "Server"
+        },
+        "continuation": "native",
+        "warnings": [
+          {
+            "kind": "folder_shared"
+          }
+        ]
+      }
+    }
+  ],
+  "moves": [
+    {
+      "moveId": "mv-open",
+      "side": "source",
+      "state": "prepared",
+      "paneId": "t1",
+      "peer": {
+        "engineId": "e-studio",
+        "name": "Studio"
+      }
+    }
+  ],
+  "computers": {
+    "this": {
+      "engineId": "e-this",
+      "name": "This computer"
+    },
+    "others": [
+      {
+        "engineId": "e-studio",
+        "name": "Studio"
+      }
+    ]
+  }
+}

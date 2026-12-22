@@ -633,6 +633,27 @@ server inside a harness that asks for it** (Cursor's `agent mcp enable`).
 - **Consent is UX, not a security boundary.** A program of the same user can write these files itself;
   the screen exists so that nothing is written behind the person's back and so they can see and undo
   what is.
+- **A harness Soyeht starts in a terminal pane needs no connection to send.** Where the pane's binding
+  can reach the server, the launch carries the Soyeht server and no file of the person's is written
+  (`terminal_harness/launch.rs`); it is added to the person's own servers, not put in their place. A
+  launch carries no server when `soyeht-mcp` is not installed next to the engine.
+
+  | Harness | For the launch |
+  |---|---|
+  | Claude Code | `--mcp-config` with the one server, which inherits the pane's environment. Nothing where an administrator manages the servers (`managed-mcp.json`), since the program then refuses to start with the option |
+  | Codex | `-c mcp_servers.soyeht-workspace.command`, `args` and `env_vars=['SOYEHT_PANE_BINDING']`, since it hands a server an allowlist. Nothing on Windows when a folder's name holds a single or double quote or a control character, or a percent sign: the start of a script there refuses the argument |
+  | OpenCode | nothing: its background service, which may be another pane's, starts the servers |
+  | Cursor, Antigravity, Gemini CLI | nothing: no per-launch entry was run with the pane's binding |
+
+  Run on Linux on 2026-12-22 with the real programs, a scratch home and a stand-in model: Claude Code
+  2.1.354 and Codex 0.169.0 each started the server with the pane's binding, listed the agents and sent
+  a message to an agent pane, and the person's own server loaded and answered beside it. A person
+  approves each tool the first time, as for any server.
+- **A connection must not write the name of the per-launch entry.** That entry is named
+  `soyeht-workspace` (`SERVER_NAME`). An entry a later change writes in the person's configuration takes
+  another name until it is probed what each program does with two entries of one name. What is reported,
+  and not probed: Codex merges the override's keys into the person's table key by key, so the result
+  could mix the two, and Claude Code picks one of them.
 - Mechanics: two new methods of the `harness` family (list the connections; connect or disconnect
   one), used by the apps and by `soyeht harness connect|disconnect|status`. The apps stay thin: the
   engine detects and writes, on the computer that runs the harness. A phone shows the state and asks
@@ -869,9 +890,10 @@ chose a stricter one. In auto mode the classifier still judges what a message as
 entry keeps `$defaults` first, a person or a policy that replaced the built-in environment entries gets
 them back in Soyeht sessions.
 
-A Claude Code typed in a terminal pane gets the same entry when the Soyeht server is configured for it,
-which the connect step (section 4) will do; nothing configures it yet, so a terminal session gets no
-entry.
+A Claude Code that Soyeht starts in a terminal pane has the Soyeht server for its launch (section 4),
+and the same entry in the settings of that launch. So the `$defaults` first in the entry now also
+applies to the person's own harness when Soyeht starts it in a terminal pane: built-in entries they
+replaced are back for that launch. One the person types in a shell has neither.
 
 The check that this works with the real Claude Code is pending: the real-harness acceptance, step
 `opencode_messages_claude`, has not been run with this change.
