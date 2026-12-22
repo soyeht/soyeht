@@ -192,9 +192,7 @@ private func counting(to count: Int) -> String {
   showPane(client, streamingPane)
   try client.applyAgentEvent(.paneUpdate, try event("arriving"))
   #expect(client.agentPanes[streamingPane] == nil)
-  for _ in 0..<200 where client.agentPanes[streamingPane] == nil {
-    try await Task.sleep(for: .milliseconds(ClientPolicy.agentPartialFlushMs))
-  }
+  await settle { client.agentPanes[streamingPane] != nil }
   #expect(client.agentPanes[streamingPane]?.messages.first?.text == "arriving")
 }
 

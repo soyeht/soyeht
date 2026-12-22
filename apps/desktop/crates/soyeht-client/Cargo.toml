@@ -27,6 +27,11 @@ unicode-segmentation.workspace = true
 unicode-width.workspace = true
 chrono.workspace = true
 qrcode.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+# The load-scaled test deadline.
+soyeht-platform = { workspace = true, features = ["test-support"] }
 
 [lints]
 workspace = true

@@ -85,17 +85,20 @@
       defer { setup.stop() }
       let client = setup.client
       let acknowledged = Acknowledgement()
-      let entry = EntryBox()
+      let (entries, arrived) = AsyncStream.makeStream(of: PendingRequests.Entry.self)
       let caller = Task {
         _ = try await withCheckedThrowingContinuation { continuation in
-          entry.set(
+          arrived.yield(
             PendingRequests.Entry(
               method: .usageList, params: .object([:]), startedAtNs: 0,
               continuation: continuation, timeout: nil, delivery: .ordered, release: nil,
               acknowledged: acknowledged))
         }
       }
-      let request = try await entry.value()
+      // The entry is an event of the caller's task, which needs the main actor to start: however
+      // long that takes, nothing is counted.
+      var arrivals = entries.makeAsyncIterator()
+      let request = try #require(await arrivals.next())
       #expect(
         setup.queue.push(
           .reply(
@@ -134,7 +137,7 @@
       let (queue, wire) = (setup.queue, setup.wire)
       let applier = Task { @MainActor in await client.apply(queue, from: wire) }
       // The event is applied while the caller's actor is held.
-      try await until(seconds: 5) { client.reachability != nil }
+      try await until { client.reachability != nil }
       held.release()
       try await call.value
       queue.finish()
@@ -160,20 +163,6 @@
       #expect(ended.error is ClientFailure)
       setup.queue.finish()
       await applier.value
-    }
-  }
-
-  /// The request a test builds by hand, handed from the task that waits on it.
-  private final class EntryBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var stored: PendingRequests.Entry?
-    func set(_ entry: PendingRequests.Entry) { lock.withLock { stored = entry } }
-    func value() async throws -> PendingRequests.Entry {
-      for _ in 0..<500 {
-        if let entry = lock.withLock({ stored }) { return entry }
-        try await Task.sleep(for: .milliseconds(10))
-      }
-      throw ClientFailure.timeout
     }
   }
 
