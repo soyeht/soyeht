@@ -194,7 +194,7 @@ impl Roster {
                 Some(Row {
                     id: machine.id.clone(),
                     name: if machine.id == MachineId::local() {
-                        "This computer".to_owned()
+                        machines::THIS_COMPUTER.to_owned()
                     } else {
                         machine.name.clone()
                     },
@@ -369,7 +369,8 @@ pub(crate) fn confirm(window: &mut Workbench, id: &MachineId, cx: &mut Context<W
         .get(id)
         .and_then(|presence| presence.changed_to().map(str::to_owned));
     if let Some(answered) = answered {
-        window.machines.set.confirm(id, &answered);
+        let replaced = window.machines.set.confirm(id, &answered);
+        end_moves_of(window, id, replaced.as_deref());
         if let Some(presence) = window.machines.presences.get_mut(id) {
             presence.trying_again();
         }
@@ -382,6 +383,29 @@ pub(crate) fn confirm(window: &mut Workbench, id: &MachineId, cx: &mut Context<W
         hand_to_moves(window);
     }
     cx.notify();
+}
+
+/// Ends the open moves that have the machine `id` as an end, whose engine was `replaced`: their
+/// handle of it reaches the new engine, which knows nothing of them.
+fn end_moves_of(window: &mut Workbench, id: &MachineId, replaced: Option<&str>) {
+    if let Some((Some(held), _)) = moving_of(window, id) {
+        // Its panes go with the old engine; the other end is told.
+        held.abandon();
+    }
+    let Some(replaced) = replaced else {
+        return;
+    };
+    let parked = window.machines.parked.values_mut();
+    let parked = parked.map(|parked| (&mut parked.moving, &mut parked.move_updates));
+    let in_view = (&mut window.moving, &mut window.move_updates);
+    for (moving, updates) in std::iter::once(in_view).chain(parked) {
+        if moving
+            .as_mut()
+            .is_some_and(|held| held.engine_changed(replaced))
+        {
+            (*moving, *updates) = (None, None);
+        }
+    }
 }
 
 /// The system woke: every route follows the rule of contract 22, section 8.

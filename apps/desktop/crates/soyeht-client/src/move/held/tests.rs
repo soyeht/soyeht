@@ -50,6 +50,7 @@ fn computer(id: &str, offers: impl Into<Option<bool>>) -> Computer {
             engine_id: id.to_owned(),
             name: format!("Computer {id}"),
         },
+        listed: format!("Computer {id}"),
         machine: Arc::new(Unreached(capabilities)),
     }
 }
@@ -420,6 +421,51 @@ fn a_paused_sheet_refuses_close_and_cancel_unless_the_move_is_found_again() {
         assert!(!held.refuses(act, true));
     }
     assert!(!held.refuses(Act::Reopen, false));
+}
+
+#[test]
+fn a_sheet_over_an_engine_that_was_replaced_is_over_with_unless_its_move_has_begun() {
+    // It lists the computer and began nothing: "Move" would name the engine that is gone.
+    let mut open = held();
+    ready(&mut open);
+    assert!(!open.engine_changed("e2"), "an engine it does not list");
+    assert!(open.engine_changed("e1"));
+
+    // Paused on that computer: it is cancelled, and never finished on the engine that is there now.
+    let began = || {
+        let mut held = held();
+        ready(&mut held);
+        held.sheet.begin();
+        held.sheet.apply(Update::Report {
+            index: 0,
+            report: crate::r#move::Report::Move("m1".into()),
+        });
+        held
+    };
+    let mut held = began();
+    paused(&mut held);
+    assert!(!held.engine_changed("e1"));
+    assert!(matches!(held.sheet.stage, Stage::Moving { .. }));
+    assert!(!held.told(Update::Ended {
+        index: 0,
+        outcome: Outcome::Paused(crate::r#move::Pause::Nowhere),
+    }));
+    let Stage::Ended(Ended::Paused { actions, .. }) = &held.sheet.stage else {
+        panic!("{:?}", held.sheet.stage);
+    };
+    assert_eq!(*actions, [Action::CancelMove, Action::Force]);
+
+    // "Try again" is for the engines as they are: the person opens the sheet again.
+    let mut held = began();
+    assert!(!held.engine_changed("e1"));
+    held.sheet.apply(Update::Ended {
+        index: 0,
+        outcome: Outcome::Stopped {
+            cause: Cause::Cancelled,
+            try_again: true,
+        },
+    });
+    assert!(held.press(Act::Back, false));
 }
 
 fn record_of(moved_to: &str) -> State {

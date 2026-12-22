@@ -44,6 +44,23 @@ fn the_first_answer_is_recorded_and_the_same_one_is_admitted_after() {
 }
 
 #[test]
+fn an_engine_two_machines_name_is_given_once_by_the_paired_one_and_one_never_met_by_none() {
+    let directory = scratch("registry-engines");
+    let (route, pair, unmet) = (ssh("route", "a"), paired("pair"), ssh("unmet", "b"));
+    let ids = (route.id.clone(), pair.id.clone());
+    let mut registry = Registry::new(directory.clone(), loaded(vec![route, pair, unmet]));
+    // A paired machine has the engine its link named before it answers.
+    let paired_one = (ids.1, "x".to_owned());
+    assert_eq!(registry.engines(), std::slice::from_ref(&paired_one));
+    // An `ssh` route that says it is that engine is not a second one, and one of its own is.
+    registry.confirm(&ids.0, "x");
+    assert_eq!(registry.engines(), std::slice::from_ref(&paired_one));
+    registry.confirm(&ids.0, "y");
+    assert_eq!(registry.engines(), [(ids.0, "y".to_owned()), paired_one]);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn another_engine_at_a_saved_machine_is_held_as_changed_until_the_person_confirms() {
     let directory = scratch("registry-changed");
     let mut machine = ssh("box", "box");

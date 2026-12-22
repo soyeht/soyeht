@@ -23,6 +23,8 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub struct Computer {
     pub peer: MovePeer,
+    /// What the window's list of machines calls it.
+    pub listed: String,
     pub machine: Arc<dyn Machine + Send>,
 }
 
@@ -154,6 +156,9 @@ pub struct Held {
     pub shown: bool,
     /// What the sheet calls the pane.
     pub pane_name: String,
+    /// The person accepted another engine for one of its computers, so the engine it lists there
+    /// is not the one its carrier would reach.
+    outdated: bool,
     /// `None` in a replay, which has no engine to move between.
     mover: Option<Mover>,
 }
@@ -178,6 +183,7 @@ impl Held {
             sheet,
             shown: true,
             pane_name: pane_name.to_owned(),
+            outdated: false,
             mover: None,
         }
     }
@@ -286,13 +292,46 @@ impl Held {
         self.sheet.pane_id == pane_id
     }
 
+    /// Whether the move waits for the person, who has to read its sheet to decide.
+    pub fn is_paused(&self) -> bool {
+        matches!(self.sheet.stage, Stage::Ended(Ended::Paused { .. }))
+    }
+
     /// Whether the sheet refuses `act` now: a paused sheet is not closed or cancelled unless
     /// `finds_again`, because closing it would lose a move the person could not find again. The
     /// view dims the X by this and the press obeys it: one rule.
     pub fn refuses(&self, act: Act, finds_again: bool) -> bool {
-        matches!(act, Act::Close | Act::Cancel)
-            && matches!(self.sheet.stage, Stage::Ended(Ended::Paused { .. }))
-            && !finds_again
+        matches!(act, Act::Close | Act::Cancel) && self.is_paused() && !finds_again
+    }
+
+    /// The person accepted another engine on the computer that had `engine_id`. A sheet that lists
+    /// it and has begun nothing is over with (`true`: the window forgets it). A move with that
+    /// computer as its other end is cancelled, and its sheet says how that ended; a move with
+    /// another goes on.
+    pub fn engine_changed(&mut self, engine_id: &str) -> bool {
+        let listed = &self.sheet.candidates;
+        let Some(index) = listed.iter().position(|c| c.engine_id == engine_id) else {
+            return false;
+        };
+        self.outdated = true;
+        if !self.is_paused() && !matches!(self.sheet.stage, Stage::Moving { .. }) {
+            return true;
+        }
+        if self.sheet.chosen == Some(index) {
+            // A carrier that has not named the move yet has only its run to cancel.
+            match self.sheet.move_id {
+                Some(_) => _ = self.press(Act::Decide(Action::CancelMove), true),
+                None => self.abandon(),
+            }
+        }
+        false
+    }
+
+    /// Cancels what the carrier does, for a window that is about to forget the move.
+    pub fn abandon(&self) {
+        if let Some(mover) = &self.mover {
+            mover.cancel();
+        }
     }
 
     /// What a press on the sheet does to it. `true` when the move is over with, and the window
@@ -305,6 +344,8 @@ impl Held {
         }
         let sheet = &mut self.sheet;
         match act {
+            // The person opens the sheet again, over the engines as they are now.
+            Act::Back | Act::StopAndMove if self.outdated => return true,
             Act::Reopen => self.shown = true,
             // Before "Move" the sheet ends; after, the move goes on behind the chip.
             Act::Close if matches!(sheet.stage, Stage::Moving { .. }) => self.shown = false,
@@ -385,9 +426,16 @@ impl Held {
         if pushed && self.sheet.stage == Stage::Choosing {
             self.check();
         }
-        let Stage::Ended(ended) = &self.sheet.stage else {
+        let Stage::Ended(ended) = &mut self.sheet.stage else {
             return false;
         };
+        // Finished, a move whose computer changed its engine would go on to one it was not begun
+        // with.
+        if let Ended::Paused { actions, .. } = ended
+            && self.outdated
+        {
+            actions.retain(|action| *action != Action::Finish);
+        }
         let gone = !self.shown && matches!(ended, Ended::Moved(_));
         self.shown = self.shown || !gone;
         gone

@@ -4,7 +4,8 @@
 //! anything is said to an engine, which engine it is.
 
 use super::{
-    Gate, Held, MachineId, Route, Saved, Target, registry::Registry, revoke, saved::Loaded, scrub,
+    Gate, Held, MachineId, Route, Saved, THIS_COMPUTER, Target, registry::Registry, revoke,
+    saved::Loaded, scrub,
 };
 use crate::{
     autostart::Autostart,
@@ -31,20 +32,23 @@ pub struct Machine {
 
 impl Machine {
     /// This machine as an end of a move, its engine being `engine_id`. The other engine keeps the
-    /// name, so this computer goes by the one its own engine gives it.
+    /// name and shows it on its own machine, where "This computer" would be another one: this
+    /// computer goes by the name its own engine gives it, and with none it is only another one.
     fn computer(&self, engine_id: String) -> Computer {
-        let name = if self.id == MachineId::local() {
-            self.engine.machine_name().map(|name| scrub(&name))
+        let (name, listed) = if self.id == MachineId::local() {
+            let said = self.engine.machine_name().map(|name| scrub(&name));
+            (said, THIS_COMPUTER)
         } else {
-            Some(self.name.clone())
+            (Some(self.name.clone()), self.name.as_str())
         };
         Computer {
             peer: MovePeer {
                 engine_id,
                 name: name
                     .filter(|name| !name.is_empty())
-                    .unwrap_or_else(|| "This computer".to_owned()),
+                    .unwrap_or_else(|| "another computer".to_owned()),
             },
+            listed: listed.to_owned(),
             machine: Arc::new(self.engine.wire()),
         }
     }

@@ -938,16 +938,20 @@ and can finish it from the engines' states alone.
 - **Where.** "Move to..." in the pane's menu and in the command palette, on an agent pane that
   belongs to a machine whose engine offers `session-move`. It is disabled with the reason when it
   cannot work: on a terminal ("In a terminal, the conversation belongs to the program that runs
-  there"), on a record ("Already moved to {machine}"), when there is no other machine with the
-  capability ("Add another computer to move a session to it", with the action of contract 22).
+  there"), on a record ("Already moved to {machine}"), when there is no other machine
+  ("Add another computer to move a session to it", with the action of contract 22), or when none of
+  them can take it (below).
 - **Which computers.** A move starts from **the machine in view**, whose pane it is, and that is not
   always the computer the window runs on: "Move to...", the banner of section 10.5 and "Bring it
   back" all take the machine in view as the source and every other machine of the window, this
   computer included, as a possible other end. Of each the window gives a move its engine handle, the
-  engine id it recorded, its name (for this computer the name its engine gives in `welcome`, for any
-  other the saved name; `peer` carries it), and the `capabilities` of its last snapshot. A machine
-  whose engine the window has never met has no engine id and is not given, and of two machines that
-  reach one engine only the one that holds it is. **A machine that dropped stays**: it is listed and
+  engine id it recorded, its name (for this computer the name its engine gives in `welcome`, or
+  "another computer" when it gives none, because the other end shows it on its own machine; for any
+  other the saved name; `peer` carries it), and the `capabilities` of its last snapshot. The
+  machines given are those **whose engine the client has recorded** (contract 22, section 3): a paired
+  one from its pairing link, one over `ssh` from the first time it answered, in this run or an earlier
+  one. One it has no engine id for is not given, and of two machines that reach one engine only the
+  one that holds it is. **A machine that dropped stays**: it is listed and
   cannot be chosen (section 7.1), it is asked again on "Check again", and a move with its other end
   there can still be brought back or released by force, which exists for a computer that does not
   answer. The Windows and Linux app works this way.
@@ -961,9 +965,17 @@ and can finish it from the engines' states alone.
   everything the window keeps for a machine's panes: its sheet leaves the screen, its carrier goes on, what
   the carrier says reaches it, and the sheet is there again, on the page it is on by then, when that machine
   is back in view. The sheet is not closed instead, because a pause is a decision the person still owes.
-  The banner of section 10.5 leaves out a move this window carries on both its ends.
+  The banner of section 10.5 leaves out a move this window carries, on both its ends, until the move is
+  paused on a machine that is not in view: the person does not see its sheet, so the banner of the
+  other end says which computer to open.
+- **A computer changes its engine.** When the person confirms another engine on a machine (contract 22,
+  section 3), a sheet that lists it and has begun nothing closes, and a move with that machine as an
+  end is cancelled: carried on, it would go to an engine it was not begun with. If the cancel
+  pauses, "Finish" is not offered, and "Try again" closes the sheet, for the person to open it over the
+  engines as they are.
 - **The sheet.** A list of the person's other machines, each with its state (ready, or the refusal
-  of section 7.1 in words with its action), and under the chosen one the project there (the
+  of section 7.1 in words with its action). The one preselected is the first of the list that is ready,
+  once those before it have answered, never the one that answers first. Under the chosen one the project there (the
   workspace list `move.target.check` gave, the first match preselected, and the folder shown as
   the target's engine says it). Below, what goes: the branch, "{n} changed files, {m} new files,
   {size}"; the conversation ("The conversation continues with its own memory" or "The last {n}

@@ -22,12 +22,13 @@ pub(super) fn move_cards(
     cx: &mut Context<Workbench>,
 ) -> Option<AnyElement> {
     if let Some(record) = wb.state.move_record(&pane.pane_id) {
-        let machine = record.peer.name.clone();
         // "Bring it back" asks the computer the session went to, so it is live while that computer
         // is a machine of the window. The window does not go from the record to the pane there
         // yet, so "Open there" is not.
-        let reaches = wb.computers.reaches(&record).is_some();
-        let elsewhere = opens_there(&machine, reaches);
+        let listed = wb.computers.reaches(&record);
+        let listed = listed.and_then(|index| wb.computers.others.get(index));
+        let elsewhere = opens_there(&record.peer.name, listed.map(|other| &*other.listed));
+        let reaches = listed.is_some();
         let pane_id = pane.pane_id.clone();
         let bring_back = button(
             id("move-bring-back", &pane.pane_id),
@@ -80,12 +81,13 @@ pub(super) fn move_cards(
 }
 
 /// Where the session of a record is, when a button of the record does not take the person there:
-/// `machine` is in the window's list of machines, or it is not.
-fn opens_there(machine: &str, in_window: bool) -> String {
-    if in_window {
-        format!("The session is on {machine}. Open it from the list of machines.")
-    } else {
-        format!("{machine} is not one of the machines of this window.")
+/// `machine` is in the window's list of machines, by the name `listed`, or it is not.
+fn opens_there(machine: &str, listed: Option<&str>) -> String {
+    match listed {
+        Some(listed) => {
+            format!("The session is on {machine}. Open {listed} from the list of machines.")
+        }
+        None => format!("{machine} is not one of the machines of this window."),
     }
 }
 
@@ -110,8 +112,12 @@ mod tests {
 
     #[test]
     fn a_dimmed_button_of_a_record_says_where_the_session_is_opened_from() {
-        assert!(opens_there("box", true).contains("list of machines"));
-        assert!(opens_there("box", false).contains("not one of the machines"));
+        // The computer the window runs on goes by its host name on a record, not in the list.
+        assert_eq!(
+            opens_there("box", Some(soyeht_client::machines::THIS_COMPUTER)),
+            "The session is on box. Open This computer from the list of machines."
+        );
+        assert!(opens_there("box", None).contains("not one of the machines"));
     }
 
     #[gpui::test]

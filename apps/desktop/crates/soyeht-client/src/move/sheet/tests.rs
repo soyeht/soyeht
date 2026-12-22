@@ -125,6 +125,21 @@ fn a_turn_that_runs_moves_only_when_the_person_stops_it() {
 }
 
 #[test]
+fn the_computer_that_answers_first_is_not_the_choice_before_the_ones_the_list_has_first() {
+    let mut sheet = sheet();
+    ready(&mut sheet, 1, false);
+    assert_eq!(sheet.chosen, None);
+    ready(&mut sheet, 0, false);
+    assert_eq!(sheet.chosen, Some(0));
+    // The person's own choice stays, whoever answers after it.
+    let mut sheet = self::sheet();
+    ready(&mut sheet, 1, false);
+    sheet.choose(1);
+    ready(&mut sheet, 0, false);
+    assert_eq!(sheet.chosen, Some(1));
+}
+
+#[test]
 fn a_computer_that_could_not_be_asked_can_be_asked_again() {
     let mut sheet = sheet();
     sheet.apply(Update::Checked {

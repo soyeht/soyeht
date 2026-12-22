@@ -268,12 +268,102 @@ fn a_move_starts_from_the_machine_in_view() -> Result<(), String> {
         // The banner of the other end does not call it unfinished either.
         to_the_other(wb, cx);
         found.extend(move_ui::driven(wb).into_iter().map(str::to_owned));
+        // Its carrier asks two computers that never answer: it is not left asking.
+        to_the_other(wb, cx);
+        move_ui::act(wb, move_ui::Act::Cancel, cx);
     })?;
     window.settled()?;
     if found == ["Enabled", "This computer", "m"] {
         Ok(())
     } else {
         Err(format!("the machine in view is not the source: {found:?}"))
+    }
+}
+
+/// A move that waits for the person while its machine is not in view shows them no sheet: the
+/// banner of the machine that is in view says which computer to open. One that runs waits for
+/// nobody, and is not called unfinished.
+fn a_move_paused_out_of_view_is_told_by_the_banner_of_the_other_computer() -> Result<(), String> {
+    use crate::workbench::machines::testing;
+    use soyeht_client::r#move::{Outcome, Pause, Update};
+    let mut window = scenes::moves_window((1280.0, 800.0))?;
+    window.settled()?;
+    let mut found = Vec::new();
+    window.update(|wb, _, cx| {
+        for paused in [false, true] {
+            move_ui::bring_back(wb, "codex", cx);
+            if let Some(held) = wb.moving.as_mut().filter(|_| paused) {
+                held.told(Update::Ended {
+                    index: 0,
+                    outcome: Outcome::Paused(Pause::Nowhere),
+                });
+            }
+            to_the_other(wb, cx);
+            let mut snapshot = testing::snapshot("agent");
+            snapshot.moves = serde_json::from_value(json!([{"moveId": "mv-record",
+                "side": "target", "state": "arrived", "paneId": "t",
+                "peer": {"engineId": "e-this", "name": "This computer"}}]))
+            .unwrap_or_default();
+            testing::tell(wb, vec![Event::Connected(snapshot)], cx);
+            let open = wb.state.unfinished_moves(&move_ui::driven(wb));
+            found.push(open.into_iter().map(|open| open.text).collect::<Vec<_>>());
+            to_the_other(wb, cx);
+            move_ui::act(wb, move_ui::Act::Cancel, cx);
+        }
+    })?;
+    match &found[..] {
+        [running, paused] if running.is_empty() && paused.concat().contains("This computer") => {
+            Ok(())
+        }
+        _ => Err(format!(
+            "the banner is not of the paused move alone: {found:?}"
+        )),
+    }
+}
+
+/// The person accepts another engine on a machine: a sheet that lists the one it had is closed,
+/// in view or not, so that "Move" cannot name an engine that is gone. A sheet opened then lists
+/// the engine that answers.
+fn a_computer_that_changed_its_engine_ends_the_sheets_that_list_it() -> Result<(), String> {
+    use crate::workbench::machines::testing;
+    use soyeht_client::machines::Held;
+    let mut found = Vec::new();
+    for sheet_in_view in [true, false] {
+        let mut window = scenes::moves_window((1280.0, 800.0))?;
+        window.settled()?;
+        window.update(|wb, _, cx| {
+            move_ui::open(wb, "aria", cx);
+            to_the_other(wb, cx);
+            let studio = wb.machines.in_view().clone();
+            let changed = Held::Changed {
+                recorded: "e-studio".into(),
+                answered: "e-new".into(),
+            };
+            testing::tell(
+                wb,
+                vec![Event::Held(changed), Event::Disconnected("held".into())],
+                cx,
+            );
+            if sheet_in_view {
+                to_the_other(wb, cx);
+            }
+            machines::confirm(wb, &studio, cx);
+            if !sheet_in_view {
+                to_the_other(wb, cx);
+            }
+            found.push(wb.moving.is_none().to_string());
+            move_ui::open(wb, "aria", cx);
+            let listed = wb.moving.take().map(|held| held.sheet.candidates);
+            found.extend(listed.into_iter().flatten().map(|it| it.engine_id));
+        })?;
+        window.settled()?;
+    }
+    if found == ["true", "e-new", "true", "e-new"] {
+        Ok(())
+    } else {
+        Err(format!(
+            "a sheet still names the engine that is gone: {found:?}"
+        ))
     }
 }
 
@@ -287,6 +377,8 @@ fn no_view_collides_at_any_size() {
     report.extend(bring_it_back_opens_on_the_record_and_closes_where_the_record_finds_it().err());
     report.extend(an_open_move_waits_for_its_machine_to_be_back_in_view().err());
     report.extend(a_move_starts_from_the_machine_in_view().err());
+    report.extend(a_move_paused_out_of_view_is_told_by_the_banner_of_the_other_computer().err());
+    report.extend(a_computer_that_changed_its_engine_ends_the_sheets_that_list_it().err());
     for size in SIZES {
         report.extend(
             audit(size)

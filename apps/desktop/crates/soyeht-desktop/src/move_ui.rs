@@ -71,9 +71,11 @@ pub(crate) fn entry(window: &Workbench, pane: &Pane) -> soyeht_client::r#move::m
 }
 
 /// The moves this window drives, from whichever machine, for the banner of either end not to call
-/// one unfinished.
+/// one unfinished. One that is paused on a machine that is not in view waits for a person who does
+/// not see its sheet, so it is not one of them: the banner names the computer to open.
 pub(crate) fn driven(window: &Workbench) -> Vec<&str> {
     let parked = window.machines.parked_moves();
+    let parked = parked.filter(|held| !held.is_paused());
     let all = window.moving.iter().chain(parked);
     all.filter_map(Held::move_id).collect()
 }
