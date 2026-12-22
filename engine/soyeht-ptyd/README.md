@@ -21,6 +21,9 @@ Installation registers only `com.soyeht.next.dev.ptyd`, with KeepAlive.
 It refuses to replace an already loaded job. The installed binary stays
 in the profile's `bin` directory, separate from the binary being built.
 
+A process starts with an empty environment and named variables only (contract 07). A terminal is
+also given those of the person's login session (`src/session.rs`, ADR 0210).
+
 The internal channel uses typed requests in `wire.rs`, version 5.
 `pipes_acp` uses separate stdin and stdout, without echo or newline conversion.
 Stderr goes to `harness-logs/<instanceId>.stderr.log`, with permission 0600.
