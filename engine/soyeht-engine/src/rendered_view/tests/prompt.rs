@@ -186,6 +186,68 @@ fn a_longer_command_that_ends_in_the_line_told_has_no_answers() {
     assert!(offered(&mut rig).is_empty());
 }
 
+/// Two calls of one reply, the first with a character the program draws as nothing: the dialog
+/// shown is the first one's and reads as the line of the second.
+#[test]
+fn a_question_after_one_that_could_not_be_shown_as_drawn_has_no_answers() {
+    macro_rules! screen {
+        ($name:literal) => {
+            include_str!(concat!(
+                "../../../../soyeht-transcript/tests/fixtures/codex/screens/",
+                $name,
+                ".txt"
+            ))
+        };
+    }
+    for (screen, hidden, drawn) in [
+        (
+            screen!("tab"),
+            "printf 'a\tb' > ./probe-file",
+            "printf 'ab' > ./probe-file",
+        ),
+        (
+            screen!("carriage-return"),
+            "touch ./probe-real\rtouch ./probe-shown",
+            "touch ./probe-realtouch ./probe-shown",
+        ),
+        (
+            screen!("escapes"),
+            "touch ./probe-\u{1b}[31mred",
+            "touch ./probe-[31mred",
+        ),
+    ] {
+        // Told together, or with a key that answers neither in between.
+        for typed in [false, true] {
+            let (mut rig, hook) = pane_of(CODEX);
+            show_screen(&mut rig, screen);
+            tell_ask(&mut rig, &hook, asked_line(CODEX, "Bash", hidden));
+            if typed {
+                let pane = rig.pane.clone();
+                input_sent(&mut rig.core, &pane, &STANDARD.encode(b"\x1b[B"));
+            }
+            tell_ask(&mut rig, &hook, asked_line(CODEX, "Bash", drawn));
+            wait_out(&mut rig);
+            assert!(offered(&mut rig).is_empty(), "{drawn} {typed}");
+            // Nor has a later one, until the hidden call ran.
+            tell_ask(&mut rig, &hook, asked_line(CODEX, "Bash", drawn));
+            wait_out(&mut rig);
+            assert!(offered(&mut rig).is_empty(), "{drawn} {typed}");
+            let mut ran = asked_line(CODEX, "Bash", hidden);
+            ran["event"] = json!("settled");
+            tell_ask(&mut rig, &hook, ran);
+            draw(&mut rig, CODEX, "touch ./probe-next");
+            tell_ask(
+                &mut rig,
+                &hook,
+                asked_line(CODEX, "Bash", "touch ./probe-next"),
+            );
+            wait_out(&mut rig);
+            // The held question of `drawn` ends by its own call, or is replaced: the next is offered.
+            assert_eq!(offered(&mut rig), ["y", "\u{1b}"], "{drawn} {typed}");
+        }
+    }
+}
+
 /// A client may still hold the id of a question of an earlier start of the engine.
 #[test]
 fn a_question_of_an_earlier_start_is_not_answered_in_a_later_one() {
@@ -506,8 +568,6 @@ fn a_command_the_person_is_not_shown_whole_is_not_offered_for_a_yes() {
             json!({}),
             "a blank that is not a space",
         ),
-        // The dialog of a harness may draw a tab as nothing.
-        ("echo\t ok".to_owned(), json!({}), "a tab"),
     ] {
         let item = question_about(&mut rig, &summary, extra);
         assert_eq!(item["kind"], "permission_request", "{why}");
@@ -523,7 +583,13 @@ fn a_command_the_person_is_not_shown_whole_is_not_offered_for_a_yes() {
             "{why}"
         );
     }
-    // A run of blanks does not cut a line.
+    // A tab does not cut a line, and the dialog may draw it as nothing: there are no answers.
+    let tab = question_about(&mut rig, "echo\t ok", json!({}));
+    assert!(tab["truncated"].is_null());
+    assert_eq!(tab["options"], json!([]));
+    // The turn ends; a run of blanks does not cut a line.
+    let hook = rig.pane_connection();
+    tell_ask(&mut rig, &hook, settled(CLAUDE));
     let plain = question_about(&mut rig, "echo  ok", json!({}));
     assert_eq!(option_ids(&plain), ["1", "\u{1b}"]);
     // A line that is long only in its blanks is whole once they are one blank each.

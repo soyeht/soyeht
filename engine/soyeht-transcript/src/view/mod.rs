@@ -402,7 +402,7 @@ fn cut_chars(text: &str, limit: usize) -> String {
 /// Whether `summary` is not all there is to see of it on one line, which a question about it
 /// must not offer a yes for: it is longer than the line the view shows, or it is not one plain
 /// line (a line break, a control or format character, an invisible or direction-changing one, a
-/// blank that is not a space, a tab included: a program's dialog may draw it as nothing). What a person reads there is then not what runs: `echo ok #`, a line
+/// blank that is not a space or a tab). What a person reads there is then not what runs: `echo ok #`, a line
 /// break and a command after it read as a comment.
 pub fn summary_cut(summary: &str) -> bool {
     one_line(summary).chars().count() > RENDERED_VIEW_SUMMARY_CHARS
@@ -412,7 +412,7 @@ pub fn summary_cut(summary: &str) -> bool {
 /// Whether `character` can make a line read other than it runs.
 fn hides_something(character: char) -> bool {
     match character {
-        ' ' => false,
+        ' ' | '\t' => false,
         character if character.is_control() || character.is_whitespace() => true,
         // The format characters of Unicode, and the others that draw nothing: they make a line
         // read as another one or change the direction of the text.

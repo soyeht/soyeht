@@ -127,6 +127,20 @@ fn boxed(rows: &[&str], line: &str, header: &str, question: &str, allow: &str) -
     let &[named, top, shown, bottom] = &held[start..at] else {
         return None;
     };
+    // The dialog's box goes on from the first answer to its close, and nothing below the close
+    // is a dialog of its own: notices and warnings stand there.
+    let from = at + 1 + held[at + 1..].iter().position(|row| !row.is_empty())?;
+    let close = from
+        + rows[from..]
+            .iter()
+            .position(|row| is_border(row, '╰', '╯'))?;
+    let another =
+        |row: &&str| row.contains('●') || inside(row).is_some_and(|held| held.starts_with("? "));
+    if rows[from..close].iter().any(|row| inside(row).is_none())
+        || rows[close + 1..].iter().any(another)
+    {
+        return None;
+    }
     (first.trim_start_matches(['●', ' ']) == allow
         && is_border(outer, '╭', '╮')
         && named.strip_prefix(header).map(str::trim) == Some(line)
@@ -208,7 +222,14 @@ fn listed(
     let mut at = opened + 2;
     for start in above {
         if rows.get(at)?.trim_start_matches(' ').starts_with(start) {
-            at += rows[at..].iter().position(|row| row.is_empty())? + 1;
+            let length = rows[at..].iter().position(|row| row.is_empty())?;
+            // The program ends each block with a blank row. A row in one that starts as a command
+            // does is not taken for part of it.
+            let command = |row: &&str| row.trim_start_matches(' ').starts_with(mark.trim_end());
+            if rows[at..at + length].iter().any(command) {
+                return None;
+            }
+            at += length + 1;
         }
     }
     (at == shown).then_some(())

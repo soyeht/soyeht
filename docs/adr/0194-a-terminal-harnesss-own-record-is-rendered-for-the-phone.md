@@ -213,7 +213,9 @@ The item and the answer, whatever the harness:
   Where the command stands alone between blank rows, only what the dialog itself puts there may
   stand between its title and the command: that program draws the mark alone on an empty first
   line, so a longer command could otherwise end in the very line of another question, and a short
-  pane shows no command at all (both run, both fixtures). The id of a question is random, so a
+  pane shows no command at all (both run, both fixtures). It draws a tab, a carriage return and an
+  escape as nothing, so after a question that could not be shown whole no question has answers until
+  that call's tool ran or the turn ended. The id of a question is random, so a
   client cannot answer a question of a later start of the engine with an older one's id. A
   program writing to the pane's terminal can still draw those rows, as it can replace the question
   held (below). The screen is what the engine has taken in from the supervisor, and the key is
@@ -256,7 +258,7 @@ The item and the answer, whatever the harness:
   was cut offers no answers), a `Write` offers none, and the hook says which call ended, so the
   late end of an earlier call does not end the next question.
 - What is shown is all of what is allowed. A command is shown whole, as one plain line (no line break, control, format,
-  invisible or direction-changing character, a tab included) with the blanks collapsed, or its question has no answers and
+  invisible or direction-changing character) with the blanks collapsed, or its question has no answers and
   says `truncated`. A file written is shown by its
   path only, so it has no answers.
 - The terminal itself answers the harness's queries (the cursor position, the device attributes, a

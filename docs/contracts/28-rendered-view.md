@@ -283,11 +283,12 @@ a `permission_request` item, and the phone answers it.
   is written, and so does **any question whose line was not shown whole**: the line is the one line
   of at most `renderedViewSummaryChars` characters the view shows (the blanks collapsed), and it must
   be **one plain line**: a line that holds a line break, a control or format character (an escape, a
-  carriage return, a tab), an invisible or direction-changing one (zero-width, a direction override)
-  or a blank other than a space reads as another thing than it runs (`echo ok #`, a line break and a
+  carriage return), an invisible or direction-changing one (zero-width, a direction override) or a
+  blank other than a space or a tab reads as another thing than it runs (`echo ok #`, a line break and a
   command after it read as a comment). A longer line, one that is not plain, one the hook cut
   (`truncated`) and a missing one give an item with no options, and `truncated` set (for all but the
-  missing one), because the person would be allowing what they did not read. Keys of one dialog are never typed into another, because a digit that is "Yes"
+  missing one), because the person would be allowing what they did not read. A line with a tab has
+  no options either: a dialog may draw it as nothing. Keys of one dialog are never typed into another, because a digit that is "Yes"
   in one is another option of the next. `options` has at most `renderedViewChoices` answers, each
   `optionId` at most `renderedViewChoiceKeysBytes` bytes and each name at most
   `renderedViewChoiceLabelChars` characters: an answer whose keys are too long is dropped whole,
@@ -316,6 +317,10 @@ a `permission_request` item, and the phone answers it.
   - **Nothing to tap at first.** The options appear 750 ms after the question is told, and only if
     the screen shows that harness's dialog for exactly that line. The engine looks up to three
     times, that far apart, and then leaves the question to the terminal.
+  - **After a line not shown as drawn.** A program draws some hidden characters as nothing, so
+    the dialog of such a call reads as another line. A question that replaces one that was cut,
+    unread or held a tab has no options, nor has any after it, until that call's tool ran or the
+    turn ended.
   - **The screen at the answer.** `pane.view.answer` types only while the screen still shows that
     dialog for that line, else `stale_reference`.
   - **A bounded look.** The screen is replayed from the newest 256 KiB of output within 50 ms; a
