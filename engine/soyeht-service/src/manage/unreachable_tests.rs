@@ -60,17 +60,23 @@ fn linux_reads_the_state_a_unit_prints_as_the_answer_no() {
     }
 }
 
-#[test]
-fn windows_with_a_scheduler_that_does_not_say_installs_and_removes_and_its_status_is_an_error() {
-    let scratch = Scratch::new("windows-silent");
-    let layout = test_layout(System::Windows, &scratch.0);
-    let recorder = Recorder::answering(|call| {
-        if call[0] == "powershell.exe" {
+/// A Task Scheduler that does what it is told, beside a PowerShell that says nothing.
+fn silent_scheduler() -> Recorder {
+    Recorder::answering(|call| {
+        // It refuses to end a task that does not run.
+        if call[0] == "powershell.exe" || call.contains(&"/End") {
             no()
         } else {
             ok("")
         }
-    });
+    })
+}
+
+#[test]
+fn windows_with_a_scheduler_that_does_not_say_installs_and_removes_and_its_status_is_an_error() {
+    let scratch = Scratch::new("windows-silent");
+    let layout = test_layout(System::Windows, &scratch.0);
+    let recorder = silent_scheduler();
     let manager = Manager::new(&layout, &recorder);
     manager.install(&programs(), &[Component::Ptyd]).unwrap();
     assert!(recorder.lines().iter().any(|line| line.contains("/Run")));
@@ -80,4 +86,28 @@ fn windows_with_a_scheduler_that_does_not_say_installs_and_removes_and_its_statu
     ));
     manager.uninstall(&[Component::Ptyd]).unwrap();
     assert!(recorder.lines().iter().any(|line| line.contains("/Delete")));
+}
+
+#[test]
+fn windows_starts_and_stops_a_task_nobody_says_is_running_or_not() {
+    let (_scratch, layout) = installed(System::Windows, "windows-act", &silent_scheduler(), &BOTH);
+    let recorder = silent_scheduler();
+    let manager = Manager::new(&layout, &recorder);
+    let ran = |what: &str| {
+        let lines = recorder.lines();
+        lines.iter().filter(|line| line.contains(what)).count()
+    };
+    manager.start(&BOTH).unwrap();
+    assert_eq!(ran("/Run"), 2);
+    manager.stop(&BOTH).unwrap();
+    assert_eq!(ran("/End"), 2);
+
+    // A program that is still there was not stopped, and one that runs is not started again.
+    let _held = soyeht_platform::fs::lock_singleton(&layout.data, Component::Ptyd.lock()).unwrap();
+    assert!(matches!(
+        manager.stop(&[Component::Ptyd]),
+        Err(Error::ManagerUnreachable(_))
+    ));
+    manager.start(&[Component::Ptyd]).unwrap();
+    assert_eq!(ran("/Run"), 2);
 }

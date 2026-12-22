@@ -12,7 +12,7 @@ use std::{
 };
 
 /// The question reads one local socket; a manager that takes longer is stuck, and the terminal
-/// starts without its answer.
+/// starts without its answer. `systemctl` is the one on the supervisor's own `PATH`.
 const LIMITS: Limits = Limits::new(Duration::from_secs(1), 256 * 1024);
 /// How long an answer, or the lack of one, stands: a workspace that opens many terminals asks once.
 const KEEP: Duration = Duration::from_secs(10);
@@ -38,24 +38,34 @@ impl Manager {
     /// What the manager says now, or said a moment ago; nothing when it does not answer, or when
     /// this system has none.
     pub(super) fn answer(&mut self) -> &Answer {
-        if self.asked.is_none_or(|asked| asked.elapsed() >= KEEP) {
-            self.answer = match ask() {
-                Ok(answer) => {
-                    if self.failures.succeed().is_some() {
-                        log::event("ptyd.session_environment_known", &[]);
-                    }
-                    answer
-                }
-                Err(kind) => {
-                    if self.failures.fail(&kind) {
-                        log::event("ptyd.session_environment_unknown", &[("kind", &kind)]);
-                    }
-                    Answer::new()
-                }
-            };
-            self.asked = Some(Instant::now());
+        if self.is_due(Instant::now()) {
+            let said = ask();
+            self.keep(said, Instant::now());
         }
         &self.answer
+    }
+
+    fn is_due(&self, now: Instant) -> bool {
+        self.asked
+            .is_none_or(|asked| now.duration_since(asked) >= KEEP)
+    }
+
+    fn keep(&mut self, said: Result<Answer, String>, now: Instant) {
+        self.answer = match said {
+            Ok(answer) => {
+                if self.failures.succeed().is_some() {
+                    log::event("ptyd.session_environment_known", &[]);
+                }
+                answer
+            }
+            Err(kind) => {
+                if self.failures.fail(&kind) {
+                    log::event("ptyd.session_environment_unknown", &[("kind", &kind)]);
+                }
+                Answer::new()
+            }
+        };
+        self.asked = Some(now);
     }
 }
 
@@ -71,8 +81,9 @@ fn ask() -> Result<Answer, String> {
     }
 }
 
-/// The variables `show-environment` prints, one `NAME=value` a line. A value it could not quote,
-/// or a line that is not one, is left out.
+/// The variables `show-environment` prints, one `NAME=value` a line: a newline in a value is
+/// escaped. A value it could not quote, or a line that is not one, is left out; of a name said
+/// twice the last stands, as in a shell that reads the text.
 fn parse(printed: &[u8]) -> Answer {
     printed
         .split(|byte| *byte == b'\n')
@@ -86,7 +97,7 @@ fn parse(printed: &[u8]) -> Answer {
 }
 
 /// A value as systemd prints it: as it is, or, when a shell would read something in it, as
-/// `$'...'` with the escapes of C.
+/// `$'...'` with the escapes of C (systemctl(1); `shell_maybe_quote` in its source).
 fn unquote(value: &[u8]) -> Option<Vec<u8>> {
     let Some(quoted) = value.strip_prefix(b"$'") else {
         return Some(value.to_vec());
@@ -129,6 +140,10 @@ DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus
 XDG_DATA_DIRS=$'/home/ana/it\'s here:/usr/share'
 ODD=$'tab\there \303\241 \\'
 EMPTY=
+LATIN=$'caf\351'
+TWICE=first
+TWICE=last
+LINES=$'a\nSSH_AUTH_SOCK=/x'
 BROKEN=$'no end
 CUT=$'\30'
 not a variable
@@ -139,11 +154,24 @@ not a variable
             ("XDG_DATA_DIRS", "/home/ana/it's here:/usr/share"),
             ("ODD", "tab\there á \\"),
             ("EMPTY", ""),
+            ("TWICE", "last"),
+            ("LINES", "a\nSSH_AUTH_SOCK=/x"),
         ];
-        let expected: Answer = expected
+        let mut expected: Answer = expected
             .iter()
             .map(|(name, value)| ((*name).to_owned(), OsString::from(value)))
             .collect();
+        expected.insert("LATIN".into(), OsString::from_vec(b"caf\xe9".to_vec()));
         assert_eq!(parse(printed), expected);
+    }
+
+    #[test]
+    fn a_manager_that_gave_no_answer_is_not_asked_again_at_once() {
+        let mut manager = Manager::default();
+        let asked = Instant::now();
+        assert!(manager.is_due(asked));
+        manager.keep(Err("timed_out".into()), asked);
+        assert!(!manager.is_due(asked + KEEP - Duration::from_millis(1)));
+        assert!(manager.is_due(asked + KEEP));
     }
 }

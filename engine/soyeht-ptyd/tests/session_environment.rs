@@ -4,7 +4,12 @@
 
 use soyeht_platform::testing::scratch_dir;
 use soyeht_ptyd::{client::Client, wire::ProcessKind};
-use std::{fs, os::unix::fs::PermissionsExt as _, path::Path};
+use std::{
+    fs,
+    os::unix::fs::PermissionsExt as _,
+    path::Path,
+    time::{Duration, Instant},
+};
 
 mod support;
 use support::*;
@@ -94,4 +99,29 @@ fn a_terminal_has_the_screen_that_came_after_the_supervisor() {
         assert!(after.contains(given), "{given} not in {after}");
     }
     assert!(!after.contains("MANAGER_SECRET"), "{after}");
+}
+
+/// A manager that hangs, or says more than it may, costs a terminal a moment and nothing else.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_terminal_starts_with_the_supervisors_own_values_when_the_manager_is_no_use() {
+    const HANG: Duration = Duration::from_secs(60);
+    let daemon = supervisor(&[("SSH_AUTH_SOCK", "/own/agent")]);
+    let says = daemon.directory.join("manager");
+    fs::write(
+        &says,
+        format!("SSH_AUTH_SOCK=/managers\nLONG={}\n", "x".repeat(300_000)),
+    )
+    .unwrap();
+    let too_long = environment(&daemon, &mut daemon.connect(1), ProcessKind::Pty);
+    assert!(too_long.contains("/own/agent"), "{too_long}");
+
+    let tool = daemon.directory.join("systemctl");
+    fs::write(&tool, format!("#!/bin/sh\nsleep {}\n", HANG.as_secs())).unwrap();
+    let mut client = daemon.connect(2);
+    let began = Instant::now();
+    let hung = environment(&daemon, &mut client, ProcessKind::Pty);
+    // About two seconds; the bound is what a loaded machine can keep.
+    assert!(began.elapsed() < HANG / 2, "{:?}", began.elapsed());
+    assert!(hung.contains("/own/agent"), "{hung}");
 }

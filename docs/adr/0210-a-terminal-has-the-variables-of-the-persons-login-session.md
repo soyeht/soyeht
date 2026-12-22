@@ -24,13 +24,18 @@ what it starts from then on. That is where a terminal application started by the
 ## Decision
 
 **A terminal is given the listed variables of the login session, beside the inherited ones.** The
-list is per system and in one file, `engine/soyeht-ptyd/src/session.rs`. An agent adapter and a
-language server are not given them: they work for a client, not as the person's shell.
+list is per system and in one file, `engine/soyeht-ptyd/src/session.rs`.
+
+**A terminal an agent asks for is a terminal.** The one a harness opens for a command, a delegated
+or background agent's included, and the one that signs a harness in are given the whole list, the
+key agent too, on Linux and on macOS, and workspace trust does not decide it: a harness in a pane
+reaches what the same program reaches in the person's own terminal. The adapter process that
+drives an agent and a language server, which are started on pipes, are given none of the list.
 
 | System | Names | Value from |
 | --- | --- | --- |
-| Linux, session | `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`, `SSH_AUTH_SOCK`, `XDG_DATA_DIRS`, `XDG_CONFIG_DIRS` | the user manager, else the supervisor's own |
-| Linux, screen | `WAYLAND_DISPLAY`, `DISPLAY`, `XAUTHORITY`, `XDG_SESSION_TYPE`, `XDG_CURRENT_DESKTOP`, `XDG_SESSION_DESKTOP`, `DESKTOP_SESSION`, `XDG_MENU_PREFIX`, `KDE_FULL_SESSION`, `KDE_SESSION_VERSION`, `GTK_IM_MODULE`, `QT_IM_MODULE`, `XMODIFIERS` | the user manager once it names a screen, else the same with the supervisor's own for what it does not name |
+| Linux, session | `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`, `SSH_AUTH_SOCK`, `XDG_DATA_DIRS`, `XDG_CONFIG_DIRS`, `XDG_CURRENT_DESKTOP`, `XDG_SESSION_DESKTOP`, `DESKTOP_SESSION`, `XDG_MENU_PREFIX`, `KDE_FULL_SESSION`, `KDE_SESSION_VERSION`, `GTK_IM_MODULE`, `QT_IM_MODULE`, `XMODIFIERS` | the user manager, else the supervisor's own |
+| Linux, screen | `WAYLAND_DISPLAY`, `DISPLAY`, `XAUTHORITY`, `XDG_SESSION_TYPE` | the user manager alone once it names a screen (`WAYLAND_DISPLAY` or `DISPLAY`), else as above |
 | macOS | `SSH_AUTH_SOCK` | the supervisor's own, which launchd set |
 | Windows | none | |
 
@@ -42,18 +47,26 @@ does, and an adapter that is not told reads an empty folder.
 a deadline of one second, before the supervisor takes its state, and the answer stands for ten
 seconds, so a workspace that opens many terminals asks once. A manager that does not answer, or a
 system without systemd, leaves the supervisor's own values, which are the session's when the
-window started it (ADR 0102). The failure is logged once, by its kind.
+window started it (ADR 0102). The failure is logged once, by its kind. A manager that hangs stalls
+the start by up to about two seconds (the 1 s deadline plus the pipe grace after the kill), at most
+once per 10 s per engine connection, and input to other terminals waits meanwhile. `systemctl` is
+resolved from the supervisor's own `PATH`. What it prints is read as systemctl(1) documents it: the
+plain value, or `$'...'` with C escapes when a shell would read something in it.
 
 **The screen comes from one place.** A supervisor can outlive a session. Once the manager names a
-screen, no screen variable of the supervisor's own is used: an old `WAYLAND_DISPLAY` beside a new
-`DISPLAY` would send a program to a screen that is gone.
+screen, none of the four screen variables of the supervisor's own is used: an old
+`WAYLAND_DISPLAY` beside a new `DISPLAY` would send a program to a screen that is gone. The desktop's
+name and the input method are not of the screen: a session that tells the manager only its
+`WAYLAND_DISPLAY` keeps the ones the supervisor has.
 
 **The window does not send its environment.** It would be a way for any client, one on another
 computer included, to set a pane's environment, and the manager already has the values.
 
 **`soyeht service` does not read silence as a no.** `systemctl is-enabled` and `is-active` print
 the state of a unit that is off; when they fail and print none, the manager was not reached, and
-the command fails with a sentence. The Task Scheduler question has the same rule.
+the command fails with a sentence. The Task Scheduler question has the same rule in `status`. A
+command that changed something and worked does not fail because the report after it could not be
+made: it says so in the report (contract 13, section 3).
 
 ## Why each name is safe to pass
 
@@ -73,7 +86,7 @@ Left out on purpose: `GPG_AGENT_INFO` (unused since GnuPG 2.1, which finds its s
 - The session's variables are read when a terminal starts. One that was open before the person
   logged in to a desktop keeps what it had, like a terminal multiplexer's.
 - A program in a terminal pane can use the person's key agent, as in any terminal. That includes a
-  harness the person starts there.
+  harness the person starts there and the commands an agent runs in a terminal of its own.
 - A window manager that never tells the user manager its screen, with a supervisor started at
   login, still has no screen in a pane; its configuration needs the usual `import-environment`.
 - The Linux supervisor now runs a command of its own, so it keeps the one small shell with which

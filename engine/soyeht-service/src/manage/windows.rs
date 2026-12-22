@@ -33,7 +33,10 @@ impl<C: Commands> Manager<'_, C> {
             self.name(component)
         );
         let arguments = ["-NoProfile", "-NonInteractive", "-Command", &script];
-        let output = self.ask(POWERSHELL, &arguments)?;
+        // One that could not be run, or ran too long, did not answer either.
+        let output = self
+            .ask(POWERSHELL, &arguments)
+            .map_err(|error| Error::ManagerUnreachable(error.to_string()))?;
         match output.stdout.trim() {
             "running" => Ok(true),
             "stopped" => Ok(false),
@@ -84,10 +87,19 @@ impl<C: Commands> Manager<'_, C> {
     }
 
     pub(super) fn task_stop(&self, component: Component) -> Result<()> {
-        if self.task_exists(component)? && self.task_runs(component)? {
-            self.task_end(component)?;
+        if !self.task_exists(component)? {
+            return Ok(());
         }
-        Ok(())
+        match self.task_runs(component) {
+            Ok(true) => self.task_end(component),
+            Ok(false) => Ok(()),
+            // Nobody says whether it runs, so it is ended all the same. The scheduler refuses to
+            // end a task that does not run: a failure only when the program is still there.
+            Err(unknown) => match self.task_end(component) {
+                Err(_refused) if self.program_runs(component)? => Err(unknown),
+                _ => Ok(()),
+            },
+        }
     }
 
     pub(super) fn task_uninstall(&self, component: Component) -> Result<()> {
