@@ -94,7 +94,10 @@ list is cut with a marker, and the newest comments are kept, with a line that sa
 earlier ones were left out. A dispatch that cannot advance is logged and does not hold back
 the dispatches of other tasks. A dispatch made while the engine has no link to the process
 supervisor (it has just started, or is reconnecting) is accepted like the opening of any pane:
-the task is claimed, and its pane starts when the link is back.
+the task is claimed, and its pane starts when the link is back. Until then the pane shows as
+starting and can be closed. If the task is taken back before the first prompt (the pane is closed,
+or the task is moved), the dispatch ends there: the task is not claimed again and the pane gets no
+prompt.
 
 **`task_next`** (idle pane, usually through the loop): the pane asks “give
 me the next one”. The engine selects the first `todo` task that has no

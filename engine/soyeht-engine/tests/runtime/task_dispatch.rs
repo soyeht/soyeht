@@ -37,7 +37,12 @@ fn create_task_fixture(rig: &Rig, client: &mut Client) -> (String, Value, Value)
 }
 
 /// Waits until the dispatched task has its worktree and its pane a session, and shows the task.
-fn wait_dispatched(client: &mut Client, workspace: &str, task_id: &Value, pane: &str) -> Value {
+pub(super) fn wait_dispatched(
+    client: &mut Client,
+    workspace: &str,
+    task_id: &Value,
+    pane: &str,
+) -> Value {
     eventually("the dispatch did not start its pane", || {
         let shown = client.call(
             "task.show",
@@ -49,34 +54,6 @@ fn wait_dispatched(client: &mut Client, workspace: &str, task_id: &Value, pane: 
             Err(shown.to_string())
         }
     })
-}
-
-#[test]
-fn a_dispatch_made_while_the_supervisor_is_away_starts_when_it_returns() {
-    let mut rig = Rig::new();
-    rig.install_fake_harness("config");
-    rig.kill_engine();
-    rig.ptyd.kill().unwrap();
-    rig.ptyd.wait().unwrap();
-    rig.start();
-    let mut client = rig.client();
-    let workspace = create_workspace(&mut client, "Away", &rig.path, "away-workspace");
-    let dispatched = client.call(
-        "task.create",
-        json!({
-            "workspaceId":workspace,"title":"Away","mustNotChange":"Start once",
-            "executor":{"workspaceDefault":false,"harness":"test-agent"},
-            "createWorktree":true,"dispatch":true,"idempotencyKey":"away-dispatch"
-        }),
-    );
-    let pane = dispatched["paneId"].as_str().unwrap();
-    assert!(!client.agent_started(pane));
-
-    rig.restart_ptyd();
-    let task_id = &dispatched["task"]["taskId"];
-    let shown = wait_dispatched(&mut client, &workspace, task_id, pane);
-    assert_eq!(shown["attempts"].as_array().unwrap().len(), 1);
-    assert_eq!(client.pane(pane)["cwd"], shown["task"]["worktree"]["path"]);
 }
 
 #[cfg(unix)]
