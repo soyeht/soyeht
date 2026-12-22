@@ -165,7 +165,10 @@ fn an_arrival_that_kept_its_own_session_says_so_and_has_no_warning_to_add() {
     let state = started_arrival(json!({"moveId": "m4", "peer": peer(), "continuation": "native"}));
     let arrival = state.move_arrival("p", "Here").unwrap();
     assert_eq!(arrival.marker, "Moved here from Linux box");
-    assert_eq!(arrival.lines, ["The conversation continues with its own memory"]);
+    assert_eq!(
+        arrival.lines,
+        ["The conversation continues with its own memory"]
+    );
 }
 
 #[test]
@@ -201,9 +204,7 @@ fn a_pane_that_is_in_no_move_has_nothing_to_say() {
 fn the_times_of_the_newest_moves_are_kept_and_the_oldest_is_let_go_of() {
     let mut state = committed_source();
     let now = crate::timestamp::format(crate::timestamp::now() as i64 - 300);
-    let committed = |id: &str| {
-        json!({"moveId": id, "state": "committed", "paneId": "p", "peer": peer(), "at": now})
-    };
+    let committed = |id: &str| json!({"moveId": id, "state": "committed", "paneId": "p", "peer": peer(), "at": now});
     updated(&mut state, committed("m1"));
     assert_eq!(
         state.move_record("p").unwrap().text,
