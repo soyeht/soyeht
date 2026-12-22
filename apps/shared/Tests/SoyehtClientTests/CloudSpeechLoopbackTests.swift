@@ -30,7 +30,8 @@ private final class LoopbackProvider: @unchecked Sendable {
   func start() async throws {
     listener.newConnectionHandler = { [self] connection in serve(connection) }
     listener.start(queue: queue)
-    for _ in 0..<500 {
+    let deadline = ContinuousClock.now + TestDeadline.loadScaled(.seconds(5))
+    while ContinuousClock.now < deadline {
       if let assigned = listener.port?.rawValue, listener.state == .ready {
         port = assigned
         return
