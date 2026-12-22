@@ -61,11 +61,11 @@ fn a_relative_path_a_missing_folder_and_a_file_are_refused() {
         ErrorKind::InvalidParams
     );
     assert_eq!(
-        kind(asked(Some(&&home.join("gone")), None)),
+        kind(asked(Some(&home.join("gone")), None)),
         ErrorKind::NotFound
     );
     assert_eq!(
-        kind(asked(Some(&&home.join("notes.txt")), None)),
+        kind(asked(Some(&home.join("notes.txt")), None)),
         ErrorKind::InvalidParams
     );
     let no_home = list(&asked(None, None), None, 1).unwrap_err();
@@ -75,7 +75,7 @@ fn a_relative_path_a_missing_folder_and_a_file_are_refused() {
 #[test]
 fn the_root_has_no_parent_and_a_long_folder_is_cut_and_says_so() {
     let home = home();
-    let root = &home.ancestors().last().unwrap();
+    let root = home.ancestors().last().unwrap();
     assert_eq!(
         listed(&asked(Some(root), None), &home).unwrap().parent,
         None
@@ -90,9 +90,9 @@ fn the_root_has_no_parent_and_a_long_folder_is_cut_and_says_so() {
 fn a_link_to_a_folder_is_a_folder_and_is_entered_where_it_leads() {
     use std::os::unix::fs::symlink;
     let home = home();
-    symlink(&home.join("Work"), &home.join("linked")).unwrap();
-    symlink(&home.join("notes.txt"), &home.join("to-a-file")).unwrap();
-    symlink(&home.join("gone"), &home.join("dangling")).unwrap();
+    symlink(home.join("Work"), home.join("linked")).unwrap();
+    symlink(home.join("notes.txt"), home.join("to-a-file")).unwrap();
+    symlink(home.join("gone"), home.join("dangling")).unwrap();
     let result = listed(&asked(None, None), &home).unwrap();
     assert_eq!(result.folders, ["api", "linked", "Work", ".cache"]);
     let through = listed(&asked(None, Some("linked")), &home).unwrap();

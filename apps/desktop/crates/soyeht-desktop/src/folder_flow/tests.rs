@@ -7,42 +7,53 @@ use crate::{
     workbench::machines::{self, testing},
 };
 use gpui::{Entity, KeyBinding, Modifiers, TestAppContext, VisualTestContext};
-use soyeht_client::{Event, Snapshot, machines::MachineId};
+use soyeht_client::{Event, machines::MachineId};
 use soyeht_protocol::client_policy::MACHINE_FOLDER_NOT_CHOOSABLE;
 
-fn listing(path: &str, parent: Option<&str>, folders: &[&str]) -> FolderListResult {
+fn listing(path: &str, parent: &str, folders: &[&str]) -> FolderListResult {
     FolderListResult {
         path: path.to_owned(),
-        parent: parent.map(str::to_owned),
+        parent: Some(parent.to_owned()),
         folders: folders.iter().map(|name| (*name).to_owned()).collect(),
         truncated: false,
     }
 }
 
 fn home() -> FolderListResult {
-    listing("/home/ana", Some("/home"), &["api", "web"])
+    listing("/home/ana", "/home", &["api", "web"])
+}
+
+fn api() -> FolderListResult {
+    listing("/home/ana/api", "/home/ana", &[])
+}
+
+fn web() -> FolderListResult {
+    listing("/home/ana/web", "/home/ana", &["site"])
+}
+
+/// The window hears `event` about the last request it made, and settles.
+fn hear(cx: &mut TestAppContext, workbench: &Entity<Workbench>, event: impl FnOnce(u64) -> Event) {
+    workbench.update(cx, |this, cx| {
+        let event = event(testing::last_ticket(this));
+        testing::tell(this, vec![event], cx);
+    });
+    cx.run_until_parked();
 }
 
 /// The engine answers the last request with `listed`.
 fn answer(cx: &mut TestAppContext, workbench: &Entity<Workbench>, listed: FolderListResult) {
-    workbench.update(cx, |this, cx| {
-        let ticket = testing::last_ticket(this);
-        let event = Event::FolderListed {
-            ticket,
-            listing: listed,
-        };
-        testing::tell(this, vec![event], cx);
+    hear(cx, workbench, |ticket| Event::FolderListed {
+        ticket,
+        listing: listed,
     });
 }
 
 /// The engine refuses the last request.
 fn refuse(cx: &mut TestAppContext, workbench: &Entity<Workbench>) {
-    workbench.update(cx, |this, cx| {
-        let event = Event::FolderListFailed {
-            ticket: testing::last_ticket(this),
-            why: "This folder cannot be read.",
-        };
-        testing::tell(this, vec![event], cx);
+    let why = "This folder cannot be read.";
+    hear(cx, workbench, |ticket| Event::FolderListFailed {
+        ticket,
+        why,
     });
 }
 
@@ -50,11 +61,11 @@ fn refuse(cx: &mut TestAppContext, workbench: &Entity<Workbench>) {
 fn shown(cx: &TestAppContext, workbench: &Entity<Workbench>) -> Option<String> {
     cx.read(|cx| {
         let choice = workbench.read(cx).folder_choice.as_ref()?;
-        choice.picker.folder().map(str::to_owned)
+        choice.picker().folder().map(str::to_owned)
     })
 }
 
-fn open(cx: &TestAppContext, workbench: &Entity<Workbench>) -> bool {
+fn open_now(cx: &TestAppContext, workbench: &Entity<Workbench>) -> bool {
     cx.read(|cx| workbench.read(cx).folder_choice.is_some())
 }
 
@@ -80,6 +91,30 @@ fn drawn<'a>(
     testing::draw(cx, workbench)
 }
 
+/// The picker opened from the welcome of a listing machine, drawn before any answer.
+fn picking(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+    let workbench = testing::listing_window(cx);
+    workbench.update(cx, Workbench::choose_folder);
+    let window = drawn(cx, &workbench);
+    (workbench, window)
+}
+
+/// The start form of a listing machine, whose folder is `/before`, with the picker it opened
+/// showing the home folder.
+fn picking_for_the_start_form(
+    cx: &mut TestAppContext,
+) -> (Entity<Workbench>, &mut VisualTestContext) {
+    let workbench = testing::listing_window(cx);
+    workbench.update(cx, |this, cx| {
+        this.open_start(cx);
+        this.set_start_folder("/before", cx);
+        this.choose_start_folder(cx);
+    });
+    let window = drawn(cx, &workbench);
+    answer(window, &workbench, home());
+    (workbench, window)
+}
+
 fn click(window: &mut VisualTestContext, selector: &'static str) {
     let bounds = window
         .debug_bounds(selector)
@@ -88,29 +123,36 @@ fn click(window: &mut VisualTestContext, selector: &'static str) {
     window.run_until_parked();
 }
 
+/// Presses `keys`, and the engine answers what they asked with `listed`.
+fn press(
+    window: &mut VisualTestContext,
+    workbench: &Entity<Workbench>,
+    keys: &str,
+    listed: FolderListResult,
+) {
+    window.simulate_keystrokes(keys);
+    answer(window, workbench, listed);
+}
+
 #[gpui::test]
 fn every_way_to_a_folder_opens_the_list_of_a_machine_that_lists_its_folders(
     cx: &mut TestAppContext,
 ) {
-    // The welcome's button and the "+" menu's row, then the start form's chip.
-    let ways: [fn(&mut Workbench, &mut Context<Workbench>); 2] =
-        [Workbench::choose_folder, Workbench::choose_start_folder];
+    // The welcome's button and the "+" menu's row, the start form's chip, and the Open Folder
+    // action of the menu and its key.
+    let ways: [fn(&Entity<Workbench>, &mut VisualTestContext); 3] = [
+        |workbench, window| workbench.update(window, Workbench::choose_folder),
+        |workbench, window| workbench.update(window, Workbench::choose_start_folder),
+        |_, window| window.dispatch_action(OpenFolder),
+    ];
     for way in ways {
         let workbench = testing::listing_window(cx);
-        workbench.update(cx, way);
-        assert!(open(cx, &workbench));
-        assert!(!cx.did_prompt_for_paths(), "no dialog of this computer");
+        let window = drawn(cx, &workbench);
+        way(&workbench, window);
+        window.run_until_parked();
+        assert!(open_now(window, &workbench));
+        assert!(!window.did_prompt_for_paths(), "no dialog of this computer");
     }
-    // The Open Folder action of the menu and its key.
-    let workbench = testing::listing_window(cx);
-    let window = cx.add_empty_window();
-    window.update(|window, cx| {
-        workbench.update(cx, |this, cx| {
-            this.open_folder_action(&OpenFolder, window, cx);
-        });
-    });
-    assert!(cx.read(|cx| workbench.read(cx).folder_choice.is_some()));
-    assert!(!cx.did_prompt_for_paths());
 }
 
 #[gpui::test]
@@ -119,10 +161,7 @@ fn no_place_says_a_folder_cannot_be_chosen_on_a_machine_that_lists_its_folders(
 ) {
     let places: [fn(&mut Workbench, &mut Context<Workbench>); 3] = [
         |this, cx| {
-            let empty = Snapshot {
-                capabilities: testing::listing_snapshot().capabilities,
-                ..Snapshot::default()
-            };
+            let empty = testing::empty_listing_snapshot();
             testing::tell(this, vec![Event::Connected(empty)], cx);
         },
         |this, cx| this.toggle_menu(Menu::NewPane, cx),
@@ -139,32 +178,26 @@ fn no_place_says_a_folder_cannot_be_chosen_on_a_machine_that_lists_its_folders(
     // An engine from before `folder.list` still has the sentence, and no picker.
     let workbench = testing::window(cx, true);
     workbench.update(cx, Workbench::choose_folder);
-    assert!(!open(cx, &workbench));
-    let said = cx.read(|cx| workbench.read(cx).state.problem().map(str::to_owned));
-    assert_eq!(said.as_deref(), Some(MACHINE_FOLDER_NOT_CHOOSABLE));
+    assert!(!open_now(cx, &workbench));
+    cx.read(|cx| {
+        let said = workbench.read(cx).state.problem();
+        assert_eq!(said, Some(MACHINE_FOLDER_NOT_CHOOSABLE));
+    });
 }
 
 #[gpui::test]
 fn the_picker_draws_that_it_reads_then_the_folders_or_that_there_are_none(cx: &mut TestAppContext) {
-    let workbench = testing::listing_window(cx);
-    workbench.update(cx, Workbench::choose_folder);
-    let window = drawn(cx, &workbench);
+    let (workbench, window) = picking(cx);
     assert!(window.debug_bounds("folder-picker").is_some());
     assert!(window.debug_bounds("folder-picker-loading").is_some());
     assert!(window.debug_bounds("folder-row-0").is_none());
 
     answer(window, &workbench, home());
-    window.run_until_parked();
     assert!(window.debug_bounds("folder-row-1").is_some());
     assert!(window.debug_bounds("folder-picker-loading").is_none());
 
     click(window, "folder-row-0");
-    answer(
-        window,
-        &workbench,
-        listing("/home/ana/api", Some("/home/ana"), &[]),
-    );
-    window.run_until_parked();
+    answer(window, &workbench, api());
     assert!(window.debug_bounds("folder-picker-empty").is_some());
 }
 
@@ -172,23 +205,18 @@ fn the_picker_draws_that_it_reads_then_the_folders_or_that_there_are_none(cx: &m
 fn a_folder_that_cannot_be_read_says_so_and_nothing_listed_can_be_asked_again(
     cx: &mut TestAppContext,
 ) {
-    let workbench = testing::listing_window(cx);
-    workbench.update(cx, Workbench::choose_folder);
-    let window = drawn(cx, &workbench);
+    let (workbench, window) = picking(cx);
     refuse(window, &workbench);
-    window.run_until_parked();
     assert!(window.debug_bounds("folder-picker-failed").is_some());
 
     click(window, "folder-picker-again");
     assert!(window.debug_bounds("folder-picker-loading").is_some());
     answer(window, &workbench, home());
-    window.run_until_parked();
     assert!(window.debug_bounds("folder-picker-failed").is_none());
 
     // A folder of the list that cannot be read leaves the list, with the reason under it.
     click(window, "folder-row-1");
     refuse(window, &workbench);
-    window.run_until_parked();
     assert!(window.debug_bounds("folder-picker-failed").is_some());
     assert!(window.debug_bounds("folder-row-1").is_some());
     assert_eq!(shown(window, &workbench).as_deref(), Some("/home/ana"));
@@ -196,50 +224,31 @@ fn a_folder_that_cannot_be_read_says_so_and_nothing_listed_can_be_asked_again(
 
 #[gpui::test]
 fn the_pointer_goes_into_a_folder_up_and_chooses_it(cx: &mut TestAppContext) {
-    let workbench = testing::listing_window(cx);
-    workbench.update(cx, |this, cx| {
-        this.open_start(cx);
-        this.choose_start_folder(cx);
-    });
-    let window = drawn(cx, &workbench);
-    answer(window, &workbench, home());
-    window.run_until_parked();
+    let (workbench, window) = picking_for_the_start_form(cx);
     click(window, "folder-row-1");
     assert_eq!(shown(window, &workbench), None, "nothing while it is asked");
-    let web = listing("/home/ana/web", Some("/home/ana"), &["site"]);
-    answer(window, &workbench, web.clone());
-    window.run_until_parked();
+    answer(window, &workbench, web());
     click(window, "folder-picker-up");
     answer(window, &workbench, home());
-    window.run_until_parked();
     assert_eq!(shown(window, &workbench).as_deref(), Some("/home/ana"));
     click(window, "folder-row-1");
-    answer(window, &workbench, web);
-    window.run_until_parked();
+    answer(window, &workbench, web());
     click(window, "folder-picker-choose");
-    assert!(!open(window, &workbench));
+    assert!(!open_now(window, &workbench));
     assert_eq!(start_folder(window, &workbench), "/home/ana/web");
 }
 
 #[gpui::test]
 fn cancel_closes_the_picker_and_chooses_nothing(cx: &mut TestAppContext) {
-    for way in ["folder-picker-cancel", "escape"] {
-        let workbench = testing::listing_window(cx);
-        workbench.update(cx, |this, cx| {
-            this.open_start(cx);
-            this.set_start_folder("/before", cx);
-            this.choose_start_folder(cx);
-        });
-        let window = drawn(cx, &workbench);
-        answer(window, &workbench, home());
-        window.run_until_parked();
+    for way in ["folder-picker-cancel", "folder-picker-close", "escape"] {
+        let (workbench, window) = picking_for_the_start_form(cx);
         if way == "escape" {
             window.simulate_keystrokes("escape");
+            window.run_until_parked();
         } else {
             click(window, way);
         }
-        window.run_until_parked();
-        assert!(!open(window, &workbench), "{way}");
+        assert!(!open_now(window, &workbench), "{way}");
         assert_eq!(start_folder(window, &workbench), "/before");
         // The keyboard is back in the form's message line.
         window.simulate_input("hello");
@@ -253,46 +262,18 @@ fn cancel_closes_the_picker_and_chooses_nothing(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_keys_move_in_the_list_and_the_forms_key_chooses_the_folder_shown(cx: &mut TestAppContext) {
-    let workbench = testing::listing_window(cx);
-    workbench.update(cx, |this, cx| {
-        this.open_start(cx);
-        this.choose_start_folder(cx);
-    });
-    let window = drawn(cx, &workbench);
-    answer(window, &workbench, home());
-    window.run_until_parked();
-    window.simulate_keystrokes("down down enter");
-    answer(
-        window,
-        &workbench,
-        listing("/home/ana/web", Some("/home/ana"), &["a"]),
-    );
-    window.run_until_parked();
+    let (workbench, window) = picking_for_the_start_form(cx);
+    press(window, &workbench, "down down enter", web());
     assert_eq!(shown(window, &workbench).as_deref(), Some("/home/ana/web"));
-    window.simulate_keystrokes("left");
-    answer(window, &workbench, home());
-    window.run_until_parked();
+    press(window, &workbench, "left", home());
     // The folder just left is highlighted, so Right goes back into it.
-    window.simulate_keystrokes("right");
-    answer(
-        window,
-        &workbench,
-        listing("/home/ana/web", Some("/home/ana"), &["a"]),
-    );
-    window.run_until_parked();
-    window.simulate_keystrokes("backspace");
-    answer(window, &workbench, home());
-    window.run_until_parked();
-    window.simulate_keystrokes("up enter");
-    answer(
-        window,
-        &workbench,
-        listing("/home/ana/api", Some("/home/ana"), &[]),
-    );
-    window.run_until_parked();
+    press(window, &workbench, "right", web());
+    assert_eq!(shown(window, &workbench).as_deref(), Some("/home/ana/web"));
+    press(window, &workbench, "backspace", home());
+    press(window, &workbench, "up enter", api());
     window.simulate_keystrokes(&shortcuts::CREATE_TASK.binding());
     window.run_until_parked();
-    assert!(!open(window, &workbench));
+    assert!(!open_now(window, &workbench));
     assert_eq!(start_folder(window, &workbench), "/home/ana/api");
 }
 
@@ -301,28 +282,22 @@ fn the_folder_chosen_is_opened_as_a_workspace_of_that_machine(cx: &mut TestAppCo
     // A folder that is a workspace brings it forward.
     let workbench = testing::listing_window(cx);
     workbench.update(cx, Workbench::choose_folder);
-    answer(
-        cx,
-        &workbench,
-        listing("/not-here/two", Some("/not-here"), &[]),
-    );
-    workbench.update(cx, Workbench::choose_listed_folder);
+    let two = listing("/not-here/two", "/not-here", &[]);
+    answer(cx, &workbench, two);
+    workbench.update(cx, choose);
     let selected = cx.read(|cx| workbench.read(cx).state.selected_workspace_id());
     assert_eq!(selected.as_deref(), Some("two"));
 
     // A machine with no workspace gets its first one: the engine is asked for it.
     let workbench = testing::listing_window(cx);
     workbench.update(cx, |this, cx| {
-        let empty = Snapshot {
-            capabilities: testing::listing_snapshot().capabilities,
-            ..Snapshot::default()
-        };
+        let empty = testing::empty_listing_snapshot();
         testing::tell(this, vec![Event::Connected(empty)], cx);
         this.choose_folder(cx);
     });
     answer(cx, &workbench, home());
     let asked = cx.read(|cx| testing::last_ticket(workbench.read(cx)));
-    workbench.update(cx, Workbench::choose_listed_folder);
+    workbench.update(cx, choose);
     cx.read(|cx| {
         let window = workbench.read(cx);
         assert_eq!(testing::last_ticket(window), asked + 1, "workspace.create");
@@ -348,7 +323,7 @@ fn nothing_under_the_picker_acts_or_takes_a_key(cx: &mut TestAppContext) {
     workbench.update(window, Workbench::choose_folder);
     window.run_until_parked();
     assert_eq!(takes_keys(window), (false, true));
-    workbench.update(window, Workbench::close_folder_picker);
+    workbench.update(window, close);
     window.run_until_parked();
     assert_eq!(takes_keys(window), (true, false));
 }
@@ -363,32 +338,25 @@ fn a_listing_that_arrives_after_the_machine_in_view_changed_opens_nothing(cx: &m
         machines::switch(this, &MachineId::local(), cx);
         (remote, ticket)
     });
-    assert!(!open(cx, &workbench), "it was of the machine left");
-    let late = || Event::FolderListed {
+    assert!(!open_now(cx, &workbench), "it was of the machine left");
+    let late = |_| Event::FolderListed {
         ticket,
         listing: home(),
     };
-    workbench.update(cx, |this, cx| testing::tell(this, vec![late()], cx));
-    assert!(!open(cx, &workbench));
-    workbench.update(cx, |this, cx| {
-        machines::switch(this, &remote, cx);
-        testing::tell(this, vec![late()], cx);
-    });
-    assert!(!open(cx, &workbench));
+    hear(cx, &workbench, late);
+    assert!(!open_now(cx, &workbench));
+    workbench.update(cx, |this, cx| machines::switch(this, &remote, cx));
+    hear(cx, &workbench, late);
+    assert!(!open_now(cx, &workbench));
 }
 
 #[gpui::test]
 fn choose_keeps_the_picker_while_the_machine_is_out_of_reach(cx: &mut TestAppContext) {
-    let workbench = testing::listing_window(cx);
-    workbench.update(cx, |this, cx| {
-        this.open_start(cx);
-        this.choose_start_folder(cx);
-    });
-    answer(cx, &workbench, home());
-    workbench.update(cx, |this, cx| {
+    let (workbench, window) = picking_for_the_start_form(cx);
+    workbench.update(window, |this, cx| {
         testing::tell(this, vec![Event::Disconnected("gone".into())], cx);
-        this.choose_listed_folder(cx);
+        choose(this, cx);
     });
-    assert!(open(cx, &workbench));
-    assert_eq!(start_folder(cx, &workbench), "/not-here/work");
+    assert!(open_now(window, &workbench));
+    assert_eq!(start_folder(window, &workbench), "/before");
 }

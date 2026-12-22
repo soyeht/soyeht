@@ -76,7 +76,7 @@ impl Workbench {
         }
         // The keys are the folder picker's while it is open.
         if self.folder_choice.is_some() {
-            self.folder_picker_key(keystroke, cx);
+            crate::folder_flow::key(self, keystroke, cx);
             cx.stop_propagation();
             return;
         }

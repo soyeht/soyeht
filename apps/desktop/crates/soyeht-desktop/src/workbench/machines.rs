@@ -514,6 +514,14 @@ pub(crate) mod testing {
         listing
     }
 
+    /// An engine as `listing_snapshot` with no workspace yet.
+    pub(crate) fn empty_listing_snapshot() -> Snapshot {
+        Snapshot {
+            capabilities: listing_snapshot().capabilities,
+            ..Snapshot::default()
+        }
+    }
+
     /// `window`, with a remote machine in view whose engine lists its folders.
     pub(crate) fn listing_window(cx: &mut gpui::TestAppContext) -> gpui::Entity<Workbench> {
         let workbench = window(cx, true);

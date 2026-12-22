@@ -62,10 +62,11 @@ fn list(
         if !is_folder(&entry) {
             continue;
         }
-        match entry.file_name().into_string() {
-            Ok(name) => folders.push(name),
+        if let Ok(name) = entry.file_name().into_string() {
+            folders.push(name);
+        } else {
             // A name that is not text cannot be sent, and the list says it is not whole.
-            Err(_) => truncated = true,
+            truncated = true;
         }
     }
     folders.sort_by_cached_key(|name| (name.starts_with('.'), name.to_lowercase(), name.clone()));
@@ -90,13 +91,13 @@ fn plain_name(name: &str) -> Result<&str> {
 
 /// A folder, or a link that leads to one. An entry that cannot be asked is left out.
 fn is_folder(entry: &fs::DirEntry) -> bool {
-    match entry.file_type() {
-        Ok(kind) if kind.is_symlink() => {
+    entry.file_type().is_ok_and(|kind| {
+        if kind.is_symlink() {
             fs::metadata(entry.path()).is_ok_and(|target| target.is_dir())
+        } else {
+            kind.is_dir()
         }
-        Ok(kind) => kind.is_dir(),
-        Err(_) => false,
-    }
+    })
 }
 
 fn text(folder: &Path) -> Result<String> {

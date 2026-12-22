@@ -6,7 +6,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use soyeht_protocol::RpcError;
+use soyeht_protocol::{RpcError, method};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UserOperation {
@@ -29,7 +29,26 @@ impl Completion {
 }
 
 impl Core {
-    pub fn native_rpc_result(
+    /// The reply that carries `result`, or for a method the harness itself answers, the wait for
+    /// its answer.
+    pub(crate) fn answered(
+        &mut self,
+        connection: &str,
+        request_id: Value,
+        method: &str,
+        params: &Value,
+        result: Value,
+    ) -> Result<Outcome> {
+        if matches!(
+            method,
+            method::PANE_CONFIG_SET | method::PANE_HARNESS_SWITCH
+        ) {
+            return self.native_rpc_result(connection, request_id, method, params, result);
+        }
+        Ok(Outcome::Reply(result))
+    }
+
+    fn native_rpc_result(
         &mut self,
         connection: &str,
         id: Value,

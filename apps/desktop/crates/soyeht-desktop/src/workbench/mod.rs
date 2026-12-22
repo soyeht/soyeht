@@ -259,12 +259,12 @@ impl Workbench {
             // What the folder picker is shown goes to it and nowhere else.
             let event = match event {
                 Event::FolderListed { ticket, listing } => {
-                    self.folders_listed(ticket, listing);
+                    crate::folder_flow::listed(self, ticket, listing);
                     repaint = true;
                     continue;
                 }
                 Event::FolderListFailed { ticket, why } => {
-                    self.folders_not_listed(ticket, why);
+                    crate::folder_flow::not_listed(self, ticket, why);
                     repaint = true;
                     continue;
                 }

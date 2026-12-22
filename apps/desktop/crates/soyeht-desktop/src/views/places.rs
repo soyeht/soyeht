@@ -10,7 +10,7 @@ use super::{
     prelude::*,
     ui::{
         Typeface, caption, chrome_text, empty_state, field_box, mono_note, pane_card_shell,
-        pressable,
+        pressable, row_chevron,
     },
     writing::{title_face, titled_bar},
 };
@@ -222,11 +222,7 @@ impl Workbench {
         )
         .child(mark)
         .child(words)
-        .child(icon(
-            Icon::ChevronRight,
-            desktop::CHEVRON_GLYPH,
-            palette.secondary,
-        ))
+        .child(row_chevron(palette))
         .into_any_element()
     }
 

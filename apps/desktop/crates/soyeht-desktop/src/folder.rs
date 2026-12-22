@@ -3,7 +3,7 @@
 //! already has or a new one. The rules (its name, the workspace it reuses) are
 //! `soyeht_client::state::FolderOpening`, the ones the Mac applies to a folder chosen for a pane.
 
-use crate::workbench::Workbench;
+use crate::{folder_flow, workbench::Workbench};
 use gpui::{Context, PathPromptOptions, Window, actions};
 use soyeht_client::state::problem::kind;
 use soyeht_client::{
@@ -86,7 +86,7 @@ impl Workbench {
             return;
         }
         if chooser == FolderChooser::Engine {
-            self.open_folder_picker(chosen, cx);
+            folder_flow::open(self, chosen, cx);
             return;
         }
         let picker = cx.prompt_for_paths(PathPromptOptions {

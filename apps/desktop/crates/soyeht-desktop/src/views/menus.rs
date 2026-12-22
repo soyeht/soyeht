@@ -236,7 +236,7 @@ pub(super) fn check_slot(palette: &Palette, checked: bool) -> Div {
 }
 
 /// The label of a row: it takes the room that is left and is cut short when it does not fit.
-fn label_cell(label: SharedString) -> Div {
+pub(super) fn label_cell(label: SharedString) -> Div {
     div().flex_1().min_w_0().truncate().child(label)
 }
 

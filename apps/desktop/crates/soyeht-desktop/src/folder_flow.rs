@@ -14,136 +14,143 @@ use std::path::Path;
 
 /// The picker and what its folder is for.
 pub(crate) struct FolderChoice {
-    pub picker: FolderPicker,
+    picker: FolderPicker,
     chosen: Chosen,
     /// The list's scroll, which follows the highlight.
-    pub scroll: UniformListScrollHandle,
+    scroll: UniformListScrollHandle,
 }
 
-/// What a press on the picker asks of it, given the number of the request it may make.
-type Ask = fn(&mut FolderPicker, u64) -> Option<Command>;
-
-impl Workbench {
-    /// Opens the picker on the home folder of the machine in view, for `chosen`.
-    pub(crate) fn open_folder_picker(&mut self, chosen: Chosen, cx: &mut Context<Self>) {
-        let (picker, command) = FolderPicker::open(self.next_ticket());
-        self.folder_choice = Some(FolderChoice {
-            picker,
-            chosen,
-            scroll: UniformListScrollHandle::new(),
-        });
-        self.ask_folders(command, cx);
+impl FolderChoice {
+    pub(crate) fn picker(&self) -> &FolderPicker {
+        &self.picker
     }
 
-    pub(crate) fn close_folder_picker(&mut self, cx: &mut Context<Self>) {
-        self.folder_choice = None;
-        cx.notify();
+    pub(crate) fn scroll(&self) -> &UniformListScrollHandle {
+        &self.scroll
     }
 
-    pub(crate) fn enter_folder(&mut self, row: usize, cx: &mut Context<Self>) {
-        let ticket = self.next_ticket();
-        if let Some(command) = self
-            .folder_choice
-            .as_mut()
-            .and_then(|choice| choice.picker.enter(row, ticket))
-        {
-            self.ask_folders(command, cx);
-        }
+    fn show_highlight(&self) {
+        self.scroll
+            .scroll_to_item(self.picker.row(), ScrollStrategy::Nearest);
     }
+}
 
-    pub(crate) fn folder_up(&mut self, cx: &mut Context<Self>) {
-        self.ask_picker(FolderPicker::up, cx);
+/// Opens the picker on the home folder of the machine in view, for `chosen`.
+pub(crate) fn open(window: &mut Workbench, chosen: Chosen, cx: &mut Context<Workbench>) {
+    let (picker, command) = FolderPicker::open(window.next_ticket());
+    window.folder_choice = Some(FolderChoice {
+        picker,
+        chosen,
+        scroll: UniformListScrollHandle::new(),
+    });
+    send(window, command, cx);
+}
+
+pub(crate) fn close(window: &mut Workbench, cx: &mut Context<Workbench>) {
+    window.folder_choice = None;
+    cx.notify();
+}
+
+/// Goes into the folder at `row` of the list.
+pub(crate) fn enter(window: &mut Workbench, row: usize, cx: &mut Context<Workbench>) {
+    ask(window, |picker, ticket| picker.enter(row, ticket), cx);
+}
+
+pub(crate) fn up(window: &mut Workbench, cx: &mut Context<Workbench>) {
+    ask(window, FolderPicker::up, cx);
+}
+
+/// Asks for the home folder again when nothing could be listed.
+pub(crate) fn again(window: &mut Workbench, cx: &mut Context<Workbench>) {
+    ask(window, FolderPicker::try_again, cx);
+}
+
+/// Sends what `next` asks of the picker, given the number of the request it may make.
+fn ask(
+    window: &mut Workbench,
+    next: impl FnOnce(&mut FolderPicker, u64) -> Option<Command>,
+    cx: &mut Context<Workbench>,
+) {
+    let ticket = window.next_ticket();
+    let command = window
+        .folder_choice
+        .as_mut()
+        .and_then(|choice| next(&mut choice.picker, ticket));
+    if let Some(command) = command {
+        send(window, command, cx);
     }
+}
 
-    pub(crate) fn list_home_again(&mut self, cx: &mut Context<Self>) {
-        self.ask_picker(FolderPicker::try_again, cx);
+/// Sends a request of the picker. A queue that refuses it answers the picker at once.
+fn send(window: &mut Workbench, command: Command, cx: &mut Context<Workbench>) {
+    let refusal = command.failure(&soyeht_client::Error::Busy);
+    if !window.send(command)
+        && let Some(event) = refusal
+    {
+        window.apply(vec![event], cx);
     }
+    cx.notify();
+}
 
-    fn ask_picker(&mut self, ask: Ask, cx: &mut Context<Self>) {
-        let ticket = self.next_ticket();
-        if let Some(command) = self
-            .folder_choice
-            .as_mut()
-            .and_then(|choice| ask(&mut choice.picker, ticket))
-        {
-            self.ask_folders(command, cx);
-        }
+/// The engine listed the folders of request `ticket`.
+pub(crate) fn listed(window: &mut Workbench, ticket: u64, listing: FolderListResult) {
+    if let Some(choice) = &mut window.folder_choice
+        && choice.picker.listed(ticket, listing)
+    {
+        choice.show_highlight();
     }
+}
 
-    /// Sends what the picker asks. A queue that refuses it answers the picker at once.
-    fn ask_folders(&mut self, command: Command, cx: &mut Context<Self>) {
-        let refusal = command.failure(&soyeht_client::Error::Busy);
-        if !self.send(command)
-            && let Some(event) = refusal
-        {
-            self.apply(vec![event], cx);
-        }
-        cx.notify();
+pub(crate) fn not_listed(window: &mut Workbench, ticket: u64, why: &'static str) {
+    if let Some(choice) = &mut window.folder_choice {
+        choice.picker.failed(ticket, why);
     }
+}
 
-    /// The engine listed the folders of request `ticket`.
-    pub(crate) fn folders_listed(&mut self, ticket: u64, listing: FolderListResult) {
-        if let Some(choice) = &mut self.folder_choice
-            && choice.picker.listed(ticket, listing)
-        {
-            choice
-                .scroll
-                .scroll_to_item(choice.picker.row(), ScrollStrategy::Nearest);
-        }
+/// "Choose": the folder shown goes to what the picker was opened for. It stays open while the
+/// machine is out of reach.
+pub(crate) fn choose(window: &mut Workbench, cx: &mut Context<Workbench>) {
+    let Some((folder, chosen)) = window
+        .folder_choice
+        .as_ref()
+        .and_then(|choice| Some((choice.picker.folder()?.to_owned(), choice.chosen)))
+    else {
+        return;
+    };
+    if !window.require_connection(cx) {
+        return;
     }
+    window.folder_choice = None;
+    chosen(window, Path::new(&folder), cx);
+    cx.notify();
+}
 
-    pub(crate) fn folders_not_listed(&mut self, ticket: u64, why: &'static str) {
-        if let Some(choice) = &mut self.folder_choice {
-            choice.picker.failed(ticket, why);
-        }
-    }
-
-    /// "Choose": the folder shown goes to what the picker was opened for. It stays open while the
-    /// machine is out of reach.
-    pub(crate) fn choose_listed_folder(&mut self, cx: &mut Context<Self>) {
-        let Some((folder, chosen)) = self
-            .folder_choice
-            .as_ref()
-            .and_then(|choice| Some((choice.picker.folder()?.to_owned(), choice.chosen)))
-        else {
-            return;
-        };
-        if !self.require_connection(cx) {
-            return;
-        }
-        self.folder_choice = None;
-        chosen(self, Path::new(&folder), cx);
-        cx.notify();
-    }
-
-    /// The keys while the picker is open: they are all its own.
-    pub(crate) fn folder_picker_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) {
-        match keystroke.key.as_str() {
-            "escape" => self.close_folder_picker(cx),
-            "up" => self.step_folder(-1, cx),
-            "down" => self.step_folder(1, cx),
-            "enter" | "right" => {
-                if let Some(row) = self
-                    .folder_choice
-                    .as_ref()
-                    .map(|choice| choice.picker.row())
-                {
-                    self.enter_folder(row, cx);
-                }
+/// The keys while the picker is open: they are all its own.
+pub(crate) fn key(window: &mut Workbench, keystroke: &Keystroke, cx: &mut Context<Workbench>) {
+    match keystroke.key.as_str() {
+        "escape" => close(window, cx),
+        "up" => step(window, -1, cx),
+        "down" => step(window, 1, cx),
+        "enter" | "right" => {
+            let row = window
+                .folder_choice
+                .as_ref()
+                .map(|choice| choice.picker.row());
+            if let Some(row) = row {
+                enter(window, row, cx);
             }
-            "left" | "backspace" => self.folder_up(cx),
-            _ => {}
         }
+        "left" | "backspace" => up(window, cx),
+        _ => {}
     }
+}
 
-    fn step_folder(&mut self, by: isize, cx: &mut Context<Self>) {
-        if let Some(choice) = &mut self.folder_choice {
-            choice.picker.step(by);
-            choice
-                .scroll
-                .scroll_to_item(choice.picker.row(), ScrollStrategy::Nearest);
-            cx.notify();
-        }
+/// Moves the highlight `by` rows.
+fn step(window: &mut Workbench, by: isize, cx: &mut Context<Workbench>) {
+    if let Some(choice) = &mut window.folder_choice {
+        choice.picker.step(by);
+        choice.show_highlight();
+        cx.notify();
     }
 }
 

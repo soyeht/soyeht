@@ -4,13 +4,13 @@
 
 use super::{
     cards::Role,
-    menus::row_frame,
+    menus::{label_cell, row_frame},
     prelude::*,
     sheet::{self, role_button},
     trust_prompt::sheet_extent,
-    ui::{caption, pressable},
+    ui::{caption, grow, pressable, row_chevron},
 };
-use crate::folder_flow::FolderChoice;
+use crate::folder_flow::{self, FolderChoice};
 use crate::shortcuts;
 use crate::theme::{Palette, desktop, menu, space, type_scale};
 use gpui::{MouseButton, uniform_list};
@@ -21,46 +21,36 @@ const LOADING: &str = "Reading folders\u{2026}";
 const EMPTY: &str = "No folders here.";
 const CUT: &str = "Not every folder here is listed.";
 
-impl Workbench {
-    pub(super) fn folder_picker_sheet(
-        &self,
-        cx: &mut Context<Self>,
-        palette: &'static Palette,
-    ) -> Option<AnyElement> {
-        let choice = self.folder_choice.as_ref()?;
-        let (width, height) = sheet_extent((self.window.width, self.window.height));
-        let header = sheet::header(
-            palette,
-            "Choose a folder",
-            format!("On {}", scrub(&self.machines.in_view_name())),
-            close_button("folder-picker-close", palette)
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close_folder_picker(cx))),
-        );
-        let card = sheet::card(palette, "folder-picker")
-            .debug_selector(|| "folder-picker".to_owned())
-            .w(px(width))
-            .max_h(px(height))
-            .text_color(rgb(palette.ink))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(header)
-            .child(where_line(choice, palette, cx))
-            .child(
-                // As tall as the list wants, and shorter in a window that has not the room.
-                column()
-                    .h(px(desktop::FOLDER_LIST_HEIGHT))
-                    .min_h_0()
-                    .child(folder_list(choice, palette, cx)),
-            )
-            .child(note(choice, palette))
-            .child(footer(choice, palette, cx));
-        Some(
-            sheet::centered_layer(palette)
-                .id("folder-picker-overlay")
-                .occlude()
-                .child(card)
-                .into_any_element(),
-        )
-    }
+/// The sheet while the picker is open, drawn over the whole window.
+pub(super) fn sheet(
+    workbench: &Workbench,
+    cx: &mut Context<Workbench>,
+    palette: &'static Palette,
+) -> Option<AnyElement> {
+    let choice = workbench.folder_choice.as_ref()?;
+    let extent = sheet_extent((workbench.window.width, workbench.window.height));
+    let close = close_button("folder-picker-close", palette)
+        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| folder_flow::close(this, cx)));
+    let machine = format!("On {}", scrub(&workbench.machines.in_view_name()));
+    // As tall as the list wants, and shorter in a window that has not the room.
+    let list = column()
+        .h(px(desktop::FOLDER_LIST_HEIGHT))
+        .min_h_0()
+        .child(folder_list(choice, palette, cx));
+    let card = sheet::panel(palette, "folder-picker", extent)
+        .debug_selector(|| "folder-picker".to_owned())
+        .child(sheet::header(palette, "Choose a folder", machine, close))
+        .child(where_line(choice, palette, cx))
+        .child(list)
+        .child(note(choice, palette))
+        .child(footer(choice, palette, cx));
+    Some(
+        sheet::centered_layer(palette)
+            .id("folder-picker-overlay")
+            .occlude()
+            .child(card)
+            .into_any_element(),
+    )
 }
 
 /// The way up, and the folder shown. A path too long keeps its end.
@@ -69,15 +59,15 @@ fn where_line(
     palette: &'static Palette,
     cx: &mut Context<Workbench>,
 ) -> Div {
-    let listing = choice.picker.listing();
+    let listing = choice.picker().listing();
     let can_go_up =
-        !choice.picker.loading() && listing.is_some_and(|listing| listing.parent.is_some());
+        !choice.picker().loading() && listing.is_some_and(|listing| listing.parent.is_some());
     let up = pressable(
         role_button(palette, "folder-picker-up".into(), Role::Secondary)
             .debug_selector(|| "folder-picker-up".to_owned()),
         can_go_up,
         cx,
-        |this, cx| this.folder_up(cx),
+        folder_flow::up,
     )
     .child(icon(Icon::ArrowUp, desktop::INLINE_GLYPH, palette.ink))
     .child("Up");
@@ -85,9 +75,7 @@ fn where_line(
         .map(|listing| scrub(&listing.path))
         .unwrap_or_default();
     row().gap(px(space::X10)).child(up).child(
-        div()
-            .flex_1()
-            .min_w_0()
+        grow()
             .overflow_hidden()
             .whitespace_nowrap()
             .text_ellipsis_start()
@@ -101,8 +89,8 @@ fn folder_list(
     palette: &'static Palette,
     cx: &mut Context<Workbench>,
 ) -> AnyElement {
-    let Some(listing) = choice.picker.listing() else {
-        return match choice.picker.failure() {
+    let Some(listing) = choice.picker().listing() else {
+        return match choice.picker().failure() {
             Some(why) => column()
                 .gap(px(space::X8))
                 .items_start()
@@ -117,7 +105,7 @@ fn folder_list(
                             .debug_selector(|| "folder-picker-again".to_owned()),
                         true,
                         cx,
-                        |this, cx| this.list_home_again(cx),
+                        folder_flow::again,
                     )
                     .child(TRY_AGAIN),
                 )
@@ -134,33 +122,32 @@ fn folder_list(
             .child(EMPTY)
             .into_any_element();
     }
-    let rows = cx
-        .processor(|this, range: std::ops::Range<usize>, _, cx| this.folder_picker_rows(range, cx));
-    uniform_list("folder-picker-list", listing.folders.len(), rows)
+    let drawn = cx.processor(|this, range, _, cx| rows(this, range, cx));
+    uniform_list("folder-picker-list", listing.folders.len(), drawn)
         .size_full()
-        .track_scroll(&choice.scroll)
+        .track_scroll(choice.scroll())
         .into_any_element()
 }
 
-impl Workbench {
-    /// The rows of the list that are on screen.
-    fn folder_picker_rows(
-        &self,
-        range: std::ops::Range<usize>,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let palette = self.theme.palette();
-        let Some(choice) = &self.folder_choice else {
-            return Vec::new();
-        };
-        let Some(listing) = choice.picker.listing() else {
-            return Vec::new();
-        };
-        range
-            .filter_map(|at| Some((at, listing.folders.get(at)?)))
-            .map(|(at, name)| folder_row(at, name, at == choice.picker.row(), palette, cx))
-            .collect()
-    }
+/// The rows of the list that are on screen.
+fn rows(
+    workbench: &Workbench,
+    range: std::ops::Range<usize>,
+    cx: &mut Context<Workbench>,
+) -> Vec<AnyElement> {
+    let palette = workbench.theme.palette();
+    let Some(picker) = workbench
+        .folder_choice
+        .as_ref()
+        .map(|choice| choice.picker())
+    else {
+        return Vec::new();
+    };
+    let names = picker.listing().map_or(&[][..], |listing| &listing.folders);
+    range
+        .filter_map(|at| Some((at, names.get(at)?)))
+        .map(|(at, name)| folder_row(at, name, at == picker.row(), palette, cx))
+        .collect()
 }
 
 fn folder_row(
@@ -180,31 +167,21 @@ fn folder_row(
     // The row the keyboard is on has the hover fill, as in the needs-you picker.
     .when(highlighted, |frame| frame.bg(rgb(palette.hover)))
     .own_press()
-    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.enter_folder(at, cx)))
+    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| folder_flow::enter(this, at, cx)))
     .child(icon(Icon::Folder, desktop::INLINE_GLYPH, palette.secondary))
-    .child(
-        div()
-            .flex_1()
-            .min_w_0()
-            .truncate()
-            .child(SharedString::from(scrub(name))),
-    )
-    .child(icon(
-        Icon::ChevronRight,
-        desktop::CHEVRON_GLYPH,
-        palette.secondary,
-    ))
+    .child(label_cell(scrub(name).into()))
+    .child(row_chevron(palette))
     .into_any_element()
 }
 
 /// One line under the list: why the folder asked for is not shown, that one is on its way, that
 /// the list is not whole, or the keys.
 fn note(choice: &FolderChoice, palette: &Palette) -> Div {
-    let listed = choice.picker.listing();
-    let failed = listed.and(choice.picker.failure());
+    let listed = choice.picker().listing();
+    let failed = listed.and(choice.picker().failure());
     let words = match failed {
         Some(why) => why.to_owned(),
-        None if listed.is_some() && choice.picker.loading() => LOADING.to_owned(),
+        None if listed.is_some() && choice.picker().loading() => LOADING.to_owned(),
         None if listed.is_some_and(|listing| listing.truncated) => CUT.to_owned(),
         None => format!(
             "Enter opens a folder. {} chooses the one shown.",
@@ -226,15 +203,15 @@ fn footer(choice: &FolderChoice, palette: &'static Palette, cx: &mut Context<Wor
             .debug_selector(|| "folder-picker-cancel".to_owned()),
         true,
         cx,
-        |this, cx| this.close_folder_picker(cx),
+        folder_flow::close,
     )
     .child(CANCEL);
     let choose = pressable(
         role_button(palette, "folder-picker-choose".into(), Role::Primary)
             .debug_selector(|| "folder-picker-choose".to_owned()),
-        choice.picker.folder().is_some(),
+        choice.picker().folder().is_some(),
         cx,
-        |this, cx| this.choose_listed_folder(cx),
+        folder_flow::choose,
     )
     .child("Choose");
     row()

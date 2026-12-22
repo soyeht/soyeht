@@ -76,13 +76,6 @@ pub(crate) fn log_refused_handshake(connection: &str, params: &Value, error: &er
     refused_handshake_record(connection, params, error).emit();
 }
 
-fn uses_native_rpc_result(method: &str) -> bool {
-    matches!(
-        method,
-        method::PANE_CONFIG_SET | method::PANE_HARNESS_SWITCH
-    )
-}
-
 impl Core {
     pub fn connect(&mut self, local: bool, signed_ui: bool, outbox: Outbox) -> Result<String> {
         let id = Uuid::new_v4().to_string();
@@ -405,12 +398,9 @@ impl Core {
                     ));
                 }
                 let value = previous.result;
-                if uses_native_rpc_result(method) {
-                    return self
-                        .native_rpc_result(connection, request_id.clone(), method, params, value)
-                        .map(Some);
-                }
-                return Ok(Some(Outcome::Reply(value)));
+                return self
+                    .answered(connection, request_id.clone(), method, params, value)
+                    .map(Some);
             }
         }
         Ok(None)
@@ -532,10 +522,7 @@ impl Core {
             }
             _ => return Err(errors::invalid("Method unavailable")),
         };
-        if uses_native_rpc_result(method) {
-            return self.native_rpc_result(connection, request_id, method, params, result);
-        }
-        Ok(Outcome::Reply(result))
+        self.answered(connection, request_id, method, params, result)
     }
 
     fn snapshot_section(&mut self, section: &str) -> Result<Value> {

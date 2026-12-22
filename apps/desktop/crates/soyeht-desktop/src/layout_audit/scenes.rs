@@ -237,21 +237,32 @@ pub(super) fn all() -> Vec<Scene> {
     );
     scenes.push(
         Scene::new("the folder picker of another machine", false, "ws-ci").prepared(|wb, _, cx| {
-            wb.open_folder_picker(|_, _, _| {}, cx);
-            let ticket = crate::workbench::machines::testing::last_ticket(wb);
-            wb.folders_listed(ticket, long_folders());
+            picker(wb, cx, |wb, ticket| {
+                crate::folder_flow::listed(wb, ticket, long_folders())
+            });
         }),
     );
     scenes.push(
         Scene::new("the folder picker that could list nothing", false, "ws-ci").prepared(
             |wb, _, cx| {
-                wb.open_folder_picker(|_, _, _| {}, cx);
-                let ticket = crate::workbench::machines::testing::last_ticket(wb);
-                wb.folders_not_listed(ticket, "The folders of this machine could not be read.");
+                picker(wb, cx, |wb, ticket| {
+                    let why = "The folders of this machine could not be read.";
+                    crate::folder_flow::not_listed(wb, ticket, why);
+                });
             },
         ),
     );
     scenes
+}
+
+/// Opens the folder picker and has `hear` answer what it asked for.
+fn picker(
+    wb: &mut crate::workbench::Workbench,
+    cx: &mut gpui::Context<crate::workbench::Workbench>,
+    hear: fn(&mut crate::workbench::Workbench, u64),
+) {
+    crate::folder_flow::open(wb, |_, _, _| {}, cx);
+    hear(wb, crate::workbench::machines::testing::last_ticket(wb));
 }
 
 /// A listing that is long in every way: a deep path, more folders than the list shows, one with a
