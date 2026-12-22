@@ -2,7 +2,7 @@ name: check-all
 # Hosted CI runs the merge gate's fast tier, the same steps the local merge gate runs
 # before a merge. The full tier needs the VM1 editor measurement and the owner's hosts and
 # runs after the merge (scripts/main_watch.py). Add gate steps to scripts/check_all.sh,
-# never here (scripts/test_gate_list.py enforces it).
+# never here (scripts/test_gate_workflows.py enforces it).
 #
 # A push runs the build and the tests (`merge-gate`), which read no text of the pull request.
 # `check-all` is the verdict: `merge-gate` and the steps that read the text passed, on the text

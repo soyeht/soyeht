@@ -1,6 +1,6 @@
 #!/bin/bash
 # The single list of merge-gate steps. CI workflows call this script and keep
-# no step list of their own (scripts/test_gate_list.py enforces it).
+# no step list of their own (scripts/test_gate_workflows.py enforces it).
 #
 #   check_all.sh [--tier fast|full] [--only STEP_ID[,STEP_ID...]] [--pr-text only|skip]
 #                [--list] [scanner arguments]
@@ -313,6 +313,7 @@ unset FORBIDDEN_TERMS
 step always both hardening:unit uv run python -m unittest discover -s scripts -p 'test_hardening_gate.py'
 step always both growth-gate:unit uv run python -m unittest discover -s scripts -p 'test_growth_gate.py'
 step gate_scripts both gate-list:unit uv run python -m unittest discover -s scripts -p 'test_gate_list.py'
+step gate_scripts both gate-workflows:unit uv run python -m unittest discover -s scripts -p 'test_gate_workflows.py'
 step always both gate-plan:unit uv run python -m unittest discover -s scripts -p 'test_gate_plan.py'
 # Reads the sources of every client for the shared vector files, so any change can break it.
 step always both gate-vectors:unit uv run python -m unittest discover -s scripts -p 'test_gate_vectors.py'

@@ -535,7 +535,7 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   the full tier instead, and the log says why; a change to their unit tests alone
   (`scripts/test_*.py`) does not. A file that another directory reads (an `include_str!`, a
   font) goes in `CROSS_READS` of `gate_plan.py`; a test fails when a read is missing. A CI
-  workflow calls the script and never lists steps of its own (`test_gate_list.py`).
+  workflow calls the script and never lists steps of its own (`test_gate_workflows.py`).
   The hosted check runs the tier in two halves: `--pr-text skip` once per push, in parallel parts that
   `hosted_gate.py plan` makes from the step list (`LINUX_PARTS`; every other area takes the one Mac, which
   also repeats the engine's two clippy steps, `engine:build` and the unit tests for a path of `MACOS_ENGINE` in
