@@ -36,7 +36,7 @@
     client.requestStub = { _, _ in try .encoded(Fixture.page(items: items)) }
     let owner = RenderedViewOwner()
     client.showRenderedView("p", owner: owner)
-    await until { client.renderedViews.isCurrent("p") }
+    await settle { client.renderedViews.isCurrent("p") }
 
     let conversation = RenderedConversationView(
       client: client, paneId: "p", style: style, openTerminal: {})
