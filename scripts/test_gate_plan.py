@@ -240,6 +240,8 @@ SYSTEM_CONDITION = r'\btarget_(?:os\s*=\s*"(?!windows"|android")|(?:vendor|arch)
 SYSTEM_USE = re.compile(SYSTEM_CONDITION + r"|\benv::consts::(?!EXE_|FAMILY)|\bconsts::(?:OS|ARCH|DLL_\w+)\b|\blibc::")
 GATED_MODULE = re.compile(r"((?:#\[[^\]]*\]\s*)+)(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;")
 BUILD_SCRIPT = re.compile(r"engine/[^/]+/build\.rs")
+# A file of Linux alone: a Mac compiles nothing of it, so nothing in it can fail there.
+LINUX_FILE = re.compile(r'^#!\[cfg\(target_os = "linux"\)\]$', re.MULTILINE)
 
 
 def macos_places(sources: dict[str, str]) -> set[str]:
@@ -248,6 +250,8 @@ def macos_places(sources: dict[str, str]) -> set[str]:
     found = {path for path in sources if BUILD_SCRIPT.fullmatch(path)}
     for path, text in sources.items():
         code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("//"))
+        if LINUX_FILE.search(code):
+            continue
         if SYSTEM_USE.search(code) or (path.endswith("Cargo.toml") and re.search(r"^build\s*=\s*\"", code, re.MULTILINE)):
             found.add(path)
         file = Path(path)
@@ -274,11 +278,12 @@ class MacosEngineTests(unittest.TestCase):
         for text in ('#[cfg(target_os = "macos")]', '#[cfg(target_os = "ios")]', '#[cfg(not(target_os = "linux"))]',
                      'if cfg!(target_os="linux") {', '#[cfg(target_vendor = "apple")]', '#[cfg(target_arch = "x86_64")]',
                      "match std::env::consts::OS {", "use std::env::consts::{ARCH, OS};", "consts::ARCH.to_owned()",
-                     "mode as libc::c_uint", "use libc::{c_int, mode_t};"):
+                     "mode as libc::c_uint", "use libc::{c_int, mode_t};", '#![cfg(any(target_os = "linux", target_os = "macos"))]'):
             with self.subTest(text=text):
                 self.assertEqual(macos_places({"engine/a/src/lib.rs": text}), {"engine/a/src/lib.rs"})
         for text in ("#[cfg(unix)]", "#[cfg(not(windows))]", '#[cfg(target_os = "windows")]', "std::env::consts::EXE_SUFFIX",
-                     "/// As `std::env::consts::OS` spells it.", '// target_os = "macos"', "std::f64::consts::PI"):
+                     "/// As `std::env::consts::OS` spells it.", '// target_os = "macos"', "std::f64::consts::PI",
+                     '//! Tests.\n#![cfg(target_os = "linux")]\nuse libc::c_int;'):
             with self.subTest(text=text):
                 self.assertEqual(macos_places({"engine/a/src/lib.rs": text}), set())
 
