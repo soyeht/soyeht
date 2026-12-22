@@ -1,8 +1,8 @@
 //! What the window does for "Move to..." (contract 26, section 10.2): it holds the move the
 //! client holds (`soyeht_client::move::Held`, which owns every rule and runs in tests without a
-//! window), starts the thread that hears the carrier, and draws. The window holds one engine, the
-//! one on this computer, until the machines of contract 22 add the others: `computers` lists them
-//! and the row of the pane's menu says so when there are none.
+//! window), starts the thread that hears the carrier, and draws. `computers` lists the computers a
+//! session can move to. The machines of the window (contract 22) are not handed to it yet, so it is
+//! empty and the row of the pane's menu says so.
 
 use crate::workbench::Workbench;
 use gpui::Context;
