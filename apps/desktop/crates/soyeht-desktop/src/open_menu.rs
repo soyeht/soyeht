@@ -36,6 +36,8 @@ pub enum Menu {
     StartAgent,
     /// The settings entry at the bottom of the rail: Preferences.
     Settings,
+    /// The keep-awake button of the top bar: its switch and the battery floor.
+    KeepAwake,
     /// A button of the toolbar over the selected part of a text that opens a menu of formats:
     /// the pane and the button.
     Format {

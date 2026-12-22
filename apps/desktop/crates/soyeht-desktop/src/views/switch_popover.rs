@@ -246,7 +246,7 @@ pub(super) fn well_row(palette: &Palette) -> Div {
 }
 
 /// A line of small warning text with its mark.
-fn warning_row(palette: &Palette) -> Div {
+pub(super) fn warning_row(palette: &Palette) -> Div {
     row()
         .gap(px(space::X6))
         .text_size(px(type_scale::SMALL))

@@ -36,6 +36,9 @@ mod layout_audit;
 mod layout_edit;
 mod logging;
 mod loop_form;
+#[cfg(feature = "dev-tools")]
+mod move_fixture;
+mod move_ui;
 mod neo;
 mod open_menu;
 mod os_notify;

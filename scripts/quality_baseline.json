@@ -59,7 +59,7 @@
       "system_font_size": 2
     },
     "apps/ios/Sources/PhonePaneDetail.swift": {
-      "padding": 3,
+      "padding": 1,
       "system_font_size": 1
     },
     "apps/ios/Sources/PhoneSettings.swift": {
