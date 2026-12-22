@@ -124,8 +124,8 @@ Each layer depends only on the layers listed above it.
    (`apps/ios/Sources/Watch`, the `SoyehtWatch` target of the iPhone project) is the same kind of
    thin view over `SoyehtWatchRelay`, `SoyehtAvatar` and `SoyehtTheme`: its conversation is
    `WatchCompanion`, and it links nothing of `SoyehtClient`. The Mac
-   creates and injects every observable environment object once, in `SoyehtMacApp.swift`
-   (`check_mac_environment.py`).
+   creates and injects every observable environment object once, in `SoyehtMacApp.swift`, and its
+   menus read such an object, never a SwiftUI focused value (`check_mac_environment.py`).
 7. `apps/desktop`: the Rust client for Linux and Windows (GPUI, ADR 0084). It is
    its own cargo workspace and depends on `engine/soyeht-protocol` and, for the local endpoint
    (the Unix socket, and on Windows the loopback endpoint file), `engine/soyeht-platform`, and,
@@ -512,7 +512,9 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   slices and the watch simulator (this needs the watchOS simulator runtime that matches the SDK,
   for the app's icon), the Swift tests that read `contracts/vectors/` and the `protocol-vectors` program (`swift:test-shared-changed`, area
   `swift_vectors`: a vector file or `apps/shared` or `contracts/swift` selects it), the
-  integration tests of `soyeht-protocol` that read a vector (`engine:test-fast`), and TypeScript. The e2e suites
+  integration tests of `soyeht-protocol` that read a vector (`engine:test-fast`), the source-scanning
+  rule tests of `tests/` (`engine:source-rules` and `desktop:source-rules`: the standard `canonicalize`, TCP
+  listeners and unbounded external commands, a second each once built), and TypeScript. The e2e suites
   (`e2e:*`, with the `engine:build-product` and `engine:build-test-engine` builds and the TCC
   guard around them) run when the engine selection is the whole workspace or its reverse
   closure holds `soyeht-engine`, `soyeht-cli`, `soyeht-ptyd` or `soyeht-mcp`, which every
@@ -524,8 +526,9 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   breaks the Swift client's integration test fails before the merge, not after it. The unit tests
   of the gate scripts (`post_merge*`, `main_watch*`, `check_quality`, `gate_list`,
   `gate_timings`) are the `gate_scripts` area: a change under
-  `scripts/`, `contracts/*.py` or `.githooks/` selects it. The fast tier leaves out the engine
-  integration tests (`tests/` directories), the rest of the Swift tests and the dictation tests,
+  `scripts/`, `contracts/*.py` or `.githooks/` selects it. The fast tier leaves out the other engine
+  integration tests (`tests/` directories; a new rule test that only reads the sources goes in
+  `engine:source-rules`), the rest of the Swift tests and the dictation tests,
   the Mac and iOS app builds, the editor measurement on the VM and the ignored timing tests: they
   are `full` steps. A change to the gate scripts (`check_all.sh`,
   `gate_*`, `post_merge*`, `main_watch*`, `remote_gate*`, `e2e*`, the app build scripts) runs
