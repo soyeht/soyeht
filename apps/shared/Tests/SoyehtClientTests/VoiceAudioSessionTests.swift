@@ -1,73 +1,99 @@
+import AVFoundation
 import Foundation
 import Testing
 
 @testable import SoyehtClient
 @testable import SoyehtVoice
 
-private func silence(seconds: Double, sampleRate: Int = 16_000) -> SynthesizedSpeech {
-  SynthesizedSpeech(
-    samples: [Float](repeating: 0, count: Int(seconds * Double(sampleRate))), sampleRate: sampleRate
-  )
-}
+/// The speaker of a test: it opens no audio device, its clock moves when the test moves it, and it
+/// can refuse to start.
+@MainActor private final class FakeSpeechPlayer: SpeechPlayer {
+  weak var delegate: (any AVAudioPlayerDelegate)?
+  var currentTime: TimeInterval = 0
+  var startable = true
+  private(set) var isPlaying = false
 
-/// A speech that outlasts any wait a loaded host can cause. The player runs on the audio thread
-/// and keeps playing while the test waits for the main actor: a full run once held a test there
-/// for longer than a 30 s speech lasts, which ended it and put its position back at zero.
-private func longSpeech() -> SynthesizedSpeech {
-  silence(seconds: 600, sampleRate: 8_000)
-}
+  func prepareToPlay() -> Bool { startable }
 
-/// Waits until `condition` holds, for as long as a loaded host needs (a deadline that only a hung
-/// player reaches), and says whether it did.
-@MainActor private func wait(
-  until condition: @MainActor () -> Bool, timeout: Duration = .seconds(120)
-) async throws -> Bool {
-  let deadline = ContinuousClock.now + timeout
-  while !condition() {
-    guard ContinuousClock.now < deadline else { return false }
-    try await Task.sleep(for: .milliseconds(20))
+  func play() -> Bool {
+    isPlaying = startable
+    return startable
   }
-  return true
+
+  /// Like the real player, it keeps its position when it stops.
+  func stop() { isPlaying = false }
 }
 
-/// Waits until the speech has been heard from its start.
-@MainActor private func waitUntilHeard(_ session: VoiceAudioSession) async throws -> Double {
-  _ = try await wait { session.playbackPosition > 0.05 }
-  return session.playbackPosition
+private let sentence = SynthesizedSpeech(samples: [0, 0, 0, 0], sampleRate: 8_000)
+
+/// `play` on a task of its own, and whether it has returned: a test waits for that before it takes
+/// the outcome, so a speech that never ends fails the test instead of hanging the run.
+@MainActor private final class Speaking {
+  private var returned = false
+  private var task: Task<Void, any Error>?
+
+  init(on session: VoiceAudioSession) {
+    task = Task {
+      defer { returned = true }
+      try await session.play(sentence)
+    }
+  }
+
+  func outcome() async throws {
+    try #require(await settle { returned })
+    try await task?.value
+  }
 }
 
 @MainActor @Test func theSpeakerAlonePlaysAndItsPositionAdvancesWithNoAudioEngine() async throws {
-  let session = VoiceAudioSession()
+  let player = FakeSpeechPlayer()
+  let session = VoiceAudioSession(speakerNotifications: [], makePlayer: { _ in player })
   try session.startPlayback()
   #expect(!session.engineIsRunning)
   #expect(VoiceAudioSession.active == nil)
   #expect(!session.foreignCaptureActive)
-  let playing = Task { try await session.play(longSpeech()) }
-  let first = try await waitUntilHeard(session)
-  #expect(first > 0.05)
-  // The position moves on with the player's own clock, however late the test gets its turn.
-  let advanced = try await wait { session.playbackPosition > first }
-  #expect(advanced)
-  session.stopPlayback()
-  try await playing.value
+  let speaking = Speaking(on: session)
+  try await waitUntil { player.isPlaying }
+  player.currentTime = 0.5
+  #expect(session.playbackPosition == 0.5)
+  player.currentTime = 1.25
+  #expect(session.playbackPosition == 1.25)
   #expect(!session.engineIsRunning)
+  session.stopPlayback()
+  try await speaking.outcome()
+  #expect(!player.isPlaying)
   #expect(session.playbackPosition == 0)
   session.stop()
-  await #expect(throws: VoiceAudioError.self) { try await session.play(silence(seconds: 0.1)) }
+  await #expect(throws: VoiceAudioError.notRunning) { try await Speaking(on: session).outcome() }
+  #expect(!player.isPlaying)
 }
 
 @MainActor @Test func anInterruptionOfTheAudioEndsTheSpeechAndTellsTheLoop() async throws {
   // The audio session's notifications are iOS's: this one stands in for them.
   let interruption = Notification.Name("test.audio.interruption")
-  let session = VoiceAudioSession(speakerNotifications: [interruption])
-  var told: String?
-  session.onFailure = { told = $0 }
+  let player = FakeSpeechPlayer()
+  let session = VoiceAudioSession(
+    speakerNotifications: [interruption], makePlayer: { _ in player })
+  var told: [String] = []
+  session.onFailure = { told.append($0) }
   try session.startPlayback()
-  let playing = Task { try await session.play(longSpeech()) }
-  _ = try await waitUntilHeard(session)
+  let speaking = Speaking(on: session)
+  try await waitUntil { player.isPlaying }
+  player.currentTime = 0.5
   NotificationCenter.default.post(name: interruption, object: nil)
   // The player is paused by the system and tells its delegate nothing: the speech still ends.
-  try await playing.value
-  #expect(told != nil)
+  try await speaking.outcome()
+  #expect(told.count == 1)
+  #expect(!player.isPlaying)
+  #expect(session.playbackPosition == 0)
+}
+
+@MainActor @Test func aPlayerThatCannotStartIsAnErrorAndNotASentencePlayedInNoTime() async throws {
+  let player = FakeSpeechPlayer()
+  player.startable = false
+  let session = VoiceAudioSession(speakerNotifications: [], makePlayer: { _ in player })
+  try session.startPlayback()
+  let speaking = Speaking(on: session)
+  await #expect(throws: VoiceAudioError.noOutput) { try await speaking.outcome() }
   #expect(session.playbackPosition == 0)
 }

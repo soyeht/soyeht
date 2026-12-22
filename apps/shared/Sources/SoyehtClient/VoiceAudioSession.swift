@@ -63,12 +63,18 @@ enum VoiceAudioError: LocalizedError, Equatable {
 
   /// The notifications that end the audio under the speaker alone (the audio session's, on iOS).
   private let speakerNotifications: [Notification.Name]
+  /// Makes the player the speaker alone plays a speech on.
+  private let makePlayer: SpeechPlayerFactory
 
-  public init() { speakerNotifications = Self.systemNotifications }
+  public convenience init() { self.init(speakerNotifications: Self.systemNotifications) }
 
-  /// For a test to end the speaker with a notification of its own.
-  init(speakerNotifications: [Notification.Name]) {
+  /// A test passes a notification of its own to end the speaker with, and a player of its own.
+  init(
+    speakerNotifications: [Notification.Name],
+    makePlayer: @escaping SpeechPlayerFactory = { try AVAudioPlayer(data: $0) }
+  ) {
     self.speakerNotifications = speakerNotifications
+    self.makePlayer = makePlayer
   }
 
   private static var systemNotifications: [Notification.Name] {
@@ -304,7 +310,7 @@ enum VoiceAudioError: LocalizedError, Equatable {
 
   private func playOnSpeaker(_ speech: SynthesizedSpeech) async throws {
     stopPlayback()
-    let playing = try SpeakerPlayback(speech)
+    let playing = try SpeakerPlayback(speech, makePlayer: makePlayer)
     speaker = playing
     defer { if speaker === playing { speaker = nil } }
     try await withTaskCancellationHandler {
