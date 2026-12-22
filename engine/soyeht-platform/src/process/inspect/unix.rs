@@ -322,7 +322,6 @@ mod tests {
     #[test]
     fn the_foreground_of_a_terminal_is_the_program_that_leads_its_group() {
         let _serial = serialize_processes();
-        let _forks = crate::spawning();
         let (master, slave) = terminal();
         let mut command = Command::new("sleep");
         command.arg("30");
@@ -345,7 +344,6 @@ mod tests {
     #[test]
     fn the_terminal_is_a_programs_own_only_from_its_start_to_its_end() {
         let _serial = serialize_processes();
-        let _forks = crate::spawning();
         let (mut master, slave) = terminal();
         // An interactive shell, as a pane's, gives each command a group of its own.
         let mut command = Command::new("/bin/sh");
