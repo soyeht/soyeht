@@ -247,12 +247,7 @@ fn an_app_that_cannot_be_moved_is_said_and_one_that_is_not_ours_stops_it_all() {
 fn a_run_that_stopped_part_way_says_what_was_done_and_not_only_that_it_failed() {
     let (rig, commands, executable) = mac("partly");
     // A program that keeps answering: the services are unregistered and the data stays.
-    let _engine = std::os::unix::net::UnixListener::bind(
-        rig.layout
-            .data
-            .join(soyeht_protocol::profile::ENGINE_SOCKET),
-    )
-    .unwrap();
+    let _engine = rig.engine_answers();
     assert!(ran(&rig, &commands, &executable, Ok(true)).is_err());
     assert!(told(&commands, UNINSTALL_PARTLY));
     assert!(told(&commands, UNINSTALL_PARTLY_DATA));
