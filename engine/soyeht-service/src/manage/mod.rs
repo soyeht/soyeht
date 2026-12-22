@@ -165,7 +165,10 @@ impl<'a, C: Commands> Manager<'a, C> {
     /// registration covers ([`Self::end_running`]). The data, the database and the logs stay.
     ///
     /// An uninstall is first recorded in the data directory, so that a window that is open does
-    /// not start the programs again when it finds them gone.
+    /// not start the programs again when it finds them gone. An uninstall that failed takes the
+    /// record back: a program it left, or that its registration starts again, is not to run
+    /// under one. Nothing is changed when the service manager cannot be asked
+    /// ([`Self::require_manager`]).
     ///
     /// Every component is tried, whatever happens to the one before it, both to unregister it and
     /// to end its program, so that one that fails (a process of another account, one that is
@@ -175,6 +178,7 @@ impl<'a, C: Commands> Manager<'a, C> {
     /// The first failure, after every component was tried: [`Error::StillRunning`] when a program
     /// could not be ended, or what the system said. The services are unregistered by then.
     pub fn uninstall(&self, components: &[Component]) -> Result<()> {
+        self.require_manager(components)?;
         if let Err(error) = soyeht_platform::fs::mark_uninstalled(&self.layout.data) {
             // Not fatal: the programs are ended all the same, and an open window may start them
             // again.
@@ -201,7 +205,28 @@ impl<'a, C: Commands> Manager<'a, C> {
         if let Err(error) = self.put_power_back(components) {
             deferred.get_or_insert(error);
         }
+        if deferred.is_some()
+            && let Err(error) = soyeht_platform::fs::clear_uninstalled(&self.layout.data)
+        {
+            soyeht_platform::log::failure("service.uninstall_marker_failed", &error);
+        }
         deferred.map_or(Ok(()), Err)
+    }
+
+    /// Fails, before anything changes, when a unit of `components` is there and the person's
+    /// systemd manager does not answer, as from a shell with no user bus: an uninstall would end
+    /// the programs and leave the units, which start them again. Linux only; the other systems'
+    /// tools need nothing from the shell.
+    pub fn require_manager(&self, components: &[Component]) -> Result<()> {
+        if self.layout.system != System::Linux
+            || !components
+                .iter()
+                .any(|component| self.file(*component).is_file())
+            || self.systemd_answers()
+        {
+            return Ok(());
+        }
+        Err(Error::ManagerUnreachable)
     }
 
     /// Ends the program of `component` when one still runs, after its registration is gone: a

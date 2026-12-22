@@ -21,12 +21,16 @@ use std::{
 
 /// How long the window is given to end after it asked to be uninstalled.
 const APP_WAIT: Duration = Duration::from_secs(60);
+/// How long a run handed over from a terminal waits before the terminal closes, so the person
+/// can read what the command said.
+pub(super) const READ_WAIT: Duration = Duration::from_secs(5);
 
 /// The folder, in the person's own log folder, of the logs of the programs that uninstall for a
-/// window: outside the data they delete, and nobody else's.
-const LOG_FOLDER: &str = "soyeht-next-uninstall";
+/// window or a terminal: outside the data they delete, and nobody else's. The name of their
+/// transient unit starts with it too.
+pub(super) const LOG_FOLDER: &str = "soyeht-next-uninstall";
 
-/// The log of the program that waits for the window `after`, under the log folder `base`.
+/// The log of the program that waits for the process `after`, under the log folder `base`.
 pub(super) fn log_file(base: &Path, profile: &str, after: u32) -> PathBuf {
     base.join(LOG_FOLDER).join(format!("{profile}-{after}.log"))
 }
@@ -37,28 +41,35 @@ pub(super) struct Telling<'a> {
     pub(super) log: &'a Path,
     /// False for a run at a terminal, which prints what it has to say.
     pub(super) alert: bool,
+    /// The person at a terminal was told to read the log: it stays, with the result.
+    pub(super) keep: bool,
 }
 
-/// Checks what a detached run would refuse, while the window can still say so, then starts it.
-/// `spawn` starts a program with its arguments and log.
-pub(super) fn start(
+/// What a run of its own would refuse, checked while somebody can still be told.
+pub(super) fn preflight(
     layout: &Layout,
     commands: &impl Commands,
     options: &Options,
     base: &Path,
     executable: &Path,
-    log: &Path,
-    spawn: impl FnOnce(&Path, &[&OsStr], &Path) -> io::Result<()>,
-) -> Result<Value> {
-    let Some(after) = options.after else {
-        return Err(invalid("--detach needs --after PID"));
-    };
+) -> Result<()> {
     if options.delete_data {
         plan_removal(layout, base)?;
     }
     if options.remove_app {
         app::plan(layout, commands, base, executable)?;
     }
+    Ok(())
+}
+
+/// The command line of the run that uninstalls once the process `after` has ended, with what
+/// `options` ask. `log` is the log of a run handed over from a terminal.
+pub(super) fn arguments(
+    layout: &Layout,
+    options: &Options,
+    after: u32,
+    log: Option<&Path>,
+) -> Vec<OsString> {
     let mut arguments: Vec<OsString> = vec![
         "--profile".into(),
         layout.profile.name.into(),
@@ -77,6 +88,28 @@ pub(super) fn start(
             arguments.push(flag.into());
         }
     }
+    if let Some(log) = log {
+        arguments.extend(["--log".into(), log.as_os_str().to_owned()]);
+    }
+    arguments
+}
+
+/// Checks what a detached run would refuse, while the window can still say so, then starts it.
+/// `spawn` starts a program with its arguments and log.
+pub(super) fn start(
+    layout: &Layout,
+    commands: &impl Commands,
+    options: &Options,
+    base: &Path,
+    executable: &Path,
+    log: &Path,
+    spawn: impl FnOnce(&Path, &[&OsStr], &Path) -> io::Result<()>,
+) -> Result<Value> {
+    let Some(after) = options.after else {
+        return Err(invalid("--detach needs --after PID"));
+    };
+    preflight(layout, commands, options, base, executable)?;
+    let arguments = arguments(layout, options, after, None);
     let arguments: Vec<&OsStr> = arguments.iter().map(OsString::as_os_str).collect();
     if let Some(folder) = log.parent() {
         soyeht_platform::fs::ensure_private_dir(folder).map_err(io::Error::from)?;
@@ -106,7 +139,11 @@ pub(super) fn run(
         }
     };
     match ended(after, APP_WAIT) {
-        Ok(true) => {}
+        Ok(true) => {
+            if telling.keep {
+                commands.pause(READ_WAIT);
+            }
+        }
         Ok(false) => {
             tell(UNINSTALL_STILL_OPEN);
             return Err(invalid("The window is still open; nothing was changed"));
@@ -128,11 +165,11 @@ pub(super) fn run(
             if let Some(skipped) = value[SKIPPED].as_str() {
                 stayed.push(format!("{UNINSTALL_SKIPPED} {skipped}"));
             }
-            if stayed.is_empty() {
+            if !stayed.is_empty() {
+                tell(&stayed.join("\n\n"));
+            } else if !telling.keep {
                 // The log of a run that removed everything says nothing anyone needs.
                 discard(telling.log);
-            } else {
-                tell(&stayed.join("\n\n"));
             }
             Ok(value)
         }
@@ -156,7 +193,7 @@ pub(super) fn run(
 }
 
 /// Removes the log and then its folder, when nothing else is in it.
-fn discard(log: &Path) {
+pub(super) fn discard(log: &Path) {
     match fs::remove_file(log) {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::NotFound => return,

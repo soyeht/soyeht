@@ -1,0 +1,198 @@
+//! `soyeht uninstall` typed in a Soyeht terminal (contract 13, section 7). Ending the
+//! supervisor closes the terminal and, under systemd, ends everything in its unit, so the
+//! command cannot finish from there: it checks and asks what it has to, says what will happen
+//! and where the result is written, and hands the work to a run of its own.
+
+use super::{Options, confirm, detached};
+use crate::args::invalid;
+use serde_json::{Value, json};
+use soyeht_cli::Result;
+use soyeht_platform::fs::{OpenOptionsPrivateExt as _, PTYD_LOCK, ensure_private_dir};
+use soyeht_service::{Commands, Component, Layout, Manager, System};
+use std::{
+    ffi::{OsStr, OsString},
+    fs::{self, OpenOptions},
+    io::{self, Write},
+    path::Path,
+};
+
+/// The variables that say where the person's folders are. The run of its own gets them as this
+/// command has them, empty when unset, so both find the same data, units and log.
+const FOLDER_VARIABLES: [&str; 3] = ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"];
+
+/// What a terminal is told when it cannot hand the work on.
+const STUCK: &str = "This is a Soyeht terminal, and ending Soyeht would end this command half \
+    way. Run `soyeht uninstall` from a terminal outside Soyeht; nothing was changed";
+
+/// What ending the profile's programs would do to this command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Way {
+    /// Nothing: it can do the work itself.
+    Stays,
+    /// The supervisor started this shell: a run in a session of its own outlives the terminal.
+    Session,
+    /// This process is in the systemd unit of one of the programs, which is ended with
+    /// everything in it: the run is a unit of its own.
+    Unit,
+    /// Windows, where what a terminal starts cannot leave the job the supervisor holds it in.
+    Stuck,
+}
+
+/// [`current`] from what it reads: `cgroup` is this process's `/proc/self/cgroup` (empty away
+/// from Linux), `units` the names of the programs' systemd units, `supervisor` the process that
+/// holds the supervisor's lock and `ancestors` the processes above this one.
+fn way(
+    system: System,
+    cgroup: &str,
+    units: [&str; 2],
+    supervisor: Option<u32>,
+    ancestors: &[u32],
+) -> Way {
+    let in_a_unit = cgroup.split(['/', '\n']).any(|part| units.contains(&part));
+    if system == System::Linux && in_a_unit {
+        return Way::Unit;
+    }
+    match supervisor {
+        Some(supervisor) if ancestors.contains(&supervisor) => {
+            if system == System::Windows {
+                Way::Stuck
+            } else {
+                Way::Session
+            }
+        }
+        _ => Way::Stays,
+    }
+}
+
+/// What ending this profile's programs would do to this command.
+pub(super) fn current(layout: &Layout) -> Way {
+    // A system without it has no control groups to be in.
+    let cgroup = fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
+    let supervisor = match soyeht_platform::fs::singleton_process(&layout.data, PTYD_LOCK) {
+        Ok(supervisor) => supervisor,
+        Err(error) => {
+            soyeht_platform::log::failure("uninstall.supervisor_unknown", &error);
+            None
+        }
+    };
+    way(
+        layout.system,
+        &cgroup,
+        Component::START_ORDER.map(|component| layout.name(component)),
+        supervisor,
+        &soyeht_platform::process::ancestors(std::process::id()),
+    )
+}
+
+/// Does everything that can be refused or asked while the terminal is there, then starts the
+/// run that uninstalls once this command has ended. `places` are the system's data folder, this
+/// program and the log folder; `ask` reads the confirmation and `session` starts a program in a
+/// session of its own.
+pub(super) fn hand_over(
+    from: Way,
+    layout: &Layout,
+    commands: &impl Commands,
+    options: &Options,
+    places: (&Path, &Path, &Path),
+    ask: impl FnOnce(&Layout) -> Result<String>,
+    session: impl FnOnce(&Path, &[&OsStr], &Path) -> io::Result<()>,
+) -> Result<Value> {
+    if from == Way::Stuck {
+        return Err(invalid(STUCK));
+    }
+    let (base, executable, logs) = places;
+    Manager::new(layout, commands).require_manager(&Component::START_ORDER)?;
+    detached::preflight(layout, commands, options, base, executable)?;
+    confirm(layout, options, ask)?;
+    let after = std::process::id();
+    let log = detached::log_file(logs, layout.profile.name, after);
+    if let Some(folder) = log.parent() {
+        ensure_private_dir(folder).map_err(io::Error::from)?;
+    }
+    // Made here so that it is the person's alone: the service manager would make it with the
+    // usual permissions.
+    OpenOptions::new()
+        .create(true)
+        .append(true)
+        .owner_only()
+        .open_no_follow(&log)?;
+    writeln!(
+        io::stderr(),
+        "This is a Soyeht terminal, so uninstalling Soyeht closes it and ends this command \
+         with it.\nThe uninstall runs on its own: this terminal will close in a few seconds.\n\
+         The result is written to {}",
+        log.display()
+    )?;
+    // The person confirmed here, where they could be asked.
+    let run = Options {
+        yes: options.delete_data,
+        ..options.clone()
+    };
+    let arguments = detached::arguments(layout, &run, after, Some(&log));
+    let arguments: Vec<&OsStr> = arguments.iter().map(OsString::as_os_str).collect();
+    let started = match from {
+        Way::Unit => in_a_unit(commands, after, executable, &arguments, &log),
+        _ => session(executable, &arguments, &log).map_err(Into::into),
+    };
+    if let Err(error) = started {
+        detached::discard(&log);
+        return Err(error);
+    }
+    Ok(json!({ "handedOver": true, "log": log }))
+}
+
+/// Starts `program` in a session of its own, away from the folders it deletes, writing to `log`.
+pub(super) fn in_a_session(program: &Path, arguments: &[&OsStr], log: &Path) -> io::Result<()> {
+    let folder = std::env::temp_dir();
+    soyeht_platform::process::detached::spawn_detached_in(&folder, program, arguments, log)
+        .map(drop)
+}
+
+/// Starts `program` as a transient unit of the person's systemd manager, outside the units it
+/// is about to end, writing to `log`.
+pub(super) fn in_a_unit(
+    commands: &impl Commands,
+    after: u32,
+    program: &Path,
+    arguments: &[&OsStr],
+    log: &Path,
+) -> Result<()> {
+    let text = |value: &OsStr| {
+        value
+            .to_str()
+            .map(str::to_owned)
+            .ok_or_else(|| invalid("A path is not text"))
+    };
+    let log = text(log.as_os_str())?;
+    let mut words = vec![
+        "--user".to_owned(),
+        "--collect".to_owned(),
+        "--quiet".to_owned(),
+        format!("--unit={}-{after}", detached::LOG_FOLDER),
+        format!("--property=StandardOutput=append:{log}"),
+        format!("--property=StandardError=append:{log}"),
+    ];
+    for name in FOLDER_VARIABLES {
+        let value = std::env::var_os(name).unwrap_or_default();
+        words.push(format!("--setenv={name}={}", text(&value)?));
+    }
+    words.extend(["--".to_owned(), text(program.as_os_str())?]);
+    for argument in arguments {
+        // systemd reads `$` in an argument as a variable; `$$` is the character.
+        words.push(text(argument)?.replace('$', "$$"));
+    }
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let output = commands.run("systemd-run", &words)?;
+    if output.success {
+        Ok(())
+    } else {
+        Err(invalid(format!(
+            "The user service manager cannot be reached from here, so nothing was changed; run \
+             `soyeht uninstall` from a terminal outside Soyeht. {}",
+            output.stderr.trim()
+        )))
+    }
+}
+
+#[cfg(test)]
+mod tests;

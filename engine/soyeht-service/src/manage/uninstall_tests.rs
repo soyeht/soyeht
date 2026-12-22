@@ -281,3 +281,54 @@ fn uninstall_puts_the_power_settings_back_after_the_engine_is_ended() {
     assert!(recorder.power_put_back.borrow().is_empty());
     drop(held);
 }
+
+/// From a shell with no user bus `systemctl --user` fails: nothing is unregistered, ended or
+/// recorded.
+#[test]
+fn uninstall_changes_nothing_when_the_service_manager_cannot_be_asked() {
+    let (_scratch, layout) = installed(
+        System::Linux,
+        "uninstall-unreachable",
+        &Recorder::default(),
+        &BOTH,
+    );
+    let held = running_programs(&layout);
+    let recorder = Recorder::answering(|_| no());
+    let error = Manager::new(&layout, &recorder)
+        .uninstall(&BOTH)
+        .unwrap_err();
+    assert!(matches!(error, Error::ManagerUnreachable), "{error}");
+    assert_eq!(recorder.lines(), ["systemctl --user show-environment"]);
+    assert!(recorder.terminated.borrow().is_empty());
+    assert!(layout.definition_file(Component::Ptyd).is_file());
+    assert_eq!(
+        soyeht_platform::fs::uninstall_record(&layout.data).unwrap(),
+        None
+    );
+    drop(held);
+}
+
+/// A unit that could not be disabled starts its program again: no record stays for it to run
+/// under, which an open window would read as "do not start it".
+#[test]
+fn an_uninstall_that_failed_leaves_no_record() {
+    let (_scratch, layout) = installed(
+        System::Linux,
+        "uninstall-failed-record",
+        &Recorder::default(),
+        &BOTH,
+    );
+    let engine = layout.profile.engine_systemd_unit;
+    let recorder = Recorder::answering(move |line| {
+        if line.join(" ").contains(&format!("disable --now {engine}")) {
+            no()
+        } else {
+            ok("")
+        }
+    });
+    assert!(Manager::new(&layout, &recorder).uninstall(&BOTH).is_err());
+    assert_eq!(
+        soyeht_platform::fs::uninstall_record(&layout.data).unwrap(),
+        None
+    );
+}

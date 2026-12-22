@@ -9,6 +9,7 @@ const DELETE_AFTER: Options = Options {
     remove_app: true,
     detach: false,
     after: Some(42),
+    log: None,
 };
 
 /// A rig of a Mac whose app around the program is this profile's.
@@ -51,7 +52,11 @@ fn ran_telling(
             assert_eq!(pid, 42);
             ended
         },
-        &Telling { log: &log, alert },
+        &Telling {
+            log: &log,
+            alert,
+            keep: false,
+        },
     )
 }
 
@@ -252,4 +257,37 @@ fn a_run_that_stopped_part_way_says_what_was_done_and_not_only_that_it_failed() 
     assert!(told(&commands, UNINSTALL_PARTLY));
     assert!(told(&commands, UNINSTALL_PARTLY_DATA));
     assert!(!told(&commands, UNINSTALL_FAILED));
+}
+
+#[test]
+fn a_run_a_terminal_handed_over_gives_time_to_read_and_keeps_its_log() {
+    let (rig, mut commands, executable) = mac("handed");
+    commands.account = Some(rig.layout.home.clone());
+    let log = log_of(&rig);
+    fs::create_dir_all(log.parent().unwrap()).unwrap();
+    fs::write(&log, "what the run printed").unwrap();
+    let result = run(
+        &rig.layout,
+        &commands,
+        &DELETE_AFTER,
+        (&rig.root.join("base"), Duration::ZERO),
+        &executable,
+        |_, _| Ok(true),
+        &Telling {
+            log: &log,
+            alert: true,
+            keep: true,
+        },
+    )
+    .unwrap();
+    assert_eq!(result["dataDeleted"], json!(true));
+    // The person was told to read it: a clean run does not remove it, and raises no alert.
+    assert!(log.is_file());
+    assert_eq!(commands.reached.borrow()[0], "pause 5");
+    let calls = commands.asked.borrow();
+    assert!(
+        !calls
+            .iter()
+            .any(|call| call.starts_with("/usr/bin/osascript"))
+    );
 }
