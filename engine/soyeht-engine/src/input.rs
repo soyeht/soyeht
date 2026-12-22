@@ -9,6 +9,7 @@ use crate::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
+use soyeht_platform::log;
 use soyeht_protocol::{
     ErrorKind, PaneViewSayResult,
     client_policy::{
@@ -475,8 +476,8 @@ impl Write {
     }
 
     /// Writes the message in the input's turn, and gives what the terminal took in all as the
-    /// receipt of one input, with the bytes taken even when a later write failed. A paste the
-    /// terminal took a part of is ended.
+    /// receipt of one input, with the bytes taken even when a later write failed. A paste marker
+    /// the terminal took a part of, and a paste it left open, are closed.
     fn send(&self, link: &Supervisor, turn: &Turn, carried: &Carried) -> (Sent, usize) {
         let started = Instant::now();
         let first = self.request(self.operation_key.clone(), 0);
@@ -484,9 +485,7 @@ impl Write {
             return (None, 0);
         };
         let (receipt, taken) = self.rest(link, started, receipt);
-        if taken >= RENDERED_INPUT_PASTE_START.len() && taken < self.message.len() {
-            self.close(link);
-        }
+        self.close(link, taken);
         (Some((earlier, receipt)), taken)
     }
 
@@ -496,15 +495,35 @@ impl Write {
         self.then(link, "enter", submit).1
     }
 
-    /// Ends the bracketed paste of a message the terminal took a part of, which would otherwise
-    /// take what the person types next as pasted text. It presses no key, so it waits for the
-    /// terminal as the message did.
-    fn close(&self, link: &Supervisor) {
-        let (end, receipt) = self.then(link, "end", RENDERED_INPUT_PASTE_END.as_bytes());
-        errors::log_if_failed(
-            "engine.view_say_close_failed",
-            end.rest(link, Instant::now(), receipt).0.map(drop),
-        );
+    /// The bytes of the paste markers that a message of which the terminal took `taken` bytes
+    /// still needs, which press no key: the rest of a marker that was cut, and the end of a paste
+    /// that was opened.
+    fn missing(&self, taken: usize) -> Vec<u8> {
+        let start = RENDERED_INPUT_PASTE_START.len();
+        let end = self.message.len() - RENDERED_INPUT_PASTE_END.len();
+        if taken == 0 {
+            Vec::new()
+        } else if taken > end {
+            self.message.get(taken..).unwrap_or_default().to_vec()
+        } else {
+            let opening = self.message.get(taken..start).unwrap_or_default();
+            [opening, RENDERED_INPUT_PASTE_END.as_bytes()].concat()
+        }
+    }
+
+    /// Writes [`Write::missing`] once, at once, so that what the person types next is not taken as
+    /// pasted text. A terminal that takes none or a part of it keeps the paste open, which is
+    /// logged: a later try could reach a program that reads after this one.
+    fn close(&self, link: &Supervisor, taken: usize) {
+        let missing = self.missing(taken);
+        if missing.is_empty() {
+            return;
+        }
+        let (_, receipt) = self.then(link, "end", &missing);
+        if !matches!(receipt, Ok(Response::Accepted { bytes }) if bytes == missing.len()) {
+            log::event("engine.view_say_paste_left_open", &[]);
+        }
+        errors::log_if_failed("engine.view_say_close_failed", receipt.map(drop));
     }
 
     /// Writes `bytes` once as an operation of its own beside the message's, `name` apart.

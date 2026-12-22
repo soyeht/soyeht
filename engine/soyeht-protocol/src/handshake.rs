@@ -9,6 +9,7 @@ use crate::{
     limits::{MIN_PROTOCOL_VERSION, PROTOCOL_VERSION},
 };
 use serde_json::Value;
+use std::time::Duration;
 
 /// The environment variable that carries a terminal pane's binding (ADR 0165): the engine puts it
 /// in the environment of the pane's process, and `soyeht-mcp` and `soyeht message`, started
@@ -18,6 +19,13 @@ pub const PANE_BINDING_ENV: &str = "SOYEHT_PANE_BINDING";
 /// What a program in a terminal pane says when the engine refuses its binding: the process the
 /// binding was made for is gone (the pane restarted), or the engine is another profile's.
 pub const PANE_BINDING_NOT_CURRENT: &str = "this pane's binding is not current, or belongs to another Soyeht profile; open a new terminal pane in Soyeht and run it again there";
+
+/// How long a harness gives one of the hooks Soyeht installs before it ends it.
+pub const HOOK_TIMEOUT_SECONDS: u64 = 5;
+
+/// How long the session hook waits on each read and each write of the engine's socket. It runs
+/// before every tool call, so it gives up well before the harness ends it.
+pub const HOOK_IO_TIMEOUT: Duration = Duration::from_secs(HOOK_TIMEOUT_SECONDS * 2 / 5);
 
 /// The engine's first message, decoded; anything else is not an engine of this protocol.
 pub fn expect_challenge(message: &Value) -> Result<AuthChallengeEvent> {

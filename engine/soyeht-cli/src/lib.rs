@@ -27,36 +27,63 @@ pub struct Client {
     directory: PathBuf,
     binding: Option<String>,
     client_name: &'static str,
+    patience: Patience,
 }
+
+/// How long one read or write of the socket waits, and how many times a request is tried.
+#[derive(Clone, Copy)]
+struct Patience {
+    io: Duration,
+    attempts: u64,
+}
+
+const COMMAND: Patience = Patience {
+    io: Duration::from_secs(10),
+    attempts: 4,
+};
+
+/// A hook the harness waits for, before every tool call among others, says what it has to once
+/// and gives up: the next hook tells the engine again.
+const SESSION_HOOK: Patience = Patience {
+    io: handshake::HOOK_IO_TIMEOUT,
+    attempts: 1,
+};
 pub use soyeht_protocol::snapshot::Snapshot;
 
 impl Client {
     pub fn connect(directory: &Path) -> Result<Self> {
-        Self::connect_as(directory, None, "soyeht-cli")
+        Self::connect_as(directory, None, "soyeht-cli", COMMAND)
     }
 
     pub fn connect_bound(directory: &Path, binding: &str) -> Result<Self> {
-        Self::connect_as(directory, Some(binding), "soyeht-cli")
+        Self::connect_as(directory, Some(binding), "soyeht-cli", COMMAND)
+    }
+
+    /// [`Client::connect_bound`] for `__session-hook`.
+    pub fn connect_session_hook(directory: &Path, binding: &str) -> Result<Self> {
+        Self::connect_as(directory, Some(binding), "soyeht-cli", SESSION_HOOK)
     }
 
     pub fn connect_hook(directory: &Path) -> Result<Self> {
-        Self::connect_as(directory, None, "soyeht-hook")
+        Self::connect_as(directory, None, "soyeht-hook", COMMAND)
     }
 
     fn connect_as(
         directory: &Path,
         binding: Option<&str>,
         client_name: &'static str,
+        patience: Patience,
     ) -> Result<Self> {
         let socket = connect(&directory.join(ENGINE_SOCKET))?;
-        socket.set_read_timeout(Some(Duration::from_secs(10)))?;
-        socket.set_write_timeout(Some(Duration::from_secs(10)))?;
+        socket.set_read_timeout(Some(patience.io))?;
+        socket.set_write_timeout(Some(patience.io))?;
         let mut client = Self {
             socket,
             next: 0,
             directory: directory.into(),
             binding: binding.map(str::to_owned),
             client_name,
+            patience,
         };
         handshake::expect_challenge(&client.read()?)?;
         let hello = serde_json::to_value(handshake::hello(
@@ -82,18 +109,27 @@ impl Client {
     }
     pub fn request<T: DeserializeOwned>(&mut self, method: &str, params: Value) -> Result<T> {
         let mut reconnect = false;
-        for attempt in 0..4 {
+        let attempts = self.patience.attempts;
+        for attempt in 0..attempts {
             if reconnect {
                 std::thread::sleep(Duration::from_millis(500 * attempt));
-                match Self::connect_as(&self.directory, self.binding.as_deref(), self.client_name) {
+                let again = Self::connect_as(
+                    &self.directory,
+                    self.binding.as_deref(),
+                    self.client_name,
+                    self.patience,
+                );
+                match again {
                     Ok(client) => *self = client,
-                    Err(error) if attempt < 3 && retryable(&error) => continue,
+                    Err(error) if attempt + 1 < attempts && retryable(&error) => continue,
                     Err(error) => return Err(error),
                 }
             }
             let result = self.request_once(method, params.clone());
             match result {
-                Err(error) if method != method::HELLO && attempt < 3 && retryable(&error) => {
+                Err(error)
+                    if method != method::HELLO && attempt + 1 < attempts && retryable(&error) =>
+                {
                     reconnect = true
                 }
                 result => return result,

@@ -68,6 +68,7 @@ const HOOKED_DIALOG: Dialog = Dialog {
         "Stop",
         "UserPromptSubmit",
     ],
+    // Codex has no hook for these installed (`CODEX_HOOK_EVENTS` of the engine), so none reaches it.
     working: &["PreToolUse", "SubagentStart"],
 };
 
@@ -223,13 +224,19 @@ fn question(harness: &str, payload: &Value) -> Option<PaneViewAskParams> {
     } else {
         return None;
     };
+    // A start says only that the harness is at work: it names no question.
+    let named = event != PaneViewAskEvent::Working;
     let input = &payload["tool_input"];
-    let summary = SUMMARY_FIELDS.iter().find_map(|key| input[*key].as_str());
+    let summary = SUMMARY_FIELDS
+        .iter()
+        .find_map(|key| input[*key].as_str())
+        .filter(|_| named);
     Some(PaneViewAskParams {
         harness: harness.to_owned(),
         event,
         tool: payload["tool_name"]
             .as_str()
+            .filter(|_| named)
             .map(|name| name.chars().take(TOOL_CHARS).collect()),
         summary: summary.map(|text| text.chars().take(SUMMARY_CHARS).collect()),
         // A summary the command cut is one the person is not shown whole.
@@ -359,9 +366,11 @@ mod tests {
             }
             // A tool or a subagent that starts says the harness is at work, and ends nothing.
             for event in ["PreToolUse", "SubagentStart"] {
-                let payload = json!({"session_id":"s1","hook_event_name":event});
+                let payload = json!({"session_id":"s1","hook_event_name":event,
+                    "tool_name":"Bash","tool_input":{"command":"ls"}});
                 let working = question(harness, &payload).unwrap();
                 assert_eq!(working.event, PaneViewAskEvent::Working, "{event}");
+                assert!(working.tool.is_none() && working.summary.is_none());
                 assert_eq!(working.turn_ended, None);
             }
             // The event after the tool ran says which tool and line it was.

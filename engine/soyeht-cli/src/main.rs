@@ -119,7 +119,12 @@ fn run(hook: &mut bool) -> Result<Output> {
             Ok(binding) if !binding.is_empty() => binding,
             _ => return Err(Error::MissingPaneBinding),
         };
-        Client::connect_bound(&directory, &binding).map_err(Error::for_pane_binding)
+        let connected = if args.first().is_some_and(|arg| arg == "__session-hook") {
+            Client::connect_session_hook(&directory, &binding)
+        } else {
+            Client::connect_bound(&directory, &binding)
+        };
+        connected.map_err(Error::for_pane_binding)
     } else {
         Client::connect(&directory)
     };

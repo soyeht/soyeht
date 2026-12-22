@@ -2282,7 +2282,7 @@
       "additionalProperties": true
     },
     "PaneViewAskEvent": {
-      "description": "What a harness's hook tells of a question it waits on: `asked` (it shows its person a question about a tool) `settled` (the question is over: the tool ran or was refused, the turn ended or the person sent a prompt) or `working` (the harness started a tool or a subagent: it is not at its input prompt, and no question is over).",
+      "description": "What a harness's hook tells of a question it waits on: `asked` (it shows its person a question about a tool), `settled` (the question is over: the tool ran or was refused, the turn ended or the person sent a prompt) or `working` (the harness started a tool or a subagent: it is not at its input prompt, and no question is over).",
       "type": "string",
       "enum": [
         "asked",

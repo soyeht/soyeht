@@ -14,12 +14,11 @@ use crate::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use soyeht_protocol::{PaneState, Role, method};
+use soyeht_protocol::{PaneState, Role, handshake::HOOK_TIMEOUT_SECONDS, method};
 use std::path::Path;
 
 pub(crate) const CLAUDE_HARNESS_ID: &str = "registry.claude-acp";
 const HOOK_CLIENT: &str = "soyeht-hook";
-const HOOK_TIMEOUT_SECONDS: u64 = 5;
 
 #[derive(Debug, Clone, Copy, Deserialize)]
 enum HookEvent {

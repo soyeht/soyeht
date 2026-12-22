@@ -132,7 +132,9 @@ fn reports_questions(core: &Core, pane_id: &str) -> bool {
         && id == session.harness.id()
         && id
             .and_then(soyeht_transcript::harness)
-            .is_some_and(|harness| !harness.dialog.tools.is_empty())
+            // Its dialog was seen. Whether its questions get answers on the phone says nothing
+            // here: a message waits for any of them.
+            .is_some_and(|harness| !harness.dialog.answers.is_empty())
 }
 
 /// What a page says a client may send through `pane.view.say`: whether the dialogs are reported,

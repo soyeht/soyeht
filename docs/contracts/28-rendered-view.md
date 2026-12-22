@@ -200,8 +200,8 @@ the terminal.
 **The premise.** The prompt takes a bracketed paste: the pasted text presses no key, and the Enter
 that follows it submits the message. The harness table says for which harnesses that was seen
 (`prompt.bracketed_paste`, `soyeht-transcript`). The paste mode alone is no sign of the prompt:
-a trust dialog of Claude Code has it on too. The facts of `prompt` are pinned to the release they
-were seen in (`prompt.seen_in`: Claude Code 2.1.354, Codex 0.169.0). The engine does not ask the
+a trust dialog of Claude Code has it on too. The facts of `prompt` are recorded with the release
+they were seen in (`prompt.seen_in`: Claude Code 2.1.354, Codex 0.169.0). The engine does not ask the
 running program which release it is, and types for a later one all the same.
 
 **When the harness is known to wait at its prompt** (`idle` of the page), in the memory of the
@@ -249,8 +249,14 @@ input too. A change of `idle` is announced by `pane.view.changed`.
   terminal.
 - **After an interrupt** at the computer no hook says the turn ended, so the phone is refused
   (`harness_busy`) until the next turn ends. The same holds after a command of the harness that
-  runs no turn, after a draft or a menu at the computer, after the engine restarts, and while a
-  subagent in the background starts tools after the turn's end.
+  runs no turn, after a draft or a menu at the computer, after the engine restarts, and after a
+  turn that an API error ended (it runs `StopFailure`, not `Stop`, which is not hooked: the screen
+  that follows an error was not looked at).
+- **A subagent in the background** goes on after the turn's end, and the tools it starts refuse
+  the phone (`harness_busy`). The busy period ends by itself: when the subagent finishes or fails,
+  the harness takes its result in a turn of its own, which ends with `Stop` (seen in Claude Code
+  2.1.354). The hook of a subagent's end is not installed: the program also runs it for an agent
+  of its own after a turn, with no start, and counting it would leave the pane at work.
 - **Once.** A repeat of the key is answered with the first outcome and types nothing, whatever
   cursor it carries. A key whose outcome is not known is never typed again, however late: its
   record is not forgotten as that of other inputs is, but kept as long as a receipt (24 hours).
@@ -258,9 +264,11 @@ input too. A change of `idle` is announced by `pane.view.changed`.
   terminal takes a long message in several writes, which the engine makes itself; a terminal that
   takes nothing for `terminalInputStallMs` is given up on (`complete` false: with `acceptedBytes`
   0 nothing was typed, the pane stays as it was and a new key may ask again; with a part typed,
-  the prompt is unknown until a turn ends). A paste of which a part went in is ended with
-  `pasteEnd`, so what the person types next is not taken as pasted text; a terminal that takes
-  nothing for that either keeps the paste open. When a failure typed nothing (the supervisor
+  the prompt is unknown until a turn ends). A paste cut short is closed at
+  once: what is left of a marker the terminal took a part of, and `pasteEnd` for a paste that was
+  opened, written **once** so what the person types next is not taken as pasted text. Those bytes
+  press no key. A terminal that takes none or part of them keeps the paste open, which the engine
+  logs. When a failure typed nothing (the supervisor
   refused the first write, or the step ran past its deadline before it took the input), the pane
   stays as it was too.
 - **What it cannot see.** The engine does not see the screen, and these stay open:
