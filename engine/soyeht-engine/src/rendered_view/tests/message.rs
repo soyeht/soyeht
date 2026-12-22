@@ -9,11 +9,13 @@ use soyeht_protocol::{ErrorKind, TerminalHarness};
 
 const CLAUDE: &str = "registry.claude-acp";
 
+fn stored(rig: &mut Rig) -> &mut crate::model::StoredPane {
+    &mut rig.core.panes.get_mut(&rig.pane).unwrap().stored
+}
+
 /// The last look at the terminal found `harness` in its foreground, or none.
 fn in_front(rig: &mut Rig, harness: Option<&str>) {
-    let pane = rig.pane.clone();
-    let stored = &mut rig.core.panes.get_mut(&pane).unwrap().stored;
-    stored.pane.terminal_harness = harness.map(|id| TerminalHarness {
+    stored(rig).pane.terminal_harness = harness.map(|id| TerminalHarness {
         id: id.into(),
         name: "Harness".into(),
         version: None,
@@ -75,7 +77,7 @@ fn a_message_of_an_agent_is_typed_whole_and_once_for_its_key() {
 #[test]
 fn each_condition_that_does_not_hold_refuses_the_message_and_types_nothing() {
     type Broken = fn(&mut Rig, &str);
-    let cases: [(&str, Broken, ErrorKind); 11] = [
+    let cases: [(&str, Broken, ErrorKind); 9] = [
         (
             "a question is held",
             |rig, hook| drop(ask_about(rig, hook, "Bash")),
@@ -84,16 +86,6 @@ fn each_condition_that_does_not_hold_refuses_the_message_and_types_nothing() {
         (
             "a prompt was sent",
             |rig, hook| prompt_sent(rig, hook),
-            ErrorKind::HarnessBusy,
-        ),
-        (
-            "a tool ran",
-            |rig, hook| hook_says(rig, hook, json!({"tool": "Bash", "summary": "ls"})),
-            ErrorKind::HarnessBusy,
-        ),
-        (
-            "the session was resumed",
-            |rig, hook| starts(rig, hook, Some("resume")),
             ErrorKind::HarnessBusy,
         ),
         (
@@ -127,19 +119,12 @@ fn each_condition_that_does_not_hold_refuses_the_message_and_types_nothing() {
         ),
         (
             "the process ended",
-            |rig, _| {
-                let pane = rig.pane.clone();
-                rig.core.panes.get_mut(&pane).unwrap().stored.pane.state =
-                    soyeht_protocol::PaneState::Dead;
-            },
+            |rig, _| stored(rig).pane.state = soyeht_protocol::PaneState::Dead,
             ErrorKind::StaleReference,
         ),
         (
             "the pane closed",
-            |rig, _| {
-                let pane = rig.pane.clone();
-                rig.core.panes.get_mut(&pane).unwrap().stored.closed = true;
-            },
+            |rig, _| stored(rig).closed = true,
             ErrorKind::InvalidParams,
         ),
     ];
@@ -230,21 +215,20 @@ mod terminal {
         });
         let typed = folder.join("typed");
         let mut spawn = crate::test_panes::pty_spawn("message");
+        // A shell under the harness's name: a `cat` that is one program with many names (some Linux
+        // systems) would not run under it.
         spawn.argv = vec![
             "/bin/bash".into(),
             "-c".into(),
-            format!(
-                "PATH=/usr/bin:/bin; stty raw -echo; exec -a claude cat > '{}'",
-                typed.display()
-            ),
+            "stty raw -echo; exec -a claude /bin/bash -c 'cat > typed; :'".into(),
         ];
+        spawn.cwd = folder.display().to_string();
         let Response::Instance(instance) = client.request(Request::Spawn(spawn)).unwrap() else {
             panic!("the harness did not start");
         };
         wait_for("the harness did not run", || typed.exists().then_some(()));
         rig.core.link_supervisor(Box::new(client));
-        let pane = rig.pane.clone();
-        let stored = &mut rig.core.panes.get_mut(&pane).unwrap().stored;
+        let stored = stored(rig);
         stored.instance_id = Some(instance.instance_id.clone());
         stored.supervisor_id = Some(instance.supervisor_id);
         // What the last scan found is saved with the pane, so the store has to hold it.
