@@ -18,6 +18,8 @@ pub enum Menu {
     Overflow,
     /// The harness chip of an agent pane's composer.
     Harness(String),
+    /// The send button of an agent pane's composer, right-clicked: race its prompt.
+    Race(String),
     /// A model, effort or permission chip: the pane and the option.
     Config { pane_id: String, config_id: String },
     /// The permission mode chip of an agent pane's header: the pane and the option.
@@ -34,6 +36,8 @@ pub enum Menu {
     StartAgent,
     /// The settings entry at the bottom of the rail: Preferences.
     Settings,
+    /// The keep-awake button of the top bar: its switch and the battery floor.
+    KeepAwake,
     /// A button of the toolbar over the selected part of a text that opens a menu of formats:
     /// the pane and the button.
     Format {
