@@ -143,7 +143,11 @@ fn every_way_to_a_folder_opens_the_list_of_a_machine_that_lists_its_folders(
     let ways: [fn(&Entity<Workbench>, &mut VisualTestContext); 3] = [
         |workbench, window| workbench.update(window, Workbench::choose_folder),
         |workbench, window| workbench.update(window, Workbench::choose_start_folder),
-        |_, window| window.dispatch_action(OpenFolder),
+        |workbench, window| {
+            workbench.update_in(window, |this, window, cx| {
+                this.open_folder_action(&OpenFolder, window, cx);
+            });
+        },
     ];
     for way in ways {
         let workbench = testing::listing_window(cx);

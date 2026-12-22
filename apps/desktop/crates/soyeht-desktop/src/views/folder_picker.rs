@@ -30,6 +30,7 @@ pub(super) fn sheet(
     let choice = workbench.folder_choice.as_ref()?;
     let extent = sheet_extent((workbench.window.width, workbench.window.height));
     let close = close_button("folder-picker-close", palette)
+        .debug_selector(|| "folder-picker-close".to_owned())
         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| folder_flow::close(this, cx)));
     let machine = format!("On {}", scrub(&workbench.machines.in_view_name()));
     // As tall as the list wants, and shorter in a window that has not the room.
