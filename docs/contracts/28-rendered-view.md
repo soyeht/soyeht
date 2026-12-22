@@ -107,6 +107,8 @@ wrong view is worse than none.
    - Soyeht gives every harness of the registry its way of telling, **for the launch of the pane
      only** and never by writing the person's own configuration (the table below, and ADR 0194,
      "How each harness tells its session"). The command above is what the hook calls.
+   - The same launch gives Claude Code and Codex the Soyeht MCP server, so that they can message
+     the other panes (ADR 0165, section 4).
 3. **The harness's own log says it** (the engine reads it; no wire method). A harness with no
    start hook and no id to give (Antigravity) is started with a log file of its own for the
    process (`--log-file`), and the engine reads the end of that file for the conversation the
