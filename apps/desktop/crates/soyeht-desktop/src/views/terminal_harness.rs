@@ -16,54 +16,53 @@ use gpui::{
     AnyElement, Context, Div, FontWeight, IntoElement, ParentElement, SharedString, Styled, div,
     px, rgb,
 };
-use soyeht_client::new_terminal;
-use soyeht_protocol::{HarnessInfo, Pane};
+use soyeht_client::new_terminal::{self, Choice};
+use soyeht_protocol::{Pane, PaneMode};
 
 /// What the folded row says.
 const TITLE: &str = "Terminal with an agent";
 
-/// The folded row and, while `expanded`, one row for each harness of `harnesses` a terminal can
-/// run; nothing while there is none.
+/// The folded row and, while the list is open, one row for each harness a terminal can run;
+/// nothing while there is none.
 pub(super) fn menu_rows(
-    harnesses: &[HarnessInfo],
-    expanded: bool,
+    workbench: &Workbench,
     palette: &'static Palette,
     cx: &mut Context<Workbench>,
 ) -> Vec<AnyElement> {
-    let offered = new_terminal::offered(harnesses);
-    if offered.is_empty() {
+    let listed = workbench.menus.terminal_harnesses();
+    let choices = new_terminal::choices(workbench.state.harnesses(), listed.unwrap_or_default());
+    if choices.is_empty() {
         return Vec::new();
     }
     let mut rows = vec![menus::on_pick(
-        menus::disclosure(palette, "terminal-harnesses", TITLE, expanded),
+        menus::disclosure(palette, "terminal-harnesses", TITLE, listed.is_some()),
         cx,
         |this, cx| this.toggle_terminal_harnesses(cx),
     )];
-    if expanded {
+    if listed.is_some() {
         rows.extend(
-            offered
+            choices
                 .into_iter()
-                .map(|harness| harness_row(harness, palette, cx)),
+                .map(|choice| harness_row(choice, palette, cx)),
         );
     }
     rows
 }
 
-/// One harness of the open list, its logo in the menu's icon column.
+/// One harness of the open list, its logo in the menu's icon column. One that stopped being
+/// ready takes no press.
 fn harness_row(
-    harness: &HarnessInfo,
+    choice: Choice,
     palette: &'static Palette,
     cx: &mut Context<Workbench>,
 ) -> AnyElement {
-    let id = harness.id.clone();
+    let Choice { id, title, ready } = choice;
     let mark = assets::logo_path(&id)
         .map(|path| logo(path, menu::ICON_SIZE, palette.ink).into_any_element());
-    let entry = menus::marked_item(
-        palette,
-        &format!("terminal-{id}"),
-        mark,
-        harness.name.clone(),
-    );
+    let entry = menus::marked_item(palette, &format!("terminal-{id}"), mark, (title, ready));
+    if !ready {
+        return entry.into_any_element();
+    }
     menus::on_pick(entry, cx, move |this, cx| {
         this.open_terminal_running(id.clone(), cx);
     })
@@ -72,7 +71,10 @@ fn harness_row(
 /// The header's mark of the harness that runs in a terminal pane: its logo and name, cut short
 /// where the pane is narrow. A plain shell has none.
 pub(super) fn running_harness(pane: &Pane, palette: &Palette) -> Option<Div> {
-    let harness = pane.terminal_harness.as_ref()?;
+    let harness = pane
+        .terminal_harness
+        .as_ref()
+        .filter(|_| pane.mode == PaneMode::Terminal)?;
     Some(
         row()
             .min_w_0()

@@ -4,7 +4,7 @@
 use crate::{
     Command,
     agent::{self, AgentView},
-    layout,
+    layout, new_terminal,
     state::{Connection, Effect, Expected, State, same_panes},
     switch::{HarnessSwitchView, Phase},
 };
@@ -244,25 +244,33 @@ impl State {
                 harness,
                 ticket,
             },
-            None => self.open_terminal_request(workspace_id, None, cwd, ticket),
+            None => Command::CreateTerminal {
+                cwd: self.pane_folder(&workspace_id, cwd),
+                workspace_id,
+                harness: None,
+                ticket,
+            },
         }
     }
 
-    /// The request that opens the terminal `ticket` waits for: a plain shell, or `harness` running
-    /// in it, in the folder [`State::open_pane_request`] would start a pane in.
-    pub fn open_terminal_request(
+    /// The request that opens a terminal running `harness` in the folder of `workspace_id`, for
+    /// `ticket`; `None`, and nothing is to be created, while [`new_terminal::blocker`] stops it.
+    pub fn open_harness_terminal_request(
         &self,
         workspace_id: String,
-        harness: Option<String>,
-        cwd: Option<String>,
+        harness: String,
         ticket: u64,
-    ) -> Command {
-        Command::CreateTerminal {
-            cwd: self.pane_folder(&workspace_id, cwd),
-            workspace_id,
-            harness,
-            ticket,
-        }
+    ) -> Option<Command> {
+        let cwd = self.pane_folder(&workspace_id, None);
+        let directory = cwd.as_deref().unwrap_or_default();
+        new_terminal::blocker(self.harnesses(), directory, &harness)
+            .is_none()
+            .then_some(Command::CreateTerminal {
+                workspace_id,
+                harness: Some(harness),
+                cwd,
+                ticket,
+            })
     }
 
     fn pane_folder(&self, workspace_id: &str, cwd: Option<String>) -> Option<String> {

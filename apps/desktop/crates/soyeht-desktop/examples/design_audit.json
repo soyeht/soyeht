@@ -2104,6 +2104,7 @@
     }
    ],
    "authMethods": [],
+   "startsInTerminal": true,
    "setupState": "ready"
   },
   {
@@ -2176,6 +2177,7 @@
     }
    ],
    "authMethods": [],
+   "startsInTerminal": true,
    "setupState": "ready"
   },
   {
@@ -2187,6 +2189,7 @@
    "capabilities": [],
    "options": [],
    "authMethods": [],
+   "startsInTerminal": true,
    "setupState": "not_checked"
   },
   {

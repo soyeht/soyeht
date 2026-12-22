@@ -250,13 +250,14 @@ fn mark_slot() -> Div {
 }
 
 /// A row of one line with a mark before its label, when there is one; rows without keep the room.
+/// One that is not `enabled` is drawn as off.
 pub fn marked_item(
     palette: &Palette,
     key: &str,
     mark: Option<AnyElement>,
-    label: impl Into<SharedString>,
+    (label, enabled): (impl Into<SharedString>, bool),
 ) -> Stateful<Div> {
-    row_frame(palette, key, (menu::ROW_HEIGHT, false, true))
+    row_frame(palette, key, (menu::ROW_HEIGHT, false, enabled))
         .child(mark_slot().children(mark))
         .child(label_cell(label.into()))
 }

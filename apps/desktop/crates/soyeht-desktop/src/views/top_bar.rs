@@ -566,11 +566,7 @@ impl Workbench {
         for (id, label, open) in open_pane_entries() {
             rows.push(menus::on_pick(menus::item(palette, id, label), cx, open));
             if id == "terminal" {
-                let (harnesses, expanded) =
-                    (self.state.harnesses(), self.menus.terminal_harnesses());
-                rows.extend(terminal_harness::menu_rows(
-                    harnesses, expanded, palette, cx,
-                ));
+                rows.extend(terminal_harness::menu_rows(self, palette, cx));
             }
         }
         rows.extend(self.harness_rows(Picker::default(), palette, &pick, cx));

@@ -56,8 +56,9 @@ const SAME_CLICK: Duration = Duration::from_millis(350);
 struct Expanded {
     /// The "More agents" entry of the open harness picker.
     more_harnesses: bool,
-    /// The harnesses a new terminal can run, in the "+" menu; folded, a terminal is a plain shell.
-    terminal_harnesses: bool,
+    /// The harnesses a new terminal can run, in the "+" menu, as listed when the person opened
+    /// the list; `None` while it is folded, when a terminal is a plain shell.
+    terminal_harnesses: Option<Vec<String>>,
 }
 
 #[derive(Debug, Default)]
@@ -83,9 +84,11 @@ impl OpenMenu {
         self.open.is_some() && self.expanded.more_harnesses
     }
 
-    /// Whether the harnesses a new terminal can run are listed in the open menu.
-    pub fn terminal_harnesses(&self) -> bool {
-        self.open.is_some() && self.expanded.terminal_harnesses
+    /// What the open menu listed for a new terminal when the person opened that list; `None`
+    /// while it is folded.
+    pub fn terminal_harnesses(&self) -> Option<&[String]> {
+        self.open.as_ref()?;
+        self.expanded.terminal_harnesses.as_deref()
     }
 
     /// The press on the control of `menu` at `now`: opens it, or closes it when it is the open
@@ -138,10 +141,11 @@ impl OpenMenu {
         }
     }
 
-    /// Lists or folds the harnesses a new terminal can run.
-    pub fn toggle_terminal_harnesses(&mut self) {
+    /// Lists the harnesses a new terminal can run, `listed` now, or folds the list.
+    pub fn toggle_terminal_harnesses(&mut self, listed: Vec<String>) {
         if self.open.is_some() {
-            self.expanded.terminal_harnesses = !self.expanded.terminal_harnesses;
+            let folded = self.expanded.terminal_harnesses.is_none();
+            self.expanded.terminal_harnesses = folded.then_some(listed);
         }
     }
 }
@@ -228,15 +232,21 @@ mod tests {
     fn a_terminal_is_a_plain_shell_until_its_harnesses_are_listed_and_again_once_closed() {
         let now = Instant::now();
         let mut menus = OpenMenu::default();
-        menus.toggle_terminal_harnesses();
-        assert!(!menus.terminal_harnesses(), "nothing is open to expand");
+        let listed = vec!["registry.some".to_owned()];
+        menus.toggle_terminal_harnesses(listed.clone());
+        assert_eq!(
+            menus.terminal_harnesses(),
+            None,
+            "nothing is open to expand"
+        );
         menus.toggle(Menu::NewPane, now);
-        assert!(!menus.terminal_harnesses());
-        menus.toggle_terminal_harnesses();
-        assert!(menus.terminal_harnesses() && !menus.more_harnesses());
+        assert_eq!(menus.terminal_harnesses(), None);
+        menus.toggle_terminal_harnesses(listed.clone());
+        assert_eq!(menus.terminal_harnesses(), Some(&listed[..]));
+        assert!(!menus.more_harnesses());
         menus.close();
         menus.toggle(Menu::NewPane, now);
-        assert!(!menus.terminal_harnesses());
+        assert_eq!(menus.terminal_harnesses(), None);
     }
 
     #[test]

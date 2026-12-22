@@ -77,9 +77,10 @@ and `pane.updated` carries every change of it.
 
 **Starting one.** A person starts a terminal that runs a harness with `pane.create {mode: "terminal", harness}`,
 which gives it its hooks (contract 28, section 3); without `harness` the pane is a plain shell, which is the default
-everywhere. The apps offer the harnesses of `contracts/vectors/new-pane-terminal.json`: the built-in ones that are on
-the machine and ready. `soyeht pane create --shell --harness ID` passes the id as it is, and the engine refuses one it
-does not know, has no terminal hooks for or finds no program of.
+everywhere. The apps offer the harnesses of `contracts/vectors/new-pane-terminal.json`: the ready ones `harness.list`
+marks with `startsInTerminal`. A chosen one that stops being offered creates nothing. `soyeht pane create --shell
+--harness ID` passes the id as it is, and the engine refuses one it does not know, has no terminal hooks for or finds
+no program of.
 
 **What the supervisor reports.** `Foreground` (the `foreground` feature of the supervisor's welcome; an engine sends it only to a supervisor that lists it, and a supervisor that does not leaves every terminal without a harness) lists, for terminals the engine names, the programs
 in their foreground, each with its pid, executable path and `argv`. On macOS and Linux it is the leader of the terminal's

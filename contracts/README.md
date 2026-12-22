@@ -153,8 +153,9 @@ spans of time) and `vectors/agent-account.json` (the account section of a signed
 switch account and sign out). The Mac passes them in `SharedVectorsTests.swift`, the desktop client
 in the tests of `harness_picker`, `usage` and `account` (`apps/desktop/crates/soyeht-client`).
 
-`vectors/new-pane-terminal.json` says which harnesses a new terminal can be started with and that
-it starts a plain shell unless one is picked. `soyeht_client::new_terminal` passes it.
+`vectors/new-pane-terminal.json` says which harnesses a new terminal can be started with, that it
+starts a plain shell unless one is picked, and that a picked one that stops being offered starts
+nothing. `TerminalHarnessTests.swift` and `soyeht_client::new_terminal` pass it.
 
 `vectors/slash-completion.json` fixes the composer's "/" list: which skills and harness commands
 are offered and in which order, how typing filters them, what choosing one leaves in the composer,
