@@ -1,4 +1,4 @@
-//! What a window holds of "Move to..." (contract 26, section 10.2): the computers it can reach, the
+//! What a window holds of "Move to..." (contract 26, section 10.2): the computers it moves between, the
 //! move it has open (the sheet, whether it is on screen, and the carrier behind it), the rules of
 //! what a press on the sheet does, and the row of the pane's menu. The views only draw these and
 //! forward the person's choices, so every rule here runs in a test without a window.
@@ -7,15 +7,19 @@ use super::{
     Action, Choice, Ended, Machine, Mover, Readiness, Sheet, Side, Stage, Update,
     machine::offers_session_move,
     menu::{self, Entry, Facts},
+    words::fill,
 };
 use crate::{
     Connection, State, harness_picker,
     state::{MoveRecord, Unfinished},
 };
-use soyeht_protocol::{MovePeer, MoveSide, MoveState, Pane, PaneMode};
+use soyeht_protocol::{
+    MovePeer, MoveSide, MoveState, Pane, PaneMode,
+    client_policy::{MOVE_NO_COMPUTERS, MOVE_REFUSAL_ENGINE_TOO_OLD, MOVE_UNREACHABLE},
+};
 use std::sync::Arc;
 
-/// Another computer, or this one: how it says it is to the other end, and its engine.
+/// One end of a move: how it says it is to the other end, and its engine.
 #[derive(Clone)]
 pub struct Computer {
     pub peer: MovePeer,
@@ -31,61 +35,75 @@ impl Computer {
     }
 }
 
-/// The computers the window can reach: this one, and the others.
+/// The computers a session can move between (`machines::Set::computers`): the machine in view,
+/// whose panes these are, and the other machines of the window, one that is away included.
 #[derive(Clone, Default)]
 pub struct Computers {
-    pub this: Option<Computer>,
+    pub source: Option<Computer>,
     pub others: Vec<Computer>,
 }
 
 impl Computers {
-    /// The others a session can move to: this computer must offer `session-move` too.
-    pub fn targets(&self) -> Vec<&Computer> {
-        match &self.this {
-            Some(this) if offers_session_move(this.machine.as_ref()) => self
-                .others
-                .iter()
-                .filter(|other| offers_session_move(other.machine.as_ref()))
-                .collect(),
-            _ => Vec::new(),
+    /// Why no session of the source can move now, in the contract's words; none when at least one
+    /// other computer is known to take one.
+    fn obstacle(&self) -> Option<String> {
+        let offers = |computer: &Computer| offers_session_move(computer.machine.as_ref());
+        let said = |text, computer: &Computer| fill(text, &[("machine", &computer.peer.name)]);
+        let (Some(source), Some(first)) = (&self.source, self.others.first()) else {
+            return Some(MOVE_NO_COMPUTERS.to_owned());
+        };
+        if offers(source) == Some(false) {
+            return Some(said(MOVE_REFUSAL_ENGINE_TOO_OLD, source));
         }
+        if self.others.iter().any(|other| offers(other) == Some(true)) {
+            return None;
+        }
+        // One that has not answered may take a session once it does.
+        let silent = self.others.iter().find(|other| offers(other).is_none());
+        Some(silent.map_or_else(
+            || said(MOVE_REFUSAL_ENGINE_TOO_OLD, first),
+            |other| said(MOVE_UNREACHABLE, other),
+        ))
     }
 
-    /// The `(engine id, name)` the sheet lists the targets by.
+    /// Where the engine `engine_id` is among the others.
+    fn position(&self, engine_id: &str) -> Option<usize> {
+        self.others
+            .iter()
+            .position(|other| other.peer.engine_id == engine_id)
+    }
+
+    /// The `(engine id, name)` the sheet lists the others by.
     fn names(&self) -> Vec<(String, String)> {
-        self.targets()
+        self.others
             .iter()
             .map(|other| (other.peer.engine_id.clone(), other.peer.name.clone()))
             .collect()
     }
 
-    /// Where the computer the session went to is among the targets: "Bring it back" asks it to
-    /// cancel, so the record offers it only when this window reaches it.
+    /// Where the computer the session went to is among the others: "Bring it back" asks it to
+    /// cancel, so the record offers it only when it is a machine of this window.
     pub fn reaches(&self, record: &MoveRecord) -> Option<usize> {
-        self.targets()
-            .iter()
-            .position(|other| other.peer.engine_id == record.peer.engine_id)
+        self.position(&record.peer.engine_id)
     }
 
-    /// Where the other end of an unfinished move is among the targets, when this window can finish
-    /// it: the carrier starts from this computer's end of a move, so the move must be the source's
-    /// here and the computer it went to one the window reaches. The banner shows its buttons by
+    /// Where the other end of an unfinished move is among the others, when this window can finish
+    /// it: the carrier starts from the source's end of a move, so the machine in view must be its
+    /// source and the computer it went to a machine of this window. The banner shows its buttons by
     /// this and the sheet opens by it: one rule.
     pub fn holds_other_end(&self, open: &Unfinished) -> Option<usize> {
         let peer = open
             .peer
             .as_ref()
             .filter(|_| open.side == MoveSide::Source)?;
-        self.targets()
-            .iter()
-            .position(|other| other.peer.engine_id == peer.engine_id)
+        self.position(&peer.engine_id)
     }
 }
 
 /// Whether the person can find `move_id` again once its sheet is closed, which is what lets a
 /// paused sheet be closed: the pane is the record of the move (its card has "Bring it back"), or
 /// the banner of section 10.5 offers the move to be finished because it waits before its commit
-/// and the other end is a computer this window reaches. The Mac reads the same two rules.
+/// and the other end is a machine of this window. The Mac reads the same two rules.
 pub fn finds_again(state: &State, computers: &Computers, pane_id: &str, move_id: &str) -> bool {
     if state
         .move_record(pane_id)
@@ -246,13 +264,9 @@ impl Held {
         computers: &Computers,
         deliver: impl Fn(Update) + Send + Sync + 'static,
     ) -> Option<Mover> {
-        let this = computers.this.as_ref()?.side();
-        let targets = computers
-            .targets()
-            .into_iter()
-            .map(Computer::side)
-            .collect();
-        Some(Mover::open(this, targets, deliver))
+        let source = computers.source.as_ref()?.side();
+        let others = computers.others.iter().map(Computer::side).collect();
+        Some(Mover::open(source, others, deliver))
     }
 
     fn with(sheet: Sheet, pane_name: &str, mover: Mover) -> Self {
@@ -384,11 +398,12 @@ impl Held {
 /// dimmed with the reason.
 pub fn pane_entry(state: &State, computers: &Computers, open: Option<&Held>, pane: &Pane) -> Entry {
     let record = state.move_record(&pane.pane_id);
+    let obstacle = computers.obstacle();
     menu::entry(Facts {
         agent: pane.mode == PaneMode::Agent,
         moved_to: record.as_ref().map(|record| record.peer.name.as_str()),
         moving: open.is_some_and(|held| held.is_of(&pane.pane_id)) || state.moving(&pane.pane_id),
-        computers: computers.targets().len(),
+        obstacle: obstacle.as_deref(),
         connected: state.connection == Connection::Connected,
     })
 }

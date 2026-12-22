@@ -1,19 +1,20 @@
 //! The sheet of "Move to..." at each of its pages, for the replay that compares the window with the
-//! design (`--open move:<page>`), and the computers a replay says the window can reach. The pages
+//! design (`--open move:<page>`), and the machines a replay says the window has. The pages
 //! are what the carrier would tell the sheet (`Update`), so the replay draws the reducer's own
 //! output and no engine moves anything.
 
-use crate::move_ui::Computers;
+use crate::fixture::unreached_engine;
 use serde_json::{Value, json};
 use soyeht_client::r#move::{
-    Arrival, Cause, Checked, Outcome, Pause, Refused, Report, Sheet, Unreached, Update,
+    Arrival, Cause, Checked, Outcome, Pause, Refused, Report, Sheet, Update,
 };
-use soyeht_client::r#move::{Computer, Held};
+use soyeht_client::{
+    machines::{MachineId, Route, Set, Target},
+    r#move::Held,
+};
 use soyeht_protocol::{
-    EngineCapability, MoveFinding, MovePeer, MovePhase, MoveRefusal, MoveSide, MoveWarning,
-    MoveWarningKind,
+    EngineCapability, MoveFinding, MovePhase, MoveRefusal, MoveSide, MoveWarning, MoveWarningKind,
 };
-use std::sync::Arc;
 
 /// What a computer answered to the check of the sheet.
 type Answer = Result<Box<Checked>, Box<Outcome>>;
@@ -23,25 +24,25 @@ fn offered() -> Value {
     serde_json::to_value(EngineCapability::SessionMove).unwrap_or_default()
 }
 
-fn computer(peer: &Value) -> Option<Computer> {
-    Some(Computer {
-        peer: MovePeer {
-            engine_id: peer["engineId"].as_str()?.to_owned(),
-            name: peer["name"].as_str()?.to_owned(),
-        },
-        machine: Arc::new(Unreached(vec![offered()])),
-    })
-}
-
-/// The computers of the fixture's `computers`: this one and the others.
-pub(crate) fn computers(fixture: &Value) -> Computers {
-    let section = &fixture["computers"];
-    Computers {
-        this: computer(&section["this"]),
-        others: section["others"]
-            .as_array()
-            .map(|others| others.iter().filter_map(computer).collect())
-            .unwrap_or_default(),
+/// Puts the machines of the fixture's `computers` in the set: this one's engine, which `set` has,
+/// and the others beside it. Every one of them offers the move and none answers.
+pub(crate) fn add_computers(set: &mut Set, computers: &Value) {
+    let named = |set: &Set, id: &MachineId, peer: &Value| {
+        if let (Some(engine_id), Some(name)) = (peer["engineId"].as_str(), peer["name"].as_str()) {
+            set.replay_engine(id, (engine_id, name), vec![offered()]);
+        }
+    };
+    named(set, &MachineId::local(), &computers["this"]);
+    for peer in computers["others"].as_array().into_iter().flatten() {
+        let (Some(name), Some(target)) = (peer["name"].as_str(), Target::parse("replay@machine"))
+        else {
+            continue;
+        };
+        // It says nothing: its events end at once.
+        let (_, silent) = async_channel::unbounded();
+        let reached = (unreached_engine(), silent);
+        let id = set.replay_beside(name, Route::Ssh { target }, reached);
+        named(set, &id, peer);
     }
 }
 

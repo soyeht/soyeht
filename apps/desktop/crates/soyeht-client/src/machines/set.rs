@@ -4,15 +4,16 @@
 //! anything is said to an engine, which engine it is.
 
 use super::{
-    Gate, Held, MachineId, Route, Saved, Target, registry::Registry, revoke, saved::Loaded,
+    Gate, Held, MachineId, Route, Saved, Target, registry::Registry, revoke, saved::Loaded, scrub,
 };
 use crate::{
     autostart::Autostart,
     engine::{CLIENT_NAME, Engine, Holder, PackageFolder},
     event::Event,
+    r#move::{Computer, Computers},
     web_host::Host,
 };
-use soyeht_protocol::client_policy;
+use soyeht_protocol::{MovePeer, client_policy};
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -26,6 +27,27 @@ pub struct Machine {
     pub name: String,
     pub engine: Engine,
     pub events: async_channel::Receiver<Event>,
+}
+
+impl Machine {
+    /// This machine as an end of a move, its engine being `engine_id`. The other engine keeps the
+    /// name, so this computer goes by the one its own engine gives it.
+    fn computer(&self, engine_id: String) -> Computer {
+        let name = if self.id == MachineId::local() {
+            self.engine.machine_name().map(|name| scrub(&name))
+        } else {
+            Some(self.name.clone())
+        };
+        Computer {
+            peer: MovePeer {
+                engine_id,
+                name: name
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| "This computer".to_owned()),
+            },
+            machine: Arc::new(self.engine.wire()),
+        }
+    }
 }
 
 /// What the gates of the engines share.
@@ -233,6 +255,20 @@ impl Set {
         set
     }
 
+    /// Puts another machine beside the one of a [`replay`](Self::replay), in the same way.
+    pub fn replay_beside(
+        &mut self,
+        name: &str,
+        route: Route,
+        (engine, events): (Engine, async_channel::Receiver<Event>),
+    ) -> MachineId {
+        let record = Saved::new(name, route);
+        // Nothing of a replay is kept, so there is nothing to say of it not being saved.
+        lock(&self.shared.registry).add(record.clone());
+        self.attach(record.id.clone(), name, engine, events);
+        record.id
+    }
+
     /// The local machine first, then the others in the order they were added.
     pub fn machines(&self) -> &[Machine] {
         &self.machines
@@ -240,6 +276,40 @@ impl Set {
 
     pub fn machine(&self, id: &MachineId) -> Option<&Machine> {
         self.machines.iter().find(|machine| &machine.id == id)
+    }
+
+    /// The computers a session of the machine `source` can move between (contract 26, section
+    /// 10.2): `source`, and every other machine whose engine this client has recorded, one that
+    /// is away included.
+    pub fn computers(&self, source: &MachineId) -> Computers {
+        let engines = lock(&self.shared.registry).engines();
+        let mut computers = Computers::default();
+        for (id, engine_id) in engines {
+            let Some(machine) = self.machine(&id) else {
+                continue;
+            };
+            let computer = machine.computer(engine_id);
+            if &id == source {
+                computers.source = Some(computer);
+            } else {
+                computers.others.push(computer);
+            }
+        }
+        computers
+    }
+
+    /// Has the machine `id` be the engine `engine_id`, called `name` and offering `capabilities`,
+    /// for a window that replays a recorded state ([`replay`](Self::replay)): nothing is asked.
+    pub fn replay_engine(
+        &self,
+        id: &MachineId,
+        (engine_id, name): (&str, &str),
+        capabilities: Vec<serde_json::Value>,
+    ) {
+        lock(&self.shared.registry).admit(id, engine_id);
+        if let Some(machine) = self.machine(id) {
+            machine.engine.replay_said(name, capabilities);
+        }
     }
 
     /// The machines the device keeps, as the file holds them.
@@ -378,7 +448,9 @@ impl Set {
     /// Returns the engine id it held before.
     pub fn confirm(&self, id: &MachineId, answered: &str) -> Option<String> {
         let old = lock(&self.shared.registry).confirm(id, answered);
-        self.machine(id)?.engine.try_again();
+        let engine = &self.machine(id)?.engine;
+        engine.forget_said();
+        engine.try_again();
         old
     }
 

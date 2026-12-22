@@ -1,27 +1,31 @@
 //! What the window does for "Move to..." (contract 26, section 10.2): it holds the move the
 //! client holds (`soyeht_client::move::Held`, which owns every rule and runs in tests without a
-//! window), starts the thread that hears the carrier, and draws. `computers` lists the computers a
-//! session can move to. The machines of the window (contract 22) are not handed to it yet, so it is
-//! empty and the row of the pane's menu says so.
+//! window), starts the task that hears the carrier, and draws. The machine in view is where a move
+//! starts, and the other machines of the window are where it can go (`Workbench::computers`). The
+//! move stays with the machine it started from when another comes into view.
 
-use crate::workbench::Workbench;
+use crate::workbench::{Workbench, machines};
 use gpui::Context;
-use soyeht_client::State;
 pub(crate) use soyeht_client::r#move::{Act, Computers};
 use soyeht_client::r#move::{Action, Held, Update, begin};
+use soyeht_client::{State, machines::MachineId};
 use soyeht_protocol::Pane;
 
-/// Changes the move of the window, if it has one; the change says the move is over with, and the
-/// window forgets it.
+/// Changes the open move of `machine`, if it has one; the change says the move is over with, and
+/// the window forgets it.
 fn with_held(
     window: &mut Workbench,
+    machine: &MachineId,
     cx: &mut Context<Workbench>,
     change: impl FnOnce(&mut Held) -> bool,
 ) {
-    if let Some(held) = window.moving.as_mut() {
+    let Some((moving, updates)) = machines::moving_of(window, machine) else {
+        return;
+    };
+    if let Some(held) = moving {
         if change(held) {
-            window.moving = None;
-            window.move_updates = None;
+            *moving = None;
+            *updates = None;
         }
         cx.notify();
     }
@@ -30,7 +34,8 @@ fn with_held(
 /// What a press on the sheet does to the window.
 pub(crate) fn act(window: &mut Workbench, act: Act, cx: &mut Context<Workbench>) {
     let finds_again = finds_again(window);
-    with_held(window, cx, |held| held.press(act, finds_again));
+    let machine = window.machines.in_view().clone();
+    with_held(window, &machine, cx, |held| held.press(act, finds_again));
 }
 
 /// Whether the person can find the window's move again once its sheet is closed.
@@ -65,9 +70,12 @@ pub(crate) fn entry(window: &Workbench, pane: &Pane) -> soyeht_client::r#move::m
     )
 }
 
-/// The move this window drives, for the banner not to call it unfinished.
+/// The moves this window drives, from whichever machine, for the banner of either end not to call
+/// one unfinished.
 pub(crate) fn driven(window: &Workbench) -> Vec<&str> {
-    window.moving.iter().filter_map(Held::move_id).collect()
+    let parked = window.machines.parked_moves();
+    let all = window.moving.iter().chain(parked);
+    all.filter_map(Held::move_id).collect()
 }
 
 /// "Move to...": the sheet opens over the pane, and every other computer is asked whether the
@@ -123,11 +131,12 @@ fn begin_held(
         )
     });
     if began {
+        let machine = window.machines.in_view().clone();
         window.move_updates = Some(cx.spawn(async move |window, cx| {
             while let Ok(update) = updates.recv().await {
                 if window
                     .update(cx, |window, cx| {
-                        with_held(window, cx, |held| held.told(update));
+                        with_held(window, &machine, cx, |held| held.told(update));
                     })
                     .is_err()
                 {

@@ -12,6 +12,7 @@ pub use self::packages::PackageFolder;
 use self::supervise::supervise;
 #[cfg(test)]
 use self::supervise::{connection_opened, note_connection, settle_service_change};
+use self::wire::Said;
 pub use self::wire::Wire;
 use crate::{
     Error, Result,
@@ -91,8 +92,8 @@ struct Shared {
     again: AtomicBool,
     /// The `move.updated` events of the connections, which the carrier of a move reads.
     moves: Arc<Inbox>,
-    /// What the engine offered in the snapshot of the connection that is up.
-    capabilities: Mutex<Vec<serde_json::Value>>,
+    /// What the engine said of itself on its last connection; none while it has not answered.
+    said: Mutex<Option<Said>>,
     /// The system woke: only a wait for a timer ends. A route that waits for the person is not
     /// dialled by it (contract 22, section 4.5).
     nudged: AtomicBool,
@@ -129,13 +130,6 @@ impl Shared {
 
     fn set(&self, rpc: Option<Arc<Rpc>>) {
         *self.rpc.lock().unwrap_or_else(PoisonError::into_inner) = rpc;
-    }
-
-    fn set_capabilities(&self, capabilities: Vec<serde_json::Value>) {
-        *self
-            .capabilities
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = capabilities;
     }
 
     /// Makes `rpc` the connection a hold closes. A hold that came before is acted on now: the

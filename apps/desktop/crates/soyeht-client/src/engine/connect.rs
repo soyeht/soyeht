@@ -1,6 +1,6 @@
 //! Opening and serving one connection of an engine handle, by the route its target names.
 
-use super::{Shared, supervise::connection_opened};
+use super::{Shared, supervise::connection_opened, wire::Said};
 use crate::{
     Error,
     device::{self, Credential},
@@ -174,7 +174,10 @@ fn serve(
     };
     let started = handshake.and_then(|snapshot| {
         shared.set(Some(Arc::clone(&session.rpc)));
-        shared.set_capabilities(snapshot.capabilities.clone());
+        shared.heard(Some(Said {
+            machine: session.machine().map(|machine| machine.name),
+            capabilities: snapshot.capabilities.clone(),
+        }));
         let since = snapshot.cursor;
         shared.asks_for_code.store(
             crate::snapshot::offers(&snapshot.capabilities, EngineCapability::PairingCode),

@@ -114,6 +114,10 @@ Which route a machine takes:
   nothing but the handshake, and reuses nothing it kept for the old id, until the person confirms
   (`machineEngineChangedConfirm`). Confirming records the new id and drops what was kept for the old
   one. On the `paired` route a changed engine fails its proof first (section 5).
+- **A move is given the machines whose engine the client has recorded** (contract 26, section 10.2):
+  the id above, the name, the engine handle, and the `capabilities` of the last snapshot, which are
+  dropped with the old engine when the person confirms a changed one. A machine that is away keeps
+  them, so a move that is open on it can still be decided.
 - **Two saved machines are never one engine.** When a machine answers with the id of the local engine
   or of another saved machine, the client closes that connection and shows `machineSameEngine`. It is
   refused, not merged: two routes into one engine carry two roles, and state kept for one would be

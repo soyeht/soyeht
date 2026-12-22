@@ -31,6 +31,12 @@ struct Member {
 }
 
 impl Member {
+    /// Which of two machines that name one engine keeps it: the higher is the one that stays.
+    fn rank(&self) -> Option<(Standing, Reverse<u64>)> {
+        let claim = self.claim.as_ref()?;
+        Some((self.standing, Reverse(claim.order)))
+    }
+
     /// Holds `engine_id` as this machine's engine, and says what it held before.
     fn record(&mut self, engine_id: &str, order: u64) -> Option<Claim> {
         if let Some(saved) = &mut self.saved {
@@ -129,6 +135,22 @@ impl Registry {
         })
     }
 
+    /// Each engine this client knows, once, with the machine that holds it: of two machines that
+    /// name one engine, the one whose connection stays.
+    pub fn engines(&self) -> Vec<(MachineId, String)> {
+        self.members
+            .iter()
+            .filter_map(|member| {
+                let engine_id = &member.claim.as_ref()?.engine_id;
+                let outranked = self.members.iter().any(|other| {
+                    other.claim.as_ref().map(|claim| &claim.engine_id) == Some(engine_id)
+                        && other.rank() > member.rank()
+                });
+                (!outranked).then(|| (member.id.clone(), engine_id.clone()))
+            })
+            .collect()
+    }
+
     /// Keeps a machine the person adds.
     /// Whether the machine is kept: written to the file, so that it is there at the next start.
     pub fn add(&mut self, record: Saved) -> bool {
@@ -189,10 +211,7 @@ impl Registry {
                     .is_some_and(|c| c.engine_id == answered)
             })
             .collect();
-        let outranked = clashing.iter().any(|other| {
-            let theirs = other.claim.as_ref().map_or(0, |claim| claim.order);
-            (other.standing, Reverse(theirs)) > mine
-        });
+        let outranked = clashing.iter().any(|other| other.rank() > Some(mine));
         if outranked {
             return Verdict::hold(Held::SameEngine);
         }

@@ -940,6 +940,28 @@ and can finish it from the engines' states alone.
   cannot work: on a terminal ("In a terminal, the conversation belongs to the program that runs
   there"), on a record ("Already moved to {machine}"), when there is no other machine with the
   capability ("Add another computer to move a session to it", with the action of contract 22).
+- **Which computers.** A move starts from **the machine in view**, whose pane it is, and that is not
+  always the computer the window runs on: "Move to...", the banner of section 10.5 and "Bring it
+  back" all take the machine in view as the source and every other machine of the window, this
+  computer included, as a possible other end. Of each the window gives a move its engine handle, the
+  engine id it recorded, its name (for this computer the name its engine gives in `welcome`, for any
+  other the saved name; `peer` carries it), and the `capabilities` of its last snapshot. A machine
+  whose engine the window has never met has no engine id and is not given, and of two machines that
+  reach one engine only the one that holds it is. **A machine that dropped stays**: it is listed and
+  cannot be chosen (section 7.1), it is asked again on "Check again", and a move with its other end
+  there can still be brought back or released by force, which exists for a computer that does not
+  answer. The Windows and Linux app works this way.
+- **When a computer cannot take or give a session.** In the sheet, one that does not answer says
+  `moveCheckFailed`, and one whose engine does not list `session-move` says
+  `moveRefusalEngineTooOld`. The row of the menu is dimmed when no other machine is known to list
+  it, with the reason: `moveNoComputers` when there is no other machine, `moveUnreachable` for one
+  that has not answered since the window opened, else `moveRefusalEngineTooOld`. When it is the
+  machine in view that does not list it, the row says `moveRefusalEngineTooOld` with its name.
+- **Another machine comes into view.** An open move stays with the machine it starts from, like
+  everything the window keeps for a machine's panes: its sheet leaves the screen, its carrier goes on, what
+  the carrier says reaches it, and the sheet is there again, on the page it is on by then, when that machine
+  is back in view. The sheet is not closed instead, because a pause is a decision the person still owes.
+  The banner of section 10.5 leaves out a move this window carries on both its ends.
 - **The sheet.** A list of the person's other machines, each with its state (ready, or the refusal
   of section 7.1 in words with its action), and under the chosen one the project there (the
   workspace list `move.target.check` gave, the first match preselected, and the folder shown as
@@ -978,11 +1000,11 @@ and can finish it from the engines' states alone.
   (a sheet both clients draw is a token of a shared section); the interior of the pane is flat.
 - **Left for later.** The Windows and Linux app does not yet have the command palette's
   "Move to..." entry, nor the action beside "Add another computer" (contract 22), and "Open there" on
-  the record is drawn dimmed with its reason. The window shows the panes of other machines (contract
-  22, slice F4) but does not hand those machines to a move yet; until it does it offers no move and
-  "Open there" has nowhere to go. "Bring it back" works as soon as a move can use the computer the
-  session went to: it opens the sheet on the record and cancels the move (section 8.3), and a pause
-  over it can be closed, because the record is where the person finds the move again.
+  the record is drawn dimmed: its reason says to open the machine from the list of machines, or that
+  the machine is not in this window. "Bring it back" works when the computer the session went to is a
+  machine of the window: it opens the sheet on the record and cancels the move (section 8.3), and a
+  pause over it can be closed, because the record is where the person finds the move again. When that
+  computer is not in the window it is dimmed with the same reason.
 
 ### 10.3 The phone
 

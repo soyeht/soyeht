@@ -70,10 +70,8 @@ pub(crate) struct Setup {
     pub destination: Option<crate::destination::Destination>,
     /// The workspace whose avatar screen is open from the first frame, for a replay.
     pub avatar_sheet: Option<String>,
-    /// The sheet of "Move to..." open from the first frame, and the computers the window reaches,
-    /// for a replay: the window itself holds none yet (`move_ui`).
+    /// The sheet of "Move to..." open from the first frame, for a replay.
     pub move_sheet: Option<soyeht_client::r#move::Held>,
-    pub computers: crate::move_ui::Computers,
     /// The web view of the window and the signals its pages raise; none where the system has
     /// no web view (a replay has none either).
     pub web: Option<(std::sync::Arc<WebRegistry>, async_channel::Receiver<Signal>)>,
@@ -139,7 +137,6 @@ pub fn run(notice: Notice) {
             destination: None,
             avatar_sheet: None,
             move_sheet: None,
-            computers: crate::move_ui::Computers::default(),
             web,
             login_start,
             update_checks: true,
@@ -339,7 +336,6 @@ pub(crate) fn build_workbench(
         if let Some(menu) = setup.menu {
             workbench.toggle_menu(menu, cx);
         }
-        workbench.computers = setup.computers;
         workbench.moving = setup.move_sheet;
         if let Some(workspace_id) = setup.avatar_sheet {
             crate::avatar_settings_ui::open_sheet(&mut workbench, &workspace_id, cx);

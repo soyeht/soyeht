@@ -524,12 +524,12 @@ impl Machine for Engine {
         Ok((part, bytes))
     }
 
-    fn capabilities(&self) -> Vec<Value> {
-        if self.offers {
+    fn capabilities(&self) -> Option<Vec<Value>> {
+        Some(if self.offers {
             vec![json!("session-move")]
         } else {
             Vec::new()
-        }
+        })
     }
 
     fn next_update(

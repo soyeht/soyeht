@@ -1,23 +1,50 @@
 use super::*;
 use crate::{
-    Event,
+    Error, Event, Result,
+    attachments::Upload,
     testing::{pane_json, workspace_json},
 };
 use serde_json::{Value, json};
-use soyeht_protocol::MoveState;
+use soyeht_protocol::{MoveManifest, MoveUpdatedEvent, Request};
+use std::time::Duration;
 
 use super::super::{
-    Unreached,
     carrier::Checked,
     outcome::{Arrival, Cause, Outcome, Refused},
 };
 
-fn computer(id: &str, offers: bool) -> Computer {
-    let capabilities = if offers {
-        vec![json!("session-move")]
-    } else {
-        Vec::new()
-    };
+/// An engine no request reaches, which offered what it holds; none when it has not said.
+struct Unreached(Option<Vec<Value>>);
+
+impl Machine for Unreached {
+    fn call(&self, _: &Request) -> Result<Value> {
+        Err(Error::Disconnected)
+    }
+    fn upload(&self, _: &Request, _: &Upload) -> Result<Value> {
+        Err(Error::Disconnected)
+    }
+    fn download(&self, _: &Request) -> Result<(Value, Vec<u8>)> {
+        Err(Error::Disconnected)
+    }
+    fn capabilities(&self) -> Option<Vec<Value>> {
+        self.0.clone()
+    }
+    fn next_update(&self, _: &str, _: Duration) -> Option<MoveUpdatedEvent> {
+        None
+    }
+    fn prepared_manifest(&self, _: &str) -> Option<MoveManifest> {
+        None
+    }
+}
+
+fn computer(id: &str, offers: impl Into<Option<bool>>) -> Computer {
+    let capabilities = offers.into().map(|offers| {
+        if offers {
+            vec![json!("session-move")]
+        } else {
+            Vec::new()
+        }
+    });
     Computer {
         peer: MovePeer {
             engine_id: id.to_owned(),
@@ -29,7 +56,7 @@ fn computer(id: &str, offers: bool) -> Computer {
 
 fn computers() -> Computers {
     Computers {
-        this: Some(computer("e0", true)),
+        source: Some(computer("e0", true)),
         others: vec![
             computer("e1", true),
             computer("e2", false),
@@ -97,20 +124,31 @@ fn ready(held: &mut Held) {
 }
 
 #[test]
-fn only_the_engines_that_offer_session_move_are_targets_and_only_from_a_computer_that_does() {
-    let all = computers();
-    let names: Vec<&str> = all
-        .targets()
-        .iter()
-        .map(|c| c.peer.engine_id.as_str())
-        .collect();
-    assert_eq!(names, ["e1", "e3"]);
-    let without = Computers {
-        this: Some(computer("e0", false)),
-        ..computers()
+fn the_row_says_why_no_session_of_this_machine_can_move() {
+    let state = state_with("agent", Value::Null, json!([]));
+    let row = |source, others: &[(&str, Option<bool>)]| {
+        let others = others.iter().map(|(id, offers)| computer(id, *offers));
+        let computers = Computers {
+            source: Some(computer("e0", source)),
+            others: others.collect(),
+        };
+        match pane_entry(&state, &computers, None, state.pane("p").unwrap()) {
+            menu::Entry::Disabled(Some(why)) => why,
+            entry => format!("{entry:?}"),
+        }
     };
-    assert!(without.targets().is_empty());
-    assert!(Computers::default().targets().is_empty());
+    let (takes, old, silent) = (Some(true), Some(false), None);
+    assert_eq!(row(takes, &[("e1", old), ("e2", takes)]), "Enabled");
+    let too_old = |id| {
+        format!(
+            "Computer {id} runs a version of Soyeht that can't receive a session. Update it there."
+        )
+    };
+    assert_eq!(row(takes, &[("e1", old)]), too_old("e1"));
+    assert_eq!(row(old, &[("e1", takes)]), too_old("e0"));
+    let waits = "Computer e2 is not answering. Soyeht keeps trying.";
+    assert_eq!(row(takes, &[("e1", old), ("e2", silent)]), waits);
+    assert_eq!(row(takes, &[]), MOVE_NO_COMPUTERS);
 }
 
 fn unfinished(side: MoveSide, peer_id: &str) -> Unfinished {
@@ -130,14 +168,9 @@ fn unfinished(side: MoveSide, peer_id: &str) -> Unfinished {
 #[test]
 fn a_move_can_be_finished_from_here_only_when_the_window_holds_its_other_end() {
     let all = computers();
-    // e3 is the second target (e2 does not offer the move).
     assert_eq!(
         all.holds_other_end(&unfinished(MoveSide::Source, "e3")),
-        Some(1)
-    );
-    assert_eq!(
-        all.holds_other_end(&unfinished(MoveSide::Source, "e2")),
-        None
+        Some(2)
     );
     assert_eq!(
         all.holds_other_end(&unfinished(MoveSide::Source, "e9")),
@@ -364,7 +397,7 @@ fn the_banner_finds_a_move_again_before_its_commit_and_while_the_other_end_is_in
     // offered by the banner.
     let arrived = banner_state("target", "arrived", "e1");
     assert!(!finds_again(&arrived, &all, "p", "m1"));
-    let unreached = banner_state("source", "prepared", "e2");
+    let unreached = banner_state("source", "prepared", "e9");
     assert!(!finds_again(&unreached, &all, "p", "m1"));
     assert!(!finds_again(&prepared, &Computers::default(), "p", "m1"));
     // A move that committed is not the banner's: the pane is its record, which finds it.
@@ -403,16 +436,15 @@ fn bring_it_back_opens_the_sheet_on_the_record_over_the_computer_the_session_wen
     let held = Held::bringing_back(&state, &computers(), "p", |_| {}).unwrap();
     assert!(held.shown && held.is_of("p"));
     assert_eq!(held.move_id(), Some("m1"));
-    assert_eq!(held.sheet.chosen, Some(1), "e3 is the second target");
+    assert_eq!(held.sheet.chosen, Some(2));
     assert!(matches!(held.sheet.stage, Stage::Moving { .. }));
 }
 
 #[test]
 fn bring_it_back_is_not_offered_where_the_record_is_not_or_its_computer_is_not_reached() {
     let all = computers();
-    // A computer the window does not reach (e2 offers no session move).
-    assert!(all.reaches(&record_move("e2")).is_none());
-    assert!(Held::bringing_back(&record_of("e2"), &all, "p", |_| {}).is_none());
+    assert!(all.reaches(&record_move("e9")).is_none());
+    assert!(Held::bringing_back(&record_of("e9"), &all, "p", |_| {}).is_none());
     // A pane that is no record, and a move that has not committed.
     let free = state_with("agent", Value::Null, json!([]));
     assert!(Held::bringing_back(&free, &all, "p", |_| {}).is_none());

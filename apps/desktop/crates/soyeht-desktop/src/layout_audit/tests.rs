@@ -5,8 +5,13 @@ use super::{
     rules::{self, Rect, Rules},
     scenes::{self, SIZES},
 };
-use serde_json::Value;
-use soyeht_client::keep_awake::text;
+use crate::{
+    move_ui,
+    workbench::{Workbench, machines},
+};
+use gpui::Context;
+use serde_json::{Value, json};
+use soyeht_client::{Event, keep_awake::text};
 
 const VECTORS: &str = include_str!("../../../../../../contracts/vectors/layout-overlap.json");
 
@@ -202,6 +207,76 @@ fn bring_it_back_opens_on_the_record_and_closes_where_the_record_finds_it() -> R
     }
 }
 
+/// Puts the other machine of the window in view.
+fn to_the_other(wb: &mut Workbench, cx: &mut Context<Workbench>) {
+    let other = wb.machines.rows().into_iter().find(|row| !row.in_view);
+    if let Some(id) = other.map(|row| row.id) {
+        machines::switch(wb, &id, cx);
+    }
+}
+
+/// The sheet stays with the machine it was opened on: another machine in view has none, what the
+/// carrier says meanwhile reaches the sheet, and it is there when the machine is back.
+fn an_open_move_waits_for_its_machine_to_be_back_in_view() -> Result<(), String> {
+    let mut window = scenes::moves_window((1280.0, 800.0))?;
+    window.settled()?;
+    window.update(|wb, _, cx| {
+        move_ui::open(wb, "aria", cx);
+        // Before the answer of the computer it asks can be heard.
+        to_the_other(wb, cx);
+    })?;
+    let mut carried_over = true;
+    for _ in 0..25 {
+        window.settled()?;
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    window.update(|wb, _, _| carried_over = wb.moving.is_some())?;
+    window.update(|wb, _, cx| to_the_other(wb, cx))?;
+    window.settled()?;
+    let mut answer = None;
+    window.update(|wb, _, _| {
+        let held = wb.moving.as_ref().filter(|held| held.shown);
+        answer = held.map(|held| held.sheet.candidates[0].readiness.clone());
+    })?;
+    match (carried_over, answer) {
+        (false, Some(soyeht_client::r#move::Readiness::Failed)) => Ok(()),
+        found => Err(format!("the sheet did not wait for its machine: {found:?}")),
+    }
+}
+
+/// With another machine in view its panes are what moves: the row works, the sheet offers this
+/// computer, and "Bring it back" asks the computer the record names.
+fn a_move_starts_from_the_machine_in_view() -> Result<(), String> {
+    use crate::workbench::machines::testing;
+    let mut window = scenes::moves_window((1280.0, 800.0))?;
+    window.settled()?;
+    let mut found = Vec::new();
+    window.update(|wb, _, cx| {
+        to_the_other(wb, cx);
+        let mut snapshot = testing::snapshot("agent");
+        testing::tell(wb, vec![Event::Connected(snapshot.clone())], cx);
+        found.push(format!("{:?}", move_ui::entry(wb, &snapshot.panes[0])));
+        move_ui::open(wb, "t", cx);
+        let names = wb.moving.take().map(|held| held.sheet.candidates);
+        found.extend(names.into_iter().flatten().map(|computer| computer.name));
+        snapshot.panes[0].r#move =
+            serde_json::from_value(json!({"moveId": "m", "state": "committed",
+            "peer": {"engineId": "e-this", "name": "This computer"}}))
+            .ok();
+        testing::tell(wb, vec![Event::Connected(snapshot)], cx);
+        move_ui::bring_back(wb, "t", cx);
+        // The banner of the other end does not call it unfinished either.
+        to_the_other(wb, cx);
+        found.extend(move_ui::driven(wb).into_iter().map(str::to_owned));
+    })?;
+    window.settled()?;
+    if found == ["Enabled", "This computer", "m"] {
+        Ok(())
+    } else {
+        Err(format!("the machine in view is not the source: {found:?}"))
+    }
+}
+
 /// Every view at every size. One test and not one per size: the platform of a headless window is
 /// one per process, and tests that run side by side abort it.
 #[test]
@@ -210,6 +285,8 @@ fn no_view_collides_at_any_size() {
     let mut report = Vec::new();
     report.extend(the_move_sheet_opens_asks_and_closes().err());
     report.extend(bring_it_back_opens_on_the_record_and_closes_where_the_record_finds_it().err());
+    report.extend(an_open_move_waits_for_its_machine_to_be_back_in_view().err());
+    report.extend(a_move_starts_from_the_machine_in_view().err());
     for size in SIZES {
         report.extend(
             audit(size)

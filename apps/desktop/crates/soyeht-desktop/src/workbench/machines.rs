@@ -22,6 +22,7 @@ use soyeht_client::{
     attention::Cursor,
     file_links::Dialect,
     machines::{self, Clock, MachineId, Presence, Set, Target},
+    r#move::Held,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -47,6 +48,10 @@ pub(crate) struct Parked {
     focus_request: Option<String>,
     trust_sheet_holds_keys: bool,
     pairing_ui: PairingUi,
+    /// The move open on one of its panes, which goes on while another machine is in view, and
+    /// what hears it.
+    moving: Option<Held>,
+    move_updates: Option<Task<()>>,
     seen: Cursor,
 }
 
@@ -70,6 +75,8 @@ impl Parked {
             focus_request: None,
             trust_sheet_holds_keys: false,
             pairing_ui: PairingUi::default(),
+            moving: None,
+            move_updates: None,
             seen: Cursor::default(),
         }
     }
@@ -96,6 +103,8 @@ impl Parked {
             &mut window.trust_sheet_holds_keys,
         );
         swap(&mut self.pairing_ui, &mut window.pairing_ui);
+        swap(&mut self.moving, &mut window.moving);
+        swap(&mut self.move_updates, &mut window.move_updates);
         window.alerts.exchange_seen(&mut self.seen);
         // What is open about a machine's ids (a harness whose status is explained, a skill being
         // made, an avatar sheet, text being composed, a field waiting for the keyboard) is of the
@@ -221,6 +230,13 @@ impl Roster {
         self.parked.get(id).map(|parked| &parked.state)
     }
 
+    /// The open moves of the machines that are not in view.
+    pub(crate) fn parked_moves(&self) -> impl Iterator<Item = &Held> {
+        self.parked
+            .values()
+            .filter_map(|parked| parked.moving.as_ref())
+    }
+
     /// Whether there is any machine but this computer.
     pub(crate) fn has_remote(&self) -> bool {
         self.set.machines().len() > 1
@@ -242,6 +258,25 @@ pub(super) fn listen(window: &mut Workbench, cx: &mut Context<Workbench>) {
     }
 }
 
+/// The open move of the machine `id` and what hears it, whether that machine is in view or not.
+pub(crate) fn moving_of<'a>(
+    window: &'a mut Workbench,
+    id: &MachineId,
+) -> Option<(&'a mut Option<Held>, &'a mut Option<Task<()>>)> {
+    if id == &window.machines.current {
+        return Some((&mut window.moving, &mut window.move_updates));
+    }
+    let parked = window.machines.parked.get_mut(id)?;
+    Some((&mut parked.moving, &mut parked.move_updates))
+}
+
+/// Gives a move the machines as they are now, the one in view being where it starts. What changes
+/// them calls this: an engine that answers (its id, its name), and another machine in view. That
+/// one dropped changes nothing, since its handle says so itself.
+fn hand_to_moves(window: &mut Workbench) {
+    window.computers = window.machines.set.computers(&window.machines.current);
+}
+
 /// What the machine `id` told the window.
 fn apply_from(
     window: &mut Workbench,
@@ -255,6 +290,12 @@ fn apply_from(
     };
     for event in &events {
         presence.apply(event);
+    }
+    if events
+        .iter()
+        .any(|event| matches!(event, Event::Connected(_)))
+    {
+        hand_to_moves(window);
     }
     if id == &window.machines.current {
         window.apply(events, cx);
@@ -288,6 +329,7 @@ pub(crate) fn switch(window: &mut Workbench, id: &MachineId, cx: &mut Context<Wo
     incoming.exchange(window);
     let left = std::mem::replace(&mut window.machines.current, id.clone());
     window.machines.parked.insert(left, incoming);
+    hand_to_moves(window);
     window.menus.close();
     window.sync_web();
     window.forget_closed_panes();
@@ -337,6 +379,7 @@ pub(crate) fn confirm(window: &mut Workbench, id: &MachineId, cx: &mut Context<W
         } else if id == &window.machines.current {
             Parked::new().exchange(window);
         }
+        hand_to_moves(window);
     }
     cx.notify();
 }

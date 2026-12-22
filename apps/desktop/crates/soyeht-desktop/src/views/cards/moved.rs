@@ -6,7 +6,7 @@ use super::{Role, button, caption, card, heading};
 use crate::{
     move_ui,
     theme::{Palette, pane_interior},
-    views::{hint::hint, prelude::*, ui::not_available},
+    views::{hint::hint, prelude::*},
 };
 use soyeht_protocol::{
     Pane,
@@ -23,10 +23,11 @@ pub(super) fn move_cards(
 ) -> Option<AnyElement> {
     if let Some(record) = wb.state.move_record(&pane.pane_id) {
         let machine = record.peer.name.clone();
-        // "Bring it back" asks the computer the session went to, so it is live while the window
-        // reaches that computer. The window does not go from a move to a pane of the machine it
-        // went to yet, so "Open there" is not.
+        // "Bring it back" asks the computer the session went to, so it is live while that computer
+        // is a machine of the window. The window does not go from the record to the pane there
+        // yet, so "Open there" is not.
         let reaches = wb.computers.reaches(&record).is_some();
+        let elsewhere = opens_there(&machine, reaches);
         let pane_id = pane.pane_id.clone();
         let bring_back = button(
             id("move-bring-back", &pane.pane_id),
@@ -41,7 +42,7 @@ pub(super) fn move_cards(
         } else {
             bring_back
                 .opacity(pane_interior::DISABLED_OPACITY)
-                .tooltip(hint(not_available(&machine), palette))
+                .tooltip(hint(elsewhere.clone(), palette))
         };
         let open_there = button(
             id("move-open-there", &pane.pane_id),
@@ -50,7 +51,7 @@ pub(super) fn move_cards(
             palette,
         )
         .opacity(pane_interior::DISABLED_OPACITY)
-        .tooltip(hint(not_available(&machine), palette));
+        .tooltip(hint(elsewhere, palette));
         return Some(
             card(pane_interior::COMPACT_SPACING, palette)
                 .child(heading(Icon::ArrowRightCircle, palette.ink, record.text))
@@ -78,6 +79,16 @@ pub(super) fn move_cards(
     )
 }
 
+/// Where the session of a record is, when a button of the record does not take the person there:
+/// `machine` is in the window's list of machines, or it is not.
+fn opens_there(machine: &str, in_window: bool) -> String {
+    if in_window {
+        format!("The session is on {machine}. Open it from the list of machines.")
+    } else {
+        format!("{machine} is not one of the machines of this window.")
+    }
+}
+
 /// What the sentences of an arrival call the computer it is on: the machine in view, whose pane
 /// this is, and not always the computer the window runs on (contract 22).
 fn arrived_on(wb: &Workbench) -> String {
@@ -85,17 +96,23 @@ fn arrived_on(wb: &Workbench) -> String {
         return wb.machines.in_view_name();
     }
     wb.computers
-        .this
+        .source
         .as_ref()
-        .map_or("this computer", |this| this.peer.name.as_str())
+        .map_or("this computer", |source| source.peer.name.as_str())
         .to_owned()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::arrived_on;
+    use super::{arrived_on, opens_there};
     use crate::workbench::machines::testing;
     use gpui::TestAppContext;
+
+    #[test]
+    fn a_dimmed_button_of_a_record_says_where_the_session_is_opened_from() {
+        assert!(opens_there("box", true).contains("list of machines"));
+        assert!(opens_there("box", false).contains("not one of the machines"));
+    }
 
     #[gpui::test]
     fn an_arrival_on_another_machine_names_that_machine_and_not_this_computer(

@@ -8,6 +8,7 @@ use serde_json::json;
 use soyeht_client::{
     Command, Event,
     machines::{Held, MachineId},
+    r#move::Computers,
 };
 use soyeht_protocol::{frame::read_json, method};
 use std::time::Duration;
@@ -108,6 +109,11 @@ fn a_second_route_to_one_engine_is_refused_whichever_connects_first() {
 
     // The local engine answering with the same id displaces the one that was connected.
     let _local = local_answers_as_shared(&session);
+    let computers = session.set.computers(&MachineId::local());
+    assert!(
+        computers.source.is_some() && computers.others.is_empty(),
+        "a session does not move to the engine it is on"
+    );
     assert!(
         read_json::<serde_json::Value>(&mut one.0)
             .unwrap()
@@ -202,5 +208,55 @@ fn a_wake_reaches_every_engine_and_a_removed_machine_is_gone() {
     session.set.remove(&id);
     assert!(session.set.machine(&id).is_none() && session.set.saved().is_empty());
     drop(remote);
+    session.finish();
+}
+
+/// Each computer a move is given: its name, its engine and whether it offers `session-move`.
+fn told(computers: &Computers) -> Vec<(String, String, Option<bool>)> {
+    let all = computers.source.iter().chain(&computers.others);
+    all.map(|computer| {
+        let offered = computer.machine.capabilities();
+        let moves = offered.map(|offered| offered.contains(&json!("session-move")));
+        let peer = computer.peer.clone();
+        (peer.name, peer.engine_id, moves)
+    })
+    .collect()
+}
+
+#[test]
+fn a_move_starts_from_the_machine_in_view_and_is_given_the_others_the_window_has_met() {
+    let mut session = session("moves", &["gpu-box", "nas"]);
+    let (local, id) = (MachineId::local(), session.add("gpu-box"));
+    session.add("nas");
+    let events = session.events(&id);
+    assert!(told(&session.set.computers(&local)).is_empty());
+    let moves = [("capabilities", json!(["session-move"]))];
+    let mut here = FakeEngine::accept_as(&session.listener, "local-1");
+    here.handshake_on(Some("linux"), &[], &moves);
+    wait_for(&session.events(&local), |e| {
+        matches!(e, Event::Connected(_))
+    });
+    let mut there = FakeEngine::greeting(session.pipes[0].open(), "box-1");
+    there.handshake_offering(&[], &moves);
+    wait_for(&events, |e| matches!(e, Event::Connected(_)));
+    // This computer goes by the name its engine gives, another by the name it is saved with, and
+    // `nas`, which never answered, has no engine to name.
+    let mine = ("box".to_owned(), "local-1".to_owned(), Some(true));
+    let other = ("gpu-box".to_owned(), "box-1".to_owned(), Some(true));
+    let given = told(&session.set.computers(&local));
+    assert_eq!(given, [mine.clone(), other.clone()]);
+    let given = told(&session.set.computers(&id));
+    assert_eq!(given, [other.clone(), mine.clone()]);
+
+    // A machine that dropped is still there for the move that is open on it.
+    drop(there);
+    wait_for(&events, |e| matches!(e, Event::Disconnected(_)));
+    let given = told(&session.set.computers(&local));
+    assert_eq!(given, [mine.clone(), other]);
+
+    // What the old engine offered is not the word of the one the person accepts in its place.
+    session.set.confirm(&id, "box-2");
+    let given = told(&session.set.computers(&local));
+    assert_eq!(given, [mine, ("gpu-box".into(), "box-2".into(), None)]);
     session.finish();
 }

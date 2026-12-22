@@ -85,8 +85,8 @@ pub(super) fn unfinished_banner(
         .unfinished_moves(&move_ui::driven(wb))
         .into_iter()
         .next()?;
-    // The carrier of this window starts from this computer's end of a move; the other end's
-    // banner only says which computer to open, and where the other end is not in the window
+    // The carrier starts from the source's end of a move, which is the machine in view; the other
+    // end's banner only says which computer to open, and where the other end is not in the window
     // there is nothing to press (the one rule that opens the sheet too).
     let reachable = wb.computers.holds_other_end(&open).is_some();
     let buttons = reachable.then(|| {
