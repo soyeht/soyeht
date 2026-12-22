@@ -1,7 +1,12 @@
 //! What the stage says when the engine has no workspace yet: a workspace is a folder, and the
 //! way to start is to ask an agent to make something in a folder or to open one.
 
-use super::{cards::Role, prelude::*, sheet::role_button, ui::question};
+use super::{
+    cards::Role,
+    prelude::*,
+    sheet::role_button,
+    ui::{folder_refusal_line, question},
+};
 use crate::{
     shortcuts,
     theme::{Palette, desktop, layout, space, type_scale},
@@ -19,16 +24,20 @@ impl Workbench {
             ),
             cx.listener(|this, _: &ClickEvent, _, cx| this.open_start(cx)),
         );
-        let button = action(
-            palette,
-            (
-                "welcome-open-folder",
-                Icon::Folder,
-                "Open a folder",
-                Role::Secondary,
-            ),
-            cx.listener(|this, _: &ClickEvent, _, cx| this.choose_folder(cx)),
-        );
+        let button = match self.folder_refusal() {
+            Some(words) => folder_refusal_line(palette, words).into_any_element(),
+            None => action(
+                palette,
+                (
+                    "welcome-open-folder",
+                    Icon::Folder,
+                    "Open a folder",
+                    Role::Secondary,
+                ),
+                cx.listener(|this, _: &ClickEvent, _, cx| this.choose_folder(cx)),
+            )
+            .into_any_element(),
+        };
         question(
             palette,
             "What do you want to make?",

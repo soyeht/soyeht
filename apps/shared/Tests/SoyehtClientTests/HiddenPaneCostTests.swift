@@ -155,9 +155,7 @@ private func stateChanged(_ paneId: String, _ state: PaneState) throws -> JsonVa
   #expect(client.agentPanes[id]?.messages.contains { $0.localId == reply.localId } == false)
 
   showPane(client, id)
-  for _ in 0..<200 where client.agentPanes[id]?.messages.last?.text != reply.text {
-    await Task.yield()
-  }
+  await settle { client.agentPanes[id]?.messages.last?.text == reply.text }
   #expect(reads == 1)
   #expect(client.agentPanes[id]?.messages.last?.text == reply.text)
 

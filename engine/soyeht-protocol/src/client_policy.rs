@@ -217,9 +217,14 @@ pub const MACHINE_NO_TAILNET: &str = "Tailscale is not connected on this compute
 pub const MACHINE_SIGNED_APP_ONLY: &str = "On a Mac this is done in its own Soyeht app. Do it there, or pair this computer with that Mac.";
 pub const MACHINE_NO_WEB_PANE: &str =
     "A web pane opens on the machine itself. This window cannot show one from another machine yet.";
+pub const MACHINE_FOLDER_NOT_CHOOSABLE: &str =
+    "A folder of another machine cannot be chosen here yet.";
 pub const MACHINE_LOCAL_ADDRESS: &str = "This address is on that machine, not on this computer.";
+pub const MACHINE_LINK_NOT_OPENED: &str = "This link was not opened. From another machine, only a web or mail address that can be checked opens here.";
 pub const MACHINE_REMOVE_STILL_LISTED: &str =
     "This computer stays in that machine's list of devices until it is revoked there.";
+pub const MACHINE_NOT_SAVED: &str =
+    "This computer could not save the machine, so it was not added.";
 pub const MACHINE_REMOVE_WAITS_A_DAY: &str =
     "After you remove it, this computer cannot pair with that machine again for 24 hours.";
 pub const DEVICE_KIND_PHONE: &str = "phone";
