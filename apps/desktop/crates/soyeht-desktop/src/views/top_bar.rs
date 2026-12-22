@@ -8,8 +8,9 @@ use super::{
     menus, terminal_harness,
     top_bar_popup::{inbox_button, popup_button, with_body},
     ui::{
-        ChromeBold, HoverFill, OwnPress, Typeface, chrome_text, edge_fades, hidden_ends, hint,
-        icon, id, row, spacer, text_width, top_bar_button, waiting_badge, working_dot,
+        ChromeBold, HoverFill, OwnPress, Typeface, chrome_text, edge_fades, folder_row,
+        hidden_ends, hint, icon, id, row, spacer, text_width, top_bar_button, waiting_badge,
+        working_dot,
     },
     window_controls,
 };
@@ -534,11 +535,10 @@ impl Workbench {
         if !open {
             return Vec::new();
         }
-        let folder = menus::on_pick(
-            menus::item(palette, "folder", "Folder\u{2026}"),
-            cx,
-            Workbench::choose_folder,
-        );
+        let folder = folder_row(palette, self.folder_refusal(), || {
+            let row = menus::item(palette, "folder", "Folder\u{2026}");
+            menus::on_pick(row, cx, Workbench::choose_folder).into_any_element()
+        });
         let start = menus::on_pick(
             menus::item(palette, "start-agent", "Start with an agent\u{2026}"),
             cx,
