@@ -1,7 +1,9 @@
+use soyeht_platform::process::windows as winproc;
+use soyeht_protocol::limits;
 use std::{
     fs::File,
     io::{self, Read},
-    os::windows::io::AsRawHandle,
+    os::windows::io::{AsRawHandle, OwnedHandle},
     ptr,
     sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError, sync_channel},
     thread::{self, JoinHandle},
@@ -15,6 +17,15 @@ use windows_sys::Win32::System::{
 /// How many chunks the reader may have ready before it waits for the supervisor.
 const READY_CHUNKS: usize = 16;
 const CHUNK_BYTES: usize = 16384;
+
+/// The pipe a child reads its input from: `(read end, write end)`. A write that does not wait is
+/// taken whole or not at all, so the pipe holds the largest input the supervisor accepts, and an
+/// idle child takes any input in one write. With the system's 4 KiB buffer it took nothing of a
+/// paste larger than that.
+pub(crate) fn input_pipe() -> io::Result<(OwnedHandle, OwnedHandle)> {
+    let bytes = u32::try_from(limits::TERMINAL_PAYLOAD_BYTES).map_err(io::Error::other)?;
+    winproc::pipe_holding(bytes)
+}
 
 pub(super) fn input_without_waiting(file: &File) -> io::Result<()> {
     let mode = PIPE_NOWAIT;

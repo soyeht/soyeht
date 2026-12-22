@@ -11,6 +11,7 @@ use crate::{
     offload::Background,
 };
 use serde_json::json;
+use soyeht_platform::testing::load_scaled;
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -52,7 +53,7 @@ impl Gate {
         // A test that fails must not leave the worker waiting for good.
         let _ = self
             .changed
-            .wait_timeout_while(open, Duration::from_secs(5), |open| !*open)
+            .wait_timeout_while(open, load_scaled(Duration::from_secs(5)), |open| !*open)
             .unwrap();
     }
 
@@ -67,7 +68,7 @@ impl Gate {
     }
 
     fn wait_for_visitors(&self, count: usize) {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + load_scaled(Duration::from_secs(5));
         while self.entered.load(Ordering::SeqCst) < count {
             assert!(
                 Instant::now() < deadline,
@@ -403,7 +404,7 @@ async fn a_save_waiting_for_the_disk_holds_neither_the_tick_nor_a_second_write()
     );
 
     rig.writes.release();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + load_scaled(Duration::from_secs(10));
     while rig.file().draft_text.is_some() {
         assert!(
             Instant::now() < deadline,
@@ -438,7 +439,7 @@ async fn a_disk_check_waiting_for_the_disk_does_not_hold_the_tick() {
     );
 
     rig.reads.release();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + load_scaled(Duration::from_secs(10));
     while rig.file().disk_text != "external\n" {
         assert!(
             Instant::now() < deadline,
@@ -468,7 +469,7 @@ impl Rig {
 
     /// Applies finished jobs until `done`.
     fn until(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + load_scaled(Duration::from_secs(10));
         while !done(self) {
             assert!(Instant::now() < deadline, "{what}");
             self.fixture.core.apply_background();

@@ -45,6 +45,7 @@ pub(super) fn inbox_button(
     with_body(
         palette,
         popover,
+        Anchor::TopRight,
         (
             layout::TOP_BAR_CONTROL_HEIGHT,
             desktop::SWITCH_POPOVER_MAXIMUM_HEIGHT,
@@ -54,10 +55,12 @@ pub(super) fn inbox_button(
     )
 }
 
-/// `button` with the popup of `body` beside it while there is one.
+/// `button` with the popup of `body` beside it while there is one: its `anchor` corner is under
+/// the button, which is `width` wide.
 pub(super) fn with_body(
     palette: &'static Palette,
     body: Option<Div>,
+    anchor: Anchor,
     (width, max_height): (f32, f32),
     cx: &mut Context<Workbench>,
     button: impl IntoElement,
@@ -69,7 +72,7 @@ pub(super) fn with_body(
         .children(body.map(|body| {
             menus::popup_up_to(
                 palette,
-                Anchor::TopRight,
+                anchor,
                 (width, layout::TOP_BAR_CONTROL_HEIGHT + space::X6),
                 max_height,
                 body,

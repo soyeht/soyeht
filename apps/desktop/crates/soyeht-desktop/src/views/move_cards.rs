@@ -82,7 +82,7 @@ pub(super) fn unfinished_banner(
 ) -> Option<AnyElement> {
     let open = wb
         .state
-        .unfinished_moves(wb.computers.this_name(), &move_ui::driven(wb))
+        .unfinished_moves(&move_ui::driven(wb))
         .into_iter()
         .next()?;
     // The carrier of this window starts from this computer's end of a move; the other end's

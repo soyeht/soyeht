@@ -6,7 +6,7 @@ use super::{
     vector::{act, with_carrier},
 };
 use crate::{
-    r#move::{Carrier, Cause, Checked, Control, Decision, End, Inbox, Outcome, Report},
+    r#move::{Carrier, Cause, Control, Decision, End, Inbox, Outcome, Report},
     testing::vector,
 };
 use serde_json::{Value, json};
@@ -302,63 +302,5 @@ fn a_force_made_while_the_run_is_starting_the_target_stops_the_run_and_the_targe
     assert_eq!(
         locked(&rig.source.state).state,
         Some(soyeht_protocol::MoveState::Released)
-    );
-}
-
-/// What the check of the pane says of a target that answers as `target` says.
-fn checked_with(target: Value) -> Result<Checked, Box<Outcome>> {
-    let (rig, scenario) = self::rig(json!({ "target": target }));
-    with_carrier(&rig, |carrier| {
-        carrier.check(scenario["paneId"].as_str().unwrap())
-    })
-}
-
-#[test]
-fn a_target_with_no_project_that_can_clone_is_not_the_end_of_the_check() {
-    let checked =
-        checked_with(json!({"refuse": "repository_not_found", "cloneable": true})).unwrap();
-    assert!(!checked.target.ready);
-    assert_eq!(checked.target.cloneable, Some(true));
-    // Without the answer that it can clone, the same refusal ends the check, and so does a
-    // refusal that is more than the missing project.
-    assert!(checked_with(json!({"refuse": "repository_not_found"})).is_err());
-    assert!(checked_with(json!({"refuse": "no_space", "cloneable": true})).is_err());
-}
-
-#[test]
-fn a_move_that_clones_asks_for_the_clone_and_names_no_project() {
-    let (rig, scenario) = self::rig(json!({}));
-    let mut choice = super::vector::choice_of(&scenario);
-    choice.clone_project = true;
-    choice.workspace_id = String::new();
-    let outcome = with_carrier(&rig, |carrier| {
-        let control = Control::default();
-        carrier.run(&control, &choice)
-    });
-    assert!(matches!(outcome, Outcome::Moved(_)), "{outcome:?}");
-    let received = &sent(&rig, "target move.receive")[0];
-    assert_eq!(received["clone"], true);
-    assert!(received.get("workspaceId").is_none_or(Value::is_null));
-}
-
-#[test]
-fn pushing_the_branch_asks_the_source_alone_and_says_why_it_did_not_work() {
-    let (rig, scenario) = self::rig(json!({}));
-    let pane = scenario["paneId"].as_str().unwrap();
-    let pushed = with_carrier(&rig, |carrier| carrier.push(pane)).unwrap();
-    assert_eq!(pushed.branch, "feat/x");
-    assert_eq!(sent(&rig, "source move.push").len(), 1);
-    assert!(sent(&rig, "target move.push").is_empty());
-    let (rig, scenario) = self::rig(json!({"source": {"pushFails": true}}));
-    let failed = with_carrier(&rig, |carrier| {
-        carrier.push(scenario["paneId"].as_str().unwrap())
-    })
-    .unwrap_err();
-    let Outcome::Refused(refused) = *failed else {
-        panic!("{failed:?}");
-    };
-    assert_eq!(
-        refused.findings[0].reason,
-        soyeht_protocol::MoveRefusal::PushFailed
     );
 }

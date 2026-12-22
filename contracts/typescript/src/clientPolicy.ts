@@ -15,7 +15,8 @@ export const clientPolicy = {
     "serviceCommandMs": 60000,
     "bridgeStartMs": 20000,
     "bridgeGreetingMs": 45000,
-    "machineProbeMs": 3000
+    "machineProbeMs": 3000,
+    "renderedViewKeepAliveMs": 10000
   },
   "webRead": {
     "settlePollMs": 80,
@@ -24,6 +25,9 @@ export const clientPolicy = {
   "terminal": {
     "inputChunkBytes": 16384,
     "inputQueueBytes": 1048576,
+    "inputRetryDelayMs": 50,
+    "inputRetryCeilingMs": 400,
+    "inputStallMs": 3000,
     "scrollbackLines": 10000,
     "outputFlushMs": 16,
     "outputFloodMs": 50,
@@ -210,6 +214,7 @@ export const clientPolicy = {
     "commitWaitMs": 30000
   },
   "texts": {
+    "terminalNotTakingInput": "The terminal is not taking input. What was typed or pasted after that point was not sent.",
     "harnessSwitchTitle": "Switch agent",
     "harnessSwitchHandover": "This starts a new agent session. Recent messages and pending prompts are handed over as historical data.",
     "harnessesLoading": "Loading agents\u2026",
@@ -338,8 +343,11 @@ export const clientPolicy = {
     "machineNoTailnet": "Tailscale is not connected on this computer.",
     "machineSignedAppOnly": "On a Mac this is done in its own Soyeht app. Do it there, or pair this computer with that Mac.",
     "machineNoWebPane": "A web pane opens on the machine itself. This window cannot show one from another machine yet.",
+    "machineFolderNotChoosable": "A folder of another machine cannot be chosen here yet.",
     "machineLocalAddress": "This address is on that machine, not on this computer.",
+    "machineLinkNotOpened": "This link was not opened. From another machine, only a web or mail address that can be checked opens here.",
     "machineRemoveStillListed": "This computer stays in that machine's list of devices until it is revoked there.",
+    "machineNotSaved": "This computer could not save the machine, so it was not added.",
     "machineRemoveWaitsADay": "After you remove it, this computer cannot pair with that machine again for 24 hours.",
     "deviceKindPhone": "phone",
     "deviceKindTablet": "tablet",
@@ -382,10 +390,6 @@ export const clientPolicy = {
     "moveForced": "The session was released here. If {machine} had started it, it is still running there.",
     "moveDifferentOrigin": "{machine} has a project with a different origin: {origin}. If it is the same project, choose it.",
     "moveSameProject": "This is the same project",
-    "moveCloneIt": "Clone it there",
-    "movePushIt": "Push the branch",
-    "movePushing": "Pushing the branch to its origin",
-    "movePushBusy": "The branch is still being pushed. Try again in a moment.",
     "moveFacts": "{changed} changed files, {new} new files, {size}",
     "moveMemoryNative": "The conversation continues with its own memory",
     "moveMemoryPackage": "The last {count} messages are handed over",
@@ -403,6 +407,10 @@ export const clientPolicy = {
     "moveWaitingSource": "Waiting for this computer to finish the move.",
     "moveWaitingTarget": "Waiting for {machine} to finish.",
     "moveUnreachable": "{machine} is not answering. Soyeht keeps trying.",
+    "moveCloneIt": "Clone it there",
+    "movePushIt": "Push the branch",
+    "movePushing": "Pushing the branch to its origin",
+    "movePushBusy": "The branch is still being pushed. Try again in a moment.",
     "moveRefusalEngineTooOld": "{machine} runs a version of Soyeht that can't receive a session. Update it there.",
     "moveRefusalRepositoryNotFound": "{machine} doesn't have this project open. Open it there first, then move.",
     "moveRefusalNoOrigin": "This project has no origin remote, so Soyeht can't tell whether {machine} has the same one.",
