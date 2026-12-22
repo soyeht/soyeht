@@ -1,4 +1,9 @@
 {
+  "apps/desktop/crates/soyeht-client/src/move/sheet.rs::choose_project": "The window's views of the move (contract 26, slice M8b) read it; they land in the next part, and the client's own tests call it until then.",
+  "apps/desktop/crates/soyeht-client/src/state/moves.rs::move_arrival": "The window's views of the move (contract 26, slice M8b) read it; they land in the next part, and the client's own tests call it until then.",
+  "apps/desktop/crates/soyeht-client/src/state/moves.rs::move_chip": "The window's views of the move (contract 26, slice M8b) read it; they land in the next part, and the client's own tests call it until then.",
+  "apps/desktop/crates/soyeht-client/src/state/moves.rs::move_record": "The window's views of the move (contract 26, slice M8b) read it; they land in the next part, and the client's own tests call it until then.",
+  "apps/desktop/crates/soyeht-client/src/state/moves.rs::unfinished_moves": "The window's views of the move (contract 26, slice M8b) read it; they land in the next part, and the client's own tests call it until then.",
   "apps/desktop/crates/ztracing/src/lib.rs::instrument": "A procedural macro: the compiler calls it for the #[instrument] attributes of GPUI's sum_tree, which no Soyeht code references (ADR 0149).",
   "engine/soyeht-avatar/src/clip.rs::with_words": "The crate's public surface for the renderers (slices 4 and 5) and the voice loop (slice 7) of ADR 0166; no consumer has landed yet, and the crate's own tests call it.",
   "engine/soyeht-avatar/src/envelope.rs::from_pcm": "The crate's public surface for the renderers (slices 4 and 5) and the voice loop (slice 7) of ADR 0166; no consumer has landed yet, and the crate's own tests call it.",
@@ -9,5 +14,7 @@
   "engine/soyeht-store/src/editor.rs::active_file_replacements": "Read-back of persisted replacements, used by the store and engine integration tests to check durability; no production reader.",
   "engine/soyeht-store/src/usage.rs::usage_reading": "Read-back of one persisted usage reading, used by the store and engine tests; production reads them all through usage_readings.",
   "engine/soyeht-store/src/web.rs::web_session_grants": "Read-back of persisted session grants, used by the store tests to check durability; no production reader.",
-  "engine/soyeht-store/src/writing.rs::writing_sidecar_versions": "Read-back of persisted sidecar versions, used by the store tests to check retention; no production reader."
+  "engine/soyeht-store/src/writing.rs::writing_sidecar_versions": "Read-back of persisted sidecar versions, used by the store tests to check retention; no production reader.",
+  "apps/desktop/crates/soyeht-client/src/machines/set.rs::removal_warning": "The window's Remove machine action (contract 22, slice F4) asks it before it removes a paired machine and says the words; the set is built before the window that calls it, and the tests of the set call it.",
+  "apps/desktop/crates/soyeht-client/src/machines/set.rs::keep_paired": "The window's pairing sheet (contract 22, slice F4) keeps the machine a pairing made with it, and it is the only caller that revokes the device again when the file cannot be written; the set is built before the window, and the tests of the set call it."
 }

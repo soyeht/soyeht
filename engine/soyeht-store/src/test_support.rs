@@ -174,6 +174,27 @@ impl DatabaseProbe {
         Ok(generation)
     }
 
+    /// Gives the terminal harness session of `pane_id` the session id Soyeht chose for the harness
+    /// (`--session-id`), by which the harness names its record.
+    pub fn set_terminal_harness_record_session(
+        &self,
+        pane_id: &str,
+        session_id: &str,
+    ) -> Result<()> {
+        let raw: String = self.connection.query_row(
+            "SELECT payload FROM pane_launches WHERE pane_id=?1",
+            [pane_id],
+            |row| row.get(0),
+        )?;
+        let mut launch: Value = serde_json::from_str(&raw)?;
+        launch["sessionId"] = Value::from(session_id);
+        self.connection.execute(
+            "UPDATE pane_launches SET payload=?1 WHERE pane_id=?2",
+            params![launch.to_string(), pane_id],
+        )?;
+        Ok(())
+    }
+
     pub fn agent_outbox_empty(&self, pane_id: &str) -> Result<bool> {
         let count: i64 = self.connection.query_row(
             "SELECT COUNT(*) FROM agent_outbox WHERE pane_id=?1",

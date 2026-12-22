@@ -22,6 +22,8 @@ pub enum Event {
     /// A connection was closed, with nothing said to the engine, because of which engine answered
     /// (contract 22, section 3). It comes before the `Disconnected` of the same end.
     Held(crate::machines::Held),
+    /// What a remote engine calls its machine (`welcome.machine`), sent after `Connected`.
+    Machine(soyeht_protocol::EngineMachine),
     /// No engine answered and the window is starting one (`autostart`).
     Starting,
     /// A notification the engine pushed after the snapshot.
@@ -80,6 +82,9 @@ pub enum Event {
     Avatars(AvatarListResult),
     /// What became of the package of an avatar a window has to have.
     AvatarPackage(PackageReport),
+    /// A removal or a prune of packages was not carried out: another engine of the client keeps
+    /// the folder (contract 22, section 7).
+    AvatarPackagesKeptElsewhere,
     /// The agent harnesses the engine can start.
     Harnesses(Vec<HarnessInfo>),
     /// The models and options a harness offers.
@@ -102,7 +107,12 @@ pub enum Event {
     /// What the engine says this machine has of what the app needs.
     Readiness(EngineReadinessResult),
     /// Whether the engine has its link to the supervisor of the terminals.
-    Supervisor { connected: bool },
+    Supervisor {
+        connected: bool,
+        /// Whether the engine and what it holds go on when the account's last session ends
+        /// (`engine.status`); none while the engine has not found out.
+        keeps_running_after_logout: Option<bool>,
+    },
     /// The settings Preferences shows.
     Preferences(Preferences),
     /// The engine's answer to a request to trust, or restrict, the folder of a workspace.

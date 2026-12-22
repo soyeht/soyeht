@@ -279,12 +279,9 @@
 
   @MainActor func phoneWait(
     _ message: String = "condition did not become true", details: @autoclosure () -> String = "",
-    _ condition: () -> Bool
+    _ condition: @MainActor () -> Bool
   ) async throws {
-    for _ in 0..<300 {
-      if condition() { return }
-      try await Task.sleep(for: .milliseconds(100))
-    }
+    if await settle(until: condition) { return }
     let detail = details()
     throw ClientFailure.remote("test_timeout", detail.isEmpty ? message : "\(message): \(detail)")
   }

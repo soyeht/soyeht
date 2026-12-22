@@ -16,6 +16,7 @@ pub enum Error {
     TaskHasOwner(String),
     TransitionRefused(String),
     StaleAttempt(String),
+    StaleReference(String),
     StaleVersion(String),
     DependencyCycle(String),
     DependencyOpen(String),
@@ -102,6 +103,7 @@ constructor!(pane_busy, PaneBusy);
 constructor!(task_has_owner, TaskHasOwner);
 constructor!(transition_refused, TransitionRefused);
 constructor!(stale_attempt, StaleAttempt);
+constructor!(stale_reference, StaleReference);
 constructor!(stale_version, StaleVersion);
 constructor!(dependency_cycle, DependencyCycle);
 constructor!(dependency_open, DependencyOpen);
@@ -280,6 +282,7 @@ pub fn kind(error: &Error) -> ErrorKind {
         Error::TaskHasOwner(_) => ErrorKind::TaskHasOwner,
         Error::TransitionRefused(_) => ErrorKind::TransitionRefused,
         Error::StaleAttempt(_) => ErrorKind::StaleAttempt,
+        Error::StaleReference(_) => ErrorKind::StaleReference,
         Error::StaleVersion(_) => ErrorKind::StaleVersion,
         Error::DependencyCycle(_) => ErrorKind::DependencyCycle,
         Error::DependencyOpen(_) => ErrorKind::DependencyOpen,
@@ -409,6 +412,7 @@ fn message(error: &Error) -> String {
         | Error::TaskHasOwner(message)
         | Error::TransitionRefused(message)
         | Error::StaleAttempt(message)
+        | Error::StaleReference(message)
         | Error::StaleVersion(message)
         | Error::DependencyCycle(message)
         | Error::DependencyOpen(message)

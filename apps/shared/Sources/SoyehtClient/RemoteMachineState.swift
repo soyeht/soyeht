@@ -54,10 +54,4 @@ public struct RemoteMachineState: Sendable, Equatable {
     else { return error }
     return ClientFailure.remote(kind, ClientPolicy.machineSignedAppOnly, retryAfterSec: retry)
   }
-
-  /// Whether an address is the machine's own (a loopback address or `localhost`): a link to it,
-  /// in the text of a remote machine, points at that machine and not at this computer.
-  public static func isMachineLocal(_ url: URL) -> Bool {
-    MachineAddress.isOwn(url.absoluteString)
-  }
 }

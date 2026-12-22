@@ -6,7 +6,7 @@ use super::{
     vector::{act, with_carrier},
 };
 use crate::{
-    r#move::{Carrier, Cause, Control, Decision, End, Inbox, Outcome, Party, Report},
+    r#move::{Carrier, Cause, Control, Decision, End, Inbox, Outcome, Report},
     testing::vector,
 };
 use serde_json::{Value, json};
@@ -15,7 +15,11 @@ use soyeht_protocol::{
     client_policy::{MOVE_PART_RETRIES, MOVE_PARTS_IN_FLIGHT},
 };
 use std::{
-    sync::{Arc, Mutex, atomic::Ordering, mpsc},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
     time::Duration,
 };
 
@@ -98,34 +102,64 @@ fn a_step_that_is_sent_again_carries_the_same_key() {
     );
 }
 
+/// Runs `test` with a carrier between the rig's engines, and returns what it said to the person.
+fn told_by<T>(rig: &Rig, test: impl FnOnce(&Carrier<'_>) -> T) -> (T, Vec<Report>) {
+    let told: Mutex<Vec<Report>> = Mutex::new(Vec::new());
+    let outcome = {
+        let report = |_: &Control, report: Report| locked(&told).push(report);
+        let clock = Clock(Arc::clone(&rig.world));
+        test(&super::vector::carrier_of(rig, &clock, &report))
+    };
+    let said = locked(&told).clone();
+    (outcome, said)
+}
+
+#[test]
+fn the_parts_in_flight_tell_as_the_call_they_belong_to_and_are_not_heard_once_it_is_replaced() {
+    let (rig, scenario) = rig(json!({}));
+    *locked(&rig.world.read_takes) = Duration::from_millis(300);
+    let current = AtomicU64::new(1);
+    let told: Mutex<Vec<Report>> = Mutex::new(Vec::new());
+    // Every report with the number of the call that made it, whether the window hears it or not.
+    let made: Mutex<Vec<(Option<u64>, Report)>> = Mutex::new(Vec::new());
+    // What the window hears: a report of a call that is not the person's now is dropped.
+    let report = |control: &Control, report: Report| {
+        locked(&made).push((control.number(), report.clone()));
+        if control.number() == Some(current.load(Ordering::SeqCst)) {
+            locked(&told).push(report);
+        }
+    };
+    let clock = Clock(Arc::clone(&rig.world));
+    let carrier = super::vector::carrier_of(&rig, &clock, &report);
+    let choice = super::vector::choice_of(&scenario);
+    std::thread::scope(|scope| {
+        scope.spawn(|| carrier.run(&Control::numbered(1), &choice));
+        // The first call is sending, with parts in flight, when a second one takes its place.
+        while !locked(&told).contains(&Report::Phase(MovePhase::Sending)) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        current.store(2, Ordering::SeqCst);
+    });
+    let sent = locked(&told)
+        .iter()
+        .filter(|report| matches!(report, Report::Sent { .. }))
+        .count();
+    assert_eq!(sent, 0, "the bytes of a replaced call reached the window");
+    // The parts were told, and as the call that sent them: without that the check above is empty.
+    assert!(
+        locked(&made)
+            .iter()
+            .any(|(number, report)| *number == Some(1) && matches!(report, Report::Sent { .. })),
+        "no part was told as the first call"
+    );
+}
+
 #[test]
 fn the_person_is_told_each_phase_the_bytes_and_an_engine_that_does_not_answer() {
     let case = json!({"faults": [{"on": "source move.commit", "do": "disconnect", "times": 1}]});
     let (rig, scenario) = rig(case);
-    let told: Mutex<Vec<Report>> = Mutex::new(Vec::new());
-    let report = |report: Report| locked(&told).push(report);
-    let clock = Clock(Arc::clone(&rig.world));
-    let carrier = Carrier::new(
-        Party {
-            machine: &rig.source,
-            peer: MovePeer {
-                engine_id: "a".into(),
-                name: "a".into(),
-            },
-        },
-        Party {
-            machine: &rig.target,
-            peer: MovePeer {
-                engine_id: "b".into(),
-                name: "b".into(),
-            },
-        },
-        &clock,
-        &report,
-    );
     let choice = super::vector::choice_of(&scenario);
-    carrier.run(&Control::default(), &choice);
-    let told = locked(&told).clone();
+    let (_, told) = told_by(&rig, |carrier| carrier.run(&Control::default(), &choice));
     let phases: Vec<MovePhase> = told
         .iter()
         .filter_map(|report| match report {
@@ -136,7 +170,6 @@ fn the_person_is_told_each_phase_the_bytes_and_an_engine_that_does_not_answer() 
     assert_eq!(
         phases,
         [
-            MovePhase::Stopping,
             MovePhase::Packing,
             MovePhase::Sending,
             MovePhase::Unpacking,
@@ -150,6 +183,28 @@ fn the_person_is_told_each_phase_the_bytes_and_an_engine_that_does_not_answer() 
     assert_eq!(last_sent.map(|(done, total)| done >= total), Some(true));
     assert!(told.contains(&Report::Unreachable(crate::r#move::End::Source)));
     assert!(told.contains(&Report::Reached(crate::r#move::End::Source)));
+}
+
+#[test]
+fn the_person_is_told_what_a_cancel_waits_for_and_when_it_is_over() {
+    let case = json!({
+        "start": {"source": "committing", "target": "arrived"},
+        "faults": [{"on": "source move.cancel", "do": "busy", "times": 2}],
+    });
+    let (rig, scenario) = rig(case);
+    let (outcome, told) = told_by(&rig, |carrier| {
+        super::vector::act(carrier, &rig, &scenario, "cancel")
+    });
+    assert_eq!(outcome["kind"], "stopped");
+    let waits = told
+        .iter()
+        .filter(|report| **report == Report::Waiting(crate::r#move::End::Source))
+        .count();
+    assert_eq!(waits, 2, "said at each busy answer: {told:?}");
+    assert_eq!(
+        told.last(),
+        Some(&Report::Reached(crate::r#move::End::Source))
+    );
 }
 
 #[test]
@@ -212,30 +267,15 @@ fn a_force_made_while_the_run_is_starting_the_target_stops_the_run_and_the_targe
     let (go, wait) = mpsc::channel::<()>();
     let wait = Mutex::new(wait);
     // The run is held where it first finds the target silent, so the force comes while it loops.
-    let report = move |report: Report| {
+    let report = move |_: &Control, report: Report| {
         if report == Report::Unreachable(End::Target) {
             asked.send(()).unwrap();
             wait.lock().unwrap().recv().unwrap();
         }
     };
-    let clock = Clock(Arc::clone(&rig.world));
-    let peer = |name: &str| MovePeer {
-        engine_id: name.into(),
-        name: name.into(),
-    };
-    let carrier = Carrier::new(
-        Party {
-            machine: &rig.source,
-            peer: peer("a"),
-        },
-        Party {
-            machine: &rig.target,
-            peer: peer("b"),
-        },
-        &clock,
-        &report,
-    );
     let choice = super::vector::choice_of(&scenario);
+    let clock = Clock(Arc::clone(&rig.world));
+    let carrier = super::vector::carrier_of(&rig, &clock, &report);
     let (run, forced) = std::thread::scope(|scope| {
         let runner = scope.spawn(|| carrier.run(&Control::default(), &choice));
         hear.recv().unwrap();
