@@ -168,12 +168,15 @@ makes a probe inconclusive. The control run says that a step can pass on this ho
 say that a later failure is the commit's.
 
 So the last thing asked before a commit is named is whether it can have done it. `gate_plan.can_break`
-answers with the plan's own rules, read in the commit's tree: a commit whose paths do not select the
-engine (`CROSS_READS` included), and that changes no vector file an engine source reads (the `tests/`
-directories included, which the fast plan leaves to the full tier), cannot break a step of the areas
-`engine` and `timing` (the timing steps are tests of the engine crate). The run is then recorded as `host`, as when
-the control fails: no commit is blamed, no revert is planned, and a later pass runs the head again.
-The record keeps the commit under `cleared` and the loads of the host (`load`, `load_after_search`).
+answers with the plan's own rules, those of the checkout that runs the watch, applied to the workspaces
+and vector readers of the commit's tree. A commit whose paths do not select the engine (`CROSS_READS`
+included), and that changes no vector file an engine source reads (the `tests/` directories included,
+which the fast plan leaves to the full tier) and no other file an engine test reads (below), cannot
+break a step of the areas `engine` and `timing` (the timing steps are tests of the engine crate). The run
+is then recorded as `host`, as when the control fails: no commit is blamed, no revert is planned, and a
+later pass runs the head again.
+The record keeps the commit under `cleared` and the host's load after the search (`load_after_search`);
+that of a timing-sensitive step also has `load`, from before its rerun.
 
 - The answer is "it can" whenever the plan cannot tell: an unknown path, a workspace that cannot be
   read, any other area. The reads of the Swift packages, the app builds and the suites are not held to
@@ -182,5 +185,12 @@ The record keeps the commit under `cleared` and the loads of the host (`load`, `
   `Cargo.lock`, and `THIRD-PARTY-NOTICES.txt` (all three were in the commit above). The search leaves
   them out (`NOT_READ_BY_THE_ENGINE`, which a test holds to the engine's sources); the fast tier is
   as wide as it was.
+- One engine test reads sources the plan does not select the engine for: `tcp_listeners.rs` of
+  `soyeht-platform` walks `apps/desktop/crates/`, so a listener bound there passes the fast tier and
+  fails `engine:test` after the merge. Such a commit stays a possible culprit of an `engine` step
+  (`READ_BY_ENGINE_TESTS`). It is ruled out for a `timing` step, which runs one test of `soyeht-engine`:
+  the commit above changed those sources too. A test holds every path that an engine source names from
+  the root of the repository to that list or to the plan. Neither it nor the scan behind `CROSS_READS`
+  sees a path built at run time.
 - Only the commit the search ends at is asked about. A range with several candidates is reported as
   before, and reverts nothing.

@@ -579,7 +579,10 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   still end at a commit that cannot reach the failing step, because a busy host failed a probe: for
   a step of the `engine` or `timing` area, a commit whose changed paths do not select the engine by the
   rules of `gate_plan.py` (`can_break`, `CROSS_READS` and the vector readers included) is not a culprit.
-  The run is recorded as `host`, with that commit under `cleared` and the loads of the host.
+  Two lists adjust those rules for the search alone: `NOT_READ_BY_THE_ENGINE` (three files the plan selects
+  everything for, and no engine step reads) and `READ_BY_ENGINE_TESTS` (`apps/desktop/crates/`, which an
+  engine test walks: it can break the `engine` steps, never a `timing` one).
+  The run is recorded as `host`, with that commit under `cleared` and the host's load after the search.
   `main_watch.py --apply` then reverts a
   single confirmed culprit: a branch `main-watch/revert-<sha>`, a pull request "Revert <subject>" naming the failing step, the
   two commits and the log file (no text of the log, which is local and unscanned), merged with

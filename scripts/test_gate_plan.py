@@ -3,6 +3,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -535,6 +536,33 @@ def reads_leaving_the_crate():
                             yield relative.as_posix(), target.relative_to(gate_plan.ROOT).as_posix()
 
 
+# Engine sources whose `docs` literals are paths in the project a person has open, not in this repository.
+NAMES_A_PERSONS_PROJECT = (
+    "engine/soyeht-engine/src/editor/project_paths.rs",
+    "engine/soyeht-engine/src/editor/project_watch_tests.rs",
+    "engine/soyeht-engine/src/tasks/drift.rs",
+)
+
+
+def git_files(path: str = ".") -> list[str]:
+    output = subprocess.run(["git", "ls-files", "-z", "--", path], cwd=gate_plan.ROOT,
+                            capture_output=True, text=True, check=True).stdout
+    return [name for name in output.split("\0") if name]
+
+
+def engine_paths_from_the_root():
+    """(source file, repository path) for each literal of an engine source that names an existing path from
+    the root, outside `engine/`: joined to a climb made with `parent()`, it is a read that
+    `reads_leaving_the_crate` cannot see."""
+    tops = {name.split("/")[0] for name in git_files() if "/" in name} - {"engine"}
+    for source in git_files("engine"):
+        if source.endswith(".rs"):
+            for literal in re.findall(r'"([^"\n]*)"', (gate_plan.ROOT / source).read_text(errors="replace")):
+                fixed = literal.split("{")[0].rstrip("/")
+                if fixed.split("/")[0] in tops and (gate_plan.ROOT / fixed).exists():
+                    yield source, fixed
+
+
 class CrossReadTests(unittest.TestCase):
     def test_every_read_that_leaves_a_crate_is_covered_by_the_plan(self):
         packages = crate_packages()
@@ -580,13 +608,32 @@ class CanBreakTests(unittest.TestCase):
             return gate_plan.can_break(area, list(files), gate_plan.ROOT)
 
     def test_a_change_that_selects_no_engine_cannot_break_an_engine_step(self):
+        unread = [path for path in self.DESKTOP_CHANGE if not path.startswith(gate_plan.READ_BY_ENGINE_TESTS)]
+        self.assertFalse(self.can_break(*self.DESKTOP_CHANGE, area="timing"))
         for area in gate_plan.ENGINE_STEP_AREAS:
             with self.subTest(area=area):
-                self.assertFalse(self.can_break(*self.DESKTOP_CHANGE, area=area))
+                self.assertFalse(self.can_break(*unread, area=area))
                 self.assertFalse(self.can_break(area=area))
         # The fast tier stays as wide as it was for the same change.
         self.assertIn("engine", plan("apps/desktop/Cargo.lock").areas)
         self.assertIn("engine", plan("THIRD-PARTY-NOTICES.txt").areas)
+
+    def test_a_source_that_an_engine_test_walks_can_break_the_engine_steps(self):
+        # A listener bound there fails `soyeht-platform/tests/tcp_listeners.rs`, first run after the merge.
+        self.assertTrue(self.can_break("apps/desktop/crates/soyeht-client/src/listen.rs", area="engine"))
+        self.assertTrue(self.can_break(*self.DESKTOP_CHANGE, area="engine"))
+
+    def test_every_path_the_engine_names_from_the_root_can_break_its_steps(self):
+        hits = set(engine_paths_from_the_root())
+        self.assertIn(("engine/soyeht-platform/tests/tcp_listeners.rs", "apps/desktop/crates"), hits)
+        for source, target in sorted(hits):
+            if source in NAMES_A_PERSONS_PROJECT:
+                continue
+            files = git_files(target)
+            with self.subTest(source=source, target=target):
+                self.assertTrue(files)
+                missed = [path for path in files if not self.can_break(path, area="engine")]
+                self.assertEqual(missed, [], f"{source} reads {target}: add it to READ_BY_ENGINE_TESTS")
 
     def test_one_path_that_reaches_the_engine_is_enough(self):
         for path in ("engine/soyeht-engine/src/terminal_capture.rs", "engine/Cargo.lock", "rust-toolchain.toml",

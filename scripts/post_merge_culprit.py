@@ -89,8 +89,9 @@ def check_out(worktree: Path, commit: str, persistent: bool) -> bool:
 
 
 def can_be_culprit(root: Path, worktree: Path, commit: str, area: str | None, persistent: bool) -> bool:
-    """Whether the paths `commit` changed can select the `area` of the failing step, by the rules of the
-    gate plan read in the commit's own tree. A probe that failed on a commit that cannot is noise: the
+    """Whether the paths `commit` changed can select the `area` of the failing step, by this
+    checkout's rules of the gate plan, applied to the workspaces and vector readers of the commit's own
+    tree. A probe that failed on a commit that cannot is noise: the
     step ran the same code as on the commit before it. A commit that cannot be judged can be one."""
     parent = parent_of(root, commit)
     if parent is None or not check_out(worktree, commit, persistent):

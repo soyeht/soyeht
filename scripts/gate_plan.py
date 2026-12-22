@@ -154,9 +154,14 @@ SECRET_KEEPING = (
 
 # The areas whose steps are built from the engine workspace alone: the `timing` steps are tests of the
 # engine crate, in an area of their own because they need a quiet host. `can_break` rules a commit out
-# only for these: `test_gate_plan` holds every read of their sources to `CROSS_READS`, which it does not
-# do for the Swift packages, the app builds or the suites.
+# only for these: `test_gate_plan` holds the reads that leave the engine (a literal that climbs with
+# `../`, or one that names a path from the root) to `CROSS_READS` and `READ_BY_ENGINE_TESTS`, which it
+# does not do for the Swift packages, the app builds or the suites.
 ENGINE_STEP_AREAS = ("engine", "timing")
+# What a test of the engine workspace reads and the fast tier does not select the engine for:
+# `soyeht-platform/tests/tcp_listeners.rs` walks these sources. A change here can break the `engine`
+# steps after the merge. It cannot break a `timing` step, which runs one test of `soyeht-engine`.
+READ_BY_ENGINE_TESTS = ("apps/desktop/crates/",)
 # What the plan selects every code area for out of caution, and no engine step reads (`test_gate_plan`
 # scans for it). Only `can_break` leaves them out: the fast tier stays as wide as it is.
 NOT_READ_BY_THE_ENGINE = ("apps/desktop/Cargo.toml", "apps/desktop/Cargo.lock", "THIRD-PARTY-NOTICES.txt")
@@ -403,11 +408,14 @@ def can_break(area: str | None, files: list[str], root: Path) -> bool:
     """Whether a change to `files` can break a step of `area`; `root` is a checkout of the change.
 
     The answer is no only when the plan of the change does not select the engine and no engine source,
-    the `tests/` directories included, reads a vector file of it. An area this cannot judge, a path the
+    the `tests/` directories included, reads a vector file of it or, for the `engine` area, another file
+    of it (`READ_BY_ENGINE_TESTS`). An area this cannot judge, a path the
     plan does not know and a workspace it cannot read are all a yes."""
     if area not in ENGINE_STEP_AREAS:
         return True
     judged = [path for path in files if path not in NOT_READ_BY_THE_ENGINE]
+    if area == "engine" and any(path.startswith(READ_BY_ENGINE_TESTS) for path in judged):
+        return True
     try:
         readers = gate_vectors.readers(root)
     except (subprocess.CalledProcessError, OSError):
