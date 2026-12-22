@@ -11,7 +11,6 @@ use crate::{
     wire::*,
     wire_kind,
 };
-use base64::{Engine as _, engine::general_purpose::STANDARD};
 use soyeht_platform::{
     fs::{LockError, PTYD_LOCK, lock_singleton},
     local::{BindError, ProvedListener, Stream, peer_is_same_user, remove_proved},
@@ -24,21 +23,21 @@ use soyeht_protocol::{
 };
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::net::Shutdown;
 use std::path::{Path, PathBuf};
-use std::sync::{
-    Arc, Mutex, MutexGuard, Weak,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::{Arc, Mutex, MutexGuard, Weak, atomic::AtomicBool};
 use std::thread;
 use std::time::Duration;
 use uuid::Uuid;
 
 mod close;
 mod foreground;
+mod input;
 mod linger;
 mod spawn;
+#[cfg(all(test, unix))]
+mod test_rig;
 mod watch;
 
 use close::{close_answer, close_many_answer, record_exit};
@@ -329,7 +328,21 @@ fn execute(
             bytes,
             operation_key,
             fingerprint,
-        } => execute_input(state, instance_id, bytes, operation_key, fingerprint),
+        } => input::write(state, instance_id, bytes, operation_key, fingerprint, None),
+        Request::GuardedInput {
+            instance_id,
+            bytes,
+            operation_key,
+            fingerprint,
+            expected_pid,
+        } => input::write(
+            state,
+            instance_id,
+            bytes,
+            operation_key,
+            fingerprint,
+            Some(expected_pid),
+        ),
         Request::Resize {
             instance_id,
             cols,
@@ -432,58 +445,6 @@ fn execute_pending_request_chunk(
 fn execute_confirm_input(state: &mut State, operation_key: &str) -> Result<Response> {
     state.inputs.remove(operation_key);
     Ok(Response::Ok)
-}
-
-fn execute_input(
-    state: &mut State,
-    instance_id: String,
-    bytes: String,
-    operation_key: String,
-    fingerprint: String,
-) -> Result<Response> {
-    if operation_key.is_empty() || operation_key.len() > 128 || fingerprint.len() > 128 {
-        return Ok(error(wire_kind::INVALID_PARAMS, "invalid input identity"));
-    }
-    if let Some((prior_instance, prior_fingerprint, accepted)) = state.inputs.get(&operation_key) {
-        return Ok(
-            if prior_instance == &instance_id && prior_fingerprint == &fingerprint {
-                Response::Accepted { bytes: *accepted }
-            } else {
-                error(wire_kind::IDEMPOTENCY_CONFLICT, "input identity reused")
-            },
-        );
-    }
-    if state.inputs.len() >= 1024 {
-        return Ok(error(
-            "input_pending_limit",
-            "confirm previous input receipts before submitting more",
-        ));
-    }
-    let Some(live) = state.live.get(&instance_id) else {
-        return Ok(error(wire_kind::NOT_FOUND, "process not found"));
-    };
-    if live.exited.load(Ordering::Acquire) {
-        return Ok(error(wire_kind::PROCESS_EXITED, "process has exited"));
-    }
-    let bytes = STANDARD
-        .decode(bytes)
-        .map_err(|_| Error::InvalidBase64Input)?;
-    if bytes.len() > limits::TERMINAL_PAYLOAD_BYTES {
-        return Ok(error(wire_kind::INPUT_TOO_LARGE, "input exceeds 64 KiB"));
-    }
-    let mut output = lock(&live.output, "output")?;
-    let count = match lock(&live.master, "master")?.write(&bytes) {
-        Ok(count) => count,
-        Err(failure) if failure.kind() == io::ErrorKind::WouldBlock => 0,
-        Err(failure) => return Err(failure.into()),
-    };
-    if let Some(pending) = &mut output.pending {
-        pending.input(&bytes[..count]);
-    }
-    state
-        .inputs
-        .insert(operation_key, (instance_id, fingerprint, count));
-    Ok(Response::Accepted { bytes: count })
 }
 
 fn execute_resize(state: &State, instance_id: &str, cols: u16, rows: u16) -> Result<Response> {
