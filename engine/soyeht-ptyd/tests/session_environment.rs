@@ -4,12 +4,7 @@
 
 use soyeht_platform::testing::scratch_dir;
 use soyeht_ptyd::{client::Client, wire::ProcessKind};
-use std::{
-    fs,
-    os::unix::fs::PermissionsExt as _,
-    path::Path,
-    time::{Duration, Instant},
-};
+use std::{fs, os::unix::fs::PermissionsExt as _, path::Path};
 
 mod support;
 use support::*;
@@ -105,6 +100,7 @@ fn a_terminal_has_the_screen_that_came_after_the_supervisor() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_terminal_starts_with_the_supervisors_own_values_when_the_manager_is_no_use() {
+    use std::time::{Duration, Instant};
     const HANG: Duration = Duration::from_secs(60);
     let daemon = supervisor(&[("SSH_AUTH_SOCK", "/own/agent")]);
     let says = daemon.directory.join("manager");
