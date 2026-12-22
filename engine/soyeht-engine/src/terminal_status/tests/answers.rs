@@ -208,17 +208,12 @@ fn questions_without_end_cost_one_read_of_the_foreground_a_second() {
 
     // One that waits for its turn wakes the tick for it, and is answered if it is still in time.
     asking.scene.runs(claude(40));
-    let core = &asking.scene.rig.core;
-    let mut next = Next::default();
-    due(core, &mut next, core.now_ms());
-    assert!(next.soonest().is_some_and(|wait| wait.as_millis() <= 1_000));
+    let wait = asking.scene.wakes_in();
+    assert!(wait.is_some_and(|wait| wait <= Duration::from_secs(1)));
     asking.scene.rig.advance(100);
     advance(&mut asking.scene.rig.core).unwrap();
     assert_eq!((asking.asked(), asking.written().len()), (4, 1));
-    let core = &asking.scene.rig.core;
-    let mut next = Next::default();
-    due(core, &mut next, core.now_ms());
-    assert!(next.soonest().is_none());
+    assert_eq!(asking.scene.wakes_in(), None);
     asking.finish();
 }
 
