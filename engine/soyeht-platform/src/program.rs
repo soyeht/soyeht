@@ -35,6 +35,17 @@ mod watching {
     /// How many looks in a row must find nothing before the file is gone.
     pub(super) const MISSES: u32 = 3;
 
+    /// `program`, the path the system gives for the running one, when it names a file that can be
+    /// watched. Linux marks the path of a file that was already removed or replaced, and no file
+    /// is ever at that path.
+    #[cfg(any(test, target_os = "linux"))]
+    pub(super) fn own_file(program: std::path::PathBuf) -> io::Result<std::path::PathBuf> {
+        if program.to_string_lossy().ends_with(" (deleted)") {
+            return Err(io::Error::from(io::ErrorKind::NotFound));
+        }
+        Ok(program)
+    }
+
     /// Whether anything is at `path`: false only when the system says there is nothing.
     pub(super) fn present(path: &Path) -> bool {
         !matches!(std::fs::metadata(path), Err(error) if error.kind() == io::ErrorKind::NotFound)
@@ -104,12 +115,15 @@ pub fn on_gone(action: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
     }
     #[cfg(target_os = "linux")]
     {
-        let program = std::env::current_exe()?;
+        let program = watching::own_file(std::env::current_exe()?)?;
         let gone = program.clone();
-        notified::watch(program, watching::POLL, watching::MISSES, move || {
-            unit::forget_gone(&gone);
-            action();
-        })
+        notified::watch(
+            program,
+            watching::POLL,
+            watching::MISSES,
+            move || unit::forget_gone(&gone),
+            action,
+        )
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
@@ -121,7 +135,7 @@ pub fn on_gone(action: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::watch;
-    use super::watching::{MISSES, confirmed_gone, present, wait_until_gone};
+    use super::watching::{MISSES, confirmed_gone, own_file, present, wait_until_gone};
     use std::cell::Cell;
     use std::time::Duration;
 
@@ -139,6 +153,13 @@ mod tests {
             MISSES,
         );
         (looked.get(), paused.get())
+    }
+
+    #[test]
+    fn a_program_the_system_calls_deleted_is_not_watched() {
+        let file = std::path::PathBuf::from("/opt/next/soyeht-engine");
+        assert_eq!(own_file(file.clone()).unwrap(), file);
+        assert!(own_file("/opt/next/soyeht-engine (deleted)".into()).is_err());
     }
 
     #[test]

@@ -24,14 +24,16 @@ const EVENTS_BYTES: usize =
 
 /// Starts a thread that runs `action` once `path` has been missing `misses` looks in a row,
 /// `poll` apart, after the kernel reported a change to it. Without inotify (a system out of
-/// watches) it looks every `poll` instead.
+/// watches) it looks every `poll` instead. `forget` runs first, and may take long: when the file
+/// is back afterwards, `action` does not run and the watch starts again.
 pub(super) fn watch(
     path: PathBuf,
     poll: Duration,
     misses: u32,
+    forget: impl FnMut() + Send + 'static,
     action: impl FnOnce() + Send + 'static,
 ) -> io::Result<()> {
-    watch_with(changed, path, poll, misses, action)
+    watch_with(changed, path, poll, misses, forget, action)
 }
 
 /// [`watch`], waiting for changes with `changed`.
@@ -40,6 +42,7 @@ fn watch_with(
     path: PathBuf,
     poll: Duration,
     misses: u32,
+    mut forget: impl FnMut() + Send + 'static,
     action: impl FnOnce() + Send + 'static,
 ) -> io::Result<()> {
     thread::Builder::new()
@@ -50,15 +53,18 @@ fn watch_with(
                     log::failure("program.notify_failed", &error);
                     let present = || watching::present(&path);
                     watching::wait_until_gone(present, || thread::sleep(poll), misses);
-                    break;
-                }
-                if !watching::present(&path)
-                    && watching::confirmed_gone(
+                } else if watching::present(&path)
+                    || !watching::confirmed_gone(
                         || watching::present(&path),
                         || thread::sleep(poll),
                         misses,
                     )
                 {
+                    continue;
+                }
+                forget();
+                // Installed again while its units were looked at: watch the new file.
+                if !watching::present(&path) {
                     break;
                 }
             }
@@ -125,12 +131,13 @@ mod tests {
     const SOON: Duration = Duration::from_secs(10);
 
     fn watched(label: &str) -> (PathBuf, PathBuf, mpsc::Receiver<()>) {
-        watched_with(changed, label)
+        watched_with(changed, |_| {}, label)
     }
 
-    /// A program in a folder of its own, watched with `changed`.
+    /// A program in a folder of its own, watched with `changed`, with `forget` given its path.
     fn watched_with(
         changed: fn(&Path) -> io::Result<()>,
+        mut forget: impl FnMut(&Path) + Send + 'static,
         label: &str,
     ) -> (PathBuf, PathBuf, mpsc::Receiver<()>) {
         let root = scratch_dir(label);
@@ -140,7 +147,9 @@ mod tests {
         fs::write(&program, "program").unwrap();
         let (sender, receiver) = mpsc::channel();
         let gone = move || sender.send(()).unwrap();
-        watch_with(changed, program.clone(), POLL, 3, gone).unwrap();
+        let watched = program.clone();
+        let forget = move || forget(&watched);
+        watch_with(changed, program.clone(), POLL, 3, forget, gone).unwrap();
         // The thread has its watches before anything changes.
         assert!(receiver.recv_timeout(QUIET).is_err());
         (root, program, receiver)
@@ -166,7 +175,23 @@ mod tests {
     #[test]
     fn without_inotify_the_program_is_still_seen_to_go_by_looking() {
         let refused = |_: &Path| Err(io::Error::from(io::ErrorKind::OutOfMemory));
-        let (root, program, gone) = watched_with(refused, "notified-polled");
+        let (root, program, gone) = watched_with(refused, |_| {}, "notified-polled");
+        deleted_is_seen(&root, &program, &gone);
+    }
+
+    #[test]
+    fn a_program_installed_again_while_its_units_are_looked_at_is_watched_again() {
+        let mut runs = 0;
+        let install_again = move |program: &Path| {
+            runs += 1;
+            if runs == 1 {
+                fs::write(program, "again").unwrap();
+            }
+        };
+        let (root, program, gone) = watched_with(changed, install_again, "notified-back");
+        fs::remove_file(&program).unwrap();
+        assert!(gone.recv_timeout(QUIET).is_err(), "it is back");
+        assert!(program.is_file());
         deleted_is_seen(&root, &program, &gone);
     }
 

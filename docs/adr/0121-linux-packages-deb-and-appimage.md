@@ -126,8 +126,8 @@ not covered.
 - Upgrading a package or an AppImage replaces the programs on disk but not a running engine or
   supervisor; `soyeht service stop` and `start` (or the next login) pick up the new build.
 - A `.deb` removed without `soyeht uninstall` ends the engine and the supervisor of each person
-  who has them running, within about half a minute, and they remove their own units as they go
-  (ADR 0130, amendment). Units of a person whose programs were not running at the time stay,
+  who has them running, within about a minute, and they remove their own units as they go
+  (ADR 0130, amendment). The terminals and agents running then end with them. Units of a person whose programs were not running at the time stay,
   inert (`ConditionPathExists`), until `systemctl --user disable` removes them. The data stays.
 - Deleting the AppImage file removes nothing: the programs run from the folder it copied them to
   (`soyeht-next-appimage`), which is still there, so they neither end nor lose their units.

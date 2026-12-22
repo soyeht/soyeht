@@ -204,7 +204,10 @@ person's units that named the missing programs (`soyeht_platform::program::unit`
 `default.target.wants` link, only for a unit of the app whose program was in the same folder and
 is gone). They do not look on a timer there: the kernel reports the change (`inotify`) and only
 then do the three looks run, so a folder above the programs' folder moved away is not noticed.
-The removal does not reload the systemd manager: the unit it holds is skipped by its condition.
+The removal does not reload the systemd manager: a unit it still holds stays listed until
+`systemctl --user daemon-reload` or the next logout, and although it says `Restart=always` it is not
+started again, since its condition fails. A package removal therefore ends the person's running
+terminals and agents too, about a minute later.
 An app update that replaces the bundle briefly removes the program. Whether launchd's `PathState`
 watch re-arms and starts the program again when the bundle is replaced by a rename (how an update
 or a drag over the old copy does it) is **untested**: it was not run, and this contract does not

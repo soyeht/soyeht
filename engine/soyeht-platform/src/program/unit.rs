@@ -62,22 +62,23 @@ fn forget(units: &Path, folder: &Path, mut pause: impl FnMut()) {
         gone.retain(|(_, program)| !super::watching::present(program));
     }
     for (name, _) in gone {
-        let mut removed = true;
+        let (mut removed, mut failed) = (false, false);
         // The link first: a unit without its link is inert, a link without its unit is litter.
         for file in [
             units.join("default.target.wants").join(&name),
             units.join(&name),
         ] {
             match fs::remove_file(&file) {
-                Ok(()) => {}
+                Ok(()) => removed = true,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Err(error) => {
-                    removed = false;
+                    failed = true;
                     log::failure("program.unit_not_removed", &error);
                 }
             }
         }
-        if removed {
+        // The other program of the folder may have removed them first.
+        if removed && !failed {
             log::event("program.unit_removed", &[]);
         }
     }
@@ -100,6 +101,7 @@ fn units_of(units: &Path, folder: &Path) -> Vec<(std::ffi::OsString, PathBuf)> {
         }
     };
     let mut found = Vec::new();
+    // An entry the folder's listing cannot give is a unit left alone, which is the safe side.
     for entry in entries.filter_map(std::result::Result::ok) {
         let name = entry.file_name();
         let ours = name
