@@ -275,7 +275,6 @@ mod tests {
     #[test]
     fn a_program_can_be_started_away_from_its_callers_folder() {
         let _serial = crate::testing::serialize_processes();
-        let _forks = crate::spawning();
         let directory = scratch("elsewhere");
         let log = directory.join("child.log");
         // Writes to a relative path, which lands in the folder it was started in.
