@@ -39,6 +39,8 @@ pub(super) const HARNESS: Harness = Harness {
     locate: find,
     decoder: || Box::new(Gemini::default()),
     dialog: Dialog {
+        // From 0.60.0 the program is given no hook (ADR 0194, "Gemini CLI from 0.60.0").
+        told_by_every_release: false,
         // Seen in the program's own dialog (ADR 0194): `1` is "Allow once" and Esc "No", in the
         // dialog of a shell command. The dialogs of an edit, a fetch, a tool of a server, a plan
         // or a question to the person list other options. Gemini tells the questions of all the

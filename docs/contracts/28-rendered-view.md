@@ -223,10 +223,13 @@ client sends them with `pane.input`, as it does for the raw terminal.
   terminal: the view is shown, `live` and its last read did not fail; nothing the engine told of it
   is still unread; no question waits; and the harness is one whose dialogs the engine reports
   (`renderedDialogHarnesses` of `x-clientPolicy`, which a test of `soyeht-transcript` holds to the
-  harnesses with a dialog) and is what runs in the pane's foreground (`Pane.terminalHarness`). A
-  view that is `pending` in particular takes no message: before its first record a harness may be
-  asking to trust a folder or to sign in. A message longer than one piece of terminal input
-  (`inputChunkBytes`) is refused whole, so no failure part way leaves a paste open.
+  harnesses with a dialog that every release the view shows tells) and is what runs in the pane's
+  foreground (`Pane.terminalHarness`). Gemini CLI is left out although its questions are shown
+  before 0.60.0: from that release its view is `live` and no question is ever told (section 3),
+  and a client does not know the release. A view that is `pending` in particular takes no
+  message: before its first record a harness may be asking to trust a folder or to sign in. A
+  message longer than one piece of terminal input (`inputChunkBytes`) is refused whole, so no
+  failure part way leaves a paste open.
 - **What this does not close.** A question is known only once its hook told the engine and the
   client read it, and it ends at any input even when the dialog stays on the screen. An engine that
   refused a view's message while it holds a question, or a flag on the page that says no dialog is
