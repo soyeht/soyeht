@@ -11,6 +11,7 @@ import re
 import subprocess
 import sys
 from bisect import bisect_left
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -21,6 +22,8 @@ from verification_gate import check_verification, waivers
 
 ROOT = Path(__file__).resolve().parents[1]
 GENERATED_PARTS = {"generated.rs", "Generated.swift", "generated.ts", "schema.json"}
+# A longer function may not be added, and one that is longer already may not grow.
+LONG_FUNCTION_LINES = 120
 SOURCE_SUFFIXES = {".rs", ".swift", ".py", ".kt", ".ts"}
 # The one SQLite use outside soyeht-store: reading other applications' databases read-only, never
 # Soyeht's own data (ADR 0077, ADR 0133): the Cursor app's state, browser cookie stores, OpenCode's
@@ -659,9 +662,23 @@ def check_panic(base: Metrics, head: Metrics) -> bool:
     return refuse_increase("check-no-panic-in-production", base.panic_calls, head.panic_calls)
 
 
+def grown_functions(
+    base: Sequence[Function], head: Sequence[Function]
+) -> list[tuple[Function, int]]:
+    """The functions over the limit that are longer than in `base`, each with the lines it may have."""
+    allowed = {(function.path, function.name): function.lines for function in base}
+    return [
+        (function, before)
+        for function in head
+        if function.lines > LONG_FUNCTION_LINES
+        and function.lines
+        > (before := allowed.get((function.path, function.name), LONG_FUNCTION_LINES))
+    ]
+
+
 def check_lengths(base: Metrics, head: Metrics) -> bool:
-    base_long = [function for function in base.functions if function.lines > 120]
-    head_long = [function for function in head.functions if function.lines > 120]
+    base_long = [function for function in base.functions if function.lines > LONG_FUNCTION_LINES]
+    head_long = [function for function in head.functions if function.lines > LONG_FUNCTION_LINES]
     base_critical = [function for function in base_long if function.lines > 200]
     head_critical = [function for function in head_long if function.lines > 200]
     for function in sorted(head_long, key=lambda item: (-item.lines, item.path, item.first_line)):
@@ -672,18 +689,13 @@ def check_lengths(base: Metrics, head: Metrics) -> bool:
         )
     failed = refuse_increase("check-function-length >120", len(base_long), len(head_long))
     failed |= refuse_increase("check-function-length >200", len(base_critical), len(head_critical))
-    base_by_identity = {
-        (function.path, function.name): function.lines for function in base.functions
-    }
-    for function in head_long:
-        before = base_by_identity.get((function.path, function.name), 120)
-        if function.lines > before:
-            print(
-                f"check-function-length: {function.path}:{function.first_line} "
-                f"{function.name} grew from {before} to {function.lines}",
-                file=sys.stderr,
-            )
-            failed = True
+    for function, before in grown_functions(base.functions, head.functions):
+        print(
+            f"check-function-length: {function.path}:{function.first_line} "
+            f"{function.name} grew from {before} to {function.lines}",
+            file=sys.stderr,
+        )
+        failed = True
     base_max = max((function.lines for function in base.functions), default=0)
     head_max = max((function.lines for function in head.functions), default=0)
     print(f"check-function-length: max base={base_max} head={head_max}")
@@ -709,6 +721,11 @@ def parse_args() -> argparse.Namespace:
         help=f"full base commit OID (default: merge-base of {BASE_BRANCH} and HEAD)",
     )
     parser.add_argument("--event-file", type=Path)
+    parser.add_argument(
+        "--report",
+        action="store_true",
+        help="after a merge: print what check-function-length finds and pass (post_merge_lengths.py)",
+    )
     return parser.parse_args()
 
 
@@ -728,6 +745,9 @@ def main() -> int:
         "check-function-length": lambda: check_lengths(base, head),
     }
     failed = checks[arguments.check]()
+    if failed and arguments.report and arguments.check == "check-function-length":
+        print(f"{arguments.check}: reported, not failed; the record of the run names the commits")
+        return 0
     if failed:
         return 1
     print(f"{arguments.check}: passed")

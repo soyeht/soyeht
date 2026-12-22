@@ -377,6 +377,9 @@ sharing one is a follow-up.) More than 400 needs a line in the PR body that says
 PR, the post-merge gate from the squash commit message, as for `Verification change:`.
 `agent_precheck.py` shows the number, the removed tests and the waived weakenings before a
 push (give it the body with `--pr-text FILE`, so it reads the lines too).
+After a merge the lengths are compared with the last green main: what several landings added up to is
+reported with their commits, in every post-merge run and pass of the watch until the function is split, and
+main is not red for it (`post_merge_lengths.py`, ADR 0092).
 
 ## The Core lock
 

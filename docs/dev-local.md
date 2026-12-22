@@ -330,7 +330,7 @@ holds the stand-in gate and repository they share).
 ### The health directory, flaky steps and the flake ledger
 
 Everything the post-merge scripts write lives in one health directory: `<sha>.json` and `<sha>.log`
-per run, `latest.json`, `last_green.json`, `watch.json`, `flakes.json`. It is `--health-dir`, else
+per run, `latest.json`, `last_green.json`, `watch.json`, `flakes.json`, `long_functions.json`. It is `--health-dir`, else
 `$SOYEHT_MAIN_HEALTH_DIR`, else `.cache/main-health` of the main checkout. `main_health_dir` in
 `scripts/gate_base.py` is the only place that resolves it, and `gate_plan.py` uses it too, so the fast
 plan reads the directory the operator writes. Set `SOYEHT_MAIN_HEALTH_DIR` for the operator scripts

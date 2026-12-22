@@ -298,3 +298,30 @@ a day and on demand; no timer of this repository does.
 Still not checked on macOS by any automatic run: `engine:test-unchecked`, `security:fuzz`, `security:fuzz-long`,
 `security:attacks`, the timing steps (a quiet Linux host is their reference) and the desktop client, which does
 not ship there.
+
+## Fourth amendment (2026-12-22): lengths that several landings add up to
+
+`hardening:function-length` compares a pull request with the main it started from. Two landings took one
+function from 101 to 102 and from 102 to 121 lines, each within the limit on its own branch. The run after
+them compared its commit with that commit's parent, and a later landing of the same batch hid the excess. Had
+the second landing been the newest, the same excess would have made main red and reverted it.
+
+The post-merge run now compares the lengths with the last green main (`post_merge_lengths.py`), and names every
+landing since then that made the function longer. This is a report and never a red main:
+
+- Each of the pull requests passed its own gate, and the code works. A revert would take a working change out
+  of main, and send it through the gate again, for a function a few lines too long.
+- The gate stops at its first failure, and the ratchets run before every build. A red length would leave the
+  builds and tests of the whole batch unrun.
+- Nobody is held up meanwhile: a pull request is compared with the main that already has the long function.
+
+So that the outcome does not depend on which landing is the newest, the gate's own length step also reports
+instead of failing in this run (`SOYEHT_GATE_LENGTHS_REPORT`). Before the merge it fails as before. A report is
+easy to forget, so `long_functions.json` in the health directory keeps an entry until the function is back
+within the limit, and every run and every pass of the watch prints it.
+
+Lengths are the only ratchet with this hole. The panic, file size, duplication and repository file checks hold
+the tree to a fixed number and find an excess on main whoever made it. Of SQL outside the store there is none,
+so the first statement already fails the pull request that adds it. The test growth limit and the
+`Verification change:` line apply to one pull request; added up over several, they would refuse work that was
+allowed.

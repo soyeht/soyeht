@@ -328,6 +328,7 @@ step gate_scripts both post-merge-load:unit uv run python -m unittest discover -
 step gate_scripts both post-merge-waiver:unit uv run python -m unittest discover -s scripts -p 'test_post_merge_waiver.py'
 step gate_scripts both post-merge-prerequisites:unit uv run python -m unittest discover -s scripts -p 'test_post_merge_prerequisites.py'
 step gate_scripts both post-merge-control:unit uv run python -m unittest discover -s scripts -p 'test_post_merge_control.py'
+step gate_scripts both post-merge-lengths:unit uv run python -m unittest discover -s scripts -p 'test_post_merge_lengths.py'
 step gate_scripts both post-merge-mac:unit uv run python -m unittest discover -s scripts -p 'test_post_merge_mac.py'
 step gate_scripts both e2e-swift-client:unit uv run python -m unittest discover -s scripts -p 'test_e2e_swift_client.py'
 step gate_scripts both e2e-package-fetch:unit uv run python -m unittest discover -s scripts -p 'test_e2e_package_fetch.py'
@@ -339,7 +340,8 @@ step always both require-one-rust-test:unit uv run python -m unittest discover -
 step always both hardening:no-sql-outside-store uv run python scripts/hardening_gate.py check-no-sql-outside-store ${base:+--base "$base"}
 step always both hardening:no-panic-in-production uv run python scripts/hardening_gate.py check-no-panic-in-production ${base:+--base "$base"}
 step always both hardening:verification-not-weakened uv run python scripts/hardening_gate.py check-verification-not-weakened "$@"
-step always both hardening:function-length uv run python scripts/hardening_gate.py check-function-length ${base:+--base "$base"}
+# After a merge it reports and does not fail (scripts/post_merge_lengths.py sets the variable and says why).
+step always both hardening:function-length uv run python scripts/hardening_gate.py check-function-length ${SOYEHT_GATE_LENGTHS_REPORT:+--report} ${base:+--base "$base"}
 step always both hardening:test-growth uv run python scripts/growth_gate.py "$@"
 step gate_scripts both quality:unit uv run python -m unittest discover -s scripts -p 'test_check_quality.py'
 step always both pane-interior:unit uv run python -m unittest discover -s scripts -p 'test_check_pane_interior.py'

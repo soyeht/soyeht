@@ -285,6 +285,7 @@ def summary(result: str, head: str, record: dict, revert: Revert | None, chronic
         lines.append(f"  editor tree to measure on VM1: {record['editor_tree_hash']}")
     if record.get("note"):
         lines.append(f"  note: {record['note']}")
+    lines += post_merge_records.long_function_lines(record)
     if revert:
         lines.append(f"  revert of {revert.culprit[:12]}: {revert.state}"
                      + (f" ({revert.reason})" if revert.reason else "")
@@ -336,6 +337,7 @@ def run_pass(root: Path, health: Path, arguments: argparse.Namespace) -> int:
         "candidates": record.get("candidates", []), "note": record.get("note"),
         "revert": asdict(revert) if revert else None, "reverts": history,
         "editor_tree_hash": record.get("editor_tree_hash"),
+        "long_functions": record.get("long_functions", []),
         "chronic": chronic,
     }
     # A dry run leaves the pass open for a later --apply; so does a missing measurement, which

@@ -104,11 +104,13 @@ import post_merge_hosts as hosts
 import post_merge_mac
 from gate_base import main_checkout, main_health_dir
 from gate_worktree import WORKTREE_PREFIX, InfrastructureError, checked_out, git, remove_stale_worktrees
+from post_merge_culprit import last_green
 from post_merge_editor import (EDITOR_METER_ENV, EDITOR_STEP, GREEN_RESULTS, NEEDS_MEASUREMENT,
                                NEEDS_MEASUREMENT_EXIT, install_editor_meter, lacks_measurement, measured_since)
 from post_merge_gate import INFRASTRUCTURE_EXITS, failing_step, fuzz_seed_of, run_gate
 from post_merge_hosts import Remote
 from post_merge_investigate import UnjudgedFailure, investigate, settle_missing_measurement
+from post_merge_lengths import lengths_reported, long_functions
 from post_merge_records import (archive_previous_run, commit_info, host_retry_due, parent_of, read_record, report,
                                 write_json)
 
@@ -125,7 +127,7 @@ def run(root: Path, sha: str, health: Path, command: list[str], since: str | Non
     log, timings = health / f"{sha}.log", health / f"{sha}.timings.json"
     health.mkdir(parents=True, exist_ok=True)
     # The seed holds until the run, and its culprit search, are over.
-    with fuzz_seed_of(sha), checked_out(root, sha, worktree_dir, keep) as (worktree, scratch):
+    with fuzz_seed_of(sha), lengths_reported(), checked_out(root, sha, worktree_dir, keep) as (worktree, scratch):
         meter = install_editor_meter(editor_meter, worktree)
         started = time.time()
         previous = archive_previous_run(health, sha)
@@ -169,6 +171,10 @@ def run(root: Path, sha: str, health: Path, command: list[str], since: str | Non
                 raise  # nothing is recorded, and a later pass runs the gate again
             except RuntimeError as error:  # the record of the red run is still written
                 record["note"] = f"the culprit search failed: {error}"
+        try:
+            record["long_functions"] = long_functions(root, health, last_green(health, since), sha)
+        except (RuntimeError, OSError, ValueError, KeyError) as error:  # a report never costs the run its record
+            record["long_functions_unknown"] = f"{type(error).__name__}: {error}"
         write_json(health / f"{sha}.json", record)
         write_json(health / "latest.json", record)
         if record["result"] in GREEN_RESULTS:
