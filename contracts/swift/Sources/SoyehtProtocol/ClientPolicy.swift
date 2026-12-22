@@ -67,6 +67,7 @@ public enum ClientPolicy {
     public static let capsTickerHistory = 3
     public static let capsInboxSummaryChars = 120
     public static let capsHeldMessages = 300
+    public static let capsHeldMoveNotes = 32
     public static let capsOffscreenMessages = 50
     public static let capsFollowedReadTries = 3
     public static let capsDiagnosticsReportBytes = 4194304

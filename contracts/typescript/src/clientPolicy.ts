@@ -50,6 +50,7 @@ export const clientPolicy = {
     "tickerHistory": 3,
     "inboxSummaryChars": 120,
     "heldMessages": 300,
+    "heldMoveNotes": 32,
     "offscreenMessages": 50,
     "followedReadTries": 3,
     "diagnosticsReportBytes": 4194304,

@@ -806,7 +806,7 @@ starts in the harness's own model and effort) and `lfs_pointers`.
 
 The pane carries the move into the snapshot: `Pane.move` is `{moveId, state, peer, at?}` while a move is
 open on this pane (`at` is when it committed, on the source, or arrived, on the target, by that engine's clock, so a client that reconnects can still say "Moved to {machine} at {time}"), which is how the record and a fenced pane are drawn by a
-client that was not there. The engine clears it when the move ends (`released`, `cancelled`, or `started`, when the agent starts and the arrival pane is an ordinary one), so the arrival after `started` is not read from the pane: its marker is the transcript's own line, "Moved here from {machine}", which the engine stores with the arrival, and the card that says how the conversation continued and what the target warned of is drawn from the `move.updated` events the window saw (`arrived` carries `warnings`; `started` carries `continuation`, `paneId`, `peer` and `at`). The `moves` section of the snapshot lists the moves that are not final,
+client that was not there. The engine clears it when the move ends (`released`, `cancelled`, or `started`, when the agent starts and the arrival pane is an ordinary one), so what the arrival said of itself moves to `Pane.arrival`, which the engine writes in the same change and keeps for good, like the transcript's own line "Moved here from {machine}" that it stores with the arrival. `Pane.arrival` is `{moveId, peer, at?, continuation, warnings?}`: where the session came from, when the arrival was made (by the target's clock), `native` or `package`, and what the target warned of. The warnings wait on `Pane.move` while the arrival has not started (`PaneMove.warnings`) and pass to `Pane.arrival` when it does. The arrival card of section 10.2 is drawn from it, so a window that was not there, or that opens again, draws the same card; `move.updated` is not a source for it. The `moves` section of the snapshot lists the moves that are not final,
 so a client that connects after a crash finds them.
 
 ### 9.4 Errors
@@ -840,7 +840,8 @@ wait before the person may force a release) and `commitWaitMs` (30000: how long 
 source that is still `committing`), with the state of the carrier's steps in
 `contracts/vectors/move.json`. The texts with `{machine}`, `{harness}`, `{size}` and `{limit}` are
 filled by one shared function, tested by the vector, so the Mac, the Windows and Linux app and the
-phone say the same sentence.
+phone say the same sentence. How many moves a client keeps the time of, for the record's "Moved to
+{machine}, {time}", is `x-clientPolicy.caps.heldMoveNotes` (32); the oldest is let go of past it.
 
 **The secret names are not client policy.** `x-clientPolicy` is for rules the clients share. The
 list of section 5.4 is a security rule the engine enforces on both sides, so it is a section of its
@@ -970,7 +971,9 @@ and can finish it from the engines' states alone.
   The arrival, on the target, opens with the transcript up to the move, a marker "Moved here from
   {machine}, {time}", and a line that says `native` or `package`, what was left behind, any warning
   (a mode that was not carried, a model that was not offered), and whether the agent is working or
-  waiting. It never takes the focus of a window that did not start the move.
+  waiting. All of it is read from `Pane.arrival` (section 9.3), which the engine keeps with the
+  pane, so the card is the same after a restart of the window. It never takes the focus of a window
+  that did not start the move.
 - **Tokens.** The sheet's size, the chip and the card use the tokens of `contracts/design-tokens.json`
   (a sheet both clients draw is a token of a shared section); the interior of the pane is flat.
 - **Left for later.** The Windows and Linux app does not yet have the command palette's

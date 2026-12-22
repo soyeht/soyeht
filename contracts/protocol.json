@@ -467,6 +467,9 @@
         "move": {
           "$ref": "#/$defs/PaneMove"
         },
+        "arrival": {
+          "$ref": "#/$defs/PaneArrival"
+        },
         "sizedBy": {
           "$ref": "#/$defs/PaneSizedBy"
         }
@@ -15328,7 +15331,7 @@
     },
     "PaneMove": {
       "type": "object",
-      "description": "The move a pane is part of while it is open: how a client that was not there draws the fenced pane, the record and the arrival that has not started. The engine clears it when the move ends, and the pane that started an arrival is an ordinary pane.",
+      "description": "The move a pane is part of while it is open: how a client that was not there draws the fenced pane, the record and the arrival that has not started. The engine clears it when the move ends, and the pane that started an arrival is an ordinary pane that keeps `Pane.arrival`.",
       "properties": {
         "moveId": {
           "$ref": "#/$defs/Id"
@@ -15342,12 +15345,50 @@
         "at": {
           "type": "string",
           "description": "When the move committed (on the source) or arrived (on the target), by this engine's clock, so that a client that was not there can say \"Moved to {machine} at {time}\"."
+        },
+        "warnings": {
+          "type": "array",
+          "description": "What the target warned of when it made the arrival, kept until the agent starts and the warnings pass to `Pane.arrival`.",
+          "items": {
+            "$ref": "#/$defs/MoveWarning"
+          }
         }
       },
       "required": [
         "moveId",
         "state",
         "peer"
+      ],
+      "additionalProperties": true
+    },
+    "PaneArrival": {
+      "type": "object",
+      "description": "How a session that came from another computer arrived, kept on the pane the target started for it, beside the transcript's own \"Moved here from {machine}\" line: a client that was not there, or that restarts, draws the arrival card from it (contract 26, section 10.2). The engine writes it when the agent starts, and it stays with the pane.",
+      "properties": {
+        "moveId": {
+          "$ref": "#/$defs/Id"
+        },
+        "peer": {
+          "$ref": "#/$defs/MovePeer"
+        },
+        "at": {
+          "type": "string",
+          "description": "When the arrival was made, by this engine's clock, so the card can say \"Moved here from {machine}, {time}\"."
+        },
+        "continuation": {
+          "$ref": "#/$defs/MoveContinuation"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MoveWarning"
+          }
+        }
+      },
+      "required": [
+        "moveId",
+        "peer",
+        "continuation"
       ],
       "additionalProperties": true
     },
@@ -18681,6 +18722,7 @@
       "tickerHistory": 3,
       "inboxSummaryChars": 120,
       "heldMessages": 300,
+      "heldMoveNotes": 32,
       "offscreenMessages": 50,
       "followedReadTries": 3,
       "diagnosticsReportBytes": 4194304,
