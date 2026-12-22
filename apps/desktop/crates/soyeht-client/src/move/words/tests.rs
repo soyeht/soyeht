@@ -98,6 +98,20 @@ fn the_record_and_the_arrival_say_where_and_when() {
 }
 
 #[test]
+fn pointers_left_by_an_arrival_name_the_server_the_project_names() {
+    let said = |subject: Option<&str>| {
+        let value = serde_json::json!({"kind": "lfs_pointers", "subject": subject});
+        warning(&serde_json::from_value(value).unwrap(), Names::default())
+    };
+    assert_eq!(said(None), MOVE_WARNING_LFS_POINTERS);
+    assert!(
+        said(Some("files.example.invalid")).contains("fetches them from files.example.invalid,"),
+        "{}",
+        said(Some("files.example.invalid"))
+    );
+}
+
+#[test]
 fn a_time_is_said_in_the_largest_unit_that_fits() {
     assert_eq!(ago(100.0, 130.0), "just now");
     assert_eq!(ago(0.0, 300.0), "5m ago");

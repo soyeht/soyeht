@@ -63,11 +63,20 @@ pub struct LfsLeft {
 pub fn pointers_left(worktree: &Path, rules: &Rules) -> Result<Option<LfsLeft>> {
     let worktree = soyeht_platform::fs::canonicalize(worktree)?;
     let git = Git::open_arrival(&worktree, rules.limits.command)?;
-    let tracked = git.call(["ls-files", "-z"]).run()?;
-    if tracked.stdout.is_empty() {
+    // Untracked files too: what was new on the source arrives untracked.
+    let present = git
+        .call([
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+        ])
+        .run()?;
+    if present.stdout.is_empty() {
         return Ok(None);
     }
-    let held = handed_to_lfs(&git, tracked.stdout)?
+    let held = handed_to_lfs(&git, present.stdout)?
         .iter()
         .any(|path| is_pointer(&worktree.join(path)));
     if !held {
