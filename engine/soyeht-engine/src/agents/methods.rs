@@ -1,5 +1,5 @@
-use super::{Changes, peer};
-use crate::model::{self, turn_ended};
+use super::{Changes, peer, reset};
+use crate::model;
 use crate::{
     core::Core,
     dispatch::Outcome,
@@ -9,10 +9,9 @@ use crate::{
 };
 use serde_json::{Value, json};
 use soyeht_acp::client;
-use soyeht_protocol::TurnStopReason;
 use soyeht_protocol::{
     AgentMessageKind, AgentMessageSource, Pane, PaneMode, PaneState, PromptItem, PromptOrigin,
-    event, limits, method,
+    TurnStopReason, event, limits, method,
 };
 use soyeht_store::agents;
 use std::collections::BTreeMap;
@@ -28,6 +27,7 @@ pub(crate) fn handles(method: &str) -> bool {
             | method::PANE_CONFIG_SET
             | method::PANE_TRANSCRIPT
             | method::PANE_DRAFT
+            | method::PANE_SESSION_RESET
     )
 }
 
@@ -573,13 +573,7 @@ impl Core {
             });
         }
         state.operation = None;
-        if let Some(prompt) = state.active.take() {
-            changes.events.push(turn_ended(
-                pane,
-                prompt.prompt_id,
-                TurnStopReason::Cancelled,
-            )?);
-        }
+        reset::end_active_turn(pane, &mut state, &mut changes, TurnStopReason::Cancelled)?;
         state.release_held_updates();
         state.phase = super::state::Phase::Faulted;
         saved.pane.state = PaneState::Dead;
@@ -626,6 +620,7 @@ impl Core {
             return Err(errors::pane_busy("Harness switch is still pending"));
         }
         let result = match method {
+            method::PANE_SESSION_RESET => return reset::session_reset(self, connection, params),
             method::PANE_PROMPT => {
                 changes.clear_attention = true;
                 let origin = prompt_origin(params)?;

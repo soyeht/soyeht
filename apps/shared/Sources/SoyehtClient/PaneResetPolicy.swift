@@ -20,15 +20,3 @@ public enum PaneResetPolicy {
     mode == .agent && isAvatar
   }
 }
-
-extension EngineClient {
-  /// Starts the pane's conversation over, once the person confirmed it.
-  public func startConversationOver(_ paneId: String) {
-    perform {
-      _ = try await self.mutation(
-        .paneSessionReset,
-        PaneSessionResetParams(paneId: paneId, idempotencyKey: UUID().uuidString))
-      try await self.loadAgentPane(paneId, replacing: true)
-    }
-  }
-}

@@ -291,6 +291,17 @@ fn persist_workspace_layout(
 }
 
 impl AgentPersistence<'_> {
+    /// The replay being read is discarded, or the whole conversation is.
+    fn drop_transcripts(&self, tx: &Change<'_>) -> soyeht_store::database::Result<()> {
+        if self.changes.clear_replay {
+            agents::discard_replay(tx, self.id)?;
+        }
+        if self.changes.clear_transcript {
+            agents::clear_transcript(tx, self.id)?;
+        }
+        Ok(())
+    }
+
     fn apply(
         self,
         tx: &Change<'_>,
@@ -365,12 +376,7 @@ impl AgentPersistence<'_> {
         if self.changes.clear_failed_probes {
             tx.clear_failed_probes(&self.state.fingerprint)?;
         }
-        if self.changes.clear_replay {
-            agents::discard_replay(tx, self.id)?;
-        }
-        if self.changes.clear_transcript {
-            agents::clear_transcript(tx, self.id)?;
-        }
+        self.drop_transcripts(tx)?;
         for prompt in self.old_queue {
             if !self
                 .state

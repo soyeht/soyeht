@@ -5,11 +5,13 @@ use super::{
     chip_menu::header_mode_chip,
     menus,
     message_flow::{message_chip, message_rim},
+    pane_questions::{close_question_strip, question_line},
     ui::{OwnPress, Typeface, column, header_bar, hint, icon, id, pane_card_shell, row, rule},
 };
 use crate::{
     assets::Icon,
     open_menu::Menu,
+    pane_ui::PaneUi,
     rename::RenameTarget,
     shortcuts, terminal_view,
     theme::{Palette, desktop, pane_interior, pane_layout, radius, space, type_scale},
@@ -158,13 +160,8 @@ impl Workbench {
         let question = self
             .panes
             .get(&pane.pane_id)
-            .and_then(|ui| ui.closing.clone())
-            .map(|closing| self.close_question(&pane.pane_id, &closing, palette, cx));
-        let starting_over = self
-            .panes
-            .get(&pane.pane_id)
-            .is_some_and(|ui| ui.starting_over)
-            .then(|| self.start_over_question(&pane.pane_id, palette, cx));
+            .and_then(PaneUi::question)
+            .map(|asked| question_line(&pane.pane_id, asked, palette, cx));
         let received = self
             .state
             .message_flow(&pane.pane_id)
@@ -179,11 +176,31 @@ impl Workbench {
             .child(header)
             .child(rule(palette.well, desktop::HAIRLINE))
             .children(question)
-            .children(starting_over)
             .child(body)
             .when(received, |card| card.child(message_rim(palette)));
         self.drop_target(card, &pane.pane_id, palette, cx)
             .into_any_element()
+    }
+
+    /// The question closing a workspace asks, in a line under the top bar, while the person has
+    /// not answered it. A workspace the engine closed meanwhile takes its question with it.
+    pub(super) fn workspace_close_question(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let palette = self.theme.palette();
+        let workspace_id = self.closing_workspace.clone()?;
+        let Some(closing) = self.workspace_question(&workspace_id) else {
+            self.closing_workspace = None;
+            return None;
+        };
+        Some(close_question_strip(
+            &format!("workspace-close-{workspace_id}"),
+            &closing,
+            palette,
+            cx,
+            |this, close, cx| this.answer_workspace_close(close, cx),
+        ))
     }
 
     /// The header of a terminal, agent or web pane: the state dot and the name, then what the

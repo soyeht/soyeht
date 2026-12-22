@@ -19,7 +19,7 @@ use soyeht_client::{
     attachments::Staged,
     composer::DraftBeat,
     pane_close::Closing,
-    slash,
+    pane_reset, slash,
     text_input::keys::Completion,
     transcript_rows::Rows,
 };
@@ -94,6 +94,19 @@ impl PaneUi {
                 .is_some_and(|open| &open.request_id == request)
         });
         self.open.forget_gone(view);
+    }
+}
+
+impl PaneUi {
+    /// The question the pane waits on, and whether it is the one starting over asks. Closing
+    /// comes first: it takes the pane with it.
+    pub fn question(&self) -> Option<(Closing, bool)> {
+        match &self.closing {
+            Some(closing) => Some((closing.clone(), false)),
+            None => self
+                .starting_over
+                .then(|| (pane_reset::confirmation(), true)),
+        }
     }
 }
 

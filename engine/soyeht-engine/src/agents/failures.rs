@@ -7,7 +7,7 @@ use super::{
 use crate::{
     core::Core,
     errors::{self, Result},
-    model::{config_failed, turn_ended},
+    model::config_failed,
     ports::StorePort,
 };
 use serde_json::json;
@@ -419,11 +419,7 @@ pub(super) fn fail_work_in_flight(
     pane: &str,
     reason: &str,
 ) -> Result<()> {
-    if let Some(prompt) = state.active.take() {
-        changes
-            .events
-            .push(turn_ended(pane, prompt.prompt_id, TurnStopReason::Error)?);
-    }
+    super::reset::end_active_turn(pane, state, changes, TurnStopReason::Error)?;
     if let Some(operation) = state.operation.take() {
         changes.events.push(config_failed(
             pane,

@@ -25,7 +25,6 @@ use soyeht_protocol::{
 };
 use soyeht_ptyd::wire::Request;
 use std::sync::{Arc, Mutex};
-use uuid::Uuid;
 
 /// How long a probe may stay silent before the agent restarts without its answers.
 const PROBE_DEADLINE_MS: i64 = 10_000;
@@ -497,16 +496,7 @@ impl Core {
         }
         let mut saved = self.pane(pane)?.stored.clone();
         let mut state = self.agent_state(pane)?;
-        saved.instance_key = Uuid::new_v4().to_string();
-        saved.pane.generation = saved
-            .pane
-            .generation
-            .checked_add(1)
-            .ok_or_else(|| errors::internal("Pane generation exhausted"))?;
-        saved.instance_id = None;
-        saved.supervisor_id = None;
-        saved.pane.pid = None;
-        saved.sequence_base = self.pane(pane)?.screen.next_offset();
+        super::reset::next_process(&mut saved, self.pane(pane)?.screen.next_offset())?;
         state.client = Default::default();
         state.initialized = None;
         state.options = Default::default();

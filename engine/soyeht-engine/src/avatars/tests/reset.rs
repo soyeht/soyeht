@@ -1,18 +1,17 @@
 //! `pane.session.reset` on the avatar's pane (contract 19, section 6.1).
 
-use super::*;
+use super::{
+    project_pane::{project, started},
+    *,
+};
 use crate::agents::{Changes, state::Phase, transcript};
 use soyeht_protocol::{PaneState, PromptOrigin};
 
 /// The avatar pane of a workspace with a session open, one message answered, a turn running and a
 /// message waiting.
-fn talking(rig: &mut Rig) -> String {
-    let avatar = rig.avatar("Sabio");
-    let workspace = rig.workspace("project");
-    let bound = rig
-        .assign(&workspace, &avatar.avatar_id, "0", json!({}))
-        .unwrap();
-    let pane = bound["paneId"].as_str().unwrap().to_owned();
+fn talking() -> (Rig, String) {
+    let (mut rig, avatar, workspace) = project();
+    let pane = started(&mut rig, &workspace, &avatar);
     let mut state = rig.core.agent_state(&pane).unwrap();
     state.phase = Phase::Ready;
     state.session_id = Some("native-1".into());
@@ -35,7 +34,7 @@ fn talking(rig: &mut Rig) -> String {
     rig.core
         .commit_agent(saved, state, changes, None, json!({}))
         .unwrap();
-    pane
+    (rig, pane)
 }
 
 fn reset(rig: &mut Rig, pane: &str) -> Result<Value> {
@@ -50,8 +49,7 @@ fn transcript_of(rig: &mut Rig, pane: &str) -> Value {
 
 #[test]
 fn starting_the_conversation_over_drops_the_turn_the_queue_and_the_transcript() {
-    let mut rig = Rig::new();
-    let pane = talking(&mut rig);
+    let (mut rig, pane) = talking();
     let before = rig.core.panes[&pane].stored.clone();
     assert_ne!(transcript_of(&mut rig, &pane), json!([]));
 
@@ -72,8 +70,7 @@ fn starting_the_conversation_over_drops_the_turn_the_queue_and_the_transcript() 
 
 #[test]
 fn a_pane_that_is_not_ready_keeps_its_conversation() {
-    let mut rig = Rig::new();
-    let pane = talking(&mut rig);
+    let (mut rig, pane) = talking();
     rig.core.agents.get_mut(&pane).unwrap().state.phase = Phase::NeedsLogin;
     assert_eq!(kind(&reset(&mut rig, &pane)), ErrorKind::PaneBusy);
     assert_ne!(transcript_of(&mut rig, &pane), json!([]));
@@ -81,7 +78,6 @@ fn a_pane_that_is_not_ready_keeps_its_conversation() {
 
 #[test]
 fn only_a_person_starts_the_conversation_over() {
-    let mut rig = Rig::new();
-    let pane = talking(&mut rig);
+    let (mut rig, pane) = talking();
     rig.refuses_agent_and_chief(&[("pane.session.reset", json!({"paneId": pane}))]);
 }

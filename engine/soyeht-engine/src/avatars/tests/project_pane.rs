@@ -11,7 +11,7 @@ fn assigned(rig: &mut Rig, workspace: &str, avatar: &Avatar, base: &str, persona
 }
 
 /// A rig with the avatar `Sabio` and an open workspace named `project`.
-fn project() -> (Rig, Avatar, String) {
+pub(super) fn project() -> (Rig, Avatar, String) {
     let mut rig = Rig::new();
     let avatar = rig.avatar("Sabio");
     let workspace = rig.workspace("project");
@@ -19,7 +19,7 @@ fn project() -> (Rig, Avatar, String) {
 }
 
 /// The pane the first assignment of the avatar to the workspace starts.
-fn started(rig: &mut Rig, workspace: &str, avatar: &Avatar) -> String {
+pub(super) fn started(rig: &mut Rig, workspace: &str, avatar: &Avatar) -> String {
     pane_of(&assigned(rig, workspace, avatar, "0", ""))
 }
 

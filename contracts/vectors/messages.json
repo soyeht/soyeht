@@ -6108,6 +6108,30 @@
     }
   },
   {
+    "name": "request:pane.session.reset",
+    "type": "RequestEnvelope",
+    "value": {
+      "jsonrpc": "2.0",
+      "id": "reset",
+      "method": "pane.session.reset",
+      "params": {
+        "paneId": "pane",
+        "idempotencyKey": "reset"
+      }
+    }
+  },
+  {
+    "name": "response:pane.session.reset",
+    "type": "SuccessEnvelope",
+    "value": {
+      "jsonrpc": "2.0",
+      "id": "reset",
+      "result": {
+        "paneId": "pane"
+      }
+    }
+  },
+  {
     "name": "event:pane.queue.paused",
     "type": "NotificationEnvelope",
     "value": {
@@ -13616,6 +13640,21 @@
         "harnessId": "00000000-0000-4000-8000-000000000001",
         "removed": true
       }
+    }
+  },
+  {
+    "name": "PaneSessionResetParams",
+    "type": "PaneSessionResetParams",
+    "value": {
+      "paneId": "10000000-0000-4000-8000-000000000001",
+      "idempotencyKey": "10000000-0000-4000-8000-000000000005"
+    }
+  },
+  {
+    "name": "PaneSessionResetResult",
+    "type": "PaneSessionResetResult",
+    "value": {
+      "paneId": "10000000-0000-4000-8000-000000000001"
     }
   },
   {
