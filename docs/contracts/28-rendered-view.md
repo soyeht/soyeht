@@ -197,12 +197,23 @@ person's own client and a paired device may call it. An engine that has it offer
 `view-say`; against one that does not, a client types no message from this view and says to type in
 the terminal.
 
+**Not on Windows.** There `pane.view.say` answers `terminal_only` to every message of a live
+pane. A pseudo
+console has no foreground group to say who reads it and `cmd.exe` knows no paste markers, so
+ADR 0165 (rule 4) asks for a check of the screen before anything is typed, and the engine has
+none. `reportsQuestions` of the page is false there, so a client offers no message.
+
 **The premise.** The prompt takes a bracketed paste: the pasted text presses no key, and the Enter
 that follows it submits the message. The harness table says for which harnesses that was seen
 (`prompt.bracketed_paste`, `soyeht-transcript`). The paste mode alone is no sign of the prompt:
 a trust dialog of Claude Code has it on too. The facts of `prompt` are recorded with the release
 they were seen in (`prompt.seen_in`: Claude Code 2.1.354, Codex 0.169.0). The engine does not ask the
-running program which release it is, and types for a later one all the same.
+running program which release it is, and types for a later one all the same. Nor does it follow
+whether the program has the paste mode on when a message is typed. With the mode off the
+markers are still sent, followed by the Enter, and what reaches the screen is plain keys: most
+parsers ignore the start and end markers, every character of the text is then a key, letters and
+digits answer a dialog as they are typed, and a line feed acts as Enter in many screens. The
+answer is still `complete: true`. Tracking the mode (rule 5 of ADR 0165) is not built.
 
 **When the harness is known to wait at its prompt** (`idle` of the page), in the memory of the
 engine, for the process the pane runs:
@@ -213,6 +224,7 @@ engine, for the process the pane runs:
 | `pane.view.bind` with a `source` the harness table lists (`prompt.ready_starts`: Claude Code's `startup` and `clear`) | true | true |
 | `pane.view.bind` with another `source` or none, or another session found in the harness's log | unchanged | false |
 | the hook of a turn's end (`settled` with `turnEnded`) | true | true |
+| the hook of a turn's end told while a question is held, or the first one after a question was asked while another was held | true | false |
 | any other hook of the dialog (`asked`, `settled` for a tool that ran or a prompt sent) | true | false |
 | the hook of a tool or a subagent that starts (`working`: Claude Code's `PreToolUse` and `SubagentStart`; it ends no question) | true | false |
 | any input to the pane from a person, a device or an agent | unchanged | false |
@@ -223,10 +235,11 @@ input too. A change of `idle` is announced by `pane.view.changed`.
 
 | Refused with | When | What a client does |
 | --- | --- | --- |
-| `terminal_only` | `reportsQuestions` or `started` of the page is false, or the harness's prompt was not seen to take a paste | says "Type in the terminal" |
+| `terminal_only` | the engine runs on Windows; `reportsQuestions` or `started` of the page is false; or the harness's prompt was not seen to take a paste | says "Type in the terminal" |
 | `harness_busy` | `idle` of the page is false | keeps the message and sends it, with a new key, when a page says `idle` |
 | `stale_reference` | the process of the pane ended; a question is held; `epoch` is not the view's, the view started again since `afterSeq` or is not `live`; or a question appeared or changed after `afterSeq` | reads the view and shows it; the message stays in its field |
 | `invalid_params` | nothing is left of the text, or what would be typed is longer than one input piece (`terminalInputChunkBytes`) | says so |
+| `ptyd_unavailable`, `stale_engine_generation` or `internal_error` | the supervisor refused the first write or could not be reached, or a step ran past its deadline | reads the view, which says whether it arrived; keeps the message in its field |
 | `resync_required` | the outcome of this key is not known (it is being typed, a step of it ran past its deadline, or the engine ended while it was) | reads the view, which says whether it arrived; never sends it again by itself |
 
 - **Two writes, checked twice.** The engine checks under the hold of the Core lock that takes the
@@ -242,7 +255,7 @@ input too. A change of `idle` is announced by `pane.view.changed`.
   because a later try would come after the check.
 - **`reportsQuestions`** (of the page): Soyeht started the harness in the pane, so with its hooks,
   and the engine knows its dialog (section 7). A harness a person started and wired by hand may tell
-  its session and no dialog.
+  its session and no dialog. It is never true on Windows, where the engine types nothing.
 - **`started`**: the harness is past the screens that ask to trust the folder, to approve something
   or to sign in, which no hook reports. A harness whose start hook was not seen to run after them
   (Codex, whose hook also runs only with the first prompt) has its first message typed in the
@@ -273,7 +286,13 @@ input too. A change of `idle` is announced by `pane.view.changed`.
   stays as it was too.
 - **What it cannot see.** The engine does not see the screen, and these stay open:
   - a dialog drawn before its hook reaches the engine (Claude Code draws the permission dialog
-    while its hook still runs) gets the Enter if it appears between the second check and the Enter;
+    while its hook still runs) gets the Enter if it appears between the second check and the Enter.
+    The window is more than the hook's own delay: the Enter waits for the supervisor behind other
+    callers, and a step that runs past its deadline does not recall it;
+  - a hook that is lost: the hook before a tool call tries once and waits two seconds, so a lost
+    `working` or `asked` after the end of a turn leaves the harness told to be at its prompt;
+  - a dialog still up at the end of a turn that no hook ever told, or still up at a later end of a
+    turn than the first one after two questions were asked;
   - a turn that goes on after its end was told (a `Stop` hook of the person's own that makes the
     harness continue, background work that wakes it with no prompt) is typed into until one of its
     hooks reaches the engine: in Claude Code at the latest the start of its first tool or

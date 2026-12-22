@@ -190,8 +190,12 @@ fn a_question_that_appears_after_the_read_is_never_answered_by_a_message() {
     other["epoch"] = json!("another");
     assert_eq!(kind(&harness.say(&other, "yes", "m-4")), "stale_reference");
     assert_eq!(harness.typed(), "");
+    // That end of a turn was told with the question held, so the dialog may still be up.
     let page = harness.page();
-    let sent = harness.say(&page, "go on", "m-5");
+    assert_eq!(kind(&harness.say(&page, "go on", "m-5")), "harness_busy");
+    harness.turn_ends();
+    let page = harness.page();
+    let sent = harness.say(&page, "go on", "m-6");
     assert_eq!(sent["result"]["complete"], true, "{sent}");
     harness.wait_for_typed(&entered("go on"));
 }

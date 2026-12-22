@@ -14,7 +14,10 @@ use std::{
 };
 
 mod prompt;
+// What the engine types: on Windows it types nothing (`say_system`).
+#[cfg(not(windows))]
 mod say;
+mod say_system;
 
 const SESSION: &str = "0190aaaa-bbbb-cccc-dddd-eeeeffff0001";
 

@@ -43,10 +43,16 @@ const COMMAND: Patience = Patience {
 };
 
 /// A hook the harness waits for, before every tool call among others, says what it has to once
-/// and gives up: the next hook tells the engine again.
+/// and gives up: the next hook of a dialog or a turn tells the engine again.
 const SESSION_HOOK: Patience = Patience {
     io: handshake::HOOK_IO_TIMEOUT,
     attempts: 1,
+};
+/// [`SESSION_HOOK`] with one retry, for the bind of the session: no later hook says it again. The
+/// two tries of a silent engine end inside the time the harness gives the hook.
+const SESSION_BIND: Patience = Patience {
+    io: handshake::HOOK_IO_TIMEOUT,
+    attempts: 2,
 };
 pub use soyeht_protocol::snapshot::Snapshot;
 
@@ -62,6 +68,11 @@ impl Client {
     /// [`Client::connect_bound`] for `__session-hook`.
     pub fn connect_session_hook(directory: &Path, binding: &str) -> Result<Self> {
         Self::connect_as(directory, Some(binding), "soyeht-cli", SESSION_HOOK)
+    }
+
+    /// From here on the requests of a session hook are tried again once.
+    pub fn retry_the_bind(&mut self) {
+        self.patience = SESSION_BIND;
     }
 
     pub fn connect_hook(directory: &Path) -> Result<Self> {

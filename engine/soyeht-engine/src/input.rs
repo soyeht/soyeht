@@ -500,7 +500,10 @@ impl Write {
     /// that was opened.
     fn missing(&self, taken: usize) -> Vec<u8> {
         let start = RENDERED_INPUT_PASTE_START.len();
-        let end = self.message.len() - RENDERED_INPUT_PASTE_END.len();
+        let end = self
+            .message
+            .len()
+            .saturating_sub(RENDERED_INPUT_PASTE_END.len());
         if taken == 0 {
             Vec::new()
         } else if taken > end {
@@ -519,11 +522,12 @@ impl Write {
         if missing.is_empty() {
             return;
         }
-        let (_, receipt) = self.then(link, "end", &missing);
-        if !matches!(receipt, Ok(Response::Accepted { bytes }) if bytes == missing.len()) {
-            log::event("engine.view_say_paste_left_open", &[]);
+        const LEFT_OPEN: &str = "engine.view_say_paste_left_open";
+        match self.then(link, "end", &missing).1 {
+            Ok(Response::Accepted { bytes }) if bytes == missing.len() => {}
+            Ok(_) => log::event(LEFT_OPEN, &[]),
+            Err(error) => log::failure(LEFT_OPEN, &error),
         }
-        errors::log_if_failed("engine.view_say_close_failed", receipt.map(drop));
     }
 
     /// Writes `bytes` once as an operation of its own beside the message's, `name` apart.

@@ -167,6 +167,7 @@ pub fn session_hook(client: &mut Client, harness: &str, argument: Option<&str>) 
     let Some(told) = told(harness, &payload) else {
         return Ok(json!({}));
     };
+    client.retry_the_bind();
     rpc::<PaneViewBindResult>(client, method::PANE_VIEW_BIND, serde_json::to_value(told)?)?;
     // Command hooks read an empty JSON object as "no change to the turn".
     Ok(json!({}))

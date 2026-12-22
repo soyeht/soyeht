@@ -15,6 +15,7 @@ use crate::{
 };
 use serde_json::{Value, json};
 use soyeht_platform::fs::{WriteMode, ensure_private_dir, write_atomic};
+use soyeht_protocol::handshake::HOOK_TIMEOUT_SECONDS;
 use soyeht_ptyd::wire::GEMINI_SYSTEM_DEFAULTS_ENV;
 use std::{
     collections::BTreeMap,
@@ -36,7 +37,7 @@ pub(super) const LOG_FILES: &str = "harness-logs";
 /// only: on Windows these panes start with no hook and are `unbound` until it is.
 const LINE_HOOKS: bool = !cfg!(windows);
 /// The most a hook of these harnesses may take, which is a `soyeht` call that answers at once.
-const HOOK_TIMEOUT_MS: u64 = 5_000;
+const HOOK_TIMEOUT_MS: u64 = HOOK_TIMEOUT_SECONDS * 1_000;
 
 /// What a harness is started with, after its program.
 #[derive(Default)]

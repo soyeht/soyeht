@@ -22,6 +22,8 @@ struct Terminal {
     lost: Arc<std::sync::atomic::AtomicBool>,
     /// How many writes it takes before the supervisor refuses one.
     takes: Arc<AtomicUsize>,
+    /// The end of a paste is taken as any write is, so it may not be.
+    keeps_paste: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Terminal {
@@ -33,6 +35,7 @@ impl Terminal {
             left: Arc::new(AtomicUsize::new(usize::MAX)),
             lost: Arc::default(),
             takes: Arc::new(AtomicUsize::new(usize::MAX)),
+            keeps_paste: Arc::default(),
         };
         let held = terminal.clone();
         rig.core.link_supervisor(Box::new(Answering(move |request| {
@@ -48,7 +51,7 @@ impl Terminal {
                 return Err(soyeht_ptyd::Error::InvalidResponse);
             }
             // The end of a paste is taken by a terminal that has room and a process again.
-            let ends = operation_key.ends_with(".end");
+            let ends = operation_key.ends_with(".end") && !held.keeps_paste.load(Ordering::SeqCst);
             let one_less = |left: usize| left.checked_sub(1);
             if !ends
                 && held
@@ -688,4 +691,43 @@ fn a_message_whose_outcome_is_unknown_is_never_typed_again_however_late() {
     let again = say_at(&mut rig, &at, "hi", "m-1");
     assert_eq!(kind_of(again), ErrorKind::ResyncRequired);
     assert_eq!(relinked.typed(), "");
+}
+
+#[test]
+fn a_turn_end_with_a_dialog_that_may_be_up_does_not_give_the_prompt_back() {
+    // The end of a turn is told while the question is held: it ends the question and no more.
+    let (mut rig, hook, terminal) = started();
+    ask_about(&mut rig, &hook, "Bash");
+    turn_ends(&mut rig, &hook);
+    assert_eq!(kind_of(say(&mut rig, "yes", "m-1")), ErrorKind::HarnessBusy);
+    turn_ends(&mut rig, &hook);
+    say(&mut rig, "yes", "m-2").unwrap();
+
+    // Two questions at once, one answered at the computer: the other may still be on the screen.
+    ask_about(&mut rig, &hook, "Bash");
+    ask_about(&mut rig, &hook, "Write");
+    input(&mut rig, b"1", "k-1");
+    turn_ends(&mut rig, &hook);
+    assert_eq!(kind_of(say(&mut rig, "yes", "m-3")), ErrorKind::HarnessBusy);
+    turn_ends(&mut rig, &hook);
+    say(&mut rig, "go on", "m-4").unwrap();
+    assert_eq!(
+        terminal.typed(),
+        [entered("yes"), "1".to_owned(), entered("go on")].concat()
+    );
+}
+
+#[test]
+fn a_paste_the_terminal_does_not_let_the_engine_close_is_logged() {
+    let directory = soyeht_platform::testing::scratch_dir("next-say-log");
+    let file = directory.join("engine.log");
+    soyeht_platform::log::to_file(&file).unwrap();
+    let (mut rig, _, terminal) = started();
+    terminal.keeps_paste.store(true, Ordering::SeqCst);
+    terminal.takes.store(1, Ordering::SeqCst);
+    say(&mut rig, "a message", "m-1").unwrap_err();
+    let logged = std::fs::read_to_string(&file).unwrap();
+    let left_open = logged.matches("engine.view_say_paste_left_open").count();
+    assert_eq!(left_open, 1, "{logged}");
+    std::fs::remove_dir_all(directory).unwrap();
 }

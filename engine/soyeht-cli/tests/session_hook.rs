@@ -1,7 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 //! `soyeht __session-hook` against an engine that stops answering: the harness waits for the hook
-//! before every tool call, so it gives up well before the harness would end it.
+//! before every tool call, so it gives up well before the harness would end it, after one more
+//! try when it has the session to tell.
 
 use serde_json::json;
 use soyeht_platform::{
@@ -16,7 +17,8 @@ use soyeht_protocol::{
 };
 use std::{
     io::Write,
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
+    sync::mpsc,
     time::{Duration, Instant},
 };
 
@@ -38,40 +40,71 @@ fn greet(engine: &mut Stream) {
     .unwrap();
 }
 
+/// The hook of `event` in a pane, told to an engine at the listener this gives.
+fn run_hook(directory: &std::path::Path, event: &str) -> (Listener, Child) {
+    let listener = Listener::bind(&directory.join(ENGINE_SOCKET)).unwrap();
+    let mut hook = Command::new(env!("CARGO_BIN_EXE_soyeht"))
+        .args(["--profile", "dev", "--data-dir"])
+        .arg(directory)
+        .args(["__session-hook", "registry.claude-acp"])
+        .env(PANE_BINDING_ENV, "binding")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let payload = json!({"session_id":"s","hook_event_name":event,"source":"startup"});
+    hook.stdin
+        .take()
+        .unwrap()
+        .write_all(payload.to_string().as_bytes())
+        .unwrap();
+    (listener, hook)
+}
+
+/// The hook ended with nothing for its harness to do, before the harness would have ended it.
+fn ends_quietly(hook: Child, started: Instant) {
+    let output = hook.wait_with_output().unwrap();
+    let took = started.elapsed();
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"{}\n");
+    assert!(took < Duration::from_secs(HOOK_TIMEOUT_SECONDS), "{took:?}");
+}
+
 #[test]
 fn a_hook_whose_engine_stops_answering_ends_quietly_before_its_harness_ends_it() {
     for greeted in [false, true] {
         let directory = scratch_dir("next-h");
-        let listener = Listener::bind(&directory.join(ENGINE_SOCKET)).unwrap();
         let started = Instant::now();
-        let mut hook = Command::new(env!("CARGO_BIN_EXE_soyeht"))
-            .args(["--profile", "dev", "--data-dir"])
-            .arg(&directory)
-            .args(["__session-hook", "registry.claude-acp"])
-            .env(PANE_BINDING_ENV, "binding")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let payload = json!({"session_id":"s","hook_event_name":"PreToolUse"});
-        hook.stdin
-            .take()
-            .unwrap()
-            .write_all(payload.to_string().as_bytes())
-            .unwrap();
+        let (listener, hook) = run_hook(&directory, "PreToolUse");
         let mut engine = listener.accept().unwrap();
         if greeted {
             greet(&mut engine);
         }
-        let output = hook.wait_with_output().unwrap();
-        let took = started.elapsed();
-        assert!(output.status.success(), "{greeted}");
-        assert_eq!(output.stdout, b"{}\n", "{greeted}");
-        assert!(
-            took < Duration::from_secs(HOOK_TIMEOUT_SECONDS),
-            "{greeted}: {took:?}"
-        );
+        ends_quietly(hook, started);
         drop(engine);
         std::fs::remove_dir_all(directory).unwrap();
     }
+}
+
+#[test]
+fn a_bind_the_engine_did_not_answer_is_told_again() {
+    let directory = scratch_dir("next-h");
+    let started = Instant::now();
+    let (listener, hook) = run_hook(&directory, "SessionStart");
+    let (told, binds) = mpsc::channel();
+    // Two connections that each take the bind and close with no answer.
+    std::thread::spawn(move || {
+        for _ in 0..2 {
+            let mut engine = listener.accept().unwrap();
+            greet(&mut engine);
+            let request: serde_json::Value = read_json(&mut engine).unwrap().unwrap();
+            told.send(request["method"].clone()).unwrap();
+        }
+    });
+    for _ in 0..2 {
+        let bind = binds.recv_timeout(Duration::from_secs(HOOK_TIMEOUT_SECONDS));
+        assert_eq!(bind.unwrap(), "pane.view.bind");
+    }
+    ends_quietly(hook, started);
+    std::fs::remove_dir_all(directory).unwrap();
 }
