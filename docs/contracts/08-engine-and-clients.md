@@ -125,7 +125,10 @@ while the Mac's “Pair iPhone or iPad” window is open:
    before `codeId` writes), so no field is added to the link and older devices
    read and send it as before. A device that holds a code that is not canonical
    sends `codeId` and never `code`, whatever the server says; one that holds a
-   canonical code sends `code`. The engine takes both. Vectors:
+   canonical code sends `code`. The mark is in the two low bits of the last
+   character, 00 in a canonical code: an engine writes 01, and 10 and 11 are
+   reserved and also mean `codeId`, so no signal added there later can make a
+   device send the code. The engine takes both fields for any open window. Vectors:
    `contracts/vectors/engine-proof.json` (the id) and `pairing-link.json`
    (`sendsCodeId`).
 3. iPhone: `pair.prove {requestId, proof}` with `proof = HMAC-SHA-256(key,
