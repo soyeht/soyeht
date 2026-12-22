@@ -21,7 +21,7 @@ pub fn create_agent_pane(client: &mut Client, workspace: &Value, harness: &str) 
 }
 
 pub fn wait_until(what: &str, mut ready: impl FnMut() -> bool) {
-    let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
+    let deadline = Instant::now() + assertion_timeout();
     while !ready() {
         assert!(Instant::now() < deadline, "timed out waiting for: {what}");
         thread::sleep(Duration::from_millis(20));
@@ -29,7 +29,7 @@ pub fn wait_until(what: &str, mut ready: impl FnMut() -> bool) {
 }
 
 pub fn wait_for_user_message(client: &mut Client, pane: &str, text: &str) -> Vec<Value> {
-    let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
+    let deadline = Instant::now() + assertion_timeout();
     loop {
         let items = transcript_items(client, pane);
         if items

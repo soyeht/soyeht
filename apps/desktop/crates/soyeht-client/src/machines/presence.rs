@@ -20,8 +20,8 @@ pub enum Status {
     /// The connection was closed, with nothing said to the engine, because of which engine
     /// answered. The person decides.
     Held(Held),
-    /// The connection ended with no reason of a route (the engine of this computer, or a paired
-    /// one): the text is the connection's own.
+    /// The connection ended with no reason of a route (the engine of this computer): the text is
+    /// the connection's own.
     Down(String),
 }
 

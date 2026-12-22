@@ -45,11 +45,9 @@ import Testing
   client.refreshCustomHarnesses()
   client.refreshCatalogue(harness: "registry.opencode")
   client.refreshDefaultPermissionModes()
-  for _ in 0..<200
-  where client.loadFailure(.catalogue(harness: "registry.opencode")) == nil
-    || client.loadFailure(.harnesses) == nil || client.loadFailure(.customHarnesses) == nil
-  {
-    try? await Task.sleep(for: .milliseconds(10))
+  await settle {
+    client.loadFailure(.catalogue(harness: "registry.opencode")) != nil
+      && client.loadFailure(.harnesses) != nil && client.loadFailure(.customHarnesses) != nil
   }
   #expect(client.loadFailure(.harnesses) != nil)
   #expect(client.loadFailure(.customHarnesses) != nil)
@@ -64,9 +62,7 @@ import Testing
 @Test func userActionsStillReportTheirFailureInTheAlert() async {
   let client = EngineClient(socket: "/tmp/background-load-action.sock")
   client.perform { throw ClientFailure.requestTimeout("pane.close") }
-  for _ in 0..<200 where client.problem == nil {
-    try? await Task.sleep(for: .milliseconds(10))
-  }
+  await settle { client.problem != nil }
   #expect(client.problem == "The engine did not respond to pane.close in time.")
 }
 
