@@ -253,5 +253,6 @@ no wire handling. Alternatives:
 4. The size rule's engine part (done: `pane.size.claim` and `pane.size.release`, `sizedBy` on the
    pane, the restore when the person acts on the computer, when the device's last connection closes
    and when the engine starts).
-5. The clients: the phone's conversation screen and the terminal/rendered switch, the chip on the
-   computer, the input sequences in `x-clientPolicy`.
+5. The clients: the phone's conversation screen, the terminal/rendered switch and the input
+   sequences in `x-clientPolicy` (done for the iPhone and the iPad, contract 28 section 11); the chip
+   on the computer follows.

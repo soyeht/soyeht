@@ -393,6 +393,17 @@ fn clear_stale(path: &Path) -> Result<(), BindError> {
 #[must_use = "the endpoint reads as stale once this is dropped"]
 pub(super) struct Alive(#[allow(dead_code)] File);
 
+/// A lock lasts as long as any descriptor of its open file, and on Unix a child that another test
+/// thread is starting holds a copy of every descriptor until it runs its program. So closing does
+/// not say when the lock is gone: dropping releases it first. Only tests have this type on Unix.
+/// Windows passes no lock to a child, and keeps the close alone.
+#[cfg(all(test, unix))]
+impl Drop for Alive {
+    fn drop(&mut self) {
+        self.0.unlock().expect("unlock the endpoint file");
+    }
+}
+
 /// Writes the endpoint file for a listener on `port`, owner-only, replacing a stale one. The
 /// lock is taken before the file appears under its name, so a client that can read the file
 /// and take its lock is looking at a listener that is gone. The file holds the secret, so it is
@@ -476,6 +487,20 @@ mod tests {
         assert_eq!(read(&path).unwrap().0.port(), 4242);
         assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
         drop(alive);
+        fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dropped_listener_lock_is_free_while_a_starting_child_still_shares_its_file() {
+        let directory = crate::testing::scratch_dir("shared-lock");
+        let path = directory.join("endpoint-file");
+        let alive = publish(&path, 4242, &[7; TOKEN_BYTES]).unwrap();
+        // The copy a child holds between its start and its program.
+        let shared = alive.0.try_clone().unwrap();
+        drop(alive);
+        assert!(crate::fs::try_lock(&File::open(&path).unwrap()).unwrap());
+        drop(shared);
         fs::remove_dir_all(&directory).unwrap();
     }
 

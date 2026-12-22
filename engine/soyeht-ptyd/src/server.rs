@@ -4,14 +4,13 @@ use crate::{
     io::Output,
     pending::Pending,
     pipe_guard::Guard,
-    process,
     pty::Resizer,
     registry::Registry,
     retention::Retention,
+    session::Session,
     wire::*,
     wire_kind,
 };
-use base64::{Engine as _, engine::general_purpose::STANDARD};
 use soyeht_platform::{
     fs::{LockError, PTYD_LOCK, lock_singleton},
     local::{BindError, ProvedListener, Stream, peer_is_same_user, remove_proved},
@@ -24,23 +23,25 @@ use soyeht_protocol::{
 };
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::net::Shutdown;
 use std::path::{Path, PathBuf};
-use std::sync::{
-    Arc, Mutex, MutexGuard, Weak,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::{Arc, Mutex, MutexGuard, Weak, atomic::AtomicBool};
 use std::thread;
 use std::time::Duration;
 use uuid::Uuid;
 
 mod close;
 mod foreground;
+mod input;
 mod linger;
+mod spawn;
+#[cfg(all(test, unix))]
+mod test_rig;
 mod watch;
 
 use close::{close_answer, close_many_answer, record_exit};
+use spawn::execute_spawn;
 use watch::{Watchers, hello_refusal, welcome};
 
 struct Live {
@@ -257,7 +258,10 @@ fn connection(stream: &mut Stream, shared: Arc<Mutex<State>>) -> Result<()> {
     }
     let result: Result<()> = (|| {
         stream.set_read_timeout(None)?;
+        let mut session = Session::default();
         while let Some(request) = read_json(&mut *stream)? {
+            // Asked with the state released: it can wait for the user's service manager.
+            session.before(&request);
             let mut state = lock(&shared, "state")?;
             if state.active.as_ref().map(|(id, _)| id.as_str()) != Some(connection_id.as_str()) {
                 return Err(Error::ConnectionSuperseded);
@@ -275,7 +279,7 @@ fn connection(stream: &mut Stream, shared: Arc<Mutex<State>>) -> Result<()> {
                 Request::Close { instance_id } => close_answer(state, &[instance_id]),
                 Request::CloseMany { instance_ids } => close_many_answer(state, &instance_ids),
                 request => {
-                    let response = execute(&mut state, &shared, request)
+                    let response = execute(&mut state, &shared, request, &session)
                         .unwrap_or_else(|e| error(wire_kind::OPERATION_FAILED, &e.to_string()));
                     drop(state);
                     response
@@ -292,11 +296,16 @@ fn connection(stream: &mut Stream, shared: Arc<Mutex<State>>) -> Result<()> {
     result
 }
 
-fn execute(state: &mut State, shared: &Arc<Mutex<State>>, request: Request) -> Result<Response> {
+fn execute(
+    state: &mut State,
+    shared: &Arc<Mutex<State>>,
+    request: Request,
+    session: &Session,
+) -> Result<Response> {
     match request {
         Request::Hello { .. } => execute_hello(),
         Request::List => execute_list(state),
-        Request::Spawn(config) => execute_spawn(state, shared, config),
+        Request::Spawn(config) => execute_spawn(state, shared, config, session),
         Request::Kill { instance_id } => execute_kill(state, &instance_id),
         Request::Close { .. } | Request::CloseMany { .. } => Ok(error(
             wire_kind::OPERATION_FAILED,
@@ -319,7 +328,21 @@ fn execute(state: &mut State, shared: &Arc<Mutex<State>>, request: Request) -> R
             bytes,
             operation_key,
             fingerprint,
-        } => execute_input(state, instance_id, bytes, operation_key, fingerprint),
+        } => input::write(state, instance_id, bytes, operation_key, fingerprint, None),
+        Request::GuardedInput {
+            instance_id,
+            bytes,
+            operation_key,
+            fingerprint,
+            expected_pid,
+        } => input::write(
+            state,
+            instance_id,
+            bytes,
+            operation_key,
+            fingerprint,
+            Some(expected_pid),
+        ),
         Request::Resize {
             instance_id,
             cols,
@@ -354,92 +377,6 @@ fn execute_list(state: &State) -> Result<Response> {
             .cloned()
             .collect(),
     ))
-}
-
-fn execute_spawn(state: &mut State, shared: &Arc<Mutex<State>>, config: Spawn) -> Result<Response> {
-    if let Some(existing) = state.registry.instances.get(&config.instance_key) {
-        return Ok(if existing.spawn == config {
-            Response::Instance(existing.clone())
-        } else {
-            error(
-                wire_kind::IDEMPOTENCY_CONFLICT,
-                "spawn key has different parameters",
-            )
-        });
-    }
-    let instance_id = Uuid::new_v4().to_string();
-    let process::Spawned {
-        child,
-        input,
-        output: reader,
-        pid,
-        resizer,
-        guard,
-    } = match process::spawn(&config, &state.directory, &instance_id) {
-        Ok(spawned) => spawned,
-        Err(failure) if failure.out_of_descriptors() => {
-            return Ok(error(wire_kind::TOO_MANY_OPEN_FILES, &failure.to_string()));
-        }
-        Err(failure) if failure.spawn_refused() => {
-            // Setup either never starts a child or kills and reaps it before returning an
-            // error. No process needs adoption.
-            return Ok(error(wire_kind::SPAWN_REFUSED, &failure.to_string()));
-        }
-        Err(failure) if config.kind == ProcessKind::Pty => {
-            // Terminal setup also leaves no process behind, whatever the cause.
-            return Ok(error(wire_kind::SPAWN_FAILED, &failure.to_string()));
-        }
-        Err(failure) => return Err(failure),
-    };
-    let pipes = config.kind == ProcessKind::PipesAcp;
-    let instance = Instance {
-        instance_id,
-        supervisor_id: state.supervisor_id.clone(),
-        pid,
-        spawn: config,
-        closed: false,
-        exit_code: None,
-    };
-    let live = Arc::new(Live {
-        master: Mutex::new(input),
-        resizer,
-        child: Mutex::new(child),
-        output: Mutex::new(OutputState {
-            retention: Retention::new(limits::PTY_RETENTION_BYTES)?,
-            pending: pipes.then(Pending::default),
-            told: false,
-        }),
-        guard: guard.map(Mutex::new),
-        exited: AtomicBool::new(false),
-        read_done: AtomicBool::new(false),
-        instance_id: instance.instance_id.clone(),
-        watchers: Arc::clone(&state.watchers),
-        exit_announced: AtomicBool::new(false),
-        foreground_unreadable: AtomicBool::new(false),
-    });
-    state
-        .registry
-        .instances
-        .insert(instance.spawn.instance_key.clone(), instance.clone());
-    if let Err(failure) = state.registry.save(&state.directory) {
-        state
-            .registry
-            .instances
-            .remove(&instance.spawn.instance_key);
-        let mut child = lock(&live.child, "child")?;
-        child.end(reach(&live));
-        return Err(failure);
-    }
-    state
-        .live
-        .insert(instance.instance_id.clone(), Arc::clone(&live));
-    start_readers(
-        reader,
-        live,
-        Arc::clone(shared),
-        instance.spawn.instance_key.clone(),
-    );
-    Ok(Response::Instance(instance))
 }
 
 /// How far ending an instance's process reaches. A guarded process is an agent adapter or a
@@ -508,58 +445,6 @@ fn execute_pending_request_chunk(
 fn execute_confirm_input(state: &mut State, operation_key: &str) -> Result<Response> {
     state.inputs.remove(operation_key);
     Ok(Response::Ok)
-}
-
-fn execute_input(
-    state: &mut State,
-    instance_id: String,
-    bytes: String,
-    operation_key: String,
-    fingerprint: String,
-) -> Result<Response> {
-    if operation_key.is_empty() || operation_key.len() > 128 || fingerprint.len() > 128 {
-        return Ok(error(wire_kind::INVALID_PARAMS, "invalid input identity"));
-    }
-    if let Some((prior_instance, prior_fingerprint, accepted)) = state.inputs.get(&operation_key) {
-        return Ok(
-            if prior_instance == &instance_id && prior_fingerprint == &fingerprint {
-                Response::Accepted { bytes: *accepted }
-            } else {
-                error(wire_kind::IDEMPOTENCY_CONFLICT, "input identity reused")
-            },
-        );
-    }
-    if state.inputs.len() >= 1024 {
-        return Ok(error(
-            "input_pending_limit",
-            "confirm previous input receipts before submitting more",
-        ));
-    }
-    let Some(live) = state.live.get(&instance_id) else {
-        return Ok(error(wire_kind::NOT_FOUND, "process not found"));
-    };
-    if live.exited.load(Ordering::Acquire) {
-        return Ok(error(wire_kind::PROCESS_EXITED, "process has exited"));
-    }
-    let bytes = STANDARD
-        .decode(bytes)
-        .map_err(|_| Error::InvalidBase64Input)?;
-    if bytes.len() > limits::TERMINAL_PAYLOAD_BYTES {
-        return Ok(error(wire_kind::INPUT_TOO_LARGE, "input exceeds 64 KiB"));
-    }
-    let mut output = lock(&live.output, "output")?;
-    let count = match lock(&live.master, "master")?.write(&bytes) {
-        Ok(count) => count,
-        Err(failure) if failure.kind() == io::ErrorKind::WouldBlock => 0,
-        Err(failure) => return Err(failure.into()),
-    };
-    if let Some(pending) = &mut output.pending {
-        pending.input(&bytes[..count]);
-    }
-    state
-        .inputs
-        .insert(operation_key, (instance_id, fingerprint, count));
-    Ok(Response::Accepted { bytes: count })
 }
 
 fn execute_resize(state: &State, instance_id: &str, cols: u16, rows: u16) -> Result<Response> {

@@ -1,6 +1,7 @@
 //! The replica of a workspace's tasks: the board, the detail of each task opened, and what needs
 //! the person's attention.
 
+use crate::Event;
 use crate::state::{Effect, State};
 use serde_json::Value;
 use soyeht_protocol::{
@@ -86,6 +87,36 @@ impl State {
         }
     }
 
+    /// What the engine said about a task: its update, the pane of the task opened, or a refused
+    /// move.
+    pub(crate) fn task_event(&mut self, event: Event) -> Vec<Effect> {
+        match event {
+            Event::Task(update) => self.apply_task_update(update),
+            Event::TaskMoveFailed {
+                workspace_id,
+                task_id,
+            } => {
+                self.race_cancel_failed(&workspace_id, &task_id);
+                Vec::new()
+            }
+            Event::TaskPane {
+                task,
+                ticket,
+                pane_id,
+            } => {
+                self.upsert_task(task);
+                match pane_id {
+                    Some(pane_id) => self.opened(ticket, pane_id),
+                    None => {
+                        self.expected.retain(|expected| expected.ticket != ticket);
+                        Vec::new()
+                    }
+                }
+            }
+            _ => Vec::new(),
+        }
+    }
+
     pub(crate) fn apply_task_update(&mut self, update: TaskUpdate) -> Vec<Effect> {
         match update {
             TaskUpdate::Workspace {
@@ -113,8 +144,10 @@ impl State {
                     workspace_id: task.workspace_id.clone(),
                     task_id: task.task_id.clone(),
                 };
+                let mut effects = self.race_closes(&task);
                 self.upsert_task(task);
-                vec![reload]
+                effects.insert(0, reload);
+                effects
             }
         }
     }
