@@ -1,0 +1,240 @@
+"""The real harness programs an acceptance runs in terminal panes: which release, where it comes
+from, and the scratch home that lets it start with no login against a stand-in model server.
+
+`install` is the only thing here that uses the network. It fetches a pinned release from where its
+maker publishes it, checks the digest pinned below, and keeps the program in the user's cache, so
+a run finds it there. A new release is a new version and new digests here, never "the latest".
+"""
+
+import base64
+import hashlib
+import io
+import json
+import os
+import platform
+import socket
+import subprocess
+import sys
+import tarfile
+import tempfile
+import urllib.request
+import zipfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+from e2e_platform import require, user_cache_directory
+
+MODEL = "stand-in"
+# A key no provider knows: the stand-in server reads none, and a harness wants one to be there.
+NO_KEY = "stand-in-key"
+DOWNLOAD_SECONDS = 600
+STOP_SECONDS = 60
+# How the engine learns which conversation a pane of the harness shows (contract 28, section 3):
+# Soyeht gives the session its id at the launch, or the harness's hook says it at the first prompt
+# and the engine forgets it when it restarts. A harness with neither has no rendered view yet.
+CHOSEN, TOLD = "chosen", "told"
+
+
+@dataclass(frozen=True)
+class Build:
+    """The archive of one system: what its maker calls it, and its digest as npm writes one."""
+
+    name: str
+    digest: str
+    # The folder of the program in the archive, where the archive has one per target.
+    target: str = ""
+
+
+@dataclass(frozen=True)
+class Release:
+    """A pinned release: `url` and `member` hold `{version}`, `{name}` and `{target}`."""
+
+    version: str
+    url: str
+    member: str
+    # By `this_system()`; a system that is not here has no run of this harness.
+    builds: dict
+
+
+@dataclass(frozen=True)
+class Harness:
+    key: str
+    registry_id: str
+    # The command the engine finds on the PATH and starts.
+    command: str
+    # What it needs that this machine must be given by a person; empty when it needs no login.
+    login: str = ""
+    release: Release | None = None
+    # Writes the scratch home: (home, workspaces, the model server's address).
+    configure: Callable | None = None
+    # `CHOSEN`, `TOLD`, or empty for one whose pane is `unbound`.
+    bound: str = ""
+    # What a person types in a `TOLD` harness to start another session.
+    new_session: str = ""
+    # What its first screens ask before it takes a prompt, and the keys that answer: (shown, keys).
+    opening: tuple = ()
+    # What its screen shows once it takes a prompt.
+    ready: str = ""
+    # The arguments that end what it leaves running when its pane's process is gone.
+    leaves: tuple = ()
+
+
+def this_system():
+    machine = platform.machine().lower()
+    return f"{sys.platform}-{ {'amd64': 'x86_64', 'aarch64': 'arm64'}.get(machine, machine)}"
+
+
+def program(harness):
+    """Where the installed program of `harness` is, or would be."""
+    folder = f"{harness.key}-{harness.release.version}"
+    return user_cache_directory() / "soyeht-e2e/harnesses" / folder / "bin" / harness.command
+
+
+def why_not(harness, system=None):
+    """Why `harness` cannot run here with a stand-in model, or `None` when it can."""
+    if harness.login:
+        return f"it needs {harness.login}, which this run never uses"
+    if (system or this_system()) not in harness.release.builds:
+        return f"no release is pinned for {system or this_system()}"
+    if not program(harness).is_file():
+        return f"release {harness.release.version} is not installed (run with --install)"
+    return None
+
+
+def digest(data, algorithm):
+    return f"{algorithm}-{base64.b64encode(hashlib.new(algorithm, data).digest()).decode()}"
+
+
+def unpack(name, data, member):
+    """The bytes of `member` of the archive `data`, a zip or a gzipped tar by its `name`."""
+    if name.endswith(".zip"):
+        return zipfile.ZipFile(io.BytesIO(data)).read(member)
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
+        return archive.extractfile(member).read()
+
+
+def install(harness):
+    """Fetches the pinned release of this system, checks it, and puts its program in place."""
+    release, target = harness.release, program(harness)
+    build = release.builds.get(this_system())
+    if build is None or target.is_file():
+        return
+    names = {"version": release.version, "name": build.name, "target": build.target}
+    url = release.url.format(**names)
+    # One of the makers refuses a client that does not name itself.
+    request = urllib.request.Request(url, headers={"User-Agent": "harness-install/1"})
+    with urllib.request.urlopen(request, timeout=DOWNLOAD_SECONDS) as response:
+        data = response.read()
+    require(digest(data, build.digest.split("-")[0]) == build.digest,
+            f"{url} is not the pinned release")
+    contents = unpack(url, data, release.member.format(**names))
+    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target.parent) as folder:
+        staged = Path(folder) / target.name
+        staged.write_bytes(contents)
+        staged.chmod(0o700)
+        staged.replace(target)
+
+
+def stop(harness, home):
+    """Ends what `harness` started outside its pane, in the scratch home it was started with."""
+    if harness.leaves:
+        subprocess.run([program(harness), *harness.leaves], check=True, capture_output=True,
+                       timeout=STOP_SECONDS, cwd=home, env={**os.environ, "HOME": str(home)})
+
+
+def write_json(path, value):
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path.write_text(json.dumps(value, indent=2) + "\n")
+
+
+def configure_claude(home, workspaces, url):
+    trusted = {"hasTrustDialogAccepted": True, "hasCompletedProjectOnboarding": True}
+    write_json(home / ".claude.json", {
+        "hasCompletedOnboarding": True, "theme": "dark",
+        "projects": {str(folder): trusted for folder in workspaces}})
+    # A pane's process starts with a cleared environment, so the harness reads these from its file.
+    write_json(home / ".claude/settings.json", {"env": {
+        "ANTHROPIC_BASE_URL": url, "ANTHROPIC_AUTH_TOKEN": NO_KEY, "DISABLE_AUTOUPDATER": "1",
+        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}})
+
+
+def configure_codex(home, workspaces, url):
+    trusted = "".join(f'\n[projects.{json.dumps(str(folder))}]\ntrust_level = "trusted"\n'
+                      for folder in workspaces)
+    path = home / ".codex/config.toml"
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path.write_text(f'''model = "{MODEL}"
+model_provider = "{MODEL}"
+cli_auth_credentials_store = "file"
+check_for_update_on_startup = false
+
+[analytics]
+enabled = false
+
+[model_providers.{MODEL}]
+name = "{MODEL}"
+base_url = "{url}/v1"
+wire_api = "responses"
+{trusted}''')
+
+
+def free_port():
+    with socket.create_server(("127.0.0.1", 0)) as probe:
+        return probe.getsockname()[1]
+
+
+def configure_opencode(home, _workspaces, url):
+    # Its panes share a background service on one port, which may be the person's own.
+    write_json(home / ".config/opencode/service.json", {"port": free_port()})
+    write_json(home / ".config/opencode/opencode.json", {
+        "autoupdate": False, "share": "disabled", "model": f"{MODEL}/{MODEL}",
+        "provider": {MODEL: {
+            "npm": "@ai-sdk/openai-compatible", "name": MODEL,
+            "options": {"baseURL": f"{url}/v1", "apiKey": NO_KEY},
+            "models": {MODEL: {"name": MODEL}}}}})
+
+
+CLAUDE = Harness(
+    "claude", "registry.claude-acp", "claude", configure=configure_claude,
+    bound=CHOSEN, ready="(shift+tab to cycle)", release=Release(
+        "2.1.354",
+        "https://registry.npmjs.org/@anthropic-ai/claude-code-{name}/-/claude-code-{name}-{version}.tgz",
+        "package/claude", {
+            "linux-x86_64": Build("linux-x64", "sha512-+e00FMo3DM/JLED7xUdhsT7DGKgzGuCuFQ4TsRxb0OqI2YJU"
+                                  "Kj2t6T4xUln5WAm3LEb9EMXOGCgA2hiUfhMDzQ=="),
+            "linux-arm64": Build("linux-arm64", "sha512-7NuhmtpsLy/A4SAg7MU1StPMSjnu20Ax1tB3Y22a1rinZR9b"
+                                 "h2xl58eqotU8hltbcrQfrhvHkeUa0tfPl0TL4A=="),
+            "darwin-arm64": Build("darwin-arm64", "sha512-ssJKq5FuFMEhszkBsV61YFcT0slAqs6cpok9pzAVDIyW4V"
+                                  "1lEFy+nnPfIxhXETD2DwMPHw7SexmAIRKNro++yQ=="),
+        }))
+CODEX = Harness(
+    "codex", "registry.codex-acp", "codex", configure=configure_codex, bound=TOLD, new_session="/new",
+    # It runs no hook of the launch before the person trusts it, once for a home.
+    opening=(("hooks are new or changed", "2"), ("› 2. Trust all and continue", "\r")),
+    ready=f"{MODEL} default ·", release=Release(
+        "0.179.0", "https://registry.npmjs.org/@openai/codex/-/codex-{version}-{name}.tgz",
+        "package/vendor/{target}/bin/codex", {
+            "linux-x86_64": Build("linux-x64", "sha512-4+3scHuHLyLkwveuIEifTvBeNJq+P66Y1S/e/b6DhJ07egob"
+                                  "s0yjfLqDt4eLgrKHqGjjZOZGPC7D6ExlGWBMqA==", "x86_64-unknown-linux-musl"),
+            "linux-arm64": Build("linux-arm64", "sha512-lC8ru79BqsM45MgS5GD7oRYKucRp7KrKrSPkk9WMecOZPJ2M"
+                                 "9HQc/RAHn7kujvevS5UDQG1d+eBAExAvL9jTzg==", "aarch64-unknown-linux-musl"),
+            "darwin-arm64": Build("darwin-arm64", "sha512-JOzMa/uSwC1HH4qnyNtWF9Mr5cwjF1ZEyC+JlahIja13aB"
+                                  "w8K1rEKdSJhYSUddG2aprUwlaIPHAtjs8QSQjnMg==", "aarch64-apple-darwin"),
+        }))
+OPENCODE = Harness(
+    "opencode", "registry.opencode", "opencode", configure=configure_opencode,
+    ready=f"Build · {MODEL}", leaves=("service", "stop"), release=Release(
+        "2.2.5", "https://opencode.ai/files/bin/{version}/opencode-{name}", "opencode", {
+            "linux-x86_64": Build("linux-x64-baseline.tar.gz",
+                                  "sha256-CfRDAsEP0DaRL1nIH9Gu9d9F3Qb2SRl/nfybvip5YU4="),
+            "linux-arm64": Build("linux-arm64.tar.gz",
+                                 "sha256-WlKPQsr1dsbN7OahkesnPT21Tv+lUY4EAmhNj4AmrrY="),
+            "darwin-arm64": Build("darwin-arm64.zip",
+                                  "sha256-JbqZCJefp9dkeSyCWJtLV2irFREVTgMX2YqnfSFs52c="),
+        }))
+CURSOR = Harness("cursor", "registry.cursor", "cursor-agent", login="a Cursor account")
+ANTIGRAVITY = Harness("antigravity", "registry.antigravity-acp", "agy", login="a Google account")
+# The launch harnesses, in the order of the engine's own table (`terminal_foreground/harnesses.rs`).
+HARNESSES = (CLAUDE, CODEX, CURSOR, OPENCODE, ANTIGRAVITY)

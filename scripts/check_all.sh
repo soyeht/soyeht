@@ -306,6 +306,7 @@ step gate_scripts both post-merge-control:unit uv run python -m unittest discove
 step gate_scripts both e2e-swift-client:unit uv run python -m unittest discover -s scripts -p 'test_e2e_swift_client.py'
 step gate_scripts both e2e-package-fetch:unit uv run python -m unittest discover -s scripts -p 'test_e2e_package_fetch.py'
 step gate_scripts both e2e-real-harnesses:unit uv run python -m unittest discover -s scripts -p 'test_e2e_real_harnesses.py'
+step gate_scripts both e2e-real-terminal-messaging:unit uv run python -m unittest discover -s scripts -p 'test_e2e_real_terminal_messaging.py'
 step gate_scripts both main-watch:unit uv run python -m unittest discover -s scripts -p 'test_main_watch.py'
 step always both require-one-rust-test:unit uv run python -m unittest discover -s scripts -p 'test_require_one_rust_test.py'
 # Without --base, the ratchets compare with the merge-base of origin/main and
@@ -486,6 +487,7 @@ if [[ "${SOYEHT_REAL_ACP:-}" == 1 ]]; then
     step e2e full e2e:real-acp uv run python scripts/e2e_real_acp.py --report .cache/e2e-real-acp.json
     step e2e full e2e:real-agent-messaging uv run python scripts/e2e_real_agent_messaging.py --report .cache/e2e-real-agent-messaging.json
     step e2e full e2e:real-harnesses uv run python scripts/e2e_real_harnesses.py --report .cache/e2e-real-harnesses.json
+    step e2e full e2e:real-terminal-messaging uv run python scripts/e2e_real_terminal_messaging.py --install --require stand-in --report .cache/e2e-real-terminal-messaging.json
 fi
 step e2e both e2e:tcc-check uv run python scripts/tcc_guard.py check .cache/tcc-guard.json
 

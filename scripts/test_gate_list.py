@@ -118,7 +118,8 @@ E2E_SET = (
 GATE_SCRIPT_UNITS = (
     "post-merge:unit", "post-merge-editor:unit", "post-merge-flakes:unit", "post-merge-remote:unit",
     "post-merge-halves:unit", "post-merge-load:unit", "post-merge-waiver:unit", "post-merge-prerequisites:unit",
-    "post-merge-control:unit", "e2e-real-harnesses:unit", "main-watch:unit", "quality:unit",
+    "post-merge-control:unit", "e2e-real-harnesses:unit",
+    "e2e-real-terminal-messaging:unit", "main-watch:unit", "quality:unit",
     "gate-list:unit", "gate-timings:unit", "e2e-swift-client:unit",
 )
 # One sample change per kind: files that `gate_plan.py` maps to areas.
