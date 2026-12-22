@@ -51,7 +51,7 @@ private typealias Fixture = RenderedViewFixture
   shown.renderedViews.beatInterval = beat
   let owner = RenderedViewOwner()
   shown.showRenderedView("p", owner: owner)
-  await until { engine.asked.count == reads }
+  await settle { engine.asked.count == reads }
   await quiet()
   return (shown, owner)
 }
@@ -79,9 +79,9 @@ private typealias Fixture = RenderedViewFixture
   let (client, owner) = await showing(engine, reads: 1)
 
   try? client.receive(message: Fixture.changed(lastSeq: 2))
-  await until { engine.asked.count == 2 }
+  await settle { engine.asked.count == 2 }
   #expect(engine.asked[1].afterSeq == "1" && engine.asked[1].epoch == "e1")
-  await until { client.renderedViews.view(of: "p").items.count == 2 }
+  await settle { client.renderedViews.view(of: "p").items.count == 2 }
   #expect(Fixture.ids(client.renderedViews.view(of: "p")) == ["a", "b"])
 
   // The view holds everything the event names: it is not read for nothing.
@@ -101,12 +101,12 @@ private typealias Fixture = RenderedViewFixture
   let client = client(engine)
   let owner = RenderedViewOwner()
   client.showRenderedView("p", owner: owner)
-  await until { client.renderedViews.view(of: "p").status == .pending }
+  await settle { client.renderedViews.view(of: "p").status == .pending }
 
   try? client.receive(message: Fixture.changed(state: .live, lastSeq: 1))
   #expect(client.renderedViews.view(of: "p").status == .live)
   #expect(client.renderedViews.view(of: "p").items.isEmpty)
-  await until { !client.renderedViews.view(of: "p").items.isEmpty }
+  await settle { !client.renderedViews.view(of: "p").items.isEmpty }
   client.hideRenderedView("p", owner: owner)
 }
 
@@ -121,9 +121,9 @@ private typealias Fixture = RenderedViewFixture
 
   // The engine's view is numbered again from 1: its lastSeq is below ours.
   try? client.receive(message: Fixture.changed(lastSeq: 1))
-  await until { engine.asked.count == 2 }
+  await settle { engine.asked.count == 2 }
   #expect(engine.asked[1].afterSeq == "5" && engine.asked[1].epoch == "e1", "the stale cursor")
-  await until { Fixture.ids(client.renderedViews.view(of: "p")) == ["fresh"] }
+  await settle { Fixture.ids(client.renderedViews.view(of: "p")) == ["fresh"] }
   #expect(Fixture.ids(client.renderedViews.view(of: "p")) == ["fresh"])
   client.hideRenderedView("p", owner: owner)
 }
@@ -136,7 +136,7 @@ private typealias Fixture = RenderedViewFixture
   let (client, owner) = await showing(engine, reads: 1)
 
   try? client.receive(message: Fixture.changed(lastSeq: 9))
-  await until { engine.asked.count == 3 }
+  await settle { engine.asked.count == 3 }
   await quiet()
   #expect(engine.asked[2].afterSeq == nil && engine.asked[2].epoch == nil)
   #expect(Fixture.ids(client.renderedViews.view(of: "p")) == ["y"])
@@ -171,7 +171,7 @@ private typealias Fixture = RenderedViewFixture
   let (client, owner) = await showing(engine, reads: 1)
 
   for next in 2...40 { try? client.receive(message: Fixture.changed(lastSeq: UInt64(next))) }
-  await until { engine.asked.count == 3 }
+  await settle { engine.asked.count == 3 }
   await quiet()
   #expect(engine.asked.count == 3, "the 39 events made two reads, not 39")
   #expect(Fixture.ids(client.renderedViews.view(of: "p")) == ["a", "b", "c"])
@@ -185,7 +185,7 @@ private typealias Fixture = RenderedViewFixture
   let (first, second) = (RenderedViewOwner(), RenderedViewOwner())
   client.showRenderedView("p", owner: first)
   client.showRenderedView("p", owner: second)
-  await until { engine.asked.count == 1 }
+  await settle { engine.asked.count == 1 }
   await quiet()
   #expect(engine.asked.count == 1, "the second view of a pane starts no second reading")
 
@@ -204,14 +204,14 @@ private typealias Fixture = RenderedViewFixture
   let client = client(engine)
   let owner = RenderedViewOwner()
   client.showRenderedView("p", owner: owner)
-  await until { client.renderedViews.view(of: "p").readFailed }
+  await settle { client.renderedViews.view(of: "p").readFailed }
   #expect(client.renderedViews.view(of: "p").status == .unavailable)
   #expect(client.problem == nil)
 
   // The next read, from the beat or an event, answers and clears it.
   engine.answer(Fixture.page(items: [Fixture.item("a", seq: 1)]))
   try? client.receive(message: Fixture.changed(lastSeq: 1))
-  await until { !client.renderedViews.view(of: "p").items.isEmpty }
+  await settle { !client.renderedViews.view(of: "p").items.isEmpty }
   #expect(!client.renderedViews.view(of: "p").readFailed)
   client.hideRenderedView("p", owner: owner)
 }
@@ -255,12 +255,12 @@ private typealias Fixture = RenderedViewFixture
   let (client, first) = await showing(engine, reads: 1)
 
   try? client.receive(message: Fixture.changed(lastSeq: 4))
-  await until { engine.asked.count == 2 }
+  await settle { engine.asked.count == 2 }
   #expect(engine.asked[1].afterSeq == "3")
   leave(client, first)
   client.showRenderedView("p", owner: RenderedViewOwner())
   gate.isOpen = true
-  await until { engine.asked.count == 4 }
+  await settle { engine.asked.count == 4 }
   await quiet()
 
   #expect(engine.asked[2].afterSeq == nil, "the view read from the start: a tail is not the view")
@@ -283,7 +283,7 @@ private typealias Fixture = RenderedViewFixture
   engine.answer(Fixture.page(items: [Fixture.item("a", seq: 1)]))
   let client = client(engine)
   client.showRenderedView("p", owner: RenderedViewOwner())
-  await until { !client.renderedViews.view(of: "p").items.isEmpty }
+  await settle { !client.renderedViews.view(of: "p").items.isEmpty }
   client.removePane("p")
   #expect(client.renderedViews.view(of: "p").items.isEmpty)
   #expect(client.renderedViews.shownPaneIds.isEmpty)
@@ -298,9 +298,9 @@ private typealias Fixture = RenderedViewFixture
   client.disconnect()
   client.connected = true
   client.resumeRenderedViews()
-  await until { engine.asked.count == 2 }
+  await settle { engine.asked.count == 2 }
   #expect(engine.asked[1].afterSeq == "1" && engine.asked[1].epoch == "e1")
-  await until { client.renderedViews.view(of: "p").items.count == 2 }
+  await settle { client.renderedViews.view(of: "p").items.count == 2 }
   client.hideRenderedView("p", owner: owner)
 }
 
@@ -316,7 +316,7 @@ private typealias Fixture = RenderedViewFixture
 
   client.connected = true
   client.resumeRenderedViews()
-  await until { client.renderedViews.view(of: "p").status == .live }
+  await settle { client.renderedViews.view(of: "p").status == .live }
   #expect(engine.asked.count == 1)
   client.hideRenderedView("p", owner: owner)
 }
