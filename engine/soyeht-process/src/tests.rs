@@ -39,6 +39,11 @@ fn helper() {
             descendant.wait().unwrap();
         }
         "sleep" => thread::sleep(Duration::from_secs(30)),
+        // Plays the engine: runs a command that hangs, until the test kills it.
+        "starter" => {
+            let command = helper_command(&format!("hang:{argument}"));
+            drop(run(command, Limits::new(Duration::from_secs(30), 1024)));
+        }
         // Leaves a sleeping background process behind and ends at once.
         "detach" => {
             let descendant = helper_command("sleep").spawn().unwrap();
@@ -137,6 +142,44 @@ fn a_hung_command_is_killed_with_its_descendants_and_reported() {
         thread::sleep(Duration::from_millis(10));
     }
     fs::remove_file(pidfile).unwrap();
+}
+
+#[test]
+fn a_command_that_runs_when_its_starter_is_killed_does_not_outlive_it() {
+    let pidfile = scratch("orphaned");
+    let _ = fs::remove_file(&pidfile);
+    let mut command = helper_command(&format!("starter:{}", pidfile.display()));
+    command.stdout(std::process::Stdio::null());
+    let mut starter = starting("helper", || command.spawn()).unwrap().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let descendant = loop {
+        // ignored: the file is not there, or not written whole, until the descendant runs.
+        if let Some(pid) = fs::read_to_string(&pidfile)
+            .ok()
+            .and_then(|text| text.parse::<u32>().ok())
+        {
+            break pid;
+        }
+        assert!(Instant::now() < deadline, "the command did not start");
+        thread::sleep(Duration::from_millis(10));
+    };
+    starter.kill().unwrap();
+    starter.wait().unwrap();
+    let survived = loop {
+        if !alive(descendant) {
+            break false;
+        }
+        if Instant::now() >= deadline {
+            end_process(descendant);
+            break true;
+        }
+        thread::sleep(Duration::from_millis(10));
+    };
+    fs::remove_file(pidfile).unwrap();
+    assert!(
+        !survived,
+        "descendant {descendant} outlived the killed starter"
+    );
 }
 
 #[test]

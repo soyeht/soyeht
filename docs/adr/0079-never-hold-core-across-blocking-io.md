@@ -79,6 +79,17 @@ engine reports as the subsystem's error, for example `worktree_unavailable`.
 git (revision, `soyeht-vcs`), `wt`, `lsof +D` and the local-server `lsof` use
 it.
 
+**No command outlives the process that started it.** A deadline holds only while
+its starter lives, so a command still running when the engine is killed or crashes
+is ended with it, however that happens. On Windows its job object ends with the
+last handle to it. On Unix, where the command leads a process group of its own,
+`soyeht-process` keeps one `/bin/sh` per process that reads from a pipe the groups
+that run, and kills the ones still listed when the pipe closes. A group is listed
+only while its leader is not reaped, so the number cannot have been given to
+another process, and what a finished command left running is not ended. A
+descendant that moved to a session of its own is outside the group: it is ended at
+a deadline, not at a crash.
+
 | Command | Deadline |
 | --- | --- |
 | git for task revisions and `file.diff` | 30 s per command |
