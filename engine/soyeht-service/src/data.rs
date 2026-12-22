@@ -4,6 +4,9 @@
 //! Deleting it is irreversible, so it is a plan first ([`plan_removal`], which changes nothing
 //! and refuses whatever could be somebody else's) and an execution after ([`Removal::execute`]).
 //!
+//! The project folders Soyeht made inside it are the person's own files: they stay unless the
+//! caller asks for them by name, and a `projects` folder with nothing in it goes with the rest.
+//!
 //! The only folder that is ever deleted is the profile's own: the one `contracts/profiles.json`
 //! names below the system's folder for application data. A custom `--data-dir`, a folder that
 //! merely has "next" in its name (`nextcloud`) and a link into the legacy app's folder are all
@@ -15,12 +18,16 @@ use crate::{
     guard,
     layout::Layout,
 };
-use soyeht_platform::{fs::canonicalize, local::connect};
+use soyeht_platform::{
+    fs::{canonicalize, remove_link},
+    local::connect,
+};
 use soyeht_protocol::{
-    data_directory::data_directory,
+    data_directory::{PROJECTS_DIRECTORY, data_directory},
     profile::{ENGINE_SOCKET, PROFILES, PTYD_SOCKET},
 };
 use std::{
+    ffi::OsString,
     fs, io,
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -29,13 +36,81 @@ use std::{
 /// How often the endpoints are asked whether the programs have stopped.
 const POLL: Duration = Duration::from_millis(100);
 
+/// The file the Mac's file manager leaves in a folder a person looked into.
+const FINDER_FILE: &str = ".DS_Store";
+
+/// What a deletion does with the project folders Soyeht made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Projects {
+    Keep,
+    Delete,
+}
+
+/// The `projects` folder of a data directory, when something is in it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectFolders {
+    pub path: PathBuf,
+    /// The folders directly inside it.
+    pub folders: usize,
+}
+
+/// What the `projects` folder of the data directory `data` holds, or `None` when it is not there
+/// or holds nothing of the person's. A link in its place counts as something of theirs.
+///
+/// # Errors
+/// [`Error::Io`] when a folder cannot be read.
+pub fn project_folders(data: &Path) -> Result<Option<ProjectFolders>> {
+    for name in projects_entries(data)? {
+        let path = data.join(name);
+        if !fs::symlink_metadata(&path)?.is_dir() {
+            return Ok(Some(ProjectFolders { path, folders: 0 }));
+        }
+        let (mut entries, mut folders) = (0, 0);
+        for entry in fs::read_dir(&path)? {
+            let entry = entry?;
+            if entry.file_name() != FINDER_FILE {
+                entries += 1;
+                folders += usize::from(entry.file_type()?.is_dir());
+            }
+        }
+        if entries > 0 {
+            return Ok(Some(ProjectFolders { path, folders }));
+        }
+    }
+    Ok(None)
+}
+
+/// The names in `data` that are the `projects` folder, as the folder's own listing spells them,
+/// the exact one first. A Mac's and a Windows folder may be spelled `Projects` on disk and still
+/// be the one that answers to `projects`, so the case of ASCII letters does not count.
+fn projects_entries(data: &Path) -> io::Result<Vec<OsString>> {
+    let entries = match fs::read_dir(data) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    let mut found = Vec::new();
+    for entry in entries {
+        let name = entry?.file_name();
+        if name.eq_ignore_ascii_case(PROJECTS_DIRECTORY) {
+            found.push(name);
+        }
+    }
+    found.sort_by_key(|name| name != PROJECTS_DIRECTORY);
+    Ok(found)
+}
+
 /// A deletion that was checked and is ready to run.
 #[derive(Debug)]
 pub struct Removal {
     /// The canonical path of the profile's data directory.
     data: PathBuf,
-    /// The canonical data directories of other profiles inside it, which stay.
+    /// The same folder as the person reads its path.
+    spelled: PathBuf,
+    /// What stays, each a path below the data directory: the data of other profiles inside it,
+    /// and the project folders when they were not asked for.
     keep: Vec<PathBuf>,
+    projects: Projects,
     /// The canonical system folder for application data, which the plan never removes.
     base: PathBuf,
 }
@@ -54,7 +129,7 @@ fn refuse(reason: &str) -> Error {
 /// [`Error::Legacy`] for a place that is not the app's own or is the legacy app's,
 /// [`Error::DataRefused`] when the directory is not the profile's own folder, is a link, or
 /// holds the home folder, and [`Error::Io`] when a path cannot be resolved.
-pub fn plan_removal(layout: &Layout, base: &Path) -> Result<Option<Removal>> {
+pub fn plan_removal(layout: &Layout, base: &Path, projects: Projects) -> Result<Option<Removal>> {
     guard::require_path("data directory", &layout.data)?;
     match fs::symlink_metadata(&layout.data) {
         Ok(meta) if meta.is_dir() => {}
@@ -77,31 +152,52 @@ pub fn plan_removal(layout: &Layout, base: &Path) -> Result<Option<Removal>> {
     if home.starts_with(&data) {
         return Err(refuse("it holds the home folder"));
     }
+    let spelled = data_directory(layout.profile, Some(base.to_path_buf()))
+        .map_err(|_| Error::Environment("the data folder"))?;
     let mut keep = Vec::new();
     for profile in PROFILES.iter().filter(|p| p.name != layout.profile.name) {
         let other = data_directory(profile, Some(base.to_path_buf()))
             .map_err(|_| Error::Environment("the data folder"))?;
+        // Below this one by its name, and, when a link leads elsewhere inside it, there too.
+        keep.extend(below(&other, &spelled));
         match canonicalize(&other) {
-            Ok(other) if other.starts_with(&data) && other != data => keep.push(other),
-            Ok(_) => {}
+            Ok(other) => keep.extend(below(&other, &data)),
             // A profile with no data has nothing to keep.
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
         }
     }
+    if projects == Projects::Keep {
+        // Whether there is anything in it is asked only after the programs have stopped.
+        keep.push(PathBuf::from(PROJECTS_DIRECTORY));
+    }
     let base = canonicalize(base).map_err(|_| Error::Environment("the data folder"))?;
-    Ok(Some(Removal { data, keep, base }))
+    Ok(Some(Removal {
+        data,
+        spelled: layout.data.clone(),
+        keep,
+        projects,
+        base,
+    }))
+}
+
+/// `path` below `folder`, when it is inside it and not the folder itself.
+fn below(path: &Path, folder: &Path) -> Option<PathBuf> {
+    path.strip_prefix(folder)
+        .ok() // ignored: a path that is not inside has nothing below it.
+        .filter(|rest| !rest.as_os_str().is_empty())
+        .map(Path::to_owned)
 }
 
 impl Removal {
     /// Deletes what the plan names, once the engine and the supervisor have stopped answering
     /// on their endpoints. A program that was just unregistered takes a moment to end, so this
-    /// waits up to `wait` for it.
+    /// waits up to `wait` for it. Returns the `projects` folder that stayed, when one did.
     ///
     /// # Errors
     /// [`Error::StillRunning`] when a program still answers after `wait`, and [`Error::Io`] when
     /// a file cannot be removed.
-    pub fn execute(&self, wait: Duration) -> Result<()> {
+    pub fn execute(&self, wait: Duration) -> Result<Option<PathBuf>> {
         let deadline = Instant::now() + wait;
         while self.answers() {
             if Instant::now() >= deadline {
@@ -109,9 +205,19 @@ impl Removal {
             }
             std::thread::sleep(POLL);
         }
-        remove_except(&self.data, &self.keep)?;
+        empty_except(&self.data, &self.keep)?;
+        let kept = match self.projects {
+            Projects::Keep => settle_projects(&self.data)?.map(|name| self.spelled.join(name)),
+            Projects::Delete => None,
+        };
+        match fs::remove_dir(&self.data) {
+            Ok(()) => {}
+            // Something of it stays.
+            Err(error) if error.kind() == io::ErrorKind::DirectoryNotEmpty => {}
+            Err(error) => return Err(error.into()),
+        }
         remove_empty_parents(&self.data, &self.base)?;
-        Ok(())
+        Ok(kept)
     }
 
     fn answers(&self) -> bool {
@@ -121,19 +227,63 @@ impl Removal {
     }
 }
 
-/// Removes `path` with everything in it, except the paths of `keep`; a folder that holds a kept
-/// one is emptied of the rest and stays.
-fn remove_except(path: &Path, keep: &[PathBuf]) -> io::Result<()> {
-    if keep.iter().all(|kept| !kept.starts_with(path)) {
-        return remove_all(path);
-    }
-    for entry in fs::read_dir(path)? {
-        let entry = entry?.path();
-        if !keep.contains(&entry) {
-            remove_except(&entry, keep)?;
+/// Removes what is in `folder` except the paths of `keep`, each below it. The entries are those
+/// of the folder's own listing, and their names are compared with the kept ones ignoring the case
+/// of ASCII letters: a spelled path need not be how the disk spells it, and deciding by the path
+/// would delete what was to stay. Where names differ by case only, as Linux allows, all stay.
+fn empty_except(folder: &Path, keep: &[PathBuf]) -> io::Result<()> {
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let inside: Vec<PathBuf> = keep
+            .iter()
+            .filter_map(|kept| {
+                let mut parts = kept.components();
+                let first = parts.next()?;
+                first
+                    .as_os_str()
+                    .eq_ignore_ascii_case(&name)
+                    .then(|| parts.as_path().to_owned())
+            })
+            .collect();
+        if inside.iter().any(|rest| rest.as_os_str().is_empty()) {
+            continue;
+        }
+        // A link is never looked into.
+        if inside.is_empty() || !entry.file_type()?.is_dir() {
+            remove_all(&entry.path())?;
+        } else {
+            empty_except(&entry.path(), &inside)?;
         }
     }
     Ok(())
+}
+
+/// Removes a `projects` folder with nothing of the person's in it, and names the one that stays.
+/// The folder goes by `remove_dir`, which cannot take anything that is in it, so a project made
+/// this very moment stays.
+fn settle_projects(data: &Path) -> io::Result<Option<OsString>> {
+    let mut kept = None;
+    for name in projects_entries(data)? {
+        let path = data.join(&name);
+        if fs::symlink_metadata(&path)?.is_dir() {
+            let names = fs::read_dir(&path)?
+                .map(|entry| entry.map(|entry| entry.file_name()))
+                .collect::<io::Result<Vec<_>>>()?;
+            if names.iter().all(|name| name == FINDER_FILE) {
+                for finder in names {
+                    fs::remove_file(path.join(finder))?;
+                }
+            }
+            match fs::remove_dir(&path) {
+                Ok(()) => continue,
+                Err(error) if error.kind() == io::ErrorKind::DirectoryNotEmpty => {}
+                Err(error) => return Err(error),
+            }
+        }
+        kept = kept.or(Some(name));
+    }
+    Ok(kept)
 }
 
 /// Removes the folders between a deleted one and `base` that are now empty: Dev's folder is inside
@@ -166,23 +316,6 @@ fn remove_all(path: &Path) -> io::Result<()> {
     }
 }
 
-/// A link to a folder is removed like a folder on Windows (`RemoveDirectory`), and like a file
-/// elsewhere.
-#[cfg(windows)]
-fn remove_link(path: &Path, meta: &fs::Metadata) -> io::Result<()> {
-    use std::os::windows::fs::FileTypeExt as _;
-    if meta.file_type().is_symlink_dir() {
-        fs::remove_dir(path)
-    } else {
-        fs::remove_file(path)
-    }
-}
-
-#[cfg(not(windows))]
-fn remove_link(path: &Path, _: &fs::Metadata) -> io::Result<()> {
-    fs::remove_file(path)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -211,10 +344,16 @@ mod tests {
 
     /// Plans and runs, waiting for nothing; whether there was a directory to delete.
     fn remove(layout: &Layout, base: &Path) -> Result<bool> {
-        match plan_removal(layout, base)? {
-            Some(plan) => plan.execute(Duration::ZERO).map(|()| true),
+        match plan_removal(layout, base, Projects::Delete)? {
+            Some(plan) => plan.execute(Duration::ZERO).map(|_| true),
             None => Ok(false),
         }
+    }
+
+    /// Plans and runs keeping the project folders, and names the one that stayed.
+    fn keep_projects(layout: &Layout, base: &Path) -> Option<PathBuf> {
+        let plan = plan_removal(layout, base, Projects::Keep).unwrap().unwrap();
+        plan.execute(Duration::ZERO).unwrap()
     }
 
     fn refused(result: Result<bool>) -> String {
@@ -233,11 +372,51 @@ mod tests {
     }
 
     #[test]
+    fn the_project_folders_stay_unless_they_are_asked_for_and_an_empty_one_goes() {
+        let scratch = Scratch::short("projects");
+        let layout = data_layout(&scratch);
+        fill(&layout.data);
+        let projects = layout.data.join(PROJECTS_DIRECTORY);
+        // Nothing of the person's in it, so it goes like the rest.
+        fs::create_dir_all(&projects).unwrap();
+        fs::write(projects.join(FINDER_FILE), "x").unwrap();
+        assert_eq!(project_folders(&layout.data).unwrap(), None);
+        assert_eq!(keep_projects(&layout, &base(&scratch)), None);
+        assert!(!projects.exists());
+
+        fill(&layout.data);
+        fs::create_dir_all(projects.join("site")).unwrap();
+        fs::write(projects.join("site/page"), "mine").unwrap();
+        fs::write(projects.join("note"), "mine").unwrap();
+        assert_eq!(
+            project_folders(&layout.data).unwrap(),
+            Some(ProjectFolders {
+                path: projects.clone(),
+                folders: 1
+            })
+        );
+        assert_eq!(
+            keep_projects(&layout, &base(&scratch)),
+            Some(projects.clone())
+        );
+        assert!(!layout.data.join("soyeht.db").exists());
+        assert!(projects.join("site/page").is_file());
+        assert!(projects.join("note").is_file());
+
+        assert!(remove(&layout, &base(&scratch)).unwrap());
+        assert!(!layout.data.exists());
+    }
+
+    #[test]
     fn a_plan_changes_nothing() {
         let scratch = Scratch::short("plan");
         let layout = data_layout(&scratch);
         fill(&layout.data);
-        assert!(plan_removal(&layout, &base(&scratch)).unwrap().is_some());
+        assert!(
+            plan_removal(&layout, &base(&scratch), Projects::Delete)
+                .unwrap()
+                .is_some()
+        );
         assert!(layout.data.join("soyeht.db").is_file());
     }
 
@@ -265,6 +444,77 @@ mod tests {
             "the other profile's data stays"
         );
         assert!(dev.join("logs/engine.log").is_file());
+    }
+
+    /// A folder renamed in the file manager, or restored by another tool, on a system whose names
+    /// ignore case: it is still the one that answers to `projects`.
+    #[test]
+    fn project_folders_spelled_in_another_case_are_still_kept() {
+        let scratch = Scratch::short("cased");
+        let layout = data_layout(&scratch);
+        fill(&layout.data);
+        let projects = layout.data.join("Projects");
+        fs::create_dir_all(projects.join("site")).unwrap();
+        fs::write(projects.join("site/page"), "mine").unwrap();
+        assert_eq!(project_folders(&layout.data).unwrap().unwrap().folders, 1);
+        assert_eq!(
+            keep_projects(&layout, &base(&scratch)),
+            Some(projects.clone())
+        );
+        assert!(projects.join("site/page").is_file());
+        assert!(!layout.data.join("soyeht.db").exists());
+    }
+
+    #[test]
+    fn a_project_made_after_the_plan_is_kept() {
+        let scratch = Scratch::short("race");
+        let layout = data_layout(&scratch);
+        fill(&layout.data);
+        let projects = layout.data.join(PROJECTS_DIRECTORY);
+        let plan = plan_removal(&layout, &base(&scratch), Projects::Keep)
+            .unwrap()
+            .unwrap();
+        fs::create_dir_all(projects.join("first")).unwrap();
+        assert_eq!(
+            plan.execute(Duration::ZERO).unwrap(),
+            Some(projects.clone())
+        );
+        assert!(projects.join("first").is_dir());
+        assert!(!layout.data.join("soyeht.db").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_named_projects_stays_with_them_and_goes_with_them_and_is_never_followed() {
+        let scratch = Scratch::short("projlink");
+        let layout = data_layout(&scratch);
+        fill(&layout.data);
+        let outside = scratch.0.join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("precious"), "x").unwrap();
+        let link = layout.data.join(PROJECTS_DIRECTORY);
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        assert_eq!(keep_projects(&layout, &base(&scratch)), Some(link.clone()));
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert!(remove(&layout, &base(&scratch)).unwrap());
+        assert!(!layout.data.exists());
+        assert!(outside.join("precious").is_file());
+    }
+
+    #[test]
+    fn the_dev_profile_inside_prod_is_kept_whatever_case_its_folder_has() {
+        let scratch = Scratch::short("devcase");
+        let layout = data_layout(&scratch);
+        let dev = data_directory(&DEV, Some(base(&scratch))).unwrap();
+        // As `Dev` on disk, which a system that ignores case answers to as `dev` too.
+        let renamed = layout.data.join("Dev");
+        assert_eq!(dev, layout.data.join("dev"));
+        fill(&layout.data);
+        fill(&renamed);
+        assert!(remove(&layout, &base(&scratch)).unwrap());
+        assert!(!layout.data.join("soyeht.db").exists());
+        assert!(renamed.join("soyeht.db").is_file());
+        assert!(renamed.join("logs/engine.log").is_file());
     }
 
     /// Dev's layout with its data filled in, and prod's folder, which holds Dev's.
@@ -435,7 +685,9 @@ mod tests {
         fill(&layout.data);
         let socket = layout.data.join(ENGINE_SOCKET);
         let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
-        let plan = plan_removal(&layout, &base(&scratch)).unwrap().unwrap();
+        let plan = plan_removal(&layout, &base(&scratch), Projects::Delete)
+            .unwrap()
+            .unwrap();
         assert!(matches!(
             plan.execute(Duration::ZERO),
             Err(Error::StillRunning)

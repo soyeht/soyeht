@@ -21,6 +21,10 @@ pub const RESTART_SUPERVISOR_FLAG: &str = "--restart-supervisor";
 /// of the `ssh` route (contract 22, section 4.1). Two that find no engine start one.
 pub const START_LOCK: &str = "desktop-start.lock";
 
+/// The folder, in the system's folder for application data, that the Linux AppImage copies its
+/// programs to (ADR 0121). The packaged `AppRun` names it too, and a test compares them.
+pub const APPIMAGE_FOLDER: &str = "soyeht-next-appimage";
+
 /// The profile a program runs as: the one `requested` names (the value of
 /// [`SELECTION_ENV`](crate::profile::SELECTION_ENV)), else the one the build defaults to
 /// (`SOYEHT_BUILD_PROFILE` when it was compiled), else Dev. An empty value names nothing.
@@ -43,6 +47,10 @@ fn selection(requested: Option<&OsStr>, build: Option<&str>) -> Result<&'static 
         .find(|profile| profile.name == name)
         .ok_or_else(|| Error::UnknownProfile(name.into()))
 }
+
+/// The folder of a data directory that holds the project folders Soyeht made (ADR 0166): the
+/// person's own files, which an uninstall keeps unless they ask for them by name.
+pub const PROJECTS_DIRECTORY: &str = "projects";
 
 /// The data directory of `profile` below `base`, the system's directory for application data.
 pub fn data_directory(profile: &Profile, base: Option<PathBuf>) -> Result<PathBuf> {

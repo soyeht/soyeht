@@ -183,12 +183,17 @@ in the same folder: the task starts it, and it starts the engine or the supervis
 
 `soyeht uninstall` is the matching removal on all three systems: it stops the engine and the
 supervisor of the profile and unregisters them, and keeps the person's data. `soyeht uninstall
---delete-data` also deletes the profile's data directory, with the project folders Soyeht made in
-it, after the person types the profile's name (`--yes` skips the question for a script); on a Mac it
+--delete-data` also deletes the profile's data directory, after the person types the profile's name
+(`--yes` skips the question for a script). The project folders Soyeht made in it stay unless
+`--delete-projects` asks for them too; on a Mac it
 also deletes the app's settings, web pane logins and voice provider keys, which the Mac keeps
 outside that folder. It touches only the profile's own names and directory, all of which carry
 "next", and never the older app's. Deleting the programs themselves is the package's job
 (docs/contracts/13-service-seam.md, section 7, which lists what stays).
+
+When the window itself asks for the removal, what that run could not do is shown in a message, and
+its log stays in `soyeht-next-uninstall/` under `~/Library/Logs` on macOS, `%LOCALAPPDATA%` on
+Windows and `~/.local/state` (or `$XDG_STATE_HOME`) on Linux (contract 13, section 7).
 
 When something breaks, `soyeht diagnostics` prints a report to paste into an issue: the product
 version, the system, the profile, whether the engine and the supervisor run, the readiness
@@ -252,8 +257,10 @@ The app starts its engine from its own bundle, with the person's consent, by run
 `soyeht service status --programs <Contents/MacOS>` and installs again only for a service whose
 definition is not current, so a moved app repairs its registration and a person who stopped the
 services does not find them started again. It does not register from a disk image
-or a translocated path. `soyeht uninstall` (run it before dragging the app to the Trash) removes
-the registration and keeps the data; an app dragged to the Trash without it ends the engine and the
+or a translocated path. "Uninstall Soyeht…" in the app menu removes the registration, keeps the data
+unless asked and moves the app to the Trash. `soyeht uninstall` removes the registration and keeps
+the data, and leaves the app where it is unless `--remove-app` is given (run it before dragging the
+app to the Trash by hand); an app dragged to the Trash without it ends the engine and the
 supervisor by themselves within about a minute (ADR 0130; macOS only) and leaves an inert registration.
 
 The desktop's assets live in `apps/desktop/packaging/`. The icon is the Mac app's
@@ -318,7 +325,7 @@ private folder, maintainer scripts included; `desktop-file-validate` and `appstr
 | Install | `sudo apt install ./soyeht-<version>-linux-<arch>.deb` | `chmod +x` the file and run it. It mounts itself with FUSE (`fusermount`, from `fuse3` or `fuse`); without FUSE run it with `--appimage-extract-and-run` |
 | Login start | `soyeht service install` once, as the person | `./Soyeht.AppImage soyeht service install` once |
 | Command line | `soyeht ...` | `./Soyeht.AppImage soyeht ...` |
-| Remove | `soyeht uninstall`, then `sudo apt remove soyeht` | `./Soyeht.AppImage soyeht uninstall`, then delete the file |
+| Remove | Preferences > Setup > Uninstall Soyeht… (or `soyeht uninstall`), then `sudo apt remove soyeht` | Preferences > Setup > Uninstall Soyeht… (or `./Soyeht.AppImage soyeht uninstall`), then delete the file |
 
 Neither format registers the login services by itself, and both keep the person's data on removal
 (`soyeht uninstall --delete-data` deletes it). Because the units hold the path of the programs and
@@ -388,7 +395,7 @@ the same paths in every version, so they need no re-registration.
 `soyeht uninstall` (the tasks of the production profile, `Soyeht.Next.Engine` and `Soyeht.Next.Ptyd`, are
 stopped and unregistered; ADR 0118), ends the engine and the supervisor the window started (they are in no
 task) by their process identifiers, only those whose program is in the install folder, and with "delete" runs
-`soyeht uninstall --delete-data --yes`. It then removes the programs, the shortcut and the registry key. A
+`soyeht uninstall --delete-data --yes`, which keeps the project folders (the question says where they are). It then removes the programs, the shortcut and the registry key. A
 silent removal keeps the data unless `/DELETEDATA` is given.
 
 *Signing.* With none of the variables below the installers are built **unsigned**, with a loud message on

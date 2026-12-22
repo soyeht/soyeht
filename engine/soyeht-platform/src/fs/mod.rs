@@ -17,6 +17,7 @@ mod publish;
 mod sddl;
 #[cfg(unix)]
 mod unix;
+mod window_marks;
 #[cfg(windows)]
 mod windows;
 
@@ -26,6 +27,7 @@ pub use atomic::{
 
 pub use private_dir::{PrivateDirError, check_private_dir, ensure_private_dir};
 pub use publish::publish_new;
+pub use window_marks::{announce_window, open_windows};
 
 #[cfg(unix)]
 use unix as system;
@@ -78,6 +80,12 @@ pub fn sync_directory(path: &Path) -> io::Result<()> {
 /// symbolic links (Developer Mode, or an elevated process).
 pub fn symlink(target: impl AsRef<Path>, link: impl AsRef<Path>) -> io::Result<()> {
     system::symlink(target.as_ref(), link.as_ref())
+}
+
+/// Removes the link at `path`, whose own metadata (not its target's) is `found`, and never what
+/// it points to.
+pub fn remove_link(path: &Path, found: &std::fs::Metadata) -> io::Result<()> {
+    system::remove_link(path, found)
 }
 
 /// Reads the whole of a regular file, at most `limit` bytes, that lies under `root` at the plain

@@ -83,18 +83,9 @@
         phase = .copied
       } catch {
         // The kind only: the program's message can carry a path.
-        clientLogger.notice("mac.diagnostics_failed kind=\(Self.kind(error), privacy: .public)")
+        clientLogger.notice(
+          "mac.diagnostics_failed kind=\(ServiceCommandError.logKind(error), privacy: .public)")
         phase = .failed
-      }
-    }
-
-    private static func kind(_ error: any Error) -> String {
-      switch error {
-      case ServiceCommandError.failed(let status, _): "status:\(status)"
-      case ServiceCommandError.timedOut: "timed_out"
-      case ServiceCommandError.unreadable: "not_text"
-      case ServiceCommandError.tooLarge: "too_large"
-      default: "run"
       }
     }
   }

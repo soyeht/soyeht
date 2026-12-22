@@ -18,11 +18,12 @@ use crate::{
 use icu_normalizer::ComposingNormalizerBorrowed;
 use serde_json::Value;
 use soyeht_platform::fs::{canonicalize, ensure_private_dir};
-use soyeht_protocol::{ProjectFolderCreateParams, ProjectFolderCreateResult, limits, method};
+use soyeht_protocol::{
+    ProjectFolderCreateParams, ProjectFolderCreateResult, data_directory::PROJECTS_DIRECTORY,
+    limits, method,
+};
 use std::path::{Path, PathBuf};
 
-/// The folder of the data directory that holds one folder per project.
-const PROJECTS_DIRECTORY: &str = "projects";
 /// The folder name of a project whose name has no letter or digit.
 const FALLBACK_NAME: &str = "project";
 /// How many folders of one name `project.folder.create` tells apart before it gives up.

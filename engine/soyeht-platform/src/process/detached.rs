@@ -99,6 +99,20 @@ pub fn spawn_detached(program: &Path, arguments: &[&OsStr], log: &Path) -> io::R
     system::detach_and_spawn(&mut command_with_log(program, arguments, log)?)
 }
 
+/// [`spawn_detached`] with the child started in `folder`. A program that deletes folders must not
+/// sit in one of them, as it would when it inherited its caller's: Windows refuses to delete the
+/// folder a process runs in.
+pub fn spawn_detached_in(
+    folder: &Path,
+    program: &Path,
+    arguments: &[&OsStr],
+    log: &Path,
+) -> io::Result<Child> {
+    let mut command = command_with_log(program, arguments, log)?;
+    command.current_dir(folder);
+    system::detach_and_spawn(&mut command)
+}
+
 /// Starts `program` with `arguments` as a child of this process, with no window and its
 /// standard output and error appended to the file `log`. Unlike [`spawn_detached`] the child
 /// stays in this process's job (Windows) and session (Unix), so whatever ends this process's
@@ -258,6 +272,20 @@ mod tests {
         let mut child = spawn_detached(program, &arguments, &log).unwrap();
         child.wait().unwrap();
         assert_eq!(fs::read_to_string(&log).unwrap().matches("out").count(), 2);
+        fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn a_program_can_be_started_away_from_its_callers_folder() {
+        let _serial = crate::testing::serialize_processes();
+        let _forks = crate::spawning();
+        let directory = scratch("elsewhere");
+        let log = directory.join("child.log");
+        // Writes to a relative path, which lands in the folder it was started in.
+        let (program, arguments) = shell("echo here > mark");
+        let mut child = spawn_detached_in(&directory, program, &arguments, &log).unwrap();
+        assert!(child.wait().unwrap().success());
+        assert!(directory.join("mark").is_file());
         fs::remove_dir_all(&directory).unwrap();
     }
 

@@ -135,6 +135,50 @@ pub const APP_MOVE_RUNNING: &str =
     "Soyeht is running from Applications. Quit it there, then move this copy.";
 pub const APP_MOVE_COPY_LOCKED: &str = "A copy of Soyeht is already in Applications and cannot be replaced from this account. Remove it, or open that copy.";
 pub const APP_MOVE_OLD_IN_TRASH: &str = "The old copy of Soyeht is in the Trash and could not be put back. Drag it from the Trash to Applications to restore it.";
+pub const UNINSTALL_MENU: &str = "Uninstall Soyeht…";
+pub const UNINSTALL_SECTION_SUMMARY: &str =
+    "Removes Soyeht from this computer. You choose whether your data stays.";
+pub const UNINSTALL_TITLE: &str = "Uninstall Soyeht?";
+pub const UNINSTALL_SUMMARY: &str = "Soyeht stops, which ends the terminals and agents running now, and it no longer starts when you log in.";
+pub const UNINSTALL_KEEP_SUMMARY: &str = "Keep my data leaves your workspaces, conversations, settings and project folders on this computer.";
+pub const UNINSTALL_DELETE_SUMMARY: &str = "Delete my data removes the workspaces, transcripts, settings, logs and everything else Soyeht saved there. It cannot be undone.";
+pub const UNINSTALL_PROJECTS_KEPT: &str =
+    "Delete my data keeps the project folders Soyeht made. They are in:";
+pub const UNINSTALL_PROJECTS_COUNT: &str = "Folders there:";
+pub const UNINSTALL_SESSIONS_COUNT: &str = "Terminals and agents open now:";
+pub const UNINSTALL_DELETE_PROJECTS: &str = "Delete my data also removes my project folders";
+pub const UNINSTALL_DELETE_PROJECTS_NOTE: &str =
+    "Those folders and every file in them are removed. It cannot be undone.";
+pub const UNINSTALL_DELETE_MAC_NOTE: &str = "On this Mac it also removes the app's settings, the logins of its web panes, the saved voice provider keys and the downloaded dictation models.";
+pub const UNINSTALL_MAC_OLD_MODELS_NOTE: &str =
+    "Dictation models an earlier build saved in ~/Library/Caches/qwen3-speech stay there.";
+pub const UNINSTALL_MAC_APP_NOTE: &str = "The app then moves to the Trash.";
+pub const UNINSTALL_APP_IMAGE_NOTE: &str = "Afterwards, delete the AppImage file you downloaded.";
+pub const UNINSTALL_PACKAGE_NOTE: &str =
+    "Afterwards, remove the soyeht package in your software app, or with: sudo apt remove soyeht";
+pub const UNINSTALL_PROGRAMS_NOTE: &str =
+    "The program files stay where they are. Delete their folder yourself afterwards.";
+pub const UNINSTALL_HEADING: &str = "Uninstall";
+pub const UNINSTALL_OTHER_WINDOW: &str = "Another Soyeht window is open, so nothing was changed. Close it and try again. Its process id:";
+pub const UNINSTALL_KEEP: &str = "Keep my data";
+pub const UNINSTALL_DELETE: &str = "Delete my data";
+pub const UNINSTALL_WORKING: &str = "Uninstalling…";
+pub const UNINSTALL_NOT_STARTED: &str =
+    "Soyeht could not start the uninstall. Nothing was changed.";
+pub const UNINSTALL_FAILED_TITLE: &str = "Soyeht was not fully uninstalled";
+pub const UNINSTALL_STILL_OPEN: &str =
+    "Soyeht was still open, so nothing was changed. Quit it and try again.";
+pub const UNINSTALL_FAILED: &str =
+    "Soyeht could not finish uninstalling. Open Soyeht and try again.";
+pub const UNINSTALL_PARTLY: &str = "The uninstall stopped part way: Soyeht may no longer start when you log in. Open Soyeht and try again.";
+pub const UNINSTALL_PARTLY_DATA: &str = "Some of your data may already be removed.";
+pub const UNINSTALL_LEFT_BEHIND: &str =
+    "Soyeht was uninstalled, but some of what it kept could not be removed:";
+pub const UNINSTALL_APP_LEFT: &str =
+    "Soyeht was uninstalled, but its app could not be removed. Remove it yourself.";
+pub const UNINSTALL_SKIPPED: &str =
+    "Soyeht was uninstalled, but some of what the Mac app kept was not removed.";
+pub const UNINSTALL_LOG: &str = "Details are in this file:";
 pub const PUSH_NEEDS_YOU_TITLE: &str = "An agent needs you";
 pub const PUSH_NEEDS_YOU_BODY: &str = "Open Soyeht to see what it asks.";
 pub const PROJECT_TRUST_TITLE: &str = "Trust this folder?";

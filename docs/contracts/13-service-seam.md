@@ -135,7 +135,8 @@ The commands, all printing the state of the services after they ran as JSON
 | --- | --- |
 | `soyeht [--profile P] service install [--component C] [--programs DIR]` | Writes the definitions, registers and starts them (supervisor first). A component whose program already runs, which the window starts when nothing is registered, is registered and not started: the program holds a singleton lock in the data directory (`engine.lock`, `ptyd.lock`), and a second copy would fail on it and be restarted for ever, so the logon trigger starts it next time. Ask the lock, never the service manager. |
 | `soyeht service uninstall [--component C]` | Stops (engine first), unregisters, deletes the definitions. Data and logs stay. |
-| `soyeht uninstall [--delete-data [--yes]]` | `service uninstall` of both components, and with `--delete-data` the profile's data directory too (section 7). |
+| `soyeht uninstall [--delete-data [--delete-projects] [--yes]]` | `service uninstall` of both components, and with `--delete-data` the profile's data directory too (section 7). |
+| `soyeht uninstall --list-projects` | Says where the project folders are and how many there are, and changes nothing (section 7). |
 | `soyeht service start [--component C]` | Starts what is registered and not running (a component whose program holds its singleton lock counts as running, as for `install`). Fails with "not registered" otherwise, and on Linux and the Mac with "the program ... does not exist" when the program is gone (systemd would skip the unit, and launchd would not run the agent, and both would report success). |
 | `soyeht service stop [--component C]` | Stops what runs (engine first). Stays registered. |
 | `soyeht service status [--component C] [--programs DIR]` | Reports. Changes nothing. With `--programs`, each service also says whether its definition is current for that folder. |
@@ -272,10 +273,21 @@ install` removes the file; a window never does.
 
 **Data stays by default.** The programs, the data directory, the database and the logs are left
 alone. `soyeht uninstall --delete-data` also deletes the profile's data directory (workspaces,
-transcripts, settings, logs, and the folders `projects` of ADR 0166, with whatever the person put in
-them), and only after the person types the profile's name at the prompt; `--yes` confirms for a
-script (`--yes` alone is refused). The prompt and the Windows uninstaller's question say that the
-project folders go too.
+transcripts, settings and logs), and only after the person types the profile's name at the prompt;
+`--yes` confirms for a script (`--yes` alone is refused).
+
+**The project folders are the person's.** The folders Soyeht made under `projects` (ADR 0166), with
+whatever is in them, stay when the data is deleted; only `--delete-projects`, which goes with
+`--delete-data`, takes them. The folder is the one the data directory's listing gives, whatever the
+case of its ASCII letters (a Mac and Windows answer to `projects` for a folder spelled `Projects`),
+and so is the data of another profile inside this one. Without `--delete-projects` it is spared
+without a look at what is in it; after the deletion, one with nothing in it (a `.DS_Store` aside) goes
+by a removal that cannot take what is inside, so a project made while the programs were stopping
+stays. `--list-projects` prints `{"projects": {"path", "folders"}}`, or `null` when there is
+nothing in it, which is what the two sheets ask before they offer the box "also delete my project
+folders", unticked. The prompt says whether they stay, and the report names the folder that stayed
+(`"projectsKept"`). The Windows uninstaller keeps them and its question says where they are. Folders
+kept this way are not the app's data: they do not keep the Mac's voice provider keys.
 
 **The Mac app keeps some of its data outside the data directory**, and `--delete-data` removes it too
 when the data directory is the profile's own (`soyeht_service::remove_mac_app_data`): under the
@@ -294,10 +306,11 @@ with 44 (no item); its message is in the person's language and is never read. Wh
 removed does not stop the rest: the report is printed with `"leftBehind"`, which names each thing and
 why, and the command exits with status 1. Running it again tries them again.
 
-**What `--delete-data` leaves on purpose:** the programs (the installer's); the models an earlier
-build of the Mac app downloaded into `Library/Caches/qwen3-speech`, a folder that is not named after
-the app and that it no longer uses (ADR 0083; the models it downloads now are in the data directory);
-what
+**What `--delete-data` leaves on purpose:** the project folders, unless `--delete-projects`; the
+programs (the installer's); the models an earlier build of the Mac app downloaded into
+`Library/Caches/qwen3-speech`, a folder that is not named after the app and that it no longer loads
+from (ADR 0083; the models it downloads now are in the data directory, and a model's row offers to
+remove the old copy); what
 `npx` and `uvx` cache for the adapters; the records the agents keep in their own folders (`~/.claude`,
 `~/.codex`, ...), the git branches, worktrees and commits made in the person's repositories; the
 privacy permissions macOS granted, and a Windows firewall rule the person allowed (only an
@@ -324,9 +337,61 @@ A link inside the directory is removed, never followed (on Windows a link to a f
 as a folder). The data directory of another profile that lies inside this one (Dev is inside
 prod's) is kept, so deleting prod's data leaves Dev's; a folder above the deleted one, below the
 system's folder for application data, goes too once it is empty.
-Programs are the installer's to remove, since it chose where they are. The command touches only
-the names and the directory of its own profile (`--profile P`), and never a name or a place that
-lacks "next".
+Programs are the installer's to remove, since it chose where they are, except for the two below. The
+command touches only the names and the directory of its own profile (`--profile P`), and never a
+name or a place that lacks "next".
+
+**Where a person finds it.** "Uninstall Soyeht…" is in the Mac app's menu, when the app carries its
+command line (a development build does not), and in the Setup page of the Windows and Linux app
+(Preferences > Setup), for this computer only and not in a developer's own build. The Mac's item
+opens the window when it is closed. It asks "Keep my data" (the primary answer) or "Delete my data",
+with the words of `x-clientPolicy.texts`, and says how many terminals and agents are running, which
+it ends. A Windows copy that the installer made opens the
+installer's uninstaller (`unins000.exe` beside the program), which asks the same; one that cannot be
+opened is said in the window. A copy that no installer, package or AppImage made says that its
+program files stay.
+
+**One window at a time.** A window of the Windows and Linux app holds the lock of a file of its own
+in `windows/` of the data directory while it runs. The uninstall refuses while a window of the profile
+other than the one that asks is open, naming its process and changing nothing: the window looks before
+it quits, and the command looks again once it has waited for that window and had its confirmation,
+right before the first change, so a typed `soyeht uninstall` refuses too. A window opened after that
+look is not seen. The Windows installer's uninstaller does not refuse: it ends every program under the
+install folder, windows included. While one is open its first `soyeht uninstall` is refused, so it
+removes the login tasks by name, and it deletes the data once the programs have ended. The Mac app
+writes no such file: before it starts the command it looks for another running copy of itself (the
+same bundle identifier) and refuses with its process id, and a copy opened after that is not seen.
+
+**A window that uninstalls itself** runs the program that sits beside it (or inside the Mac app) as
+`soyeht uninstall [--delete-data --yes] [--remove-app] --detach --after PID`, `PID` being its own,
+and quits. `--detach` first refuses what the run would refuse (the deletion check, the app check), so
+the window can still say so; then it starts the same command without `--detach` as a program of its
+own (`soyeht_platform::process::detached`, started in the temporary folder, away from what it
+deletes) and returns. That program waits for `PID` to end, at most 60 seconds, so nothing writes the
+data back while it is deleted, and then runs the steps above. It has no terminal, so it asks nothing
+and shows what did not work in a message of the system: a window that stayed open (nothing changed),
+an uninstall that did not finish (and, once it had begun, that part of it was done), data that stayed behind (`leftBehind`), what was left alone
+(`skipped`), or app files that could not be removed. The message stays until the person closes it. On
+macOS and Linux the command that shows it is given a day, and a tool that reaches that deadline is not
+followed by another; the box of Windows has no deadline. On Linux `notify-send`, the last resort,
+returns once the notification is queued, so nothing says it was read.
+
+What the program prints goes to a log in a private folder of the person's own,
+`soyeht-next-uninstall/<profile>-<PID>.log` under `~/Library/Logs` (macOS),
+`%LOCALAPPDATA%` (Windows) or `$XDG_STATE_HOME`, else `~/.local/state` (Linux). Every message names
+the file. A run that removed everything it was asked to deletes the log, and the folder when it is
+empty; a run that had anything to say leaves them. A run whose standard error is a terminal (someone
+typed `--after`) prints as any command does and shows no message.
+
+`--remove-app` removes the app's own files last, after everything else worked:
+
+- on a Mac, the app around the program (`<name>.app/Contents/MacOS/soyeht`) goes to the Trash. It is
+  refused, before anything changes, unless the program is inside an app whose `Info.plist` names the
+  profile's bundle identifier, and never for a place of the legacy app;
+- on Linux, when the program runs from the folder the AppImage copied its programs to
+  (`soyeht-next-appimage/programs`, ADR 0121), that folder is removed. The AppImage file and a
+  package's files are the person's and the package manager's;
+- on Windows it removes nothing: the installer's uninstaller is the one path (ADR 0123).
 
 ## 8. Two profiles on one machine
 

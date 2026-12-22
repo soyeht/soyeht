@@ -5,7 +5,7 @@
 //! is the client state's (`State::trust_prompt`).
 
 use super::{prelude::*, sheet};
-use crate::theme::{Palette, desktop, pane_interior, sheet as sheet_tokens, space, type_scale};
+use crate::theme::{Palette, desktop, pane_interior, sheet as sheet_tokens, type_scale};
 use soyeht_client::Command;
 use soyeht_protocol::{
     ProjectTrustChoice,
@@ -38,10 +38,7 @@ impl Workbench {
             close_button("trust-prompt-close", palette)
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.defer_trust_prompt(cx))),
         );
-        let buttons = row()
-            .flex_wrap()
-            .justify_end()
-            .gap(px(space::X8))
+        let buttons = sheet::footer()
             .child(choice_button(
                 palette,
                 "trust-prompt-trust",

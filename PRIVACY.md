@@ -94,11 +94,14 @@ other than these two.
 You can remove all of it. "Forget this Mac" in the phone app deletes the credential from the phone
 and asks the Mac to drop the phone's push token when the Mac is reachable; revoking the phone on
 the Mac ends its access and deletes its push token there. `soyeht uninstall --delete-data` removes the data
-folder on the computer, with the project folders Soyeht made and the files in them, and on a Mac
-also what the Mac app keeps outside it: its settings, the logins of its web panes and the voice
-provider keys in the Keychain (`docs/adr/0118-uninstall-keeps-data-and-a-redacted-diagnostics-report.md`).
+folder on the computer, and on a Mac also what the Mac app keeps outside it: its settings, the logins
+of its web panes and the voice provider keys in the Keychain
+(`docs/adr/0118-uninstall-keeps-data-and-a-redacted-diagnostics-report.md`). The project folders
+Soyeht made stay where they are unless you ask for them too (`--delete-projects`, or the box in the
+app's uninstall sheet).
 The downloaded speech models are in the data folder and go with it (a build from before kept them in
-`Library/Caches/qwen3-speech`, which is left alone). It leaves what the agents and you wrote in your
+`Library/Caches/qwen3-speech`, which uninstalling leaves alone: a model's row in Preferences offers to
+remove that copy). It leaves what the agents and you wrote in your
 own folders.
 
 ## How your devices talk to each other

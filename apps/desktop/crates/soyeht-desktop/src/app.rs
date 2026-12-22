@@ -101,6 +101,8 @@ pub fn run(notice: Notice) {
             std::process::exit(2);
         }
     };
+    // Held until the program ends: an uninstall asked from another window refuses while it is.
+    let _window = soyeht_client::uninstall::announce();
     launch(notice, move || {
         let preferences = local_preferences::directory(&socket);
         // Read before the window opens, so the first frame is already in the chosen theme.

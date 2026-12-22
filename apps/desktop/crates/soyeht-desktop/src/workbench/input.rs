@@ -4,6 +4,7 @@ use super::{Paste, Workbench};
 use crate::{
     composer_field::{chord_with_text, edit_of},
     destination::Destination,
+    uninstall_ui,
 };
 use gpui::{App, Context, KeyDownEvent, ScrollWheelEvent, Window};
 use soyeht_client::{
@@ -61,6 +62,14 @@ impl Workbench {
             && (self.prefs.mode_menu.take().is_some() || self.menus.escape())
         {
             cx.notify();
+            cx.stop_propagation();
+            return;
+        }
+        // The uninstall question takes Escape as its Cancel; no key reaches a pane under it.
+        if self.uninstall.shown() {
+            if trust_sheet_key(&keystroke.key) == SheetKey::Defer {
+                uninstall_ui::act(self, crate::views::UninstallAct::Cancel, cx);
+            }
             cx.stop_propagation();
             return;
         }
