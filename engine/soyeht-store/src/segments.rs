@@ -47,7 +47,8 @@ pub mod slow_disk {
 
 /// Flushes a segment to the disk. On macOS this is a full flush of the drive, which takes
 /// seconds when the machine writes a lot.
-fn flush_to_disk(file: &File, _path: &Path) -> io::Result<()> {
+#[cfg_attr(not(feature = "test-support"), allow(unused_variables))]
+fn flush_to_disk(file: &File, path: &Path) -> io::Result<()> {
     #[cfg(feature = "test-support")]
     {
         slow_disk::wait();
@@ -57,7 +58,7 @@ fn flush_to_disk(file: &File, _path: &Path) -> io::Result<()> {
     }
     file.sync_all()?;
     #[cfg(feature = "test-support")]
-    crate::test_support::segment_flushed(_path);
+    crate::test_support::segment_flushed(path);
     Ok(())
 }
 

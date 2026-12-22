@@ -32,9 +32,16 @@ fn rotation_and_retention_owe_their_flush_instead_of_waiting_for_it() {
 
     let owed = log.take_unsynced().unwrap();
     owed.flush().unwrap();
-    let flushed = take_flushed();
-    assert!(flushed.len() > 1, "the owed files and their directory");
-    assert_eq!(flushed.last(), Some(&directory));
+    // The files owed are every segment in the folder, and the directory is made durable last.
+    let mut owed: Vec<_> = std::fs::read_dir(&directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "pty"))
+        .collect();
+    owed.sort();
+    assert!(owed.len() > 1, "more than one file was owed: {owed:?}");
+    owed.push(directory.clone());
+    assert_eq!(take_flushed(), owed);
     assert!(log.take_unsynced().is_none());
 
     // A flush that failed is owed again, directory included.
