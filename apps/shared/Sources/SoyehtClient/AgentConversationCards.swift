@@ -174,18 +174,37 @@ struct AgentPermissionCard: View {
   let style: AgentConversationStyle
 
   var body: some View {
+    PermissionOptionsCard(
+      title: request.title, options: request.options, style: style,
+      choose: { client.answerPermission(request, optionId: $0) },
+      asked: {
+        if !request.detail.isEmpty {
+          Text(request.detail).font(style.bodyFont).foregroundStyle(style.secondary)
+            .textSelection(.enabled)
+        }
+        if let presentation = request.presentation {
+          PermissionPresentationView(presentation: presentation, style: style)
+        }
+      })
+  }
+}
+
+/// The card of a request that waits for the person: its title, what it asks (`asked`) and one pill
+/// per option. An agent's permission request and a terminal harness's question share it.
+struct PermissionOptionsCard<Asked: View>: View {
+  let title: String
+  let options: [PermissionOption]
+  let style: AgentConversationStyle
+  let choose: (String) -> Void
+  @ViewBuilder let asked: Asked
+
+  var body: some View {
     VStack(alignment: .leading, spacing: PaneInteriorMetrics.rowSpacing) {
-      Text(request.title).font(style.headingFont).foregroundStyle(style.ink)
-      if !request.detail.isEmpty {
-        Text(request.detail).font(style.bodyFont).foregroundStyle(style.secondary)
-          .textSelection(.enabled)
-      }
-      if let presentation = request.presentation {
-        PermissionPresentationView(presentation: presentation, style: style)
-      }
+      Text(title).font(style.headingFont).foregroundStyle(style.ink)
+      asked
       HStack(spacing: PaneInteriorMetrics.compactSpacing) {
-        ForEach(request.options, id: \.optionId) { option in
-          Button(option.name) { client.answerPermission(request, optionId: option.optionId) }
+        ForEach(options, id: \.optionId) { option in
+          Button(option.name) { choose(option.optionId) }
             .buttonStyle(PanePillButtonStyle(Self.role(option.kind), style: style))
         }
       }

@@ -16,6 +16,7 @@
 //! Every name (label, unit, task) comes from the profile, and every one carries "next": a
 //! definition whose name or location could be the legacy app's is refused ([`guard`]).
 
+mod app_data;
 mod commands;
 mod data;
 mod definition;
@@ -30,6 +31,7 @@ mod system;
 #[cfg(test)]
 mod testing;
 
+pub use app_data::{MacAppData, remove_mac_app_data};
 pub use commands::{CommandOutput, Commands, Real};
 pub use data::{Removal, plan_removal};
 pub use definition::Definition;

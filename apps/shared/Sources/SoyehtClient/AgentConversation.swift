@@ -229,7 +229,14 @@ extension AgentConversationView where HarnessControl == EmptyView {
     .background(style.face).foregroundStyle(style.ink)
     .overlayScrollersWithin()
     #if os(macOS)
-      .environment(\.composerFocusReturn, ComposerFocusReturn { promptFocused = true })
+      .environment(
+        \.composerFocusReturn,
+        ComposerFocusReturn {
+          let selected = client.selectedPaneId
+          if PopoverFocusReturn.reachesComposer(of: paneId, selectedPane: selected) {
+            promptFocused = true
+          }
+        })
     #endif
     .modifier(AgentAttachmentDropTarget(attachments: attachments, style: style))
     .task(id: prompt.isEmpty) {
