@@ -575,7 +575,11 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   host's or the environment's (a network failure during an install, a full disk, a toolchain
   update, stale programs): the run is recorded as `host`, no commit is blamed and nothing is
   reverted. A control that cannot run blames nobody either, and the note keeps the commits since. Only
-  a step that passes on the last green main and fails at the head can have a culprit.
+  a step that passes on the last green main and fails at the head can have a culprit. The search can
+  still end at a commit that cannot reach the failing step, because a busy host failed a probe: for
+  a step of the `engine` or `timing` area, a commit whose changed paths do not select the engine by the
+  rules of `gate_plan.py` (`can_break`, `CROSS_READS` and the vector readers included) is not a culprit.
+  The run is recorded as `host`, with that commit under `cleared` and the loads of the host.
   `main_watch.py --apply` then reverts a
   single confirmed culprit: a branch `main-watch/revert-<sha>`, a pull request "Revert <subject>" naming the failing step, the
   two commits and the log file (no text of the log, which is local and unscanned), merged with

@@ -8,7 +8,9 @@ import time
 import unittest
 from unittest import mock
 
+import gate_plan
 import post_merge_gate
+import post_merge_hosts
 import post_merge_records
 from test_post_merge_fixtures import FAKE_GATE, SyntheticRepositoryCase
 
@@ -136,6 +138,56 @@ class ControlRunTests(SyntheticRepositoryCase):
         self.assertEqual(self.record(head)["result"], "pass")
         self.assertEqual(self.record(head)["previous"]["result"], post_merge_records.HOST_RESULT)
         self.assertEqual(json.loads((self.health / "last_green.json").read_text())["sha"], head)
+
+
+class ImpossibleCulpritTests(SyntheticRepositoryCase):
+    """The step passes on the last green main and fails on a commit that changes nothing it is built
+    from: the host failed it, whatever the search says."""
+
+    FILES = {"scripts/check_all.sh": FAKE_GATE.replace("engine both eng", "timing full eng"), "a": "1"}
+
+    def setUp(self):
+        super().setUp()
+        load = post_merge_hosts.Load("local", 37.65, 56)
+        packages = [gate_plan.Package("soyeht-engine", "engine/soyeht-engine", ())]
+        for owner, name, value in ((gate_plan, "read_workspaces", lambda root: (packages, set())),
+                                   (post_merge_hosts, "local_load", lambda: load)):
+            self.enterContext(mock.patch.object(owner, name, value))
+        self.enterContext(mock.patch.dict(os.environ, {"FAKE_STEP": "eng"}))
+        self.assertEqual(self.run_main(self.shas[0]), 0)  # the last green main
+
+    def test_a_commit_that_cannot_reach_the_step_makes_it_a_host_failure(self):
+        # `broken` under the desktop stands for the noise: the probe fails from this commit on.
+        self.write_gate_that_fails_on("apps/desktop/broken")
+        blamed = self.add("refuse", {"apps/desktop/broken": "x", "contracts/typescript/a.ts": "1",
+                                     "scripts/dead_pub_allowlist.json": "{}", "docs/a.md": "1"})
+        head = self.add("next", {"docs/b.md": "1"})
+        self.assertEqual(self.run_main(head), 1)
+        record = self.record(head)
+        self.assertEqual(record["failed_step"], "eng")
+        self.assertEqual(record["result"], post_merge_records.HOST_RESULT)
+        self.assertNotIn("culprit", record)
+        self.assertEqual(record["cleared"]["sha"], blamed)
+        self.assertEqual(record["control"]["result"], "good")
+        loads = [record["load"], record["load_after_search"]]
+        self.assertEqual(loads, [{"host": "local", "average": 37.65, "cpus": 56}] * 2)
+        self.assertIn(f"the search ended at {blamed[:12]} (refuse)", record["note"])
+        self.assertIn("the host, not a commit", post_merge_records.report(record))
+        self.assertEqual(json.loads((self.health / "last_green.json").read_text())["sha"], self.green)
+
+    def test_a_commit_that_reaches_the_step_is_still_the_culprit(self):
+        self.write_gate_that_fails_on("engine/soyeht-engine/broken")
+        culprit = self.add("breaks", {"engine/soyeht-engine/broken": "x", "docs/a.md": "1"})
+        head = self.add("next", {"docs/b.md": "1"})
+        self.assertEqual(self.run_main(head), 1)
+        record = self.record(head)
+        self.assertEqual((record["result"], record["culprit"]["sha"]), ("fail", culprit))
+        self.assertNotIn("cleared", record)
+
+    def write_gate_that_fails_on(self, path):
+        gate = self.FILES["scripts/check_all.sh"].replace("[[ -e broken ]]", f"[[ -e {path} ]]")
+        self.green = self.add("gate", {"scripts/check_all.sh": gate})
+        self.assertEqual(self.run_main(self.green), 0)
 
 
 class HostRetryTests(unittest.TestCase):

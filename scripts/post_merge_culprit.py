@@ -1,7 +1,8 @@
 """The culprit search of a red main (ADR 0089): a binary search of the first-parent commits since
 the last green main, probing each with only the failing step (`check_all.sh --only STEP`). It
 starts with a control run: the same probe on the last green main itself, on today's host. A step
-that fails there too is the host's or the environment's failure, and no commit is blamed.
+that fails there too is the host's or the environment's failure, and no commit is blamed. So is one
+whose search ends at a commit that cannot reach the step (`can_be_culprit`).
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
+import gate_plan
 import post_merge_hosts as hosts
 from gate_worktree import clean_worktree, git
 from post_merge_editor import EDITOR_STEP, lacks_measurement
@@ -75,6 +77,28 @@ def search_range(root: Path, green: str | None, sha: str) -> list[str]:
     return git(root, "rev-list", "--first-parent", "--reverse", f"{green}..{sha}", check=False).split()
 
 
+def check_out(worktree: Path, commit: str, persistent: bool) -> bool:
+    checkout = subprocess.run(
+        ["git", "checkout", "--quiet", "--detach", *(["--force"] if persistent else []), commit],
+        cwd=worktree, capture_output=True, text=True)
+    if checkout.returncode:
+        print(f"post_merge: cannot check out {commit[:12]}: {checkout.stderr.strip()}", flush=True)
+    elif persistent:
+        clean_worktree(worktree)
+    return checkout.returncode == 0
+
+
+def can_be_culprit(root: Path, worktree: Path, commit: str, area: str | None, persistent: bool) -> bool:
+    """Whether the paths `commit` changed can select the `area` of the failing step, by the rules of the
+    gate plan read in the commit's own tree. A probe that failed on a commit that cannot is noise: the
+    step ran the same code as on the commit before it. A commit that cannot be judged can be one."""
+    parent = parent_of(root, commit)
+    if parent is None or not check_out(worktree, commit, persistent):
+        return True
+    files = git(root, "diff", "--name-only", "--no-renames", "-z", parent, commit).split("\0")
+    return gate_plan.can_break(area, [path for path in files if path], worktree)
+
+
 def locate_culprit(root: Path, worktree: Path, green: str, commits: list[str], step: str,
                    command: list[str], scratch: Path, remote: Remote | None = None,
                    persistent: bool = False, measure: Callable[[], Load | None] | None = None,
@@ -110,15 +134,7 @@ def probe_of(root: Path, worktree: Path, step: str, command: list[str], scratch:
     probe_log = scratch / "probe.log" if step == EDITOR_STEP else None
 
     def probe(commit: str) -> str:
-        checkout = subprocess.run(
-            ["git", "checkout", "--quiet", "--detach", *(["--force"] if persistent else []), commit],
-            cwd=worktree, capture_output=True, text=True)
-        if persistent and not checkout.returncode:
-            clean_worktree(worktree)
-        if checkout.returncode:
-            print(f"post_merge: cannot check out {commit[:12]}: {checkout.stderr.strip()}", flush=True)
-            return SKIP
-        if not supports_only(root, commit):
+        if not check_out(worktree, commit, persistent) or not supports_only(root, commit):
             return SKIP
         if probe_log:
             probe_log.unlink(missing_ok=True)

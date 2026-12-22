@@ -563,6 +563,59 @@ class CrossReadTests(unittest.TestCase):
         self.assertTrue(any(source.endswith("fonts.rs") and "mac/Resources/Fonts" in target for source, target in seen))
 
 
+class CanBreakTests(unittest.TestCase):
+    """The question the culprit search asks: whether a change can break a step of an area."""
+
+    # What the commit changed that a timing step on a loaded host once blamed (ADR 0092).
+    DESKTOP_CHANGE = [
+        "THIRD-PARTY-NOTICES.txt", "apps/android/Cargo.lock", "apps/desktop/Cargo.lock", "apps/desktop/Cargo.toml",
+        "apps/desktop/crates/soyeht-client/src/engine/remote.rs", "contracts/vectors/own-address.json",
+        "docs/contracts/22-remote-machines.md", "scripts/dead_pub_allowlist.json",
+    ]
+
+    def can_break(self, *files, area="timing", packages=PACKAGES, vector_readers=None):
+        readers = vector_readers or {"own-address": ("apps/desktop",)}
+        with mock.patch.object(gate_plan, "read_workspaces", lambda root: (packages, DESKTOP_DEPS)), \
+                mock.patch.object(gate_vectors, "readers", lambda root: readers):
+            return gate_plan.can_break(area, list(files), gate_plan.ROOT)
+
+    def test_a_change_that_selects_no_engine_cannot_break_an_engine_step(self):
+        for area in gate_plan.ENGINE_STEP_AREAS:
+            with self.subTest(area=area):
+                self.assertFalse(self.can_break(*self.DESKTOP_CHANGE, area=area))
+                self.assertFalse(self.can_break(area=area))
+        # The fast tier stays as wide as it was for the same change.
+        self.assertIn("engine", plan("apps/desktop/Cargo.lock").areas)
+        self.assertIn("engine", plan("THIRD-PARTY-NOTICES.txt").areas)
+
+    def test_one_path_that_reaches_the_engine_is_enough(self):
+        for path in ("engine/soyeht-engine/src/terminal_capture.rs", "engine/Cargo.lock", "rust-toolchain.toml",
+                     "contracts/protocol.json", "scripts/check_all.sh", "docs/contracts/prompts/a.md",
+                     "apps/mac/SoyehtMac.xcodeproj/project.pbxproj", "a-path-nobody-knows"):
+            with self.subTest(path=path):
+                self.assertTrue(self.can_break(*self.DESKTOP_CHANGE, path))
+
+    def test_a_vector_that_only_the_integration_tests_read_reaches_them(self):
+        # The fast plan leaves those tests to the full tier, whose failure is the one being judged.
+        readers = {"own-address": ("apps/desktop", "engine/soyeht-engine/tests")}
+        self.assertTrue(self.can_break("contracts/vectors/own-address.json", area="engine", vector_readers=readers))
+
+    def test_what_cannot_be_judged_can_break_the_step(self):
+        for area in ("always", "swift", "e2e", "desktop", None):
+            with self.subTest(area=area):
+                self.assertTrue(self.can_break("docs/a.md", area=area))
+        self.assertTrue(self.can_break("docs/a.md", packages=None))
+        with mock.patch.object(gate_vectors, "readers", side_effect=OSError):
+            self.assertTrue(gate_plan.can_break("engine", ["docs/a.md"], gate_plan.ROOT))
+
+    def test_no_engine_source_names_what_the_search_leaves_out(self):
+        for source in (gate_plan.ROOT / "engine").glob("*/**/*"):
+            if source.suffix in (".rs", ".toml") and "target" not in source.parts:
+                text = source.read_text(errors="replace")
+                for path in gate_plan.NOT_READ_BY_THE_ENGINE:
+                    self.assertNotIn(path, text, f"{source} names {path}: take it out of NOT_READ_BY_THE_ENGINE")
+
+
 class MainHealthTests(unittest.TestCase):
     def health(self, record):
         directory = Path(tempfile.mkdtemp())

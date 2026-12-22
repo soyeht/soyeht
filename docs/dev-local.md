@@ -292,7 +292,9 @@ run; once more when it fails). A step that fails there both times is the host's 
 record's result is `host`, `control` in it names the commit, no culprit is searched and nothing is
 reverted. `main_watch.py` exits 1 and leaves the pass open, so `post_merge.py` runs that head again
 after `HOST_RETRY_SECONDS` (30 minutes), or at once with `--force`; fix the environment first. A control
-that cannot run blames nobody either, and the note lists the commits since.
+that cannot run blames nobody either, and the note lists the commits since. The result is `host` too when
+the control passes and the search ends at a commit that cannot reach the failing step (ADR 0092): the
+record keeps that commit under `cleared`, and the host's load in `load` and `load_after_search`.
 
 A step that fails and passes when run again on the same commit is `flaky` and blames nobody. The gate
 stops at its first failure, so `post_merge.py` then runs the steps the failed run never reached and
