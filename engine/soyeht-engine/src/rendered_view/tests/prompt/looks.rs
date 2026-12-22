@@ -4,7 +4,7 @@
 use super::*;
 use crate::{
     dispatch::Outcome,
-    rendered_view::look::{Seen, looked, question},
+    rendered_view::look::{Looks, Seen, looked, question},
 };
 use std::time::Duration;
 
@@ -120,19 +120,21 @@ fn a_quiet_pane_whose_dialog_is_not_seen_says_so_in_the_log_once() {
     assert!(untold(&mut rig, "not-shown"));
 }
 
+/// The looks for the question the pane holds.
+fn looks(rig: &mut Rig) -> &mut Looks {
+    let pane = rig.pane.clone();
+    &mut rig
+        .core
+        .rendered_views_mut()
+        .prompts
+        .get_mut(&pane)
+        .unwrap()
+        .looks
+}
+
 #[test]
 fn a_look_that_runs_out_of_time_waits_longer_each_time_and_stops_at_the_same_output() {
     let (mut rig, _) = not_yet_looked_at();
-    let pane = rig.pane.clone();
-    let looks = |rig: &mut Rig| {
-        &mut rig
-            .core
-            .rendered_views_mut()
-            .prompts
-            .get_mut(&pane)
-            .unwrap()
-            .looks
-    };
     // No time: every replay of more than one slice gives up.
     looks(&mut rig).within = Duration::ZERO;
     let mut times = Vec::new();
