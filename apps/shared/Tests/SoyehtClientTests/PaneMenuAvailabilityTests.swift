@@ -3,14 +3,17 @@ import Testing
 
 @testable import SoyehtClient
 
+/// The view of the window that reports, unless a test has two.
+private let view = UUID()
+
 @MainActor private func menu(
   _ change: (inout PaneWindowFacts) -> Void = { _ in }
 ) -> PaneMenuAvailability {
   var facts = PaneWindowFacts(destination: .agents)
   change(&facts)
   let menu = PaneMenuAvailability()
-  menu.report(facts)
-  menu.reportWindow(main: true, appActive: true, at: 0)
+  menu.report(facts, by: view)
+  menu.reportWindow(main: true, appActive: true, at: 0, by: view)
   return menu
 }
 
@@ -21,7 +24,7 @@ import Testing
     #expect(shown.isEnabled == (destination == .agents), "\(destination)")
   }
   let closed = menu()
-  closed.windowClosed()
+  closed.windowClosed(by: view)
   #expect(!closed.isEnabled)
 }
 
@@ -37,15 +40,15 @@ import Testing
   }
 
   let shown = menu()
-  shown.reportNeedsYou(shown: true)
+  shown.reportNeedsYou(shown: true, by: view)
   #expect(!shown.isEnabled, "Needs You")
-  shown.reportNeedsYou(shown: false)
-  shown.reportSheet(attached: true)
+  shown.reportNeedsYou(shown: false, by: view)
+  shown.reportSheet(attached: true, by: view)
   #expect(!shown.isEnabled, "a sheet, an alert or a dialog")
-  shown.reportSheet(attached: false)
-  shown.report(minimized: true)
+  shown.reportSheet(attached: false, by: view)
+  shown.report(minimized: true, by: view)
   #expect(!shown.isEnabled, "a minimized window")
-  shown.report(minimized: false)
+  shown.report(minimized: false, by: view)
   #expect(shown.isEnabled)
 }
 
@@ -79,9 +82,9 @@ import Testing
   let palette = menu { $0.editorPalette = true }
   let slideShow = menu { $0.slideShow = true }
   let needsYou = menu()
-  needsYou.reportNeedsYou(shown: true)
+  needsYou.reportNeedsYou(shown: true, by: view)
   let sheet = menu()
-  sheet.reportSheet(attached: true)
+  sheet.reportSheet(attached: true, by: view)
   for covered in [preferences, palette, slideShow, needsYou, sheet] {
     #expect(!clickRightPane(covered, at: 100))
   }
@@ -89,39 +92,85 @@ import Testing
 
 @MainActor @Test func theClickThatBringsTheWindowForwardSelectsNothing() {
   let shown = menu()
-  shown.reportWindow(main: false, appActive: false, at: 10)
+  shown.reportWindow(main: false, appActive: false, at: 10, by: view)
   #expect(!clickRightPane(shown, at: 100), "the window is not the one worked in")
-  shown.reportWindow(main: true, appActive: true, at: 20)
+  shown.reportWindow(main: true, appActive: true, at: 20, by: view)
   #expect(!clickRightPane(shown, at: 100, time: 19.9), "the click that brought it forward")
   #expect(clickRightPane(shown, at: 100, time: 20.1))
   // A field takes the click that brings the window forward, and the keyboard goes there.
   #expect(clickRightPane(shown, at: 100, time: 19.9, intoField: true))
-  shown.reportSheet(attached: true)
+  shown.reportSheet(attached: true, by: view)
   #expect(!clickRightPane(shown, at: 100, time: 19.9, intoField: true), "under a sheet")
 }
 
 @MainActor @Test func theWindowIsWorkedInOnlyWhileItIsMainAndTheApplicationActive() {
   let shown = menu()
-  shown.reportWindow(main: false, appActive: true, at: 10)
+  shown.reportWindow(main: false, appActive: true, at: 10, by: view)
   #expect(!clickRightPane(shown, at: 100), "active, but another window is the main one")
-  shown.reportWindow(main: true, appActive: false, at: 11)
+  shown.reportWindow(main: true, appActive: false, at: 11, by: view)
   #expect(!clickRightPane(shown, at: 100), "main, in an application left behind")
-  shown.reportWindow(main: true, appActive: true, at: 20)
+  shown.reportWindow(main: true, appActive: true, at: 20, by: view)
   #expect(!clickRightPane(shown, at: 100, time: 15), "since both hold: the later report")
-  shown.reportWindow(main: true, appActive: true, at: 25)
+  shown.reportWindow(main: true, appActive: true, at: 25, by: view)
   #expect(clickRightPane(shown, at: 100, time: 22), "a repeated report does not move the time")
 }
 
 @MainActor @Test func aClickOnWhatFloatsOverAPaneIsNotAClickOnIt() {
   let shown = menu()
-  shown.reportCover("rail", frame: CGRect(x: 0, y: 0, width: 260, height: 600))
+  shown.reportCover("rail", frame: CGRect(x: 0, y: 0, width: 260, height: 600), by: view)
   #expect(!clickRightPane(shown, at: 30), "under the rail")
   #expect(clickRightPane(shown, at: 100), "beside it")
   #expect(shown.isEnabled, "the commands stay")
   // The window closes and opens again: a view that lived through it has not reported anew.
-  shown.windowClosed()
-  shown.reportWindow(main: true, appActive: true, at: 0)
+  shown.windowClosed(by: view)
+  shown.reportWindow(main: true, appActive: true, at: 0, by: view)
+  shown.report(PaneWindowFacts(destination: .agents), by: view)
   #expect(!clickRightPane(shown, at: 30), "still under the rail")
-  shown.reportCover("rail", frame: .null)
+  shown.reportCover("rail", frame: .null, by: view)
+  #expect(clickRightPane(shown, at: 30))
+}
+
+/// Showing another machine rebuilds the window's view: SwiftUI may tell of the new one first.
+@MainActor @Test(arguments: [true, false])
+func aWindowViewThatIsReplacedTakesBackOnlyItsOwnReports(newFirst: Bool) {
+  let (shown, new) = (menu(), UUID())
+  // What the old view said last must not outlive it.
+  shown.reportNeedsYou(shown: true, by: view)
+  shown.reportSheet(attached: true, by: view)
+  shown.report(minimized: true, by: view)
+  let old = {
+    shown.reportNeedsYou(shown: false, by: view)
+    shown.windowClosed(by: view)
+  }
+  if !newFirst { old() }
+  // AppKit's reports can come before the facts.
+  shown.reportWindow(main: true, appActive: true, at: 0, by: new)
+  shown.report(PaneWindowFacts(destination: .agents), by: new)
+  if newFirst {
+    shown.report(PaneWindowFacts(destination: .editor), by: view)
+    shown.reportWindow(main: false, appActive: true, at: 1, by: view)
+    old()
+  }
+  #expect(shown.isEnabled)
+  #expect(clickRightPane(shown, at: 100))
+
+  shown.reportSheet(attached: true, by: new)
+  #expect(!shown.isEnabled, "the new view is the one listened to")
+  shown.reportSheet(attached: false, by: new)
+  shown.windowClosed(by: new)
+  #expect(!shown.isEnabled, "the only view left is gone")
+  #expect(!clickRightPane(shown, at: 100))
+}
+
+@MainActor @Test(arguments: [true, false])
+func aCoverThatIsReplacedTakesBackOnlyItsOwnFrame(newFirst: Bool) {
+  let (shown, old, new) = (menu(), UUID(), UUID())
+  let rail = CGRect(x: 0, y: 0, width: 260, height: 600)
+  shown.reportCover("rail", frame: rail, by: old)
+  if !newFirst { shown.reportCover("rail", frame: .null, by: old) }
+  shown.reportCover("rail", frame: rail, by: new)
+  if newFirst { shown.reportCover("rail", frame: .null, by: old) }
+  #expect(!clickRightPane(shown, at: 30), "under the new rail")
+  shown.reportCover("rail", frame: .null, by: new)
   #expect(clickRightPane(shown, at: 30))
 }

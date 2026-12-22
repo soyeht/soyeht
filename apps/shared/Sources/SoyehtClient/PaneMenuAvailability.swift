@@ -59,23 +59,33 @@ public struct PaneClick: Sendable {
 /// focus system, so what has the keyboard (the code editor, a terminal, a text field) cannot grey
 /// the menu.
 ///
-/// It assumes the app's single `Window` scene: one window reports here, and a second one would
-/// overwrite what the first said.
+/// It assumes the app's single `Window` scene, whose view may be rebuilt: showing another machine
+/// replaces it, and the new view can appear before the old one goes. So each reporter gives an
+/// identity it keeps for as long as it lives, what it says is kept under that identity, and one that
+/// goes takes back only its own. The last view to begin reporting facts is the one the window shows.
 @MainActor @Observable
 public final class PaneMenuAvailability {
-  private var facts: PaneWindowFacts?
-  private var needsYou = false
-  private var sheet = false
-  private var minimized = false
+  private struct Window {
+    var facts: PaneWindowFacts?
+    var sheet = false
+    var minimized = false
+  }
+  private var windows: [UUID: Window] = [:]
+  private var shownWindow: UUID?
+  private var needsYou: Set<UUID> = []
   // Read when a click falls, drawn by no view.
-  @ObservationIgnored private var workingSince: TimeInterval?
-  @ObservationIgnored private var covers: [String: CGRect] = [:]
+  @ObservationIgnored private var workingSince: [UUID: TimeInterval] = [:]
+  @ObservationIgnored private var covers: [UUID: (name: String, frame: CGRect)] = [:]
 
   public init() {}
 
+  private var window: Window { shownWindow.flatMap { windows[$0] } ?? Window() }
+
   /// The one rule, for the menu and for the window's own handling of the pane commands.
   public var isEnabled: Bool {
-    facts?.showsFreePanes == true && !needsYou && !sheet && !minimized
+    let window = window
+    return window.facts?.showsFreePanes == true && needsYou.isEmpty && !window.sheet
+      && !window.minimized
   }
 
   /// A click inside a pane selects it, so that a command acts on the pane the person is working
@@ -87,45 +97,64 @@ public final class PaneMenuAvailability {
   /// Both of the view's rectangles count: AppKit's visible rectangle reaches past the view's
   /// bounds, over the panes beside it, and the bounds reach past what a scrolled layout shows.
   public func clickSelectsPane(_ click: PaneClick, paneShown: Bool) -> Bool {
+    let window = window
+    let facts = window.facts
     let overlaid =
-      needsYou || sheet || facts?.preferences == true || facts?.editorPalette == true
-      || facts?.slideShow == true || covers.values.contains { $0.contains(click.inWindow) }
-    let working = click.intoField || workingSince.map { click.time >= $0 } == true
+      !needsYou.isEmpty || window.sheet || facts?.preferences == true
+      || facts?.editorPalette == true || facts?.slideShow == true
+      || covers.values.contains { $0.frame.contains(click.inWindow) }
+    let since = shownWindow.flatMap { workingSince[$0] }
+    let working = click.intoField || since.map { click.time >= $0 } == true
     return paneShown && working && !overlaid
       && click.bounds.intersection(click.visible).contains(click.point)
   }
 
-  public func report(_ facts: PaneWindowFacts) { self.facts = facts }
+  /// The first facts of a view make it the one the window shows. Later ones do not: a view being
+  /// replaced may still have something to say.
+  public func report(_ facts: PaneWindowFacts, by owner: UUID) {
+    if windows[owner]?.facts == nil { shownWindow = owner }
+    windows[owner, default: Window()].facts = facts
+  }
 
-  public func reportNeedsYou(shown: Bool) { needsYou = shown }
+  public func reportNeedsYou(shown: Bool, by owner: UUID) {
+    if shown { needsYou.insert(owner) } else { needsYou.remove(owner) }
+  }
 
   /// Any sheet, alert or dialog attached to the window, whoever asked for it.
-  public func reportSheet(attached: Bool) { sheet = attached }
+  public func reportSheet(attached: Bool, by owner: UUID) {
+    windows[owner, default: Window()].sheet = attached
+  }
 
-  public func report(minimized: Bool) { self.minimized = minimized }
+  public func report(minimized: Bool, by owner: UUID) {
+    windows[owner, default: Window()].minimized = minimized
+  }
 
   /// Whether the window is the application's main one and the application is active, told as
   /// either changes. The person works in the window while both hold (a popover over it takes only
   /// the key), since the report that made both true: a repeated report does not move that time.
-  public func reportWindow(main: Bool, appActive: Bool, at time: TimeInterval) {
+  public func reportWindow(
+    main: Bool, appActive: Bool, at time: TimeInterval, by owner: UUID
+  ) {
     guard main && appActive else {
-      workingSince = nil
+      workingSince[owner] = nil
       return
     }
-    if workingSince == nil { workingSince = time }
+    if workingSince[owner] == nil { workingSince[owner] = time }
   }
 
   /// What is drawn over the pane cards without holding the commands (the rail over a narrow
-  /// window, a floating notice), from the window's top left corner; `.null` once it is gone.
-  public func reportCover(_ name: String, frame: CGRect) { covers[name] = frame }
+  /// window, a floating notice), from the window's top left corner; `.null` once it is gone. The
+  /// name is for whoever reads this: two covers of one name are two covers.
+  public func reportCover(_ name: String, frame: CGRect, by owner: UUID) {
+    covers[owner] = frame.isNull ? nil : (name, frame)
+  }
 
-  /// No window shows the panes, so there is nothing for a pane command to act on. The covers stay:
-  /// each view takes its own back as it goes, and one that lives on does not report again.
-  public func windowClosed() {
-    facts = nil
-    needsYou = false
-    sheet = false
-    minimized = false
-    workingSince = nil
+  /// The view of `owner` is gone. When it is the one the window showed, no window shows the panes
+  /// and there is nothing for a pane command to act on. Needs You and the covers stay: each view
+  /// takes its own back as it goes, and a cover that lives on does not report again.
+  public func windowClosed(by owner: UUID) {
+    windows[owner] = nil
+    workingSince[owner] = nil
+    if shownWindow == owner { shownWindow = nil }
   }
 }
