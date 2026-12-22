@@ -78,19 +78,17 @@ import SwiftUI
     static func dismantleNSView(_ view: TranscriptInputView, coordinator: ()) { view.stop() }
   }
 
-  final class TranscriptInputView: NSView {
+  final class TranscriptInputView: MarkerNSView {
     private let input: TranscriptPersonInput
     private var monitor: Any?
     private var observers: [NSObjectProtocol] = []
 
     init(input: TranscriptPersonInput) {
       self.input = input
-      super.init(frame: .zero)
+      super.init()
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { nil }
-
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()

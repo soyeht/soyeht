@@ -173,8 +173,10 @@ import Testing
 
     /// Moves the viewport as a live scroll, which is what makes the view report where it is. A
     /// wheel event is not used: AppKit applies it on a refresh of the display, which does not
-    /// come while the display sleeps.
-    private func move(_ scrollView: NSScrollView, down points: CGFloat) {
+    /// come while the display sleeps. The live scroll lasts some turns, as a person's does:
+    /// SwiftUI reports the move on a turn of its own, which with the suite on the main actor
+    /// can come long after it, and the view takes a move for the person's only while it is one.
+    private func move(_ scrollView: NSScrollView, down points: CGFloat) async throws {
       let clip = scrollView.contentView
       let travel = max(0, (scrollView.documentView?.frame.height ?? 0) - clip.bounds.height)
       let target = min(travel, max(0, clip.bounds.origin.y + points))
@@ -182,6 +184,10 @@ import Testing
       clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: target))
       scrollView.reflectScrolledClipView(clip)
       post(NSScrollView.didLiveScrollNotification, from: scrollView)
+      for _ in 0..<3 {
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(20))
+      }
       post(NSScrollView.didEndLiveScrollNotification, from: scrollView)
     }
 
@@ -192,8 +198,7 @@ import Testing
         let travel = max(0, document.frame.height - scrollView.contentView.bounds.height)
         let remaining = travel * fraction - offset
         if abs(remaining) < 8 || (fraction == 1 && isAtBottom) { break }
-        move(scrollView, down: max(-600, min(600, remaining)))
-        try await Task.sleep(for: .milliseconds(20))
+        try await move(scrollView, down: max(-600, min(600, remaining)))
       }
     }
 
@@ -202,7 +207,7 @@ import Testing
     }
 
     func scrollUp(by points: CGFloat) async throws {
-      if let transcript { move(transcript, down: -points) }
+      if let transcript { try await move(transcript, down: -points) }
       try await settle()
     }
 
