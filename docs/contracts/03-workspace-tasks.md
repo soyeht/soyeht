@@ -80,6 +80,8 @@ Two paths, the same contract:
   “Create and dispatch” (⌘⇧Enter).
 - MCP tool `task_create` with the same fields. History says
   “created by aria”.
+- A task made for a harness race (contract 30) carries `raceId`, the id the tasks of that race share.
+  The engine only records it; the client uses it to keep one pane and cancel the others.
 
 ## 5. Start: dispatch and `task_next`
 
