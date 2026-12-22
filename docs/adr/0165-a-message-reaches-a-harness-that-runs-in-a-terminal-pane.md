@@ -331,8 +331,8 @@ through `soyeht-platform`; it helps when a launcher sits between the harness and
 when the server has the pane's terminal, which a daemon's child does not). **Receiving works for all
 four whatever the spike finds** (the typed channel needs no identity from the harness); **sending
 works for each harness that gets the variable or is attached to its pane**; one that does neither
-answers "this harness is not attached to a Soyeht pane; start it from the pane's launcher", and the
-connection screen says so. The spike gates every promise to send.
+answers "this harness is not attached to a Soyeht pane; start it from the pane's launcher" (a connection
+screen was to say so; superseded on 2026-12-22). The spike gates every promise to send.
 
 ### 2. Names and workspaces
 
@@ -525,7 +525,7 @@ write to one visible paste with no Enter.
 
 - **Claude Code**: the hooks. Before the paste, the engine records an expectation (the digest of the
   exact bytes and the message id) with the claim. Claude's `UserPromptSubmit` hook, which the connect
-  step installs and which is Claude's child (so it has the binding), compares the prompt it receives with
+  step was to install (superseded on 2026-12-22: it comes with a launch by Soyeht) and which is Claude's child (so it has the binding), compares the prompt it receives with
   the expectation and **blocks a mismatch before the model sees it**, reporting it; a match reports
   `confirmed` with the exact bytes. The padding that broke the old guard does not exist here: nothing is
   added to the text.
@@ -540,7 +540,7 @@ write to one visible paste with no Enter.
 
 #### Claude's native channel (at launch)
 
-For a Claude whose connect step installed the hooks, a message can also be taken **with no typing**:
+For a Claude whose connect step installed the hooks (superseded on 2026-12-22: whose launch by Soyeht gave them), a message can also be taken **with no typing**:
 at the end of a turn (`Stop`) the hook pulls the pane's pending messages and prints them as the reason
 to continue, so the message starts the next turn with the person's half-typed text untouched, and at
 `UserPromptSubmit` as added context. A Stop hook that is itself the continuation of a turn it began
@@ -656,7 +656,7 @@ touched). "Spike" marks what slice 0 must prove on the real binary.
 | | Claude Code | Codex | OpenCode | Cursor Agent |
 |---|---|---|---|---|
 | Foreground | `claude` (a symlink into `versions/<ver>`) | `codex` | `opencode` | `cursor-agent` and `agent`: a script that runs `node` under its own name |
-| MCP entry (connect) | `claude mcp add --scope user` | `codex mcp add` | `opencode mcp add` | `~/.cursor/mcp.json`, then approval |
+| MCP entry (connect; superseded on 2026-12-22) | `claude mcp add --scope user` | `codex mcp add` | `opencode mcp add` | `~/.cursor/mcp.json`, then approval |
 | Binding reaches its MCP server? | expected yes | spike (shared app-server) | spike (background service) | spike (`persist`) |
 | Fallback if not | `${VAR}` in the entry | `env_vars`; launch with `-c` | `environment`; launch with `--standalone` | `${env:VAR}`; launch flag |
 | Typed channel | yes | yes | yes | yes |
@@ -720,7 +720,7 @@ same file.
   sender source, queued time, preview, attempts).
 - **New methods**: the inbox **pull** and **ack** (a binding for its own pane, and the person);
   **message status** (the sender's view of its own messages); and two of the `harness` family for the connections (list;
-  connect or disconnect). Their dotted names are written out only when they land in the contract,
+  connect or disconnect; superseded on 2026-12-22, not built). Their dotted names are written out only when they land in the contract,
   because `check_doc_names.py` reads every dotted name.
 - **One new event** of the pane family for the state of a terminal message, with the sender source, the
   preview and the reason.
@@ -733,10 +733,10 @@ same file.
   `forbidden_role` (#169), `unauthorized` (a stale binding).
 - Supervisor welcome features (ADR 0122): `Foreground` (`foreground`), and a guarded input. The pane's environment uses
   `Spawn.env`, which exists.
-- CLI: `soyeht message`, `soyeht inbox read`, `soyeht harness connect|disconnect|status`. Contract 08
+- CLI: `soyeht message`, `soyeht inbox read`, `soyeht harness connect|disconnect|status` (the last superseded on 2026-12-22, not built). Contract 08
   (section 2's table: a terminal pane's binding; the known limitation), contract 04 R17, contract 17
-  (helpers) and a new contract 19 (names, the inbox, delivery, the profiles, the connection
-  screen) change with the code, in the same pull requests.
+  (helpers) and a new contract 19 (names, the inbox, delivery, the profiles; the connection
+  screen is superseded) change with the code, in the same pull requests.
 
 ### Per system
 
@@ -745,7 +745,7 @@ same file.
 | Binding in the pane | `Spawn.env` | the same | the pane process's environment block |
 | Foreground program | `tcgetpgrp`, then the path, `argv[0]`, script | the same, from `/proc` | the pane's job tree, shallowest known harness, plus the profile match |
 | Terminal model and typing | one code for all three; bracketed paste only | | markers through ConPTY are unproven: tested, no raw fallback for a message |
-| Detection and connection files | `~`, Homebrew, npm | `~`, npm | `%USERPROFILE%`, `%APPDATA%`, `%LOCALAPPDATA%` |
+| Detection and connection files (superseded on 2026-12-22) | `~`, Homebrew, npm | `~`, npm | `%USERPROFILE%`, `%APPDATA%`, `%LOCALAPPDATA%` |
 | Harness hosting | native | native | native only; WSL, `tmux`, `ssh` and containers are plain terminals on every system |
 
 Windows has the most new work (the job tree, the ConPTY probe, the paths and quoting), and it is in
@@ -775,8 +775,8 @@ the launch scope with the same slices, tested on the Windows VM.
   error); a message storm bounded by the 6 a minute.
 - **Real harness**, the `e2e` full tier, with `scripts/e2e_real_agent_messaging.py` as the model:
   `scripts/e2e_real_terminal_messaging.py` runs **each of Claude Code, Codex, OpenCode and Cursor** in a
-  terminal pane, started by the test and typed into by the test, connected through the consent flow (and
-  disconnected after), on macOS, Linux and Windows. Per harness: an agent pane messages it by name
+  terminal pane, started by the test and typed into by the test, connected through the consent flow and
+  disconnected after (superseded on 2026-12-22: started by hand and by Soyeht, with nothing connected), on macOS, Linux and Windows. Per harness: an agent pane messages it by name
   across workspaces (it receives the whole text, acts and replies; again with text half-typed in its
   line: it waits, then delivers once the line is cleared; a 60000-byte body arrives byte-identical);
   it sends to an agent pane and to another terminal harness (where the spike says it can). **A waiting message is never silent**: with text left in a harness's line the
@@ -791,7 +791,7 @@ the launch scope with the same slices, tested on the Windows VM.
   harnesses and all three systems and leave a table, which this ADR's per-harness table is then
   corrected from.
 - **Per system.** `scripts/check_engine_linux.sh` and `scripts/check_engine_windows.ps1` run the
-  foreground, binding and connect code on their systems.
+  foreground and binding code on their systems (and the connect code; superseded on 2026-12-22).
 
 ## Slices
 
@@ -808,7 +808,7 @@ Sizes are an agent's working days: S 1, M 2 to 3, L 4 to 6. The first two are sm
 | 5 | **The inbox and delivery**: the store table, the states, the claim and lease, evidence-based retry, confirmation by screen, the watchdog and the notes to the sender, the waiting count on `soyeht-mcp` results, pull and ack, status, the event and the snapshot fields, the limits, generated outputs, contracts 04, 08, 17 and 19 | L | 1, 2, 3 |
 | 6 | **Claude's hooks**: the native channel, the exact-byte receiving check, `stop_hook_active`, the 1.5 s ceiling and the launcher that survives a moved binary | M | 5 |
 | 7 | (Superseded on 2026-12-22, not built.) **Connect** (one consent, then it runs): detection and the writing and removal of each of the four harnesses' entries on three systems, the recorded entries, the two methods, `soyeht harness connect`, `soyeht uninstall` disconnecting | L | 1 |
-| 8 | **The apps**: the consent screen (first run and Preferences), the message strip with Deliver now and Dismiss, on the Mac and the desktop; the state and the strip on the iPhone, iPad and Android | L | 5, 7 |
+| 8 | **The apps**: the consent screen (first run and Preferences; superseded on 2026-12-22), the message strip with Deliver now and Dismiss, on the Mac and the desktop; the state and the strip on the iPhone, iPad and Android | L | 5, 7 |
 | 9 | **End to end**: `e2e_real_terminal_messaging.py` for the four harnesses, the cross pairs, the owner's plan-review-implement workflow on three systems, the Windows and Linux VM runs, `docs/platforms.md` | L | 4, 5, 6, 7 |
 
 After launch: native channels for Codex, OpenCode and Cursor (each verified on its real binary), Pi, and a
@@ -829,7 +829,7 @@ implementers**. The date does not move by the same amount: slice 1 is not on the
 
 If the date presses, in this order: the apps beyond the Mac and the desktop (the iPhone, iPad and
 Android show nothing until later; the message still works), the Windows e2e depth (the unit and
-integration tests stay), the Preferences copy of the connection screen (the first offer stays).
+integration tests stay), the Preferences copy of the connection screen (the first offer stays; both superseded on 2026-12-22).
 Receiving for all four harnesses, Claude's
 sending and the retry and confirmation rules are not cut.
 
@@ -883,7 +883,7 @@ Changed besides: a body is at most one terminal input; one sender holds at most 
 in a shell pane only; the watchdog is replaced by the needs-you count; there is no waiting count on
 tool results. Two statements above no longer hold: a name in a header carries no workspace
 (`name@workspace` was never built), and a message is not kept across a harness change or a restart
-of the pane (it is closed). Contract 29, section 17, lists the choices the owner has to confirm.
+of the pane (it is closed). Contract 29, section 17, lists what the project chose and what the owner has to confirm.
 
 ## Nothing is written into the person's files (2026-12-22)
 
@@ -912,13 +912,14 @@ were measured reporting their state with nothing installed. **The owner confirms
   section 18).
 
 Statements above that rest on the connection no longer hold: that Claude's hooks and the server entry come from
-the connect step, that a harness installed later is offered once, and that `soyeht uninstall` disconnects.
+the connect step, that a harness installed later is offered once, and that `soyeht uninstall` disconnects. That
+covers what "Per harness", "Protocol changes", "Per system", "Tests" and the list of cuts say of connecting, of its
+two methods, its command, its files and its screen. Each place is marked.
 
 ### A harness Soyeht starts in a terminal pane sends with no connection (built)
 
-Where the pane's binding
-can reach the server, the launch carries the Soyeht server and no file of the person's is written
-(`terminal_harness/launch.rs`); it is added to the person's own servers, not put in their place. A
+Where the pane's binding can reach the server, the launch carries the Soyeht server and no file of the
+person's is written (`terminal_harness/launch.rs`); it is added to the person's own servers, not put in their place. A
 launch carries no server when `soyeht-mcp` is not installed next to the engine.
 
 | Harness | For the launch |

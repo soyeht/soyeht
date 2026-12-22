@@ -282,7 +282,7 @@ supervisor's bytes, and neither harness was affected by it.
   up to 60000 bytes; `!` is the first-character hazard (and `/` with a real command name).
 - **Codex**: pane binding via environment **does not work** for the MCP server: its environment is
   an allowlist. **Fallback needed: `env_vars = ["SOYEHT_PANE_BINDING"]` in the MCP entry** (measured on 0.164.0 and
-  0.169.0; the connect step writes the entry, so it can carry it). The two weaker fallbacks both hold: the
+  0.169.0; the entry of a launch by Soyeht carries it, ADR 0165). The two weaker fallbacks both hold: the
   parent `codex` has the variable in its environment, and the server's controlling terminal is the pane's. The shell tool
   has the variable. The shared `app-server` of the ADR did not appear in this tree on either version: a plain
   `codex` runs its own MCP servers as children (`codex --remote` and the `codex agents` browser were not run).

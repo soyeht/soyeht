@@ -50,8 +50,9 @@ and the only way for one the person started by hand.
 OpenCode 2.2.5): 233 sequences in 12 runs, all of them read whole by the engine, usually within 0.2 s of
 what they tell. Codex and OpenCode report always. Claude Code reports only when the terminal answers its
 question first; ADR 0211 says who answers, when, and what happens when nobody does. Codex ran with
-`--no-daemon`. **Not measured:** plain `codex`, which shares a background program between panes; any
-harness on macOS or Windows; Cursor Agent and Antigravity.
+`--no-daemon`: the notes of the earlier run outside Soyeht say so, and the script of the run in Soyeht panes
+passes it, though its notes do not. **Not measured:** plain `codex`, which may share a background program
+between panes; any harness on macOS or Windows; Cursor Agent and Antigravity.
 
 **A report is a hint, never permission.** Any program in the pane, a file shown with `cat` or a remote
 machine can print one. It may change what the pane shows, and it may hold a message back. It never
@@ -68,8 +69,13 @@ words of the conversation, so they are not shown, stored, sent or logged.
 **Whose report it is.** The table that knows the harnesses holds the `app` name each one reports
 (`claude-code`, `codex`, `opencode`). A report counts only when that harness is the foreground program of the
 terminal. The engine then ties the report to that process, by its pid. A report whose `app` names
-another program is dropped, and so is a root report with none; one with an `id` and no `app` takes the
+another program than the one that read shows is dropped, and so is a root report with none; one with an `id` and no `app` takes the
 root's, as the protocol says. (`clear` carries no `app` and applies to what is held.)
+
+A report can come before the engine knows the harness: one is written at its very start, and the foreground is
+read only now and then. So a report that does not fit the program known to be in front is **kept aside**, the
+newest of each `id`, and makes a read of the foreground due (below, "When it is read"). After that read it is
+applied or dropped. Nothing is shown and nothing is typed on the strength of a report kept aside.
 
 **Records.** A report with no `id` is the program's own (the root). One with an `id` is about a part of it:
 a session, a screen of its start. A new report replaces the one of the same `id`, `clear` removes it and
@@ -90,7 +96,7 @@ least recently changed go.
 sure".
 
 - **A `blocked` of any `id` counts**, because Codex reports the review screen of its hooks under an `id` of
-  its own while its root still says `idle` (seen).
+  its own, `startup/hooks` (seen). What its root said at that moment is not in the notes.
 - **`error` was never seen.** The protocol defines it as "failed and stopped". An agent pane whose turn ends
   in an error is `idle` too (section 2), so a terminal pane says the same. It never counts as "waits at
   its prompt" for a message.
@@ -116,8 +122,13 @@ sure".
 `pane.updated` like any other pane. The phrase is the engine's words for the state and the kind, never the
 report's. A first change is told at once and later ones at most once a second for a pane, the newest
 winning, so a loop that prints thousands of reports costs one event a second. A report raises no system
-notification. What was reported is kept in memory: after the engine restarts a pane is `unknown` until the
-engine reads a report, one printed while it was away included.
+notification.
+
+**After an engine restart** nothing is known: reports are kept in memory only. A report printed while the engine was
+away is **not** applied when the engine catches up on the output, since its age is not known and the program that
+printed it may be gone. The pane is `unknown` until the harness reports again. **The cost:** a harness started by
+hand that already stands at a permission dialog says nothing new until it is answered, so its pane is `unknown` and
+**not in the needs-you list** until then, and a message for it is held.
 
 ## 4. What the engine must prepare for the experiment (included in v1)
 1. **Pane frame recording**: on each screen change, store
@@ -190,10 +201,13 @@ a terminal whose programs do not all fit is marked `truncated`, and terminals pa
 answer. The engine keeps what it knew of a pane that is left out, and of one that is `truncated` and shows no harness
 (none shown does not say none runs); a `truncated` answer that does show a harness is applied.
 
-**The version.** Read from the install path, from the part (or the one after it) that follows the harness's own install
-layout (`2.1.325`, `0.169.0`, `2026.09.02-c22c1a3`): three numbers joined by dots, with an optional suffix. A version
-elsewhere in the path (a node manager's folder) is not read, nor one in a path the supervisor cut short. No program is ever run to ask. A path that carries none gives
-no version.
+**The version.** Read from the install path, from the part (or the one after it) that follows the harness's
+own install layout (`2.1.325`, `0.169.0`, `2026.09.02-c22c1a3`): three numbers joined by dots, with an
+optional suffix. A version elsewhere in the path (a node manager's folder) is not read, nor one in a path the
+supervisor cut short. No program is ever run to ask. A path that carries none gives no version. **Decided on
+2026-12-22, not built and not measured:** an install through npm carries no version in its path, so there it
+is read from the `package.json` of the harness's own package, beside the program. Which path the foreground
+read gives for such an install, on each system, has to be seen first.
 
 **When it is read.** Never on a period for every terminal. A pane is read on demand (`agent.list` reads every terminal
 unless the last read is younger than a second) and otherwise only when it has printed since its last read (or has just
@@ -201,7 +215,7 @@ been adopted after an engine restart, so a harness already running and idle is l
 the foreground program always printing, those reads coalesced to one per 2 seconds and only while an app subscribed to
 events watches. An idle shell costs nothing. With section 3.1 (not built) a report of a pane's harness, and any output
 of a pane that holds one, make the same coalesced read due with no app watching: a harness that died must not stay
-`working` because every app was closed. ADR 0211 reads the one pane that asked, at once. A pane restored after an engine restart keeps the harness it had until it
-prints; one whose process ended loses it at once. `agent.list` never fails for the sake of a terminal: with no supervisor, a
+`working` because every app was closed. ADR 0211 reads the one pane that asked, at once.
+A pane restored after an engine restart keeps the harness it had until it prints; one whose process ended loses it at once. `agent.list` never fails for the sake of a terminal: with no supervisor, a
 supervisor that does not list the `foreground` feature, or a read that fails, it answers with what is known. When a
 read is due it waits for the supervisor's answer, which is bounded by the supervisor link's own timeout.

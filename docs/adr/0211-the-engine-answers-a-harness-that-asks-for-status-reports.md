@@ -2,7 +2,7 @@
 
 - Status: accepted, not built
 - Date: 2026-12-22
-- Builds on ADR 0205 (an input names the program it is for; open pull request 559), ADR 0165 (which
+- Builds on ADR 0205 (an input names the program it is for), ADR 0165 (which
   harness a terminal runs), ADR 0079 (nothing blocks under the Core lock), ADR 0122 (a feature of the
   supervisor's welcome), contract 05, section 3.1 (what a report means) and contract 29, section 6.
 
@@ -42,16 +42,22 @@ asked is the one that reads.
    on only when the program in front is a harness of point 2. It then writes the answer with the **guarded
    input** of ADR 0205, naming the `pid` it just read. A shell is never such a program, so no shell is
    answered, a nested one included. That follows from the rule; the 600 tries were not repeated with it.
+   Questions cost **at most one read of the foreground a second for a pane**, however many are printed; one that
+   comes inside that second waits for the next read, and point 5 still counts from when it was read. A process that
+   was answered, or refused because time was up, gets nothing more. The read itself is not skipped for that: the
+   harness that asks may be a new one, started since.
 4. **The bytes** are fixed: `ESC ] 7501 ; ?` and the ending the question had (BEL, or `ESC \`). They hold no
    newline and nothing the program sent.
-5. **Once, and in time.** At most one answer for a process, one try. The engine gives up when it could not
-   write within 1 second of reading the question: 1.5 s was accepted, and the time the bytes waited before
-   the engine read them is not known. A question in output that the engine only catches up on (after it
-   started, or found the pane again) is not answered, since its age is not known.
+5. **Once, and in time.** At most one answer for a process, one try. This is kept in the engine's memory. The
+   engine gives up when it could not write within 1 second of reading the question: 1.5 s was accepted, and
+   the time the bytes waited before the engine read them is not known. A question in output that the engine
+   only catches up on (after it started, or found the pane again) is not answered, since its age is not known.
+   For the same reason a report read that way is not applied (contract 05, section 3.1).
 6. **It is not input of the person.** It is not a `pane.input`: it marks no draft (contract 29, R13), ends no
    question, gives no size back to the computer (contract 28, section 6) and leaves no row in the engine's
-   record of inputs. It does take its turn among the pane's inputs, so it never lands inside a paste or
-   between a paste and its Enter. If that turn does not come in time it is not written.
+   record of inputs. It does take its turn among the pane's inputs, so it never lands inside a paste **of the
+   engine** or between that paste and its Enter. A paste of the person reaches the engine as several inputs, and
+   the answer can fall between two of them. If that turn does not come in time it is not written.
 7. **A supervisor without `guarded-input` or `foreground` in its welcome gets nothing written.** The engine never
    sends these bytes as a plain input.
 8. **The person's settings do not matter here.** Nothing is written to a file, and nothing is given to the
@@ -112,8 +118,8 @@ If 2 or 3 fails, Claude Code started by hand has no state on Windows, and its me
 ## What a forged question can do
 
 Any program can print the question. The answer goes out only while a harness that needs it is in front, once for
-its process, and holds nothing the program chose. The worst case is nine or ten harmless bytes sent to a
-harness that did not ask. What Claude Code does with an answer it did not ask for was not measured.
+its process as long as the engine runs (after an engine restart a forged question gets one more), and holds nothing
+the program chose. The worst case is nine or ten harmless bytes sent to a harness that did not ask. What Claude Code does with an answer it did not ask for was not measured.
 
 ## Considered
 

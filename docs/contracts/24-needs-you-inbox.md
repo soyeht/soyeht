@@ -6,9 +6,11 @@ contract 10 (the app bar).
 
 One picker lists every agent pane of every workspace, and every terminal pane whose harness tells its
 state, with what it is doing, so the person sees at a glance which agents wait for them, without opening
-each workspace. It opens from a shortcut and from the top bar, where a badge counts the agents that need them. The rules are shared by the Mac, and the
-Windows and Linux app: their cases are `contracts/vectors/needs-you.json`, which both pass. This
-contract adds no wire method and no event; it reads what the clients already hold.
+each workspace. It opens from a shortcut and from the top bar, where a badge counts the agents that need them.
+The rules are shared by the Mac, and the Windows and Linux app: their cases are
+`contracts/vectors/needs-you.json`, which both pass. This contract adds no wire method and no event of its own;
+it reads what the clients already hold. The messages that wait for the person (section 1.1) need the list of open
+messages of contract 29, W3, which is not on the wire yet.
 
 ## 1. The state of a pane
 
@@ -43,6 +45,8 @@ it waits for them too, also when they started it by hand.
   no view shows the pane, that leaves a `reply` unseen. A turn the person interrupted ends the same way and
   is not told apart: a client that did not show the pane at that moment lists it once too often. A view that
   shows the pane, or the state running again, clears the mark, and so does a pane that becomes `unknown`.
+  A turn that begins and ends inside one second may never be shown as `working` (contract 05, section 3.1), and
+  then it leaves no mark.
 - **The line** is the pane's phrase, which is the engine's own words ("Asks for permission", "Asks a
   question", "Asks for a sign-in"). What the program wrote beside its report is never shown.
 - **Choosing it opens the pane**, which shows the terminal. There is no approve button and no answer on

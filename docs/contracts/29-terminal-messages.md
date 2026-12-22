@@ -1,24 +1,23 @@
 # Contract 29 · Messages to a terminal harness
 
-Status: PROPOSED. A terminal harness can already send (`agent.message` with the pane's binding,
-contract 08) and is listed by name (contract 05). No terminal pane receives. Revised on 2026-12-22: Soyeht
-writes nothing into the person's harness configuration, and a harness started by hand tells its state by
-itself (section 6). Decision: ADR 0165, its sections "What replaced slices 3 and 4" and "Nothing is written
-into the person's files", ADR 0205 and ADR 0211. Systems: macOS, Windows, Linux. Built on contract 04 R17
-(the attributed message, its header and the reduced text),
-contract 05 (which harness a terminal pane runs, and the state it reports), contract 08 (roles and the pane binding) and
-contract 28 with ADR 0194 (the harness's hooks, its record, and the engine typing the phone's
-message).
+Status: PROPOSED. A terminal harness can already send (`agent.message` with the pane's binding, contract 08)
+and is listed by name (contract 05). No terminal pane receives. Revised on 2026-12-22: Soyeht writes nothing
+into the person's harness configuration, and a harness started by hand tells its state by itself (section 6).
+Decision: ADR 0165, its sections "What replaced slices 3 and 4" and "Nothing is written into the person's
+files", ADR 0205 and ADR 0211. Systems: macOS, Windows, Linux. Built on contract 04 R17 (the attributed
+message, its header and the reduced text), contract 05 (which harness a terminal pane runs, and the state it
+reports), contract 08 (roles and the pane binding) and contract 28 with ADR 0194 (the harness's hooks, its
+record, and the engine typing the phone's message).
 
-**The gate for typing an agent's message is defined here, in R11 to R13 and section 6, and nowhere
-else.**
+**The gate for typing an agent's message is defined here, in R11 to R13 and section 6, and nowhere else.**
 Contract 28 section 5 keeps the rules of the phone's message and points here for an agent's.
 
 What this contract builds on is in open pull requests when it is written: the engine typing a person's
 message in two checked writes (contract 28, section 5, pull request 534), the engine reading the rows
-a pane's screen shows (pull request 545), the engine following the record of a harness that keeps it in a
-server (pull request 520) and the supervisor's guarded write (ADR 0205, pull request 559). Two more build
-parts of it: the inbox table (pull request 570) and the gate (pull request 550).
+a pane's screen shows (pull request 545) and the engine following the record of a harness that keeps it in a
+server (pull request 520). Two more build parts of it: the inbox table (pull request 570) and the gate (pull
+request 550). Built already: the supervisor's guarded write (ADR 0205) and the message tools of a harness that
+Soyeht starts (R9).
 
 The new methods, fields, event and limits are written in words or as field lists. Each lands in
 `contracts/protocol.json` with the pull request that implements it, additively (ADR 0161), and from
@@ -83,28 +82,27 @@ the header, `(reply: soyeht message NAME "...")`, with the sender's name, where 
 for the harness on that system (R9, H6). Where it was not, the line is left out.
 
 **R7. One input.** A message to a terminal harness is at most one terminal input: the header, the
-reply line, the body, the paste markers and the Enter fit `terminalInputChunkBytes` (16384),
+reply line, the body, the paste markers and the Enter fit `inputChunkBytes` of `x-clientPolicy` (16384),
 counted in UTF-8 bytes of the reduced text. A longer one is `invalid_params` with the limit in words
 and nothing is stored; an agent told that writes a file and sends its path. The check counts the
 longest header the message can get (R22), so an accepted message always fits. This cap is a
-provisional choice for the owner (section 17).
+choice of the project (section 17). A harness started by hand has a smaller one (H9).
 
 **R8. Bound.** The inbox holds at most `terminalMessagesPending` (50) open messages for one
 recipient, of which one sender holds at most `terminalMessagesPerSender` (10). **Open** is
 `queued`, `typing`, `typed`, `handed` and `needs_you` (section 8). The next one is refused with
 `pane_busy` and the count. The engine's own notes (R24) count toward neither.
 
-**R9. Sending from a terminal harness.** A harness started from Soyeht's new-pane form gets the
-Soyeht MCP server for that launch only, with no file of the person's edited, under the same server
-name as in an agent pane: `--mcp-config` for Claude Code, and for Codex the `-c mcp_servers...`
-overrides with `env_vars` naming the pane binding, which its server environment would otherwise
-lack. The auto-mode environment entry of ADR 0165 goes into the same per-launch settings. The others,
-and every harness started by hand (H6), can only send with
-`soyeht message` from their shell tool, which holds the binding. That way is promised for a harness
-only once it is seen to work under the harness's **default** sandbox. Codex's default sandbox, and
-Claude Code's when the person turns it on, refuse the engine's socket to a command (contract 28,
-section 7), so those two send by their MCP server when Soyeht started them. The binding also grants the
-message status (W2), for the pane's own messages.
+**R9. Sending from a terminal harness.** A harness started from Soyeht's new-pane form gets the Soyeht MCP
+server for that launch only, with no file of the person's edited, under the same server name as in an agent
+pane (built, pull request 555; run on Linux): `--mcp-config` for Claude Code, and for Codex the `-c
+mcp_servers...` overrides with `env_vars` naming the pane binding, which its server environment would
+otherwise lack. The auto-mode environment entry of ADR 0165 goes into the same per-launch settings. The
+others, and every harness started by hand (H6), can only send with `soyeht message` from their shell tool,
+which holds the binding. That way is promised for a harness only once it is seen to work under the harness's
+**default** sandbox. Codex's default sandbox, and Claude Code's when the person turns it on, refuse the
+engine's socket to a command (contract 28, section 7), so those two send by their MCP server when Soyeht
+started them. The binding also grants the message status (W2), for the pane's own messages.
 
 **R10. Listing and tools.** `agent.list` says of each terminal harness whether it can receive, and
 the reason when it cannot by itself. The tool descriptions say that queued is not delivered and
@@ -129,24 +127,25 @@ paste.
    after the newest input and the newest hook, with nothing told or typed since.
 4. The harness table says that its prompt takes a bracketed paste (`soyeht-transcript`).
 
-Condition 1 does not ask that the harness's question dialog is known to the engine. A harness with
+Condition 2 does not ask that the harness's question dialog is known to the engine. A harness with
 turn hooks and no question hook is typed into only with the witness of condition 3; with no shape
 for its release it is held (R18). For a harness started by hand, H2 and H3 say what these conditions
 become, and the look is never left out.
 
-**R12. Two writes.** The engine writes the whole message as one bracketed paste with no Enter,
-checks again as R11 says, and only then writes the Enter, both in one input turn of the pane, so no
-other input's bytes go between them. When the second check fails, no Enter is written: the text
-stays in the input line and the message is `needs_you`. A message is never typed unframed, the
-engine builds the bytes, and no write holds the Core lock (ADR 0079). In a shell pane (a harness
-started by hand) each of the two writes names the foreground process group it expects (on Windows,
-the process of the pane's job), and the supervisor writes it only if that still holds at the instant
-of the write (ADR 0205); a supervisor without that guard types nothing into such a pane. The guard makes
-the moment in which a shell could get the text small and does not close it (section 14). The terminal may
-take a long paste in several writes, each guarded apart. After a refusal the engine writes no more of the
-text and no Enter, closes a paste it left open by the rule of ADR 0205, and the message is `needs_you`. When
-the terminal had taken any of the text, the strip says that text may be at the prompt, and to look before
-pressing Enter.
+**R12. Two writes.** The engine writes the whole message as one bracketed paste with no Enter, checks again as
+R11 says, and only then writes the Enter, both in one input turn of the pane, so no other input's bytes go
+between them. **The input turn is taken first, and "no input since the look" is checked inside it**, just
+before the paste: a key that came between the check and the paste can open an editor, which the harness starts
+in its own group and no guard refuses. When the second check fails, no Enter is written: the text stays in the
+input line and the message is `needs_you`. A message is never typed unframed, the engine builds the bytes, and
+no write holds the Core lock (ADR 0079). In a shell pane (a harness started by hand) each of the two writes
+names the foreground process group it expects (on Windows, the process of the pane's job), and the supervisor
+writes it only if that still holds at the instant of the write (ADR 0205); a supervisor without that guard
+types nothing into such a pane. The guard makes the moment in which a shell could get the text small and does
+not close it (section 14). The terminal may take a long paste in several writes, each guarded apart. After a
+refusal the engine writes no more of the text and no Enter, closes a paste it left open by the rule of ADR
+0205, and the message is `needs_you`. When the terminal had taken any of the text, the strip says that text
+may be at the prompt, and to look before pressing Enter.
 
 **R13. `drafted`.**
 
@@ -182,7 +181,9 @@ input line** and the marks of a **turn at work**, as data beside the dialog shap
 the cells drawn as a placeholder, so it needs the cells' attributes and not only their text. A
 shape names the releases it was verified on. For a harness whose turn hooks have spoken it also
 applies to later releases of the same major version; for a harness without turn hooks it applies to
-the named releases only. A program whose path carries no version matches no shape. A screen it does
+the named releases only. The release comes from how the program is installed and never from running it: a
+versioned path, or, for an npm install, the `package.json` of the harness's package beside the program (**not
+built and not measured**, contract 05). A program with neither matches no shape. A screen it does
 not match, or one it could not read in its bounds, is not an empty prompt. A dialog, a menu, a
 history search, an editor mode that does not insert, a trust screen, a turn at work, an external
 editor, a shell and a row a tool printed to look like a prompt are never a match.
@@ -194,7 +195,8 @@ the harness is not known to wait or `drafted` is set, and no input came for `ter
 past its start, waiting and not `drafted`. **Before any hook of this process has spoken, R17
 applies**: a harness whose hooks the person has not trusted is a harness with none. For a harness started by
 hand the look is made by the same rule while a message waits and its newest report says it waits. After an
-engine restart no report is known, so its message is held until the harness reports again.
+engine restart no report is known, one printed while the engine was away included (contract 05, section 3.1),
+so its message is held until the harness reports again.
 
 **R17. No turn hooks.** A process Soyeht started with no turn hooks needs two witnesses: the newest item of its
 record is a turn's end, read anew off the lock before typing (or its session is new and holds
@@ -202,17 +204,15 @@ nothing), and the screen shows the empty prompt with no mark of a turn at work. 
 only while a message waits, so the engine does not keep a harness's background service alive for
 this (contract 28, section 3). For one started by hand the newest report takes the place of the record (H2).
 
-**R18. Held.** A harness the engine cannot type into safely, and that has no hand-over of section 7,
-still receives. That is one with no verified shape for its release where R11 or R17 asks one, one
-whose prompt was not seen to take a bracketed paste, and one **started by hand** with no live report (H5).
-The message is accepted, stored and shown on
-the pane, and the person presses **Paste**, which writes the same bracketed paste with **no Enter**.
-Paste is refused while a question is held, or when the foreground, read anew, does not show a
-harness; in a shell pane it is written by the guarded write of R12 where the supervisor has it. The
-person may also press Paste or Dismiss on an open message of any terminal harness in the states R21
-allows, and Dismiss all the messages of one sender at once. Only the person's own client and a
-paired device may do either (the phone shows no strip at launch), and a repeat of the same request
-pastes once.
+**R18. Held.** A harness the engine cannot type into safely, and that has no hand-over of section 7, still
+receives. That is one with no verified shape for its release where R11 or R17 asks one, one whose prompt was
+not seen to take a bracketed paste, and one **started by hand** with no live report (H5). The message is
+accepted, stored and shown on the pane, and the person presses **Paste**, which writes the same bracketed
+paste with **no Enter**. Paste is refused while a question is held, or when the foreground, read anew, does
+not show a harness; in a shell pane it is written by the guarded write of R12 where the supervisor has it. The
+person may also press Paste or Dismiss on an open message of any terminal harness in the states R21 allows,
+and Dismiss all the messages of one sender at once. Only the person's own client and a paired device may do
+either (the phone shows no strip at launch), and a repeat of the same request pastes once.
 
 ## 6. A harness started by hand
 
@@ -245,7 +245,8 @@ came 0.9 s before the screen showed what it told.
 **H2. When a message is typed.** These are the conditions of R11 for such a pane, and all must hold.
 
 1. The foreground program is the harness the message was accepted for, by a read made for this attempt. A
-   later run of the same harness in that pane counts, with reports of its own.
+   later run of the same harness in that pane counts, with reports of its own. While none runs, the message
+   waits.
 2. Its newest report is `idle` or `done`, no `blocked` report is live, and no question is held. `error`, no
    report at all, and a report read before the Enter of the last message typed there do not count.
 3. No input reached the pane for `terminalQuietMs`, and a look made for this attempt, after the newest input
@@ -254,20 +255,25 @@ came 0.9 s before the screen showed what it told.
    held.
 4. The harness table says that its prompt takes a bracketed paste.
 5. The supervisor has the guarded write of ADR 0205.
+6. The shell behind the harness is one that keeps a paste on its line (H10).
 
 **H3. Before the Enter** the engine reads the foreground anew and looks again. The same process must be in
 front. No report since the first check may say anything but `idle` or `done` (one program answers the first
 key at its prompt with `idle` in place of `done`, so that change alone is no reason to stop). No other input
-may have come. The look must show neither a dialog the table knows nor a mark of a turn at work. **It does not
-ask for an empty line**, since the line now holds this message, which a harness may draw as "pasted text".
-When one of these fails, no Enter is written and the message is `needs_you` (R12).
+may have come. The look must **match**, as in R15: it shows the harness's main input line, with no mark of a
+turn at work. The shape is the one of the first look without the demand that the line is empty, since it now
+holds this message; the form in which the harness draws a collapsed paste is part of that shape. A screen that
+does not match, a dialog nobody knows included, withholds the Enter. When one of these fails, no Enter is
+written and the message is `needs_you` (R12).
 
 **H4. After the Enter.** Nothing tells the engine which prompt this harness took, so a message typed here is
 never `delivered`. In the measurement each program reported `working` within 0.3 s of a prompt it took. So:
 
 - a `working` report of that process within `terminalConfirmMs` after the Enter makes the message
   `unconfirmed`: a turn began, and nothing proves with which text;
-- none in that time makes it `needs_you`, with the reason that it may still be in the input line;
+- none in that time makes it `needs_you`, with the reason that it may still be in the input line. The first
+  `working` report after that, with no input in between, makes it `unconfirmed`. The note to the sender (R24) says
+  that it **may not have been** delivered;
 - it is never typed again by itself. A repeat needs proof that the first did not land (R22), and there is none;
 - a message the person pasted ends `unconfirmed` too, at the first `working` report after it, so the strip goes.
 
@@ -281,19 +287,25 @@ first row that applies:
 
 | What the engine knows of the harness | `delivery` | `reason` |
 | --- | --- | --- |
+| the harness has left, and the shell or another program is in front | `waiting` | a new value, `not_running` |
 | the supervisor has no guarded write | `held` | `by_hand` |
 | no live report: it does not report, was not answered (ADR 0211), or the engine restarted | `held` | `by_hand` |
 | its prompt was not seen to take a paste | `held` | `no_paste` |
-| no shape of its empty line for this release, or a system not measured yet | `held` | `unverified` |
+| no shape of its input line for this release, no known release, or a system not measured yet | `held` | `unverified` |
+| the shell behind it is not in the list of H10 | `held` | `unverified` |
 | an earlier message is ahead | `waiting` | `behind` |
 | `blocked` | `waiting` | `question` |
 | `working`, or `error` | `waiting` | `busy` |
 | `idle` or `done`, and input since that report | `waiting` | `draft` |
 | `idle` or `done`, and no input since | `typing_now` | |
 
-These are the values of W1 with the meanings they have; none is added. **Paste is not refused by a `blocked`
-report alone**, which any program can print: the engine then looks, and refuses Paste (`harness_busy`) when the
-screen shows a dialog the table knows.
+**One value is new.** None of the reasons of W1 is true of a message whose harness has left: `starting` says that a
+harness is there and not past its start. The message waits for a later run of the same harness in that pane, until
+it expires, and it is never shown as held for Paste, which would answer `terminal_only`: the strip then offers
+only Dismiss. A **new** message to such a pane is `not_found` (R4). The other values keep the meanings they have.
+
+**Paste is not refused by a `blocked` report alone**, which any program can print: the engine then looks, and
+refuses Paste (`harness_busy`) when the screen shows a dialog the table knows.
 
 **H6. How it sends.** It has no message tools. The reply line under the header of a message it receives tells
 it how: `(reply: soyeht message NAME "...")` (R6). It runs that with its own shell tool, under its own approval
@@ -301,16 +313,19 @@ prompt. **No hand-started harness has been seen to do it.** It needs all of thes
 
 - **the pane binding in the command's environment.** The engine gives it to every terminal pane, and the shell tool of
   Claude Code, Codex and OpenCode was seen to pass it on (macOS, Claude Code 2.1.325, Codex 0.169.0, OpenCode
-  2.2.5). Codex 0.179.0 started plainly uses a background program that several panes share, and hooks run
-  there spoke for **another pane**. If its shell commands do too is not known, and until it is, Codex is not
+  2.2.5). Plain `codex` was not run there. It may share a background program between panes: with hooks in the
+  user's own configuration and a plain start, the hook of the second pane carried the **first** pane's binding
+  (Codex 0.179.0, two terminals outside Soyeht, the run of pull request 561, "The shared background server").
+  Whether a command its shell tool runs carries this pane's binding is not known, and until it is, Codex is not
   told to reply this way;
 - **the engine's socket.** Codex's default sandbox refuses it to a command, and so does Claude Code's when the
   person turns that on (contract 28, section 7). So a Codex with its default sandbox cannot send, and nothing
   in this contract changes that;
-- **the program `soyeht` on the pane's `PATH`.** By reading, the Linux package links it in `/usr/bin` and the
-  server install in its own folder. On the Mac and on Windows nothing puts it there. **Not decided:** the engine
-  adds its own program's folder at the end of a terminal's `PATH`, or the reply line names the program by its
-  full path. A login shell may reorder or rewrite the `PATH` (seen on macOS and NixOS);
+- **the program `soyeht` on the pane's `PATH`.** The engine puts the folder of its own programs first in the
+  `PATH` it gives a pane (decided, not built). By reading, only the Linux package (`/usr/bin`) and the server
+  install put it on a `PATH` today. A login shell can still change it: `path_helper -s` of macOS, run alone, moved
+  such a folder to the end, where it is found unless another `soyeht` comes before; a login `bash` on NixOS
+  removed it. No whole pane was run on macOS;
 - **the harness's consent.** Claude Code in its auto mode judges the command, and nothing tells it here that such
   messages are the person's own set-up (ADR 0165, "Messaging in Claude Code's auto mode").
 
@@ -324,6 +339,23 @@ answer. There is no answer button on the phone or anywhere else.
 **H8. No conversation view.** The rendered view of contract 28 needs the harness's session, and nothing tells the
 engine the session of a hand-started one. The pane is `unbound`, and the phone shows its raw terminal. It is
 not guessed from the newest file. What would add this, and the tools, is listed in section 18.
+
+**H9. How long a message may be.** The whole paste (markers, header, reply line and body) is at most **1022 bytes**,
+on every system, under a limit of its own; the Enter is apart. That is what a terminal of macOS took in one write
+when nobody was reading (ADR 0205), and a message that goes in as one write is the one of which a shell that keeps
+pastes runs nothing by itself. Linux took about 11 KB, but one number is one rule for the sender. A longer message
+is `invalid_params` with the limit in words, as in R7, and the agent sends the path of a file. The terminal may
+still hold unread bytes and take the paste in parts, so R12 stays.
+
+**H10. Which shell is behind it.** When the harness ends in the moment around the write, its shell gets the text. So
+the engine types only when the pane's own shell is one **seen to keep a paste on its line**, and the harness was
+started from that shell itself. Seen (ADR 0205): **`zsh` 5.9 and `bash` 5.3**. Not in the list: `bash` 3.2 of macOS
+and `dash`, seen to run the lines; `bash` 5.0, which has bracketed paste off unless the person turns it on; `fish`,
+`cmd.exe`, PowerShell and any other shell, not run. A later release of the same major version of a listed shell
+counts. A shell with no known version, or one started inside another, does not. With any other shell the message
+is held for Paste with the reason `unverified`. On macOS a pane always starts the system's `zsh`. The engine may
+ask the pane's shell for its version by running it once with `--version`: it is the program Soyeht itself starts
+there, unlike a harness. Each further shell or release joins the list when a run has seen it.
 
 ## 7. A turn's end with no typing
 
@@ -393,7 +425,7 @@ screen witness on the existing tick, at most one look a tick, while a message wa
 | `pasted` | The person pressed Paste. |
 | `expired` | Not delivered `terminalMessageTtlSec` (86400, 24 hours) after acceptance. |
 | `dismissed` | The person pressed Dismiss. |
-| `closed` | The pane closed, or the process the message waited for was replaced. |
+| `closed` | The pane closed, or the process the message waited for was replaced. For a harness started by hand that process is the pane's **shell**, not the harness. |
 
 `needs_you` here is a state of a message; contract 24 has a row state of the same name.
 
@@ -408,33 +440,30 @@ screen witness on the existing tick, at most one look a tick, while a message wa
   be in the input line); → `closed`.
 - `handed` → `delivered`; → `queued` when no sign came (T3); → `needs_you` when the attempts ran
   out; → `closed`.
-- `needs_you` → `delivered` (the header is reported later), `pasted`, `dismissed`, `expired`,
+- `needs_you` → `delivered` (the header is reported later), `unconfirmed` (H4), `pasted`, `dismissed`, `expired`,
   `closed`.
 - `pasted` → `delivered`, `unconfirmed` (a harness started by hand, H4), `dismissed`, `expired`, `closed`.
 - `delivered`, `unconfirmed`, `expired`, `dismissed` and `closed` are final. A later report of the
   header still makes `unconfirmed` and `expired` `delivered` while the row is kept.
-- Paste is taken in `queued` and `needs_you`; Dismiss in `queued`, `needs_you` and `pasted`;
-  elsewhere `stale_reference`.
+- Paste is taken in `queued` (not while no harness is in front, H5) and `needs_you`; Dismiss in `queued`,
+  `needs_you` and `pasted`; elsewhere `stale_reference`.
 - Only `typing`, `typed` and `handed` hold the queue. A `handed` message resolves within
   `terminalConfirmMs`, so expiry is applied to it only once it is `queued` again, and it sends no
   note.
 
-An attempt of which the terminal took nothing, and one refused because the harness is busy, leave
-the message `queued`. In a shell, the harness's exit does not end the pane's process: its messages
-stay until Paste, Dismiss or expiry, and are never typed into the shell. A row is kept for
-`terminalMessageTtlSec` after its last change of state, so its status can be asked and a reply to
-it resolves.
+An attempt of which the terminal took nothing, and one refused because the harness is busy, leave the message
+`queued`. In a shell, the harness's exit does not end the pane's process: its messages wait for a later run of
+the same harness there, Dismiss or expiry (H5), and are never typed into the shell. A row is kept for
+`terminalMessageTtlSec` after its last change of state, so its status can be asked and a reply to it resolves.
 
-**R22. Confirmation and retry.** The evidence is the header and only the header: the first line of
-the prompt the hook saw, when it is a header (begins with `[`, bounded in length), or the start of a
-`user_message` of the record. An id never confirms another message. A message whose header appears
-anywhere in a later prompt or `user_message` is not typed again; only a first-line match makes it
-`delivered`. A `typed` message with no confirmation after `terminalConfirmMs` (8000) is typed again
-when the gate holds again and the record, where there is one, read anew off the lock for this
-retry, does not hold it, with `· repeat` in the header
-(`[sender → recipient · m:ID · repeat]`), at most `terminalMessageAttempts` (3) in all. A hook can
-confirm only once a hook of that process has spoken. A rare visible repeat is accepted over a
-silent loss.
+**R22. Confirmation and retry.** The evidence is the header and only the header: the first line of the prompt
+the hook saw, when it is a header (begins with `[`, bounded in length), or the start of a `user_message` of
+the record. An id never confirms another message. A message whose header appears anywhere in a later prompt or
+`user_message` is not typed again; only a first-line match makes it `delivered`. A `typed` message with no
+confirmation after `terminalConfirmMs` (8000) is typed again when the gate holds again and the record, where
+there is one, read anew off the lock for this retry, does not hold it, with `· repeat` in the header
+(`[sender → recipient · m:ID · repeat]`), at most `terminalMessageAttempts` (3) in all. A hook can confirm only once a
+hook of that process has spoken. A rare visible repeat is accepted over a silent loss.
 
 **Engine restart.** Rows survive. `queued` stays queued and waits for a hook or the screen witness.
 `typing` with no recorded outcome becomes `needs_you`: it is never typed again by itself. `typed`
@@ -446,24 +475,22 @@ and `handed` keep their attempts and follow the same transitions.
 of the inbox row), `queued: true`, `messageId` (`m:XXXX`), `delivery` and `reason`. `delivery` is
 an open string, absent for an agent recipient: `typing_now` (nothing known blocks), `waiting` or
 `held`. `reason` is an open string: for `waiting` one of `busy`, `draft`, `question`, `starting` or
-`behind` (an earlier message is ahead), or `turn_end` (only the hand-over of section 7 can take it
-now); for `held` one of `by_hand`, `unverified` (no shape or no
+`behind` (an earlier message is ahead), `not_running` (the harness has left the pane; proposed, H5), or
+`turn_end` (only the hand-over of section 7 can take it now); for `held` one of `by_hand`, `unverified` (no shape or no
 proof for its release or system) or `no_paste`. A repeat by the same sender with the same
 `idempotencyKey` answers the first result and stores nothing.
 
-**W2. Status.** One method: `{messageId}`, accepting `m:F8C1` or `F8C1`. The sending pane's binding
-or agent, or the person, may call it. It answers
-`{messageId, promptId, recipient, state, delivery?, reason?, attempts, acceptedAt, changedAt, confirmable}`,
-`recipient` being an `AgentMessageSource`. A row that is not the caller's, or is gone, is
-`not_found`. The tool is `message_status` and the command `soyeht message status ID`.
+**W2. Status.** One method: `{messageId}`, accepting `m:F8C1` or `F8C1`. The sending pane's binding or agent,
+or the person, may call it. It answers `{messageId, promptId, recipient, state, delivery?, reason?, attempts,
+acceptedAt, changedAt, confirmable}`, `recipient` being an `AgentMessageSource`. A row that is not the
+caller's, or is gone, is `not_found`. The tool is `message_status` and the command `soyeht message status ID`.
 
-**W3. Open messages.** `Pane` gets a list of at most `terminalMessagesPending` items, the open ones
-before the `pasted`, each oldest first:
-`{messageId, promptId, source, state, reason?, preview, acceptedAt, attempts}`, `source` being an
-`AgentMessageSource` and `preview` the first `terminalMessagePreviewChars` (160) characters. One
-event of the pane family carries `{paneId, message}` with the same item on every change of state,
-final ones included; after a final one the item leaves the snapshot. The event is not stored: a
-client that connects reads the snapshot.
+**W3. Open messages.** `Pane` gets a list of at most `terminalMessagesPending` items, the open ones before the
+`pasted`, each oldest first: `{messageId, promptId, source, state, reason?, preview, acceptedAt, attempts}`,
+`source` being an `AgentMessageSource` and `preview` the first `terminalMessagePreviewChars` (160) characters.
+One event of the pane family carries `{paneId, message}` with the same item on every change of state, final
+ones included; after a final one the item leaves the snapshot. The event is not stored: a client that connects
+reads the snapshot.
 
 **W4. Paste and Dismiss.** Two methods for the person's client and a paired device; anything else
 is `forbidden_role`. Paste is `{paneId, messageId, idempotencyKey}` and answers
@@ -480,14 +507,13 @@ values of W1).
 
 **R23.** The answer of W1, and later the status of W2.
 
-**R24. Notes.** One note per message at its first of `needs_you`, `expired`, `dismissed` and
-`closed`; `unconfirmed` and `pasted` send none, the status says them. One more, once, when a
-message is still `queued` `terminalEscalateSec` (60) after acceptance, with the reason. A note is
-the engine's words with the recipient's name, the id and the reason ("m:F8C1 to NAME was not
-delivered: the pane closed"), never the body. To an agent pane it is a prompt of the origin
-automatic; to a terminal sender it is a message of its inbox under the header
-`[Soyeht → NAME · m:ID]` with an id of its own. A note counts for neither the rate nor the bound,
-and no note is written about a note.
+**R24. Notes.** One note per message at its first of `needs_you`, `expired`, `dismissed` and `closed`;
+`unconfirmed` and `pasted` send none, the status says them. One more, once, when a message is still `queued`
+`terminalEscalateSec` (60) after acceptance, with the reason. A note is the engine's words with the
+recipient's name, the id and the reason ("m:F8C1 to NAME was not delivered: the pane closed"; for H4 "may not
+have been delivered"), never the body. To an agent pane it is a prompt of the origin automatic; to a terminal
+sender it is a message of its inbox under the header `[Soyeht → NAME · m:ID]` with an id of its own. A note
+counts for neither the rate nor the bound, and no note is written about a note.
 
 ## 11. What the person sees
 
@@ -500,8 +526,8 @@ pane with a held or `needs_you` message counts in the needs-you list and badge o
 delivered message is simply in the terminal (and a `user_message` in the rendered view).
 
 **R26.** At launch the strip is on the Mac and on the app for Windows and Linux. The phone and the
-iPad show delivered messages in the conversation and nothing for waiting ones (a provisional choice
-for the owner, section 17).
+iPad show delivered messages in the conversation and nothing for waiting ones (a choice of the
+project, section 17).
 
 ## 12. Per harness and per system at launch
 
@@ -522,30 +548,34 @@ On Windows the harnesses whose hook is one command line get none, so they have n
 nor, for those bound by a hook, a record to read: the screen witness alone types nothing for them
 (R17 asks for both), and they are held.
 
-On Windows a bracketed paste passes through ConPTY to a program that reads VT input (the spike,
-section 6, Windows 11 24H2). The header's `→` and `·` were once seen to arrive there as other characters. On
-2026-12-22 that was not reproduced: typed and pasted through the real engine on build 26300, they reached
-Claude Code 2.1.296 and OpenCode 1.18.30 as written, and the first result was probably the rig's (same
-document, "Correction"). Build 26100 was not run again. What is still missing there is a whole message typed
-**under the gate**, with the empty-prompt shape captured on Windows. Until that run, automatic delivery **by
-typing** on Windows is `held` with the reason `unverified`, except for a Claude Code with its hooks and a
-message the hand-over can carry, which is `waiting` with the reason `turn_end`, so an idle one receives it only
-at the end of its next turn. An older Windows console host is not measured.
+On Windows a bracketed paste passes through ConPTY to a program that reads VT input (the spike, section 6,
+Windows 11 24H2). The header's `→` and `·` were once seen to arrive there as other characters. On 2026-12-22
+that was not reproduced: typed and pasted through the real engine on build 26300, they reached Claude Code
+2.1.296 and OpenCode 1.18.30 as written, and the first result was probably the rig's (same document,
+"Correction"). Build 26100 was not run again. What is still missing there is a whole message typed **under the
+gate**, with the empty-prompt shape captured on Windows. Until that run, automatic delivery **by typing** on
+Windows is `held` with the reason `unverified`. **If the probe of the turn-end hand-back passes on Windows**
+(it was run on another system), a message that the hand-over can carry to a Claude Code with its hooks is
+`waiting` with the reason `turn_end` instead, so an idle one receives it only at the end of its next turn. An
+older Windows console host is not measured.
 
 ### 12.2 Started by hand
 
 **Seen** means the measurement of 2026-12-22 on Linux saw it in a real Soyeht pane (Claude Code 2.1.354, Codex
 0.179.0, OpenCode 2.2.5). It saw the reports. It typed no message, so no "receives" is automatic yet: each
 opens with the run named beside it, for that harness, release and system. "Delivered" is confirmed for none
-of them (H4), and none is handed a message at a turn's end.
+of them (H4), and none is handed a message at a turn's end. **A harness installed with npm** has no version in its
+path: it is held with the reason `unverified` until its version is read from its package (R15), which was not
+measured on any system. For every row the pane's shell must also be in the list of H10. The rows on `PATH` wait
+for the engine to put `soyeht` there (H6).
 
 | Harness and system | State comes from | Receives | Sends (H6) | Held until |
 | --- | --- | --- | --- | --- |
 | Claude Code, Linux | its reports, once answered (ADR 0211): **seen**, with an answer that had no foreground check | typed (H2) | `soyeht message`: not seen | its empty-prompt shape is captured, and A17 and A18 pass with it |
-| Codex, Linux | its reports, no answer needed: **seen, started as `codex --no-daemon`**; plain `codex` with its shared background program was not run | typed (H2) | no: its default sandbox refuses the socket | plain `codex` is seen to report for its own pane, its shape is captured, and A18 passes with it |
+| Codex, Linux | its reports, no answer needed: **seen, with `codex --no-daemon`** (contract 05, section 3.1); plain `codex` was not run | typed (H2) | no: its default sandbox refuses the socket | plain `codex` is seen to report for its own pane, its shape is captured, and A18 passes with it |
 | OpenCode, Linux | its reports, no answer needed: **seen** | typed (H2) | `soyeht message`: not seen | its shape is captured, its paste fact entered, and A18 passes with it |
-| the same three, macOS | the same reports, **not run** there | held | as on Linux, and `soyeht` is not on the `PATH` | the same reports are seen in a real pane on macOS, then as on Linux |
-| Claude Code, Windows | **not run**; may stay silent there (ADR 0211) | held | not seen, and `soyeht` is not on the `PATH` | the four points of ADR 0211 pass on builds 26100 and 26300, then W below |
+| the same three, macOS | the same reports, **not run** there | held | as on Linux, once `soyeht` is on the `PATH` | the same reports are seen in a real pane on macOS, then as on Linux |
+| Claude Code, Windows | **not run**; may stay silent there (ADR 0211) | held | not seen, once `soyeht` is on the `PATH` | the four points of ADR 0211 pass on builds 26100 and 26300, then W below |
 | Codex and OpenCode, Windows | **not run**; depends only on the reports passing through the console | held | as Claude Code, Windows; Codex as on Linux | W below |
 | Cursor Agent and Antigravity, every system | nobody has seen them report | held, `by_hand` | not proven | a signed-in session shows whether they report |
 
@@ -554,9 +584,11 @@ of them (H4), and none is handed a message at a turn's end.
 1. the reports of the real program reach the engine byte for byte, with both endings;
 2. when the harness is killed, exits, or leaves its place to another program, the read of the pane's job says so
    and the report is dropped (there is no foreground group on Windows);
-3. the screen witness matches the empty prompt as it is drawn there, and refuses the screens of A4;
+3. the screen witness matches the input line as it is drawn there, empty and with a paste, and refuses the
+   screens of A4;
 4. a message typed under H2 and H3 arrives whole, its `→` and `·` included, and is submitted by its Enter;
-5. what `cmd.exe` and PowerShell do with a paste that reaches them because the harness has just ended.
+5. what `cmd.exe` and PowerShell do with a paste that reaches them because the harness has just ended. Only one
+   that keeps it on its line joins the list of H10.
 
 Until then a message to a harness started by hand on Windows is `held` with the reason `unverified`, or `by_hand`
 when it does not report.
@@ -594,14 +626,18 @@ These stay open, and the gate does not claim more:
 - in a pane whose harness Soyeht started, the foreground program is read, not guarded at the
   instant of the write;
 - in a shell pane, a harness that ends or is suspended in the moment around the guarded write leaves what was
-  already written to the shell (ADR 0205). A message that went in as one write waits at the prompt of `zsh` and
-  `bash` 5, and the person's next Enter runs it. A later part of a longer one, and any message of three lines
-  or more in a shell that knows no paste markers (`dash`, the `bash` 3.2 of macOS), has its complete lines run
-  at once;
+  already written to the shell (ADR 0205). A message that went in as one write waits at the prompt of the shells
+  of H10, and **the person's next Enter runs it**; the strip is all there is against that. If the terminal still
+  held unread bytes and took the message in parts, a later part has its complete lines run at once;
+- a message **the person pastes** has no shell check: with a shell outside the list of H10, a harness that ends in
+  that moment leaves the shell complete lines, which it runs;
 - the guard names the process that leads the terminal, not the one that reads it: a program the harness starts
-  in a group of its own can take the text, and only the look speaks against it. On Windows any process of the
-  pane passes the guard;
-- a dialog that a hand-started harness neither reports nor draws in a shape the table knows gets the Enter.
+  in the harness's own group can take the text, and only the look and the check inside the input turn speak against
+  it. On Windows any process of the pane passes the guard;
+- a dialog whose report reaches the engine after the Enter, and which the last look did not yet show, gets the
+  Enter;
+- a harness under a runner that leads the terminal (`npx`, `script`, a container, `ssh`, `tmux`) is not known to be
+  one: the pane is no recipient and shows no state.
 
 ## 15. Acceptance
 
@@ -623,14 +659,14 @@ mode line, draft, collapsed paste, turn at work, external editor, shell, a print
 narrow widths) is refused by the witness, and so is another major release, and for a harness
 without hooks any release not named, and a path with no version.
 
-A5. In a pane Soyeht started, after an engine restart, an interrupt, a command with no turn and a
-draft typed and deleted, a waiting message is delivered with no new turn, and the engine does not
-poll. Before a hook of the
-process spoke, the screen alone types nothing; with no turn hooks each witness alone types nothing,
-and the record is not read while nothing waits. An accept and a delivery with no app connected read
-the foreground anew.
+A5. In a pane Soyeht started, after an engine restart, an interrupt, a command with no turn and a draft typed
+and deleted, a waiting message is delivered with no new turn, and the engine does not poll. Before a hook of
+the process spoke, the screen alone types nothing; with no turn hooks each witness alone types nothing, and
+the record is not read while nothing waits. An accept and a delivery with no app connected read the foreground
+anew.
 
-A6. A message of the largest size arrives byte-identical after reduction; one byte more is refused;
+A6. A message of the largest size arrives byte-identical after reduction; one byte more is refused, with the
+limit of H9 for a harness started by hand and that of R7 for the others;
 the eleventh open message of one sender, the 51st of a recipient and the seventh in a minute are
 refused. A hostile body (escape, paste end marker, carriage return, direction controls, a
 header-like line) arrives reduced, the header-like line behind a space; the reply line is there
@@ -673,24 +709,41 @@ A15. End to end with real programs, on macOS, a Linux VM and a Windows VM, per t
 12. A harness that needs a sign-in is named and fails the run that claims it; it is never skipped.
 
 A16. Reports, by shared vectors and with the real programs: a sequence cut at every byte, both endings, a
-cancelled one and one too long; each row of the table of contract 05, section 3.1; a `blocked` under an `id`
-with an `idle` root; a report with a foreign `app`, one with none and one with no harness in front change
-nothing. Killed, suspended, exited with no word, and replaced by another harness: the state becomes `unknown`,
-also with no app connected. A loop that prints reports makes at most one event a second. No `msg` or `title` is in
-the store, an event or a log.
+cancelled one and one too long; the 65th `id` drops the least recently changed; a report that comes before the
+engine knows the harness is applied after the read, and one read late, after an engine restart, is not; each
+row of the table of contract 05, section 3.1; a `blocked` under an `id` with an `idle` root; a report with a
+foreign `app`, one with none and one with no harness in front change nothing. Killed, suspended, exited with
+no word, and replaced by another harness: the state becomes `unknown`, also with no app connected. A loop that
+prints reports makes at most one event a second. No `msg` or `title` is in the store, an event or a log.
 
 A17. The answer of ADR 0211: the harness that needs it reports after it; no shell gets it, a nested one included,
 whether or not the terminal is in raw mode; a second question of the same process, one the engine reads late, and
 a supervisor without the guarded write get nothing; it marks no draft, ends no question and never lands inside a
-paste or between a paste and its Enter.
+paste of the engine or between it and its Enter. A thousand questions in a second cost one read of the
+foreground. On Windows nothing is written, until the measurement of ADR 0211 changes that.
 
-A18. A harness started by hand: each condition of H2, failing alone, types nothing, a forged `idle` with a turn at
-work, a draft, a dialog and a shell in front among them. A report that turns to `blocked` or `working`, another
-program in front, or input between the paste and the Enter withholds the Enter, and `idle` in place of `done` does
-not. After the Enter, a `working` report ends in `unconfirmed` and none in `needs_you`, and neither is typed again. A
-held message is typed when the harness first reports that it waits. Paste works with no report. The harness
-killed between the paste and the Enter: no Enter reaches the shell, and the strip says that text may be at the
-prompt. With no file written in the person's home by Soyeht from start to end.
+A18. A harness started by hand: each condition of H2, failing alone, types nothing, a forged `idle` with a
+turn at work, a draft, a dialog and a shell in front among them. A report that turns to `blocked` or
+`working`, another program in front, input between the paste and the Enter, or a screen that no shape matches
+withholds the Enter, and `idle` in place of `done` does not. A key between the look and the paste stops the
+paste. After the Enter, a `working` report ends in `unconfirmed` and none in `needs_you`, and neither is typed
+again. A held message is typed when the harness first reports that it waits. Paste works with no report. The
+harness killed between the paste and the Enter: no Enter reaches the shell, and the strip says that text may
+be at the prompt. With no file written in the person's home by Soyeht from start to end.
+
+A19. The rules without an end to end run of their own, and the kind of test that covers each:
+
+| Rule | Covered by |
+| --- | --- |
+| each row of H5, and its order | unit, a table over the pure function that answers W1; the row of a harness that has left also in the engine integration tests: a second run of it gets the message |
+| H4: `unconfirmed` for a pasted message, and after `needs_you` | unit, the inbox's state machine |
+| H7 and contract 24, section 1.1 | the shared cases of `contracts/vectors/needs-you.json`, passed by the Mac and the app for Windows and Linux; no answer control for such a pane, in the view tests of each client |
+| H8 | engine integration: a hand-started harness is `unbound` with files of its session on disk; the phone's view model shows the raw terminal |
+| H9 and H10 | unit, at the limit and one byte over, and over shells and versions, an unknown one included |
+| R12, closing an open paste | engine integration, with a supervisor that takes each count of bytes of the table of ADR 0205 and then refuses: the bytes owed, once, and nothing else |
+| R20, no polling for a hand-started pane | engine integration, counting looks and foreground reads while a message waits and the pane is quiet: none |
+| R26 | view tests of each client: the strip on the Mac and the app for Windows and Linux, none on the phone and the iPad |
+| T6 | the hook command run with no binding (exit 0, no output, no file, no connection) and with an engine that never answers (ends within 5 s), on three systems |
 
 ## 16. What else changes with it
 
@@ -702,31 +755,34 @@ Each is amended in the same pull request as the code that makes it true:
 | Contract 04 R17 | the name rule counts terminal harnesses | makes a terminal pane a recipient |
 | Contract 05 | its list of harnesses gains Antigravity, which the engine already knows | makes a terminal pane a recipient |
 | Contract 05, section 3.1 | written with this contract; it loses "not built" | reads the reports |
+| Contract 05, "The version" | says it; it loses "not built" | reads an npm install's version |
 | ADR 0211 | written with this contract; it loses "not built" | writes the answer |
 | Contract 17 | a terminal harness is no longer only listed | makes a terminal pane a recipient |
 | Contract 24, section 1.1 | written with this contract; it loses "not built" | lists terminal panes, and adds the open messages to the wire |
 | Contract 28, section 5 | points to R11 to R13 for an agent's message; a turn may go on by a hand-over | builds the gate, and builds the hand-over |
-| ADR 0122 (the supervisor's welcome) | the guarded write is a feature | adds the guard |
 
 ## 17. Provisional choices, and what changes from ADR 0165
 
-For the owner to confirm:
+**Open, for the owner:**
 
 - **The connection of a harness is not built for the launch.** The project decided it on 2026-12-22, on the
-  preference he stated and on the measurement (section 6, ADR 0165). He confirms or reverses it.
-- A message is capped at **one terminal input** (about 16 KiB) at launch; ADR 0165 had 60000 bytes.
+  preference he stated and on the measurement (section 6, ADR 0165). He confirms or reverses it. While it stands,
+  Soyeht writes nothing into the person's harness configuration: there is no consent screen, no `soyeht harness`
+  command, no record to repair and nothing of it to uninstall.
+- **The command of the harness's name on the pane's `PATH`** (section 18).
+
+**Decided by the project:**
+
+- A message is capped at **one terminal input** (about 16 KiB) at launch; ADR 0165 had 60000 bytes. For a
+  harness started by hand the cap is **1022 bytes**, so that it goes in as one write (H9).
+- A message is typed into a harness started by hand only with a shell seen to keep a paste on its line (H10).
+- A message typed into such a harness is **never shown as delivered** (H4).
+- `soyeht` reaches the `PATH` of a pane because the engine puts its own programs' folder first in the pane's
+  environment (H6).
 - The waiting-message strip is on the **Mac and the app for Windows and Linux** at launch, not on
   the phone.
-- **A turn's end with no typing** (section 7) is at launch, as he decided on 2026-11-14. He may move it after
-  launch.
-- **How `soyeht` gets on the `PATH` of a pane** on the Mac and on Windows, or a reply line with the full path (H6).
-- A message to a harness started by hand may be **as long as any other**. A shorter cap there, one that fits a
-  single write of the terminal, would make the harm of section 14 rarer and refuse more messages.
-- A message typed into a harness started by hand is **never shown as delivered** (H4).
+- **A turn's end with no typing** (section 7) is at launch, as the owner decided on 2026-11-14.
 - Cursor Agent and Antigravity ship **held** if no signed-in session is available to capture them.
-
-Decided by the project on 2026-12-22, the first item above: Soyeht writes nothing into the person's harness
-configuration, so there is no connection, no consent screen, no `soyeht harness` command, no record to repair and nothing of it to uninstall.
 
 Changed from ADR 0165 besides:
 
