@@ -49,6 +49,7 @@ from post_merge_hosts import Remote
 
 HOST_ENV, ROOT_ENV, SLOT_ENV = "SOYEHT_REMOTE_HOST", "SOYEHT_REMOTE_ROOT", "SOYEHT_REMOTE_SLOT"
 SLOT_NAME = re.compile(r"[A-Za-z0-9_-]+")  # what remote_gate.sh --slot accepts
+PLAN = "uv run python scripts/gate_plan.py"
 PLAN_ENGINE_TESTS = "GATE_ENGINE_TEST_ARGS="  # a line of `gate_plan.py --format shell`
 
 
@@ -66,7 +67,7 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
                         help=f"the host's worktree for this run, so that two gates run at once (${SLOT_ENV})")
     parser.add_argument("--sequential", action="store_true", help="run the remote half first and stop at its failure")
     parser.add_argument("--check-all", default="bash scripts/check_all.sh", help="the gate command run here")
-    parser.add_argument("--plan", default="uv run python scripts/gate_plan.py", help="the command that prints the plan")
+    parser.add_argument("--plan", default=PLAN, help="the command that prints the plan")
     arguments = parser.parse_args(argv)
     if not (arguments.remote and arguments.remote_root):
         parser.error(f"give --remote and --remote-root (or ${HOST_ENV} and ${ROOT_ENV})")
@@ -75,12 +76,9 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     return arguments
 
 
-def engine_test_args(arguments: argparse.Namespace, root: Path, base: str) -> str:
-    """The engine crates `engine:test-changed` tests, as the commit's own fast plan selects them. A
-    full tier or a `--only` run has no plan: the gate tests the whole workspace there."""
-    if arguments.tier != "fast" or arguments.only:
-        return ""
-    result = subprocess.run([*arguments.plan.split(), "--tier", "fast", "--format", "shell", "--base", base],
+def engine_test_args(root: Path, base: str, plan: str = PLAN) -> str:
+    """The engine crates `engine:test-changed` tests, as the commit's own fast plan selects them."""
+    result = subprocess.run([*plan.split(), "--tier", "fast", "--format", "shell", "--base", base],
                             cwd=root, capture_output=True, text=True)
     for token in (token for line in result.stdout.splitlines() for token in shlex.split(line)):
         if token.startswith(PLAN_ENGINE_TESTS):
@@ -100,12 +98,14 @@ def run(arguments: argparse.Namespace, root: Path) -> int:
         print(f"gate_remote: {error}", file=sys.stderr)
         return INFRASTRUCTURE_EXIT
     remote = Remote(arguments.remote, arguments.remote_root, arguments.remote_slot)
+    # A full tier or a `--only` run has no plan: the gate tests the whole workspace there.
+    planned = arguments.tier == "fast" and not arguments.only
     started = time.time()
     with tempfile.TemporaryDirectory(dir=scratch_root()) as scratch:
         code, steps = split_gate(
             root, base, arguments.only, TO_STDOUT, Path(scratch) / "timings.json",
             arguments.check_all.split(), remote, tier=arguments.tier, event=arguments.event_file,
-            ship=True, engine_test_args=engine_test_args(arguments, root, base),
+            ship=True, engine_test_args=engine_test_args(root, base, arguments.plan) if planned else "",
             concurrent=not arguments.sequential, abandon_when_host_fails=True)
     label = f"{arguments.tier}+remote:{remote.host}" + (f"+only:{arguments.only}" if arguments.only else "")
     if steps:

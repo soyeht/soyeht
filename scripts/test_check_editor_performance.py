@@ -1,3 +1,4 @@
+import contextlib
 import json
 import subprocess
 import tempfile
@@ -143,6 +144,9 @@ class EditorPerformanceGateTests(unittest.TestCase):
             with (
                 mock.patch.object(gate, "CACHE", cache),
                 mock.patch.object(gate, "VM_REPORT", cache / "editor-performance-vm.json"),
+                # VM1 is a Mac; the machine that runs this test may have no /private/tmp.
+                mock.patch.object(gate.tempfile, "TemporaryDirectory",
+                                  lambda prefix, dir: contextlib.nullcontext(tempfile.mkdtemp(prefix=prefix, dir=cache))),
                 mock.patch.object(gate, "editor_tree_hash", return_value="editor-hash"),
                 mock.patch.object(gate, "head", return_value="measured-head"),
                 mock.patch.object(gate.subprocess, "run", side_effect=fake_xcodebuild),

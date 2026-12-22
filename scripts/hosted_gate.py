@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
 """What the hosted check knows beside the gate's own steps (ADR 0092, amendment of 2026-12-22).
 
-`.github/workflows/check-all.yml` builds and tests a pull request once per push, in the job
-`merge-gate`, which reads no text of the pull request. The steps that do read it run in the cheap
-Linux jobs (`check_all.sh --pr-text only`), also when only the title, the body or the base branch
-changes. This script gives those jobs the two things an event cannot tell them:
+`.github/workflows/check-all.yml` builds and tests a pull request once per push, in parts that run at
+the same time on Linux and on a Mac; the job `merge-gate` is green when all of them are. None reads the
+text of the pull request. The steps that do read it run in the cheap Linux jobs
+(`check_all.sh --pr-text only`), also when only the title, the body or the base branch changes. This
+script gives those jobs what an event cannot tell them:
 
+    hosted_gate.py plan [--base SHA] [--everything]
+        prints `parts=JSON` and `engine-tests=ARGS`: the steps `check_all.sh --list` names for the
+        change, each in one part (`PARTS`), which the part's job runs with `check_all.sh --only`, as
+        `gate_remote.py` runs the two halves of the local gate. `--everything` plans every area,
+        for a push to main that has no build cache to give to the pull requests.
     hosted_gate.py event --out FILE
         writes the event with the title, body and base the pull request has now: an event file
         holds the text of the moment the run was created, also in a rerun. Prints `base=SHA`.
@@ -15,8 +21,8 @@ changes. This script gives those jobs the two things an event cannot tell them:
         the newest `merge-gate` check of the head commit. A green gate counts only when it covered
         every file the pull request changes against its base now (`uncovered`).
 
-Both read GITHUB_REPOSITORY and GITHUB_EVENT_PATH and ask the API through `gh`, and run in a checkout
-of the pull request's merge commit. The lines they print are for `$GITHUB_OUTPUT`.
+The last two read GITHUB_REPOSITORY and GITHUB_EVENT_PATH, ask the API through `gh` and run in a
+checkout of the pull request's merge commit. The lines printed are for `$GITHUB_OUTPUT`.
 """
 
 from __future__ import annotations
@@ -27,15 +33,31 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
+from gate_base import resolve_base
+from gate_remote import engine_test_args
 from gate_worktree import git
+from post_merge_gate import gate_step_areas, plan_problem
 
 ROOT = Path(__file__).resolve().parents[1]
 # The name of the job in the workflow: the base commit the gate compared with is part of it, which
 # is how a later run learns what the gate covered.
 GATE_CHECK = re.compile(r"merge-gate \(base ([0-9a-f]{40})\)")
+# The parts of the hosted gate and the areas of `check_all.sh` each runs. An area that no Linux part
+# names (Swift, the Apple apps, the editor measurement, the Android app) runs on the Mac.
+LINUX_PARTS = {
+    "checks": ("always", "gate_scripts", "typescript"),
+    "engine": ("engine", "protocol_vectors", "e2e", "timing"),
+    "desktop": ("desktop", "android_core"),
+}
+MAC_PART = "mac"
+LINUX_RUNNER, MAC_RUNNER = "ubuntu-24.04", "macos-26"
+CHECK_ALL = ("bash", "scripts/check_all.sh", "--pr-text", "skip")
+# A changed path that selects every code area (`gate_plan.forces_everything`).
+EVERYTHING = "engine/Cargo.lock"
 API_ATTEMPTS = 3
 API_PAUSE_SECONDS = 5
 SUCCESS, FAILURE, WAITING = "success", "failure", "waiting"
@@ -97,6 +119,33 @@ def uncovered(base: str, head: str, root: Path = ROOT) -> list[str]:
     return sorted(set(now) - set(then))
 
 
+def divide(areas: dict[str, str]) -> list[dict[str, str]]:
+    """The parts that have a step to run, as the rows of the workflow's matrix. `areas` maps the id
+    of each step of the run to its area; every step is in exactly one part."""
+    part_of = {area: part for part, names in LINUX_PARTS.items() for area in names}
+    steps: dict[str, list[str]] = {}
+    for step_id, area in areas.items():
+        steps.setdefault(part_of.get(area, MAC_PART), []).append(step_id)
+    return [{"part": part, "runner": MAC_RUNNER if part == MAC_PART else LINUX_RUNNER, "steps": ",".join(ids)}
+            for part, ids in steps.items()]
+
+
+def plan(base: str | None, everything: bool, root: Path = ROOT) -> tuple[list[dict[str, str]], str]:
+    """The parts of the fast tier for the checkout against `base`, and the engine crates to test."""
+    base = resolve_base(root, base)
+    with tempfile.TemporaryDirectory() as scratch:
+        command = list(CHECK_ALL)
+        if everything:
+            changed = Path(scratch) / "changed.txt"
+            changed.write_text(EVERYTHING + "\n")
+            command = ["env", f"SOYEHT_GATE_FILES_FROM={changed}", *command]
+        areas = gate_step_areas(root, command, "fast", None, base)
+    problem = plan_problem(areas, None)
+    if problem:
+        raise HostedGateError(problem)
+    return divide(areas), "" if everything else engine_test_args(root, base)
+
+
 def gate_state(event: dict, result: str | None, repository: str, root: Path = ROOT) -> str:
     request = event.get("pull_request")
     if request is None:  # a push has no text and no other base
@@ -123,9 +172,16 @@ def gate_state(event: dict, result: str | None, repository: str, root: Path = RO
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
+    planner = commands.add_parser("plan")
+    planner.add_argument("--base", help="full commit OID (default: merge-base of origin/main and HEAD)")
+    planner.add_argument("--everything", action="store_true")
     commands.add_parser("event").add_argument("--out", type=Path, required=True)
     commands.add_parser("gate").add_argument("--result", help="the result of `merge-gate` in this run")
     arguments = parser.parse_args(argv)
+    if arguments.command == "plan":
+        parts, engine_tests = plan(arguments.base or None, arguments.everything)
+        print(f"parts={json.dumps(parts)}\nengine-tests={engine_tests}")
+        return 0
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     repository = os.environ["GITHUB_REPOSITORY"]
     if arguments.command == "event":

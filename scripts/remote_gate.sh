@@ -64,8 +64,8 @@ if [[ -f "$env_file" ]]; then
         echo "remote_gate: $env_file must be owned by this account and not writable by others" >&2
         exit 2
     fi
-    # shellcheck disable=SC1090
-    if ! (set -eu; . "$env_file") >/dev/null 2>&1; then
+    # In a process of its own: bash 4 and later ignore `set -e` in a subshell that `if` tests.
+    if ! bash -euc '. "$1"' _ "$env_file" >/dev/null 2>&1; then
         echo "remote_gate: $env_file failed; it must hold only assignments that succeed" >&2
         exit 2
     fi

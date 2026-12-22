@@ -1,5 +1,6 @@
 import base64
 import contextlib
+import functools
 import hashlib
 import io
 import json
@@ -104,6 +105,8 @@ class FlowCase(unittest.TestCase):
             mock.patch.object(release_checks, "exception_problems", return_value=[]),
             # Nothing is released yet, so the repository holds no snapshot of the wire contract.
             mock.patch.object(release, "snapshot_problems", return_value=[]),
+            # A release is collected on a Mac, whichever system runs the tests.
+            mock.patch.object(release_checks, "mac_problems", functools.partial(release_checks.mac_problems, system="darwin")),
         ):
             patch.start()
             self.addCleanup(patch.stop)
