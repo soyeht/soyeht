@@ -226,6 +226,8 @@ public enum ProtocolLimits {
     public static let renderedViewPollMs = 500
     /// How often it looks once a record has given nothing new for a few looks, in milliseconds; the first new line takes it back to `renderedViewPollMs`.
     public static let renderedViewIdlePollMs = 2000
+    /// How often a conversation a harness keeps in a server is listed for a client that reads a pane which has written nothing since the last listing, in milliseconds. A listing is a process: output of the pane is what brings the next one back to the poll cadence.
+    public static let renderedViewServedIdleMs = 10000
     /// How long after its last `pane.view.read` the engine keeps looking for new lines in a pane's record.
     public static let renderedViewWatchSec = 30
     /// The most answers one `permission_request` of the rendered view offers; the ones after it are dropped.
