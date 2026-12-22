@@ -1,0 +1,50 @@
+import Testing
+
+@testable import SoyehtClient
+
+@Test func theFaceOfAVisitIsTakenOnceAndThenOnlyThePersonChangesIt() {
+  var latch = PaneFaceLatch()
+  latch.take(.loading)
+  #expect(latch.face(.loading) == .loading)
+  latch.take(.conversation)
+  // A binding lost while the person reads does not show the terminal, which would size the pane.
+  latch.take(.terminal)
+  #expect(latch.face(.terminal) == .conversation)
+  latch.choose(.terminal)
+  #expect(latch.face(.conversation) == .terminal)
+
+  // A conversation that appears under a terminal in use waits for the person.
+  var shell = PaneFaceLatch()
+  shell.take(.terminal)
+  #expect(shell.face(.conversation) == .terminal)
+}
+
+@Test func aSizeIsHeldOnlyByTheTerminalInFrontSizedToTheDevice() {
+  func holds(_ face: PaneFace, _ choice: TerminalSizeMode, background: Bool = false) -> Bool {
+    PaneFacePolicy.holdsSize(face: face, choice: choice, inBackground: background)
+  }
+  #expect(holds(.terminal, .fitThisScreen))
+  #expect(!holds(.terminal, .followMac))
+  #expect(!holds(.conversation, .fitThisScreen))
+  #expect(!holds(.loading, .fitThisScreen))
+  #expect(!holds(.terminal, .fitThisScreen, background: true))
+}
+
+@Test func theComposerOffersWhatCanBeTyped() {
+  func state(_ block: RenderedInputBlock?, empty: Bool = false, running: Bool = false)
+    -> RenderedComposerState
+  {
+    RenderedComposerState(block: block, draftIsEmpty: empty, turnRunning: running)
+  }
+  #expect(state(nil).enabled && !state(nil).stops && state(nil).notice == nil)
+  #expect(!state(nil, empty: true).enabled)
+  #expect(state(nil, empty: true, running: true).stops)
+  for block in [
+    RenderedInputBlock.disconnected, .ended, .question, .notLive, .unreportedHarness, .tooLong,
+  ] {
+    let refused = state(block, running: true)
+    #expect(!refused.enabled && !refused.stops && refused.notice == block, "\(block)")
+  }
+  // A read on its way does not blink the button; a tap is refused then.
+  #expect(state(.reading).enabled && state(.reading).notice == nil)
+}

@@ -17,6 +17,7 @@
     let claimsKeyboardFocus: Bool
     let fontStore: TerminalFontSizeStore
     let sizeMode: TerminalSizeMode
+    let claimedPane: String?
     let onActivate: (() -> Void)?
 
     /// With `claimsKeyboardFocus` the terminal becomes first responder as soon as it is on
@@ -26,18 +27,19 @@
     public init(
       client: EngineClient, paneId: String? = nil, claimsKeyboardFocus: Bool = false,
       fontStore: TerminalFontSizeStore = .shared, sizeMode: TerminalSizeMode = .followMac,
-      onActivate: (() -> Void)? = nil
+      claimedPane: String? = nil, onActivate: (() -> Void)? = nil
     ) {
       self.client = client
       self.paneId = paneId
       self.claimsKeyboardFocus = claimsKeyboardFocus
       self.fontStore = fontStore
       self.sizeMode = sizeMode
+      self.claimedPane = claimedPane
       self.onActivate = onActivate
     }
     public func makeCoordinator() -> TerminalHost {
       let links = PhoneTerminalLinks(client: client)
-      return TerminalHost(
+      let host = TerminalHost(
         client: client, paneId: paneId, acceptsInput: true,
         openWeb: { workspaceId, url in links.open(url, workspaceId: workspaceId) },
         sizeMode: sizeMode,
@@ -50,6 +52,8 @@
           UIPasteboard.general.string = text
           TerminalCopyNotice.shared.show()
         })
+      host.updateSizeClaim(claimedPane)
+      return host
     }
     public func makeUIView(context: Context) -> PhoneTerminalSurface {
       let view = PhoneTerminalSurface(font: Self.font(fontStore.size))
@@ -74,6 +78,7 @@
       view.onActivate = onActivate
       view.claimsKeyboardFocus = claimsKeyboardFocus
       applyTheme(to: view)
+      context.coordinator.updateSizeClaim(claimedPane)
       if context.coordinator.updateSizeMode(sizeMode) {
         // The view's own measure is the screen's grid: let it report it again.
         view.measureAgain()

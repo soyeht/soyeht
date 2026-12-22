@@ -9,7 +9,7 @@
     "file": "apps/shared/Sources/SoyehtClient/AgentComposer.swift",
     "binding": "text",
     "fields": 2,
-    "reason": "The composer's field, one per system version, private to the file whose AgentComposer guards what it draws."
+    "reason": "The composer's field, one per system version. The two views that draw it, AgentComposer and RenderedConversationView, guard it."
   },
   {
     "file": "apps/shared/Sources/SoyehtClient/DictationVocabularyView.swift",

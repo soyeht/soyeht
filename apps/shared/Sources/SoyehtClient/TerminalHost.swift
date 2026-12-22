@@ -18,6 +18,8 @@ public final class TerminalHost: NSObject, @preconcurrency TerminalViewDelegate 
   private var selection: String?
   private var applyingRemoteSize = false
   private var sizeMode: TerminalSizeMode
+  /// The pane this screen sizes by claim (contract 28, section 6) instead of `pane.resize`.
+  private var claimedPane: String?
   private var requestedSize: (grid: TerminalGrid, at: ContinuousClock.Instant)?
   /// How long a size asked of the engine is waited for before the pane's size is trusted again.
   private static let requestGrace = Duration.seconds(2)
@@ -72,6 +74,14 @@ public final class TerminalHost: NSObject, @preconcurrency TerminalViewDelegate 
     selection = nil
     requestedSize = nil
     return true
+  }
+
+  /// A paired device's terminal sizes `paneId` to itself while it shows it, or (`nil`) does not.
+  func updateSizeClaim(_ paneId: String?) {
+    guard paneId != claimedPane else { return }
+    claimedPane = paneId
+    selection = nil
+    requestedSize = nil
   }
 
   func attach(_ view: TerminalView, refresh: Bool = true) {
@@ -143,7 +153,11 @@ public final class TerminalHost: NSObject, @preconcurrency TerminalViewDelegate 
       break
     case .request(let grid):
       requestedSize = (grid, .now)
-      resizeTerminal(paneId, grid.cols, grid.rows)
+      if let claimedPane {
+        client.paneSizes.report(claimedPane, grid: grid)
+      } else {
+        resizeTerminal(paneId, grid.cols, grid.rows)
+      }
     case .adopt(let grid):
       applyingRemoteSize = true
       terminal.resize(cols: grid.cols, rows: grid.rows)
@@ -188,6 +202,7 @@ public final class TerminalHost: NSObject, @preconcurrency TerminalViewDelegate 
     #if os(macOS)
       (source as? TerminalSurface)?.noteUserInput()
     #endif
+    if let claimedPane { client.paneSizes.used(claimedPane) }
     sendInput(Data(data))
   }
 
