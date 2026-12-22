@@ -13,13 +13,13 @@ use std::{
 mod atomic;
 mod private_dir;
 mod publish;
-mod windows_open;
 #[cfg(any(windows, test))]
 mod sddl;
 #[cfg(unix)]
 mod unix;
 #[cfg(windows)]
 mod windows;
+mod windows_open;
 
 pub use atomic::{
     Staged, TEMPORARY_PREFIX, WriteMode, is_temporary_name, stage_replacement, write_atomic,

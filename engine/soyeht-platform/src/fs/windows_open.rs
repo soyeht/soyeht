@@ -75,7 +75,11 @@ fn others(directory: &Path, except: u32) -> io::Result<Windows> {
         let Some(process) = process.filter(|process| *process != except) else {
             continue;
         };
-        let file = match OpenOptions::new().read(true).write(true).open_no_follow(&path) {
+        let file = match OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open_no_follow(&path)
+        {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             Err(error) => return Err(error),
@@ -95,8 +99,7 @@ mod tests {
 
     #[test]
     fn a_window_is_open_while_its_file_is_held_and_a_crashed_one_is_cleared() {
-        let directory =
-            std::env::temp_dir().join(format!("next-windows-{}", std::process::id()));
+        let directory = std::env::temp_dir().join(format!("next-windows-{}", std::process::id()));
         let _ = fs::remove_dir_all(&directory);
         fs::create_dir_all(&directory).unwrap();
         assert!(open_windows(&directory, 0).unwrap().is_empty());
