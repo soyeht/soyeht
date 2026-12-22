@@ -329,9 +329,20 @@ Built in slices F3 to F5. The engine already keeps the kind a device sends. The 
 it (`device::pair`), and its approval and list of devices say it, in the words `deviceKindPhone`,
 `deviceKindTablet` and `deviceKindComputer` of `x-clientPolicy.texts`, with `pairingFullControl`
 (the line of the last rule below) on the question: "Allow access for the computer ..." when the
-device says a kind, "Allow ..." as before when it says none. A computer pairs through `Set::pair`,
-which sends `computer`; the credential it returns is kept with `Set::keep_paired`. `Set::add` says
-whether the machine was written to the file (`Unsaved` when it was not). A machine a pairing made
+device says a kind, "Allow ..." as before when it says none. A computer pairs through
+`Set::pairing`, which sends `computer`; the credential it returns is kept with `Set::keep_paired`.
+Before it sends anything it reads the engine id the link names and refuses, with `machineSameEngine`,
+the local engine's and a paired machine's: the other side would otherwise keep a device this computer
+cannot use. An id that only an `ssh` route claims is not refused, since pairing with a Mac reached by
+`ssh` is what `machineSignedAppOnly` advises, and the paired route then wins (section 3). That first
+check sees only what the client knows when the pairing starts: the local engine's id is unknown
+until the local engine first connects, and the person at the other computer may take minutes. So the
+engine id is checked again when the machine is kept (`Set::keep_paired`, and `Set::add` of a paired
+route), and a credential refused then has its device revoked like one that could not be saved. When
+the local id is still unknown at that moment, the paired route is closed once the local engine
+connects (section 3) and the device stays in the other list until the machine is removed. A machine
+that revoked this computer is removed before it is paired again. `Set::add` says
+whether the machine was written to the file (`NotAdded::Unsaved` when it was not). A machine a pairing made
 that cannot be written is of no use and leaves a device in the other machine's list that the person
 cannot see, so `keep_paired` removes it again, which revokes the device, and tells the person
 (`machineNotSaved`, with `machineRemoveStillListed` when the device could not be revoked). A request
@@ -463,8 +474,12 @@ Built in slice F6, with a refusal in words wherever a feature cannot work.
 **Not assumed:**
 
 1. **A path is a path on the engine's machine.** A folder for a new workspace is chosen in the tree the
-   engine lists (`project.tree.list`), never in the file dialog of the client's system. A file link
-   opens the engine's file in an editor pane, never the client's file manager.
+   engine lists (`project.tree.list`), never in the file dialog of the client's system; a client
+   that has no such tree yet offers no dialog for a remote machine and says so
+   (`machineFolderNotChoosable`). A file link opens the engine's file in an editor pane, never the
+   client's file manager. A file reference in a remote pane's text is read as that machine writes
+   paths, by the system its `welcome` names; while it names none, or one the client does not know,
+   the client marks no file reference there.
 2. **A file of the client reaches the engine as bytes.** A dropped or pasted file is sent as an
    attachment (contract 08, section 8), as a phone sends it; its path on the client is never sent.
 3. **A web pane is drawn by the app on the engine's machine** (contract 11). A client declares the
@@ -483,7 +498,14 @@ Built in slice F6, with a refusal in words wherever a feature cannot work.
    decimal, hexadecimal and octal IPv4, percent-encoding, IDNA, `\` as `/`, the host after the last
    `@`), and these hosts are the machine's own: `localhost` and `*.localhost`, `127.0.0.0/8`,
    `0.0.0.0/8`, `169.254.0.0/16`, `::`, `::1`, `fe80::/10` and an IPv4 address of those carried in
-   IPv6. A tailnet address and any other address are another machine's.
+   IPv6. A tailnet address and any other address are another machine's. A link opens only when it is
+   known to lead somewhere else: a web address (`http`, `https`, `ws`, `wss`) whose host is not one of
+   those, or a `mailto:` address. Anything else is not opened, and the client says so
+   (`machineLinkNotOpened`): text the URL rules reject, `file:` in every form, and every other scheme.
+   So a link with a scheme of an application or a protocol (`vscode://`, `obsidian://`,
+   `ssh://host/`) is refused today, wherever it leads; the Windows and Linux window keeps that
+   unless this rule names the scheme. What a pane of the client's own engine shows is not held to
+   this rule.
 6. **Voice, the avatar's drawing and dictation run in the client** (contract 20). Only text crosses.
 7. **Usage, readiness, settings and skills are per engine.** A client shows them for the machine in
    view and does not add them across machines.
@@ -515,9 +537,23 @@ the role (`forbidden_role`) of a decision that is the signed app's (trusting a f
 revoking a device) is shown as `machineSignedAppOnly` only when the engine is a Mac reached by `ssh`
 (its welcome names `macos`); a paired machine, a Linux or Windows machine and an engine that names
 no machine keep the engine's words, and so does any other role refusal, all in `remote_refusals.rs`; the
-avatar packages of this computer are kept for the local engine only (`remote_refusals.rs`: a remote
-engine's list of avatars cannot prune them); 2 for an address of the machine's own by
-`own-address.json`; 6 by `paired_machines.rs` (an engine that greets as another saved machine gets no
+avatar packages have one folder, so when a client holds a set of engines only the local one keeps them,
+and a client with one engine (the phone) keeps that engine's (`remote_refusals.rs`: an engine that
+does not keep the folder has its fetch answered as failed and its prune and removal answered as not
+carried out, with nothing sent to the engine, and a client with one paired engine does prune). 2 for an address of the machine's own by
+the classifier (`machines::remote_own_address`, which passes `own-address.json`) and, in the Windows and Linux
+window, by `machines::address_refusal`, which every click on what a pane shows goes through: its cases for this
+computer, an `ssh` machine and a paired one are in `soyeht-client/src/machines/pane_links.rs`; a click on a
+terminal link and on "Open Link" of its menu in `soyeht-desktop/src/terminal_input.rs`, and on a link of an
+agent's reply in `soyeht-desktop/src/views/markdown.rs`; a test in `soyeht-desktop/src/file_open.rs` counts, in the window's three
+crates, every call that opens or starts something on this computer, so that a new one (an `open_url` that is not
+the client's own address) fails it. A file
+reference in a remote pane follows the first rule of "Not assumed": the window does not look its path up on the
+client's disk and sends it to the engine as written (`machines::file_opening`, in the same tests); how its text is
+read is `machines::paths_dialect`, and an answer about a file that comes after another machine is in view opens
+nothing (`soyeht-desktop/src/file_open.rs`). The folder dialog, the bytes of an attached file and the words of a
+remote web pane are `soyeht-client/src/machines/host_files.rs`, with the places a person reaches them in
+`soyeht-desktop/src/folder.rs`, `attach.rs` and `views/web.rs`. 6 by `paired_machines.rs` (an engine that greets as another saved machine gets no
 `hello` and no credential). 3, 4 and 5 hold because no message of an engine reaches those calls.
 
 **A known limit.** A client on the `ssh` route is the local human of that account, so the engine

@@ -1,11 +1,11 @@
 //! Web panes: the pages the window shows, kept in step with the panes the engine holds, and what
 //! the person asks of them (an address, back, forward, reload, a new pane).
 
-use super::{Workbench, machines};
+use super::Workbench;
 use crate::web_page::{Signal, WebRegistry};
 use gpui::{Context, Entity, Focusable};
 use soyeht_client::{Command, Event};
-use soyeht_protocol::{Pane, PaneMode, WebNavigationAction, client_policy::MACHINE_NO_WEB_PANE};
+use soyeht_protocol::{Pane, PaneMode, WebNavigationAction};
 use std::sync::Arc;
 
 impl Workbench {
@@ -148,25 +148,10 @@ impl Workbench {
         if address.is_empty() {
             return;
         }
-        self.navigate(pane_id, Some(address.to_owned()), None, cx);
-    }
-
-    /// Asks the engine to move a web pane, unless the machine in view has no web pane here.
-    fn navigate(
-        &mut self,
-        pane_id: &str,
-        url: Option<String>,
-        action: Option<WebNavigationAction>,
-        cx: &mut Context<Self>,
-    ) {
-        if machines::limits::refused_on_remote(self, MACHINE_NO_WEB_PANE, cx) {
-            return;
-        }
-        let pane_id = pane_id.to_owned();
         self.send(Command::NavigateWeb {
-            pane_id,
-            url,
-            action,
+            pane_id: pane_id.to_owned(),
+            url: Some(address.to_owned()),
+            action: None,
         });
         cx.notify();
     }
@@ -178,7 +163,12 @@ impl Workbench {
         action: WebNavigationAction,
         cx: &mut Context<Self>,
     ) {
-        self.navigate(pane_id, None, Some(action), cx);
+        self.send(Command::NavigateWeb {
+            pane_id: pane_id.to_owned(),
+            url: None,
+            action: Some(action),
+        });
+        cx.notify();
     }
 
     /// Opens a web pane, empty, in the selected workspace.
@@ -190,11 +180,6 @@ impl Workbench {
         else {
             return;
         };
-        // A web pane is drawn by the app on the engine's machine (contract 22, section 7): none is
-        // asked of another machine.
-        if machines::limits::refused_on_remote(self, MACHINE_NO_WEB_PANE, cx) {
-            return;
-        }
         let ticket = self.next_ticket();
         self.state.expect_open(ticket, &workspace_id);
         let open = Command::OpenWeb {

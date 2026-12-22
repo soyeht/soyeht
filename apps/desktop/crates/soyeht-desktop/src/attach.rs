@@ -2,19 +2,15 @@
 //! the pane and pasted. Staging a file (reading it, preparing an image for the agent) happens off
 //! the interface's thread; the chips appear when it is done.
 
-use crate::workbench::{Workbench, machines};
+use crate::workbench::Workbench;
 use gpui::{AppContext, ClipboardEntry, ClipboardItem, Context, PathPromptOptions, Task};
 use soyeht_client::attachments::{
-    Draft, IMAGE_FALLBACK_NAME, PasteOffer, Rejection, Staged, stage_image, stage_path,
+    Draft, IMAGE_FALLBACK_NAME, PasteOffer, Rejection, Staged, stage_image,
 };
-use soyeht_client::state::problem::kind;
+use soyeht_client::{machines, state::problem::kind};
 use std::path::PathBuf;
 
 type Staging = Vec<Result<Draft, Rejection>>;
-
-/// What a refused attachment says on a remote machine.
-const NOT_ATTACHED_ON_REMOTE: &str =
-    "Files of this computer cannot be attached to an agent on another machine yet.";
 
 impl Workbench {
     pub(crate) fn staged(&self, pane_id: &str) -> Option<&Staged> {
@@ -69,21 +65,25 @@ impl Workbench {
         .detach();
     }
 
-    /// Files picked or dropped. A file on this machine is linked where it is, as the Mac links
-    /// the files of the machine its engine runs on.
+    /// Files picked, dropped or pasted. For a pane of this computer's engine a file is linked
+    /// where it is, as the Mac links the files of the machine its engine runs on; for another
+    /// machine's it goes as its bytes (`machines::stage_file`).
     pub(crate) fn attach_paths(
         &mut self,
         pane_id: &str,
         paths: Vec<PathBuf>,
         cx: &mut Context<Self>,
     ) {
-        // A path or a picture of this computer means nothing to another machine's engine
-        // (contract 22, section 7): none is linked, and none is sent yet.
-        if machines::limits::refused_on_remote(self, NOT_ATTACHED_ON_REMOTE, cx) {
-            return;
-        }
+        // The pane's engine: the one whose replica lists the pane.
+        let machine = self
+            .state
+            .pane(pane_id)
+            .map(|_| self.machines.in_view().clone());
         let work = cx.background_spawn(async move {
-            paths.iter().map(|path| stage_path(path, true)).collect()
+            paths
+                .iter()
+                .map(|path| machines::stage_file(machine.as_ref(), path))
+                .collect()
         });
         self.finish_staging(pane_id, work, cx);
     }
@@ -133,9 +133,6 @@ impl Workbench {
         match (files.is_empty(), image) {
             (false, _) => self.attach_paths(pane_id, files, cx),
             (true, Some(image)) => {
-                if machines::limits::refused_on_remote(self, NOT_ATTACHED_ON_REMOTE, cx) {
-                    return true;
-                }
                 let work = cx.background_spawn(async move {
                     vec![
                         stage_image(&image.bytes, image.format.mime_type(), None).ok_or(
@@ -189,5 +186,59 @@ impl Workbench {
     pub(crate) fn report(&mut self, kind: &str, message: String, cx: &mut Context<Self>) {
         self.state.report(kind, message);
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workbench::machines::testing;
+    use gpui::{Entity, ExternalPaths, TestAppContext};
+    use soyeht_client::attachments::Source;
+
+    /// The three ways a file of this computer reaches a composer.
+    type Way = fn(&Entity<Workbench>, &mut TestAppContext, PathBuf);
+
+    fn dropped(workbench: &Entity<Workbench>, cx: &mut TestAppContext, file: PathBuf) {
+        workbench.update(cx, |this, cx| this.attach_paths("t", vec![file], cx));
+    }
+
+    fn pasted(workbench: &Entity<Workbench>, cx: &mut TestAppContext, file: PathBuf) {
+        let item = ClipboardItem {
+            entries: vec![ClipboardEntry::ExternalPaths(ExternalPaths(
+                [file].into_iter().collect(),
+            ))],
+        };
+        workbench.update(cx, |this, cx| this.attach_pasted("t", &item, cx));
+    }
+
+    fn picked(workbench: &Entity<Workbench>, cx: &mut TestAppContext, file: PathBuf) {
+        workbench.update(cx, |this, cx| this.pick_attachments("t", cx));
+        cx.simulate_path_prompt_response(|_| Some(vec![file]));
+    }
+
+    /// Where the file a composer took comes from.
+    fn taken(cx: &mut TestAppContext, remote: bool, way: Way, file: &std::path::Path) -> Source {
+        let workbench = testing::window(cx, remote);
+        way(&workbench, cx, file.to_owned());
+        cx.run_until_parked();
+        cx.read(|cx| {
+            let staged = workbench.read(cx).staged("t").unwrap();
+            staged.items()[0].source.clone()
+        })
+    }
+
+    #[gpui::test]
+    fn a_remote_pane_gets_the_bytes_of_a_file_and_never_its_path(cx: &mut TestAppContext) {
+        let file = std::env::temp_dir().join(format!("soyeht-attach-{}.txt", std::process::id()));
+        std::fs::write(&file, "words").unwrap();
+        for way in [dropped as Way, pasted, picked] {
+            assert_eq!(
+                taken(cx, true, way, &file),
+                Source::Bytes(b"words".to_vec())
+            );
+            assert!(matches!(taken(cx, false, way, &file), Source::HostFile(_)));
+        }
+        std::fs::remove_file(file).unwrap();
     }
 }

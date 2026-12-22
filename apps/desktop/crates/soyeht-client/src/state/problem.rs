@@ -21,13 +21,14 @@ pub mod kind {
     pub const FOLDER_NAME_NOT_TEXT: &str = "folder_name_not_text";
     pub const FOLDER_PATH_INVALID: &str = "folder_path_invalid";
     pub const FOLDER_PICKER_FAILED: &str = "folder_picker_failed";
+    pub const FOLDER_NOT_CHOOSABLE: &str = "folder_not_choosable";
     pub const LAYOUT_NOT_EQUALIZED: &str = "layout_not_equalized";
     pub const LAYOUT_NOT_MOVED: &str = "layout_not_moved";
     pub const LAYOUT_NOT_RESIZED: &str = "layout_not_resized";
     pub const LAYOUT_NOT_SAVED: &str = "layout_not_saved";
     pub const LAYOUT_UNREADABLE: &str = "layout_unreadable";
+    pub const LINK_NOT_OPENED: &str = "link_not_opened";
     pub const LOOP_UNREADABLE: &str = "loop_unreadable";
-    pub const MACHINE_LIMIT: &str = "machine_limit";
     pub const NEW_AGENT_REFUSED: &str = "new_agent_refused";
     pub const PERMISSION_UNREADABLE: &str = "permission_unreadable";
     pub const PROJECT_TRUST_NOT_SAVED: &str = "project_trust_not_saved";

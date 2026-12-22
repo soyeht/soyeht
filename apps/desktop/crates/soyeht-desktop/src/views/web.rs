@@ -10,7 +10,8 @@ use crate::{
     theme::{Palette, desktop, layout, radius, space, type_scale},
     web_surface::new_surface,
 };
-use soyeht_protocol::{WebNavigationAction, client_policy::MACHINE_NO_WEB_PANE};
+use soyeht_client::machines;
+use soyeht_protocol::WebNavigationAction;
 use soyeht_webview::Error;
 
 /// What the pane says when there is no web view to draw it.
@@ -41,8 +42,15 @@ impl Workbench {
         context: &mut Context<Self>,
     ) -> AnyElement {
         let (palette, cx) = (colors, context);
-        if !self.machines.in_view_is_local() {
-            return super::pane::notice_body(palette, MACHINE_NO_WEB_PANE);
+        // Another machine's web pane is drawn by the app there, never by a page of this computer.
+        let machine = self.state.pane(pane_id).map(|_| self.machines.in_view());
+        if let Some(words) = machines::web_pane_refusal(machine) {
+            return div()
+                .flex_1()
+                .flex()
+                .debug_selector(|| "web-pane-refusal".to_owned())
+                .child(super::pane::notice_body(palette, words))
+                .into_any_element();
         }
         let Some(registry) = self.web.clone() else {
             return super::pane::notice_body(palette, &super::ui::not_available("Web panes"));
@@ -254,5 +262,23 @@ impl Workbench {
                 )),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::workbench::machines::testing;
+    use gpui::TestAppContext;
+    use soyeht_client::Event;
+
+    #[gpui::test]
+    fn a_web_pane_of_another_machine_says_it_cannot_be_shown_here(cx: &mut TestAppContext) {
+        for remote in [true, false] {
+            let workbench = testing::window(cx, remote);
+            workbench.update(cx, |this, cx| {
+                testing::tell(this, vec![Event::Connected(testing::snapshot("web"))], cx);
+            });
+            assert_eq!(testing::draws(cx, &workbench, "web-pane-refusal"), remote);
+        }
     }
 }

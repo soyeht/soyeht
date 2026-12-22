@@ -268,15 +268,19 @@ impl Workbench {
 
     /// The address or the file reference at a cell, whether or not the file is there.
     fn link_at_cell(&mut self, pane_id: &str, at: &Located) -> Option<Link> {
-        self.state.screen_mut(pane_id)?.link_at(at.row, at.column)
+        let dialect = self.machines.in_view_dialect();
+        let screen = self.state.screen_mut(pane_id)?;
+        screen.link_at(at.row, at.column, dialect)
     }
 
-    /// Opens a link: an address in the system browser, a file in the editor at its line once the
-    /// disk says it is in the workspace. False when the link is a file the window knows is not
+    /// Opens a link: an address in the system browser (`open_pane_address` says when another
+    /// machine's is not), a file in the editor at its line once the disk says it is in the
+    /// workspace. False when the link is a file the window knows is not
     /// there, so that the click is an ordinary one.
     fn open_link(&mut self, pane_id: &str, link: &Link, cx: &mut Context<Self>) -> bool {
         let Some(reference) = &link.file else {
-            crate::workbench::machines::limits::open_address(self, &link.url, cx);
+            let machine = self.machines.in_view().clone();
+            self.open_pane_address(&machine, &link.url, cx);
             return true;
         };
         let Some(files) = self.terminal_files(pane_id, cx) else {
@@ -391,6 +395,126 @@ impl Workbench {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{destination::Destination, workbench::machines::testing};
+    use gpui::{Entity, TestAppContext, point, px};
+    use soyeht_client::{Event, streams::StreamOutput};
+    use soyeht_protocol::client_policy::MACHINE_LOCAL_ADDRESS;
+
+    const ADDRESS: &str = "http://localhost:3000/";
+
+    /// A terminal that printed `output`, drawn at the window's corner in cells of 10 by 20.
+    fn terminal(cx: &mut TestAppContext, remote: bool, output: &str) -> Entity<Workbench> {
+        let workbench = testing::window(cx, remote);
+        workbench.update(cx, |this, cx| {
+            let bytes = output.as_bytes().to_vec();
+            let pane_id = "t".to_owned();
+            this.apply(
+                vec![Event::Terminal(StreamOutput::Bytes { pane_id, bytes })],
+                cx,
+            );
+            let cell = CellSize {
+                width: px(10.0),
+                height: px(20.0),
+            };
+            let bounds = Bounds {
+                origin: point(px(0.0), px(0.0)),
+                size: gpui::size(px(800.0), px(480.0)),
+            };
+            this.record_terminal_geometry("t", bounds, cell);
+        });
+        workbench
+    }
+
+    /// Clicks with the link key on the first line of the terminal.
+    fn link_click(workbench: &Entity<Workbench>, cx: &mut TestAppContext) {
+        let mac = cfg!(target_os = "macos");
+        let click = MouseDownEvent {
+            button: MouseButton::Left,
+            position: point(px(25.0), px(10.0)),
+            modifiers: Modifiers {
+                platform: mac,
+                control: !mac,
+                ..Modifiers::default()
+            },
+            click_count: 1,
+            first_mouse: false,
+        };
+        workbench.update(cx, |this, cx| this.terminal_mouse_down("t", &click, cx));
+        cx.run_until_parked();
+    }
+
+    /// What was opened in the browser, and what the window says.
+    fn outcome(
+        workbench: &Entity<Workbench>,
+        cx: &TestAppContext,
+    ) -> (Option<String>, Option<String>) {
+        let said = cx.read(|cx| workbench.read(cx).state.problem().map(str::to_owned));
+        (cx.opened_url(), said)
+    }
+
+    fn refused() -> (Option<String>, Option<String>) {
+        (None, Some(MACHINE_LOCAL_ADDRESS.to_owned()))
+    }
+
+    #[gpui::test]
+    fn a_click_on_a_remote_terminals_own_address_opens_nothing_and_says_why(
+        cx: &mut TestAppContext,
+    ) {
+        let workbench = terminal(cx, true, ADDRESS);
+        link_click(&workbench, cx);
+        assert_eq!(outcome(&workbench, cx), refused());
+    }
+
+    #[gpui::test]
+    fn the_menu_of_a_remote_terminal_does_not_open_its_own_address(cx: &mut TestAppContext) {
+        let workbench = terminal(cx, true, ADDRESS);
+        workbench.update(cx, |this, cx| {
+            this.terminal_context_menu("t", point(px(25.0), px(10.0)), cx);
+            this.open_menu_link("t", cx);
+        });
+        assert_eq!(outcome(&workbench, cx), refused());
+    }
+
+    #[gpui::test]
+    fn a_terminal_of_this_computer_opens_its_address_and_a_remote_one_another_machines(
+        cx: &mut TestAppContext,
+    ) {
+        for (remote, address) in [(false, ADDRESS), (true, "https://example.com/x")] {
+            let workbench = terminal(cx, remote, address);
+            link_click(&workbench, cx);
+            assert_eq!(outcome(&workbench, cx), (Some(address.to_owned()), None));
+        }
+    }
+
+    #[gpui::test]
+    fn a_file_of_a_remote_terminal_is_opened_by_its_engine_and_not_looked_for_here(
+        cx: &mut TestAppContext,
+    ) {
+        for remote in [false, true] {
+            let workbench = terminal(cx, remote, "src/main.rs:12");
+            link_click(&workbench, cx);
+            let opened = cx.read(|cx| workbench.read(cx).destination == Destination::Editor);
+            // The workspace's folder is not on this computer: only its own engine has the file.
+            assert_eq!(opened, remote);
+        }
+    }
+
+    #[gpui::test]
+    fn a_remote_terminals_references_are_read_as_its_machine_writes_paths(cx: &mut TestAppContext) {
+        for (system, path) in [
+            ("windows", Some("src/main.rs")),
+            ("linux", Some("main.rs")),
+            ("a system this build does not know", None),
+        ] {
+            let workbench = terminal(cx, true, r"src\main.rs:12");
+            let read = workbench.update(cx, |this, cx| {
+                testing::tell(this, vec![testing::runs(system)], cx);
+                let link = this.link_at_point("t", point(px(45.0), px(10.0)))?;
+                link.file.map(|file| file.path)
+            });
+            assert_eq!(read.as_deref(), path, "{system}");
+        }
+    }
 
     #[test]
     fn the_link_key_is_control_off_the_mac_and_command_on_it() {

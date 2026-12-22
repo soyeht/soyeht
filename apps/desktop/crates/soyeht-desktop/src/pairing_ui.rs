@@ -117,16 +117,6 @@ pub(crate) fn closes_sheet(key: &str) -> bool {
 
 /// The person chose "Pair a phone", or asked for a new window.
 pub(crate) fn open(this: &mut Workbench, cx: &mut Context<Workbench>) {
-    // A phone is paired with the engine of this computer: the sheet over another machine would
-    // pair it with that machine, which has no screen to approve it on (contract 22, section 7).
-    if !this.machines.in_view_is_local() {
-        crate::workbench::machines::limits::refuse(
-            this,
-            "A phone is paired from this computer's own Soyeht, not from another machine's.",
-            cx,
-        );
-        return;
-    }
     act(this, cx, |_, state, _| state.open_pairing());
 }
 

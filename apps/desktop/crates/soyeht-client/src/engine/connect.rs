@@ -10,7 +10,7 @@ use crate::{
     transport::{self, Link},
     web_host::Host,
 };
-use soyeht_protocol::{EngineCapability, ErrorKind, MachineSystem};
+use soyeht_protocol::{EngineCapability, ErrorKind};
 use std::{
     path::PathBuf,
     sync::{
@@ -181,10 +181,7 @@ fn serve(
             Ordering::Relaxed,
         );
         shared.signed_app_machine.store(
-            matches!(target, Target::Ssh { .. })
-                && session
-                    .machine()
-                    .is_some_and(|machine| machine.system == MachineSystem::Macos),
+            matches!(target, Target::Ssh { .. }) && session.on_a_mac(),
             Ordering::Relaxed,
         );
         events

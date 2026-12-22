@@ -4,7 +4,7 @@
 //! window shows it beside the machine's name without owning any rule of it.
 
 use super::{Held, Reason, RouteEnd, Target, linger_command, scrub};
-use crate::event::Event;
+use crate::{event::Event, file_links::Dialect};
 use soyeht_protocol::client_policy as policy;
 
 /// Where a machine stands.
@@ -20,8 +20,8 @@ pub enum Status {
     /// The connection was closed, with nothing said to the engine, because of which engine
     /// answered. The person decides.
     Held(Held),
-    /// The connection ended with no reason of a route (the engine of this computer, or a paired
-    /// one): the text is the connection's own.
+    /// The connection ended with no reason of a route (the engine of this computer): the text is
+    /// the connection's own.
     Down(String),
 }
 
@@ -42,6 +42,8 @@ pub struct Presence {
     /// What held the connection, until that same `Disconnected`.
     holding: Option<Held>,
     named: Option<Named>,
+    /// How the machine writes its paths, as its engine said on this connection.
+    dialect: Option<Dialect>,
     /// Whether the engine and what it holds go on after the last logout (`engine.status`): none
     /// while the engine has not said, or has no answer for its system.
     keeps_running: Option<bool>,
@@ -79,7 +81,9 @@ impl Presence {
                 self.status = Status::Connected;
                 self.ending = None;
                 self.holding = None;
-                // Asked again at every connection: the answer of the last one is not this one's.
+                // The engine says what its machine is after this, or not at all, and is asked again
+                // whether it goes on after a logout.
+                self.dialect = None;
                 self.keeps_running = None;
             }
             Event::Starting => self.status = Status::Connecting,
@@ -93,6 +97,7 @@ impl Presence {
                 };
             }
             Event::Machine(machine) => {
+                self.dialect = Dialect::of(&machine.system);
                 self.named = Some(Named {
                     name: scrub(&machine.name),
                     user: machine.user.as_deref().map(scrub),
@@ -124,6 +129,11 @@ impl Presence {
     /// What the machine calls itself, when its engine said.
     pub fn named(&self) -> Option<&Named> {
         self.named.as_ref()
+    }
+
+    /// How the machine writes its paths; none while its engine has not said.
+    pub fn dialect(&self) -> Option<Dialect> {
+        self.dialect
     }
 
     /// The words that say why the machine is not usable, from the contract's texts; none while it

@@ -117,6 +117,18 @@ impl Registry {
             .filter_map(|member| member.saved.as_ref())
     }
 
+    /// Whether `engine_id` is the engine of this computer or of a paired machine, which a pairing
+    /// would not win over. An `ssh` route only claims its id.
+    pub fn holds_as_own_or_paired(&self, engine_id: &str) -> bool {
+        self.members.iter().any(|member| {
+            member.standing != Standing::Ssh
+                && member
+                    .claim
+                    .as_ref()
+                    .is_some_and(|claim| claim.engine_id == engine_id)
+        })
+    }
+
     /// Keeps a machine the person adds.
     /// Whether the machine is kept: written to the file, so that it is there at the next start.
     pub fn add(&mut self, record: Saved) -> bool {

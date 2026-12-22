@@ -4,13 +4,17 @@
 //! the window's: choosing in one block ends it in the other. Copy takes it from here
 //! (`selected_text`), with the keys of any text field.
 
-use crate::{file_open::OpenFile, pointer::follow, theme::Palette, workbench::Workbench};
-use gpui::{
-    AnyElement, App, Context, ElementId, Global, HighlightStyle, InteractiveElement,
-    InteractiveText, IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, Point,
-    RenderOnce, SharedString, Styled, StyledText, TextLayout, WeakEntity, Window, canvas, div, rgb,
+use crate::{
+    file_open::{Browser, OpenFile},
+    pointer::follow,
+    theme::Palette,
 };
-use soyeht_client::{machines::remote_own_address, text_input::block::BlockSelection};
+use gpui::{
+    AnyElement, App, ElementId, Global, HighlightStyle, InteractiveElement, InteractiveText,
+    IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, Point, RenderOnce,
+    SharedString, Styled, StyledText, TextLayout, Window, canvas, div, rgb,
+};
+use soyeht_client::text_input::block::BlockSelection;
 use std::ops::Range;
 
 /// The window's selection in transcript text.
@@ -18,43 +22,6 @@ use std::ops::Range;
 struct Selected(BlockSelection);
 
 impl Global for Selected {}
-
-/// Whether the machine in view is another one, and the window to tell when a link of its text
-/// points at that machine's own address. Set at every frame by the window.
-struct RemoteView {
-    remote: bool,
-    window: WeakEntity<Workbench>,
-}
-
-impl Global for RemoteView {}
-
-/// Records, for the links of the frame, whether a remote machine is in view.
-pub(super) fn note_machine_in_view(window: &Workbench, cx: &mut Context<Workbench>) {
-    let view = RemoteView {
-        remote: !window.machines.in_view_is_local(),
-        window: cx.entity().downgrade(),
-    };
-    cx.set_global(view);
-}
-
-/// Opens an address of a reply, unless it is the address of the remote machine the reply is from
-/// (contract 22, section 7): `localhost` there is not this computer.
-fn open_address(address: &str, cx: &mut App) {
-    let refused = cx
-        .try_global::<RemoteView>()
-        .filter(|view| view.remote)
-        .and_then(|view| Some((view.window.clone(), remote_own_address(address)?)));
-    let Some((window, words)) = refused else {
-        cx.open_url(address);
-        return;
-    };
-    // The window closed: there is nobody to tell.
-    let Ok(()) = window.update(cx, |this, cx| {
-        crate::workbench::machines::limits::refuse(this, words, cx)
-    }) else {
-        return;
-    };
-}
 
 /// The text selected in the transcript, when something is.
 pub(crate) fn selected_text(cx: &App) -> Option<String> {
@@ -73,8 +40,8 @@ pub(crate) fn clear_selection(cx: &mut App) {
 /// What a click on a link in the text does.
 #[derive(Clone)]
 pub(super) enum Link {
-    /// Opens the address in the system browser.
-    Web(String),
+    /// Opens the address in the system browser, as far as the pane it is in allows.
+    Web(Browser, String),
     /// Opens the file in the editor.
     File(OpenFile),
 }
@@ -176,7 +143,7 @@ impl RenderOnce for Selectable {
             InteractiveText::new(ElementId::from(self.key.clone()), styled)
                 .on_click(ranges, move |index, _, cx: &mut App| {
                     match targets.get(index) {
-                        Some(Link::Web(address)) => open_address(address, cx),
+                        Some(Link::Web(browser, address)) => browser.open(address, cx),
                         Some(Link::File(file)) => file.open(cx),
                         None => {}
                     }

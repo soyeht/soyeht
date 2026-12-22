@@ -109,7 +109,6 @@ impl Render for Workbench {
         self.apply_focus_request(window, cx);
         self.settle_preedit(window, cx);
         self.settle_rename(window, cx);
-        selectable::note_machine_in_view(self, cx);
         self.window.height = f32::from(window.viewport_size().height);
         self.window.width = f32::from(window.viewport_size().width);
         self.web_shown.clear();

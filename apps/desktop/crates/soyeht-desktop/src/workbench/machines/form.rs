@@ -8,7 +8,7 @@ use crate::{
     workbench::Workbench,
 };
 use gpui::{Context, Entity};
-use soyeht_client::machines::{MachineId, Route, Target, scrub};
+use soyeht_client::machines::{MachineId, Target, scrub};
 
 /// What the sheet says when the text is not a target.
 pub(crate) const NOT_A_TARGET: &str = "That is not an address SSH can use. Write it as user@host, with :port when the port is not 22.";
@@ -77,12 +77,21 @@ pub(crate) fn submit(window: &mut Workbench, cx: &mut Context<Workbench>) {
     } else {
         named
     };
-    window.machines.adding = None;
-    // A machine that could not be written to the file runs all the same: the list says it is gone
-    // at the next start (`MACHINE_NOT_SAVED`).
-    let id = window.machines.keep(&name, Route::Ssh { target });
-    attach(window, &id, cx);
-    switch(window, &id, cx);
+    // A machine that could not be written to the file runs all the same, and the list says so
+    // (`MACHINE_NOT_SAVED`).
+    match window.machines.keep(&name, target) {
+        Ok(id) => {
+            window.machines.adding = None;
+            attach(window, &id, cx);
+            switch(window, &id, cx);
+        }
+        Err(words) => {
+            if let Some(form) = window.machines.adding.as_mut() {
+                form.error = Some(words);
+            }
+            cx.notify();
+        }
+    }
 }
 
 /// Forgets a machine reached by `ssh`: nothing waits for it, and what the window kept for it goes.
@@ -100,4 +109,58 @@ pub(crate) fn remove(window: &mut Workbench, id: &MachineId, cx: &mut Context<Wo
     window.machines.parked.remove(id);
     window.machines.listeners.remove(id);
     cx.notify();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workbench::machines::testing;
+    use gpui::TestAppContext;
+
+    /// Fills the sheet's address with `text` and presses Add.
+    fn add(window: &mut Workbench, text: &str, cx: &mut Context<Workbench>) {
+        let field = window.machines.adding().unwrap().target.clone();
+        field.update(cx, |field, cx| field.replace(text, cx));
+        submit(window, cx);
+        // GPUI's test scheduler fails when an engine's own thread wakes a task of the window.
+        window.machines.listeners.clear();
+    }
+
+    #[gpui::test]
+    fn a_text_that_is_no_target_stays_in_the_sheet_and_a_target_is_added_and_shown(
+        cx: &mut TestAppContext,
+    ) {
+        let workbench = testing::window(cx, false);
+        workbench.update(cx, |this, cx| {
+            let before = this.machines.rows(None).len();
+            open(this, cx);
+            assert!(this.sheet_is_modal());
+            add(this, "-oProxyCommand=x", cx);
+            assert_eq!(this.machines.adding().unwrap().error, Some(NOT_A_TARGET));
+            assert_eq!(this.machines.rows(None).len(), before);
+            add(this, " ana@gpu:2222 ", cx);
+            assert!(this.machines.adding().is_none() && !this.sheet_is_modal());
+            assert_eq!(this.machines.rows(None).len(), before + 1);
+            assert_eq!(this.machines.in_view_name(), "ana@gpu:2222");
+        });
+    }
+
+    #[gpui::test]
+    fn removing_a_machine_forgets_it_and_only_the_one_in_view_gives_the_view_back(
+        cx: &mut TestAppContext,
+    ) {
+        for in_view in [true, false] {
+            let workbench = testing::window(cx, in_view);
+            workbench.update(cx, |this, cx| {
+                this.state.report("test", "said by the machine in view");
+                let id = this.machines.rows(None)[1].id.clone();
+                remove(this, &MachineId::local(), cx);
+                remove(this, &id, cx);
+                assert!(this.machines.in_view_is_local() && !this.machines.has_remote());
+                assert!(this.machines.parked_state(&id).is_none());
+                // The replica in view is another one only when the view changed.
+                assert_eq!(this.state.problem().is_none(), in_view);
+            });
+        }
+    }
 }
