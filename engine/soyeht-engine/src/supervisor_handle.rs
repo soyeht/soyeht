@@ -29,7 +29,7 @@ use soyeht_ptyd::{
     client::{Client, IO_TIMEOUT},
     wire::{
         FEATURE_CLOSE_MANY, FEATURE_FOREGROUND, FEATURE_GEMINI_SYSTEM_DEFAULTS,
-        FEATURE_PANE_BINDING, Request, Response,
+        FEATURE_GUARDED_INPUT, FEATURE_PANE_BINDING, Request, Response,
     },
 };
 use std::{
@@ -89,6 +89,9 @@ pub struct Supervisor {
     gemini_system_defaults: bool,
     /// Whether the supervisor answers `Foreground`, the programs a terminal runs (ADR 0165).
     foreground: bool,
+    /// Whether the supervisor writes an input only while the process it names has the terminal
+    /// (ADR 0205).
+    guarded_input: bool,
     /// Whether the supervisor closes several processes in one request (ADR 0171).
     close_many: bool,
 }
@@ -101,6 +104,7 @@ impl Supervisor {
             pane_binding: port.supports(FEATURE_PANE_BINDING),
             gemini_system_defaults: port.supports(FEATURE_GEMINI_SYSTEM_DEFAULTS),
             foreground: port.supports(FEATURE_FOREGROUND),
+            guarded_input: port.supports(FEATURE_GUARDED_INPUT),
             close_many: port.supports(FEATURE_CLOSE_MANY),
             connection: Arc::new(Connection {
                 port: Mutex::new(port),
@@ -130,6 +134,12 @@ impl Supervisor {
     /// Whether this link may ask what a terminal runs in its foreground (ADR 0165).
     pub(crate) fn reports_foreground(&self) -> bool {
         self.foreground
+    }
+
+    /// Whether this link takes an input for one process of a terminal: it can say which one has the
+    /// terminal, and write only while that one does (ADR 0205).
+    pub(crate) fn guards_input(&self) -> bool {
+        self.foreground && self.guarded_input
     }
 
     /// Whether this link may close several processes in one request (ADR 0171).

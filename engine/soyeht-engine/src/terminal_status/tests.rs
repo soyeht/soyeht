@@ -5,6 +5,8 @@ use super::*;
 use crate::terminal_foreground::tests::{Programs, Rig, program};
 use soyeht_ptyd::wire::{Instance, Program};
 
+mod answers;
+
 const SCAN_MS: i64 = 2_000;
 
 fn codex(pid: u32) -> Vec<Program> {
@@ -21,6 +23,7 @@ pub(crate) fn report_working(core: &mut Core, pane: &str) {
     let front = Front {
         pid: 40,
         reports_as: Some("codex"),
+        asks_first: false,
     };
     let read = core.terminal_status_mut().number_read();
     take_front(core, pane, &instance, read, Some(front)).unwrap();
@@ -32,6 +35,7 @@ pub(crate) fn report_working(core: &mut Core, pane: &str) {
         scanner: scan::Scanner::default(),
         catch_up: CatchUp::None,
         news,
+        question: None,
     };
     take_reports(core, pane, &instance, found).unwrap();
 }
@@ -266,6 +270,7 @@ fn a_read_that_started_before_a_report_or_before_a_later_read_does_not_end_it() 
         Some(Front {
             pid,
             reports_as: Some("codex"),
+            asks_first: false,
         })
     };
     let (pane, instance) = (scene.pane.clone(), scene.instance.clone());
@@ -352,7 +357,8 @@ fn a_read_that_was_on_its_way_when_the_process_was_found_again_does_not_end_the_
     let mut scene = Scene::running(codex(40));
     let (pane, instance) = (scene.pane.clone(), scene.instance.clone());
     let core = &mut scene.rig.core;
-    let search = core.terminal_status_mut().search(&pane, &instance);
+    let clock = Arc::clone(&core.clock);
+    let search = core.terminal_status_mut().search(&pane, &instance, clock);
     let bytes = b"\x1b]7501;state=idle:app=codex\x07";
     let output = Output {
         from_seq: 0,
@@ -394,6 +400,7 @@ fn old_output_that_takes_several_reads_stays_old_until_its_end() {
     };
     let mut search = Search {
         made: 0,
+        clock: Arc::new(crate::ports::SystemClock),
         scanner: scan::Scanner::default(),
         catch_up: CatchUp::Everything,
     };
@@ -403,6 +410,7 @@ fn old_output_that_takes_several_reads_stays_old_until_its_end() {
         news.push(found.news.iter().count());
         search = Search {
             made: 0,
+            clock: Arc::new(crate::ports::SystemClock),
             scanner: found.scanner,
             catch_up: found.catch_up,
         };
@@ -417,6 +425,7 @@ fn output_that_was_lost_ends_the_sequence_it_cut() {
     scanner.feed(b"\x1b]7501;state=idle:app=co", |_, _| {});
     let search = Search {
         made: 0,
+        clock: Arc::new(crate::ports::SystemClock),
         scanner,
         catch_up: CatchUp::None,
     };

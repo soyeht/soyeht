@@ -22,6 +22,7 @@
 //! away, is not news, so a report in it is not taken: a harness that has been at a dialog since
 //! before a restart is unknown until it reports again.
 
+mod answer;
 mod reports;
 mod scan;
 
@@ -29,13 +30,15 @@ use crate::{
     core::Core,
     errors::{self, Result},
     model::StoredPane,
+    ports::Clock,
     terminal_foreground::Front,
     tick_due::Next,
 };
+use answer::Question;
 use reports::{Report, Reports, Shown, State};
 use soyeht_protocol::{Pane, PaneMode, PaneState, StateSource};
 use soyeht_ptyd::wire::Output;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 /// The phrase of a terminal pane nothing is known of.
 pub(crate) const SHELL_ACTIVE: &str = "Shell active";
@@ -71,6 +74,7 @@ struct Tracker {
     live: Reports,
     /// The reports that arrived since the last read started, whose program no read proves yet.
     waiting: Reports,
+    questions: answer::Questions,
     /// When the clients were last told a change, and whether they are owed one.
     told_ms: Option<i64>,
     owed: bool,
@@ -87,6 +91,7 @@ impl Tracker {
             read: 0,
             live: Reports::default(),
             waiting: Reports::default(),
+            questions: answer::Questions::default(),
             told_ms: None,
             owed: false,
         }
@@ -177,7 +182,12 @@ impl Service {
 
     /// The pane has a process now, or has it again: what was held is of before.
     pub(crate) fn adopted(&mut self, pane_id: &str, instance_id: &str) {
-        let tracker = Tracker::new(instance_id, self.next());
+        let mut tracker = Tracker::new(instance_id, self.next());
+        if let Some(before) = self.trackers.remove(pane_id)
+            && before.instance_id == instance_id
+        {
+            tracker.questions = before.questions.after_a_lost_link();
+        }
         self.trackers.insert(pane_id.to_owned(), tracker);
     }
 
@@ -193,10 +203,16 @@ impl Service {
     }
 
     /// What the job that reads the pane's output takes along to find the reports in it.
-    pub(crate) fn search(&mut self, pane_id: &str, instance_id: &str) -> Search {
+    pub(crate) fn search(
+        &mut self,
+        pane_id: &str,
+        instance_id: &str,
+        clock: Arc<dyn Clock>,
+    ) -> Search {
         let tracker = self.tracker(pane_id, instance_id);
         Search {
             made: tracker.made,
+            clock,
             scanner: tracker.scanner.clone(),
             catch_up: tracker.catch_up,
         }
@@ -207,6 +223,7 @@ impl Service {
 /// it found is taken in when the output is.
 pub(crate) struct Search {
     made: u64,
+    clock: Arc<dyn Clock>,
     scanner: scan::Scanner,
     catch_up: CatchUp,
 }
@@ -217,6 +234,7 @@ pub(crate) struct Found {
     scanner: scan::Scanner,
     catch_up: CatchUp,
     news: Reports,
+    question: Option<Question>,
 }
 
 impl Search {
@@ -232,10 +250,16 @@ impl Search {
             CatchUp::Before(seq) => seq,
         };
         let mut news = Reports::default();
+        let mut question = None;
+        let read_ms = self.clock.now_ms();
         self.scanner.feed(bytes, |body, end| {
-            if output.from_seq.saturating_add(end as u64) > old_until
-                && let Some(report) = scan::report(body)
-            {
+            if output.from_seq.saturating_add(end as u64) <= old_until {
+                return;
+            }
+            if body == b"?" {
+                let by_bell = bytes.get(end - 1) == Some(&scan::BEL);
+                question = Some(Question { by_bell, read_ms });
+            } else if let Some(report) = scan::report(body) {
                 news.tell(report);
             }
         });
@@ -248,6 +272,7 @@ impl Search {
                 CatchUp::None
             },
             news,
+            question,
         }
     }
 }
@@ -290,14 +315,18 @@ pub(crate) fn take_reports(
     }
     tracker.scanner = found.scanner;
     tracker.catch_up = found.catch_up;
-    if found.news.is_empty() {
-        return Ok(());
-    }
     for report in found.news.iter() {
         tracker.arrived(Report {
             at,
             ..report.clone()
         });
+    }
+    if let Some(question) = found.question {
+        tracker.questions.arrived(question);
+        answer::look_at(core, id);
+    }
+    if found.news.is_empty() {
+        return Ok(());
     }
     show_status(core, id)
 }
@@ -364,8 +393,9 @@ fn show_status(core: &mut Core, id: &str) -> Result<()> {
     core.save_runtime(id, saved)
 }
 
-/// The tick's part: tells the changes that waited for their turn.
+/// The tick's part: looks at the questions and tells the changes that waited for their turn.
 pub(crate) fn advance(core: &mut Core) -> Result<()> {
+    answer::advance(core);
     let mut owed = Vec::new();
     for (id, tracker) in &mut core.terminal_status_mut().trackers {
         // Taken now, and set again when its turn has not come: a pane that ended meanwhile is
@@ -380,8 +410,9 @@ pub(crate) fn advance(core: &mut Core) -> Result<()> {
     Ok(())
 }
 
-/// When the tick must run to tell a change that waits.
+/// When the tick must run for a question or a change that waits.
 pub(crate) fn due(core: &Core, next: &mut Next, now: i64) {
+    answer::due(core, next, now);
     for tracker in core.terminal_status().trackers.values() {
         if let (true, Some(told)) = (tracker.owed, tracker.told_ms) {
             next.at_ms(now, told + PACE_MS);

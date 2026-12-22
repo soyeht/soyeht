@@ -8,7 +8,7 @@
 use super::reports::{Kind, Report, State};
 
 const ESC: u8 = 0x1b;
-const BEL: u8 = 0x07;
+pub(super) const BEL: u8 = 0x07;
 /// The two characters that cancel a sequence.
 const CAN: u8 = 0x18;
 const SUB: u8 = 0x1a;

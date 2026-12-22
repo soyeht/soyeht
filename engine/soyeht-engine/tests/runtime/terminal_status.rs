@@ -18,6 +18,20 @@ while IFS= read -r line; do
 done
 "#;
 
+/// Asks whether its reports are read as Claude Code does at its start, reports only when it is
+/// answered, and then keeps what else reaches its input.
+const ASKS_FIRST: &str = r#"#!/bin/bash
+stty raw -echo
+printf '\033]7501;?\007'
+if IFS= read -r -t 5 -d $'\a' answer && [ "$answer" = $'\033]7501;?' ]; then
+  printf '\033]7501;state=idle:app=claude-code\007'
+fi
+IFS= read -r -d q rest
+printf '%s' "$rest" > "$1"
+printf '\033]7501;state=done:app=claude-code\007\033]7501;state=working:app=claude-code\007'
+sleep 600
+"#;
+
 struct Scene {
     human: Client,
     pane: String,
@@ -47,22 +61,48 @@ impl Scene {
     }
 }
 
+/// A pane whose shell answers, so it reads what it is given.
+fn scene(rig: &Rig) -> Scene {
+    let mut human = rig.client();
+    let workspace = create_workspace(&mut human, "Status", &rig.path, "status-workspace");
+    let pane = create_terminal(&mut human, &workspace, "status-pane");
+    pane_binding(rig, &mut human, &pane, "binding");
+    Scene {
+        human,
+        pane,
+        typed: 0,
+    }
+}
+
+#[test]
+fn a_harness_that_asks_first_is_answered_and_gets_nothing_else() {
+    let rig = Rig::new();
+    let script = rig.path.join("asks-first");
+    write_script(&script, ASKS_FIRST);
+    let rest = rig.path.join("rest");
+    let mut scene = scene(&rig);
+    // The shell prints the question itself: an answer would stand at its prompt before the next
+    // command. The pause lets the harness's own question be the first of its second.
+    scene.type_line("printf '\\033]7501;?\\007'; sleep 2");
+    scene.type_line(&format!(
+        "bash -c \"exec -a claude bash '{}' '{}'\"",
+        script.display(),
+        rest.display()
+    ));
+    let shown = scene.wait_shown("idle", "osc");
+    assert_eq!(shown["terminalHarness"]["name"], "Claude Code");
+    scene.type_line("typedq");
+    scene.wait_shown("working", "osc");
+    assert_eq!(fs::read_to_string(&rest).unwrap(), "typed");
+}
+
 #[test]
 fn a_harness_started_by_hand_shows_what_it_reports_until_it_leaves_with_no_app_watching() {
     let mut rig = Rig::new();
     let script = rig.path.join("stand-in");
     write_script(&script, STAND_IN);
     // It reads the panes and subscribes to nothing, so no app watches.
-    let mut human = rig.client();
-    let workspace = create_workspace(&mut human, "Status", &rig.path, "status-workspace");
-    let pane = create_terminal(&mut human, &workspace, "status-pane");
-    // The shell answers, so it reads what it is given.
-    pane_binding(&rig, &mut human, &pane, "binding");
-    let mut scene = Scene {
-        human,
-        pane,
-        typed: 0,
-    };
+    let mut scene = scene(&rig);
     let start = format!("bash -c \"exec -a codex bash '{}'\"", script.display());
 
     scene.type_line(&start);

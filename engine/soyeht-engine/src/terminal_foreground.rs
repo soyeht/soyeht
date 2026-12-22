@@ -63,13 +63,13 @@ impl Service {
 }
 
 /// A terminal pane to ask the supervisor about.
-struct Target {
+pub(crate) struct Target {
     pane_id: String,
     instance_id: String,
 }
 
 /// What a scan asks, with the supervisor link it asks on.
-struct Scan {
+pub(crate) struct Scan {
     /// Its place among the scans and the reports of the harnesses, in the order they came.
     number: u64,
     /// Whether it leaves no pane that printed unread, so that every harness is known after it.
@@ -84,6 +84,8 @@ pub(crate) struct Front {
     pub(crate) pid: u32,
     /// The name the harness gives itself when it reports its state, if it was seen to.
     pub(crate) reports_as: Option<&'static str>,
+    /// Whether it reports only when the terminal answers its question first (ADR 0211).
+    pub(crate) asks_first: bool,
 }
 
 /// Whether `app` is the name a known harness gives itself in the reports of its state.
@@ -101,17 +103,27 @@ struct Found {
 }
 
 /// What a scan read.
-struct Scanned {
+pub(crate) struct Scanned {
     number: u64,
     whole: bool,
     found: Vec<Found>,
+}
+
+impl Scanned {
+    /// The harness in front of the terminal, for a scan of one.
+    pub(crate) fn only_front(&self) -> Option<Front> {
+        let [Found { harness, .. }] = self.found.as_slice() else {
+            return None;
+        };
+        harness.as_ref().map(|(_, front)| *front)
+    }
 }
 
 impl Scan {
     /// Asks the supervisor and matches the programs it reports. It runs with no lock. A pane the
     /// supervisor does not answer for keeps what it had: the supervisor could not read it, which
     /// does not say the harness left.
-    fn run(self) -> Result<Scanned> {
+    pub(crate) fn run(self) -> Result<Scanned> {
         let instance_ids = self
             .targets
             .iter()
@@ -178,6 +190,7 @@ fn harness_of(
     let front = Front {
         pid: matched.program.pid,
         reports_as: matched.known.reports_as,
+        asks_first: matched.known.asks_first,
     };
     Some((harness, front))
 }
@@ -187,7 +200,10 @@ impl Core {
     /// the panes that keep a harness after their process ended, which are cleared with no
     /// question. A sign-in terminal runs a program Soyeht started for its agent, never a harness
     /// the person chose, so it is not asked about.
-    fn foreground_targets(&mut self, only: Option<&BTreeSet<String>>) -> Result<Vec<Target>> {
+    pub(crate) fn foreground_targets(
+        &mut self,
+        only: Option<&BTreeSet<String>>,
+    ) -> Result<Vec<Target>> {
         let mut targets = Vec::new();
         let mut gone = Vec::new();
         for (id, running) in &self.panes {
@@ -223,7 +239,7 @@ impl Core {
     /// A scan of `targets`, or `None` when the supervisor that is running does not list the
     /// `foreground` feature (it was started before this engine): the terminals then have no
     /// harness, and the engine asks nothing it cannot answer.
-    fn start_scan(&mut self, targets: Vec<Target>, whole: bool) -> Result<Option<Scan>> {
+    pub(crate) fn start_scan(&mut self, targets: Vec<Target>, whole: bool) -> Result<Option<Scan>> {
         let supervisor = self.supervisor()?;
         if !supervisor.reports_foreground() {
             return Ok(None);
@@ -317,7 +333,7 @@ impl Core {
     /// Puts a scan's findings into the panes, for each that is still the process it read. A scan
     /// that failed, or that ran on a link that was replaced meanwhile, read nothing: the panes it
     /// was for (`ids`) are marked again so the next scan reads them.
-    fn finish_foreground(
+    pub(crate) fn finish_foreground(
         &mut self,
         used: &Supervisor,
         scanned: Result<Scanned>,

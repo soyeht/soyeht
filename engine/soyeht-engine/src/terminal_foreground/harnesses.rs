@@ -38,6 +38,8 @@ pub(super) struct Known {
     /// The name it gives itself in the reports of its state (contract 05, section 3.1), for the
     /// harnesses seen to write them.
     pub(super) reports_as: Option<&'static str>,
+    /// Whether it reports only when the terminal answers its question first (ADR 0211).
+    pub(super) asks_first: bool,
 }
 
 /// The registry's own id of the harness at `position` (the order of `readiness::HARNESSES`).
@@ -56,6 +58,7 @@ pub(super) const KNOWN: [Known; 5] = [
             "caskroom/claude-code",
         ],
         reports_as: Some("claude-code"),
+        asks_first: true,
     },
     Known {
         id: registry_id(1),
@@ -67,6 +70,7 @@ pub(super) const KNOWN: [Known; 5] = [
             "node_modules/@openai/codex",
         ],
         reports_as: Some("codex"),
+        asks_first: false,
     },
     Known {
         id: registry_id(2),
@@ -77,6 +81,7 @@ pub(super) const KNOWN: [Known; 5] = [
             "appdata/local/cursor-agent",
         ],
         reports_as: None,
+        asks_first: false,
     },
     Known {
         id: registry_id(3),
@@ -90,6 +95,7 @@ pub(super) const KNOWN: [Known; 5] = [
             "node_modules/opencode-ai",
         ],
         reports_as: Some("opencode"),
+        asks_first: false,
     },
     Known {
         id: registry_id(4),
@@ -99,6 +105,7 @@ pub(super) const KNOWN: [Known; 5] = [
         // name (rules 2 and 3 above) tells it, and it has no layout of its own.
         layouts: &[],
         reports_as: None,
+        asks_first: false,
     },
 ];
 

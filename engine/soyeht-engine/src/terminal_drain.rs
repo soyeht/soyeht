@@ -157,7 +157,8 @@ impl Core {
             supervisor: supervisor.clone(),
         };
         let look_up_exit = saved.pane.state != PaneState::Dead;
-        let search = self.terminal_status_mut().search(id, &instance_id);
+        let clock = Arc::clone(&self.clock);
+        let search = self.terminal_status_mut().search(id, &instance_id, clock);
         let pane_id = id.to_owned();
         self.spawn_prompt_background(
             job,
@@ -705,7 +706,8 @@ mod tests {
     #[test]
     fn a_dead_pane_that_is_still_open_does_not_wake_the_tick() {
         let drained = |look_up_exit| {
-            let search = terminal_status::Service::default().search("pane", "instance");
+            let clock = Arc::new(crate::ports::SystemClock);
+            let search = terminal_status::Service::default().search("pane", "instance", clock);
             drain(&exited(), "instance", 0, look_up_exit, search).unwrap()
         };
         // The pane already knows its process is dead: the read says it again, which is no news.
