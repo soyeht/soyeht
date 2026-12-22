@@ -151,6 +151,21 @@ fn a_report_waits_for_the_read_that_names_its_harness_and_is_shown_with_no_app_w
 }
 
 #[test]
+fn the_read_of_the_panes_that_report_does_not_stand_for_a_read_of_every_terminal() {
+    let mut scene = Scene::running(codex(40));
+    let (other, _) = scene.rig.terminal("other");
+    scene.rig.core.foreground_mut().note_output(&other);
+    scene.report("state=working:app=codex");
+    scene.read();
+    assert_eq!(scene.rig.programs.asked(), 1);
+    // No app watches, so the other pane was not read: a list of the harnesses asks.
+    let sender = scene.rig.agent_binding("chief");
+    scene.rig.agent_list(&sender);
+    assert_eq!(scene.rig.programs.asked(), 2);
+    scene.rig.finish();
+}
+
+#[test]
 fn a_report_with_no_known_harness_in_front_or_from_another_program_says_nothing() {
     let host = |name: &str| vec![program(9, &format!("/usr/bin/{name}"), &[name, "host"])];
     let claude = vec![program(9, "/nowhere/bin/claude", &["claude"])];

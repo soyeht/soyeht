@@ -194,7 +194,7 @@ impl Rig {
     }
 
     /// An agent binding of `pane`, as `soyeht-mcp` is.
-    fn agent_binding(&mut self, pane: &str) -> String {
+    pub(crate) fn agent_binding(&mut self, pane: &str) -> String {
         insert_agent_pane(&mut self.core, &self.directory, pane, WORKSPACE);
         let (sender, receiver) = outbox::channel();
         self._receivers.push(receiver);
@@ -212,7 +212,7 @@ impl Rig {
         self.core.panes[pane].stored.pane.terminal_harness.clone()
     }
 
-    fn agent_list(&mut self, connection: &str) -> Value {
+    pub(crate) fn agent_list(&mut self, connection: &str) -> Value {
         let outcome = self
             .core
             .agent_peer(connection, method::AGENT_LIST, &json!({}))
@@ -567,7 +567,7 @@ fn output_that_arrives_while_a_scan_is_in_flight_is_read_by_the_next_scan() {
         .iter()
         .map(|target| target.pane_id.clone())
         .collect();
-    let scan = rig.core.start_scan(targets).unwrap().unwrap();
+    let scan = rig.core.start_scan(targets, true).unwrap().unwrap();
     let used = scan.supervisor.clone();
     assert!(
         rig.core.foreground().printed.is_empty(),

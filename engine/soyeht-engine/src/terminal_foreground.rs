@@ -48,7 +48,7 @@ const SCAN_FAILED: &str = "engine.foreground_scan_failed";
 pub(crate) struct Service {
     /// When the next coalesced scan may start, in the engine's clock.
     next_ms: i64,
-    /// When the last scan was applied.
+    /// When the last scan that left no pane that printed unread was applied.
     scanned_ms: Option<i64>,
     /// The terminal panes that printed since they were last read.
     printed: BTreeSet<String>,
@@ -71,6 +71,8 @@ struct Target {
 struct Scan {
     /// Its place among the scans and the reports of the harnesses, in the order they came.
     number: u64,
+    /// Whether it leaves no pane that printed unread, so that every harness is known after it.
+    whole: bool,
     supervisor: Supervisor,
     targets: Vec<Target>,
 }
@@ -100,6 +102,7 @@ struct Found {
 /// What a scan read.
 struct Scanned {
     number: u64,
+    whole: bool,
     found: Vec<Found>,
 }
 
@@ -147,6 +150,7 @@ impl Scan {
             .collect();
         Ok(Scanned {
             number: self.number,
+            whole: self.whole,
             found,
         })
     }
@@ -218,7 +222,7 @@ impl Core {
     /// A scan of `targets`, or `None` when the supervisor that is running does not list the
     /// `foreground` feature (it was started before this engine): the terminals then have no
     /// harness, and the engine asks nothing it cannot answer.
-    fn start_scan(&mut self, targets: Vec<Target>) -> Result<Option<Scan>> {
+    fn start_scan(&mut self, targets: Vec<Target>, whole: bool) -> Result<Option<Scan>> {
         let supervisor = self.supervisor()?;
         if !supervisor.reports_foreground() {
             return Ok(None);
@@ -231,6 +235,7 @@ impl Core {
         }
         Ok(Some(Scan {
             number: self.terminal_status_mut().number_read(),
+            whole,
             supervisor,
             targets,
         }))
@@ -267,6 +272,7 @@ impl Core {
             return Ok(());
         }
         self.foreground_mut().next_ms = now + INTERVAL_MS;
+        let whole = printed == self.foreground().printed;
         let targets = self.foreground_targets(Some(&printed))?;
         // A mark of a pane that cannot be read (closed, ended, a sign-in terminal) is dropped; the
         // marks of the panes to read stay until their scan starts, so a scan that cannot start
@@ -285,7 +291,7 @@ impl Core {
             .iter()
             .map(|target| target.pane_id.clone())
             .collect();
-        let Some(scan) = self.start_scan(targets)? else {
+        let Some(scan) = self.start_scan(targets, whole)? else {
             // A supervisor that cannot be asked will not be asked: nothing is kept for it.
             self.foreground_mut().printed.clear();
             return Ok(());
@@ -316,14 +322,20 @@ impl Core {
         scanned: Result<Scanned>,
         ids: &[String],
     ) -> Result<()> {
-        let Scanned { number, found } = match self.settle_if_current(used, scanned) {
+        let Scanned {
+            number,
+            whole,
+            found,
+        } = match self.settle_if_current(used, scanned) {
             Ok(Some(scanned)) => scanned,
             other => {
                 self.remark(ids);
                 return other.map(|_| ());
             }
         };
-        self.foreground_mut().scanned_ms = Some(self.now_ms());
+        if whole {
+            self.foreground_mut().scanned_ms = Some(self.now_ms());
+        }
         for Found {
             pane_id,
             instance_id,
@@ -364,7 +376,7 @@ impl Core {
             if targets.is_empty() {
                 Ok(None)
             } else {
-                self.start_scan(targets)
+                self.start_scan(targets, true)
             }
         });
         match made {
