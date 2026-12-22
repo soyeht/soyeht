@@ -109,7 +109,8 @@ elsewhere in the path (a node manager's folder) is not read, nor one in a path t
 no version.
 
 **When it is read.** Never on a period for every terminal. A pane is read on demand (`agent.list` reads every terminal
-unless the last read is younger than a second) and otherwise only when it has printed since its last read (or has just
+unless the last read is younger than a second, and a message an agent sent is typed only after a read of its pane, with
+or without an app connected) and otherwise only when it has printed since its last read (or has just
 been adopted after an engine restart, so a harness already running and idle is labelled), a change of
 the foreground program always printing, those reads coalesced to one per 2 seconds and only while an app subscribed to
 events watches. An idle shell costs nothing. A pane restored after an engine restart keeps the harness it had until it

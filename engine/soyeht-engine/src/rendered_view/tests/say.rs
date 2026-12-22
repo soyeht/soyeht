@@ -4,9 +4,10 @@
 use super::prompt::{ask_about, id_of, kind_of, last_item};
 use super::*;
 use crate::offload::Offload;
-use crate::test_panes::Answering;
+use crate::terminal_foreground::sample;
+use crate::test_panes::{Answering, Featured};
 use soyeht_protocol::ErrorKind;
-use soyeht_ptyd::wire::{Request, Response};
+use soyeht_ptyd::wire::{FEATURE_FOREGROUND, Foreground, Program, Request, Response};
 use std::sync::{Mutex, atomic::AtomicUsize, atomic::Ordering};
 
 const CLAUDE: &str = "registry.claude-acp";
@@ -20,6 +21,8 @@ pub(super) struct Terminal {
     room: Arc<AtomicUsize>,
     left: Arc<AtomicUsize>,
     lost: Arc<std::sync::atomic::AtomicBool>,
+    /// What it says runs in front; nothing when it could not be read.
+    front: Arc<Mutex<Option<Program>>>,
 }
 
 impl Terminal {
@@ -30,16 +33,27 @@ impl Terminal {
             room: Arc::new(AtomicUsize::new(7)),
             left: Arc::new(AtomicUsize::new(usize::MAX)),
             lost: Arc::default(),
+            front: Arc::default(),
         };
         let held = terminal.clone();
-        rig.core.link_supervisor(Box::new(Answering(move |request| {
-            let Request::Input {
-                bytes,
-                operation_key,
-                ..
-            } = request
-            else {
-                return Ok(Response::Ok);
+        let supervisor = Answering(move |request| {
+            let (bytes, operation_key) = match request {
+                Request::Input {
+                    bytes,
+                    operation_key,
+                    ..
+                } => (bytes, operation_key),
+                Request::Foreground { instance_ids } => {
+                    let front = held.front.lock().unwrap().clone();
+                    let answer = |program: Program| Foreground {
+                        instance_id: instance_ids[0].clone(),
+                        programs: vec![program],
+                        truncated: false,
+                    };
+                    let answers = front.map(answer).into_iter().collect();
+                    return Ok(Response::Foregrounds(answers));
+                }
+                _ => return Ok(Response::Ok),
             };
             if held.lost.load(Ordering::SeqCst) {
                 return Err(soyeht_ptyd::Error::InvalidResponse);
@@ -54,8 +68,17 @@ impl Terminal {
                 .extend_from_slice(&bytes[..taken]);
             held.operations.lock().unwrap().push(operation_key);
             Ok(Response::Accepted { bytes: taken })
-        })));
+        });
+        let features = vec![FEATURE_FOREGROUND.into()];
+        rig.core
+            .link_supervisor(Box::new(Featured(Box::new(supervisor), features)));
         terminal
+    }
+
+    /// The terminal runs `program` in front from now on, or cannot be read.
+    pub(super) fn in_front(&self, program: Option<&str>) {
+        let program = program.map(|exe| sample(41, None, exe, &[exe]));
+        *self.front.lock().unwrap() = program;
     }
 
     pub(super) fn typed(&self) -> String {
@@ -126,8 +149,10 @@ pub(super) fn turn_ends(rig: &mut Rig, hook: &str) {
     hook_says(rig, hook, json!({"turnEnded": true}));
 }
 
-/// A prompt is sent at the computer and its turn runs to the end.
+/// The Enter of the person sends what is in the input line, and the turn runs to its end.
 pub(super) fn turn_runs(rig: &mut Rig, hook: &str) {
+    let pane = rig.pane.clone();
+    crate::rendered_view::input_sent(&mut rig.core, &pane, &STANDARD.encode("\r"));
     prompt_sent(rig, hook);
     turn_ends(rig, hook);
 }
@@ -234,7 +259,6 @@ fn only_the_end_of_a_turn_says_the_harness_is_back_at_its_prompt() {
         turn_runs(&mut rig, &hook);
         input(&mut rig, bytes, key);
         refused(&mut rig, key);
-        input(&mut rig, b"\r", &format!("{key}-sent"));
     }
     // What the terminal says by itself, a pointer that only moves and its wheel change nothing.
     turn_runs(&mut rig, &hook);
@@ -250,7 +274,7 @@ fn only_the_end_of_a_turn_says_the_harness_is_back_at_its_prompt() {
     rig.changes();
     hook_says(&mut rig, &hook, json!({}));
     assert_eq!(rig.changes().len(), 1);
-    assert_eq!(terminal.typed().matches("\u{1b}[201~\r").count(), 1);
+    assert_eq!(terminal.typed().matches('\r').count(), 1);
 }
 
 #[test]
@@ -286,17 +310,14 @@ fn a_draft_typed_while_the_harness_works_holds_messages_until_a_prompt_is_sent()
 #[test]
 fn a_prompt_that_was_sent_takes_only_what_was_typed_before_its_enter() {
     let (mut rig, hook, _) = started();
-    let cases: [(&[&[u8]], bool); 9] = [
+    let cases: [(&[&[u8]], bool); 6] = [
         (&[b"hello", b"\r"], true),
         (&[b"hello\r"], true),
-        (&[b"hello", b"\x1b[13u"], true),
-        (&[b"hello\r\x1b[I"], true),
-        // Typed between the Enter and the hook of its prompt, or while that prompt is held back.
+        // Typed between the Enter and the hook of its prompt.
         (&[b"hello\r", b"dr"], false),
-        (&[b"hello\rdr"], false),
         // An Enter after it sends it too.
         (&[b"hello\r", b"dr", b"\r"], true),
-        // A line of the message, and a paste that holds one, are no Enter.
+        // A new line of the prompt, and a paste that ends with one, are no Enter.
         (&[b"\r", b"dr\x1b\r"], false),
         (&[b"\r", b"\x1b[200~dr\r\x1b[201~"], false),
     ];
@@ -304,12 +325,24 @@ fn a_prompt_that_was_sent_takes_only_what_was_typed_before_its_enter() {
         for (at, bytes) in inputs.iter().enumerate() {
             input(&mut rig, bytes, &format!("{case}-{at}"));
         }
-        turn_runs(&mut rig, &hook);
+        prompt_sent(&mut rig, &hook);
+        turn_ends(&mut rig, &hook);
         assert_eq!(idle(&mut rig), taken, "case {case}");
-        input(&mut rig, b"\r", &format!("{case}-end"));
         turn_runs(&mut rig, &hook);
         assert!(idle(&mut rig), "case {case}");
     }
+    // A prompt written while the harness works waits in its queue, and a draft is begun after it:
+    // the queued prompt runs a whole turn, and the draft is still in the line.
+    prompt_sent(&mut rig, &hook);
+    input(&mut rig, b"queued\r", "queued");
+    input(&mut rig, b"next thought", "next");
+    turn_ends(&mut rig, &hook);
+    for _ in 0..2 {
+        assert!(!idle(&mut rig));
+        prompt_sent(&mut rig, &hook);
+        turn_ends(&mut rig, &hook);
+    }
+    assert_eq!(kind_of(say(&mut rig, "hi", "m-1")), ErrorKind::HarnessBusy);
 }
 
 #[test]
@@ -321,7 +354,7 @@ fn only_what_can_leave_text_in_the_input_line_counts_as_a_draft() {
         idle(rig)
     };
     // What the terminal says by itself, and a pointer that only passes.
-    prompt_sent(&mut rig, &hook);
+    turn_runs(&mut rig, &hook);
     for (bytes, key) in [
         (&b"\x1b[I"[..], "focus"),
         (b"\x1b[12;40R", "cursor"),
@@ -577,7 +610,6 @@ fn a_part_of_a_message_leaves_the_prompt_unknown_and_nothing_typed_leaves_it_as_
     // The part typed is in the input line until a prompt is sent.
     turn_ends(&mut rig, &hook);
     assert!(!idle(&mut rig));
-    input(&mut rig, b"\r", "enter");
     turn_runs(&mut rig, &hook);
     say(&mut rig, "hi", "m-4").unwrap();
 }

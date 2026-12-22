@@ -30,6 +30,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::Value;
 use soyeht_protocol::{
     PaneInputParams, PaneViewAnswerParams, PaneViewAskEvent, PaneViewAskParams, PaneViewAskResult,
+    client_policy::RENDERED_INPUT_SUBMIT,
 };
 use soyeht_transcript::{Draft, Harness, PermissionChoice};
 
@@ -198,7 +199,7 @@ pub(crate) fn input_sent(core: &mut Core, pane_id: &str, bytes: &str) {
     // The first input after a dialog is told goes to the dialog, not to the input line.
     let left = if is_held(core, pane_id) {
         say::Left::Nothing
-    } else if raw.as_ref().is_ok_and(|raw| ends_with_enter(raw)) {
+    } else if raw.as_ref().is_ok_and(|raw| submits(raw)) {
         say::Left::Sent
     } else {
         say::Left::Text
@@ -213,22 +214,11 @@ pub(crate) fn input_sent(core: &mut Core, pane_id: &str, bytes: &str) {
     }
 }
 
-/// Whether an Enter is the last key of `raw`: a carriage return, or its form for a program that
-/// asked for every key as a sequence. With Alt it starts a line of the message instead.
-fn ends_with_enter(raw: &[u8]) -> bool {
-    const AS_SEQUENCE: &[u8] = b"\x1b[13u";
-    let plain = raw
-        .iter()
-        .rposition(|byte| *byte == b'\r')
-        .filter(|at| !raw[..*at].ends_with(b"\x1b"))
-        .map(|at| at + 1);
-    let sequence = raw
-        .windows(AS_SEQUENCE.len())
-        .rposition(|key| key == AS_SEQUENCE)
-        .map(|at| at + AS_SEQUENCE.len());
-    plain
-        .max(sequence)
-        .is_some_and(|end| end == raw.len() || made_of(&raw[end..], passive_length))
+/// Whether `raw` ends with the Enter that submits a prompt. With Alt it starts a line of the
+/// prompt instead.
+fn submits(raw: &[u8]) -> bool {
+    raw.strip_suffix(RENDERED_INPUT_SUBMIT.as_bytes())
+        .is_some_and(|before| !before.ends_with(b"\x1b"))
 }
 
 /// The length of what `raw` starts with that no key made: a report, or a pointer that passes.

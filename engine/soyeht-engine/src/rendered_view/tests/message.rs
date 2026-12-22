@@ -4,42 +4,53 @@
 use super::prompt::{ask_about, kind_of};
 use super::say::*;
 use super::*;
+use crate::ports::StorePort;
 use crate::rendered_view::say::{Witness, look, type_message};
-use soyeht_protocol::{ErrorKind, TerminalHarness};
-
-const CLAUDE: &str = "registry.claude-acp";
+use soyeht_protocol::ErrorKind;
 
 fn stored(rig: &mut Rig) -> &mut crate::model::StoredPane {
     &mut rig.core.panes.get_mut(&rig.pane).unwrap().stored
 }
 
-/// The last look at the terminal found `harness` in its foreground, or none.
-fn in_front(rig: &mut Rig, harness: Option<&str>) {
-    stored(rig).pane.terminal_harness = harness.map(|id| TerminalHarness {
-        id: id.into(),
-        name: "Harness".into(),
-        version: None,
-    });
-}
-
 /// The pane whose harness waits at its prompt, in front in its terminal.
 fn waiting() -> (Rig, String, Terminal) {
     let (mut rig, hook, terminal) = started();
-    in_front(&mut rig, Some(CLAUDE));
+    saved(&mut rig);
+    terminal.in_front(Some("claude"));
     (rig, hook, terminal)
 }
 
-fn start(rig: &mut Rig, text: &str, key: &str, witness: Witness) -> Result<Outcome> {
-    let pane = rig.pane.clone();
-    type_message(&mut rig.core, &pane, text, key, witness)
+/// Puts the pane in the store, where what a read of its terminal finds is kept with it.
+fn saved(rig: &mut Rig) {
+    let stored = stored(rig).clone();
+    let workspace = soyeht_protocol::Workspace {
+        workspace_id: stored.pane.workspace_id.clone(),
+        name: "Messages".into(),
+        path: "/".into(),
+        layout: json!({}),
+    };
+    StorePort::mutate(&mut rig.core.store, "test", "pane", "seed", |change| {
+        change.insert_workspace(&workspace)?;
+        crate::panes::persist_new_pane(change, &stored, None)?;
+        Ok((json!({}), Vec::new()))
+    })
+    .unwrap();
 }
 
-/// The launch gave the harness of the pane no hook, so it never says what its screen shows.
-fn without_hooks(rig: &mut Rig) {
+/// Types `text` as far as the first write: its terminal is read before.
+fn start(rig: &mut Rig, text: &str, key: &str, witness: Witness) -> Result<Outcome> {
+    let pane = rig.pane.clone();
+    match type_message(&mut rig.core, &pane, text, key, witness)? {
+        Outcome::Offload(read) => read.into_parts().1()(&mut rig.core),
+        outcome => Ok(outcome),
+    }
+}
+
+/// The launch gave the harness of the pane no hook of its questions.
+fn without_question_hooks(rig: &mut Rig) {
     let pane = rig.pane.clone();
     let session = rig.core.terminal_harnesses.get_mut(&pane).unwrap();
     session.question_hooks = false;
-    rig.core.rendered_views_mut().screens.clear();
 }
 
 /// A look at the screen, now, that found the empty prompt.
@@ -86,33 +97,34 @@ fn a_message_of_an_agent_is_typed_whole_and_once_for_its_key() {
         kind_of(message(&mut rig, "next", "k-2")),
         ErrorKind::HarnessBusy
     );
-    turn_runs(&mut rig, &hook);
+    prompt_sent(&mut rig, &hook);
+    turn_ends(&mut rig, &hook);
     message(&mut rig, "next", "k-2").unwrap();
     assert_eq!(terminal.typed(), typed + &entered("next"));
 }
 
 #[test]
 fn each_condition_that_does_not_hold_refuses_the_message_and_types_nothing() {
-    type Broken = fn(&mut Rig, &str);
+    type Broken = fn(&mut Rig, &str, &Terminal);
     let cases: [(&str, Broken, ErrorKind); 10] = [
         (
             "nothing tells the engine its questions",
-            |rig, _| without_hooks(rig),
+            |rig, _, _| without_question_hooks(rig),
             ErrorKind::TerminalOnly,
         ),
         (
             "a question is held",
-            |rig, hook| drop(ask_about(rig, hook, "Bash")),
+            |rig, hook, _| drop(ask_about(rig, hook, "Bash")),
             ErrorKind::StaleReference,
         ),
         (
             "a prompt was sent",
-            |rig, hook| prompt_sent(rig, hook),
+            |rig, hook, _| prompt_sent(rig, hook),
             ErrorKind::HarnessBusy,
         ),
         (
             "a draft was typed before the turn ended",
-            |rig, hook| {
+            |rig, hook, _| {
                 let pane = rig.pane.clone();
                 crate::rendered_view::input_sent(&mut rig.core, &pane, &STANDARD.encode("dr"));
                 turn_ends(rig, hook);
@@ -120,39 +132,46 @@ fn each_condition_that_does_not_hold_refuses_the_message_and_types_nothing() {
             ErrorKind::HarnessBusy,
         ),
         (
-            "nobody looked at the terminal",
-            |rig, _| in_front(rig, None),
+            "the terminal cannot be read, whatever an earlier read found",
+            |rig, _, terminal| {
+                message(rig, "", "k-0").unwrap_err();
+                assert!(stored(rig).pane.terminal_harness.is_some());
+                terminal.in_front(None);
+            },
             ErrorKind::HarnessBusy,
         ),
         (
-            "another harness is in front",
-            |rig, _| in_front(rig, Some("registry.codex-acp")),
+            "an editor took its place since the last read",
+            |rig, _, terminal| {
+                message(rig, "", "k-0").unwrap_err();
+                terminal.in_front(Some("vim"));
+            },
             ErrorKind::HarnessBusy,
         ),
         (
             "nothing was told of the screen",
-            |rig, _| rig.core.rendered_views_mut().screens.clear(),
+            |rig, _, _| rig.core.rendered_views_mut().screens.clear(),
             ErrorKind::TerminalOnly,
         ),
         (
             "Soyeht did not start the harness",
-            |rig, _| rig.core.terminal_harnesses.clear(),
+            |rig, _, _| rig.core.terminal_harnesses.clear(),
             ErrorKind::TerminalOnly,
         ),
         (
             "the process ended",
-            |rig, _| stored(rig).pane.state = soyeht_protocol::PaneState::Dead,
+            |rig, _, _| stored(rig).pane.state = soyeht_protocol::PaneState::Dead,
             ErrorKind::StaleReference,
         ),
         (
             "the pane closed",
-            |rig, _| stored(rig).closed = true,
+            |rig, _, _| stored(rig).closed = true,
             ErrorKind::InvalidParams,
         ),
     ];
     for (name, broken, refused) in cases {
         let (mut rig, hook, terminal) = waiting();
-        broken(&mut rig, &hook);
+        broken(&mut rig, &hook, &terminal);
         assert_eq!(kind_of(message(&mut rig, "1", "k-1")), refused, "{name}");
         assert_eq!(terminal.typed(), "", "{name}");
     }
@@ -167,75 +186,64 @@ fn each_condition_that_does_not_hold_refuses_the_message_and_types_nothing() {
 }
 
 #[test]
-fn what_a_look_at_the_screen_says_decides_for_a_harness_with_hooks_and_for_one_without() {
-    for hooks in [true, false] {
-        let (mut rig, _, terminal) = waiting();
-        if !hooks {
-            without_hooks(&mut rig);
+fn a_look_at_the_screen_decides_whether_or_not_the_hooks_tell_the_questions() {
+    for questions in [true, false] {
+        let (mut rig, hook, terminal) = waiting();
+        if !questions {
+            without_question_hooks(&mut rig);
         }
         let not_shown = message_with(&mut rig, "1", "k-1", Witness::NotShown);
-        assert_eq!(kind_of(not_shown), ErrorKind::HarnessBusy, "{hooks}");
+        assert_eq!(kind_of(not_shown), ErrorKind::HarnessBusy, "{questions}");
         // Typed since the look: the prompt it saw may hold a draft now.
         let late = empty_prompt(&rig);
         input(&mut rig, b"dr", "draft");
         let refused = message_with(&mut rig, "1", "k-2", late);
-        assert_eq!(kind_of(refused), ErrorKind::HarnessBusy, "{hooks}");
-        assert_eq!(terminal.typed(), "dr", "{hooks}");
+        assert_eq!(kind_of(refused), ErrorKind::HarnessBusy, "{questions}");
+        assert_eq!(terminal.typed(), "dr", "{questions}");
         // The person deleted it, which no hook says and the screen shows.
         let seen = empty_prompt(&rig);
         message_with(&mut rig, "one", "k-3", seen).unwrap();
         assert_eq!(terminal.typed(), "dr".to_owned() + &entered("one"));
-        // One look is good for one message, and a key between its two writes holds the Enter back.
+
+        // It stands in for what the hooks say, never for a question they tell or the program.
+        ask_about(&mut rig, &hook, "Bash");
         let seen = empty_prompt(&rig);
-        let Outcome::Offload(offload) = start(&mut rig, "two", "k-4", seen).unwrap() else {
-            panic!("the message was answered without being typed");
-        };
-        let apply = work(offload);
-        let pane = rig.pane.clone();
-        crate::rendered_view::input_sent(&mut rig.core, &pane, &STANDARD.encode("x"));
-        assert_eq!(answered(apply(&mut rig))["refused"], "harness_busy");
-        assert_eq!(
-            kind_of(message(&mut rig, "three", "k-5")),
-            if hooks {
-                ErrorKind::HarnessBusy
-            } else {
-                ErrorKind::TerminalOnly
-            }
-        );
+        let held = message_with(&mut rig, "1", "k-4", seen);
+        assert_eq!(kind_of(held), ErrorKind::StaleReference);
+        turn_runs(&mut rig, &hook);
+        terminal.in_front(Some("vim"));
+        let seen = empty_prompt(&rig);
+        let behind = message_with(&mut rig, "1", "k-5", seen);
+        assert_eq!(kind_of(behind), ErrorKind::HarnessBusy);
+        assert_eq!(terminal.typed(), "dr".to_owned() + &entered("one"));
     }
-    // The empty prompt takes the place of what hooks say, and of nothing else.
-    let (mut rig, hook, terminal) = waiting();
-    ask_about(&mut rig, &hook, "Bash");
-    let seen = empty_prompt(&rig);
-    let held = message_with(&mut rig, "1", "k-1", seen);
-    assert_eq!(kind_of(held), ErrorKind::StaleReference);
-    turn_ends(&mut rig, &hook);
-    in_front(&mut rig, None);
-    let seen = empty_prompt(&rig);
-    let behind = message_with(&mut rig, "1", "k-2", seen);
-    assert_eq!(kind_of(behind), ErrorKind::HarnessBusy);
-    assert_eq!(terminal.typed(), "");
 }
 
 #[test]
 fn a_process_the_engine_finds_running_holds_messages_until_a_prompt_or_its_screen_clears_it() {
+    let (mut rig, hook, terminal) = waiting();
     // What the engine knows of a screen is in memory, so a restart leaves the pane without it.
-    let restarted = || {
-        let (mut rig, hook, terminal) = waiting();
-        rig.core.rendered_views_mut().screens.clear();
-        (rig, hook, terminal)
-    };
-    let (mut rig, hook, _) = restarted();
+    rig.core.rendered_views_mut().screens.clear();
+    // Before a hook speaks, one look is not enough: it could be any program that draws a prompt.
+    input(&mut rig, b"\x1b[B", "key");
+    let seen = empty_prompt(&rig);
+    let unheard = message_with(&mut rig, "hi", "k-1", seen);
+    assert_eq!(kind_of(unheard), ErrorKind::TerminalOnly);
+    // A prompt that was sent with no Enter seen since the restart may have left a draft.
+    rig.core.rendered_views_mut().screens.clear();
+    prompt_sent(&mut rig, &hook);
     turn_ends(&mut rig, &hook);
     let refused = message(&mut rig, "hi", "k-1");
     assert_eq!(kind_of(refused), ErrorKind::HarnessBusy);
-    turn_runs(&mut rig, &hook);
-    message(&mut rig, "hi", "k-1").unwrap();
-
-    let (mut rig, _, terminal) = restarted();
+    let left = terminal.typed();
     let seen = empty_prompt(&rig);
     message_with(&mut rig, "hi", "k-1", seen).unwrap();
-    assert_eq!(terminal.typed(), entered("hi"));
+    assert_eq!(terminal.typed(), left + &entered("hi"));
+
+    let (mut rig, hook, _) = waiting();
+    rig.core.rendered_views_mut().screens.clear();
+    turn_runs(&mut rig, &hook);
+    message(&mut rig, "hi", "k-1").unwrap();
 }
 
 #[test]
@@ -247,7 +255,10 @@ fn what_happens_before_the_enter_of_an_agents_message_holds_it_back() {
             "stale_reference",
         ),
         (|rig, hook| turn_runs(rig, hook), "harness_busy"),
-        (|rig, _| in_front(rig, None), "harness_busy"),
+        (
+            |rig, _| stored(rig).pane.terminal_harness = None,
+            "harness_busy",
+        ),
         (
             |rig, _| {
                 let key = json!({"paneId": rig.pane, "bytes": STANDARD.encode("x"),
@@ -280,7 +291,6 @@ fn what_happens_before_the_enter_of_an_agents_message_holds_it_back() {
 #[cfg(unix)]
 mod terminal {
     use super::*;
-    use crate::ports::StorePort;
     use soyeht_protocol::profile::PTYD_SOCKET;
     use soyeht_ptyd::{
         client::Client,
@@ -326,35 +336,8 @@ mod terminal {
         let stored = stored(rig);
         stored.instance_id = Some(instance.instance_id.clone());
         stored.supervisor_id = Some(instance.supervisor_id);
-        // What the last scan found is saved with the pane, so the store has to hold it.
-        let stored = stored.clone();
-        let workspace = soyeht_protocol::Workspace {
-            workspace_id: stored.pane.workspace_id.clone(),
-            name: "Messages".into(),
-            path: folder.display().to_string(),
-            layout: json!({}),
-        };
-        StorePort::mutate(&mut rig.core.store, "test", "pane", "seed", |change| {
-            change.insert_workspace(&workspace)?;
-            crate::panes::persist_new_pane(change, &stored, None)?;
-            Ok((json!({}), Vec::new()))
-        })
-        .unwrap();
+        saved(rig);
         (instance.instance_id, typed)
-    }
-
-    /// The engine looks at the foreground program until it finds the harness.
-    fn look(rig: &mut Rig) {
-        let pane = rig.pane.clone();
-        wait_for("the harness was not seen in front", || {
-            rig.core.foreground_mut().note_output(&pane);
-            rig.advance(60_000);
-            rig.core.advance_foreground().unwrap();
-            let seen = &rig.core.panes[&pane].stored.pane.terminal_harness;
-            seen.as_ref()
-                .is_some_and(|seen| seen.id == CLAUDE)
-                .then_some(())
-        });
     }
 
     #[test]
@@ -364,11 +347,6 @@ mod terminal {
         let (instance, file) = run(&mut rig, &folder);
         let hook = rig.pane_connection();
         starts(&mut rig, &hook, Some("startup"));
-        assert_eq!(
-            kind_of(message(&mut rig, "early", "k-0")),
-            ErrorKind::HarnessBusy
-        );
-        look(&mut rig);
 
         let got = |expected: &str| {
             wait_for("the terminal did not get the bytes", || {

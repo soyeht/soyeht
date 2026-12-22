@@ -88,10 +88,9 @@ folder, allow a tool. The engine does not see the screen, so it fails toward typ
 the end of the turn, and the Enter of a message would send both as one. So any input counts as a
 draft until the harness's own hook says a prompt was sent (or the session starts again at its prompt);
 an engine that just started does not know, so it waits for that hook too. No key is read to tell a
-draft from anything else, except the Enter: the hook of a prompt comes after its Enter, so what was
-typed in between stays a draft. The same checks, with the foreground program of the terminal in place
-of the cursor of a view, let the engine type the message of an agent. A harness that was given no
-hook for its questions gets one only when its screen was seen to show its empty prompt.
+draft from anything else, but the hook takes back only what an Enter sent: when the newest input did
+not end with one, something was typed after it and stays a draft. The same facts let the engine type
+the message of an agent, whose terminal is read first in place of the cursor of a view.
 
 A busy harness is refused with `harness_busy`, which the client can retry, so a message written on
 the phone while the agent works is sent when its turn ends. It costs refusals that are not needed:

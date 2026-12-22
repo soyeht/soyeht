@@ -7,7 +7,8 @@
 //! reads to list the pane.
 //!
 //! **When a pane is read.** Never on a period, for every live terminal. A pane is read on demand
-//! (`agent.list` reads them all unless the last read is younger than [`FRESH_MS`]) and, while an
+//! (`agent.list` reads them all unless the last read is younger than [`FRESH_MS`], and a message
+//! about to be typed reads its own pane) and, while an
 //! app watches, when the pane has printed since its last read, which a change of the foreground
 //! program always does; those reads are coalesced on a slow tick ([`INTERVAL_MS`]). An idle shell
 //! costs nothing.
@@ -18,6 +19,8 @@
 //! it answers with what is known.
 
 mod harnesses;
+#[cfg(test)]
+pub(crate) use harnesses::sample;
 
 use crate::{
     core::Core,
@@ -37,9 +40,10 @@ const INTERVAL_MS: i64 = 2_000;
 const FRESH_MS: i64 = 1_000;
 /// How long a request waits for a scan: the supervisor's answer.
 const SCAN_TIMEOUT: Duration = Duration::from_secs(20);
+const SCAN_TIMED_OUT: &str = "Terminal scan timed out";
 /// The background job of the coalesced scan.
 const SCAN_JOB: &str = "terminal.foreground";
-/// The log event of a scan that failed on a request for `agent.list`.
+/// The log event of a scan that failed on demand.
 const SCAN_FAILED: &str = "engine.foreground_scan_failed";
 
 /// What the tick remembers of the scans.
@@ -267,23 +271,36 @@ impl Core {
         }
     }
 
-    /// Puts a scan's findings into the panes, for each that is still the process it read. A scan
-    /// that failed, or that ran on a link that was replaced meanwhile, read nothing: the panes it
-    /// was for (`ids`) are marked again so the next scan reads them.
+    /// Applies a scan the panes' freshness is counted from: see [`Self::apply_foreground`].
     fn finish_foreground(
         &mut self,
         used: &Supervisor,
         scanned: Result<Vec<Found>>,
         ids: &[String],
     ) -> Result<()> {
+        if self.apply_foreground(used, scanned, ids)?.is_some() {
+            self.foreground_mut().scanned_ms = Some(self.now_ms());
+        }
+        Ok(())
+    }
+
+    /// Puts a scan's findings into the panes, for each that is still the process it read, and says
+    /// which those are. A scan that failed, or that ran on a link that was replaced meanwhile,
+    /// read nothing: the panes it was for (`ids`) are marked again so the next scan reads them.
+    fn apply_foreground(
+        &mut self,
+        used: &Supervisor,
+        scanned: Result<Vec<Found>>,
+        ids: &[String],
+    ) -> Result<Option<Vec<String>>> {
         let found = match self.settle_if_current(used, scanned) {
             Ok(Some(found)) => found,
             other => {
                 self.remark(ids);
-                return other.map(|_| ());
+                return other.map(|_| None);
             }
         };
-        self.foreground_mut().scanned_ms = Some(self.now_ms());
+        let mut read = Vec::new();
         for Found {
             pane_id,
             instance_id,
@@ -296,9 +313,10 @@ impl Core {
             });
             if current {
                 self.set_terminal_harness(&pane_id, harness)?;
+                read.push(pane_id);
             }
         }
-        Ok(())
+        Ok(Some(read))
     }
 
     /// Records the harness of a pane, and tells the apps when it changed.
@@ -311,11 +329,11 @@ impl Core {
         self.save_pane(id, saved, "terminal-harness", Vec::new())
     }
 
-    /// A scan of every terminal pane, or `None` when there is nothing to ask or the question
-    /// cannot be put (no supervisor, an old one): the caller answers with what it knows. A failure
-    /// is logged, once per change of kind.
-    fn scan_of_every_terminal(&mut self) -> Option<Scan> {
-        let made = self.foreground_targets(None).and_then(|targets| {
+    /// A scan of every terminal pane (only those in `only`, when given), or `None` when there is
+    /// nothing to ask or the question cannot be put (no supervisor, an old one): the caller answers
+    /// with what it knows. A failure is logged, once per change of kind.
+    fn scan_of_terminals(&mut self, only: Option<&BTreeSet<String>>) -> Option<Scan> {
+        let made = self.foreground_targets(only).and_then(|targets| {
             if targets.is_empty() {
                 Ok(None)
             } else {
@@ -331,6 +349,32 @@ impl Core {
         }
     }
 
+    /// Reads now, off the lock, what the terminal of `pane_id` runs, and answers with `then`, under
+    /// the lock. It is told whether the terminal was read: when not (no supervisor, an old one, a
+    /// scan that failed), what the pane says is from an earlier read, however old.
+    pub(crate) fn read_foreground(
+        &mut self,
+        pane_id: &str,
+        then: impl FnOnce(&mut Self, bool) -> Result<Outcome> + Send + 'static,
+    ) -> Result<Outcome> {
+        let ids = [pane_id.to_owned()];
+        let Some(scan) = self.scan_of_terminals(Some(&BTreeSet::from(ids.clone()))) else {
+            return then(self, false);
+        };
+        let used = scan.supervisor.clone();
+        Ok(Outcome::Offload(Offload::new(
+            SCAN_TIMED_OUT,
+            SCAN_TIMEOUT,
+            move || scan.run(),
+            move |core, scanned| {
+                let applied = core.apply_foreground(&used, scanned, &ids);
+                let read = matches!(&applied, Ok(Some(read)) if read.contains(&ids[0]));
+                core.settle_supervisor_call(SCAN_FAILED, applied.map(|_| ()));
+                then(core, read)
+            },
+        )))
+    }
+
     /// `agent.list`: the agent panes and the terminal panes that run a known harness (see
     /// `peer_listing`). The terminals are as fresh as [`FRESH_MS`], by a scan the reply waits for.
     /// A terminal never makes the list fail: with no supervisor, an old one or a scan that fails,
@@ -343,7 +387,7 @@ impl Core {
         let scan = if fresh {
             None
         } else {
-            self.scan_of_every_terminal()
+            self.scan_of_terminals(None)
         };
         let Some(scan) = scan else {
             return Ok(Outcome::Reply(self.peer_listing(&sender)));
@@ -356,7 +400,7 @@ impl Core {
             .collect();
         Ok(Outcome::Offload(
             Offload::new(
-                "Terminal scan timed out",
+                SCAN_TIMED_OUT,
                 SCAN_TIMEOUT,
                 move || scan.run(),
                 move |core, scanned| {

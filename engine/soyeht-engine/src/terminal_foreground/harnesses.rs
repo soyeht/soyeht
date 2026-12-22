@@ -338,7 +338,7 @@ fn is_version(part: &str) -> bool {
 
 /// A program as the tests of this module and of its users spell one.
 #[cfg(test)]
-pub(super) fn sample(pid: u32, parent: Option<u32>, exe: &str, args: &[&str]) -> Program {
+pub(crate) fn sample(pid: u32, parent: Option<u32>, exe: &str, args: &[&str]) -> Program {
     Program {
         pid,
         parent_pid: parent,

@@ -213,7 +213,7 @@ hold.
 | `pane.view.bind` with a `source` the harness table lists (`prompt.ready_starts`: Claude Code's `startup` and `clear`) | true | true | false |
 | `pane.view.bind` with another `source` or none, or another session found in the harness's log | unchanged | false | unchanged |
 | the hook of a turn's end (`settled` with `turnEnded`) | true | true | unchanged |
-| the hook of a prompt sent (`settled` with `promptSent`) | true | false | false, or unchanged when something was typed after the last Enter |
+| the hook of a prompt sent (`settled` with `promptSent`) | true | false | false when the newest input ended with the submit bytes (`renderedInput`), else unchanged |
 | any other hook of the dialog (`asked`, `settled` for a tool that ran) | true | false | unchanged |
 | the first input after a question is told, `pane.view.answer` included: the dialog takes it | unchanged | false | unchanged |
 | any other input to the pane from a person, a device or an agent | unchanged | false | true |
@@ -223,9 +223,10 @@ pointer that moves over the pane with no button held, or its wheel. A message th
 input too: until the harness says its prompt was sent, its text counts as a draft, and so does the
 text of one whose Enter was withheld. The engine reads no key to tell a draft from a menu or from a
 draft deleted again: any of them holds messages back until a prompt is sent or the session is
-cleared. The one key it knows is the Enter, because the hook of a prompt comes after it: what was
-typed in between, or while the harness kept that prompt in its queue, is still in the line. A change
-of `idle` is announced by `pane.view.changed`.
+cleared. The one thing it reads is whether the newest input ended with the Enter: the hook of a
+prompt comes after it, so what was typed in between, or while the harness kept that prompt in its
+queue, is still in the line. After a restart of the engine no input is known, so an Enter has to be
+seen before the hook that follows it counts. A change of `idle` is announced by `pane.view.changed`.
 
 | Refused with | When | What a client does |
 | --- | --- | --- |
@@ -275,25 +276,10 @@ of `idle` is announced by `pane.view.changed`.
 
 ### A message of an agent
 
-The engine can type an agent's message into the same prompt. Nobody looked at a view of the pane, so
-there is no cursor to check; in its place, the last look at the terminal must have found that
-harness as its foreground program (`Pane.terminalHarness`), and it is `harness_busy` otherwise. The
-rest holds as above: a process Soyeht started, a prompt that takes a paste, no question held, the two
-writes and the second check, one typing per key. An agent's message is never typed while a question is
-held, so it answers none, and no client can ask for it: `pane.view.say` and `pane.view.answer` stay
-the person's.
-
-What says that the harness waits is its hooks, or a look at its screen when the engine knows how that
-harness draws its empty prompt:
-
-| The look at the screen | A harness that reports its questions | A harness that does not |
-| --- | --- | --- |
-| no shape is known for this harness and release | typed when `started` and `idle`, as for a person's message | never typed (`terminal_only`) |
-| the empty prompt is shown | typed; it says `started` and `idle`, whatever the hooks said before | typed |
-| something else is shown, or it could not be read | not typed (`harness_busy`) | not typed (`harness_busy`) |
-
-An empty prompt counts only while nothing was told or typed since the look began. No shape is known
-yet, so today only the first row happens.
+The engine can type an agent's message into the same prompt, with the same two writes, facts and
+draft rule as above. When it may is defined in one place, the contract of messages to a terminal
+harness (its gate, its two writes and its `drafted`), and not here. No client can ask for it:
+`pane.view.say` and `pane.view.answer` stay the person's.
 
 ## 6. The size of the terminal
 
