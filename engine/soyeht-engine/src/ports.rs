@@ -183,7 +183,7 @@ pub trait StorePort {
         id: &str,
         now: i64,
     ) -> StoreResult<Option<T>>;
-    fn active_pair_window_expiry(&self, code: &str, now: i64) -> StoreResult<Option<i64>>;
+    fn active_pair_windows(&self, now: i64) -> StoreResult<Vec<(String, i64)>>;
     fn pair_window_active(&self, code: &str, now: i64) -> StoreResult<bool>;
     fn device<T: DeserializeOwned>(&self, id: &str) -> StoreResult<Option<T>>;
     fn agent_runtime(&self, pane: &str) -> StoreResult<Option<State>>;
@@ -332,8 +332,8 @@ impl StorePort for Store {
         Store::active_pair_request(self, id, now)
     }
 
-    fn active_pair_window_expiry(&self, code: &str, now: i64) -> StoreResult<Option<i64>> {
-        Store::active_pair_window_expiry(self, code, now)
+    fn active_pair_windows(&self, now: i64) -> StoreResult<Vec<(String, i64)>> {
+        Store::active_pair_windows(self, now)
     }
 
     fn pair_window_active(&self, code: &str, now: i64) -> StoreResult<bool> {
@@ -640,12 +640,9 @@ pub(crate) mod testing {
                 .transpose()
         }
 
-        fn active_pair_window_expiry(&self, code: &str, now: i64) -> StoreResult<Option<i64>> {
-            Ok(self
-                .pair_windows
-                .get(code)
-                .copied()
-                .filter(|expires| *expires > now))
+        fn active_pair_windows(&self, now: i64) -> StoreResult<Vec<(String, i64)>> {
+            let open = self.pair_windows.iter().filter(|(_, at)| **at > now);
+            Ok(open.map(|(code, at)| (code.clone(), *at)).collect())
         }
 
         fn pair_window_active(&self, code: &str, now: i64) -> StoreResult<bool> {
