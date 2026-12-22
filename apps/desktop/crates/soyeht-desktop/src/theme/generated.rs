@@ -440,6 +440,7 @@ pub mod pane_layout {
     pub const NEW_PANE_COMPACT_FOOTER_HEIGHT: f32 = 64.0;
 }
 pub mod layout {
+    pub const RACE_SHEET_MIN_WIDTH: f32 = 360.0;
     pub const RAIL_WIDTH: f32 = 56.0;
     pub const RAIL_BUTTON_SIZE: f32 = 36.0;
     pub const RAIL_DIVIDER_WIDTH: f32 = 24.0;
@@ -642,6 +643,8 @@ pub mod desktop {
     pub const EMPTY_STATE_GLYPH: f32 = 42.0;
     pub const INLINE_GLYPH: f32 = 12.0;
     pub const CHECK_GLYPH: f32 = 8.0;
+    pub const CHECK_BOX_GLYPH: f32 = 14.0;
+    pub const CHECK_BOX_RADIUS: f32 = 4.0;
     pub const DISCLOSURE_GLYPH: f32 = 10.0;
     pub const STATUS_DOT: f32 = 7.0;
     pub const CHIP_MAX_WIDTH: f32 = 180.0;
