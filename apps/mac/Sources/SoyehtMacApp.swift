@@ -19,6 +19,7 @@ struct SoyehtMacApp: App {
   @State private var updateChecker = UpdateChecker()
   @State private var diagnosticsCopy = DiagnosticsCopy()
   @State private var crashNotice = CrashNotice()
+  @State private var paneMenu = PaneMenuAvailability()
   private let webHost: MacWebHost
 
   init() {
@@ -115,7 +116,7 @@ struct SoyehtMacApp: App {
         workspaceViewCommand("Presentations", destination: .presentations, key: "8")
         workspaceViewCommand("Screenplays", destination: .screenplays, key: "9")
       }
-      PaneCommands()
+      PaneCommands(enabled: paneMenu.isEnabled)
       CommandGroup(replacing: .appSettings) {
         Button("Preferences…") {
           NotificationCenter.default.post(name: .showSoyehtPreferences, object: nil)
@@ -141,6 +142,7 @@ struct SoyehtMacApp: App {
       .environment(updateChecker)
       .environment(diagnosticsCopy)
       .environment(crashNotice)
+      .environment(paneMenu)
       .preferredColorScheme(themeStore.activeTheme.palette.isDark ? .dark : .light)
       .task { client.start() }
       .task { updateChecker.start() }

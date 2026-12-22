@@ -182,6 +182,9 @@ import SoyehtClient
   }
 
   override func mouseDown(with event: NSEvent) {
+    // A click in the text selects its pane, as in a terminal: the text view keeps the click,
+    // so the pane card does not see it, and Close Pane would act on the pane selected before.
+    if let editor = inputDelegate?.parent { editor.client.select(editor.view.file.paneId) }
     if event.modifierFlags.contains(.command) {
       inputDelegate?.goToDefinition(at: characterOffset(for: event))
       return

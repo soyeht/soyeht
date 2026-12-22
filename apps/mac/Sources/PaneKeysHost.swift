@@ -12,14 +12,23 @@ struct PaneKeysHost: ViewModifier {
   let viewport: CGSize
   let agentsPlace: Bool
   let sheetShown: Bool
+  @Environment(PaneMenuAvailability.self) private var menu
+
+  private var acts: Bool {
+    PaneMenuAvailability.acts(agentsPlace: agentsPlace, sheetShown: sheetShown)
+  }
 
   func body(content: Content) -> some View {
     content
       .onChange(of: client.selectedPaneId) { _, paneId in zoom.focusChanged(to: paneId) }
       .onChange(of: agentsPlace) { _, _ in zoom.leave() }
       .onChange(of: workspaceId) { _, _ in zoom.leave() }
+      .onChange(of: acts, initial: true) { _, _ in
+        menu.windowShows(agentsPlace: agentsPlace, sheetShown: sheetShown)
+      }
+      .onDisappear { menu.windowClosed() }
       .onReceive(NotificationCenter.default.publisher(for: .zoomSoyehtPane)) { _ in
-        guard agentsPlace, !sheetShown else { return }
+        guard acts else { return }
         zoom.toggle(focused: client.selectedPaneId)
       }
       .onReceive(NotificationCenter.default.publisher(for: .moveSoyehtPaneFocus)) { note in

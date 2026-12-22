@@ -204,7 +204,6 @@ struct WorkspaceWindow: View {
     .padding(.bottom, CGFloat(policy.paneVerticalInset))
     .padding(.horizontal, CGFloat(horizontalInset))
     .frame(width: windowSize.width, height: windowSize.height)
-    .focusedSceneValue(\.paneKeysActive, navigation.destination == .agents && !sheetShown)
     .modifier(
       PaneKeysHost(
         zoom: $zoom, client: client, workspaceId: selectedTaskWorkspaceId, viewport: contentSize,
@@ -356,10 +355,10 @@ struct WorkspaceWindow: View {
     client.beginPairing()
     showPairing = true
   }
-  /// A sheet, an alert or a question is over the window: the pane keys wait for it.
+  /// A sheet, an alert, a question or the slide show is over the window: the pane keys wait.
   private var sheetShown: Bool {
     showPairing || showPreferences || paneToClose != nil || workspaceToClose != nil
-      || deviceToRevoke != nil
+      || deviceToRevoke != nil || slideShow.isPresenting
   }
 
   private func presentNewPane() {
