@@ -330,11 +330,21 @@ name or a place that lacks "next".
 `soyeht uninstall [--delete-data --yes] [--remove-app] --detach --after PID`, `PID` being its own,
 and quits. `--detach` first refuses what the run would refuse (the deletion check, the app check), so
 the window can still say so; then it starts the same command without `--detach` as a program of its
-own (`soyeht_platform::process::detached`, with a log in the temporary folder) and returns. That
-program waits for `PID` to end, at most 60 seconds, so nothing writes the data back while it is
-deleted, and then runs the steps above. It has no terminal, so it asks nothing and shows a failure in
-a message of the system: a window that stayed open (nothing changed), an uninstall that did not
-finish, data that stayed behind (`leftBehind`), or app files that could not be removed.
+own (`soyeht_platform::process::detached`, started in the temporary folder, away from what it
+deletes) and returns. That program waits for `PID` to end, at most 60 seconds, so nothing writes the
+data back while it is deleted, and then runs the steps above. It has no terminal, so it asks nothing
+and shows what did not work in a message of the system: a window that stayed open (nothing changed),
+an uninstall that did not finish, data that stayed behind (`leftBehind`), what was left alone
+(`skipped`), or app files that could not be removed. The message stays until the person closes it (the
+command that shows it has a deadline of a day), and a tool that reaches that deadline is not followed
+by another.
+
+What the program prints goes to a log in a private folder of the person's own,
+`soyeht-next-uninstall/<profile>-<PID>.log` under `~/Library/Logs` (macOS),
+`%LOCALAPPDATA%` (Windows) or `$XDG_STATE_HOME`, else `~/.local/state` (Linux). Every message names
+the file. A run that removed everything it was asked to deletes the log, and the folder when it is
+empty; a run that had anything to say leaves them. A run whose standard error is a terminal (someone
+typed `--after`) prints as any command does and shows no message.
 
 `--remove-app` removes the app's own files last, after everything else worked:
 

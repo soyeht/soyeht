@@ -161,6 +161,9 @@ pub const UNINSTALL_LEFT_BEHIND: &str =
     "Soyeht was uninstalled, but some of what it kept could not be removed:";
 pub const UNINSTALL_APP_LEFT: &str =
     "Soyeht was uninstalled, but its app could not be removed. Remove it yourself.";
+pub const UNINSTALL_SKIPPED: &str =
+    "Soyeht was uninstalled, but some of what the Mac app kept was not removed.";
+pub const UNINSTALL_LOG: &str = "Details are in this file:";
 pub const PUSH_NEEDS_YOU_TITLE: &str = "An agent needs you";
 pub const PUSH_NEEDS_YOU_BODY: &str = "Open Soyeht to see what it asks.";
 pub const PROJECT_TRUST_TITLE: &str = "Trust this folder?";

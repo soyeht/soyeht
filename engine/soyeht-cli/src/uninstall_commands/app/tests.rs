@@ -81,10 +81,25 @@ fn on_linux_the_programs_the_appimage_copied_go_and_a_packages_files_stay() {
 
     let copied = program(&rig, "base/soyeht-next-appimage/programs");
     let app = planned(&rig, &commands, &copied).unwrap().unwrap();
-    app.remove(&commands).unwrap();
+    assert!(app.remove(&commands).unwrap());
     assert!(!rig.root.join("base/soyeht-next-appimage").exists());
     assert!(packaged.is_file());
     assert!(commands.asked.borrow().is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn an_appimage_folder_that_is_a_link_is_left_and_the_report_says_so() {
+    let mut rig = Rig::new("linked");
+    rig.layout.system = System::Linux;
+    let commands = Yes::default();
+    let copied = program(&rig, "elsewhere/programs");
+    fs::create_dir_all(rig.root.join("base")).unwrap();
+    let link = rig.root.join("base/soyeht-next-appimage");
+    std::os::unix::fs::symlink(rig.root.join("elsewhere"), &link).unwrap();
+    let app = planned(&rig, &commands, &copied).unwrap().unwrap();
+    assert!(!app.remove(&commands).unwrap(), "nothing was removed");
+    assert!(copied.is_file());
 }
 
 #[test]

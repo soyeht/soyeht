@@ -40,6 +40,33 @@ pub fn data_base() -> Option<PathBuf> {
     )
 }
 
+/// Where a program of this user writes what must outlive its data: `~/Library/Logs` on macOS,
+/// `%LOCALAPPDATA%` on Windows, and `$XDG_STATE_HOME` (else `~/.local/state`) on Linux. `None`
+/// when the system does not say where the user's home is.
+pub fn log_base() -> Option<PathBuf> {
+    logs(
+        System::current(),
+        std::env::home_dir(),
+        std::env::var_os("LOCALAPPDATA"),
+        std::env::var_os("XDG_STATE_HOME"),
+    )
+}
+
+fn logs(
+    system: System,
+    home: Option<PathBuf>,
+    local_app_data: Option<OsString>,
+    xdg_state_home: Option<OsString>,
+) -> Option<PathBuf> {
+    match system {
+        System::MacOs => home.map(|home| home.join("Library").join("Logs")),
+        System::Windows => base(system, home, local_app_data, None),
+        System::Linux => {
+            absolute(xdg_state_home).or_else(|| home.map(|home| home.join(".local").join("state")))
+        }
+    }
+}
+
 fn base(
     system: System,
     home: Option<PathBuf>,
@@ -79,6 +106,28 @@ mod tests {
             Some(PathBuf::from("/home/a/Library/Application Support"))
         );
         assert_eq!(base(System::MacOs, None, None, None), None);
+    }
+
+    #[test]
+    fn logs_have_a_folder_of_the_person_that_is_not_the_data_one() {
+        assert_eq!(
+            logs(System::MacOs, home(), None, None),
+            Some(PathBuf::from("/home/a/Library/Logs"))
+        );
+        assert_eq!(
+            logs(System::Linux, home(), None, Some("relative".into())),
+            Some(PathBuf::from("/home/a/.local/state"))
+        );
+        let state = if cfg!(windows) { r"C:\state" } else { "/state" };
+        assert_eq!(
+            logs(System::Linux, home(), None, Some(state.into())),
+            Some(PathBuf::from(state))
+        );
+        assert_eq!(
+            logs(System::Windows, home(), None, None),
+            Some(PathBuf::from("/home/a/AppData/Local"))
+        );
+        assert_eq!(logs(System::Linux, None, None, None), None);
     }
 
     #[test]

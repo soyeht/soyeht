@@ -190,6 +190,10 @@ outside that folder. It touches only the profile's own names and directory, all 
 "next", and never the older app's. Deleting the programs themselves is the package's job
 (docs/contracts/13-service-seam.md, section 7, which lists what stays).
 
+When the window itself asks for the removal, what that run could not do is shown in a message, and
+its log stays in `soyeht-next-uninstall/` under `~/Library/Logs` on macOS, `%LOCALAPPDATA%` on
+Windows and `~/.local/state` (or `$XDG_STATE_HOME`) on Linux (contract 13, section 7).
+
 When something breaks, `soyeht diagnostics` prints a report to paste into an issue: the product
 version, the system, the profile, whether the engine and the supervisor run, the readiness
 checklist, and the last lines of the engine, supervisor and desktop logs, with every path, user
