@@ -4,7 +4,11 @@
 //! the window's: choosing in one block ends it in the other. Copy takes it from here
 //! (`selected_text`), with the keys of any text field.
 
-use crate::{file_open::OpenFile, pointer::follow, theme::Palette};
+use crate::{
+    file_open::{Browser, OpenFile},
+    pointer::follow,
+    theme::Palette,
+};
 use gpui::{
     AnyElement, App, ElementId, Global, HighlightStyle, InteractiveElement, InteractiveText,
     IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, Point, RenderOnce,
@@ -36,8 +40,8 @@ pub(crate) fn clear_selection(cx: &mut App) {
 /// What a click on a link in the text does.
 #[derive(Clone)]
 pub(super) enum Link {
-    /// Opens the address in the system browser.
-    Web(String),
+    /// Opens the address in the system browser, as far as the pane it is in allows.
+    Web(Browser, String),
     /// Opens the file in the editor.
     File(OpenFile),
 }
@@ -139,7 +143,7 @@ impl RenderOnce for Selectable {
             InteractiveText::new(ElementId::from(self.key.clone()), styled)
                 .on_click(ranges, move |index, _, cx: &mut App| {
                     match targets.get(index) {
-                        Some(Link::Web(address)) => cx.open_url(address),
+                        Some(Link::Web(browser, address)) => browser.open(address, cx),
                         Some(Link::File(file)) => file.open(cx),
                         None => {}
                     }
