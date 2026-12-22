@@ -599,10 +599,13 @@ A source that is still `committing` answers a `move.cancel` with `pane_busy` unt
 (section 8.1), and a target that is still busy with the move can answer its cancel the same way. The
 carrier treats a `committing` source as a committed one for "Cancel the move": it asks the target to
 cancel first, and then asks the source again for `x-clientPolicy.move.commitWaitMs`, since the
-answer changes by itself. While it waits the sheet says so ("Waiting for this computer to finish
-the move"). When the source is still busy after that, the pause says this computer is still
-finishing the move, the target is already cancelled, and "Cancel the move" asks the source again;
-a target still busy after the wait leaves the pause that says the cancel is not done there yet. A source that does not answer the cancel after the target was cancelled leaves the pause that says this computer did not answer.
+answer changes by itself. While it waits the sheet says which end it waits for: `moveWaitingSource`
+("Waiting for this computer to finish the move.") for the source, `moveWaitingTarget` ("Waiting for
+{machine} to finish.", filled with the target's name) for a target that answers `pane_busy`. When
+the source is still busy after that, the pause says this computer is still finishing the move
+(`movePausedCommitting`), the target is already cancelled, and "Cancel the move" asks the source
+again; a target still busy after the wait leaves the pause that says the cancel is not done there
+yet (`movePausedCancelling`). A source that does not answer the cancel after the target was cancelled leaves the pause that says this computer did not answer.
 
 The source cannot check `targetCancelled`, because it does not know the target; it records it with
 the client in the move's events. It is a rule for the carrier and a record for the review, not a
@@ -829,7 +832,9 @@ not answer), `moveTrustNotice` (the line of section 7.1 the sheet says before "M
 the usage detail's span: "5m", "1h 30m"), `moveUnfinished`, `moveFinish`, `moveCancelled`,
 `moveNothingLost`, `moveForced` (the release by force, which does not say that nothing was lost),
 `moveRefusal<Reason>`, and the ones section 9.6 adds: `moveWarning<Kind>`, `moveCancelMove`,
-`moveDifferentOrigin` and `moveSameProject`), and `x-clientPolicy.move` holds the rules both carriers share:
+`moveDifferentOrigin`, `moveSameProject`, `movePushing`, `movePushBusy`, the pauses
+`movePausedCommitting` and `movePausedCancellingHere`, and the waits `moveWaitingSource` and
+`moveWaitingTarget`), and `x-clientPolicy.move` holds the rules both carriers share:
 `partsInFlight` (2), `partRetries` (3), `progressMs` (250), `forceReleaseAfterMs` (120000: the
 wait before the person may force a release) and `commitWaitMs` (30000: how long a cancel waits for a
 source that is still `committing`), with the state of the carrier's steps in
@@ -945,6 +950,17 @@ and can finish it from the engines' states alone.
   section 5.3 about the old copy; which branch the work will arrive on when the target already has it; the choice of section 6.4;
   and `moveDataNotice`. One primary button, **Move**; a secondary, **Cancel**. When the turn is
   running the sheet adds "Stop the turn and move".
+- **Clone it there, Push the branch.** A target that has no project of the repository and answers
+  `cloneable` is not a refusal: the project list there ends with **Clone it there** (`moveCloneIt`),
+  chosen by itself when nothing else is there, and the move is sent with `clone` and no project
+  (section 5.6); the trust notice is said as for any project. When a computer is refused for
+  `too_large`, the first page and the page of that refusal carry **Push the branch** (`movePushIt`):
+  it calls `move.push` on the source, the sheet says "Pushing the branch to its origin"
+  (`movePushing`) until the source answers, and then asks every computer again, because the bundle
+  is smaller. A push that did not work ends on `push_failed` with "Try again"; a push still running
+  answers `pane_busy`, which says `movePushBusy`. The button is not offered a second time in the
+  same sheet: a second push would not make the move smaller. The Windows and Linux app and the Mac
+  offer both.
 - **Progress.** The sheet becomes the progress, and the pane's header carries a chip with the phase
   so the person can close the sheet: "Stopping the agent", "Packing the work", "Sending 12 of 40
   MB", "Setting it up on {machine}", "Starting the agent". A failure says what happened, then

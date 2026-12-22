@@ -109,6 +109,10 @@ pub enum Act {
     Cancel,
     Computer(usize),
     Project(usize),
+    /// "Clone it there", in place of a project of the computer.
+    CloneIt,
+    /// "Push the branch", when the work is over the limits.
+    Push,
     /// A computer that did not answer is asked again.
     CheckAgain,
     SameRepository,
@@ -298,6 +302,15 @@ impl Held {
             },
             Act::Computer(index) => sheet.choose(index),
             Act::Project(index) => sheet.choose_project(index),
+            Act::CloneIt => sheet.choose_clone(),
+            Act::Push => {
+                // A sheet with no mover (a replay) has nothing to push with: it stays as it was.
+                if let Some(mover) = &self.mover
+                    && sheet.begin_push()
+                {
+                    mover.push(&sheet.pane_id);
+                }
+            }
             Act::CheckAgain => {
                 for candidate in &mut sheet.candidates {
                     if candidate.readiness == Readiness::Failed {
@@ -352,7 +365,12 @@ impl Held {
     /// it again: the person has to read what happened. `true` when the move is over with and the
     /// window forgets it (one that moved, behind a closed sheet).
     pub fn told(&mut self, update: Update) -> bool {
+        let pushed = matches!(update, Update::Pushed(Ok(_)));
         self.sheet.apply(update);
+        // The branch is on its origin: every computer is asked afresh, for the bundle is smaller.
+        if pushed && self.sheet.stage == Stage::Choosing {
+            self.check();
+        }
         let Stage::Ended(ended) = &self.sheet.stage else {
             return false;
         };

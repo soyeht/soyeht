@@ -425,6 +425,8 @@ export const clientPolicy = {
     "moveUnreachable": "{machine} is not answering. Soyeht keeps trying.",
     "moveCloneIt": "Clone it there",
     "movePushIt": "Push the branch",
+    "movePushing": "Pushing the branch to its origin",
+    "movePushBusy": "The branch is still being pushed. Try again in a moment.",
     "moveRefusalEngineTooOld": "{machine} runs a version of Soyeht that can't receive a session. Update it there.",
     "moveRefusalRepositoryNotFound": "{machine} doesn't have this project open. Open it there first, then move.",
     "moveRefusalNoOrigin": "This project has no origin remote, so Soyeht can't tell whether {machine} has the same one.",
