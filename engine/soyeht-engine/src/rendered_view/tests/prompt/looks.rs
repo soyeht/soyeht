@@ -2,7 +2,11 @@
 //! replay.
 
 use super::*;
-use crate::dispatch::Outcome;
+use crate::{
+    dispatch::Outcome,
+    rendered_view::look::{Seen, looked, question},
+};
+use std::time::Duration;
 
 /// The pane writes its dialog again: what was seen before says nothing of the screen now.
 fn redraw(rig: &mut Rig, line: &str) {
@@ -85,4 +89,107 @@ fn a_pane_too_large_to_replay_offers_nothing_until_it_is_smaller() {
     resize(&mut rig, rows, cols);
     wait_out(&mut rig);
     assert_eq!(offered(&mut rig), ["1", "\u{1b}"]);
+}
+
+/// A question whose dialog is on the screen and was not looked at: the rig and the item's id.
+fn not_yet_looked_at() -> (Rig, String) {
+    let (mut rig, hook) = pane_of(CLAUDE);
+    draw(&mut rig, CLAUDE, "touch ./probe-file");
+    tell_ask(&mut rig, &hook, asked(CLAUDE, "Bash"));
+    let id = id_of(&last_item(&mut rig));
+    (rig, id)
+}
+
+/// Whether the log was not yet told that the dialog was not seen, for `reason`.
+fn untold(rig: &mut Rig, reason: &str) -> bool {
+    rig.core.rendered_views().unseen.fail(CLAUDE, reason)
+}
+
+#[test]
+fn a_quiet_pane_whose_dialog_is_not_seen_says_so_in_the_log_once() {
+    let (mut rig, hook) = pane_of(CLAUDE);
+    draw(&mut rig, CLAUDE, "touch ./probe-else");
+    tell_ask(&mut rig, &hook, asked(CLAUDE, "Bash"));
+    // One look: the pane writes nothing more, and the looks due after it count too.
+    wait_out(&mut rig);
+    assert!(!untold(&mut rig, "not-shown"), "the log was told");
+    // The dialog seen ends the streak.
+    draw(&mut rig, CLAUDE, "touch ./probe-file");
+    wait_out(&mut rig);
+    assert_eq!(offered(&mut rig), ["1", "\u{1b}"]);
+    assert!(untold(&mut rig, "not-shown"));
+}
+
+#[test]
+fn a_look_that_runs_out_of_time_waits_longer_each_time_and_stops_at_the_same_output() {
+    let (mut rig, _) = not_yet_looked_at();
+    let pane = rig.pane.clone();
+    let looks = |rig: &mut Rig| {
+        &mut rig
+            .core
+            .rendered_views_mut()
+            .prompts
+            .get_mut(&pane)
+            .unwrap()
+            .looks
+    };
+    // No time: every replay of more than one slice gives up.
+    looks(&mut rig).within = Duration::ZERO;
+    let mut times = Vec::new();
+    for step in 1..=80 {
+        let before = looks(&mut rig).slow;
+        rig.advance(250);
+        advance(&mut rig.core).unwrap();
+        if looks(&mut rig).slow != before {
+            times.push(step * 250);
+        }
+    }
+    assert_eq!(
+        times,
+        [750, 2_250, 5_250],
+        "milliseconds after the question"
+    );
+    assert!(!untold(&mut rig, "too-slow"), "the log was told");
+    // New output is looked at again, once per wait, which no longer doubles.
+    draw(&mut rig, CLAUDE, "touch ./probe-file");
+    wait_out(&mut rig);
+    assert_eq!(looks(&mut rig).slow, 4);
+    // With time again, the next output shows the dialog.
+    looks(&mut rig).within = Duration::from_secs(1);
+    draw(&mut rig, CLAUDE, "touch ./probe-file");
+    wait_out(&mut rig);
+    wait_out(&mut rig);
+    assert_eq!(offered(&mut rig), ["1", "\u{1b}"]);
+}
+
+#[test]
+fn what_a_look_saw_of_another_question_or_of_older_output_offers_nothing() {
+    let (mut rig, id) = not_yet_looked_at();
+    let pane = rig.pane.clone();
+    let (older, ..) = question(&rig.core, &pane).unwrap();
+    draw(&mut rig, CLAUDE, "touch ./probe-file");
+    let (now, ..) = question(&rig.core, &pane).unwrap();
+    for (of, at) in [("ask-of-another", now), (id.as_str(), older)] {
+        looked(&mut rig.core, &pane, of, at, Seen::Shown).unwrap();
+        assert!(offered(&mut rig).is_empty(), "{of}");
+    }
+    looked(&mut rig.core, &pane, &id, now, Seen::Shown).unwrap();
+    assert_eq!(offered(&mut rig), ["1", "\u{1b}"]);
+}
+
+#[test]
+fn what_a_look_saw_of_a_process_that_is_gone_offers_nothing() {
+    let (mut rig, id) = not_yet_looked_at();
+    let pane = rig.pane.clone();
+    let (at, ..) = question(&rig.core, &pane).unwrap();
+    // A harness switch: another process of the pane, and no output of it yet.
+    rig.core
+        .panes
+        .get_mut(&pane)
+        .unwrap()
+        .stored
+        .pane
+        .generation += 1;
+    looked(&mut rig.core, &pane, &id, at, Seen::Shown).unwrap();
+    assert!(rig.core.rendered_views().prompts[&pane].looks.waiting());
 }

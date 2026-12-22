@@ -11,7 +11,7 @@ use crate::{
     offload::Offload,
     pane_binding::require_current,
     screen::{GaveUp, Look},
-    streak::{self, KeyedStreaks, Streak},
+    streak::{self, Streak},
     tick_due::Next,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -25,7 +25,9 @@ use std::{sync::Mutex, time::Duration};
 /// the hook of another question of the same reply to arrive (ADR 0194 has the measured times), and
 /// the least time between two looks for it.
 const LOOK_AFTER_MS: i64 = 750;
-/// The looks that found no dialog after which the log says the harness's was not seen.
+/// The looks that found no dialog after which the log says the harness's was not seen, and the
+/// looks in a row that run out of time after which the same output is not looked at again and the
+/// wait between looks no longer doubles.
 const MISSES_TOLD: u8 = 3;
 /// How long a look replays the screen.
 const LOOK_TIME: Duration = Duration::from_secs(1);
@@ -36,12 +38,12 @@ const ANSWER_LOOKS: u8 = 3;
 
 /// The failures to tell the clients of offered answers, so one that repeats is logged once.
 static UNTOLD: Mutex<Streak> = Mutex::new(Streak::once());
-/// The harnesses whose dialog was not seen, so each is logged once until it is seen again.
-static UNSEEN: KeyedStreaks = KeyedStreaks::new();
+/// The answers that found the screen unreadable, so a client that retries says it once.
+static UNREAD: Mutex<Streak> = Mutex::new(Streak::once());
 
 /// The output and size of a pane at one moment: while both stand, so does what a look saw.
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct At {
+pub(super) struct At {
     through: u64,
     rows: u16,
     cols: u16,
@@ -49,7 +51,7 @@ struct At {
 
 /// What a look saw.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Seen {
+pub(super) enum Seen {
     Shown,
     NotShown,
     /// It says nothing of what the screen shows.
@@ -74,6 +76,10 @@ pub(super) struct Looks {
     /// question has none.
     next_ms: Option<i64>,
     misses: u8,
+    /// The looks in a row that ran out of time.
+    pub(super) slow: u8,
+    /// How long a look replays the screen.
+    pub(super) within: Duration,
     last: Option<(At, Seen)>,
 }
 
@@ -82,6 +88,7 @@ impl Looks {
     pub(super) fn from(now_ms: i64) -> Self {
         Self {
             next_ms: Some(now_ms.saturating_add(LOOK_AFTER_MS)),
+            within: LOOK_TIME,
             ..Self::default()
         }
     }
@@ -97,11 +104,12 @@ struct Question {
     look: Look,
     dialog: &'static ShownDialog,
     line: String,
+    within: Duration,
 }
 
 impl Question {
     fn seen(&self) -> Seen {
-        match self.look.rows(LOOK_TIME) {
+        match self.look.rows(self.within) {
             Ok(rows) if self.dialog.shows(&rows, &self.line) => Seen::Shown,
             Ok(_) => Seen::NotShown,
             Err(gave_up) => Seen::GaveUp(gave_up),
@@ -110,7 +118,7 @@ impl Question {
 }
 
 /// The pane's output and size now, and the dialog and line of the question held on it.
-fn question(core: &Core, pane_id: &str) -> Option<(At, &'static ShownDialog, String)> {
+pub(super) fn question(core: &Core, pane_id: &str) -> Option<(At, &'static ShownDialog, String)> {
     let prompt = core.rendered_views().prompts.get(pane_id)?;
     let running = core.panes.get(pane_id)?;
     let pane = &running.stored.pane;
@@ -130,11 +138,18 @@ fn copied(
     line: String,
 ) -> Option<Question> {
     let look = core.panes.get(pane_id)?.screen.look(at.rows, at.cols);
-    Some(Question { look, dialog, line })
+    let within = core.rendered_views().prompts.get(pane_id)?.looks.within;
+    Some(Question {
+        look,
+        dialog,
+        line,
+        within,
+    })
 }
 
 /// Starts a look for the questions whose answers wait and are due for one. A look that found
-/// nothing is not repeated until the pane wrote or changed size.
+/// nothing is not repeated until the pane wrote or changed size; one that ran out of time is, up
+/// to [`MISSES_TOLD`] times.
 pub(super) fn offer(core: &mut Core) {
     let now = core.now_ms();
     let due: Vec<String> = core
@@ -155,10 +170,17 @@ pub(super) fn offer(core: &mut Core) {
         let Some((at, dialog, line)) = held else {
             continue;
         };
-        if last
-            .is_some_and(|(seen_at, seen)| seen_at == at && seen != Seen::GaveUp(GaveUp::TooSlow))
+        if let Some((seen_at, seen)) = last
+            && seen_at == at
         {
-            continue;
+            // The same rows would be read: the look due is another that finds no dialog.
+            if seen != Seen::GaveUp(GaveUp::TooSlow) {
+                missed(core, &pane_id, seen);
+                continue;
+            }
+            if prompt.looks.slow >= MISSES_TOLD {
+                continue;
+            }
         }
         let Some(question) = copied(core, &pane_id, at, dialog, line) else {
             continue;
@@ -170,38 +192,65 @@ pub(super) fn offer(core: &mut Core) {
             move |core, seen| looked(core, &pane, &id, at, seen?),
             |seen| matches!(seen, Ok(Seen::Shown)),
         );
-        errors::log_if_failed("engine.view_look_failed", spawned);
+        // ignored: a look that could not be run is reported by `Background`, once per streak.
+        let _ = spawned;
+    }
+}
+
+/// A look, made or not needed, that found no dialog of the question held.
+fn missed(core: &mut Core, pane_id: &str, seen: Seen) {
+    let service = core.rendered_views_mut();
+    let Some(prompt) = service.prompts.get_mut(pane_id) else {
+        return;
+    };
+    prompt.looks.misses = prompt.looks.misses.saturating_add(1);
+    if prompt.looks.misses == MISSES_TOLD && service.unseen.fail(prompt.harness, seen.kind()) {
+        log::event(
+            "engine.view_dialog_not_seen",
+            &[("harness", prompt.harness), ("reason", seen.kind())],
+        );
     }
 }
 
 /// Applies what a look for the answers saw, when it is still of the question and of the screen.
-fn looked(core: &mut Core, pane_id: &str, id: &str, at: At, seen: Seen) -> Result<()> {
+pub(super) fn looked(core: &mut Core, pane_id: &str, id: &str, at: At, seen: Seen) -> Result<()> {
+    let now = core.now_ms();
     let now_at = question(core, pane_id).map(|(at, _, _)| at);
     let before = super::seen(core, pane_id);
+    // The tick applies what a look saw before it lets go of the questions of a process that is
+    // gone, and a harness switch or a close moves no output.
+    let over = core
+        .rendered_views()
+        .prompts
+        .get(pane_id)
+        .is_none_or(|prompt| require_current(&core.panes, &prompt.terminal).is_err());
     let service = core.rendered_views_mut();
     let Some(prompt) = service
         .prompts
         .get_mut(pane_id)
-        .filter(|prompt| prompt.id == id && prompt.looks.waiting())
+        .filter(|prompt| prompt.id == id && prompt.looks.waiting() && !over)
     else {
         return Ok(());
     };
+    // A look that ran out of time doubles the wait before the next, of this output or a newer one:
+    // it holds a worker the terminal needs too.
+    if seen == Seen::GaveUp(GaveUp::TooSlow) {
+        prompt.looks.slow = prompt.looks.slow.saturating_add(1);
+        let wait = LOOK_AFTER_MS << prompt.looks.slow.min(MISSES_TOLD);
+        prompt.looks.next_ms = Some(now.saturating_add(wait));
+    } else {
+        prompt.looks.slow = 0;
+    }
     // Output arrived while it looked: the next look reads it.
     if now_at != Some(at) {
         return Ok(());
     }
     prompt.looks.last = Some((at, seen));
     if seen != Seen::Shown {
-        prompt.looks.misses = prompt.looks.misses.saturating_add(1);
-        if prompt.looks.misses == MISSES_TOLD && UNSEEN.fail(prompt.harness, seen.kind()) {
-            log::event(
-                "engine.view_dialog_not_seen",
-                &[("harness", prompt.harness), ("reason", seen.kind())],
-            );
-        }
+        missed(core, pane_id, seen);
         return Ok(());
     }
-    UNSEEN.succeed(prompt.harness);
+    service.unseen.succeed(prompt.harness);
     prompt.looks.next_ms = None;
     if let Some(entry) = service.entries.get_mut(pane_id)
         && entry.view.holds_item(&prompt.id)
@@ -299,10 +348,15 @@ fn answer_after(
                 prompt.looks.last = Some((at, seen));
             }
             match seen {
-                Seen::Shown => type_keys(core, &connection, chosen),
+                Seen::Shown => {
+                    streak::recovered(&UNREAD);
+                    type_keys(core, &connection, chosen)
+                }
                 Seen::NotShown => Err(not_shown()),
                 Seen::GaveUp(_) => {
-                    log::event("engine.view_answer_unread", &[("reason", seen.kind())]);
+                    if streak::first_failure(&UNREAD, seen.kind()) {
+                        log::event("engine.view_answer_unread", &[("reason", seen.kind())]);
+                    }
                     Err(errors::pane_busy(
                         "The pane's screen could not be read; try again",
                     ))

@@ -336,6 +336,16 @@ a `permission_request` item, and the phone answers it.
     clears or scrolls), shows no line. The time is checked between slices of 256 bytes, so it can
     be passed by what one slice costs. A look is of the output and size the pane had: when either
     changed while it ran, it says nothing.
+  - **A look that ran out of time** is taken again on the same output, three in all, after 750 ms,
+    1.5 s and 3 s; then only when the pane writes or is resized, and not before 6 s after the last
+    one that ran out. Looks run on the four background workers the engine shares with its other
+    background work, the terminal's flushes among it, one look per pane at a time and each about
+    1 s at most: a held question whose pane writes without stopping and cannot be replayed takes,
+    after its third look, about 1 s in 7 of one worker, and four of them can hold all four workers
+    for about 1 s when their first looks coincide.
+  - **A dialog not seen** is said once in the log for the harness (`engine.view_dialog_not_seen`),
+    after three looks that found none, counting the looks not taken because the pane had not
+    changed.
   - **What "shows" means** is read from each program (ADR 0194): the line is the one row of the
     command in the dialog of a command, with the dialog's own question and first answer. Where the
     command stands alone between blank rows, only the rows the dialog itself puts there may stand

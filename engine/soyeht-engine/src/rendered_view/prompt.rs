@@ -12,11 +12,11 @@
 //! asked, or the next question. An answer after any of these is refused (`stale_reference`) and
 //! types nothing.
 //!
-//! **An answer is held to the screen** ([`ShownDialog`], looked at in `look`): a hook may tell a question before its
-//! dialog is shown (calls or subagents asking together), and a hook of one may be late or lost, so
-//! the question held is not always the one the harness asks. The answers are offered a while after
-//! the question is told, only once the screen shows that dialog for that line, and an answer types
-//! only while it still does.
+//! **An answer is held to the screen** ([`ShownDialog`], looked at in `look`): a hook may tell a
+//! question before its dialog is shown (calls or subagents asking together), and a hook of one may
+//! be late or lost, so the question held is not always the one the harness asks. The answers are
+//! offered a while after the question is told, only once the screen shows that dialog for that
+//! line, and an answer types only while it still does.
 //!
 //! **A harness that tells its questions at once** ([`soyeht_transcript::Dialog::at_once`]) holds
 //! more back: when two were told together, one could not be read, or input ended one, which dialog
@@ -208,8 +208,9 @@ fn new_prompt(harness: &Harness, terminal: TerminalInstance, told: &PaneViewAskP
 fn hold_back(core: &mut Core, pane_id: &str, prompt: &mut Prompt, unread: bool) {
     let service = core.rendered_views_mut();
     let replaced = service.prompts.get(pane_id);
-    // A dialog whose line was not seen may still be the one on the screen.
-    if let Some(held) = replaced.filter(|held| held.unseen()) {
+    // The dialog replaced may still be the one on the screen: one whose line was not seen, and,
+    // told at once, any of them.
+    if let Some(held) = replaced.filter(|held| held.unseen() || prompt.at_once) {
         wait_for(&mut service.unsure, pane_id, held);
     }
     // Told at once: which dialog comes next is not known.
