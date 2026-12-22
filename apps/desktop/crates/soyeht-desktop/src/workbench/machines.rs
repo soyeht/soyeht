@@ -20,7 +20,8 @@ use gpui::{Context, Task};
 use soyeht_client::{
     Command, Effect, Engine, Error, Event, State,
     attention::Cursor,
-    machines::{Clock, MachineId, Presence, Set, Target},
+    file_links::Dialect,
+    machines::{self, Clock, MachineId, Presence, Set, Target},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -203,6 +204,11 @@ impl Roster {
             .find(|row| row.in_view)
             .map(|row| row.name)
             .unwrap_or_default()
+    }
+
+    /// How the paths shown by the machine in view are written; none while it has not said.
+    pub(crate) fn in_view_dialect(&self) -> Option<Dialect> {
+        machines::paths_dialect(&self.current, self.presence())
     }
 
     /// The presence of the machine in view.
@@ -436,9 +442,66 @@ pub(crate) mod testing {
         serde_json::from_value(value).unwrap()
     }
 
-    /// A window that has this computer and a machine reached by `ssh`, with the latter in view
-    /// when `remote`. The machine in view lists one workspace, at a folder that is not on this
-    /// computer, with the terminal pane `t`.
+    /// An engine that lists one workspace, at a folder that is not on this computer, with the
+    /// pane `t` of `mode`.
+    pub(crate) fn snapshot(mode: &str) -> Snapshot {
+        Snapshot {
+            workspaces: vec![typed(json!({
+                "workspaceId": "w", "name": "w", "path": "/not-here/work", "layout": {}
+            }))],
+            panes: vec![typed(json!({
+                "paneId": "t", "workspaceId": "w", "name": "t", "cwd": "/not-here/work",
+                "mode": mode, "state": "idle", "source": "none", "confidence": 0.0,
+                "phrase": "", "generation": 1, "cols": 80, "rows": 24, "record": false
+            }))],
+            ..Snapshot::default()
+        }
+    }
+
+    /// What the engine of the machine in view tells the window.
+    pub(crate) fn tell(window: &mut Workbench, events: Vec<Event>, cx: &mut Context<Workbench>) {
+        let machine = window.machines.current.clone();
+        apply_from(window, &machine, events, cx);
+    }
+
+    /// The event of an engine that says its machine runs `system`.
+    pub(crate) fn runs(system: &str) -> Event {
+        Event::Machine(typed(json!({ "name": "box", "system": system })))
+    }
+
+    /// Draws the window and says whether something drawn carries `selector`.
+    pub(crate) fn draws(
+        cx: &mut gpui::TestAppContext,
+        workbench: &gpui::Entity<Workbench>,
+        selector: &'static str,
+    ) -> bool {
+        draw(cx, workbench).debug_bounds(selector).is_some()
+    }
+
+    /// Draws the window.
+    pub(crate) fn draw<'a>(
+        cx: &'a mut gpui::TestAppContext,
+        workbench: &gpui::Entity<Workbench>,
+    ) -> &'a mut gpui::VisualTestContext {
+        struct Root(gpui::Entity<Workbench>);
+        impl gpui::Render for Root {
+            fn render(
+                &mut self,
+                _: &mut gpui::Window,
+                _: &mut Context<Self>,
+            ) -> impl gpui::IntoElement {
+                self.0.clone()
+            }
+        }
+        let workbench = workbench.clone();
+        let (_, window) = cx.add_window_view(|_, _| Root(workbench));
+        window.run_until_parked();
+        window
+    }
+
+    /// A window that has this computer and a machine reached by `ssh`, which runs Linux, with the
+    /// latter in view when `remote`. The machine in view lists the terminal pane `t`
+    /// (`snapshot`).
     pub(crate) fn window(cx: &mut gpui::TestAppContext, remote: bool) -> gpui::Entity<Workbench> {
         use gpui::AppContext;
         let mut set = replayed();
@@ -449,21 +512,14 @@ pub(crate) mod testing {
             workbench.machines.listeners.clear();
             workbench
         });
-        let snapshot = Snapshot {
-            workspaces: vec![typed(json!({
-                "workspaceId": "w", "name": "w", "path": "/not-here/work", "layout": {}
-            }))],
-            panes: vec![typed(json!({
-                "paneId": "t", "workspaceId": "w", "name": "t", "cwd": "/not-here/work",
-                "mode": "terminal", "state": "idle", "source": "none", "confidence": 0.0,
-                "phrase": "", "generation": 1, "cols": 80, "rows": 24, "record": false
-            }))],
-            ..Snapshot::default()
-        };
+        let mut told = vec![Event::Connected(snapshot("terminal"))];
+        if remote {
+            told.push(runs("linux"));
+        }
         let in_view = if remote { ssh } else { MachineId::local() };
         workbench.update(cx, |this, cx| {
             switch(this, &in_view, cx);
-            this.apply(vec![Event::Connected(snapshot)], cx);
+            tell(this, told, cx);
         });
         workbench
     }

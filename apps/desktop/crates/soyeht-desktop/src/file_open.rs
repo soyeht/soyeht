@@ -87,14 +87,14 @@ impl Files {
     ) {
         let (workbench, probes) = (self.workbench.clone(), self.probes.clone());
         let (root, reference) = (self.root.clone(), reference.clone());
-        let machine = self.machine.clone();
+        let (machine, asked_of) = (self.machine.clone(), self.machine.clone());
         let asked_at = Instant::now();
         self.app
             .spawn(async move |cx| {
                 let (asked_root, asked) = (root.clone(), reference.clone());
                 let found = cx
                     .background_executor()
-                    .spawn(async move { machines::file_opening(&machine, &asked_root, &asked) })
+                    .spawn(async move { machines::file_opening(&asked_of, &asked_root, &asked) })
                     .await;
                 let answered = workbench.update(cx, |this, cx| {
                     let changed = probes.borrow_mut().record(
@@ -105,7 +105,10 @@ impl Files {
                     if changed {
                         cx.notify();
                     }
-                    then(this, Probed { opening: found }, cx);
+                    // Another machine is in view: what was asked is not done there.
+                    if this.machines.in_view() == &machine {
+                        then(this, Probed { opening: found }, cx);
+                    }
                 });
                 // The window closed while the disk was answering: nothing is left to tell.
                 if answered.is_err() {
@@ -255,18 +258,103 @@ impl Browser {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::test_sources::rust_sources;
+    use crate::workbench::machines::{switch, testing};
 
-    /// A new `open_url` is either the app's own address or goes through this file.
+    /// The calls that open or start something on this computer.
+    const OPENS: [&str; 5] = [
+        "open_url(",
+        "open_with_system(",
+        "reveal_path(",
+        "Command::new(",
+        "open::",
+    ];
+
+    /// How often `text`, up to its tests, makes one of those calls.
+    fn opens_in(text: &str) -> usize {
+        let code = text.split("\n#[cfg(test)]\nmod ").next().unwrap_or(text);
+        let in_a_name = |letter: char| letter.is_alphanumeric() || letter == '_';
+        OPENS
+            .iter()
+            .map(|call| {
+                code.match_indices(call)
+                    .filter(|(at, _)| !code[..*at].ends_with(in_a_name))
+                    .count()
+            })
+            .sum()
+    }
+
+    /// Each such call of the window's crates is one of these, which open the app's own addresses,
+    /// start the app's own programs or go through this file's rule. A new one changes a count.
     #[test]
-    fn only_the_apps_own_addresses_are_opened_past_the_rule() {
-        const OWN: [&str; 3] = ["file_open.rs", "views/avatar.rs", "views/updates.rs"];
-        let opens = ["open_url(", "open_with_system(", "reveal_path("];
-        for (name, text) in rust_sources("") {
-            assert!(
-                OWN.contains(&name.as_str()) || !opens.iter().any(|call| text.contains(call)),
-                "{name} opens something on this computer past the rule of the pane's machine"
-            );
+    fn nothing_new_opens_or_starts_something_on_this_computer_past_the_rule() {
+        let crates: [(&str, &[(&str, usize)]); 3] = [
+            (
+                "",
+                &[
+                    ("file_open.rs", 1),
+                    ("views/avatar.rs", 1),
+                    ("views/updates.rs", 2),
+                ],
+            ),
+            (
+                "../../soyeht-client/src",
+                &[
+                    ("diagnostics.rs", 1),
+                    ("machines/ssh.rs", 1),
+                    ("update.rs", 1),
+                ],
+            ),
+            ("../../soyeht-webview/src", &[]),
+        ];
+        for (under, allowed) in crates {
+            let mut found: Vec<(String, usize)> = rust_sources(under)
+                .into_iter()
+                .map(|(name, text)| {
+                    let name = name.strip_prefix(under).unwrap_or(&name);
+                    (name.trim_start_matches('/').to_owned(), opens_in(&text))
+                })
+                .filter(|(_, count)| *count > 0)
+                .collect();
+            found.sort();
+            let found: Vec<(&str, usize)> = found
+                .iter()
+                .map(|(name, count)| (name.as_str(), *count))
+                .collect();
+            assert_eq!(found, allowed, "under {under:?}");
+        }
+    }
+
+    #[gpui::test]
+    fn a_file_asked_for_opens_nothing_once_another_machine_is_in_view(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let reference = Reference {
+            path: "src/main.rs".to_owned(),
+            line: 2,
+            column: None,
+        };
+        for leaves in [false, true] {
+            let workbench = testing::window(cx, true);
+            workbench.update(cx, |this, cx| {
+                let probes = Default::default();
+                this.files_of("t", probes, cx).unwrap().open(&reference);
+                if leaves {
+                    switch(this, &MachineId::local(), cx);
+                }
+            });
+            cx.run_until_parked();
+            let (destination, problem) = cx.read(|cx| {
+                let this = workbench.read(cx);
+                let problem = this.state.problem().map(str::to_owned);
+                let editor = crate::destination::Destination::Editor;
+                (this.destination == editor, problem)
+            });
+            assert_eq!(destination, !leaves);
+            if leaves {
+                assert_eq!(problem, None);
+            }
         }
     }
 }

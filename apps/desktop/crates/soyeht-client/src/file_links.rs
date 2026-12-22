@@ -26,7 +26,7 @@
 //! runs it off the UI thread, and never directly.
 
 use soyeht_platform::fs::canonicalize;
-use soyeht_protocol::{client_policy::CAPS_FILE_LINKS, limits::EDITOR_PATH_BYTES};
+use soyeht_protocol::{MachineSystem, client_policy::CAPS_FILE_LINKS, limits::EDITOR_PATH_BYTES};
 use std::{
     ops::Range,
     path::{Component, Path},
@@ -43,13 +43,22 @@ pub enum Dialect {
 }
 
 impl Dialect {
-    /// The dialect of the system this client runs on. The desktop client talks to the engine of
-    /// its own machine, so its workspaces are written the way the system writes paths.
+    /// The dialect of the system this client runs on, which is how the engine of this computer
+    /// writes the paths of its workspaces. Another machine's is what it says (`Dialect::of`).
     pub const HOST: Dialect = if cfg!(windows) {
         Dialect::Windows
     } else {
         Dialect::Posix
     };
+
+    /// How a machine of `system` writes its paths; none for a system this build does not know.
+    pub fn of(system: &MachineSystem) -> Option<Dialect> {
+        match system {
+            MachineSystem::Windows => Some(Dialect::Windows),
+            MachineSystem::Linux | MachineSystem::Macos => Some(Dialect::Posix),
+            _ => None,
+        }
+    }
 
     fn windows(self) -> bool {
         self == Dialect::Windows

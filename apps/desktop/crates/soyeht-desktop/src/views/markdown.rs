@@ -17,7 +17,7 @@ use gpui::{
     SharedString, StrikethroughStyle, Styled, UnderlineStyle, div, px, rgb,
 };
 use soyeht_client::{
-    file_links::probes::Probes,
+    file_links::{Dialect, probes::Probes},
     markdown::{self, Block, Run, Style, Surface},
 };
 use soyeht_protocol::client_policy::COPY_CODE;
@@ -31,6 +31,8 @@ pub(crate) struct Replies {
     pub(super) files: Option<Files>,
     /// What opens the web addresses of the pane being drawn.
     pub(super) browser: Option<Browser>,
+    /// How the machine of that pane writes its paths, which is how a file reference is read.
+    pub(super) dialect: Option<Dialect>,
     /// What the window knows of whether the files that replies name are there.
     pub(crate) probes: Rc<RefCell<Probes>>,
 }
@@ -44,7 +46,7 @@ impl Replies {
         streaming: bool,
         pages: usize,
     ) -> markdown::Shown {
-        let blocks = self.cache.blocks(owner, text, streaming);
+        let blocks = self.cache.blocks(owner, text, streaming, self.dialect);
         if streaming {
             markdown::shown_tail(&blocks, pages)
         } else {
@@ -54,7 +56,9 @@ impl Replies {
 
     /// The blocks of the Markdown preview of the file an editor pane shows.
     pub(crate) fn preview_blocks(&mut self, pane_id: &str, source: &str) -> Arc<[Block]> {
-        self.cache.blocks(&preview_owner(pane_id), source, false)
+        // A preview opens no file, so none of its text is read as a reference.
+        self.cache
+            .blocks(&preview_owner(pane_id), source, false, None)
     }
 
     /// Drops what is kept for the preview of a pane that is closed.
@@ -84,7 +88,7 @@ struct Draw<'a> {
 pub(super) enum Opens<'a> {
     /// Web addresses open through the pane's `Browser`, and the references of its text open in
     /// its workspace's editor when `Files` finds them there.
-    Links(Option<&'a Browser>, Option<&'a Files>),
+    Links(&'a Browser, Option<&'a Files>),
     /// Links take the accent and an underline and open nothing, and a file reference is plain
     /// text: a file's content is not trusted to open anything (the editor's preview, as the
     /// Mac's, ADR 0053 and 0087).
@@ -251,9 +255,9 @@ fn table(header: &[Vec<Run>], rows: &[Vec<Vec<Run>>], draw: &mut Draw) -> AnyEle
 /// a link is only drawn and a reference is plain text.
 fn link_of(style: &Style, opens: Opens) -> (bool, Option<Link>) {
     let surface = opens.surface();
-    let files = match opens {
-        Opens::Links(_, files) => files,
-        Opens::Nothing => None,
+    let (browser, files) = match opens {
+        Opens::Links(browser, files) => (Some(browser), files),
+        Opens::Nothing => (None, None),
     };
     let file = style
         .file
@@ -265,7 +269,8 @@ fn link_of(style: &Style, opens: Opens) -> (bool, Option<Link>) {
         style
             .link
             .clone()
-            .map(Link::Web)
+            .zip(browser)
+            .map(|(address, browser)| Link::Web(browser.clone(), address))
             .or_else(|| file.map(Link::File))
     } else {
         None
@@ -322,10 +327,6 @@ fn text(runs: &[Run], bold: bool, draw: &mut Draw) -> Div {
         highlights,
         mono,
         links,
-        browser: match draw.opens {
-            Opens::Links(browser, _) => browser.cloned(),
-            Opens::Nothing => None,
-        },
         palette,
     };
     div().text_color(rgb(draw.ink)).child(element)
@@ -346,12 +347,14 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_link_in_a_reply_opens_its_address() {
-        let (looks_linked, target) =
-            link_of(&linked_to("https://example.com"), Opens::Links(None, None));
+    #[gpui::test]
+    fn a_link_in_a_reply_opens_its_address(cx: &mut TestAppContext) {
+        let workbench = testing::window(cx, false);
+        let browser = workbench.update(cx, |this, cx| this.browser(cx));
+        let opens = Opens::Links(&browser, None);
+        let (looks_linked, target) = link_of(&linked_to("https://example.com"), opens);
         assert!(looks_linked);
-        assert!(matches!(target, Some(Link::Web(address)) if address == "https://example.com"));
+        assert!(matches!(target, Some(Link::Web(_, address)) if address == "https://example.com"));
     }
 
     /// A reply that is one link, at the window's corner.
@@ -367,7 +370,7 @@ mod tests {
                 style: linked_to(self.address),
             }])];
             let palette = crate::theme::ThemeName::DEFAULT.palette();
-            let opens = Opens::Links(Some(&self.browser), None);
+            let opens = Opens::Links(&self.browser, None);
             reply(&blocks, "m", palette, palette.ink, opens)
         }
     }
@@ -408,8 +411,10 @@ mod tests {
         assert!(target.is_none());
     }
 
-    #[test]
-    fn a_file_reference_is_plain_text_in_a_preview_and_without_a_workspace() {
+    #[gpui::test]
+    fn a_file_reference_is_plain_text_in_a_preview_and_without_a_workspace(
+        cx: &mut TestAppContext,
+    ) {
         let style = Style {
             file: Some(Reference {
                 path: "src/main.rs".to_owned(),
@@ -418,8 +423,10 @@ mod tests {
             }),
             ..Style::default()
         };
+        let workbench = testing::window(cx, false);
+        let browser = workbench.update(cx, |this, cx| this.browser(cx));
         let files: Option<&Files> = None;
-        for opens in [Opens::Nothing, Opens::Links(None, files)] {
+        for opens in [Opens::Nothing, Opens::Links(&browser, files)] {
             let (looks_linked, target) = link_of(&style, opens);
             assert!(!looks_linked && target.is_none());
         }

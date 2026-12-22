@@ -41,7 +41,7 @@ pub(crate) fn clear_selection(cx: &mut App) {
 #[derive(Clone)]
 pub(super) enum Link {
     /// Opens the address in the system browser, as far as the pane it is in allows.
-    Web(String),
+    Web(Browser, String),
     /// Opens the file in the editor.
     File(OpenFile),
 }
@@ -56,8 +56,6 @@ pub(super) struct Selectable {
     pub highlights: Vec<(Range<usize>, HighlightStyle)>,
     pub mono: Vec<(Range<usize>, SharedString)>,
     pub links: Vec<(Range<usize>, Link)>,
-    /// What opens the web links: none where nothing is to open.
-    pub browser: Option<Browser>,
     pub palette: &'static Palette,
 }
 
@@ -73,7 +71,6 @@ impl Selectable {
             highlights: Vec::new(),
             mono: Vec::new(),
             links: Vec::new(),
-            browser: None,
             palette,
         }
     }
@@ -139,7 +136,6 @@ impl RenderOnce for Selectable {
             .with_highlights(looks)
             .with_font_family_overrides(self.mono);
         let layout = styled.layout().clone();
-        let browser = self.browser;
         let text: AnyElement = if self.links.is_empty() {
             styled.into_any_element()
         } else {
@@ -147,11 +143,7 @@ impl RenderOnce for Selectable {
             InteractiveText::new(ElementId::from(self.key.clone()), styled)
                 .on_click(ranges, move |index, _, cx: &mut App| {
                     match targets.get(index) {
-                        Some(Link::Web(address)) => {
-                            if let Some(browser) = &browser {
-                                browser.open(address, cx);
-                            }
-                        }
+                        Some(Link::Web(browser, address)) => browser.open(address, cx),
                         Some(Link::File(file)) => file.open(cx),
                         None => {}
                     }

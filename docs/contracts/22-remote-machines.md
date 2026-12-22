@@ -475,8 +475,12 @@ Built in slice F6, with a refusal in words wherever a feature cannot work.
 **Not assumed:**
 
 1. **A path is a path on the engine's machine.** A folder for a new workspace is chosen in the tree the
-   engine lists (`project.tree.list`), never in the file dialog of the client's system. A file link
-   opens the engine's file in an editor pane, never the client's file manager.
+   engine lists (`project.tree.list`), never in the file dialog of the client's system; a client
+   that has no such tree yet offers no dialog for a remote machine and says so
+   (`machineFolderNotChoosable`). A file link opens the engine's file in an editor pane, never the
+   client's file manager. A file reference in a remote pane's text is read as that machine writes
+   paths, by the system its `welcome` names; while it names none, or one the client does not know,
+   the client marks no file reference there.
 2. **A file of the client reaches the engine as bytes.** A dropped or pasted file is sent as an
    attachment (contract 08, section 8), as a phone sends it; its path on the client is never sent.
 3. **A web pane is drawn by the app on the engine's machine** (contract 11). A client declares the
@@ -542,10 +546,15 @@ the classifier (`machines::remote_own_address`, which passes `own-address.json`)
 window, by `machines::address_refusal`, which every click on what a pane shows goes through: its cases for this
 computer, an `ssh` machine and a paired one are in `soyeht-client/src/machines/pane_links.rs`; a click on a
 terminal link and on "Open Link" of its menu in `soyeht-desktop/src/terminal_input.rs`, and on a link of an
-agent's reply in `soyeht-desktop/src/views/markdown.rs`; a test in `soyeht-desktop/src/file_open.rs` fails on an
-`open_url` anywhere else but the client's own addresses (an update, a page that fixes a voice setting). A file
+agent's reply in `soyeht-desktop/src/views/markdown.rs`; a test in `soyeht-desktop/src/file_open.rs` counts, in the window's three
+crates, every call that opens or starts something on this computer, so that a new one (an `open_url` that is not
+the client's own address) fails it. A file
 reference in a remote pane follows the first rule of "Not assumed": the window does not look its path up on the
-client's disk and sends it to the engine as written (`machines::file_opening`, in the same tests). 6 by `paired_machines.rs` (an engine that greets as another saved machine gets no
+client's disk and sends it to the engine as written (`machines::file_opening`, in the same tests); how its text is
+read is `machines::paths_dialect`, and an answer about a file that comes after another machine is in view opens
+nothing (`soyeht-desktop/src/file_open.rs`). The folder dialog, the bytes of an attached file and the words of a
+remote web pane are `soyeht-client/src/machines/host_files.rs`, with the places a person reaches them in
+`soyeht-desktop/src/folder.rs`, `attach.rs` and `views/web.rs`. 6 by `paired_machines.rs` (an engine that greets as another saved machine gets no
 `hello` and no credential). 3, 4 and 5 hold because no message of an engine reaches those calls.
 
 **A known limit.** A client on the `ssh` route is the local human of that account, so the engine

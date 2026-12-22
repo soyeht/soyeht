@@ -101,6 +101,7 @@ impl Workbench {
         let mut markdown = std::mem::take(&mut self.markdown);
         markdown.files = self.files_of(&pane.pane_id, markdown.probes.clone(), cx);
         markdown.browser = Some(self.browser(cx));
+        markdown.dialect = self.machines.in_view_dialect();
         let notice = self
             .state
             .agent(&pane.pane_id)
@@ -446,13 +447,10 @@ fn markdown_body(
 ) -> AnyElement {
     let owner = owner_of(line.pane_id, &line.message.local_id);
     let shown = shown_reply(line, markdown);
-    let reply = super::markdown::reply(
-        &shown.blocks,
-        &owner,
-        palette,
-        ink,
-        Opens::Links(markdown.browser.as_ref(), markdown.files.as_ref()),
-    );
+    let opens = markdown.browser.as_ref().map_or(Opens::Nothing, |browser| {
+        Opens::Links(browser, markdown.files.as_ref())
+    });
+    let reply = super::markdown::reply(&shown.blocks, &owner, palette, ink, opens);
     if !shown.more {
         return reply;
     }
@@ -703,6 +701,8 @@ fn plan_card(plan: &[soyeht_protocol::PlanEntry], palette: &Palette) -> AnyEleme
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::workbench::machines::testing;
+    use soyeht_client::{Event, file_links::Dialect};
 
     fn message(kind: &str) -> TranscriptMessage {
         let wire = format!(
@@ -757,5 +757,20 @@ mod tests {
         assert!(known_weight > 0);
         assert_eq!(weight(&future), known_weight);
         assert_eq!(weight(&message("usage")), 0);
+    }
+
+    #[gpui::test]
+    fn an_agent_panes_replies_are_read_as_its_machine_writes_paths(cx: &mut gpui::TestAppContext) {
+        let workbench = testing::window(cx, true);
+        workbench.update(cx, |this, cx| {
+            let told = vec![
+                Event::Connected(testing::snapshot("agent")),
+                testing::runs("windows"),
+            ];
+            testing::tell(this, told, cx);
+        });
+        testing::draw(cx, &workbench);
+        let read = cx.read(|cx| workbench.read(cx).markdown.dialect);
+        assert_eq!(read, Some(Dialect::Windows));
     }
 }
