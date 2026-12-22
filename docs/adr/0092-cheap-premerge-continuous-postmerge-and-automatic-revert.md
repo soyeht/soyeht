@@ -231,8 +231,10 @@ The engine differs on macOS in a few places: the crates of the operating-system 
 a system or a processor in a `cfg`, ask for it at run time (`env::consts`) or use `libc`, whose types differ
 (`MACOS_ENGINE` in `gate_plan.py`; a test of the `always` area finds a new one). For a change of them the Mac
 repeats `engine:clippy`, `engine:clippy-contract-checks` (the gate builds with those checks on) and
-`engine:test-changed`, with the `engine:build` whose programs the tests start. Linux runs them too, since it compiles the other side of each `cfg`. Without this, a
-lint error or a failed test on macOS would show after the merge, or not at all (below).
+`engine:test-changed`, with the `engine:build` whose programs the tests start. Linux runs them too, since it
+compiles the other side of each `cfg`. Without this, a lint error or a failed test on macOS would show after the
+merge, or not at all (below). `engine:source-rules` is not repeated, here or in the run of the third amendment:
+its tests only read the sources, which say the same on both systems.
 
 What the hosted check no longer shows before a merge: the clippy and the unit tests of the desktop client on
 macOS; those of the engine for any other change; `engine:test-unchecked`, `security:fuzz` (which has targets of

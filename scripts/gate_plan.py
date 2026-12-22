@@ -136,7 +136,6 @@ MACOS_ENGINE = (
     "engine/soyeht-onnx-runtime/src/pins.rs",
     "engine/soyeht-engine/Cargo.toml",
     "engine/soyeht-engine/src/accept_loop.rs",
-    "engine/soyeht-engine/src/agents/environment/probe.rs",
     "engine/soyeht-engine/src/agents/filesystem/unix.rs",
     "engine/soyeht-engine/src/editor/trash.rs",
     "engine/soyeht-engine/src/keep_awake/",
