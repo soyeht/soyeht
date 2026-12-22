@@ -70,6 +70,7 @@ LINUX_RUNNER, MAC_RUNNER = "ubuntu-24.04", "macos-26"
 CHECK_ALL = ("bash", "scripts/check_all.sh", "--pr-text", "skip")
 # A changed path that selects every code area (`gate_plan.forces_everything`).
 EVERYTHING = "engine/Cargo.lock"
+NOT_STARTED = "9"  # after every time
 API_ATTEMPTS = 3
 API_PAUSE_SECONDS = 5
 SUCCESS, FAILURE, WAITING = "success", "failure", "waiting"
@@ -123,16 +124,18 @@ def merged_base(event: dict, root: Path = ROOT) -> str:
 
 def newest_gate(checks: list[dict]) -> tuple[str, str | None]:
     """(state, base) of the newest `merge-gate` check of a commit. A run that an edit started skips
-    the job, and says nothing; a gate that is queued, running or not created yet is `waiting`."""
+    the job, and says nothing; a gate that is queued, running or not created yet is `waiting`. The
+    newest started last: when one job is run again, GitHub copies the other checks of its run, with
+    new and higher ids but their old times."""
     gates = [
-        (check["id"], check, found[1])
+        (check["started_at"] or NOT_STARTED, check["id"], check, found[1])
         for check in checks
         if (check.get("app") or {}).get("slug") == "github-actions" and check["conclusion"] != "skipped"
         and (found := GATE_CHECK.fullmatch(check["name"]))
     ]
     if not gates:
         return WAITING, None
-    _, check, base = max(gates, key=lambda gate: gate[0])
+    _, _, check, base = max(gates, key=lambda gate: gate[:2])
     if check["status"] != "completed":
         return WAITING, base
     return (SUCCESS if check["conclusion"] == SUCCESS else FAILURE), base
