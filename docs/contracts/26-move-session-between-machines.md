@@ -949,8 +949,10 @@ and can finish it from the engines' states alone.
   `too_large`, the first page and the page of that refusal carry **Push the branch** (`movePushIt`):
   it calls `move.push` on the source, the sheet says "Pushing the branch to its origin"
   (`movePushing`) until the source answers, and then asks every computer again, because the bundle
-  is smaller. A push that did not work ends on `push_failed` with "Try again". The button is not
-  offered a second time in the same sheet: a second push would not make the move smaller.
+  is smaller. A push that did not work ends on `push_failed` with "Try again"; a push still running
+  answers `pane_busy`, which says `movePushBusy`. The button is not offered a second time in the
+  same sheet: a second push would not make the move smaller. The Mac offers both; the Windows and
+  Linux app does not yet.
 - **Progress.** The sheet becomes the progress, and the pane's header carries a chip with the phase
   so the person can close the sheet: "Stopping the agent", "Packing the work", "Sending 12 of 40
   MB", "Setting it up on {machine}", "Starting the agent". A failure says what happened, then

@@ -266,10 +266,6 @@ pub const MOVE_FORCED: &str =
     "The session was released here. If {machine} had started it, it is still running there.";
 pub const MOVE_DIFFERENT_ORIGIN: &str = "{machine} has a project with a different origin: {origin}. If it is the same project, choose it.";
 pub const MOVE_SAME_PROJECT: &str = "This is the same project";
-pub const MOVE_CLONE_IT: &str = "Clone it there";
-pub const MOVE_PUSH_IT: &str = "Push the branch";
-pub const MOVE_PUSHING: &str = "Pushing the branch to its origin";
-pub const MOVE_PUSH_BUSY: &str = "The branch is still being pushed. Try again in a moment.";
 pub const MOVE_FACTS: &str = "{changed} changed files, {new} new files, {size}";
 pub const MOVE_MEMORY_NATIVE: &str = "The conversation continues with its own memory";
 pub const MOVE_MEMORY_PACKAGE: &str = "The last {count} messages are handed over";
@@ -292,6 +288,10 @@ pub const MOVE_PAUSED_COMMITTING: &str =
 pub const MOVE_WAITING_SOURCE: &str = "Waiting for this computer to finish the move.";
 pub const MOVE_WAITING_TARGET: &str = "Waiting for {machine} to finish.";
 pub const MOVE_UNREACHABLE: &str = "{machine} is not answering. Soyeht keeps trying.";
+pub const MOVE_CLONE_IT: &str = "Clone it there";
+pub const MOVE_PUSH_IT: &str = "Push the branch";
+pub const MOVE_PUSHING: &str = "Pushing the branch to its origin";
+pub const MOVE_PUSH_BUSY: &str = "The branch is still being pushed. Try again in a moment.";
 pub const MOVE_REFUSAL_ENGINE_TOO_OLD: &str =
     "{machine} runs a version of Soyeht that can't receive a session. Update it there.";
 pub const MOVE_REFUSAL_REPOSITORY_NOT_FOUND: &str =
