@@ -37,9 +37,12 @@ whole exchange between the device and the engine (below). The person's approval 
 The link says which to send, not the greeting: the greeting is unauthenticated, so a server could
 leave a capability out of it and be sent the code. A new window's code has its last character moved off
 the canonical base64url set, which no engine from before `codeId` writes; a device that holds such a
-code sends `codeId` and never `code`, with no fallback when the server refuses it. A field in the link
-would not do: devices from before take exactly four. A device from before `codeId` sends the code, as
-it did, and the engine takes it; a new device with the link of an older engine does the same.
+code sends `codeId` and never `code`, with no fallback when the server refuses it. The mark is in the
+two low bits of that character, which a canonical code leaves at 00. An engine writes 01; 10 and 11
+are reserved and a device sends `codeId` for them too, so a signal put there later cannot make it
+send the code. A field in the link would not do: devices from before take exactly four. A device from
+before `codeId` sends the code, as it did, and the engine takes it; a new device with the link of an
+older engine does the same.
 
 **Every connection carries a proof of the engine.** The device adds a nonce of its own to `hello` and
 signs both nonces (`soyeht-hello-v2`); the engine's `welcome` carries `engineProof`, its signature of
