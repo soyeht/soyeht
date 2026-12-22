@@ -250,18 +250,6 @@ fn refused(reason: &str) -> Outcome {
 }
 
 #[test]
-fn a_sheet_with_no_mover_does_not_go_to_pushing_with_nothing_to_push_with() {
-    let mut held = ended_with(refused("too_large"));
-    assert!(held.mover.is_none());
-    held.press(Act::Push, true);
-    assert!(
-        matches!(held.sheet.stage, Stage::Ended(_)),
-        "{:?}",
-        held.sheet.stage
-    );
-}
-
-#[test]
 fn try_again_asks_the_computers_afresh_instead_of_returning_with_what_they_said() {
     let mut held = ended_with(Outcome::Stopped {
         cause: Cause::ChangedSinceCapture,
@@ -331,4 +319,70 @@ fn an_arrival_that_has_not_started_is_moving_but_has_no_chip() {
     );
     assert!(state.moving("p"));
     assert!(state.move_chip("p").is_none());
+}
+
+fn banner_state(side: &str, state: &str, moved_to: &str) -> State {
+    state_with(
+        "agent",
+        json!({"moveId": "m1", "state": state, "peer": peer(moved_to)}),
+        json!([{"moveId": "m1", "side": side, "state": state, "paneId": "p", "peer": peer(moved_to)}]),
+    )
+}
+
+#[test]
+fn the_banner_finds_a_move_again_before_its_commit_and_while_the_other_end_is_in_the_window() {
+    let all = computers();
+    for state in ["preparing", "prepared"] {
+        assert!(
+            finds_again(&banner_state("source", state, "e1"), &all, "m1"),
+            "{state}"
+        );
+    }
+    assert!(!finds_again(
+        &banner_state("source", "prepared", "e1"),
+        &all,
+        "other"
+    ));
+    // The record, a move this computer holds the target of, and an end the window does not reach
+    // are not offered by the banner.
+    assert!(!finds_again(
+        &banner_state("source", "committed", "e1"),
+        &all,
+        "m1"
+    ));
+    assert!(!finds_again(
+        &banner_state("target", "arrived", "e1"),
+        &all,
+        "m1"
+    ));
+    assert!(!finds_again(
+        &banner_state("source", "prepared", "e2"),
+        &all,
+        "m1"
+    ));
+    assert!(!finds_again(
+        &banner_state("source", "prepared", "e1"),
+        &Computers::default(),
+        "m1"
+    ));
+}
+
+#[test]
+fn a_paused_sheet_refuses_close_and_cancel_unless_the_move_is_found_again() {
+    let mut held = held();
+    ready(&mut held);
+    assert!(
+        !held.refuses(Act::Close, false),
+        "before Move the sheet closes"
+    );
+    held.sheet.begin();
+    held.sheet.apply(Update::Ended {
+        index: 0,
+        outcome: crate::r#move::Outcome::Paused(crate::r#move::Pause::Nowhere),
+    });
+    for act in [Act::Close, Act::Cancel] {
+        assert!(held.refuses(act, false));
+        assert!(!held.refuses(act, true));
+    }
+    assert!(!held.refuses(Act::Reopen, false));
 }

@@ -74,6 +74,16 @@ pub fn vector(name: &str) -> Value {
     serde_json::from_str(&text).unwrap()
 }
 
+/// The numbers of a vector's array of milliseconds.
+pub fn millis(value: &Value) -> Vec<u128> {
+    value
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|wait| u128::from(wait.as_u64().unwrap()))
+        .collect()
+}
+
 /// The cases listed under `key` in a file of `contracts/vectors`.
 pub fn cases(file: &str, key: &str) -> Vec<Value> {
     vector(file)[key].as_array().unwrap().clone()
@@ -150,4 +160,19 @@ pub fn scratch(name: &str) -> std::path::PathBuf {
     let path = std::env::temp_dir().join(format!("soyeht-client-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&path);
     path
+}
+
+/// The error of an engine that refuses a request with `kind`.
+pub fn refused(kind: soyeht_protocol::ErrorKind) -> crate::Error {
+    crate::Error::Remote(soyeht_protocol::RpcError {
+        code: soyeht_protocol::error_code(&kind),
+        message: "no".into(),
+        data: soyeht_protocol::ErrorData {
+            kind,
+            detail: None,
+            retry_after_sec: None,
+            move_reason: None,
+            side: None,
+        },
+    })
 }

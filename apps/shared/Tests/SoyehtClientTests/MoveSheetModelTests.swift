@@ -26,13 +26,6 @@ private func model(
     open: open, findsAgain: findsAgain, time: MoveClock(world: rig.world))
 }
 
-/// Waits for a state the model reaches on its own, for at most a few seconds.
-@MainActor
-func waitFor(_ reached: @MainActor () -> Bool) async throws {
-  for _ in 0..<400 where !reached() { try await Task.sleep(for: .milliseconds(10)) }
-  #expect(reached())
-}
-
 /// A model whose move committed on the source and waits at the target that does not answer: the
 /// pause of "The session left this computer".
 @MainActor
@@ -47,9 +40,9 @@ private func committedAndPaused(
     """)
   let model = model(over: rig, findsAgain: findsAgain)
   model.check()
-  try await waitFor { model.sheet.chosen == 0 }
+  try await waitUntil { model.sheet.chosen == 0 }
   model.move()
-  try await waitFor {
+  try await waitUntil {
     if case .ended(.paused) = model.sheet.stage { true } else { false }
   }
   return (rig, model)
@@ -65,10 +58,10 @@ struct MoveSheetModelTests {
     let rig = try scriptedRig("{\"target\": {\"withProject\": true}}")
     let model = model(over: rig)
     model.check()
-    try await waitFor { model.sheet.chosen == 0 }
+    try await waitUntil { model.sheet.chosen == 0 }
     #expect(model.sheet.canMove)
     model.move()
-    try await waitFor {
+    try await waitUntil {
       if case .ended = model.sheet.stage { true } else { false }
     }
     guard case .ended(.moved) = model.sheet.stage else {
@@ -82,11 +75,11 @@ struct MoveSheetModelTests {
     let rig = try scriptedRig("{\"target\": {\"refuse\": \"too_large\"}}")
     let model = model(over: rig)
     model.check()
-    try await waitFor { model.sheet.canPush }
+    try await waitUntil { model.sheet.canPush }
     #expect(asked(rig) == 1)
     model.push()
-    try await waitFor { asked(rig) == 2 }
-    try await waitFor {
+    try await waitUntil { asked(rig) == 2 }
+    try await waitUntil {
       if case .checking = model.sheet.candidates[0].readiness { false } else { true }
     }
     #expect(model.sheet.pushed && !model.sheet.canPush)
@@ -103,7 +96,7 @@ struct MoveSheetModelTests {
     model.check()
     // Nothing has answered yet: the one computer is asked and waited for, not asked a second time.
     model.checkAgain()
-    try await waitFor { model.sheet.chosen == 0 }
+    try await waitUntil { model.sheet.chosen == 0 }
     #expect(asked(rig) == 1)
   }
 
@@ -116,11 +109,11 @@ struct MoveSheetModelTests {
       """)
     let model = model(over: rig)
     model.check()
-    try await waitFor {
+    try await waitUntil {
       if case .failed = model.sheet.candidates[0].readiness { true } else { false }
     }
     model.checkAgain()
-    try await waitFor { model.sheet.chosen == 0 }
+    try await waitUntil { model.sheet.chosen == 0 }
     #expect(model.sheet.canMove)
   }
 
@@ -132,9 +125,9 @@ struct MoveSheetModelTests {
 
     model.decide(.finish)
     // Finish reads the target, which does not answer; the person gives up waiting.
-    try await waitFor { sent(rig, "target move.status").count >= 2 }
+    try await waitUntil { sent(rig, "target move.status").count >= 2 }
     model.cancel()
-    try await waitFor {
+    try await waitUntil {
       if case .ended = model.sheet.stage { true } else { false }
     }
     guard case .ended(.paused(let kept, _, let actions)) = model.sheet.stage else {
@@ -156,7 +149,7 @@ struct MoveSheetModelTests {
     model.check()
     #expect(asked(rig) == 0)
     model.decide(.cancelMove)
-    try await waitFor {
+    try await waitUntil {
       if case .ended = model.sheet.stage { true } else { false }
     }
     guard case .ended(.stopped(let lines, _)) = model.sheet.stage else {
@@ -172,7 +165,7 @@ struct MoveSheetModelTests {
       "{\"start\": {\"source\": \"committed\", \"target\": \"cancelled\"}}")
     let model = model(over: rig, open: (0, "move-1"))
     model.decide(.finish)
-    try await waitFor {
+    try await waitUntil {
       if case .ended = model.sheet.stage { true } else { false }
     }
     guard case .ended(.paused(let moveId, _, let actions)) = model.sheet.stage else {
@@ -211,7 +204,7 @@ struct MoveSheetModelTests {
     // The person gives up before the source has answered the read that Finish starts with.
     model.decide(.finish)
     model.cancel()
-    try await waitFor {
+    try await waitUntil {
       if case .ended(.paused) = model.sheet.stage { true } else { false }
     }
     guard case .ended(.paused(_, _, let actions)) = model.sheet.stage else {

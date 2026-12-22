@@ -67,6 +67,7 @@ extension EngineClient {
     guard let paneId else { return }
     closedPaneIds.insert(paneId)
     avatarPanes.close(paneId)
+    renderedViews.forget(paneId)
     let closing = pane(paneId)
     let workspaceId = closing?.workspaceId
     paneStore.remove(paneId)
@@ -78,6 +79,9 @@ extension EngineClient {
     }
     AgentPromptDrafts.shared.discard(paneId)
     discardTerminalPane(paneId)
+    // Only a pane that is gone ends its input: a view going away (a tab or workspace switch)
+    // does not cut off a paste that is still on its way.
+    terminalInput.cancel(paneId: paneId)
     discardAgentPane(paneId)
     agentTranscriptRevisions.removeValue(forKey: paneId)
     agentSessionStarts.removeValue(forKey: paneId)
@@ -163,14 +167,24 @@ extension EngineClient {
   }
 
   /// The beat that says the person is typing in this pane (the engine holds an agent's queue while
-  /// it is). It repeats while they type, so a beat that fails is not shown: the next one says it
-  /// again.
+  /// it is). It repeats while they type, so a beat that fails is never shown: the next one says it
+  /// again. The engine refuses it (`pane_busy`) while the pane's harness switch runs, and an alert
+  /// for that told the person the switch had failed when it had not. A failure is logged once and
+  /// counted; the engine not holding the pane drops it quietly.
   public func setDraft(_ paneId: String, active: Bool) {
-    refresh(onPane: paneId) {
-      _ = try await self.mutation(
-        .paneDraft,
-        PaneDraftParams(
-          paneId: paneId, active: active, idempotencyKey: UUID().uuidString))
+    Task { @MainActor in
+      do {
+        _ = try await self.mutation(
+          .paneDraft,
+          PaneDraftParams(
+            paneId: paneId, active: active, idempotencyKey: UUID().uuidString))
+      } catch {
+        guard !absorbMissingPane(paneId, error) else { return }
+        let kind = (error as? ClientFailure)?.kindName ?? "other"
+        ClientDiagnostics.reportOnce(
+          "draft_beat_failed", key: paneId + "\u{0}" + kind, error: error)
+        quietFailures += 1
+      }
     }
   }
 }

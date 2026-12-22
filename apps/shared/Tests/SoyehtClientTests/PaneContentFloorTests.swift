@@ -135,6 +135,7 @@
       return AgentPaneColumn(
         client: client, pane: client.pane(PaneInteriorFixture.paneId)!, isVisible: true,
         style: style, avatar: state.avatar ? session : nil, openAvatarSettings: {},
+        conversationMinimumWidth: CGFloat(paneWidth - 2 * PaneLayoutContentMetrics.paneCardInset),
         task: {
           if state.taskRow {
             Color.clear.frame(height: PaneLayoutContentMetrics.agentTaskHeight)
@@ -151,7 +152,7 @@
           }
         },
         stage: { session in
-          AvatarPaneStage(session: session, style: style, background: .clear, shrinks: true)
+          AvatarPaneStage(session: session, style: style, background: .clear, docked: true)
         },
         harnessControl: { Text("Codex") })
     }
@@ -173,8 +174,15 @@
     static func wholeButtons(_ state: State, session: AvatarPaneSession) -> [CGRect] {
       var tall = state
       (tall.avatar, tall.taskRow, tall.banner) = (false, false, false)
-      return buttons(tall, body: 900, session: session)
+      // The rows are off, so states that differ only in them have the same reference: it is
+      // drawn once for each of the others (a drawing is half a second of the main actor).
+      let key = tall.description
+      if let known = wholeButtonsKnown[key] { return known }
+      let drawn = buttons(tall, body: 900, session: session)
+      wholeButtonsKnown[key] = drawn
+      return drawn
     }
+    private static var wholeButtonsKnown: [String: [CGRect]] = [:]
 
     /// Whether every button of `reference` is in `rects`, inside `body`, at its own size: a
     /// button cut by a clip or a scroll view is found smaller.
@@ -228,11 +236,91 @@
     }
   }
 
+  /// Where the layout puts the avatar's square (red), its line and buttons (green) and the
+  /// conversation (blue), read from a rendering of the real layout.
+  @MainActor @Suite struct AvatarDockLayoutTests {
+    private func rects(body: CGSize, taskAndBanner: Bool = false, conversationMinimum: CGFloat = 0)
+      -> (stage: CGRect?, controls: CGRect?, conversation: CGRect?)
+    {
+      let view = AgentPaneLayout(hasAvatar: true, conversationMinimumWidth: 300) {
+        if taskAndBanner {
+          Color(red: 0, green: 1, blue: 1).frame(height: 34)
+            .layoutValue(key: AgentPaneSlotKey.self, value: .task)
+          Color(red: 1, green: 1, blue: 0).frame(height: 40)
+            .layoutValue(key: AgentPaneSlotKey.self, value: .banner)
+        }
+        Color(red: 1, green: 0, blue: 0).layoutValue(key: AgentPaneSlotKey.self, value: .stage)
+        Color(red: 0, green: 1, blue: 0).frame(height: 40)
+          .layoutValue(key: AgentPaneSlotKey.self, value: .controls)
+        Color(red: 0, green: 0, blue: 1).frame(minHeight: conversationMinimum).layoutValue(
+          key: AgentPaneSlotKey.self, value: .conversation)
+      }
+      .frame(width: body.width, height: body.height)
+      func block(_ color: (Int, Int, Int)) -> CGRect? {
+        PaneContentMeasure.blocks(
+          of: view, size: body, color: color, minimum: CGSize(width: 8, height: 8)
+        )
+        .first
+      }
+      return (block((255, 0, 0)), block((0, 255, 0)), block((0, 0, 255)))
+    }
+
+    @Test func aWidePaneHasTheAvatarAtTheLeftOfTheConversation() throws {
+      let found = rects(body: CGSize(width: 1000, height: 500))
+      let stage = try #require(found.stage)
+      let conversation = try #require(found.conversation)
+      #expect(abs(stage.width - DesignTokens.Layout.avatarDockSide) < 2)
+      #expect(abs(stage.height - stage.width) < 2, "a square")
+      #expect(conversation.minX >= stage.maxX - 1, "the conversation is beside it")
+      let controls = try #require(found.controls)
+      #expect(controls.minY >= stage.maxY - 1 && abs(controls.midX - stage.midX) < 2)
+    }
+
+    @Test func aPaneWithATaskRowAndABannerKeepsTheAvatarAsTheSmallestBeforeGivingItUp() throws {
+      // The avatar fits above the conversation at 107 points, but not with the two rows above
+      // it: it shrinks to the smallest, which fits.
+      let found = rects(
+        body: CGSize(width: 340, height: 380), taskAndBanner: true, conversationMinimum: 150)
+      let stage = try #require(found.stage)
+      #expect(abs(stage.width - DesignTokens.Layout.avatarStageCollapsedHeight) < 2)
+      // Every height down to where even the smallest does not fit has an avatar.
+      for height in stride(from: 380.0, through: 340.0, by: -4.0) {
+        let shown = rects(
+          body: CGSize(width: 340, height: height), taskAndBanner: true, conversationMinimum: 150)
+        #expect(shown.stage != nil, "height \(height)")
+      }
+    }
+
+    @Test func theDockedSquareIsRoundedWhateverItsBackground() throws {
+      let session = AgentColumnBench.session()
+      let style = AgentConversationStyle.pane(
+        SoyehtThemeColorSet(palette: AgentColumnBench.palette))
+      let view = AvatarPaneStage(
+        session: session, style: style, background: Color(red: 1, green: 0, blue: 0), docked: true)
+      let bitmap = try #require(
+        PaneInteriorRendering.bitmap(view, size: CGSize(width: 200, height: 200)))
+      func isRed(_ x: Int, _ y: Int) -> Bool {
+        guard let color = bitmap.colorAt(x: x, y: y) else { return false }
+        return color.redComponent > 0.9 && color.greenComponent < 0.1 && color.alphaComponent > 0.9
+      }
+      #expect(isRed(200, 60), "the square is filled")
+      #expect(!isRed(1, 1), "its corner is cut, not a sharp square")
+      #expect(!isRed(398, 398))
+    }
+
+    @Test func aNarrowTallPaneHasTheAvatarAboveTheConversation() throws {
+      let found = rects(body: CGSize(width: 340, height: 800))
+      let stage = try #require(found.stage)
+      let conversation = try #require(found.conversation)
+      #expect(abs(stage.midX - 170) < 2, "centred")
+      #expect(conversation.minY >= stage.maxY - 1, "the conversation is under it")
+      #expect(conversation.width > 300)
+    }
+  }
+
   /// The rule that says what gives way, on plain heights.
   @Suite struct AgentPaneFitTests {
     private let spacing: CGFloat = 12
-    private let collapsed = CGFloat(DesignTokens.Layout.avatarStageCollapsedHeight)
-    private let full = CGFloat(DesignTokens.Layout.avatarStageHeight)
 
     private func rows(task: Bool = true, banner: Bool = true, avatar: Bool = true)
       -> [AgentPaneRow]
@@ -240,39 +328,29 @@
       [
         AgentPaneRow(slot: .task, ideal: task ? 34 : 0, minimum: task ? 34 : 0),
         AgentPaneRow(slot: .banner, ideal: banner ? 40 : 0, minimum: banner ? 40 : 0),
-        AgentPaneRow(slot: .stage, ideal: avatar ? full : 0, minimum: avatar ? collapsed : 0),
-        AgentPaneRow(slot: .controls, ideal: avatar ? 36 : 0, minimum: avatar ? 36 : 0),
+        AgentPaneRow(slot: .stage, ideal: avatar ? 130 : 0, minimum: avatar ? 130 : 0),
         AgentPaneRow(slot: .conversation, ideal: 400, minimum: 100),
       ]
     }
 
     private func fit(_ rows: [AgentPaneRow], _ available: CGFloat) -> [AgentPaneSlot: CGFloat] {
-      AgentPaneFit.heights(rows: rows, available: available, spacing: spacing, comfortable: 150)
+      AgentPaneFit.heights(rows: rows, available: available, spacing: spacing)
     }
 
-    @Test func aRoomyColumnShowsEveryRowAndTheStageInFull() {
+    @Test func aRoomyColumnShowsEveryRowAtItsHeight() {
       let heights = fit(rows(), 900)
-      #expect(heights[.stage] == full)
-      #expect(heights[.task] == 34 && heights[.banner] == 40 && heights[.controls] == 36)
-    }
-
-    @Test func theStageShrinksBeforeTheConversationHasLessThanItsMinimumPlusComfort() {
-      // 34 + 40 + 36 + 100 + 150 and four gaps leave this much for the stage.
-      let others: CGFloat = 34 + 40 + 36 + 100 + 150 + 4 * spacing
-      let heights = fit(rows(), others + 80)
-      #expect(heights[.stage] == collapsed + 24)
-      #expect(fit(rows(), others)[.stage] == collapsed)
+      #expect(heights[.stage] == 130)
+      #expect(heights[.task] == 34 && heights[.banner] == 40)
+      #expect(heights[.conversation] == 900 - 130 - 34 - 40 - 3 * spacing)
     }
 
     @Test func rowsAreGivenUpInTheOrderTheRuleSays() {
       // Everything at its minimum needs this much; each row less than that drops one more.
-      let all = fit(rows(), 34 + 40 + 36 + collapsed + 100 + 4 * spacing)
-      #expect(all[.stage] == collapsed)
-      let noStage = fit(rows(), 34 + 40 + 36 + 100 + 3 * spacing + 1)
-      #expect(noStage[.stage] == nil && noStage[.controls] == 36)
-      let noControls = fit(rows(), 34 + 40 + 100 + 2 * spacing + 1)
-      #expect(noControls[.controls] == nil && noControls[.task] == 34)
-      let noTask = fit(rows(), 40 + 100 + spacing + 1)
+      let all = fit(rows(), 34 + 40 + 130 + 100 + 3 * spacing)
+      #expect(all[.stage] == 130)
+      let noStage = fit(rows(), 34 + 40 + 130 + 100 + 3 * spacing - 1)
+      #expect(noStage[.stage] == nil && noStage[.task] == 34)
+      let noTask = fit(rows(), 34 + 40 + 100 + 2 * spacing - 1)
       #expect(noTask[.task] == nil && noTask[.banner] == 40)
       let onlyTheConversation = fit(rows(), 120)
       #expect(onlyTheConversation[.banner] == nil)

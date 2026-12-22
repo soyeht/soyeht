@@ -271,7 +271,7 @@ struct MoveOpenMovesTests {
        "faults": [{"on": "target move.cancel", "do": "disconnect", "times": 99}]}
       """)
     let (client, model) = try bringingBack(rig, socket: "/tmp/move-record-close.sock")
-    try await waitFor {
+    try await waitUntil {
       if case .ended(.paused) = model.sheet.stage { true } else { false }
     }
     #expect(model.canDismiss, "the record's card is the way back to it")
@@ -286,7 +286,7 @@ struct MoveOpenMovesTests {
   @MainActor func bringingItBack() async throws {
     let rig = try scriptedRig("{\"start\": {\"source\": \"committed\", \"target\": \"arrived\"}}")
     let (_, model) = try bringingBack(rig, socket: "/tmp/move-record-back.sock")
-    try await waitFor {
+    try await waitUntil {
       if case .ended(.stopped(let lines, _)) = model.sheet.stage {
         lines.first == ClientPolicy.moveCancelled
       } else {

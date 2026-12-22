@@ -36,16 +36,7 @@ impl Backoff {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::vector;
-
-    fn millis(value: &serde_json::Value) -> Vec<u128> {
-        value
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|wait| u128::from(wait.as_u64().unwrap()))
-            .collect()
-    }
+    use crate::testing::{millis, vector};
 
     #[test]
     fn the_wait_doubles_to_a_ceiling_and_a_connection_starts_it_over() {

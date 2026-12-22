@@ -17,10 +17,14 @@ pub const SERVICE_COMMAND_MS: u64 = 60000;
 pub const BRIDGE_START_MS: u64 = 20000;
 pub const BRIDGE_GREETING_MS: u64 = 45000;
 pub const MACHINE_PROBE_MS: u64 = 3000;
+pub const RENDERED_VIEW_KEEP_ALIVE_MS: u64 = 10000;
 pub const WEB_READ_SETTLE_POLL_MS: u64 = 80;
 pub const WEB_READ_DEADLINE_SHARE: f64 = 0.8;
 pub const TERMINAL_INPUT_CHUNK_BYTES: usize = 16384;
 pub const TERMINAL_INPUT_QUEUE_BYTES: usize = 1048576;
+pub const TERMINAL_INPUT_RETRY_DELAY_MS: u64 = 50;
+pub const TERMINAL_INPUT_RETRY_CEILING_MS: u64 = 400;
+pub const TERMINAL_INPUT_STALL_MS: u64 = 3000;
 pub const TERMINAL_SCROLLBACK_LINES: usize = 10000;
 pub const TERMINAL_OUTPUT_FLUSH_MS: u64 = 16;
 pub const TERMINAL_OUTPUT_FLOOD_MS: u64 = 50;
@@ -50,6 +54,8 @@ pub const PAGE_SIZE_MODELS: u32 = 64;
 pub const PAGE_SIZE_TRANSCRIPT: u32 = 100;
 pub const PAGE_SIZE_TASKS: u32 = 100;
 pub const PAGE_SIZE_WRITING_SECTION: u32 = 100;
+pub const TERMINAL_NOT_TAKING_INPUT: &str =
+    "The terminal is not taking input. What was typed or pasted after that point was not sent.";
 pub const HARNESS_SWITCH_TITLE: &str = "Switch agent";
 pub const HARNESS_SWITCH_HANDOVER: &str = "This starts a new agent session. Recent messages and pending prompts are handed over as historical data.";
 pub const HARNESSES_LOADING: &str = "Loading agents…";
@@ -206,9 +212,14 @@ pub const MACHINE_NO_TAILNET: &str = "Tailscale is not connected on this compute
 pub const MACHINE_SIGNED_APP_ONLY: &str = "On a Mac this is done in its own Soyeht app. Do it there, or pair this computer with that Mac.";
 pub const MACHINE_NO_WEB_PANE: &str =
     "A web pane opens on the machine itself. This window cannot show one from another machine yet.";
+pub const MACHINE_FOLDER_NOT_CHOOSABLE: &str =
+    "A folder of another machine cannot be chosen here yet.";
 pub const MACHINE_LOCAL_ADDRESS: &str = "This address is on that machine, not on this computer.";
+pub const MACHINE_LINK_NOT_OPENED: &str = "This link was not opened. From another machine, only a web or mail address that can be checked opens here.";
 pub const MACHINE_REMOVE_STILL_LISTED: &str =
     "This computer stays in that machine's list of devices until it is revoked there.";
+pub const MACHINE_NOT_SAVED: &str =
+    "This computer could not save the machine, so it was not added.";
 pub const MACHINE_REMOVE_WAITS_A_DAY: &str =
     "After you remove it, this computer cannot pair with that machine again for 24 hours.";
 pub const DEVICE_KIND_PHONE: &str = "phone";
@@ -255,10 +266,6 @@ pub const MOVE_FORCED: &str =
     "The session was released here. If {machine} had started it, it is still running there.";
 pub const MOVE_DIFFERENT_ORIGIN: &str = "{machine} has a project with a different origin: {origin}. If it is the same project, choose it.";
 pub const MOVE_SAME_PROJECT: &str = "This is the same project";
-pub const MOVE_CLONE_IT: &str = "Clone it there";
-pub const MOVE_PUSH_IT: &str = "Push the branch";
-pub const MOVE_PUSHING: &str = "Pushing the branch to its origin";
-pub const MOVE_PUSH_BUSY: &str = "The branch is still being pushed. Try again in a moment.";
 pub const MOVE_FACTS: &str = "{changed} changed files, {new} new files, {size}";
 pub const MOVE_MEMORY_NATIVE: &str = "The conversation continues with its own memory";
 pub const MOVE_MEMORY_PACKAGE: &str = "The last {count} messages are handed over";
@@ -284,6 +291,10 @@ pub const MOVE_OPEN_THERE_NOT_YET: &str = "{machine}'s panes are not in this win
 pub const MOVE_WAITING_SOURCE: &str = "Waiting for this computer to finish the move.";
 pub const MOVE_WAITING_TARGET: &str = "Waiting for {machine} to finish.";
 pub const MOVE_UNREACHABLE: &str = "{machine} is not answering. Soyeht keeps trying.";
+pub const MOVE_CLONE_IT: &str = "Clone it there";
+pub const MOVE_PUSH_IT: &str = "Push the branch";
+pub const MOVE_PUSHING: &str = "Pushing the branch to its origin";
+pub const MOVE_PUSH_BUSY: &str = "The branch is still being pushed. Try again in a moment.";
 pub const MOVE_REFUSAL_ENGINE_TOO_OLD: &str =
     "{machine} runs a version of Soyeht that can't receive a session. Update it there.";
 pub const MOVE_REFUSAL_REPOSITORY_NOT_FOUND: &str =
