@@ -368,13 +368,18 @@ impl Message {
                     }
                 };
                 let pasted = settle(core, &used, &carried, sent)?;
+                let whole = pasted == write.message.len();
                 let allowed = still(core, pasted);
                 let mut result = json!({"acceptedBytes":pasted,"complete":false});
                 match allowed {
-                    Ok(()) if pasted == write.message.len() => Ok(Outcome::Offload(
-                        submit_message((used, carried, turn), write, submit, receipt),
-                    )),
-                    Ok(()) => Ok(receipt.reply(core, result)),
+                    // A part of a message gets no Enter, whatever else is true.
+                    _ if !whole => Ok(receipt.reply(core, result)),
+                    Ok(()) => Ok(Outcome::Offload(submit_message(
+                        (used, carried, turn),
+                        write,
+                        submit,
+                        receipt,
+                    ))),
                     Err(error) => {
                         result["refused"] = crate::model::to_value(&errors::kind(&error))?;
                         Ok(receipt.reply(core, result))
