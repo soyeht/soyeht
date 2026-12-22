@@ -142,6 +142,10 @@ agent works.
   agents. Every popup menu fits the window (`popup_fit`): it opens on the side of its button that
   has the room, is never taller than that room (the Mac's popover height at most, the harness
   lists up to a window's height), scrolls inside, and closes on Escape.
+- "Terminal" in the "+" menu opens a plain shell. The folded row under it, "Terminal with an
+  agent", lists the harnesses a terminal can run (`soyeht_client::new_terminal`, which passes
+  `contracts/vectors/new-pane-terminal.json`), and picking one opens a terminal that runs it. A
+  terminal pane's header names the harness the engine finds running in it.
 - The transcript carries the Mac's cards: messages queued behind a running turn (with remove and
   resume), the notice when a turn goes quiet, the sign-in card, the answer form for an agent's
   question, subagent cards, and "Load earlier messages" for older history.

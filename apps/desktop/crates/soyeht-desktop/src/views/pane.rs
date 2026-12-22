@@ -7,6 +7,7 @@ use super::{
     editor::strip,
     menus,
     message_flow::{message_chip, message_rim},
+    terminal_harness::running_harness,
     ui::{
         OwnPress, Typeface, column, grow, header_bar, hint, icon, id, pane_card_shell, pressable,
         row, rule,
@@ -273,6 +274,7 @@ impl Workbench {
                 self.state.message_flow(&pane.pane_id),
                 palette,
             ))
+            .children(running_harness(pane, palette))
             .child(doing)
             .children(mode_chip.map(|chip| header_mode_chip(self, pane, &chip, palette, cx)))
             .when(is_agent, |header| {

@@ -1,7 +1,7 @@
 //! The views the audit renders, and the sizes it renders them at.
 
 use super::{Render, capture::Frame};
-use crate::{fixture, theme::ThemeName, workbench::Workbench};
+use crate::{fixture, open_menu::Menu, theme::ThemeName, workbench::Workbench};
 use gpui::Context;
 use serde_json::{Value, json};
 use soyeht_client::login_start::Registration;
@@ -198,6 +198,12 @@ pub(super) fn all() -> Vec<Scene> {
             models.look_now();
             wb.voice_models = Some(models);
             crate::avatar_settings_ui::open(wb, "ws-ci", cx)
+        }),
+    );
+    scenes.push(
+        Scene::new("the harnesses of a new terminal", false, "ws-ci").prepared(|wb, _, cx| {
+            wb.toggle_menu(Menu::NewPane, cx);
+            wb.toggle_terminal_harnesses(cx);
         }),
     );
     scenes.push(Scene::new("trust this folder", false, "ws-ci").untrusted());

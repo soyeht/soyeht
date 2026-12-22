@@ -240,6 +240,27 @@ fn label_cell(label: SharedString) -> Div {
     div().flex_1().min_w_0().truncate().child(label)
 }
 
+/// The column the mark before a row's label is centered in.
+fn mark_slot() -> Div {
+    div()
+        .w(px(menu::ICON_SIZE))
+        .flex_none()
+        .flex()
+        .justify_center()
+}
+
+/// A row of one line with a mark before its label, when there is one; rows without keep the room.
+pub fn marked_item(
+    palette: &Palette,
+    key: &str,
+    mark: Option<AnyElement>,
+    label: impl Into<SharedString>,
+) -> Stateful<Div> {
+    row_frame(palette, key, (menu::ROW_HEIGHT, false, true))
+        .child(mark_slot().children(mark))
+        .child(label_cell(label.into()))
+}
+
 /// A row of a menu that does something when it is pressed.
 pub fn item(palette: &Palette, key: &str, label: impl Into<SharedString>) -> Stateful<Div> {
     row_frame(palette, key, (menu::ROW_HEIGHT, false, true)).child(label_cell(label.into()))
@@ -291,14 +312,7 @@ pub fn detail_item(
     (checked, enabled): (bool, bool),
 ) -> Stateful<Div> {
     row_frame(palette, key, (menu::ROW_HEIGHT_DETAIL, checked, enabled))
-        .child(
-            div()
-                .w(px(menu::ICON_SIZE))
-                .flex_none()
-                .flex()
-                .justify_center()
-                .child(mark),
-        )
+        .child(mark_slot().child(mark))
         .child(
             column()
                 .flex_1()

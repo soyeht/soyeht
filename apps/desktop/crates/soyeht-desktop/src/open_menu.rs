@@ -1,7 +1,7 @@
 //! Which popup menu is open. Only one is open at a time; the rules (a second click on the
 //! button closes it, a click elsewhere closes it, Escape closes it, a harness picker's "More
-//! harnesses" entry starts collapsed) are plain state, so they are unit tests and not
-//! window behaviour.
+//! harnesses" entry and the "+" menu's terminal harnesses start collapsed) are plain state, so
+//! they are unit tests and not window behaviour.
 
 use std::time::{Duration, Instant};
 
@@ -51,11 +51,19 @@ pub enum Menu {
 /// time the button's click is the same click and must not open the menu again.
 const SAME_CLICK: Duration = Duration::from_millis(350);
 
+/// The folded entries of the open menu that the person opened.
+#[derive(Debug, Default)]
+struct Expanded {
+    /// The "More agents" entry of the open harness picker.
+    more_harnesses: bool,
+    /// The harnesses a new terminal can run, in the "+" menu; folded, a terminal is a plain shell.
+    terminal_harnesses: bool,
+}
+
 #[derive(Debug, Default)]
 pub struct OpenMenu {
     open: Option<Menu>,
-    /// The "More agents" entry of the open harness picker is expanded.
-    more_harnesses: bool,
+    expanded: Expanded,
     /// What a click elsewhere closed, and when.
     dismissed: Option<(Menu, Instant)>,
 }
@@ -72,7 +80,12 @@ impl OpenMenu {
 
     /// Whether "More agents" is expanded in the open menu.
     pub fn more_harnesses(&self) -> bool {
-        self.open.is_some() && self.more_harnesses
+        self.open.is_some() && self.expanded.more_harnesses
+    }
+
+    /// Whether the harnesses a new terminal can run are listed in the open menu.
+    pub fn terminal_harnesses(&self) -> bool {
+        self.open.is_some() && self.expanded.terminal_harnesses
     }
 
     /// The press on the control of `menu` at `now`: opens it, or closes it when it is the open
@@ -85,7 +98,7 @@ impl OpenMenu {
         {
             return false;
         }
-        self.more_harnesses = false;
+        self.expanded = Expanded::default();
         self.open = if self.is_open(&menu) {
             None
         } else {
@@ -96,13 +109,13 @@ impl OpenMenu {
 
     /// Closes the open menu. Returns whether one was open.
     pub fn close(&mut self) -> bool {
-        self.more_harnesses = false;
+        self.expanded = Expanded::default();
         self.open.take().is_some()
     }
 
     /// A click outside the open menu closed it at `now`.
     pub fn dismiss(&mut self, now: Instant) -> bool {
-        self.more_harnesses = false;
+        self.expanded = Expanded::default();
         match self.open.take() {
             Some(menu) => {
                 self.dismissed = Some((menu, now));
@@ -121,7 +134,14 @@ impl OpenMenu {
     /// Expands or collapses "More agents" in the open menu.
     pub fn toggle_more_harnesses(&mut self) {
         if self.open.is_some() {
-            self.more_harnesses = !self.more_harnesses;
+            self.expanded.more_harnesses = !self.expanded.more_harnesses;
+        }
+    }
+
+    /// Lists or folds the harnesses a new terminal can run.
+    pub fn toggle_terminal_harnesses(&mut self) {
+        if self.open.is_some() {
+            self.expanded.terminal_harnesses = !self.expanded.terminal_harnesses;
         }
     }
 }
@@ -202,6 +222,21 @@ mod tests {
         assert!(menus.more_harnesses());
         menus.toggle_more_harnesses();
         assert!(!menus.more_harnesses());
+    }
+
+    #[test]
+    fn a_terminal_is_a_plain_shell_until_its_harnesses_are_listed_and_again_once_closed() {
+        let now = Instant::now();
+        let mut menus = OpenMenu::default();
+        menus.toggle_terminal_harnesses();
+        assert!(!menus.terminal_harnesses(), "nothing is open to expand");
+        menus.toggle(Menu::NewPane, now);
+        assert!(!menus.terminal_harnesses());
+        menus.toggle_terminal_harnesses();
+        assert!(menus.terminal_harnesses() && !menus.more_harnesses());
+        menus.close();
+        menus.toggle(Menu::NewPane, now);
+        assert!(!menus.terminal_harnesses());
     }
 
     #[test]

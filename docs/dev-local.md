@@ -82,6 +82,8 @@ The query uses only local system interfaces, without calling another program.
 
 `pane create --shell --cwd PATH` opens the shell in that directory and creates
 the corresponding workspace when needed. The current directory is the default.
+With `--harness ID` (an id of `harness list`) the terminal runs that harness
+instead of a plain shell.
 To repeat creation with the same identity, use `--idempotency-key KEY`.
 Responses are JSON; errors go to stderr with a nonzero exit code.
 

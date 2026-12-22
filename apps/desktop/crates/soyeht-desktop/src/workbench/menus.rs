@@ -55,6 +55,12 @@ impl Workbench {
         }
     }
 
+    /// Lists or folds the harnesses a new terminal can run, in the "+" menu.
+    pub(crate) fn toggle_terminal_harnesses(&mut self, cx: &mut Context<Self>) {
+        self.menus.toggle_terminal_harnesses();
+        cx.notify();
+    }
+
     /// Opens or closes the "More agents" entry of the open harness picker.
     pub(crate) fn toggle_more_harnesses(&mut self, cx: &mut Context<Self>) {
         self.menus.toggle_more_harnesses();

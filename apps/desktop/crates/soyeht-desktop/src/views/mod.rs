@@ -64,6 +64,7 @@ mod slash;
 mod start;
 mod switch_popover;
 mod tasks;
+mod terminal_harness;
 mod terminal_menu;
 mod theme_swatch;
 mod tiles;

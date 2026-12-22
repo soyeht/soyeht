@@ -236,24 +236,40 @@ impl State {
         cwd: Option<String>,
         ticket: u64,
     ) -> Command {
-        let cwd = cwd.or_else(|| {
-            self.workspace(&workspace_id)
-                .map(|workspace| workspace.path.clone())
-        });
         match harness {
             Some(harness) => Command::CreateAgent {
+                cwd: self.pane_folder(&workspace_id, cwd),
                 workspace_id,
                 acknowledged: self.acknowledged_package(&harness),
                 harness,
-                cwd,
                 ticket,
             },
-            None => Command::CreateTerminal {
-                workspace_id,
-                cwd,
-                ticket,
-            },
+            None => self.open_terminal_request(workspace_id, None, cwd, ticket),
         }
+    }
+
+    /// The request that opens the terminal `ticket` waits for: a plain shell, or `harness` running
+    /// in it, in the folder [`State::open_pane_request`] would start a pane in.
+    pub fn open_terminal_request(
+        &self,
+        workspace_id: String,
+        harness: Option<String>,
+        cwd: Option<String>,
+        ticket: u64,
+    ) -> Command {
+        Command::CreateTerminal {
+            cwd: self.pane_folder(&workspace_id, cwd),
+            workspace_id,
+            harness,
+            ticket,
+        }
+    }
+
+    fn pane_folder(&self, workspace_id: &str, cwd: Option<String>) -> Option<String> {
+        cwd.or_else(|| {
+            self.workspace(workspace_id)
+                .map(|workspace| workspace.path.clone())
+        })
     }
 
     /// The engine answered request `ticket` with the pane it opened.

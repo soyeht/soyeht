@@ -589,6 +589,10 @@
    "paneId": "t1",
    "workspaceId": "ws-cinema",
    "name": "build",
+   "terminalHarness": {
+    "id": "registry.claude-acp",
+    "name": "Claude Code"
+   },
    "cwd": "/home/dev/soyeht",
    "mode": "terminal",
    "state": "idle",

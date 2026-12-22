@@ -43,6 +43,7 @@ pub mod message_flow;
 pub mod r#move;
 pub mod needs_you;
 pub mod new_agent;
+pub mod new_terminal;
 mod paging;
 pub mod pairing;
 pub mod pane_close;

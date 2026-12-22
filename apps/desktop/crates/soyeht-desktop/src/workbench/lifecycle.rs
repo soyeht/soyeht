@@ -123,13 +123,28 @@ impl Workbench {
 
     /// Opens a terminal, or an agent running `harness`, in the selected workspace.
     pub(crate) fn open_pane(&mut self, harness: Option<String>, cx: &mut Context<Self>) {
-        let Some(workspace) = self.state.selected_workspace() else {
-            return;
-        };
-        let workspace_id = workspace.workspace_id.clone();
+        if let Some((workspace_id, ticket)) = self.expect_pane() {
+            self.request_pane(workspace_id, harness, None, ticket, cx);
+        }
+    }
+
+    /// Opens a terminal that runs `harness` in the selected workspace.
+    pub(crate) fn open_terminal_running(&mut self, harness: String, cx: &mut Context<Self>) {
+        if let Some((workspace_id, ticket)) = self.expect_pane() {
+            let command =
+                self.state
+                    .open_terminal_request(workspace_id, Some(harness), None, ticket);
+            self.send_open(command, ticket, cx);
+        }
+    }
+
+    /// Makes the selected workspace wait for the pane a new request opens: the workspace and the
+    /// request's ticket.
+    fn expect_pane(&mut self) -> Option<(String, u64)> {
+        let workspace_id = self.state.selected_workspace()?.workspace_id.clone();
         let ticket = self.next_ticket();
         self.state.expect_open(ticket, &workspace_id);
-        self.request_pane(workspace_id, harness, None, ticket, cx);
+        Some((workspace_id, ticket))
     }
 
     pub(crate) fn next_ticket(&mut self) -> u64 {
