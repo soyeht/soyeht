@@ -280,7 +280,7 @@ private typealias Fixture = RenderedViewFixture
   let (replica, owner) = shown(beat: .milliseconds(10))
   var beats = 0
   replica.startBeat("p") { beats += 1 }
-  for _ in 0..<400 where beats < 3 { try await Task.sleep(for: .milliseconds(5)) }
+  await settle { beats >= 3 }
   #expect(beats >= 3)
 
   #expect(replica.detach(owner, paneId: "p"))

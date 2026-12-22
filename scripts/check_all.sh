@@ -499,6 +499,8 @@ step always both mac-identifier-text:unit uv run python -m unittest discover -s 
 step always both mac-identifier-text:check uv run python scripts/check_mac_identifier_text.py
 step always both mac-view-colors:unit uv run python -m unittest discover -s scripts -p 'test_check_mac_view_colors.py'
 step always both mac-view-colors:check uv run python scripts/check_mac_view_colors.py
+step always both representable-updates:unit uv run python -m unittest discover -s scripts -p 'test_check_representable_updates.py'
+step always both representable-updates:check uv run python scripts/check_representable_updates.py
 step swift both swift:format-lint swift format lint --strict --recursive apps/shared/Sources apps/shared/Tests apps/dictation/Sources apps/dictation/Tests apps/mac/Sources apps/ios/Sources
 # EngineConnectionTests and PhoneConnectionTests launch the engine binaries from engine/target,
 # so the Swift tests need them built (with the contract checks on, like every engine build), the
