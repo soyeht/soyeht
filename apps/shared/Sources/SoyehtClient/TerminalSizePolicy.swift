@@ -80,10 +80,24 @@ public final class TerminalSizeModeStore {
 
   private var modes: [String: TerminalSizeMode] = [:]
   @ObservationIgnored private var sizeBeforeFit: [String: TerminalGrid] = [:]
+  /// The choices of the single-pane screen of a paired device, which sizes by claim (contract 28).
+  /// Kept apart from `modes`, which a card of the board reads and answers with `pane.resize`: a
+  /// choice made on one is never one of the other.
+  private var claimModes: [String: TerminalSizeMode] = [:]
 
   public init() {}
 
   public func mode(for paneId: String) -> TerminalSizeMode { modes[paneId] ?? .followMac }
+
+  /// The single-pane screen sizes a pane to itself unless the person asked for the computer's size.
+  public func claimMode(for paneId: String) -> TerminalSizeMode {
+    claimModes[paneId] ?? .fitThisScreen
+  }
+
+  /// The engine puts the computer's size back after a claim, so nothing is restored by the client.
+  public func setClaimMode(_ mode: TerminalSizeMode, for paneId: String) {
+    claimModes[paneId] = mode
+  }
 
   /// Switches `paneId` to `mode`. Returns the size to ask the engine for, when leaving a fit
   /// for the size the pane had before it.

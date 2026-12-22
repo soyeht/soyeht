@@ -37,6 +37,9 @@ mod layout_audit;
 mod layout_edit;
 mod logging;
 mod loop_form;
+#[cfg(feature = "dev-tools")]
+mod move_fixture;
+mod move_ui;
 mod neo;
 mod open_menu;
 mod os_notify;
@@ -47,6 +50,7 @@ mod picture;
 mod pointer;
 mod popup_fit;
 mod prefs;
+mod race_flow;
 mod redock;
 mod rename;
 mod shortcuts;
