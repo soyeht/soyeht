@@ -2,7 +2,7 @@
 //! (`systemctl --user import-environment`), and which gives them to the programs it starts.
 
 use super::Answer;
-use soyeht_platform::log::{self, Failure as _};
+use soyeht_platform::log::{self, Failure as _, streak::Streak};
 use soyeht_process::Limits;
 use std::{
     ffi::OsString,
@@ -17,12 +17,21 @@ const LIMITS: Limits = Limits::new(Duration::from_secs(1), 256 * 1024);
 /// How long an answer, or the lack of one, stands: a workspace that opens many terminals asks once.
 const KEEP: Duration = Duration::from_secs(10);
 
-#[derive(Default)]
 pub(super) struct Manager {
     asked: Option<Instant>,
     answer: Answer,
-    /// The kind of the last failure, so that one that repeats is logged once.
-    failing: Option<String>,
+    /// A system without a user manager fails every time: said once.
+    failures: Streak,
+}
+
+impl Default for Manager {
+    fn default() -> Self {
+        Self {
+            asked: None,
+            answer: Answer::new(),
+            failures: Streak::once(),
+        }
+    }
 }
 
 impl Manager {
@@ -30,15 +39,20 @@ impl Manager {
     /// this system has none.
     pub(super) fn answer(&mut self) -> &Answer {
         if self.asked.is_none_or(|asked| asked.elapsed() >= KEEP) {
-            let (answer, failing) = match ask() {
-                Ok(answer) => (answer, None),
-                Err(kind) => (Answer::new(), Some(kind)),
+            self.answer = match ask() {
+                Ok(answer) => {
+                    if self.failures.succeed().is_some() {
+                        log::event("ptyd.session_environment_known", &[]);
+                    }
+                    answer
+                }
+                Err(kind) => {
+                    if self.failures.fail(&kind) {
+                        log::event("ptyd.session_environment_unknown", &[("kind", &kind)]);
+                    }
+                    Answer::new()
+                }
             };
-            if let Some(kind) = failing.as_ref().filter(|_| failing != self.failing) {
-                log::event("ptyd.session_environment_unknown", &[("kind", kind)]);
-            }
-            self.answer = answer;
-            self.failing = failing;
             self.asked = Some(Instant::now());
         }
         &self.answer

@@ -76,6 +76,8 @@ Left out on purpose: `GPG_AGENT_INFO` (unused since GnuPG 2.1, which finds its s
   harness the person starts there.
 - A window manager that never tells the user manager its screen, with a supervisor started at
   login, still has no screen in a pane; its configuration needs the usual `import-environment`.
+- The Linux supervisor now runs a command of its own, so it keeps the one small shell with which
+  `soyeht-process` ends the commands of a program that died.
 - `soyeht service status` and `soyeht connect --start` now fail where they said "not registered"
   when the unit files are there and the user manager cannot be reached.
 
