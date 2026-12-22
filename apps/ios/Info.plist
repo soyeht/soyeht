@@ -28,7 +28,7 @@
 	<key>SoyehtLicense</key>
 	<string>Apache-2.0</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Scan the QR shown by Soyeht on the Mac to pair this iPhone or iPad.</string>
+	<string>Scan the QR shown by Soyeht on the computer to pair this iPhone or iPad.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Dictate messages to your agents, or talk with the avatar of a workspace: Soyeht listens while the composer's mic is on, and from the moment you start a voice conversation until you end it.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

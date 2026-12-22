@@ -19,7 +19,7 @@
     defer { fixture.tearDown(client) }
     try await fixture.startAndConnect(client)
 
-    let paneId = try await client.createTerminalPane(directory: fixture.directory)
+    let paneId = try await client.createTerminalPane(directory: fixture.directory.path)
     let owner = RenderedViewOwner()
     client.showRenderedView(paneId, owner: owner)
     try await until { client.renderedViews.view(of: paneId).status == .unbound }

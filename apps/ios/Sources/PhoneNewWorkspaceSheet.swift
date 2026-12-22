@@ -19,7 +19,7 @@ struct PhoneNewWorkspaceSheet: View {
   var body: some View {
     NavigationStack(path: $route) {
       Form {
-        Section("Folder on the Mac") {
+        Section("Folder on the computer") {
           NavigationLink(value: PhoneFolderRoute.picker) {
             if path.isEmpty {
               Label("Choose a folder", systemImage: "folder.badge.plus")

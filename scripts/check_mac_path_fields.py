@@ -3,11 +3,13 @@
 
 A file dropped or pasted into a SwiftUI field arrives as its path. On a window of another
 machine that path means nothing there, or names a different file (contract 22, section 7), so
-every `TextField`, `TextEditor` and `SecureField` of `apps/mac/Sources` and
+every `TextField`, `TextEditor`, `SecureField` and `.searchable` of `apps/mac/Sources` and
 `apps/shared/Sources` carries `.keepsHostPathsOut(of: <its own binding>, for: <client>)` in its
-modifier chain. A field that never belongs to a machine's surface has an entry in
-`scripts/mac_path_fields_allowlist.json`: its file, its binding, how many fields of the file
-that covers and why. An entry that no longer matches that many fields fails.
+modifier chain. An AppKit text field (`NSTextField`, `NSSearchField` and their kin, made or
+derived from, labels aside) takes no modifier, so each one fails. A field that never belongs to a
+machine's surface has an entry in `scripts/mac_path_fields_allowlist.json`: its file, its binding
+(the class, for an AppKit one), how many fields of the file that covers and why. An entry that no
+longer matches that many fields fails.
 """
 
 from __future__ import annotations
@@ -18,34 +20,22 @@ import sys
 from collections.abc import Iterator
 from pathlib import Path
 
-from check_dead_public_swift import STRING_START, blank_comments, string_end, swift_files
+from check_dead_public_swift import code_only, swift_files
 from check_swallowed_errors import skip_balanced
 
 
 SOURCES = ("apps/mac/Sources", "apps/shared/Sources")
 ALLOWLIST = "scripts/mac_path_fields_allowlist.json"
 GUARD = "keepsHostPathsOut"
-FIELD = re.compile(r"(?<!\w)(TextField|TextEditor|SecureField)\b(?=\s*[({])")
+FIELD = re.compile(r"(?<!\w)(TextField|TextEditor|SecureField)\b(?=\s*[({])|\.\s*(searchable)\b(?=\s*\()")
+APPKIT_CLASS = r"(NSTextField|NSSecureTextField|NSSearchField|NSComboBox|NSTokenField)\b"
+APPKIT = re.compile(rf"(?<![\w.]){APPKIT_CLASS}(?=\s*\()|\bclass\s+\w+\s*:\s*{APPKIT_CLASS}")
+# `NSTextField(labelWithString:)` and the others that make words to read, not to type in.
+APPKIT_LABEL = re.compile(r"\s*\(\s*(?:labelWith|wrappingLabelWith)")
 # What may stand between the parts of one expression: blanks and conditional compilation lines.
 GAP = re.compile(r"(?:\s|#(?:if|elseif|else|endif)\b[^\n]*)*")
 MODIFIER = re.compile(r"\.\s*(\w+)")
 CLOSURE_LABEL = re.compile(r"\w+\s*:\s*(?=\{)")
-
-
-def code_only(source: str) -> str:
-    """The source with its comments and string literals blanked, keeping every offset."""
-    code = blank_comments(source)
-    out: list[str] = []
-    index = 0
-    while index < len(code):
-        if opening := STRING_START.match(code, index):
-            end = string_end(code, opening.end(), opening.group(1), opening.group(2))
-            out.append(re.sub(r"[^\n]", " ", code[index:end]))
-            index = end
-        else:
-            out.append(code[index])
-            index += 1
-    return "".join(out)
 
 
 def gap_end(code: str, index: int) -> int:
@@ -108,8 +98,13 @@ def unguarded(source: str) -> list[tuple[int, str, str]]:
             name == GUARD and argument(passed, "of") == binding
             for name, passed in modifiers(code, end)
         ):
-            found.append((code.count("\n", 0, field.start()) + 1, field.group(1), binding))
-    return found
+            kind = field.group(1) or field.group(2)
+            found.append((code.count("\n", 0, field.start()) + 1, kind, binding))
+    for field in APPKIT.finditer(code):
+        if not APPKIT_LABEL.match(code, field.end()):
+            kind = field.group(1) or field.group(2)
+            found.append((code.count("\n", 0, field.start()) + 1, kind, kind))
+    return sorted(found)
 
 
 def violations(files: dict[str, str], allowlist: list[dict]) -> list[str]:
@@ -128,8 +123,9 @@ def violations(files: dict[str, str], allowlist: list[dict]) -> list[str]:
         if len(fields) != allowed.get((path, binding), 0):
             problems.extend(
                 f"{path}:{line}: {field} bound to `{binding}` takes a path of this computer into "
-                f"another machine's text: add .{GUARD}(of: {binding}, for: client), or say in "
-                f"{ALLOWLIST} why it never belongs to a machine"
+                f"another machine's text: add .{GUARD}(of: <its binding>, for: client) (an AppKit "
+                f"field cannot take it: use a SwiftUI one), or say in {ALLOWLIST} why it never "
+                f"belongs to a machine"
                 for line, field in fields
             )
     problems.extend(

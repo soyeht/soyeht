@@ -88,9 +88,11 @@ fn is_absolute(path: &str) -> bool {
     )
 }
 
-/// The last component of a path, which names the workspace made for it.
+/// The last component of a path, which names the workspace made for it. A path that starts with
+/// `/` is read by `/` alone, since a backslash is a character of its names.
 pub fn name_of(path: &str) -> String {
-    path.split(is_separator)
+    let posix = path.starts_with('/');
+    path.split(|character: char| character == '/' || (!posix && is_separator(character)))
         .rfind(|part| !part.is_empty())
         .unwrap_or(path)
         .to_owned()

@@ -70,7 +70,7 @@ public struct UsageDetailModel: Sendable {
       content = .notice(
         Notice(
           message: onThisMac
-            ? "Allow access in Settings." : "Allow access in Settings on your Mac.",
+            ? "Allow access in Settings." : "Allow access in Settings on your computer.",
           symbol: "lock"))
     case (_, let primary?):
       let rows = [primary, reading.secondary].compactMap { $0 }.map {

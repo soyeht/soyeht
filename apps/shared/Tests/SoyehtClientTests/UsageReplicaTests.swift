@@ -143,7 +143,7 @@ private final class RateLimitRetryProbe {
   let missing = UsageReading(
     provider: .codex, state: .unavailable, unavailableReason: .tool_not_found,
     source: .codex_app_server, fetchedAt: "2026-09-23T12:00:00Z")
-  #expect(UsagePresentation(missing).unavailableMessage == "Codex not found on this Mac.")
+  #expect(UsagePresentation(missing).unavailableMessage == "Codex not found on the computer.")
   let failed = UsageReading(
     provider: .codex, state: .unavailable, unavailableReason: .app_server_failed,
     source: .codex_app_server, fetchedAt: "2026-09-23T12:00:00Z")
@@ -245,7 +245,7 @@ private final class RateLimitRetryProbe {
         source: .codex_app_server, fetchedAt: "2026-09-23T12:00:01Z")))
   let reading = try #require(client.usage.readings.first)
   #expect(reading.unavailableReason == .tool_not_found)
-  #expect(UsagePresentation(reading).unavailableMessage == "Codex not found on this Mac.")
+  #expect(UsagePresentation(reading).unavailableMessage == "Codex not found on the computer.")
 }
 
 @MainActor @Test func usageRefreshCoalescesConcurrentCallsAndHonorsTheWireInterval() async throws {

@@ -14,8 +14,7 @@ public struct FilePathReference: Equatable, Sendable {
   }
 
   /// The reference a label stands for, read the way the workspace's system writes paths.
-  public static func parse(_ value: String, dialect: FilePathDialect = .posix) -> FilePathReference?
-  {
+  public static func parse(_ value: String, dialect: FilePathDialect) -> FilePathReference? {
     let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
     let range = NSRange(text.startIndex..<text.endIndex, in: text)
     guard let match = FilePathLinks.matcher(for: dialect)?.firstMatch(in: text, range: range),
@@ -39,10 +38,20 @@ public struct FilePathReference: Equatable, Sendable {
 /// iPhone or iPad workspace is `.posix`. `.windows` is what a client connected to a Windows
 /// engine reads (the desktop client reads it on Windows): `\` separates like `/`, a drive or a
 /// UNC share makes a path absolute, a path may be quoted to hold whitespace, and the MSVC
-/// `file(line,column)` is a location. Both are held together by `contracts/vectors/file-paths.json`.
+/// `file(line,column)` is a location. Both, and which system reads by which, are held together by
+/// `contracts/vectors/file-paths.json`.
 public enum FilePathDialect: Sendable, CaseIterable {
   case posix
   case windows
+
+  /// How a machine of `system` writes its paths; none for a system this build does not know.
+  public init?(system: MachineSystem) {
+    switch system {
+    case .macos, .linux: self = .posix
+    case .windows: self = .windows
+    case .unknown: return nil
+    }
+  }
 }
 
 public enum FilePathTextSegment: Equatable, Sendable {
@@ -102,7 +111,7 @@ public enum FilePathLinks {
     }
   }
 
-  public static func segments(in text: String, dialect: FilePathDialect = .posix)
+  public static func segments(in text: String, dialect: FilePathDialect)
     -> [FilePathTextSegment]
   {
     guard let matcher = matcher(for: dialect) else { return [.plain(text)] }
@@ -136,6 +145,13 @@ public enum FilePathLinks {
     return path.split(separator: "/", omittingEmptySubsequences: false).allSatisfy {
       !$0.isEmpty && $0 != "." && $0 != ".."
     }
+  }
+
+  /// Whether `path` is one a reference may hold, written as `path(_:dialect:)` writes it.
+  static func holds(_ path: String, dialect: FilePathDialect) -> Bool {
+    // A share is kept with `/` and read from a label with `\`.
+    let label = path.hasPrefix("//") ? #"\\"# + path.dropFirst(2) : path
+    return self.path(label, dialect: dialect) == path
   }
 
   /// The path a label names, with `/` between components and no leading `./`, or nil when it only
@@ -176,12 +192,18 @@ public enum FilePathLinks {
 
 public struct FilePathOpenAction: Sendable {
   private let handler: (@MainActor @Sendable (String, FilePathReference) -> Void)?
+  /// How the engine whose words are shown writes its paths (`EngineClient.filePathDialect`);
+  /// none marks no file reference.
+  let dialect: FilePathDialect?
 
-  public init(_ handler: @escaping @MainActor @Sendable (String, FilePathReference) -> Void) {
-    self.handler = handler
+  public init(
+    dialect: FilePathDialect?,
+    _ handler: @escaping @MainActor @Sendable (String, FilePathReference) -> Void
+  ) {
+    (self.dialect, self.handler) = (dialect, handler)
   }
 
-  fileprivate init() { handler = nil }
+  fileprivate init() { (dialect, handler) = (.posix, nil) }
 
   fileprivate var enabled: Bool { handler != nil }
 
@@ -223,7 +245,9 @@ public struct FilePathText: View {
       .environment(
         \.openURL,
         OpenURLAction { url in
-          if let reference = Self.reference(from: url) {
+          if let dialect = openFile.dialect,
+            let reference = Self.reference(from: url, dialect: dialect)
+          {
             openFile(workspaceId: workspaceId, reference: reference)
             return .handled
           }
@@ -237,7 +261,10 @@ public struct FilePathText: View {
     guard openFile.enabled || openWeb.enabled else { return base }
     var result = base
     var offset = 0
-    for segment in FilePathLinks.segments(in: String(base.characters)) {
+    let text = String(base.characters)
+    let segments =
+      openFile.dialect.map { FilePathLinks.segments(in: text, dialect: $0) } ?? [.plain(text)]
+    for segment in segments {
       switch segment {
       case .plain(let value):
         if openWeb.enabled { linkWebAddresses(in: value, offset: offset, of: &result) }
@@ -266,7 +293,7 @@ public struct FilePathText: View {
     }
   }
 
-  private static func url(for reference: FilePathReference) -> URL? {
+  static func url(for reference: FilePathReference) -> URL? {
     var components = URLComponents()
     components.scheme = "soyeht-file"
     components.host = "open"
@@ -278,14 +305,14 @@ public struct FilePathText: View {
     return components.url
   }
 
-  private static func reference(from url: URL) -> FilePathReference? {
+  static func reference(from url: URL, dialect: FilePathDialect) -> FilePathReference? {
     guard url.scheme == "soyeht-file", url.host == "open",
       let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
     else { return nil }
     let values = Dictionary(
       items.compactMap { item in item.value.map { (item.name, $0) } },
       uniquingKeysWith: { first, _ in first })
-    guard let path = values["path"], FilePathLinks.valid(path),
+    guard let path = values["path"], FilePathLinks.holds(path, dialect: dialect),
       let lineText = values["line"], let line = UInt32(lineText)
     else { return nil }
     let column = values["column"].flatMap(UInt32.init)

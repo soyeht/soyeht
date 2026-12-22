@@ -3,25 +3,13 @@
     "file": "apps/mac/Sources/MachineViews.swift",
     "binding": "text",
     "fields": 1,
-    "reason": "Adding a machine: its ssh target, pairing link and name are typed before any machine has a surface."
-  },
-  {
-    "file": "apps/mac/Sources/Web/WebPaneSurface.swift",
-    "binding": "$findText",
-    "fields": 1,
-    "reason": "A web pane is drawn for this computer's engine only (drawsWebPanes)."
-  },
-  {
-    "file": "apps/mac/Sources/Web/WebPaneSurface.swift",
-    "binding": "$address",
-    "fields": 1,
-    "reason": "A web pane is drawn for this computer's engine only (drawsWebPanes)."
+    "reason": "Adding a machine: this computer consumes the text itself (an ssh target, a pairing link, a name)."
   },
   {
     "file": "apps/shared/Sources/SoyehtClient/AgentComposer.swift",
     "binding": "text",
     "fields": 2,
-    "reason": "The composer's field, one per system version; AgentComposer, its only user, guards what it draws."
+    "reason": "The composer's field, one per system version, private to the file whose AgentComposer guards what it draws."
   },
   {
     "file": "apps/shared/Sources/SoyehtClient/DictationVocabularyView.swift",

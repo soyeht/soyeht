@@ -67,7 +67,8 @@ struct PhoneAgentChoiceView: View {
       Section {
         ContentUnavailableView(
           "No agents available", systemImage: "cpu",
-          description: Text("Check again after installing or configuring an agent on the Mac."))
+          description: Text("Check again after installing or configuring an agent on the computer.")
+        )
       }
       .listRowBackground(PhonePalette.face)
     case .noMatches:

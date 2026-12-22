@@ -112,7 +112,7 @@ struct WorkspaceWindow: View {
     )
     .environment(
       \.filePathOpenAction,
-      FilePathOpenAction { workspaceId, reference in
+      FilePathOpenAction(dialect: client.filePathDialect) { workspaceId, reference in
         openFileReference(workspaceId: workspaceId, reference: reference)
       }
     )

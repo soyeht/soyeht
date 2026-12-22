@@ -108,7 +108,7 @@ struct AgentSignInCard: View {
         }
       }
     #else
-      Text("Finish sign-in on the Mac, then return here.")
+      Text("Finish sign-in on the computer, then return here.")
         .font(style.captionFont).foregroundStyle(style.secondary)
     #endif
   }

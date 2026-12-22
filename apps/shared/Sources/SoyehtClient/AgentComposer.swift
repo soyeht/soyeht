@@ -189,7 +189,7 @@ struct AgentComposer<HarnessControl: View>: View {
 @MainActor @Observable final class AgentComposerCaret {
   private var selection: Any?
 
-  @ViewBuilder func textField(text: Binding<String>) -> some View {
+  @ViewBuilder fileprivate func textField(text: Binding<String>) -> some View {
     if #available(macOS 15, iOS 18, *) {
       TextField("", text: text, selection: binding(for: text), axis: .vertical)
     } else {

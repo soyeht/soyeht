@@ -95,7 +95,8 @@ struct PaneCardHeader: View {
         color: MacTheme.secondary
       )
     } else {
-      let folder = PaneFolderText.display(cwd: pane.cwd, home: NSHomeDirectory())
+      let folder = PaneFolderText.display(
+        cwd: pane.cwd, home: client.sharesHostFiles ? NSHomeDirectory() : nil)
       Text(verbatim: folder)
         .font(MacTheme.mono(MacTheme.TypeScale.small, weight: .medium))
         .foregroundStyle(MacTheme.secondary)

@@ -42,7 +42,7 @@ public enum PaneClosePolicy {
       guard EditorTabPolicy.closeNeedsConfirmation(file) else { return nil }
       return CloseConfirmation(
         title: "Close \(fileName(file, fallback: pane.name))?",
-        message: "Its changes conflict with the file on disk. The draft stays on the Mac.")
+        message: "Its changes conflict with the file on disk. The draft stays on the computer.")
     }
   }
 
@@ -56,7 +56,7 @@ public enum PaneClosePolicy {
     let panes = paneCount == 1 ? "its pane" : "its \(paneCount) panes"
     return CloseConfirmation(
       title: "Close \(workspace.name)?",
-      message: "The processes in \(panes) will be terminated. The folder stays on the Mac.",
+      message: "The processes in \(panes) will be terminated. The folder stays on the computer.",
       confirmTitle: closeWorkspaceTitle)
   }
 

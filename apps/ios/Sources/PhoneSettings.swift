@@ -15,13 +15,13 @@ struct PhoneSettings: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 24) {
           Text("Usage").font(.title2.bold())
-          Text("Subscription windows reported by the provider tools signed in on your Mac.")
+          Text("Subscription windows reported by the provider tools signed in on your computer.")
             .font(.subheadline)
             .foregroundStyle(PhonePalette.secondary)
           if client.usage.readings.isEmpty {
             ContentUnavailableView(
               "No usage readers", systemImage: "chart.donut",
-              description: Text("Connect to the Mac and try again."))
+              description: Text("Connect to the computer and try again."))
           } else {
             rings
             if let reading = selectedReading { PhoneUsageDetail(reading: reading) }
@@ -68,7 +68,7 @@ struct PhoneSettings: View {
         VStack(alignment: .leading, spacing: 4) {
           Text("Open external links in Soyeht")
           Text(
-            "When off, external links open in Safari. Links to the Mac itself open in a web pane on the Mac."
+            "When off, external links open in Safari. Links to the computer itself open in a web pane on the computer."
           )
           .font(.caption)
           .foregroundStyle(PhonePalette.secondary)
@@ -79,7 +79,7 @@ struct PhoneSettings: View {
         VStack(alignment: .leading, spacing: 4) {
           Text("Let programs copy to the clipboard")
           Text(
-            "Off by default. A program running on the Mac could replace what you copied, and other devices may share this clipboard. Taken only while the app is open and the terminal is on screen."
+            "Off by default. A program running on the computer could replace what you copied, and other devices may share this clipboard. Taken only while the app is open and the terminal is on screen."
           )
           .font(.caption)
           .foregroundStyle(PhonePalette.secondary)

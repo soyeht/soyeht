@@ -5,6 +5,11 @@
     {"name": "blanks stay", "path": "/Users/ana/my project", "workspaceName": "my project"},
     {"name": "a dot folder keeps its dot", "path": "/srv/.config", "workspaceName": ".config"},
     {"name": "a backslash path is split too", "path": "C:\\work\\app", "workspaceName": "app"},
+    { "name": "a backslash in a name of a path from the root is part of it", "path": "/home/u/a\\b", "workspaceName": "a\\b" },
+    { "name": "trailing separators do not name it", "path": "/home/u/app///", "workspaceName": "app" },
+    { "name": "a drive alone is named for itself", "path": "C:\\", "workspaceName": "C:" },
+    { "name": "a Windows folder with a trailing separator", "path": "C:\\Users\\x\\", "workspaceName": "x" },
+    { "name": "a folder of a share", "path": "\\\\server\\share\\dir", "workspaceName": "dir" },
     {"name": "the root is named for itself", "path": "/", "workspaceName": "/"}
   ],
   "resolve": [

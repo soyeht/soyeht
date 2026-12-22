@@ -196,7 +196,9 @@ public final class TerminalHost: NSObject, @preconcurrency TerminalViewDelegate 
   public func scrolled(source: TerminalView, position: Double) {}
   public func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
     guard let workspaceId = representedPane?.workspaceId else { return }
-    if let reference = FilePathReference.parse(link) {
+    if let dialect = client.filePathDialect,
+      let reference = FilePathReference.parse(link, dialect: dialect)
+    {
       openFile(workspaceId, reference)
     } else if let destination = WebLinkRouting.destination(
       for: link, openExternalLinksInSoyeht: true)

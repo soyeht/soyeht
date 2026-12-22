@@ -58,7 +58,7 @@ struct PhonePaneBoardView: View {
           } else {
             ContentUnavailableView(
               "No open panes", systemImage: "rectangle.split.2x1",
-              description: Text("Open a pane on the Mac to continue here."))
+              description: Text("Open a pane on the computer to continue here."))
           }
         }
         .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)

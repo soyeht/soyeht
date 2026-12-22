@@ -264,7 +264,7 @@ struct UsageSettingsDetail: View {
         }
         .buttonStyle(.floatingSecondary)
       }
-      Text("Subscription windows reported by the provider tools signed in on this Mac.")
+      Text("Subscription windows reported by the provider tools signed in on the computer.")
         .font(MacTheme.ui(MacTheme.TypeScale.caption))
         .foregroundStyle(MacTheme.secondary)
       ViewThatFits(in: .horizontal) {

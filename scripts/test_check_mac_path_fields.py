@@ -54,6 +54,32 @@ AvatarTextField(text: $fifth)
             ],
         )
 
+    def test_holds_a_search_field_to_the_guard_and_refuses_an_appkit_field(self) -> None:
+        self.assertEqual(
+            unguarded(
+                "List {}.searchable(text: $query).keepsHostPathsOut(of: $query, for: client)\n"
+                'let label = NSTextField(labelWithString: "words")\n'
+                "let found = view as? NSTextField\n"
+            ),
+            [],
+        )
+        source = """
+List {}
+  .searchable(text: $query, prompt: "Find")
+let field = NSTextField(string: "")
+let search = NSSearchField()
+final class NameField: NSTextField {}
+"""
+        self.assertEqual(
+            unguarded(source),
+            [
+                (3, "searchable", "$query"),
+                (4, "NSTextField", "NSTextField"),
+                (5, "NSSearchField", "NSSearchField"),
+                (6, "NSTextField", "NSTextField"),
+            ],
+        )
+
     def test_the_allowlist_covers_exactly_the_fields_it_counts_and_says_why(self) -> None:
         files = {"apps/mac/Sources/A.swift": 'TextField("", text: $query)\n'}
         entry = {"file": "apps/mac/Sources/A.swift", "binding": "$query", "fields": 1,

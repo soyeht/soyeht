@@ -97,7 +97,7 @@ public struct SlashCatalog: Sendable {
     if commands.contains(where: { $0.name == "$" + name }) {
       return arguments.isEmpty ? "$\(name)" : "$\(name) \(arguments)"
     }
-    let manifest = (skill.path as NSString).appendingPathComponent("SKILL.md")
+    let manifest = WorkspaceFolderPolicy.join(skill.path, "SKILL.md")
     let request = "Use the Soyeht skill \"\(name)\": read \(manifest) and follow it."
     return arguments.isEmpty ? request : request + "\n\n" + arguments
   }

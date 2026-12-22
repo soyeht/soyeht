@@ -123,7 +123,7 @@ struct PhoneWorkspaceSplit<Status: View, Options: View>: View {
         ContentUnavailableView {
           Label("No workspaces", systemImage: "rectangle.split.2x1")
         } description: {
-          Text("Open a folder on the Mac to start here.")
+          Text("Open a folder on the computer to start here.")
         } actions: {
           Button("New Workspace") { action = .newWorkspace }
             .buttonStyle(.borderedProminent)

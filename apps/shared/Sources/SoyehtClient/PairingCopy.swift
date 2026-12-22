@@ -21,7 +21,7 @@ public enum PairingCopy {
   /// The onboarding line of a device that has no Mac yet: where to find the QR code and what to
   /// do with it. `device` is the name of the device the person holds (`DictationPlatform.title`).
   public static func onboarding(on device: String) -> String {
-    "On your Mac, open \(AppName.display()) and choose “\(pairButton)”. Then scan the code with this \(device) and confirm access on the Mac."
+    "On your computer, open \(AppName.display()) and choose “\(pairButton)”. Then scan the code with this \(device) and confirm access on the computer."
   }
 
   /// The short code a pairing shows on the new device and on the Mac, for the person to compare

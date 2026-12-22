@@ -10,8 +10,8 @@
   @MainActor @Observable private final class TypedText {
     var text = ""
     var taken: [URL] = []
-    /// The text the view was last drawn with.
-    var drawn = ""
+    /// Each change of the text a view showing it saw, with the text the change made.
+    var seen: [String] = []
   }
 
   private struct GuardedField: View {
@@ -19,19 +19,28 @@
     let client: EngineClient
     let sendsBytes: Bool
     let dragged: NSPasteboard
+    /// Written over the text by another `onChange` when it holds the path.
+    var rewrite: (path: String, suffix: String)?
 
     var body: some View {
-      TextField("", text: $model.text, axis: .vertical).modifier(
-        HostPathGuard(
-          text: $model.text, client: client,
-          take: sendsBytes ? { model.taken += $0 } : nil, pasteboards: { [dragged] })
-      )
-      .onChange(of: model.text) { _, new in model.drawn = new }
+      TextField("", text: $model.text, axis: .vertical)
+        // Before the guard, so it writes over the text before the guard reads it.
+        .onChange(of: model.text) {
+          if let rewrite, model.text.contains(rewrite.path), !model.text.hasSuffix(rewrite.suffix) {
+            model.text += rewrite.suffix
+          }
+        }
+        .modifier(
+          HostPathGuard(
+            text: $model.text, client: client,
+            take: sendsBytes ? { model.taken += $0 } : nil, pasteboards: { [dragged] })
+        )
+        .onChange(of: model.text) { _, new in model.seen.append(new) }
     }
   }
 
-  /// The field of a view in a window that is never shown, with the keyboard.
-  @MainActor private func editor(of view: some View) async throws -> (NSWindow, NSTextView) {
+  /// A window that is never shown, holding `view`, and the view's text field.
+  @MainActor private func window(of view: some View) async throws -> (NSWindow, NSTextField) {
     let host = NSHostingView(rootView: view)
     let window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 400, height: 100), styleMask: [.titled],
@@ -42,13 +51,18 @@
       (view as? NSTextField) ?? view.subviews.lazy.compactMap(field(in:)).first
     }
     #expect(await settles(within: 10000) { field(in: host) != nil })
-    let found = try #require(field(in: host))
-    #expect(window.makeFirstResponder(found))
-    return (window, try #require(found.currentEditor() as? NSTextView))
+    return (window, try #require(field(in: host)))
   }
 
-  /// One at a time: the field tests each drive the keyboard of their own window.
-  @MainActor @Suite(.serialized) struct HostFileRules {
+  /// Gives `field` the keyboard and returns its editor. AppKit hands these windows one field
+  /// editor, so whoever types takes it first and types before it next waits.
+  @MainActor private func typing(into field: NSTextField, of window: NSWindow) throws -> NSTextView
+  {
+    #expect(window.makeFirstResponder(field))
+    return try #require(field.currentEditor() as? NSTextView)
+  }
+
+  @MainActor @Suite struct HostFileRules {
     private func otherEngines() throws -> [EngineClient] {
       let target = try #require(SSHTarget(parsing: "ana@box"))
       return [
@@ -143,32 +157,42 @@
       try await puttingAPathIn(sendsBytes: true, windows: 2)
     }
 
+    /// Another `onChange` may write over the text the path came in with.
+    @Test func aPathIsTakenOutOfATextAnotherChangeWroteOver() async throws {
+      try await puttingAPathIn(sendsBytes: true, rewritten: true)
+    }
+
     @Test func aPathDroppedOrPastedIntoAFieldIsTakenBackOut() async throws {
       for sendsBytes in [false, true] { try await puttingAPathIn(sendsBytes: sendsBytes) }
     }
 
-    private func puttingAPathIn(sendsBytes: Bool, windows: Int = 1) async throws {
+    private func puttingAPathIn(sendsBytes: Bool, windows: Int = 1, rewritten: Bool = false)
+      async throws
+    {
       let path = "/Users/ana/secret.txt"
       let files = holding(path)
       defer { files.releaseGlobally() }
       let (model, remote) = (TypedText(), try otherEngines()[0])
-      let shown = GuardedField(model: model, client: remote, sendsBytes: sendsBytes, dragged: files)
-      var opened = [try await editor(of: shown)]
-      while opened.count < windows { opened.append(try await editor(of: shown)) }
+      var shown = GuardedField(model: model, client: remote, sendsBytes: sendsBytes, dragged: files)
+      if rewritten { shown.rewrite = (path, "!") }
+      var opened = [try await window(of: shown)]
+      while opened.count < windows { opened.append(try await window(of: shown)) }
       defer { for (window, _) in opened { window.close() } }
-      let (window, field) = opened[0]
-      #expect(window.makeFirstResponder(field))
+      var field = try typing(into: opened[0].1, of: opened[0].0)
       field.insertText("ask", replacementRange: field.selectedRange())
-      #expect(await settles(within: 10000) { model.drawn == "ask" })
+      #expect(await settles(within: 10000) { model.seen.last == "ask" })
+      field = try typing(into: opened[0].1, of: opened[0].0)
+      field.moveToEndOfDocument(nil)
       field.insertText(path, replacementRange: field.selectedRange())
+      // A view's guard is an `onChange` of the same update as its other one, which records the
+      // path: once every view has, every guard has run.
       #expect(
         await settles(within: 10000) {
-          model.text == "ask" && opened.allSatisfy { $0.1.string == "ask" }
+          model.seen.filter { $0.contains(path) }.count >= windows && model.text == "ask"
+            && opened.allSatisfy { $0.1.stringValue == "ask" }
         })
-      // The fields observe a change in the same update; a late one gets its turn too.
-      try await Task.sleep(for: .milliseconds(200))
       if sendsBytes {
-        #expect(model.taken.map(\.path) == [path] && remote.problem == nil)
+        #expect(model.taken.map(\.path) == [path] && remote.problem == nil, "\(model.seen)")
       } else {
         #expect(model.taken.isEmpty && remote.problem != nil)
       }

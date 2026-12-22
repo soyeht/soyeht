@@ -330,6 +330,13 @@ extension EngineClient {
   /// only: on another engine's word the client does none of them.
   public var sharesHostFiles: Bool { route == .local }
 
+  /// How the paths of this engine's workspaces are written: this computer's way for its own, and
+  /// for another machine what its `welcome` said. None while it has not said, or said a system
+  /// this build does not know: no file reference is then read by a guess.
+  public var filePathDialect: FilePathDialect? {
+    remote.isRemote ? remote.system.flatMap(FilePathDialect.init(system:)) : .posix
+  }
+
   /// The engine's `path` as a file of this computer, or `nil` when the engine is not its own.
   public func hostFile(_ path: String, isDirectory: Bool = false) -> URL? {
     sharesHostFiles ? URL(fileURLWithPath: path, isDirectory: isDirectory) : nil
