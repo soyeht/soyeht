@@ -53,6 +53,51 @@ pub(super) fn terminate(pid: u32) -> std::io::Result<()> {
     }
 }
 
+/// Whether the child `pid` of this process has ended, without reaping it: until it is reaped
+/// its number, and the group it leads, cannot be given to another process.
+///
+/// # Errors
+/// [`std::io::ErrorKind::InvalidInput`] for 0, and the system's otherwise, such as when `pid`
+/// is no child of this process.
+pub fn has_exited(pid: u32) -> std::io::Result<bool> {
+    if pid == 0 {
+        return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
+    }
+    // SAFETY: siginfo_t is plain data, and a zero `si_pid` is how "none has ended" is read.
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    // SAFETY: `info` is a siginfo_t the call may fill; WNOWAIT leaves the child to be reaped.
+    let waited = unsafe {
+        libc::waitid(
+            libc::P_PID,
+            libc::id_t::from(pid),
+            &raw mut info,
+            libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+        )
+    };
+    if waited != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: a waitid that succeeded filled the fields of a child's state, or left zero.
+    Ok(unsafe { info.si_pid() } != 0)
+}
+
+/// Makes the child of `command` the leader of a session of its own, and so of a process group
+/// of its own, with no controlling terminal. Do not also give the command a process group: a
+/// group leader cannot start a session.
+pub fn lead_new_session(command: &mut std::process::Command) -> &mut std::process::Command {
+    use std::os::unix::process::CommandExt as _;
+    // SAFETY: the closure runs in the forked child before the exec, calls only `setsid`, which
+    // is async-signal-safe, and touches no memory of this process.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        })
+    }
+}
+
 /// Ends `leader`, everything in the process group it leads, and every descendant that left
 /// the group. This is the Unix form of `windows::Spawned::kill_tree`.
 ///
@@ -140,22 +185,46 @@ fn parent_links() -> Vec<(u32, u32)> {
     pids.into_iter()
         .filter(|pid| *pid > 0)
         .filter_map(|pid| {
-            // SAFETY: proc_bsdinfo is plain data that the call fills.
-            let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
-            let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
-            // SAFETY: the buffer is a proc_bsdinfo of `size` bytes.
-            let read = unsafe {
-                libc::proc_pidinfo(
-                    pid,
-                    libc::PROC_PIDTBSDINFO,
-                    0,
-                    std::ptr::from_mut(&mut info).cast(),
-                    size,
-                )
-            };
-            (read == size).then_some((pid as u32, info.pbi_ppid))
+            // ignored: the process may have exited since the listing
+            let info = bsd_info(pid).ok()?;
+            Some((pid as u32, info.pbi_ppid))
         })
         .collect()
+}
+
+/// What the system's process table says of `pid`: its state, its parent and the rest. A process
+/// that has ended is not found, although its parent has not collected it.
+#[cfg(target_os = "macos")]
+pub(super) fn bsd_info(pid: libc::pid_t) -> std::io::Result<libc::proc_bsdinfo> {
+    // SAFETY: proc_bsdinfo is plain data that the call fills.
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    // SAFETY: the buffer is a proc_bsdinfo of `size` bytes.
+    let read = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            std::ptr::from_mut(&mut info).cast(),
+            size,
+        )
+    };
+    match read {
+        _ if read == size => Ok(info),
+        // The call worked and gave another record than the one asked for, so it set no error.
+        1.. => Err(std::io::ErrorKind::InvalidData.into()),
+        _ => Err(std::io::Error::last_os_error()),
+    }
+}
+
+/// What `/proc/PID/stat` says of a process after its name: the state, the parent and the rest. The
+/// name stands in parentheses and can contain any character, a parenthesis included.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(super) fn stat_after_name(pid: u32) -> std::io::Result<String> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat"))?;
+    stat.rsplit_once(')')
+        .map(|(_, after)| after.to_owned())
+        .ok_or_else(|| std::io::ErrorKind::InvalidData.into())
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -168,10 +237,8 @@ fn parent_links() -> Vec<(u32, u32)> {
             // ignored: processes exit during the scan, so an entry that cannot be read is skipped
             let pid: u32 = entry.ok()?.file_name().to_str()?.parse().ok()?;
             // ignored: the process may have exited since the listing
-            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-            // The command name is parenthesized and may contain whitespace.
-            let after_name = stat.rsplit_once(')')?.1;
-            let parent = after_name.split_whitespace().nth(1)?.parse().ok()?;
+            let stat = stat_after_name(pid).ok()?;
+            let parent = stat.split_whitespace().nth(1)?.parse().ok()?;
             Some((pid, parent))
         })
         .collect()
@@ -220,6 +287,29 @@ mod tests {
         let mut next_pid = || lines.next().unwrap().unwrap().parse::<u32>().unwrap();
         let sleepers = [next_pid(), next_pid()];
         (leader, sleepers)
+    }
+
+    #[test]
+    fn a_child_that_ended_is_seen_without_being_reaped() {
+        let _serial = crate::testing::serialize_processes();
+        let mut child = Command::new("sh")
+            .args(["-c", "read line"])
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        assert!(!has_exited(child.id()).unwrap());
+        drop(child.stdin.take());
+        while !has_exited(child.id()).unwrap() {
+            thread::sleep(Duration::from_millis(5));
+        }
+        // Still there to be reaped, and seen as ended as often as it is asked.
+        assert!(has_exited(child.id()).unwrap());
+        child.wait().unwrap();
+        assert!(has_exited(child.id()).is_err(), "reaped: no child any more");
+        assert_eq!(
+            has_exited(0).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidInput
+        );
     }
 
     #[test]

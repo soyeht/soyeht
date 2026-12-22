@@ -135,14 +135,12 @@ mod system {
     const FALLBACK_LIMIT: libc::c_int = 1 << 16;
 
     pub(super) fn detach_and_spawn(command: &mut Command) -> io::Result<Child> {
+        crate::process::lead_new_session(command);
         // SAFETY: the closure runs in the forked child before the exec and calls only
-        // `setsid`, `syscall`, `sysconf` and `fcntl`, which are async-signal-safe, and touches no
-        // memory of this process.
+        // `syscall`, `sysconf` and `fcntl`, which are async-signal-safe, and touches no memory
+        // of this process.
         unsafe {
             command.pre_exec(|| {
-                if libc::setsid() == -1 {
-                    return Err(io::Error::last_os_error());
-                }
                 close_on_exec_above_stderr();
                 Ok(())
             });
