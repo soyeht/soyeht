@@ -70,12 +70,14 @@ jobs:
         run: |
           npm ci --prefix scripts/quality --ignore-scripts
           cargo install cargo-machete --version 0.9.2 --locked
-      # The suites configure the prompt of the person's shell through a zsh startup file.
+      # The suites configure the prompt of the person's shell through a zsh startup file. Ubuntu's own
+      # startup file asks a question first when a system directory is writable, as they are on a runner.
       - name: The shell of the end-to-end suites
         if: matrix.part == 'engine'
         run: |
           sudo apt-get update -q
           sudo apt-get install -yq zsh
+          echo skip_global_compinit=1 | sudo tee -a /etc/zsh/zshenv
           echo "SHELL=/usr/bin/zsh" >> "$GITHUB_ENV"
       # docs/platforms.md, "Running the Linux check".
       - name: The libraries of the desktop client

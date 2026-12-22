@@ -41,10 +41,10 @@ MONITORS = {
     "update-manifest-expiry.yml":
         "uv run python scripts/release_manifest.py check-expiry --allow-unpublished",
 }
-# What the hosted check runs beside the gate and is no step of it: the state of the build job and the
-# text the pull request has now (scripts/hosted_gate.py). Only the action of that name may call it.
-HOSTED_HELPER = re.compile(r"\buv run python scripts/hosted_gate\.py (?:event|gate)\b")
-HOSTED_HELPER_FILE = "pr-text/action.yml"
+# What the hosted check runs beside the gate and is no step of it: the plan of the parts, the state of
+# the gate and the text the pull request has now (scripts/hosted_gate.py). Only its files may call it.
+HOSTED_HELPER = re.compile(r"\buv run python scripts/hosted_gate\.py (?:plan|event|gate)\b")
+HOSTED_HELPER_FILES = ("check-all.yml", "pr-text/action.yml")
 MONITOR_TRIGGERS = {"schedule", "workflow_dispatch"}
 ON_KEY = re.compile(r"""^(?:on|"on"|'on')\s*:(?P<inline>.*)$""")
 NAME = re.compile(r"[A-Za-z_][A-Za-z_-]*")
@@ -77,7 +77,7 @@ def gate_list_problems(name: str, text: str) -> list[str]:
     commands = "\n".join(
         line for line in text.splitlines() if not line.lstrip().startswith("#")
     )
-    if name == HOSTED_HELPER_FILE:
+    if name in HOSTED_HELPER_FILES:
         commands = HOSTED_HELPER.sub("", commands)
     if name in MONITORS:
         problems = [
@@ -782,11 +782,12 @@ class GateListTests(unittest.TestCase):
         # The same call in a workflow that is not a named monitor is a gate step.
         self.assertEqual(len(gate_list_problems("other.yml", monitor)), 2)
 
-    def test_the_hosted_helper_is_called_only_from_its_action(self):
+    def test_the_hosted_helper_is_called_only_from_the_hosted_check(self):
         call = "  - run: uv run python scripts/hosted_gate.py gate\n  - run: bash scripts/check_all.sh --pr-text only\n"
-        self.assertEqual(gate_list_problems(HOSTED_HELPER_FILE, call), [])
-        self.assertEqual(len(gate_list_problems("check-all.yml", call)), 1)
-        self.assertEqual(len(gate_list_problems(HOSTED_HELPER_FILE, call + "  - run: cargo test\n")), 1)
+        self.assertEqual(len(gate_list_problems("another.yml", call)), 1)
+        for name in HOSTED_HELPER_FILES:
+            self.assertEqual(gate_list_problems(name, call), [])
+            self.assertEqual(len(gate_list_problems(name, call + "  - run: cargo test\n")), 1)
 
     def test_tool_setup_is_not_a_gate_step(self):
         setup = (
