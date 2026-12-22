@@ -9,15 +9,18 @@ use crate::{
     log_rotation,
     server::{self, Config},
 };
-use soyeht_platform::log::rotating::{KEEP_ROTATED, MAX_BYTES};
+use soyeht_platform::{
+    log::rotating::{KEEP_ROTATED, MAX_BYTES},
+    shutdown::Stop,
+};
 use soyeht_protocol::{
     data_directory::{RESTART_SUPERVISOR_FLAG, resolve},
     profile::{ENGINE_LOG, SELECTION_ENV},
 };
 use std::{ffi::OsString, net::SocketAddr, path::Path, path::PathBuf, sync::Arc};
 
-/// Runs the engine until it stops. `hooks` receives the data directory the arguments chose.
-pub async fn run(hooks: impl FnOnce(&Path) -> Arc<dyn Hooks>) -> Result<()> {
+/// Runs the engine until it stops, and says why it did. `hooks` receives the data directory the arguments chose.
+pub async fn run(hooks: impl FnOnce(&Path) -> Arc<dyn Hooks>) -> Result<Stop> {
     // Bound the log the launch agent points stderr at; kept until `run` ends.
     let _log_rotation = match log_rotation::capture_stderr(MAX_BYTES, KEEP_ROTATED) {
         Ok(rotation) => rotation,

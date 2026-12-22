@@ -8,12 +8,18 @@
 //! `Wants=` would start the supervisor's unit beside a supervisor the window started, which fails
 //! on its lock and is restarted every second (both units are `WantedBy` the default target, so
 //! both start at login without it).
-//! `ConditionPathExists=` the program skips the start, without a failure and so without the
-//! one-second restart, when the program has been removed or moved (a package removed, a folder
-//! deleted) while the unit file stays in the person's home (ADR 0121).
+//! `ConditionPathExists=` the program skips a start that is asked for, at login or by
+//! `systemctl start`, without a failure, when the program has been removed or moved (a package
+//! removed, a folder deleted) while the unit file stays in the person's home. It does not stop
+//! the automatic restart of a unit that was running: `RestartPreventExitStatus=` does, with the
+//! status a program ends with when its own file is gone and the one systemd gives when it cannot
+//! execute the program (ADR 0121).
 
 use crate::{definition::Definition, policy};
-use soyeht_platform::program::unit::CONDITION;
+use soyeht_platform::program::{GONE_EXIT_STATUS, unit::CONDITION};
+
+/// The status systemd gives a unit whose program could not be executed (`203/EXEC`).
+const EXEC_FAILED_STATUS: u8 = 203;
 
 /// `text` as one word of an `ExecStart=` line: quoted, with the characters systemd would
 /// otherwise read (`\`, `"`, the `%` specifiers and the `$` variables) escaped.
@@ -56,6 +62,12 @@ pub(super) fn render(definition: &Definition) -> String {
         "Restart=always\nRestartSec={}\n",
         policy::RESTART_DELAY_SECONDS
     ));
+    // A program that ended because its file is gone is not started again, and while its unit is
+    // loaded did not fail; nor is one that could not be executed, which would be tried for ever.
+    text.push_str(&format!(
+        "SuccessExitStatus={GONE_EXIT_STATUS}\n\
+RestartPreventExitStatus={GONE_EXIT_STATUS} {EXEC_FAILED_STATUS}\n"
+    ));
     if let Some(log) = &definition.log {
         let log = log.replace('%', "%%");
         text.push_str(&format!(
@@ -85,6 +97,7 @@ StartLimitIntervalSec=0\n\n\
 ExecStart=\"/opt/next/soyeht-engine\" \"--data-dir\" \"/data/next\"\n\
 Environment=\"PATH=/usr/bin\"\n\
 Restart=always\nRestartSec=1\n\
+SuccessExitStatus=69\nRestartPreventExitStatus=69 203\n\
 StandardOutput=append:/data/next/logs/engine.log\n\
 StandardError=append:/data/next/logs/engine.log\n\n\
 [Install]\nWantedBy=default.target\n"

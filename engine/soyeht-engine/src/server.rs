@@ -19,6 +19,7 @@ use soyeht_platform::{
     fs::{ENGINE_LOCK, LockError, lock_singleton},
     local::{BindError, asynchronous::Listener},
     log,
+    shutdown::Stop,
 };
 use soyeht_protocol::{
     AttachmentRef,
@@ -90,7 +91,7 @@ fn singleton(directory: &Path) -> crate::errors::Result<File> {
     }
 }
 
-pub async fn run(config: Config) -> crate::errors::Result<()> {
+pub async fn run(config: Config) -> crate::errors::Result<Stop> {
     if config
         .listen
         .iter()
@@ -151,29 +152,45 @@ pub async fn run(config: Config) -> crate::errors::Result<()> {
     let requested = soyeht_platform::shutdown::requested()?;
     // A task that ended with an error still lets the engine record what waits before it stops.
     let ended = tokio::select! {
-        () = requested => Ok(()),
+        stop = requested => Ok(stop),
         result = tasks.join_next() => match result {
-            Some(result) => result.map_err(Error::Join).and_then(|ended| ended),
-            None => Ok(()),
+            Some(result) => result
+                .map_err(Error::Join)
+                .and_then(|ended| ended)
+                .map(|()| Stop::Asked),
+            None => Ok(Stop::Asked),
         },
     };
     tasks.abort_all();
     crate::keep_awake::release(&core).await;
-    core_lock::with(&core, "shutdown", |state| {
-        // The outcomes of inputs that wait for the next one are recorded before the engine ends.
-        errors::log_if_failed(
-            "engine.input_receipts_not_recorded",
-            state.flush_all_input_receipts(),
-        );
-        for client in state.clients.values() {
-            client.outbox.close(CloseReason::ServerShutdown);
+    let stopped = async {
+        core_lock::with(&core, "shutdown", |state| {
+            // The outcomes of inputs that wait for the next one are recorded before the engine
+            // ends.
+            errors::log_if_failed(
+                "engine.input_receipts_not_recorded",
+                state.flush_all_input_receipts(),
+            );
+            for client in state.clients.values() {
+                client.outbox.close(CloseReason::ServerShutdown);
+            }
+            Ok(())
+        })
+        .await?;
+        crate::last_follow_ups::send(&core).await;
+        fs::remove_file(socket)?;
+        Ok::<(), Error>(())
+    }
+    .await;
+    match ended {
+        // A program that is gone leaves with its own status whatever stopping met: any other
+        // would have the service manager try to start it again.
+        Ok(Stop::ProgramGone) => {
+            errors::log_if_failed("engine.stop_incomplete", stopped);
+            Ok(Stop::ProgramGone)
         }
-        Ok(())
-    })
-    .await?;
-    crate::last_follow_ups::send(&core).await;
-    fs::remove_file(socket)?;
-    ended
+        ended => stopped.and(ended),
+    }
 }
 
 pub(crate) async fn connection(

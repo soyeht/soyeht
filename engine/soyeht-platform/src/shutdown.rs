@@ -4,39 +4,49 @@
 use crate::{log, program};
 use std::{future::Future, io};
 
+/// Why the process is to stop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stop {
+    /// The person or the system asked.
+    Asked,
+    /// The file the process runs from is gone: the program ends with
+    /// [`program::GONE_EXIT_STATUS`].
+    ProgramGone,
+}
+
 /// Resolves when a stop is requested: interrupt or terminate on Unix; interrupt, break, console
 /// close or system shutdown on Windows; and, on macOS and Linux, when the file the process runs
 /// from is gone (an app moved to the Trash, a package removed). Create it before the work it interrupts starts, so a
 /// request that arrives in between is not missed. Call it inside a tokio runtime.
-pub fn requested() -> io::Result<impl Future<Output = ()>> {
+pub fn requested() -> io::Result<impl Future<Output = Stop>> {
     stop_or(program_gone(program::on_gone))
 }
 
 /// [`requested`] with the "program is gone" future given, so a test can drive it.
 #[cfg(unix)]
-fn stop_or(gone: impl Future<Output = ()>) -> io::Result<impl Future<Output = ()>> {
+fn stop_or(gone: impl Future<Output = ()>) -> io::Result<impl Future<Output = Stop>> {
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     Ok(async move {
         tokio::select! {
-            _ = tokio::signal::ctrl_c() => (),
-            _ = terminate.recv() => (),
-            () = gone => (),
+            _ = tokio::signal::ctrl_c() => Stop::Asked,
+            _ = terminate.recv() => Stop::Asked,
+            () = gone => Stop::ProgramGone,
         }
     })
 }
 
 /// See the Unix flavour.
 #[cfg(windows)]
-fn stop_or(gone: impl Future<Output = ()>) -> io::Result<impl Future<Output = ()>> {
+fn stop_or(gone: impl Future<Output = ()>) -> io::Result<impl Future<Output = Stop>> {
     use tokio::signal::windows::{ctrl_break, ctrl_close, ctrl_shutdown};
     let (mut close, mut shutdown, mut interrupt) = (ctrl_close()?, ctrl_shutdown()?, ctrl_break()?);
     Ok(async move {
         tokio::select! {
-            _ = tokio::signal::ctrl_c() => (),
-            () = gone => (),
-            _ = close.recv() => (),
-            _ = shutdown.recv() => (),
-            _ = interrupt.recv() => (),
+            _ = tokio::signal::ctrl_c() => Stop::Asked,
+            () = gone => Stop::ProgramGone,
+            _ = close.recv() => Stop::Asked,
+            _ = shutdown.recv() => Stop::Asked,
+            _ = interrupt.recv() => Stop::Asked,
         }
     })
 }
@@ -92,9 +102,10 @@ mod tests {
             "a file that is there ends nothing"
         );
         std::fs::remove_file(&file).unwrap();
-        tokio::time::timeout(Duration::from_secs(10), stop)
+        let why = tokio::time::timeout(Duration::from_secs(10), stop)
             .await
             .unwrap();
+        assert_eq!(why, Stop::ProgramGone);
         std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
     }
 

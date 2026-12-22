@@ -121,7 +121,10 @@ pub fn run(directory: &Path) -> Result<()> {
     // registration of the program no longer restarts it (ADR 0130; not on Windows,
     // `program::on_gone`).
     end_when_program_is_gone(soyeht_platform::program::on_gone, gone_endpoint, || {
-        std::process::exit(0)
+        // The units that start the programs are gone with them: have the service manager read its
+        // files again, and leave with the status it does not restart.
+        soyeht_process::reload_user_units();
+        std::process::exit(i32::from(soyeht_platform::program::GONE_EXIT_STATUS))
     });
     let registry = Registry::load(directory)?;
     let state = Arc::new(Mutex::new(State {

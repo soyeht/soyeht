@@ -116,13 +116,18 @@ not covered.
 
 ## Consequences
 
-- A skipped unit is not retried. An engine that exits while the programs are briefly missing (for
-  example during the swap of `AppRun`, or a developer relinking the folder) stays stopped until the
-  next `service start` or login, where `Restart=always` alone would have started it again a second
-  later. That is the price of not restarting for ever a service whose program was removed with its
-  package, which fills the log and burns a processor with nothing the person can see; the swap itself
-  leaves the old programs in place until the new ones are complete, so the gap is short, and
-  `soyeht service start` now says plainly when the programs are not there.
+- A program that is missing at the moment of an automatic restart is not retried. An engine that
+  exits while the programs are briefly missing (for example during the swap of `AppRun`, or a
+  developer relinking the folder) stays stopped until the next `service start` or login. That is
+  the price of not restarting for ever a service whose program was removed with its package, which
+  fills the log and burns a processor with nothing the person can see; the swap itself leaves the
+  old programs in place until the new ones are complete, so the gap is short, and `soyeht service
+  start` says plainly when the programs are not there.
+- `ConditionPathExists=` alone did not do this. On a real user manager systemd did not apply the
+  condition to the automatic restarts of a unit that was running, so a removed package left both
+  units restarting every second (`203/EXEC`). The units therefore carry
+  `RestartPreventExitStatus=69 203` and `SuccessExitStatus=69`, and a program that ends because
+  its file is gone reloads the manager and exits with 69 (contract 13, section 5).
 - Upgrading a package or an AppImage replaces the programs on disk but not a running engine or
   supervisor; `soyeht service stop` and `start` (or the next login) pick up the new build.
 - A `.deb` removed without `soyeht uninstall` ends the engine and the supervisor of each person

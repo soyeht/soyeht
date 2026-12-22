@@ -49,15 +49,15 @@ the bundle, or a build that writes the program again, takes seconds and must not
 that holds the person's terminals.
 
 - **The engine** adds this to `soyeht_platform::shutdown::requested`, the one place that already
-  says "stop": the engine closes its clients, removes its socket and returns, exit code 0. Nothing
-  new is done at the call site.
+  says "stop": the engine closes its clients, removes its socket and returns. (It exited with 0;
+  since the Linux amendment it exits with status 69, see below.)
 - **The supervisor** calls `on_gone` once its endpoint is bound. It logs `ptyd.program_gone`,
-  removes its endpoint and exits with code 0. Its terminals end with it, as they do at any stop of
+  removes its endpoint and exits (status 69, see below). Its terminals end with it, as they do at any stop of
   the supervisor: the app they ran in is gone.
 
-Both exit with 0, so launchd does not treat the exit as a crash, and `PathState` keeps launchd
-from starting the program again while the file is missing. If the app comes back (dragged out of
-the Trash, installed again) launchd starts the program by itself, as ADR 0120 amended says, and
+Both exit with status 69 (with 0 before the Linux amendment), and `PathState` keeps launchd from
+starting the program again while the file is missing, whatever the status. If the app comes back
+(dragged out of the Trash, installed again) launchd starts the program by itself, as ADR 0120 amended says, and
 the app's "Start Soyeht" offer is the recovery that does not depend on that.
 
 A copy that cannot read its own path (`current_exe` fails), or whose watch thread cannot start,
@@ -108,6 +108,12 @@ folder) and only after a reported change looks three times, 10 seconds apart; wh
 cannot be had it looks every 10 seconds, as the Mac does. A move of a folder higher up is not
 reported. The units are looked for the same way before they are removed, so a program ends about
 a minute after its package is removed.
+
+Removing the unit files was not enough: the manager keeps the units it has loaded, with
+`Restart=always`, and systemd does not apply `ConditionPathExists=` to automatic restarts, so both
+units were restarted every second until a reload or logout. Each program now reloads the manager
+(`systemctl --user daemon-reload`) before it ends, and ends with status 69, which the units list in
+`RestartPreventExitStatus=` together with systemd's own 203 for a program it cannot execute.
 
 Windows still does not watch.
 

@@ -3,8 +3,9 @@
 # account, so it only says how to remove them (ADR 0121).
 set -e
 if [ "$1" = remove ]; then
-    echo "Soyeht: its running terminals and agents end within about a minute." >&2
-    echo "Soyeht: if you registered it to start at login, run 'soyeht uninstall' as that user" >&2
-    echo "to stop and unregister it (your data is kept; add --delete-data to delete it)." >&2
+    echo "Soyeht: its running terminals and agents end within about a minute, and the" >&2
+    echo "programs that run remove their own start at login." >&2
+    echo "Soyeht: each person's data stays, projects folder included, in" >&2
+    echo "~/.local/share/soyeht-next." >&2
 fi
 exit 0

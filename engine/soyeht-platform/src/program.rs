@@ -25,6 +25,11 @@
 mod notified;
 pub mod unit;
 
+/// The exit status of a program that ends because its own file is gone (`EX_UNAVAILABLE`). The
+/// Linux units name it in `RestartPreventExitStatus=`, so the service manager does not start the
+/// missing program again (ADR 0121).
+pub const GONE_EXIT_STATUS: u8 = 69;
+
 #[cfg(any(test, target_os = "macos", target_os = "linux"))]
 mod watching {
     use std::{io, path::Path, time::Duration};

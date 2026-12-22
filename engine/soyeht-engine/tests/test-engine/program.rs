@@ -19,4 +19,5 @@ async fn main() -> Result<()> {
         Arc::new(FileHooks::from_environment(directory))
     })
     .await
+    .map(drop)
 }

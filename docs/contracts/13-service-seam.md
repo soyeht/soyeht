@@ -50,8 +50,8 @@ renderer. A name or a place of the legacy app is refused before anything is writ
 | | macOS | Linux | Windows |
 | --- | --- | --- | --- |
 | Start | `RunAtLoad` | `WantedBy=default.target`, enabled | `LogonTrigger` for this user (its SID) |
-| Restart | `KeepAlive` (however it ended, while the program exists: `PathState`), `ThrottleInterval` 1 s | `Restart=always`, `RestartSec=1`, `StartLimitIntervalSec=0` | `RestartOnFailure`, every minute, up to 999 times |
-| Program gone | `KeepAlive` `PathState` on the program: launchd stops restarting it (see section 5) | `ConditionPathExists=` the program: the unit is skipped, not failed, so no restart loop (ADR 0121) | none |
+| Restart | `KeepAlive` (however it ended, while the program exists: `PathState`), `ThrottleInterval` 1 s | `Restart=always`, `RestartSec=1`, `StartLimitIntervalSec=0`, except the exit statuses of the next row | `RestartOnFailure`, every minute, up to 999 times |
+| Program gone | `KeepAlive` `PathState` on the program: launchd stops restarting it (see section 5) | `ConditionPathExists=` skips a start at login; `RestartPreventExitStatus=69 203` (and `SuccessExitStatus=69`) stops the automatic restart of a running unit, which the condition does not (ADR 0121, section 5) | none |
 | Order | none: the engine reconnects | engine `After=` the supervisor (never `Requires=` or `Wants=`, ADR 0136); `soyeht service start` and `install` of the engine alone start the supervisor first when it is registered, idle and its lock is free, and a hand-run `systemctl --user start` of the engine unit does not | none: the engine reconnects |
 | Stand-in for a login shell | `PATH` with the system and user tool folders, `HOME`, `USER` | none: the user manager's own environment (ADR 0135) | the user's own environment (ADR 0135) |
 | Log | `StandardOutPath`/`StandardErrorPath` = `logs/<component>.log` | `StandardOutput=append:` the same file | the host appends the program's output to the same file (section 6) |
@@ -174,7 +174,9 @@ One window at a time makes this decision (the `desktop-start.lock` of ADR 0102);
 ## 5. Restart policy
 
 The system restarts each program after any end, one second later (a minute on Windows, the
-shortest Task Scheduler allows). The engine stopped alone keeps every terminal: the supervisor
+shortest Task Scheduler allows), with two exceptions on Linux: exit status 69, with which a
+program ends because its own file is gone, and 203, which systemd gives when it cannot execute the
+program. The engine stopped alone keeps every terminal: the supervisor
 runs on, and the new engine adopts the processes. The supervisor lost alone costs the terminals
 the time to restart; the engine reconnects as it already does. On Windows a task that ended
 with exit code 0 is not restarted until the next logon, and neither is a task whose 999
@@ -198,16 +200,24 @@ an agent whose program is gone fails with "the program ... is missing", as on Li
 loading an agent that cannot run. `soyeht uninstall` is still the way to remove the registration.
 On the Mac, a program that is already running when its file is deleted ends itself (ADR 0130): the engine and the
 supervisor look at the path they were started from every 10 seconds, and when it is missing three
-looks in a row they exit with code 0, so the agent stays loaded, idle and inert.
+looks in a row they exit (status 69, which launchd's `PathState` does not restart while the file is
+missing), so the agent stays loaded, idle and inert.
 On Linux they do the same when a package is removed or the folder deleted, and first remove the
 person's units that named the missing programs (`soyeht_platform::program::unit`: the unit and its
 `default.target.wants` link, only for a unit of the app whose program was in the same folder and
 is gone). They do not look on a timer there: the kernel reports the change (`inotify`) and only
 then do the three looks run, so a folder above the programs' folder moved away is not noticed.
-The removal does not reload the systemd manager: a unit it still holds stays listed until
-`systemctl --user daemon-reload` or the next logout, and although it says `Restart=always` it is not
-started again, since its condition fails. A package removal therefore ends the person's running
-terminals and agents too, about a minute later.
+Nothing restarts them. Each program then runs `systemctl --user daemon-reload` (with a deadline
+of 30 s, never under the Core lock), so the manager forgets the removed units, a unit installed by
+an earlier build without `RestartPreventExitStatus=` included, and exits with status 69, which the
+unit does not restart. The manager no longer knows the unit by then, so `systemctl --user --failed`
+lists it as `not-found failed` until `systemctl --user reset-failed` or the next login; nothing
+runs. A condition is not enough: systemd does not apply `ConditionPathExists=` to
+its automatic restarts, and a unit whose files were only deleted was started again every second.
+When the manager cannot be asked (no user bus), the program logs `program.reload_failed` and still
+exits with 69: a unit of the current text stays loaded and inactive until the next reload or
+logout, and one installed without that line is restarted every second until then. A package
+removal therefore ends the person's running terminals and agents too, about a minute later.
 An app update that replaces the bundle briefly removes the program. Whether launchd's `PathState`
 watch re-arms and starts the program again when the bundle is replaced by a rename (how an update
 or a drag over the old copy does it) is **untested**: it was not run, and this contract does not
