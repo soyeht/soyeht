@@ -165,6 +165,24 @@ struct RecorderState {
 
 type SharedRecorder = Arc<(Mutex<RecorderState>, Condvar)>;
 
+/// A test's view of the queue between a recorder and its writer thread.
+#[cfg(test)]
+pub(crate) struct RecorderQueueProbe(SharedRecorder);
+
+#[cfg(test)]
+impl RecorderQueueProbe {
+    /// Waits for the writer to take every queued row; `false` when it has not by `timeout`.
+    pub(crate) fn wait_until_empty(&self, timeout: Duration) -> bool {
+        let (lock, wake) = &*self.0;
+        let (_state, waited) = wake
+            .wait_timeout_while(lock.lock().unwrap(), timeout, |state| {
+                state.queue.pending() > 0
+            })
+            .unwrap();
+        !waited.timed_out()
+    }
+}
+
 pub struct ObservationRecorder {
     pane_id: String,
     pane_kind: ObservationPaneKind,
@@ -176,6 +194,11 @@ pub struct ObservationRecorder {
 impl ObservationRecorder {
     pub fn open(store: SegmentStore) -> Result<Self> {
         Self::open_with_capacity(store, OBSERVATION_QUEUE_CAPACITY)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn queue_probe(&self) -> RecorderQueueProbe {
+        RecorderQueueProbe(Arc::clone(&self.shared))
     }
 
     fn open_with_capacity(store: SegmentStore, capacity: usize) -> Result<Self> {
