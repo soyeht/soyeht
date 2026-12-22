@@ -4,11 +4,11 @@
 
 use super::{
     cards::Role,
-    menus::{label_cell, row_frame},
+    menus::{label_cell, row_chevron, row_frame},
     prelude::*,
     sheet::{self, role_button},
     trust_prompt::sheet_extent,
-    ui::{caption, grow, pressable, row_chevron},
+    ui::{caption, grow, pressable},
 };
 use crate::folder_flow::{self, FolderChoice};
 use crate::shortcuts;

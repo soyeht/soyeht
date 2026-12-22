@@ -7,10 +7,11 @@ use super::{
     cards::{Role, button},
     controls::flat_block,
     form_fields::single_line,
+    menus::row_chevron,
     prelude::*,
     ui::{
         Typeface, caption, chrome_text, empty_state, field_box, mono_note, pane_card_shell,
-        pressable, row_chevron,
+        pressable,
     },
     writing::{title_face, titled_bar},
 };

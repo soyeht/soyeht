@@ -310,15 +310,6 @@ pub fn caption(palette: &Palette) -> Div {
         .text_color(rgb(palette.secondary))
 }
 
-/// The mark at the trailing edge of a row of a list that opens what it names.
-pub fn row_chevron(palette: &Palette) -> Svg {
-    icon(
-        Icon::ChevronRight,
-        desktop::CHEVRON_GLYPH,
-        palette.secondary,
-    )
-}
-
 /// The line that stands where a control would be, saying why the machine in view has none; the
 /// tests find it by `selector`.
 pub fn refusal_line(palette: &Palette, selector: &'static str, words: &'static str) -> Div {

@@ -7,7 +7,7 @@ use crate::{
     assets::Icon,
     neo::{self, Float},
     popup_fit::{self, Extent, Side, Want},
-    theme::{Palette, layout, menu, pane_interior, radius, space, type_scale},
+    theme::{Palette, desktop, layout, menu, pane_interior, radius, space, type_scale},
     workbench::Workbench,
 };
 use gpui::{
@@ -233,6 +233,15 @@ pub(super) fn check_slot(palette: &Palette, checked: bool) -> Div {
     } else {
         slot
     }
+}
+
+/// The mark at the trailing edge of a row of a list that opens what it names.
+pub(super) fn row_chevron(palette: &Palette) -> Svg {
+    icon(
+        Icon::ChevronRight,
+        desktop::CHEVRON_GLYPH,
+        palette.secondary,
+    )
 }
 
 /// The label of a row: it takes the room that is left and is cut short when it does not fit.
