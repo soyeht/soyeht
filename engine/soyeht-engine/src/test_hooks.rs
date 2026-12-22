@@ -82,6 +82,8 @@ const MOVE_IDLE: &str = "test-move-idle-sec";
 const MOVE_STAGE: &str = "test-move-stage-sec";
 /// Holds the editor's autosaves.
 const PAUSE_EDITOR_AUTOSAVE: &str = "test-pause-editor-autosave";
+/// Holds the writes to language servers while it exists: they stay unconfirmed.
+const HOLD_LANGUAGE_WRITES: &str = "test-hold-language-writes";
 /// While this marker exists every local client counts as the signed Mac app.
 const ATTEST_LOCAL_UI: &str = "test-attest-local-ui";
 /// Holds the way a pairing is approved (`signed-app`, `persons-code`, `refused` or `system`) in place
@@ -283,6 +285,10 @@ impl Hooks for FileHooks {
 
     fn pause_editor_autosave(&self) -> bool {
         self.marker(PAUSE_EDITOR_AUTOSAVE).is_file()
+    }
+
+    fn hold_language_write(&self) -> bool {
+        self.marker(HOLD_LANGUAGE_WRITES).is_file()
     }
 
     fn move_commit_delay(&self) -> std::time::Duration {

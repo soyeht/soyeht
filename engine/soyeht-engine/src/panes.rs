@@ -642,6 +642,9 @@ impl Core {
             saved.pane.mode,
             PaneMode::Editor | PaneMode::Web | PaneMode::Writing
         ) {
+            if saved.pane.mode == PaneMode::Editor {
+                crate::languages::parking::release_all_idle(self);
+            }
             return Ok(PaneProcess::Nothing);
         }
         Ok(match saved.instance_id.clone() {

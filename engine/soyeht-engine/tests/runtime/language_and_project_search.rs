@@ -86,6 +86,8 @@ fn closed_editor_checkpoint_does_not_block_supervisor_reconnect_when_workspace_i
         "pane.close",
         json!({"paneId":pane_id,"idempotencyKey":"close-language-pane"}),
     );
+    // Closing the last editor of the language ends its server, with no restart needed.
+    assert_no_open_language_server(&rig);
 
     drop(client);
     rig.kill_engine();
@@ -109,15 +111,64 @@ fn closed_editor_checkpoint_does_not_block_supervisor_reconnect_when_workspace_i
     assert_no_open_language_server(&rig);
 }
 
+/// The engine asks the supervisor to close a language server it no longer wants and goes on
+/// without the answer, so the close is waited for in the supervisor's registry, not read once.
 fn assert_no_open_language_server(rig: &Rig) {
-    let registry: Value =
-        serde_json::from_slice(&fs::read(rig.path.join("ptyd-registry.json")).unwrap()).unwrap();
-    assert!(
-        registry["instances"]
-            .as_object()
-            .unwrap()
-            .values()
-            .all(|instance| instance["spawn"]["kind"] != "pipes_lsp" || instance["closed"] == true)
+    wait_until("the language server's process is closed", || {
+        open_language_instances(rig).is_empty()
+    });
+}
+
+#[test]
+fn a_language_server_kept_for_an_unconfirmed_write_is_parked_once_the_write_settles() {
+    let mut rig = Rig::new();
+    let repository = rig.path.join("held-language-repository");
+    fs::create_dir_all(&repository).unwrap();
+    fs::write(repository.join("main.rs"), "fn main() {}\n").unwrap();
+    let mut client = rig.client();
+    let workspace = create_workspace(&mut client, "Held", &repository, "held-workspace");
+    trust_folder(&rig, &workspace);
+    let opened = client.call(
+        "file.open",
+        json!({"workspaceId":workspace,"path":"main.rs","idempotencyKey":"held-open"}),
+    );
+    let file_id = opened["file"]["fileId"].as_str().unwrap().to_owned();
+    let pane_id = opened["pane"]["paneId"].as_str().unwrap().to_owned();
+    wait_lsp_ready(&mut client, &workspace, 1);
+    wait_for_lsp_revision(&rig, "1");
+
+    let hold = rig.path.join("test-hold-language-writes");
+    fs::write(&hold, "").unwrap();
+    edit_first_line(&mut client, &file_id, (0, 0), "// x\n", "held-write");
+    client.call(
+        "pane.close",
+        json!({"paneId":pane_id,"idempotencyKey":"held-close"}),
+    );
+
+    drop(client);
+    rig.kill_engine();
+    rig.start();
+    let mut restored = rig.client();
+    assert_eq!(
+        restored.call("engine.status", json!({}))["ptyd"]["connected"],
+        true
+    );
+    // The write has no receipt yet: the server is adopted for it, with no editor open.
+    assert_eq!(open_language_instances(&rig).len(), 1);
+
+    fs::remove_file(&hold).unwrap();
+    assert_no_open_language_server(&rig);
+}
+
+/// Replaces the `columns` of the first line of revision 1, as the person at this machine.
+fn edit_first_line(client: &mut Client, file_id: &str, columns: (u32, u32), text: &str, key: &str) {
+    client.call(
+        "file.write",
+        json!({
+            "fileId":file_id,"baseRevision":"1","author":local_file_author(),
+            "edits":[{"range":{"start":{"line":0,"column":columns.0},"end":{"line":0,"column":columns.1}},"text":text}],
+            "idempotencyKey":key
+        }),
     );
 }
 
@@ -208,14 +259,7 @@ fn every_editor_revision_is_synchronized_with_the_live_language_server() {
     wait_lsp_ready(&mut client, &workspace, 1);
     wait_for_lsp_revision(&rig, "1");
 
-    client.call(
-        "file.write",
-        json!({
-            "fileId":file_id,"baseRevision":"1","author":local_file_author(),
-            "edits":[{"range":{"start":{"line":0,"column":12},"end":{"line":0,"column":17}},"text":"bravo"}],
-            "idempotencyKey":"sync-write"
-        }),
-    );
+    edit_first_line(&mut client, &file_id, (12, 17), "bravo", "sync-write");
     wait_for_lsp_revision(&rig, "2");
     wait_for_editor_file(&mut client, &file_id, |file| file["dirty"] == false);
     let version_id =

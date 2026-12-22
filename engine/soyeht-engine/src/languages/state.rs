@@ -168,6 +168,16 @@ impl Server {
         Ok(())
     }
 
+    /// Whether something waits on the process: a write the supervisor has not confirmed, or a
+    /// request not answered yet. An answered request stays in `requests` as a cache.
+    pub fn has_pending_work(&self) -> bool {
+        !self.pending_writes.is_empty()
+            || self
+                .requests
+                .keys()
+                .any(|context| !self.completed.contains_key(context))
+    }
+
     pub fn status(&self) -> LspServerStatus {
         LspServerStatus {
             language: self.language.clone(),

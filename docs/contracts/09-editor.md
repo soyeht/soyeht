@@ -62,7 +62,9 @@ watches the disk, keeps history); the app renders and edits.
     server and pyright, one per language, launched and supervised by the
     engine (under the process supervisor, like any pane process). A folder the person has not
     trusted starts only the servers that cannot run the folder's files, and says why for the
-    others (contract 18).
+    others (contract 18). A server runs only while its workspace has an open editor pane of its
+   language or work for it is unfinished (a write not yet confirmed, a request not yet answered);
+   closing the last one stops the process, and the next editor starts it again.
 13. The same LSP provides go to definition, references and the symbol list.
 
 **File and disk**

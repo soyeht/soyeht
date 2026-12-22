@@ -158,6 +158,12 @@ pub trait Hooks: Send + Sync {
         false
     }
 
+    /// Whether writes to language servers are held back: they stay pending and are asked for
+    /// again, so a test can close an editor or restart the engine while one is unconfirmed.
+    fn hold_language_write(&self) -> bool {
+        false
+    }
+
     /// Whether the user's skill folder is followed from the start. A test that follows the
     /// deadlines of the tick leaves it out, so its probe every two seconds is not one of them.
     fn follows_user_skills(&self) -> bool {
