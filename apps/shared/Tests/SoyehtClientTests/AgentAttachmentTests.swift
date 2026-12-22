@@ -59,16 +59,11 @@ private func temporaryFile(_ name: String, contents: Data) throws -> URL {
   return url
 }
 
-/// Staging finishes off the main actor. The wait counts polls, not wall-clock time, so a
-/// busy runner that delays each poll still gets every poll.
+/// Staging finishes off the main actor.
 @MainActor private func waitForAttachments(_ composer: AgentComposerAttachments, count: Int)
   async throws
 {
-  var polls = 0
-  while composer.items.count < count && polls < 1_000 {
-    polls += 1
-    try await Task.sleep(for: .milliseconds(10))
-  }
+  await settle { composer.items.count >= count }
 }
 
 private func draft(bytes: Int, name: String = "file.bin") -> AgentAttachmentDraft {
