@@ -226,10 +226,20 @@ impl Core {
             Ok((result, events))
         })?;
         if !mutation.repeated {
+            let mut changed_language = Vec::new();
             for file in files {
+                if self
+                    .editor
+                    .stored(&file.file_id)
+                    .is_ok_and(|before| before.language != file.language)
+                {
+                    changed_language.push(file.file_id.clone());
+                }
                 self.track_language_file(&file);
                 self.editor.replace(file, now);
             }
+            // The server of the old language has lost these files.
+            crate::languages::parking::files_left(self, &changed_language);
             for pane in panes {
                 if let Some(running) = self.panes.get_mut(&pane.pane.pane_id) {
                     running.stored = pane;

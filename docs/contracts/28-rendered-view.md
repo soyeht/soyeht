@@ -6,8 +6,8 @@ Linux. The wire is in `contracts/protocol.json`: the method `pane.view.read`, th
 `pane.view.say`, the
 types `RenderedItem`, `PaneViewPage`, `RenderedViewState` and the limits `renderedView*`. The reader is
 `engine/soyeht-transcript`, and the engine's part is `engine/soyeht-engine/src/rendered_view`. The shared
-Swift client's part (the state below the views) is section 10. No view draws it yet; the phone's screen is
-designed apart and lands on this contract.
+Swift client's part (the state below the views) is section 10, and the iPhone's and iPad's screen is
+section 11.
 
 ## 1. What the contract promises
 
@@ -108,6 +108,8 @@ wrong view is worse than none.
    - Soyeht gives every harness of the registry its way of telling, **for the launch of the pane
      only** and never by writing the person's own configuration (the table below, and ADR 0194,
      "How each harness tells its session"). The command above is what the hook calls.
+   - The same launch gives Claude Code and Codex the Soyeht MCP server, so that they can message
+     the other panes (ADR 0165, section 4).
 3. **The harness's own log says it** (the engine reads it; no wire method). A harness with no
    start hook and no id to give (Antigravity) is started with a log file of its own for the
    process (`--log-file`), and the engine reads the end of that file for the conversation the
@@ -168,23 +170,41 @@ a `tool_call` that stays `in_progress`, whether or not a question about it is sh
 The terminal is the one place input goes, so a harness sees the same bytes whoever typed them.
 
 - **A message.** Bracketed paste around the text, then Enter: `ESC [ 2 0 0 ~`, the text,
-  `ESC [ 2 0 1 ~`, then `CR`. The paste keeps a newline inside the text from sending it early. A
-  client sends the text with `pane.view.say` and **the engine types it** (below).
+  `ESC [ 2 0 1 ~`, then `CR`. The paste keeps a newline inside the text from sending it early.
+  With `pane.view.say` **the engine types it** (below).
 - **An answer to a question** (`permission_request`): `pane.view.answer` (section 7). The
   `optionId` of the option the person chose is the text typed into the pane: the hotkey the
   harness's own dialog names or a digit of its list, with no terminator (the keys of both dialogs
   that have answers take effect as they are typed, see ADR 0194). The client sends `optionId` and
   nothing else it made up, and it does not send it with `pane.input`, which would not know whether
   the question is still the one shown.
-- **Stop.** `ESC` (the harness's own interrupt), with `pane.input`.
-- The sequences are `renderedInput` of `x-clientPolicy` (`pasteStart`, `pasteEnd`, `submit`,
-  `interrupt`), so no client types an escape sequence by hand; the same ones serve the harnesses
-  that have a view. What a message becomes is one rule with its cases in
-  `contracts/vectors/rendered-input.json`: CRLF and CR become LF, every control character (C0, DEL,
-  C1) but LF and tab is left out, so no text ends the paste or presses a key, and the blanks at both
-  ends go.
-- What the phone sends while the harness is busy waits on the phone: `pane.view.say` refuses it
-  (`harness_busy`) and the client sends it when the page says `idle`.
+- **Stop.** `ESC` (the harness's own interrupt).
+- The input is recorded and not repeated blindly like every typed input (ADR 0117). The sequences
+  are `renderedInput` of `x-clientPolicy` (`pasteStart`, `pasteEnd`, `submit`, `interrupt`), so no
+  client types an escape sequence by hand; the same ones serve the harnesses that have a view.
+  A client leaves the other control characters of a message out (all but line breaks and tabs), so
+  no text ends the paste or presses a key.
+  What a message becomes is one rule with its cases in `contracts/vectors/rendered-input.json`,
+  which the engine passes: CRLF and CR become LF, every control character (C0, DEL, C1) but LF and
+  tab is left out, and the blanks at both ends go.
+- **When a client types from a rendered view.** A message ends in `CR`, which a dialog takes as
+  the choice it highlights, and the engine does not see the screen. So a client types a message or
+  the stop key from a view only when all of this holds, and otherwise types nothing and offers the
+  terminal: the view is shown, `live` and its last read did not fail; nothing the engine told of it
+  is still unread; no question waits; and the harness is one whose dialogs the engine reports
+  (`renderedDialogHarnesses` of `x-clientPolicy`, which a test of `soyeht-transcript` holds to the
+  harnesses with a dialog) and is what runs in the pane's foreground (`Pane.terminalHarness`). A
+  view that is `pending` in particular takes no message: before its first record a harness may be
+  asking to trust a folder or to sign in. A message longer than one piece of terminal input
+  (`inputChunkBytes`) is refused whole, so no failure part way leaves a paste open.
+- **What this does not close.** A question is known only once its hook told the engine and the
+  client read it, and it ends at any input even when the dialog stays on the screen. An engine that
+  refused a view's message while it holds a question, or a flag on the page that says no dialog is
+  shown, would close this better than the client can. `pane.view.say` below is that refusal; the
+  clients that type from a view do not call it yet.
+- What the phone sends with `pane.input` while the harness is busy is held by the harness's own
+  input line, as it is for a person at the computer. `pane.view.say` refuses it instead
+  (`harness_busy`), and its client sends it when the page says `idle`.
 
 ### `pane.view.say`
 
@@ -194,8 +214,7 @@ read, so the engine types the message and only **while what it was told says the
 its input prompt**. `pane.view.say {paneId, epoch, afterSeq, text, idempotencyKey}` does that or
 refuses. `epoch` and `afterSeq` are the cursor of the view the person was looking at. Only the
 person's own client and a paired device may call it. An engine that has it offers the capability
-`view-say`; against one that does not, a client types no message from this view and says to type in
-the terminal.
+`view-say`.
 
 **The premise.** The prompt takes a bracketed paste: the pasted text presses no key, and the Enter
 that follows it submits the message. The harness table says for which harnesses that was seen
@@ -367,6 +386,10 @@ a `permission_request` item, and the phone answers it.
   harness the pane runs: `pane.view.ask` with another harness's id is refused.
 - **Which harnesses.** Claude Code and Codex, the ones with a view and a dialog hook. The others
   (ADR 0194, "How each harness tells its question") show no question until their decoder lands.
+  **Their questions are shown with no answers** until the dialog is bound to the screen: both
+  tell a question ahead of its dialog (Codex for two calls of one reply, Claude Code for the
+  requests of two subagents), so the question held can be another one than the dialog shown, and
+  its key would approve that one.
 
 ## 8. What is out of scope
 
@@ -390,8 +413,9 @@ a `permission_request` item, and the phone answers it.
 - The engine: a pane with no id of Soyeht's is `unbound` whatever files exist, the record is found
   and followed, a client that stops reading stops the following, the clients are told when the view
   changes, and the same through a running engine (`tests/runtime/rendered_view.rs`).
-- The question: the hook's events become the item with the answers of that harness's dialog
-  (Claude Code and Codex, from payloads the programs sent), an unknown tool gets none, an answer
+- The question: the hook's events become the item (Claude Code and Codex, from payloads the
+  programs sent), a harness that lists no tool and an unknown tool get no answers, with a test hook
+  standing in for the list an answer
   types its keys once and only while the question is held, any input or a settling hook ends it,
   the keys of an answer are bounded and never cut, and the real `soyeht` command from a harness's
   own hook line does it through a running engine (`tests/runtime/rendered_view_questions.rs`,
@@ -429,9 +453,56 @@ never read the wire.
   `x-clientPolicy` while a view shows the pane (the engine stops following a record nobody has read
   for `renderedViewWatchSec`, and it says nothing when nothing changed). Reads of one pane do not
   pile up: one runs and one more waits for it.
+- **Answers.** `answerRenderedQuestion` sends an option once per question: a second tap sends
+  nothing, a `stale_reference` or `invalid_params` refusal ends the question for this device, and
+  any other failure lets the person try again (the engine still types at most once). A question with
+  `truncated` set, or ended, offers no option. A view the engine numbers again forgets the answers
+  of the old one, which may name their questions alike.
+- **Which face.** `PaneFacePolicy` says what a terminal pane shows on a phone or an iPad: the
+  conversation when the engine knows the session (`live`, `pending`, or `unreadable` with items
+  held), unless the person chose the terminal for that pane (`PaneFaceStore`, kept on the device);
+  otherwise the terminal. A pane that runs a harness waits for the first answer before it shows
+  either.
+- **Typing.** `renderedInputBlock` names what stops a view from typing (section 5);
+  `sendRenderedMessage` and `interruptRenderedTurn` type nothing while it names something.
+- **The size.** `PaneSizeClaims` (`EngineClient.paneSizes`) claims the screen's grid while a view
+  shows the terminal and releases it when the last one stops, one request at a time per pane. It
+  releases nothing another device holds and asks a release that failed again until it goes
+  through. It does not ask again for a size the computer took back until the person types, turns
+  the device or shows the terminal again, and asks again after a new connection (the engine let the
+  claim go with the old one).
 - **What a view shows.** `RenderedView.status` is `loading` (nothing read yet), `unbound`, `pending`,
   `live`, `unreadable`, `unknown` (a state a later engine sends) or `unavailable` (the engine could not
   be asked and there is nothing to show); `mayBeIncomplete` is true when the engine ignored records.
   A failed read is the view's status and a log line by its kind, never an alert, and the beat asks again.
   A pane the engine refuses (`invalid_params`: not a terminal pane, or not a pane) is `unavailable`
   and its beat stops; only a new connection or a view shown again reads it.
+
+## 11. The iPhone's and iPad's screen
+
+The screen of one terminal pane (`PhonePaneDetail`) reads the pane's view while it is up and shows
+the face `PaneFacePolicy` names. The face is taken once per visit (`PaneFaceLatch`), and after that
+only the person changes it: a conversation that appears under a terminal in use only offers its
+button in the navigation bar, and one whose binding is lost stays, with its notice and the way to
+the terminal, so the computer's pane is never sized by itself. The button of the navigation bar is
+remembered for the pane; "Type in the terminal" and "Show terminal" inside the conversation hold for
+the visit.
+
+- **The conversation** (`RenderedConversationView`) draws messages and tool calls with the rows and
+  the Markdown of the agent conversation, in the active palette and the system's text size. A turn
+  that ended any other way than `end_turn` is one quiet line. The question that waits is a card
+  over the composer with its options; a question with none says to answer in the terminal and
+  offers the button. `truncated` messages and `earlier` history say the terminal or the computer
+  has the rest, and `mayBeIncomplete` says so.
+- **The composer** types a message into the pane and takes dictation, under the rule of section 5:
+  when something blocks typing it says what, and offers "Type in the terminal" where the terminal
+  would take it (`RenderedComposerState`). It offers stop while the pane's turn runs and nothing is
+  typed.
+- **The terminal** face sizes the pane to the screen (section 6) as soon as it appears, because a
+  scaled-down grid of the computer's size is not readable on a phone, unless the person chose the
+  computer's size in the pane's menu; it says which device holds the size when another does. That
+  choice is the screen's own: a card of the pane board keeps following the computer unless asked
+  there.
+- Not drawn: the panes of a board and the watch (cards of a board show the terminal as before),
+  thoughts (no item kind carries them), tool output, attachments in the composer, a choice of
+  font or background for the conversation, and history older than the engine's window.

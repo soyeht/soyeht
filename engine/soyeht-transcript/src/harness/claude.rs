@@ -28,7 +28,10 @@ pub(super) const HARNESS: Harness = Harness {
         // only the path and never what is written, so the phone could not show what it allows:
         // that question is shown with no answers. The others (an edit, a fetch, a tool of a
         // server, a plan, a question put to the person) list other options.
-        tools: &["Bash"],
+        // No tool is listed: the requests of two subagents are told together while the first
+        // one's dialog is on the screen, so the question held can be another's. Answers return
+        // when the dialog is bound to the screen.
+        tools: &[],
         answers: &[
             Answer {
                 keys: "1",

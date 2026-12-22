@@ -24,6 +24,7 @@ export const clientPolicy = {
   },
   "terminal": {
     "inputChunkBytes": 16384,
+    "sizeSettleMs": 100,
     "inputQueueBytes": 1048576,
     "inputRetryDelayMs": 50,
     "inputRetryCeilingMs": 400,
@@ -86,6 +87,15 @@ export const clientPolicy = {
   "crashReports": {
     "folder": "crashes",
     "incomingPrefix": "incoming-"
+  },
+  "race": {
+    "promptChars": 40,
+    "minHarnesses": 2,
+    "maxHarnesses": 4,
+    "labelPrefix": "race: ",
+    "titleSeparator": " \u00b7 ",
+    "mustNotChange": "Nothing outside what the prompt asks for.",
+    "cancelReason": "Another harness was kept."
   },
   "responseAttachments": {
     "transfers": 4,
@@ -349,13 +359,21 @@ export const clientPolicy = {
     "machineNoTailnet": "Tailscale is not connected on this computer.",
     "machineSignedAppOnly": "On a Mac this is done in its own Soyeht app. Do it there, or pair this computer with that Mac.",
     "machineNoWebPane": "A web pane opens on the machine itself. This window cannot show one from another machine yet.",
+    "machineFolderNotChoosable": "A folder of another machine cannot be chosen here yet.",
     "machineLocalAddress": "This address is on that machine, not on this computer.",
+    "machineLinkNotOpened": "This link was not opened. From another machine, only a web or mail address that can be checked opens here.",
     "machineRemoveStillListed": "This computer stays in that machine's list of devices until it is revoked there.",
+    "machineNotSaved": "This computer could not save the machine, so it was not added.",
     "machineRemoveWaitsADay": "After you remove it, this computer cannot pair with that machine again for 24 hours.",
     "deviceKindPhone": "phone",
     "deviceKindTablet": "tablet",
     "deviceKindComputer": "computer",
     "pairingFullControl": "This device will be able to do everything you can do at this computer.",
+    "moveMenu": "Move to\u2026",
+    "moveNoComputers": "Add another computer to move a session to it.",
+    "moveChecking": "Checking\u2026",
+    "moveReady": "Ready",
+    "moveCheckFailed": "{machine} did not answer.",
     "moveTitle": "Move this session",
     "moveSheetMachine": "Computer",
     "moveSheetProject": "Project on {machine}",
@@ -364,6 +382,7 @@ export const clientPolicy = {
     "moveContinue": "Continue the work",
     "moveWait": "Wait for me",
     "moveStopTurn": "Stop the turn and move",
+    "moveTrustNotice": "This copy will be trusted on {machine}, like the folder it comes from.",
     "moveButton": "Move",
     "moveProgressStopping": "Stopping the agent",
     "moveProgressPacking": "Packing the work",
@@ -444,6 +463,10 @@ export const clientPolicy = {
     "moveWarningBranchInUse": "Arrived on the branch {branch} because {original} is in use here.",
     "moveWarningLfsPointers": "Some files are Git LFS pointers. Run git lfs pull here to fetch them."
   },
+  "renderedDialogHarnesses": [
+    "registry.claude-acp",
+    "registry.codex-acp"
+  ],
   "inlineImageTypes": [
     "image/png",
     "image/jpeg",

@@ -164,15 +164,18 @@ mod tests {
 
     #[test]
     fn an_endpoint_whose_listener_is_gone_is_refused_at_once() {
-        let _forks = crate::releasing();
         // Something still accepts connections at the port, so only the dead listener's lock can
         // tell that the file is stale, and no connection is tried (on Windows a refused one
         // takes two seconds to be reported, which is a timeout to a client).
-        let (path, _silent) = silent_endpoint("gone.sock");
-        let started = Instant::now();
+        let (path, silent) = silent_endpoint("gone.sock");
         let error = connect(&path).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::ConnectionRefused);
-        assert!(started.elapsed() < Duration::from_millis(500));
+        // A connection that was tried would wait here to be accepted.
+        silent.set_nonblocking(true).unwrap();
+        assert_eq!(
+            silent.accept().unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
     }
 
     #[test]
@@ -193,7 +196,6 @@ mod tests {
 
     #[test]
     fn a_listener_that_stops_leaves_a_file_that_reads_as_stale() {
-        let _forks = crate::releasing();
         let path = directory().join("stopped.sock");
         let listener = Listener::bind(&path).unwrap();
         crate::local::assert_ping(connect(&path), listener.accept());

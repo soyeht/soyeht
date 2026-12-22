@@ -39,6 +39,23 @@ key for a split, the focus or closing a pane at all.
    and previous keys never belong to a text. The pane menu items are disabled where no pane is
    shown (every place but the agents' one, and while a sheet is open), so the keys reach the text
    or the terminal there, and Close Pane never acts on a pane that is not on screen.
+
+   On the Mac `PaneMenuAvailability` is the one rule, for the menu and for the window's handling of
+   each command. Besides another place it holds the commands while something is over the panes or
+   being chosen among them: pairing, Preferences, the question about closing a pane or a workspace
+   or revoking a device, the slide show, the editor palette, Needs You, the chooser of a new pane,
+   any sheet, alert or dialog attached to the window (project trust, avatar settings, the login and
+   move questions, a pane's own sheets) and a minimized window. A popover is not in the list: it
+   belongs to the pane it opens from. The menu does not read any of this through SwiftUI's focus
+   system, so what has the keyboard cannot grey it. A command acts on the selected pane, so a click
+   inside a pane selects it, whatever drew what is under the pointer (a text view, a terminal and a
+   web view keep their clicks). It does not when something of the window is over the pane (the list
+   above, the rail over a narrow window, a floating notice), nor when it is the click that brought
+   the window forward: a text view refuses that one, and the keyboard stays where it was. A text
+   field that accepts that click (the composer) takes the keyboard, so its pane is selected. Covering
+   is opt-in: a new overlay of the window reports its frame (`coversPanes`) or is a fact of
+   `PaneWindowFacts`. A popover closed by a click in another pane does not give the keyboard back
+   to the composer it opened from: the pane clicked has it.
 5. **The focus is a rule of its own, shared.** Where an arrow moves the focus is
    `contracts/vectors/pane-focus.json`: the nearest pane on that side, the one that shares most of
    the extent on a tie, a diagonal one when none is beside. The Mac and the iPad

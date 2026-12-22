@@ -97,6 +97,25 @@ private func terminalPane(cols: UInt32, rows: UInt32) -> Pane {
     rows: rows, record: false)
 }
 
+@MainActor @Test func aChoiceOfTheSinglePaneScreenNeverChangesACardsMode() {
+  let modes = TerminalSizeModeStore()
+  #expect(modes.claimMode(for: "p") == .fitThisScreen && modes.mode(for: "p") == .followMac)
+  // A card that follows the computer stays so whatever the screen chooses, so it sends no resize
+  // of its own grid.
+  for choice in [TerminalSizeMode.followMac, .fitThisScreen] {
+    modes.setClaimMode(choice, for: "p")
+    #expect(modes.claimMode(for: "p") == choice && modes.mode(for: "p") == .followMac)
+  }
+  // And a card's fit and its way back are its own.
+  #expect(modes.choose(.fitThisScreen, for: "q", paneGrid: TerminalGrid(cols: 80, rows: 24)) == nil)
+  #expect(modes.claimMode(for: "q") == .fitThisScreen && modes.mode(for: "q") == .fitThisScreen)
+  modes.setClaimMode(.followMac, for: "q")
+  #expect(
+    modes.choose(.followMac, for: "q", paneGrid: TerminalGrid(cols: 30, rows: 10))
+      == TerminalGrid(cols: 80, rows: 24))
+  #expect(modes.claimMode(for: "q") == .followMac)
+}
+
 @MainActor @Test func showingAPaneWhileFollowingTheMacTakesItsSizeAndSendsNothing() {
   let client = EngineClient(socket: "/tmp/sn-render-only/engine.sock")
   var resizes: [(String?, Int, Int)] = []

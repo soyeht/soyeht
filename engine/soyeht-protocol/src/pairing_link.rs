@@ -14,6 +14,10 @@ const PREFIX: &str = "soyeht-next://pair?";
 const QR_PREFIX: &str = "SOYEHT-PAIR 1 ";
 const FIELDS: [&str; 4] = ["address", "code", "engineId", "engineKey"];
 
+/// The last characters of a canonical code: 32 bytes in base64url leave the two low bits of the last
+/// character zero. An engine from before `codeId` writes no other.
+const CANONICAL_CODE_ENDINGS: &[u8] = b"AEIMQUYcgkosw048";
+
 /// Why a text is not a pairing link a device can use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinkError {
@@ -45,11 +49,14 @@ impl std::fmt::Debug for PairingLink {
 
 /// Listeners and links may name loopback and tailnet addresses only: never LAN, public or wildcard.
 pub fn permitted_address(address: IpAddr) -> bool {
+    address.is_loopback() || tailnet_address(address)
+}
+
+/// Whether `address` is one Tailscale hands out: `100.64.0.0/10`, or `fd7a:115c:a1e0::/48`.
+pub fn tailnet_address(address: IpAddr) -> bool {
     match address {
-        IpAddr::V4(ip) => {
-            ip.is_loopback() || ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1])
-        }
-        IpAddr::V6(ip) => ip.is_loopback() || ip.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0],
+        IpAddr::V4(ip) => ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1]),
+        IpAddr::V6(ip) => ip.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0],
     }
 }
 
@@ -95,12 +102,40 @@ pub fn comparison_code(fingerprint: &str) -> Option<String> {
 const COMPARISON_DIGITS: usize = 16;
 const COMPARISON_GROUP: usize = 4;
 
+/// The code of a new pairing window: 32 random bytes as URL-safe base64 without padding, with the
+/// last character moved off the canonical set. That tells the device, in the link it got by hand,
+/// that this engine finds the window by `codeId` ([`PairingLink::code_id`]); a link's fields cannot
+/// say it, since a device from before takes exactly four. All 256 bits stay in the code, which is
+/// only ever compared and hashed as text, so older devices send and prove it as before.
+pub fn window_code(random: &[u8; 32]) -> String {
+    let mut code = URL_SAFE_NO_PAD.encode(random);
+    // The character after each canonical ending is the next one of the alphabet.
+    if let Some(next) = code
+        .pop()
+        .and_then(|last| char::from_u32(u32::from(last) + 1))
+    {
+        code.push(next);
+    }
+    code
+}
+
 /// A public key as a link carries it: URL-safe base64 without padding.
 pub fn key_text(key: &[u8; 32]) -> String {
     URL_SAFE_NO_PAD.encode(key)
 }
 
 impl PairingLink {
+    /// What the device names the window by instead of its code, when the engine that wrote the link
+    /// takes it. `Some` means the code is never sent. It is read from the link and not from anything
+    /// the dialed server says, so that a server that is not the engine cannot ask for the code.
+    pub fn code_id(&self) -> Option<String> {
+        self.code
+            .bytes()
+            .next_back()
+            .is_some_and(|last| !CANONICAL_CODE_ENDINGS.contains(&last))
+            .then(|| device_auth::pair_code_id(&self.code))
+    }
+
     pub fn parse(text: &str) -> Result<Self, LinkError> {
         let text = text.trim();
         let query = text
@@ -210,6 +245,12 @@ mod tests {
                         case["address"].as_str().unwrap()
                     );
                     assert_eq!(parsed.engine_id, case["engineId"].as_str().unwrap());
+                    assert_eq!(
+                        parsed.code_id().is_some(),
+                        case["sendsCodeId"].as_bool().unwrap(),
+                        "{}",
+                        case["name"]
+                    );
                 }
                 "old" => assert_eq!(found.unwrap_err(), LinkError::Old, "{}", case["name"]),
                 _ => assert_eq!(found.unwrap_err(), LinkError::Invalid, "{}", case["name"]),
@@ -231,6 +272,36 @@ mod tests {
         let parsed = PairingLink::parse(&link).unwrap();
         assert_eq!(parsed.engine_key, key);
         assert_eq!(parsed.address.to_string(), "100.64.1.2:8443");
+    }
+
+    #[test]
+    fn every_code_of_a_new_window_is_a_link_code_that_asks_for_its_id() {
+        let key = ed25519_dalek::SigningKey::from_bytes(&[7; 32])
+            .verifying_key()
+            .to_bytes();
+        // The last byte takes every value, so the code ends in each of the sixteen characters.
+        for last in 0..=u8::MAX {
+            let mut random = [0x5a; 32];
+            random[31] = last;
+            let code = window_code(&random);
+            let link = uri(
+                "6f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b",
+                "127.0.0.1:9",
+                &code,
+                &key_text(&key),
+            );
+            let parsed = PairingLink::parse(&link).unwrap();
+            assert_eq!(
+                parsed.code_id(),
+                Some(device_auth::pair_code_id(&code)),
+                "{code}"
+            );
+            // The bytes survive: the changed character differs from the canonical one only in a
+            // bit that carries none of them.
+            let canonical = URL_SAFE_NO_PAD.encode(random);
+            assert_eq!(code[..code.len() - 1], canonical[..canonical.len() - 1]);
+            assert_eq!(code.as_bytes()[42], canonical.as_bytes()[42] + 1);
+        }
     }
 
     #[test]
@@ -279,6 +350,22 @@ mod tests {
         for case in cases {
             let found = comparison_code(case["fingerprint"].as_str().unwrap());
             assert_eq!(found.as_deref(), case["code"].as_str(), "{}", case["name"]);
+        }
+    }
+
+    #[test]
+    fn a_tailnet_address_is_one_tailscale_hands_out_and_loopback_is_not_one() {
+        for ip in ["100.64.0.1", "100.127.255.255", "fd7a:115c:a1e0::1"] {
+            assert!(tailnet_address(ip.parse().unwrap()), "{ip}");
+        }
+        for ip in [
+            "127.0.0.1",
+            "::1",
+            "100.63.0.1",
+            "100.128.0.1",
+            "fd7a:115c:a1e1::1",
+        ] {
+            assert!(!tailnet_address(ip.parse().unwrap()), "{ip}");
         }
     }
 

@@ -17,9 +17,10 @@
 # tests of the engine and Swift, the whole `cargo test` of the desktop, and the e2e suites
 # when the change reaches the engine's programs. The tests that read a shared vector file also run:
 # the Swift ones and the `protocol-vectors` program (`swift_vectors`, for a vector file or a change to
-# the shared package), and the integration tests of `soyeht-protocol` (`protocol_vectors`). The other
-# engine integration tests, the other Swift tests, the Mac and iOS app builds, the editor measurement and the timing tests are `full`
-# steps. The unit tests of the gate scripts are the `gate_scripts` area: a change under
+# the shared package), and the integration tests of `soyeht-protocol` (`protocol_vectors`). So do the
+# rule tests that only read the sources (`engine:source-rules`, `desktop:source-rules`). The other
+# engine integration tests, the other Swift tests, the Mac and iOS app builds, the editor measurement
+# and the timing tests are `full` steps. The unit tests of the gate scripts are the `gate_scripts` area: a change under
 # scripts/, contracts/*.py or .githooks/ selects it (and the full tier runs it). The full
 # tier runs on main after the merge
 # (scripts/post_merge.py, scripts/main_watch.py), on a remote Linux host for the areas
@@ -396,6 +397,23 @@ protocol_vector_tests() {
     cargo test --locked -p soyeht-protocol $(uv run python "$repo_root/scripts/gate_vectors.py" protocol-tests)
 }
 step protocol_vectors fast engine:test-fast in_dir engine protocol_vector_tests
+# The rule tests of the `tests/` directories that only read the sources and assert a rule (no process
+# starts, no engine runs, no timing): the standard `canonicalize`, the TCP listeners and the external
+# commands run outside the bounded runner. They run in well under a second once built. The `--lib --bins`
+# run above leaves `tests/` out, so a change that breaks one of them was found only after the merge.
+# The rules scan every crate of the engine (and, for the listeners, the desktop's crates), so any change
+# to either area can break one: the engine step runs all three, and the desktop step the one that
+# reads the desktop. They are the area's, not `always`: a change to the docs or the Swift code cannot
+# break them and need not build the engine. A new rule test of this kind is added here.
+engine_source_rules() {
+    cargo test --locked -p soyeht-platform --test canonical_paths --test tcp_listeners &&
+        cargo test --locked -p soyeht-engine --features soyeht-engine/contract-checks --test blocking_io_rule
+}
+desktop_source_rules() {
+    cargo test --locked -p soyeht-platform --test tcp_listeners
+}
+step engine both engine:source-rules in_dir engine engine_source_rules
+step desktop both desktop:source-rules in_dir engine desktop_source_rules
 # The shipping configuration has the checks off: the one test that says an unchecked build
 # validates nothing runs without the feature, as the timing steps below do.
 step engine both engine:test-unchecked in_dir engine run_exact_rust_test \
@@ -472,6 +490,7 @@ step e2e both e2e:tasks uv run python scripts/e2e_tasks.py --report .cache/e2e-t
 step e2e both e2e:editor uv run python scripts/e2e_editor.py --report .cache/e2e-editor.json
 step e2e both e2e:web uv run python scripts/e2e_web.py --report .cache/e2e-web.json
 step e2e both e2e:writing uv run python scripts/e2e_writing.py --report .cache/e2e-writing.json
+step e2e both e2e:move uv run python scripts/e2e_move.py --report .cache/e2e-move.json
 # The Swift client's integration test against the engine just built: a change to the engine can
 # break it with every Rust test green, and the full `swift test` runs only after the merge. It sits
 # between the TCC snapshot and its check, is the `swift` area's (the Mac runs it, the Linux host has

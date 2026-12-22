@@ -55,6 +55,9 @@ PAGE_REQUESTS = {
     "tasks": "TaskListParams",
     "writingSection": "WritingSectionListParams",
 }
+# The harnesses whose question dialogs the engine reports (contract 28, section 7): a client types a
+# message into a terminal pane from its conversation only for one of these.
+DIALOG_HARNESSES = "renderedDialogHarnesses"
 INLINE_IMAGE_TYPES = "inlineImageTypes"
 EDITOR_PAIRS = "editorPairs"
 HIGHLIGHT_ROLES = "highlightRoles"
@@ -103,6 +106,7 @@ SCALAR_GROUPS = (
     "voice",
     "watch",
     "remote",
+    "race",
     "permission",
     "move",
 )
@@ -144,6 +148,7 @@ def validate(policy, schema):
         PROVIDER_NAMES,
         PROVIDER_HARNESSES,
         CONFIG_ROLES,
+        DIALOG_HARNESSES,
         INLINE_IMAGE_TYPES,
         EDITOR_PAIRS,
         HIGHLIGHT_ROLES,
@@ -182,6 +187,11 @@ def validate(policy, schema):
             type(value) is not int or not limit["minimum"] <= value <= limit["maximum"]
         ):
             raise ValueError(f"pageSize.{key} must be {AT_MAXIMUM} or within the request's limit")
+    harnesses = policy[DIALOG_HARNESSES]
+    if len(set(harnesses)) != len(harnesses) or not all(
+        re.fullmatch(r"registry\.[a-z0-9-]+", harness) for harness in harnesses
+    ):
+        raise ValueError(f"{DIALOG_HARNESSES} must list distinct registry ids")
     types = policy[INLINE_IMAGE_TYPES]
     if not types or len(set(types)) != len(types) or not all(
         re.fullmatch(r"image/[a-z0-9.+-]+", kind) for kind in types
@@ -314,7 +324,10 @@ def render_rust(policy, header):
     lines = [header, "use crate::{ConfigOption, HighlightKind, PaneState, UsageProvider};", ""]
     lines += [rust_constant(name, value) for name, value in constants(policy)]
     types = policy[INLINE_IMAGE_TYPES]
+    harnesses = ", ".join(map(json.dumps, policy[DIALOG_HARNESSES]))
     lines += [
+        "/// The harnesses whose question dialogs the engine reports (contract 28, section 7).",
+        f"pub const RENDERED_DIALOG_HARNESSES: &[&str] = &[{harnesses}];",
         "/// Image types that claude-agent-acp and codex-acp forward as model input and that both",
         "/// providers accept; any other image is linked.",
         f"pub const INLINE_IMAGE_TYPES: &[&str] = &[{', '.join(map(json.dumps, types))}];",
@@ -648,6 +661,7 @@ def render_swift(policy, header):
         f"    public var {ROLES[role][2]}: Bool {{ {role_rule_swift(policy[CONFIG_ROLES][role])} }}"
         for role in ROLES
     )
+    harnesses = ", ".join(map(json.dumps, policy[DIALOG_HARNESSES]))
     types = ", ".join(json.dumps(kind) for kind in policy[INLINE_IMAGE_TYPES])
     return (
         f"{header}"
@@ -655,6 +669,8 @@ def render_swift(policy, header):
         "/// The rules every client shares, from `x-clientPolicy` in `contracts/protocol.json`.\n"
         "public enum ClientPolicy {\n"
         f"{constant_lines}\n\n"
+        "    /// The harnesses whose question dialogs the engine reports (contract 28, section 7).\n"
+        f"    public static let renderedDialogHarnesses = [{harnesses}]\n"
         "    /// Image types that claude-agent-acp and codex-acp forward as model input and that both\n"
         "    /// providers accept; any other image is linked.\n"
         f"    public static let inlineImageTypes = [{types}]\n"

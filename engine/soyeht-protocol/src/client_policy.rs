@@ -21,6 +21,7 @@ pub const RENDERED_VIEW_KEEP_ALIVE_MS: u64 = 10000;
 pub const WEB_READ_SETTLE_POLL_MS: u64 = 80;
 pub const WEB_READ_DEADLINE_SHARE: f64 = 0.8;
 pub const TERMINAL_INPUT_CHUNK_BYTES: usize = 16384;
+pub const TERMINAL_SIZE_SETTLE_MS: u64 = 100;
 pub const TERMINAL_INPUT_QUEUE_BYTES: usize = 1048576;
 pub const TERMINAL_INPUT_RETRY_DELAY_MS: u64 = 50;
 pub const TERMINAL_INPUT_RETRY_CEILING_MS: u64 = 400;
@@ -216,9 +217,14 @@ pub const MACHINE_NO_TAILNET: &str = "Tailscale is not connected on this compute
 pub const MACHINE_SIGNED_APP_ONLY: &str = "On a Mac this is done in its own Soyeht app. Do it there, or pair this computer with that Mac.";
 pub const MACHINE_NO_WEB_PANE: &str =
     "A web pane opens on the machine itself. This window cannot show one from another machine yet.";
+pub const MACHINE_FOLDER_NOT_CHOOSABLE: &str =
+    "A folder of another machine cannot be chosen here yet.";
 pub const MACHINE_LOCAL_ADDRESS: &str = "This address is on that machine, not on this computer.";
+pub const MACHINE_LINK_NOT_OPENED: &str = "This link was not opened. From another machine, only a web or mail address that can be checked opens here.";
 pub const MACHINE_REMOVE_STILL_LISTED: &str =
     "This computer stays in that machine's list of devices until it is revoked there.";
+pub const MACHINE_NOT_SAVED: &str =
+    "This computer could not save the machine, so it was not added.";
 pub const MACHINE_REMOVE_WAITS_A_DAY: &str =
     "After you remove it, this computer cannot pair with that machine again for 24 hours.";
 pub const DEVICE_KIND_PHONE: &str = "phone";
@@ -226,6 +232,11 @@ pub const DEVICE_KIND_TABLET: &str = "tablet";
 pub const DEVICE_KIND_COMPUTER: &str = "computer";
 pub const PAIRING_FULL_CONTROL: &str =
     "This device will be able to do everything you can do at this computer.";
+pub const MOVE_MENU: &str = "Move to…";
+pub const MOVE_NO_COMPUTERS: &str = "Add another computer to move a session to it.";
+pub const MOVE_CHECKING: &str = "Checking…";
+pub const MOVE_READY: &str = "Ready";
+pub const MOVE_CHECK_FAILED: &str = "{machine} did not answer.";
 pub const MOVE_TITLE: &str = "Move this session";
 pub const MOVE_SHEET_MACHINE: &str = "Computer";
 pub const MOVE_SHEET_PROJECT: &str = "Project on {machine}";
@@ -234,6 +245,8 @@ pub const MOVE_CONTINUE_AFTER: &str = "After the move";
 pub const MOVE_CONTINUE: &str = "Continue the work";
 pub const MOVE_WAIT: &str = "Wait for me";
 pub const MOVE_STOP_TURN: &str = "Stop the turn and move";
+pub const MOVE_TRUST_NOTICE: &str =
+    "This copy will be trusted on {machine}, like the folder it comes from.";
 pub const MOVE_BUTTON: &str = "Move";
 pub const MOVE_PROGRESS_STOPPING: &str = "Stopping the agent";
 pub const MOVE_PROGRESS_PACKING: &str = "Packing the work";
@@ -467,12 +480,21 @@ pub const REMOTE_SSH_ALIVE_MISSES: u64 = 4;
 pub const REMOTE_BRIDGE_GREETING: &str = "soyeht-connect 1";
 pub const REMOTE_BRIDGE_COMMAND: &str =
     "exec sh -c 'PATH=\"$PATH:$HOME/.local/bin\" exec soyeht connect --start'";
+pub const RACE_PROMPT_CHARS: u64 = 40;
+pub const RACE_MIN_HARNESSES: u64 = 2;
+pub const RACE_MAX_HARNESSES: u64 = 4;
+pub const RACE_LABEL_PREFIX: &str = "race: ";
+pub const RACE_TITLE_SEPARATOR: &str = " · ";
+pub const RACE_MUST_NOT_CHANGE: &str = "Nothing outside what the prompt asks for.";
+pub const RACE_CANCEL_REASON: &str = "Another harness was kept.";
 pub const PERMISSION_FULL_ACCESS_KIND: &str = "full_access";
 pub const MOVE_PARTS_IN_FLIGHT: u64 = 2;
 pub const MOVE_PART_RETRIES: u64 = 3;
 pub const MOVE_PROGRESS_MS: u64 = 250;
 pub const MOVE_FORCE_RELEASE_AFTER_MS: u64 = 120000;
 pub const MOVE_COMMIT_WAIT_MS: u64 = 30000;
+/// The harnesses whose question dialogs the engine reports (contract 28, section 7).
+pub const RENDERED_DIALOG_HARNESSES: &[&str] = &["registry.claude-acp", "registry.codex-acp"];
 /// Image types that claude-agent-acp and codex-acp forward as model input and that both
 /// providers accept; any other image is linked.
 pub const INLINE_IMAGE_TYPES: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/webp"];

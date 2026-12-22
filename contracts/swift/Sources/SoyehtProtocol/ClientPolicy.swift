@@ -38,6 +38,8 @@ public enum ClientPolicy {
     public static let webReadSettlePollSeconds: Double = 0.08
     public static let webReadDeadlineShare: Double = 0.8
     public static let terminalInputChunkBytes = 16384
+    public static let terminalSizeSettleMs = 100
+    public static let terminalSizeSettleSeconds: Double = 0.1
     public static let terminalInputQueueBytes = 1048576
     public static let terminalInputRetryDelayMs = 50
     public static let terminalInputRetryDelaySeconds: Double = 0.05
@@ -210,13 +212,21 @@ public enum ClientPolicy {
     public static let machineNoTailnet = "Tailscale is not connected on this computer."
     public static let machineSignedAppOnly = "On a Mac this is done in its own Soyeht app. Do it there, or pair this computer with that Mac."
     public static let machineNoWebPane = "A web pane opens on the machine itself. This window cannot show one from another machine yet."
+    public static let machineFolderNotChoosable = "A folder of another machine cannot be chosen here yet."
     public static let machineLocalAddress = "This address is on that machine, not on this computer."
+    public static let machineLinkNotOpened = "This link was not opened. From another machine, only a web or mail address that can be checked opens here."
     public static let machineRemoveStillListed = "This computer stays in that machine's list of devices until it is revoked there."
+    public static let machineNotSaved = "This computer could not save the machine, so it was not added."
     public static let machineRemoveWaitsADay = "After you remove it, this computer cannot pair with that machine again for 24 hours."
     public static let deviceKindPhone = "phone"
     public static let deviceKindTablet = "tablet"
     public static let deviceKindComputer = "computer"
     public static let pairingFullControl = "This device will be able to do everything you can do at this computer."
+    public static let moveMenu = "Move to…"
+    public static let moveNoComputers = "Add another computer to move a session to it."
+    public static let moveChecking = "Checking…"
+    public static let moveReady = "Ready"
+    public static let moveCheckFailed = "{machine} did not answer."
     public static let moveTitle = "Move this session"
     public static let moveSheetMachine = "Computer"
     public static let moveSheetProject = "Project on {machine}"
@@ -225,6 +235,7 @@ public enum ClientPolicy {
     public static let moveContinue = "Continue the work"
     public static let moveWait = "Wait for me"
     public static let moveStopTurn = "Stop the turn and move"
+    public static let moveTrustNotice = "This copy will be trusted on {machine}, like the folder it comes from."
     public static let moveButton = "Move"
     public static let moveProgressStopping = "Stopping the agent"
     public static let moveProgressPacking = "Packing the work"
@@ -444,6 +455,13 @@ public enum ClientPolicy {
     public static let remoteSshAliveMisses = 4
     public static let remoteBridgeGreeting = "soyeht-connect 1"
     public static let remoteBridgeCommand = "exec sh -c 'PATH=\"$PATH:$HOME/.local/bin\" exec soyeht connect --start'"
+    public static let racePromptChars = 40
+    public static let raceMinHarnesses = 2
+    public static let raceMaxHarnesses = 4
+    public static let raceLabelPrefix = "race: "
+    public static let raceTitleSeparator = " · "
+    public static let raceMustNotChange = "Nothing outside what the prompt asks for."
+    public static let raceCancelReason = "Another harness was kept."
     public static let permissionFullAccessKind = "full_access"
     public static let movePartsInFlight = 2
     public static let movePartRetries = 3
@@ -454,6 +472,8 @@ public enum ClientPolicy {
     public static let moveCommitWaitMs = 30000
     public static let moveCommitWaitSeconds: Double = 30.0
 
+    /// The harnesses whose question dialogs the engine reports (contract 28, section 7).
+    public static let renderedDialogHarnesses = ["registry.claude-acp", "registry.codex-acp"]
     /// Image types that claude-agent-acp and codex-acp forward as model input and that both
     /// providers accept; any other image is linked.
     public static let inlineImageTypes = ["image/png", "image/jpeg", "image/gif", "image/webp"]

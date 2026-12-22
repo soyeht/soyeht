@@ -78,6 +78,9 @@ pub struct State {
     pub(crate) tasks: Vec<Task>,
     /// The detail of each task the person opened, by workspace and task id.
     pub(crate) task_details: HashMap<(String, String), TaskShowResult>,
+    /// The panes of the race tasks being cancelled, which close once the engine says so
+    /// (`race`): the workspace and task, and the pane.
+    pub(crate) race_closing: HashMap<(String, String), String>,
     /// What needs the person's attention, by workspace.
     pub(crate) attention: HashMap<String, Vec<AttentionItem>>,
     pub(crate) usage: Vec<UsageReading>,
@@ -107,6 +110,8 @@ pub struct State {
     trust: Trusts,
     /// The pairing sheet, the requests that come in on its window and the paired devices.
     pub pairing: Pairing,
+    /// What the engine says about keeping this computer awake for the agents.
+    pub keep_awake: crate::keep_awake::KeepAwake,
     /// The moves of this engine's sessions that are not final, and the phase of the one that runs.
     pub(crate) moves: moves::Moves,
     pub(crate) expected: Vec<Expected>,
@@ -147,6 +152,7 @@ impl Default for State {
             loops: HashMap::new(),
             tasks: Vec::new(),
             task_details: HashMap::new(),
+            race_closing: HashMap::new(),
             attention: HashMap::new(),
             usage: Vec::new(),
             avatars: Avatars::default(),
@@ -164,6 +170,7 @@ impl Default for State {
             writings: Writings::default(),
             trust: Trusts::default(),
             pairing: Pairing::default(),
+            keep_awake: crate::keep_awake::KeepAwake::default(),
             moves: moves::Moves::default(),
             expected: Vec::new(),
             layout_draft: None,
@@ -306,9 +313,12 @@ impl State {
     fn disconnected(&mut self, reason: String) -> Vec<Effect> {
         self.connection = Connection::Disconnected(reason);
         self.forget_requests();
+        // A cancel in flight is lost with the connection, and so is the pane it would close.
+        self.race_closing.clear();
         self.editors.connection_lost();
         self.trust.connection_lost();
         self.pairing.connection_lost();
+        self.keep_awake.disconnected();
         Vec::new()
     }
 
@@ -334,20 +344,8 @@ impl State {
             }
             Event::Problem { cause, message } => self.request_failed(&cause, message),
             event @ Event::Transcript { .. } => self.transcript_page(event),
-            Event::Task(update) => self.apply_task_update(update),
-            Event::TaskPane {
-                task,
-                ticket,
-                pane_id,
-            } => {
-                self.upsert_task(task);
-                match pane_id {
-                    Some(pane_id) => self.opened(ticket, pane_id),
-                    None => {
-                        self.expected.retain(|expected| expected.ticket != ticket);
-                        Vec::new()
-                    }
-                }
+            event @ (Event::Task(_) | Event::TaskMoveFailed { .. } | Event::TaskPane { .. }) => {
+                self.task_event(event)
             }
             Event::LoopSet { pane_id, config } => {
                 self.set_loop(pane_id, config);
@@ -381,6 +379,7 @@ impl State {
             }
             Event::Avatars(list) => self.adopt_avatar_list(list),
             Event::AvatarPackage(report) => self.package_arrived(&report),
+            Event::AvatarPackagesKeptElsewhere => Vec::new(),
             Event::Harnesses(items) => {
                 self.harnesses = items;
                 self.harnesses_loaded = true;
@@ -419,6 +418,10 @@ impl State {
             Event::Writing(event) => self.writing_event(event),
             Event::Pairing(event) => {
                 self.pairing.apply(event);
+                Vec::new()
+            }
+            Event::KeepAwake(event) => {
+                self.keep_awake.apply(event);
                 Vec::new()
             }
             Event::Avatar(event) => self.avatar_event(event),

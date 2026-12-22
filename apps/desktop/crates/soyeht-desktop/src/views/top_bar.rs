@@ -4,12 +4,14 @@
 
 use super::{
     harness_menu::{Pick, Picker},
+    keep_awake,
     machines::status_dot,
     menus,
     top_bar_popup::{inbox_button, popup_button, with_body},
     ui::{
-        ChromeBold, HoverFill, OwnPress, Typeface, chrome_text, edge_fades, hidden_ends, hint,
-        icon, id, row, spacer, text_width, top_bar_button, waiting_badge, working_dot,
+        ChromeBold, HoverFill, OwnPress, Typeface, chrome_text, edge_fades, folder_row,
+        hidden_ends, hint, icon, id, row, spacer, text_width, top_bar_button, waiting_badge,
+        working_dot,
     },
     window_controls,
 };
@@ -80,6 +82,7 @@ impl Workbench {
             )
             .child(inbox_button(self, palette, cx))
             .child(self.new_pane_button(connected, palette, cx))
+            .child(keep_awake::button(palette, self, cx))
             .children(reconnecting.then(|| reconnecting_note(palette)))
             .children((!shown.is_empty()).then(|| window_controls::controls(&shown, palette, cx)))
     }
@@ -534,11 +537,10 @@ impl Workbench {
         if !open {
             return Vec::new();
         }
-        let folder = menus::on_pick(
-            menus::item(palette, "folder", "Folder\u{2026}"),
-            cx,
-            Workbench::choose_folder,
-        );
+        let folder = folder_row(palette, self.folder_refusal(), || {
+            let row = menus::item(palette, "folder", "Folder\u{2026}");
+            menus::on_pick(row, cx, Workbench::choose_folder).into_any_element()
+        });
         let start = menus::on_pick(
             menus::item(palette, "start-agent", "Start with an agent\u{2026}"),
             cx,

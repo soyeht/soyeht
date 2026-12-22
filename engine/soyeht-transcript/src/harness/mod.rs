@@ -97,7 +97,12 @@ impl Dialog {
 impl Harness {
     /// The answers the dialog of `tool` takes, none when the engine does not know that dialog.
     pub fn answers(&self, tool: &str) -> Vec<PermissionChoice> {
-        if !self.dialog.tools.contains(&tool) {
+        self.answers_listing(self.dialog.tools, tool)
+    }
+
+    /// [`Self::answers`] with `listed` as the tools the dialog lists.
+    pub fn answers_listing(&self, listed: &[&str], tool: &str) -> Vec<PermissionChoice> {
+        if !listed.contains(&tool) {
             return Vec::new();
         }
         self.dialog
@@ -153,4 +158,25 @@ pub const SERVED: &[Served] = &[opencode::SERVED];
 /// The served harness with this registry id, when it has a decoder.
 pub fn served(id: &str) -> Option<&'static Served> {
     SERVED.iter().find(|harness| harness.id == id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::HARNESSES;
+
+    /// The clients type into a pane from its conversation only for the harnesses whose dialogs the
+    /// engine reports, so their list is the harnesses whose dialog was seen here, whether or not
+    /// answers are offered for a tool of it.
+    #[test]
+    fn the_clients_list_the_harnesses_whose_dialogs_are_known() {
+        let known: Vec<&str> = HARNESSES
+            .iter()
+            .filter(|harness| !harness.dialog.answers.is_empty())
+            .map(|harness| harness.id)
+            .collect();
+        assert_eq!(
+            known,
+            soyeht_protocol::client_policy::RENDERED_DIALOG_HARNESSES
+        );
+    }
 }

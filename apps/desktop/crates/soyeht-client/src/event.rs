@@ -82,6 +82,9 @@ pub enum Event {
     Avatars(AvatarListResult),
     /// What became of the package of an avatar a window has to have.
     AvatarPackage(PackageReport),
+    /// A removal or a prune of packages was not carried out: another engine of the client keeps
+    /// the folder (contract 22, section 7).
+    AvatarPackagesKeptElsewhere,
     /// The agent harnesses the engine can start.
     Harnesses(Vec<HarnessInfo>),
     /// The models and options a harness offers.
@@ -121,12 +124,19 @@ pub enum Event {
     /// it refused the role: it could not tell this app from another program, so the answer is never
     /// kept, and the person is told why.
     ProjectTrustFailed { refusal: Option<String> },
+    /// A request to move a task failed: nothing waits for its answer any more.
+    TaskMoveFailed {
+        workspace_id: String,
+        task_id: String,
+    },
     /// What the engine told an editor pane.
     Editor(EditorEvent),
     /// What the engine told the writing panes and the lists of their sections.
     Writing(WritingEvent),
     /// The engine's answer to what the pairing sheet asked, or why it gave none.
     Pairing(pairing::Event),
+    /// What the engine said about the lock that keeps the computer awake.
+    KeepAwake(crate::keep_awake::Event),
     /// What the engine answered the avatar screen, or why it did not.
     Avatar(crate::avatar_settings::Event),
 }
