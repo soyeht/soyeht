@@ -178,6 +178,11 @@ fn close(entry: &mut Entry, prompt: &Prompt) {
     }
 }
 
+/// Whether the harness of the pane waits on a question the engine was told of.
+pub(crate) fn holds_question(core: &Core, pane_id: &str) -> bool {
+    core.rendered_views().prompts.contains_key(pane_id)
+}
+
 /// Input of any kind reached the pane: whatever question it held is over. What the terminal
 /// itself sends back (a report of its focus, of the cursor, of the device) is not input of a
 /// person: a window that gains focus or a screen that answers a query of the harness must not end

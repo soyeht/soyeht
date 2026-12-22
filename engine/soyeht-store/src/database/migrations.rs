@@ -105,6 +105,9 @@ pub(super) fn apply_recent_migrations(tx: &Transaction<'_>, version: u32) -> Res
             tx.execute_batch("PRAGMA user_version = 42;")?;
         }
     }
+    if version < 43 {
+        tx.execute_batch(include_str!("../../migrations/043-terminal-messages.sql"))?;
+    }
     Ok(())
 }
 

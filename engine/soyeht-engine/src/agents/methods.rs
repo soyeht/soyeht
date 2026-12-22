@@ -1,20 +1,19 @@
-use super::{Changes, peer};
+use super::{Changes, message_rate, peer};
 use crate::model::{self, turn_ended};
 use crate::{
     core::Core,
     dispatch::Outcome,
     errors::{self, Result},
     ports::StorePort,
-    text_reduction,
+    terminal_inbox, text_reduction,
 };
 use serde_json::{Value, json};
 use soyeht_acp::client;
 use soyeht_protocol::TurnStopReason;
 use soyeht_protocol::{
-    AgentMessageKind, AgentMessageSource, Pane, PaneMode, PaneState, PromptItem, PromptOrigin,
-    event, limits, method,
+    AgentListItem, AgentListResult, AgentMessageKind, AgentMessageSource, Pane, PaneMode,
+    PaneState, PromptItem, PromptOrigin, event, method,
 };
-use soyeht_store::agents;
 use std::collections::BTreeMap;
 
 pub(crate) fn handles(method: &str) -> bool {
@@ -50,9 +49,6 @@ const LISTED: usize = 8;
 /// for it would go to the agent pane that created it, and the engine does not record one (ADR 0165).
 const WEB_PANE_REASON: &str = "This page has no recorded creator to receive messages";
 
-/// Why a message to a terminal pane is refused: delivery into a terminal is not built yet.
-const TERMINAL_PANE_REASON: &str = "A terminal pane cannot receive messages yet";
-
 /// The `pane.queued` event of a pane. A message another pane sent also names the sender and the
 /// recipient, so a client shows it flowing between the two panes (ADR 0188).
 pub(crate) fn queued(
@@ -68,18 +64,6 @@ pub(crate) fn queued(
         state.draft_until_ms > now_ms,
         sender,
     )
-}
-
-pub(super) fn message_retry_after(times: &[i64], now_ms: i64) -> Option<u32> {
-    if times.len() < limits::AGENT_MESSAGES_PER_WINDOW {
-        return None;
-    }
-    let window_ms = (limits::AGENT_MESSAGE_WINDOW_SEC as i64) * 1000;
-    let wait_ms = times[0]
-        .saturating_add(window_ms)
-        .saturating_sub(now_ms)
-        .max(1);
-    Some((wait_ms.saturating_add(999) / 1000).min(u32::MAX as i64) as u32)
 }
 
 fn read_agent_state(
@@ -216,8 +200,9 @@ impl Core {
 
     /// The methods an agent binding may call: `agent.list`, `agent.message`,
     /// `agent.report_problem` and, for a chief, `agent.pane.open`. A list may wait for a scan of the
-    /// terminals (`terminal_foreground`), and a pane with a process replies once the supervisor has
-    /// started it, so either can be an offloaded request.
+    /// terminals (`terminal_foreground`), and so may a message whose recipient may be one of them; a
+    /// pane with a process replies once the supervisor has started it. Each can be an offloaded
+    /// request.
     pub(crate) fn agent_peer(
         &mut self,
         connection: &str,
@@ -234,8 +219,22 @@ impl Core {
         if method == method::AGENT_PANE_OPEN {
             return super::pane_open::open(self, connection, params);
         }
-        self.agent_peer_method(connection, method, params)
-            .map(Outcome::Reply)
+        let sender = self.agent_sender(connection)?;
+        if !terminal_inbox::may_address(self, &sender, &model::typed_params(params)?) {
+            return self
+                .agent_peer_method(connection, method, params)
+                .map(Outcome::Reply);
+        }
+        let (connection, method) = (connection.to_owned(), method.to_owned());
+        let params = params.clone();
+        self.after_foreground(move |core| {
+            // The same request may have been answered on another connection during the scan.
+            let answer = match core.repeated_mutation(&connection, &method, &params)? {
+                Some(answered) => answered,
+                None => core.agent_peer_method(&connection, &method, &params)?,
+            };
+            Ok(Outcome::Reply(answer))
+        })
     }
 
     pub fn agent_peer_method(
@@ -249,6 +248,10 @@ impl Core {
         let target_id = self.peer_target(&sender, params)?;
         let target_id = target_id.as_str();
         let target = self.peer_pane(&sender_id, target_id)?;
+        if target.pane.mode == PaneMode::Terminal {
+            let request = (connection, method, params);
+            return terminal_inbox::accept(self, request, &sender, &target.pane);
+        }
         let mut state = self.agent_state(target_id)?;
         if state.harness_switch.is_some() {
             return Err(errors::pane_busy("Target agent is switching harness"));
@@ -260,23 +263,9 @@ impl Core {
                 "An agent cannot send a message to a pane that is in full access",
             ));
         }
-        let now_ms = self.now_ms();
-        let window_ms = (limits::AGENT_MESSAGE_WINDOW_SEC as i64) * 1000;
-        let since_ms = now_ms.saturating_sub(window_ms);
-        let times = agents::message_times(&self.store, &sender_id, target_id, since_ms)
-            .map_err(errors::storage)?;
-        if let Some(retry_after_sec) = message_retry_after(&times, now_ms) {
-            return Err(errors::rate_limited(
-                "Agent message rate limit reached for this recipient",
-                retry_after_sec,
-            ));
-        }
-        // The engine builds the bytes the recipient receives: the text is reduced here, once, and
-        // the queue, the transcript and the harness all hold the reduced form.
-        let text = text_reduction::reduce(errors::param_str(params, "text")?);
-        if text.trim().is_empty() {
-            return Err(errors::invalid("The message has no printable text"));
-        }
+        let window = message_rate::admit_message(self, &sender_id, target_id)?;
+        let message_rate::Window { now_ms, since_ms } = window;
+        let text = peer::message_text(params)?;
         let source = self.peer_source(&sender)?;
         let prompt_id = {
             let open: Vec<&PromptItem> = state.queue.iter().chain(&state.active).collect();
@@ -303,7 +292,7 @@ impl Core {
         let result = json!({
             "promptId":prompt.prompt_id,
             "queued":true,
-            "messageId":peer::message_label(&prompt.prompt_id),
+            "messageId":peer::message_label(&peer::short_id(&prompt.prompt_id)),
         });
         Ok(self
             .commit_agent(
@@ -315,9 +304,10 @@ impl Core {
             )?
             .result)
     }
-    /// The open agent pane `target_id`, which a message from `sender_id` may be queued in. A web
-    /// page and a terminal pane are panes a name or an id can reach, and the reason they cannot
-    /// take a message is the answer, not "not found".
+
+    /// The open pane `target_id`, which a message from `sender_id` may be queued for: an agent pane,
+    /// or a terminal pane that runs a known harness. A web page and any other terminal are panes a
+    /// name or an id can reach, and the reason they cannot take a message is the answer.
     fn peer_pane(&self, sender_id: &str, target_id: &str) -> Result<crate::model::StoredPane> {
         let pane = self
             .panes
@@ -328,7 +318,8 @@ impl Core {
         match pane.pane.mode {
             PaneMode::Agent => crate::moves::refuse_message(&pane.pane).map(|()| pane.clone()),
             PaneMode::Web => Err(errors::not_found(WEB_PANE_REASON)),
-            PaneMode::Terminal => Err(errors::not_found(TERMINAL_PANE_REASON)),
+            PaneMode::Terminal if terminal_inbox::receives(&pane.pane) => Ok(pane.clone()),
+            PaneMode::Terminal => Err(errors::not_found(terminal_inbox::NO_HARNESS_REASON)),
             PaneMode::Editor | PaneMode::Writing => {
                 Err(errors::not_found("Target pane is not an agent pane"))
             }
@@ -347,18 +338,18 @@ impl Core {
         }
     }
 
-    /// The pane `name` names. A reply (`in_reply_to`, the id of a message `sender` has open) goes
+    /// The pane `name` names. A reply (`in_reply_to`, the id of a message `sender` was sent) goes
     /// first to the pane that sent that message, among every pane of that name in every workspace;
     /// the id is only a hint and a stale or unknown one decides nothing. Otherwise a name that
-    /// exactly one agent pane of the sender's own workspace carries is that pane, as it was before
-    /// names reached other workspaces; when the own workspace has none or several, the agent panes
-    /// of every workspace count, and several are an error that lists them. A name no agent pane
-    /// carries may still be a terminal pane or a web page, which says why it takes no message.
+    /// exactly one peer (an agent pane, or a terminal pane that runs a known harness) of the
+    /// sender's own workspace carries is that pane; when the own workspace has none or several, the
+    /// peers of every workspace count, and several are an error that lists them. A name no peer
+    /// carries may still be another terminal or a web page, which says why it takes no message.
     fn peer_by_name(&self, sender: &Pane, name: &str, in_reply_to: Option<&str>) -> Result<String> {
         let wanted = text_reduction::folded(name);
         let carries = |pane: &&Pane| text_reduction::folded(&pane.name) == wanted;
         let matches: Vec<&Pane> = self.peers_of(sender).filter(carries).collect();
-        if let Some(replied) = self.reply_sender(sender, in_reply_to, &matches) {
+        if let Some(replied) = self.reply_sender(sender, in_reply_to, &matches)? {
             return Ok(replied);
         }
         let own: Vec<&Pane> = matches
@@ -371,7 +362,7 @@ impl Core {
             (_, []) => Err(errors::not_found(
                 match self.unreceiving_panes(sender).find(carries) {
                     Some(pane) if pane.mode == PaneMode::Web => WEB_PANE_REASON.to_owned(),
-                    Some(_) => TERMINAL_PANE_REASON.to_owned(),
+                    Some(_) => terminal_inbox::NO_HARNESS_REASON.to_owned(),
                     None => format!("No agent pane is named {}", text_reduction::name(name)),
                 },
             )),
@@ -379,40 +370,52 @@ impl Core {
         }
     }
 
-    /// The pane that sent the open message `id` of `sender`, when it is one of `candidates`.
+    /// The pane that sent `sender` the message `id`, when it is one of `candidates`: one an agent
+    /// pane has open, or one stored for a terminal pane.
     fn reply_sender(
         &self,
         sender: &Pane,
         id: Option<&str>,
         candidates: &[&Pane],
-    ) -> Option<String> {
-        let Ok(state) = self.agent_state(&sender.pane_id) else {
-            return None;
+    ) -> Result<Option<String>> {
+        let Some(id) = id else {
+            return Ok(None);
         };
-        let open: Vec<&PromptItem> = state.queue.iter().chain(&state.active).collect();
-        let from = &peer::open_message(&open, id?)?
-            .agent_message
-            .as_ref()?
-            .pane_id;
-        candidates
-            .iter()
-            .find(|pane| &pane.pane_id == from)
-            .map(|pane| pane.pane_id.clone())
+        let from = if sender.mode == PaneMode::Terminal {
+            terminal_inbox::sender_of(self, sender, id)?
+        } else {
+            self.agents.get(&sender.pane_id).and_then(|running| {
+                let open: Vec<&PromptItem> = running
+                    .state
+                    .queue
+                    .iter()
+                    .chain(&running.state.active)
+                    .collect();
+                peer::open_message(&open, id)?.agent_message.clone()
+            })
+        };
+        Ok(from
+            .filter(|from| candidates.iter().any(|pane| pane.pane_id == from.pane_id))
+            .map(|from| from.pane_id))
     }
 
-    /// The panes `sender` may address by name: the other open agent panes of every workspace.
-    pub(crate) fn peers_of<'a>(&'a self, sender: &'a Pane) -> impl Iterator<Item = &'a Pane> {
+    /// The panes `sender` may address by name: the other open agent panes and the terminal panes
+    /// that run a known harness, of every workspace.
+    fn peers_of<'a>(&'a self, sender: &'a Pane) -> impl Iterator<Item = &'a Pane> {
         self.open_panes_of(sender)
-            .filter(|pane| pane.mode == PaneMode::Agent)
+            .filter(|pane| pane.mode == PaneMode::Agent || terminal_inbox::receives(pane))
     }
 
-    /// The other open panes a name can reach but that take no message: terminals and web pages.
+    /// The other open panes a name can reach but that take no message: a terminal with no known
+    /// harness and a web page.
     fn unreceiving_panes<'a>(&'a self, sender: &'a Pane) -> impl Iterator<Item = &'a Pane> {
-        self.open_panes_of(sender)
-            .filter(|pane| matches!(pane.mode, PaneMode::Terminal | PaneMode::Web))
+        self.open_panes_of(sender).filter(|pane| match pane.mode {
+            PaneMode::Terminal => !terminal_inbox::receives(pane),
+            _ => pane.mode == PaneMode::Web,
+        })
     }
 
-    fn open_panes_of<'a>(&'a self, sender: &'a Pane) -> impl Iterator<Item = &'a Pane> {
+    pub(crate) fn open_panes_of<'a>(&'a self, sender: &'a Pane) -> impl Iterator<Item = &'a Pane> {
         self.panes
             .values()
             .filter(|pane| !pane.stored.closed)
@@ -429,28 +432,19 @@ impl Core {
 
     /// What `agent.list` answers `sender`: the agent panes it may message and the terminal panes
     /// that run a known harness (`terminal_foreground`), in every workspace, its own workspace
-    /// first, each with its harness and the workspace it is in. A listed terminal is named and
-    /// takes no message yet (`TERMINAL_PANE_REASON`).
-    pub(crate) fn peer_listing(&self, sender: &Pane) -> Value {
+    /// first, each with its harness and the workspace it is in. A terminal says that it takes a
+    /// message, and why when the engine cannot type one there.
+    pub(crate) fn peer_listing(&self, sender: &Pane) -> Result<Value> {
         // One read of the store per workspace, not per pane: this runs under the Core lock.
         let mut labels: BTreeMap<&str, String> = BTreeMap::new();
-        let mut items: Vec<(bool, String, String, AgentMessageSource)> = Vec::new();
-        let agents = self.peers_of(sender).filter_map(|pane| {
-            let running = self.agents.get(&pane.pane_id)?;
-            Some((
-                pane,
-                running.state.launch.name.as_str(),
-                AgentMessageKind::Agent,
-            ))
-        });
-        let terminals = self
-            .unreceiving_panes(sender)
-            .filter(|pane| pane.mode == PaneMode::Terminal)
-            .filter_map(|pane| {
-                let harness = pane.terminal_harness.as_ref()?;
-                Some((pane, harness.name.as_str(), AgentMessageKind::Terminal))
-            });
-        for (pane, harness, kind) in agents.chain(terminals) {
+        let mut items: Vec<(bool, String, String, bool, AgentListItem)> = Vec::new();
+        for pane in self.peers_of(sender) {
+            let terminal = pane.terminal_harness.as_ref();
+            let harness = match (terminal, self.agents.get(&pane.pane_id)) {
+                (Some(harness), _) => harness.name.as_str(),
+                (None, Some(running)) => running.state.launch.name.as_str(),
+                (None, None) => continue,
+            };
             let workspace = labels
                 .entry(pane.workspace_id.as_str())
                 .or_insert_with(|| self.workspace_label(&pane.workspace_id))
@@ -459,19 +453,28 @@ impl Core {
                 pane.workspace_id != sender.workspace_id,
                 text_reduction::folded(&workspace),
                 pane.workspace_id.clone(),
-                AgentMessageSource {
+                terminal.is_some(),
+                AgentListItem {
                     pane_id: pane.pane_id.clone(),
                     name: text_reduction::name(&pane.name),
                     harness: text_reduction::name(harness),
-                    kind: Some(kind),
+                    kind: Some(match terminal {
+                        Some(_) => AgentMessageKind::Terminal,
+                        None => AgentMessageKind::Agent,
+                    }),
                     workspace_name: Some(workspace),
+                    can_receive: terminal.map(|_| true),
+                    reason: terminal.and_then(|_| terminal_inbox::held(self, pane)),
                 },
             ));
         }
-        // Stable: the panes of one workspace keep their order.
-        items.sort_by(|left, right| (left.0, &left.1, &left.2).cmp(&(right.0, &right.1, &right.2)));
-        let items: Vec<AgentMessageSource> = items.into_iter().map(|item| item.3).collect();
-        json!({"items":items})
+        // Stable: the panes of one workspace keep their order, its agents before its terminals.
+        items.sort_by(|left, right| {
+            (left.0, &left.1, &left.2, left.3).cmp(&(right.0, &right.1, &right.2, right.3))
+        });
+        model::to_value(&AgentListResult {
+            items: items.into_iter().map(|item| item.4).collect(),
+        })
     }
 
     /// The sender of a message as the recipient's queue and transcript record it.
@@ -512,8 +515,12 @@ impl Core {
             .iter()
             .take(LISTED)
             .map(|pane| {
+                let kind = match pane.mode {
+                    PaneMode::Terminal => "terminal pane",
+                    _ => "pane",
+                };
                 format!(
-                    "{} (workspace {}, pane {})",
+                    "{} (workspace {}, {kind} {})",
                     text_reduction::name(&pane.name),
                     self.workspace_label(&pane.workspace_id),
                     pane.pane_id
@@ -764,35 +771,5 @@ impl Core {
             state.mode_ceiling = None;
         }
         Ok(result)
-    }
-}
-
-#[cfg(test)]
-mod message_tests {
-    use super::*;
-    use crate::ports::{Clock, testing::FixedClock};
-    use std::collections::BTreeMap;
-
-    #[test]
-    fn seventh_message_is_refused_without_consuming_a_slot_and_recovers_after_window() {
-        let mut pairs: BTreeMap<(&str, &str), Vec<i64>> = BTreeMap::new();
-        let clock = FixedClock(1_000);
-        for _ in 0..limits::AGENT_MESSAGES_PER_WINDOW {
-            let sent = pairs.entry(("a", "b")).or_default();
-            assert_eq!(message_retry_after(sent, clock.now_ms()), None);
-            sent.push(clock.now_ms());
-        }
-        let sent = pairs.get(&("a", "b")).unwrap();
-        assert_eq!(message_retry_after(sent, clock.now_ms()), Some(60));
-        assert_eq!(sent.len(), limits::AGENT_MESSAGES_PER_WINDOW);
-        assert_eq!(
-            message_retry_after(pairs.entry(("b", "a")).or_default(), clock.now_ms()),
-            None
-        );
-        let later = FixedClock(clock.now_ms() + (limits::AGENT_MESSAGE_WINDOW_SEC as i64) * 1_000);
-        let cutoff = later.now_ms() - (limits::AGENT_MESSAGE_WINDOW_SEC as i64) * 1_000;
-        let sent = pairs.get_mut(&("a", "b")).unwrap();
-        sent.retain(|time| *time > cutoff);
-        assert_eq!(message_retry_after(sent, later.now_ms()), None);
     }
 }

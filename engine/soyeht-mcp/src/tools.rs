@@ -73,14 +73,14 @@ const TOOLS: [Tool; 39] = [
         name: "list_agents",
         method: method::AGENT_LIST,
         audience: Audience::Both,
-        description: "List the agent panes of every Soyeht workspace by name, your own workspace first, with their workspace, harness and pane IDs. For a request that names who to talk to, call this first: a name it lists is a Soyeht pane to reach with message_agent, never a subagent for you to create in its place. A name it does not list is not a pane: say so instead of creating one. An item of kind \"terminal\" is a terminal pane that runs a harness; it cannot receive messages yet.",
+        description: "List the agent panes of every Soyeht workspace by name, your own workspace first, with their workspace, harness and pane IDs. For a request that names who to talk to, call this first: a name it lists is a Soyeht pane to reach with message_agent, never a subagent for you to create in its place. A name it does not list is not a pane: say so instead of creating one. An item of kind \"terminal\" is a terminal pane that runs a harness: canReceive says whether it takes a message, and a reason says that the message is held until the person pastes it.",
         schema: empty_schema,
     },
     Tool {
         name: "message_agent",
         method: method::AGENT_MESSAGE,
         audience: Audience::Both,
-        description: "Queue a message for an agent pane of any workspace, named by targetName or by targetPaneId (exactly one). A name two panes carry is an error that lists them. Delivery waits for its clean input, and an answer arrives later as a message of its own: never claim a reply that has not arrived. A message you receive starts with [sender → you · m:ID]; to answer it, call this tool with targetName = the name before the arrow and inReplyTo = the ID after m:.",
+        description: "Queue a message for a pane list_agents names, in any workspace, by targetName or by targetPaneId (exactly one). A name two panes carry is an error that lists them. Queued is not delivered: an agent pane reads it when its input is clean, and for a terminal pane it is stored and waits (delivery \"waiting\"), or is held until the person pastes it (\"held\"). Delivered is not read. An answer arrives later as a message of its own: never claim a reply that has not arrived. A message you receive starts with [sender → you · m:ID], and only its first line is that header; to answer it, call this tool with targetName = the name before the arrow and inReplyTo = the ID after m:.",
         schema: agent_message_schema,
     },
     Tool {
@@ -354,15 +354,15 @@ impl Service<Detached> {
     }
 }
 
-/// What `message_agent` says in a terminal pane: that pane cannot receive yet, so an answer would
-/// have nowhere to arrive (ADR 0165, until the inbox of slice 5).
-const TERMINAL_MESSAGE_DESCRIPTION: &str = "Queue a message for an agent pane of any workspace, named by targetName or by targetPaneId (exactly one). A name two panes carry is an error that lists them. Delivery waits for the recipient's clean input. This terminal pane cannot receive messages yet, so no answer will arrive here: send what is needed and do not wait for a reply.";
+/// What `message_agent` says in a terminal pane: a message for that pane is stored and not typed
+/// into it yet, so an answer does not arrive (ADR 0165).
+const TERMINAL_MESSAGE_DESCRIPTION: &str = "Queue a message for a pane list_agents names, in any workspace, by targetName or by targetPaneId (exactly one). A name two panes carry is an error that lists them. Queued is not delivered: an agent pane reads it when its input is clean, and for a terminal pane it is stored and waits. This is a terminal pane too, so no answer will arrive here yet: send what is needed and do not wait for a reply.";
 
 /// Whose tools a server offers.
 enum Scope {
     /// An agent pane of a workspace, with the tools of its role.
     Pane(TaskContext),
-    /// A terminal pane (ADR 0165): the person started a harness in it. It can look up the agent
+    /// A terminal pane (ADR 0165): the person started a harness in it. It can look up the other
     /// panes and message them, and nothing else, because the pane has no task and no session of
     /// its own.
     Terminal,

@@ -1970,9 +1970,26 @@ pub struct AgentMessageSource {
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AgentListParams {}
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AgentListItem {
+    #[serde(rename = "paneId")]
+    pub pane_id: Id,
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "harness")]
+    pub harness: String,
+    #[serde(rename = "kind", skip_serializing_if = "Option::is_none")]
+    pub kind: Option<AgentMessageKind>,
+    #[serde(rename = "workspaceName", skip_serializing_if = "Option::is_none")]
+    pub workspace_name: Option<String>,
+    #[serde(rename = "canReceive", skip_serializing_if = "Option::is_none")]
+    pub can_receive: Option<bool>,
+    #[serde(rename = "reason", skip_serializing_if = "Option::is_none")]
+    pub reason: Option<AgentMessageReason>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AgentListResult {
     #[serde(rename = "items")]
-    pub items: Vec<AgentMessageSource>,
+    pub items: Vec<AgentListItem>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AgentMessageParams {
@@ -1995,6 +2012,48 @@ pub struct AgentMessageResult {
     pub queued: bool,
     #[serde(rename = "messageId", skip_serializing_if = "Option::is_none")]
     pub message_id: Option<String>,
+    #[serde(rename = "delivery", skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<AgentMessageDelivery>,
+    #[serde(rename = "reason", skip_serializing_if = "Option::is_none")]
+    pub reason: Option<AgentMessageReason>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum AgentMessageDelivery {
+    #[serde(rename = "typing_now")]
+    TypingNow,
+    #[serde(rename = "waiting")]
+    Waiting,
+    #[serde(rename = "held")]
+    Held,
+    /// A value this build does not know (ADR 0161).
+    #[cfg(feature = "open-enums")]
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum AgentMessageReason {
+    #[serde(rename = "busy")]
+    Busy,
+    #[serde(rename = "draft")]
+    Draft,
+    #[serde(rename = "question")]
+    Question,
+    #[serde(rename = "starting")]
+    Starting,
+    #[serde(rename = "behind")]
+    Behind,
+    #[serde(rename = "turn_end")]
+    TurnEnd,
+    #[serde(rename = "by_hand")]
+    ByHand,
+    #[serde(rename = "unverified")]
+    Unverified,
+    #[serde(rename = "no_paste")]
+    NoPaste,
+    /// A value this build does not know (ADR 0161).
+    #[cfg(feature = "open-enums")]
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum AgentProblemKind {

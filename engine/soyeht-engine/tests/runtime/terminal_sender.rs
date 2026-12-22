@@ -172,7 +172,7 @@ fn a_terminal_pane_lists_and_messages_agents_of_every_workspace_by_name() {
     assert_eq!(again["result"], sent["result"]);
     assert_eq!(queue(&mut scene.human, &scene.first).len(), 1);
 
-    // The agent answers the shell's name... which a terminal pane cannot receive yet.
+    // The agent answers the shell's name, and a shell is no harness to receive it.
     let shell_name = scene.human.pane(&scene.terminal)["name"]
         .as_str()
         .unwrap()
@@ -184,7 +184,7 @@ fn a_terminal_pane_lists_and_messages_agents_of_every_workspace_by_name() {
     assert_eq!(kind(&reply), "not_found", "{reply}");
     // And it says why, not that no pane has the name.
     let message = reply["error"]["message"].as_str().unwrap();
-    assert!(message.contains("cannot receive messages yet"), "{message}");
+    assert!(message.contains("runs no harness"), "{message}");
 }
 
 #[test]
@@ -281,13 +281,13 @@ fn a_web_page_and_a_terminal_pane_say_why_they_take_no_message() {
         &mut sender,
         json!({"targetName":"scratch"}),
         "shell-name",
-        "cannot receive messages yet",
+        "runs no harness",
     );
     refused_with(
         &mut sender,
         json!({"targetPaneId":shell}),
         "shell-id",
-        "cannot receive messages yet",
+        "runs no harness",
     );
     // Neither is listed.
     let listed = sender.call("agent.list", json!({}));
@@ -301,6 +301,71 @@ fn a_web_page_and_a_terminal_pane_say_why_they_take_no_message() {
     );
     assert_eq!(sent["result"]["queued"], true, "{sent}");
     assert_eq!(queue(&mut scene.human, &scene.first).len(), 1);
+}
+
+#[test]
+fn a_message_to_a_harness_in_a_terminal_pane_is_stored_and_survives_an_engine_restart() {
+    let mut rig = Rig::new();
+    let mut scene = scene(&rig);
+    // A program the shell found on its `PATH` by the name of a harness, in the foreground: the
+    // system's shell under another name, waiting for a line.
+    let folder = rig.path.join("harness-bin");
+    fs::create_dir_all(&folder).unwrap();
+    std::os::unix::fs::symlink("/bin/sh", folder.join("opencode")).unwrap();
+    scene.human.call(
+        "pane.input",
+        json!({"paneId":scene.terminal,
+            "bytes":STANDARD.encode(format!(
+                "PATH='{}':\"$PATH\"; opencode -c 'read line; read line'\n",
+                folder.display()
+            )),
+            "idempotencyKey":"start-harness"}),
+    );
+    rename(&mut scene.human, &scene.terminal, "Builder");
+    let mut sender = agent_client(&rig, &scene.first);
+    let listed = eventually("the terminal is listed with its harness", || {
+        let listed = sender.call("agent.list", json!({}));
+        let items = listed["items"].as_array().unwrap();
+        items
+            .iter()
+            .find(|item| item["paneId"] == scene.terminal)
+            .cloned()
+            .ok_or_else(|| listed.to_string())
+    });
+    assert_eq!(listed["kind"], "terminal");
+    assert_eq!(listed["canReceive"], true);
+    // The person started it by hand, so it has none of Soyeht's hooks.
+    assert_eq!(listed["reason"], "by_hand");
+
+    let params = json!({"targetName":"builder","text":"run the tests","idempotencyKey":"build"});
+    let sent = sender.call("agent.message", params.clone());
+    assert_eq!(sent["queued"], true, "{sent}");
+    assert_eq!(sent["delivery"], "held", "{sent}");
+    assert_eq!(sent["reason"], "by_hand", "{sent}");
+    let waiting = |rig: &Rig| {
+        let store = Store::open(&rig.path).unwrap();
+        soyeht_store::terminal_messages::oldest_queued(&store, &scene.terminal)
+            .unwrap()
+            .unwrap()
+    };
+    let before = waiting(&rig);
+    assert_eq!(before.accepted.id, sent["promptId"].as_str().unwrap());
+    assert_eq!(before.accepted.text, "run the tests");
+    assert_eq!(
+        before.accepted.source.as_ref().unwrap().pane_id,
+        scene.first
+    );
+
+    drop((sender, scene.human));
+    rig.kill_engine();
+    rig.start();
+    // The message still waits, and the same request gives the stored answer and no second one.
+    let again = agent_client(&rig, &scene.first).call("agent.message", params);
+    assert_eq!(again, sent);
+    assert_eq!(waiting(&rig), before);
+    let store = Store::open(&rig.path).unwrap();
+    let open = soyeht_store::terminal_messages::open_of(&store, &scene.terminal, &scene.first, 0);
+    assert_eq!(open.unwrap().total, 1);
 }
 
 #[test]
@@ -520,7 +585,7 @@ fn soyeht_mcp_in_a_terminal_pane_offers_two_tools_and_outside_one_it_offers_none
         .map(|tool| tool["name"].as_str().unwrap())
         .collect();
     assert_eq!(names, ["list_agents", "message_agent"]);
-    // A terminal pane cannot receive yet, so the tool does not promise an answer.
+    // Nothing is typed into a terminal pane yet, so the tool does not promise an answer.
     let description = replies[1]["result"]["tools"][1]["description"]
         .as_str()
         .unwrap();

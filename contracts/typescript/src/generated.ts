@@ -998,8 +998,18 @@ export interface AgentListParams {
 
 }
 
+export interface AgentListItem {
+  "paneId": Id;
+  "name": string;
+  "harness": string;
+  "kind"?: AgentMessageKind;
+  "workspaceName"?: string;
+  "canReceive"?: boolean;
+  "reason"?: AgentMessageReason;
+}
+
 export interface AgentListResult {
-  "items": Array<AgentMessageSource>;
+  "items": Array<AgentListItem>;
 }
 
 export interface AgentMessageParams {
@@ -1014,7 +1024,13 @@ export interface AgentMessageResult {
   "promptId": Id;
   "queued": boolean;
   "messageId"?: string;
+  "delivery"?: AgentMessageDelivery;
+  "reason"?: AgentMessageReason;
 }
+
+export type AgentMessageDelivery = "typing_now" | "waiting" | "held" | (string & {});
+
+export type AgentMessageReason = "busy" | "draft" | "question" | "starting" | "behind" | "turn_end" | "by_hand" | "unverified" | "no_paste" | (string & {});
 
 export type AgentProblemKind = "tool_failed" | "limit_reached" | "instruction_unclear" | "environment_broken" | "other";
 

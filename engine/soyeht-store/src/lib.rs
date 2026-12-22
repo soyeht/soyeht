@@ -21,6 +21,7 @@ mod resting;
 pub mod segments;
 mod statement_cost;
 pub mod tasks;
+pub mod terminal_messages;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 pub mod usage;

@@ -26,7 +26,9 @@ idle, or descriptor handoff (outside v1).
 - **One SQLite database** (`soyeht.db`), with `user_version` and numbered
   migrations, WAL enabled, engine-only writes. Tables: workspaces,
   panes, ACP sessions (native ID, cwd, harness, version), ACP transcript
-  (messages), tasks, subitems, comments, attempts, loops, paired devices,
+  (messages), the messages that wait for the harness of a terminal pane
+  (`terminal_messages`: each with its state, kept for `terminalMessageTtlSec` after it ended),
+  tasks, subitems, comments, attempts, loops, paired devices,
   events (append-only log with increasing IDs for reconnection and iPhone).
 - CBOR only where an append-only signed log already exists (`owner_events`);
   everything else moves to the database. `ptyd` stores its process registry

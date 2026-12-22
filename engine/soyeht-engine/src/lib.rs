@@ -79,6 +79,7 @@ mod terminal_capture;
 mod terminal_drain;
 mod terminal_foreground;
 mod terminal_harness;
+mod terminal_inbox;
 pub mod terminal_projection;
 #[cfg(feature = "test-hooks")]
 pub mod test_hooks;

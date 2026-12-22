@@ -4903,6 +4903,29 @@
     "value": "terminal"
   },
   {
+    "name": "AgentMessageDelivery",
+    "type": "AgentMessageDelivery",
+    "value": "waiting"
+  },
+  {
+    "name": "AgentMessageReason",
+    "type": "AgentMessageReason",
+    "value": "by_hand"
+  },
+  {
+    "name": "AgentListItem",
+    "type": "AgentListItem",
+    "value": {
+      "paneId": "00000000-0000-4000-8000-000000000001",
+      "name": "Reviews",
+      "harness": "OpenCode",
+      "kind": "terminal",
+      "workspaceName": "Soyeht",
+      "canReceive": true,
+      "reason": "by_hand"
+    }
+  },
+  {
     "name": "AgentListParams",
     "type": "AgentListParams",
     "value": {}
@@ -4933,6 +4956,17 @@
     "value": {
       "promptId": "00000000-0000-4000-8000-000000000003",
       "queued": true
+    }
+  },
+  {
+    "name": "AgentMessageResult:terminal",
+    "type": "AgentMessageResult",
+    "value": {
+      "promptId": "00000000-0000-4000-8000-000000000003",
+      "queued": true,
+      "messageId": "m:F8C1",
+      "delivery": "held",
+      "reason": "by_hand"
     }
   },
   {

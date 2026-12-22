@@ -7,10 +7,10 @@
 //! reads to list the pane.
 //!
 //! **When a pane is read.** Never on a period, for every live terminal. A pane is read on demand
-//! (`agent.list` reads them all unless the last read is younger than [`FRESH_MS`]) and, while an
-//! app watches, when the pane has printed since its last read, which a change of the foreground
-//! program always does; those reads are coalesced on a slow tick ([`INTERVAL_MS`]). An idle shell
-//! costs nothing.
+//! (`agent.list`, and an `agent.message` that may be for a terminal, read them all unless the last
+//! read is younger than [`FRESH_MS`]) and, while an app watches, when the pane has printed since
+//! its last read, which a change of the foreground program always does; those reads are coalesced
+//! on a slow tick ([`INTERVAL_MS`]). An idle shell costs nothing.
 //!
 //! Nothing here holds the Core lock across the supervisor (ADR 0079). A scan is a background job
 //! that asks the supervisor and matches what it answers; its result is applied under the lock.
@@ -332,10 +332,23 @@ impl Core {
     }
 
     /// `agent.list`: the agent panes and the terminal panes that run a known harness (see
-    /// `peer_listing`). The terminals are as fresh as [`FRESH_MS`], by a scan the reply waits for.
-    /// A terminal never makes the list fail: with no supervisor, an old one or a scan that fails,
-    /// it answers with what is known.
+    /// `peer_listing`), as fresh as `after_foreground` makes them.
     pub(crate) fn agent_list(&mut self, sender: Pane) -> Result<Outcome> {
+        let listed =
+            self.after_foreground(move |core| core.peer_listing(&sender).map(Outcome::Reply))?;
+        Ok(match listed {
+            Outcome::Offload(offload) => Outcome::Offload(offload.concurrent()),
+            answered => answered,
+        })
+    }
+
+    /// Answers a request with `answer`, which reads what the terminals run. They are as fresh as
+    /// [`FRESH_MS`], by a scan the reply waits for. A terminal never makes the request fail: with
+    /// no supervisor, an old one or a scan that fails, it is answered from what is known.
+    pub(crate) fn after_foreground(
+        &mut self,
+        answer: impl FnOnce(&mut Core) -> Result<Outcome> + Send + 'static,
+    ) -> Result<Outcome> {
         let fresh = self
             .foreground()
             .scanned_ms
@@ -346,7 +359,7 @@ impl Core {
             self.scan_of_every_terminal()
         };
         let Some(scan) = scan else {
-            return Ok(Outcome::Reply(self.peer_listing(&sender)));
+            return answer(self);
         };
         let used = scan.supervisor.clone();
         let ids: Vec<String> = scan
@@ -354,19 +367,16 @@ impl Core {
             .iter()
             .map(|target| target.pane_id.clone())
             .collect();
-        Ok(Outcome::Offload(
-            Offload::new(
-                "Terminal scan timed out",
-                SCAN_TIMEOUT,
-                move || scan.run(),
-                move |core, scanned| {
-                    let applied = core.finish_foreground(&used, scanned, &ids);
-                    core.settle_supervisor_call(SCAN_FAILED, applied);
-                    Ok(Outcome::Reply(core.peer_listing(&sender)))
-                },
-            )
-            .concurrent(),
-        ))
+        Ok(Outcome::Offload(Offload::new(
+            "Terminal scan timed out",
+            SCAN_TIMEOUT,
+            move || scan.run(),
+            move |core, scanned| {
+                let applied = core.finish_foreground(&used, scanned, &ids);
+                core.settle_supervisor_call(SCAN_FAILED, applied);
+                answer(core)
+            },
+        )))
     }
 }
 

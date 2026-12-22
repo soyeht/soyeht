@@ -2632,9 +2632,28 @@ public struct AgentListParams: Codable, Sendable {
     }
 }
 
+public struct AgentListItem: Codable, Sendable {
+    public var `paneId`: Id
+    public var `name`: String
+    public var `harness`: String
+    public var `kind`: AgentMessageKind?
+    public var `workspaceName`: String?
+    public var `canReceive`: Bool?
+    public var `reason`: AgentMessageReason?
+    public init(`paneId`: Id, `name`: String, `harness`: String, `kind`: AgentMessageKind? = nil, `workspaceName`: String? = nil, `canReceive`: Bool? = nil, `reason`: AgentMessageReason? = nil) {
+        self.`paneId` = `paneId`
+        self.`name` = `name`
+        self.`harness` = `harness`
+        self.`kind` = `kind`
+        self.`workspaceName` = `workspaceName`
+        self.`canReceive` = `canReceive`
+        self.`reason` = `reason`
+    }
+}
+
 public struct AgentListResult: Codable, Sendable {
-    public var `items`: [AgentMessageSource]
-    public init(`items`: [AgentMessageSource]) {
+    public var `items`: [AgentListItem]
+    public init(`items`: [AgentListItem]) {
         self.`items` = `items`
     }
 }
@@ -2658,10 +2677,100 @@ public struct AgentMessageResult: Codable, Sendable {
     public var `promptId`: Id
     public var `queued`: Bool
     public var `messageId`: String?
-    public init(`promptId`: Id, `queued`: Bool, `messageId`: String? = nil) {
+    public var `delivery`: AgentMessageDelivery?
+    public var `reason`: AgentMessageReason?
+    public init(`promptId`: Id, `queued`: Bool, `messageId`: String? = nil, `delivery`: AgentMessageDelivery? = nil, `reason`: AgentMessageReason? = nil) {
         self.`promptId` = `promptId`
         self.`queued` = `queued`
         self.`messageId` = `messageId`
+        self.`delivery` = `delivery`
+        self.`reason` = `reason`
+    }
+}
+
+public enum AgentMessageDelivery: RawRepresentable, Codable, Hashable, Sendable, CaseIterable {
+    case `typing_now`
+    case `waiting`
+    case `held`
+    /// A value a later engine sends: shown as it comes, never an error.
+    case unknown(String)
+    public static let allCases: [AgentMessageDelivery] = [.`typing_now`, .`waiting`, .`held`]
+    /// Never fails: a value this build does not know is `unknown`.
+    public init?(rawValue: String) {
+        switch rawValue {
+        case "typing_now": self = .`typing_now`
+        case "waiting": self = .`waiting`
+        case "held": self = .`held`
+        default: self = .unknown(rawValue)
+        }
+    }
+    public var rawValue: String {
+        switch self {
+        case .`typing_now`: "typing_now"
+        case .`waiting`: "waiting"
+        case .`held`: "held"
+        case .unknown(let value): value
+        }
+    }
+    public init(from decoder: any Decoder) throws {
+        let text = try decoder.singleValueContainer().decode(String.self)
+        self = AgentMessageDelivery(rawValue: text) ?? .unknown(text)
+    }
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+}
+
+public enum AgentMessageReason: RawRepresentable, Codable, Hashable, Sendable, CaseIterable {
+    case `busy`
+    case `draft`
+    case `question`
+    case `starting`
+    case `behind`
+    case `turn_end`
+    case `by_hand`
+    case `unverified`
+    case `no_paste`
+    /// A value a later engine sends: shown as it comes, never an error.
+    case unknown(String)
+    public static let allCases: [AgentMessageReason] = [.`busy`, .`draft`, .`question`, .`starting`, .`behind`, .`turn_end`, .`by_hand`, .`unverified`, .`no_paste`]
+    /// Never fails: a value this build does not know is `unknown`.
+    public init?(rawValue: String) {
+        switch rawValue {
+        case "busy": self = .`busy`
+        case "draft": self = .`draft`
+        case "question": self = .`question`
+        case "starting": self = .`starting`
+        case "behind": self = .`behind`
+        case "turn_end": self = .`turn_end`
+        case "by_hand": self = .`by_hand`
+        case "unverified": self = .`unverified`
+        case "no_paste": self = .`no_paste`
+        default: self = .unknown(rawValue)
+        }
+    }
+    public var rawValue: String {
+        switch self {
+        case .`busy`: "busy"
+        case .`draft`: "draft"
+        case .`question`: "question"
+        case .`starting`: "starting"
+        case .`behind`: "behind"
+        case .`turn_end`: "turn_end"
+        case .`by_hand`: "by_hand"
+        case .`unverified`: "unverified"
+        case .`no_paste`: "no_paste"
+        case .unknown(let value): value
+        }
+    }
+    public init(from decoder: any Decoder) throws {
+        let text = try decoder.singleValueContainer().decode(String.self)
+        self = AgentMessageReason(rawValue: text) ?? .unknown(text)
+    }
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
     }
 }
 

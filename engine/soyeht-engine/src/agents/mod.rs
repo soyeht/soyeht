@@ -29,6 +29,7 @@ pub mod idle;
 pub(crate) mod launch_refresh;
 pub mod lifecycle;
 pub mod mcp;
+pub(crate) mod message_rate;
 pub mod methods;
 pub(crate) mod mode_ceiling;
 pub mod naming;

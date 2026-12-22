@@ -22,7 +22,7 @@ mod log_told;
 mod prompt;
 
 pub(crate) use bind::bind;
-pub(crate) use prompt::{answer, ask, input_sent};
+pub(crate) use prompt::{answer, ask, holds_question, input_sent};
 
 use crate::{
     core::Core,

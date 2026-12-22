@@ -1,0 +1,370 @@
+//! A terminal pane as the recipient of `agent.message`: who is found, what is refused and what is
+//! stored.
+
+use super::*;
+use crate::{
+    outbox,
+    terminal_harness::TerminalHarnessSession,
+    test_panes::{core_with_workspace, insert_agent_pane, insert_terminal_pane},
+};
+use serde_json::json;
+use soyeht_protocol::{Actor, ErrorKind, Role, TerminalHarness, method};
+use soyeht_store::terminal_messages::TerminalMessageState;
+
+const WORKSPACE: &str = "workspace-1";
+
+/// The agent `sender` and the terminal `Reviews`, which runs a harness, in one workspace.
+struct Rig {
+    core: Core,
+    directory: std::path::PathBuf,
+    sender: String,
+    _outboxes: Vec<outbox::Receiver>,
+}
+
+impl Rig {
+    fn new() -> Self {
+        let (core, directory) = core_with_workspace(WORKSPACE);
+        let mut rig = Self {
+            core,
+            directory,
+            sender: String::new(),
+            _outboxes: Vec::new(),
+        };
+        rig.sender = rig.agent("sender");
+        rig.terminal("Reviews", true);
+        rig
+    }
+
+    /// The agent pane `id`, and a connection that speaks for it.
+    fn agent(&mut self, id: &str) -> String {
+        insert_agent_pane(&mut self.core, &self.directory, id, WORKSPACE);
+        let (sender, receiver) = outbox::channel();
+        self._outboxes.push(receiver);
+        let connection = self.core.connect(true, false, sender).unwrap();
+        let client = self.core.clients.get_mut(&connection).unwrap();
+        client.scope = format!("agent:{id}");
+        client.actor = Some(Actor {
+            role: Role::Agent,
+            client: "test".into(),
+            device_id: None,
+            pane_id: Some(id.into()),
+        });
+        connection
+    }
+
+    /// The terminal pane `NAME-pane`, named `NAME`.
+    fn terminal(&mut self, name: &str, harness: bool) -> String {
+        let id = insert_terminal_pane(&mut self.core, &self.directory, name, false);
+        let pane = &mut self.core.panes.get_mut(&id).unwrap().stored.pane;
+        pane.workspace_id = WORKSPACE.into();
+        pane.terminal_harness = harness.then(|| TerminalHarness {
+            id: "registry.test".into(),
+            name: "Test Harness".into(),
+            version: None,
+        });
+        id
+    }
+
+    fn rename(&mut self, id: &str, name: &str) {
+        let running = self.core.panes.get_mut(id).unwrap();
+        running.stored.pane.name = name.into();
+    }
+
+    fn send(&mut self, from: &str, target: Value, text: &str) -> Result<AgentMessageResult> {
+        let mut params = json!({"text":text,"idempotencyKey":uuid::Uuid::new_v4().to_string()});
+        params
+            .as_object_mut()
+            .unwrap()
+            .extend(target.as_object().unwrap().clone());
+        self.core
+            .agent_peer_method(from, method::AGENT_MESSAGE, &params)
+            .map(|answer| serde_json::from_value(answer).unwrap())
+    }
+
+    fn message_reviews(&mut self, text: &str) -> Result<AgentMessageResult> {
+        let sender = self.sender.clone();
+        self.send(&sender, json!({"targetName":"reviews"}), text)
+    }
+
+    /// The kind and the words of the refusal of a message to `target`.
+    fn refusal(&mut self, target: Value, text: &str) -> (ErrorKind, String) {
+        let sender = self.sender.clone();
+        let error = self.send(&sender, target, text).unwrap_err();
+        (errors::kind(&error), error.to_string())
+    }
+
+    fn waiting(&self) -> usize {
+        let open = terminal_messages::open_of(&self.core.store, "Reviews-pane", "sender", 0);
+        open.unwrap().total
+    }
+
+    /// Takes the harness of `Reviews` for the one Soyeht started as the pane's process.
+    fn started_by_soyeht(&mut self, generation: u32) {
+        let session = TerminalHarnessSession::for_test("Reviews-key", generation, "session");
+        let running = self.core.panes.get_mut("Reviews-pane").unwrap();
+        let harness = running.stored.pane.terminal_harness.as_mut().unwrap();
+        harness.id = session.harness.id().unwrap().to_owned();
+        self.core
+            .terminal_harnesses
+            .insert("Reviews-pane".into(), session);
+    }
+
+    fn finish(self) {
+        crate::test_paths::remove_after(self.core, self.directory);
+    }
+}
+
+#[tokio::test]
+async fn a_message_by_name_or_id_is_stored_reduced_with_its_sender_and_is_not_a_delivery() {
+    let mut rig = Rig::new();
+    let first = rig
+        .message_reviews("look at\u{1b}[31m this\r\nplease")
+        .unwrap();
+    assert!(first.queued);
+    // The person started this harness.
+    assert_eq!(first.delivery, Some(AgentMessageDelivery::Held));
+    assert_eq!(first.reason, Some(AgentMessageReason::ByHand));
+    let sender = rig.sender.clone();
+    let second = rig
+        .send(&sender, json!({"targetPaneId":"Reviews-pane"}), "and this")
+        .unwrap();
+    assert_ne!(first.message_id, second.message_id);
+    assert_eq!(rig.waiting(), 2);
+
+    let stored = terminal_messages::oldest_queued(&rig.core.store, "Reviews-pane")
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.accepted.id, first.prompt_id);
+    assert_eq!(
+        first.message_id,
+        Some(format!("m:{}", stored.accepted.message_id))
+    );
+    assert_eq!(stored.accepted.text, "look at[31m this\nplease");
+    assert_eq!(stored.accepted.source.as_ref().unwrap().pane_id, "sender");
+    assert_eq!(stored.state, TerminalMessageState::Queued);
+    assert_eq!(stored.attempts, 0);
+    rig.finish();
+}
+
+#[tokio::test]
+async fn the_sender_is_told_why_a_message_is_held_or_what_it_waits_for() {
+    let mut rig = Rig::new();
+    let listed = |rig: &Rig| {
+        let sender = rig.core.panes["sender"].stored.pane.clone();
+        let item = rig.core.peer_listing(&sender).unwrap()["items"][0].clone();
+        assert_eq!(item["canReceive"], true, "{item}");
+        item["reason"].clone()
+    };
+    assert_eq!(listed(&rig), "by_hand");
+    // The pane has another process than the one Soyeht started the harness as.
+    rig.started_by_soyeht(2);
+    assert_eq!(listed(&rig), "by_hand");
+    rig.started_by_soyeht(1);
+    if cfg!(windows) {
+        // Its hooks speak there, and the header of a message does not reach it as it was typed.
+        assert_eq!(listed(&rig), "unverified");
+        return rig.finish();
+    }
+    assert_eq!(listed(&rig), Value::Null);
+    let first = rig.message_reviews("hello").unwrap();
+    assert_eq!(first.delivery, Some(AgentMessageDelivery::Waiting));
+    assert_eq!(first.reason, Some(AgentMessageReason::Busy));
+    let second = rig.message_reviews("and this").unwrap();
+    assert_eq!(second.delivery, Some(AgentMessageDelivery::Waiting));
+    assert_eq!(second.reason, Some(AgentMessageReason::Behind));
+    // One Soyeht starts with no hook that tells its turns.
+    assert!(!terminal_harness::tells_turns("registry.opencode"));
+    rig.finish();
+}
+
+#[tokio::test]
+async fn a_repeated_request_gives_the_first_answer_after_its_receipt_is_gone_and_stores_nothing() {
+    let mut rig = Rig::new();
+    let sender = rig.sender.clone();
+    let send = |rig: &mut Rig, text: &str| {
+        // The receipts are kept by connection scope: another one stands for a receipt that is gone.
+        let client = rig.core.clients.get_mut(&sender).unwrap();
+        client.scope = format!("agent:{}", uuid::Uuid::new_v4());
+        rig.core.agent_peer_method(
+            &sender,
+            method::AGENT_MESSAGE,
+            &json!({"targetName":"Reviews","text":text,"idempotencyKey":"once"}),
+        )
+    };
+    let first = send(&mut rig, "hello").unwrap();
+    assert_eq!(send(&mut rig, "hello").unwrap(), first);
+    let conflict = send(&mut rig, "something else").unwrap_err();
+    assert_eq!(errors::kind(&conflict), ErrorKind::IdempotencyConflict);
+    assert_eq!(rig.waiting(), 1);
+    rig.finish();
+}
+
+#[tokio::test]
+async fn a_reply_from_a_terminal_goes_to_the_pane_that_wrote_the_message() {
+    let mut rig = Rig::new();
+    let other = rig.agent("other");
+    rig.rename("sender", "Plans");
+    rig.rename("other", "Plans");
+    let asked = rig
+        .send(&other, json!({"targetName":"Reviews"}), "which one?")
+        .unwrap();
+    let reviews = rig.agent("reviews-binding");
+    let actor = rig.core.clients.get_mut(&reviews).unwrap().actor.as_mut();
+    actor.unwrap().pane_id = Some("Reviews-pane".into());
+
+    // The name alone is ambiguous, and an id nobody sent decides nothing.
+    for hint in [json!({}), json!({"inReplyTo":"m:0"})] {
+        let mut target = json!({"targetName":"plans"});
+        let fields = target.as_object_mut().unwrap();
+        fields.extend(hint.as_object().unwrap().clone());
+        let error = rig.send(&reviews, target, "this one").unwrap_err();
+        assert_eq!(errors::kind(&error), ErrorKind::InvalidParams);
+    }
+    let id = asked.message_id.unwrap();
+    rig.send(
+        &reviews,
+        json!({"targetName":"plans","inReplyTo":id}),
+        "this one",
+    )
+    .unwrap();
+    assert_eq!(rig.core.agents.get("other").unwrap().state.queue.len(), 1);
+    assert!(
+        rig.core
+            .agents
+            .get("sender")
+            .unwrap()
+            .state
+            .queue
+            .is_empty()
+    );
+    rig.finish();
+}
+
+#[tokio::test]
+async fn a_name_a_terminal_and_an_agent_carry_is_an_error_that_tells_them_apart() {
+    let mut rig = Rig::new();
+    rig.agent("other");
+    rig.rename("other", "REVIEWS");
+    let (kind, words) = rig.refusal(json!({"targetName":"Reviews"}), "hello");
+    assert_eq!(kind, ErrorKind::InvalidParams);
+    assert!(words.contains("terminal pane Reviews-pane"), "{words}");
+    assert!(words.contains(", pane other)"), "{words}");
+    assert_eq!(rig.waiting(), 0);
+
+    // Once the harness leaves, the terminal is no candidate: the name is the agent's.
+    let running = rig.core.panes.get_mut("Reviews-pane").unwrap();
+    running.stored.pane.terminal_harness = None;
+    assert_eq!(rig.message_reviews("hello").unwrap().delivery, None);
+    rig.finish();
+}
+
+#[tokio::test]
+async fn a_shell_and_a_web_page_are_refused_with_the_reason() {
+    let mut rig = Rig::new();
+    rig.terminal("Scratch", false);
+    rig.agent("page");
+    rig.rename("page", "Dashboard");
+    rig.core.panes.get_mut("page").unwrap().stored.pane.mode = PaneMode::Web;
+    for (target, reason) in [
+        (json!({"targetName":"scratch"}), NO_HARNESS_REASON),
+        (json!({"targetPaneId":"Scratch-pane"}), NO_HARNESS_REASON),
+        (json!({"targetName":"dashboard"}), "no recorded creator"),
+        (json!({"targetPaneId":"page"}), "no recorded creator"),
+    ] {
+        let (kind, words) = rig.refusal(target.clone(), "hello");
+        assert_eq!(kind, ErrorKind::NotFound, "{target}");
+        assert!(words.contains(reason), "{target}: {words}");
+    }
+    rig.finish();
+}
+
+#[tokio::test]
+async fn the_longest_message_fits_one_terminal_input_and_a_longer_one_is_refused_with_the_limit() {
+    let mut rig = Rig::new();
+    let (kind, words) = rig.refusal(
+        json!({"targetName":"Reviews"}),
+        &"é".repeat(TEXT_BYTES / 2 + 1),
+    );
+    assert_eq!(kind, ErrorKind::InvalidParams);
+    assert!(words.contains(&TEXT_BYTES.to_string()), "{words}");
+    // What was refused counts for nothing.
+    assert_eq!(rig.waiting(), 0);
+    rig.message_reviews(&"x".repeat(TEXT_BYTES)).unwrap();
+
+    // What the engine types around the words fits with them: the header of the
+    // longest names on a second try, the line that says how to reply, the marks of a paste and
+    // the Enter.
+    let name = "\u{1f980}".repeat(limits::AGENT_NAME_CHARS);
+    let header = peer::header(&name, &name, "F8C1A");
+    let around = format!(
+        "{header} · repeat\n(reply: soyeht message {name} \"...\")\n\u{1b}[200~\u{1b}[201~\r"
+    );
+    assert!(around.len() <= RESERVED_BYTES, "{}", around.len());
+    rig.finish();
+}
+
+#[tokio::test]
+async fn the_seventh_message_of_a_sender_waits_and_another_sender_has_its_own_rate() {
+    let mut rig = Rig::new();
+    let other = rig.agent("other");
+    for _ in 0..limits::AGENT_MESSAGES_PER_WINDOW {
+        rig.message_reviews("hello").unwrap();
+    }
+    let (kind, _) = rig.refusal(json!({"targetName":"Reviews"}), "hello");
+    assert_eq!(kind, ErrorKind::RateLimited);
+    rig.send(&other, json!({"targetName":"Reviews"}), "hello")
+        .unwrap();
+    assert_eq!(rig.waiting(), limits::AGENT_MESSAGES_PER_WINDOW + 1);
+    rig.finish();
+}
+
+#[tokio::test]
+async fn the_message_past_a_bound_is_refused_with_the_count_and_an_expired_one_makes_room() {
+    let mut rig = Rig::new();
+    let now_ms = rig.core.now_ms();
+    let own = rig.core.panes["sender"].stored.pane.clone();
+    let own = rig.core.peer_source(&own).unwrap();
+    let fill = |core: &mut Core, id: &str, sender: &str, accepted_ms: i64| {
+        let from = |pane_id: &str| AgentMessageSource {
+            pane_id: pane_id.into(),
+            ..own.clone()
+        };
+        let message = terminal_messages::NewTerminalMessage {
+            id: id.into(),
+            message_id: id.into(),
+            recipient: from("Reviews-pane"),
+            source: Some(from(sender)),
+            idempotency_key: Some(id.into()),
+            text: "waiting".into(),
+            accepted_ms,
+            delivery: AgentMessageDelivery::Held,
+        };
+        crate::ports::StorePort::mutate(&mut core.store, "test", id, "fill", |change| {
+            terminal_messages::accept_in(change, &message, None)?;
+            Ok((json!({}), Vec::new()))
+        })
+        .unwrap();
+    };
+    let refused = |rig: &mut Rig, words: &str| {
+        let (kind, told) = rig.refusal(json!({"targetName":"Reviews"}), "one more");
+        assert_eq!(kind, ErrorKind::PaneBusy);
+        assert!(told.starts_with(words), "{told}");
+    };
+    // One that waited its whole time does not count, whether or not it was marked.
+    fill(&mut rig.core, "too-old", "sender", now_ms - TTL_MS);
+    for at in 1..limits::TERMINAL_MESSAGES_PER_SENDER {
+        fill(&mut rig.core, &format!("own-{at}"), "sender", now_ms);
+    }
+    rig.message_reviews("the last one of this sender").unwrap();
+    let oldest = terminal_messages::oldest_queued(&rig.core.store, "Reviews-pane").unwrap();
+    assert_eq!(oldest.unwrap().accepted.id, "own-1");
+    refused(&mut rig, "10 of your messages already wait");
+
+    for at in limits::TERMINAL_MESSAGES_PER_SENDER..limits::TERMINAL_MESSAGES_PENDING {
+        let sender = format!("other-{}", at / limits::TERMINAL_MESSAGES_PER_SENDER);
+        fill(&mut rig.core, &format!("other-{at}"), &sender, now_ms);
+    }
+    assert_eq!(rig.waiting(), limits::TERMINAL_MESSAGES_PENDING);
+    refused(&mut rig, "50 messages already wait");
+    rig.finish();
+}

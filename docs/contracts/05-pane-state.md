@@ -70,7 +70,7 @@ that ended without a status (a negative value) warns too. `terminalNotices` of
 ## The harness a terminal pane runs (ADR 0165)
 
 A terminal pane has a harness when the foreground program of its terminal is one the engine knows: Claude Code,
-Codex, OpenCode or Cursor Agent (not any other program, and not a harness in WSL, `tmux`, `ssh` or a container, whose
+Codex, OpenCode, Cursor Agent or Antigravity (not any other program, and not a harness in WSL, `tmux`, `ssh` or a container, whose
 processes are not the pane's). The pane then carries `terminalHarness` with `id` (the registry id the apps know it by),
 `name` and, when its install path carries one, `version`. It is absent while the foreground is a shell or anything else,
 and `pane.updated` carries every change of it.
@@ -108,7 +108,8 @@ layout (`2.1.325`, `0.169.0`, `2026.09.02-c22c1a3`): three numbers joined by dot
 elsewhere in the path (a node manager's folder) is not read, nor one in a path the supervisor cut short. No program is ever run to ask. A path that carries none gives
 no version.
 
-**When it is read.** Never on a period for every terminal. A pane is read on demand (`agent.list` reads every terminal
+**When it is read.** Never on a period for every terminal. A pane is read on demand (`agent.list`, and an
+`agent.message` whose recipient may be a terminal, read every terminal
 unless the last read is younger than a second) and otherwise only when it has printed since its last read (or has just
 been adopted after an engine restart, so a harness already running and idle is labelled), a change of
 the foreground program always printing, those reads coalesced to one per 2 seconds and only while an app subscribed to

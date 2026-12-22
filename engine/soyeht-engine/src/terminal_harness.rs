@@ -1,14 +1,18 @@
 mod launch;
 
+pub(crate) use launch::tells_turns;
+
 use crate::{
     agents::{registry, state::Binding},
     core::Core,
     errors::{self, Result},
+    model::TerminalInstance,
+    pane_binding::require_current,
 };
 use serde::{Deserialize, Serialize};
 use soyeht_pane_state::HarnessIdentity;
 use soyeht_platform::log;
-use soyeht_protocol::HarnessLaunch;
+use soyeht_protocol::{HarnessLaunch, Pane};
 use soyeht_ptyd::wire::{ProcessKind, Spawn};
 use std::path::{Path, PathBuf};
 
@@ -59,6 +63,19 @@ pub(crate) fn sweep_logs<'a>(directory: &Path, kept: impl Iterator<Item = &'a Pa
             log::failure(LOG_REMOVE_FAILED, &error);
         }
     }
+}
+
+/// The harness in the foreground of `pane`, when Soyeht started it as the pane's process.
+pub(crate) fn started<'a>(core: &'a Core, pane: &Pane) -> Option<&'a str> {
+    let session = core.terminal_harnesses.get(&pane.pane_id)?;
+    let started = TerminalInstance {
+        pane_id: pane.pane_id.clone(),
+        instance_key: session.spawn.instance_key.clone(),
+        generation: session.spawn.generation,
+    };
+    let harness = session.harness.id()?;
+    let running = pane.terminal_harness.as_ref()?;
+    (require_current(&core.panes, &started).is_ok() && running.id == harness).then_some(harness)
 }
 
 /// What the engine keeps for the harness of a pane that closed: the log the harness wrote for
