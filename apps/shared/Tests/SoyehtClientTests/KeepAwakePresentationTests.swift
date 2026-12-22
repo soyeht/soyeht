@@ -1,3 +1,4 @@
+import Foundation
 import SoyehtProtocol
 import Testing
 
@@ -71,22 +72,17 @@ private func presentation(
   #expect(shown.lidNote == nil)
 }
 
-@Test func keptWithNoAgentAtWorkSaysUntilWhenAndAHeldLockWithoutATimeSaysNothing() throws {
-  let at = "2026-01-01T12:34:00.000Z"
-  let time = try #require(UsageTimestamp.date(from: at)).formatted(date: .omitted, time: .shortened)
-  let line = ClientPolicy.keepAwakeStaysUntil.replacingOccurrences(of: "{time}", with: time)
-  for state in [PowerState.held, .needs_approval] {
-    #expect(presentation(status(state, releaseAt: at)).releaseLine == line)
-  }
-  #expect(presentation(status(.held)).releaseLine == nil)
-}
+@Test func theTimeTheLockIsLetGoIsWrittenInThePersonsOwnClock() throws {
+  let zone = try #require(TimeZone(identifier: "America/Sao_Paulo"))
+  let shown = KeepAwakePresentation(
+    status: status(.held, releaseAt: "2026-01-01T12:34:00.000Z"),
+    floorPercent: PowerReplica.defaultBatteryFloorPercent, pendingKeepAwake: nil,
+    helperNeedsApproval: false, connected: true, locale: Locale(identifier: "pt_BR"),
+    timeZone: zone)
 
-@Test func pausedWithNoAgentAtWorkIsQuietAndSaysSo() {
-  let shown = presentation(status(.paused, reason: .no_agent_working))
-
-  #expect(shown.mode == .paused)
-  #expect(shown.tone == .quiet)
-  #expect(shown.statusLine == ClientPolicy.keepAwakeAgentIdle)
+  #expect(
+    shown.releaseLine
+      == ClientPolicy.keepAwakeStaysUntil.replacingOccurrences(of: "{time}", with: "9:34"))
 }
 
 @Test func pausedByNeverOnBatterySaysItRunsOnBattery() {

@@ -13,7 +13,8 @@ public struct KeepAwakePresentation: Equatable, Sendable {
     case off
     /// The system will not sleep for lack of activity (the screen may still turn off).
     case on
-    /// Asked for and let go for a reason (the battery): the engine holds again by itself.
+    /// Asked for and let go for a reason (the battery, or no agent at work): the engine holds
+    /// again by itself.
     case paused
     /// This computer cannot be kept awake from Soyeht.
     case unsupported
@@ -74,9 +75,10 @@ public struct KeepAwakePresentation: Equatable, Sendable {
   /// The floor that means "never on battery": the largest of the contract's choices.
   static var neverOnBatteryPercent: Int? { Setting.powerBatteryFloorPercentChoices.max() }
 
+  /// `locale` and `timeZone` write the time of `releaseLine`.
   public init(
     status: PowerStatus?, floorPercent: Int, pendingKeepAwake: Bool?, helperNeedsApproval: Bool,
-    connected: Bool
+    connected: Bool, locale: Locale = .current, timeZone: TimeZone = .current
   ) {
     let mode = Self.mode(status, helperNeedsApproval: helperNeedsApproval, connected: connected)
     self.mode = mode
@@ -90,7 +92,10 @@ public struct KeepAwakePresentation: Equatable, Sendable {
     self.isPending = pendingKeepAwake != nil
     self.isAsked = pendingKeepAwake ?? status?.keepAwake ?? false
     self.statusLine = Self.statusLine(mode, status: status, floorPercent: floorPercent)
-    self.releaseLine = mode == .on || mode == .needsApproval ? Self.releaseLine(status) : nil
+    let clock = Date.FormatStyle(
+      date: .omitted, time: .shortened, locale: locale, timeZone: timeZone)
+    self.releaseLine =
+      mode == .on || mode == .needsApproval ? Self.releaseLine(status, clock: clock) : nil
     let covered = status?.lidCovered ?? false
     self.lidNote = mode == .on && !covered ? ClientPolicy.keepAwakeLidNote : nil
     self.batteryNote =
@@ -155,10 +160,10 @@ public struct KeepAwakePresentation: Equatable, Sendable {
     }
   }
 
-  private static func releaseLine(_ status: PowerStatus?) -> String? {
+  private static func releaseLine(_ status: PowerStatus?, clock: Date.FormatStyle) -> String? {
     guard let at = status?.releaseAt, let date = UsageTimestamp.date(from: at) else { return nil }
     return ClientPolicy.keepAwakeStaysUntil.replacingOccurrences(
-      of: "{time}", with: date.formatted(date: .omitted, time: .shortened))
+      of: "{time}", with: date.formatted(clock))
   }
 
   private static func statusLine(_ mode: Mode, status: PowerStatus?, floorPercent: Int) -> String? {

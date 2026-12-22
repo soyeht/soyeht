@@ -62,10 +62,8 @@ What a client says comes from `x-clientPolicy.texts` (`keepAwakeTitle`, `keepAwa
 `keepAwakeLidNote`, `keepAwakeBatteryNote`, `keepAwakePausedFloor` with `{percent}`,
 `keepAwakePausedBatteryOnly`, `keepAwakeBatteryFloorTitle`, `keepAwakeBatteryFloorOnly`,
 `keepAwakeUnsupported`, `keepAwakeFailed`, `keepAwakeNeedsApproval`, `keepAwakeApprove`,
-`keepAwakeAgentIdle`, `keepAwakeStaysUntil` with `{time}`). On the Mac, a `releaseAt` is said as
-`keepAwakeStaysUntil` and a lock let go with `no_agent_working` as `keepAwakeAgentIdle`, both
-quietly. The
-button in the window reads on while the state is `held` or `needs_approval`. A `paused` one shows the reason
+`keepAwakeAgentIdle`, `keepAwakeStaysUntil` with `{time}`, the last two by section 7). The button in
+the window reads on while the state is `held` or `needs_approval`. A `paused` one shows the reason
 ("Paused: battery at 20%.", the floor the person chose), a `failed` or `unsupported` one the
 matching text, and `keepAwakeLidNote` is shown while `held` and `lidCovered` is false. The popover
 of the button and Preferences show the same two settings. The switch inside them shows what the
@@ -220,17 +218,19 @@ applies first.
 computer does not go to sleep between two turns. There is no timer of its own: the engine looks
 when a pane changes, and the end of the grace and of a hold are deadlines of its tick.
 
-**What the clients are told.** While an agent is at work the state is `held`; with
-`power.keepAwakeOnlyWhileAgentsWork` on, a client says `keepAwakeAgentWorking`. When none is and the
-lock is still kept (the grace, or a question), the state is `held` with `releaseAt`, the time it is
-let go if nothing starts (`needs_approval` carries it too), and a client says `keepAwakeAgentIdle`
-and reads it as quiet, not as a warning. When it is let go, the state is `paused` with
-`pausedReason` `no_agent_working`, and a client says the same. The grace of a terminal harness reads
-as work, because nothing tells its end from a pause in its drawing, and so does the grace after a
-part of a move is carried, so that a move is told once however many parts it has. The battery rule
-of section 3 applies first: at the floor the reason is the battery's, whether an agent works or not.
-At the floor, and on a system that cannot be held, the engine also stops reading which programs the
-terminals run for this mode.
+**What the clients are told.** Every client says the same. While the lock is kept the state is
+`held` (or `needs_approval`). With `power.keepAwakeOnlyWhileAgentsWork` on and no agent at work (the
+grace, or a question) it carries `releaseAt`, the time the lock is let go if nothing starts, and a
+client says `keepAwakeStaysUntil` with that time as the person's own clock writes it, quietly, not
+as a warning; a state with no `releaseAt` adds nothing, and neither does a `releaseAt` that is not a
+time or comes with another state. When the lock is let go, the state is `paused` with `pausedReason`
+`no_agent_working`, and a client says `keepAwakeAgentIdle`, quietly too. The cases of
+`contracts/vectors/keep-awake-presentation.json` hold what a client shows of each state. The grace
+of a terminal harness reads as work, because nothing tells its end from a pause in its drawing, and
+so does the grace after a part of a move is carried, so that a move is told once however many parts
+it has. The battery rule of section 3 applies first: at the floor the reason is the battery's,
+whether an agent works or not. At the floor, and on a system that cannot be held, the engine also
+stops reading which programs the terminals run for this mode.
 
 **What this does not see:**
 
