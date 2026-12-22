@@ -1,9 +1,11 @@
 use super::*;
 use crate::{
     tasks::rules::tests::task_fixture,
-    test_panes::{core_with_workspace, insert_agent_pane},
+    test_panes::{Answering, core_with_workspace, insert_agent_pane},
 };
 use soyeht_protocol::{Comment, TaskMove, TaskState, limits};
+use soyeht_ptyd::wire::{Instance, Request, Response};
+use std::sync::{Arc, Mutex};
 
 const WORKSPACE: &str = "workspace-1";
 
@@ -210,5 +212,50 @@ fn the_caller_gets_the_error_of_its_own_row_and_not_the_error_of_another() {
         errors::kind(&error),
         soyeht_protocol::ErrorKind::InternalError
     );
+    crate::test_paths::remove_after(core, directory);
+}
+
+#[test]
+fn a_dispatch_without_a_supervisor_link_is_taken_and_starts_its_pane_once_there_is_one() {
+    let (mut core, directory) = core_with_claimed_tasks(Vec::new());
+    // `A-1` has its worktree and a reserved pane that never ran; there is no link yet.
+    let reserved = DispatchCheckpoint {
+        stage: "worktree_created".into(),
+        ..opened(Some("pane-1"))
+    };
+    core.store
+        .record_dispatch_checkpoint(WORKSPACE, "A-1", &reserved)
+        .unwrap();
+    core.agents.get_mut("pane-1").unwrap().state.session_id = None;
+    assert!(core.ptyd.is_none());
+
+    // The caller is not told of a failure: nothing was lost and the dispatch goes on by itself.
+    core.advance_dispatches_for(WORKSPACE, "A-1").unwrap();
+    assert_eq!(stage(&core, "A-1"), "worktree_created");
+
+    let started = Arc::new(Mutex::new(Vec::new()));
+    let starts = Arc::clone(&started);
+    core.link_supervisor(Box::new(Answering(move |request| match request {
+        Request::Spawn(spawn) => {
+            starts.lock().unwrap().push(spawn.cwd.clone());
+            Ok(Response::Instance(Instance {
+                instance_id: "process".into(),
+                supervisor_id: "answering".into(),
+                spawn,
+                pid: 7,
+                closed: false,
+                exit_code: None,
+            }))
+        }
+        _ => Ok(Response::Ok),
+    })));
+    for _ in 0..2 {
+        core.advance_task_dispatches().unwrap();
+        core.apply_background();
+    }
+
+    assert_eq!(stage(&core, "A-1"), "prompt_accepted");
+    assert_eq!(*started.lock().unwrap(), ["/work/task"]);
+    assert!(first_text(&core, "pane-1").contains("# Do the work"));
     crate::test_paths::remove_after(core, directory);
 }

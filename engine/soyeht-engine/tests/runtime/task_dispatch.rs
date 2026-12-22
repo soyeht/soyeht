@@ -36,6 +36,49 @@ fn create_task_fixture(rig: &Rig, client: &mut Client) -> (String, Value, Value)
     (workspace, first, second)
 }
 
+/// Waits until the dispatched task has its worktree and its pane a session, and shows the task.
+fn wait_dispatched(client: &mut Client, workspace: &str, task_id: &Value, pane: &str) -> Value {
+    eventually("the dispatch did not start its pane", || {
+        let shown = client.call(
+            "task.show",
+            json!({"workspaceId":workspace,"taskId":task_id}),
+        );
+        if shown["task"]["worktree"]["path"].is_string() && client.agent_started(pane) {
+            Ok(shown)
+        } else {
+            Err(shown.to_string())
+        }
+    })
+}
+
+#[test]
+fn a_dispatch_made_while_the_supervisor_is_away_starts_when_it_returns() {
+    let mut rig = Rig::new();
+    rig.install_fake_harness("config");
+    rig.kill_engine();
+    rig.ptyd.kill().unwrap();
+    rig.ptyd.wait().unwrap();
+    rig.start();
+    let mut client = rig.client();
+    let workspace = create_workspace(&mut client, "Away", &rig.path, "away-workspace");
+    let dispatched = client.call(
+        "task.create",
+        json!({
+            "workspaceId":workspace,"title":"Away","mustNotChange":"Start once",
+            "executor":{"workspaceDefault":false,"harness":"test-agent"},
+            "createWorktree":true,"dispatch":true,"idempotencyKey":"away-dispatch"
+        }),
+    );
+    let pane = dispatched["paneId"].as_str().unwrap();
+    assert!(!client.agent_started(pane));
+
+    rig.restart_ptyd();
+    let task_id = &dispatched["task"]["taskId"];
+    let shown = wait_dispatched(&mut client, &workspace, task_id, pane);
+    assert_eq!(shown["attempts"].as_array().unwrap().len(), 1);
+    assert_eq!(client.pane(pane)["cwd"], shown["task"]["worktree"]["path"]);
+}
+
 #[cfg(unix)]
 #[test]
 fn create_and_dispatch_resumes_after_an_effect_failure_without_duplicates() {
@@ -68,19 +111,7 @@ fn create_and_dispatch_resumes_after_an_effect_failure_without_duplicates() {
     assert_eq!(task["state"], "in_progress");
     assert_eq!(task["ownerPaneId"], pane);
 
-    let shown = eventually("dispatch did not resume", || {
-        let shown = client.call(
-            "task.show",
-            json!({"workspaceId":workspace,"taskId":task["taskId"]}),
-        );
-        if shown["task"]["worktree"]["path"].is_string()
-            && client.pane(pane)["agent"]["sessionId"].is_string()
-        {
-            Ok(shown)
-        } else {
-            Err(shown.to_string())
-        }
-    });
+    let shown = wait_dispatched(&mut client, &workspace, &task["taskId"], pane);
     assert_eq!(shown["attempts"].as_array().unwrap().len(), 1);
     let tasks = client.call("task.list", json!({"workspaceId":workspace,"limit":100}));
     assert_eq!(tasks["items"].as_array().unwrap().len(), 1);
@@ -114,17 +145,7 @@ fn worktree_cleanup_refuses_process_dirty_and_unreachable_then_keeps_the_branch(
         }),
     );
     let pane = dispatched["paneId"].as_str().unwrap();
-    let shown = eventually("worktree was not prepared", || {
-        let shown = client.call(
-            "task.show",
-            json!({"workspaceId":workspace,"taskId":task["taskId"]}),
-        );
-        if shown["task"]["worktree"]["path"].is_string() && client.agent_started(pane) {
-            Ok(shown)
-        } else {
-            Err(shown.to_string())
-        }
-    });
+    let shown = wait_dispatched(&mut client, &workspace, &task["taskId"], pane);
     let path = PathBuf::from(shown["task"]["worktree"]["path"].as_str().unwrap());
     let clean = |client: &mut Client, key: &str| {
         client.call(
@@ -160,10 +181,21 @@ fn worktree_cleanup_refuses_process_dirty_and_unreachable_then_keeps_the_branch(
     );
 
     fs::remove_file(path.join(".unreachable")).unwrap();
-    let cleaned = clean(&mut client, "cleanup-success");
-    assert_eq!(cleaned["cleaned"], true);
+    // `pane.close` answers before the supervisor has ended the process, and until then the cleanup
+    // is right to refuse: ask again, each time as a new request, while a process is the reason.
+    let mut asked = 0;
+    let (key, cleaned) = eventually("the closed pane's process did not end", || {
+        asked += 1;
+        let key = format!("cleanup-success-{asked}");
+        let cleaned = clean(&mut client, &key);
+        match cleaned["reason"].as_str() {
+            Some(reason) if reason.contains("process") => Err(cleaned.to_string()),
+            _ => Ok((key, cleaned)),
+        }
+    });
+    assert_eq!(cleaned["cleaned"], true, "{cleaned}");
     assert!(!path.exists());
-    assert_eq!(clean(&mut client, "cleanup-success"), cleaned);
+    assert_eq!(clean(&mut client, &key), cleaned);
 }
 
 #[test]

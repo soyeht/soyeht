@@ -110,7 +110,8 @@ impl Core {
     /// one (ADR 0079), then advances the dispatches under the lock and
     /// answers with `result`. A failure of this task's own row (its worktree, pane, session
     /// or prompt) reaches the caller; the other rows are advanced too, and one that cannot
-    /// advance is logged and does not fail this call.
+    /// advance is logged and does not fail this call. No link to the supervisor is not a failure:
+    /// the reservation is durable and the pane starts when the link is back.
     fn continue_dispatch(
         &mut self,
         workspace: &str,
@@ -298,6 +299,11 @@ impl Core {
             return self.prepare_dispatch_worktree(workspace, task_id);
         }
         if checkpoint.stage == "worktree_created" {
+            if self.ptyd.is_none() {
+                // The engine has just started, or is connecting again. The row waits as it is: the
+                // reconciliation of the new link leaves its pane alone, and the tick goes on.
+                return Ok(());
+            }
             if !self.ensure_task_pane(&task, &pane_id, &checkpoint)? {
                 return Ok(());
             }
