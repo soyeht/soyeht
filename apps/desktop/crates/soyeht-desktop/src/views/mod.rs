@@ -173,7 +173,12 @@ impl Render for Workbench {
                     .then(|| self.preferences_overlay(palette, window.viewport_size(), cx)),
             )
             .children(self.trust_prompt_sheet(cx, palette))
-            .children(self.uninstall_sheet(cx, palette))
+            .children(uninstall::question(
+                palette,
+                cx,
+                &self.uninstall,
+                (self.window.width, self.window.height),
+            ))
             .children(pairing::pairing_sheet(self, cx, palette))
             .children(avatar_settings::sheet(self, palette, cx))
             .children(resize_handles::handles(window))

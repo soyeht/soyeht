@@ -6,6 +6,7 @@ use super::{
     preferences::{hairline_button, page},
     switch_popover::well_row,
     ui::{Typeface, chrome_text, column, icon, icon_button, id, row, section, section_label},
+    uninstall,
 };
 use crate::{
     assets::Icon,
@@ -32,7 +33,7 @@ impl Workbench {
                 .child(self.login_start_section(palette, cx))
                 .child(self.updates_section(palette, cx))
                 .child(self.diagnostics_section(palette, cx))
-                .children(self.uninstall_section(palette, cx))
+                .children(uninstall::block(&self.uninstall, cx, palette))
                 .children(
                     self.graphics_note
                         .as_deref()

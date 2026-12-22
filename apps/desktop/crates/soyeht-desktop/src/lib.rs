@@ -57,6 +57,7 @@ mod tasks_ui;
 mod terminal_input;
 mod terminal_view;
 pub mod theme;
+mod uninstall_ui;
 mod update_checks;
 mod views;
 mod voice_choices;

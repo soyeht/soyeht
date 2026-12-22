@@ -104,9 +104,9 @@ fn arguments(delete_data: bool, window: u32) -> Vec<String> {
         .collect()
 }
 
-/// Where the question is, for the window to draw.
+/// Where the question is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Phase {
+enum Phase {
     #[default]
     Closed,
     Asking,
@@ -115,43 +115,84 @@ pub enum Phase {
     NotStarted,
 }
 
-impl Phase {
-    pub fn shown(self) -> bool {
-        self != Self::Closed
+/// What the window keeps: how this copy is removed, and the question while it is open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Uninstall {
+    way: Way,
+    phase: Phase,
+}
+
+impl Uninstall {
+    /// For the program that is running.
+    pub fn here() -> Self {
+        Self::of(way())
     }
 
-    pub fn ask(&mut self) {
-        if *self == Self::Closed {
-            *self = Self::Asking;
+    fn of(way: Way) -> Self {
+        Self {
+            way,
+            phase: Phase::Closed,
         }
+    }
+
+    /// Whether this copy of the app can be removed from the window.
+    pub fn available(&self) -> bool {
+        self.way != Way::Unavailable
+    }
+
+    pub fn shown(&self) -> bool {
+        self.phase != Phase::Closed
+    }
+
+    pub fn working(&self) -> bool {
+        self.phase == Phase::Working
+    }
+
+    /// The person asked: the installer's uninstaller to open, or nothing when the window asks
+    /// the question itself (or has no way at all).
+    pub fn ask(&mut self) -> Option<PathBuf> {
+        match &self.way {
+            Way::Installer(uninstaller) => return Some(uninstaller.clone()),
+            Way::Ask { .. } if self.phase == Phase::Closed => self.phase = Phase::Asking,
+            Way::Ask { .. } | Way::Unavailable => {}
+        }
+        None
     }
 
     /// Closes the question, which an uninstall under way does not do.
     pub fn cancel(&mut self) {
-        if *self != Self::Working {
-            *self = Self::Closed;
+        if self.phase != Phase::Working {
+            self.phase = Phase::Closed;
         }
     }
 
     /// Takes an answer: false means do nothing.
     pub fn begin(&mut self) -> bool {
-        if !matches!(self, Self::Asking | Self::NotStarted) {
+        if !matches!(self.phase, Phase::Asking | Phase::NotStarted) {
             return false;
         }
-        *self = Self::Working;
+        self.phase = Phase::Working;
         true
     }
 
     pub fn not_started(&mut self) {
-        *self = Self::NotStarted;
+        self.phase = Phase::NotStarted;
+    }
+
+    /// What is left for the person to remove afterwards, when something is.
+    pub fn afterwards(&self) -> Option<&'static str> {
+        match self.way {
+            Way::Ask { afterwards } => afterwards,
+            Way::Installer(_) | Way::Unavailable => None,
+        }
     }
 
     /// The sentence over the buttons, if there is one to say, and whether it reports a problem.
-    pub fn message(self) -> Option<(&'static str, bool)> {
-        match self {
-            Self::Closed | Self::Asking => None,
-            Self::Working => Some((UNINSTALL_WORKING, false)),
-            Self::NotStarted => Some((UNINSTALL_NOT_STARTED, true)),
+    pub fn message(&self) -> Option<(&'static str, bool)> {
+        match self.phase {
+            Phase::Closed | Phase::Asking => None,
+            Phase::Working => Some((UNINSTALL_WORKING, false)),
+            Phase::NotStarted => Some((UNINSTALL_NOT_STARTED, true)),
         }
     }
 }
@@ -231,24 +272,36 @@ mod tests {
 
     #[test]
     fn a_question_is_answered_once_and_a_refusal_can_be_tried_again() {
-        let mut phase = Phase::default();
-        assert!(!phase.begin(), "nothing was asked");
-        phase.ask();
-        assert!(phase.shown() && phase.message().is_none());
-        assert!(phase.begin());
-        assert!(!phase.begin());
-        phase.cancel();
-        assert_eq!(
-            phase,
-            Phase::Working,
-            "an uninstall under way is not closed"
-        );
-        assert_eq!(phase.message(), Some((UNINSTALL_WORKING, false)));
-        phase.not_started();
-        assert_eq!(phase.message(), Some((UNINSTALL_NOT_STARTED, true)));
-        assert!(phase.begin());
-        phase.not_started();
-        phase.cancel();
-        assert!(!phase.shown());
+        let mut uninstall = Uninstall::of(Way::Ask {
+            afterwards: Some(UNINSTALL_PACKAGE_NOTE),
+        });
+        assert!(!uninstall.begin(), "nothing was asked");
+        assert_eq!(uninstall.ask(), None);
+        assert!(uninstall.shown() && uninstall.message().is_none());
+        assert_eq!(uninstall.afterwards(), Some(UNINSTALL_PACKAGE_NOTE));
+        assert!(uninstall.begin());
+        assert!(!uninstall.begin());
+        uninstall.cancel();
+        assert!(uninstall.working(), "an uninstall under way is not closed");
+        assert_eq!(uninstall.message(), Some((UNINSTALL_WORKING, false)));
+        uninstall.not_started();
+        assert_eq!(uninstall.message(), Some((UNINSTALL_NOT_STARTED, true)));
+        assert!(uninstall.begin());
+        uninstall.not_started();
+        uninstall.cancel();
+        assert!(!uninstall.shown());
+    }
+
+    #[test]
+    fn only_a_window_that_asks_shows_a_question() {
+        let uninstaller = PathBuf::from("unins000.exe");
+        let mut installed = Uninstall::of(Way::Installer(uninstaller.clone()));
+        assert!(installed.available());
+        assert_eq!(installed.ask(), Some(uninstaller));
+        assert!(!installed.shown());
+        let mut none = Uninstall::of(Way::Unavailable);
+        assert!(!none.available());
+        assert_eq!(none.ask(), None);
+        assert!(!none.shown());
     }
 }

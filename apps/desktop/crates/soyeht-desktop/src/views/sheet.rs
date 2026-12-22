@@ -102,6 +102,11 @@ pub(super) fn button(
     role_button(palette, key, role)
 }
 
+/// The answers of a sheet: at its foot, on the right, on as many lines as they need.
+pub(super) fn footer() -> Div {
+    row().flex_wrap().justify_end().gap(px(space::X8))
+}
+
 /// A box laid over the whole of its parent.
 pub(super) fn cover() -> Div {
     div().absolute().top_0().left_0().size_full()
