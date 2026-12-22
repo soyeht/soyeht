@@ -2,6 +2,7 @@ import AudioCommon
 import Foundation
 import SoyehtClient
 import Testing
+import os
 
 @testable import SoyehtDictation
 
@@ -16,7 +17,7 @@ private func inScratchCache(
     .appendingPathComponent("model-cache-\(UUID().uuidString)", isDirectory: true)
   try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(at: root) }
-  let base = root.appendingPathComponent("qwen3-speech", isDirectory: true)
+  let base = root.appendingPathComponent("speech-models", isDirectory: true)
   try body(root, ModelCacheLocation(modelId: modelId, base: base))
 }
 
@@ -119,4 +120,86 @@ private func make(_ url: URL) throws {
     try location.removeAll()
     #expect(!location.isInstalled)
   }
+}
+
+/// Whether the system was told to leave `folder` out of backups, asked anew from the disk.
+private func isLeftOutOfBackups(_ folder: URL) throws -> Bool {
+  let fresh = URL(fileURLWithPath: folder.path, isDirectory: true)
+  return try fresh.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true
+}
+
+/// What the loader of a test saw each time it ran.
+private final class Loads: Sendable {
+  let seen = OSAllocatedUnfairLock<[(installed: Bool, excluded: Bool)]>(initialState: [])
+}
+
+/// A holder whose model is a string: its loader notes what it found, writes a file as a download
+/// would, and fails when `cutShort`.
+private func holder(
+  _ location: ModelCacheLocation, _ loads: Loads, cutShort: Bool = false
+) -> LocalModelHolder<String> {
+  LocalModelHolder(location: location) { installed, directory, _ in
+    let excluded = (try? isLeftOutOfBackups(location.base)) == true
+    loads.seen.withLock { $0.append((installed, excluded)) }
+    try make(directory)
+    try Data().write(to: directory.appendingPathComponent("weights"))
+    if cutShort { throw CocoaError(.fileWriteOutOfSpace) }
+    return "model"
+  }
+}
+
+@Test func anInstallLeavesTheModelsOutOfBackupsBeforeTheDownloadStarts() async throws {
+  let root = FileManager.default.temporaryDirectory
+    .appendingPathComponent("model-backups-\(UUID().uuidString)", isDirectory: true)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let other = root.appendingPathComponent("other", isDirectory: true)
+  try make(other)
+  // A folder nothing was said about reads as backed up, so the flag below is the holder's doing.
+  #expect(try !isLeftOutOfBackups(other))
+  let location = ModelCacheLocation(
+    modelId: modelId, base: root.appendingPathComponent("speech-models", isDirectory: true))
+  let loads = Loads()
+  let model = holder(location, loads)
+
+  try await model.install { _ in }
+
+  #expect(model.isInstalled)
+  #expect(model.current == "model")
+  #expect(try isLeftOutOfBackups(location.base))
+  // Loading it again takes the installed branch: nothing is fetched.
+  try await model.install { _ in }
+  let seen = loads.seen.withLock { $0 }
+  #expect(seen.map(\.installed) == [false, true])
+  #expect(seen.map(\.excluded) == [true, true])
+}
+
+@Test func aDownloadCutShortIsNotInstalledAndStaysOutOfBackups() async throws {
+  let root = FileManager.default.temporaryDirectory
+    .appendingPathComponent("model-cut-\(UUID().uuidString)", isDirectory: true)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let location = ModelCacheLocation(
+    modelId: modelId, base: root.appendingPathComponent("speech-models", isDirectory: true))
+  let model = holder(location, Loads(), cutShort: true)
+
+  await #expect(throws: CocoaError.self) { try await model.install { _ in } }
+
+  #expect(!model.isInstalled)
+  #expect(model.current == nil)
+  #expect(exists(location.directory.appendingPathComponent("weights")))
+  #expect(try isLeftOutOfBackups(location.base))
+}
+
+@Test func aFolderThatCannotBeLeftOutOfBackupsDoesNotFailTheInstall() async throws {
+  let root = FileManager.default.temporaryDirectory
+    .appendingPathComponent("model-kept-\(UUID().uuidString)", isDirectory: true)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let location = ModelCacheLocation(
+    modelId: modelId, base: root.appendingPathComponent("speech-models", isDirectory: true),
+    exclude: { _ in throw CocoaError(.fileWriteNoPermission) })
+  let model = holder(location, Loads())
+
+  try await model.install { _ in }
+
+  #expect(model.isInstalled)
+  #expect(model.current == "model")
 }

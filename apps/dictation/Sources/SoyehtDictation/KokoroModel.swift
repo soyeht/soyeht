@@ -4,8 +4,8 @@ import Foundation
 @preconcurrency import KokoroTTS
 import SoyehtClient
 
-/// The Kokoro model: its files on disk and the copy loaded in this process. The files live in the
-/// downloader's cache outside the app bundle, and nothing is fetched until the person installs
+/// The Kokoro model: its files on disk and the copy loaded in this process. The files live
+/// outside the app bundle (`ModelCacheLocation`), and nothing is fetched until the person installs
 /// the voice.
 ///
 /// The model is not safe for concurrent inference: `KokoroInference` runs every call on one

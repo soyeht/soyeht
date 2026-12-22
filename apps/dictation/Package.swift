@@ -7,6 +7,8 @@ let package = Package(
     products: [.library(name: "SoyehtDictation", targets: ["SoyehtDictation"])],
     dependencies: [
         .package(path: "../shared"),
+        // `NemotronModelHolder.files` is a copy of the list of files `fromPretrained` fetches at
+        // this revision: read it again when the revision changes.
         .package(
             url: "https://github.com/soniqo/speech-swift",
             revision: "2723d1c2754fae2921fd4c475eb2594e88f7de39"),

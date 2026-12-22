@@ -6,8 +6,9 @@ import SoyehtClient
 ///
 /// The downloader's own `getCacheDirectory` creates the folder it returns, so asking it whether
 /// a model is installed would leave an empty folder behind for a person who never pressed
-/// Install. This type mirrors its layout instead, and a test compares the two. Nothing is
-/// created here: only the downloader does that, once the person has agreed to the download.
+/// Install. This type mirrors its layout instead, and a test compares the two. Asking creates
+/// nothing: folders are made only once the person has agreed to the download, by
+/// `keepOutOfBackups` and then the downloader.
 struct ModelCacheLocation: Sendable {
   let modelId: String
   /// The folder the models are kept in. On a Mac it is `speech-models` in the app's data folder,
@@ -15,9 +16,15 @@ struct ModelCacheLocation: Sendable {
   /// the app's container, which goes with the app.
   let base: URL
 
-  init(modelId: String, base: URL = Self.defaultBase()) {
+  private let exclude: @Sendable (URL) throws -> Void
+
+  init(
+    modelId: String, base: URL = Self.defaultBase(),
+    exclude: @escaping @Sendable (URL) throws -> Void = Self.excludeFromBackups
+  ) {
     self.modelId = modelId
     self.base = base
+    self.exclude = exclude
   }
 
   /// The older flat layout, `aufklarer_Model`, which the downloader keeps using while it still
@@ -46,10 +53,22 @@ struct ModelCacheLocation: Sendable {
       atPath: directory.appendingPathComponent(Self.installedMarker).path)
   }
 
-  /// Records that the model in `directory` was downloaded and loaded completely, and keeps the
-  /// folder of the models out of backups: they can be downloaded again.
+  /// Records that the model in `directory` was downloaded and loaded completely.
   func markInstalled() throws {
     try Data().write(to: directory.appendingPathComponent(Self.installedMarker))
+  }
+
+  /// Makes the folder of the models and keeps it out of backups: they can be downloaded again.
+  /// Called once the person has agreed to a download and before it starts, so that one cut short
+  /// is left out too. A folder that cannot be excluded is logged and still downloaded into.
+  func keepOutOfBackups() {
+    ClientDiagnostics.attempt("dictation_models_stay_in_backups", key: base.path) {
+      try exclude(base)
+    }
+  }
+
+  private static let excludeFromBackups: @Sendable (URL) throws -> Void = { base in
+    try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
     var folder = base
     var values = URLResourceValues()
     values.isExcludedFromBackup = true
