@@ -24,7 +24,7 @@ pub(crate) use paired::{dial_failed, reason as paired_reason};
 pub use presence::{Named, Presence, Status};
 pub use route_end::{Exit, Reason};
 pub use saved::{MachineId, Route, Saved};
-pub use set::{Machine, NotKept, Removal, Set, Unsaved};
+pub use set::{Cause, Machine, NotAdded, NotKept, Pairing, Removal, Set};
 pub use ssh::{RouteEnd, Ssh, connect, program};
 pub use target::Target;
 pub use wake::Clock;

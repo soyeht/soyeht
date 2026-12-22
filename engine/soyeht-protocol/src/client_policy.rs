@@ -213,6 +213,7 @@ pub const MACHINE_SIGNED_APP_ONLY: &str = "On a Mac this is done in its own Soye
 pub const MACHINE_NO_WEB_PANE: &str =
     "A web pane opens on the machine itself. This window cannot show one from another machine yet.";
 pub const MACHINE_LOCAL_ADDRESS: &str = "This address is on that machine, not on this computer.";
+pub const MACHINE_LINK_NOT_OPENED: &str = "This link was not opened. From another machine, only a web or mail address that can be checked opens here.";
 pub const MACHINE_REMOVE_STILL_LISTED: &str =
     "This computer stays in that machine's list of devices until it is revoked there.";
 pub const MACHINE_NOT_SAVED: &str =

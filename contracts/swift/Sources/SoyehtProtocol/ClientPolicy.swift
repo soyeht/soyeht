@@ -207,6 +207,7 @@ public enum ClientPolicy {
     public static let machineSignedAppOnly = "On a Mac this is done in its own Soyeht app. Do it there, or pair this computer with that Mac."
     public static let machineNoWebPane = "A web pane opens on the machine itself. This window cannot show one from another machine yet."
     public static let machineLocalAddress = "This address is on that machine, not on this computer."
+    public static let machineLinkNotOpened = "This link was not opened. From another machine, only a web or mail address that can be checked opens here."
     public static let machineRemoveStillListed = "This computer stays in that machine's list of devices until it is revoked there."
     public static let machineNotSaved = "This computer could not save the machine, so it was not added."
     public static let machineRemoveWaitsADay = "After you remove it, this computer cannot pair with that machine again for 24 hours."

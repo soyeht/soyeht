@@ -405,7 +405,7 @@ fn carry_out(engine: &Engine, state: &mut State, effects: Vec<Effect>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use soyeht_client::machines::{Status, Unsaved};
+    use soyeht_client::machines::{NotAdded, Status};
     use std::path::PathBuf;
 
     fn alone() -> Roster {
@@ -438,7 +438,8 @@ mod tests {
             .set
             .add("box", soyeht_client::machines::Route::Ssh { target });
         let id = match added {
-            Ok(id) | Err(Unsaved(id)) => id,
+            Ok(id) | Err(NotAdded::Unsaved(id)) => id,
+            Err(refused) => panic!("{refused:?}"),
         };
         roster.current = id;
         let (in_view, local) = (roster.engine().unwrap(), roster.local_engine().unwrap());
