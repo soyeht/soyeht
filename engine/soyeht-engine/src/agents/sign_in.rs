@@ -67,7 +67,7 @@ pub(super) fn prompt_arrived(
 }
 
 /// Whether a sign-in terminal or a protocol sign-in is still running.
-fn signing_in(state: &State) -> bool {
+pub(super) fn signing_in(state: &State) -> bool {
     state.login_pane_id.is_some()
         || state.unconfirmed_login_pane_id.is_some()
         || state

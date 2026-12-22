@@ -90,6 +90,9 @@ pub struct AgentView {
     /// The session was opened again: the next newest page of the epoch replaces what is held,
     /// as on the Mac, instead of being folded into it.
     replacing: bool,
+    /// The read epoch at which the conversation was last replaced: a page asked for before it
+    /// is not of this conversation.
+    replaced_epoch: u64,
     /// How long the running turn has been going.
     pub turn: TurnClock,
     /// The request the agent is waiting on, if any.

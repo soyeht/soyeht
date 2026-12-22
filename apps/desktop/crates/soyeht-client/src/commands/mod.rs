@@ -133,6 +133,8 @@ pub enum Command {
     LoadOlder {
         pane_id: String,
         before: String,
+        /// The pane's read epoch when it was asked for.
+        epoch: u64,
     },
     /// The messages waiting for an agent, all of their pages.
     LoadQueue {

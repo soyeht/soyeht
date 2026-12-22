@@ -299,6 +299,7 @@ pub(super) fn roundtrip(name: &str, value: &Value) -> Result<Value, Mismatch> {
         "HarnessCustomRemoveResult" => decode_encode::<HarnessCustomRemoveResult>(name, value),
         "ModelListParams" => decode_encode::<ModelListParams>(name, value),
         "ModelListResult" => decode_encode::<ModelListResult>(name, value),
+        "PaneSessionResetEvent" => decode_encode::<PaneSessionResetEvent>(name, value),
         "PaneSessionStartedEvent" => decode_encode::<PaneSessionStartedEvent>(name, value),
         "PaneTurnEndedEvent" => decode_encode::<PaneTurnEndedEvent>(name, value),
         "PaneQueuedEvent" => decode_encode::<PaneQueuedEvent>(name, value),

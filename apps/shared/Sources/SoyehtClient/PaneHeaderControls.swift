@@ -51,7 +51,8 @@ public enum PaneHeaderAction: String, CaseIterable, Sendable {
 ///
 /// The header draws three controls (the approved redesign): split, a "…" menu and close. The menu
 /// holds what is not split or close, so the header stays quiet and every action stays one click
-/// away. An avatar pane's menu also starts its conversation over (`PaneResetPolicy`). `actions` is all of them in one list, for the menu a narrow header folds everything into.
+/// away. An avatar pane's menu also starts its conversation over (`PaneResetPolicy`). `actions` is
+/// all of them in one list, for the menu a narrow header folds everything into.
 public struct PaneHeaderControls: Equatable, Sendable {
   public let actions: [PaneHeaderAction]
 

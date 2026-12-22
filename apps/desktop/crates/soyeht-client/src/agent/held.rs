@@ -164,6 +164,25 @@ impl AgentView {
             self.read_epoch += 1;
         }
         self.replacing = true;
+        self.replaced_epoch = self.read_epoch;
+        // A read that fails is made again when the pane is shown, followed or not: what is held
+        // was replaced at the engine.
+        self.stale = true;
+        self.refilled = false;
+    }
+
+    /// The person started the conversation over: nothing held belongs to it any more.
+    pub(crate) fn clear_conversation(&mut self) {
+        self.expect_replacement();
+        self.drop_held();
+    }
+
+    fn drop_held(&mut self) {
+        self.messages.clear();
+        self.revisions.clear();
+        self.edits += 1;
+        self.viewing = None;
+        self.cards.older = None;
     }
 
     /// See `read_epoch`.
@@ -253,28 +272,30 @@ impl AgentView {
         wanted
     }
 
-    /// Folds in a page of the transcript that `next` is the cursor before. Only the newest page
-    /// covers what made the pane stale: a page of earlier messages does not hold it. `newest` is
-    /// the read epoch the newest page was asked for at, none for a page of earlier messages.
+    /// Folds in a page of the transcript that `next` is the cursor before, asked for at the read
+    /// epoch `epoch`. A page asked for before the conversation was last replaced holds what that
+    /// replaced, and is dropped. Only the newest page covers what made the pane stale: a page of
+    /// earlier messages does not hold it.
     pub(crate) fn merge_transcript(
         &mut self,
         page: Vec<TranscriptMessage>,
         next: Option<String>,
-        newest: Option<u64>,
+        newest: bool,
+        epoch: u64,
     ) -> Result<()> {
-        if newest == Some(self.read_epoch) && std::mem::take(&mut self.replacing) {
-            self.messages.clear();
-            self.revisions.clear();
-            self.edits += 1;
-            self.viewing = None;
-            self.cards.older = None;
+        if epoch < self.replaced_epoch {
+            return Ok(());
+        }
+        let current = newest && epoch == self.read_epoch;
+        if current && std::mem::take(&mut self.replacing) {
+            self.drop_held();
         }
         let newest_held = self.messages.last().and_then(|last| last.seq.parse().ok());
         self.cards.older = older(self.cards.older.as_deref(), next, newest_held);
         self.merge_page(page)?;
         // Only a page asked for at the epoch the pane has now covers it: one asked for before the
         // pane was read again (a session replayed) holds what that read replaced.
-        if newest == Some(self.read_epoch) && std::mem::take(&mut self.reading) {
+        if current && std::mem::take(&mut self.reading) {
             self.stale = false;
             self.read_tries = 0;
         }

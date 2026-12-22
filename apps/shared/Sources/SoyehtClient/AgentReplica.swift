@@ -358,6 +358,16 @@ extension EngineClient {
       agentSessionStarts[event.paneId, default: 0] &+= 1
       refreshAgent(event.paneId, replacing: true)
       refreshHarnesses()
+    case .paneSessionReset:
+      let event = try params.decoded(PaneSessionResetEvent.self)
+      // What streamed before the reset is written first, so it is dropped with the rest.
+      partials.flush()
+      agentPanes.update(event.paneId) {
+        $0.notice = nil
+        $0.clearConversation()
+      }
+      agentSessionStarts[event.paneId, default: 0] &+= 1
+      refreshAgent(event.paneId, replacing: true)
     case .paneTurnEnded:
       let event = try params.decoded(PaneTurnEndedEvent.self)
       agentPanes.noteTurnEnded(event.paneId, stopReason: event.stopReason)
@@ -520,6 +530,7 @@ extension EngineClient {
 
   func loadAgentPane(_ paneId: String, replacing: Bool) async throws {
     let revision = connectionRevision
+    let conversation = agentPanes[paneId]?.conversation ?? 0
     agentPanes.beginRead(paneId)
     let result = try await request(
       .paneTranscript,
@@ -529,31 +540,14 @@ extension EngineClient {
     guard connected && connectionRevision == revision,
       panes.contains(where: { $0.paneId == paneId && $0.mode == .agent })
     else { return }
+    // A conversation started over while the page was on its way is read again by its event.
+    guard (agentPanes[paneId]?.conversation ?? 0) == conversation else { return }
     partials.flush()
     agentPanes.update(paneId) { $0.mergeTranscriptPage(result, replacing: replacing) }
     try await loadAgentQueue(paneId)
     // The pane is read when its queue is too: a failed queue read leaves it for the next one.
     agentPanes.finishRead(paneId)
     if connected && connectionRevision == revision { agentTranscriptRevisions[paneId] = revision }
-  }
-
-  func olderTranscriptParams(_ paneId: String) -> PaneTranscriptParams? {
-    guard let before = agentPanes[paneId]?.nextTranscriptCursor else { return nil }
-    return PaneTranscriptParams(
-      paneId: paneId, before: before, limit: ClientPolicy.pageSizeTranscript)
-  }
-
-  public func loadOlderAgentMessages(_ paneId: String) {
-    guard let params = olderTranscriptParams(paneId) else { return }
-    perform(onPane: paneId) {
-      let result = try await self.request(
-        .paneTranscript,
-        .encoded(params)
-      )
-      .decoded(PaneTranscriptResult.self)
-      self.partials.flush()
-      self.agentPanes.update(paneId) { $0.mergeTranscriptPage(result, replacing: false) }
-    }
   }
 
   func loadAgentQueue(_ paneId: String) async throws {

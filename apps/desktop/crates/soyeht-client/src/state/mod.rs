@@ -334,6 +334,7 @@ impl State {
             }
             Event::Problem { cause, message } => self.request_failed(&cause, message),
             event @ Event::Transcript { .. } => self.transcript_page(event),
+            Event::ConversationStartedOver { pane_id } => self.conversation_started_over(&pane_id),
             Event::Task(update) => self.apply_task_update(update),
             Event::TaskPane {
                 task,
@@ -442,7 +443,7 @@ impl State {
             return Vec::new();
         };
         if let Some(view) = self.agents.get_mut(&pane_id)
-            && let Err(error) = view.merge_transcript(items, next_cursor, newest.then_some(epoch))
+            && let Err(error) = view.merge_transcript(items, next_cursor, newest, epoch)
         {
             self.report(problem::kind::TRANSCRIPT_UNREADABLE, error.to_string());
         }

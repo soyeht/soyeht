@@ -460,7 +460,7 @@ impl Workbench {
             let asked = pane.pane_id.clone();
             rows.push(row(
                 (Action::NewConversation, "new-conversation", None),
-                connected,
+                connected && pane_reset::available(pane),
                 Box::new(move |this, cx| this.ask_before_starting_over(&asked, cx)),
             ));
         }

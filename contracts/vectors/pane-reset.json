@@ -1,11 +1,49 @@
 {
-  "description": "Starting an avatar pane's conversation over (`pane.session.reset`, contract 19 section 6.1), shared by the Mac client (PaneResetPolicy) and the client for Linux and Windows (soyeht_client::pane_reset). `action` is the words of the menu item, `confirm` the question asked first, and `offered` the panes whose header menu has the item: an agent pane that is its workspace's avatar.",
+  "description": "Starting an avatar pane's conversation over (`pane.session.reset`, contract 19 section 6.1), shared by the Mac client (PaneResetPolicy) and the client for Linux and Windows (soyeht_client::pane_reset). `action` is the words of the menu item, `confirm` the question asked first, and `offered` the panes whose header menu has the item: an agent pane that is its workspace's avatar. `available` is when that item can be chosen, as far as a pane says whether the engine would take the reset: each case is `pane`, the base pane of this file, with the fields its `pane` and `agent` give.",
   "action": "New conversation",
   "confirm": {
     "title": "Start a new conversation?",
     "message": "This conversation is deleted and cannot be brought back. A running turn is stopped and waiting messages are dropped.",
     "confirmTitle": "New conversation"
   },
+  "pane": {
+    "paneId": "p", "workspaceId": "w", "name": "Sabio", "cwd": "/work", "mode": "agent",
+    "state": "idle", "source": "protocol", "confidence": 1.0, "phrase": "", "generation": 1,
+    "cols": 80, "rows": 24, "record": true, "experimentCapture": { "on": false },
+    "agent": {
+      "harness": "h", "version": "1", "fingerprint": "f", "options": [], "authMethods": [],
+      "queue": [], "draft": false, "role": "chief"
+    }
+  },
+  "available": [
+    { "name": "a ready pane", "available": true },
+    { "name": "a turn running", "pane": { "state": "working" }, "available": true },
+    { "name": "a question open", "pane": { "state": "waiting_for_you" }, "available": true },
+    { "name": "a session opening", "pane": { "state": "starting" }, "available": false },
+    { "name": "a session recovering", "pane": { "state": "recovering" }, "available": false },
+    { "name": "a failed pane", "pane": { "state": "dead" }, "available": false },
+    {
+      "name": "a pane being moved",
+      "pane": { "move": { "moveId": "m", "state": "preparing", "peer": { "engineId": "e", "name": "Other" } } },
+      "available": false
+    },
+    {
+      "name": "a setting being changed",
+      "agent": { "operation": { "operationId": "o", "configId": "model", "value": "a", "startedAt": "now" } },
+      "available": false
+    },
+    {
+      "name": "a harness switch",
+      "agent": { "harnessSwitch": { "fromHarness": "h", "toHarness": "i" } },
+      "available": false
+    },
+    { "name": "a sign-in running", "agent": { "login": { "phase": "waiting" } }, "available": false },
+    {
+      "name": "waiting for a sign-in",
+      "agent": { "authMethods": [{ "id": "login", "name": "Sign in", "terminal": true }] },
+      "available": false
+    }
+  ],
   "offered": [
     { "name": "the avatar's pane", "mode": "agent", "avatar": true, "offered": true },
     { "name": "another agent pane", "mode": "agent", "avatar": false, "offered": false },

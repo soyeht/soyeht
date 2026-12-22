@@ -7,17 +7,19 @@ use super::{
     Changes,
     configuration::requested_option,
     methods::{queued, resume_queue},
+    questions,
+    sign_in::signing_in,
     state::{Phase, State},
 };
 use crate::{
     core::Core,
     errors::{self, Result},
-    model::{StoredPane, to_value, turn_ended},
+    model::{self, StoredPane, to_value, turn_ended},
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use soyeht_protocol::{
-    PaneSessionResetParams, PaneSessionResetResult, PaneState, TurnStopReason, method,
-    ndjson::Decoder,
+    PaneSessionResetDraft, PaneSessionResetParams, PaneSessionResetResult, PaneState,
+    TurnStopReason, method, ndjson::Decoder,
 };
 use uuid::Uuid;
 
@@ -39,42 +41,33 @@ pub(super) fn session_reset(core: &mut Core, connection: &str, raw: &Value) -> R
         || state.harness_switch.is_some()
         || state.operation.is_some()
         || state.phase != Phase::Ready
+        // A sign-in replacing the account keeps the pane ready, and its terminal is the pane's.
+        || signing_in(&state)
     {
         return Err(errors::pane_busy("Another agent operation is pending"));
     }
 
-    // The old process is closed, not answered: the retirement ledger holds it until the
-    // supervisor says it is gone, and the new one starts after that close has been sent.
-    let retire_instance = saved.instance_id.clone().zip(saved.supervisor_id.clone());
-    let replaced = saved.instance_id.clone();
-    if let Some(instance_id) = &replaced {
-        core.close_process(instance_id);
-    }
+    close_the_turn(core, pane)?;
     let mut saved = core.pane(pane)?.stored.clone();
     let mut state = core.agent_state(pane)?;
+    let retire_instance = saved.instance_id.clone().zip(saved.supervisor_id.clone());
+    let replaced = saved.instance_id.clone();
     let mut changes = Changes {
         clear_attention: true,
         clear_transcript: true,
         retire_instance,
         ..Changes::default()
     };
-    super::questions::decide_open_as_system(
-        &core.store,
-        pane,
-        &mut state,
-        &mut changes,
-        &core.timestamp(),
-    )?;
-    // The answers and transcript lines of those decisions belong to what is being dropped.
-    changes.outgoing.clear();
-    changes.messages.clear();
-    end_active_turn(pane, &mut state, &mut changes, TurnStopReason::Cancelled)?;
     let fresh = started_over(&state)?;
     changes
         .events
         .push(queued(pane, &fresh, core.now_ms(), None)?);
     resume_queue(pane, &mut state, &mut changes);
     next_process(&mut saved, core.pane(pane)?.screen.next_offset())?;
+    changes.events.push(model::pending(&PaneSessionResetDraft {
+        pane_id: pane.to_owned(),
+        generation: saved.pane.generation,
+    })?);
     saved.pane.state = PaneState::Starting;
     saved.pane.phrase = "Starting a new conversation".into();
     saved.pane.title = None;
@@ -89,6 +82,11 @@ pub(super) fn session_reset(core: &mut Core, connection: &str, raw: &Value) -> R
             })?,
         )?
         .result;
+    // Only once the reset is stored: a commit that fails leaves the process running. A close
+    // that fails is tried again, and the new process starts after this one has been sent.
+    if let Some(instance_id) = &replaced {
+        core.close_process(instance_id);
+    }
     errors::invariant(
         core.agents.get_mut(pane),
         "Agent runtime disappeared during a conversation reset",
@@ -96,6 +94,26 @@ pub(super) fn session_reset(core: &mut Core, connection: &str, raw: &Value) -> R
     .decoder = Decoder::new(0);
     core.spawn_after(pane, replaced.as_deref())?;
     Ok(result)
+}
+
+/// Decides what the running turn has open and ends it, under the generation of the process that
+/// asked: a decision cannot be stored under the next one. A commit of its own, as when a lost
+/// process is recovered (`lifecycle`). The answers are queued for the process, which the reset
+/// that follows takes back; if that one fails, the process is told and goes on.
+fn close_the_turn(core: &mut Core, pane: &str) -> Result<()> {
+    let saved = core.pane(pane)?.stored.clone();
+    let mut state = core.agent_state(pane)?;
+    let mut changes = Changes::default();
+    questions::decide_open_as_system(
+        &core.store,
+        pane,
+        &mut state,
+        &mut changes,
+        &core.timestamp(),
+    )?;
+    end_active_turn(pane, &mut state, &mut changes, TurnStopReason::Cancelled)?;
+    core.commit_agent(saved, state, changes, None, json!({}))?;
+    Ok(())
 }
 
 /// Ends the turn that runs, if one does, as `reason`: the process it ran in is going away.
@@ -141,6 +159,7 @@ fn started_over(old: &State) -> Result<State> {
     fresh.mcp_role = old.mcp_role.clone();
     fresh.mcp_enabled = old.mcp_enabled;
     fresh.avatar = old.avatar;
+    // `open_session` checks it again for the new session.
     fresh.mode_ceiling.clone_from(&old.mode_ceiling);
     // Sequence numbers never repeat in a pane.
     fresh.next_message_seq = old.next_message_seq;

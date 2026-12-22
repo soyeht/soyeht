@@ -469,7 +469,7 @@ public final class EngineClient {
       try applyDeviceEvent(eventName, params)
     case .paneUpdate, .panePermissionRequested, .panePermissionAnswered,
       .paneElicitationRequested, .paneElicitationAnswered, .paneQueued,
-      .paneQueuePaused, .paneQueueResumed, .paneSessionStarted, .paneTurnEnded,
+      .paneQueuePaused, .paneQueueResumed, .paneSessionStarted, .paneSessionReset, .paneTurnEnded,
       .paneSessionLost, .paneNeedsLogin, .paneAuthFinished, .paneConfigFailed,
       .paneHarnessSwitchStarted, .paneHarnessSwitchDone, .paneHarnessSwitchFailed:
       try applyAgentEvent(eventName, params)

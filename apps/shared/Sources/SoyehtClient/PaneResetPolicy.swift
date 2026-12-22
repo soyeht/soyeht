@@ -19,4 +19,13 @@ public enum PaneResetPolicy {
   public static func isOffered(mode: PaneMode, isAvatar: Bool) -> Bool {
     mode == .agent && isAvatar
   }
+
+  /// Whether the engine takes the reset now, as far as the pane says: it answers `pane_busy` to
+  /// one that starts, waits for a sign-in, has a change pending, has failed or is being moved.
+  public static func isAvailable(_ pane: Pane) -> Bool {
+    guard let agent = pane.agent, pane.move == nil else { return false }
+    return ![PaneState.starting, .recovering, .dead].contains(pane.state)
+      && agent.operation == nil && agent.harnessSwitch == nil && agent.login == nil
+      && agent.authMethods.isEmpty
+  }
 }

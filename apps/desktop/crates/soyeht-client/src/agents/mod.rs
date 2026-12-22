@@ -12,9 +12,9 @@ use serde_json::Value;
 use soyeht_protocol::{
     EventName, HarnessInfo, Pane, PaneConfigChangedEvent, PaneHarnessSwitchDoneEvent, PaneMode,
     PanePermissionAnsweredEvent, PanePermissionRequestedEvent, PaneSessionLostEvent,
-    PaneSessionStartedEvent, PaneState, PaneUpdateEvent, PermissionRequest, UsageChangedEvent,
-    UsageReading, Workspace, WorkspacePaneLayoutAxis, WorkspacePaneLayoutEnvelope,
-    WorkspacePaneLayoutNode,
+    PaneSessionResetEvent, PaneSessionStartedEvent, PaneState, PaneUpdateEvent, PermissionRequest,
+    UsageChangedEvent, UsageReading, Workspace, WorkspacePaneLayoutAxis,
+    WorkspacePaneLayoutEnvelope, WorkspacePaneLayoutNode,
 };
 
 impl State {
@@ -515,6 +515,14 @@ impl State {
                 effects.push(Effect::LoadHarnesses);
                 effects
             }
+            EventName::PaneSessionReset => {
+                let event = serde_json::from_value::<PaneSessionResetEvent>(params.clone())?;
+                if let Some(view) = self.agents.get_mut(&event.pane_id) {
+                    view.notice = None;
+                    view.clear_conversation();
+                }
+                self.reload_transcript(&params)
+            }
             EventName::PaneConfigChanged => {
                 let event = serde_json::from_value::<PaneConfigChangedEvent>(params)?;
                 if let Some(agent) = self.agent_session_mut(&event.pane_id) {
@@ -654,6 +662,16 @@ impl State {
             pane_id: pane_id.to_owned(),
             epoch: self.agents.get(pane_id).map_or(0, AgentView::read_epoch),
         }
+    }
+
+    /// The engine took the reset this device asked for: the conversation is read again, and the
+    /// page replaces what is held.
+    pub(crate) fn conversation_started_over(&mut self, pane_id: &str) -> Vec<Effect> {
+        let Some(view) = self.agents.get_mut(pane_id) else {
+            return Vec::new();
+        };
+        view.expect_replacement();
+        vec![self.load_transcript(pane_id)]
     }
 
     pub(crate) fn reload_transcript(&self, params: &Value) -> Vec<Effect> {

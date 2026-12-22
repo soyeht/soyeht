@@ -67,7 +67,9 @@ pub(super) fn request(command: &Command) -> Option<Request> {
             idempotency_key: key(),
         }),
         Command::LoadTranscript { pane_id, .. } => transcript_page(pane_id, None),
-        Command::LoadOlder { pane_id, before } => transcript_page(pane_id, Some(before)),
+        Command::LoadOlder {
+            pane_id, before, ..
+        } => transcript_page(pane_id, Some(before)),
         Command::LoadCommands { pane_id } => Request::PaneCommandsList(PaneCommandsListParams {
             pane_id: pane_id.clone(),
         }),

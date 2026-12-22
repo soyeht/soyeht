@@ -290,6 +290,7 @@ func roundtrip(_ name: String, _ data: Data) throws -> Data {
         case "HarnessCustomRemoveResult": return try codec(SoyehtProtocol.HarnessCustomRemoveResult.self, data)
         case "ModelListParams": return try codec(SoyehtProtocol.ModelListParams.self, data)
         case "ModelListResult": return try codec(SoyehtProtocol.ModelListResult.self, data)
+        case "PaneSessionResetEvent": return try codec(SoyehtProtocol.PaneSessionResetEvent.self, data)
         case "PaneSessionStartedEvent": return try codec(SoyehtProtocol.PaneSessionStartedEvent.self, data)
         case "PaneTurnEndedEvent": return try codec(SoyehtProtocol.PaneTurnEndedEvent.self, data)
         case "PaneQueuedEvent": return try codec(SoyehtProtocol.PaneQueuedEvent.self, data)

@@ -159,6 +159,28 @@ extension EngineClient {
     ) { try await self.loadAgentPane(paneId, replacing: replacing) }
   }
 
+  func olderTranscriptParams(_ paneId: String) -> PaneTranscriptParams? {
+    guard let before = agentPanes[paneId]?.nextTranscriptCursor else { return nil }
+    return PaneTranscriptParams(
+      paneId: paneId, before: before, limit: ClientPolicy.pageSizeTranscript)
+  }
+
+  public func loadOlderAgentMessages(_ paneId: String) {
+    guard let params = olderTranscriptParams(paneId) else { return }
+    let conversation = agentPanes[paneId]?.conversation
+    perform(onPane: paneId) {
+      let result = try await self.request(
+        .paneTranscript,
+        .encoded(params)
+      )
+      .decoded(PaneTranscriptResult.self)
+      // Earlier messages of a conversation started over meanwhile are gone with it.
+      guard self.agentPanes[paneId]?.conversation == conversation else { return }
+      self.partials.flush()
+      self.agentPanes.update(paneId) { $0.mergeTranscriptPage(result, replacing: false) }
+    }
+  }
+
   func refreshAgentQueue(_ paneId: String) {
     refresh(
       onPane: paneId, kind: "queue_refresh", rereading: true,

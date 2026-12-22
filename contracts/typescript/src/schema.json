@@ -5708,6 +5708,36 @@
       ],
       "additionalProperties": true
     },
+    "PaneSessionResetEvent": {
+      "type": "object",
+      "description": "A pane's conversation was started over (`pane.session.reset`): its transcript is empty from here, whether or not the new session ever opens.",
+      "properties": {
+        "eventId": {
+          "$ref": "#/$defs/Decimal"
+        },
+        "at": {
+          "type": "string"
+        },
+        "actor": {
+          "$ref": "#/$defs/Actor"
+        },
+        "paneId": {
+          "$ref": "#/$defs/Id"
+        },
+        "generation": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        }
+      },
+      "required": [
+        "eventId",
+        "at",
+        "paneId",
+        "generation"
+      ],
+      "additionalProperties": true
+    },
     "PaneSessionStartedEvent": {
       "type": "object",
       "properties": {
@@ -18071,6 +18101,12 @@
     "pane.session_started": {
       "params": {
         "$ref": "#/$defs/PaneSessionStartedEvent"
+      },
+      "durable": true
+    },
+    "pane.session_reset": {
+      "params": {
+        "$ref": "#/$defs/PaneSessionResetEvent"
       },
       "durable": true
     },

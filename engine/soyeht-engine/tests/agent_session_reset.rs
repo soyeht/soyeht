@@ -130,6 +130,42 @@ fn a_reset_in_the_middle_of_a_turn_ends_it_and_drops_the_queued_messages() {
     });
 }
 
+/// The permission questions the engine says are open.
+fn open_questions(client: &mut Client) -> usize {
+    let (_, parts) = client.snapshot();
+    parts
+        .iter()
+        .filter(|part| part["section"] == "requests")
+        .flat_map(|part| part["data"].as_array().unwrap())
+        .filter(|request| request["kind"] == "permission")
+        .count()
+}
+
+#[test]
+fn a_reset_answers_the_question_the_turn_waits_on() {
+    let rig = Rig::new();
+    let (mut client, pane) = chief(&rig);
+    // The session's first message carries the persona before it, and the fake agent asks only
+    // for a message that begins with its word.
+    prompt(&mut client, &pane, "hello", "first");
+    wait_until("the prompt did not run", || {
+        client.pane(&pane)["phrase"] == "Agent turn ended"
+    });
+    prompt(&mut client, &pane, "permission", "asking");
+    wait_until("the agent did not ask", || open_questions(&mut client) == 1);
+
+    assert_eq!(reset(&mut client, &pane, "reset")["paneId"], pane.as_str());
+    ready(&mut client, &pane);
+    assert_eq!(open_questions(&mut client), 0);
+    assert_eq!(transcript(&mut client, &pane), "[]");
+    assert_eq!(client.pane(&pane)["state"], "idle");
+
+    prompt(&mut client, &pane, "hello", "after");
+    wait_until("the pane took no message after the reset", || {
+        client.pane(&pane)["phrase"] == "Agent turn ended"
+    });
+}
+
 #[test]
 fn only_an_avatar_panes_conversation_starts_over() {
     let rig = Rig::new();

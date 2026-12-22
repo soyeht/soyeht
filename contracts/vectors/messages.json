@@ -4397,6 +4397,16 @@
     }
   },
   {
+    "name": "PaneSessionResetEvent",
+    "type": "PaneSessionResetEvent",
+    "value": {
+      "eventId": "18446744073709551615",
+      "at": "example",
+      "paneId": "00000000-0000-4000-8000-000000000001",
+      "generation": 0
+    }
+  },
+  {
     "name": "PaneSessionStartedEvent",
     "type": "PaneSessionStartedEvent",
     "value": {
@@ -5509,6 +5519,20 @@
             ]
           }
         ]
+      }
+    }
+  },
+  {
+    "name": "event:pane.session_reset",
+    "type": "NotificationEnvelope",
+    "value": {
+      "jsonrpc": "2.0",
+      "method": "pane.session_reset",
+      "params": {
+        "eventId": "18446744073709551615",
+        "at": "example",
+        "paneId": "00000000-0000-4000-8000-000000000001",
+        "generation": 0
       }
     }
   },

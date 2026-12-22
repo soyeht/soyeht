@@ -209,7 +209,7 @@ struct PaneCardHeader: View {
   private func isDisabled(_ action: PaneHeaderAction) -> Bool {
     switch action {
     case .loop, .tasks: false
-    case .newConversation: !client.connected
+    case .newConversation: !client.connected || !PaneResetPolicy.isAvailable(pane)
     case .splitColumns, .splitRows, .close:
       !client.connected || interaction?.blocksLayoutActions == true
     }
