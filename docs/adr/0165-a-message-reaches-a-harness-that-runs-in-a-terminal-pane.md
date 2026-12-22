@@ -832,7 +832,7 @@ sending and the retry and confirmation rules are not cut.
 |---|---|---|
 | 0, the spike | done: `docs/research/terminal-messaging-spike.md`. Cursor Agent's interface, Codex and OpenCode on Windows, and Linux were not measured, and non-ASCII input on Windows is open | pull request 254 |
 | 0b, the short header and the text reduction | done | pull request 255 |
-| 1, sender and names | done: the binding, `soyeht-mcp` in a terminal pane, `soyeht message`, names across workspaces. A harness Soyeht starts still gets no MCP entry of its own; that is contract 29, R9 | pull request 259 |
+| 1, sender and names | done: the binding, `soyeht-mcp` in a terminal pane, `soyeht message`, names across workspaces. A harness Soyeht starts still gets no MCP entry of its own; that is contract 29, R9 and section 6 | pull request 259 |
 | 2, foreground and listing | done | pull request 264 |
 
 ## What replaced slices 3 and 4
@@ -849,24 +849,26 @@ decision function, a guarded write and an echo check) and slice 4 (1000 labelled
 on three systems) are not built. In their place:
 
 - the engine types by the gate of contract 29: what the hooks told, one new fact (`drafted`, so a
-  draft is never submitted with a message) and the foreground program;
+  draft is never submitted with a message), the foreground program and, where a shape of the empty
+  prompt exists for the release, a look at the screen made for that attempt;
 - the screen is a second witness, not the only one: a shape of the empty prompt per harness, held by
-  captured screens that must not match. It gets a harness with hooks going again after nothing told
-  it is back at its prompt, and with the harness's record it serves one with no hooks;
+  captured screens that must not match. It also gets a harness with hooks going again after nothing
+  told it is back at its prompt, and with the harness's record it serves one with no hooks;
 - there is no echo check: the spike shows that a harness collapses a paste above about 800 bytes on
   screen, so the echo proves nothing. Confirmation is the harness's prompt hook or its record;
 - the engine keeps what this ADR says of the bytes: never unframed, built by the engine, and every
   doubt ends in nothing typed.
 
-The later slices change with it, and contract 29 (the contract this ADR's "Protocol changes" calls
-19) holds the result. Kept: the message is stored first, one queue per recipient, at least once with
-`repeat`, honest states, a status call, the strip with its person's actions. Changed: a body is at
-most one terminal input. Left for after launch: the lease, the pull and acknowledgement, the waiting
-count on tool results, the note at 60 seconds and the watchdog, Claude's channel with no typing, and
-the connect step with its one consent (a harness Soyeht starts gets its MCP server per launch; one
-typed by hand in a shell is held until the person pastes its message). Leaving the channel with no
-typing and the consent step for later changes two of the decisions under "Scope", and is provisional
-until the owner confirms it (contract 29, section 13).
+Contract 29 (the contract this ADR's "Protocol changes" calls 19) holds the result of the later
+slices too. Kept: the message is stored first, one queue per recipient, at least once with `repeat`,
+honest states, a status call, the note to the sender at 60 seconds, the strip with its person's
+actions, the connect step with its one consent, and Claude's channel with no typing, with its
+receiving check. Changed: a body is at most one terminal input; one sender holds at most 10 of a
+recipient's 50 open messages; the guarded write is for a harness in a shell pane only; the watchdog
+is replaced by the needs-you count; there is no waiting count on tool results. Two statements above
+no longer hold: a name in a header carries no workspace (`name@workspace` was never built), and a
+message is not kept across a harness change or a restart of the pane (it is closed). Contract 29,
+section 17, lists the choices the owner has to confirm.
 
 ## Alternatives considered
 
