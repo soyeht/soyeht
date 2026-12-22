@@ -118,6 +118,7 @@ export const limits = {
   "inkDurationMs": 3600000,
   "inkCandidateBytes": 2048,
   "inkDeadlineSec": 10,
+  "powerLockWaitSec": 30,
   "avatarCount": 200,
   "avatarNameChars": 80,
   "avatarPictureBytes": 10485760,
@@ -165,6 +166,11 @@ export const limits = {
   "renderedViewPollMs": 500,
   "renderedViewIdlePollMs": 2000,
   "renderedViewWatchSec": 30,
+  "renderedViewChoices": 8,
+  "renderedViewChoiceKeysBytes": 16,
+  "renderedViewChoiceLabelChars": 80,
+  "renderedViewSummaryChars": 200,
   "paneMaxCells": 1000,
-  "paneSizedByNameChars": 64
+  "paneSizedByNameChars": 64,
+  "lspIdleGraceMs": 180000
 } as const;

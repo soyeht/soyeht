@@ -2,10 +2,11 @@
 
 Status: v1, the engine's part (binding, reader, wire). Decision: ADR 0194. Systems: macOS, Windows,
 Linux. The wire is in `contracts/protocol.json`: the method `pane.view.read`, the event
-`pane.view.changed`, the types `RenderedItem`, `PaneViewPage`, `RenderedViewState` and the limits
-`renderedView*`. The reader is `engine/soyeht-transcript`, and the engine's part is
-`engine/soyeht-engine/src/rendered_view`. The shared Swift client's part (the state below the views)
-is section 9. No view draws it yet; the phone's screen is designed apart and lands on this contract.
+`pane.view.changed`, the methods `pane.view.bind`, `pane.view.ask` and `pane.view.answer`, the
+types `RenderedItem`, `PaneViewPage`, `RenderedViewState` and the limits `renderedView*`. The reader is
+`engine/soyeht-transcript`, and the engine's part is `engine/soyeht-engine/src/rendered_view`. The shared
+Swift client's part (the state below the views) is section 10. No view draws it yet; the phone's screen is
+designed apart and lands on this contract.
 
 ## 1. What the contract promises
 
@@ -103,11 +104,16 @@ wrong view is worse than none.
      is only a gap until then; a restart of the pane's process drops it.
    - A new session replaces the old one at once: the view starts again for it, and the clients are
      told with `pane.view.changed`.
-   - Soyeht installs this hook for Claude Code in a terminal pane it starts (`SessionStart`, which
-     runs at the start, on resume and on clear). For another harness it is the person's, or a later
-     "connect the harnesses" step's (ADR 0165), to configure its hook or notify command with the
-     command above; this part of the contract is what that configuration calls.
-3. Where a harness has a server that both the terminal and a second client talk to (OpenCode's API,
+   - Soyeht gives every harness of the registry its way of telling, **for the launch of the pane
+     only** and never by writing the person's own configuration (the table below, and ADR 0194,
+     "How each harness tells its session"). The command above is what the hook calls.
+3. **The harness's own log says it** (the engine reads it; no wire method). A harness with no
+   start hook and no id to give (Antigravity) is started with a log file of its own for the
+   process (`--log-file`), and the engine reads the end of that file for the conversation the
+   process creates, resumes or switches to. Only the id of a line that names the conversation the
+   process works on is taken, as a whole word that is a session id; the newest such line wins, and
+   a new one binds at once, as in 2.
+4. Where a harness has a server that both the terminal and a second client talk to (OpenCode's API,
    Codex's app server), the binding is that server's session id, by the same rule.
 
 A pane whose harness the engine does not know, or with no id of the first kind, is `unbound` and the
@@ -115,12 +121,12 @@ engine looks for nothing.
 
 | Harness | Registry id | Where the record is | Found by | Decoder |
 | --- | --- | --- | --- | --- |
-| Claude Code | `registry.claude-acp` | `~/.claude/projects/<folder>/<session>.jsonl` | the session id | done |
-| Codex | `registry.codex-acp` | `~/.codex/sessions/<year>/<month>/<day>/rollout-<time>-<thread>.jsonl` | the thread id | done; binding is the hook's (a thread id is not chosen at launch) |
-| Antigravity | `registry.antigravity-acp` | `~/.gemini/antigravity/brain/<conversation>/.system_generated/logs/transcript.jsonl` | the conversation id | next |
-| Cursor Agent | `registry.cursor` | a line file per chat in the harness's own folder of the working directory | the chat id | next |
-| Gemini CLI | `registry.gemini` | `~/.gemini/tmp/<project>/chats/session-*.jsonl` | the session id | next |
-| OpenCode | `registry.opencode` | the server's API and its database, not a line file | the server's session id | reader done, binding next: a listing of the newest messages read through the harness's own program (`opencode api`), not a file |
+| Claude Code | `registry.claude-acp` | `~/.claude/projects/<folder>/<session>.jsonl` | the session id | done; binding: `--session-id` and a `SessionStart` hook given as `--settings` |
+| Codex | `registry.codex-acp` | `~/.codex/sessions/<year>/<month>/<day>/rollout-<time>-<thread>.jsonl` | the thread id | done; binding: a `SessionStart` hook given as `-c hooks.SessionStart=...` for the launch (Codex asks the person once to trust it) |
+| Antigravity | `registry.antigravity-acp` | `~/.gemini/antigravity-cli/brain/<conversation>/.system_generated/logs/transcript.jsonl` | the conversation id | next; binding: the log of the process (3) |
+| Cursor Agent | `registry.cursor` | a line file per chat in the harness's own folder of the working directory | the chat id | next; binding: a `sessionStart` hook of a plugin given as `--plugin-dir` for the launch |
+| Gemini CLI | `registry.gemini` | `~/.gemini/tmp/<project>/chats/session-*.jsonl` | the session id | next; binding: a `SessionStart` hook in a system-defaults file named by `GEMINI_CLI_SYSTEM_DEFAULTS_PATH` (the lowest-precedence scope; a machine with its own is left unbound) |
+| OpenCode | `registry.opencode` | the server's API and its database, not a line file | the server's session id | reader done; binding: Soyeht chooses the id (`--session ses_...`) |
 
 A harness read through its own program (OpenCode) has a caution for the binding that follows.
 `opencode api` talks to the person's background service and starts it when it is not running, so
@@ -135,9 +141,9 @@ follows `engine/soyeht-transcript/src/harness/mod.rs`: one file, one line in the
 
 **What a record does not say.** A question about a tool (Claude Code's "allow this?") has no line
 in the record until it is answered; Codex's exists only in its app server and hook. For these the
-hook of the harness, already installed for the pane (ADR 0165), is the source: the next slice adds
-`permission_request` items from it, with the answers of the harness's own dialog as `options`.
-Until then a call with no end is a `tool_call` that stays `in_progress`.
+hook of the harness, installed for the pane's launch (ADR 0165), is the source: section 7 says how
+the question becomes a `permission_request` item and how the phone answers it. A call with no end is
+a `tool_call` that stays `in_progress`, whether or not a question about it is shown.
 
 ## 4. How the record is read
 
@@ -163,10 +169,12 @@ client sends them with `pane.input`, as it does for the raw terminal.
 
 - **A message.** Bracketed paste around the text, then Enter: `ESC [ 2 0 0 ~`, the text,
   `ESC [ 2 0 1 ~`, then `CR`. The paste keeps a newline inside the text from sending it early.
-- **An answer to a question** (`permission_request`): the `optionId` of the option the person
-  chose is the text to type, a digit or a key name of the harness's own dialog, with the harness's
-  own terminator (Codex needs a `CR` after the digit; Claude Code takes the digit alone). The client
-  types `optionId` and nothing else it made up.
+- **An answer to a question** (`permission_request`): `pane.view.answer` (section 7). The
+  `optionId` of the option the person chose is the text typed into the pane: the hotkey the
+  harness's own dialog names or a digit of its list, with no terminator (the keys of both dialogs
+  that have answers take effect as they are typed, see ADR 0194). The client sends `optionId` and
+  nothing else it made up, and it does not send it with `pane.input`, which would not know whether
+  the question is still the one shown.
 - **Stop.** `ESC` (the harness's own interrupt).
 - The input is recorded and not repeated blindly like every typed input (ADR 0117). The sequences
   and the terminator per harness are added to `x-clientPolicy` with the first client that sends
@@ -218,7 +226,72 @@ become the new size. A `pane.resize` from the holder (a rotation) is the pane's 
 The computer shows a chip on the pane while `sizedBy` is present ("sized by <device> · take back").
 It never scales the grid: the pane changes size and the program draws for the screen that shows it.
 
-## 7. What is out of scope
+## 7. A question the harness waits on
+
+A harness that asks its person to allow a tool shows a dialog in its terminal and writes nothing
+of it to its record before the tool runs. Its hook says the dialog is there, the engine shows it as
+a `permission_request` item, and the phone answers it.
+
+- **Telling.** The hooks of the harness's dialog run the same command as its session hook,
+  `soyeht __session-hook <registry id>`: for the event that shows the dialog it calls
+  `pane.view.ask` with `event` `asked`, the harness's name of the tool and one line that says what
+  the tool is asked to do (a command, a path); for an event after which the dialog is over (the
+  tool ran, the turn ended, the person sent a prompt) it calls it with `settled`. The method is the
+  pane's own process's, as `pane.view.bind` is: the connection presents the pane's binding, and
+  every other connection is refused.
+- **The item.** An `asked` makes a `permission_request` item whose `tool` is `pending` and whose
+  `options` are the answers of **that harness's dialog for that tool**, which only the engine
+  knows (`engine/soyeht-transcript`, a harness's `dialog`): the hook says that a dialog is shown,
+  never what keys it takes. A tool whose dialog the engine has not seen (an edit, a fetch, a tool of
+  a server, a plan, a question put to the person) gets the item with **no options**: the person
+  opens the terminal. So does a file written (`Write`), whose hook says only the path and not what
+  is written, and so does **any question whose line was not shown whole**: the line is the one line
+  of at most `renderedViewSummaryChars` characters the view shows (the blanks collapsed), and it must
+  be **one plain line**: a line that holds a line break, a control character (an escape, a carriage
+  return), an invisible or direction-changing one (zero-width, a direction override) or a blank
+  other than a space or a tab reads as another thing than it runs (`echo ok #`, a line break and a
+  command after it read as a comment). A longer line, one that is not plain, one the hook cut
+  (`truncated`) and a missing one give an item with no options, and `truncated` set (for all but the
+  missing one), because the person would be allowing what they did not read. Keys of one dialog are never typed into another, because a digit that is "Yes"
+  in one is another option of the next. `options` has at most `renderedViewChoices` answers, each
+  `optionId` at most `renderedViewChoiceKeysBytes` bytes and each name at most
+  `renderedViewChoiceLabelChars` characters: an answer whose keys are too long is dropped whole,
+  never cut.
+- **One question at a time.** The engine holds one question per pane. It ends (the item becomes
+  `completed`, with no options) when the hook says `settled`, when **any** input reaches the pane
+  (`pane.input`, from the computer or a device; a focus report of the terminal is not input of the
+  person), when the process that asked ends, when the pane closes, or when another question is
+  asked. The question lives in memory, like the session the harness told, and is shown again if
+  the engine had let the view go.
+- **Answering.** `pane.view.answer {paneId, itemId, optionId, idempotencyKey}` types `optionId`
+  into the pane as `pane.input` does (the same receipt and ordering, ADR 0117), **only while
+  `itemId` is the question held and `optionId` is one of its options**. A question that is over, or
+  another one, is refused as `stale_reference`; a key the dialog does not offer is
+  `invalid_params`. Nothing is typed in either case. Only the person's own client and a paired
+  device may call it: an agent, a chief and a pane's own process are refused, so no program can
+  answer a question for the person. A retry after the answer went in is refused as `stale_reference`
+  too, whatever its key, the very key of the answer included (the client reads the view, which
+  already says it is answered): the key of the answer is kept per question, so it is not a key of
+  `pane.input` and is not found as one.
+- **What the engine does not know.** It does not see the screen, so it cannot tell that a dialog
+  was dismissed in a way that sends no input and no hook. The checks above are all it has, and
+  they fail toward typing nothing. A process of the pane that is not the harness holds the same
+  binding and **can replace the question held with its own summary** (the phone then shows a line
+  that is not the one on the screen); the answers it could cause are the listed keys of the
+  harness's dialog, typed into the pane it already runs in. Such a process can also bind as another
+  harness (`pane.view.bind`) and ask with that harness's keys: the same trust limit, the same keys
+  of a dialog typed into the same pane. A command a harness runs reaches the
+  engine's socket unless the harness sandboxes it (checked: Claude Code's sandbox, when the person
+  turns it on, and Codex's default one refuse the connection; ADR 0194). The hook must be the
+  harness the pane runs: `pane.view.ask` with another harness's id is refused.
+- **Which harnesses.** Claude Code and Codex, the ones with a view and a dialog hook. The others
+  (ADR 0194, "How each harness tells its question") show no question until their decoder lands.
+  **Their questions are shown with no answers** until the dialog is bound to the screen: both
+  tell a question ahead of its dialog (Codex for two calls of one reply, Claude Code for the
+  requests of two subagents), so the question held can be another one than the dialog shown, and
+  its key would approve that one.
+
+## 8. What is out of scope
 
 - A view for a program that is not a known harness (a shell, a log): there is no record to read.
   The screen text of a pane, wrapped to the phone's width, is a different feature.
@@ -229,7 +302,7 @@ It never scales the grid: the pane changes size and the program draws for the sc
 - The phone's screen: its design, fonts and colours are the clients' and use the palette.
 - Agent panes (ACP), which are already conversations and have `pane.transcript`.
 
-## 8. What a test shows
+## 9. What a test shows
 
 - `soyeht-transcript`: every listed harness has fixtures (synthetic records and the items they
   must give), the lookup by session name finds the right file and no other, a link out of the
@@ -240,8 +313,15 @@ It never scales the grid: the pane changes size and the program draws for the sc
 - The engine: a pane with no id of Soyeht's is `unbound` whatever files exist, the record is found
   and followed, a client that stops reading stops the following, the clients are told when the view
   changes, and the same through a running engine (`tests/runtime/rendered_view.rs`).
+- The question: the hook's events become the item (Claude Code and Codex, from payloads the
+  programs sent), a harness that lists no tool and an unknown tool get no answers, with a test hook
+  standing in for the list an answer
+  types its keys once and only while the question is held, any input or a settling hook ends it,
+  the keys of an answer are bounded and never cut, and the real `soyeht` command from a harness's
+  own hook line does it through a running engine (`tests/runtime/rendered_view_questions.rs`,
+  `terminal_launch.rs`).
 
-## 9. What a client keeps
+## 10. What a client keeps
 
 The shared Swift client (`SoyehtClient`) keeps the view in `RenderedViewReplica`
 (`EngineClient.renderedViews`), by the rules above; the views draw `renderedViews.view(of:)` and

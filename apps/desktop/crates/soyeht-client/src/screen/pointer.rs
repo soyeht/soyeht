@@ -6,6 +6,7 @@ use super::{
     links::{self, Link},
     selection::{Point, Selection, Span, Unit},
 };
+use crate::file_links::Dialect;
 
 /// What decides whether output left the selected text alone.
 pub(super) struct Guard {
@@ -86,15 +87,16 @@ impl TerminalScreen {
         span.columns_in(self.line_at(row), columns)
     }
 
-    /// The web address shown at a cell of the view.
-    pub fn link_at(&mut self, row: u16, column: u16) -> Option<Link> {
+    /// The web address or file reference shown at a cell of the view; a reference is read as
+    /// `dialect` writes paths, and none is one without it.
+    pub fn link_at(&mut self, row: u16, column: u16, dialect: Option<Dialect>) -> Option<Link> {
         let at = Point {
             line: self.line_at(row),
             column,
         };
         self.contained(None, |screen| {
             let mut lines = Lines::new(&mut screen.parser);
-            links::link_at(&mut lines, at)
+            links::link_at(&mut lines, at, dialect)
         })
     }
 
@@ -317,7 +319,7 @@ mod tests {
         screen.begin_selection(0, 0, 3);
         let before = screen.contents();
         screen.selected_text();
-        screen.link_at(0, 0);
+        screen.link_at(0, 0, Some(Dialect::HOST));
         assert_eq!(screen.contents(), before);
     }
 

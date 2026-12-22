@@ -117,8 +117,12 @@ pub fn spawn(client: &mut Client, config: Spawn) -> Instance {
 }
 
 pub fn input(client: &mut Client, id: &str, text: &str) {
+    input_bytes(client, id, text.as_bytes());
+}
+
+pub fn input_bytes(client: &mut Client, id: &str, bytes: &[u8]) {
     assert!(
-        matches!(client.request(Request::Input { instance_id: id.into(), bytes: STANDARD.encode(text), operation_key:Uuid::new_v4().to_string(), fingerprint:"test".into() }).unwrap(), Response::Accepted { bytes } if bytes == text.len())
+        matches!(client.request(Request::Input { instance_id: id.into(), bytes: STANDARD.encode(bytes), operation_key:Uuid::new_v4().to_string(), fingerprint:"test".into() }).unwrap(), Response::Accepted { bytes: count } if count == bytes.len())
     );
 }
 
