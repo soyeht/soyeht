@@ -1,3 +1,4 @@
+import AppKit
 import SoyehtClient
 import SoyehtProtocol
 import SwiftUI
@@ -26,6 +27,7 @@ struct PaneCard: View {
   @State private var showingAutomation = false
   @State private var actionsMenu: [FloatingMenuChoice]?
   @State private var capture = PaneExperimentCapture()
+  @Environment(PaneMenuAvailability.self) private var menu
 
   var body: some View {
     Group {
@@ -78,7 +80,14 @@ struct PaneCard: View {
         PresentedPane(paneId: pane.paneId, isVisible: isVisible)
       ])
     }
-    .simultaneousGesture(TapGesture().onEnded { client.select(pane.paneId) })
+    .background(
+      PaneClickReader(shown: isVisible) {
+        [menu, client, paneId = pane.paneId] point, bounds, visible, shown in
+        if menu.clickSelectsPane(at: point, bounds: bounds, visible: visible, paneShown: shown) {
+          client.select(paneId)
+        }
+      }
+    )
     .modifier(
       PaneDropTargetModifier(
         interaction: interaction, workspaceId: pane.workspaceId, paneId: pane.paneId,
@@ -117,5 +126,52 @@ struct PaneCard: View {
     return PaneHeaderDragConfiguration(
       interaction: interaction, workspaceId: pane.workspaceId, paneId: pane.paneId,
       title: pane.name, tint: tint)
+  }
+}
+
+/// Tells the card where each click of the window fell. A local monitor and not a gesture, because
+/// a text view, a terminal and a web view keep their clicks. It watches no key event.
+private struct PaneClickReader: NSViewRepresentable {
+  let shown: Bool
+  let clicked: ReaderView.Click
+
+  func makeNSView(context: Context) -> ReaderView { ReaderView() }
+
+  func updateNSView(_ view: ReaderView, context: Context) {
+    view.shown = shown
+    view.clicked = clicked
+  }
+
+  static func dismantleNSView(_ view: ReaderView, coordinator: Void) { view.stop() }
+
+  final class ReaderView: NSView {
+    typealias Click = (_ point: CGPoint, _ bounds: CGRect, _ visible: CGRect, _ shown: Bool) -> Void
+    var shown = false
+    var clicked: Click?
+    private var monitor: Any?
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      if window == nil { stop() } else { start() }
+    }
+
+    private func start() {
+      guard monitor == nil else { return }
+      monitor = NSEvent.addLocalMonitorForEvents(
+        matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+      ) { [weak self] event in
+        if let self, event.window === window {
+          clicked?(convert(event.locationInWindow, from: nil), bounds, visibleRect, shown)
+        }
+        return event
+      }
+    }
+
+    func stop() {
+      if let monitor { NSEvent.removeMonitor(monitor) }
+      monitor = nil
+    }
   }
 }

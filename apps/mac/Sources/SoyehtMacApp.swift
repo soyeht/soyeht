@@ -116,7 +116,7 @@ struct SoyehtMacApp: App {
         workspaceViewCommand("Presentations", destination: .presentations, key: "8")
         workspaceViewCommand("Screenplays", destination: .screenplays, key: "9")
       }
-      PaneCommands(enabled: paneMenu.isEnabled)
+      PaneCommands(menu: paneMenu)
       CommandGroup(replacing: .appSettings) {
         Button("Preferences…") {
           NotificationCenter.default.post(name: .showSoyehtPreferences, object: nil)

@@ -124,8 +124,8 @@ Each layer depends only on the layers listed above it.
    (`apps/ios/Sources/Watch`, the `SoyehtWatch` target of the iPhone project) is the same kind of
    thin view over `SoyehtWatchRelay`, `SoyehtAvatar` and `SoyehtTheme`: its conversation is
    `WatchCompanion`, and it links nothing of `SoyehtClient`. The Mac
-   creates and injects every observable environment object once, in `SoyehtMacApp.swift`
-   (`check_mac_environment.py`).
+   creates and injects every observable environment object once, in `SoyehtMacApp.swift`, and its
+   menus read such an object, never a SwiftUI focused value (`check_mac_environment.py`).
 7. `apps/desktop`: the Rust client for Linux and Windows (GPUI, ADR 0084). It is
    its own cargo workspace and depends on `engine/soyeht-protocol` and, for the local endpoint
    (the Unix socket, and on Windows the loopback endpoint file), `engine/soyeht-platform`, and,

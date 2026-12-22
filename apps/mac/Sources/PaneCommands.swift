@@ -12,12 +12,11 @@ extension Notification.Name {
 
 /// The Pane menu: split the focused pane, move the focus between panes, open and close one. The
 /// keys are the contract's `paneShortcuts` with Command and Shift (ADR 0183), the scheme the older
-/// Soyeht app used. The window carries the commands out (`WorkspaceWindow`), which knows the
-/// focused pane and the room.
+/// Soyeht app used. The window carries the commands out (`PaneKeysHost`), where the focused pane
+/// and the room are known.
 struct PaneCommands: Commands {
-  /// `PaneMenuAvailability`. While it is false (the editor place, the texts), the keys are
-  /// disabled and reach the text under the cursor.
-  let enabled: Bool
+  /// Read where it is drawn or used, not where the scene is built, so that a change is seen.
+  let menu: PaneMenuAvailability
 
   var body: some Commands {
     CommandMenu("Pane") {
@@ -45,7 +44,7 @@ struct PaneCommands: Commands {
       Button("Undo") { NSApp.sendAction(Selector(("undo:")), to: nil, from: nil) }
         .keyboardShortcut("z", modifiers: .command)
       Button("Redo") {
-        if !NSApp.redoWhereThereIsSomething(), enabled {
+        if !NSApp.redoWhereThereIsSomething(), menu.isEnabled {
           NotificationCenter.default.post(name: .zoomSoyehtPane, object: nil)
         }
       }
@@ -56,18 +55,33 @@ struct PaneCommands: Commands {
   private func item(
     _ title: String, _ shortcut: PaneShortcut, post name: Notification.Name, object: Any? = nil
   ) -> some View {
-    Button(title) {
-      // The composer keeps the arrows for its selection while it holds text.
-      if shortcut.focusDirection != nil, NSApp.textKeepsPaneArrow() { return }
-      NotificationCenter.default.post(name: name, object: object)
-    }
-    .keyboardShortcut(shortcut.keyEquivalent, modifiers: PaneShortcut.modifiers)
-    .disabled(!enabled)
+    PaneCommandItem(menu: menu, title: title, shortcut: shortcut, name: name, object: object)
   }
 
   private func move(_ title: String, _ shortcut: PaneShortcut) -> some View {
     item(
       title, shortcut, post: .moveSoyehtPaneFocus,
       object: shortcut.focusDirection.map(PaneFocusMove.toward))
+  }
+}
+
+/// One item of the Pane menu: a view of its own, so that what it reads of the window is tracked.
+/// While the pane commands do not act (the editor place, the texts, a sheet), it is disabled and
+/// its keys reach the text under the cursor.
+private struct PaneCommandItem: View {
+  let menu: PaneMenuAvailability
+  let title: String
+  let shortcut: PaneShortcut
+  let name: Notification.Name
+  let object: Any?
+
+  var body: some View {
+    Button(title) {
+      // The composer keeps the arrows for its selection while it holds text.
+      if shortcut.focusDirection != nil, NSApp.textKeepsPaneArrow() { return }
+      NotificationCenter.default.post(name: name, object: object)
+    }
+    .keyboardShortcut(shortcut.keyEquivalent, modifiers: PaneShortcut.modifiers)
+    .disabled(!menu.isEnabled)
   }
 }

@@ -207,22 +207,8 @@ struct WorkspaceWindow: View {
     .modifier(
       PaneKeysHost(
         zoom: $zoom, client: client, workspaceId: selectedTaskWorkspaceId, viewport: contentSize,
-        agentsPlace: navigation.destination == .agents, sheetShown: sheetShown)
+        facts: paneFacts, onNew: presentNewPane, onSplit: presentSplit, onClose: askToClosePane)
     )
-    .onReceive(NotificationCenter.default.publisher(for: .splitSoyehtPane)) { note in
-      guard navigation.destination == .agents, let axis = note.object as? PaneSplitAxis,
-        let paneId = client.selectedPaneId
-      else { return }
-      presentSplit(paneId, axis)
-    }
-    .onReceive(NotificationCenter.default.publisher(for: .newSoyehtPane)) { _ in
-      guard navigation.destination == .agents else { return }
-      presentNewPane()
-    }
-    .onReceive(NotificationCenter.default.publisher(for: .closeSoyehtPane)) { _ in
-      guard navigation.destination == .agents, let paneId = client.selectedPaneId else { return }
-      askToClosePane(paneId)
-    }
   }
 
   private var appRail: some View {
@@ -355,10 +341,20 @@ struct WorkspaceWindow: View {
     client.beginPairing()
     showPairing = true
   }
-  /// A sheet, an alert, a question or the slide show is over the window: the pane keys wait.
-  private var sheetShown: Bool {
-    showPairing || showPreferences || paneToClose != nil || workspaceToClose != nil
-      || deviceToRevoke != nil || slideShow.isPresenting
+  /// What `PaneMenuAvailability` is told about this window.
+  private var paneFacts: PaneWindowFacts {
+    var facts = PaneWindowFacts(destination: navigation.destination)
+    facts.pairing = showPairing
+    facts.preferences = showPreferences
+    facts.closingPane = paneToClose != nil
+    facts.closingWorkspace = workspaceToClose != nil
+    facts.revokingDevice = deviceToRevoke != nil
+    facts.slideShow = slideShow.isPresenting
+    facts.editorPalette = editorPaletteMode != nil
+    // As `PaneGrid` draws it: a chooser left for another workspace is not on screen.
+    facts.newPaneChooser =
+      newPaneDraft != nil && newPaneDraft?.workspaceId == selectedTaskWorkspaceId
+    return facts
   }
 
   private func presentNewPane() {
