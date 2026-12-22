@@ -96,7 +96,11 @@ Which route a machine takes:
   engine, which lets the local human open a pairing window and approve with the person's code. The
   code of ADR 0164 is meant to be typed at the machine, so in this version the client shows no pairing
   sheet for a machine it reached by `ssh`; whether a window on another computer may stand for the
-  machine's own is a later decision (section 9).
+  machine's own is a later decision (section 9). The same goes for the devices the machine has: the
+  Windows and Linux app lists them, with when and from which node each was added, and offers over `ssh`
+  neither to revoke one nor to dismiss the notice of the devices added, which it leaves to the
+  machine's own window. Who pairs and who is revoked is decided at the machine, whether its engine
+  would refuse the request (a Mac) or accept it (Linux).
 
 ### The identity of a remote engine
 

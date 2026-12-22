@@ -98,6 +98,13 @@ impl PairingUi {
     }
 }
 
+/// Whether this window decides who pairs with the machine in view, who is revoked there and when the
+/// notice of the devices added goes. A machine reached by `ssh` decides that itself (contract 22,
+/// section 3): the view offers none of it, and the actions below do nothing, whatever asked for them.
+pub(crate) fn decides_here(this: &Workbench) -> bool {
+    !this.machines.in_view_by_ssh()
+}
+
 /// Carries out what the person did: `change` alters the replica and the widgets, and what it
 /// returns is what the replica now asks of the engine.
 fn act(
@@ -117,12 +124,16 @@ pub(crate) fn closes_sheet(key: &str) -> bool {
 
 /// The person chose "Pair a phone", or asked for a new window.
 pub(crate) fn open(this: &mut Workbench, cx: &mut Context<Workbench>) {
-    act(this, cx, |_, state, _| state.open_pairing());
+    if decides_here(this) {
+        act(this, cx, |_, state, _| state.open_pairing());
+    }
 }
 
 /// The person confirmed the tailnet change a pairing was refused for.
 pub(crate) fn confirm_tailnet(this: &mut Workbench, cx: &mut Context<Workbench>) {
-    act(this, cx, |_, state, _| state.confirm_tailnet());
+    if decides_here(this) {
+        act(this, cx, |_, state, _| state.confirm_tailnet());
+    }
 }
 
 /// The person closed the sheet. A request still waiting stays in the list of devices.
@@ -140,9 +151,11 @@ pub(crate) fn decide(
     approve: bool,
     cx: &mut Context<Workbench>,
 ) {
-    act(this, cx, |ui, state, cx| {
-        ui.decide(state, request_id, approve, cx)
-    });
+    if decides_here(this) {
+        act(this, cx, |ui, state, cx| {
+            ui.decide(state, request_id, approve, cx)
+        });
+    }
 }
 
 /// The person dismisses a request that is over.
@@ -154,7 +167,9 @@ pub(crate) fn dismiss(this: &mut Workbench, request_id: &str, cx: &mut Context<W
 }
 
 pub(crate) fn ask_to_revoke(this: &mut Workbench, device_id: &str, cx: &mut Context<Workbench>) {
-    act(this, cx, |_, state, _| state.ask_to_revoke(device_id));
+    if decides_here(this) {
+        act(this, cx, |_, state, _| state.ask_to_revoke(device_id));
+    }
 }
 
 pub(crate) fn cancel_revoke(this: &mut Workbench, cx: &mut Context<Workbench>) {
@@ -166,12 +181,16 @@ pub(crate) fn cancel_revoke(this: &mut Workbench, cx: &mut Context<Workbench>) {
 
 /// The person confirmed revoking the device, and whether the panes it made are closed with it.
 pub(crate) fn confirm_revoke(this: &mut Workbench, close_panes: bool, cx: &mut Context<Workbench>) {
-    act(this, cx, |_, state, _| state.confirm_revoke(close_panes));
+    if decides_here(this) {
+        act(this, cx, |_, state, _| state.confirm_revoke(close_panes));
+    }
 }
 
 /// The person dismissed the notice of devices added.
 pub(crate) fn dismiss_notice(this: &mut Workbench, cx: &mut Context<Workbench>) {
-    act(this, cx, |_, state, _| state.dismiss_notice());
+    if decides_here(this) {
+        act(this, cx, |_, state, _| state.dismiss_notice());
+    }
 }
 
 pub(crate) fn copy_link(this: &mut Workbench, link: String, cx: &mut Context<Workbench>) {
@@ -211,7 +230,47 @@ pub(crate) fn settle(this: &mut Workbench, cx: &mut Context<Workbench>) {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        Context, Workbench, ask_to_revoke, closes_sheet, confirm_revoke, confirm_tailnet, decide,
+        dismiss_notice, open,
+    };
+    use crate::workbench::machines::testing;
+    use gpui::TestAppContext;
+    use soyeht_client::pairing::{Event, Phase, Refusal};
+
+    #[gpui::test]
+    fn nothing_is_paired_or_revoked_from_here_on_a_machine_reached_by_ssh(cx: &mut TestAppContext) {
+        for (by_ssh, happens) in [(true, false), (false, true)] {
+            testing::window(cx, by_ssh).update(cx, |this, cx| {
+                testing::tell_of_devices(this, cx);
+                // What is asked of the engine is asked with a change of the replica, so a replica
+                // that did not change asked for nothing.
+                let asks = |this: &mut Workbench, cx: &mut Context<Workbench>| {
+                    confirm_tailnet(this, cx);
+                    let confirmed = this.state.pairing.phase() != &Phase::Closed;
+                    this.state.pairing.close();
+                    open(this, cx);
+                    let opened = this.state.pairing.phase() != &Phase::Closed;
+                    decide(this, "r", false, cx);
+                    let decided = this.state.pairing.requests()[0].deciding;
+                    ask_to_revoke(this, "d", cx);
+                    let asked = this.state.pairing.revoking().is_some();
+                    let _command = this.state.pairing.ask_to_revoke("d");
+                    confirm_revoke(this, false, cx);
+                    let revoked = this.state.pairing.revoking().is_none();
+                    let refusal = Refusal {
+                        kind: None,
+                        message: "gone".to_owned(),
+                    };
+                    this.state.pairing.apply(Event::NoticeFailed { refusal });
+                    dismiss_notice(this, cx);
+                    let dismissed = this.state.pairing.notice_failure().is_none();
+                    [confirmed, opened, decided, asked, revoked, dismissed]
+                };
+                assert_eq!(asks(this, cx), [happens; 6]);
+            });
+        }
+    }
 
     #[test]
     fn only_escape_is_taken_from_the_field_the_code_is_typed_in() {

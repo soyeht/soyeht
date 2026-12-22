@@ -497,6 +497,7 @@ pub(crate) mod testing {
     use super::*;
     use serde_json::{Value, json};
     use soyeht_client::Snapshot;
+    use soyeht_protocol::{EngineCapability, EventName};
     use std::path::PathBuf;
 
     /// This computer alone, with nothing to reach.
@@ -541,6 +542,31 @@ pub(crate) mod testing {
     pub(crate) fn tell(window: &mut Workbench, events: Vec<Event>, cx: &mut Context<Workbench>) {
         let machine = window.machines.current.clone();
         apply_from(window, &machine, events, cx);
+    }
+
+    /// The engine of the machine in view asks for the person's code, and tells the window of the
+    /// device `d` it paired, which is news, of the request `r` that waits, and that its tailnet
+    /// changed.
+    pub(crate) fn tell_of_devices(window: &mut Workbench, cx: &mut Context<Workbench>) {
+        let told = |name, params| Event::Notification { name, params };
+        let code = Snapshot {
+            capabilities: vec![json!(EngineCapability::PairingCode)],
+            ..snapshot("terminal")
+        };
+        let paired = json!({ "eventId": "1", "at": "now", "device": {
+            "deviceId": "d", "name": "Tablet", "fingerprint": "f", "revoked": false,
+            "addedAt": "2026-12-22T10:00:00Z", "node": "tablet.example" } });
+        let requested = json!({ "eventId": "2", "at": "now", "requestId": "r",
+            "deviceName": "Phone", "fingerprint": "e" });
+        let changed = json!({ "tailnetChanged": true, "tailnetName": "other.example",
+            "tailnetPin": "pin" });
+        let events = vec![
+            Event::Connected(code),
+            told(EventName::DevicePaired, paired),
+            told(EventName::DevicePairRequested, requested),
+            told(EventName::DevicePairTailnetChanged, changed),
+        ];
+        tell(window, events, cx);
     }
 
     /// The event of an engine that says its machine runs `system`.
