@@ -39,7 +39,8 @@ const CLONE_DEADLINE: Duration = Duration::from_secs(1800);
 const OUTPUT_BYTES: usize = 16 << 20;
 /// The protocols a clone may speak. A program-backed one (`ext::`) is not among them.
 const PROTOCOLS: &str = "https:ssh:git";
-/// What the folder of a clone's own is named before the id of its move.
+/// What the folder of a clone's own is named before the id of its move. No project's folder has
+/// it: `project_folder` makes names of letters, digits and hyphens only.
 const STAGING_PREFIX: &str = ".soyeht-clone-";
 /// How often the folders of clones are looked over, in seconds, after the look at the start.
 const SWEEP_EVERY: i64 = 600;
