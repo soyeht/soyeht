@@ -263,7 +263,7 @@ func aClientThatIsGoneWhileAFetchWaitsToRetryEndsItAndTrapsNothing(stopped: Bool
     client?.stop()
   }
   client = nil
-  for _ in 0..<400 where !library.isIdle { try await Task.sleep(for: .milliseconds(5)) }
+  await settle { library.isIdle }
   #expect(library.isIdle)
   #expect(weakClient == nil)
   #expect(await library.keptHash(for: "a1") == nil)
