@@ -144,8 +144,15 @@ impl Shared {
 
 impl Helper {
     /// Connects to the helper at `socket` and says `hold`, then keeps saying it. The answer to
-    /// the first line is in [`Helper::lid`] when this returns.
-    pub(super) fn start(socket: PathBuf, floor_percent: u8, missing: Lid) -> Self {
+    /// the first line is in [`Helper::lid`] when this returns. `last` is what an earlier connection
+    /// said of the lid: after one that waited for the approval, a helper that is still not there
+    /// waits for it at the first miss.
+    pub(super) fn start(socket: PathBuf, floor_percent: u8, missing: Lid, last: Lid) -> Self {
+        let misses = if last == Lid::NeedsApproval {
+            MISSES_BEFORE_APPROVAL - 1
+        } else {
+            0
+        };
         let shared = Arc::new(Shared {
             socket,
             missing,
@@ -154,7 +161,7 @@ impl Helper {
             link: Mutex::new(Link {
                 stream: None,
                 lid: Lid::Uncovered,
-                misses: 0,
+                misses,
             }),
             wake: Condvar::new(),
         });
@@ -263,7 +270,7 @@ mod tests {
     fn a_helper_that_holds_covers_the_lid_and_hears_the_floor_and_the_end() {
         let directory = directory("held");
         let (socket, lines, server) = serve(&directory, vec![Reply::Held]);
-        let helper = Helper::start(socket, 30, Lid::NeedsApproval);
+        let helper = Helper::start(socket, 30, Lid::NeedsApproval, Lid::Uncovered);
         assert_eq!(helper.lid(), Lid::Covered);
         assert_eq!(lines.recv().unwrap(), "hold 30");
         drop(helper);
@@ -279,7 +286,7 @@ mod tests {
             &directory,
             vec![Reply::Lifted(super::super::helper::Lifted::Battery)],
         );
-        let helper = Helper::start(socket, 20, Lid::NeedsApproval);
+        let helper = Helper::start(socket, 20, Lid::NeedsApproval, Lid::Uncovered);
         assert_eq!(helper.lid(), Lid::Uncovered);
         drop(helper);
         server.join().unwrap();
@@ -290,7 +297,7 @@ mod tests {
     fn a_helper_that_stays_away_needs_approval_on_a_laptop_and_is_just_missing_elsewhere() {
         let directory = directory("missing");
         let socket = directory.join("power.sock");
-        let laptop = Helper::start(socket.clone(), 20, Lid::NeedsApproval);
+        let laptop = Helper::start(socket.clone(), 20, Lid::NeedsApproval, Lid::Uncovered);
         assert_eq!(
             laptop.lid(),
             Lid::Uncovered,
@@ -298,9 +305,24 @@ mod tests {
         );
         laptop.shared.beat();
         assert_eq!(laptop.lid(), Lid::NeedsApproval);
-        let desktop = Helper::start(socket, 20, Lid::Uncovered);
+        let desktop = Helper::start(socket, 20, Lid::Uncovered, Lid::Uncovered);
         desktop.shared.beat();
         assert_eq!(desktop.lid(), Lid::Uncovered);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn after_a_wait_for_approval_the_first_miss_already_waits_and_a_helper_that_is_there_holds() {
+        let directory = directory("waited");
+        let socket = directory.join("power.sock");
+        let waiting = Helper::start(socket.clone(), 20, Lid::NeedsApproval, Lid::NeedsApproval);
+        assert_eq!(waiting.lid(), Lid::NeedsApproval);
+        drop(waiting);
+        let (socket, _lines, server) = serve(&directory, vec![Reply::Held]);
+        let approved = Helper::start(socket, 20, Lid::NeedsApproval, Lid::NeedsApproval);
+        assert_eq!(approved.lid(), Lid::Covered);
+        drop(approved);
+        server.join().unwrap();
         std::fs::remove_dir_all(directory).unwrap();
     }
 
@@ -308,7 +330,7 @@ mod tests {
     fn a_helper_that_comes_back_between_beats_is_never_reported_missing() {
         let directory = directory("restart");
         let socket = directory.join("power.sock");
-        let helper = Helper::start(socket.clone(), 20, Lid::NeedsApproval);
+        let helper = Helper::start(socket.clone(), 20, Lid::NeedsApproval, Lid::Uncovered);
         assert_eq!(helper.lid(), Lid::Uncovered, "the first miss");
         let (_, _lines, server) = serve(&directory, vec![Reply::Held]);
         helper.shared.beat();
@@ -327,7 +349,7 @@ mod tests {
         let server = std::thread::spawn(move || {
             drop(listener.accept().unwrap());
         });
-        let helper = Helper::start(socket, 20, Lid::NeedsApproval);
+        let helper = Helper::start(socket, 20, Lid::NeedsApproval, Lid::Uncovered);
         assert_eq!(helper.lid(), Lid::Uncovered);
         server.join().unwrap();
         std::fs::remove_dir_all(directory).unwrap();
@@ -336,7 +358,12 @@ mod tests {
     #[test]
     fn a_floor_is_never_over_one_hundred() {
         let directory = directory("floor");
-        let helper = Helper::start(directory.join("none.sock"), 250, Lid::Uncovered);
+        let helper = Helper::start(
+            directory.join("none.sock"),
+            250,
+            Lid::Uncovered,
+            Lid::Uncovered,
+        );
         assert_eq!(helper.shared.floor.load(Ordering::Relaxed), 100);
         helper.set_floor(200);
         assert_eq!(helper.shared.floor.load(Ordering::Relaxed), 100);

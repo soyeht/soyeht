@@ -2801,6 +2801,16 @@
     }
   },
   {
+    "name": "PowerStatus:needs_approval with no agent working",
+    "type": "PowerStatus",
+    "value": {
+      "keepAwake": true,
+      "state": "needs_approval",
+      "releaseAt": "2026-01-01T00:02:00.000Z",
+      "lidCovered": false
+    }
+  },
+  {
     "name": "PowerStatus:needs_approval",
     "type": "PowerStatus",
     "value": {

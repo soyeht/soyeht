@@ -105,8 +105,10 @@ hold when another person takes the console with Fast User Switching, until the e
 stops its heartbeat (the helper lets go after 20 seconds of silence); the new person at the console
 cannot connect unless it is that person's own engine, and while the first connection holds the
 helper tells it `busy`. A helper that is not found on one beat is not reported at once: the state is
-`needs_approval` only when it is missing on two beats in a row (the engine looks every minute, and the
-heartbeat is 5 seconds), so a helper that is restarting is not mistaken for one that was never approved.
+`needs_approval` only when it is missing on two beats in a row (the engine looks every minute, and
+the heartbeat is 5 seconds), so a helper that is restarting is not mistaken for one that was never
+approved. A hold that follows one that waited for the approval says `needs_approval` at its first
+miss.
 
 Closed-lid running on a battery drains it, and a laptop in a bag can heat up: `keepAwakeBatteryNote`
 says so, and the helper and the floor are what limit it. The engine never changes a system setting it
@@ -197,15 +199,16 @@ computer does not go to sleep between two turns. There is no timer of its own: t
 when a pane changes, and the end of the grace and of a hold are deadlines of its tick.
 
 **What the clients are told.** While an agent is at work the state is `held`; with
-`power.keepAwakeOnlyWhileAgentsWork` on, a client says `keepAwakeAgentWorking`. When none is and
-the lock is still kept (the grace, or a question), the state is `held` with `releaseAt`, the time
-it is let go if nothing starts (`needs_approval` carries it too), and a client says `keepAwakeAgentIdle` and reads it as quiet, not
-as a warning. When it is let go, the state is `paused` with `pausedReason` `no_agent_working`, and
-a client says the same. The grace of a terminal harness reads as work, because nothing tells its
-end from a pause in its drawing, and so does the grace after a part of a move is carried, so that a
-move is told once however many parts it has. The battery rule of section 3 applies first: at the floor the
-reason is the battery's, whether an agent works or not. At the floor, and on a system that cannot
-be held, the engine also stops reading which programs the terminals run for this mode.
+`power.keepAwakeOnlyWhileAgentsWork` on, a client says `keepAwakeAgentWorking`. When none is and the
+lock is still kept (the grace, or a question), the state is `held` with `releaseAt`, the time it is
+let go if nothing starts (`needs_approval` carries it too), and a client says `keepAwakeAgentIdle`
+and reads it as quiet, not as a warning. When it is let go, the state is `paused` with
+`pausedReason` `no_agent_working`, and a client says the same. The grace of a terminal harness reads
+as work, because nothing tells its end from a pause in its drawing, and so does the grace after a
+part of a move is carried, so that a move is told once however many parts it has. The battery rule
+of section 3 applies first: at the floor the reason is the battery's, whether an agent works or not.
+At the floor, and on a system that cannot be held, the engine also stops reading which programs the
+terminals run for this mode.
 
 **What this does not see:**
 
