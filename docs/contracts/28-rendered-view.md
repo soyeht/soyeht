@@ -198,9 +198,8 @@ person's own client and a paired device may call it. An engine that has it offer
 the terminal.
 
 **Not on Windows.** There `pane.view.say` answers `terminal_only` to every message of a live
-pane. A pseudo
-console has no foreground group to say who reads it and `cmd.exe` knows no paste markers, so
-ADR 0165 (rule 4) asks for a check of the screen before anything is typed, and the engine has
+pane. A pseudo console has no foreground group to say who reads it and `cmd.exe` knows no paste
+markers, so ADR 0165 (rule 4) asks for a check of the screen before anything is typed, and the engine has
 none. `reportsQuestions` of the page is false there, so a client offers no message.
 
 **The premise.** The prompt takes a bracketed paste: the pasted text presses no key, and the Enter
