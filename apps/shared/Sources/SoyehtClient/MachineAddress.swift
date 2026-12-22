@@ -1,58 +1,92 @@
 import Foundation
 import Network
+import SoyehtProtocol
 
-/// Which web addresses name the machine an engine runs on (contract 22, section 7, rule 5): the
-/// rows of `contracts/vectors/own-address.json`. The host is read the way a browser reads it (the
+/// Whether a link in a remote machine's text opens on this computer (contract 22, section 7, rule
+/// 5): the rows of `contracts/vectors/own-address.json`, which the desktop client passes too. It
+/// opens only when it is known to lead somewhere else: a web address whose host is read and is not
+/// the machine's own, or a `mailto:` address. The host is read the way a browser reads it (the
 /// WHATWG URL rules), so a link cannot look like another host than the one a browser would open:
 /// the host is what is after the last `@` and before the first `/`, `\`, `?` or `#`, percent-decoded,
-/// folded to its compatibility form and lower case, without one trailing dot; an IPv4 address may
-/// be short, decimal, hexadecimal or octal.
+/// folded to its compatibility form and lower case, without trailing dots; an IPv4 address may be
+/// short, decimal, hexadecimal or octal.
 enum MachineAddress {
-  private static let special = ["http", "https", "ws", "wss", "ftp"]
+  /// Why a link is not opened.
+  enum Refusal: Equatable {
+    /// It names the machine itself, which is not this computer.
+    case own
+    /// It is no web or mail address the rules can check.
+    case notOpened
 
-  static func isOwn(_ text: String) -> Bool {
-    guard let host = host(of: text) else { return false }
-    if host.hasPrefix("[") {
-      return host.hasSuffix("]") && isOwnV6(String(host.dropFirst().dropLast()))
+    var text: String {
+      switch self {
+      case .own: ClientPolicy.machineLocalAddress
+      case .notOpened: ClientPolicy.machineLinkNotOpened
+      }
     }
-    if host == "localhost" || host.hasSuffix(".localhost") { return true }
-    return ipv4(host).map(isOwnV4) ?? false
   }
 
-  /// The host of an address with an authority, ready to be compared; nil when it has none.
-  private static func host(of text: String) -> String? {
+  /// `nil` when the address opens on this computer.
+  static func refusal(of text: String) -> Refusal? {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard let colon = trimmed.firstIndex(of: ":") else { return nil }
-    let scheme = trimmed[..<colon].lowercased()
-    guard let first = scheme.first, first.isLetter,
-      scheme.allSatisfy({ $0.isLetter || $0.isNumber || "+-.".contains($0) })
-    else { return nil }
-    var rest = trimmed[trimmed.index(after: colon)...]
-    let slashes = special.contains(scheme) ? "/\\" : "/"
-    if special.contains(scheme) {
-      rest = rest.drop { slashes.contains($0) }
-    } else {
-      guard rest.hasPrefix("//") else { return nil }
-      rest = rest.dropFirst(2)
+    guard let colon = trimmed.firstIndex(of: ":") else { return .notOpened }
+    switch trimmed[..<colon].lowercased() {
+    case "mailto": return nil
+    case "http", "https", "ws", "wss":
+      guard let own = namesTheMachine(trimmed[trimmed.index(after: colon)...]) else {
+        return .notOpened
+      }
+      return own ? .own : nil
+    default: return .notOpened
     }
-    let authority = rest.prefix { !"/\\?#".contains($0) }
-    var host = authority.split(separator: "@", omittingEmptySubsequences: false).last ?? ""
-    if !host.hasPrefix("[") {
-      host = host.prefix { $0 != ":" }
-    } else if let end = host.firstIndex(of: "]") {
-      host = host[...end]
-    }
-    let decoded = String(host).removingPercentEncoding ?? String(host)
-    var name = decoded.precomposedStringWithCompatibilityMapping.lowercased()
-    if name.hasSuffix("."), !name.hasPrefix("[") { name.removeLast() }
-    return name.isEmpty ? nil : name
   }
+
+  /// Whether the host of a web address, given what follows its scheme, is the machine's own;
+  /// `nil` when the rules reject it.
+  private static func namesTheMachine(_ rest: Substring) -> Bool? {
+    let authority = rest.drop { "/\\".contains($0) }.prefix { !"/\\?#".contains($0) }
+    let host = authority.split(separator: "@", omittingEmptySubsequences: false).last ?? ""
+    if host.hasPrefix("[") {
+      guard let end = host.firstIndex(of: "]"), isPort(host[host.index(after: end)...]) else {
+        return nil
+      }
+      return isOwnV6(String(host[..<end].dropFirst()))
+    }
+    let name = host.prefix { $0 != ":" }
+    guard isPort(host.dropFirst(name.count)) else { return nil }
+    return isOwnName(name.removingPercentEncoding ?? String(name))
+  }
+
+  /// Nothing, or a colon and a port that may be left out.
+  private static func isPort(_ text: Substring) -> Bool {
+    guard text.first == ":" else { return text.isEmpty }
+    let port = text.dropFirst()
+    return port.isEmpty || (port.allSatisfy(isDigit) && UInt16(port) != nil)
+  }
+
+  private static func isOwnName(_ decoded: String) -> Bool? {
+    var name = decoded.precomposedStringWithCompatibilityMapping.lowercased()
+    while name.hasSuffix(".") { name.removeLast() }
+    guard !name.isEmpty, !name.unicodeScalars.contains(where: isForbidden) else { return nil }
+    if name == "localhost" || name.hasSuffix(".localhost") { return true }
+    let parts = name.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+    // A host that ends in a number is an IPv4 address, or nothing at all.
+    guard let last = parts.last, number(last) != nil || last.allSatisfy(isDigit) else {
+      return false
+    }
+    return ipv4(parts).map(isOwnV4)
+  }
+
+  /// The characters no host may hold (the forbidden domain code points of the URL rules).
+  private static func isForbidden(_ scalar: Unicode.Scalar) -> Bool {
+    scalar.value <= 0x20 || scalar.value == 0x7F || "#%/:<>?@[\\]^|".unicodeScalars.contains(scalar)
+  }
+
+  private static func isDigit(_ character: Character) -> Bool { ("0"..."9").contains(character) }
 
   /// An IPv4 address in the forms a browser reads: one to four parts, each decimal, `0x` hexadecimal
-  /// or `0` octal, the last one filling the bytes that are left. Nil for a name.
-  private static func ipv4(_ host: String) -> UInt32? {
-    var parts = host.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
-    if parts.last == "", parts.count > 1 { parts.removeLast() }
+  /// or `0` octal, the last one filling the bytes that are left.
+  private static func ipv4(_ parts: [String]) -> UInt32? {
     guard (1...4).contains(parts.count) else { return nil }
     let numbers = parts.compactMap(number)
     guard numbers.count == parts.count, numbers.dropLast().allSatisfy({ $0 < 256 }),
@@ -65,9 +99,11 @@ enum MachineAddress {
   }
 
   private static func number(_ part: String) -> UInt64? {
-    if part.lowercased().hasPrefix("0x") {
-      return part.count == 2 ? 0 : UInt64(part.dropFirst(2), radix: 16)
+    // `UInt64` also takes a sign, which is no part of an address.
+    guard part.first.map(isDigit) == true, !part.contains("+"), !part.contains("-") else {
+      return nil
     }
+    if part.hasPrefix("0x") { return part.count == 2 ? 0 : UInt64(part.dropFirst(2), radix: 16) }
     if part.count > 1, part.hasPrefix("0") { return UInt64(part.dropFirst(), radix: 8) }
     return UInt64(part)
   }
@@ -79,8 +115,9 @@ enum MachineAddress {
   }
 
   /// `::`, `::1`, `fe80::/10` and an address of those carried in IPv6.
-  private static func isOwnV6(_ text: String) -> Bool {
-    guard let ip = IPv6Address(text) else { return false }
+  /// `nil` for text that is no address, or that names a zone.
+  private static func isOwnV6(_ text: String) -> Bool? {
+    guard !text.contains("%"), let ip = IPv6Address(text) else { return nil }
     let bytes = Array(ip.rawValue)
     if bytes.prefix(10).allSatisfy({ $0 == 0 }), bytes[10] == 0xff, bytes[11] == 0xff {
       return isOwnV4(bytes[12...15].reduce(UInt32(0)) { $0 << 8 | UInt32($1) })

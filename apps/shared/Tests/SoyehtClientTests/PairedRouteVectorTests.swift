@@ -6,7 +6,7 @@ import Testing
 
 /// How the route to a paired machine ends and what the person is told, run against
 /// `contracts/vectors/paired-route.json`, which the desktop client passes too (contract 22,
-/// section 5). The addresses that are the machine's own are `own-address.json`.
+/// section 5). The links that open on this computer are the rows of `own-address.json`.
 private func paired() throws -> JsonValue { try ContractVector.load("paired-route") }
 
 @Test func eachWayAPairedConnectionEndsHasTheReasonOfTheVector() throws {
@@ -78,10 +78,14 @@ private func paired() throws -> JsonValue { try ContractVector.load("paired-rout
   }
 }
 
-@Test func anAddressOfTheMachineItselfIsTheRowsOfTheVector() throws {
+@Test func onlyAnAddressKnownToLeadElsewhereOpensHere() throws {
   for entry in ContractVector.cases(try ContractVector.load("own-address"), "addresses") {
     let text = try need(entry["address"].string, "address")
-    #expect(MachineAddress.isOwn(text) == entry["own"].bool, "\(text)")
+    let words =
+      entry["unread"].bool == true
+      ? ClientPolicy.machineLinkNotOpened : ClientPolicy.machineLocalAddress
+    let expected = try need(entry["own"].bool, "own") ? words : nil
+    #expect(MachineAddress.refusal(of: text)?.text == expected, "\(text)")
   }
 }
 

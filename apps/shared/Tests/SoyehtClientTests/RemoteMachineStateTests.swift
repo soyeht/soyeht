@@ -52,18 +52,18 @@ func savedAccess(
     #expect(!ClientFailure.refusesCredential(kind: ErrorKind.engine_identity_changed.rawValue))
   }
 
-  @Test func anAddressOfTheMachineItselfIsNotOpenedHere() throws {
-    for text in [
-      "http://localhost:3000", "http://127.0.0.1/x", "http://[::1]:80", "http://a.localhost",
+  @Test func aLinkOfAnotherMachineOpensHereOnlyWhenItLeadsElsewhere() throws {
+    let phone = EngineClient(credential: try savedAccess())
+    for (text, refusal) in [
+      ("http://localhost:8080", ClientPolicy.machineLocalAddress),
+      ("ssh://box/", ClientPolicy.machineLinkNotOpened),
+      ("https://example.com", nil),
     ] {
-      #expect(RemoteMachineState.isMachineLocal(try #require(URL(string: text))), "\(text)")
+      let url = try #require(URL(string: text))
+      #expect(machine().systemLinkRefusal(for: url) == refusal, "\(text)")
+      #expect(phone.systemLinkRefusal(for: url) == refusal, "\(text)")
+      #expect(EngineClient(socket: "").systemLinkRefusal(for: url) == nil, "\(text)")
     }
-    for text in ["https://example.com", "http://192.168.1.4", "http://127.0.0.1.example.com"] {
-      #expect(!RemoteMachineState.isMachineLocal(try #require(URL(string: text))), "\(text)")
-    }
-    let loopback = try #require(URL(string: "http://localhost:8080"))
-    #expect(machine().systemLinkRefusal(for: loopback) == ClientPolicy.machineLocalAddress)
-    #expect(EngineClient(socket: "").systemLinkRefusal(for: loopback) == nil)
   }
 
   @Test func aWebPaneIsNeverAskedOfARemoteEngineAndARefusedRoleSaysWhoDoesIt() async throws {
