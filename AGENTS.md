@@ -479,6 +479,10 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   pasted path of this computer back out on a window of another machine: it carries
   `.keepsHostPathsOut(of:for:)` with its own binding, or an entry with a reason in
   `scripts/mac_path_fields_allowlist.json` (`check_mac_path_fields.py`).
+- A representable's `updateNSView`/`updateUIView` (and `make...`) writes no stored property of an
+  `@Observable` class that SwiftUI observes, directly or through a method it calls: the update
+  invalidates itself and the window never opens. Bookkeeping no view draws is
+  `@ObservationIgnored`; an observed write goes in a `Task` (`check_representable_updates.py`).
 
 ## Commands
 
