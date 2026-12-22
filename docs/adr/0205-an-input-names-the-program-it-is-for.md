@@ -82,7 +82,7 @@ What a shell does with what it finds, seen with zsh 5.9, bash 5.3 and `dash`:
 | A later part, the program having read the start marker | **Runs every complete line** | **Runs every complete line** |
 | The start marker and some text, the rest refused | An open paste, below: nothing runs until it is closed and the person presses Enter | As a whole paste |
 
-The older bash of macOS (3.2) knows no markers, and is expected to do as `dash` does.
+The older bash of macOS (3.2) knows no markers and does as `dash` does.
 
 **An open paste.** bash shows nothing and takes every later key as pasted text, the person's Enter
 included, until an end marker comes. zsh closes it by itself after a short silence and leaves the
@@ -91,8 +91,8 @@ bash. A shell with no open paste (zsh by then, `dash`, or any shell when the pro
 start marker) gets a few stray characters on its input line, and runs nothing because of it.
 
 **Text at the prompt.** "Nothing runs" holds only until the person's next Enter. A whole paste, and a
-cut one once it is closed, waits on the shell's input line, and that Enter runs it: in bash, every
-line of it.
+cut one once it is closed, waits on the shell's input line, and that Enter runs it: in zsh and in
+bash, every line of it. At a shell that knows no markers the last line waits in the same way.
 
 ### What the supervisor guarantees, and what it leaves to the engine
 
