@@ -2,6 +2,7 @@ use crate::{
     auth,
     core::Core,
     errors::{self, Result},
+    folder_list,
     model::{self, Connected},
     moves,
     outbox::Outbox,
@@ -492,6 +493,7 @@ impl Core {
             method::FILE_SEARCH => return self.file_search(connection, params),
             method::PROJECT_TREE_WATCH => return self.project_tree_watch(connection, params),
             method::PROJECT_FOLDER_CREATE => project_folder::create(self, connection, params)?,
+            method::FOLDER_LIST => return folder_list::request(params),
             method::PROJECT_ENTRY_RENAME | method::PROJECT_ENTRY_DELETE => {
                 return self.project_entry_request(connection, method, params, None);
             }
@@ -714,6 +716,7 @@ impl Core {
             EngineCapability::WorkspaceTasks,
             EngineCapability::SubscriptionUsage,
             EngineCapability::Avatars,
+            EngineCapability::FolderList,
         ];
         if self.push.enabled() {
             offered.push(EngineCapability::Push);

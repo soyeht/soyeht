@@ -425,6 +425,21 @@ All optional, all in `contracts/protocol.json`, with vectors in `contracts/vecto
 | `pair.begin.deviceKind` | text of at most 32 characters, a value of `DeviceKind` (`phone`, `tablet`, `computer`) | what kind of device asks to pair |
 | `deviceKind` of a pending pairing request and of `device.pair_requested`, `kind` of a device | `DeviceKind` (open) | the kind the engine kept, repeated to the clients that approve and list devices |
 
+The wire also gains one method, `folder.list`, and the capability that offers it, `folder-list`.
+
+**`folder.list` lists the folders of the engine's machine**, so that a person can choose one for a new
+workspace from another computer, also on a machine that has no workspace yet (`project.tree.list`
+lists only inside a workspace's folder). It takes two optional texts: `path`, an absolute folder of
+that machine, and `name`, one folder inside it, never a path; with neither it lists the home folder
+of the account the engine runs as. The answer is the listed folder's `path`, absolute and with
+links resolved, its `parent` (none at the root of a file system) and the names of its `folders`,
+which count the links that lead to a folder. The names that do not start with a dot come first,
+each group in the order of the names without regard to case, at most `projectTreeEntries` of them,
+with `truncated` when the list is not whole. A client goes into a folder with the `path` it was
+given and a `name` of the list, and up with `parent`: it joins and cuts no path of another system.
+The method reads names only and changes nothing. The local person and a paired device may call it,
+and an agent's binding may not: whoever may call it may already open a terminal there.
+
 **A kind the engine does not know does not fail the pairing.** `pair.begin.deviceKind` is text, not
 the enum: the engine keeps a value it knows and keeps no kind for any other, so a later device with
 a kind an older engine has never heard of pairs and is shown by its name alone. The text has a
@@ -474,10 +489,11 @@ Built in slice F6, with a refusal in words wherever a feature cannot work.
 
 **Not assumed:**
 
-1. **A path is a path on the engine's machine.** A folder for a new workspace is chosen in the tree the
-   engine lists (`project.tree.list`), never in the file dialog of the client's system; a client
-   that has no such tree yet offers no dialog for a remote machine and says so
-   (`machineFolderNotChoosable`). A file link opens the engine's file in an editor pane, never the
+1. **A path is a path on the engine's machine.** A folder for a new workspace is chosen in a list the
+   engine gives (`folder.list`, section 6), never in the file dialog of the client's system; a client
+   that has no such list, or an engine that does not offer `folder-list`, offers nothing to choose a
+   remote machine's folder with and says so (`machineFolderNotChoosable`). A list that arrives after
+   another machine is in view opens nothing, and nothing is chosen. A file link opens the engine's file in an editor pane, never the
    client's file manager. A file reference in a remote pane's text is read as that machine writes
    paths, by the system its `welcome` names; while it names none, or one the client does not know,
    the client marks no file reference there.
@@ -554,7 +570,9 @@ client's disk and sends it to the engine as written (`machines::file_opening`, i
 read is `machines::paths_dialect`, and an answer about a file that comes after another machine is in view opens
 nothing (`soyeht-desktop/src/file_open.rs`). The folder dialog, the bytes of an attached file and the words of a
 remote web pane are `soyeht-client/src/machines/host_files.rs`, with the places a person reaches them in
-`soyeht-desktop/src/folder.rs`, `attach.rs` and `views/web.rs`. 6 by `paired_machines.rs` (an engine that greets as another saved machine gets no
+`soyeht-desktop/src/folder.rs`, `attach.rs` and `views/web.rs`. The picker that lists a remote machine's
+folders is `soyeht-client/src/folder_picker.rs`, `soyeht-desktop/src/folder_flow.rs` and
+`views/folder_picker.rs`, and `folder.list` itself is `soyeht-engine/src/folder_list.rs`. 6 by `paired_machines.rs` (an engine that greets as another saved machine gets no
 `hello` and no credential). 3, 4 and 5 hold because no message of an engine reaches those calls.
 
 **A known limit.** A client on the `ssh` route is the local human of that account, so the engine

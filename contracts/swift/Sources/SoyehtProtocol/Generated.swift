@@ -6412,6 +6412,28 @@ public struct ProjectFolderCreateResult: Codable, Sendable {
     }
 }
 
+public struct FolderListParams: Codable, Sendable {
+    public var `path`: String?
+    public var `name`: String?
+    public init(`path`: String? = nil, `name`: String? = nil) {
+        self.`path` = `path`
+        self.`name` = `name`
+    }
+}
+
+public struct FolderListResult: Codable, Sendable {
+    public var `path`: String
+    public var `parent`: String?
+    public var `folders`: [String]
+    public var `truncated`: Bool
+    public init(`path`: String, `parent`: String? = nil, `folders`: [String], `truncated`: Bool) {
+        self.`path` = `path`
+        self.`parent` = `parent`
+        self.`folders` = `folders`
+        self.`truncated` = `truncated`
+    }
+}
+
 public struct ProjectEntryRenameParams: Codable, Sendable {
     public var `workspaceId`: Id
     public var `from`: String
@@ -7067,6 +7089,7 @@ public enum EngineCapability: String, Codable, Sendable, CaseIterable {
     case `pairing_code` = "pairing-code"
     case `avatars` = "avatars"
     case `session_move` = "session-move"
+    case `folder_list` = "folder-list"
 }
 
 public enum WebInteractionMode: String, Codable, Sendable, CaseIterable {
@@ -10013,6 +10036,7 @@ public enum RequestMethod: String, Codable, Sendable, CaseIterable {
     case fileFormat = "file.format"
     case projectTreeList = "project.tree.list"
     case projectTreeWatch = "project.tree.watch"
+    case folderList = "folder.list"
     case projectFolderCreate = "project.folder.create"
     case projectEntryCreate = "project.entry.create"
     case projectEntryRename = "project.entry.rename"

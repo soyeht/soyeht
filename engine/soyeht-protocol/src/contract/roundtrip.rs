@@ -477,6 +477,8 @@ pub(super) fn roundtrip(name: &str, value: &Value) -> Result<Value, Mismatch> {
         "ProjectEntryCreateResult" => decode_encode::<ProjectEntryCreateResult>(name, value),
         "ProjectFolderCreateParams" => decode_encode::<ProjectFolderCreateParams>(name, value),
         "ProjectFolderCreateResult" => decode_encode::<ProjectFolderCreateResult>(name, value),
+        "FolderListParams" => decode_encode::<FolderListParams>(name, value),
+        "FolderListResult" => decode_encode::<FolderListResult>(name, value),
         "ProjectEntryRenameParams" => decode_encode::<ProjectEntryRenameParams>(name, value),
         "ProjectEntryRenameResult" => decode_encode::<ProjectEntryRenameResult>(name, value),
         "ProjectEntryRenamedEvent" => decode_encode::<ProjectEntryRenamedEvent>(name, value),

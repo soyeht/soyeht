@@ -462,6 +462,8 @@ func roundtrip(_ name: String, _ data: Data) throws -> Data {
         case "ProjectEntryCreateResult": return try codec(SoyehtProtocol.ProjectEntryCreateResult.self, data)
         case "ProjectFolderCreateParams": return try codec(SoyehtProtocol.ProjectFolderCreateParams.self, data)
         case "ProjectFolderCreateResult": return try codec(SoyehtProtocol.ProjectFolderCreateResult.self, data)
+        case "FolderListParams": return try codec(SoyehtProtocol.FolderListParams.self, data)
+        case "FolderListResult": return try codec(SoyehtProtocol.FolderListResult.self, data)
         case "ProjectEntryRenameParams": return try codec(SoyehtProtocol.ProjectEntryRenameParams.self, data)
         case "ProjectEntryRenameResult": return try codec(SoyehtProtocol.ProjectEntryRenameResult.self, data)
         case "ProjectEntryRenamedEvent": return try codec(SoyehtProtocol.ProjectEntryRenamedEvent.self, data)

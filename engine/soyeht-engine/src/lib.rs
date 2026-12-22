@@ -19,6 +19,7 @@ pub mod errors;
 mod experiment_build;
 mod experiment_export;
 mod file_events;
+mod folder_list;
 mod frames;
 pub mod hooks;
 mod immutable_file;

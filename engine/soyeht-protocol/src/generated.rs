@@ -5194,6 +5194,24 @@ pub struct ProjectFolderCreateResult {
     pub path: String,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct FolderListParams {
+    #[serde(rename = "path", skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(rename = "name", skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct FolderListResult {
+    #[serde(rename = "path")]
+    pub path: String,
+    #[serde(rename = "parent", skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    #[serde(rename = "folders")]
+    pub folders: Vec<String>,
+    #[serde(rename = "truncated")]
+    pub truncated: bool,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ProjectEntryRenameParams {
     #[serde(rename = "workspaceId")]
     pub workspace_id: Id,
@@ -5768,6 +5786,8 @@ pub enum EngineCapability {
     Avatars,
     #[serde(rename = "session-move")]
     SessionMove,
+    #[serde(rename = "folder-list")]
+    FolderList,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum WebInteractionMode {
@@ -8291,6 +8311,8 @@ pub enum Request {
     ProjectTreeList(ProjectTreeListParams),
     #[serde(rename = "project.tree.watch")]
     ProjectTreeWatch(ProjectTreeWatchParams),
+    #[serde(rename = "folder.list")]
+    FolderList(FolderListParams),
     #[serde(rename = "project.folder.create")]
     ProjectFolderCreate(ProjectFolderCreateParams),
     #[serde(rename = "project.entry.create")]
@@ -8930,6 +8952,7 @@ pub const METHODS: &[(&str, &str, &str, bool)] = &[
         "ProjectTreeWatchResult",
         false,
     ),
+    ("folder.list", "FolderListParams", "FolderListResult", false),
     (
         "project.folder.create",
         "ProjectFolderCreateParams",
@@ -11006,6 +11029,7 @@ pub mod method {
     pub const FILE_FORMAT: &str = "file.format";
     pub const PROJECT_TREE_LIST: &str = "project.tree.list";
     pub const PROJECT_TREE_WATCH: &str = "project.tree.watch";
+    pub const FOLDER_LIST: &str = "folder.list";
     pub const PROJECT_FOLDER_CREATE: &str = "project.folder.create";
     pub const PROJECT_ENTRY_CREATE: &str = "project.entry.create";
     pub const PROJECT_ENTRY_RENAME: &str = "project.entry.rename";

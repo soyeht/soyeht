@@ -341,6 +341,7 @@ only from the engine of its own computer (contract 22, section 7).
 | `settings.set`, `harness.custom.*`, `skills.*` | yes | yes | no | no |
 | `project.trust.set` (trust a folder, contract 18) | yes, in the signed app where the system can attest it (macOS) | yes | no | no |
 | `avatar.*` (the avatar library and a workspace's avatar, contract 19), `project.folder.create` | yes | yes | no | no |
+| `folder.list` (the folders of the engine's machine, to choose a workspace's folder from another computer, contract 22, section 6) | yes | yes | no | no |
 | `task.worktree.clean`, closing web panes | yes | yes | no (web close: own workspace) | no (web close: own workspace) |
 
 **2.5 The local endpoint on Windows (ADR 0086).** Windows has no Unix socket in the

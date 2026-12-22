@@ -2779,6 +2779,18 @@ export interface ProjectFolderCreateResult {
   "path": string;
 }
 
+export interface FolderListParams {
+  "path"?: string;
+  "name"?: string;
+}
+
+export interface FolderListResult {
+  "path": string;
+  "parent"?: string;
+  "folders": Array<string>;
+  "truncated": boolean;
+}
+
 export interface ProjectEntryRenameParams {
   "workspaceId": Id;
   "from": string;
@@ -3123,7 +3135,7 @@ export interface EditorReviewRequestedEvent {
 
 export type ClientCapability = "web_host";
 
-export type EngineCapability = "terminal" | "workspaces" | "snapshot-parts" | "event-replay" | "terminal-replay" | "device-pairing" | "workspace-tasks" | "subscription-usage" | "push" | "ink-recognition" | "pairing-code" | "avatars" | "session-move";
+export type EngineCapability = "terminal" | "workspaces" | "snapshot-parts" | "event-replay" | "terminal-replay" | "device-pairing" | "workspace-tasks" | "subscription-usage" | "push" | "ink-recognition" | "pairing-code" | "avatars" | "session-move" | "folder-list";
 
 export type WebInteractionMode = "structured" | "human";
 
@@ -4486,6 +4498,7 @@ export interface Methods {
   "file.format": { params: FileFormatParams; result: FileFormatResult };
   "project.tree.list": { params: ProjectTreeListParams; result: ProjectTreeListResult };
   "project.tree.watch": { params: ProjectTreeWatchParams; result: ProjectTreeWatchResult };
+  "folder.list": { params: FolderListParams; result: FolderListResult };
   "project.folder.create": { params: ProjectFolderCreateParams; result: ProjectFolderCreateResult };
   "project.entry.create": { params: ProjectEntryCreateParams; result: ProjectEntryCreateResult };
   "project.entry.rename": { params: ProjectEntryRenameParams; result: ProjectEntryRenameResult };

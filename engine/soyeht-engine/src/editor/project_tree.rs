@@ -91,7 +91,7 @@ fn watch_reply(request: ProjectTreeWatchParams) -> Result<Value> {
 
 /// Maps confinement and naming failures to invalid parameters, keeping real
 /// I/O failures distinct.
-pub(super) fn project_error(error: io::Error) -> errors::Error {
+pub(crate) fn project_error(error: io::Error) -> errors::Error {
     match error.kind() {
         io::ErrorKind::NotFound => errors::not_found(error.to_string()),
         io::ErrorKind::InvalidInput

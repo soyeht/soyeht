@@ -9986,6 +9986,61 @@
       ],
       "additionalProperties": true
     },
+    "FolderListParams": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "An absolute folder of the engine's machine, as that system writes paths. Absent, the home folder of the account the engine runs as."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024,
+          "description": "One folder inside `path` (or inside the home folder) to list in its place: a name of `folders`, never a path. The client joins no path of another system."
+        }
+      },
+      "required": [],
+      "additionalProperties": true
+    },
+    "FolderListResult": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "The listed folder, absolute and with symbolic links resolved: the `path` of a `workspace.create`."
+        },
+        "parent": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "The folder that holds it. Absent for the root of a file system."
+        },
+        "folders": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "description": "The names of the folders inside it, and of the links that lead to one; files are not listed. Those whose name does not start with a dot come first, each group in the order of the names without regard to case."
+        },
+        "truncated": {
+          "type": "boolean",
+          "description": "Whether there are more folders than `projectTreeEntries`, or names the engine cannot send."
+        }
+      },
+      "required": [
+        "path",
+        "folders",
+        "truncated"
+      ],
+      "additionalProperties": true
+    },
     "ProjectEntryRenameParams": {
       "type": "object",
       "properties": {
@@ -11265,7 +11320,7 @@
     },
     "EngineCapability": {
       "type": "string",
-      "description": "A capability the engine offers, in the `capabilities` of `welcome` and of the snapshot. `push` is offered only while the engine can send alerts to a paired phone (contract 08 section 2.3); a client that would ask for notification permission for push asks only when it is offered. `ink-recognition` is offered only where the system has a handwriting recognizer (ADR 0158). `pairing-code` is offered only by an engine whose person approves a pairing by typing the code the new device shows (ADR 0164): a client sends `approvalCode` in `device.pair.decide` only when it is offered. `avatars` is offered by every engine that has the avatar library (ADR 0166, contract 19): a client shows the avatar screens only when it is offered. `session-move` is offered by an engine that can be the source or the target of a move (contract 26): a client offers \"Move to...\" for a pair of machines only when both list it.",
+      "description": "A capability the engine offers, in the `capabilities` of `welcome` and of the snapshot. `push` is offered only while the engine can send alerts to a paired phone (contract 08 section 2.3); a client that would ask for notification permission for push asks only when it is offered. `ink-recognition` is offered only where the system has a handwriting recognizer (ADR 0158). `pairing-code` is offered only by an engine whose person approves a pairing by typing the code the new device shows (ADR 0164): a client sends `approvalCode` in `device.pair.decide` only when it is offered. `avatars` is offered by every engine that has the avatar library (ADR 0166, contract 19): a client shows the avatar screens only when it is offered. `session-move` is offered by an engine that can be the source or the target of a move (contract 26): a client offers \"Move to...\" for a pair of machines only when both list it. `folder-list` is offered by every engine that answers `folder.list`: a client draws its own folder picker for another machine only when that engine offers it (contract 22, section 7).",
       "enum": [
         "terminal",
         "workspaces",
@@ -11279,7 +11334,8 @@
         "ink-recognition",
         "pairing-code",
         "avatars",
-        "session-move"
+        "session-move",
+        "folder-list"
       ]
     },
     "WebInteractionMode": {
@@ -17196,6 +17252,15 @@
       },
       "result": {
         "$ref": "#/$defs/ProjectTreeWatchResult"
+      },
+      "mutation": false
+    },
+    "folder.list": {
+      "params": {
+        "$ref": "#/$defs/FolderListParams"
+      },
+      "result": {
+        "$ref": "#/$defs/FolderListResult"
       },
       "mutation": false
     },
