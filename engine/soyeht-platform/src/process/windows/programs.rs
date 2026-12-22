@@ -1,7 +1,7 @@
 //! The processes of a job, as [`Program`]s in tree order: what a pane on Windows runs, as the
 //! pseudo console has no foreground process group to ask.
 
-use super::{Spawned, check, owned};
+use super::{Spawned, check, open_process};
 use crate::process::inspect::{
     Listed, Program, bounded, bounded_executable, split_command_line, tree_order,
 };
@@ -11,16 +11,16 @@ use windows_sys::{
     Win32::{
         Foundation::{
             ERROR_INSUFFICIENT_BUFFER, ERROR_MORE_DATA, FILETIME, HANDLE,
-            STATUS_INFO_LENGTH_MISMATCH,
+            STATUS_INFO_LENGTH_MISMATCH, WAIT_OBJECT_0, WAIT_TIMEOUT,
         },
         System::{
             JobObjects::{
-                JOBOBJECT_BASIC_PROCESS_ID_LIST, JobObjectBasicProcessIdList,
+                IsProcessInJob, JOBOBJECT_BASIC_PROCESS_ID_LIST, JobObjectBasicProcessIdList,
                 QueryInformationJobObject,
             },
             Threading::{
-                GetProcessTimes, OpenProcess, PROCESS_NAME_WIN32,
-                PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+                GetProcessTimes, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+                PROCESS_SYNCHRONIZE, QueryFullProcessImageNameW, WaitForSingleObject,
             },
         },
     },
@@ -65,6 +65,39 @@ impl Spawned {
             .filter_map(read_process)
             .collect();
         Ok(tree_order(listed))
+    }
+
+    /// Whether the process `pid` is in the job and has not ended. It does not say that the process
+    /// is the one that reads the console: a pseudo console has no foreground group to ask.
+    ///
+    /// # Errors
+    /// The system's error when the process exists and may not be asked (an elevated one).
+    pub fn holds_running(&self, pid: u32) -> io::Result<bool> {
+        let access = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE;
+        let process = match open_process(pid, access) {
+            Ok(process) => process,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        let mut in_job = 0;
+        // SAFETY: both handles are open for the call and `in_job` is an out pointer.
+        check(unsafe {
+            IsProcessInJob(
+                process.as_raw_handle(),
+                self.job.0.as_raw_handle(),
+                &mut in_job,
+            )
+        })?;
+        if in_job == 0 {
+            return Ok(false);
+        }
+        // An ended process keeps its number while anything holds a handle to it.
+        // SAFETY: the process handle is open for the call, which does not wait.
+        match unsafe { WaitForSingleObject(process.as_raw_handle(), 0) } {
+            WAIT_TIMEOUT => Ok(true),
+            WAIT_OBJECT_0 => Ok(false),
+            _ => Err(io::Error::last_os_error()),
+        }
     }
 }
 
@@ -115,8 +148,7 @@ impl super::Job {
 
 /// One process of the job, or `None` when it ended or may not be read.
 fn read_process(pid: u32) -> Option<Listed> {
-    // SAFETY: the call returns an owned handle or null; `owned` takes it over.
-    let opened = owned(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) });
+    let opened = open_process(pid, PROCESS_QUERY_LIMITED_INFORMATION);
     // ignored: a process that ended, or that this one may not open (an elevated one), is not
     // one the pane's person started from a shell of this account, so it is left out
     let process = opened.ok()?;
@@ -251,4 +283,50 @@ fn command_line(handle: HANDLE) -> Option<Vec<String>> {
     // SAFETY: the range was checked to lie inside the buffer, and it is 2-byte aligned.
     let line = unsafe { std::slice::from_raw_parts(text.Buffer, units) };
     Some(split_command_line(line))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        process::windows::{Job, Launch, create_process},
+        testing::{eventually, serialize_processes},
+    };
+    use std::{process::Command, time::Duration};
+
+    #[test]
+    fn a_job_holds_its_own_processes_only_while_they_run() {
+        let _serial = serialize_processes();
+        let mut command = Command::new("cmd.exe");
+        command.args(["/c", "ping -n 60 127.0.0.1 > nul"]);
+        let job = Job::new().unwrap();
+        let (process, pid) = create_process(&Launch {
+            command: &command,
+            job: &job,
+            console: None,
+            stdio: None,
+            inherit_environment: true,
+        })
+        .unwrap();
+        let spawned = Spawned::new(process, job);
+        assert!(spawned.holds_running(pid).unwrap());
+        // What the shell starts is in the job too.
+        let mut started = 0;
+        eventually("the shell never started its program", || {
+            let programs = spawned.programs().unwrap();
+            started = programs
+                .iter()
+                .find(|program| program.parent == Some(pid))
+                .map_or(0, |program| program.pid);
+            started != 0
+        });
+        assert!(spawned.holds_running(started).unwrap());
+        // This process runs, and is not in the job; 0 names no process that can be opened.
+        assert!(!spawned.holds_running(std::process::id()).unwrap());
+        assert!(!spawned.holds_running(0).unwrap());
+
+        spawned.kill_tree(Duration::from_secs(10)).unwrap();
+        // The handle in `spawned` keeps the number of the ended shell from being reused.
+        assert!(!spawned.holds_running(pid).unwrap());
+    }
 }

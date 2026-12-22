@@ -158,6 +158,16 @@ fn parent_links() -> Vec<(u32, u32)> {
         .collect()
 }
 
+/// What `/proc/PID/stat` says of a process after its name: the state, the parent and the rest. The
+/// name stands in parentheses and can contain any character, a parenthesis included.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(super) fn stat_after_name(pid: u32) -> std::io::Result<String> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat"))?;
+    stat.rsplit_once(')')
+        .map(|(_, after)| after.to_owned())
+        .ok_or_else(|| std::io::ErrorKind::InvalidData.into())
+}
+
 #[cfg(any(target_os = "linux", target_os = "android"))]
 fn parent_links() -> Vec<(u32, u32)> {
     let Ok(entries) = std::fs::read_dir("/proc") else {
@@ -168,10 +178,8 @@ fn parent_links() -> Vec<(u32, u32)> {
             // ignored: processes exit during the scan, so an entry that cannot be read is skipped
             let pid: u32 = entry.ok()?.file_name().to_str()?.parse().ok()?;
             // ignored: the process may have exited since the listing
-            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-            // The command name is parenthesized and may contain whitespace.
-            let after_name = stat.rsplit_once(')')?.1;
-            let parent = after_name.split_whitespace().nth(1)?.parse().ok()?;
+            let stat = stat_after_name(pid).ok()?;
+            let parent = stat.split_whitespace().nth(1)?.parse().ok()?;
             Some((pid, parent))
         })
         .collect()

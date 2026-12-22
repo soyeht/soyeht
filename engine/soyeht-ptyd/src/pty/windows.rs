@@ -17,6 +17,11 @@ pub(super) fn foreground(_terminal: &Terminal, child: &Child) -> io::Result<Vec<
     child.programs()
 }
 
+/// Whether `pid` runs in the child's job. Whether it is the one that reads the console is not known.
+pub(super) fn still_runs(_terminal: &Terminal, child: &Child, pid: u32) -> io::Result<bool> {
+    child.holds_running(pid)
+}
+
 pub(super) fn spawn(command: Command, rows: u16, cols: u16) -> io::Result<Session> {
     let (input_read, input_write) = input_pipe()?;
     let (output_read, output_write) = winproc::pipe()?;

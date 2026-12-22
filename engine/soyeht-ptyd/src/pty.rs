@@ -48,6 +48,13 @@ impl Resizer {
     ) -> io::Result<Vec<soyeht_platform::process::inspect::Program>> {
         system::foreground(&self.0, child)
     }
+
+    /// Whether the process `pid`, which [`Resizer::foreground`] named, still has the terminal whose
+    /// child is `child`: on Unix it runs and leads the terminal's foreground process group, on
+    /// Windows it runs in the child's job.
+    pub fn still_runs(&self, child: &Child, pid: u32) -> io::Result<bool> {
+        system::still_runs(&self.0, child, pid)
+    }
 }
 
 /// Starts `command` on a new pseudo-terminal of `rows` x `cols`, leading its own session (a

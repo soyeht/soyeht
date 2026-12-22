@@ -3,7 +3,7 @@ use crate::{
     child::{Child, Reach},
     io::Output,
 };
-use soyeht_platform::process::inspect::{Program, foreground_of_terminal};
+use soyeht_platform::process::inspect::{Program, foreground_is_led_by, foreground_of_terminal};
 use std::{
     fs::File,
     io,
@@ -35,6 +35,11 @@ impl Terminal {
 /// The program that leads the foreground process group of `terminal`.
 pub(super) fn foreground(terminal: &Terminal, _child: &Child) -> io::Result<Vec<Program>> {
     foreground_of_terminal(&terminal.0)
+}
+
+/// Whether `pid` runs and leads the foreground process group of `terminal`.
+pub(super) fn still_runs(terminal: &Terminal, _child: &Child, pid: u32) -> io::Result<bool> {
+    foreground_is_led_by(&terminal.0, pid)
 }
 
 /// Opens a pseudo terminal of `rows` x `cols`; returns `(master, slave)`, both close-on-exec.

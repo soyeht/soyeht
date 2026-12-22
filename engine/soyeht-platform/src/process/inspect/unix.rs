@@ -10,21 +10,65 @@ use std::{io, os::fd::AsRawFd};
 /// # Errors
 /// The system's error when `terminal` is not a terminal master.
 pub fn foreground_of_terminal(terminal: &impl AsRawFd) -> io::Result<Vec<Program>> {
+    Ok(foreground_leader(terminal)?
+        .and_then(program_of)
+        .into_iter()
+        .collect())
+}
+
+/// Whether the foreground process group of the terminal whose master side is `terminal` is the one
+/// `pid` leads, and `pid` still runs. A leader that has ended counts as gone although the terminal
+/// still names its group: the shell that waits for it takes the terminal back only after it has
+/// collected the exit, and input written in between is the shell's.
+///
+/// # Errors
+/// The system's error when `terminal` is not a terminal master or the process cannot be read.
+pub fn foreground_is_led_by(terminal: &impl AsRawFd, pid: u32) -> io::Result<bool> {
+    Ok(foreground_leader(terminal)? == Some(pid) && still_runs(pid)?)
+}
+
+/// The process that leads the foreground process group of `terminal`, or `None` when the group has
+/// no leader left.
+fn foreground_leader(terminal: &impl AsRawFd) -> io::Result<Option<u32>> {
     // SAFETY: the descriptor is open for the call, which only reads the terminal's state.
     let group = unsafe { libc::tcgetpgrp(terminal.as_raw_fd()) };
     if group == -1 {
         return Err(io::Error::last_os_error());
     }
-    let Ok(leader) = u32::try_from(group) else {
-        return Ok(Vec::new());
-    };
     // The group may have ended and the number been given to another process since it was read:
     // the pid is the leader only while it still leads that group.
     // SAFETY: `getpgid` only reads the process table.
     if unsafe { libc::getpgid(group) } != group {
-        return Ok(Vec::new());
+        return Ok(None);
     }
-    Ok(program_of(leader).into_iter().collect())
+    let Ok(leader) = u32::try_from(group) else {
+        return Ok(None);
+    };
+    Ok(Some(leader))
+}
+
+/// Whether a process that is in the process table has not ended: one that has stays there until its
+/// parent collects it.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn still_runs(pid: u32) -> io::Result<bool> {
+    match crate::process::unix::stat_after_name(pid) {
+        // `Z` waits to be collected, and `X` is being removed.
+        Ok(fields) => Ok(!fields.trim_start().starts_with(['Z', 'X'])),
+        // It was collected since its group was read: the entry is gone, or went while it was read.
+        Err(error)
+            if error.kind() == io::ErrorKind::NotFound
+                || error.raw_os_error() == Some(libc::ESRCH) =>
+        {
+            Ok(false)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// `getpgid` does not find a process that has ended on macOS, so a leader that was found runs.
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+fn still_runs(_pid: u32) -> io::Result<bool> {
+    Ok(true)
 }
 
 /// What the process `pid` runs, or `None` when it has ended or cannot be read (another user's).
@@ -157,12 +201,76 @@ fn parse_process_arguments(buffer: &[u8]) -> Option<(String, Vec<String>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::serialize_processes;
+    use crate::testing::{eventually, serialize_processes};
     use std::{
         fs::File,
-        os::fd::FromRawFd,
-        process::{Command, Stdio},
+        io::Write,
+        os::{fd::FromRawFd, unix::process::CommandExt},
+        process::{Child, Command, Stdio},
     };
+
+    /// A new terminal: its master and its slave side.
+    fn terminal() -> (File, File) {
+        let mut master = -1;
+        let mut slave = -1;
+        // SAFETY: openpty gets live out pointers and no name, termios or size.
+        let opened = unsafe {
+            libc::openpty(
+                &mut master,
+                &mut slave,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        assert_eq!(opened, 0);
+        // SAFETY: openpty returned two descriptors that nothing else owns.
+        unsafe { (File::from_raw_fd(master), File::from_raw_fd(slave)) }
+    }
+
+    /// Reads what `terminal` shows, and drops it, until its programs are gone: a program that ends
+    /// waits for its output to be read, on macOS.
+    fn discard_output(terminal: &File) {
+        let mut terminal = terminal.try_clone().unwrap();
+        std::thread::spawn(move || io::copy(&mut terminal, &mut io::sink()));
+    }
+
+    /// A program that is ended and collected with the test, whether it passes or not.
+    struct Ended(Child);
+
+    impl Drop for Ended {
+        fn drop(&mut self) {
+            self.0.kill().unwrap();
+            self.0.wait().unwrap();
+        }
+    }
+
+    /// Starts `command` as the leader of a session whose terminal is `slave`.
+    fn start_on(slave: File, mut command: Command) -> Child {
+        command
+            .stdin(Stdio::from(slave.try_clone().unwrap()))
+            .stdout(Stdio::from(slave.try_clone().unwrap()))
+            .stderr(Stdio::from(slave));
+        // SAFETY: only async-signal-safe calls between fork and exec.
+        unsafe {
+            command.pre_exec(|| {
+                let session = libc::setsid();
+                let terminal = libc::ioctl(0, libc::TIOCSCTTY as _, 0);
+                if session == -1 || terminal == -1 {
+                    Err(io::Error::last_os_error())
+                } else {
+                    Ok(())
+                }
+            });
+        }
+        command.spawn().unwrap()
+    }
+
+    fn signal(pid: u32, signal: libc::c_int) {
+        // SAFETY: the pid is a process this test started and that nobody has collected.
+        let sent = unsafe { libc::kill(libc::pid_t::try_from(pid).unwrap(), signal) };
+        assert_eq!(sent, 0);
+    }
 
     #[test]
     fn a_command_line_is_split_at_its_nul_bytes() {
@@ -197,43 +305,10 @@ mod tests {
     fn the_foreground_of_a_terminal_is_the_program_that_leads_its_group() {
         let _serial = serialize_processes();
         let _forks = crate::spawning();
-        let mut master = -1;
-        let mut slave = -1;
-        // SAFETY: openpty gets live out pointers and no name, termios or size.
-        let opened = unsafe {
-            libc::openpty(
-                &mut master,
-                &mut slave,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-            )
-        };
-        assert_eq!(opened, 0);
-        // SAFETY: openpty returned two descriptors that nothing else owns.
-        let (master, slave) = unsafe { (File::from_raw_fd(master), File::from_raw_fd(slave)) };
-        let mut child = {
-            use std::os::unix::process::CommandExt;
-            let mut command = Command::new("sleep");
-            command
-                .arg("30")
-                .stdin(Stdio::from(slave.try_clone().unwrap()))
-                .stdout(Stdio::null())
-                .stderr(Stdio::null());
-            // SAFETY: only async-signal-safe calls between fork and exec.
-            unsafe {
-                command.pre_exec(|| {
-                    let session = libc::setsid();
-                    let terminal = libc::ioctl(0, libc::TIOCSCTTY as _, 0);
-                    if session == -1 || terminal == -1 {
-                        Err(io::Error::last_os_error())
-                    } else {
-                        Ok(())
-                    }
-                });
-            }
-            command.spawn().unwrap()
-        };
+        let (master, slave) = terminal();
+        let mut command = Command::new("sleep");
+        command.arg("30");
+        let mut child = start_on(slave, command);
         let found = foreground_of_terminal(&master).unwrap();
         child.kill().unwrap();
         child.wait().unwrap();
@@ -250,8 +325,52 @@ mod tests {
     }
 
     #[test]
+    fn the_terminal_is_a_programs_own_only_from_its_start_to_its_end() {
+        let _serial = serialize_processes();
+        let _forks = crate::spawning();
+        let (mut master, slave) = terminal();
+        // An interactive shell, as a pane's, gives each command a group of its own.
+        let mut command = Command::new("/bin/sh");
+        command.arg("-i").env_remove("ENV");
+        discard_output(&master);
+        let shell = Ended(start_on(slave, command));
+        eventually("the shell never had the terminal", || {
+            foreground_is_led_by(&master, shell.0.id()).unwrap()
+        });
+        // No group is numbered 0, which `tcgetpgrp` gives for a terminal with no foreground group.
+        assert!(!foreground_is_led_by(&master, 0).unwrap());
+
+        master.write_all(b"sleep 30\n").unwrap();
+        let mut program = 0;
+        eventually("the shell never started its program", || {
+            program = foreground_leader(&master).unwrap().unwrap_or(0);
+            program != 0 && program != shell.0.id()
+        });
+        assert!(foreground_is_led_by(&master, program).unwrap());
+        assert!(!foreground_is_led_by(&master, shell.0.id()).unwrap());
+
+        // The program ends while the shell cannot look: the terminal still names its group, and
+        // what is written now would be the shell's.
+        signal(shell.0.id(), libc::SIGSTOP);
+        signal(program, libc::SIGKILL);
+        eventually("a program that ended still counts as running", || {
+            !foreground_is_led_by(&master, program).unwrap()
+        });
+        // SAFETY: the descriptor is open for the call, which only reads the terminal's state.
+        let named = unsafe { libc::tcgetpgrp(master.as_raw_fd()) };
+        assert_eq!(u32::try_from(named), Ok(program));
+
+        signal(shell.0.id(), libc::SIGCONT);
+        eventually("the shell never took the terminal back", || {
+            foreground_is_led_by(&master, shell.0.id()).unwrap()
+        });
+        assert!(!foreground_is_led_by(&master, program).unwrap());
+    }
+
+    #[test]
     fn a_file_that_is_not_a_terminal_has_no_foreground() {
         let file = File::open("/dev/null").unwrap();
         assert!(foreground_of_terminal(&file).is_err());
+        assert!(foreground_is_led_by(&file, std::process::id()).is_err());
     }
 }
