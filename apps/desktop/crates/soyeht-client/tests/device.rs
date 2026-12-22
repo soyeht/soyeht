@@ -30,6 +30,15 @@ enum Decision {
     Never,
 }
 
+/// The greeting a server at the address opens with: anyone can send it, the engine's id being public.
+fn greet(socket: &mut support::Socket) {
+    send(
+        socket,
+        &json!({"jsonrpc":"2.0","method":"auth.challenge",
+               "params":{"nonce":STANDARD.encode([9_u8; 32]),"engineId":ENGINE_ID}}),
+    );
+}
+
 /// The engine of a pairing: `signer` is the key it answers with, `decision` the person's, which comes
 /// at once unless it is `Never`.
 fn engine(
@@ -57,11 +66,7 @@ fn engine_of(
     code: &'static str,
 ) -> (std::net::SocketAddr, std::thread::JoinHandle<bool>) {
     serve(move |mut socket| {
-        send(
-            &mut socket,
-            &json!({"jsonrpc":"2.0","method":"auth.challenge",
-                   "params":{"nonce":STANDARD.encode([9_u8; 32]),"engineId":ENGINE_ID}}),
-        );
+        greet(&mut socket);
         let begin = read(&mut socket).unwrap();
         assert_eq!(begin["method"], "pair.begin");
         let params = &begin["params"];
@@ -176,11 +181,7 @@ fn a_server_that_is_not_the_engine_never_reads_the_code_of_a_link_that_names_the
         let mut read_from_the_device = Vec::new();
         for attempt in 0..3 {
             let mut socket = accept_socket(listener.accept().unwrap().0).unwrap();
-            send(
-                &mut socket,
-                &json!({"jsonrpc":"2.0","method":"auth.challenge",
-                       "params":{"nonce":STANDARD.encode([9_u8; 32]),"engineId":ENGINE_ID}}),
-            );
+            greet(&mut socket);
             let begin = read(&mut socket).unwrap();
             if attempt == 2 {
                 send(

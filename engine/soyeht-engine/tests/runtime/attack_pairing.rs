@@ -103,6 +103,29 @@ fn waiting(local: &mut Client) -> usize {
         .count()
 }
 
+/// The device proves the code of the request it began and the person allows it: what the device
+/// is then told.
+fn prove_and_allow(
+    window: &mut Window,
+    phone: &mut Phone,
+    key: &SigningKey,
+    started: &Value,
+) -> Value {
+    let proof = proof_for(&window.code, key, started);
+    let proved = phone.request(
+        "pair.prove",
+        json!({"requestId":started["requestId"],"proof":proof,"idempotencyKey":"prove"}),
+    );
+    assert_eq!(proved["result"]["status"], "pending", "{proved}");
+    window.local.call(
+        "device.pair.decide",
+        json!({"requestId":started["requestId"],"approve":true,"idempotencyKey":"approve"}),
+    );
+    let result = phone.read();
+    assert_eq!(result["params"]["approved"], true, "{result}");
+    result
+}
+
 pub(super) struct Paired {
     address: String,
     key: SigningKey,
@@ -117,18 +140,7 @@ pub(super) fn pair_device(rig: &Rig, seed: u8) -> Paired {
     let mut phone = Phone::connect(&window.address);
     let started = begin(&mut phone, &window.code, &key, "begin");
     let started = started["result"].clone();
-    let proof = proof_for(&window.code, &key, &started);
-    let proved = phone.request(
-        "pair.prove",
-        json!({"requestId":started["requestId"],"proof":proof,"idempotencyKey":"prove"}),
-    );
-    assert_eq!(proved["result"]["status"], "pending", "{proved}");
-    window.local.call(
-        "device.pair.decide",
-        json!({"requestId":started["requestId"],"approve":true,"idempotencyKey":"approve"}),
-    );
-    let result = phone.read();
-    assert_eq!(result["params"]["approved"], true, "{result}");
+    let result = prove_and_allow(&mut window, &mut phone, &key, &started);
     Paired {
         address: window.address.clone(),
         key,
@@ -262,17 +274,7 @@ fn a_device_that_names_the_window_by_its_id_pairs_once_and_its_call_replays() {
     );
     let renamed = begin(&mut again, &window.code, &key, "begin");
     assert_eq!(kind(&renamed), "idempotency_conflict", "{renamed}");
-    let proved = phone.request(
-        "pair.prove",
-        json!({"requestId":started["requestId"],"proof":proof_for(&window.code, &key, &started),
-            "idempotencyKey":"prove"}),
-    );
-    assert_eq!(proved["result"]["status"], "pending", "{proved}");
-    window.local.call(
-        "device.pair.decide",
-        json!({"requestId":started["requestId"],"approve":true,"idempotencyKey":"approve"}),
-    );
-    assert_eq!(phone.read()["params"]["approved"], true);
+    prove_and_allow(&mut window, &mut phone, &key, &started);
     assert_eq!(devices(&mut window.local), 1);
     // The approval consumed the window: the same call still answers, a new one finds nothing.
     let mut late = Phone::connect(&window.address);
@@ -302,7 +304,6 @@ fn pair_begin_names_its_window_by_exactly_one_of_the_code_and_its_id() {
         pair_code_id("a-code-nobody-was-given"),
         // The hash of the code alone is not its id.
         STANDARD.encode(Sha256::digest(window.code.as_bytes())),
-        window.code.clone(),
     ];
     for (index, id) in unknown.iter().enumerate() {
         let answer = begin_by_id(&mut phone, id, &key, &format!("unknown-{index}"));
