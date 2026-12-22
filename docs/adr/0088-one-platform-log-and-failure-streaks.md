@@ -25,7 +25,8 @@ later, for a record made under the Core lock or read by a test. A line is writte
 `Error` implements `Failure` (an I/O error logs `io:` and its kind, since every one of them
 has the protocol kind `internal_error`), and so does `soyeht-mcp`'s.
 
-**One failure streak, in the engine.** `Streak` keeps the consecutive failures of one thing
+**One failure streak, beside the log.** `Streak` (`soyeht_platform::log::streak`, which the
+engine re-exports, and `soyeht-process` uses for its command guard) keeps the consecutive failures of one thing
 that is retried or polled. It says when to log (the first failure and each change of kind;
 `Streak::retrying` also at attempts 2, 4, 8, ...) and, for a retried thing, how long to wait.
 The editor effects (ADR 0082), the tick, the background jobs, the usage schedule and the
