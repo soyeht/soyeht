@@ -1,4 +1,5 @@
 //! Public wire models and bounded framing for Soyeht clients.
+//! (Probe of the hosted gate; this branch is never merged.)
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
 pub mod client_policy;
