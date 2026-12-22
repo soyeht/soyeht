@@ -296,7 +296,7 @@ impl Core {
             .clone()
             .ok_or_else(|| errors::internal("Dispatch checkpoint has no pane"))?;
         if task.owner_pane_id.as_ref() != Some(&pane_id) {
-            return self.end_unowned_dispatch(workspace, task_id, &pane_id, checkpoint);
+            return unowned::end(self, workspace, task_id, &pane_id, checkpoint);
         }
         if checkpoint.stage == "reserved" {
             return self.prepare_dispatch_worktree(workspace, task_id);
