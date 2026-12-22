@@ -460,6 +460,14 @@ class Teardown(unittest.TestCase):
                     platform.time.sleep(0.05)
 
 
+class ProcessExists(unittest.TestCase):
+    def test_this_process_exists_and_one_that_ended_does_not(self):
+        self.assertTrue(platform.process_exists(os.getpid()))
+        child = subprocess.Popen([sys.executable, "-c", "pass"])
+        child.wait()
+        self.assertFalse(platform.process_exists(child.pid))
+
+
 class WaitEvent(unittest.TestCase):
     """`Client.wait_event` takes the next message of one method and keeps the rest."""
 
