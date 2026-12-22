@@ -3,6 +3,9 @@
 Status: PARTIAL, decided by Caio on 2026-09-10. The agent pane (ACP) is
 settled. The raw terminal pane awaits a data-driven EXPERIMENT;
 this contract defines what the engine must prepare for that experiment.
+One part of it no longer waits (2026-12-22): a harness that reports its own
+state to the terminal is believed as a hint, by the rules of section 3.1,
+which are decided and not built.
 Source: (internal analysis, outside the repository) (internal analysis).
 
 ## 1. States clients receive (both pane types)
@@ -18,6 +21,9 @@ no notification for 90 s with an open turn → “no signal”; process exited �
 `dead`. Exact; no screen reading.
 
 ## 3. Raw terminal pane — DECISION DEFERRED TO AN EXPERIMENT
+This section is about telling the state from the outside, by a hook, a marker or the screen. A state
+the harness reports by itself needs none of it: section 3.1.
+
 Caio's decision: do not choose between a hook, marker or regex now. Decide
 using data, like a data scientist, after measuring several harnesses.
 His hypothesis: a lightweight classifier over the screen should work better
@@ -27,10 +33,89 @@ Simple starting signal: changing screen = working; static screen = stopped.
 Rules already in effect, drawn from others' mistakes (issues):
 - never declare `idle` before the first sign of life; `task_next` and the
   loop send prompts only after the first real `idle`;
-- “waiting for you” only with a real request; any new signal clears it;
+- “waiting for you” only with a real request, or, in a terminal pane, with the harness's own live
+  `blocked` report (section 3.1), where no request exists to answer; any new signal clears it;
 - partial coverage appears as “unknown”, never as `idle`;
 - if hooks are introduced, they follow the harness contract (JSON stdout,
   short duration) and are not written into the user's shared configuration.
+
+### 3.1 The state a harness reports (decided 2026-12-22, not built)
+
+Some harness programs write their own state into the terminal's output, as an operating-system
+command numbered 7501: `ESC ] 7501 ; key=value:key=value... ` ended by BEL or `ESC \`. It needs no hook,
+no setting and no file. This is how a terminal pane has a state whoever started the harness in it,
+and the only way for one the person started by hand.
+
+**Measured** on Linux with the real programs in a real Soyeht pane (Claude Code 2.1.354, Codex 0.179.0,
+OpenCode 2.2.5): 233 sequences in 12 runs, all of them read whole by the engine, usually within 0.2 s of
+what they tell. Codex and OpenCode report always. Claude Code reports only when the terminal answers its
+question first; ADR 0211 says who answers, when, and what happens when nobody does. **Not measured:** any
+harness on macOS or Windows, Cursor Agent and Antigravity.
+
+**A report is a hint, never permission.** Any program in the pane, a file shown with `cat` or a remote
+machine can print one. It may change what the pane shows, and it may hold a message back. It never
+authorises typing, approving, answering or running anything. For a message it can at most make the engine
+look at the screen and the foreground (contract 29, section 6).
+
+**Reading.** The engine finds the sequences in the output it reads from the supervisor, off the Core
+lock, and the bytes go on to the clients unchanged. A sequence may be cut at any byte between two reads,
+the two characters of `ESC \` included, ends either way, is cancelled by CAN, SUB or an `ESC` that starts
+another sequence, and is dropped above 4096 bytes. Of a report the engine keeps the state, its `kind`,
+its `app` and its `id`. **`msg` and `title` are dropped where they are read**: they carry command lines and
+words of the conversation, so they are not shown, stored, sent or logged.
+
+**Whose report it is.** The table that knows the harnesses holds the `app` name each one reports
+(`claude-code`, `codex`, `opencode`). A report counts only when that harness is the foreground program of the
+terminal. The engine then ties the report to that process, by its pid. A report whose `app` names
+another program, or none, is dropped. (`clear` carries no `app` and applies to what is held.)
+
+**Records.** A report with no `id` is the program's own (the root). One with an `id` is about a part of it:
+a session, a screen of its start. A new report replaces the one of the same `id`, `clear` removes it and
+those below it, and a `clear` with no `id` removes all. The engine holds at most 64 a pane and lets the
+least recently changed go.
+
+| The live reports of the process in front | `state` | `confidence` |
+|---|---|---|
+| any `blocked`, whatever its `id`, with `kind` `permission`, `question` or `auth` | `waiting_for_you` | 0.9 |
+| any `blocked` with no `kind`, or with one not known | `waiting_for_you` | 0.7 |
+| else the root says `working` | `working` | 0.9 |
+| else the root says `idle` or `done` | `idle` | 0.9 |
+| else the root says `error` | `idle`, with a phrase that says it stopped with an error | 0.7 |
+| none: nothing reported yet, `clear`, or the harness left the foreground | `unknown` | 0 |
+| a report with no known harness in front (`ssh`, `tmux`, a container, a script) | `unknown` | 0 |
+
+`source` is `osc`. The two confidences are chosen, not measured rates: they only say "below 1" and "less
+sure".
+
+- **A `blocked` of any `id` counts**, because Codex reports the review screen of its hooks under an `id` of
+  its own while its root still says `idle` (seen).
+- **`error` was never seen.** The protocol defines it as "failed and stopped". An agent pane whose turn ends
+  in an error is `idle` too (section 2), so a terminal pane says the same. It never counts as "waits at
+  its prompt" for a message.
+- **With no known harness in front nothing is shown**, not even a hint: nothing would end it. The
+  foreground stays `ssh` when the program at the other end dies, so its last word would stay for ever.
+- **A question a hook told** (contract 28, section 7) also makes the pane `waiting_for_you`, with `source`
+  `hook`, and wins over the reports while it is held.
+- No request exists behind a `blocked` report, so there is nothing to answer: no card, no button. The pane
+  is opened and the person answers in the terminal.
+
+**What ends a report.** The foreground program, not a clock. A program killed with `kill -9` sends nothing
+(seen), Claude Code suspended with Ctrl+Z sends nothing (seen), OpenCode sends nothing when it exits
+(seen). So:
+
+- every live report of a process is dropped as soon as a read of the foreground shows anything other than
+  that process: the shell, another program, or another run of the same harness;
+- a pane with a live report is read again whenever it prints, **whether or not an app watches** (below,
+  "When it is read"). A shell that gets its terminal back prints (seen 12 to 37 ms after a kill);
+- a harness brought back with `fg` is `unknown` until it reports again;
+- there is no time limit: a turn may take hours, and a harness may wait for days.
+
+**What the clients get.** The state, `source`, `confidence` and the engine's own phrase, in the snapshot and
+`pane.updated` like any other pane. The phrase is the engine's words for the state and the kind, never the
+report's. A first change is told at once and later ones at most once a second for a pane, the newest
+winning, so a loop that prints thousands of reports costs one event a second. A report raises no system
+notification. What was reported is kept in memory: after the engine restarts a pane is `unknown` until the
+engine reads a report, one printed while it was away included.
 
 ## 4. What the engine must prepare for the experiment (included in v1)
 1. **Pane frame recording**: on each screen change, store
@@ -57,7 +142,7 @@ the labels; decide per harness. Learn from issues: “notification with two mean
 “sticky state”, “background shell”, “permission prompt that looks idle”.
 
 ## Review applied (2026-09-10, finding R12)
-One enum for both pane types: `starting`, `working`, `idle`, `waiting_for_you`, `cancelling`, `no_signal`, `recovering` (engine reconnecting to ptyd), `dead`, `unknown`. Each state carries `source` (`protocol | hook | osc | screen | none`) and `confidence` (0–1). `waiting_for_you` requires an open request; `no_signal` neither clears a request nor releases the loop/`task_next`; `starting` never becomes `idle` without a real signal; for an agent pane that signal is the open session (`pane.session_started`).
+One enum for both pane types: `starting`, `working`, `idle`, `waiting_for_you`, `cancelling`, `no_signal`, `recovering` (engine reconnecting to ptyd), `dead`, `unknown`. Each state carries `source` (`protocol | hook | osc | screen | none`) and `confidence` (0–1). `waiting_for_you` requires an open request, except in a terminal pane whose harness reports that it is blocked (section 3.1); `no_signal` neither clears a request nor releases the loop/`task_next`; `starting` never becomes `idle` without a real signal; for an agent pane that signal is the open session (`pane.session_started`).
 
 ## Exit status of a dead terminal
 A terminal pane in the `dead` state carries `exitCode` when the supervisor recorded the process's
@@ -112,7 +197,9 @@ no version.
 unless the last read is younger than a second) and otherwise only when it has printed since its last read (or has just
 been adopted after an engine restart, so a harness already running and idle is labelled), a change of
 the foreground program always printing, those reads coalesced to one per 2 seconds and only while an app subscribed to
-events watches. An idle shell costs nothing. A pane restored after an engine restart keeps the harness it had until it
+events watches. An idle shell costs nothing. With section 3.1 (not built) a report of a pane's harness, and any output
+of a pane that holds one, make the same coalesced read due with no app watching: a harness that died must not stay
+`working` because every app was closed. ADR 0211 reads the one pane that asked, at once. A pane restored after an engine restart keeps the harness it had until it
 prints; one whose process ended loses it at once. `agent.list` never fails for the sake of a terminal: with no supervisor, a
 supervisor that does not list the `foreground` feature, or a read that fails, it answers with what is known. When a
 read is due it waits for the supervisor's answer, which is bounded by the supervisor link's own timeout.

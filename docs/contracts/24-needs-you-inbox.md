@@ -1,9 +1,11 @@
 # Contract 24 · The needs-you inbox
 
-Status: v1. Built on contract 05 (pane state), contract 04 (the agent session, its requests and
-`pane.turn_ended`) and contract 10 (the app bar).
+Status: v1 for agent panes. Terminal panes (section 1.1) are decided on 2026-12-22 and not built. Built on
+contract 05 (pane state), contract 04 (the agent session, its requests and `pane.turn_ended`) and
+contract 10 (the app bar).
 
-One picker lists every agent pane of every workspace with what it is doing, so the person sees at a
+One picker lists every agent pane of every workspace, and every terminal pane whose harness tells its
+state, with what it is doing, so the person sees at a
 glance which agents wait for them, without opening each workspace. It opens from a shortcut and from
 the top bar, where a badge counts the agents that need them. The rules are shared by the Mac, and the
 Windows and Linux app: their cases are `contracts/vectors/needs-you.json`, which both pass. This
@@ -11,7 +13,7 @@ contract adds no wire method and no event; it reads what the clients already hol
 
 ## 1. The state of a pane
 
-Only agent panes are listed. A row has exactly one of four states:
+Agent panes are listed, and terminal panes by the rules of section 1.1. A row has exactly one of four states:
 
 | State | Word | What it means |
 |---|---|---|
@@ -24,8 +26,35 @@ The first rule that holds decides, in this order: a request open or `waiting_for
 `dead` or `no_signal` (`error`); a working state (`working`); an unseen failure (`error`); an unseen
 reply (`needs_you`); otherwise `done`. A turn that runs again hides what an earlier turn left unseen.
 
-A pane that is not an agent (a terminal, an editor, a web page, a writing document) is never listed:
-only an agent pane asks for the person through a request or a reply.
+An editor, a web page or a writing document is never listed, and neither is a terminal with nothing to
+say (section 1.1).
+
+### 1.1 Terminal panes (not built)
+
+A harness in a terminal pane reports its own state (contract 05, section 3.1), so the person is told that
+it waits for them too, also when they started it by hand.
+
+- **Which are listed.** A terminal pane is listed while it runs a known harness (`terminalHarness`) and its
+  state is `waiting_for_you`, `working` or `idle`. With the state `unknown` it is **not** listed: "Done" would
+  claim something nobody knows. A plain shell is never listed, and a dead terminal is not an error of an
+  agent.
+- **Its state** follows the table above. `waiting_for_you` is `needs_you` with no request behind it, and the
+  marks of section 2 give the unread reply.
+- **An unread reply.** A terminal has no `pane.turn_ended`. When its state goes from `working` to `idle` while
+  no view shows the pane, that leaves a `reply` unseen. A turn the person interrupted ends the same way and
+  is not told apart: a client that did not show the pane at that moment lists it once too often. A view that shows the
+  pane, or the state running again, clears the mark, and so does a pane that becomes `unknown`.
+- **The line** is the pane's phrase, which is the engine's own words ("Asks for permission", "Asks a
+  question", "Asks for a sign-in"). What the program wrote beside its report is never shown.
+- **Choosing it opens the pane**, which shows the terminal. There is no approve button and no answer on
+  the row, on any client: a report proves nothing about who wrote it, and the engine does not know the
+  question.
+- **A message that waits for the person** (contract 29, R25) lists and counts the pane as `needs_you` too,
+  whatever its state, `unknown` included.
+- The badge counts these rows like the others. The app bar's badge (contract 10) does not: no request is
+  open. A terminal pane's report raises no system notification.
+
+The cases join `contracts/vectors/needs-you.json` with the code.
 
 ## 2. A reply that has not been read
 
@@ -96,5 +125,6 @@ app bar.
   says it.
 - A reply that arrives while a view shows the pane in a window that is behind another application counts
   as read: the clients do not track which application is in front for this rule.
+- A terminal harness that does not report its state (contract 05, section 3.1) is not listed.
 - The picker lists panes of the engine the window is connected to (contract 22 holds several engines);
   one picker per engine follows when a window shows more than one.

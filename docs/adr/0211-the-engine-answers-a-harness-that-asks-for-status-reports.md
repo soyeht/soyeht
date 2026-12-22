@@ -1,0 +1,141 @@
+# ADR 0211: The engine answers a harness that asks whether its status reports are read
+
+- Status: accepted, not built
+- Date: 2026-12-22
+- Builds on ADR 0205 (an input names the program it is for; open pull request 559), ADR 0165 (which
+  harness a terminal runs), ADR 0079 (nothing blocks under the Core lock), ADR 0122 (a feature of the
+  supervisor's welcome), contract 05, section 3.1 (what a report means) and contract 29, section 6.
+
+## Context
+
+Some harness programs report their state (`working`, `blocked`, `idle`, `done`) in the terminal's output, as
+an operating-system command numbered 7501. It is the only way Soyeht learns the state of a harness that the
+person started by hand, since nothing is written into the person's files (contract 29, section 6).
+
+Of the three programs measured, two report always. **Claude Code reports only if the terminal answers its
+question.** At its start it writes `ESC ] 7501 ; ? BEL`, then asks for the device attributes (`ESC [ c`), a
+question most terminals answer. It asks once per start.
+
+Measured on Linux with Claude Code 2.1.354:
+
+- the answer has to come before any answer to the device attributes, and soon: after 0.5 s and 1.5 s it was
+  accepted, after 2.5 s and 3 s it was not;
+- the shortest answer, the question itself (`ESC ] 7501 ; ? BEL`), works as well as one that lists states;
+- with no answer it never reports in that run, whether or not the device attributes are answered;
+- today nothing in Soyeht answers either question. No client answers the device attributes (ADR 0194, as
+  corrected), so nothing gets ahead of ours on macOS and Linux.
+
+**The danger is an answer that nobody reads.** It stays in the terminal's input, and the next shell shows it
+as typed text. A probe printed the question by hand at a prompt and answered whenever the terminal was in raw
+mode. At the pane's own shell nothing was left (0 of 900 tries). In a `bash` started inside `zsh`, text was
+left at the prompt in 127 of 600. Why is not known. Raw mode is therefore no proof that the program that
+asked is the one that reads.
+
+## Decision
+
+1. **The engine answers**, nobody else. No client and no supervisor answers this question.
+2. **Only to a harness that needs it.** The harness table says for each harness if its reports depend on the
+   answer. Today that is Claude Code alone. OpenCode asks too and reports the same with an answer, a late
+   one and none, so an answer would add a write and gain nothing.
+3. **Bound to the program.** When the engine reads the question in a pane's output it asks the supervisor for
+   the foreground of that one pane (`Foreground`), off the Core lock, as the scan of contract 05 does. It goes
+   on only when the program in front is a harness of point 2. It then writes the answer with the **guarded
+   input** of ADR 0205, naming the `pid` it just read. A shell is never such a program, so no shell is
+   answered, a nested one included. That follows from the rule; the 600 tries were not repeated with it.
+4. **The bytes** are fixed: `ESC ] 7501 ; ?` and the ending the question had (BEL, or `ESC \`). They hold no
+   newline and nothing the program sent.
+5. **Once, and in time.** At most one answer for a process, one try. The engine gives up when it could not
+   write within 1 second of reading the question: 1.5 s was accepted, and the time the bytes waited before
+   the engine read them is not known. A question in output that the engine only catches up on (after it
+   started, or found the pane again) is not answered, since its age is not known.
+6. **It is not input of the person.** It is not a `pane.input`: it marks no draft (contract 29, R13), ends no
+   question, gives no size back to the computer (contract 28, section 6) and leaves no row in the engine's
+   record of inputs. It does take its turn among the pane's inputs, so it never lands inside a paste or
+   between a paste and its Enter. If that turn does not come in time it is not written.
+7. **A supervisor without `guarded-input` or `foreground` in its welcome gets nothing written.** The engine never
+   sends these bytes as a plain input.
+8. **The person's settings do not matter here.** Nothing is written to a file, and nothing is given to the
+   harness at its launch.
+
+### When the answer is late or withheld
+
+That run of the harness stays silent until it is started again. Nothing is retried. The pane's state is
+`unknown`, it is not in the needs-you list, and a message for it is held for the person to paste
+(contract 29, R18, reason `by_hand`). Nothing is typed because an answer failed. The engine logs that it did
+not answer and the kind of the cause, once per change of kind, and never the bytes of the pane.
+
+## Why the engine and not the supervisor
+
+Both places were measured, with a stand-in that asks and times the answer, and with the real program.
+
+| | Supervisor | Engine |
+|---|---|---|
+| Time to the answer, stand-in (median of 200) | 0.14 ms | 1.05 ms |
+| Time to the answer, real program | 0.03 to 0.04 ms | 1.3 to 9.7 ms, accepted |
+| Ahead of any client | always: it answers before it stores the bytes | yes in 200 of 200, while the engine runs and keeps up |
+| Works with no engine running | yes | no |
+| Knows which program is a harness | no: it knows pids and paths | yes, the table is there |
+| New surface | a scanner and a write in the supervisor, plus a way to give it the harness table | none in the supervisor: two requests it has or is getting |
+
+The binding of point 3 decides it. The supervisor cannot tell a harness from any other program without the
+table, and the table changes with harness releases, while a running supervisor outlives engine updates. The
+measured engine is 50 to 1000 times inside the limit. The engine's time above did not include the
+foreground read and the guard, which are two more local round trips; the change that builds this measures
+the whole.
+
+What it costs: a Claude Code started while no engine runs, or while one restarts, is silent for that run.
+With no engine there is also nobody to show a state or deliver a message.
+
+## A later answer to the device attributes
+
+If a client or the engine ever starts to answer `ESC [ c`, Claude Code will take an answer that arrives before
+ours as "not supported". That change must then keep the output that holds the question from the clients until
+this answer is written or given up. Nothing needs it today.
+
+## Windows: held until measured
+
+Nothing of this ran on Windows. By reading the source of the console, the older console built into Windows
+answers the device attributes itself, at once, so it may be ahead of ours, and Claude Code would stay silent.
+The newer one leaves them to the terminal. The two programs that report always do not depend on any of this,
+only on their reports passing through. On Windows the guard is weaker as well (ADR 0205: the process runs in
+the pane's job, which does not say that it reads the console). Until it is measured **no answer is written on
+Windows**. The measurement must show, on builds 26100 and 26300:
+
+1. the supervisor reads the three test sequences byte for byte (reports of both endings, and the question);
+2. a program that asks reads our answer before any answer to the device attributes, and what the console
+   answers by itself when nobody else does;
+3. the real Claude Code reports after our answer;
+4. nothing is left at the `cmd.exe` prompt when the harness ends right after it asked.
+
+If 2 or 3 fails, Claude Code started by hand has no state on Windows, and its messages are held.
+
+## What a forged question can do
+
+Any program can print the question. The answer goes out only while a harness that needs it is in front, once for
+its process, and holds nothing the program chose. The worst case is nine or ten harmless bytes sent to a
+harness that did not ask. What Claude Code does with an answer it did not ask for was not measured.
+
+## Considered
+
+- **The client that shows the pane answers.** It took 3.3 ms, but a pane nobody shows would get no answer, and
+  two clients would give two.
+- **Answer whenever the terminal is in raw mode.** The 127 of 600 above.
+- **Raw mode, and the foreground is not the pane's own shell.** No gain was seen: 179 of 600 in the same nested
+  shell, which has a process group of its own.
+- **Give Claude Code its hooks instead.** That is the per-launch way, and it stays for a harness that Soyeht
+  starts. For one started by hand it means writing into the person's files, which the owner declined on
+  2026-12-22 (ADR 0165).
+
+## Consequences
+
+- The answer is written for a Claude Code that Soyeht started too: its state is shown by the same rule
+  (contract 05). Its messages still go by its hooks.
+- Once answered, Claude Code stops animating the terminal's title (seen). The baseline rules of the pane-state
+  experiment (ADR 0069) read that animation, so a recording made after this holds fewer of its marks.
+- A harness release that changes the question makes the harness silent, never wrong. The end to end run with
+  the real programs (contract 29, A16) is what notices.
+
+## Not measured
+
+macOS and Windows with a real harness; the whole path with the foreground read and the guard; what is left at
+a shell when a harness dies between its question and the answer; Cursor Agent and Antigravity.

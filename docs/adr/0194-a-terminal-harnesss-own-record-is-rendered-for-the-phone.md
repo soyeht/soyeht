@@ -170,9 +170,14 @@ The item and the answer, whatever the harness:
   or direction-changing character) with the blanks collapsed, or its question has no answers and
   says `truncated`. A file written is shown by its
   path only, so it has no answers.
-- The terminal itself answers the harness's queries (the cursor position, the device attributes, a
-  colour query) through `pane.input` too, and a window gaining or losing focus sends its report.
-  None of these ends a question; any other byte does.
+- A window that gains or loses focus sends its report through `pane.input`. An answer of a terminal to
+  a harness's query (the cursor position, the device attributes, a colour) would come the same way. The
+  engine knows these forms, and none of them ends a question; any other byte does. **Corrected on
+  2026-12-22:** this said that the terminal answers those queries. No Soyeht client does. The Mac's
+  emulator produces the answer and the app drops it on purpose, so that replayed output never types into a
+  shell (a test of the client code showed it; the iPhone and the iPad share that code, read and not run). The
+  screen parser of the Windows and Linux app, and of Android, has no handler for the device attributes
+  (read). The one query the engine itself answers is that of ADR 0211.
 
 ## Where the reader lives
 
