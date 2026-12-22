@@ -5,8 +5,8 @@ Linux. The wire is in `contracts/protocol.json`: the method `pane.view.read`, th
 `pane.view.changed`, the methods `pane.view.bind`, `pane.view.ask` and `pane.view.answer`, the
 types `RenderedItem`, `PaneViewPage`, `RenderedViewState` and the limits `renderedView*`. The reader is
 `engine/soyeht-transcript`, and the engine's part is `engine/soyeht-engine/src/rendered_view`. The shared
-Swift client's part (the state below the views) is section 10. No view draws it yet; the phone's screen is
-designed apart and lands on this contract.
+Swift client's part (the state below the views) is section 10, and the iPhone's and iPad's screen is
+section 11.
 
 ## 1. What the contract promises
 
@@ -390,3 +390,32 @@ never read the wire.
   A failed read is the view's status and a log line by its kind, never an alert, and the beat asks again.
   A pane the engine refuses (`invalid_params`: not a terminal pane, or not a pane) is `unavailable`
   and its beat stops; only a new connection or a view shown again reads it.
+
+## 11. The iPhone's and iPad's screen
+
+The screen of one terminal pane (`PhonePaneDetail`) reads the pane's view while it is up and shows
+the face `PaneFacePolicy` names. The face is taken once per visit (`PaneFaceLatch`), and after that
+only the person changes it: a conversation that appears under a terminal in use only offers its
+button in the navigation bar, and one whose binding is lost stays, with its notice and the way to
+the terminal, so the computer's pane is never sized by itself. The button of the navigation bar is
+remembered for the pane; "Type in the terminal" and "Show terminal" inside the conversation hold for
+the visit.
+
+- **The conversation** (`RenderedConversationView`) draws messages and tool calls with the rows and
+  the Markdown of the agent conversation, in the active palette and the system's text size. A turn
+  that ended any other way than `end_turn` is one quiet line. The question that waits is a card
+  over the composer with its options; a question with none says to answer in the terminal and
+  offers the button. `truncated` messages and `earlier` history say the terminal or the computer
+  has the rest, and `mayBeIncomplete` says so.
+- **The composer** types a message into the pane and takes dictation, under the rule of section 5:
+  when something blocks typing it says what, and offers "Type in the terminal" where the terminal
+  would take it (`RenderedComposerState`). It offers stop while the pane's turn runs and nothing is
+  typed.
+- **The terminal** face sizes the pane to the screen (section 6) as soon as it appears, because a
+  scaled-down grid of the computer's size is not readable on a phone, unless the person chose the
+  computer's size in the pane's menu; it says which device holds the size when another does. That
+  choice is the screen's own: a card of the pane board keeps following the computer unless asked
+  there.
+- Not drawn: the panes of a board and the watch (cards of a board show the terminal as before),
+  thoughts (no item kind carries them), tool output, attachments in the composer, a choice of
+  font or background for the conversation, and history older than the engine's window.

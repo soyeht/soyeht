@@ -21,6 +21,25 @@ public enum RenderedInputBlock: Equatable, Sendable {
   case tooLong
 }
 
+/// What the composer of a pane's conversation offers.
+public struct RenderedComposerState: Equatable, Sendable {
+  /// The action is stop: a turn runs and nothing is typed.
+  public let stops: Bool
+  public let enabled: Bool
+  /// Why nothing can be typed, to say beside the composer.
+  public let notice: RenderedInputBlock?
+
+  /// `block` is `EngineClient.renderedInputBlock` for the draft. A view that is being read says
+  /// nothing and keeps the button, or it would blink at every change of a running turn; a tap then
+  /// is refused and the screen says why.
+  public init(block: RenderedInputBlock?, draftIsEmpty: Bool, turnRunning: Bool) {
+    let open = block == nil || block == .reading
+    stops = open && draftIsEmpty && turnRunning
+    enabled = stops || (open && !draftIsEmpty)
+    notice = block == .reading ? nil : block
+  }
+}
+
 enum RenderedInputPolicy {
   /// What blocks typing whatever the message is; `current` is `RenderedViewReplica.isCurrent`.
   static func block(connected: Bool, pane: Pane?, view: RenderedView, current: Bool)

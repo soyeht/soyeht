@@ -30,6 +30,32 @@ public enum PaneFacePolicy {
     if offersConversation(status: status, hasItems: hasItems) { return .conversation }
     return status == .loading && runsHarness ? .loading : .terminal
   }
+
+  /// Whether a screen holds its pane's size: it shows the terminal, sized to this device, and the
+  /// app is not in the background.
+  public static func holdsSize(face: PaneFace, choice: TerminalSizeMode, inBackground: Bool) -> Bool
+  {
+    face == .terminal && choice == .fitThisScreen && !inBackground
+  }
+}
+
+/// The face of one visit of a pane's screen. It is taken once, when the pane can say which, and
+/// after that only the person changes it: a view that changes under their fingers never swaps the
+/// screen, and a lost binding never shows the terminal by itself, which would size the computer's
+/// pane.
+public struct PaneFaceLatch: Equatable, Sendable {
+  private var held: PaneFace?
+
+  public init() {}
+
+  /// What to show when the pane offers `offered` now.
+  public func face(_ offered: PaneFace) -> PaneFace { held ?? offered }
+
+  public mutating func take(_ offered: PaneFace) {
+    if held == nil && offered != .loading { held = offered }
+  }
+
+  public mutating func choose(_ face: PaneFace) { held = face }
 }
 
 /// The panes whose terminal the person chose over the conversation, kept on this device.

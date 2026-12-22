@@ -102,4 +102,16 @@ extension RenderedView {
       return
     }
   }
+
+  /// What an empty conversation says.
+  var emptyNotice: String {
+    switch status {
+    case .pending:
+      "The program has not written this conversation yet. The terminal shows its screen."
+    case .unreadable:
+      "This conversation cannot be read. The terminal shows what is on the screen."
+    case .live: "Nothing has been said yet."
+    case .loading, .unbound, .unknown, .unavailable: "No conversation to show."
+    }
+  }
 }
