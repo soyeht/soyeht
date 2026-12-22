@@ -26,8 +26,10 @@ pub(super) const HARNESS: Harness = Harness {
     dialog: Dialog {
         // Seen in the program's own dialog (ADR 0194): `y` proceeds and Esc declines, in the
         // dialog of a command. Its hotkeys need no Enter. A patch, a tool of a server and a
-        // permission request are other dialogs.
-        tools: &["Bash"],
+        // permission request are other dialogs. No tool is listed: two calls of one reply are
+        // told together while the first is the one on the screen, so the question held can be
+        // the other one. Answers return when the dialog is bound to the screen.
+        tools: &[],
         answers: &[
             Answer {
                 keys: "y",

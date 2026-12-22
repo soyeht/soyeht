@@ -131,7 +131,8 @@ fn claude_is_given_the_session_id_and_the_hook_in_its_arguments() {
         Some("registry.claude-acp")
     );
     // What it sends when its dialog is shown (read from the program's own hook): the phone gets
-    // the keys of that dialog, and the hook that says the tool ran settles it.
+    // the question, with no answers (contract 28, section 7), and the hook that says the tool ran
+    // settles it.
     let words: Vec<&str> = asking["args"]
         .as_array()
         .unwrap()
@@ -152,12 +153,12 @@ fn claude_is_given_the_session_id_and_the_hook_in_its_arguments() {
         "tool_name":"Bash","tool_input":{"command":"touch ./probe-file","description":"probe"},
         "permission_suggestions":[{"type":"setMode","mode":"acceptEdits","destination":"session"}]}),
     );
-    assert_eq!(question_options(&mut client, &pane), ["1", "\u{1b}"]);
+    assert_unanswerable(&mut client, &pane, "touch ./probe-file", "pending");
     run(
         json!({"session_id":chosen,"hook_event_name":"PostToolUse","tool_name":"Bash",
         "tool_input":{"command":"touch ./probe-file","description":"probe"},"tool_use_id":"toolu_01"}),
     );
-    assert!(question_options(&mut client, &pane).is_empty());
+    assert_unanswerable(&mut client, &pane, "touch ./probe-file", "completed");
 }
 
 /// The command line the `-c` override of `event` gives Codex as its hook.
@@ -173,12 +174,13 @@ fn codex_line(started: &Started, event: &str) -> String {
         .replace("\\\\", "\\")
 }
 
-/// The question a hook told, as the phone reads it: the keys of the newest `permission_request`.
-fn question_options(client: &mut Client, pane: &str) -> Vec<String> {
+/// The question a hook told, as the phone reads it: the newest `permission_request`, which shows
+/// `title` in the state `status` and has nothing to tap.
+fn assert_unanswerable(client: &mut Client, pane: &str, title: &str, status: &str) {
     let item = question_of(client, pane).expect("no question was shown");
-    let item: soyeht_protocol::RenderedItem = serde_json::from_value(item).unwrap();
-    let options = item.options.unwrap_or_default();
-    options.into_iter().map(|option| option.option_id).collect()
+    assert_eq!(item["tool"]["title"], title);
+    assert_eq!(item["tool"]["status"], status);
+    assert_eq!(item["options"], json!([]));
 }
 
 #[cfg(unix)]
@@ -199,7 +201,7 @@ fn codex_is_given_its_hooks_for_its_launch_only() {
     let said = run_hook(&rig, &started, &line, &payload);
     assert_told(&rig, &mut client, &pane, "registry.codex-acp", said);
     // What it sends when its dialog is shown (read from the program's own hook): the phone gets
-    // the keys of that dialog.
+    // the question, with no answers (contract 28, section 7).
     let ask = json!({"session_id":SESSION,"turn_id":"t","transcript_path":null,"cwd":"/w",
         "hook_event_name":"PermissionRequest","model":"m","permission_mode":"default",
         "tool_name":"Bash","tool_input":{"command":"touch probe-file","description":"probe"}});
@@ -210,11 +212,11 @@ fn codex_is_given_its_hooks_for_its_launch_only() {
         &ask,
     );
     assert!(said.status.success(), "{}", stderr(&said));
-    assert_eq!(question_options(&mut client, &pane), ["y", "\u{1b}"]);
+    assert_unanswerable(&mut client, &pane, "touch probe-file", "pending");
     let over = json!({"session_id":SESSION,"hook_event_name":"PostToolUse","tool_name":"Bash",
         "tool_input":{"command":"touch probe-file","description":"probe"}});
     run_hook(&rig, &started, &codex_line(&started, "PostToolUse"), &over);
-    assert!(question_options(&mut client, &pane).is_empty());
+    assert_unanswerable(&mut client, &pane, "touch probe-file", "completed");
 }
 
 #[cfg(unix)]

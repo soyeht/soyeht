@@ -44,6 +44,9 @@ fn bound_pane(rig: &Rig, client: &mut Client) -> (String, String) {
     let workspace = create_workspace(client, "Ask", &rig.path, "ask-workspace");
     let pane = create_terminal(client, &workspace, "ask-pane");
     let binding = pane_binding(rig, client, &pane, "binding.txt");
+    // The answers of a dialog, which the shipped engine holds back until the dialog is bound to
+    // the screen (contract 28, section 7).
+    fs::write(rig.path.join("test-answer-claude-dialog"), "").unwrap();
     let (_, record) = record_in_home(rig);
     fs::write(&record, line("u1", "user", "hello")).unwrap();
     hook(

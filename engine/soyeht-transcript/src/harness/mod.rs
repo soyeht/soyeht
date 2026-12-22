@@ -82,7 +82,12 @@ impl Dialog {
 impl Harness {
     /// The answers the dialog of `tool` takes, none when the engine does not know that dialog.
     pub fn answers(&self, tool: &str) -> Vec<PermissionChoice> {
-        if !self.dialog.tools.contains(&tool) {
+        self.answers_listing(self.dialog.tools, tool)
+    }
+
+    /// [`Self::answers`] with `listed` as the tools the dialog lists.
+    pub fn answers_listing(&self, listed: &[&str], tool: &str) -> Vec<PermissionChoice> {
+        if !listed.contains(&tool) {
             return Vec::new();
         }
         self.dialog
