@@ -13,8 +13,9 @@ public enum MachineError: Error, Equatable, LocalizedError {
   /// The file of saved machines could not be read: a machine added now would be gone at the next
   /// start, so none is added.
   case listUnreadable
-  /// The machine to pair with is an engine this window already reaches.
-  case alreadyHere
+  /// The machine to pair with is an engine this window already reaches. A pairing that was made
+  /// before that was known is undone, and leaves this at the machine; one never made leaves nothing.
+  case alreadyHere(Removal)
   /// A pairing succeeded and the machine could not be saved: the device was revoked at the machine,
   /// or stays listed there (`Removal.stillListed`).
   case notSaved(Removal)
@@ -24,12 +25,16 @@ public enum MachineError: Error, Equatable, LocalizedError {
     case .notATarget: "That is not a host the SSH route can use."
     case .sshUnavailable: "This app cannot reach a machine over SSH."
     case .pairingUnavailable: "This app cannot keep the access of a paired machine."
-    case .alreadyHere: ClientPolicy.machineSameEngine
+    case .alreadyHere(let removal): Self.words(ClientPolicy.machineSameEngine, removal)
     case .listUnreadable:
       "\(ClientPolicy.machineNotSaved) \(ClientPolicy.machineListUnreadable)"
-    case .notSaved(let removal):
-      [ClientPolicy.machineNotSaved, removal.text].compactMap { $0 }.joined(separator: " ")
+    case .notSaved(let removal): Self.words(ClientPolicy.machineNotSaved, removal)
     }
+  }
+
+  /// Why a machine is not kept, and what undoing its pairing left behind.
+  private static func words(_ why: String, _ removal: Removal) -> String {
+    [why, removal.text].compactMap { $0 }.joined(separator: " ")
   }
 }
 
