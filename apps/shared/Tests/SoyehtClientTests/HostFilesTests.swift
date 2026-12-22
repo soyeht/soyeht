@@ -140,41 +140,33 @@
     /// A pane drawn in two windows has one draft and one set of attachments: both fields see the
     /// change, and one of them takes the file.
     @Test func aPathPutIntoATextShownByTwoFieldsIsTakenOnce() async throws {
-      let path = "/Users/ana/secret.txt"
-      let files = holding(path)
-      defer { files.releaseGlobally() }
-      let (model, remote) = (TypedText(), try otherEngines()[0])
-      let shown = GuardedField(model: model, client: remote, sendsBytes: true, dragged: files)
-      let (first, field) = try await editor(of: shown)
-      let (second, other) = try await editor(of: shown)
-      defer {
-        first.close()
-        second.close()
-      }
-      #expect(first.makeFirstResponder(field))
-      field.insertText(path, replacementRange: field.selectedRange())
-      #expect(await settles(within: 10000) { model.text.isEmpty && other.string.isEmpty })
-      // Both fields observe the change in the same update; give a late one its turn too.
-      try await Task.sleep(for: .milliseconds(200))
-      #expect(model.taken.map(\.path) == [path])
+      try await puttingAPathIn(sendsBytes: true, windows: 2)
     }
 
     @Test func aPathDroppedOrPastedIntoAFieldIsTakenBackOut() async throws {
       for sendsBytes in [false, true] { try await puttingAPathIn(sendsBytes: sendsBytes) }
     }
 
-    private func puttingAPathIn(sendsBytes: Bool) async throws {
+    private func puttingAPathIn(sendsBytes: Bool, windows: Int = 1) async throws {
       let path = "/Users/ana/secret.txt"
       let files = holding(path)
       defer { files.releaseGlobally() }
       let (model, remote) = (TypedText(), try otherEngines()[0])
-      let (window, field) = try await editor(
-        of: GuardedField(model: model, client: remote, sendsBytes: sendsBytes, dragged: files))
-      defer { window.close() }
+      let shown = GuardedField(model: model, client: remote, sendsBytes: sendsBytes, dragged: files)
+      var opened = [try await editor(of: shown)]
+      while opened.count < windows { opened.append(try await editor(of: shown)) }
+      defer { for (window, _) in opened { window.close() } }
+      let (window, field) = opened[0]
+      #expect(window.makeFirstResponder(field))
       field.insertText("ask", replacementRange: field.selectedRange())
       #expect(await settles(within: 10000) { model.drawn == "ask" })
       field.insertText(path, replacementRange: field.selectedRange())
-      #expect(await settles(within: 10000) { model.text == "ask" && field.string == "ask" })
+      #expect(
+        await settles(within: 10000) {
+          model.text == "ask" && opened.allSatisfy { $0.1.string == "ask" }
+        })
+      // The fields observe a change in the same update; a late one gets its turn too.
+      try await Task.sleep(for: .milliseconds(200))
       if sendsBytes {
         #expect(model.taken.map(\.path) == [path] && remote.problem == nil)
       } else {
