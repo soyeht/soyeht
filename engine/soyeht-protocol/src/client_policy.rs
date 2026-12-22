@@ -344,8 +344,7 @@ pub const MOVE_WARNING_MODE_NOT_CARRIED: &str =
 pub const MOVE_WARNING_WORKTREE_UNTRUSTED: &str = "This folder isn't trusted on {machine} yet, so its language features stay off until you trust it there.";
 pub const MOVE_WARNING_BRANCH_IN_USE: &str =
     "Arrived on the branch {branch} because {original} is in use here.";
-pub const MOVE_WARNING_LFS_POINTERS: &str =
-    "Some files are Git LFS pointers. Run git lfs pull here to fetch them.";
+pub const MOVE_WARNING_LFS_POINTERS: &str = "Some files are Git LFS pointers. Check the server with git lfs env here, then run git lfs pull to fetch them.";
 pub const MOVE_WARNING_LFS_POINTERS_FROM: &str = "Some files are Git LFS pointers. Running git lfs pull here fetches them from {name}, which the moved project's .lfsconfig names.";
 pub const CLIENT_NAME_MAC: &str = "mac";
 pub const CLIENT_NAME_MAC_DEV: &str = "mac-dev";

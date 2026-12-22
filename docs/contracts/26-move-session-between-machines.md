@@ -208,10 +208,22 @@ the person's own, with their own drivers.
 
 A Git LFS file therefore arrives as a pointer. When the worktree holds one, the arrival carries the
 `arrived` warning `lfs_pointers`, which tells the person to run `git lfs pull`; that runs with their
-own credentials, when they choose. A carried `.lfsconfig` can name the server it asks, so its host
-(and port) is the warning's `subject`, and the words name it before the person runs anything
-(`moveWarningLfsPointersFrom`). The address itself, which can carry a user or a token, is not sent.
-Only that file is read: a server the target's own configuration names is the person's choice.
+own credentials, when they choose. The project can name the server it asks, so the warning's
+`subject` is the host (and port) of that address when the engine can tell it without doubt, and the
+words name it before the person runs anything (`moveWarningLfsPointersFrom`). The address itself,
+which can carry a user or a token, is not sent.
+
+The engine reads the address as git-lfs 3.7 does: `.lfsconfig` from the worktree, else from the
+index, else from `HEAD`, with its includes, line by line; `lfs.url`, else `remote.origin.lfsurl`.
+It names no host when `.lfsconfig` is not a regular file (git-lfs follows a link), when another
+remote has an address of its own and no `lfs.url` settles it, when the address is not plain
+printable ASCII of the form `http`, `https`, `ssh` or `git` URL or `user@host:path`, when it could
+be read as more than one host, or when the file cannot be read. It names none either when the
+project's file names none, and then git-lfs takes the server from the repository's remote, which in
+a clone made by the move is the address the sender gave. So the words without a host
+(`moveWarningLfsPointers`) ask the person to check the server with `git lfs env` before
+`git lfs pull`. The target's own git configuration overrides the project's file; the engine does not
+read it for this, since what it says is the person's choice.
 
 The bundle is verified before it is read, and a reference outside `refs/soyeht/move/<moveId>/`
 and the branch of section 5.3 is refused.
@@ -789,8 +801,9 @@ while it was materializing cancels the move with the reason `interrupted`. The a
 nothing runs in: its `Pane.move` is `arrived`, its prompts, input, configuration and agent messages
 are refused with "This session is arriving from {machine}", its conversation is the imported
 transcript followed by a note that it moved here, and the prompts that were queued on the source are
-queued paused. Warnings are `branch_in_use` (the arrival is on a move branch) and `worktree_untrusted`
-(`trustWorktree` was not given, or the caller may not decide it). A pane never arrives in
+queued paused. Warnings are `branch_in_use` (the arrival is on a move branch), `worktree_untrusted`
+(`trustWorktree` was not given, or the caller may not decide it) and `lfs_pointers` (the worktree holds
+Git LFS pointers, section 5.2). A pane never arrives in
 `full_access`, nor in a mode its harness announces no kind for. `move.start` is asked after the
 source committed, with its `commitSeq`; it answers `starting`, and the event `started` says the
 `continuation`: `native` when the source sent the harness's session files and this machine placed
@@ -1077,6 +1090,10 @@ disagree.
 | D2 | A phone may start a move that a computer client carries | yes | the phone only watches (section 10.3) | M13: a durable request on the phone's engine that a computer client connected to both machines offers to the person and carries |
 | D3 | A move may push the branch for the person when the bundle is over the limit | yes | refused with the way out (section 8.4) | M14: the sheet offers "Push the branch" with the person's own git credentials on the source, a visible step, never silent |
 | D4 | An agent may ask to be moved, with a card the person answers | yes | `forbidden_role` (section 9.1) | M15: a card in the agent's pane that names a machine; the person's answer starts the move |
+
+**Open: the Mac and iPhone apps show none of the words of an arrival's warnings**
+(`arrived.warnings`, `lfs_pointers` among them), so a person who arrives there is not told. The
+Windows and Linux app shows them.
 
 The protocol slice (M2) holds only what the first version needs. A method, event, field or word that
 M13, M14 or M15 needs is added by that slice, with its own entry in section 9 and in the vector.

@@ -44,6 +44,41 @@ fn machine_config(lab: &Lab, marks: &Path) -> std::path::PathBuf {
     file
 }
 
+/// `.lfsconfig` is taken from the worktree, else the index, else `HEAD`, with what it includes; a
+/// link is not followed to be shown, and a file that cannot be read leaves the pointers told.
+fn server_is_read_where_git_lfs_reads_it(arrival: &Path) {
+    let told = |rules: &carry::Rules| {
+        carry::pointers_left(arrival, rules)
+            .unwrap()
+            .expect("pointers are told")
+            .server
+    };
+    let server = || told(&rules());
+    let shown = Some("files.example.invalid:8443".to_owned());
+    let file = arrival.join(".lfsconfig");
+    git(arrival, &["add", ".lfsconfig"]);
+    fs::remove_file(&file).unwrap();
+    assert_eq!(server(), shown, "from the index");
+    git(arrival, &["commit", "-q", "-m", "project"]);
+    git(arrival, &["rm", "-q", "--cached", ".lfsconfig"]);
+    assert_eq!(server(), shown, "from HEAD");
+    std::os::unix::fs::symlink("a.txt", &file).unwrap();
+    assert_eq!(server(), None, "a link");
+    fs::remove_file(&file).unwrap();
+    fs::write(
+        arrival.join("more"),
+        "[lfs]\n\turl = https://included.example.invalid/\n",
+    )
+    .unwrap();
+    fs::write(&file, "[include]\n\tpath = more\n").unwrap();
+    assert_eq!(server(), Some("included.example.invalid".to_owned()));
+    let long = format!("[lfs]\n\turl = https://{}/\n", "a".repeat(8192));
+    fs::write(&file, long).unwrap();
+    let mut small = rules();
+    small.limits.command.stdout_bytes = 4096;
+    assert_eq!(told(&small), None, "an address over the output limit");
+}
+
 #[test]
 fn the_checkout_on_the_target_runs_no_filter_and_says_what_it_left() {
     let pair = pair();
@@ -125,6 +160,7 @@ fn the_checkout_on_the_target_runs_no_filter_and_says_what_it_left() {
             server: Some("files.example.invalid:8443".to_owned()),
         })
     );
+    server_is_read_where_git_lfs_reads_it(&arrival);
     // No pointer, nothing to say.
     fs::write(arrival.join("x.bin"), "the file itself\n").unwrap();
     assert_eq!(carry::pointers_left(&arrival, &rules()).unwrap(), None);

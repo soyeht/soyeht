@@ -32,8 +32,14 @@ pub fn run_git(command: Command, limits: Limits) -> Result<Output> {
     run_git_with(&Probe::system(), command, limits)
 }
 
-pub fn run_git_with(probe: &Probe, command: Command, limits: Limits) -> Result<Output> {
+pub fn run_git_with(probe: &Probe, mut command: Command, limits: Limits) -> Result<Output> {
     require_git_with(probe)?;
+    // The `git` that runs is the one the probe looks for: its system configuration and its
+    // version are its own. Set only when it differs, so this process's own search path costs
+    // nothing more to start with.
+    if std::env::var_os("PATH").unwrap_or_default() != probe.path {
+        command.env("PATH", &probe.path);
+    }
     run(command, limits)
 }
 
@@ -197,6 +203,8 @@ impl ReadOnlyGit {
             .checked_add(self.settings.len())
             .ok_or_else(|| refused("GIT_CONFIG_COUNT leaves no room for the settings"))?;
         command.envs(self.environment.iter().copied());
+        // Another program's git may only read: it writes no lock and refreshes no index for that.
+        command.env("GIT_OPTIONAL_LOCKS", "0");
         command.env("GIT_CONFIG_COUNT", total.to_string());
         for (index, setting) in self.settings.iter().enumerate() {
             // `prepare_with` wrote every setting as `key=value`.

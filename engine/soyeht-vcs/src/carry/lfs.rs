@@ -4,7 +4,7 @@
 //! here starts `git lfs`: the pointers are read as text.
 
 use super::{Refusal, Result, git::Git, git::names_of, rules::Rules, source::Source};
-use std::{fs, path::Path};
+use std::{fs, io::ErrorKind, path::Path};
 
 const POINTER_START: &[u8] = b"version https://git-lfs.github.com/spec/v1";
 /// A pointer is a few lines; a blob larger than this is not one.
@@ -55,7 +55,8 @@ fn handed_to_lfs(git: &Git, paths: Vec<u8>) -> Result<Vec<String>> {
 /// What a checkout that downloads nothing left for the person to fetch.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LfsLeft {
-    /// The host the worktree's `.lfsconfig` names for `git lfs pull`, when it names one.
+    /// The host the project's `.lfsconfig` names for `git lfs pull`, when it names one that can
+    /// be shown without doubt. `None` says nothing about where a request would go.
     pub server: Option<String>,
 }
 
@@ -83,7 +84,9 @@ pub fn pointers_left(worktree: &Path, rules: &Rules) -> Result<Option<LfsLeft>> 
         return Ok(None);
     }
     Ok(Some(LfsLeft {
-        server: server_of(&git)?,
+        // The pointers are told whatever the project's file holds: the words for a server that
+        // is not named say how to see it.
+        server: server_of(&git).unwrap_or(None),
     }))
 }
 
@@ -93,51 +96,114 @@ fn is_pointer(path: &Path) -> bool {
         && fs::read(path).is_ok_and(|content| content.starts_with(POINTER_START))
 }
 
-/// The host of the address the worktree's `.lfsconfig` gives `git lfs pull`.
+/// The host of the address the project's `.lfsconfig` gives `git lfs pull`, taken from where
+/// git-lfs 3.7 takes the file: the worktree, else the index, else `HEAD`.
 fn server_of(git: &Git) -> Result<Option<String>> {
-    let file = git.root().join(".lfsconfig");
-    if !fs::symlink_metadata(file).is_ok_and(|meta| meta.is_file()) {
-        return Ok(None);
-    }
-    // The keys in the order `git-lfs` takes them.
-    for key in ["lfs.url", "remote.origin.lfsurl"] {
-        let found = git
-            .call(["config", "--file", ".lfsconfig", "--get", key])
+    let sources: &[[&str; 2]] = match fs::symlink_metadata(git.root().join(".lfsconfig")) {
+        Ok(meta) if meta.is_file() => &[["--file", ".lfsconfig"]],
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            &[["--blob", ":.lfsconfig"], ["--blob", "HEAD:.lfsconfig"]]
+        }
+        // A link or a folder: git-lfs follows a link, to a file that is not shown here.
+        _ => return Ok(None),
+    };
+    for &[kind, name] in sources {
+        // With the includes, as git-lfs reads it.
+        let listed = git
+            .call(["config", "--includes", kind, name, "--list"])
             .run_any()?;
-        if found.status.success() {
-            return Ok(host_of(String::from_utf8_lossy(&found.stdout).trim()));
+        if listed.status.success() {
+            let listing = String::from_utf8_lossy(&listed.stdout);
+            return Ok(address_in(&listing).and_then(host_of));
         }
     }
     Ok(None)
 }
 
-/// The longest name a host can have.
+/// The address in what `git config --list` prints, read line by line as git-lfs reads it: a value
+/// with a line break gives lines of its own, the last `lfs.url` wins, and without one the
+/// `lfsurl` of the remote does.
+fn address_in(listing: &str) -> Option<&str> {
+    let lines = || listing.split('\n').filter_map(|line| line.split_once('='));
+    let last = |wanted: &str| {
+        lines()
+            .filter(|(key, _)| *key == wanted)
+            .map(|(_, value)| value)
+            .next_back()
+    };
+    last("lfs.url").or_else(|| {
+        // git-lfs asks the remote the branch follows: with an address for a remote other than
+        // `origin`, which one is asked is not known from this file.
+        let another = lines().any(|(key, _)| {
+            key.starts_with("remote.") && key.ends_with(".lfsurl") && key != ORIGIN_ADDRESS
+        });
+        last(ORIGIN_ADDRESS).filter(|_| !another)
+    })
+}
+
+const ORIGIN_ADDRESS: &str = "remote.origin.lfsurl";
+
+/// The schemes git-lfs reads as a URL. It takes the first word of any other as an ssh host.
+const URL_SCHEMES: [&str; 6] = ["https", "http", "ssh", "git+ssh", "ssh+git", "git"];
+
+/// The longest name a host can have, with its port.
 const HOST_CHARACTERS: usize = 253;
 
 /// The host (and port) of a Git LFS address, as the person reads where a request goes: a URL, or
-/// the `user@host:path` form of ssh. Only what a host is written with is shown and anything else
-/// is `?`, so an address cannot pass for another. `None` for an address that names no host.
+/// the `user@host:path` form of ssh. An address that could be read as more than one host gives
+/// none.
 fn host_of(address: &str) -> Option<String> {
-    let authority = match address.split_once("://") {
-        Some((_, rest)) => rest.split(['/', '?', '#']).next().unwrap_or_default(),
+    if !address.bytes().all(|byte| byte.is_ascii_graphic()) {
+        return None;
+    }
+    let (user, host) = match address.split_once("://") {
+        Some((scheme, rest)) => {
+            URL_SCHEMES
+                .iter()
+                .find(|known| known.eq_ignore_ascii_case(scheme))?;
+            let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+            authority.rsplit_once('@').unwrap_or(("", authority))
+        }
         None => {
-            let (before, _) = address.split_once(':')?;
-            Some(before).filter(|before| !before.contains('/'))?
+            let (before, path) = address.split_once(':')?;
+            if path.contains(['@', ':']) || before.contains('/') {
+                return None;
+            }
+            let (user, host) = before.split_once('@').unwrap_or(("", before));
+            // A single letter is a drive, and `https:x` is a URL to git-lfs.
+            let scheme = URL_SCHEMES
+                .iter()
+                .chain(&["file"])
+                .any(|known| known.eq_ignore_ascii_case(host));
+            (user, Some(host).filter(|host| host.len() > 1 && !scheme)?)
         }
     };
-    let host = authority
-        .rsplit_once('@')
-        .map_or(authority, |(_, host)| host);
-    let shown: String = host
-        .chars()
-        .take(HOST_CHARACTERS)
-        .map(|character| match character {
-            '.' | '-' | '_' | ':' | '[' | ']' => character,
-            _ if character.is_ascii_alphanumeric() => character,
-            _ => '?',
-        })
-        .collect();
-    (!shown.is_empty()).then_some(shown)
+    let plain_user = user.chars().all(|character| {
+        character.is_ascii_alphanumeric() || "-._~!$&'()*+,;=:".contains(character)
+    });
+    (plain_user && host.len() <= HOST_CHARACTERS && is_host(host)).then(|| host.to_owned())
+}
+
+/// Whether `host` is a name or a bracketed address, with or without a port.
+fn is_host(host: &str) -> bool {
+    let (name, port, others) = match host.strip_prefix('[') {
+        Some(bracketed) => {
+            let Some((name, port)) = bracketed.split_once(']') else {
+                return false;
+            };
+            (name, port, ":.")
+        }
+        None => {
+            let (name, port) = host.split_at(host.find(':').unwrap_or(host.len()));
+            (name, port, "-._")
+        }
+    };
+    let digits = |digits: &str| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit());
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || others.contains(character))
+        && (port.is_empty() || port.strip_prefix(':').is_some_and(digits))
 }
 
 fn unpushed_pointer(source: &Source) -> Result<bool> {
@@ -212,25 +278,79 @@ fn any_pointer(mut rest: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::host_of;
+    use super::{address_in, host_of};
 
     #[test]
-    fn the_host_of_an_address_is_what_a_request_would_reach() {
+    fn the_host_of_an_address_is_what_a_request_would_reach_or_nothing() {
         for (address, host) in [
             (
                 "https://token@files.example.invalid:8443/repo?x=1",
                 Some("files.example.invalid:8443"),
             ),
+            (
+                "HTTPS://Files.example.invalid/",
+                Some("Files.example.invalid"),
+            ),
+            ("http://[::1]:8443/store", Some("[::1]:8443")),
             ("ssh://git@host.example/org/repo", Some("host.example")),
             ("git@host.example:org/repo", Some("host.example")),
+            ("host.example:org/repo", Some("host.example")),
             ("http://good.example@evil.example/", Some("evil.example")),
-            ("https://\u{e9}vil.example/", Some("?vil.example")),
-            ("https://a b.example/", Some("a?b.example")),
+            // More than one host could be read out of these.
+            ("evil.example:x\nhttps://good.example/", None),
+            ("a:b@evil.example:repo", None),
+            ("user@a@evil.example:repo", None),
+            ("https://a@good.example@evil.example/", None),
+            ("https://good.example\\@evil.example/", None),
+            ("foo://bar.example/", None),
+            ("x:y://bar.example/", None),
+            ("ext::sh", None),
+            ("C:\\store", None),
+            ("https:evil.example", None),
+            ("file:store", None),
+            ("https://:8443/", None),
+            ("https://files.example.invalid:x/", None),
+            ("https://[::1/", None),
+            ("https://\u{e9}vil.example/", None),
+            ("https://a b.example/", None),
+            ("https://%65vil.example/", None),
             ("file:///var/store", None),
             ("../store", None),
             ("./a:b", None),
+            ("/var/a:b", None),
+            ("", None),
         ] {
             assert_eq!(host_of(address).as_deref(), host, "{address}");
+        }
+        let long = format!("https://{}.example/", "a".repeat(250));
+        assert_eq!(host_of(&long), None, "a name cut short is another name");
+    }
+
+    #[test]
+    fn the_address_is_the_one_git_lfs_takes_from_the_listing() {
+        for (listing, address) in [
+            ("lfs.url=https://a/\n", Some("https://a/")),
+            (
+                "lfs.url=https://a/\nlfs.url=https://b/\n",
+                Some("https://b/"),
+            ),
+            // A value with a line break: git-lfs reads its second line as a setting.
+            (
+                "lfs.url=https://a/\nx.y=\nlfs.url=https://b/\n",
+                Some("https://b/"),
+            ),
+            (
+                "remote.origin.lfsurl=https://o/\nlfs.url=https://a/\n",
+                Some("https://a/"),
+            ),
+            ("remote.origin.lfsurl=https://o/\n", Some("https://o/")),
+            (
+                "remote.origin.lfsurl=https://o/\nremote.fork.lfsurl=https://f/\n",
+                None,
+            ),
+            ("lfs.locksverify=false\n", None),
+        ] {
+            assert_eq!(address_in(listing), address, "{listing}");
         }
     }
 }
