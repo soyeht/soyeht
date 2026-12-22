@@ -266,7 +266,7 @@ struct NewPaneSheet: View {
 
   private var directoryHelp: String {
     client.sharesHostFiles
-      ? "Choose a directory" : "A folder of another machine cannot be chosen here yet."
+      ? "Choose a directory" : ClientPolicy.machineFolderNotChoosable
   }
 
   private func chooseDirectory() {
