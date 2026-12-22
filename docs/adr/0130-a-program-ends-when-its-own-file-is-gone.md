@@ -39,7 +39,8 @@ and is testable as plain code.
 
 ## Decision
 
-Option (b), **on macOS only**. `soyeht_platform::program::on_gone` reads the path the process was started from
+Option (b), on macOS only (superseded for Linux by the amendment below, which extends it there).
+`soyeht_platform::program::on_gone` reads the path the process was started from
 (`std::env::current_exe()`, once, at start) and starts a thread that looks at it every 10
 seconds. The program is **gone** when the system says there is nothing at the path three looks in
 a row (about 30 seconds); a look that finds the file resets the count, and a file that cannot be
@@ -64,7 +65,8 @@ runs as before: the failure is logged as `program.watch_failed` with its kind, a
 stop future stays pending, as the supervisor's watch does. The watch is a safeguard, never a reason
 to stop.
 
-**Why only macOS.** `on_gone` has the same public shape on every system, and off macOS it returns
+**Why only macOS** (superseded for Linux by the amendment below; it still holds for Windows).
+`on_gone` has the same public shape on every system, and off macOS it returns
 `Ok(())` and spawns nothing. On the other systems the program's path is missing for a while during
 an upgrade, which a running program cannot tell from a deletion:
 
@@ -104,9 +106,15 @@ and removes the units that named the missing programs before it ends them (ADR 0
 Linux does not look on a timer. It waits for the kernel (`inotify` on the file and on its
 folder) and only after a reported change looks three times, 10 seconds apart; where `inotify`
 cannot be had it looks every 10 seconds, as the Mac does. A move of a folder higher up is not
-reported.
+reported. The units are looked for the same way before they are removed, so a program ends about
+a minute after its package is removed.
 
 Windows still does not watch.
+
+**What this can take that was not asked.** A program that is missing for more than about 30 seconds
+and comes back, such as after a volume that dropped for a while or an install folder moved away and
+moved back, is taken as removed: the units are deleted and the program ends. The data stays. Starting
+the app again offers to start Soyeht at login, and `soyeht service install` writes the units again.
 
 ## Not verified
 

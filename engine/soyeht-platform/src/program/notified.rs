@@ -31,6 +31,17 @@ pub(super) fn watch(
     misses: u32,
     action: impl FnOnce() + Send + 'static,
 ) -> io::Result<()> {
+    watch_with(changed, path, poll, misses, action)
+}
+
+/// [`watch`], waiting for changes with `changed`.
+fn watch_with(
+    changed: fn(&Path) -> io::Result<()>,
+    path: PathBuf,
+    poll: Duration,
+    misses: u32,
+    action: impl FnOnce() + Send + 'static,
+) -> io::Result<()> {
     thread::Builder::new()
         .name("program-file".to_owned())
         .spawn(move || {
@@ -132,6 +143,23 @@ mod tests {
         let new = program.with_extension("new");
         fs::write(&new, "upgraded").unwrap();
         fs::rename(&new, &program).unwrap();
+        assert!(gone.recv_timeout(QUIET).is_err());
+        fs::remove_file(&program).unwrap();
+        gone.recv_timeout(SOON).unwrap();
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn without_inotify_the_program_is_still_seen_to_go_by_looking() {
+        let root = scratch_dir("notified-polled");
+        let program = root.join("soyeht-engine");
+        fs::write(&program, "program").unwrap();
+        let (sender, gone) = mpsc::channel();
+        let refused = |_: &Path| Err(io::Error::from(io::ErrorKind::OutOfMemory));
+        watch_with(refused, program.clone(), POLL, 3, move || {
+            sender.send(()).unwrap();
+        })
+        .unwrap();
         assert!(gone.recv_timeout(QUIET).is_err());
         fs::remove_file(&program).unwrap();
         gone.recv_timeout(SOON).unwrap();

@@ -8,6 +8,10 @@ use std::path::{Path, PathBuf};
 /// The path follows, with `%` written `%%`.
 pub const CONDITION: &str = "ConditionPathExists=";
 
+/// What the name of every unit of the app begins with. `soyeht-service` tests that the unit
+/// names of every profile of `contracts/profiles.json` do.
+pub const NAME_PREFIX: &str = "soyeht-next";
+
 /// The folder systemd reads a person's units from: below `$XDG_CONFIG_HOME` when that is an
 /// absolute path, else below `~/.config`.
 pub fn user_directory(home: &Path, config_home: Option<&Path>) -> PathBuf {
@@ -28,62 +32,98 @@ pub fn program_of(unit: &str) -> Option<String> {
 /// that start them at login.
 #[cfg(target_os = "linux")]
 pub(super) fn forget_gone(program: &Path) {
-    let (Some(home), Some(folder)) = (std::env::home_dir(), program.parent()) else {
+    // A relative `HOME` would name units below the current folder.
+    let home = std::env::home_dir().filter(|home| home.is_absolute());
+    let (Some(home), Some(folder)) = (home, program.parent()) else {
         return;
     };
     let config_home = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
-    forget(&user_directory(&home, config_home.as_deref()), folder);
+    forget(
+        &user_directory(&home, config_home.as_deref()),
+        folder,
+        || std::thread::sleep(super::watching::POLL),
+    );
 }
 
 /// Removes, from the unit folder `units`, every unit of the app whose program was in `folder`
-/// and is not there any more. A unit of another folder, such as another build's, stays.
+/// and stays missing for as many looks as the watched program did, waiting with `pause` before
+/// each. A unit of another folder, such as another build's, stays.
 #[cfg(any(test, target_os = "linux"))]
-fn forget(units: &Path, folder: &Path) {
+fn forget(units: &Path, folder: &Path, mut pause: impl FnMut()) {
     use crate::log;
     use std::{fs, io};
 
-    // What the name of every unit of the app begins with (`contracts/profiles.json`).
-    const PREFIX: &str = "soyeht-next";
+    let mut gone = units_of(units, folder);
+    if gone.is_empty() {
+        return;
+    }
+    for _ in 0..super::watching::MISSES {
+        pause();
+        gone.retain(|(_, program)| !super::watching::present(program));
+    }
+    for (name, _) in gone {
+        let mut removed = true;
+        // The link first: a unit without its link is inert, a link without its unit is litter.
+        for file in [
+            units.join("default.target.wants").join(&name),
+            units.join(&name),
+        ] {
+            match fs::remove_file(&file) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    removed = false;
+                    log::failure("program.unit_not_removed", &error);
+                }
+            }
+        }
+        if removed {
+            log::event("program.unit_removed", &[]);
+        }
+    }
+}
+
+/// The app's units in `units` that start a program in `folder` which is missing now, each with
+/// that program.
+#[cfg(any(test, target_os = "linux"))]
+fn units_of(units: &Path, folder: &Path) -> Vec<(std::ffi::OsString, PathBuf)> {
+    use crate::log;
+    use std::{fs, io};
 
     let entries = match fs::read_dir(units) {
         Ok(entries) => entries,
         // No unit was ever written here.
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return,
-        Err(error) => return log::failure("program.units_unreadable", &error),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Vec::new(),
+        Err(error) => {
+            log::failure("program.units_unreadable", &error);
+            return Vec::new();
+        }
     };
+    let mut found = Vec::new();
     for entry in entries.filter_map(std::result::Result::ok) {
         let name = entry.file_name();
         let ours = name
             .to_str()
-            .is_some_and(|name| name.starts_with(PREFIX) && name.ends_with(".service"));
+            .is_some_and(|name| name.starts_with(NAME_PREFIX) && name.ends_with(".service"));
         if !ours {
             continue;
         }
         // A unit that cannot be read names no program, and stays.
         let program = match fs::read_to_string(entry.path()) {
-            Ok(text) => program_of(&text),
+            Ok(text) => program_of(&text).map(PathBuf::from),
             Err(error) => {
-                crate::log::failure("program.unit_unreadable", &error);
+                log::failure("program.unit_unreadable", &error);
                 continue;
             }
         };
-        let Some(program) = program else {
-            continue;
-        };
-        let program = Path::new(&program);
-        if program.parent() != Some(folder) || super::watching::present(program) {
-            continue;
+        if let Some(program) = program
+            && program.parent() == Some(folder)
+            && !super::watching::present(&program)
+        {
+            found.push((name, program));
         }
-        // The link first: a unit without its link is inert, a link without its unit is litter.
-        for file in [units.join("default.target.wants").join(&name), entry.path()] {
-            match fs::remove_file(&file) {
-                Ok(()) => {}
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => log::failure("program.unit_not_removed", &error),
-            }
-        }
-        log::event("program.unit_removed", &[]);
     }
+    found
 }
 
 #[cfg(test)]
@@ -129,6 +169,25 @@ mod tests {
     }
 
     #[test]
+    fn a_program_that_comes_back_while_it_is_looked_for_keeps_its_unit() {
+        let root = scratch_dir("forget-back");
+        let (units, folder) = (root.join("units"), root.join("programs"));
+        fs::create_dir_all(&folder).unwrap();
+        let program = folder.join("soyeht-engine");
+        unit(&units, "soyeht-next-one.service", &program);
+        let mut looks = 0;
+        forget(&units, &folder, || {
+            looks += 1;
+            if looks == 2 {
+                fs::write(&program, "upgraded").unwrap();
+            }
+        });
+        assert!(units.join("soyeht-next-one.service").is_file());
+        assert_eq!(looks, 3);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn only_the_apps_units_of_the_gone_folder_whose_program_is_missing_are_removed() {
         let root = scratch_dir("forget-units");
         let (units, removed, kept) = (root.join("units"), root.join("gone"), root.join("other"));
@@ -153,7 +212,7 @@ mod tests {
         );
         unit(&units, "other.service", &removed.join("soyeht-engine"));
 
-        forget(&units, &removed);
+        forget(&units, &removed, || {});
 
         let mut left: Vec<String> = fs::read_dir(&units)
             .unwrap()
@@ -174,10 +233,10 @@ mod tests {
 
         // The supervisor's program goes too: its unit follows.
         fs::remove_dir_all(&removed).unwrap();
-        forget(&units, &removed);
+        forget(&units, &removed, || {});
         assert!(!units.join("soyeht-next-two.service").exists());
         // A folder that never held a unit is not an error.
-        forget(&root.join("none"), &removed);
+        forget(&root.join("none"), &removed, || {});
         fs::remove_dir_all(&root).unwrap();
     }
 }

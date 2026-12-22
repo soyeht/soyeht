@@ -239,6 +239,20 @@ mod tests {
     // host does not read `/opt/...` as an absolute path (the guard refuses it there, as it should:
     // a definition on Windows holds drive paths), so these cases cannot run on it. The definitions
     // for Windows are the tests without the mark.
+    /// The programs remove their own Linux units by this prefix when their file is gone
+    /// (ADR 0130), so a unit named otherwise would be left behind.
+    #[test]
+    fn every_profiles_unit_has_the_prefix_the_programs_look_for() {
+        for profile in soyeht_protocol::profile::PROFILES {
+            for name in [profile.engine_systemd_unit, profile.ptyd_systemd_unit] {
+                assert!(
+                    name.starts_with(soyeht_platform::program::unit::NAME_PREFIX),
+                    "{name}"
+                );
+            }
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn the_engine_names_its_profile_and_the_supervisor_does_not() {
