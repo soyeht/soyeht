@@ -25,7 +25,7 @@ use crate::{
 use serde_json::json;
 use soyeht_protocol::{
     MovePhase, MoveRefusal, MoveSide, MoveState, ProjectTrust, ProjectTrustChangedDraft,
-    ProjectTrustChoice, Workspace,
+    ProjectTrustChoice, Workspace, data_directory::PROJECTS_DIRECTORY,
 };
 use soyeht_store::moves::{self, MoveRow};
 use std::{
@@ -137,7 +137,7 @@ pub(super) fn sweep(core: &mut Core) -> Result<()> {
     if !core.move_progress().sweep_due(now_ms, SWEEP_EVERY) {
         return Ok(());
     }
-    let projects = core.directory.join(project_folder::PROJECTS_DIRECTORY);
+    let projects = core.directory.join(PROJECTS_DIRECTORY);
     core.spawn_background(
         "move-clone-sweep".into(),
         move || staged(&projects),
