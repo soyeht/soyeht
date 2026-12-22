@@ -155,7 +155,8 @@ and its states are what the app's own files say (`registered`: the definition is
 `running`: the program holds its lock, which one that was just started may not yet). On Windows
 `start` runs the task without knowing whether it runs (the scheduler starts no second one), and
 `stop` ends it, and fails only when the program is still there. On Linux the tool that does not
-answer is the one that would act, so the command itself fails.
+answer is the one that would act, so the command itself usually fails; one that worked is reported
+this way on every system.
 
 ## 4. How the app finds an engine
 

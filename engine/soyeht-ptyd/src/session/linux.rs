@@ -119,7 +119,8 @@ fn unquote(value: &[u8]) -> Option<Vec<u8>> {
                     let digits = [high, rest.next()?, rest.next()?];
                     // ignored: digits that are not octal are no value systemd prints
                     let text = std::str::from_utf8(&digits).ok()?;
-                    u8::from_str_radix(text, 8).ok()?
+                    // No variable can hold a NUL, and one in the list would fail the spawn.
+                    u8::from_str_radix(text, 8).ok().filter(|byte| *byte != 0)?
                 }
                 literal => literal,
             },
@@ -146,6 +147,7 @@ TWICE=last
 LINES=$'a\nSSH_AUTH_SOCK=/x'
 BROKEN=$'no end
 CUT=$'\30'
+NUL=$'\000'
 not a variable
 ";
         let expected = [

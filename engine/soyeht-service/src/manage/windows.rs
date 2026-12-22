@@ -96,7 +96,8 @@ impl<C: Commands> Manager<'_, C> {
             // Nobody says whether it runs, so it is ended all the same. The scheduler refuses to
             // end a task that does not run: a failure only when the program is still there.
             Err(unknown) => match self.task_end(component) {
-                Err(_refused) if self.program_runs(component)? => Err(unknown),
+                // ignored: why it refused; that nobody says whether the task runs explains more
+                Err(_) if self.program_runs(component)? => Err(unknown),
                 _ => Ok(()),
             },
         }
