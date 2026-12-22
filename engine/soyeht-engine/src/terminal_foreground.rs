@@ -10,7 +10,8 @@
 //! (`agent.list` reads them all unless the last read is younger than [`FRESH_MS`]) and, while an
 //! app watches, when the pane has printed since its last read, which a change of the foreground
 //! program always does; those reads are coalesced on a slow tick ([`INTERVAL_MS`]). An idle shell
-//! costs nothing.
+//! costs nothing. A pane that holds a report of its harness's state is read when it prints also
+//! with no app watching: the foreground is what ends a report (`terminal_status`).
 //!
 //! Nothing here holds the Core lock across the supervisor (ADR 0079). A scan is a background job
 //! that asks the supervisor and matches what it answers; its result is applied under the lock.
@@ -68,22 +69,45 @@ struct Target {
 
 /// What a scan asks, with the supervisor link it asks on.
 struct Scan {
+    /// Its place among the scans and the reports of the harnesses, in the order they came.
+    number: u64,
     supervisor: Supervisor,
     targets: Vec<Target>,
+}
+
+/// The process of a known harness that has the foreground of a terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Front {
+    pub(crate) pid: u32,
+    /// The name the harness gives itself when it reports its state, if it was seen to.
+    pub(crate) reports_as: Option<&'static str>,
+}
+
+/// Whether `app` is the name a known harness gives itself in the reports of its state.
+pub(crate) fn is_a_reporter(app: &str) -> bool {
+    harnesses::KNOWN
+        .iter()
+        .any(|known| known.reports_as == Some(app))
 }
 
 /// What the supervisor and the table said of one pane.
 struct Found {
     pane_id: String,
     instance_id: String,
-    harness: Option<TerminalHarness>,
+    harness: Option<(TerminalHarness, Front)>,
+}
+
+/// What a scan read.
+struct Scanned {
+    number: u64,
+    found: Vec<Found>,
 }
 
 impl Scan {
     /// Asks the supervisor and matches the programs it reports. It runs with no lock. A pane the
     /// supervisor does not answer for keeps what it had: the supervisor could not read it, which
     /// does not say the harness left.
-    fn run(self) -> Result<Vec<Found>> {
+    fn run(self) -> Result<Scanned> {
         let instance_ids = self
             .targets
             .iter()
@@ -101,7 +125,7 @@ impl Scan {
                 .iter()
                 .any(|listed| listed == folder)
         };
-        Ok(self
+        let found = self
             .targets
             .iter()
             .filter_map(|target| {
@@ -120,7 +144,11 @@ impl Scan {
                     harness,
                 })
             })
-            .collect())
+            .collect();
+        Ok(Scanned {
+            number: self.number,
+            found,
+        })
     }
 }
 
@@ -131,14 +159,22 @@ fn person_path_folders() -> Vec<String> {
         .collect()
 }
 
-/// The harness the programs of a terminal hold, with its version, if they hold one.
-fn harness_of(programs: &[Program], on_path: &dyn Fn(&str) -> bool) -> Option<TerminalHarness> {
+/// The harness the programs of a terminal hold, with its version and its process, if they hold one.
+fn harness_of(
+    programs: &[Program],
+    on_path: &dyn Fn(&str) -> bool,
+) -> Option<(TerminalHarness, Front)> {
     let matched = harnesses::pick(programs, on_path)?;
-    Some(TerminalHarness {
+    let harness = TerminalHarness {
         id: matched.known.id.into(),
         name: matched.known.name.into(),
         version: matched.version(),
-    })
+    };
+    let front = Front {
+        pid: matched.program.pid,
+        reports_as: matched.known.reports_as,
+    };
+    Some((harness, front))
 }
 
 impl Core {
@@ -194,6 +230,7 @@ impl Core {
             printed.remove(&target.pane_id);
         }
         Ok(Some(Scan {
+            number: self.terminal_status_mut().number_read(),
             supervisor,
             targets,
         }))
@@ -211,18 +248,24 @@ impl Core {
         self.clients.values().any(|client| client.events)
     }
 
-    /// The tick's scan: when an app watches and panes printed since they were read, reads those
-    /// panes, at most once per [`INTERVAL_MS`].
+    /// The panes that printed since they were read and are to be read: all of them while an app
+    /// watches, else the ones that hold a report of their harness's state.
+    fn panes_to_read(&self) -> impl Iterator<Item = &String> {
+        let watched = self.watched();
+        let printed = self.foreground().printed.iter();
+        printed.filter(move |id| watched || self.terminal_status().needs_read(id))
+    }
+
+    /// The tick's scan: reads the panes that are to be read, at most once per [`INTERVAL_MS`].
     pub(crate) fn advance_foreground(&mut self) -> Result<()> {
         let now = self.now_ms();
-        if !self.watched()
-            || self.foreground().printed.is_empty()
-            || now < self.foreground().next_ms
-            || self.background.is_active(SCAN_JOB)
-        {
+        if now < self.foreground().next_ms || self.background.is_active(SCAN_JOB) {
             return Ok(());
         }
-        let printed = self.foreground().printed.clone();
+        let printed: BTreeSet<String> = self.panes_to_read().cloned().collect();
+        if printed.is_empty() {
+            return Ok(());
+        }
         self.foreground_mut().next_ms = now + INTERVAL_MS;
         let targets = self.foreground_targets(Some(&printed))?;
         // A mark of a pane that cannot be read (closed, ended, a sign-in terminal) is dropped; the
@@ -234,7 +277,7 @@ impl Core {
             .collect();
         self.foreground_mut()
             .printed
-            .retain(|id| readable.contains(id));
+            .retain(|id| readable.contains(id) || !printed.contains(id));
         if targets.is_empty() {
             return Ok(());
         }
@@ -255,14 +298,11 @@ impl Core {
         )
     }
 
-    /// When the tick must run for the scan: while an app watches and a pane printed.
+    /// When the tick must run for the scan: while a pane is to be read.
     pub(crate) fn foreground_due(&self, next: &mut Next, now: i64) {
         // Not while a scan is in flight: its deadline is past, and the tick would spin until the
         // supervisor answers. The tick runs when the answer is applied.
-        if self.watched()
-            && !self.foreground().printed.is_empty()
-            && !self.background.is_active(SCAN_JOB)
-        {
+        if !self.background.is_active(SCAN_JOB) && self.panes_to_read().next().is_some() {
             next.at_ms(now, self.foreground().next_ms);
         }
     }
@@ -273,11 +313,11 @@ impl Core {
     fn finish_foreground(
         &mut self,
         used: &Supervisor,
-        scanned: Result<Vec<Found>>,
+        scanned: Result<Scanned>,
         ids: &[String],
     ) -> Result<()> {
-        let found = match self.settle_if_current(used, scanned) {
-            Ok(Some(found)) => found,
+        let Scanned { number, found } = match self.settle_if_current(used, scanned) {
+            Ok(Some(scanned)) => scanned,
             other => {
                 self.remark(ids);
                 return other.map(|_| ());
@@ -294,7 +334,12 @@ impl Core {
                 !running.stored.closed
                     && running.stored.instance_id.as_deref() == Some(instance_id.as_str())
             });
-            if current {
+            if !current {
+                continue;
+            }
+            let (harness, front) = harness.unzip();
+            // The answer of a scan that a later one overtook is out of date.
+            if self.take_front(&pane_id, &instance_id, number, front)? {
                 self.set_terminal_harness(&pane_id, harness)?;
             }
         }
@@ -371,4 +416,4 @@ impl Core {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

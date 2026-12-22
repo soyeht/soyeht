@@ -1,0 +1,369 @@
+//! The reports of a harness: which ones are held, and the state of the pane they give
+//! (contract 05, section 3.1).
+
+use soyeht_protocol::{PaneState, StateSource};
+
+/// How many reports are held for a pane; the least recently changed goes first.
+pub(super) const MOST: usize = 64;
+
+/// What a harness waits for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Kind {
+    Permission,
+    Question,
+    Auth,
+}
+
+impl Kind {
+    pub(super) fn told(value: &str) -> Option<Self> {
+        match value {
+            "permission" => Some(Self::Permission),
+            "question" => Some(Self::Question),
+            "auth" => Some(Self::Auth),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum State {
+    Working,
+    Blocked(Option<Kind>),
+    Idle,
+    Done,
+    Error,
+    /// Not a state: it takes away the report of its id and those below it.
+    Clear,
+}
+
+/// One report, as it was told.
+#[derive(Debug, Clone)]
+pub(super) struct Report {
+    /// The part of the program it is about, `/` between a part and one below it; empty for the
+    /// program itself (the root).
+    pub(super) id: String,
+    /// The program it says it is from, its own or the one of the nearest part above it.
+    pub(super) app: Option<String>,
+    pub(super) state: State,
+    /// When it arrived, in the count that also numbers the reads of the foreground.
+    pub(super) at: u64,
+}
+
+/// Whether `id` is `top` or a part below it. Everything is below the root.
+fn is_within(id: &str, top: &str) -> bool {
+    top.is_empty()
+        || id
+            .strip_prefix(top)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// The newest report of each id, the least recently changed first.
+#[derive(Clone, Default)]
+pub(super) struct Reports(Vec<Report>);
+
+impl Reports {
+    /// Takes `report` in as news to be passed on: a `clear` stays among them, since it also ends
+    /// what whoever they are passed to holds. A report with no program takes the one of the
+    /// nearest part above it.
+    pub(super) fn tell(&mut self, mut report: Report) {
+        if report.app.is_none() {
+            report.app = self.app_above(&report.id).map(str::to_owned);
+        }
+        if report.state == State::Clear {
+            self.0.retain(|held| !is_within(&held.id, &report.id));
+        } else {
+            self.0
+                .retain(|held| held.id != report.id || held.state == State::Clear);
+        }
+        self.push(report);
+    }
+
+    /// Takes `report` in as what now holds: a `clear` ends reports and is not one.
+    pub(super) fn hold(&mut self, report: Report) {
+        if report.state == State::Clear {
+            self.0.retain(|held| !is_within(&held.id, &report.id));
+        } else {
+            self.0.retain(|held| held.id != report.id);
+            self.push(report);
+        }
+    }
+
+    fn push(&mut self, report: Report) {
+        if self.0.len() >= MOST {
+            self.0.remove(0);
+        }
+        self.0.push(report);
+    }
+
+    /// The program told by the nearest part above `id`.
+    pub(super) fn app_above(&self, id: &str) -> Option<&str> {
+        let mut below = id;
+        while !below.is_empty() {
+            let above = below.rsplit_once('/').map_or("", |(above, _)| above);
+            let told = self.0.iter().find(|held| held.id == above);
+            if let Some(app) = told.and_then(|held| held.app.as_deref()) {
+                return Some(app);
+            }
+            below = above;
+        }
+        None
+    }
+
+    /// Forgets what arrived before the read of the foreground numbered `read` started.
+    pub(super) fn forget_before(&mut self, read: u64) {
+        self.0.retain(|report| report.at > read);
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub(super) fn iter(&self) -> impl Iterator<Item = &Report> {
+        self.0.iter()
+    }
+
+    /// What the reports that hold say the pane does; `None` when they say nothing. A `blocked`
+    /// counts whatever part tells it: a program reports a screen of its start under an id of its
+    /// own while its root still says `idle`.
+    pub(super) fn shown(&self) -> Option<Shown> {
+        let blocked = self.0.iter().filter_map(|report| match report.state {
+            State::Blocked(kind) => Some(kind),
+            _ => None,
+        });
+        // The newest of the ones that say what they wait for, else one that does not say.
+        if let Some(kind) = blocked.reduce(|held, newer| newer.or(held)) {
+            return Some(Shown::waiting(kind));
+        }
+        let root = self.0.iter().find(|report| report.id.is_empty())?;
+        Some(match root.state {
+            State::Working => Shown::told(PaneState::Working, SURE, "Working"),
+            State::Idle | State::Done => Shown::told(PaneState::Idle, SURE, "Waits at its prompt"),
+            State::Error => Shown::told(PaneState::Idle, LESS_SURE, "Stopped with an error"),
+            State::Blocked(_) | State::Clear => return None,
+        })
+    }
+}
+
+/// The two confidences of a report. They are chosen, not measured: a report is a hint, so below 1.
+const SURE: f64 = 0.9;
+const LESS_SURE: f64 = 0.7;
+
+const ASKS_PERMISSION: &str = "Asks for permission";
+
+/// What a terminal pane shows of its harness. The phrase is the engine's own, never the report's.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Shown {
+    pub(super) state: PaneState,
+    pub(super) source: StateSource,
+    pub(super) confidence: f64,
+    pub(super) phrase: &'static str,
+}
+
+impl Shown {
+    fn told(state: PaneState, confidence: f64, phrase: &'static str) -> Self {
+        Self {
+            state,
+            source: StateSource::Osc,
+            confidence,
+            phrase,
+        }
+    }
+
+    fn waiting(kind: Option<Kind>) -> Self {
+        let (confidence, phrase) = match kind {
+            Some(Kind::Permission) => (SURE, ASKS_PERMISSION),
+            Some(Kind::Question) => (SURE, "Asks a question"),
+            Some(Kind::Auth) => (SURE, "Asks for a sign-in"),
+            None => (LESS_SURE, "Waits for you"),
+        };
+        Self::told(PaneState::WaitingForYou, confidence, phrase)
+    }
+
+    /// The question a hook of the harness told (contract 28, section 7), which is about a tool the
+    /// person is asked to allow.
+    pub(super) fn asked() -> Self {
+        Self {
+            state: PaneState::WaitingForYou,
+            source: StateSource::Hook,
+            confidence: 1.0,
+            phrase: ASKS_PERMISSION,
+        }
+    }
+
+    /// A terminal nothing is known of.
+    pub(super) fn nothing() -> Self {
+        Self {
+            state: PaneState::Unknown,
+            source: StateSource::None,
+            confidence: 0.0,
+            phrase: super::SHELL_ACTIVE,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{super::scan, *};
+
+    fn told(body: &str) -> Report {
+        scan::report(body.as_bytes()).unwrap()
+    }
+
+    fn holding(bodies: &[&str]) -> Reports {
+        let mut reports = Reports::default();
+        for body in bodies {
+            reports.hold(told(body));
+        }
+        reports
+    }
+
+    #[test]
+    fn the_live_reports_give_the_state_the_contract_lists_for_them() {
+        use PaneState::{Idle, WaitingForYou, Working};
+        for (bodies, state, confidence, phrase) in [
+            (
+                &["state=blocked:kind=permission"][..],
+                WaitingForYou,
+                0.9,
+                "Asks for permission",
+            ),
+            (
+                &["state=blocked:kind=question"],
+                WaitingForYou,
+                0.9,
+                "Asks a question",
+            ),
+            (
+                &["state=blocked:kind=auth"],
+                WaitingForYou,
+                0.9,
+                "Asks for a sign-in",
+            ),
+            (&["state=blocked"], WaitingForYou, 0.7, "Waits for you"),
+            (
+                &["state=blocked:kind=novel"],
+                WaitingForYou,
+                0.7,
+                "Waits for you",
+            ),
+            (&["state=working"], Working, 0.9, "Working"),
+            (&["state=idle"], Idle, 0.9, "Waits at its prompt"),
+            (&["state=done"], Idle, 0.9, "Waits at its prompt"),
+            (&["state=error"], Idle, 0.7, "Stopped with an error"),
+            // A part that waits counts whatever the root says, before it or after it.
+            (
+                &[
+                    "state=idle",
+                    "state=blocked:kind=permission:id=startup/hooks",
+                ],
+                WaitingForYou,
+                0.9,
+                "Asks for permission",
+            ),
+            (
+                &[
+                    "state=blocked:kind=question:id=a",
+                    "state=blocked:id=b",
+                    "state=working",
+                ],
+                WaitingForYou,
+                0.9,
+                "Asks a question",
+            ),
+            // A part that does not wait says nothing of the pane.
+            (
+                &["state=idle", "state=working:id=a"],
+                Idle,
+                0.9,
+                "Waits at its prompt",
+            ),
+        ] {
+            let shown = holding(bodies).shown().unwrap();
+            assert_eq!(shown, Shown::told(state, confidence, phrase), "{bodies:?}");
+            assert_eq!(shown.source, StateSource::Osc);
+        }
+        for bodies in [
+            &[][..],
+            &["state=working:id=a"],
+            &["state=idle", "state=clear"],
+        ] {
+            assert_eq!(holding(bodies).shown(), None, "{bodies:?}");
+        }
+    }
+
+    #[test]
+    fn a_clear_ends_its_id_and_those_below_it_and_with_no_id_all() {
+        let all = [
+            "state=idle",
+            "state=idle:id=a",
+            "state=idle:id=a/b",
+            "state=idle:id=ab",
+        ];
+        for (clear, left) in [
+            ("state=clear:id=a", &["", "ab"][..]),
+            ("state=clear:id=a/b", &["", "a", "ab"]),
+            ("state=clear:id=c", &["", "a", "a/b", "ab"]),
+            ("state=clear", &[]),
+        ] {
+            let mut reports = holding(&all);
+            reports.hold(told(clear));
+            let ids: Vec<&str> = reports.iter().map(|report| report.id.as_str()).collect();
+            assert_eq!(ids, left, "{clear}");
+        }
+    }
+
+    #[test]
+    fn news_keep_the_clear_that_whoever_hears_them_needs() {
+        let mut news = Reports::default();
+        for body in [
+            "state=blocked:id=a",
+            "state=clear:id=a",
+            "state=idle",
+            "state=working",
+        ] {
+            news.tell(told(body));
+        }
+        let mut held = holding(&["state=blocked:id=a/b", "state=blocked:id=a"]);
+        for report in news.iter() {
+            held.hold(report.clone());
+        }
+        assert_eq!(news.0.len(), 2);
+        assert_eq!(held.shown().unwrap().state, PaneState::Working);
+    }
+
+    #[test]
+    fn a_part_with_no_program_takes_the_one_of_the_nearest_part_above_it() {
+        let mut news = Reports::default();
+        for body in [
+            "state=idle:app=codex",
+            "state=idle:id=a:app=other",
+            "state=idle:id=a/b/c",
+        ] {
+            news.tell(told(body));
+        }
+        assert_eq!(news.0[2].app.as_deref(), Some("other"));
+        news.tell(told("state=idle:id=b"));
+        assert_eq!(news.0[3].app.as_deref(), Some("codex"));
+        assert_eq!(Reports::default().app_above("a/b"), None);
+    }
+
+    #[test]
+    fn a_flood_of_ids_holds_the_most_recent_ones_and_no_more() {
+        let mut held = Reports::default();
+        let mut news = Reports::default();
+        held.hold(told("state=idle"));
+        for number in 0..1000 {
+            held.hold(told(&format!("state=blocked:id=n{number}")));
+            news.tell(told(&format!("state=clear:id=n{number}")));
+            // The root goes on changing, so it is never the least recent.
+            held.hold(told("state=working"));
+        }
+        assert_eq!((held.0.len(), news.0.len()), (MOST, MOST));
+        assert!(held.iter().any(|report| report.id.is_empty()));
+        assert!(held.iter().any(|report| report.id == "n999"));
+    }
+}

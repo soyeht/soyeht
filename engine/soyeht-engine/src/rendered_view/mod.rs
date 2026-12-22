@@ -95,6 +95,13 @@ struct Entry {
     restart: bool,
 }
 
+impl Service {
+    /// Whether the harness of the pane waits on a question its hook told.
+    pub(crate) fn holds_question(&self, pane_id: &str) -> bool {
+        self.prompts.contains_key(pane_id)
+    }
+}
+
 impl Entry {
     fn new(binding: Binding, now: i64) -> Self {
         Self {

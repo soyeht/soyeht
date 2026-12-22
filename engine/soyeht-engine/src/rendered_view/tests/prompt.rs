@@ -1,7 +1,7 @@
 //! The question a harness waits on: shown from its hook, answered only while it is the one held.
 
 use super::*;
-use soyeht_protocol::{ErrorKind, Role};
+use soyeht_protocol::{ErrorKind, PaneState, Role, StateSource};
 
 const CODEX: &str = "registry.codex-acp";
 
@@ -79,6 +79,33 @@ fn a_question_the_harness_asks_is_shown_with_the_answers_of_its_dialog() {
     assert_eq!(option_ids(&item), ["1", "\u{1b}"]);
     assert_eq!(item["options"][0]["kind"], "allow_once");
     assert_eq!(item["options"][1]["kind"], "reject_once");
+}
+
+#[test]
+fn a_held_question_makes_the_pane_wait_for_the_person_and_wins_over_what_its_harness_reports() {
+    let mut rig = Rig::read_once();
+    let pane = rig.pane.clone();
+    let shown = |rig: &Rig| {
+        let shown = &rig.core.panes[&rig.pane].stored.pane;
+        (shown.state.clone(), shown.source.clone())
+    };
+    crate::terminal_status::tests::report_working(&mut rig.core, &pane);
+    let working = (PaneState::Working, StateSource::Osc);
+    assert_eq!(shown(&rig), working);
+    rig.advance(1_000);
+    let hook = rig.pane_connection();
+    ask_about(&mut rig, &hook, "Bash");
+    let waits = (PaneState::WaitingForYou, StateSource::Hook);
+    assert_eq!(shown(&rig), waits);
+    assert_eq!(
+        rig.core.panes[&pane].stored.pane.phrase,
+        "Asks for permission"
+    );
+    // It is over: the report, which said nothing else meanwhile, holds again.
+    rig.advance(1_000);
+    rig.call_as(&hook, "pane.view.ask", settled("registry.claude-acp"))
+        .unwrap();
+    assert_eq!(shown(&rig), working);
 }
 
 #[test]

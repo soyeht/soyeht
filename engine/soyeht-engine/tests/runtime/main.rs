@@ -93,6 +93,8 @@ mod terminal_launch;
 mod terminal_replay_and_capture;
 #[cfg(unix)]
 mod terminal_sender;
+#[cfg(unix)]
+mod terminal_status;
 mod workspace_and_writing;
 mod workspace_trust;
 mod writing_documents;

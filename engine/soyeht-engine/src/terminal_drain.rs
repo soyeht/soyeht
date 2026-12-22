@@ -11,6 +11,7 @@
 //! pane when it is applied.
 
 use crate::supervisor_watch::ReadSummary;
+use crate::terminal_status;
 use crate::{
     core::Core,
     errors::{self, Result},
@@ -45,6 +46,34 @@ pub(crate) struct Read {
     exit_news: bool,
 }
 
+/// What a drain job brings: the read, its output decoded and what the harness of the pane reported
+/// in it. The decoding and the search for reports cost the length of the output, so they are the
+/// job's and not the lock's.
+struct Drained {
+    read: Read,
+    bytes: Vec<u8>,
+    reports: terminal_status::Found,
+}
+
+fn drain(
+    supervisor: &Supervisor,
+    instance_id: &str,
+    from_seq: u64,
+    look_up_exit: bool,
+    search: terminal_status::Search,
+) -> Result<Drained> {
+    let mut read = read_output(supervisor, instance_id, from_seq, look_up_exit)?;
+    let bytes = STANDARD
+        .decode(std::mem::take(&mut read.output.bytes))
+        .map_err(|_| errors::ptyd_unavailable("Invalid output encoding"))?;
+    let reports = search.run(&read.output, &bytes, from_seq);
+    Ok(Drained {
+        read,
+        bytes,
+        reports,
+    })
+}
+
 /// Where a drain job started, to tell when it is applied whether the pane is still the one it
 /// read for.
 struct Started {
@@ -56,9 +85,9 @@ struct Started {
 
 /// Whether a drain found something the tick should apply at once: output, a gap, an exit the
 /// pane did not know, or an error (a lost link is dropped when its error is applied).
-fn has_news(read: &Result<Read>) -> bool {
-    !read.as_ref().is_ok_and(|read| {
-        read.output.bytes.is_empty() && !read.exit_news && read.output.gap.is_none()
+fn has_news(drained: &Result<Drained>) -> bool {
+    !drained.as_ref().is_ok_and(|Drained { read, bytes, .. }| {
+        bytes.is_empty() && !read.exit_news && read.output.gap.is_none()
     })
 }
 
@@ -128,11 +157,12 @@ impl Core {
             supervisor: supervisor.clone(),
         };
         let look_up_exit = saved.pane.state != PaneState::Dead;
+        let search = self.terminal_status_mut().search(id, &instance_id);
         let pane_id = id.to_owned();
         self.spawn_prompt_background(
             job,
-            move || read_output(&supervisor, &instance_id, seq, look_up_exit),
-            move |core, read| core.finish_terminal_drain(&pane_id, &started, read),
+            move || drain(&supervisor, &instance_id, seq, look_up_exit, search),
+            move |core, drained| core.finish_terminal_drain(&pane_id, &started, drained),
             has_news,
         )
     }
@@ -144,12 +174,16 @@ impl Core {
         &mut self,
         id: &str,
         started: &Started,
-        read: Result<Read>,
+        drained: Result<Drained>,
     ) -> Result<()> {
         // A failed read on a link that was replaced meanwhile says nothing about the new one.
-        let Some(Read {
-            output, exit_code, ..
-        }) = self.settle_if_current(&started.supervisor, read)?
+        let Some(Drained {
+            read: Read {
+                output, exit_code, ..
+            },
+            bytes,
+            reports,
+        }) = self.settle_if_current(&started.supervisor, drained)?
         else {
             return Ok(());
         };
@@ -157,7 +191,7 @@ impl Core {
             next_seq: output.next_seq,
             end_seq: output.end_seq,
             exited: output.exited,
-            found: !output.bytes.is_empty() || output.gap.is_some(),
+            found: !bytes.is_empty() || output.gap.is_some(),
         };
         let Some(running) = self.panes.get(id) else {
             return Ok(());
@@ -188,9 +222,6 @@ impl Core {
             })?;
             taken = true;
         }
-        let bytes = STANDARD
-            .decode(output.bytes)
-            .map_err(|_| errors::ptyd_unavailable("Invalid output encoding"))?;
         let capture_bytes = if !bytes.is_empty() && self.terminal_captures.contains_key(id) {
             let shared = Arc::new(bytes);
             running
@@ -224,7 +255,10 @@ impl Core {
             dead.pane.exit_code = exit_code;
             dead.pane.state = PaneState::Dead;
             dead.pane.phrase = "Shell exited".into();
+            self.terminal_status_mut().forget(id);
             self.save_runtime(id, dead)?;
+        } else {
+            self.take_reports(id, &started.instance_id, reports)?;
         }
         Ok(())
     }
@@ -670,13 +704,17 @@ mod tests {
 
     #[test]
     fn a_dead_pane_that_is_still_open_does_not_wake_the_tick() {
+        let drained = |look_up_exit| {
+            let search = terminal_status::Service::default().search("pane", "instance");
+            drain(&exited(), "instance", 0, look_up_exit, search).unwrap()
+        };
         // The pane already knows its process is dead: the read says it again, which is no news.
-        let known = read_output(&exited(), "instance", 0, false).unwrap();
-        assert!(known.output.exited);
+        let known = drained(false);
+        assert!(known.read.output.exited);
         assert!(!has_news(&Ok(known)));
 
         // The first time it is news, and the exit status is looked up.
-        let fresh = read_output(&exited(), "instance", 0, true).unwrap();
+        let fresh = drained(true);
         assert!(has_news(&Ok(fresh)));
     }
 }
