@@ -505,7 +505,8 @@ export interface PushUnregisterResult {
 }
 
 export interface PairBeginParams {
-  "code": string;
+  "code"?: string;
+  "codeId"?: ByteString;
   "deviceName": string;
   "devicePublicKey": ByteString;
   "idempotencyKey": Id;
