@@ -11,6 +11,9 @@ inputs:
       The result of `merge-gate` in this run, `lookup` to ask for the newest one of the head commit
       (an edit starts no gate), or nothing to leave the gate out.
     default: ""
+  gate-base:
+    description: The commit that the `merge-gate` of this run compared with (`base` of the plan).
+    default: ""
 outputs:
   gate:
     description: success, failure or waiting; empty when it could not be established.
@@ -28,11 +31,12 @@ runs:
       env:
         GH_TOKEN: ${{ github.token }}
         GATE: ${{ inputs.gate }}
+        GATE_BASE: ${{ inputs.gate-base }}
       run: |
         if [ "$GATE" = lookup ]; then
           uv run python scripts/hosted_gate.py gate | tee -a "$GITHUB_OUTPUT"
         else
-          uv run python scripts/hosted_gate.py gate --result "$GATE" | tee -a "$GITHUB_OUTPUT"
+          uv run python scripts/hosted_gate.py gate --result "$GATE" --base "$GATE_BASE" | tee -a "$GITHUB_OUTPUT"
         fi
     - id: event
       name: The text the pull request has now
