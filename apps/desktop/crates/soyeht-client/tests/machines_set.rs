@@ -228,6 +228,8 @@ fn a_move_starts_from_the_machine_in_view_and_is_given_the_others_the_window_has
     let mut session = session("moves", &["gpu-box", "nas"]);
     let (local, id) = (MachineId::local(), session.add("gpu-box"));
     session.add("nas");
+    // `nas` says nothing, but its pipes are opened: an `ssh` that waits for them outlives the test.
+    let _silent = session.pipes[1].open();
     let events = session.events(&id);
     assert!(told(&session.set.computers(&local)).is_empty());
     let moves = [("capabilities", json!(["session-move"]))];
