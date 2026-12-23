@@ -130,7 +130,7 @@ private func paired() throws -> JsonValue { try ContractVector.load("paired-rout
   #expect(await settles(within: 5000) { client.remote.lastEnd == .unreachable })
 }
 
-private func engineWelcome() throws -> Welcome {
+func engineWelcome() throws -> Welcome {
   try JsonValue.object([
     "engineVersion": .string("1"), "protocolVersion": .integer(1), "connectionId": .string("c"),
     "role": .string("human_device"), "capabilities": .array([]), "dbId": .string("d"),

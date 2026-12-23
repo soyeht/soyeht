@@ -150,7 +150,7 @@ impl Core {
                     // A server that is gone, or that refused this device, leaves nothing to show.
                     let refusal = match &event {
                         Event::Problem { cause, message } if Credential::refused_cause(cause) => {
-                            Some(message.clone())
+                            Some(overview::refusal_text(cause, message))
                         }
                         _ => None,
                     };

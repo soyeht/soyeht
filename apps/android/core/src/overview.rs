@@ -1,7 +1,11 @@
 //! What the home screen shows: the connection and the workspaces with their panes.
 
-use soyeht_client::{State, state::Connection};
-use soyeht_protocol::{Pane, PaneMode, PaneState, client_policy::StateDot};
+use soyeht_client::{State, device::PairingFailure, state::Connection};
+use soyeht_platform::log::Failure;
+use soyeht_protocol::{
+    Pane, PaneMode, PaneState,
+    client_policy::{DEVICE_REVOKED, StateDot},
+};
 
 #[derive(uniffi::Enum)]
 pub enum Link {
@@ -90,6 +94,16 @@ fn state_title(pane: &Pane) -> String {
     pane.state.as_str().replace('_', " ")
 }
 
+/// The words for a refused access: the shared text when the engine no longer knows this device, else
+/// the refusal's own (an access that cannot check the engine says that).
+pub(crate) fn refusal_text(cause: &str, message: &str) -> String {
+    if cause == PairingFailure::PairAgain.failure_kind() {
+        message.to_owned()
+    } else {
+        DEVICE_REVOKED.to_owned()
+    }
+}
+
 pub(crate) fn overview(state: &State, refused: Option<&str>) -> Overview {
     let focused = state.focused_pane().map(|pane| pane.pane_id.as_str());
     let workspaces = state
@@ -136,5 +150,36 @@ pub(crate) fn overview(state: &State, refused: Option<&str>) -> Overview {
         link,
         workspaces,
         problem: state.problem().map(str::to_owned),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use soyeht_client::device::Credential;
+    use soyeht_protocol::ErrorKind;
+
+    #[test]
+    fn a_refused_device_reads_the_shared_words_and_an_unverifiable_engine_its_own() {
+        let engine = ErrorKind::Unauthorized;
+        let cause = serde_json::to_value(engine).unwrap();
+        let cause = cause.as_str().unwrap();
+        assert!(Credential::refused_cause(cause));
+        assert_eq!(
+            refusal_text(cause, "raw text of the engine"),
+            DEVICE_REVOKED
+        );
+        let own = PairingFailure::PairAgain;
+        assert!(Credential::refused_cause(&own.failure_kind()));
+        assert_eq!(
+            refusal_text(&own.failure_kind(), &own.to_string()),
+            own.to_string()
+        );
+        // The Android view goes on with a sentence of its own after these.
+        assert!(
+            [DEVICE_REVOKED, &own.to_string()]
+                .iter()
+                .all(|text| text.ends_with('.'))
+        );
     }
 }

@@ -222,7 +222,10 @@ clipboard.
 
 On returning from the background, wait for full synchronization. If access was
 revoked, pair again. “Forget this Mac” removes the device's credential; revoking
-on the Mac ends access at the engine and closes existing connections.
+on the Mac ends access at the engine and closes existing connections. A device
+whose access was revoked says so on the screen it is on, the home or an open
+pane, with “Forget this computer” as the way to pair again; a connection that is
+only lost keeps the open pane and comes back to it.
 
 Without a compatible camera, the same link can be pasted or opened in the app.
 The QR expires in ten minutes and only one approval consumes the code.

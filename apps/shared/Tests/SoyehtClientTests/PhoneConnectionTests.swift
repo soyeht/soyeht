@@ -225,6 +225,9 @@
     }
     #expect(!reader.connected)
     #expect(reader.panes.isEmpty)
+    #expect(
+      reader.pairedDeviceScreens(selection: "pane").detail
+        == .status(.pairAgain(ClientPolicy.deviceRevoked)))
   }
 
   @MainActor @Test func phonePairsByConsentReadsFreshStateAndLosesRevokedAccess() async throws {
