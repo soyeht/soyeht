@@ -83,8 +83,8 @@ public final class PaneMenuAvailability {
   @ObservationIgnored private var paneUnder: [WindowOverlay: String] = [:]
   @ObservationIgnored weak var keyboard: (any OverlayKeyboard)?
   #if os(macOS)
-    /// What draws the content of each overlay that is up.
-    @ObservationIgnored let overlayViews = NSMapTable<NSString, NSView>.strongToWeakObjects()
+    /// The views under and over the content of each overlay that is up.
+    @ObservationIgnored let overlayEdges = NSMapTable<NSString, NSView>.strongToWeakObjects()
   #endif
   private var movable: Set<UUID> = []
   // Read when a click falls, drawn by no view.

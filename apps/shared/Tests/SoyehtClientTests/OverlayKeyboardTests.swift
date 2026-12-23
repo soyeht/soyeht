@@ -19,48 +19,55 @@
       var paneButton = 0
       var overlayButton = 0
       var returns = 0
-      var showsPanes = true
-      var seesMenu = false
+      var prompt = ""
     }
 
     struct Panes: View {
       @Bindable var model: Model
+      let menu: PaneMenuAvailability
       let client: EngineClient
 
       var body: some View {
-        if model.showsPanes {
+        ScrollView {
           VStack {
+            if menu.newPaneForm {
+              TextField("Prompt", text: $model.prompt).newPaneOverlay(in: menu)
+            }
             MacTerminal(client: client, paneId: "pane-a").frame(height: 120)
             TextField("Composer", text: $model.composer)
-            Button("Send") { model.paneButton += 1 }.keyboardShortcut(.return, modifiers: .command)
+            Button("Send") { model.paneButton += 1 }
+              .keyboardShortcut(.return, modifiers: .command)
           }
         }
+        .clipShape(RoundedRectangle(cornerRadius: 8)).shadow(radius: 4)
       }
     }
 
     struct Overlay: View {
       @Bindable var model: Model
       let focuses: Bool
-      @Environment(PaneMenuAvailability.self) private var menu: PaneMenuAvailability?
       @FocusState private var focused: Bool
 
       var body: some View {
-        VStack {
-          TextField("Search", text: $model.query)
-            .focused($focused)
-            .onKeyPress(.downArrow) {
-              model.arrows += 1
-              return .handled
-            }
-          Button("Go") { model.overlayButton += 1 }
-            .overlayShortcut(EditorShortcut(key: "\r")) { model.overlayButton += 1 }
-          Button("Off") {}
-            .overlayShortcut(EditorShortcut(key: "k")) { model.overlayButton += 10 }
-            .disabled(true)
+        // As the overlays of the window are drawn: what scrolls and what is clipped nest the views.
+        ScrollView {
+          VStack {
+            TextField("Search", text: $model.query)
+              .focused($focused)
+              .onKeyPress(.downArrow) {
+                model.arrows += 1
+                return .handled
+              }
+            Button("Go") { model.overlayButton += 1 }
+              .overlayShortcut(EditorShortcut(key: "\r")) { model.overlayButton += 1 }
+            Button("Off") {}
+              .overlayShortcut(EditorShortcut(key: "k")) { model.overlayButton += 10 }
+              .disabled(true)
+          }
         }
+        .clipShape(RoundedRectangle(cornerRadius: 8)).shadow(radius: 4)
         .overlayReturn { model.returns += 1 }
         .task {
-          model.seesMenu = menu != nil
           await Task.yield()
           if focuses { focused = true }
         }
@@ -74,7 +81,7 @@
       let client: EngineClient
 
       var body: some View {
-        Panes(model: model, client: client)
+        Panes(model: model, menu: menu, client: client)
           .frame(width: 800, height: 400)
           .windowOverlay(.needsYou, in: menu) { Overlay(model: model, focuses: true) }
           .windowOverlay(.preferences, in: menu) { Overlay(model: model, focuses: false) }
@@ -112,7 +119,11 @@
 
     var keyboard: OverlayKeyboardView? { find(OverlayKeyboardView.self) }
     var terminal: TerminalView? { find(TerminalView.self) }
-    var composer: NSTextField? { find(NSTextField.self) { $0.placeholderString == "Composer" } }
+    var composer: NSTextField? { field("Composer") }
+
+    func field(_ name: String) -> NSTextField? {
+      find(NSTextField.self) { $0.placeholderString == name }
+    }
 
     /// Whether `view`, or the editor AppKit lends it, has the keyboard.
     func has(_ view: NSView) -> Bool {
@@ -153,7 +164,6 @@
         desk.menu.open(.preferences)
         #expect(desk.window.firstResponder === desk.keyboard, "\(pane): at once")
         try await desk.settle()
-        #expect(desk.model.seesMenu, "the overlay is in the environment of its place")
         for key in ["z", " "] { try desk.press(key) }
         let returns = desk.model.returns
         try desk.press("\r", code: enter)
@@ -259,6 +269,11 @@
       desk.window.makeFirstResponder(desk.composer)
       keyboard.keyboardMoved(byClick: false)
       #expect(desk.window.firstResponder === keyboard)
+      try await desk.settle()
+      desk.window.makeFirstResponder(desk.field("Prompt"))
+      try desk.press("q")
+      #expect(
+        desk.model.prompt == "q", "the form's own field, with panes drawn before and after it")
 
       desk.window.makeFirstResponder(desk.composer)
       keyboard.keyboardMoved(byClick: true)

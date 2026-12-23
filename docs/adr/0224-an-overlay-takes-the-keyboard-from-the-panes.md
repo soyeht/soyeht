@@ -24,8 +24,9 @@ opened and closed there (`WindowOverlay`), and the window draws the one that is 
 - **One place in AppKit.** `OverlayKeyboardView` moves the window's first responder out of the panes when
   an overlay opens, brings it back if a pane takes it, and hands Command and Control keys only to the
   overlay and the menu bar, because AppKit offers those to every view of the window. No pane kind has
-  code for this. The overlay's content has its own hosting view so that inside and behind can be told
-  apart. With no overlay up nothing is watched and typing costs nothing more.
+  code for this. An empty view under and one over the overlay's content tell inside from behind: AppKit
+  keeps the views in the order they are drawn. (A hosting view around the content was tried: a field in
+  it could lose SwiftUI's `onKeyPress` after a field of a pane had the keyboard.) With no overlay up nothing is watched and typing costs nothing more.
 - **Command keys of an overlay** are `overlayShortcut`, not SwiftUI's `keyboardShortcut`: SwiftUI answers
   for the whole window in one place, and of two buttons with one key it presses the one behind.
 - **Back.** Closing gives the keyboard and the selection back to what had them, unless another pane was

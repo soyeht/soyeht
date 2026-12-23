@@ -4,28 +4,35 @@
 
   extension View {
     /// Draws `content` over this view while `overlay` is the one that is up, on a scrim that closes
-    /// it. The content has a hosting view of its own, so that what is in the overlay and what is
-    /// behind it can be told apart whatever drew them (`OverlayKeyboardView`).
+    /// it.
     public func windowOverlay<Content: View>(
       _ overlay: WindowOverlay, in menu: PaneMenuAvailability,
       @ViewBuilder content: @escaping () -> Content
     ) -> some View {
       self.overlay {
         if menu.overlay == overlay {
-          OverlaySurface(menu: menu, overlay: overlay) {
-            ZStack {
-              Color.clear.floatingScrim().contentShape(Rectangle())
-                .onTapGesture { menu.close(overlay) }
-              content()
-            }
+          ZStack {
+            Color.clear.floatingScrim().contentShape(Rectangle())
+              .onTapGesture { menu.close(overlay) }
+            content()
           }
+          .marked(as: overlay, in: menu)
         }
       }
     }
 
     /// Draws this view, the form of a new pane, as the overlay it is among the panes.
     public func newPaneOverlay(in menu: PaneMenuAvailability) -> some View {
-      OverlaySurface(menu: menu, overlay: .newPane) { self }
+      marked(as: .newPane, in: menu)
+    }
+
+    /// Puts an empty view under and over an overlay's content, so that what is in the overlay and
+    /// what is behind it can be told apart whatever drew them (`OverlayKeyboardView`).
+    private func marked(as overlay: WindowOverlay, in menu: PaneMenuAvailability) -> some View {
+      background {
+        OverlayEdge(menu: menu, overlay: overlay, isTop: false).frame(width: 0, height: 0)
+      }
+      .overlay { OverlayEdge(menu: menu, overlay: overlay, isTop: true).frame(width: 0, height: 0) }
     }
 
     /// Gives the window the one place that moves its keyboard to an overlay and back.
@@ -90,37 +97,32 @@
     override func performKeyEquivalent(with event: NSEvent) -> Bool { answer?(event) == true }
   }
 
-  /// The hosting view of an overlay's content, in the environment of the place it is written in.
-  struct OverlaySurface<Content: View>: NSViewRepresentable {
+  /// AppKit keeps the views SwiftUI makes in the order they are drawn, so what is between the two
+  /// edges is the overlay's. A hosting view around the content would tell it apart too, but a field
+  /// in one can lose SwiftUI's `onKeyPress`.
+  private struct OverlayEdge: NSViewRepresentable {
     let menu: PaneMenuAvailability
     let overlay: WindowOverlay
-    @ViewBuilder let content: () -> Content
-
-    private func root(_ context: Context) -> some View {
-      content().environment(\.self, context.environment)
-    }
+    let isTop: Bool
 
     func makeNSView(context: Context) -> NSView {
-      let view = OverlayHostingView(rootView: AnyView(root(context)))
-      view.left = { [weak menu] in menu?.keyboard?.overlayLeft(overlay) }
-      view.sizingOptions = []
-      // An overlay covers the strip of the window's buttons too.
-      view.safeAreaRegions = []
-      menu.overlayViews.setObject(view, forKey: overlay.rawValue as NSString)
+      let view = OverlayEdgeView()
+      if isTop { view.left = { [weak menu] in menu?.keyboard?.overlayLeft(overlay) } }
+      menu.overlayEdges.setObject(view, forKey: Self.key(overlay, isTop: isTop))
       return view
     }
 
-    func updateNSView(_ view: NSView, context: Context) {
-      (view as? NSHostingView<AnyView>)?.rootView = AnyView(root(context))
-    }
+    func updateNSView(_ view: NSView, context: Context) {}
 
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSView, context: Context) -> CGSize? {
-      proposal.replacingUnspecifiedDimensions()
+    static func key(_ overlay: WindowOverlay, isTop: Bool) -> NSString {
+      "\(overlay.rawValue) \(isTop)" as NSString
     }
   }
 
-  private final class OverlayHostingView: NSHostingView<AnyView> {
+  private final class OverlayEdgeView: NSView {
     var left: (() -> Void)?
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
@@ -276,19 +278,34 @@
       window.makeFirstResponder(self)
     }
 
-    private func view(of overlay: WindowOverlay) -> NSView? {
-      rule.overlayViews.object(forKey: overlay.rawValue as NSString)
+    /// The views of `overlay`, in the order they are drawn; none until it is.
+    private func views(of overlay: WindowOverlay) -> [NSView] {
+      func edge(isTop: Bool) -> NSView? {
+        rule.overlayEdges.object(forKey: OverlayEdge.key(overlay, isTop: isTop))
+      }
+      guard let bottom = edge(isTop: false), let top = edge(isTop: true), top.window === window
+      else { return [] }
+      var left = [window?.contentView].compactMap(\.self)
+      var found: [NSView] = []
+      var inside = false
+      while let view = left.popLast(), view !== top {
+        if inside { found.append(view) }
+        if view === bottom { inside = true }
+        left += view.subviews.reversed()
+      }
+      return found
     }
 
     /// Whether the first responder is this view or in `overlay`.
     private func isHeld(_ window: NSWindow, by overlay: WindowOverlay) -> Bool {
-      let drawn = view(of: overlay)
-      var current = window.firstResponder
-      while let next = current {
-        if next === self || next === drawn { return true }
-        current = next.nextResponder
+      let responder = window.firstResponder
+      return responder === self || views(of: overlay).contains { $0 === responder }
+    }
+
+    private func answers(_ overlay: WindowOverlay, _ event: NSEvent) -> Bool {
+      views(of: overlay).contains {
+        ($0 as? OverlayKeyView)?.performKeyEquivalent(with: event) == true
       }
-      return false
     }
 
     /// A key that reached the window with an overlay up: nil once it is dealt with here. A sheet
@@ -308,7 +325,7 @@
         return nil
       }
       guard !flags.isDisjoint(with: [.command, .control]) else { return event }
-      if view(of: overlay)?.performKeyEquivalent(with: event) == true { return nil }
+      if answers(overlay, event) { return nil }
       if NSApp.mainMenu?.performKeyEquivalent(with: event) == true { return nil }
       responder?.keyDown(with: event)
       return nil
@@ -326,12 +343,11 @@
     /// Nothing in the overlay has the keyboard. Tab gives it to the overlay's first field, and
     /// Return is the overlay's (`overlayReturn`).
     override func keyDown(with event: NSEvent) {
-      guard let overlay = rule.keyboardOverlay, let drawn = view(of: overlay) else { return }
+      guard let overlay = rule.keyboardOverlay else { return }
       if event.keyCode == 48 {
-        window?.selectKeyView(following: drawn)
-        keepFromPanes()
+        window?.makeFirstResponder(views(of: overlay).first(where: \.canBecomeKeyView) ?? self)
       } else if Self.isReturn(event) {
-        _ = drawn.performKeyEquivalent(with: event)
+        _ = answers(overlay, event)
       }
     }
   }
