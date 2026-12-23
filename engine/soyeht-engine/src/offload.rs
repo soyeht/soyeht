@@ -341,6 +341,14 @@ impl Background {
         self.active.contains(key)
     }
 
+    /// Whether a job or a hold whose key begins with `prefix` is under way.
+    pub(crate) fn any_under(&self, prefix: &str) -> bool {
+        let now = Instant::now();
+        let mut held = self.held.iter();
+        self.active.iter().any(|key| key.starts_with(prefix))
+            || held.any(|(key, until)| *until > now && key.starts_with(prefix))
+    }
+
     /// Remembers how the last job of `key` ended: the stable kind it failed with, or none.
     pub(crate) fn remember_outcome(&mut self, key: &str, failure: Option<&'static str>) {
         match failure {

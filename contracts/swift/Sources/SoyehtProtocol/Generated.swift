@@ -1577,14 +1577,16 @@ public enum PowerState: RawRepresentable, Codable, Hashable, Sendable, CaseItera
 public enum PowerPauseReason: RawRepresentable, Codable, Hashable, Sendable, CaseIterable {
     case `battery_floor`
     case `battery_only`
+    case `no_agent_working`
     /// A value a later engine sends: shown as it comes, never an error.
     case unknown(String)
-    public static let allCases: [PowerPauseReason] = [.`battery_floor`, .`battery_only`]
+    public static let allCases: [PowerPauseReason] = [.`battery_floor`, .`battery_only`, .`no_agent_working`]
     /// Never fails: a value this build does not know is `unknown`.
     public init?(rawValue: String) {
         switch rawValue {
         case "battery_floor": self = .`battery_floor`
         case "battery_only": self = .`battery_only`
+        case "no_agent_working": self = .`no_agent_working`
         default: self = .unknown(rawValue)
         }
     }
@@ -1592,6 +1594,7 @@ public enum PowerPauseReason: RawRepresentable, Codable, Hashable, Sendable, Cas
         switch self {
         case .`battery_floor`: "battery_floor"
         case .`battery_only`: "battery_only"
+        case .`no_agent_working`: "no_agent_working"
         case .unknown(let value): value
         }
     }
@@ -1609,12 +1612,14 @@ public struct PowerStatus: Codable, Sendable {
     public var `keepAwake`: Bool
     public var `state`: PowerState
     public var `pausedReason`: PowerPauseReason?
+    public var `releaseAt`: String?
     public var `lidCovered`: Bool
     public var `batteryPercent`: UInt32?
-    public init(`keepAwake`: Bool, `state`: PowerState, `pausedReason`: PowerPauseReason? = nil, `lidCovered`: Bool, `batteryPercent`: UInt32? = nil) {
+    public init(`keepAwake`: Bool, `state`: PowerState, `pausedReason`: PowerPauseReason? = nil, `releaseAt`: String? = nil, `lidCovered`: Bool, `batteryPercent`: UInt32? = nil) {
         self.`keepAwake` = `keepAwake`
         self.`state` = `state`
         self.`pausedReason` = `pausedReason`
+        self.`releaseAt` = `releaseAt`
         self.`lidCovered` = `lidCovered`
         self.`batteryPercent` = `batteryPercent`
     }

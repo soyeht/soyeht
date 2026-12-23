@@ -1,7 +1,7 @@
 //! The adapter that runs `wt`: which program it starts, where it finds it, what it asks of it
 //! and what the git `wt` starts is told.
 
-use super::{CommandWorktree, WorktreePort};
+use super::CommandWorktree;
 
 #[test]
 fn the_engine_runs_the_programs_name_on_this_system() {
@@ -16,7 +16,7 @@ fn the_engine_runs_the_programs_name_on_this_system() {
 // The tests that need a directory write a shell script as the fake program, so the directory
 // helper exists on Unix only, as those tests do.
 #[cfg(unix)]
-use super::LIST_TIMEOUT;
+use super::{LIST_TIMEOUT, WorktreePort};
 #[cfg(unix)]
 use std::{
     fs,

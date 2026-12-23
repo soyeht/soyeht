@@ -269,7 +269,9 @@ The item and the answer, whatever the harness:
   that call's tool ran or the turn ended, and with two such calls until the turn ended (their
   dialogs need not come in the order of their hooks). What is left: such a call whose hook was lost,
   or arrives only after the phone answered the question told for the line it reads as, cannot be
-  known, and the key answers it. The id of a question is random, so a
+  known, and the key answers it. For Codex and Gemini CLI how a carriage return is drawn is read
+  from their screen fixtures and was not measured on its own. Whether a subagent's question
+  outlives the main agent's turn, whose end lifts every hold, was not measured. The id of a question is random, so a
   client cannot answer a question of a later start of the engine with an older one's id. A
   program writing to the pane's terminal can still draw those rows, as it can replace the question
   held (below). The screen is what the engine has taken in from the supervisor, and the key is
@@ -284,7 +286,18 @@ The item and the answer, whatever the harness:
   costs what the grid holds: 256 KiB of clears took 1.1 s at 200 x 50 and, at 1000 x 1000, over
   three minutes by the 5.5 ms of one. A look therefore does not build a grid over 100,000 cells and
   gives up after 1 s, looking at the clock every 256 bytes; one that gave up offers no answer, and
-  an answer it was for is refused as one to send again.
+  an answer it was for is refused as one to send again. One that ran out of time is taken at most
+  three times for one output, each after twice the wait or the pane's rest when that is longer.
+  The offer's looks share four background workers with the terminal, so after a look that took t
+  a pane rests for 3t: one pane takes at most a quarter of one worker, and with the times of
+  ordinary output above the looks stay 750 ms apart as before (contract 28, section 7).
+- **Where the releases of the screens come from** (`captures.json` beside each harness's screens).
+  Gemini CLI's 0.46.0 and 0.74.1 are drawn in those screens, and Codex's 0.169.0 in one of them.
+  Claude Code's 2.1.354 is in none: the header that draws it was cut from each screen with the
+  run's folder. It is the release installed for the capture run of 2026-12-22 (Linux x86_64, a
+  scratch home, a stand-in model server), drawn in the header of every screen of that run that
+  kept one (all but the command at 36 columns and the dialog taller than the screen), so the
+  repository alone cannot check it. The 2.1.353 of the table of hooks above is not of that run.
 - **A harness that tells its questions at once** (Gemini CLI: the questions of all the calls of a
   reply, in no order, one dialog shown at a time) holds more back: two told together, one that
   could not be read whole, or input that ended one holds back every answer until the turn ends
@@ -322,7 +335,10 @@ The item and the answer, whatever the harness:
 - What a terminal answers on its own to the harness's queries (the cursor position, the device
   attributes, a colour query), and the report of a window gaining or losing focus, do not end a
   question when they come through `pane.input`; any other byte does. No Soyeht client answers the
-  device attributes query today: the Apple clients drop what their terminal emulator answers.
+  device attributes query today: the Apple clients drop what their terminal emulator answers, on purpose,
+  so that replayed output never types into a shell, and the screen parser of the Windows and Linux app and
+  of Android has no handler for it (read, 2026-12-22). The one query the engine itself answers is that of
+  ADR 0211.
 
 ## Where the reader lives
 

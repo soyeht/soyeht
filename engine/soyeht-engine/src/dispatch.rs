@@ -713,6 +713,7 @@ impl Core {
             EngineCapability::WorkspaceTasks,
             EngineCapability::SubscriptionUsage,
             EngineCapability::Avatars,
+            EngineCapability::SessionMove,
             EngineCapability::ViewSay,
         ];
         if self.push.enabled() {
