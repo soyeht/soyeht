@@ -6,7 +6,7 @@ use crate::{
     dispatch::Outcome,
     rendered_view::look::{Looks, Seen, looked, question},
 };
-use std::time::Duration;
+use std::{sync::atomic::Ordering, time::Duration};
 
 /// The pane writes its dialog again: what was seen before says nothing of the screen now.
 fn redraw(rig: &mut Rig, line: &str) {
@@ -136,7 +136,7 @@ fn looks(rig: &mut Rig) -> &mut Looks {
 fn a_look_that_runs_out_of_time_waits_longer_each_time_and_stops_at_the_same_output() {
     let (mut rig, _) = not_yet_looked_at();
     // No time: every replay of more than one slice gives up.
-    looks(&mut rig).within = Duration::ZERO;
+    *rig.looks.limit.lock().unwrap() = Some(Duration::ZERO);
     let mut times = Vec::new();
     for step in 1..=80 {
         let before = looks(&mut rig).slow;
@@ -154,14 +154,50 @@ fn a_look_that_runs_out_of_time_waits_longer_each_time_and_stops_at_the_same_out
     assert!(!untold(&mut rig, "too-slow"), "the log was told");
     // New output is looked at again, once per wait, which no longer doubles.
     draw(&mut rig, CLAUDE, "touch ./probe-file");
-    wait_out(&mut rig);
-    assert_eq!(looks(&mut rig).slow, 4);
+    while looks(&mut rig).slow < 4 {
+        rig.advance(250);
+        advance(&mut rig.core).unwrap();
+    }
+    // The next output waits for the 6 s of the last look that ran out, and not a tick less.
+    draw(&mut rig, CLAUDE, "touch ./probe-file");
+    for step in 1..=24 {
+        rig.advance(250);
+        advance(&mut rig.core).unwrap();
+        assert_eq!(looks(&mut rig).slow, 4 + u8::from(step == 24), "{step}");
+    }
     // With time again, the next output shows the dialog.
-    looks(&mut rig).within = Duration::from_secs(1);
+    *rig.looks.limit.lock().unwrap() = None;
     draw(&mut rig, CLAUDE, "touch ./probe-file");
     wait_out(&mut rig);
     wait_out(&mut rig);
     assert_eq!(offered(&mut rig), ["1", "\u{1b}"]);
+}
+
+#[test]
+fn a_pane_that_keeps_writing_rests_three_times_as_long_as_its_look_took() {
+    let (mut rig, hook) = pane_of(CLAUDE);
+    // Every look takes nearly its whole limit.
+    *rig.looks.took.lock().unwrap() = Some(Duration::from_millis(900));
+    tell_ask(&mut rig, &hook, asked(CLAUDE, "Bash"));
+    let mut times = Vec::new();
+    for step in 1..=48 {
+        draw(&mut rig, CLAUDE, "touch ./probe-else");
+        // Another question of the pane waits for the same rest.
+        if step == 4 {
+            tell_ask(&mut rig, &hook, asked(CLAUDE, "Bash"));
+        }
+        let before = rig.looks.looks.load(Ordering::Relaxed);
+        rig.advance(250);
+        advance(&mut rig.core).unwrap();
+        if rig.looks.looks.load(Ordering::Relaxed) != before {
+            times.push(step * 250);
+        }
+    }
+    assert_eq!(
+        times,
+        [750, 3_500, 6_250, 9_000, 11_750],
+        "milliseconds after the question"
+    );
 }
 
 #[test]
@@ -172,10 +208,10 @@ fn what_a_look_saw_of_another_question_or_of_older_output_offers_nothing() {
     draw(&mut rig, CLAUDE, "touch ./probe-file");
     let (now, ..) = question(&rig.core, &pane).unwrap();
     for (of, at) in [("ask-of-another", now), (id.as_str(), older)] {
-        looked(&mut rig.core, &pane, of, at, Seen::Shown).unwrap();
+        looked(&mut rig.core, &pane, of, at, Seen::Shown, Duration::ZERO).unwrap();
         assert!(offered(&mut rig).is_empty(), "{of}");
     }
-    looked(&mut rig.core, &pane, &id, now, Seen::Shown).unwrap();
+    looked(&mut rig.core, &pane, &id, now, Seen::Shown, Duration::ZERO).unwrap();
     assert_eq!(offered(&mut rig), ["1", "\u{1b}"]);
 }
 
@@ -192,6 +228,6 @@ fn what_a_look_saw_of_a_process_that_is_gone_offers_nothing() {
         .stored
         .pane
         .generation += 1;
-    looked(&mut rig.core, &pane, &id, at, Seen::Shown).unwrap();
+    looked(&mut rig.core, &pane, &id, at, Seen::Shown, Duration::ZERO).unwrap();
     assert!(rig.core.rendered_views().prompts[&pane].looks.waiting());
 }

@@ -10,7 +10,11 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::json;
 use std::{
     io::Write,
-    sync::{Arc, atomic::AtomicI64},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicI64, AtomicUsize, Ordering},
+    },
+    time::Duration,
 };
 
 mod prompt;
@@ -19,12 +23,30 @@ mod served;
 
 const SESSION: &str = "0190aaaa-bbbb-cccc-dddd-eeeeffff0001";
 
+/// What the looks at a pane's screen are told: how long one replays and how long it is said to
+/// have taken (the engine's own when none), and how many there were.
+#[derive(Default)]
+struct Watched {
+    limit: Mutex<Option<Duration>>,
+    took: Mutex<Option<Duration>>,
+    looks: AtomicUsize,
+}
+
 /// The folder the records are looked for in, in place of the person's home.
-struct Home(PathBuf);
+struct Home(PathBuf, Arc<Watched>);
 
 impl Hooks for Home {
     fn record_home(&self) -> Option<PathBuf> {
         Some(self.0.clone())
+    }
+
+    fn screen_look_limit(&self) -> Option<Duration> {
+        *self.1.limit.lock().unwrap()
+    }
+
+    fn screen_look_took(&self, measured: Duration) -> Duration {
+        self.1.looks.fetch_add(1, Ordering::Relaxed);
+        self.1.took.lock().unwrap().unwrap_or(measured)
     }
 }
 
@@ -35,6 +57,7 @@ struct Rig {
     clock: Arc<Manual>,
     home: PathBuf,
     pane: String,
+    looks: Arc<Watched>,
     /// The epoch of the last page a read got: the cursor a client holds is the two.
     epoch: Option<String>,
     _folder: crate::test_paths::Folder,
@@ -53,7 +76,9 @@ impl Rig {
         let directory = std::env::temp_dir().join(format!("soyeht-view-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(directory.join("home")).unwrap();
         let home = directory.join("home");
-        let mut core = Core::open_with(&directory, Arc::new(Home(home.clone()))).unwrap();
+        let looks = Arc::new(Watched::default());
+        let hooks = Arc::new(Home(home.clone(), looks.clone()));
+        let mut core = Core::open_with(&directory, hooks).unwrap();
         core.background = crate::offload::Background::inline();
         let clock = Arc::new(Manual(AtomicI64::new(1_000_000)));
         core.clock = clock.clone();
@@ -81,6 +106,7 @@ impl Rig {
             clock,
             home,
             pane,
+            looks,
             epoch: None,
             _folder: crate::test_paths::Folder::new(directory),
         }

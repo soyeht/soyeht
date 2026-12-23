@@ -338,8 +338,7 @@ a `permission_request` item, and the phone answers it.
   - **Nothing to tap at first.** The options appear 750 ms after the question is told at the
     earliest, and only once the screen shows that harness's dialog for exactly that line. While the
     question is held the engine looks again each time the pane has written or changed size, at most
-    that often; until the dialog is seen, the question is the terminal's. After three looks that
-    saw none, the engine's log says once, for the harness, that its dialog is not seen.
+    that often; until the dialog is seen, the question is the terminal's.
   - **After a line not shown as drawn.** A program draws some hidden characters as nothing, so
     the dialog of such a call reads as another line. A question that replaces one that was cut,
     unread, had no line or held a tab has no options, nor has any after it, until that call's tool
@@ -355,16 +354,23 @@ a `permission_request` item, and the phone answers it.
     clears or scrolls), shows no line. The time is checked between slices of 256 bytes, so it can
     be passed by what one slice costs. A look is of the output and size the pane had: when either
     changed while it ran, it says nothing.
-  - **A look that ran out of time** is taken again on the same output, three in all, after 750 ms,
-    1.5 s and 3 s; then only when the pane writes or is resized, and not before 6 s after the last
-    one that ran out. Looks run on the four background workers the engine shares with its other
-    background work, the terminal's flushes among it, one look per pane at a time and each about
-    1 s at most: a held question whose pane writes without stopping and cannot be replayed takes,
-    after its third look, about 1 s in 7 of one worker, and four of them can hold all four workers
-    for about 1 s when their first looks coincide.
+  - **A look that ran out of time** is taken again on the same output after 750 ms, 1.5 s and
+    3 s, and then only when the pane writes or is resized. The wait doubles with each look of the
+    question in a row that ran out of time, whatever output it read, up to 6 s, which new output
+    waits too; so the same output is looked at three times at most.
+  - **What the looks take from the rest.** Looks run on the four background workers the engine
+    shares with its other work (the terminal's drains and read-ahead, the views' reads of their
+    records, moves and tasks among it), one look per pane at a time, each about 1 s at most. The
+    looks of a pane start 750 ms apart at least, and after one that took t the pane is not looked
+    at again for 3t, whichever question it holds by then. So the looks of one pane take at most a
+    quarter of one worker, however it writes. With N questions held at once they take at most N/4
+    workers: from 16 on, every worker can be busy with looks. Other work waits in line behind at
+    most one look of each of those panes, about N/4 seconds at the worst. The look an answer
+    takes is not one of these: it runs with the request.
   - **A dialog not seen** is said once in the log for the harness (`engine.view_dialog_not_seen`),
     after three looks that found none, counting the looks not taken because the pane had not
-    changed.
+    changed. It is a notice and not a failure: a second question told while the dialog of the
+    first is still up reaches it too.
   - **What "shows" means** is read from each program (ADR 0194): the line is the one row of the
     command in the dialog of a command, with the dialog's own question and first answer. Where the
     command stands alone between blank rows, only the rows the dialog itself puts there may stand

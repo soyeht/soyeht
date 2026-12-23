@@ -236,8 +236,17 @@ The item and the answer, whatever the harness:
   three minutes by the 5.5 ms of one. A look therefore does not build a grid over 100,000 cells and
   gives up after 1 s, looking at the clock every 256 bytes; one that gave up offers no answer, and
   an answer it was for is refused as one to send again. One that ran out of time is taken at most
-  three times for one output, each after twice the wait, so a pane that cannot be replayed takes
-  little of the shared background workers (contract 28, section 7).
+  three times for one output, each after twice the wait. The offer's looks share four background
+  workers with the terminal, so after a look that took t a pane rests for 3t: one pane takes at
+  most a quarter of one worker, and with the times of ordinary output above the looks stay 750 ms
+  apart as before (contract 28, section 7).
+- **Where the releases of the screens come from** (`captures.json` beside each harness's screens).
+  Gemini CLI's 0.46.0 and 0.74.1 are drawn in those screens, and Codex's 0.169.0 in one of them.
+  Claude Code's 2.1.354 is in none: the header that draws it was cut from each screen with the
+  run's folder. It is the release installed for the capture run of 2026-12-22 (Linux x86_64, a
+  scratch home, a stand-in model server), drawn in the header of every screen of that run that
+  kept one (all but the command at 36 columns and the dialog taller than the screen), so the
+  repository alone cannot check it. The 2.1.353 of the table of hooks above is not of that run.
 - **A harness that tells its questions at once** (Gemini CLI: the questions of all the calls of a
   reply, in no order, one dialog shown at a time) holds more back: two told together, one that
   could not be read whole, or input that ended one holds back every answer until the turn ends

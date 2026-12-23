@@ -57,6 +57,19 @@ pub trait Hooks: Send + Sync {
         false
     }
 
+    /// How long a look replays a pane's screen for its dialog (contract 28, section 7), in place
+    /// of the engine's own. A test gives none, so that a look runs out of time.
+    fn screen_look_limit(&self) -> Option<std::time::Duration> {
+        None
+    }
+
+    /// What a look for a dialog is said to have taken, which the wait before the pane's next one
+    /// follows: what was measured. A test says a look took nearly its limit without making one
+    /// take that long.
+    fn screen_look_took(&self, measured: std::time::Duration) -> std::time::Duration {
+        measured
+    }
+
     /// The longest the tick sleeps with no deadline and no event (ADR 0147, step 1b); `None` is
     /// the default of the shipped engine. A test raises it to show that no subsystem of the tick
     /// relies on it.
