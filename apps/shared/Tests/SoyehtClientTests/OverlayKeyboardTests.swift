@@ -88,11 +88,12 @@
     }
 
     func find<V: NSView>(_ type: V.Type, where matches: (V) -> Bool = { _ in true }) -> V? {
-      func search(_ view: NSView) -> V? {
+      var left = [window.contentView].compactMap(\.self)
+      while let view = left.popLast() {
         if let found = view as? V, matches(found) { return found }
-        return view.subviews.lazy.compactMap(search).first
+        left += view.subviews.reversed()
       }
-      return window.contentView.flatMap(search)
+      return nil
     }
 
     var keyboard: OverlayKeyboardView? { find(OverlayKeyboardView.self) }
@@ -129,8 +130,8 @@
     let desk = try await Desk()
     defer { desk.window.close() }
     let terminal = try #require(desk.terminal)
-    for (pane, holder) in [("terminal", terminal as NSView), ("field", try #require(desk.composer))]
-    {
+    let composer = try #require(desk.composer)
+    for (pane, holder) in [("terminal", terminal as NSView), ("field", composer)] {
       desk.window.makeFirstResponder(holder)
       desk.menu.open(.preferences)
       #expect(desk.window.firstResponder === desk.keyboard, "\(pane): at once")
