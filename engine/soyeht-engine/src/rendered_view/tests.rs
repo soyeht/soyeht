@@ -52,6 +52,12 @@ impl Hooks for Home {
         *self.1.limit.lock().unwrap()
     }
 
+    fn screen_look_took(&self, measured: Duration) -> Duration {
+        self.1.looks.fetch_add(1, Ordering::Relaxed);
+        self.1.took.lock().unwrap().unwrap_or(measured)
+    }
+}
+
 /// Runs what `outcome` still waits for off the lock to its reply, `meanwhile` before each of it
 /// is applied.
 fn drive(
@@ -70,12 +76,6 @@ fn drive(
             }
             _ => panic!("the call gave neither a reply nor work"),
         }
-    }
-}
-
-    fn screen_look_took(&self, measured: Duration) -> Duration {
-        self.1.looks.fetch_add(1, Ordering::Relaxed);
-        self.1.took.lock().unwrap().unwrap_or(measured)
     }
 }
 
