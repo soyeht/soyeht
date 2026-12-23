@@ -401,8 +401,8 @@ fn cut_chars(text: &str, limit: usize) -> String {
 
 /// Whether `summary` is not all there is to see of it on one line, which a question about it
 /// must not offer a yes for: it is longer than the line the view shows, or it is not one plain
-/// line (a line break, a control character, an invisible or direction-changing one, a blank that
-/// is not a space or a tab). What a person reads there is then not what runs: `echo ok #`, a line
+/// line (a line break, a control or format character, an invisible or direction-changing one, a
+/// blank that is not a space or a tab). What a person reads there is then not what runs: `echo ok #`, a line
 /// break and a command after it read as a comment.
 pub fn summary_cut(summary: &str) -> bool {
     one_line(summary).chars().count() > RENDERED_VIEW_SUMMARY_CHARS
@@ -414,10 +414,15 @@ fn hides_something(character: char) -> bool {
     match character {
         ' ' | '\t' => false,
         character if character.is_control() || character.is_whitespace() => true,
-        // The format characters of Unicode that draw nothing or change the direction of the text.
-        '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{feff}' => true,
-        '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' => true,
-        '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}' => true,
+        // The format characters of Unicode, and the others that draw nothing: they make a line
+        // read as another one or change the direction of the text.
+        '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{6dd}' | '\u{70f}' | '\u{8e2}' | '\u{feff}' => true,
+        '\u{600}'..='\u{605}' | '\u{890}'..='\u{891}' | '\u{115f}'..='\u{1160}' => true,
+        '\u{17b4}'..='\u{17b5}' | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' => true,
+        '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{ffa0}' => true,
+        '\u{fe00}'..='\u{fe0f}' | '\u{fff9}'..='\u{fffb}' | '\u{110bd}' | '\u{110cd}' => true,
+        '\u{13430}'..='\u{1343f}' | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}' => true,
+        '\u{e0000}'..='\u{e0fff}' => true,
         _ => false,
     }
 }

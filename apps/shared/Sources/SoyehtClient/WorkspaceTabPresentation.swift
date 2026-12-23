@@ -15,7 +15,7 @@ public struct WorkspaceTabPresentation: Equatable, Sendable {
       return
     }
     title = avatar
-    let folder = (workspacePath as NSString).lastPathComponent
+    let folder = WorkspaceFolderPolicy.name(of: workspacePath)
     subtitle = folder.isEmpty || folder == "/" ? workspaceName : folder
   }
 }

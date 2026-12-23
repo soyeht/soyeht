@@ -118,6 +118,7 @@ pub(crate) fn part_put(
     let bytes = errors::required(bytes, "A part is sent with its bytes")?;
     let part = open(core, request)?;
     check(&part, &bytes)?;
+    crate::keep_awake::note_work(core);
     let data = core.directory.clone();
     let move_id = part.request.move_id.clone();
     let (connection, params) = (connection.to_owned(), params.clone());

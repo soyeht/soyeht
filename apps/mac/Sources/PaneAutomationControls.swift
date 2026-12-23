@@ -61,7 +61,7 @@ struct PaneAutomationPanel: View {
   private var promptEditor: some View {
     TextEditor(text: $prompt).font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .medium))
       .lineSpacing(4).scrollContentBackground(.hidden).floatingField(textArea: true)
-      .frame(height: 88)
+      .frame(height: 88).keepsHostPathsOut(of: $prompt, for: client)
   }
 
   private var idleTrigger: some View {
