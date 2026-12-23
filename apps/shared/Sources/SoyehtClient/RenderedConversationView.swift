@@ -68,17 +68,16 @@ import SwiftUI
               .buttonStyle(PanePillButtonStyle(.secondary, style: style))
           }
           ForEach(rows) { row($0) }
-          Color.clear.frame(height: PaneInteriorMetrics.cardVerticalPadding)
-            .id(AgentConversationFollow.bottomAnchor)
+          AgentTranscriptEnd()
         }
         .padding(.horizontal, inset)
         .padding(.top, PaneInteriorMetrics.cardVerticalPadding)
       }
-      .defaultScrollAnchor(.bottom)
+      .liesAtBottom(opensAtEnd: true)
       .keepsAtBottom(
         proxy, pin: $pin,
         content: TranscriptContent(
-          revision: rows.compactMap(\.revision).max() ?? 0, rows: rows.count, open: [thoughts])
+          revision: view.latestRevision, rows: rows.count, open: [thoughts])
       )
       .onChange(of: AgentTranscriptNewest(count: rows.count, id: rows.last?.id)) { _, _ in
         guard pin.isPinned else { return }

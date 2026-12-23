@@ -106,11 +106,13 @@ struct TranscriptContent: Equatable, Sendable {
 /// (the estimate has been seen to need about a hundred to reach the end), and then the transcript
 /// stays where it is until its content or its room changes. A height that has not grown since the
 /// last scroll is also held to `burst` scrolls in a `window`; a reply that streams grows, and is
-/// followed chunk after chunk. It is not part of the pin, so that counting a scroll redraws
-/// nothing.
+/// followed chunk after chunk. Whatever the content does, `unmovedLimit` scrolls in a row that
+/// leave the offset where it was are the last until the view moves or its room changes. It is not
+/// part of the pin, so that counting a scroll redraws nothing.
 struct TranscriptFollowBudget {
   static let limit = 256
   static let burst = 16
+  static let unmovedLimit = 32
   static let window = Duration.milliseconds(500)
 
   enum Verdict: Equatable {
@@ -124,6 +126,10 @@ struct TranscriptFollowBudget {
   private var content = TranscriptContent()
   private var room = CGSize(width: -1, height: -1)
   private var spent = 0
+  /// The offset the last scroll was asked from, and how many in a row were asked from it: a
+  /// scroll that moves nothing is not asked for for ever, whatever the content does meanwhile.
+  private var askedFrom = CGFloat.nan
+  private var unmoved = 0
   /// The content's height at the last scroll.
   private var followed: CGFloat = -1
   private var windowStart: ContinuousClock.Instant?
@@ -135,11 +141,13 @@ struct TranscriptFollowBudget {
   ) -> Verdict {
     let room = CGSize(width: geometry.containerWidth, height: geometry.containerHeight)
     if content != self.content || room != self.room {
+      if room != self.room { askedFrom = .nan }
       self.content = content
       self.room = room
       spent = 0
     }
-    guard spent < Self.limit else { return .stop }
+    let unmoved = geometry.offsetY == askedFrom ? self.unmoved + 1 : 0
+    guard spent < Self.limit, unmoved < Self.unmovedLimit else { return .stop }
     if geometry.contentHeight <= followed {
       if let windowStart, windowStart.duration(to: now) < Self.window {
         guard inWindow < Self.burst else { return .later }
@@ -150,8 +158,22 @@ struct TranscriptFollowBudget {
       inWindow += 1
     }
     followed = geometry.contentHeight
+    askedFrom = geometry.offsetY
+    self.unmoved = unmoved
     spent += 1
     return .follow
+  }
+}
+
+/// The end of a transcript's content, padding included: a scroll to it leaves the last line whole
+/// above the composer, with the same room under it as above the first row. It and the newest row
+/// are elements of a `ForEach`: a lazy stack scrolls to such an element by its id while it is not
+/// laid out, and does nothing for a view it has not laid out.
+struct AgentTranscriptEnd: View {
+  var body: some View {
+    ForEach([AgentConversationFollow.bottomAnchor], id: \.self) { _ in
+      Color.clear.frame(height: PaneInteriorMetrics.cardVerticalPadding)
+    }
   }
 }
 
@@ -163,6 +185,18 @@ struct AgentTranscriptNewest: Equatable, Sendable {
 }
 
 extension View {
+  /// A transcript shorter than its pane lies at the bottom of it. The keeper takes a longer one to
+  /// its end: an anchor that sets the offset puts it where a lazy stack estimates the end to be,
+  /// where it may have laid out no row and nothing reports again. Before macOS 15 and iOS 18,
+  /// which have no keeper, the anchor does both.
+  @ViewBuilder func liesAtBottom(opensAtEnd: Bool) -> some View {
+    if #available(macOS 15, iOS 18, *) {
+      defaultScrollAnchor(.bottom, for: .alignment)
+    } else {
+      defaultScrollAnchor(opensAtEnd ? .bottom : nil)
+    }
+  }
+
   /// Takes the transcript to its end whenever it is pinned and a report finds it short of it
   /// (`AgentTranscriptPin`); a person's scroll releases the pin. Before macOS 15 and iOS 18 the
   /// scroll view does not say where it is, and the transcript follows only a new message.
@@ -195,6 +229,8 @@ extension ScrollPhase {
   /// Made when first read: the modifier's state is given a new one of these on every pass.
   lazy var input = TranscriptPersonInput()
   var latest: AgentTranscriptGeometry?
+  /// What the transcript holds now: a retry that waited must not spend on what it held before.
+  var content = TranscriptContent()
   var budget = TranscriptFollowBudget()
 }
 
@@ -209,7 +245,9 @@ private struct TranscriptBottomKeeper: ViewModifier {
   @State private var deferred = 0
 
   func body(content: Content) -> some View {
-    watched(content).onScrollPhaseChange { _, phase in
+    watched(content).onChange(of: self.content, initial: true) { _, content in
+      memory.content = content
+    }.onScrollPhaseChange { _, phase in
       byPhase = phase.isPerson
       if !byPhase { deferred += 1 }
     }.onScrollGeometryChange(for: AgentTranscriptGeometry.self) { geometry in
@@ -237,7 +275,7 @@ private struct TranscriptBottomKeeper: ViewModifier {
   }
 
   private func scrollToEnd(_ geometry: AgentTranscriptGeometry) {
-    switch memory.budget.spend(on: content, at: geometry, now: .now) {
+    switch memory.budget.spend(on: memory.content, at: geometry, now: .now) {
     case .follow: proxy.scrollTo(AgentConversationFollow.bottomAnchor, anchor: .bottom)
     case .later: deferred += 1
     case .stop: break

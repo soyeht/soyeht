@@ -376,6 +376,26 @@ private struct Scroller {
   }
 }
 
+@Test func aScrollThatMovesNothingIsNotAskedForEverAgain() {
+  var view = Scroller(content: 1000, offset: 600)
+  // Recorded: the view is left far from its end and no scroll moves it, while every message
+  // written grows the content and so starts the count of its scrolls again.
+  view.now.offsetY = 305
+  for message in 1...TranscriptFollowBudget.unmovedLimit * 3 {
+    view.written.revision += 1
+    let next = geometry(content: 1100 + CGFloat(message) * 45, offset: 305)
+    let follows = view.pin.observe(from: view.now, to: next, byPerson: false)
+    view.now = next
+    if follows && view.budget.spend(on: view.written, at: next, now: view.time) == .follow {
+      view.followed += 1
+    }
+  }
+  #expect(view.followed == TranscriptFollowBudget.unmovedLimit)
+  // Once the view moves, it is followed again.
+  view.report(content: view.now.contentHeight + 45, offset: 400)
+  #expect(view.showsTheLastLine)
+}
+
 @Test func aSlowScrollUpInStepsOfAPointOrLessReleasesThePinAndIsNeverPulledBack() {
   var view = Scroller(content: 1000, offset: 600)
   // The last point before the end is the rounding the scroll to the bottom leaves: not yet a
