@@ -82,7 +82,7 @@ extension EngineClient {
       })
   }
 
-  private func workspaceFolder(_ workspaceId: String) -> String? {
+  func workspaceFolder(_ workspaceId: String) -> String? {
     workspaces.first { $0.workspaceId == workspaceId }?.path
   }
 }
