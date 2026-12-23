@@ -35,7 +35,7 @@ type Answer = Arc<OnceLock<std::result::Result<Value, RpcError>>>;
 
 /// A delete that has started and whose end is not applied yet.
 pub(crate) struct ProjectDelete {
-    /// The entry, by the workspace's folder as it is stored: two workspaces on one folder meet here.
+    /// The entry, as `place_of` gives it: two workspaces on one folder meet here.
     place: PathBuf,
     pub(super) workspace_id: String,
     pub(super) path: String,
@@ -48,15 +48,15 @@ impl ProjectDelete {
         format!("editor.delete:{}", self.place.display())
     }
 
-    /// Letter case is not compared: on many disks `Big` is `big`, and what goes there would go with it.
     fn covers(&self, place: &Path) -> bool {
-        let (place, deleted) = (caseless(place), caseless(&self.place));
-        place.starts_with(&deleted) || deleted.starts_with(&place)
+        place.starts_with(&self.place) || self.place.starts_with(place)
     }
 }
 
-fn caseless(path: &Path) -> PathBuf {
-    path.to_string_lossy().to_lowercase().into()
+/// Where `path` is, to compare with other places, by the workspace's folder `root` as it is stored.
+/// It has no letter case: on many disks `Big` is `big`, and what goes there would go with it.
+fn place_of(root: &Path, path: &str) -> PathBuf {
+    root.join(path).to_string_lossy().to_lowercase().into()
 }
 
 /// The deletes under way.
@@ -89,7 +89,7 @@ impl ProjectDeletes {
 /// Refuses a request that would change `path` while a delete of it, of a folder above it or of
 /// something in it runs: what the request made there would go with the rest.
 pub(super) fn refuse_while_deleting(core: &mut Core, workspace_id: &str, path: &str) -> Result<()> {
-    let place = core.workspace_root(workspace_id)?.join(path);
+    let place = place_of(&core.workspace_root(workspace_id)?, path);
     let running = core
         .project_deletes()
         .running
@@ -123,7 +123,7 @@ pub(super) fn start(
 ) -> Result<Outcome> {
     let root = core.workspace_root(&request.workspace_id)?;
     let deletion = ProjectDelete {
-        place: root.join(&path),
+        place: place_of(&root, &path),
         workspace_id: request.workspace_id,
         path: path.clone(),
         caller,
