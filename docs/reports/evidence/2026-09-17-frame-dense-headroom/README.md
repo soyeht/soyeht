@@ -1,7 +1,8 @@
 # Frame-dense headroom anomaly · 2026-09-17
 
-Status: open instrument issue. The single severe failure did not follow the
-candidate artifact in a later paired control, but its cause is unknown.
+Status: explained on 2026-12-22 (ADR 0069, amendment): the same mode was
+reproduced on a loaded host, where the projection worker waited 325 ms for a
+processor. The text below is the record as written at the time.
 
 The isolated full gate on candidate `aa2dde60c380411f81117cfb15339fbd25a5b5ad`
 stopped after retaining 319 of 400 observations. It reported one gap, 1,539
