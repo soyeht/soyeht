@@ -301,6 +301,11 @@ const SUPERVISOR_WAITS: &[(&str, usize, &str)] = &[
         1,
         "job and offload: the scan of what the terminals run",
     ),
+    (
+        "soyeht-engine/src/terminal_status/answer.rs",
+        1,
+        "job: the answer to a harness that asks whether its reports are read",
+    ),
 ];
 
 /// The waits in `shipped` source: `Supervisor::call`, `call_each` and `send_input`.

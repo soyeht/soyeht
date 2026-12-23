@@ -57,9 +57,13 @@ impl Rig {
         let path = root.join(format!("sn-cli-{}", Uuid::new_v4()));
         fs::create_dir(&path).unwrap();
         let path = soyeht_platform::fs::canonicalize(&path).unwrap();
+        // A terminal pane's zsh takes its startup files from here, not from the person's home.
+        // With none it would open its first-run wizard, which takes the first key typed.
+        fs::write(path.join(".zshrc"), "").unwrap();
         let ptyd = Command::new(sibling_binary("soyeht-ptyd"))
             .arg("--data-dir")
             .arg(&path)
+            .env("ZDOTDIR", &path)
             .stdout(Stdio::null())
             .spawn()
             .expect("build workspace binaries first");
