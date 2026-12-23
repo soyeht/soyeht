@@ -171,7 +171,7 @@ public enum DictationModelPhase: Equatable, Sendable {
       isInstalled = false
       phase = .notInstalled
     } catch {
-      removalFailure = error.localizedDescription
+      removalFailed(error, event: "dictation_model_not_removed")
     }
   }
 
@@ -182,9 +182,15 @@ public enum DictationModelPhase: Equatable, Sendable {
       try left.remove()
       removalFailure = nil
     } catch {
-      removalFailure = error.localizedDescription
+      removalFailed(error, event: "dictation_older_model_not_removed")
     }
     olderCopy = left.find()
+  }
+
+  /// The row says what the system said; the log only what kind of error it was.
+  private func removalFailed(_ error: any Error, event: String) {
+    removalFailure = error.localizedDescription
+    ClientDiagnostics.failed(event, kind: error)
   }
 
   private func run(starting stage: DictationModelPhase) {

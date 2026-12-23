@@ -99,7 +99,8 @@ struct ModelCacheLocation: Sendable {
   /// empty: `rmdir` refuses a folder that holds anything, so nothing else can go with one.
   private func removeEmptyFolders() {
     var parent = hub.deletingLastPathComponent()
-    while parent.path.hasPrefix(base.path), rmdir(parent.path) == 0 {
+    // A folder that is not there (a flat copy has no `models`) does not end the walk.
+    while parent.path.hasPrefix(base.path), rmdir(parent.path) == 0 || errno == ENOENT {
       parent.deleteLastPathComponent()
     }
   }

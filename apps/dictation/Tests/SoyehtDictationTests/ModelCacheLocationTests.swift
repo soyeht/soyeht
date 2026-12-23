@@ -160,6 +160,13 @@ private func make(_ url: URL) throws {
     try now.removeOlderCopy()
     #expect(!exists(older))
     #expect(exists(root))
+
+    // A copy in the flat layout has no `models` folder above it, and leaves no cache root either.
+    let flat = older.appendingPathComponent(HuggingFaceDownloader.sanitizedCacheKey(for: modelId))
+    try make(flat.appendingPathComponent("encoder.mlmodelc"))
+    try Data().write(to: flat.appendingPathComponent(".soyeht-installed"))
+    try now.removeOlderCopy()
+    #expect(!exists(older))
   }
 }
 
