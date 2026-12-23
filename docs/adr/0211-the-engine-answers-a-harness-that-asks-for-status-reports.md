@@ -170,6 +170,8 @@ launch, before the question, started them in 2 of 10 runs, which is what the ans
   experiment (ADR 0069) read that animation, so a recording made after this holds fewer of its marks.
 - Its notifications do not change (42 runs, Linux only). In a Soyeht pane, which gives no terminal name, it sends
   none, answered or not.
+- A Claude Code installed with npm, globally or in a project, was answered and reported, 108 of 108 (Linux only).
+  Under `npx` it is not known as a harness, so it is not answered and stays silent, 75 of 75.
 - A harness release that changes the question makes the harness silent, never wrong. The end to end run with
   the real programs (contract 29, A16) is what notices.
 

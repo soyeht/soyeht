@@ -179,15 +179,15 @@ the foreground shows anything else.
 **R15. The screen witness.** The harness table holds, per harness, the shape of its **empty main
 input line** and the marks of a **turn at work**, as data beside the dialog shapes of pull request
 545. The look reads the rows the screen shows, under the same byte and time bounds, and it drops
-the cells drawn as a placeholder, so it needs the cells' attributes and not only their text. A
-shape names the releases it was verified on. For a harness whose turn hooks have spoken it also
-applies to later releases of the same major version; for a harness without turn hooks it applies to
-the named releases only. The release comes from how the program is installed and never from running it: a
-versioned path, or, for an npm install, the `package.json` of the harness's package beside the program (**not
-built and not measured**, contract 05). A program with neither matches no shape. A screen it does
-not match, or one it could not read in its bounds, is not an empty prompt. A dialog, a menu, a
-history search, an editor mode that does not insert, a trust screen, a turn at work, an external
-editor, a shell and a row a tool printed to look like a prompt are never a match.
+the cells drawn as a placeholder, so it needs the cells' attributes and not only their text. A shape names the
+releases it was verified on. For a harness whose turn hooks have spoken it also applies to later releases of the
+same major version; for a harness without turn hooks it applies to the named releases only. The release comes from
+how the program is installed and never from running it: a versioned path, or, for an npm install, the
+`package.json` in the folder where the harness's install layout ends (contract 05, "The version"; **not built**,
+measured on Linux only). A program with neither matches no shape. A screen it does not match, or one it could not
+read in its bounds, is not an empty prompt. A dialog, a menu, a history search, an editor mode that does not
+insert, a trust screen, a turn at work, an external editor, a shell and a row a tool printed to look like a prompt
+are never a match.
 
 **R16. Re-arm (turn hooks).** After an engine restart, an interrupt, a command that ran no turn, or
 a draft typed and deleted, no hook says the harness waits. While a message waits for the pane and
@@ -259,13 +259,9 @@ came 0.9 s before the screen showed what it told.
 5. The supervisor has the guarded write of ADR 0205.
 6. The shell behind the harness is one that keeps a paste on its line (H10).
 
-**Open: a dead harness whose wrapper still runs** (contract 05, section 3.1). A `node` wrapper is still read as the
-harness, with the same pid, after the real program is dead (Linux only, 6 of 6). Condition 1 then holds for a dead
-harness, and so does the guard. After a kill in the middle of a turn the last report is `working`, and condition 2
-fails. After an `idle` or a `done`, **only the look at the screen (3) can withhold the message**, and it may not: by
-reasoning, not run, a killed harness leaves its last screen, which can still show an empty input line. Then the
-paste and the Enter are both written, and the shell gets them when the wrapper ends (section 14). A rule waits for a
-measurement of real npm installs.
+Condition 1 also holds for a dead harness behind a person's own `node` wrapper that stays alive (contract 05, section
+3.1). The launchers of npm end with the harness, so there is no rule for it. Then only the look at the screen can
+withhold the message, and it may not (section 14).
 
 **H3. Before the Enter** the engine reads the foreground anew and looks again. The same process must be in
 front. No report since the first check may say anything but `idle` or `done` (one program answers the first
@@ -328,11 +324,15 @@ prompt. **No hand-started harness has been seen to do it.** It needs all of thes
 
 - **the pane binding in the command's environment.** The engine gives it to every terminal pane, and the shell tool of
   Claude Code, Codex and OpenCode was seen to pass it on (macOS, Claude Code 2.1.325, Codex 0.169.0, OpenCode
-  2.2.5). **Codex can speak as another pane.** With one server shared by two panes, a command that a tool call ran in
-  pane B carried pane **A's** binding, 3 of 3 (Codex 0.179.0, Linux only, the server started by hand from pane A);
-  with `codex --no-daemon` each command had its own pane's, 6 of 6. A hook did the same outside Soyeht (pull request
-  561, "The shared background server"). Plain `codex` with the background server it starts itself is not
-  measured. So Codex is not told to reply this way;
+  2.2.5). **In plain `codex` it is the binding of another pane.** The first `codex` starts a background
+  server that keeps the environment of its own pane and runs the commands of every pane. A command in a second pane
+  carried the first pane's binding, 23 of 23 runs, and after the first pane was closed the commands of the second and
+  of a new third pane still carried the **closed** pane's, 23 of 23 each (Codex 0.179.0, Linux only). The server
+  outlived every `codex`. With `codex --no-daemon` each command had its own pane's, 6 of 6. So Codex is not told to
+  reply this way, and **a binding found in the environment of a command that plain `codex` runs must never be used to
+  say who is speaking**. What does tell the pane of such a Codex is its own report, written into that pane's
+  terminal by the `codex` that runs there: 368 of 368 came in the right pane. By contract 08 the engine answers the
+  binding of a closed pane with `unauthorized`; that was not tried, and no message was sent from such a command;
 - **the engine's socket.** Codex's default sandbox refuses it to a command, and so does Claude Code's when the
   person turns that on (contract 28, section 7). So a Codex with its default sandbox cannot send, and nothing
   in this contract changes that;
@@ -589,17 +589,19 @@ older Windows console host is not measured.
 ### 12.2 Started by hand
 
 **Seen** means the measurement of 2026-12-22 on Linux saw it in a real Soyeht pane (Claude Code 2.1.354, Codex
-0.179.0, OpenCode 2.2.5). It saw the reports. It typed no message, so no "receives" is automatic yet: each
-opens with the run named beside it, for that harness, release and system. "Delivered" is confirmed for none
-of them (H4), and none is handed a message at a turn's end. **A harness installed with npm** has no version in its
-path: it is held with the reason `unverified` until its version is read from its package (R15), which was not
-measured on any system. For every row the pane's shell must also be in the list of H10. The rows on `PATH` wait
-for the engine to put `soyeht` there (H6).
+0.179.0, OpenCode 2.2.5). It saw the reports. It typed no message, so no "receives" is automatic yet: each opens
+with the run named beside it, for that harness, release and system. "Delivered" is confirmed for none of them
+(H4), and none is handed a message at a turn's end. **A harness installed with npm** has no version in its path:
+it is held with the reason `unverified` until the engine reads its version from its package (R15), which is not
+built. Measured on Linux only: every global install is recognised; Codex and OpenCode installed in a project, and
+all three under `npx`, are not, and such a pane is no recipient (contract 05, "How the npm installs look"). For
+every row the pane's shell must also be in the list of H10. The rows on `PATH` wait for the engine to put `soyeht`
+there (H6).
 
 | Harness and system | State comes from | Receives | Sends (H6) | Held until |
 | --- | --- | --- | --- | --- |
-| Claude Code, Linux | its reports, once answered (ADR 0211): **seen**, with an answer that had no foreground check | typed (H2) | `soyeht message`: not seen | its empty-prompt shape is captured, and A17 and A18 pass with it |
-| Codex, Linux | its reports, no answer needed: **seen, with `codex --no-daemon`** (contract 05, section 3.1); plain `codex` was not run | typed (H2) | no: its default sandbox refuses the socket | plain `codex` is seen to report for its own pane, its shape is captured, and A18 passes with it |
+| Claude Code, Linux | its reports, once answered (ADR 0211): **seen**, with the foreground check and the guard | typed (H2) | `soyeht message`: not seen | its empty-prompt shape is captured, and A17 and A18 pass with it |
+| Codex, Linux | its reports, no answer needed: **seen**, plain `codex` included: each pane gets only its own (contract 05, section 3.1) | typed (H2) | no: its default sandbox refuses the socket, and a command of plain `codex` carries another pane's binding (H6) | its shape is captured, and A18 passes with it |
 | OpenCode, Linux | its reports, no answer needed: **seen** | typed (H2) | `soyeht message`: not seen | its shape is captured, its paste fact entered, and A18 passes with it |
 | the same three, macOS | the same reports, **not run** there | held | as on Linux, once `soyeht` is on the `PATH` | the same reports are seen in a real pane on macOS, then as on Linux |
 | Claude Code, Windows | **not run**; may stay silent there (ADR 0211) | held | not seen, once `soyeht` is on the `PATH` | the four points of ADR 0211 pass on builds 26100 and 26300, then W below |
@@ -662,15 +664,20 @@ These stay open, and the gate does not claim more:
 - a shell of the list of H10 whose key bindings the person changed (vi mode, a widget for pastes, the paste binding
   removed) or whose prompt a framework draws was not run, and may not keep a paste. Turning bracketed paste off is no
   such case: the shells kept it (H10);
-- a dead harness whose wrapper still runs can get a whole message **and its Enter** (H2). When the wrapper ends, the
-  shell gets both, and the Enter runs the lines. By reasoning, not run;
+- a dead harness behind a person's own `node` wrapper that stays alive passes for a living one, the guard included. If
+  its last report was `idle` or `done` and its last screen still shows an empty input line, it gets a whole message
+  **and its Enter**; when the wrapper ends the shell gets both, and the Enter runs the lines. By reasoning, not run;
+- the engine cannot tell the binding of another pane that a command of plain `codex` carries (H6) from a good one.
+  Such a command that calls `soyeht message` on its own account, where the sandbox lets it, would speak under that
+  pane's name. That follows from the binding and was not seen;
 - the guard names the process that leads the terminal, not the one that reads it: a program the harness starts
   in the harness's own group can take the text, and only the look and the check inside the input turn speak against
   it. On Windows any process of the pane passes the guard;
 - a dialog whose report reaches the engine after the Enter, and which the last look did not yet show, gets the
   Enter;
-- a harness under a runner that leads the terminal (`npx`, `script`, a container, `ssh`, `tmux`) is not known to be
-  one: the pane is no recipient and shows no state. A plain shell script of the person's is one of these (H5).
+- a harness under a runner that leads the terminal (`npx`, `script`, a container, `ssh`, `tmux`) is not known to
+  be one: the pane is no recipient and shows no state. `npx` was seen for the three harnesses (Linux only), and a
+  plain shell script of the person's is one of these too (H5).
 
 ## 15. Acceptance
 
@@ -772,7 +779,7 @@ A19. The rules without an end to end run of their own, and the kind of test that
 | H4: `unconfirmed` for a pasted message, and after `needs_you` | unit, the inbox's state machine |
 | H7 and contract 24, section 1.1 | the shared cases of `contracts/vectors/needs-you.json`, passed by the Mac and the app for Windows and Linux; no answer control for such a pane, in the view tests of each client |
 | H8 | engine integration: a hand-started harness is `unbound` with files of its session on disk; the phone's view model shows the raw terminal |
-| R15 and contract 05, "The version", for an npm install | unit, over recorded install layouts of each system (the package's own manifest, one that is missing, cut short or of another package, which give no version); no program is run |
+| R15 and contract 05, "The version", for an npm install | unit, over recorded install layouts of each system (the manifest where the layout ends and not the nearest one, a link that is followed, a relative link, a manifest that is missing or cut short, which give no version); no program is run |
 | H9 and H10 | unit, at the limit and one byte over, and over shells and versions, an unknown one included |
 | R12, closing an open paste | engine integration, with a supervisor that takes each count of bytes of the table of ADR 0205 and then refuses: the bytes owed, once, and nothing else |
 | R20, no polling for a hand-started pane | engine integration, counting looks and foreground reads while a message waits and the pane is quiet: none |
