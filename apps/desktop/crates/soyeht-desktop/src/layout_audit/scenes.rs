@@ -319,15 +319,19 @@ fn avatar_scene() -> Scene {
 
 const LONG_HARNESS_NAME: &str = "A harness whose name is far longer than a menu or a header holds";
 
+/// Opens the "+" menu with its list of harnesses unfolded.
+fn unfold_harnesses(wb: &mut Workbench, cx: &mut Context<Workbench>) {
+    wb.toggle_menu(Menu::NewPane, cx);
+    wb.toggle_terminal_harnesses(cx);
+}
+
 /// The harness choice of a new terminal: offered, gone while the list is open, and a name too
 /// long for the menu and the header.
 fn new_terminal_scenes() -> Vec<Scene> {
     let mut scenes = Vec::new();
     scenes.push(
-        Scene::new("the harnesses of a new terminal", false, "ws-ci").prepared(|wb, _, cx| {
-            wb.toggle_menu(Menu::NewPane, cx);
-            wb.toggle_terminal_harnesses(cx);
-        }),
+        Scene::new("the harnesses of a new terminal", false, "ws-ci")
+            .prepared(|wb, _, cx| unfold_harnesses(wb, cx)),
     );
     scenes.push(
         Scene::new(
@@ -336,8 +340,7 @@ fn new_terminal_scenes() -> Vec<Scene> {
             "ws-ci",
         )
         .prepared(|wb, _, cx| {
-            wb.toggle_menu(Menu::NewPane, cx);
-            wb.toggle_terminal_harnesses(cx);
+            unfold_harnesses(wb, cx);
             // With the list open, one harness leaves the engine's list and one cannot start.
             let mut harnesses = wb.state.harnesses().to_vec();
             harnesses.retain(|harness| harness.id != "registry.codex-acp");
@@ -375,8 +378,7 @@ fn new_terminal_scenes() -> Vec<Scene> {
                         params: json!({"eventId": "9", "at": "now", "pane": pane}),
                     });
                 }
-                wb.toggle_menu(Menu::NewPane, cx);
-                wb.toggle_terminal_harnesses(cx);
+                unfold_harnesses(wb, cx);
             })
             .showing(&["A harness whose"]),
     );
