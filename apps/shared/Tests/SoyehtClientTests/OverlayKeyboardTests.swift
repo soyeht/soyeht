@@ -5,6 +5,17 @@
   import Testing
   @testable import SoyehtClient
 
+  /// SwiftUI lends one text editor to the fields of every window of the process, so a test in
+  /// another window takes it from a field in this one; the application has one window. A test that
+  /// needs it across a wait holds it, and one that types into a field waits until nobody does.
+  @MainActor enum LentFieldEditor {
+    static var held = false
+
+    static func free() async throws {
+      while held { try await Task.sleep(for: .milliseconds(10)) }
+    }
+  }
+
   /// Two panes that take keys in different ways, as SwiftUI and AppKit draw them, a button of a
   /// pane with a key of its own, and an overlay with a text field.
   @MainActor private final class Desk {
@@ -90,6 +101,8 @@
     }
 
     init() async throws {
+      try await LentFieldEditor.free()
+      LentFieldEditor.held = true
       _ = NSApplication.shared
       PaneInteriorRendering.registerFonts()
       window = NSWindow(
@@ -101,6 +114,11 @@
       window.contentView = NSHostingView(
         rootView: Room(model: model, menu: menu, client: client).environment(menu))
       try await settle()
+    }
+
+    func close() {
+      window.close()
+      LentFieldEditor.held = false
     }
 
     func settle(_ time: Duration = .milliseconds(120)) async throws {
@@ -150,13 +168,12 @@
   private let tab: UInt16 = 48
   private let enter: UInt16 = 36
 
-  /// One at a time: SwiftUI lends one text editor to the fields of every window of the process, so
-  /// two of these at once would take it from each other. The application has one window.
+  /// One at a time: they share `LentFieldEditor`.
   @Suite(.serialized) @MainActor struct OverlayKeyboardTests {
     /// The report: Preferences over a pane, with no field of its own in use.
     @Test func nothingTypedOverAPaneReachesItWhileAnOverlayWithNoFieldIsUp() async throws {
       let desk = try await Desk()
-      defer { desk.window.close() }
+      defer { desk.close() }
       let terminal = try #require(desk.terminal)
       let composer = try #require(desk.composer)
       for (pane, holder) in [("terminal", terminal as NSView), ("field", composer)] {
@@ -181,7 +198,7 @@
 
     @Test func aFieldOfTheOverlayTakesTheKeysAndThePaneGetsItsOwnBack() async throws {
       let desk = try await Desk()
-      defer { desk.window.close() }
+      defer { desk.close() }
       let composer = try #require(desk.composer)
       desk.window.makeFirstResponder(composer)
       composer.currentEditor()?.selectedRange = NSRange(location: 2, length: 0)
@@ -211,7 +228,7 @@
     /// SwiftUI gives the overlay's field the keyboard a moment after it is asked to.
     @Test func anOverlayClosedAsItsFieldAsksForTheKeyboardStillGivesItBack() async throws {
       let desk = try await Desk()
-      defer { desk.window.close() }
+      defer { desk.close() }
       let composer = try #require(desk.composer)
       desk.window.makeFirstResponder(composer)
       desk.menu.open(.needsYou)
@@ -223,7 +240,7 @@
 
     @Test func aPaneThatTakesTheKeyboardUnderAnOverlayLosesItWithoutAKey() async throws {
       let desk = try await Desk()
-      defer { desk.window.close() }
+      defer { desk.close() }
       desk.menu.open(.preferences)
       try await desk.settle()
       desk.window.makeFirstResponder(desk.composer)
@@ -237,7 +254,7 @@
 
     @Test func aCommandKeyGoesToTheOverlayAndNotToAButtonBehindIt() async throws {
       let desk = try await Desk()
-      defer { desk.window.close() }
+      defer { desk.close() }
       try desk.press("\r", code: enter, .command)
       #expect(desk.model.paneButton == 1, "with no overlay up")
       desk.menu.open(.preferences)
@@ -250,7 +267,7 @@
 
     @Test func theSlideShowReadsItsOwnPlainKeys() async throws {
       let desk = try await Desk()
-      defer { desk.window.close() }
+      defer { desk.close() }
       desk.window.makeFirstResponder(desk.composer)
       desk.menu.open(.slideShow)
       try desk.press("\u{1b}", code: escape)
@@ -261,7 +278,7 @@
 
     @Test func onlyAClickInAPaneTakesTheKeyboardFromTheNewPaneForm() async throws {
       let desk = try await Desk()
-      defer { desk.window.close() }
+      defer { desk.close() }
       let keyboard = try #require(desk.keyboard)
       desk.window.makeFirstResponder(desk.terminal)
       desk.menu.open(.newPane)

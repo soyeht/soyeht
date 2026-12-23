@@ -55,9 +55,12 @@
   }
 
   /// Gives `field` the keyboard and returns its editor. AppKit hands these windows one field
-  /// editor, so whoever types takes it first and types before it next waits.
-  @MainActor private func typing(into field: NSTextField, of window: NSWindow) throws -> NSTextView
-  {
+  /// editor, so whoever types takes it first, when no test holds it, and types before it next
+  /// waits.
+  @MainActor private func typing(
+    into field: NSTextField, of window: NSWindow
+  ) async throws -> NSTextView {
+    try await LentFieldEditor.free()
     #expect(window.makeFirstResponder(field))
     return try #require(field.currentEditor() as? NSTextView)
   }
@@ -178,10 +181,10 @@
       var opened = [try await window(of: shown)]
       while opened.count < windows { opened.append(try await window(of: shown)) }
       defer { for (window, _) in opened { window.close() } }
-      var field = try typing(into: opened[0].1, of: opened[0].0)
+      var field = try await typing(into: opened[0].1, of: opened[0].0)
       field.insertText("ask", replacementRange: field.selectedRange())
       #expect(await settles(within: 10000) { model.seen.last == "ask" })
-      field = try typing(into: opened[0].1, of: opened[0].0)
+      field = try await typing(into: opened[0].1, of: opened[0].0)
       field.moveToEndOfDocument(nil)
       field.insertText(path, replacementRange: field.selectedRange())
       // A view's guard is an `onChange` of the same update as its other one, which records the
