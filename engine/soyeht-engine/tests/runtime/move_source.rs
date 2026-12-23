@@ -35,6 +35,15 @@ pub(crate) fn status(client: &mut Client, id: &str) -> Value {
     client.call("move.status", json!({"moveId":id}))["moves"][0].clone()
 }
 
+/// What `harness.list` says of the scripted harness. A move stops an agent that worked, so no step
+/// of one changes this (contract 26, section 8.1).
+pub(super) fn assert_harness_ready(client: &mut Client, when: &str) {
+    let listed = client.call("harness.list", json!({"limit":64}));
+    let mut items = listed["items"].as_array().unwrap().iter();
+    let item = items.find(|item| item["id"] == "test-agent").unwrap();
+    assert_eq!(item["setupState"], "ready", "{when}: {item}");
+}
+
 /// The bytes of a part, from the attachment frames the engine sent before its answer.
 pub(super) fn part_bytes(
     client: &mut Client,
@@ -286,6 +295,7 @@ fn the_fence_holds_across_a_restart_and_a_cancel_gives_the_session_back() {
     );
     assert_eq!(view["phrase"], "Moving to Studio");
     assert_eq!(status(&mut client, "move-restart")["state"], "prepared");
+    assert_harness_ready(&mut client, "after a restart with a fenced pane");
     let error = call_error(
         &mut client,
         "pane.prompt",
@@ -298,6 +308,7 @@ fn the_fence_holds_across_a_restart_and_a_cancel_gives_the_session_back() {
         json!({"moveId":"move-restart","idempotencyKey":"cancel-restart"}),
     );
     assert_eq!(cancelled["state"], "released");
+    assert_harness_ready(&mut client, "after the cancel");
     let resumed = client.wait_state(&pane, "idle");
     assert!(resumed.get("move").is_none_or(Value::is_null), "{resumed}");
     assert_eq!(
@@ -322,6 +333,7 @@ fn commit_makes_the_record_and_a_committed_move_is_cancelled_only_by_the_target_
     let (_, pane) = agent_over(&rig, &mut client, &work, "commit");
     prepare(&mut client, &pane, "move-commit");
     updated(&mut client, "move-commit", "prepared");
+    assert_harness_ready(&mut client, "after the prepare");
 
     let answer = client.call(
         "move.commit",
@@ -331,6 +343,7 @@ fn commit_makes_the_record_and_a_committed_move_is_cancelled_only_by_the_target_
     let committed = updated(&mut client, "move-commit", "committed");
     assert_eq!(committed["commitSeq"], "1");
     assert_eq!(client.pane(&pane)["move"]["state"], "committed");
+    assert_harness_ready(&mut client, "after the commit, where a move back asks");
     // The note that says these changes moved, and nothing else in the folder changed.
     assert!(!git(&work, &["for-each-ref", "refs/soyeht/moved/move-commit"]).is_empty());
     assert_eq!(files_hash(&work), before);
@@ -362,6 +375,7 @@ fn commit_makes_the_record_and_a_committed_move_is_cancelled_only_by_the_target_
         json!({"moveId":"move-commit","targetCancelled":true,"idempotencyKey":"cancel-target"}),
     );
     assert_eq!(brought_back["state"], "released");
+    assert_harness_ready(&mut client, "after the session is brought back");
     updated(&mut client, "move-commit", "released");
     client.wait_state(&pane, "idle");
     // A move that was released is over: nothing commits it.
@@ -431,6 +445,7 @@ fn a_running_turn_is_refused_unless_the_person_stops_it_and_a_move_id_is_bound_t
     assert_eq!(stopping["state"], "preparing");
     updated(&mut client, "move-turn", "prepared");
     assert_eq!(client.pane(&pane)["state"], "dead");
+    assert_harness_ready(&mut client, "after the turn was stopped for the move");
 
     // The same key is the same answer; the same move id for another pane is a conflict.
     let (_, other) = agent_over(&rig, &mut client, &work, "turn-other");
@@ -453,6 +468,7 @@ fn a_folder_git_cannot_carry_releases_the_pane_with_the_reason_and_the_agent_res
     prepare(&mut client, &pane, "move-refused");
     let released = updated(&mut client, "move-refused", "released");
     assert_eq!(released["reason"], "no_origin");
+    assert_harness_ready(&mut client, "after a move the folder refused");
     let view = client.wait_state(&pane, "idle");
     assert!(view.get("move").is_none_or(Value::is_null), "{view}");
     assert!(client.section("moves").is_empty());
