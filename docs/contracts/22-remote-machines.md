@@ -32,7 +32,8 @@ pairing and draws no web page, and a link to `localhost` on a remote machine is 
 computer. The paired route is built in the shared client and on the
 Mac: `PairingSession` says what the device is (`deviceKind`: a computer on the Mac, a phone or a tablet
 on the phones), the credential of each paired machine is kept under the machine's id in the Keychain
-(`MachineVault`), `MachineRegistry.addPaired` pairs and saves the machine, and removing it asks the
+(`MachineVault`), `MachineRegistry.addPaired` pairs and saves the machine (it checks the engine id
+before the pairing and again after it, as section 5 says of `Set`), and removing it asks the
 engine to revoke this computer's own device (`device.revoke`) and treats a disconnect after the
 request as a reply when a new dial is refused as `unauthorized`; only a real failure says
 `machineRemoveStillListed`. The approval and the list of devices on the Mac say the kind of the

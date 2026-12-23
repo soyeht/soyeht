@@ -111,7 +111,7 @@ struct WorkspaceWindow: View {
     .background(EditorDoubleShiftMonitor { editorPaletteMode = .everywhere })
     .environment(
       \.filePathOpenAction,
-      FilePathOpenAction { workspaceId, reference in
+      FilePathOpenAction(dialect: client.filePathDialect) { workspaceId, reference in
         openFileReference(workspaceId: workspaceId, reference: reference)
       }
     )

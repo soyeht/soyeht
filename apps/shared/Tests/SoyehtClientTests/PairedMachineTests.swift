@@ -65,7 +65,10 @@
     }
 
     /// The pairing the person allowed at the engine, still being finished by the computer.
-    private func approvedPairing(_ rig: Rig) async throws -> Task<MachineHandle, any Error> {
+    /// `beforeAllowing` runs while the pairing waits for that person.
+    private func approvedPairing(
+      _ rig: Rig, beforeAllowing: (_ engineId: String) -> Void = { _ in }
+    ) async throws -> Task<MachineHandle, any Error> {
       rig.host.beginPairing()
       try await phoneWait { rig.host.pairCode != nil }
       let uri = try #require(rig.host.pairCode?.uri)
@@ -82,30 +85,48 @@
       #expect(
         PairingCopy.allowQuestion(request.deviceName, kind: request.deviceKind)
           == "Allow access for the computer \u{201C}Test Mac\u{201D}?")
+      beforeAllowing(try PairingLink(uri).engineId)
       rig.host.decidePairing(request, approve: true)
       return adding
+    }
+
+    /// The pairing ends in `refusal`: nothing of the machine is kept, its device is revoked at the
+    /// engine, and the person is told `why`, with what undoing the pairing left behind.
+    private func expectUndone(
+      _ adding: Task<MachineHandle, any Error>, in rig: Rig,
+      refusal: (Removal) -> MachineError, why: String
+    ) async throws {
+      await #expect(throws: refusal(.removed)) { _ = try await adding.value }
+      #expect(refusal(.removed).localizedDescription == why)
+      #expect(
+        refusal(.stillListed).localizedDescription
+          == why + " " + ClientPolicy.machineRemoveStillListed)
+      #expect(rig.vault.count == 0 && rig.registry.handles.isEmpty)
+      try await phoneWait("the device was not revoked at the engine") {
+        rig.host.devices.allSatisfy(\.revoked)
+      }
     }
 
     @Test func aMachineThatCannotBeSavedIsNotKeptAndItsDeviceIsRevoked() async throws {
       let rig = try await start()
       defer { stop(rig) }
       rig.store.failing = true
-      let adding = try await approvedPairing(rig)
-      do {
-        _ = try await adding.value
-        Issue.record("a machine that could not be saved was added")
-      } catch MachineError.notSaved(let removal) {
-        #expect(removal == .removed)
-        #expect(
-          MachineError.notSaved(removal).localizedDescription == ClientPolicy.machineNotSaved)
-        #expect(
-          MachineError.notSaved(.stillListed).localizedDescription
-            == ClientPolicy.machineNotSaved + " " + ClientPolicy.machineRemoveStillListed)
+      try await expectUndone(
+        try await approvedPairing(rig), in: rig, refusal: MachineError.notSaved,
+        why: ClientPolicy.machineNotSaved)
+    }
+
+    @Test func anEngineThatTurnsOutToBeThisComputersOwnIsNotKeptAndItsDeviceIsRevoked()
+      async throws
+    {
+      let rig = try await start()
+      defer { stop(rig) }
+      // The local engine first connects while the person at the machine is still deciding.
+      let adding = try await approvedPairing(rig) { engineId in
+        #expect(rig.registry.local.identityGate?(engineId) == .admitted)
       }
-      #expect(rig.vault.count == 0 && rig.registry.handles.isEmpty)
-      try await phoneWait("the device was not revoked at the engine") {
-        rig.host.devices.allSatisfy(\.revoked)
-      }
+      try await expectUndone(
+        adding, in: rig, refusal: MachineError.alreadyHere, why: ClientPolicy.machineSameEngine)
     }
 
     @Test func aComputerPairsKeepsItsCredentialUnderTheMachineAndRemovesItself() async throws {

@@ -57,11 +57,12 @@ private func reading(
   }
   #expect(notice(reading(.login_needed)) == "Sign in in your terminal.")
   #expect(notice(reading(.no_access)) == "Allow access in Settings.")
-  #expect(notice(reading(.no_access), onThisMac: false) == "Allow access in Settings on your Mac.")
+  #expect(
+    notice(reading(.no_access), onThisMac: false) == "Allow access in Settings on your computer.")
   #expect(notice(reading(.ok)) == "No reading yet.")
   #expect(notice(reading(.stale)) == "Last reading is stale.")
   #expect(
-    notice(reading(.unavailable, reason: .tool_not_found)) == "Codex not found on this Mac.")
+    notice(reading(.unavailable, reason: .tool_not_found)) == "Codex not found on the computer.")
 }
 
 @Test func anActivityWithoutAWindowIsOneNoticeAndNeverAPercentage() {

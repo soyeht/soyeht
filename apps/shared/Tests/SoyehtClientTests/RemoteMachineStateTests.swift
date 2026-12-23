@@ -66,6 +66,20 @@ func savedAccess(
     }
   }
 
+  @Test func aNameTheBrowserMapsToThisComputerIsNotOpenedHere() throws {
+    for text in [
+      "http://local%C2%ADhost:3000/", "http://loc%E2%80%8Balhost/", "http://local%E2%81%A0host/",
+      "http://127%E3%80%820.0.1/", "http://localhost%E3%80%82/", "http://a%E3%80%82localhost/",
+    ] {
+      let client = machine()
+      let url = try #require(URL(string: text))
+      // `URL` keeps the encoded characters, so the rule is what reads them.
+      #expect(url.absoluteString == text)
+      client.openSystemLink(url) { _ in Issue.record("opened \(text)") }
+      #expect(client.problem == ClientPolicy.machineLocalAddress, "\(text)")
+    }
+  }
+
   @Test func aWebPaneIsNeverAskedOfARemoteEngineAndARefusedRoleSaysWhoDoesIt() async throws {
     let client = machine()
     var asked: [RequestMethod] = []

@@ -198,7 +198,8 @@
       #expect(phone.handles.isEmpty)
       #expect(throws: MachineError.sshUnavailable) { try phone.add(name: "", target: "ana@box") }
       let refusals: [MachineError] = [
-        .notATarget, .sshUnavailable, .pairingUnavailable, .alreadyHere, .listUnreadable,
+        .notATarget, .sshUnavailable, .pairingUnavailable, .alreadyHere(.removed),
+        .listUnreadable,
       ]
       // Each refusal has words of its own, not the system's "the operation couldn't be completed".
       #expect(Set(refusals.map(\.localizedDescription)).count == refusals.count)

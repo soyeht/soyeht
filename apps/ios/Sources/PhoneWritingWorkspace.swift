@@ -84,7 +84,7 @@ struct PhoneWritingWorkspace: View {
         if plan.leaves.isEmpty {
           ContentUnavailableView(
             "No writing documents", systemImage: "text.book.closed",
-            description: Text("Create a text document or open one on the Mac."))
+            description: Text("Create a text document or open one on the computer."))
         } else {
           ScrollView(.vertical) {
             ZStack(alignment: .topLeading) {
@@ -177,7 +177,7 @@ struct PhoneWritingWorkspace: View {
           }
           .phoneWritingSheetRow()
           if availableHarnesses.isEmpty {
-            Text("No ready agent harness is available on this Mac.")
+            Text("No ready agent harness is available on the computer.")
               .foregroundStyle(PhonePalette.secondary)
               .phoneWritingSheetRow()
           }

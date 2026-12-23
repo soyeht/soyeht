@@ -330,7 +330,7 @@ struct PhoneWritingLeaf: View {
           writingState("Loading presentation", systemImage: "arrow.trianglehead.2.clockwise")
         }
       } else {
-        writingState("Open this document on the Mac", systemImage: icon)
+        writingState("Open this document on the computer", systemImage: icon)
       }
     }
   }

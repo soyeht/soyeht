@@ -8,8 +8,8 @@ import SoyehtProtocol
 /// the machine's own, or a `mailto:` address. The host is read the way a browser reads it (the
 /// WHATWG URL rules), so a link cannot look like another host than the one a browser would open:
 /// the host is what is after the last `@` and before the first `/`, `\`, `?` or `#`, percent-decoded,
-/// folded to its compatibility form and lower case, without trailing dots; an IPv4 address may be
-/// short, decimal, hexadecimal or octal.
+/// mapped by IDNA to the ASCII name a browser asks for, without trailing dots; an IPv4 address may
+/// be short, decimal, hexadecimal or octal.
 enum MachineAddress {
   /// Why a link is not opened.
   enum Refusal: Equatable {
@@ -65,16 +65,28 @@ enum MachineAddress {
   }
 
   private static func isOwnName(_ decoded: String) -> Bool? {
-    var name = decoded.precomposedStringWithCompatibilityMapping.lowercased()
+    guard var name = asciiName(decoded) else { return nil }
     while name.hasSuffix(".") { name.removeLast() }
-    guard !name.isEmpty, !name.unicodeScalars.contains(where: isForbidden) else { return nil }
+    guard !name.isEmpty else { return nil }
     if name == "localhost" || name.hasSuffix(".localhost") { return true }
     let parts = name.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
     // A host that ends in a number is an IPv4 address, or nothing at all.
-    guard let last = parts.last, number(last) != nil || last.allSatisfy(isDigit) else {
-      return false
-    }
+    guard let last = parts.last, isNumeric(last) else { return false }
     return ipv4(parts).map(isOwnV4)
+  }
+
+  /// The name after the IDNA mapping of the system, which drops and maps characters that other
+  /// foldings keep (a soft hyphen, an ideographic full stop). `nil` when a character is left that no
+  /// host may hold: a name the mapping refuses, or that a system does not map, comes back
+  /// percent-encoded.
+  private static func asciiName(_ decoded: String) -> String? {
+    guard !decoded.unicodeScalars.contains(where: isForbidden) else { return nil }
+    var components = URLComponents()
+    components.host = decoded
+    guard let name = components.encodedHost?.lowercased(),
+      name.unicodeScalars.allSatisfy({ $0.isASCII && !isForbidden($0) })
+    else { return nil }
+    return name
   }
 
   /// The characters no host may hold (the forbidden domain code points of the URL rules).
@@ -83,6 +95,12 @@ enum MachineAddress {
   }
 
   private static func isDigit(_ character: Character) -> Bool { ("0"..."9").contains(character) }
+
+  /// Whether a label is written as a number, however large.
+  private static func isNumeric(_ label: String) -> Bool {
+    label.allSatisfy(isDigit)
+      || (label.hasPrefix("0x") && label.dropFirst(2).allSatisfy(\.isHexDigit))
+  }
 
   /// An IPv4 address in the forms a browser reads: one to four parts, each decimal, `0x` hexadecimal
   /// or `0` octal, the last one filling the bytes that are left.
@@ -100,9 +118,7 @@ enum MachineAddress {
 
   private static func number(_ part: String) -> UInt64? {
     // `UInt64` also takes a sign, which is no part of an address.
-    guard part.first.map(isDigit) == true, !part.contains("+"), !part.contains("-") else {
-      return nil
-    }
+    guard !part.isEmpty, isNumeric(part) else { return nil }
     if part.hasPrefix("0x") { return part.count == 2 ? 0 : UInt64(part.dropFirst(2), radix: 16) }
     if part.count > 1, part.hasPrefix("0") { return UInt64(part.dropFirst(), radix: 8) }
     return UInt64(part)

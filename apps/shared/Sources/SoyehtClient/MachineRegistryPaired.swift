@@ -29,9 +29,14 @@ extension MachineRegistry {
     // One engine, one route: pairing again with an engine this window already reaches would leave a
     // second device on it for nothing.
     guard !identities.holds(link.engineId, otherThan: .ssh) else {
-      throw MachineError.alreadyHere
+      throw MachineError.alreadyHere(.removed)
     }
     let credential = try await session.pair(text, deviceName: deviceName)
+    // Again: the pairing waited for a person, and the local engine's id is unknown until it first
+    // connects. The device just made is of no use here, so it is revoked.
+    guard !identities.holds(credential.engineId, otherThan: .ssh) else {
+      throw MachineError.alreadyHere(await revokeUnkept(credential))
+    }
     let machine = SavedMachine(
       id: makeId(), name: name.isEmpty ? IncomingPairing.hostAndPort(link.address) : name,
       route: .paired, engineId: credential.engineId)
@@ -47,7 +52,7 @@ extension MachineRegistry {
       do { try vault.forget(machineId: machine.id) } catch {
         clientLogger.error("machine_credential_unforgotten")
       }
-      throw MachineError.notSaved(await revokeUnsaved(credential))
+      throw MachineError.notSaved(await revokeUnkept(credential))
     }
     closeSshRoutes(into: credential.engineId, except: machine.id)
     handle.client.start()
@@ -81,7 +86,7 @@ extension MachineRegistry {
 
   /// Revokes the device of a pairing that was not kept: it dials with the credential for no longer
   /// than the probe, and an engine that cannot be reached leaves the device listed.
-  private func revokeUnsaved(_ credential: DeviceCredential) async -> Removal {
+  private func revokeUnkept(_ credential: DeviceCredential) async -> Removal {
     let client = EngineClient(credential: credential)
     keepApart(client)
     client.start()
