@@ -2,10 +2,9 @@
 
 Status: PROPOSED. The protocol of section 9 is in `contracts/protocol.json` (slice M2): the methods,
 events, error code, limits, texts, client policy, secret names and the vector
-`contracts/vectors/move.json`, with their generated forms. The engine and the clients do not use
-them yet (section 13), except the Rust carrier of the Windows and Linux app (`soyeht-client`, module
-`move`, slice M7), which runs a move against two scripted engines. No engine lists `session-move` in its
-`capabilities` until it can be the source or the target of a move.
+`contracts/vectors/move.json`, with their generated forms. The engine is both ends of a move (slices M4
+to M6) and lists `session-move` in its `capabilities` (slice M16, which turns the move on); each app
+offers the move from the slice that gives it the sheet (section 13).
 Decision: ADR 0187. Built on contract 22 (remote machines, which left this out of its version),
 contract 01 (the continuation package), contract 04 (the ACP session and its resume, section 6),
 contract 07 (what survives a restart), contract 03 (worktrees and tasks), contract 18 (project
@@ -526,6 +525,12 @@ and the worktree would always be `undecided`.
 | The folder changed between the capture and the commit | `changed_since_prepare` | "Files changed while the session was moving, so it stayed here. Try again." |
 | The pane is already in a move, or is a record | `already_moving`, `already_moved` | "This session is already being moved." / "This session already moved to {machine}." |
 
+**An agent with no process can move.** Its start may be pending, being tried again or given up.
+None of these is a refusal: the conversation, the harness's session files and the work in the folder
+are on the disk and in the store and not in the process, and a session whose agent cannot start here
+is one the person may want to move. The fence ends the start that was owed, and the release asks for
+one again (section 8.2).
+
 A pane that waits on a permission request counts as a running turn; the request is cancelled by the
 fence (section 8) and the sheet says so. `move.check` also warns, without refusing, when another
 pane works in the same folder (`folder_shared`: "Another pane works in this folder. Its changes after
@@ -586,7 +591,7 @@ Source: `preparing` → `prepared` → `committing` → `committed`, or `release
 | `prepared` | the artifacts are ready and are being read; the agent is stopped | `move.commit` → `committing`; `move.cancel` → `released` |
 | `committing` | the folder is being read again, off the Core lock; `move.cancel` and a second `move.commit` wait for it | `committed`, or back to `prepared` with `changed_since_prepare` |
 | `committed` | the point of no return for the source: the pane is the record, and `commitSeq` and the time of the commit are in its row. The old copy is intact | `move.cancel` after the target answered `cancelled` → `released` (Bring it back); `move.cancel` with `force` → `released` (forced) |
-| `released` | the fence is lifted; the agent resumes as after a restart (contract 04, section 6) | final |
+| `released` | the fence is lifted; the agent resumes as after a restart (contract 04, section 6), also when it had no process at the fence. A start that fails is tried again as any start is, and one that is given up says so on the pane and in the attention list | final |
 
 A source that is `prepared` stays so until a person decides: it has no expiry, because releasing it
 by itself could start the agent here while the target has the session.
@@ -711,7 +716,9 @@ now has the commits.
 Every `move.*` method is for `human_local` and `human_device`, like `pane.create`; an `agent` or a
 `chief` gets `forbidden_role` (an agent cannot move itself in the first version; the owner decided yes to decision D4, so slice
 M15 changes this: the agent asks through a card the person answers, and the move is still started
-by the person's role), and none of them needs the signed app. The engine lists `session-move` in its `capabilities`. A client
+by the person's role), and none of them needs the signed app. The engine lists `session-move` in its `capabilities`,
+always: what a move needs of the computer (space, a repository, a signed-in harness) is asked for each
+move by the checks of section 7, not once by the capability. A client
 offers "Move to..." for a pair of machines only when both list it.
 
 ### 9.2 Methods
@@ -1151,6 +1158,7 @@ agent working alone; the review column is what `gate_plan.py` will say.
 | M11 | **clone on the target**: `repository_not_found` becomes "Clone it there" with the target's own credentials, through `soyeht_process::run`, with a progress phase | M5 | 1.5 | required | a clean target with no workspace of the repository receives the move |
 | M12 | **a phone as carrier**, when the phones hold several machines (contract 22, section 9) | M9 and that slice | 2 | optional | the vector on the phone, the metered-connection question |
 | M13 to M15 | **in scope, the owner having said yes** to D2, D3 and D4 (section 12): M13 a phone starts a move that a computer client carries, M14 "Push the branch" on the sheet, M15 an agent asks to be moved with a card | M9 | 2, 1.5 and 1.5 | required | each decision's own acceptance |
+| M16 | **the move turned on**: the engine lists `session-move` in `welcome` and the snapshot. Until then every client says the engine is too old to move a session | M4, M5, M6 | 0.25 | required | `welcome` and the snapshot list it; the two-engine cases pass |
 
 The critical path is M3, M4, M5, M6: 3 + 4 + 3.5 + 1.5 = 12 agent-days in series, with M2 (1.5) running beside
 M3 and finishing first. Review, rework and the gate on each of them (they are all `review: required`) make
