@@ -187,17 +187,15 @@ fn a_harness_terminal_that_cannot_start_is_refused_as_before() {
 }
 
 /// The same request sent twice finds no stored answer either time while the disk work of the first
-/// is held; the second is answered with the pane of the first, and starts nothing.
-#[test]
-fn a_repeated_harness_terminal_request_makes_one_pane() {
-    let rig = Rig::new();
-    rig.install_stub_executable("codex");
+/// is held; the second is answered with the pane of the first, and starts nothing. `params` makes
+/// the request from a workspace and a key.
+pub(super) fn assert_a_repeat_makes_one_pane(rig: &Rig, params: fn(&str, &str) -> Value) {
     let (mut first, mut second) = (rig.client(), rig.client());
     let workspace = first.add_workspace(&rig.path, "repeated");
 
-    let gate = Gate::close(&rig, "pane.create");
+    let gate = Gate::close(rig, "pane.create");
     let requests = [&mut first, &mut second]
-        .map(|client| client.send("pane.create", harness_terminal(&workspace, "same-key")));
+        .map(|client| client.send("pane.create", params(&workspace, "same-key")));
     gate.wait_for(2);
     drop(gate);
 
@@ -205,23 +203,20 @@ fn a_repeated_harness_terminal_request_makes_one_pane() {
     assert!(replies[0]["result"]["paneId"].is_string(), "{replies:?}");
     assert_eq!(replies[0]["result"], replies[1]["result"]);
     assert_eq!(panes_of(&mut first, &workspace).len(), 1);
-    let sessions = fs::read_dir(rig.path.join("sessions")).unwrap().count();
     assert_eq!(
-        sessions, 1,
+        session_folders(rig),
+        1,
         "the repeat left the folder of a pane nobody has"
     );
 }
 
 /// A workspace that closes while the disk work runs gets no pane.
-#[test]
-fn a_workspace_closed_meanwhile_gets_no_harness_terminal() {
-    let rig = Rig::new();
-    rig.install_stub_executable("codex");
+pub(super) fn assert_a_closed_workspace_gets_no_pane(rig: &Rig, params: fn(&str, &str) -> Value) {
     let (mut asker, mut other) = (rig.client(), rig.client());
     let workspace = asker.add_workspace(&rig.path, "closing");
 
-    let gate = Gate::close(&rig, "pane.create");
-    let request = asker.send("pane.create", harness_terminal(&workspace, "late-pane"));
+    let gate = Gate::close(rig, "pane.create");
+    let request = asker.send("pane.create", params(&workspace, "late-pane"));
     gate.wait_for(1);
     other.call(
         "workspace.close",
@@ -232,6 +227,26 @@ fn a_workspace_closed_meanwhile_gets_no_harness_terminal() {
     let reply = asker.wait(request);
     assert_eq!(reply["error"]["data"]["kind"], "not_found", "{reply}");
     assert!(panes_of(&mut other, &workspace).is_empty());
+    assert_eq!(session_folders(rig), 0);
+}
+
+/// How many panes ever got the folder of a session.
+pub(super) fn session_folders(rig: &Rig) -> usize {
+    fs::read_dir(rig.path.join("sessions")).map_or(0, Iterator::count)
+}
+
+#[test]
+fn a_repeated_harness_terminal_request_makes_one_pane() {
+    let rig = Rig::new();
+    rig.install_stub_executable("codex");
+    assert_a_repeat_makes_one_pane(&rig, harness_terminal);
+}
+
+#[test]
+fn a_workspace_closed_meanwhile_gets_no_harness_terminal() {
+    let rig = Rig::new();
+    rig.install_stub_executable("codex");
+    assert_a_closed_workspace_gets_no_pane(&rig, harness_terminal);
 }
 
 /// A project of one folder, `big`, that holds `inside.txt`, and its workspace.
