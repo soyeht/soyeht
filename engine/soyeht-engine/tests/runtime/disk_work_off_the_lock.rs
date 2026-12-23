@@ -255,15 +255,21 @@ fn refusal(client: &mut Client, method: &str, params: Value) -> (String, String)
     (said(&error["data"]["kind"]), said(&error["message"]))
 }
 
+/// Deletes the folder of a new project while the others are served, and returns the project and the
+/// reply.
+fn delete_beside_the_others(rig: &Rig, permanent: bool) -> (std::path::PathBuf, Value) {
+    let mut asker = rig.client();
+    let (project, workspace) = project_with_a_folder(rig, &mut asker);
+    let mut request = deletion(&workspace, "big", "delete");
+    request["permanent"] = json!(permanent);
+    let reply = reply_after_the_others(rig, &mut asker, "project.entry.delete", request);
+    (project, reply)
+}
+
 #[test]
 fn deleting_a_folder_holds_back_nobody_else() {
     let rig = Rig::new();
-    let mut asker = rig.client();
-    let (project, workspace) = project_with_a_folder(&rig, &mut asker);
-
-    let request = deletion(&workspace, "big", "delete");
-    let reply = reply_after_the_others(&rig, &mut asker, "project.entry.delete", request);
-
+    let (project, reply) = delete_beside_the_others(&rig, true);
     assert_eq!(reply["result"]["outcome"], "deleted", "{reply}");
     assert!(!project.join("big").exists());
 }
@@ -274,12 +280,7 @@ fn deleting_a_folder_holds_back_nobody_else() {
 #[test]
 fn moving_to_the_trash_holds_back_nobody_else() {
     let rig = Rig::new();
-    let mut asker = rig.client();
-    let (project, workspace) = project_with_a_folder(&rig, &mut asker);
-
-    let request = json!({"workspaceId":workspace,"path":"big","idempotencyKey":"trash"});
-    let reply = reply_after_the_others(&rig, &mut asker, "project.entry.delete", request);
-
+    let (project, reply) = delete_beside_the_others(&rig, false);
     assert_eq!(reply["result"]["outcome"], "needs_confirmation", "{reply}");
     assert!(project.join("big/inside.txt").exists());
 }

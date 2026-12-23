@@ -313,9 +313,8 @@ impl Core {
         })
         .map_err(|_| errors::internal("Project delete serialization failed"))?;
         if outcome == ProjectDeleteOutcome::NeedsConfirmation {
-            return Ok(self
-                .mutate_for(&deletion.caller, |_| Ok((result, Vec::new())))?
-                .result);
+            let mutation = deletion.caller.mutate(self, |_| Ok((result, Vec::new())))?;
+            return Ok(mutation.result);
         }
         let mut open = self.live_files_under(workspace_id, &deletion.path)?;
         open.retain(|file| {
@@ -349,7 +348,7 @@ impl Core {
                 json!({"workspace":workspace}),
             ));
         }
-        let mutation = self.mutate_for(&deletion.caller, |change| {
+        let mutation = deletion.caller.mutate(self, |change| {
             for saved in &closing {
                 persist_pane(change, saved)?;
             }
