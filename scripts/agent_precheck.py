@@ -88,6 +88,9 @@ DEFAULT_JOBS = 4
 RUN_ALONE = {
     QUALITY_STEP: "its scan runs many processes under a deadline, and `quality:unit` installs the same jscpd",
 }
+# Started before the others, though reported in their place: with the vocabulary, the scan of the whole
+# tree is the longest check, and the end would wait for it alone if it started where it is listed.
+START_FIRST = ("messages",)
 # What a passing step says that an author wants to see before the push: the test code the change
 # adds against the limit of `growth_gate.py` and the allowance that covers it, the tests the change
 # removes, the steps it changes and the weakening a `Verification change:` line waives.
@@ -331,10 +334,13 @@ def in_order(jobs: list[tuple[str, Callable[[], list[Result]]]], workers: int) -
             for _, job in group:
                 yield from job()
             continue
+        listed = list(group)
         pool = ThreadPoolExecutor(max_workers=workers)
         try:
-            for future in [pool.submit(job) for _, job in group]:
-                yield from future.result()
+            futures = {name: pool.submit(job)
+                       for name, job in sorted(listed, key=lambda pair: pair[0] not in START_FIRST)}
+            for name, _ in listed:
+                yield from futures[name].result()
         finally:
             pool.shutdown(cancel_futures=True)  # after a failure to run, start nothing more
 

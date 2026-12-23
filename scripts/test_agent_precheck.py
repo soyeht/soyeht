@@ -236,6 +236,16 @@ class ParallelTests(unittest.TestCase):
         self.assertEqual([result.name for result in in_order(jobs, 4)], ["0", "1", "2", "3"])
         self.assertEqual(order, [3, 2, 1, 0])
 
+    def test_the_message_checks_start_first_and_are_reported_in_their_place(self):
+        messages_started = threading.Event()
+
+        def waits_for_messages():
+            self.assertTrue(messages_started.wait(10))
+
+        # Two workers, and two checks listed before the messages that end only once those started.
+        jobs = [job("a", waits_for_messages), job("b", waits_for_messages), job("messages", messages_started.set)]
+        self.assertEqual([result.name for result in in_order(jobs, 2)], ["a", "b", "messages"])
+
     def test_no_more_checks_run_at_a_time_than_asked(self):
         together = threading.Barrier(2, timeout=10)
         lock, running, peak = threading.Lock(), [], []
