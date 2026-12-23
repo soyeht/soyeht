@@ -1,6 +1,6 @@
 # ADR 0092: A cheap gate before the merge, a continuous gate after it, and an automatic revert
 
-- Status: accepted; the desktop and e2e steps of the fast tier are amended at the end
+- Status: accepted; the desktop and e2e steps of the fast tier and the hosted check are amended at the end
 - Date: 2026-10-16
 
 ## Context
@@ -156,3 +156,58 @@ under `scripts/`, `contracts/*.py` or `.githooks/` and by the full tier. `gate-p
 in `always`: it reads engine and desktop sources through `CROSS_READS`, so any change can break
 it. Moving them out of `always` weakens the step the ratchet watches; the pull request carries
 a `Verification change: removes step <id> because <reason>` line for each.
+
+## Amendment (2026-12-22): an edited pull request text is judged without a build
+
+The hosted check (`.github/workflows/check-all.yml`) is what a landing waits for. It ran as one job for
+about 50 minutes on a macOS runner, and started again on every `edited` event: a corrected body, or the
+change of base after the branch below a stacked pull request landed, cancelled a run that was half done
+and queued a new one. Of 40 runs, 15 were cancelled.
+
+Three steps read the text: `forbidden-terms:scan` (title and body), `hardening:verification-not-weakened`
+(the `Verification change:` lines) and `hardening:test-growth` (the `Test growth allowance:` line). They
+are `pr_text_steps` in `check_all.sh`, the only steps that receive the `--event-file`;
+`--pr-text only` runs them, `--pr-text skip` runs the rest of the tier, and a test proves that the two are
+the whole tier. The workflow has three jobs:
+
+- `merge-gate` (macOS) runs `--pr-text skip`, on `opened`, `synchronize`, `reopened` and a push to main. It
+  reads no text and gets no vocabulary. Its name carries the base commit it compared with.
+- `pr-text` (Linux) runs `--pr-text only` on every event, so a missing line is red in minutes.
+- `check-all` (Linux) is the verdict. It reads the title, the body and the base from the API when it starts
+  (an event file holds the text of the moment the run was created, also in a rerun), runs the three steps
+  on them, reads them once more, and is red when they changed meanwhile. It passes when they and the gate
+  passed. After a push the gate is the `merge-gate` of the run; after an edit it is the newest
+  `merge-gate` check of the head commit. The job also runs when its run is cancelled, and is red then: an
+  earlier green verdict must not stay the newest.
+
+The steps compare with the first parent of the merge commit, not with the base commit that the API
+gives, which stays old while the base branch moves: against it, a gate step that another pull request
+removed would count as removed by this one. A checkout that is not the merge with the present base
+branch (GitHub makes it again after a retarget) is refused.
+
+An edit runs in a concurrency group of its own, so it cancels only an older edit. An edit before
+`merge-gate` ends is read by the `check-all` that follows it: the run of the edit reports
+`check-all (waiting for merge-gate)` when the text passed, and a red `check-all` when it did not. An edit
+after it makes a new `check-all`, red when a line it needs is gone.
+
+**Reading the verdict by API.** GitHub keeps the earlier checks of a head, and creates the `check-all` of an
+edit only when its `pr-text` has ended, about a minute later or more when runners are scarce. So a
+head may land when its newest `check-all` passed and is newer than its newest `pr-text`, which passed
+too. Newest is by the start: when one job is run again, GitHub gives the other jobs of its run new checks,
+with higher ids and their old results and times. This prints 1 when the head may land and 0 otherwise,
+also for a head with more than 100 checks:
+
+```sh
+gh api "repos/soyeht/soyeht/commits/$sha/check-runs?per_page=100" -q 'def newest($name): [.check_runs[] | select(.name == $name and .app.slug == "github-actions")] | max_by(.started_at // "9"); newest("pr-text") as $text | newest("check-all") as $verdict | if .total_count <= 100 and $text.conclusion == "success" and $verdict.conclusion == "success" and $text.started_at < $verdict.started_at then 1 else 0 end'
+```
+
+What remains is the time GitHub takes to create the run of an edit, some seconds. **A gate that failed only for a line
+of the body** cannot happen any more: the gate stays green, and correcting the body gives a green
+`check-all` in minutes, with no commit and no rerun.
+
+A change of base keeps the gate while the pull request changes no file that the gate did not compare, as
+when the branch below it has landed. When it does (a retarget to a branch without the commits below),
+the steps were selected without those files: `check-all` is red and says to push, or to close and reopen
+the pull request (`scripts/hosted_gate.py`). It compares the set of files, not their content: the
+gate built the head with the base it had then, as it does when the base branch moves without an edit, and
+the full gate on main judges the combination.
