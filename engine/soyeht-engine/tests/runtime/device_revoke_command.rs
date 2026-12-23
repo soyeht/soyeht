@@ -4,6 +4,8 @@ use super::attack_pairing::{connected_device, devices, kind, pair_device};
 use super::attack_pairing_code::{Local, paired_phone, persons_code_rig, phone_pane};
 use super::terminal_sender::{soyeht, stderr};
 use super::*;
+use soyeht_engine::test_hooks::FIXTURE_PHONE_NODE;
+use soyeht_store::pairing_nodes;
 
 /// The ids of the panes in `field` of what the command printed.
 fn ids<'a>(report: &'a Value, field: &str) -> Vec<&'a str> {
@@ -65,12 +67,27 @@ fn the_command_revokes_the_device_and_closes_its_panes_only_when_asked() {
     assert_eq!(kind(&paired.hello_again()), "unauthorized");
     assert_eq!(devices(&mut local.client), 0);
 
+    // Say it was revoked long ago, so that a second revocation would show as a later time.
+    let mut store = Store::open(&rig.path).unwrap();
+    let long_ago = 1_000;
+    let aged = store.mutate("test", "age", "age", |change| {
+        pairing_nodes::mark_revoked(change, device, long_ago)?;
+        Ok((json!({}), vec![]))
+    });
+    aged.unwrap();
+
     // Run again to close them: the person's own pane stays.
     let report = revoke(&rig, &[device, "--close-panes"]);
     assert_eq!(ids(&report, "closedPanes"), [&first, &second], "{report}");
     assert!(ids(&report, "openPanes").is_empty(), "{report}");
     assert!(report.get("note").is_none(), "{report}");
     assert_eq!(open_panes(&mut local), [own]);
+    // The day its node is refused still ends when it did, and nobody was told a second time.
+    let uses = pairing_nodes::uses_of(&store, FIXTURE_PHONE_NODE).unwrap();
+    assert_eq!(uses.len(), 1);
+    assert_eq!(uses[0].revoked_unix, Some(long_ago));
+    let told = rig.database_probe().event_count("device.revoked").unwrap();
+    assert_eq!(told, 1);
 }
 
 #[test]
@@ -85,6 +102,8 @@ fn the_command_changes_nothing_for_an_unknown_device_or_an_unknown_option() {
     assert!(unknown.contains("Device not found"), "{unknown}");
     // It names no other device.
     assert!(!unknown.contains(&device) && !unknown.contains("Test phone"));
+    let forgotten = refused(&rig, &["--close-panes"]);
+    assert!(forgotten.contains("needs the id"), "{forgotten}");
     let option = refused(&rig, &[&device, "--close-pane"]);
     assert!(option.contains("--close-panes"), "{option}");
     assert_eq!(devices(&mut local.client), 1);

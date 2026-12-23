@@ -13,9 +13,14 @@ use uuid::Uuid;
 pub const INCOMPLETE: &str = "incomplete";
 
 /// Revokes the device, then lists the open panes it made: they keep running, so they are closed
-/// here only with `--close-panes`. The device's connection is closed by the revocation, so a list
-/// read after it misses none.
+/// here only with `--close-panes`. The list is read after the revocation, which closes the device's
+/// connection: a pane it asked for just before may still open after the list, and a second run has it.
 pub fn revoke(client: &mut Client, id: &str, rest: &[&str], key: &str) -> Result<Value> {
+    if id.starts_with("--") {
+        return Err(invalid(
+            "device revoke needs the id of the device first: device revoke ID [--close-panes]",
+        ));
+    }
     let close = match rest {
         [] => false,
         ["--close-panes"] => true,

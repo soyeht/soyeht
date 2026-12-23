@@ -151,7 +151,9 @@ while the Mac's “Pair iPhone or iPad” window is open:
    reconnects with the normal handshake. Refusal reasons: `expired`,
    `consumed`, `bad_proof`, `denied`, `revoked`.
 `device.revoke {deviceId}` invalidates the token, closes open connections and
-removes that device's push tokens.
+removes that device's push tokens. Called again for a device that is already revoked it answers the
+same and changes nothing: no second `device.revoked` event, and the 24 hours its node is refused
+(below) still run from the first revocation. Another device of the same node has its own time.
 **The person's code (ADR 0164).** On a system that cannot attest the app, the engine asks for
 an action no program of the same user can fake. The rule is chosen by platform alone, never by a
 failed attestation: `SignedApp` on macOS (everything in this section as written), `PersonsCode`
@@ -261,8 +263,10 @@ the device name's length). The Mac writes neither, and a device with none is not
 and `openPanes`, which keep running; with `--close-panes` it closes them with `pane.close` and answers
 `closedPanes` too. An unknown id is an error that changes nothing. A pane that could not be closed, or
 a list that could not be read, is said in `incomplete` with a failing exit status: the device is revoked
-by then, and running the command again finishes the rest. A command run inside one of the panes it
-closes ends with that pane. It has no power of its own: who may revoke is the engine's rule (§2.2),
+by then, and running the command again finishes the rest. A second run revokes nothing again: it lists
+the panes still open and, with `--close-panes`, closes them. Two edges. A request the device sent just
+before its connection ended may still be carried out, so a pane can open after the list was read; a
+second run has it. A command run inside one of the panes it closes ends with that pane. It has no power of its own: who may revoke is the engine's rule (§2.2),
 and where only the signed app may (a Mac) it prints the engine's refusal and changes nothing.
 
 **The desktop client's pairing view (ADR 0164, slice 5).** The Windows and Linux app draws the place

@@ -47,6 +47,16 @@ fn reported(report: Value, failed: &str) -> Output {
     }
 }
 
+/// The answer of a command of the engine. Only `device revoke` may have done a part of its work: the
+/// same field in the answer of another command is that answer's own.
+fn answered(args: &[String], report: Value) -> Output {
+    if args.iter().take(2).eq(["device", "revoke"]) {
+        reported(report, device_commands::INCOMPLETE)
+    } else {
+        Output::Json(report)
+    }
+}
+
 /// Runs the command line. `hook` says whether it is the session hook, which ends quietly
 /// whatever stopped it (see `session_hook::ended_quietly`); it is known once the command is.
 fn run(hook: &mut bool) -> Result<Output> {
@@ -142,7 +152,7 @@ fn run(hook: &mut bool) -> Result<Output> {
         other => Error::EngineUnavailable(Box::new(other)),
     })?;
     let report = commands::execute(&mut client, &args)?;
-    Ok(reported(report, device_commands::INCOMPLETE))
+    Ok(answered(&args, report))
 }
 
 fn main() {
@@ -169,5 +179,21 @@ fn main() {
             eprintln!("{}", error.report());
             std::process::exit(1);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_revocation_ends_as_incomplete() {
+        let answer = |command: &str| {
+            let args: Vec<String> = command.split(' ').map(str::to_owned).collect();
+            answered(&args, json!({device_commands::INCOMPLETE:"a pane is open"}))
+        };
+        assert!(matches!(answer("device revoke d"), Output::Incomplete(_)));
+        assert!(matches!(answer("device list"), Output::Json(_)));
+        assert!(matches!(answer("file read f"), Output::Json(_)));
     }
 }

@@ -431,6 +431,39 @@ async fn a_revoked_device_s_node_is_refused_for_a_day_and_allowed_after() {
 }
 
 #[tokio::test]
+async fn a_second_revocation_of_a_device_does_not_restart_the_day_of_its_node() {
+    const DAY: i64 = 24 * 60 * 60;
+    let (mut rig, app, window) = rig_with_window();
+    let skew = Arc::new(AtomicI64::new(0));
+    rig.core.clock = Arc::new(Skewed(Arc::clone(&skew)));
+    let at = |seconds: i64| skew.store(seconds, Ordering::Relaxed);
+    let revoke = |rig: &mut Rig, id: &str| {
+        let answer = rig.call(&app, "device.revoke", json!({"deviceId":id}));
+        assert_eq!(answer.unwrap()["deviceId"], id);
+        let events = rig.core.store.replay(0).unwrap().1.into_iter();
+        events
+            .filter(|event| event.method == "device.revoked")
+            .count()
+    };
+    let (_, first) = paired(&mut rig, &app, &window, 24).await;
+    assert_eq!(revoke(&mut rig, &first), 1);
+    // Asked again an hour before the day ends: answered the same, told to nobody.
+    at(DAY - 60 * 60);
+    assert_eq!(revoke(&mut rig, &first), 1);
+    refused_with(&begin_from_phone(&mut rig, &app, 25), Refusal::RevokedNode);
+    at(DAY + 60);
+    let window = rig.open_window(&app);
+    let (_, second) = paired(&mut rig, &app, &window, 25).await;
+    // Another device of the same node: its own revocation starts a day of its own.
+    assert_eq!(revoke(&mut rig, &second), 2);
+    at(2 * DAY);
+    assert_eq!(revoke(&mut rig, &first), 2);
+    refused_with(&begin_from_phone(&mut rig, &app, 26), Refusal::RevokedNode);
+    at(2 * DAY + 120);
+    assert!(begin_from_phone(&mut rig, &app, 26).is_ok());
+}
+
+#[tokio::test]
 async fn a_device_hello_is_never_blocked_by_a_lookup_that_failed_and_records_no_node_then() {
     let (mut rig, app, window) = rig_with_window();
     let (token, _) = paired(&mut rig, &app, &window, 11).await;
