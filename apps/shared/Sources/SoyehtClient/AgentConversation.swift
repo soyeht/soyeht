@@ -187,7 +187,7 @@ extension AgentConversationView where HarnessControl == EmptyView {
   private var pane: Pane? { client.pane(paneId) }
   /// The folder of the pane's workspace.
   private var workspaceRoot: String? {
-    pane.flatMap { pane in client.workspaces.first { $0.workspaceId == pane.workspaceId }?.path }
+    client.workspaceFolder(ofPane: paneId)
   }
   /// What is typed and not sent; it outlives this view (see `AgentPromptDrafts`).
   private var prompt: String {

@@ -43,7 +43,8 @@ public struct AgentPaneTickerView: View {
   private func context(now: Date) -> AgentTickerContext {
     AgentTickerContext(
       pane: pane, view: client.agentPanes[paneId] ?? AgentPaneView(),
-      turnStartedAt: client.agentPanes.turnClock(paneId).startedAt, now: now)
+      turnStartedAt: client.agentPanes.turnClock(paneId).startedAt, now: now,
+      root: client.workspaceFolder(ofPane: paneId))
   }
 
   public var body: some View {

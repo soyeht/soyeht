@@ -38,19 +38,23 @@ fn is_path(title: &str) -> bool {
     !title.is_empty() && !title.contains(char::is_whitespace) && title.contains(['/', '\\'])
 }
 
-/// What the call works on: the file name of its first location, else of its title when the title is
-/// a path, else the title as it is (a command, a pattern).
-pub fn subject(tool: &ToolCall) -> String {
-    subject_in(tool, None)
+/// Whether a call of this kind works on the files it names, so it is told by its file. Any
+/// other, a command above all, is told by its title: its location is only where it ran.
+fn names_its_file(kind: Option<&str>) -> bool {
+    matches!(kind, Some("read" | "edit" | "delete" | "move"))
 }
 
-/// `subject`, with the folder of the workspace taken off the paths of a title that is a command
-/// or a pattern (`tool_row`): "cat /work/a.py" reads "cat a.py".
-fn subject_in(tool: &ToolCall, root: Option<&Path>) -> String {
-    if let Some(location) = tool.locations.first() {
+/// What the call works on: the file name of its first location when its kind works on files (or it
+/// has no title), else the title, with the folder of the workspace (`root`) taken off its paths as
+/// its row does (`tool_row`: "cat /work/a.py" reads "cat a.py"), and cut to its file name when it
+/// is a path.
+pub fn subject(tool: &ToolCall, root: Option<&Path>) -> String {
+    let title = tool.title.trim();
+    if let Some(location) = tool.locations.first()
+        && (names_its_file(tool.kind.as_deref()) || title.is_empty())
+    {
         return file_name(&location.path).to_owned();
     }
-    let title = tool.title.trim();
     if is_path(title) {
         file_name(title).to_owned()
     } else {
@@ -62,8 +66,8 @@ fn subject_in(tool: &ToolCall, root: Option<&Path>) -> String {
 /// "Edited calc.py" when it is done, "Editing calc.py" while it runs, a cross and "Editing
 /// calc.py failed", "Waiting: Editing calc.py", "Cancelled: Editing calc.py"; any other is told with its status and the subject
 /// ("Done: cargo test").
-pub fn describe(tool: &ToolCall) -> String {
-    let subject = subject(tool);
+pub fn describe(tool: &ToolCall, root: Option<&Path>) -> String {
+    let subject = subject(tool, root);
     match tool.kind.as_deref().and_then(words) {
         Some((now, done)) => match tool.status {
             ToolStatus::Completed => format!("\u{2713} {done} {subject}"),
@@ -142,7 +146,7 @@ pub fn line(tool: &ToolCall, root: Option<&Path>) -> Line {
             .as_deref()
             .filter(|kind| !kind.is_empty())
             .map(str::to_owned),
-        subject: subject_in(tool, root),
+        subject: subject(tool, root),
         diff: diff_counts(tool),
     }
 }

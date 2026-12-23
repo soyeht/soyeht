@@ -33,7 +33,7 @@ import SwiftUI
   private var pane: Pane? { client.pane(paneId) }
   private var view: RenderedView { client.renderedViews.view(of: paneId) }
   private var workspaceRoot: String? {
-    pane.flatMap { pane in client.workspaces.first { $0.workspaceId == pane.workspaceId }?.path }
+    client.workspaceFolder(ofPane: paneId)
   }
   private var draft: String { AgentPromptDrafts.shared.text(for: paneId) }
   private var draftBinding: Binding<String> {
