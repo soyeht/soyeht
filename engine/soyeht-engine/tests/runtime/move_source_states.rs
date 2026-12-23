@@ -3,7 +3,7 @@
 //! move leaves on the disk.
 
 use super::move_check::{agent_over, clone_of_origin};
-use super::move_source::{call_error, dirty_clone, prepare, status, updated};
+use super::move_source::{assert_harness_ready, call_error, dirty_clone, prepare, status, updated};
 use super::*;
 
 fn moves_directory(rig: &Rig, id: &str) -> PathBuf {
@@ -53,6 +53,7 @@ fn a_forced_release_is_refused_while_the_lease_runs_and_accepted_after_it() {
     assert_eq!(forced["state"], "released");
     let released = updated(&mut client, "move-lease", "released");
     assert_eq!(released["reason"], "forced");
+    assert_harness_ready(&mut client, "after the release by force");
     client.wait_state(&pane, "idle");
 }
 

@@ -139,17 +139,14 @@ fn a_link_lost_soon_after_it_was_made_keeps_the_delay_and_a_stable_one_resets_it
 /// A program that records each start of it: one line in `started` of the folder it is in.
 #[cfg(unix)]
 fn recording_program(directory: &std::path::Path) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt as _;
     let program = directory.join("fake-ptyd");
-    std::fs::write(
+    crate::test_paths::write_program(
         &program,
-        format!(
+        &format!(
             "#!/bin/sh\necho started >> '{}'\n",
             directory.join("started").display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     program
 }
 

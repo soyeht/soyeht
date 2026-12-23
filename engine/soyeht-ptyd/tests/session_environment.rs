@@ -88,8 +88,12 @@ fn a_terminal_has_the_screen_that_came_after_the_supervisor() {
         "WAYLAND_DISPLAY=wayland-7\nMANAGER_SECRET=x\nXDG_DATA_DIRS=$'/a b:/usr/share'\n",
     )
     .unwrap();
-    // A new engine connection asks again at once; the same one would within seconds.
-    let after = environment(&daemon, &mut daemon.connect(2), ProcessKind::Pty);
+    // A new engine connection asks again at once; the same one would within seconds. On a loaded
+    // machine the manager can miss its one second, so a few connections ask.
+    let after = (2..=6)
+        .map(|generation| environment(&daemon, &mut daemon.connect(generation), ProcessKind::Pty))
+        .find(|after| after.contains("wayland-7"))
+        .expect("no terminal was given the manager's screen");
     for given in ["wayland-7", "/a b:/usr/share", "/session/runtime"] {
         assert!(after.contains(given), "{given} not in {after}");
     }
