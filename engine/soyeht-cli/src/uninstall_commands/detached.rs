@@ -4,15 +4,16 @@
 //! failure is shown in a message of the system.
 
 use super::{
-    Failure, LEFT_BEHIND, Options, SKIPPED, STILL_LISTED, app, complete, notice, open_windows, plan,
+    Failure, LEFT_BEHIND, Options, SKIPPED, STILL_LISTED, app, complete, machines, notice,
+    open_windows, plan,
 };
 use crate::args::invalid;
 use serde_json::{Value, json};
 use soyeht_cli::Result;
 use soyeht_protocol::client_policy::{
     UNINSTALL_APP_LEFT, UNINSTALL_FAILED, UNINSTALL_LEFT_BEHIND, UNINSTALL_LOG,
-    UNINSTALL_OTHER_WINDOW, UNINSTALL_PARTLY, UNINSTALL_PARTLY_DATA, UNINSTALL_SKIPPED,
-    UNINSTALL_STILL_LISTED, UNINSTALL_STILL_OPEN,
+    UNINSTALL_MACHINES_LEFT, UNINSTALL_OTHER_WINDOW, UNINSTALL_PARTLY, UNINSTALL_PARTLY_DATA,
+    UNINSTALL_SKIPPED, UNINSTALL_STILL_LISTED, UNINSTALL_STILL_OPEN,
 };
 use soyeht_service::{Commands, Layout};
 use std::{
@@ -97,6 +98,9 @@ pub(super) fn arguments(
     if let Some(log) = log {
         arguments.extend(["--log".into(), log.as_os_str().to_owned()]);
     }
+    for name in &options.saved_machines {
+        arguments.extend(["--saved-machine".into(), name.into()]);
+    }
     arguments
 }
 
@@ -115,7 +119,17 @@ pub(super) fn start(
         return Err(invalid("--detach needs --after PID"));
     };
     preflight(layout, commands, options, base, executable)?;
-    let arguments = arguments(layout, options, after, None);
+    let mut run = options.clone();
+    if options.delete_data {
+        // Read now: the window takes this computer off its machines once this command returns.
+        // A file that cannot be read is one the window leaves every machine of.
+        let saved = machines::paired(&layout.data).unwrap_or_else(|error| {
+            soyeht_platform::log::failure("uninstall.machines_unreadable", &error);
+            Vec::new()
+        });
+        run.saved_machines = saved.into_iter().map(|machine| machine.name).collect();
+    }
+    let arguments = arguments(layout, &run, after, None);
     let arguments: Vec<&OsStr> = arguments.iter().map(OsString::as_os_str).collect();
     if let Some(folder) = log.parent() {
         soyeht_platform::fs::ensure_private_dir(folder).map_err(io::Error::from)?;
@@ -144,7 +158,19 @@ pub(super) fn run(
             notice::tell(commands, layout.system, &text);
         }
     };
-    match ended(after, APP_WAIT) {
+    let waited = ended(after, APP_WAIT);
+    // Looked at before anything here touches the data. The window took these off before it ended,
+    // so a refusal from here on does not bring them back.
+    let left = left_machines(layout, options);
+    let refusing = |text: &str| match &left {
+        Some(left) => tell(&format!("{text}\n\n{left}")),
+        None => tell(text),
+    };
+    let said = |error: soyeht_cli::Error| match &left {
+        Some(left) => invalid(format!("{error}. {left}")),
+        None => error,
+    };
+    match waited {
         Ok(true) => {
             if telling.keep {
                 commands.pause(READ_WAIT);
@@ -152,12 +178,14 @@ pub(super) fn run(
             }
         }
         Ok(false) => {
-            tell(UNINSTALL_STILL_OPEN);
-            return Err(invalid("The window is still open; nothing was changed"));
+            refusing(UNINSTALL_STILL_OPEN);
+            return Err(said(invalid(
+                "The window is still open; nothing was changed",
+            )));
         }
         Err(error) => {
-            tell(UNINSTALL_FAILED);
-            return Err(error.into());
+            refusing(UNINSTALL_FAILED);
+            return Err(said(error.into()));
         }
     }
     let no_question = |_: &Layout| Err(invalid("A detached uninstall asks nothing"));
@@ -186,26 +214,45 @@ pub(super) fn run(
             Ok(value)
         }
         Err(Failure::Unchanged(error)) => {
-            tell(UNINSTALL_FAILED);
-            Err(error)
+            refusing(UNINSTALL_FAILED);
+            Err(said(error))
         }
         Err(failure @ Failure::OtherWindow(process)) => {
-            tell(&format!("{UNINSTALL_OTHER_WINDOW} {process}"));
-            Err(failure.into_error())
+            refusing(&format!("{UNINSTALL_OTHER_WINDOW} {process}"));
+            Err(said(failure.into_error()))
         }
         Err(Failure::Partly(error)) => {
             if options.delete_data {
-                tell(&format!("{UNINSTALL_PARTLY} {UNINSTALL_PARTLY_DATA}"));
+                refusing(&format!("{UNINSTALL_PARTLY} {UNINSTALL_PARTLY_DATA}"));
             } else {
-                tell(UNINSTALL_PARTLY);
+                refusing(UNINSTALL_PARTLY);
             }
-            Err(error)
+            Err(said(error))
         }
         Err(Failure::App(error)) => {
             tell(UNINSTALL_APP_LEFT);
             Err(error)
         }
     }
+}
+
+/// What a run that did not finish adds about the computers the window already took this one off:
+/// the ones saved when it asked that are not saved now. Nothing when there are none, or when the
+/// file cannot be read now, which the log says.
+fn left_machines(layout: &Layout, options: &Options) -> Option<String> {
+    let mut names: Vec<&str> = options.saved_machines.iter().map(String::as_str).collect();
+    if names.is_empty() {
+        return None;
+    }
+    let saved = machines::paired(&layout.data)
+        .map_err(|error| soyeht_platform::log::failure("uninstall.machines_unreadable", &error))
+        .ok()?; // ignored: logged just above.
+    for machine in &saved {
+        if let Some(at) = names.iter().position(|name| *name == machine.name) {
+            names.remove(at);
+        }
+    }
+    (!names.is_empty()).then(|| format!("{UNINSTALL_MACHINES_LEFT} {}", names.join(", ")))
 }
 
 /// Waits, at most [`WINDOW_LOOKS`] looks, for the person to close the windows of the profile.

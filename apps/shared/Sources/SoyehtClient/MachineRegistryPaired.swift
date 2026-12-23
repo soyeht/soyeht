@@ -74,27 +74,29 @@ extension MachineRegistry {
   public func leavePairedMachines(
     within limit: Duration = .milliseconds(ClientPolicy.savedMachinesLeaveMs)
   ) async {
-    let answers = Answers()
-    let asking = handles.filter { $0.machine.route == .paired }.map { handle in
-      Task {
-        if await revokeOwnDevice(of: handle) == .removed { answers.revoked.append(handle.id) }
-        answers.count += 1
-      }
+    let paired = handles.filter { $0.machine.route == .paired }
+    if paired.isEmpty { return }
+    // The answers in the order they come; the stream ends at the deadline whatever is still asked.
+    let (answers, answered) = AsyncStream.makeStream(of: (String, Removal).self)
+    let asking = paired.map { handle in
+      Task { answered.yield((handle.id, await revokeOwnDevice(of: handle))) }
     }
-    let deadline = ContinuousClock.now + limit
-    while answers.count < asking.count, ContinuousClock.now < deadline {
-      do { try await Task.sleep(for: .milliseconds(20)) } catch { break }
+    let deadline = Task {
+      do { try await Task.sleep(for: limit) } catch { return }
+      answered.finish()
     }
+    var revoked: [String] = []
+    var waiting = asking.count
+    for await (id, removal) in answers {
+      if removal == .removed { revoked.append(id) }
+      waiting -= 1
+      if waiting == 0 { break }
+    }
+    deadline.cancel()
     for task in asking { task.cancel() }
-    for id in answers.revoked {
+    for id in revoked {
       do { try forget(id) } catch { clientLogger.error("machine_not_forgotten") }
     }
-  }
-
-  /// What the machines asked at once have answered so far.
-  private final class Answers {
-    var count = 0
-    var revoked: [String] = []
   }
 
   /// Asks the paired machine to revoke this computer's own device. A reply is `removed`. The real

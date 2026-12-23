@@ -72,7 +72,7 @@ pub fn remove_mac_app_data(
     layout: &Layout,
     base: &Path,
     commands: &impl Commands,
-    machines: &[String],
+    machines: Option<&[String]>,
 ) -> MacAppData {
     let mut outcome = MacAppData::default();
     if layout.system != System::Macos {
@@ -99,14 +99,21 @@ pub fn remove_mac_app_data(
                 keys,
                 remove_items(home, commands, MAC_VOICE_KEY_SERVICE, None),
             );
+            // All of its items, so `paired-engine` too, the account a pairing kept under no saved
+            // machine would use.
             let all = remove_items(home, commands, PAIRED_CREDENTIAL_SERVICE, None);
             outcome.keep(paired, all);
-        } else {
+        } else if let Some(machines) = machines {
             for machine in machines {
                 let item = format!("{PAIRED_MACHINE_ACCOUNT_PREFIX}{machine}");
                 let gone = remove_items(home, commands, PAIRED_CREDENTIAL_SERVICE, Some(&item));
                 outcome.keep(&format!("{paired} ({item})"), gone);
             }
+        } else {
+            // Which items are this profile's is in the file that could not be read.
+            outcome.left.push(format!(
+                "{paired}: left there, since the saved machines could not be read"
+            ));
         }
     }
     if let Err(error) = other {
@@ -338,7 +345,7 @@ mod tests {
         let scratch = Scratch::short("appdata");
         let layout = rig(&scratch, &PROD);
         let commands = keychain(&layout, 2);
-        let outcome = remove_mac_app_data(&layout, &base(&scratch), &commands, &ids());
+        let outcome = remove_mac_app_data(&layout, &base(&scratch), &commands, Some(&ids()));
         assert_eq!(outcome, MacAppData::default());
         assert_eq!(left(&layout, PROD.macos_app_id), 0);
         assert_eq!(left(&layout, DEV.macos_app_id), 7);
@@ -359,7 +366,7 @@ mod tests {
             fs::create_dir_all(&kept).unwrap();
             fs::write(kept.join("soyeht.db"), "rows").unwrap();
             let commands = keychain(&layout, 1);
-            let outcome = remove_mac_app_data(&layout, &base(&scratch), &commands, &ids());
+            let outcome = remove_mac_app_data(&layout, &base(&scratch), &commands, Some(&ids()));
             assert_eq!(outcome, MacAppData::default());
             // One item is deleted, and the next call finds it gone. No service is emptied.
             let item = format!(
@@ -386,7 +393,7 @@ mod tests {
             let kept = data_directory(other, Some(base(&scratch))).unwrap();
             fs::create_dir_all(kept.join(PROJECTS_DIRECTORY).join("site")).unwrap();
             let commands = keychain(&layout, 0);
-            let outcome = remove_mac_app_data(&layout, &base(&scratch), &commands, &ids());
+            let outcome = remove_mac_app_data(&layout, &base(&scratch), &commands, Some(&ids()));
             assert_eq!(outcome, MacAppData::default());
             // The settings, then in each service the one lookup that finds nothing.
             assert_eq!(commands.lines().len(), 3, "{}", profile.name);
@@ -404,7 +411,7 @@ mod tests {
             &layout,
             &base(&scratch),
             &commands,
-            &ids(),
+            Some(&ids()),
         )];
         for system in [System::Linux, System::Windows] {
             let mut layout = rig(&scratch, &PROD);
@@ -413,7 +420,7 @@ mod tests {
                 &layout,
                 &base(&scratch),
                 &commands,
-                &ids(),
+                Some(&ids()),
             ));
         }
         assert_eq!(outcomes, vec![MacAppData::default(); 3]);
@@ -431,7 +438,7 @@ mod tests {
             Recorder::default().with_account(&elsewhere),
             Recorder::default(),
         ] {
-            let outcome = remove_mac_app_data(&layout, &base(&scratch), &commands, &ids());
+            let outcome = remove_mac_app_data(&layout, &base(&scratch), &commands, Some(&ids()));
             assert!(commands.lines().is_empty(), "{:?}", commands.lines());
             assert!(outcome.left.is_empty(), "{:?}", outcome.left);
             let skipped = outcome.skipped.unwrap_or_default();
@@ -457,7 +464,7 @@ mod tests {
             }
         })
         .with_account(&layout.home);
-        let outcome = remove_mac_app_data(&layout, &base(&scratch), &commands, &ids());
+        let outcome = remove_mac_app_data(&layout, &base(&scratch), &commands, Some(&ids()));
         let left_behind = outcome.left.join("\n");
         assert!(left_behind.contains("voice provider keys"), "{left_behind}");
         assert!(left_behind.contains("paired machines"), "{left_behind}");
@@ -476,7 +483,12 @@ mod tests {
         let caches = layout.home.join("Library/Caches").join(PROD.macos_app_id);
         fs::remove_dir_all(&caches).unwrap();
         std::os::unix::fs::symlink(&outside, &caches).unwrap();
-        let outcome = remove_mac_app_data(&layout, &base(&scratch), &keychain(&layout, 0), &ids());
+        let outcome = remove_mac_app_data(
+            &layout,
+            &base(&scratch),
+            &keychain(&layout, 0),
+            Some(&ids()),
+        );
         assert_eq!(outcome, MacAppData::default());
         assert!(fs::symlink_metadata(&caches).is_err());
         assert!(outside.join("precious").is_file());

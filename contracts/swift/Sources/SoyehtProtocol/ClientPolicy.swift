@@ -192,6 +192,7 @@ public enum ClientPolicy {
     public static let uninstallAppLeft = "Soyeht was uninstalled, but its app could not be removed. Remove it yourself."
     public static let uninstallSkipped = "Soyeht was uninstalled, but some of what the Mac app kept was not removed."
     public static let uninstallStillListed = "Soyeht was uninstalled. These computers did not answer and still list this one, until you revoke it there:"
+    public static let uninstallMachinesLeft = "But these computers had already removed this one from their list, so pair them again to use them:"
     public static let uninstallLog = "Details are in this file:"
     public static let pushNeedsYouTitle = "An agent needs you"
     public static let pushNeedsYouBody = "Open Soyeht to see what it asks."

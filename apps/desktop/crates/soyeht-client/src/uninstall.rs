@@ -18,9 +18,9 @@ use soyeht_platform::{fs as platform_fs, log};
 use soyeht_protocol::{
     Pane, PaneMode, PaneState,
     client_policy::{
-        SAVED_MACHINES_LEAVE_MS, UNINSTALL_APP_IMAGE_NOTE, UNINSTALL_NOT_STARTED, UNINSTALL_OTHER_WINDOW,
-        UNINSTALL_PACKAGE_NOTE, UNINSTALL_PROGRAMS_NOTE, UNINSTALL_WORKING, WINDOW_MARKS_FOLDER,
-        WINDOW_MARKS_PROGRAM,
+        SAVED_MACHINES_LEAVE_MS, UNINSTALL_APP_IMAGE_NOTE, UNINSTALL_NOT_STARTED,
+        UNINSTALL_OTHER_WINDOW, UNINSTALL_PACKAGE_NOTE, UNINSTALL_PROGRAMS_NOTE, UNINSTALL_WORKING,
+        WINDOW_MARKS_FOLDER, WINDOW_MARKS_PROGRAM,
     },
     data_directory::APPIMAGE_FOLDER,
     profile::BUILD_PROFILE,
@@ -138,6 +138,24 @@ pub enum Refusal {
 pub fn start(delete_data: bool, delete_projects: bool) -> Result<(), Refusal> {
     let directory =
         profile::data_directory_of_profile().map_err(|_| Refusal::Failed(Failure::Profile))?;
+    start_in(
+        &directory,
+        delete_data,
+        delete_projects,
+        |arguments| ask_within(arguments, login_start::LIMITS),
+        |directory| leave_paired(directory, Duration::from_millis(SAVED_MACHINES_LEAVE_MS)),
+    )
+}
+
+/// [`start`] on the data in `directory`: `ask` runs `soyeht` and `leave` takes this computer off
+/// the paired machines.
+fn start_in(
+    directory: &Path,
+    delete_data: bool,
+    delete_projects: bool,
+    ask: impl FnOnce(&[&str]) -> Result<String, Failure>,
+    leave: impl FnOnce(&Path),
+) -> Result<(), Refusal> {
     let marks = directory.join(WINDOW_MARKS_FOLDER);
     let programs = [WINDOW_MARKS_PROGRAM];
     let others =
@@ -150,10 +168,11 @@ pub fn start(delete_data: bool, delete_projects: bool) -> Result<(), Refusal> {
     }
     let arguments = arguments(delete_data, delete_projects, std::process::id());
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
-    ask_within(&arguments, login_start::LIMITS).map_err(Refusal::Failed)?;
-    // Only once the uninstall is under way, so a refused one changes nothing on another machine.
+    ask(&arguments).map_err(Refusal::Failed)?;
+    // Only once the uninstall is under way, so one refused here changes nothing on another
+    // machine.
     if delete_data {
-        leave_paired(&directory, Duration::from_millis(SAVED_MACHINES_LEAVE_MS));
+        leave(directory);
     }
     Ok(())
 }
@@ -445,6 +464,30 @@ mod tests {
                 "7"
             ]
         );
+    }
+
+    #[test]
+    fn this_computer_is_taken_off_its_machines_only_once_a_deletion_is_under_way() {
+        let directory = folder("leaving", &[]);
+        // Whether it left, for an answer of the command line and the choice about the data.
+        let left = |answer: Result<String, Failure>, delete_data: bool| {
+            let mut left = 0;
+            let started = start_in(
+                &directory,
+                delete_data,
+                false,
+                |_| answer,
+                |given| {
+                    assert_eq!(given, directory);
+                    left += 1;
+                },
+            );
+            (started.is_ok(), left)
+        };
+        assert_eq!(left(Err(Failure::Unavailable), true), (false, 0));
+        assert_eq!(left(Ok(String::new()), true), (true, 1));
+        assert_eq!(left(Ok(String::new()), false), (true, 0));
+        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

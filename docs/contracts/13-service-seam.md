@@ -378,19 +378,28 @@ data left, all of its items are deleted; while one has, only the items of the ma
 profile's file lists.
 
 The entry on the other machine is removed by the window, because only it can speak to that machine
-as this device. Once `soyeht` has accepted the deletion (a refused one changes nothing anywhere),
-the window asks every paired machine, all at once, to revoke this computer, as removing a machine
-does (contract 22, section 5), and waits no longer than `x-clientPolicy.savedMachines.leaveMs` for
-all of them together. A machine that revoked it is taken off `machines.json`. One that did not answer
+as this device. Once `soyeht` has accepted the deletion (one it refuses then changes nothing
+anywhere), the window asks every paired machine, all at once, to revoke this computer, as removing a
+machine does (contract 22, section 5), and waits no longer than
+`x-clientPolicy.savedMachines.leaveMs` for all of them together. A machine that revoked it is taken off `machines.json`. One that did not answer
 stays on it, keeps this computer in its list until it is revoked there, and is never waited for
 further. `soyeht uninstall --delete-data` reads the file before it deletes it and names those
 machines in `"stillListedOn"`; the run a window started says them in its message, and keeps its log.
 From the command line, with no window, no machine is asked: every paired machine saved is named.
+**A refusal after the hand-over does not undo this.** The run that uninstalls starts only once the
+window has ended, and it can still refuse or stop part way: the window did not end in time, another
+window was opened, the check it repeats failed, or the removal itself did. The app and what was not
+removed stay, but the machines that had already answered no longer list this computer and are no
+longer saved, so the person pairs them again. The window gives that run the names of the machines
+saved when it asked (`--saved-machine`), and its message and log name those that are gone from
+`machines.json` (`uninstallMachinesLeft`).
+
 The Windows uninstaller runs the command line, so on an installed Windows copy every paired machine
 keeps the entry. An engine that asks for the person's code refuses the computer's node for 24 hours
 after a revocation (contract 22), a new install included. A machine reached by `ssh` keeps no device
 entry and nothing of an access. If `machines.json` cannot be read, the report says in
-`"leftBehind"` that a paired machine may still list this computer. Keeping the data keeps all of
+`"leftBehind"` that a paired machine may still list this computer and, on a Mac while the other
+profile has data, that the access kept in the Keychain was left. Keeping the data keeps all of
 this.
 
 **The Mac app keeps some of its data outside the data directory**, and `--delete-data` removes it too

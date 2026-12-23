@@ -19329,6 +19329,7 @@
       "uninstallAppLeft": "Soyeht was uninstalled, but its app could not be removed. Remove it yourself.",
       "uninstallSkipped": "Soyeht was uninstalled, but some of what the Mac app kept was not removed.",
       "uninstallStillListed": "Soyeht was uninstalled. These computers did not answer and still list this one, until you revoke it there:",
+      "uninstallMachinesLeft": "But these computers had already removed this one from their list, so pair them again to use them:",
       "uninstallLog": "Details are in this file:",
       "pushNeedsYouTitle": "An agent needs you",
       "pushNeedsYouBody": "Open Soyeht to see what it asks.",

@@ -197,6 +197,7 @@ pub const UNINSTALL_APP_LEFT: &str =
 pub const UNINSTALL_SKIPPED: &str =
     "Soyeht was uninstalled, but some of what the Mac app kept was not removed.";
 pub const UNINSTALL_STILL_LISTED: &str = "Soyeht was uninstalled. These computers did not answer and still list this one, until you revoke it there:";
+pub const UNINSTALL_MACHINES_LEFT: &str = "But these computers had already removed this one from their list, so pair them again to use them:";
 pub const UNINSTALL_LOG: &str = "Details are in this file:";
 pub const PUSH_NEEDS_YOU_TITLE: &str = "An agent needs you";
 pub const PUSH_NEEDS_YOU_BODY: &str = "Open Soyeht to see what it asks.";

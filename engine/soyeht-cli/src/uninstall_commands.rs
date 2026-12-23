@@ -64,6 +64,9 @@ struct Options {
     after: Option<u32>,
     /// The log of a run handed over from a terminal, which stays for the person to read.
     log: Option<PathBuf>,
+    /// The names of the paired machines saved when a window asked, before it takes this computer
+    /// off any: what the run after it says of them, if it has to refuse.
+    saved_machines: Vec<String>,
 }
 
 fn parse(args: &[&str]) -> Result<Options> {
@@ -81,6 +84,12 @@ fn parse(args: &[&str]) -> Result<Options> {
             "--after" => {
                 let pid = args.next().and_then(|pid| pid.parse().ok());
                 options.after = Some(pid.ok_or_else(|| invalid("--after needs a process id"))?);
+            }
+            "--saved-machine" => {
+                let name = args
+                    .next()
+                    .ok_or_else(|| invalid("--saved-machine needs a name"))?;
+                options.saved_machines.push((*name).to_owned());
             }
             "--log" => {
                 let log = args.next().ok_or_else(|| invalid("--log needs a file"))?;
@@ -113,6 +122,9 @@ fn parse(args: &[&str]) -> Result<Options> {
     }
     if options.log.is_some() && options.after.is_none() {
         return Err(invalid("--log goes with --after PID"));
+    }
+    if !options.saved_machines.is_empty() && options.after.is_none() {
+        return Err(invalid("--saved-machine goes with --after PID"));
     }
     if options.detach && options.after.is_none() {
         return Err(invalid("--detach needs --after PID"));
@@ -290,17 +302,24 @@ fn uninstall(
     let mut app = MacAppData::default();
     let mut listed = Vec::new();
     if let Some(found) = paired {
-        let found = found.unwrap_or_else(|error| {
-            app.left.push(format!(
-                "the saved machines could not be read ({}), so a paired machine may still list \
-                 this computer",
-                error.kind()
-            ));
-            Vec::new()
-        });
-        let ids: Vec<String> = found.iter().map(|machine| machine.id.clone()).collect();
-        listed = found.into_iter().map(|machine| machine.name).collect();
-        let mac = remove_mac_app_data(layout, base, commands, &ids);
+        let found = found
+            .map_err(|error| {
+                app.left.push(format!(
+                    "the saved machines could not be read ({}), so a paired machine may still list \
+                     this computer",
+                    error.kind()
+                ));
+            })
+            .ok(); // ignored: reported just above.
+        let ids: Option<Vec<String>> = found
+            .as_ref()
+            .map(|found| found.iter().map(|machine| machine.id.clone()).collect());
+        listed = found
+            .into_iter()
+            .flatten()
+            .map(|machine| machine.name)
+            .collect();
+        let mac = remove_mac_app_data(layout, base, commands, ids.as_deref());
         app.left.extend(mac.left);
         app.skipped = mac.skipped;
     }

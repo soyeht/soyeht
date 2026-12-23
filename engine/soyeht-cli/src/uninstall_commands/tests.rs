@@ -209,7 +209,14 @@ fn a_detached_run_needs_a_window_and_asks_no_question() {
 fn the_log_of_a_handed_over_run_goes_with_the_process_it_follows() {
     let parsed = parse(&["--after", "42", "--log", "/state/prod-42.log"]).unwrap();
     assert_eq!(parsed.log, Some(PathBuf::from("/state/prod-42.log")));
-    for refused in [&["--log", "/state/a.log"][..], &["--after", "42", "--log"]] {
+    let parsed = parse(&["--after", "42", "--saved-machine", "a b"]).unwrap();
+    assert_eq!(parsed.saved_machines, ["a b"]);
+    for refused in [
+        &["--log", "/state/a.log"][..],
+        &["--after", "42", "--log"],
+        &["--saved-machine", "a"],
+        &["--after", "42", "--saved-machine"],
+    ] {
         assert!(parse(refused).is_err(), "{refused:?}");
     }
 }
@@ -223,21 +230,23 @@ fn only_the_profile_name_confirms() {
     }
 }
 
-const DELETE: Options = Options {
-    delete_data: true,
-    delete_projects: false,
-    list_projects: false,
-    list_windows: false,
-    yes: false,
-    remove_app: false,
-    detach: false,
-    after: None,
-    log: None,
-};
-const DELETE_YES: Options = Options {
-    yes: true,
-    ..DELETE
-};
+const DELETE: Options = delete(false);
+const DELETE_YES: Options = delete(true);
+
+const fn delete(yes: bool) -> Options {
+    Options {
+        delete_data: true,
+        delete_projects: false,
+        list_projects: false,
+        list_windows: false,
+        yes,
+        remove_app: false,
+        detach: false,
+        after: None,
+        log: None,
+        saved_machines: Vec::new(),
+    }
+}
 
 #[test]
 fn the_default_unregisters_both_services_and_keeps_the_data() {
@@ -383,11 +392,15 @@ fn delete_data_forgets_the_paired_machines_and_names_the_ones_that_still_list_th
     // A file that cannot be read is said, after everything else went.
     fs::create_dir_all(&rig.layout.data).unwrap();
     fs::write(rig.layout.data.join(SAVED_MACHINES_FILE), "{not json").unwrap();
-    let result = rig.run(&mac(), &DELETE_YES, no_question).unwrap();
+    let commands = mac();
+    let result = rig.run(&commands, &DELETE_YES, no_question).unwrap();
+    let left = result[LEFT_BEHIND].to_string();
+    // Dev has data, so which Keychain items are this profile's cannot be known: they are said.
     assert!(
-        result[LEFT_BEHIND].to_string().contains("saved machines"),
+        left.contains("saved machines") && left.contains("in the Keychain: left there"),
         "{result}"
     );
+    assert!(items(&commands).is_empty());
     assert!(!rig.layout.data.join(SAVED_MACHINES_FILE).exists());
 }
 
