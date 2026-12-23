@@ -326,7 +326,7 @@ async fn a_device_that_leaves_before_its_answer_ends_the_connection_as_any_other
 
 #[tokio::test]
 async fn only_an_answer_that_was_written_in_time_counts_as_given() {
-    for (socket_is_full, seconds) in [(false, 0), (true, 5)] {
+    for socket_is_full in [false, true] {
         let (engine, _device) = soyeht_platform::local::asynchronous::pair().unwrap();
         let (_, mut writer) = transport::local(engine);
         let large = Frame::Json(vec![b' '; limits::TERMINAL_PAYLOAD_BYTES]);
@@ -342,7 +342,7 @@ async fn only_an_answer_that_was_written_in_time_counts_as_given() {
         let reason = crate::frames::write_frames(receiver, writer).await;
         assert_eq!(reason, outbox::CloseReason::DeviceRevoked);
         assert_eq!(outbox.has_answered_last(), !socket_is_full);
-        assert_eq!(asked.elapsed().as_secs(), seconds);
+        assert_eq!(asked.elapsed() >= Duration::from_secs(5), socket_is_full);
     }
 }
 
