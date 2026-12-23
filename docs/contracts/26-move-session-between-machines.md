@@ -1013,13 +1013,17 @@ and can finish it from the engines' states alone.
   The banner of section 10.5 leaves out a move this window carries, on both its ends, until the move is
   paused on a machine that is not in view: the person does not see its sheet, so the banner of the
   other end says that the move did not finish.
-- **A computer changes its engine or is removed.** When the person confirms another engine on a machine
-  (contract 22, section 3) or removes the machine, a sheet that lists it and has begun nothing closes,
-  and a move with that machine as an end is cancelled: carried on, it would go to an engine it was not
+- **A computer changes its engine or is removed.** When the person confirms another engine on a
+  machine (contract 22, section 3) or removes the machine, a sheet that lists it and has begun nothing
+  closes, and a move to that machine is cancelled: carried on, it would go to an engine it was not
   begun with. If the cancel pauses, "Finish" is not offered, and the sheet cannot be closed, because
-  neither the record nor the banner has a computer to ask any more: the person cancels again or releases
-  by force. A move between two other machines goes on with all its choices. In both cases "Try again"
-  opens the sheet afresh, over the engines as they are, or closes it when no other machine is left.
+  neither the record nor the banner has a computer to ask any more: the person cancels again or
+  releases by force. A move between two other machines goes on with all its choices. In both cases
+  "Try again" opens the sheet afresh, over the engines as they are, or closes it when no other machine
+  is left. A move that starts on the machine ends with its old engine when that changed. **The source
+  of a move that has begun cannot be removed** until the move is finished or cancelled: its engine
+  holds the session and is the one that cancels, and nobody could ask it once the machine is
+  forgotten. "Remove this machine" then says `machineRemoveMoveOpen` and changes nothing.
 - **Which computers the Mac gives a move.** `MachineRegistry.moveRoute` (`apps/shared`) is the one
   source of "Move to…", of the banner of section 10.5 and its Finish, of "Bring it back" and of the
   name of the computer in view. The machine in view, whose pane it is, is the source, and every

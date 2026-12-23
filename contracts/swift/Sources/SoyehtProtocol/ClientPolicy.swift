@@ -227,6 +227,7 @@ public enum ClientPolicy {
     public static let machineListUnreadable = "The list of saved machines could not be read, so none is shown. The file was not changed."
     public static let machineNotSaved = "This computer could not save the machine, so it was not added."
     public static let machineRemoveWaitsADay = "After you remove it, this computer cannot pair with that machine again for 24 hours."
+    public static let machineRemoveMoveOpen = "A move from this machine is not over. Finish it or cancel it first, then remove the machine."
     public static let deviceKindPhone = "phone"
     public static let deviceKindTablet = "tablet"
     public static let deviceKindComputer = "computer"

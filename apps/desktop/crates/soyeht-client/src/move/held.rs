@@ -312,6 +312,11 @@ impl Held {
         matches!(self.sheet.stage, Stage::Ended(Ended::Paused { .. }))
     }
 
+    /// Whether the move has begun and is not over: its carrier runs, or it waits for the person.
+    pub fn has_begun(&self) -> bool {
+        self.is_paused() || matches!(self.sheet.stage, Stage::Moving { .. })
+    }
+
     /// Whether the sheet refuses `act` now: a paused sheet is not closed or cancelled unless
     /// `finds_again`, because closing it would lose a move the person could not find again. The
     /// view dims the X by this and the press obeys it: one rule.
@@ -319,17 +324,17 @@ impl Held {
         matches!(act, Act::Close | Act::Cancel) && self.is_paused() && !finds_again
     }
 
-    /// The person accepted another engine on the computer that had `engine_id`, or removed it. A sheet that lists
-    /// it and has begun nothing is over with (`true`: the window forgets it). A move with that
-    /// computer as its other end is cancelled, and its sheet says how that ended; a move with
-    /// another goes on.
+    /// The person accepted another engine on the computer that had `engine_id`, or removed it. A
+    /// sheet that lists it and has begun nothing is over with (`true`: the window forgets it). A
+    /// move with that computer as its other end is cancelled, and its sheet says how that ended; a
+    /// move with another goes on.
     pub fn engine_changed(&mut self, engine_id: &str) -> bool {
         let listed = &self.sheet.candidates;
         let Some(index) = listed.iter().position(|c| c.engine_id == engine_id) else {
             return false;
         };
         self.replaced.push(index);
-        if !self.is_paused() && !matches!(self.sheet.stage, Stage::Moving { .. }) {
+        if !self.has_begun() {
             return true;
         }
         if self.sheet.chosen == Some(index) {

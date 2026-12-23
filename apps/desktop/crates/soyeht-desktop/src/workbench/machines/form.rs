@@ -8,7 +8,10 @@ use crate::{
     workbench::Workbench,
 };
 use gpui::{Context, Entity};
-use soyeht_client::machines::{MachineId, Target, scrub};
+use soyeht_client::{
+    machines::{MachineId, Target, scrub},
+    r#move::Held,
+};
 
 /// What the sheet says when the text is not a target.
 pub(crate) const NOT_A_TARGET: &str = "That is not an address SSH can use. Write it as user@host, with :port when the port is not 22.";
@@ -92,11 +95,27 @@ pub(crate) fn submit(window: &mut Workbench, cx: &mut Context<Workbench>) {
     }
 }
 
+/// Whether a move that starts on the machine `id` has begun and is not over. Its engine holds the
+/// session and is the one that cancels, and nobody could ask it once the machine is forgotten.
+pub(crate) fn is_moving_from(window: &Workbench, id: &MachineId) -> bool {
+    let held = if id == window.machines.in_view() {
+        window.moving.as_ref()
+    } else {
+        let parked = window.machines.parked.get(id);
+        parked.and_then(|parked| parked.moving.as_ref())
+    };
+    held.is_some_and(Held::has_begun)
+}
+
 /// "Remove this machine", which asks for a second press: forgets a machine reached by `ssh`, and what
 /// the window kept for it goes. The machine in view, when it is the one forgotten, first gives the
-/// view back to this computer. A move with it as an end is ended first, as when its engine changes.
+/// view back to this computer. A move to it is ended first, as when its engine changes; while one
+/// that has begun starts on it, it is not forgotten, and the press shows why under the button.
 pub(crate) fn remove(window: &mut Workbench, id: &MachineId, cx: &mut Context<Workbench>) {
     if window.machines.set.target(id).is_none() {
+        return;
+    }
+    if is_moving_from(window, id) && window.menus.is_armed(id.as_str()) {
         return;
     }
     if !window.menus.confirm(id.as_str()) {

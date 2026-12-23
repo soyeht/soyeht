@@ -319,9 +319,8 @@ pub(crate) fn moving_of<'a>(
 }
 
 /// Gives a move the machines as they are now, the one in view being where it starts. What changes
-/// them calls this: an engine that answers (its id, its name), a machine that is removed, and another
-/// machine in view. That
-/// one dropped changes nothing, since its handle says so itself.
+/// them calls this: an engine that answers (its id, its name), a machine that is removed, and
+/// another machine in view. That one dropped changes nothing, since its handle says so itself.
 fn hand_to_moves(window: &mut Workbench) {
     window.computers = window.machines.set.computers(&window.machines.current);
 }

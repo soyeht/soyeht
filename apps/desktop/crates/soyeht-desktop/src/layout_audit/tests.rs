@@ -7,6 +7,7 @@ use super::{
 };
 use crate::{
     move_ui,
+    open_menu::Menu,
     workbench::{
         Workbench,
         machines::{self, testing},
@@ -15,6 +16,7 @@ use crate::{
 use gpui::Context;
 use serde_json::{Value, json};
 use soyeht_client::{Event, keep_awake::text};
+use soyeht_protocol::client_policy::MACHINE_REMOVE_MOVE_OPEN;
 
 const VECTORS: &str = include_str!("../../../../../../contracts/vectors/layout-overlap.json");
 
@@ -396,20 +398,16 @@ fn a_computer_that_changed_its_engine_ends_the_sheets_that_list_it() -> Result<(
     }
 }
 
-/// Removing a machine ends the moves that have it as an end, whichever end is in view: a sheet that
-/// lists it closes, one of a move that has begun stays to say how that ended, and "Try again" has no
-/// computer left to open it over.
+/// Removing a machine ends the moves to it: a sheet that lists it closes, one of a move that has
+/// begun stays to say how that ended, and "Try again" has no computer left to open it over.
 fn a_machine_that_is_removed_ends_its_moves() -> Result<(), String> {
     let mut found = Vec::new();
-    for (from_it, begun) in [(false, false), (false, true), (true, true)] {
+    for begun in [false, true] {
         found.extend(found_in_a_window(|wb, found, cx| {
             to_the_other(wb, cx);
             let studio = wb.machines.in_view().clone();
-            testing::tell(wb, vec![Event::Connected(testing::snapshot("agent"))], cx);
-            if !from_it {
-                to_the_other(wb, cx);
-            }
-            open_over(wb, if from_it { "t" } else { "aria" }, begun, cx);
+            to_the_other(wb, cx);
+            open_over(wb, "aria", begun, cx);
             for _ in 0..2 {
                 machines::form::remove(wb, &studio, cx);
             }
@@ -420,11 +418,64 @@ fn a_machine_that_is_removed_ends_its_moves() -> Result<(), String> {
             }
         })?);
     }
-    if found == [(false, 0), (true, 0), (false, 0), (false, 0)] {
+    if found == [(false, 0), (true, 0), (false, 0)] {
         Ok(())
     } else {
         Err(format!("a move names a machine that is gone: {found:?}"))
     }
+}
+
+/// A machine is not removed while a move that starts there runs or waits for the person, in view or
+/// not: the list says why, and the move is as it was. Once the move is over the machine goes.
+fn a_machine_a_move_starts_from_is_not_removed() -> Result<(), String> {
+    use soyeht_client::r#move::{Cause, Outcome, Update};
+    for (paused, in_view) in [(false, true), (false, false), (true, false)] {
+        let mut window = settled_moves_window()?;
+        let (mut kept, mut gone) = (false, false);
+        window.update(|wb, _, cx| {
+            to_the_other(wb, cx);
+            let studio = wb.machines.in_view().clone();
+            testing::tell(wb, vec![Event::Connected(testing::snapshot("agent"))], cx);
+            open_over(wb, "t", true, cx);
+            if paused {
+                pause(wb);
+            }
+            // The sheet is hidden while the move runs, so that the list can be opened.
+            move_ui::act(wb, move_ui::Act::Close, cx);
+            if !in_view {
+                to_the_other(wb, cx);
+            }
+            wb.toggle_menu(Menu::Machines, cx);
+            for _ in 0..3 {
+                machines::form::remove(wb, &studio, cx);
+            }
+            let held = machines::moving_of(wb, &studio).and_then(|(held, _)| held.as_ref());
+            kept = held.is_some_and(|held| held.has_begun() && held.is_paused() == paused);
+        })?;
+        let lines = painted(&seen(window.settled()?));
+        // The list breaks the sentence into lines.
+        let why = letters(MACHINE_REMOVE_MOVE_OPEN);
+        let said = lines
+            .iter()
+            .any(|line| why.starts_with(line.as_str()) && line.len() > 9);
+        window.update(|wb, _, cx| {
+            let studio = wb.machines.rows(None)[1].id.clone();
+            let (cause, try_again) = (Cause::Cancelled, false);
+            let outcome = Outcome::Stopped { cause, try_again };
+            if let Some((Some(held), _)) = machines::moving_of(wb, &studio) {
+                held.told(Update::Ended { index: 0, outcome });
+            }
+            machines::form::remove(wb, &studio, cx);
+            gone = !wb.machines.has_remote();
+        })?;
+        if (kept, said, gone) != (true, true, true) {
+            return Err(format!(
+                "a machine a move starts from (paused {paused}, in view {in_view}): \
+                 kept {kept}, said {said}, then gone {gone}: {lines:?}"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Every view at every size. One test and not one per size: the platform of a headless window is
@@ -440,6 +491,7 @@ fn no_view_collides_at_any_size() {
     report.extend(a_move_paused_out_of_view_is_told_by_the_banner_of_the_other_computer().err());
     report.extend(a_computer_that_changed_its_engine_ends_the_sheets_that_list_it().err());
     report.extend(a_machine_that_is_removed_ends_its_moves().err());
+    report.extend(a_machine_a_move_starts_from_is_not_removed().err());
     for size in SIZES {
         report.extend(
             audit(size)
