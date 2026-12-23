@@ -27,6 +27,7 @@ mod locked_adapter;
 mod processes;
 mod search_path;
 mod ticker;
+mod typing;
 mod waiting;
 
 // Each test program reads a part of what the rig offers.

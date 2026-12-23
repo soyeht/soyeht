@@ -185,13 +185,13 @@ fn finish(core: &mut Core, job: &str, outcome: Result<ProjectDeleteOutcome>) {
         Ok(_) => {
             failures.succeed();
         }
-        // An entry that is gone already is no failure of the engine's.
-        Err(error) if errors::kind(error) == ErrorKind::NotFound => {}
-        // Nobody may be waiting for the answer any more.
-        Err(error) if failures.fail(&error.failure_kind()) => {
-            log::failure("engine.project_delete_failed", error);
+        // Nobody may be waiting for the answer any more. An entry that is gone already is no failure
+        // of the engine's.
+        Err(error) => {
+            if errors::kind(error) != ErrorKind::NotFound && failures.fail(&error.failure_kind()) {
+                log::failure("engine.project_delete_failed", error);
+            }
         }
-        Err(_) => {}
     }
     deletion.answer.get_or_init(|| result.map_err(errors::wire));
 }
