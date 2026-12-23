@@ -1,0 +1,20 @@
+[
+  {
+    "file": "apps/mac/Sources/MachineViews.swift",
+    "binding": "text",
+    "fields": 1,
+    "reason": "Adding a machine: this computer consumes the text itself (an ssh target, a pairing link, a name)."
+  },
+  {
+    "file": "apps/shared/Sources/SoyehtClient/AgentComposer.swift",
+    "binding": "text",
+    "fields": 2,
+    "reason": "The composer's field, one per system version. The two views that draw it, AgentComposer and RenderedConversationView, guard it."
+  },
+  {
+    "file": "apps/shared/Sources/SoyehtClient/DictationVocabularyView.swift",
+    "binding": "$draft",
+    "fields": 1,
+    "reason": "The dictation words of this device, which no engine is sent."
+  }
+]

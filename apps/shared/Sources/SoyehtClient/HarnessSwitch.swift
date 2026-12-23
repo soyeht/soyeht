@@ -130,6 +130,16 @@ public struct HarnessSwitchControl: Equatable, Sendable {
 }
 
 extension EngineClient {
+  /// Starts the pane's conversation over (`PaneResetPolicy`), once the person confirmed it.
+  public func startConversationOver(_ paneId: String) {
+    perform {
+      _ = try await self.mutation(
+        .paneSessionReset,
+        PaneSessionResetParams(paneId: paneId, idempotencyKey: UUID().uuidString))
+      try await self.loadAgentPane(paneId, replacing: true)
+    }
+  }
+
   public func canSwitchAgentHarness(_ paneId: String) -> Bool {
     HarnessSwitchModel.canSwitch(
       connected: connected, agent: pane(paneId)?.agent,

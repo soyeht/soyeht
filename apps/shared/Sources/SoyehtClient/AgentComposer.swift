@@ -26,7 +26,7 @@ struct AgentComposer<HarnessControl: View>: View {
   @State private var ownCaret = AgentComposerCaret()
   private var caret: AgentComposerCaret {
     #if os(macOS)
-      AgentPromptDrafts.shared.caret(for: paneId)
+      client.drafts.caret(for: paneId)
     #else
       ownCaret
     #endif
@@ -147,6 +147,7 @@ struct AgentComposer<HarnessControl: View>: View {
         }
       }
       .accessibilityLabel(placeholder)
+      .keepsHostPathsOut(of: $prompt, for: client) { attachments.attach(urls: $0) }
       .lineLimit(1...6).textFieldStyle(.plain).font(style.bodyFont)
       .foregroundStyle(style.ink).focused(focus)
       .onSubmit(submit)

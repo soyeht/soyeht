@@ -40,8 +40,8 @@ struct AvatarPictureSection: View {
         VStack(alignment: .leading, spacing: PaneInteriorMetrics.tightSpacing) {
           Text("Name").font(style.captionFont).foregroundStyle(style.secondary)
           AvatarTextField(
-            text: Binding(get: { model.name }, set: { model.name = $0 }), label: "Name",
-            style: style, identifier: "avatar-name")
+            client: model.client, text: Binding(get: { model.name }, set: { model.name = $0 }),
+            label: "Name", style: style, identifier: "avatar-name")
         }
       }
     }
@@ -94,6 +94,8 @@ struct AvatarTile: View {
 
 /// A single line of text on a flat well.
 struct AvatarTextField: View {
+  /// The engine the screen is about: what is typed here goes to it or is read beside it.
+  let client: EngineClient
   @Binding var text: String
   let label: String
   let style: AgentConversationStyle
@@ -113,7 +115,11 @@ struct AvatarTextField: View {
   }
 
   @ViewBuilder private var field: some View {
-    if secret { SecureField("", text: $text) } else { TextField("", text: $text) }
+    if secret {
+      SecureField("", text: $text).keepsHostPathsOut(of: $text, for: client)
+    } else {
+      TextField("", text: $text).keepsHostPathsOut(of: $text, for: client)
+    }
   }
 }
 
@@ -154,7 +160,7 @@ struct AvatarUploadForm: View {
       }
       if intake.picture != nil {
         AvatarTextField(
-          text: Binding(get: { intake.name }, set: { intake.name = $0 }),
+          client: model.client, text: Binding(get: { intake.name }, set: { intake.name = $0 }),
           label: "Name of the new avatar",
           style: style, identifier: "avatar-new-name")
         Button("Add to library") { Task { await model.addPicture() } }
@@ -246,9 +252,14 @@ struct AvatarPersonaSection: View {
   let model: AvatarSettingsModel
   let style: AgentConversationStyle
 
+  private var persona: Binding<String> {
+    Binding(get: { model.persona }, set: { model.persona = $0 })
+  }
+
   var body: some View {
     AvatarSettingsGroup(title: "Persona", style: style) {
-      TextEditor(text: Binding(get: { model.persona }, set: { model.persona = $0 }))
+      TextEditor(text: persona)
+        .keepsHostPathsOut(of: persona, for: model.client)
         .scrollContentBackground(.hidden)
         .font(style.bodyFont).foregroundStyle(style.ink)
         .frame(minHeight: DesignTokens.Layout.avatarThumbnailSize * 2)

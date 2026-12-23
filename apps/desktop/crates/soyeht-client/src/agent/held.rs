@@ -154,6 +154,39 @@ impl AgentView {
         }
     }
 
+    /// The session was opened again (loaded from a replay, or started over): the engine's
+    /// transcript is the conversation now, and the newest page read from here on replaces what the
+    /// view holds. It is read again whether or not anything follows the pane.
+    pub(crate) fn expect_replacement(&mut self) {
+        let before = self.read_epoch;
+        self.expect_read();
+        if self.read_epoch == before {
+            self.read_epoch += 1;
+        }
+        self.replacing = true;
+        self.replaced_epoch = self.read_epoch;
+        // What is held was replaced at the engine, so it stays stale until a page lands. A pane on
+        // screen now is read by the request this comes with, and is not asked for twice. If that
+        // read fails, a followed pane asks again at once (`retry_read`), and any pane is read
+        // again once it is hidden and shown, a turn ends or the window reconnects.
+        self.stale = true;
+        self.refilled = self.shown;
+    }
+
+    /// The person started the conversation over: nothing held belongs to it any more.
+    pub(crate) fn clear_conversation(&mut self) {
+        self.expect_replacement();
+        self.drop_held();
+    }
+
+    fn drop_held(&mut self) {
+        self.messages.clear();
+        self.revisions.clear();
+        self.edits += 1;
+        self.viewing = None;
+        self.cards.older = None;
+    }
+
     /// See `read_epoch`.
     pub fn read_epoch(&self) -> u64 {
         self.read_epoch
@@ -241,21 +274,30 @@ impl AgentView {
         wanted
     }
 
-    /// Folds in a page of the transcript that `next` is the cursor before. Only the newest page
-    /// covers what made the pane stale: a page of earlier messages does not hold it. `newest` is
-    /// the read epoch the newest page was asked for at, none for a page of earlier messages.
+    /// Folds in a page of the transcript that `next` is the cursor before, asked for at the read
+    /// epoch `epoch`. A page asked for before the conversation was last replaced holds what that
+    /// replaced, and is dropped. Only the newest page covers what made the pane stale: a page of
+    /// earlier messages does not hold it.
     pub(crate) fn merge_transcript(
         &mut self,
         page: Vec<TranscriptMessage>,
         next: Option<String>,
-        newest: Option<u64>,
+        newest: bool,
+        epoch: u64,
     ) -> Result<()> {
+        if epoch < self.replaced_epoch {
+            return Ok(());
+        }
+        let current = newest && epoch == self.read_epoch;
+        if current && std::mem::take(&mut self.replacing) {
+            self.drop_held();
+        }
         let newest_held = self.messages.last().and_then(|last| last.seq.parse().ok());
         self.cards.older = older(self.cards.older.as_deref(), next, newest_held);
         self.merge_page(page)?;
         // Only a page asked for at the epoch the pane has now covers it: one asked for before the
         // pane was read again (a session replayed) holds what that read replaced.
-        if newest == Some(self.read_epoch) && std::mem::take(&mut self.reading) {
+        if current && std::mem::take(&mut self.reading) {
             self.stale = false;
             self.read_tries = 0;
         }
