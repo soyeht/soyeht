@@ -16,7 +16,7 @@ use crate::{
     timestamp,
 };
 use soyeht_protocol::{
-    MovePeer, MoveSide, MoveState, Pane, PaneMode,
+    MovePeer, MoveSide, Pane, PaneMode,
     client_policy::{
         MOVE_NO_COMPUTERS, MOVE_PAUSED_COMPUTER_GONE, MOVE_PAUSED_SOURCE_AWAY,
         MOVE_REFUSAL_ENGINE_TOO_OLD, MOVE_RELEASE_QUESTION, MOVE_THIS_COMPUTER, MOVE_TITLE,
