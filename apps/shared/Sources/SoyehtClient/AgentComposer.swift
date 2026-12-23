@@ -149,7 +149,8 @@ struct AgentComposer<HarnessControl: View>: View {
       }
       if !plan.overflow.isEmpty {
         AgentComposerMoreMenu(
-          selectors: plan.overflow, controls: controls, style: style, select: select,
+          selectors: plan.overflow, controls: controls, style: style,
+          select: { select($0, in: $1) },
           selectMode: { client.setPermissionMode(paneId, to: $0) })
       }
     }
