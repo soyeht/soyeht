@@ -50,6 +50,11 @@ INTERIOR_FILES = (
     "apps/mac/Sources/PaneCardBody.swift",
     "apps/mac/Sources/PaneExperimentCapture.swift",
     "apps/mac/Sources/NewPaneSheet.swift",
+    "apps/mac/Sources/TaskBoardViews.swift",
+    "apps/mac/Sources/TaskListViews.swift",
+    "apps/mac/Sources/TaskRows.swift",
+    "apps/mac/Sources/TaskToolbarViews.swift",
+    "apps/mac/Sources/TaskWorkspaceViews.swift",
     "apps/mac/Sources/Web/WebPaneSurface.swift",
     "apps/mac/Sources/Web/WebWorkspace.swift",
 )
