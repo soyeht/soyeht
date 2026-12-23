@@ -14,6 +14,29 @@ pub fn requested() -> io::Result<impl Future<Output = Stop>> {
     stop_or(program_gone(program::on_gone))
 }
 
+/// Runs `action`, on a thread of its own, when the person or the system asks the process to stop
+/// ([`requested`] without the watch of the program's file), for a program with no runtime of its
+/// own. The request is listened for once this returns, and no longer ends the process by itself.
+///
+/// # Errors
+/// The signals could not be listened for.
+pub fn on_asked(action: impl FnOnce() + Send + 'static) -> io::Result<()> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_io()
+        .build()?;
+    let asked = {
+        let _entered = runtime.enter();
+        stop_or(std::future::pending())?
+    };
+    std::thread::Builder::new()
+        .name("stop-request".to_owned())
+        .spawn(move || {
+            runtime.block_on(asked);
+            action();
+        })
+        .map(drop)
+}
+
 /// [`requested`] with the "program is gone" future given, so a test can drive it.
 #[cfg(unix)]
 fn stop_or(gone: impl Future<Output = ()>) -> io::Result<impl Future<Output = Stop>> {

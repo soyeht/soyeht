@@ -74,7 +74,7 @@ fn ran_with(
         &Telling {
             log: &log,
             alert,
-            keep: false,
+            handed: false,
         },
     )
 }
@@ -83,9 +83,10 @@ fn ran(rig: &Rig, commands: &Yes, executable: &Path, ended: io::Result<bool>) ->
     ran_telling(rig, commands, executable, ended, true)
 }
 
-/// Nobody reads a warning off a run a window started unless its log stays.
+/// Nobody reads a warning off a run a window started: a message shows it, and the log stays
+/// only when none can.
 #[test]
-fn a_run_that_warns_keeps_its_log() {
+fn a_warning_is_shown_and_the_log_stays_only_when_no_message_can_be() {
     let (rig, commands, _) = linux_with_no_manager("warned");
     let options = Options {
         remove_app: false,
@@ -93,8 +94,19 @@ fn a_run_that_warns_keeps_its_log() {
     };
     let executable = rig.root.join("soyeht");
     let result = ran_with(&rig, &commands, &executable, &options, Ok(true), true).unwrap();
-    assert!(result["warning"].is_string(), "{result}");
-    assert!(log_of(&rig).exists());
+    let warning = result["warning"].as_str().unwrap();
+    let shown = commands.asked.borrow().join("\n");
+    assert!(
+        shown.contains(warning) && shown.contains(UNINSTALL_DONE_TITLE),
+        "{shown}"
+    );
+    assert!(!log_of(&rig).exists());
+
+    let (rig, mut commands, _) = linux_with_no_manager("warned-silent");
+    let executable = rig.root.join("soyeht");
+    commands.down = &["systemctl", "zenity", "kdialog", "notify-send"];
+    ran_with(&rig, &commands, &executable, &options, Ok(true), true).unwrap();
+    assert!(log_of(&rig).is_file());
 }
 
 /// A machine that did not answer the window keeps this computer listed, which only an alert tells
@@ -106,7 +118,8 @@ fn a_run_of_a_window_says_which_computers_still_list_this_one() {
     ran(&rig, &commands, &executable, Ok(true)).unwrap();
     assert!(told(&commands, UNINSTALL_STILL_LISTED));
     assert!(told(&commands, "studio, nas"));
-    assert!(log_of(&rig).exists());
+    assert!(!told(&commands, UNINSTALL_LOG), "the log goes");
+    assert!(!log_of(&rig).exists());
 }
 
 /// The window revokes once the uninstall is under way, and the run after it can still refuse:
@@ -299,14 +312,51 @@ fn what_stayed_of_the_data_is_said_and_the_app_still_goes() {
 }
 
 #[test]
-fn what_was_left_alone_is_said_too_and_the_log_stays() {
-    let (rig, commands, executable) = mac("skipped");
+fn what_was_left_alone_is_said_too_and_then_the_log_goes() {
+    let (rig, mut commands, executable) = mac("skipped");
     let result = ran(&rig, &commands, &executable, Ok(true)).unwrap();
     assert!(result[SKIPPED].is_string());
     assert!(told(&commands, UNINSTALL_SKIPPED));
     assert!(told(&commands, "were left alone"));
-    assert!(told(&commands, &log_of(&rig).display().to_string()));
+    assert!(!told(&commands, &log_of(&rig).display().to_string()));
+    assert!(!log_of(&rig).exists());
+
+    // With no way to show a message, the log is how the person is told.
+    commands.down = &["/usr/bin/osascript"];
+    ran(&rig, &commands, &executable, Ok(true)).unwrap();
     assert!(log_of(&rig).is_file());
+}
+
+#[test]
+fn an_uninstall_that_finishes_removes_the_logs_earlier_runs_kept() {
+    let (rig, commands, executable) = mac("earlier");
+    let folder = log_of(&rig).parent().unwrap().to_owned();
+    fs::create_dir_all(&folder).unwrap();
+    let put = |name: &str| fs::write(folder.join(name), "kept").unwrap();
+    let there = || {
+        let mut names: Vec<String> = fs::read_dir(&folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    };
+    let others = ["dev-3.log", "prod-.log", "prod-notes.log"];
+    for name in ["prod-1.log", "prod-2.log"].iter().chain(&others) {
+        put(name);
+    }
+    // A run that did not finish keeps every log.
+    ran(&rig, &commands, &executable, Ok(false)).unwrap_err();
+    assert_eq!(there().len(), 6);
+    ran(&rig, &commands, &executable, Ok(true)).unwrap();
+    assert_eq!(there(), others);
+    // So does one at a terminal that left something behind, and one that did not removes them.
+    put("prod-7.log");
+    let base = rig.root.join("logs");
+    forget_after(&json!({ LEFT_BEHIND: ["Keychain"] }), &base, "prod");
+    assert_eq!(there().len(), 4);
+    forget_after(&json!({}), &base, "prod");
+    assert_eq!(there(), others);
 }
 
 #[test]
@@ -382,20 +432,16 @@ fn a_run_a_terminal_handed_over_gives_time_to_read_and_keeps_its_log() {
         &Telling {
             log: &log,
             alert: true,
-            keep: true,
+            handed: true,
         },
     )
     .unwrap();
     assert_eq!(result["dataDeleted"], json!(true));
-    // The person was told to read it: a clean run does not remove it, and raises no alert.
-    assert!(log.is_file());
+    // The terminal is gone: a message says how it ended, and then the log goes.
+    assert!(told(&commands, UNINSTALL_DONE_TITLE));
+    assert!(told(&commands, UNINSTALL_DONE_DELETED));
+    assert!(!log.exists());
     assert_eq!(commands.reached.borrow()[0], "pause 5");
-    let calls = commands.asked.borrow();
-    assert!(
-        !calls
-            .iter()
-            .any(|call| call.starts_with("/usr/bin/osascript"))
-    );
 }
 
 /// The terminal the command was typed in is often shown in a window: the run waits for the
@@ -415,7 +461,7 @@ fn a_handed_over_run_waits_for_the_window_to_close() {
             &Telling {
                 log: &log,
                 alert: true,
-                keep: true,
+                handed: true,
             },
         )
     };

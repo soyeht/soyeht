@@ -151,7 +151,8 @@ fn announcement(window_open: bool, log: &Path) -> String {
     };
     format!(
         "This is a Soyeht terminal, so uninstalling Soyeht closes it and ends this command with \
-         it.\n{when}\nThe result is written to {}",
+         it.\n{when}\nA message of the system says how it ended. If it does not finish, the details \
+         are kept in {}",
         log.display()
     )
 }

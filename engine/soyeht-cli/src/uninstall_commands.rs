@@ -62,7 +62,7 @@ struct Options {
     detach: bool,
     /// The window to wait for before anything changes.
     after: Option<u32>,
-    /// The log of a run handed over from a terminal, which stays for the person to read.
+    /// The log of a run handed over from a terminal, whose person waits to be told how it ended.
     log: Option<PathBuf>,
     /// The names of the paired machines saved when a window asked, before it takes this computer
     /// off any: what the run after it says of them, if it has to refuse.
@@ -159,8 +159,14 @@ pub fn execute(profile: &'static Profile, directory: PathBuf, args: &[String]) -
     let Some(after) = options.after else {
         let ask = |layout: &Layout| ask_on_terminal(layout, options.delete_projects);
         return match handover::current(&layout) {
-            handover::Way::Stays => complete(&layout, &Real, &options, place, &executable, ask)
-                .map_err(Failure::into_error),
+            handover::Way::Stays => {
+                let report = complete(&layout, &Real, &options, place, &executable, ask)
+                    .map_err(Failure::into_error)?;
+                if let Some(logs) = soyeht_platform::dirs::log_base() {
+                    detached::forget_after(&report, &logs, profile.name);
+                }
+                Ok(report)
+            }
             from => handover::hand_over(
                 from,
                 &layout,
@@ -191,7 +197,7 @@ pub fn execute(profile: &'static Profile, directory: PathBuf, args: &[String]) -
         log: &log,
         // Someone who typed the command reads it where they typed it.
         alert: !io::stderr().is_terminal(),
-        keep: options.log.is_some(),
+        handed: options.log.is_some(),
     };
     detached::run(
         &layout,

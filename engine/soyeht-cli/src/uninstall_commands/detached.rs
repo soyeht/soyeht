@@ -11,7 +11,8 @@ use crate::args::invalid;
 use serde_json::{Value, json};
 use soyeht_cli::Result;
 use soyeht_protocol::client_policy::{
-    UNINSTALL_APP_LEFT, UNINSTALL_FAILED, UNINSTALL_LEFT_BEHIND, UNINSTALL_LOG,
+    UNINSTALL_APP_LEFT, UNINSTALL_DONE_DELETED, UNINSTALL_DONE_KEPT, UNINSTALL_DONE_TITLE,
+    UNINSTALL_FAILED, UNINSTALL_FAILED_TITLE, UNINSTALL_LEFT_BEHIND, UNINSTALL_LOG,
     UNINSTALL_MACHINES_LEFT, UNINSTALL_OTHER_WINDOW, UNINSTALL_PARTLY, UNINSTALL_PARTLY_DATA,
     UNINSTALL_SKIPPED, UNINSTALL_STILL_LISTED, UNINSTALL_STILL_OPEN,
 };
@@ -43,14 +44,16 @@ pub(super) fn log_file(base: &Path, profile: &str, after: u32) -> PathBuf {
     base.join(LOG_FOLDER).join(format!("{profile}-{after}.log"))
 }
 
-/// How the program a window started says what did not work.
+/// How the program a window started says how it ended.
 pub(super) struct Telling<'a> {
-    /// Its log, which every message names and which stays whenever there is a message.
+    /// Its log. It stays after a run that did not finish or left something behind, and after one
+    /// that had something to say and could show no message; any other removes it.
     pub(super) log: &'a Path,
     /// False for a run at a terminal, which prints what it has to say.
     pub(super) alert: bool,
-    /// The person at a terminal was told to read the log: it stays, with the result.
-    pub(super) keep: bool,
+    /// The person typed the command in a terminal that has closed since: the run waits for it,
+    /// and says how it ended even when there is nothing else to say.
+    pub(super) handed: bool,
 }
 
 /// What a run of its own would refuse, checked while somebody can still be told.
@@ -152,19 +155,21 @@ pub(super) fn run(
     let Some(after) = options.after else {
         return Err(invalid("--after needs a process id"));
     };
-    let tell = |text: &str| {
-        if telling.alert {
-            let text = format!("{text}\n\n{UNINSTALL_LOG} {}", telling.log.display());
-            notice::tell(commands, layout.system, &text);
-        }
+    // Whether the person has it: at a terminal it is printed, and otherwise a message shows it.
+    let tell = |title: &str, text: &str| {
+        !telling.alert || notice::tell(commands, layout.system, title, text)
+    };
+    let failing = |text: &str| {
+        let text = format!("{text}\n\n{UNINSTALL_LOG} {}", telling.log.display());
+        tell(UNINSTALL_FAILED_TITLE, &text);
     };
     let waited = ended(after, APP_WAIT);
     // Looked at before anything here touches the data. The window took these off before it ended,
     // so a refusal from here on does not bring them back.
     let left = left_machines(layout, options);
     let refusing = |text: &str| match &left {
-        Some(left) => tell(&format!("{text}\n\n{left}")),
-        None => tell(text),
+        Some(left) => failing(&format!("{text}\n\n{left}")),
+        None => failing(text),
     };
     let said = |error: soyeht_cli::Error| match &left {
         Some(left) => invalid(format!("{error}. {left}")),
@@ -172,7 +177,7 @@ pub(super) fn run(
     };
     match waited {
         Ok(true) => {
-            if telling.keep {
+            if telling.handed {
                 commands.pause(READ_WAIT);
                 wait_for_windows(layout, commands);
             }
@@ -193,7 +198,8 @@ pub(super) fn run(
         Ok(value) => {
             // The data is gone, and these name what stayed of it.
             let mut stayed = Vec::new();
-            if let Some(left) = value[LEFT_BEHIND].as_array() {
+            let unfinished = value[LEFT_BEHIND].as_array();
+            if let Some(left) = unfinished {
                 let left: Vec<&str> = left.iter().filter_map(Value::as_str).collect();
                 stayed.push(format!("{UNINSTALL_LEFT_BEHIND} {}", left.join("; ")));
             }
@@ -204,12 +210,24 @@ pub(super) fn run(
                 let listed: Vec<&str> = listed.iter().filter_map(Value::as_str).collect();
                 stayed.push(format!("{UNINSTALL_STILL_LISTED} {}", listed.join(", ")));
             }
-            if !stayed.is_empty() {
-                tell(&stayed.join("\n\n"));
-            } else if !telling.keep && value["warning"].is_null() {
-                // The log of a run that removed everything, with nothing to warn of, says
-                // nothing anyone needs.
-                discard(telling.log);
+            if unfinished.is_some() {
+                failing(&stayed.join("\n\n"));
+            } else {
+                let title = if stayed.is_empty() {
+                    UNINSTALL_DONE_TITLE
+                } else {
+                    UNINSTALL_FAILED_TITLE
+                };
+                let warning = value["warning"].as_str();
+                if stayed.is_empty() && (telling.handed || warning.is_some()) {
+                    stayed.push(done(options).to_owned());
+                }
+                stayed.extend(warning.map(str::to_owned));
+                // A run a window asked for that removed everything says nothing anyone needs.
+                if stayed.is_empty() || tell(title, &stayed.join("\n\n")) {
+                    discard(telling.log);
+                }
+                forget_earlier(telling.log, layout.profile.name);
             }
             Ok(value)
         }
@@ -230,9 +248,18 @@ pub(super) fn run(
             Err(said(error))
         }
         Err(Failure::App(error)) => {
-            tell(UNINSTALL_APP_LEFT);
+            failing(UNINSTALL_APP_LEFT);
             Err(error)
         }
+    }
+}
+
+/// What a run that removed everything says of the data.
+fn done(options: &Options) -> &'static str {
+    if options.delete_data {
+        UNINSTALL_DONE_DELETED
+    } else {
+        UNINSTALL_DONE_KEPT
     }
 }
 
@@ -267,18 +294,70 @@ fn wait_for_windows(layout: &Layout, commands: &impl Commands) {
     }
 }
 
+/// After an uninstall at a terminal, which keeps no log of its own: one that left nothing behind
+/// removes the logs, under `base`, that earlier runs kept.
+pub(super) fn forget_after(report: &Value, base: &Path, profile: &str) {
+    if report.get(LEFT_BEHIND).is_none() {
+        forget_earlier(&log_file(base, profile, std::process::id()), profile);
+    }
+}
+
 /// Removes the log and then its folder, when nothing else is in it.
 pub(super) fn discard(log: &Path) {
     match fs::remove_file(log) {
         Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return soyeht_platform::log::failure("uninstall.log_not_removed", &error),
     }
+    if let Some(folder) = log.parent() {
+        remove_empty(folder);
+    }
+}
+
+/// After an uninstall of `profile` that finished: removes the logs that its earlier runs kept,
+/// and then the folder, when nothing else is in it. `log` is this run's, which stays or has been
+/// removed by now.
+pub(super) fn forget_earlier(log: &Path, profile: &str) {
     let Some(folder) = log.parent() else { return };
+    // Only the folder of these logs is looked through: `--log` can name any file.
+    if folder.file_name() != Some(OsStr::new(LOG_FOLDER)) {
+        return;
+    }
+    let entries = match fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return,
+        Err(error) => return soyeht_platform::log::failure("uninstall.log_not_removed", &error),
+    };
+    // ignored: an entry that cannot be listed is left where it is.
+    for path in entries.filter_map(|entry| entry.ok().map(|entry| entry.path())) {
+        if path != log
+            && is_log_of(&path, profile)
+            && let Err(error) = fs::remove_file(&path)
+        {
+            soyeht_platform::log::failure("uninstall.log_not_removed", &error);
+        }
+    }
+    remove_empty(folder);
+}
+
+/// Whether `path` is named as [`log_file`] names a log of `profile`.
+fn is_log_of(path: &Path, profile: &str) -> bool {
+    path.file_name()
+        .and_then(OsStr::to_str)
+        .and_then(|name| name.strip_prefix(profile)?.strip_prefix('-'))
+        .and_then(|name| name.strip_suffix(".log"))
+        .is_some_and(|process| process.parse::<u32>().is_ok())
+}
+
+fn remove_empty(folder: &Path) {
     match fs::remove_dir(folder) {
         Ok(()) => {}
-        // Another run's log is still there.
-        Err(error) if error.kind() == io::ErrorKind::DirectoryNotEmpty => {}
+        // Gone already, or another run's log is still there.
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::DirectoryNotEmpty
+            ) => {}
         Err(error) => soyeht_platform::log::failure("uninstall.log_not_removed", &error),
     }
 }

@@ -228,12 +228,15 @@ is gone). They do not look on a timer there: the kernel reports the change (`ino
 then do the three looks run, so a folder above the programs' folder moved away is not noticed.
 Nothing restarts them. Each program then runs `systemctl --user daemon-reload` (with a deadline
 of 30 s, never under the Core lock), so the manager forgets the removed units, a unit installed by
-an earlier build without `RestartPreventExitStatus=` included, and exits with status 69, which the
-unit does not restart. The manager no longer knows the unit by then, so `systemctl --user --failed`
-lists it as `not-found failed` until `systemctl --user reset-failed` or the next login; nothing
-runs. A condition is not enough: systemd does not apply `ConditionPathExists=` to
+an earlier build without `RestartPreventExitStatus=` included. The program then asks the manager
+for the load state of the unit it runs as (the last name of its control group): when that is
+`not-found`, it exits with status 0, so the unit ends `inactive` and `systemctl --user --failed`
+does not list it. A unit with no definition has no `Restart=` and no command, so this cannot start
+the missing program again. In every other case (the manager still has a definition of the unit,
+the program runs as no unit of the app, or the manager does not answer) it exits with status 69,
+which the unit does not restart. A condition is not enough: systemd does not apply `ConditionPathExists=` to
 its automatic restarts, and a unit whose files were only deleted was started again every second.
-When the manager cannot be asked (no user bus), the program logs `program.reload_failed` and still
+When the manager cannot be asked (no user bus), the program logs `program.reload_failed` and
 exits with 69: a unit of the current text stays loaded and inactive until the next reload or
 logout, and one installed without that line is restarted every second until then. A package
 removal therefore ends the person's running terminals and agents too, about a minute later.
@@ -304,7 +307,8 @@ program it stops. So `soyeht uninstall` first looks at what it is in: its contro
 of the profile (Linux), or a process that holds the supervisor's or the engine's lock is above it (a
 command an agent runs is below the engine). When either is so, it does there what can be refused or
 asked (the service manager answers, the deletion and app checks, the `--delete-data` confirmation),
-says that the terminal will close and where the result is written, and starts the same command with
+says that the terminal will close, that a message says how it ended and where the details are kept
+if it does not finish, and starts the same command with
 `--after PID --log FILE` outside what is about to end:
 
 - **Linux, in a unit:** a transient unit of the person's manager (`systemd-run --user --collect`,
@@ -324,8 +328,24 @@ The run waits for the command to end, then five seconds so the message can be re
 A window of the profile that is open (the terminal is often shown in one) is waited for, for up to
 five minutes, and the command says to close it; one that stays open is refused as for any
 uninstall, and nothing changes.
-Its log (below) holds the report and stays; a run that did not finish, or left something, also shows
-a message of the system.
+It says how it ended in a message of the system, also when nothing was left to say
+(`uninstallDoneTitle`), since the terminal it was typed in is gone. Its log is the one below.
+
+**The logs of the runs that uninstall on their own** (for a window, or handed over from a terminal)
+are files of their own in `soyeht-next-uninstall/` under the person's log folder, outside the data
+they delete, holding what the run printed. A run that finished, with nothing in `"leftBehind"`,
+removes its log, and the folder when it is then empty: after its message was raised, when it had
+something to say (a machine that still lists this computer, what was left alone, a warning, or, for
+a terminal's run, that it is done), and at once when it had nothing. When no message can be raised
+(no dialog tool and no notification service), the log stays: it is then the only way to tell the
+person, and only a later uninstall removes it. A run that did not finish, or left something behind,
+keeps its log, and its message names the file. Every uninstall of a profile that finishes, typed
+at a terminal included, also removes the logs that earlier runs of that profile kept.
+
+`ptyd.sock` and `ptyd.sock.secret` go when the supervisor ends in order: its program is gone, or
+it is asked to stop (`SIGTERM`, as `systemctl --user stop` and `uninstall` do on Linux and the
+Mac); the engine removes `engine.sock` as it stops. Windows ends a task without asking the
+program, so the endpoint files stay there until the next start replaces them.
 
 **Outside a Soyeht terminal, a service manager that cannot be reached never stops an uninstall.**
 On Linux, when `systemctl --user show-environment` fails (WSL or a container without systemd, a
@@ -350,7 +370,8 @@ unless the folder cannot be looked into. Only `service
 install` removes the file; a window never does.
 
 **Data stays by default.** The programs, the data directory, the database and the logs are left
-alone. `soyeht uninstall --delete-data` also deletes the profile's data directory (workspaces,
+alone, and so are the two files the programs locked (`engine.lock`, `ptyd.lock`), which hold no
+data and nothing reads while no program holds them. `soyeht uninstall --delete-data` also deletes the profile's data directory (workspaces,
 transcripts, settings and logs), and only after the person types the profile's name at the prompt;
 `--yes` confirms for a script (`--yes` alone is refused).
 
@@ -384,7 +405,7 @@ machine does (contract 22, section 5), and waits no longer than
 `x-clientPolicy.savedMachines.leaveMs` for all of them together. A machine that revoked it is taken off `machines.json`. One that did not answer
 stays on it, keeps this computer in its list until it is revoked there, and is never waited for
 further. `soyeht uninstall --delete-data` reads the file before it deletes it and names those
-machines in `"stillListedOn"`; the run a window started says them in its message, and keeps its log.
+machines in `"stillListedOn"`; the run a window started says them in its message.
 From the command line, with no window, no machine is asked: every paired machine saved is named.
 **A refusal after the hand-over does not undo this.** The run that uninstalls starts only once the
 window has ended, and it can still refuse or stop part way: the window did not end in time, another
@@ -505,11 +526,10 @@ returns once the notification is queued, so nothing says it was read.
 What the program prints (for a run handed over from a terminal, the report too) goes to a log in a
 private folder of the person's own,
 `soyeht-next-uninstall/<profile>-<PID>.log` under `~/Library/Logs` (macOS),
-`%LOCALAPPDATA%` (Windows) or `$XDG_STATE_HOME`, else `~/.local/state` (Linux). Every message names
-the file. A run that removed everything it was asked to, with no `warning` in its report, deletes the
-log, and the folder when it is empty; a run that had anything to say leaves them, a warning included
-(a service manager that could not be reached, say), and so does a run handed over from a terminal. A run whose standard error is a terminal (someone
-typed `--after`) prints as any command does and shows no message.
+`%LOCALAPPDATA%` (Windows) or `$XDG_STATE_HOME`, else `~/.local/state` (Linux). A message about a
+run that did not finish, or left something behind, names the file. When the log stays and when it
+goes is said above (**The logs of the runs that uninstall on their own**). A run whose standard
+error is a terminal (someone typed `--after`) prints as any command does and shows no message.
 
 `--remove-app` removes the app's own files last, after everything else worked:
 

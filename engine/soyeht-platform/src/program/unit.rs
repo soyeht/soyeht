@@ -21,6 +21,23 @@ pub fn user_directory(home: &Path, config_home: Option<&Path>) -> PathBuf {
         .join("systemd/user")
 }
 
+/// The app's unit that this process runs as, read from its control group; `None` for a process
+/// started otherwise, and on a system with no control groups.
+pub fn own_unit() -> Option<String> {
+    // ignored: with no such file the process runs as no unit.
+    unit_of_cgroup(&std::fs::read_to_string("/proc/self/cgroup").ok()?)
+}
+
+/// The unit named last on the control group line of `cgroup`, when it is a service of the app.
+fn unit_of_cgroup(cgroup: &str) -> Option<String> {
+    let name = cgroup
+        .lines()
+        .find_map(|line| line.strip_prefix("0::"))?
+        .rsplit('/')
+        .next()?;
+    (name.starts_with(NAME_PREFIX) && name.ends_with(".service")).then(|| name.to_owned())
+}
+
 /// The program a unit's [`CONDITION`] line names.
 pub fn program_of(unit: &str) -> Option<String> {
     unit.lines()
@@ -140,6 +157,23 @@ mod tests {
             "[Unit]\nDescription=x\nConditionPathExists=/opt/50%%/soyeht-engine\n\n[Service]\n";
         assert_eq!(program_of(unit).as_deref(), Some("/opt/50%/soyeht-engine"));
         assert_eq!(program_of("[Unit]\nDescription=x\n"), None);
+    }
+
+    #[test]
+    fn a_process_knows_the_unit_of_the_app_it_runs_as() {
+        let slice = "0::/user.slice/user-1000.slice/user@1000.service/app.slice";
+        assert_eq!(
+            unit_of_cgroup(&format!("{slice}/soyeht-next-engine.service\n")).as_deref(),
+            Some("soyeht-next-engine.service")
+        );
+        for other in [
+            format!("{slice}/soyeht-proof-window.service"),
+            format!("{slice}/app-gnome-com.soyeht.next-42.scope"),
+            "0::/user.slice/user-1000.slice/session-3.scope".to_owned(),
+            "1:name=systemd:/soyeht-next-engine.service".to_owned(),
+        ] {
+            assert_eq!(unit_of_cgroup(&other), None, "{other}");
+        }
     }
 
     #[test]

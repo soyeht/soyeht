@@ -134,6 +134,10 @@ pub fn run(directory: &Path) -> Result<()> {
         Err(BindError::Io(error)) => return Err(error.into()),
     };
     let gone_endpoint = endpoint.clone();
+    // A supervisor the system asks to stop takes its socket with it too. Windows ends a task with
+    // a status that restarts it, which leaving here would change.
+    #[cfg(unix)]
+    end_when_asked(endpoint.clone());
     let _endpoint = EndpointFile(endpoint);
     // The app or package that holds this program was deleted: end, with the terminals, as the
     // registration of the program no longer restarts it (ADR 0130; not on Windows,
@@ -192,6 +196,19 @@ fn end_when_program_is_gone(
     });
     if let Err(error) = start(action) {
         log::failure("ptyd.program_watch_failed", &error);
+    }
+}
+
+/// When the person or the system asks the supervisor to stop, removes the endpoint and ends. A
+/// supervisor that cannot listen for that is ended by the signal, as before.
+#[cfg(unix)]
+fn end_when_asked(endpoint: PathBuf) {
+    let action = move || {
+        drop(EndpointFile(endpoint));
+        std::process::exit(0);
+    };
+    if let Err(error) = soyeht_platform::shutdown::on_asked(action) {
+        log::failure("ptyd.stop_watch_failed", &error);
     }
 }
 
