@@ -55,7 +55,9 @@ public final class AgentPaneModel {
   /// parent makes it, and must not be drawn again by each chunk.
   var openingPin: AgentTranscriptPin {
     guard case .row = _view.scroll.place else { return AgentTranscriptPin() }
+    // Kept, so that the next view made of this pane does not group the transcript again.
     let rows = grouped ?? group(_view.messages)
+    grouped = rows
     return .opened(on: _view.scroll, rowIds: rows.map(\.id))
   }
 
