@@ -311,7 +311,7 @@ fn installed_release(program: &Path, package: &str) -> Option<Version> {
 }
 
 /// The JSON of the plain file at `path`, if there is one. Anything else there (a pipe would hold
-/// the Core lock this runs under) is not read.
+/// this thread for ever) is not read.
 fn manifest(path: &Path) -> Option<Value> {
     if !path.metadata().is_ok_and(|metadata| metadata.is_file()) {
         return None;
