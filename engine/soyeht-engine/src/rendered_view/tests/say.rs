@@ -173,10 +173,7 @@ fn what_happens_between_the_check_the_paste_and_the_enter_holds_the_enter_back()
 #[test]
 fn a_key_at_the_computer_while_the_message_is_pasted_holds_the_enter_back() {
     let (mut rig, _, terminal) = started();
-    let at = cursor(&mut rig);
-    let params = say_params(&rig, &at, "yes", "m-1");
-    let pasting = begin_paste(&mut rig, params);
-    let apply = work(&mut rig, pasting);
+    let apply = pasting_yes(&mut rig);
     // Its bytes wait behind the message's turn.
     let key = json!({"paneId": rig.pane, "bytes": STANDARD.encode(b"\x1b[B"),
         "idempotencyKey": "arrow"});

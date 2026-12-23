@@ -108,11 +108,8 @@ fn the_end_of_a_turn_ends_every_question_asked_in_it() {
 
 /// The message "yes" with its paste written and drawn, and the look for it on its way.
 fn second_look(rig: &mut Rig) -> Offload {
-    let at = cursor(rig);
-    let params = say_params(rig, &at, "yes", "m-1");
-    let pasting = begin_paste(rig, params);
-    let pasting = work(rig, pasting);
-    entering(pasting(rig))
+    let pasted = pasting_yes(rig);
+    entering(pasted(rig))
 }
 
 fn withheld(refused: &str) -> Value {
@@ -124,10 +121,7 @@ fn a_dialog_that_appears_after_the_paste_holds_the_enter_back() {
     // A dialog no hook told, or a screen cleared, as the message is pasted.
     for screen in [DIALOG, ""] {
         let (mut rig, _, terminal) = started();
-        let at = cursor(&mut rig);
-        let params = say_params(&rig, &at, "yes", "m-1");
-        let pasting = begin_paste(&mut rig, params);
-        let pasting = work(&mut rig, pasting);
+        let pasting = pasting_yes(&mut rig);
         show_screen(&mut rig, screen);
         let outcome = pasting(&mut rig);
         let result = finish(&mut rig, outcome).unwrap();
@@ -180,8 +174,7 @@ fn the_enter_waits_for_the_screen_to_show_the_message() {
     let early = work(&mut rig, look);
     show_screen(&mut rig, &with_line("yes"));
     let outcome = early(&mut rig);
-    assert_eq!(finish(&mut rig, outcome).unwrap()["complete"], true);
-    assert_eq!(terminal.typed(), entered("yes"));
+    typed_yes(&mut rig, outcome, &terminal);
 }
 
 #[test]
@@ -259,10 +252,7 @@ fn a_screen_that_says_a_turn_runs_is_not_typed_into_whatever_the_hooks_said() {
 /// input line and the turn over.
 fn left_in_the_line() -> (Rig, String, Terminal) {
     let (mut rig, hook, terminal) = started();
-    let at = cursor(&mut rig);
-    let params = say_params(&rig, &at, "yes", "m-1");
-    let pasting = begin_paste(&mut rig, params);
-    let pasting = work(&mut rig, pasting);
+    let pasting = pasting_yes(&mut rig);
     show_screen(&mut rig, DIALOG);
     let outcome = pasting(&mut rig);
     assert_eq!(
@@ -407,16 +397,12 @@ fn the_second_harness_is_typed_for_only_into_its_own_prompt() {
 
     let (mut rig, terminal) = started_codex();
     show_screen(&mut rig, prompt);
-    let at = cursor(&mut rig);
-    let params = say_params(&rig, &at, "yes", "m-1");
-    let pasting = begin_paste(&mut rig, params);
-    let pasting = work(&mut rig, pasting);
+    let pasting = pasting_yes(&mut rig);
     let empty = "› Ask Codex to do anything";
     assert_eq!(prompt.matches(empty).count(), 1);
     show_screen(&mut rig, &prompt.replace(empty, "› yes"));
     let outcome = pasting(&mut rig);
-    assert_eq!(finish(&mut rig, outcome).unwrap()["complete"], true);
-    assert_eq!(terminal.typed(), entered("yes"));
+    typed_yes(&mut rig, outcome, &terminal);
 }
 
 #[test]
