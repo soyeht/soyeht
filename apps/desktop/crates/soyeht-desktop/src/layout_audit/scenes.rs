@@ -201,22 +201,8 @@ fn power_scenes() -> Vec<Scene> {
     scenes
 }
 
-/// The views of the audit, in the order it renders them: one group to each part of the window. A
-/// new scene goes into its group, or into a new one.
-pub(super) fn all() -> Vec<Scene> {
-    let mut scenes = pane_scenes();
-    scenes.extend(menu_scenes());
-    scenes.extend(move_scenes());
-    scenes.push(avatar_scene());
-    scenes.extend(power_scenes());
-    scenes.extend(sheet_scenes());
-    scenes.extend(notice_scenes());
-    scenes.extend(picker_scenes());
-    scenes
-}
-
-/// Every workspace as it opens, and panes stacked in one column.
-fn pane_scenes() -> Vec<Scene> {
+/// Each workspace of the recorded state as it opens.
+fn workspace_scenes() -> Vec<Scene> {
     let mut scenes = Vec::new();
     for features in [false, true] {
         for workspace in workspaces(features) {
@@ -227,6 +213,12 @@ fn pane_scenes() -> Vec<Scene> {
             ));
         }
     }
+    scenes
+}
+
+/// Panes that share a workspace's height or one slot, with their bodies checked.
+fn pane_scenes() -> Vec<Scene> {
+    let mut scenes = Vec::new();
     // The cinema workspace holds terminals and an agent (a fourth pane is scrolled out of the
     // window); the CI workspace two agents; the editor workspace two editors, which share one
     // slot, so it paints one shell.
@@ -254,9 +246,10 @@ fn pane_scenes() -> Vec<Scene> {
     scenes
 }
 
-/// What opens over the panes: menus, popovers and pages, on the tasks and on the agents.
-fn menu_scenes() -> Vec<Scene> {
-    [
+/// Each menu, sheet and section that opens by name, over two workspaces.
+fn opened_scenes() -> Vec<Scene> {
+    let mut scenes = Vec::new();
+    for open in [
         "new-pane",
         "overflow",
         "settings",
@@ -271,39 +264,39 @@ fn menu_scenes() -> Vec<Scene> {
         "new-task",
         "editor",
         "terminal",
-    ]
-    .into_iter()
-    .flat_map(|open| {
-        [
-            Scene::new(format!("open {open}"), true, "ws-tasks").opened(open),
-            Scene::new(format!("open {open} on the agents"), false, "ws-ci").opened(open),
-        ]
-    })
-    .collect()
+    ] {
+        scenes.push(Scene::new(format!("open {open}"), true, "ws-tasks").opened(open));
+        scenes.push(Scene::new(format!("open {open} on the agents"), false, "ws-ci").opened(open));
+    }
+    scenes
 }
 
-/// The moves: the cards of a pane that moved or arrived, and the banner of a move that did not
-/// finish, over the two workspaces that hold them; and every page of the sheet.
+/// What a move of a session leaves in a workspace, and each page of its sheet.
 fn move_scenes() -> Vec<Scene> {
-    let cards = ["ws-ci", "ws-mix"].map(|workspace| {
-        Scene::new(format!("moves in {workspace}"), false, workspace).with_moves()
-    });
-    let pages = [
+    let mut scenes = Vec::new();
+    // The moves: the cards of a pane that moved or arrived, and the banner of a move that did not
+    // finish, over the two workspaces that hold them; and every page of the sheet.
+    for workspace in ["ws-ci", "ws-mix"] {
+        scenes.push(Scene::new(format!("moves in {workspace}"), false, workspace).with_moves());
+    }
+    for open in [
         "move:checking",
         "move:ready",
         "move:moving",
         "move:stopped",
         "move:paused",
         "move:done",
-    ]
-    .map(|open| {
-        Scene::new(format!("open {open}"), false, "ws-ci")
-            .with_moves()
-            .opened(open)
-    });
-    cards.into_iter().chain(pages).collect()
+    ] {
+        scenes.push(
+            Scene::new(format!("open {open}"), false, "ws-ci")
+                .with_moves()
+                .opened(open),
+        );
+    }
+    scenes
 }
 
+/// The avatar settings of a workspace.
 fn avatar_scene() -> Scene {
     Scene::new("avatar of the workspace", false, "ws-ci").prepared(|wb, scratch, cx| {
         // The lists of hearing and voice, as a device with nothing installed offers them: made
@@ -315,22 +308,23 @@ fn avatar_scene() -> Scene {
     })
 }
 
-/// The sheets that ask something before the work starts.
-fn sheet_scenes() -> [Scene; 3] {
-    [
-        Scene::new("trust this folder", false, "ws-ci").untrusted(),
+/// Questions, notices and sheets the window puts up by itself or on request.
+fn window_scenes() -> Vec<Scene> {
+    let mut scenes = Vec::new();
+    scenes.push(Scene::new("trust this folder", false, "ws-ci").untrusted());
+    scenes.push(
         Scene::new("pairing", false, "ws-ci").prepared(|wb, _, cx| crate::pairing_ui::open(wb, cx)),
+    );
+    scenes.push(
         Scene::new("start with an agent", false, "ws-empty")
             .prepared(|wb, _, cx| wb.open_start(cx)),
-    ]
-}
-
-/// What the window says or asks on its own, in the line under the top bar and in setup.
-fn notice_scenes() -> [Scene; 4] {
-    [
+    );
+    scenes.push(
         Scene::new("setup with the software renderer note", false, "ws-ci")
             .opened("settings:setup")
             .prepared(|wb, _, _| wb.graphics_note = Some(software_note())),
+    );
+    scenes.push(
         Scene::new("a failure and the login question", false, "ws-ci").prepared(|wb, _, _| {
             wb.state.report(
                 "layout_not_saved",
@@ -339,15 +333,33 @@ fn notice_scenes() -> [Scene; 4] {
             );
             wb.login_start.checked(Ok(Registration::None));
         }),
+    );
+    scenes.push(
         Scene::new("the crash notice and the login question", false, "ws-ci").prepared(
             |wb, _, _| {
                 wb.crash_notice = vec!["report".to_owned()];
                 wb.login_start.checked(Ok(Registration::None));
             },
         ),
+    );
+    scenes.push(
         Scene::new("the question closing a workspace", false, "ws-ci")
             .prepared(|wb, _, _| wb.closing_workspace = Some("ws-ci".to_owned())),
-    ]
+    );
+    scenes
+}
+
+/// The views of the audit. The audit reports them in this order.
+pub(super) fn all() -> Vec<Scene> {
+    let mut scenes = workspace_scenes();
+    scenes.extend(pane_scenes());
+    scenes.extend(opened_scenes());
+    scenes.extend(move_scenes());
+    scenes.push(avatar_scene());
+    scenes.extend(power_scenes());
+    scenes.extend(window_scenes());
+    scenes.extend(picker_scenes());
+    scenes
 }
 
 /// The picker of another machine's folders, with a listing and with none.

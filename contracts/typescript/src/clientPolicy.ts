@@ -16,6 +16,7 @@ export const clientPolicy = {
     "bridgeStartMs": 20000,
     "bridgeGreetingMs": 45000,
     "machineProbeMs": 3000,
+    "wakeDialFloorMs": 5000,
     "renderedViewKeepAliveMs": 10000
   },
   "webRead": {
@@ -50,6 +51,7 @@ export const clientPolicy = {
     "tickerHistory": 3,
     "inboxSummaryChars": 120,
     "heldMessages": 300,
+    "heldMoveNotes": 32,
     "offscreenMessages": 50,
     "followedReadTries": 3,
     "diagnosticsReportBytes": 4194304,
@@ -254,9 +256,14 @@ export const clientPolicy = {
     "diagnosticsCopied": "Diagnostics copied. Paste them into your message.",
     "diagnosticsFailed": "Soyeht could not collect the diagnostics.",
     "diagnosticsUnavailable": "This copy of Soyeht has no diagnostics program.",
+    "keepAwakeModeOff": "Off",
+    "keepAwakeModeAlways": "Always",
+    "keepAwakeModeWhileWorking": "While an agent works",
+    "keepAwakeAgentWorking": "Awake: an agent is working.",
+    "keepAwakeAgentIdle": "Idle: no agent is working.",
     "keepAwakeTitle": "Keep awake",
     "keepAwakeHelp": "Keep the computer awake for agents. The screen can still turn off.",
-    "keepAwakeLidNote": "Closing the lid may still put this computer to sleep.",
+    "keepAwakeLidNote": "Closing the lid of the computer Soyeht runs on may still put it to sleep.",
     "keepAwakeBatteryNote": "On battery, a closed lid drains the charge and can heat up a bag.",
     "keepAwakePausedFloor": "Paused: battery at {percent}%.",
     "keepAwakePausedBatteryOnly": "Paused: running on battery.",
@@ -376,6 +383,7 @@ export const clientPolicy = {
     "machineLocalAddress": "This address is on that machine, not on this computer.",
     "machineLinkNotOpened": "This link was not opened. From another machine, only a web or mail address that can be checked opens here.",
     "machineRemoveStillListed": "This computer stays in that machine's list of devices until it is revoked there.",
+    "machineListUnreadable": "The list of saved machines could not be read, so none is shown. The file was not changed.",
     "machineNotSaved": "This computer could not save the machine, so it was not added.",
     "machineRemoveWaitsADay": "After you remove it, this computer cannot pair with that machine again for 24 hours.",
     "deviceKindPhone": "phone",
@@ -438,6 +446,8 @@ export const clientPolicy = {
     "moveUnreachable": "{machine} is not answering. Soyeht keeps trying.",
     "moveCloneIt": "Clone it there",
     "movePushIt": "Push the branch",
+    "movePushing": "Pushing the branch to its origin",
+    "movePushBusy": "The branch is still being pushed. Try again in a moment.",
     "moveRefusalEngineTooOld": "{machine} runs a version of Soyeht that can't receive a session. Update it there.",
     "moveRefusalRepositoryNotFound": "{machine} doesn't have this project open. Open it there first, then move.",
     "moveRefusalNoOrigin": "This project has no origin remote, so Soyeht can't tell whether {machine} has the same one.",
@@ -474,7 +484,8 @@ export const clientPolicy = {
     "moveWarningModeNotCarried": "Permissions are back to {mode} on this computer. Change them here if you want more.",
     "moveWarningWorktreeUntrusted": "This folder isn't trusted on {machine} yet, so its language features stay off until you trust it there.",
     "moveWarningBranchInUse": "Arrived on the branch {branch} because {original} is in use here.",
-    "moveWarningLfsPointers": "Some files are Git LFS pointers. Run git lfs pull here to fetch them."
+    "moveWarningLfsPointers": "Some files are Git LFS pointers. Check the server with git lfs env here, then run git lfs pull to fetch them.",
+    "moveWarningLfsPointersFrom": "Some files are Git LFS pointers. The moved project's .lfsconfig names {name} as their server. Check with git lfs env here before running git lfs pull."
   },
   "renderedDialogHarnesses": [
     "registry.claude-acp",
