@@ -58,6 +58,10 @@ watches the disk, keeps history); the app renders and edits.
     for every file and, once made, wins over that default. In both, the view follows the caret
     after typing, deleting, pasting and Vim motions, so what is typed is on screen. The
     Windows and Linux app has no soft wrap.
+9d. Start and end of the file. `Cmd+Up` and `Cmd+Down`, their `Shift` forms and Vim's `gg` and
+    `G` mean the whole file, not the part loaded: the page that holds that end is read, and only
+    that page. A selection is held by one page (`limits.editorViewportLines` lines), so a
+    `Shift` move across more than that selects from the page's edge.
 10. VS Code keybindings by default.
 11. Vim mode (optional, off by default): normal/insert/visual, common motions
     and operators; ex commands limited to `:w`, `:q`, `:e`, `:%s`.

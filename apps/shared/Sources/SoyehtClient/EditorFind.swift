@@ -35,6 +35,11 @@ extension EngineClient {
       fileId, revision: view.file.revision, query: query, from: from, direction: direction,
       page: loaded)
     guard let current = result.current else { return result }
+    // Named before the page is read, so the view gets both together: a page without its target
+    // is scrolled where the last one was, and the view asks for the page of that place instead.
+    editorNavigationTarget = EditorNavigationTarget(
+      id: UUID().uuidString, fileId: fileId, position: current.range.start,
+      selectionEnd: current.range.end)
     let line = current.range.start.line
     let landing = EditorViewportPaging.landingStart(
       line: line, loadedFrom: loaded.fromLine, loadedTo: loaded.toLine,
@@ -53,9 +58,6 @@ extension EngineClient {
         fileId, revision: result.revision, query: query, from: current.range.start,
         direction: .next, page: page)
     }
-    editorNavigationTarget = EditorNavigationTarget(
-      id: UUID().uuidString, fileId: fileId, position: current.range.start,
-      selectionEnd: current.range.end)
     return result
   }
 

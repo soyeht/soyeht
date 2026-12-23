@@ -528,6 +528,12 @@ struct EditorNativeViewport: NSViewRepresentable {
       selectionChanged()
     }
 
+    /// Past the text held, the start and the end of the file are read first.
+    func reach(_ boundary: EditorDocumentBoundary, extending: Bool) -> Bool {
+      parent.client.reachEditorBoundary(
+        boundary, held: shownViewport, extending: extending ? selectedTextRange() : nil)
+    }
+
     func addCursor(at offset: Int) {
       var selections = textView.selectedRanges.map(\.rangeValue)
       let added = NSRange(location: offset, length: 0)
@@ -554,7 +560,9 @@ struct EditorNativeViewport: NSViewRepresentable {
         key, text: textView.string, viewportStartLine: viewportStart,
         selections: ranges, language: language)
       if let plan = result.plan { apply(plan) }
-      if let selections = result.selections {
+      if let selections = result.selections,
+        result.boundary.map({ reach($0, extending: false) }) != true
+      {
         EditorTextLayout.select(selections, in: textView)
         selectionChanged()
       }
@@ -689,7 +697,7 @@ struct EditorNativeViewport: NSViewRepresentable {
       else { return }
       appliedNavigationId = target.id
       textView.setSelectedRange(range)
-      textView.scrollRangeToVisible(range)
+      textView.scrollRangeToVisible(target.revealed(in: range))
       selectionChanged()
     }
 

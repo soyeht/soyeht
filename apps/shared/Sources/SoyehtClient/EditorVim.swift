@@ -27,15 +27,18 @@ public struct EditorVimResult {
   public let plan: EditorInputPlan?
   public let selections: [NSRange]?
   public let effect: EditorVimEffect?
+  /// Set by `gg` and `G`: `selections` stops at the text held, which may stop short of this.
+  public let boundary: EditorDocumentBoundary?
 
   init(
     handled: Bool = true, plan: EditorInputPlan? = nil, selections: [NSRange]? = nil,
-    effect: EditorVimEffect? = nil
+    effect: EditorVimEffect? = nil, boundary: EditorDocumentBoundary? = nil
   ) {
     self.handled = handled
     self.plan = plan
     self.selections = selections
     self.effect = effect
+    self.boundary = boundary
   }
 }
 
@@ -101,7 +104,7 @@ public struct EditorVimMachine {
     }
     if waitingForSecondG {
       waitingForSecondG = false
-      return key == "g" ? move(to: 0) : EditorVimResult()
+      return key == "g" ? move(to: 0, boundary: .start) : EditorVimResult()
     }
     if let operation = Operator(rawValue: key) {
       pendingOperator = operation
@@ -109,7 +112,7 @@ public struct EditorVimMachine {
     }
     switch key {
     case "h", "j", "k", "l", "w", "b", "0", "$", "G":
-      return move(to: motion(key, from: cursor, in: text))
+      return move(to: motion(key, from: cursor, in: text), boundary: key == "G" ? .end : nil)
     case "g":
       waitingForSecondG = true
       return EditorVimResult()
@@ -307,8 +310,9 @@ public struct EditorVimMachine {
     }
   }
 
-  private func move(to offset: Int) -> EditorVimResult {
-    EditorVimResult(selections: [NSRange(location: max(0, offset), length: 0)])
+  private func move(to offset: Int, boundary: EditorDocumentBoundary? = nil) -> EditorVimResult {
+    EditorVimResult(
+      selections: [NSRange(location: max(0, offset), length: 0)], boundary: boundary)
   }
 
   private func replace(

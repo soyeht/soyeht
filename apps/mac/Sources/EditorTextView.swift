@@ -105,6 +105,29 @@ import SoyehtClient
     super.selectAll(sender)
   }
 
+  /// Cmd+Up, Cmd+Down and their Shift forms: AppKit stops at the ends of the text held.
+  override func moveToBeginningOfDocument(_ sender: Any?) {
+    if inputDelegate?.reach(.start, extending: false) != true {
+      super.moveToBeginningOfDocument(sender)
+    }
+  }
+
+  override func moveToEndOfDocument(_ sender: Any?) {
+    if inputDelegate?.reach(.end, extending: false) != true { super.moveToEndOfDocument(sender) }
+  }
+
+  override func moveToBeginningOfDocumentAndModifySelection(_ sender: Any?) {
+    if inputDelegate?.reach(.start, extending: true) != true {
+      super.moveToBeginningOfDocumentAndModifySelection(sender)
+    }
+  }
+
+  override func moveToEndOfDocumentAndModifySelection(_ sender: Any?) {
+    if inputDelegate?.reach(.end, extending: true) != true {
+      super.moveToEndOfDocumentAndModifySelection(sender)
+    }
+  }
+
   @objc func undo(_ sender: Any?) {
     inputDelegate?.replayHistory(.undo)
   }
