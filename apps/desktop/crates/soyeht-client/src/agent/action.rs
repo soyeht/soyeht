@@ -60,7 +60,7 @@ fn subject_in(tool: &ToolCall, root: Option<&Path>) -> String {
 
 /// The ticker's entry for a call. A call of a kind with words is told with them: a check mark and
 /// "Edited calc.py" when it is done, "Editing calc.py" while it runs, a cross and "Editing
-/// calc.py failed", "Waiting: Editing calc.py"; any other is told with its status and the subject
+/// calc.py failed", "Waiting: Editing calc.py", "Cancelled: Editing calc.py"; any other is told with its status and the subject
 /// ("Done: cargo test").
 pub fn describe(tool: &ToolCall) -> String {
     let subject = subject(tool);
@@ -70,6 +70,7 @@ pub fn describe(tool: &ToolCall) -> String {
             ToolStatus::Failed => format!("\u{2715} {now} {subject} failed"),
             ToolStatus::Pending => format!("Waiting: {now} {subject}"),
             ToolStatus::InProgress => format!("{now} {subject}"),
+            ToolStatus::Cancelled => format!("Cancelled: {now} {subject}"),
             // A status a later engine adds: nothing is claimed about the call.
             ToolStatus::Unknown => subject,
         },
@@ -78,6 +79,7 @@ pub fn describe(tool: &ToolCall) -> String {
             ToolStatus::InProgress => format!("Running {subject}"),
             ToolStatus::Completed => format!("Done: {subject}"),
             ToolStatus::Failed => format!("Failed: {subject}"),
+            ToolStatus::Cancelled => format!("Cancelled: {subject}"),
             ToolStatus::Unknown => subject,
         },
     }

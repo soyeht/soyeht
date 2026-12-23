@@ -2,7 +2,7 @@ use super::{
     Changes, native_error,
     state::{InternalContinuation, Phase, ReplayedUserMessage, State},
     subagents::{self, Scope},
-    transcript,
+    tool_outcome, transcript,
 };
 use crate::{
     errors::{self, Result},
@@ -14,7 +14,8 @@ use soyeht_acp::{
     subagents::Lifecycle,
 };
 use soyeht_protocol::{
-    ConfigValue, TokenUsage, ToolCall, TranscriptKind, TranscriptMessage, TranscriptRole, event,
+    ConfigValue, TokenUsage, ToolCall, ToolStatus, TranscriptKind, TranscriptMessage,
+    TranscriptRole, event,
 };
 
 fn append_replayed_user(
@@ -247,6 +248,8 @@ fn update_tool(
         return Ok(());
     }
     let tracked = tracked_tool(store, &changes.earlier, pane, state, subagent, id)?;
+    let before = tracked.as_ref().and_then(|item| item.tool.as_ref());
+    let before = before.map_or(ToolStatus::Pending, |tool| tool.status.clone());
     // A wait already shown keeps updating its row.
     if tracked.is_none() && subagents::folds_wait(state, subagent, id, fields) {
         return Ok(());
@@ -279,13 +282,15 @@ fn update_tool(
             tool[name] = value.clone();
         }
     }
-    item.complete = matches!(tool["status"].as_str(), Some("completed" | "failed"));
-    item.tool = Some(decode_tool(tool)?);
+    let mut tool = decode_tool(tool)?;
+    let key = transcript::open_key("tool", subagent, Some(id));
+    tool_outcome::reported(state, &key, before, &mut tool);
+    item.complete = tool.status.is_finished();
+    item.tool = Some(tool);
     transcript::fit_tool(&mut item)?;
-    state.open_messages.insert(
-        transcript::open_key("tool", subagent, Some(id)),
-        transcript::sequence(&item.seq)?,
-    );
+    state
+        .open_messages
+        .insert(key, transcript::sequence(&item.seq)?);
     transcript::put(
         changes,
         pane,

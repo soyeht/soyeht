@@ -3378,7 +3378,8 @@
         "pending",
         "in_progress",
         "completed",
-        "failed"
+        "failed",
+        "cancelled"
       ]
     },
     "PlanStatus": {

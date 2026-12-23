@@ -436,6 +436,38 @@ fn review_finding(item: (String, String, String, String)) -> Value {
     json!({"path":path,"name":name,"kind":kind,"label":label})
 }
 
+/// `long-command:<on cancel>`: a command that has ended and one that runs until the turn is
+/// cancelled. On the cancel the second is reported completed, as a real adapter reports the command
+/// it interrupted (`reports-done`), is not reported again (`silent`), or the cancel is dropped and
+/// the turn runs to its end (`ran-to-end`).
+fn long_command_turn(
+    runtime: &Runtime,
+    session: &str,
+    on_cancel: &str,
+    cancelled: &AtomicBool,
+) -> String {
+    for (id, status) in [("ended", "completed"), ("running", "in_progress")] {
+        runtime.update(
+            session,
+            json!({"sessionUpdate":"tool_call","toolCallId":id,"kind":"execute",
+                "title":format!("{id} command"),"status":status}),
+        );
+    }
+    while !cancelled.load(Ordering::SeqCst) {
+        thread::sleep(Duration::from_millis(10));
+    }
+    if on_cancel != "silent" {
+        runtime.update(
+            session,
+            json!({"sessionUpdate":"tool_call_update","toolCallId":"running","status":"completed"}),
+        );
+    }
+    if on_cancel == "ran-to-end" {
+        cancelled.store(false, Ordering::SeqCst);
+    }
+    String::new()
+}
+
 fn execute_turn(
     runtime: &Arc<Runtime>,
     session: &str,
@@ -517,6 +549,9 @@ fn execute_turn(
     {
         emit(runtime, session, &output);
         return output;
+    }
+    if let Some(on_cancel) = text.strip_prefix("long-command:") {
+        return long_command_turn(runtime, session, on_cancel, cancelled);
     }
     if let Some(mode) = text.strip_prefix("switch-mode:") {
         runtime.switch_mode(session, mode);

@@ -380,13 +380,27 @@ pub fn append_text_role(
     }
 }
 
+/// Closes every open item. A tool call closed while a cancel is pending was cancelled with its
+/// turn.
 pub fn complete(
     store: &impl StorePort,
     pane: &str,
     state: &mut State,
     changes: &mut Changes,
 ) -> Result<()> {
-    complete_where(store, pane, state, changes, |_| true)
+    let cancelled = state.cancel_at_ms.is_some();
+    complete_turn(store, pane, state, changes, cancelled)
+}
+
+/// Closes every open item of a turn; `cancelled` says the turn was cancelled.
+pub fn complete_turn(
+    store: &impl StorePort,
+    pane: &str,
+    state: &mut State,
+    changes: &mut Changes,
+    cancelled: bool,
+) -> Result<()> {
+    complete_where(store, pane, state, changes, cancelled, |_| true)
 }
 
 /// Ends the streamed text of one speaker, the parent or a subagent, so text it
@@ -399,7 +413,7 @@ pub fn end_text(
     changes: &mut Changes,
 ) -> Result<()> {
     let bases = ["message", "thought"].map(|kind| open_key(kind, subagent, None));
-    complete_where(store, pane, state, changes, |key| {
+    complete_where(store, pane, state, changes, false, |key| {
         bases.iter().any(|base| {
             key.strip_prefix(base.as_str())
                 .is_some_and(|rest| rest.is_empty() || rest.starts_with(':'))
@@ -412,6 +426,7 @@ fn complete_where(
     pane: &str,
     state: &mut State,
     changes: &mut Changes,
+    cancelled: bool,
     selected: impl Fn(&str) -> bool,
 ) -> Result<()> {
     let (done, open): (BTreeMap<_, _>, _) = std::mem::take(&mut state.open_messages)
@@ -429,7 +444,12 @@ fn complete_where(
                     super::peer::restore_replayed(&mut item);
                     "agent_message_chunk"
                 }
-                "tool" => "tool_call_update",
+                "tool" => {
+                    if let Some(tool) = item.tool.as_mut() {
+                        super::tool_outcome::close(state, &key, cancelled, tool);
+                    }
+                    "tool_call_update"
+                }
                 _ => continue,
             };
             put(changes, pane, item, kind)?;
@@ -447,7 +467,7 @@ pub fn close(
     changes: &mut Changes,
 ) -> Result<()> {
     if state.phase == super::state::Phase::Loading {
-        state.open_messages.clear();
+        state.forget_open_messages();
         super::subagents::forget_all(state);
         return Ok(());
     }

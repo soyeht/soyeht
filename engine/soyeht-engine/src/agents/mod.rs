@@ -54,6 +54,7 @@ pub mod state;
 pub mod subagents;
 pub mod switching;
 pub mod terminals;
+mod tool_outcome;
 pub mod transcript;
 pub mod updates;
 pub(crate) mod user_cli;

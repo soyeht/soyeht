@@ -83,7 +83,7 @@ pub(crate) fn open(
         state.replay_user = None;
         state.persona_replay = None;
         state.replay_continuation_turn = false;
-        state.open_messages.clear();
+        state.forget_open_messages();
         // A switched session starts at the switch, so its marker leads the
         // replay. The replayed continuation prompt itself is suppressed.
         if state.internal_continuation.is_some() {
@@ -608,7 +608,7 @@ pub(super) fn record_lost(
     reason: String,
 ) -> Result<()> {
     changes.clear_replay = true;
-    state.open_messages.clear();
+    state.forget_open_messages();
     // The discarded replay may have reported subagents; none of them exist.
     super::subagents::forget_all(state);
     state.replay_role = None;
@@ -686,7 +686,11 @@ pub(crate) fn prompt_response(
         }
     };
     super::questions::decide_open_as_system(store, &saved.pane.pane_id, state, changes, timestamp)?;
-    transcript::complete(store, &saved.pane.pane_id, state, changes)?;
+    // An agent that dropped the cancel ran its turn to the end; one that answered it with an
+    // error was cancelled all the same.
+    let cancelled =
+        reason == TurnStopReason::Cancelled || cancel_requested && reason == TurnStopReason::Error;
+    transcript::complete_turn(store, &saved.pane.pane_id, state, changes, cancelled)?;
     let for_ceiling = std::mem::take(&mut state.cancelled_for_ceiling);
     if cancel_requested && reason == TurnStopReason::Cancelled {
         let notice = if for_ceiling {

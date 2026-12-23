@@ -28,6 +28,8 @@ pub enum ToolState {
     Running,
     Done,
     Failed,
+    /// It was running when its turn was cancelled.
+    Cancelled,
 }
 
 #[derive(uniffi::Record)]
@@ -90,6 +92,7 @@ fn tool_state(status: &ToolStatus, complete: bool) -> ToolState {
         ToolStatus::InProgress => ToolState::Running,
         ToolStatus::Completed => ToolState::Done,
         ToolStatus::Failed => ToolState::Failed,
+        ToolStatus::Cancelled => ToolState::Cancelled,
         ToolStatus::Unknown if complete => ToolState::Done,
         ToolStatus::Unknown => ToolState::Running,
     }
@@ -177,6 +180,7 @@ mod tests {
             (ToolStatus::InProgress, ToolState::Running),
             (ToolStatus::Completed, ToolState::Done),
             (ToolStatus::Failed, ToolState::Failed),
+            (ToolStatus::Cancelled, ToolState::Cancelled),
         ] {
             assert_eq!(tool_state(&status, false), state);
             assert_eq!(tool_state(&status, true), state);

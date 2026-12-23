@@ -148,15 +148,15 @@ extension TranscriptMessage {
 }
 
 extension ToolStatus {
-  /// Whether a tool call is over, whichever way: a failed call is a finished one.
-  var isFinished: Bool { self == .completed || self == .failed }
+  /// Whether a tool call is over, whichever way: a failed or cancelled call is a finished one.
+  var isFinished: Bool { self == .completed || self == .failed || self == .cancelled }
 
-  /// How far a tool call has got: waiting, running, or finished (completed or failed).
+  /// How far a tool call has got: waiting, running, or finished.
   fileprivate var progress: Int {
     switch self {
     case .pending: 0
     case .in_progress, .unknown: 1
-    case .completed, .failed: 2
+    case .completed, .failed, .cancelled: 2
     }
   }
 }
