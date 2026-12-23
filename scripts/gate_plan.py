@@ -125,6 +125,7 @@ CROSS_READS = (
 # the engine and fails on a place that is not here.
 MACOS_ENGINE = (
     "engine/soyeht-platform/",
+    "engine/soyeht-powerd/",
     "engine/soyeht-process/",
     "engine/soyeht-ptyd/",
     "engine/soyeht-service/",
