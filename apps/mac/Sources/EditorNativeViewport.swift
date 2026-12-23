@@ -84,6 +84,8 @@ struct EditorNativeViewport: NSViewRepresentable {
     /// wait so they are never computed against text the engine replaced.
     private var replayingHistory = false
     private var replayRendersAfterRevision: String?
+    /// While the engine refuses what was typed the text is only read, selected and copied.
+    private var takesNoEdit: Bool { replayingHistory || !textView.isEditable }
     private var documentHeight: CGFloat = 0
     /// Rows of the loaded page; one per line unless soft wrap is on.
     private var wrapLayout = EditorWrapLayout(text: "", columns: nil)
@@ -141,6 +143,7 @@ struct EditorNativeViewport: NSViewRepresentable {
       textView.inputDelegate = self
       textView.onToggleSoftWrap = parent.onToggleSoftWrap
       textView.vimEnabled = parent.vimEnabled
+      if textView.isEditable != view.takesEdits { textView.isEditable = view.takesEdits }
       if wasVimEnabled, !parent.vimEnabled { vim.reset() }
       wasVimEnabled = parent.vimEnabled
       publishVimState()
@@ -148,7 +151,7 @@ struct EditorNativeViewport: NSViewRepresentable {
       updating = true
       defer { updating = false }
       let content =
-        "\(page.file.fileId):\(page.file.revision):\(diagnosticIdentity(view.diagnostics)):\(SoyehtThemeStore.shared.activeTheme.rawValue)"
+        "\(page.file.fileId):\(page.file.revision):\(view.textDiscards):\(diagnosticIdentity(view.diagnostics)):\(SoyehtThemeStore.shared.activeTheme.rawValue)"
       let viewport = placeWindow(page, content: content, diagnostics: view.diagnostics)
       viewportStart = viewport.fromLine
       if requestedViewportStart == page.fromLine { requestedViewportStart = nil }
@@ -445,14 +448,14 @@ struct EditorNativeViewport: NSViewRepresentable {
         do {
           try await parent.client.loadEditorViewport(fileId: fileId, fromLine: start)
         } catch {
-          parent.client.problem = error.localizedDescription
+          parent.client.reportEditorFailure(error, fileId: fileId)
         }
         requestedViewportStart = nil
       }
     }
 
     func insert(_ inserted: String, ranges: [NSRange]) -> Bool {
-      if replayingHistory { return true }
+      if takesNoEdit { return true }
       guard
         let plan = EditorEditing.insertionPlan(
           text: textView.string, viewportStartLine: viewportStart, ranges: ranges,
@@ -463,7 +466,7 @@ struct EditorNativeViewport: NSViewRepresentable {
     }
 
     func delete(_ ranges: [NSRange], backward: Bool) -> Bool {
-      if replayingHistory { return true }
+      if takesNoEdit { return true }
       guard
         let plan = EditorEditing.deletionPlan(
           text: textView.string, viewportStartLine: viewportStart, ranges: ranges,
@@ -474,7 +477,7 @@ struct EditorNativeViewport: NSViewRepresentable {
     }
 
     func replaceVerbatim(_ ranges: [NSRange], with strings: [String]) -> Bool {
-      guard !replayingHistory,
+      guard !takesNoEdit,
         let plan = EditorEditing.verbatimPlan(
           text: textView.string, viewportStartLine: viewportStart, ranges: ranges,
           strings: strings)
@@ -505,8 +508,15 @@ struct EditorNativeViewport: NSViewRepresentable {
       }
     }
 
+    func discardRefusedEdits() {
+      let fileId = parent.view.file.fileId
+      Task { @MainActor in
+        await report { try await self.parent.client.discardRefusedEditorEdits(fileId) }
+      }
+    }
+
     func toggleComment(_ ranges: [NSRange]) {
-      if replayingHistory { return }
+      if takesNoEdit { return }
       guard
         let plan = EditorEditing.toggleCommentPlan(
           text: textView.string, viewportStartLine: viewportStart, ranges: ranges,
@@ -673,7 +683,8 @@ struct EditorNativeViewport: NSViewRepresentable {
 
     private func validSelections(_ values: [NSValue], length: Int) -> [NSValue] {
       let valid = values.filter { NSMaxRange($0.rangeValue) <= length }
-      return valid.isEmpty ? [NSValue(range: NSRange(location: 0, length: 0))] : valid
+      // The text became shorter than where the caret was: its end is the nearest place.
+      return valid.isEmpty ? [NSValue(range: NSRange(location: length, length: 0))] : valid
     }
 
     private func selections(
@@ -684,7 +695,12 @@ struct EditorNativeViewport: NSViewRepresentable {
       }
       guard let position = parent.selectedPosition,
         let offset = EditorViewportPaging.localOffset(position, in: viewport)
-      else { return [NSValue(range: NSRange(location: 0, length: 0))] }
+      else {
+        // The line of the caret is gone from the file: its end is the nearest place.
+        let gone = parent.selectedPosition.map { $0.line >= viewport.file.lineCount } ?? false
+        let location = gone ? textView.string.utf16.count : 0
+        return [NSValue(range: NSRange(location: location, length: 0))]
+      }
       return [NSValue(range: NSRange(location: offset, length: 0))]
     }
 
@@ -758,43 +774,14 @@ struct EditorNativeViewport: NSViewRepresentable {
     }
 
     private func report(_ operation: () async throws -> Void) async {
-      do { try await operation() } catch { parent.client.problem = error.localizedDescription }
+      do { try await operation() } catch {
+        parent.client.reportEditorFailure(error, fileId: parent.view.file.fileId)
+      }
     }
 
     private func position(at offset: Int) -> TextPosition? {
       EditorEditing.textPosition(
         text: textView.string, viewportStartLine: viewportStart, utf16Offset: offset)
     }
-  }
-}
-
-@MainActor final class EditorViewportHostView: NSView {
-  let scrollView: NSScrollView
-  let gutter: EditorLineGutter
-
-  init(scrollView: NSScrollView, gutter: EditorLineGutter) {
-    self.scrollView = scrollView
-    self.gutter = gutter
-    super.init(frame: .zero)
-    wantsLayer = true
-    layer?.masksToBounds = true
-    scrollView.translatesAutoresizingMaskIntoConstraints = false
-    gutter.translatesAutoresizingMaskIntoConstraints = false
-    addSubview(gutter)
-    addSubview(scrollView)
-    NSLayoutConstraint.activate([
-      gutter.leadingAnchor.constraint(equalTo: leadingAnchor),
-      gutter.topAnchor.constraint(equalTo: topAnchor),
-      gutter.bottomAnchor.constraint(equalTo: bottomAnchor),
-      gutter.widthConstraint,
-      scrollView.leadingAnchor.constraint(equalTo: gutter.trailingAnchor),
-      scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
-      scrollView.topAnchor.constraint(equalTo: topAnchor),
-      scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
-    ])
-  }
-
-  required init?(coder: NSCoder) {
-    nil
   }
 }

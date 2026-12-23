@@ -1,0 +1,295 @@
+import Foundation
+import SoyehtProtocol
+
+/// What the header of an editor pane says of its file. "Saved" is said only of text the engine
+/// has and wrote to the disk.
+public enum EditorHeaderStatus: String, Sendable {
+  case loading, conflict, unsaved, saved
+  case notSaved = "not saved"
+}
+
+extension EditorFileView {
+  public var headerStatus: EditorHeaderStatus {
+    if file.conflicted { return .conflict }
+    if saveStatus.failure != nil || refusal != nil { return .notSaved }
+    return file.dirty ? .unsaved : .saved
+  }
+
+  /// Whether a keystroke is taken. While the engine refuses what was typed, another one would
+  /// have nowhere to go: the text stays, to be selected and copied, until the person discards it.
+  public var takesEdits: Bool { refusal == nil }
+}
+
+// How what is typed reaches the engine (contract 09, item 14a). `EditorWriteQueue` is what waits.
+extension EngineClient {
+  /// What an editor pane says while the engine cannot be reached; nil while it can.
+  public var editorConnectionNotice: String? { connected ? nil : ClientPolicy.editorNotConnected }
+
+  /// Takes the edits of a keystroke the text view has made. They are sent one after the other;
+  /// without a connection they wait, and the replica's page shows them, so a view that is made
+  /// again meanwhile has them too.
+  public func enqueueEditorEdits(fileId: String, edits: [TextEdit]) {
+    guard !edits.isEmpty, let view = editorFiles[fileId] else { return }
+    invalidateEditorRefresh(fileId)
+    let (base, disk) = (view.textRevision ?? view.file.revision, view.file.diskRevision)
+    editorWriteQueues[fileId, default: EditorWriteQueue(base: base, seenDiskRevision: disk)]
+      .append(edits, base: base, seenDiskRevision: disk)
+    if !view.file.dirty { updateEditor(fileId) { $0.file.dirty = true } }
+    // Typing over a conflict on screen is the person's choice of their draft.
+    if editorWriteQueues[fileId]?.halt == .conflict { editorWriteQueues[fileId]?.halt = nil }
+    if !connected, editorWriteQueues[fileId]?.halt == nil {
+      editorWriteQueues[fileId]?.halt = .disconnected
+    }
+    if editorWriteQueues[fileId]?.halt == nil {
+      startEditorWriteTask(fileId)
+    } else {
+      showInPage(edits, of: fileId)
+    }
+  }
+
+  func hasUnacknowledgedEdits(_ fileId: String) -> Bool {
+    editorWriteQueues[fileId]?.hasUnacknowledged == true
+  }
+
+  /// Waits until nothing is being sent, which ends with the connection and with a request that
+  /// gets no answer. Edits may be left: `settleEditorWritesFully` says so.
+  func settleEditorWrites(_ fileId: String) async {
+    while let task = editorWriteTasks[fileId] { await task.value }
+  }
+
+  /// Waits until the engine has every edit, for a request that is about the text on screen.
+  func settleEditorWritesFully(_ fileId: String) async throws {
+    await settleEditorWrites(fileId)
+    guard hasUnacknowledgedEdits(fileId) else { return }
+    if editorWriteQueues[fileId]?.halt == .disconnected { throw ClientFailure.disconnected }
+    throw ClientFailure.editorCommand(ClientPolicy.editorEditsHeld)
+  }
+
+  private func startEditorWriteTask(_ fileId: String) {
+    guard editorWriteTasks[fileId] == nil else { return }
+    editorWriteTasks[fileId] = Task { [weak self] in
+      guard let self else { return }
+      await self.drainEditorEdits(fileId)
+      self.editorWriteTasks[fileId] = nil
+      if self.editorWriteQueues[fileId]?.halt == nil, self.hasUnacknowledgedEdits(fileId),
+        self.editorFiles[fileId] != nil
+      {
+        self.startEditorWriteTask(fileId)
+      }
+    }
+  }
+
+  private func drainEditorEdits(_ fileId: String) async {
+    while editorWriteQueues[fileId]?.halt == nil, let batch = editorWriteQueues[fileId]?.next,
+      let base = editorWriteQueues[fileId]?.base, let file = editorFiles[fileId]?.file
+    {
+      if editorWriteQueues[fileId]?.meetsUnseenConflict(file) == true, !isWriting(file) {
+        halt(fileId, .conflict)
+        return
+      }
+      let connection = connectionRevision
+      do {
+        editorWriteQueues[fileId]?.sending()
+        let result = try await sendEditorWrite(
+          fileId: fileId, baseRevision: base, edits: batch.edits, key: batch.key)
+        // The queue the answer belongs to is gone when the person discarded it meanwhile.
+        guard editorWriteQueues[fileId]?.next?.key == batch.key else { return }
+        editorWriteQueues[fileId]?.acknowledge(revision: result.file.revision)
+        upsertEditor(result.file) {
+          $0.changedLines = result.changedLines
+          $0.textRevision = nil
+        }
+      } catch {
+        guard editorWriteQueues[fileId]?.next?.key == batch.key else { return }
+        // Only an answer of the engine refuses an edit; anything else leaves it to be sent again.
+        if case ClientFailure.remote = error { return refuse(fileId, error) }
+        guard connected else { return halt(fileId, .disconnected) }
+        // A connection that came back since the request was made takes it at once.
+        guard connectionRevision == connection else { continue }
+        guard case ClientFailure.requestLineFull = error else {
+          // No answer in time: whoever waits for the edits is not held for another one. A failure
+          // of any other kind is told, and the next connection tries again.
+          halt(fileId, .disconnected)
+          if (error as? ClientFailure)?.canRetry == true { return retryEditorWrites(fileId) }
+          problem = error.localizedDescription
+          return
+        }
+        do { try await Task.sleep(for: Self.editorRetryWait) } catch { return }
+      }
+    }
+    scheduleEditorReload(fileId)
+  }
+
+  private static let editorRetryWait = Duration.milliseconds(ClientPolicy.editorSaveRetryMs)
+
+  private func retryEditorWrites(_ fileId: String) {
+    Task { [weak self] in
+      do { try await Task.sleep(for: Self.editorRetryWait) } catch { return }
+      if self?.connected == true { self?.releaseEditorWrites(fileId) }
+    }
+  }
+
+  /// A document of the writing pane, which shows neither a conflict nor a refusal: there the
+  /// draft goes on over a conflict, as the next keystroke always made it.
+  private func isWriting(_ file: FileDocument) -> Bool { pane(file.paneId)?.mode == .writing }
+
+  private func sendEditorWrite(
+    fileId: String, baseRevision: String, edits: [TextEdit], key: String
+  ) async throws -> FileWriteResult {
+    guard let actor = connectionActor else { throw ClientFailure.disconnected }
+    return try await request(
+      .fileWrite,
+      .encoded(
+        FileWriteParams(
+          fileId: fileId, baseRevision: baseRevision, edits: edits,
+          author: FileAuthor(actor: actor, name: "you"), idempotencyKey: key))
+    ).decoded(FileWriteResult.self)
+  }
+
+  private func halt(_ fileId: String, _ halt: EditorWriteQueue.Halt) {
+    editorWriteQueues[fileId]?.halt = halt
+    guard let queue = editorWriteQueues[fileId] else { return }
+    for batch in queue.batches[queue.shown...] { showInPage(batch.edits, of: fileId) }
+    editorWriteQueues[fileId]?.shown = queue.batches.count
+  }
+
+  /// Makes the edits in the page the replica holds. Only while nothing is sent: with the engine
+  /// there, a page it reads replaces the old one shortly after the typing stops.
+  private func showInPage(_ edits: [TextEdit], of fileId: String) {
+    updateEditor(fileId) {
+      guard let page = $0.viewport?.applying(edits) else { return }
+      $0.viewport = page
+      $0.file.lineCount = page.file.lineCount
+    }
+    if let count = editorWriteQueues[fileId]?.batches.count {
+      editorWriteQueues[fileId]?.shown = count
+    }
+  }
+
+  /// The engine will not take the edits. In an editor pane they stay, and so does the text, until
+  /// the person discards them. A writing pane has nowhere to say it: it tells the person and
+  /// reads the engine's text.
+  private func refuse(_ fileId: String, _ error: any Error) {
+    guard let file = editorFiles[fileId]?.file, !isWriting(file) else {
+      editorWriteQueues[fileId] = nil
+      problem = error.localizedDescription
+      scheduleEditorReload(fileId)
+      return
+    }
+    halt(fileId, .refused)
+    var reason = error.localizedDescription
+    if case ClientFailure.remote(ErrorKind.stale_version.rawValue, _, _) = error {
+      reason = ClientPolicy.editorEditsStale
+    }
+    updateEditor(fileId) { $0.refusal = "\(reason) \(ClientPolicy.editorEditsPaused)" }
+  }
+
+  /// The person gives up what the engine refused and takes the file as it is: the only thing that
+  /// discards typed text. The page is read first, so a read that fails discards nothing.
+  public func discardRefusedEditorEdits(_ fileId: String) async throws {
+    guard editorWriteQueues[fileId]?.halt == .refused,
+      let page = try await readHeldEditorPage(fileId)
+    else { return }
+    editorWriteQueues[fileId] = nil
+    updateEditor(fileId) {
+      $0.refusal = nil
+      $0.textDiscards += 1
+    }
+    acceptEditorRead(page)
+  }
+
+  /// The person saw both versions and keeps their draft: what was typed and never sent is part of
+  /// it. Nil when nothing waited for that choice.
+  func releaseEditsHeldByConflict(_ fileId: String) async throws -> FileWriteResult? {
+    guard editorWriteQueues[fileId]?.halt == .conflict, let file = editorFiles[fileId]?.file
+    else { return nil }
+    editorWriteQueues[fileId]?.chooseDraft(over: file)
+    releaseEditorWrites(fileId)
+    try await settleEditorWritesFully(fileId)
+    guard let page = try await readHeldEditorPage(fileId) else { return nil }
+    acceptEditorRead(page)
+    // An edit the engine had taken before the connection ended is answered from its receipt,
+    // which chooses nothing: the caller chooses then.
+    return page.file.conflicted ? nil : FileWriteResult(file: page.file, changedLines: [])
+  }
+
+  /// The draft beside the disk's version, with what was typed and is still held here.
+  public func previewEditorDraft(_ fileId: String) async throws -> FileReadResult {
+    let draft = try await previewEditorFile(fileId: fileId, source: .draft)
+    return (editorWriteQueues[fileId]?.unacknowledgedEdits ?? [])
+      .reduce(draft) { $0.applying($1) }
+  }
+
+  /// The page a read leaves in the replica: the engine's text with the edits it does not have
+  /// yet. Nil when those edits were typed on another text, whose page then stays.
+  func pageKeepingEdits(_ read: FileReadResult) -> FileReadResult? {
+    let fileId = read.file.fileId
+    guard editorWriteQueues[fileId] != nil else { return read }
+    editorWriteQueues[fileId]?.drop(upTo: read.file.revision)
+    guard let queue = editorWriteQueues[fileId], !queue.batches.isEmpty else {
+      editorWriteQueues[fileId] = nil
+      return read
+    }
+    guard queue.continues(from: read.file.revision) else { return nil }
+    editorWriteQueues[fileId]?.shown = queue.batches.count
+    return queue.batches.reduce(read) { $0.applying($1.edits) }
+  }
+
+  /// The connection ended: what was typed waits for the next one.
+  func holdEditorWrites() {
+    for (fileId, queue) in editorWriteQueues {
+      halt(fileId, queue.halt ?? .disconnected)
+    }
+  }
+
+  /// The connection is up, after its snapshot: sends what waited for it, and reads again the
+  /// pages that are not of the revision the engine has.
+  func resumeEditorWrites() {
+    for (fileId, view) in editorFiles {
+      releaseEditorWrites(fileId)
+      if !hasUnacknowledgedEdits(fileId), let page = view.viewport,
+        page.file.revision != view.file.revision
+      {
+        scheduleEditorReload(fileId)
+      }
+    }
+  }
+
+  /// Sends what waited for a connection or for a choice that is made; a conflict that is still
+  /// there holds it again.
+  func releaseEditorWrites(_ fileId: String) {
+    guard let halt = editorWriteQueues[fileId]?.halt, halt != .refused else { return }
+    editorWriteQueues[fileId]?.halt = nil
+    startEditorWriteTask(fileId)
+  }
+
+  /// A file whose pane is gone takes no edits: the person is told of those it never got, unless
+  /// they were asked before the close.
+  func dropEditorWrites(_ fileId: String, path: String?) {
+    let lost = hasUnacknowledgedEdits(fileId) && editorWriteQueues[fileId]?.closeConfirmed != true
+    editorWriteQueues[fileId] = nil
+    if lost { problem = "\(ClientPolicy.editorEditsLostWithPane) \(path ?? fileId)" }
+  }
+
+  /// Sends what was typed before its pane closes. Without the engine the pane stays, because the
+  /// edits are only here; what the engine refuses, or a conflict holds, goes only with a pane the
+  /// person was asked about (`closeConfirmation`).
+  func settleEditorWritesBeforeClosing(_ fileId: String) async throws {
+    if editorWriteQueues[fileId]?.needsWordToClose == true {
+      editorWriteQueues[fileId]?.closeConfirmed = true
+      return
+    }
+    try await settleEditorWritesFully(fileId)
+  }
+
+  /// Whether closing the file's pane loses what was typed, so the person is asked.
+  func closingLosesEdits(_ fileId: String) -> Bool {
+    editorWriteQueues[fileId]?.needsWordToClose == true
+  }
+
+  /// Says a failure of something the person did in the editor. A lost connection is not said
+  /// here: the pane shows it for as long as it lasts.
+  public func reportEditorFailure(_ error: any Error, fileId: String) {
+    settleUnrequested(error, kind: "editor", key: fileId)
+  }
+}

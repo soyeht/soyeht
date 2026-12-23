@@ -69,8 +69,13 @@ extension EngineClient {
   /// The question to ask before closing the pane, or `nil` when it closes at once.
   public func closeConfirmation(forPane paneId: String) -> CloseConfirmation? {
     guard let pane = panes.first(where: { $0.paneId == paneId }) else { return nil }
-    return PaneClosePolicy.confirmation(
-      for: pane, file: editorFiles.values.first { $0.file.paneId == paneId }?.file)
+    let file = editorFiles.values.first { $0.file.paneId == paneId }?.file
+    if let file, closingLosesEdits(file.fileId) {
+      return CloseConfirmation(
+        title: "Close \(WorkspaceFolderPolicy.name(of: file.path))?",
+        message: ClientPolicy.editorEditsLostOnClose)
+    }
+    return PaneClosePolicy.confirmation(for: pane, file: file)
   }
 
   /// The question to ask before closing the workspace, or `nil` when it closes at once.
@@ -78,19 +83,28 @@ extension EngineClient {
     guard let workspace = workspaces.first(where: { $0.workspaceId == workspaceId }) else {
       return nil
     }
-    return PaneClosePolicy.confirmation(
+    let question = PaneClosePolicy.confirmation(
       for: workspace, paneCount: panes.filter { $0.workspaceId == workspaceId }.count)
+    let losing = editorFiles.values.first {
+      $0.file.workspaceId == workspaceId && closingLosesEdits($0.file.fileId)
+    }
+    guard let question, let losing else { return question }
+    let name = WorkspaceFolderPolicy.name(of: losing.file.path)
+    return CloseConfirmation(
+      title: question.title,
+      message: "\(name): \(ClientPolicy.editorEditsLostOnClose) \(question.message)",
+      confirmTitle: question.confirmTitle)
   }
 
   /// Closes a workspace and its panes, after what was typed in its documents has reached the
-  /// engine, as `closePaneSavingEdits` does for one pane. When the engine refuses, the
-  /// workspace stays and the person is told so. Returns whether it closed.
+  /// engine, as `closePaneSavingEdits` does for one pane. When the engine refuses, or typed text
+  /// is still only here, the workspace stays and the person is told so. Returns whether it closed.
   @discardableResult
   public func closeWorkspaceReportingFailure(_ workspaceId: String) async -> Bool {
-    for editor in editorFiles.values where editor.file.workspaceId == workspaceId {
-      await flushEditorEdits(fileId: editor.file.fileId)
-    }
     do {
+      for editor in editorFiles.values where editor.file.workspaceId == workspaceId {
+        try await settleEditorWritesBeforeClosing(editor.file.fileId)
+      }
       try await closeWorkspace(workspaceId)
       return true
     } catch {
@@ -100,11 +114,11 @@ extension EngineClient {
   }
 
   /// Closes a pane the way its kind needs: an editor tab hands its place to the next tab, and a
-  /// document saves what the person typed first. When the engine refuses an edit the pane closes
-  /// all the same: the replica has dropped the unsent edits, reported `problem` and read the
-  /// file again, so a pane kept open would show text the engine never took (the Mac's text view
-  /// can still hold the typed characters, but they no longer match the file), and a second
-  /// close would lose them just as well.
+  /// document saves what the person typed first. A pane whose edits are still only here stays, and
+  /// the person is told: without a connection until there is one, and in an editor pane whose
+  /// edits the engine refuses until they are asked (`closeConfirmation`). A writing pane closes
+  /// when the engine refuses an edit: the replica has dropped it, reported `problem` and read the
+  /// file again, so a second close would lose it just as well.
   public func closePaneSavingEdits(_ paneId: String) async {
     guard let pane = panes.first(where: { $0.paneId == paneId }) else { return }
     switch pane.mode {
@@ -112,7 +126,10 @@ extension EngineClient {
       do { try await closeEditorTab(paneId) } catch { problem = error.localizedDescription }
     case .writing:
       if let fileId = editorFiles.values.first(where: { $0.file.paneId == paneId })?.file.fileId {
-        await flushEditorEdits(fileId: fileId)
+        do { try await settleEditorWritesBeforeClosing(fileId) } catch {
+          problem = error.localizedDescription
+          return
+        }
       }
       closePane(paneId)
     case .terminal, .agent, .web:

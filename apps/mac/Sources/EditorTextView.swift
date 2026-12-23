@@ -144,6 +144,12 @@ import SoyehtClient
 
   override func editorKeyEquivalent(with event: NSEvent) -> Bool {
     if keepsPaneArrowChord(event) { return true }
+    if !isEditable, window?.firstResponder === self,
+      EditorShortcut.discardRefusedEdits.matches(event)
+    {
+      inputDelegate?.discardRefusedEdits()
+      return true
+    }
     let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
     let key = event.charactersIgnoringModifiers?.lowercased()
     guard flags.contains(.command), window?.firstResponder === self else {
@@ -172,7 +178,7 @@ import SoyehtClient
     #endif
     if event.keyCode == 53, inputDelegate?.closeFind() == true { return }
     let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-    guard vimEnabled, !flags.contains(.command), !flags.contains(.control),
+    guard vimEnabled, isEditable, !flags.contains(.command), !flags.contains(.control),
       !flags.contains(.option), let key = vimKey(event),
       inputDelegate?.handleVim(key, ranges: selectedRanges.map(\.rangeValue)) == true
     else {

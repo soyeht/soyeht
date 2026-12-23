@@ -25,6 +25,10 @@ public struct EditorShortcut: Equatable, Sendable {
 
   /// Toggle Project Panel: Cmd+Shift+E, Zed's project panel key.
   public static let projectPanel = EditorShortcut(key: "e", shift: true)
+
+  /// Discards the edits the engine refused and loads the current text: Cmd+Shift+Delete, in the
+  /// focused text and only while its typing is paused.
+  public static let discardRefusedEdits = EditorShortcut(key: "\u{7F}", shift: true)
 }
 
 #if os(macOS)

@@ -161,7 +161,7 @@ public final class EngineClient {
   @ObservationIgnored var agentTranscriptLoadsInFlight: [String: UInt64] = [:]
   @ObservationIgnored var harnessRefreshGeneration: UInt64 = 0
   @ObservationIgnored var modelRefreshGenerations: [String: UInt64] = [:]
-  @ObservationIgnored var editorWriteQueues: [String: [[TextEdit]]] = [:]
+  @ObservationIgnored var editorWriteQueues: [String: EditorWriteQueue] = [:]
   @ObservationIgnored var editorWriteTasks: [String: Task<Void, Never>] = [:]
   @ObservationIgnored var editorRefreshTasks: [String: Task<Void, Never>] = [:]
   @ObservationIgnored var editorRefreshGeneration: [String: UInt64] = [:]
@@ -249,9 +249,7 @@ public final class EngineClient {
   func disconnect() {
     (connected, engineCapabilities, remote.hasEnded, remote.dialling) = (false, [], true, false)
     resetAgentSession()
-    for task in editorWriteTasks.values { task.cancel() }
-    editorWriteTasks.removeAll()
-    editorWriteQueues.removeAll()
+    holdEditorWrites()
     for task in editorRefreshTasks.values { task.cancel() }
     editorRefreshTasks.removeAll()
     editorRefreshGeneration.removeAll()

@@ -41,10 +41,13 @@ extension EngineClient {
     }
     if let view = editorFiles.values.first(where: { $0.file.paneId == paneId }) {
       guard view.viewport == nil || refreshing else { return }
-      let held = view.viewport.map { $0.toLine - $0.fromLine }
-      _ = try await readEditorFile(
-        fileId: view.file.fileId, fromLine: view.viewport?.fromLine ?? 0,
-        lineCount: held ?? EditorViewportPaging.pageLines)
+      await settleEditorWrites(view.file.fileId)
+      if let page = try await readHeldEditorPage(view.file.fileId) {
+        acceptEditorRead(page)
+      } else {
+        _ = try await readEditorFile(
+          fileId: view.file.fileId, fromLine: 0, lineCount: EditorViewportPaging.pageLines)
+      }
       return
     }
     try await loadEditorTabs(workspaceId: pane.workspaceId)

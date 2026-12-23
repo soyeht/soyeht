@@ -94,11 +94,12 @@ extension EngineClient {
   }
 
   /// Closes a tab. Queued keystrokes reach the engine first, and the engine
-  /// saves the draft before the pane closes, so closing never drops an edit.
+  /// saves the draft before the pane closes, so closing never drops an edit: a tab whose edits
+  /// cannot reach the engine stays, unless the person was asked (`closeConfirmation`).
   public func closeEditorTab(_ paneId: String) async throws {
     guard let pane = panes.first(where: { $0.paneId == paneId }) else { return }
     if let fileId = editorFiles.values.first(where: { $0.file.paneId == paneId })?.file.fileId {
-      await settleEditorWrites(fileId)
+      try await settleEditorWritesBeforeClosing(fileId)
     }
     let workspaceId = pane.workspaceId
     if activeEditorPaneId(in: workspaceId) == paneId {

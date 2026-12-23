@@ -83,6 +83,14 @@ pub const EDITOR_SAVE_FULL: &str =
 pub const EDITOR_SAVE_OTHER: &str =
     "Couldn't save this file. The engine keeps trying; save again to retry now.";
 pub const EDITOR_SAVE_AGAIN: &str = "Save again";
+pub const EDITOR_NOT_CONNECTED: &str = "Not connected. Your changes are kept here.";
+pub const EDITOR_EDITS_STALE: &str = "The file changed before your last changes were saved.";
+pub const EDITOR_EDITS_PAUSED: &str = "Typing is paused. Copy what you need first.";
+pub const EDITOR_EDITS_DISCARD: &str = "Discard mine, load current text";
+pub const EDITOR_EDITS_HELD: &str = "Your last changes are not in the file yet.";
+pub const EDITOR_EDITS_LOST_ON_CLOSE: &str = "Its last changes are not saved and will be lost.";
+pub const EDITOR_EDITS_LOST_WITH_PANE: &str =
+    "An editor tab was closed before its last changes were saved:";
 pub const DIAGNOSTICS_TITLE: &str = "Diagnostics";
 pub const DIAGNOSTICS_SUMMARY: &str = "Copies a report of this Soyeht and its recent logs, with paths, names, addresses and tokens removed, to paste into a support message.";
 pub const DIAGNOSTICS_ACTION: &str = "Copy diagnostics";

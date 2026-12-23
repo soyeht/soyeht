@@ -143,6 +143,7 @@ extension EngineClient: TerminalStreamControl {
     connectionRevision &+= 1
     (connected, remote.dialling) = (true, false)
     connectionText = ActiveProfile.values.connectedText
+    resumeEditorWrites()
     resumeRenderedViews()
     paneSizes.resume()
     if selectedPaneId == nil { selectedPaneId = panes.first?.paneId }

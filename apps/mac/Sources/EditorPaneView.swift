@@ -37,6 +37,14 @@ struct EditorPaneView: View {
 
   private var currentDiff: FileDiffResult? { view?.readyDiff }
 
+  private func discardRefusedEdits(_ fileId: String) {
+    Task { @MainActor in
+      do {
+        try await client.discardRefusedEditorEdits(fileId)
+      } catch { client.reportEditorFailure(error, fileId: fileId) }
+    }
+  }
+
   private func saveAgain(_ fileId: String) {
     Task { @MainActor in
       do {
@@ -48,16 +56,23 @@ struct EditorPaneView: View {
   var body: some View {
     VStack(spacing: PaneLayoutContentMetrics.paneStackSpacing) {
       EditorPaneHeader(
-        file: view?.file, branch: branch, projectPanelShown: showsProjectPanel,
-        toggleProjectPanel: toggleProjectPanel, showHistory: { showHistory = true },
+        file: view?.file, status: view?.headerStatus ?? .loading, branch: branch,
+        projectPanelShown: showsProjectPanel, toggleProjectPanel: toggleProjectPanel,
+        showHistory: { showHistory = true },
         showConflict: { showConflict = true }, showDiff: { showDiff = true },
         diffReady: currentDiff != nil, diffProblem: view?.diffProblem,
-        saveFailed: view?.saveStatus.failure != nil, headerDrag: headerDrag)
+        headerDrag: headerDrag)
       if let view {
         if view.file.conflicted {
           EditorBanner(
             text: "The file changed on disk while this draft was open.",
             actionTitle: "Compare versions", action: { showConflict = true })
+        }
+        if let refusal = view.refusal {
+          EditorBanner(
+            text: refusal, actionTitle: ClientPolicy.editorEditsDiscard,
+            actionHelp: "\(ClientPolicy.editorEditsDiscard) (⇧⌘⌫)",
+            action: { discardRefusedEdits(view.file.fileId) })
         }
         if let text = view.saveStatus.text {
           EditorBanner(
@@ -178,6 +193,7 @@ struct EditorPaneView: View {
 
 private struct EditorPaneHeader: View {
   let file: SoyehtProtocol.FileDocument?
+  let status: EditorHeaderStatus
   let branch: String?
   let projectPanelShown: Bool
   let toggleProjectPanel: () -> Void
@@ -186,7 +202,6 @@ private struct EditorPaneHeader: View {
   let showDiff: () -> Void
   let diffReady: Bool
   let diffProblem: String?
-  let saveFailed: Bool
   let headerDrag: PaneHeaderDragConfiguration?
 
   var body: some View {
@@ -248,42 +263,14 @@ private struct EditorPaneHeader: View {
     return file.path.split(separator: "/").joined(separator: " › ")
   }
 
-  private var statusLabel: String {
-    guard let file else { return "· loading" }
-    if file.conflicted { return "· conflict" }
-    if saveFailed { return "· not saved" }
-    return file.dirty ? "· unsaved" : "· saved"
-  }
+  private var statusLabel: String { "· \(status.rawValue)" }
 
   private var statusColor: Color {
-    if file?.conflicted == true || saveFailed { return MacTheme.danger }
-    if file?.dirty == true { return MacTheme.warning }
-    return MacTheme.muted
-  }
-}
-
-/// A line under the header with a reason and a button: a conflict to compare, or a save that
-/// failed and can be tried again. Closing the tab is the tab bar's.
-private struct EditorBanner: View {
-  let text: String
-  let actionTitle: String
-  let action: () -> Void
-
-  var body: some View {
-    HStack(spacing: MacTheme.Space.x8) {
-      Image(systemName: "exclamationmark.triangle.fill")
-        .font(.system(size: MacTheme.TypeScale.control, weight: .semibold)).foregroundStyle(
-          MacTheme.danger)
-      Text(text)
-        .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .semibold))
-        .foregroundStyle(MacTheme.ink).lineLimit(2)
-      Spacer(minLength: 0)
-      Button(actionTitle, action: action)
-        .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .bold))
-        .buttonStyle(.paneSecondary)
+    switch status {
+    case .conflict, .notSaved: MacTheme.danger
+    case .unsaved: MacTheme.warning
+    case .loading, .saved: MacTheme.muted
     }
-    .padding(.horizontal, MacTheme.Space.x10).frame(minHeight: 34)
-    .paneWell(radius: MacTheme.Radius.compact)
   }
 }
 
@@ -328,7 +315,8 @@ private struct EditorPaneBody: View {
             client: client, view: view, selectedPosition: selectedPosition)
         }
         EditorStatusBar(
-          view: view, selectedPosition: selectedPosition, lsp: languageStatus, diff: diff,
+          view: view, connectionNotice: client.editorConnectionNotice,
+          selectedPosition: selectedPosition, lsp: languageStatus, diff: diff,
           vimEnabled: vimEnabled, vimMode: vimMode, vimCommandLine: vimCommandLine,
           onReviewTrust: client.projectTrust.isRestricted(view.file.workspaceId)
             ? { client.projectTrust.requestReview(view.file.workspaceId) } : nil)

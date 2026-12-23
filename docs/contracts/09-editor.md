@@ -79,6 +79,25 @@ watches the disk, keeps history); the app renders and edits.
     gone, permission denied, the disk is full, or another cause); the pane shows it with a
     button that saves again (`file.save`, which also creates a file that is gone). The engine
     keeps the draft and retries with a growing wait (ADR 0107).
+14a. Text typed without a connection to the engine stays in the pane and in the client, and the
+    next connection sends it, with the revision it was typed on and the same idempotency key, so
+    an edit whose answer was lost is made once. The client holds it in memory only: until the
+    engine has it, quitting the app loses it. The page, the scroll position, the caret and the
+    keyboard stay where they were; the status bar says that there is no connection, with no
+    dialog, and the header says "saved" only of text the engine has and wrote to the disk.
+    - When the file changed on disk under a draft meanwhile, the conflict of item 15 comes first:
+      what was typed before the person saw it waits for their choice, and is part of their draft.
+    - When the engine refuses the edits (`stale_version`: the file changed and there was no draft;
+      or another reason), the text stays on screen, the header says "not saved", and typing is
+      paused: the text can be selected and copied. One line in the pane says so and offers to
+      load the current text (`Cmd+Shift+Delete` in the text), which is the only thing that
+      discards what was typed, and shows the same lines of the current text. Only an answer of
+      the engine is a refusal: a connection that ends or an answer that does not come in time
+      leaves the edits to be sent again.
+    - A pane with text the engine never got does not close without a connection, and asks first
+      when its edits wait for a choice or were refused.
+    - The pane of a writing document shows neither a conflict nor a refusal: its draft goes on
+      over a conflict, and an edit the engine refuses is told and dropped.
 15. Reload when the file changes on disk (engine watcher): the view follows
     and marks the changed lines; if you changed the file too, show a conflict
     with both versions, never overwrite silently.
