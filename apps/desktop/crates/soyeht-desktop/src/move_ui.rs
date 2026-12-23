@@ -31,11 +31,22 @@ fn with_held(
     }
 }
 
-/// What a press on the sheet does to the window.
+/// What a press on the sheet does to the window. "Try again" on a sheet that is over with, because
+/// a computer it lists changed its engine, opens another over the computers as they are.
 pub(crate) fn act(window: &mut Workbench, act: Act, cx: &mut Context<Workbench>) {
     let finds_again = finds_again(window);
     let machine = window.machines.in_view().clone();
-    with_held(window, &machine, cx, |held| held.press(act, finds_again));
+    let mut again = None;
+    with_held(window, &machine, cx, |held| {
+        let over = held.press(act, finds_again);
+        if over && matches!(act, Act::Back | Act::StopAndMove) {
+            again = Some(held.sheet.pane_id.clone());
+        }
+        over
+    });
+    if let Some(pane) = again {
+        open(window, &pane, cx);
+    }
 }
 
 /// Whether the person can find the window's move again once its sheet is closed.

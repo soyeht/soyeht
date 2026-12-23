@@ -379,6 +379,14 @@ fn paused(held: &mut Held) {
     ends(held, Outcome::Paused(crate::r#move::Pause::Nowhere));
 }
 
+/// What the paused sheet of `held` offers.
+fn offered(held: &Held) -> &[Action] {
+    let Stage::Ended(Ended::Paused { actions, .. }) = &held.sheet.stage else {
+        panic!("{:?}", held.sheet.stage);
+    };
+    actions
+}
+
 fn banner_state(side: &str, state: &str, moved_to: &str) -> State {
     state_with(
         "agent",
@@ -405,9 +413,11 @@ fn the_banner_finds_a_move_again_before_its_commit_and_while_the_other_end_is_in
     let unreached = banner_state("source", "prepared", "e9");
     assert!(!finds_again(&unreached, &all, "p", "m1"));
     assert!(!finds_again(&prepared, &Computers::default(), "p", "m1"));
-    // A move that committed is not the banner's: the pane is its record, which finds it.
+    // A move that committed is not the banner's: the pane is its record, which finds it while its
+    // "Bring it back" has a computer to ask.
     let committed = banner_state("source", "committed", "e1");
-    assert!(finds_again(&committed, &Computers::default(), "p", "m1"));
+    assert!(finds_again(&committed, &all, "p", "m1"));
+    assert!(!finds_again(&committed, &Computers::default(), "p", "m1"));
 }
 
 #[test]
@@ -448,10 +458,7 @@ fn a_sheet_over_an_engine_that_was_replaced_is_over_with_unless_its_move_has_beg
     assert!(!held.engine_changed("e1"));
     assert!(matches!(held.sheet.stage, Stage::Moving { .. }));
     paused(&mut held);
-    let Stage::Ended(Ended::Paused { actions, .. }) = &held.sheet.stage else {
-        panic!("{:?}", held.sheet.stage);
-    };
-    assert_eq!(*actions, [Action::CancelMove, Action::Force]);
+    assert_eq!(offered(&held), [Action::CancelMove, Action::Force]);
 
     // "Try again" is for the engines as they are: the person opens the sheet again.
     let mut held = began();
@@ -461,6 +468,34 @@ fn a_sheet_over_an_engine_that_was_replaced_is_over_with_unless_its_move_has_beg
         try_again: true,
     };
     assert!(!ends(&mut held, cancelled));
+    assert!(held.press(Act::Back, false));
+}
+
+#[test]
+fn a_computer_that_is_no_end_of_the_move_changes_its_engine_and_the_move_keeps_its_choices() {
+    let began = || {
+        let mut held = Held::shown(
+            Sheet::new("p", "Claude Code", &computers().names()),
+            "Agent",
+        );
+        ready(&mut held);
+        held.sheet.begin();
+        named(&mut held);
+        assert_eq!(held.sheet.chosen, Some(0));
+        assert!(!held.engine_changed("e3"));
+        held
+    };
+    let mut held = began();
+    paused(&mut held);
+    assert!(offered(&held).contains(&Action::Finish));
+    // The turn is stopped and the move made again, to the computer that is as it was.
+    let mut held = began();
+    ends(&mut held, refused("turn_running"));
+    assert!(!held.press(Act::StopAndMove, false));
+    assert!(matches!(held.sheet.stage, Stage::Moving { .. }));
+    // "Try again" would ask the engine that is there now by the name of the one that is gone.
+    let mut held = began();
+    ends(&mut held, refused("no_space"));
     assert!(held.press(Act::Back, false));
 }
 

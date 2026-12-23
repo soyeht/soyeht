@@ -971,8 +971,10 @@ and can finish it from the engines' states alone.
 - **A computer changes its engine.** When the person confirms another engine on a machine (contract 22,
   section 3), a sheet that lists it and has begun nothing closes, and a move with that machine as an
   end is cancelled: carried on, it would go to an engine it was not begun with. If the cancel
-  pauses, "Finish" is not offered, and "Try again" closes the sheet, for the person to open it over the
-  engines as they are.
+  pauses, "Finish" is not offered, and the sheet cannot be closed, because neither the record nor the
+  banner has a computer to ask any more: the person cancels again or releases by force. A move between
+  two other machines goes on with all its choices. In both cases "Try again" opens the sheet afresh,
+  over the engines as they are.
 - **The sheet.** A list of the person's other machines, each with its state (ready, or the refusal
   of section 7.1 in words with its action). The one preselected is the first of the list that is ready,
   once those before it have answered, never the one that answers first. Under the chosen one the project there (the

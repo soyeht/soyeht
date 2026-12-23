@@ -8,6 +8,7 @@ use crate::{
     theme::{Palette, pane_interior},
     views::{hint::hint, prelude::*},
 };
+use soyeht_client::machines::THIS_COMPUTER;
 use soyeht_protocol::{
     Pane,
     client_policy::{MOVE_BRING_BACK, MOVE_OPEN_THERE},
@@ -100,13 +101,13 @@ fn arrived_on(wb: &Workbench) -> String {
     wb.computers
         .source
         .as_ref()
-        .map_or("this computer", |source| source.peer.name.as_str())
+        .map_or(THIS_COMPUTER, |source| source.peer.name.as_str())
         .to_owned()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{arrived_on, opens_there};
+    use super::{THIS_COMPUTER, arrived_on, opens_there};
     use crate::workbench::machines::testing;
     use gpui::TestAppContext;
 
@@ -114,7 +115,7 @@ mod tests {
     fn a_dimmed_button_of_a_record_says_where_the_session_is_opened_from() {
         // The computer the window runs on goes by its host name on a record, not in the list.
         assert_eq!(
-            opens_there("box", Some(soyeht_client::machines::THIS_COMPUTER)),
+            opens_there("box", Some(THIS_COMPUTER)),
             "The session is on box. Open This computer from the list of machines."
         );
         assert!(opens_there("box", None).contains("not one of the machines"));
@@ -124,7 +125,7 @@ mod tests {
     fn an_arrival_on_another_machine_names_that_machine_and_not_this_computer(
         cx: &mut TestAppContext,
     ) {
-        for (remote, name) in [(true, "box"), (false, "this computer")] {
+        for (remote, name) in [(true, "box"), (false, THIS_COMPUTER)] {
             let workbench = testing::window(cx, remote);
             assert_eq!(workbench.read_with(cx, |wb, _| arrived_on(wb)), name);
         }

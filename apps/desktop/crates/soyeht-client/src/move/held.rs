@@ -103,13 +103,14 @@ impl Computers {
 }
 
 /// Whether the person can find `move_id` again once its sheet is closed, which is what lets a
-/// paused sheet be closed: the pane is the record of the move (its card has "Bring it back"), or
-/// the banner of section 10.5 offers the move to be finished because it waits before its commit
-/// and the other end is a machine of this window. The Mac reads the same two rules.
+/// paused sheet be closed: the pane is the record of the move and its card offers "Bring it back",
+/// or the banner of section 10.5 offers the move to be finished because it waits before its commit.
+/// Both need the other end to be a machine of this window: with the engine it went to gone, only
+/// the paused sheet can still release the session by force.
 pub fn finds_again(state: &State, computers: &Computers, pane_id: &str, move_id: &str) -> bool {
-    if state
-        .move_record(pane_id)
-        .is_some_and(|record| record.move_id == move_id)
+    let record = state.move_record(pane_id);
+    if record
+        .is_some_and(|record| record.move_id == move_id && computers.reaches(&record).is_some())
     {
         return true;
     }
@@ -156,9 +157,9 @@ pub struct Held {
     pub shown: bool,
     /// What the sheet calls the pane.
     pub pane_name: String,
-    /// The person accepted another engine for one of its computers, so the engine it lists there
-    /// is not the one its carrier would reach.
-    outdated: bool,
+    /// The computers of the sheet for which the person accepted another engine: the engine it
+    /// lists there is not the one its carrier would reach.
+    replaced: Vec<usize>,
     /// `None` in a replay, which has no engine to move between.
     mover: Option<Mover>,
 }
@@ -183,7 +184,7 @@ impl Held {
             sheet,
             shown: true,
             pane_name: pane_name.to_owned(),
-            outdated: false,
+            replaced: Vec::new(),
             mover: None,
         }
     }
@@ -313,7 +314,7 @@ impl Held {
         let Some(index) = listed.iter().position(|c| c.engine_id == engine_id) else {
             return false;
         };
-        self.outdated = true;
+        self.replaced.push(index);
         if !self.is_paused() && !matches!(self.sheet.stage, Stage::Moving { .. }) {
             return true;
         }
@@ -325,6 +326,12 @@ impl Held {
             }
         }
         false
+    }
+
+    /// Whether the other end of the move is a computer whose engine was replaced.
+    fn end_replaced(&self) -> bool {
+        let chosen = self.sheet.chosen;
+        chosen.is_some_and(|index| self.replaced.contains(&index))
     }
 
     /// Cancels what the carrier does, for a window that is about to forget the move.
@@ -342,10 +349,13 @@ impl Held {
         if self.refuses(act, finds_again) {
             return false;
         }
+        let end_replaced = self.end_replaced();
         let sheet = &mut self.sheet;
         match act {
-            // The person opens the sheet again, over the engines as they are now.
-            Act::Back | Act::StopAndMove if self.outdated => return true,
+            // Its carrier would ask, or move to, an engine it names wrongly: the window opens the
+            // sheet again, over the engines as they are now.
+            Act::Back if !self.replaced.is_empty() => return true,
+            Act::StopAndMove if end_replaced => return true,
             Act::Reopen => self.shown = true,
             // Before "Move" the sheet ends; after, the move goes on behind the chip.
             Act::Close if matches!(sheet.stage, Stage::Moving { .. }) => self.shown = false,
@@ -426,13 +436,14 @@ impl Held {
         if pushed && self.sheet.stage == Stage::Choosing {
             self.check();
         }
+        let end_replaced = self.end_replaced();
         let Stage::Ended(ended) = &mut self.sheet.stage else {
             return false;
         };
         // Finished, a move whose computer changed its engine would go on to one it was not begun
         // with.
         if let Ended::Paused { actions, .. } = ended
-            && self.outdated
+            && end_replaced
         {
             actions.retain(|action| *action != Action::Finish);
         }

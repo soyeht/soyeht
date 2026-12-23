@@ -333,13 +333,19 @@ fn a_move_paused_out_of_view_is_told_by_the_banner_of_the_other_computer() -> Re
 
 /// The person accepts another engine on a machine: a sheet that lists the one it had is closed,
 /// in view or not, so that "Move" cannot name an engine that is gone. A sheet opened then lists
-/// the engine that answers.
+/// the engine that answers, and so does the one "Try again" opens over a move that had begun.
 fn a_computer_that_changed_its_engine_ends_the_sheets_that_list_it() -> Result<(), String> {
-    use soyeht_client::machines::Held;
+    use soyeht_client::{
+        machines::Held,
+        r#move::{Cause, Outcome, Update},
+    };
     let mut found = Vec::new();
-    for sheet_in_view in [true, false] {
+    for (sheet_in_view, begun) in [(true, false), (false, false), (true, true)] {
         found.extend(found_in_a_window(|wb, found, cx| {
             move_ui::open(wb, "aria", cx);
+            if let Some(held) = wb.moving.as_mut().filter(|_| begun) {
+                held.sheet.begin();
+            }
             to_the_other(wb, cx);
             let studio = wb.machines.in_view().clone();
             let changed = Held::Changed {
@@ -359,12 +365,19 @@ fn a_computer_that_changed_its_engine_ends_the_sheets_that_list_it() -> Result<(
                 to_the_other(wb, cx);
             }
             found.push(wb.moving.is_none().to_string());
-            move_ui::open(wb, "aria", cx);
+            if let Some(held) = wb.moving.as_mut() {
+                let (cause, try_again) = (Cause::ChangedSinceCapture, true);
+                let outcome = Outcome::Stopped { cause, try_again };
+                held.told(Update::Ended { index: 0, outcome });
+                move_ui::act(wb, move_ui::Act::Back, cx);
+            } else {
+                move_ui::open(wb, "aria", cx);
+            }
             let listed = wb.moving.take().map(|held| held.sheet.candidates);
             found.extend(listed.into_iter().flatten().map(|it| it.engine_id));
         })?);
     }
-    if found == ["true", "e-new", "true", "e-new"] {
+    if found == ["true", "e-new", "true", "e-new", "false", "e-new"] {
         Ok(())
     } else {
         Err(format!(
