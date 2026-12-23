@@ -16,7 +16,9 @@ use crate::{
 use soyeht_protocol::{
     MovePeer, MoveSide, MoveState, Pane, PaneMode,
     client_policy::{
-        MOVE_NO_COMPUTERS, MOVE_REFUSAL_ENGINE_TOO_OLD, MOVE_THIS_COMPUTER, MOVE_UNREACHABLE,
+        MOVE_NO_COMPUTERS, MOVE_PAUSED_COMPUTER_REMOVED, MOVE_PAUSED_COMPUTER_REPLACED,
+        MOVE_PAUSED_SOURCE_AWAY, MOVE_REFUSAL_ENGINE_TOO_OLD, MOVE_THIS_COMPUTER, MOVE_TITLE,
+        MOVE_UNREACHABLE,
     },
 };
 use std::sync::Arc;
@@ -113,24 +115,12 @@ impl Computers {
     }
 }
 
-/// Whether the person can find `move_id` again once its sheet is closed, which is what lets a
-/// paused sheet be closed: the pane is the record of the move and its card offers "Bring it back",
-/// or the banner of section 10.5 offers the move to be finished because it waits before its commit.
-/// Both need the other end to be a machine of this window: with the engine it went to gone, only
-/// the paused sheet can still release the session by force.
-pub fn finds_again(state: &State, computers: &Computers, pane_id: &str, move_id: &str) -> bool {
-    let record = state.move_record(pane_id);
-    if record
-        .is_some_and(|record| record.move_id == move_id && computers.reaches(&record).is_some())
-    {
-        return true;
-    }
-    let open = state.unfinished_moves(&[], computers.source_name());
-    open.iter().any(|open| {
-        open.move_id == move_id
-            && matches!(open.state, MoveState::Preparing | MoveState::Prepared)
-            && computers.holds_other_end(open).is_some()
-    })
+/// How the other end of a move left the window: the person can still cancel the move from here once a
+/// computer that was removed is added again, and not when its engine was replaced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gone {
+    Removed,
+    Replaced,
 }
 
 /// What the person presses on the sheet.
@@ -169,9 +159,9 @@ pub struct Held {
     pub shown: bool,
     /// What the sheet calls the pane.
     pub pane_name: String,
-    /// The computers of the sheet for which the person accepted another engine: the engine it
-    /// lists there is not the one its carrier would reach.
-    replaced: Vec<usize>,
+    /// The computers of the sheet that the person removed, or for which they accepted another
+    /// engine: the engine it lists there is not one its carrier would reach.
+    gone: Vec<(usize, Gone)>,
     /// `None` in a replay, which has no engine to move between.
     mover: Option<Mover>,
 }
@@ -196,7 +186,7 @@ impl Held {
             sheet,
             shown: true,
             pane_name: pane_name.to_owned(),
-            replaced: Vec::new(),
+            gone: Vec::new(),
             mover: None,
         }
     }
@@ -317,40 +307,62 @@ impl Held {
         self.is_paused() || matches!(self.sheet.stage, Stage::Moving { .. })
     }
 
-    /// Whether the sheet refuses `act` now: a paused sheet is not closed or cancelled unless
-    /// `finds_again`, because closing it would lose a move the person could not find again. The
-    /// view dims the X by this and the press obeys it: one rule.
-    pub fn refuses(&self, act: Act, finds_again: bool) -> bool {
-        matches!(act, Act::Close | Act::Cancel) && self.is_paused() && !finds_again
+    /// What a paused sheet says beside its pause when closing it leaves the move where the window
+    /// shows nothing of it: what stays open and where (contract 26, section 10.2). None while the
+    /// banner or the record shows the move, which is while the source answers and the other end is a
+    /// machine of the window.
+    pub fn stays_open(&self, state: &State, computers: &Computers) -> Option<String> {
+        let other = self.sheet.candidate().filter(|_| self.is_paused())?;
+        let text = if computers.position(&other.engine_id).is_none() {
+            match self.end_gone() {
+                Some(Gone::Removed) => MOVE_PAUSED_COMPUTER_REMOVED,
+                _ => MOVE_PAUSED_COMPUTER_REPLACED,
+            }
+        } else if state.connection != Connection::Connected {
+            MOVE_PAUSED_SOURCE_AWAY
+        } else {
+            return None;
+        };
+        let source = computers.source_name();
+        Some(fill(text, &[("machine", &other.name), ("source", source)]))
+    }
+
+    /// What the chip of the pane says while the sheet is hidden and the engine has told no phase of
+    /// the move (its source went silent before it did): without it nothing would show the sheet again.
+    pub fn chip(&self, pane_id: &str) -> Option<String> {
+        (!self.shown && self.is_of(pane_id)).then(|| {
+            let line = self.sheet.progress();
+            line.unwrap_or_else(|| MOVE_TITLE.to_owned())
+        })
     }
 
     /// The person accepted another engine on the computer that had `engine_id`, or removed it. A
     /// sheet that lists it and has begun nothing is over with (`true`: the window forgets it). A
     /// move with that computer as its other end is cancelled, and its sheet says how that ended; a
     /// move with another goes on.
-    pub fn engine_changed(&mut self, engine_id: &str) -> bool {
+    pub fn engine_changed(&mut self, engine_id: &str, gone: Gone) -> bool {
         let listed = &self.sheet.candidates;
         let Some(index) = listed.iter().position(|c| c.engine_id == engine_id) else {
             return false;
         };
-        self.replaced.push(index);
+        self.gone.push((index, gone));
         if !self.has_begun() {
             return true;
         }
         if self.sheet.chosen == Some(index) {
             // A carrier that has not named the move yet has only its run to cancel.
             match self.sheet.move_id {
-                Some(_) => _ = self.press(Act::Decide(Action::CancelMove), true),
+                Some(_) => _ = self.press(Act::Decide(Action::CancelMove)),
                 None => self.abandon(),
             }
         }
         false
     }
 
-    /// Whether the other end of the move is a computer whose engine was replaced.
-    fn end_replaced(&self) -> bool {
-        let chosen = self.sheet.chosen;
-        chosen.is_some_and(|index| self.replaced.contains(&index))
+    /// How the other end of the move left the window, when it did.
+    fn end_gone(&self) -> Option<Gone> {
+        let mut gone = self.gone.iter();
+        gone.find_map(|(index, gone)| (self.sheet.chosen == Some(*index)).then_some(*gone))
     }
 
     /// Cancels what the carrier does, for a window that is about to forget the move.
@@ -361,20 +373,16 @@ impl Held {
     }
 
     /// What a press on the sheet does to it. `true` when the move is over with, and the window
-    /// forgets it. `finds_again` says whether the banner would offer this move to be finished
-    /// ([`finds_again`]): a sheet paused on a move the person could not find again is not closed,
-    /// because the session would run nowhere with no way back (section 10.5).
-    pub fn press(&mut self, act: Act, finds_again: bool) -> bool {
-        if self.refuses(act, finds_again) {
-            return false;
-        }
-        let end_replaced = self.end_replaced();
+    /// forgets it. A paused sheet always closes: that cancels nothing on either end, and the sheet
+    /// says where the move stays ([`Self::stays_open`]).
+    pub fn press(&mut self, act: Act) -> bool {
+        let end_gone = self.end_gone().is_some();
         let sheet = &mut self.sheet;
         match act {
             // Its carrier would ask, or move to, an engine it names wrongly: the window opens the
             // sheet again, over the engines as they are now.
-            Act::Back if !self.replaced.is_empty() => return true,
-            Act::StopAndMove if end_replaced => return true,
+            Act::Back if !self.gone.is_empty() => return true,
+            Act::StopAndMove if end_gone => return true,
             Act::Reopen => self.shown = true,
             // Before "Move" the sheet ends; after, the move goes on behind the chip.
             Act::Close if matches!(sheet.stage, Stage::Moving { .. }) => self.shown = false,
@@ -455,14 +463,14 @@ impl Held {
         if pushed && self.sheet.stage == Stage::Choosing {
             self.check();
         }
-        let end_replaced = self.end_replaced();
+        let end_gone = self.end_gone().is_some();
         let Stage::Ended(ended) = &mut self.sheet.stage else {
             return false;
         };
         // Finished, a move whose computer changed its engine would go on to one it was not begun
         // with.
         if let Ended::Paused { actions, .. } = ended
-            && end_replaced
+            && end_gone
         {
             actions.retain(|action| *action != Action::Finish);
         }

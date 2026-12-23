@@ -239,6 +239,7 @@ pub const MACHINE_REMOVE_WAITS_A_DAY: &str =
     "After you remove it, this computer cannot pair with that machine again for 24 hours.";
 pub const MACHINE_REMOVE_MOVE_OPEN: &str =
     "A move from this machine is not over. Finish it or cancel it first, then remove the machine.";
+pub const MACHINE_REMOVE_MOVE_OPEN_CHANGED: &str = "A move from this machine began with the Soyeht that was there before. Press \"{confirm}\" first, then remove the machine.";
 pub const DEVICE_KIND_PHONE: &str = "phone";
 pub const DEVICE_KIND_TABLET: &str = "tablet";
 pub const DEVICE_KIND_COMPUTER: &str = "computer";
@@ -304,6 +305,9 @@ pub const MOVE_PAUSED_CANCELLING_HERE: &str =
     "This computer did not answer the cancel, so the move is not undone here yet.";
 pub const MOVE_PAUSED_COMMITTING: &str =
     "This computer is still finishing the move to {machine}. Cancel the move again in a moment.";
+pub const MOVE_PAUSED_SOURCE_AWAY: &str = "{source} is not answering. You can close this: the move stays as it is, and it is shown here again when {source} answers.";
+pub const MOVE_PAUSED_COMPUTER_REMOVED: &str = "{machine} is no longer in this window. You can close this, and the move stays open on {source}: to cancel it after that, add {machine} again.";
+pub const MOVE_PAUSED_COMPUTER_REPLACED: &str = "The Soyeht this move went to is no longer on {machine}. You can close this, but then the session stays held on {source}, and nothing here can end the move yet.";
 pub const MOVE_BRING_BACK_NEEDS_COMPUTER: &str =
     "Bring it back needs {machine}, which this window does not reach.";
 pub const MOVE_OPEN_THERE_NOT_YET: &str = "A session on {machine} can't be opened from here yet.";

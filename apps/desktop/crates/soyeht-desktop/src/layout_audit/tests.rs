@@ -356,22 +356,13 @@ fn stops_and_is_tried_again(wb: &mut Workbench, cx: &mut Context<Workbench>) {
 /// in view or not, so that "Move" cannot name an engine that is gone. A sheet opened then lists
 /// the engine that answers, and so does the one "Try again" opens over a move that had begun.
 fn a_computer_that_changed_its_engine_ends_the_sheets_that_list_it() -> Result<(), String> {
-    use soyeht_client::machines::Held;
     let mut found = Vec::new();
     for (sheet_in_view, begun) in [(true, false), (false, false), (true, true)] {
         found.extend(found_in_a_window(|wb, found, cx| {
             open_over(wb, "aria", begun, cx);
             to_the_other(wb, cx);
             let studio = wb.machines.in_view().clone();
-            let changed = Held::Changed {
-                recorded: "e-studio".into(),
-                answered: "e-new".into(),
-            };
-            testing::tell(
-                wb,
-                vec![Event::Held(changed), Event::Disconnected("held".into())],
-                cx,
-            );
+            testing::tell(wb, answers_with_another("e-studio"), cx);
             if sheet_in_view {
                 to_the_other(wb, cx);
             }
@@ -439,9 +430,10 @@ fn a_machine_a_move_starts_from_is_not_removed() -> Result<(), String> {
             open_over(wb, "t", true, cx);
             if paused {
                 pause(wb);
+            } else {
+                // The sheet is hidden while the move runs, so that the list can be opened.
+                move_ui::act(wb, move_ui::Act::Close, cx);
             }
-            // The sheet is hidden while the move runs, so that the list can be opened.
-            move_ui::act(wb, move_ui::Act::Close, cx);
             if !in_view {
                 to_the_other(wb, cx);
             }
@@ -478,6 +470,122 @@ fn a_machine_a_move_starts_from_is_not_removed() -> Result<(), String> {
     Ok(())
 }
 
+/// A move of `pane` runs to the other computer of the window, which "Move" was pressed for.
+fn move_from(wb: &mut Workbench, pane: &str, cx: &mut Context<Workbench>) {
+    open_over(wb, pane, true, cx);
+    if let Some(held) = wb.moving.as_mut() {
+        held.sheet.chosen = Some(0);
+    }
+}
+
+fn shows(lines: &[String], text: &str) -> bool {
+    let sought = letters(text);
+    lines.iter().any(|line| line.contains(&sought))
+}
+
+/// Another engine answers on the machine that had `recorded`.
+fn answers_with_another(recorded: &str) -> Vec<Event> {
+    let (recorded, answered) = (recorded.into(), "e-new".into());
+    let changed = soyeht_client::machines::Held::Changed { recorded, answered };
+    vec![Event::Held(changed), Event::Disconnected("held".into())]
+}
+
+/// The computer a paused move went to is removed: the sheet says where the move stays, and that
+/// adding the computer again helps only when its engine is still the one the move went to.
+fn a_pause_over_a_computer_that_left_says_what_stays_open_and_closes() -> Result<(), String> {
+    for (changed, sentence) in [
+        (false, "Studio is no longer in this window."),
+        (true, "The Soyeht this move went to"),
+    ] {
+        let (mut window, mut closed) = (settled_moves_window()?, false);
+        window.update(|wb, _, cx| {
+            move_from(wb, "aria", cx);
+            to_the_other(wb, cx);
+            let studio = wb.machines.in_view().clone();
+            if changed {
+                testing::tell(wb, answers_with_another("e-studio"), cx);
+            }
+            to_the_other(wb, cx);
+            for _ in 0..2 {
+                machines::form::remove(wb, &studio, cx);
+            }
+            pause(wb);
+        })?;
+        let sheet = painted(&seen(window.settled()?));
+        window.update(|wb, _, cx| {
+            move_ui::act(wb, move_ui::Act::Close, cx);
+            closed = wb.moving.is_none();
+        })?;
+        if !closed || !shows(&sheet, sentence) {
+            return Err(format!("closed {closed}, without {sentence:?}: {sheet:?}"));
+        }
+    }
+    Ok(())
+}
+
+/// The machine a move starts from does not answer, and says nothing of the move: the pane's chip
+/// still holds the hidden sheet, and when the move pauses the sheet
+/// says that it may be closed, closes, and the machine is removed. When another engine answers there,
+/// the list names the step that works, which ends the move and lets the machine go.
+fn a_paused_move_does_not_keep_a_source_that_never_answers() -> Result<(), String> {
+    for is_changed in [false, true] {
+        let mut window = settled_moves_window()?;
+        let (mut closed, mut gone) = (false, false);
+        window.update(|wb, _, cx| {
+            to_the_other(wb, cx);
+            testing::tell(wb, vec![Event::Connected(testing::snapshot("agent"))], cx);
+            move_from(wb, "t", cx);
+            move_ui::act(wb, move_ui::Act::Close, cx);
+            let events = if is_changed {
+                answers_with_another("e-studio")
+            } else {
+                vec![Event::Disconnected("lost".into())]
+            };
+            testing::tell(wb, events, cx);
+        })?;
+        let hidden = painted(&seen(window.settled()?));
+        window.update(|wb, _, _| pause(wb))?;
+        let sheet = painted(&seen(window.settled()?));
+        window.update(|wb, _, cx| {
+            let studio = wb.machines.in_view().clone();
+            if is_changed {
+                wb.toggle_menu(Menu::Machines, cx);
+                for _ in 0..2 {
+                    machines::form::remove(wb, &studio, cx);
+                }
+            } else {
+                move_ui::act(wb, move_ui::Act::Close, cx);
+            }
+            closed = wb.moving.is_none();
+        })?;
+        let list = painted(&seen(window.settled()?));
+        window.update(|wb, _, cx| {
+            let studio = wb.machines.in_view().clone();
+            if is_changed {
+                machines::confirm(wb, &studio, cx);
+            }
+            for _ in 0..2 {
+                machines::form::remove(wb, &studio, cx);
+            }
+            gone = !wb.machines.has_remote();
+        })?;
+        let said = if is_changed {
+            // The list breaks the sentence into lines, wherever the fonts of the system put them.
+            shows(&[list.concat()], "began with")
+        } else {
+            shows(&sheet, "Studio is not answering.")
+        };
+        let chip = shows(&hidden, soyeht_protocol::client_policy::MOVE_TITLE);
+        if (chip, said, closed, gone) != (true, true, !is_changed, true) {
+            return Err(format!(
+                "a source that never answers (changed {is_changed}): chip {chip}, said {said}, \
+                 closed {closed}, gone {gone}: {hidden:?} {sheet:?} {list:?}"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Every view at every size. One test and not one per size: the platform of a headless window is
 /// one per process, and tests that run side by side abort it.
 #[test]
@@ -492,6 +600,8 @@ fn no_view_collides_at_any_size() {
     report.extend(a_computer_that_changed_its_engine_ends_the_sheets_that_list_it().err());
     report.extend(a_machine_that_is_removed_ends_its_moves().err());
     report.extend(a_machine_a_move_starts_from_is_not_removed().err());
+    report.extend(a_pause_over_a_computer_that_left_says_what_stays_open_and_closes().err());
+    report.extend(a_paused_move_does_not_keep_a_source_that_never_answers().err());
     for size in SIZES {
         report.extend(
             audit(size)

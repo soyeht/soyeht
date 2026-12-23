@@ -35,11 +35,10 @@ fn with_held(
 /// a computer it lists changed its engine or was removed, opens another over the computers as they
 /// are, or none when no other is left.
 pub(crate) fn act(window: &mut Workbench, act: Act, cx: &mut Context<Workbench>) {
-    let finds_again = finds_again(window);
     let machine = window.machines.in_view().clone();
     let mut again = None;
     with_held(window, &machine, cx, |held| {
-        let over = held.press(act, finds_again);
+        let over = held.press(act);
         if over && matches!(act, Act::Back | Act::StopAndMove) {
             again = Some(held.sheet.pane_id.clone());
         }
@@ -48,28 +47,6 @@ pub(crate) fn act(window: &mut Workbench, act: Act, cx: &mut Context<Workbench>)
     if let Some(pane) = again {
         open(window, &pane, cx);
     }
-}
-
-/// Whether the person can find the window's move again once its sheet is closed.
-fn finds_again(window: &Workbench) -> bool {
-    window.moving.as_ref().is_some_and(|held| {
-        held.move_id().is_some_and(|id| {
-            soyeht_client::r#move::finds_again(
-                &window.state,
-                &window.computers,
-                &held.sheet.pane_id,
-                id,
-            )
-        })
-    })
-}
-
-/// Whether the sheet refuses `act` now, for its X to be drawn dimmed as the press ignores it.
-pub(crate) fn refuses(window: &Workbench, act: Act) -> bool {
-    window
-        .moving
-        .as_ref()
-        .is_some_and(|held| held.refuses(act, finds_again(window)))
 }
 
 /// The row "Move to..." of the pane's menu: whether it works, and why not.

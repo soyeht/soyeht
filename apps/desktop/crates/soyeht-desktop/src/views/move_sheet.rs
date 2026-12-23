@@ -33,14 +33,7 @@ pub(super) fn move_sheet(
     let ui = wb.moving.as_ref().filter(|ui| ui.shown)?;
     let (width, height) = super::trust_prompt::sheet_extent((wb.window.width, wb.window.height));
     let card = &ui.sheet;
-    let close = close_button("move-close", palette);
-    // The X is dimmed and does nothing while the sheet refuses it: a pause the person could not
-    // find again stays open.
-    let close = if crate::move_ui::refuses(wb, Act::Close) {
-        close.opacity(pane_interior::DISABLED_OPACITY)
-    } else {
-        close.on_click(pressed(Act::Close, cx))
-    };
+    let close = close_button("move-close", palette).on_click(pressed(Act::Close, cx));
     let subtitle = match &card.stage {
         // The branch is pushed from the pane's computer: its pane is what the page names.
         Stage::Choosing | Stage::Pushing => SharedString::from(ui.pane_name.clone()),
@@ -50,7 +43,10 @@ pub(super) fn move_sheet(
         Stage::Choosing => choosing_page(cx, palette, card),
         Stage::Pushing => pushing_page(palette),
         Stage::Moving { .. } => moving_page(card, cx, palette),
-        Stage::Ended(ended) => ended_page(ended, card, palette, cx),
+        Stage::Ended(ended) => {
+            let stays = ui.stays_open(&wb.state, &wb.computers);
+            ended_page(ended, card, stays, palette, cx)
+        }
     };
     let panel = sheet::panel(palette, "move-sheet", (width, height))
         .child(sheet::header(palette, MOVE_TITLE, subtitle, close))
@@ -473,6 +469,7 @@ fn moving_page(
 fn ended_page(
     ended: &Ended,
     card: &Sheet,
+    stays: Option<String>,
     palette: &'static Palette,
     cx: &mut Context<Workbench>,
 ) -> Vec<AnyElement> {
@@ -540,6 +537,7 @@ fn ended_page(
     };
     let mut page: Vec<AnyElement> = lines
         .iter()
+        .chain(&stays)
         .enumerate()
         .map(|(order, line)| {
             let text = if order == 0 {

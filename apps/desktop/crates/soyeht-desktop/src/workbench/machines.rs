@@ -24,7 +24,7 @@ use soyeht_client::{
     attention::Cursor,
     file_links::Dialect,
     machines::{self, Clock, Linger, MachineId, NotAdded, Presence, Route, Set, Target},
-    r#move::Held,
+    r#move::{Gone, Held},
 };
 use soyeht_protocol::client_policy::{MACHINE_NOT_SAVED, MACHINE_SAME_ENGINE};
 use std::{
@@ -318,6 +318,14 @@ pub(crate) fn moving_of<'a>(
     Some((&mut parked.moving, &mut parked.move_updates))
 }
 
+/// The open move of the machine `id`, to read: the same slot as [`moving_of`].
+pub(crate) fn move_of<'a>(window: &'a Workbench, id: &MachineId) -> Option<&'a Held> {
+    if id == &window.machines.current {
+        return window.moving.as_ref();
+    }
+    window.machines.parked.get(id)?.moving.as_ref()
+}
+
 /// Gives a move the machines as they are now, the one in view being where it starts. What changes
 /// them calls this: an engine that answers (its id, its name), a machine that is removed, and
 /// another machine in view. That one dropped changes nothing, since its handle says so itself.
@@ -452,7 +460,8 @@ pub(crate) fn confirm(window: &mut Workbench, id: &MachineId, cx: &mut Context<W
         .and_then(|presence| presence.changed_to().map(str::to_owned));
     if let Some(answered) = answered {
         let replaced = window.machines.set.confirm(id, &answered);
-        end_moves_of(window, id, replaced.as_deref());
+        let replaced = replaced.as_deref().map(|engine| (engine, Gone::Replaced));
+        end_moves_of(window, id, replaced);
         if let Some(presence) = window.machines.presences.get_mut(id) {
             presence.trying_again();
         }
@@ -467,14 +476,14 @@ pub(crate) fn confirm(window: &mut Workbench, id: &MachineId, cx: &mut Context<W
     cx.notify();
 }
 
-/// Ends the open moves that have the machine `id` as an end, whose engine was `replaced`: their
+/// Ends the open moves that have the machine `id` as an end, whose engine is `gone` as it says: their
 /// handle of it reaches the new engine, which knows nothing of them, or none once `id` is removed.
-fn end_moves_of(window: &mut Workbench, id: &MachineId, replaced: Option<&str>) {
+fn end_moves_of(window: &mut Workbench, id: &MachineId, gone: Option<(&str, Gone)>) {
     if let Some((Some(held), _)) = moving_of(window, id) {
         // Its panes go with the old engine; the other end is told.
         held.abandon();
     }
-    let Some(replaced) = replaced else {
+    let Some((engine, gone)) = gone else {
         return;
     };
     let parked = window.machines.parked.values_mut();
@@ -483,7 +492,7 @@ fn end_moves_of(window: &mut Workbench, id: &MachineId, replaced: Option<&str>) 
     for (moving, updates) in std::iter::once(in_view).chain(parked) {
         if moving
             .as_mut()
-            .is_some_and(|held| held.engine_changed(replaced))
+            .is_some_and(|held| held.engine_changed(engine, gone))
         {
             (*moving, *updates) = (None, None);
         }

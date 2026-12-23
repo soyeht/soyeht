@@ -1014,16 +1014,30 @@ and can finish it from the engines' states alone.
   paused on a machine that is not in view: the person does not see its sheet, so the banner of the
   other end says that the move did not finish.
 - **A computer changes its engine or is removed.** When the person confirms another engine on a
-  machine (contract 22, section 3) or removes the machine, a sheet that lists it and has begun nothing
-  closes, and a move to that machine is cancelled: carried on, it would go to an engine it was not
-  begun with. If the cancel pauses, "Finish" is not offered, and the sheet cannot be closed, because
-  neither the record nor the banner has a computer to ask any more: the person cancels again or
-  releases by force. A move between two other machines goes on with all its choices. In both cases
-  "Try again" opens the sheet afresh, over the engines as they are, or closes it when no other machine
-  is left. A move that starts on the machine ends with its old engine when that changed. **The source
-  of a move that has begun cannot be removed** until the move is finished or cancelled: its engine
-  holds the session and is the one that cancels, and nobody could ask it once the machine is
-  forgotten. "Remove this machine" then says `machineRemoveMoveOpen` and changes nothing.
+  machine (contract 22, section 3) or removes the machine, a sheet that lists it and has begun
+  nothing closes, and a move to that machine is cancelled: carried on, it would go to an engine it
+  was not begun with. If the cancel pauses, "Finish" is not offered: the person ends the move by
+  cancelling again or releasing by force, or closes the sheet. A move between two other machines goes
+  on with all its choices. In both cases "Try again" opens the sheet afresh, over the engines as they
+  are, or closes it when no other machine is left. A move that starts on the machine ends with its
+  old engine when that changed. **The source of a move that has begun cannot be removed** until the
+  move is finished or cancelled, or its paused sheet is closed: its engine holds the session and is
+  the one that cancels, and nobody could ask it from this window once the machine is forgotten.
+  "Remove this machine" then says `machineRemoveMoveOpen` and changes nothing. When another engine
+  answers on the machine it says `machineRemoveMoveOpenChanged`: the person confirms the new engine,
+  which ends the move there.
+- **The sheet of a paused move can always be closed**, whichever computer does not answer or has left
+  the window. Closing it cancels nothing on either end: the source's engine keeps the move (section
+  8.2), and what the target holds waits for the person's answer or ends with the target's own cleanup
+  (section 8.3). When nothing outside the sheet would show the move, the sheet says what stays open
+  and where:
+  - the source does not answer, and the other end is a machine of the window: `movePausedSourceAway`.
+    When the source answers, the client finds the move again (section 10.5);
+  - the other end was removed from the window: `movePausedComputerRemoved`. The move stays open on the
+    source, and the banner or the record can cancel it once that computer is added again;
+  - the other end's engine was replaced, whether the person accepted the new one or removed the machine
+    while another engine answered there: `movePausedComputerReplaced`. The session stays held on the
+    source, and adding the computer again does not help, because its engine knows nothing of the move.
 - **Which computers the Mac gives a move.** `MachineRegistry.moveRoute` (`apps/shared`) is the one
   source of "Move to…", of the banner of section 10.5 and its Finish, of "Bring it back" and of the
   name of the computer in view. The machine in view, whose pane it is, is the source, and every
@@ -1129,13 +1143,17 @@ and the client shows the pause that says so: a move the source holds only `prepa
 (or that the client has not yet read) waits at its copy, a `committing` or `committed` one waits at
 the target that does not answer, and a move the source has `released`, or does not know, is cancelled.
 
-A paused sheet may be closed only when the person can find the move again outside it. The banner
-finds a move the source holds `preparing` or `prepared` whose other end the client reaches: it
-reopens the sheet on that move's page with Finish and Cancel the move. A move the source committed
-(the session runs nowhere, and a committed source is the record) is found on the pane that became
-its record, whose card has "Bring it back"; a client that does not offer that button yet keeps the
-paused sheet of a committed move open until the person answers. A client that cannot reach the
-other end of an unfinished move says it without the buttons.
+On the Mac a paused sheet may be closed only when the person can find the move again outside it; on
+the Windows and Linux app it always closes, and says what stays open where nothing else would show
+the move (section 10.2). The banner finds a move the source holds `preparing` or `prepared` whose
+other end the client reaches: it reopens the sheet on that move's page with Finish and Cancel the
+move. A move the source committed (the session runs nowhere, and a committed source is the record)
+is found on the pane that became its record, whose card has "Bring it back"; a client that does not
+offer that button yet keeps the paused sheet of a committed move open until the person answers. A
+client that cannot reach the other end of an unfinished move says it without the buttons.
+
+While the sheet of a running move is hidden, the pane's chip shows it again, also when the source fell
+silent before it told a phase.
 
 Known gap (slice M4 closes it): until `move.status` carries the manifest, a client that did not
 receive the source's `move.updated` event `prepared` (it connected after it, and the event cursor

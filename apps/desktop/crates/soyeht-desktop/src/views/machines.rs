@@ -21,7 +21,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, div, px, rgb,
 };
 use soyeht_protocol::client_policy::{
-    MACHINE_ENGINE_CHANGED_CONFIRM, MACHINE_LINGER_WARNING, MACHINE_REMOVE_MOVE_OPEN, TRY_AGAIN,
+    MACHINE_ENGINE_CHANGED_CONFIRM, MACHINE_LINGER_WARNING, TRY_AGAIN,
 };
 
 /// The dot that marks something not as it should be: a connection that is not up.
@@ -200,7 +200,7 @@ fn machine_notes(row: &Row<'_>, wb: &Workbench, cx: &mut Context<Workbench>) -> 
         };
         notes.push(pick(palette, "remove", row, text, None, cx, remove));
         if refused {
-            notes.push(menus::note(palette, MACHINE_REMOVE_MOVE_OPEN).into_any_element());
+            notes.push(menus::note(palette, row.presence.move_open()).into_any_element());
         }
     }
     if row.presence.changed_to().is_some() {

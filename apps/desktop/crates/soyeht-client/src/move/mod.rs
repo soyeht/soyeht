@@ -38,7 +38,7 @@ mod wait;
 pub(crate) mod words;
 
 pub use carrier::{Carrier, Checked, Choice, Control, End, Party};
-pub use held::{Act, Computer, Computers, Held, begin, finds_again, pane_entry};
+pub use held::{Act, Computer, Computers, Gone, Held, begin, pane_entry};
 pub use machine::{Inbox, Machine, Time, Wall};
 pub use mover::{Mover, Side, Update};
 pub use outcome::{Arrival, Cause, Outcome, Pause, Refused, Report};

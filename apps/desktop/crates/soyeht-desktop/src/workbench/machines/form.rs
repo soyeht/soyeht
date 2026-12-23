@@ -9,8 +9,8 @@ use crate::{
 };
 use gpui::{Context, Entity};
 use soyeht_client::{
-    machines::{MachineId, Target, scrub},
-    r#move::Held,
+    machines::{MachineId, Presence, Target, scrub},
+    r#move::{Gone, Held},
 };
 
 /// What the sheet says when the text is not a target.
@@ -98,13 +98,7 @@ pub(crate) fn submit(window: &mut Workbench, cx: &mut Context<Workbench>) {
 /// Whether a move that starts on the machine `id` has begun and is not over. Its engine holds the
 /// session and is the one that cancels, and nobody could ask it once the machine is forgotten.
 pub(crate) fn is_moving_from(window: &Workbench, id: &MachineId) -> bool {
-    let held = if id == window.machines.in_view() {
-        window.moving.as_ref()
-    } else {
-        let parked = window.machines.parked.get(id);
-        parked.and_then(|parked| parked.moving.as_ref())
-    };
-    held.is_some_and(Held::has_begun)
+    super::move_of(window, id).is_some_and(Held::has_begun)
 }
 
 /// "Remove this machine", which asks for a second press: forgets a machine reached by `ssh`, and what
@@ -129,7 +123,9 @@ pub(crate) fn remove(window: &mut Workbench, id: &MachineId, cx: &mut Context<Wo
     }
     let ended = window.machines.set.computers(id).source;
     let engine = ended.map(|computer| computer.peer.engine_id);
-    end_moves_of(window, id, engine.as_deref());
+    let presence = window.machines.presences.get(id);
+    let gone = presence.map_or(Gone::Removed, Presence::removed);
+    end_moves_of(window, id, engine.as_deref().map(|engine| (engine, gone)));
     // `Set::remove` waits for the engine to revoke this computer's device, which only a paired
     // machine has. One reached by `ssh` (checked above) has none: its engine is told to stop and
     // the file is written, so this runs on the interface's own thread.

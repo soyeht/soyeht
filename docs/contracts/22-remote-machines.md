@@ -453,6 +453,11 @@ a computer, and the client says them where they bite:
 
 A Mac engine applies neither: it records no node.
 
+**While a move that began on the machine is open**, the Windows and Linux app does not remove it and
+says `machineRemoveMoveOpen`. When another engine answers there, the move can be neither finished nor
+cancelled, and it says `machineRemoveMoveOpenChanged` instead, which names the step that ends the
+move: `machineEngineChangedConfirm` (contract 26, section 10.2).
+
 ## 6. What the wire gains
 
 All optional, all in `contracts/protocol.json`, with vectors in `contracts/vectors/messages.json`.
