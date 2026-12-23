@@ -70,17 +70,18 @@ struct DictationEngineRow: View {
       Button(action: actions.select) {
         HStack(alignment: .top, spacing: PaneInteriorMetrics.rowSpacing) {
           Image(systemName: choice.isSelected ? "largecircle.fill.circle" : "circle")
-            .foregroundStyle(choice.isSelected ? style.accent : style.secondary)
+            .foregroundStyle(
+              choice.isSelected
+                ? style.accent : choice.isSelectable ? style.secondary : style.muted)
           VStack(alignment: .leading, spacing: PaneInteriorMetrics.tightSpacing) {
             Text(choice.engine.name).font(style.bodyFont).foregroundStyle(style.ink)
             Text(choice.engine.summary).font(style.captionFont).foregroundStyle(style.secondary)
           }
-          .opacity(choice.isSelectable ? 1 : PaneInteriorMetrics.disabledOpacity)
           Spacer(minLength: 0)
         }
         .contentShape(Rectangle())
       }
-      .buttonStyle(.plain)
+      .buttonStyle(UnfadedButtonStyle())
       .disabled(!choice.isSelectable)
       .accessibilityAddTraits(choice.isSelected ? .isSelected : [])
       .accessibilityIdentifier("dictation-engine-\(choice.id)")

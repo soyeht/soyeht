@@ -87,6 +87,7 @@ struct AvatarTile: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
+    .paletteFocusRing(RoundedRectangle(cornerRadius: PaneInteriorMetrics.cardRadius))
     .accessibilityLabel(title)
     .accessibilityAddTraits(selected ? .isSelected : [])
   }

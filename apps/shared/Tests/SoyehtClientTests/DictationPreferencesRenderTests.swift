@@ -56,6 +56,29 @@
     }
   }
 
+  /// An engine that cannot be chosen is read like any other, because its words say why: the
+  /// name draws in full `ink`. Faded, as it was, it was under 2:1 on the light palettes.
+  @MainActor @Test(arguments: [TerminalColorTheme.neoMilk, .neoSunriseGold])
+  func anEngineThatCannotBeChosenKeepsItsWordsUnfaded(theme: TerminalColorTheme) throws {
+    PaneInteriorRendering.registerFonts()
+    let phone = DictationEngine(
+      id: "phone", name: "Phone engine", badge: "Phone", summary: "Phones only.",
+      platforms: [.iPhone], languages: [.system], make: { SilentRecognizer() })
+    let store = DictationEngineStore(
+      registry: DictationEngineRegistry(fallback: .apple, others: [phone]),
+      defaults: scratchDefaults("dictation-unfaded"), platform: .mac)
+    let choice = try #require(store.choices.first { $0.id == "phone" })
+    #expect(!choice.isSelectable)
+    let style = AgentConversationStyle.pane(SoyehtThemeColorSet(palette: theme.palette))
+    let row = DictationEngineRow(
+      choice: choice, style: style,
+      actions: .init(select: {}, install: {}, remove: {}, cancel: {}))
+    let bitmap = try #require(
+      PaneInteriorRendering.bitmap(row, size: CGSize(width: 560, height: 120)))
+    let pixels = PaneInteriorRendering.histogram(bitmap)
+    #expect(PaneInteriorRendering.share(of: theme.palette.ink, in: pixels) > 0, "\(theme)")
+  }
+
   /// The mic's failure bubble wraps a long reason instead of cutting it: it grows by whole
   /// lines at a fixed width, so the popover that sizes itself from it shows every word.
   @MainActor @Test func micFailureBubbleWrapsALongReasonAtAFixedWidth() {

@@ -140,3 +140,12 @@ extension View {
     }
   }
 }
+
+/// Draws the label as it is, also while disabled, and dims it only while pressed. `.plain` fades
+/// a disabled label: the composer's send keeps the approved full `ink`, and a row that cannot be
+/// chosen yet keeps words that can be read.
+struct UnfadedButtonStyle: ButtonStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label.opacity(configuration.isPressed ? PaneInteriorMetrics.pressedOpacity : 1)
+  }
+}

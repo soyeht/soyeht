@@ -265,7 +265,7 @@ struct AgentComposerActionButton: View {
       .background(style.ink, in: Capsule())
       .contentShape(Capsule())
     }
-    .buttonStyle(AgentComposerPillStyle())
+    .buttonStyle(UnfadedButtonStyle())
     .disabled(!enabled)
     .accessibilityLabel(isStop ? "Stop the agent" : "Send message")
     .accessibilityIdentifier(isStop ? "agent-stop" : "agent-send")
@@ -280,13 +280,6 @@ struct AgentComposerActionButton: View {
     switch action {
     case .send(let enabled), .stop(let enabled): enabled
     }
-  }
-}
-
-/// Dims only while pressed: a disabled send keeps the approved full `ink`.
-private struct AgentComposerPillStyle: ButtonStyle {
-  func makeBody(configuration: Configuration) -> some View {
-    configuration.label.opacity(configuration.isPressed ? PaneInteriorMetrics.pressedOpacity : 1)
   }
 }
 
