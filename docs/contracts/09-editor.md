@@ -58,6 +58,8 @@ watches the disk, keeps history); the app renders and edits.
     within what the project panel and the Markdown preview leave of the pane. Go to Line and
     Go to Symbol count lines in the whole file: the page that holds the line is read when the
     loaded one does not, and the view scrolls to it.
+    The caret lands at the line's start; a number past the end names the last line; an entry
+    that is not a line number, or a page that cannot be read, leaves the caret where it was.
 9d. Start and end of the file. `Cmd+Up` and `Cmd+Down`, their `Shift` forms and Vim's `gg` and
     `G` mean the whole file, not the part loaded: the page that holds that end is read, and only
     that page. A selection is held by one page (`limits.editorViewportLines` lines), so a

@@ -32,3 +32,16 @@ public struct EditorNavigationTarget: Sendable {
     }
   }
 }
+
+extension EditorNavigationTarget {
+  /// The line, from zero, that a Go to Line entry names, or nil when it names none, so that
+  /// nothing moves. A number past the end of the file is clamped to its last line by
+  /// `goToEditorLine`, however large it is.
+  public static func line(named entry: String) -> UInt32? {
+    let digits = entry.trimmingCharacters(in: .whitespaces)
+    guard !digits.isEmpty, digits.utf8.allSatisfy({ UInt8(ascii: "0")...UInt8(ascii: "9") ~= $0 })
+    else { return nil }
+    let number = UInt32(digits) ?? .max
+    return number == 0 ? nil : number - 1
+  }
+}

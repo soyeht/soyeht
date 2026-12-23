@@ -108,7 +108,10 @@ struct EditorNavigationPalette: View {
         ForEach(matches, id: \.paletteId) { match in
           matchRow(match)
         }
-        if filteredCommands.isEmpty && symbols.isEmpty && matches.isEmpty && !query.isEmpty {
+        // A line number has no result list to be empty.
+        if activeMode != .line && filteredCommands.isEmpty && symbols.isEmpty && matches.isEmpty
+          && !query.isEmpty
+        {
           Text("No matches")
             .font(MacTheme.ui(MacTheme.TypeScale.caption))
             .foregroundStyle(MacTheme.secondary).padding(.vertical, MacTheme.Space.x18)
@@ -306,13 +309,15 @@ struct EditorNavigationPalette: View {
   }
 
   private func goToLine() {
-    guard let line = UInt32(query), line > 0, let file = client.selectedEditorFile else {
+    guard let line = EditorNavigationTarget.line(named: query),
+      let file = client.selectedEditorFile
+    else {
       status = "Enter a line number in an open editor file"
       return
     }
     Task { @MainActor in
       do {
-        try await client.goToEditorLine(file.file.fileId, line: line - 1)
+        try await client.goToEditorLine(file.file.fileId, line: line)
         mode = nil
       } catch { status = error.localizedDescription }
     }
