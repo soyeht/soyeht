@@ -2,6 +2,7 @@
 //! workspace's panes for the ones it has, and says plainly which ones it does not have yet.
 
 use crate::assets::Icon;
+use soyeht_client::InView;
 use soyeht_protocol::{PaneMode, WritingSection};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -80,16 +81,35 @@ impl Destination {
         }
     }
 
-    /// The panes this place shows: `None` for all of them, else only that mode.
-    pub fn shows(self, mode: &PaneMode) -> bool {
+    /// The panes this place is for: all of them, or those of one mode.
+    fn panes(self) -> InView {
         match self {
-            Self::Agents => true,
-            Self::Terminal => *mode == PaneMode::Terminal,
-            Self::Editor => *mode == PaneMode::Editor,
-            Self::Web => *mode == PaneMode::Web,
+            Self::Agents => InView::All,
+            Self::Terminal => InView::Mode(PaneMode::Terminal),
+            Self::Editor => InView::Mode(PaneMode::Editor),
+            Self::Web => InView::Mode(PaneMode::Web),
             // The places that draw no panes (`is_pane_grid`) show none.
-            _ => false,
+            _ => InView::Nothing,
         }
+    }
+
+    /// Whether this place shows the panes of a mode.
+    pub fn shows(self, mode: &PaneMode) -> bool {
+        match self.panes() {
+            InView::All => true,
+            InView::Mode(only) => only == *mode,
+            InView::Nothing | InView::Only(_) => false,
+        }
+    }
+
+    /// The panes the window draws in this place, for the state to tell what the person has seen
+    /// (contract 24, section 2): none while the form that starts an agent covers the stage, and the
+    /// `zoomed` pane alone while there is one.
+    pub fn in_view(self, start_shown: bool, zoomed: Option<&str>) -> InView {
+        if start_shown || !self.is_pane_grid() {
+            return InView::Nothing;
+        }
+        zoomed.map_or_else(|| self.panes(), |pane_id| InView::Only(pane_id.to_owned()))
     }
 
     /// Whether this place draws panes at all. The three writing places list the documents of
@@ -111,6 +131,29 @@ impl Destination {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_window_says_which_panes_it_draws() {
+        let (agents, terminal) = (Destination::Agents, Destination::Terminal);
+        assert_eq!(agents.in_view(false, None), InView::All);
+        assert_eq!(
+            terminal.in_view(false, None),
+            InView::Mode(PaneMode::Terminal)
+        );
+        assert_eq!(
+            agents.in_view(false, Some("p")),
+            InView::Only("p".to_owned())
+        );
+        assert_eq!(
+            Destination::Tasks.in_view(false, Some("p")),
+            InView::Nothing
+        );
+        assert_eq!(
+            agents.in_view(true, None),
+            InView::Nothing,
+            "a form covers them"
+        );
+    }
 
     #[test]
     fn the_rail_lists_every_place_once_in_the_mac_order() {

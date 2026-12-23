@@ -155,6 +155,7 @@ impl State {
                 view.set_shown(selected == Some(pane.workspace_id.as_str()) || view.is_followed());
             }
         }
+        self.settle_unseen();
     }
 
     /// The request that renames `target` to `typed`, or `None` when that is blank or the name it

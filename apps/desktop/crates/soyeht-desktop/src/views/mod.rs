@@ -112,6 +112,7 @@ impl Render for Workbench {
         self.hold_trust_keys(window, cx);
         crate::inbox_flow::settle(self, window, cx);
         self.apply_focus_request(window, cx);
+        self.tell_what_is_in_view();
         self.settle_preedit(window, cx);
         self.settle_rename(window, cx);
         self.window.height = f32::from(window.viewport_size().height);

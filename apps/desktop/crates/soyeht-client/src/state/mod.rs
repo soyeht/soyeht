@@ -67,6 +67,10 @@ pub struct State {
     screens: HashMap<String, TerminalScreen>,
     gaps: HashSet<String>,
     pub(crate) agents: HashMap<String, AgentView>,
+    /// What the person has not seen of each pane's last turn, and the panes the window draws
+    /// (`unseen`).
+    pub(crate) unseen: HashMap<String, crate::needs_you::Unseen>,
+    in_view: InView,
     /// The message each pane sent or received a moment ago, for its header.
     pub(crate) message_flows: crate::message_flow::MessageFlows,
     /// The question an agent put to the person about a web pane (may it use the signed-in
@@ -147,6 +151,8 @@ impl Default for State {
             screens: HashMap::new(),
             gaps: HashSet::new(),
             agents: HashMap::new(),
+            unseen: HashMap::new(),
+            in_view: InView::default(),
             message_flows: crate::message_flow::MessageFlows::default(),
             web_permissions: HashMap::new(),
             loops: HashMap::new(),
@@ -459,6 +465,7 @@ impl State {
         self.workspaces = snapshot.workspaces;
         self.replace_restarted(&snapshot.panes);
         self.panes = snapshot.panes;
+        self.adopt_unseen();
         self.forget_requests();
         self.screens.retain(|id, _| {
             self.panes
@@ -658,6 +665,8 @@ mod moves;
 pub use moves::{Arrival as MoveArrival, Record as MoveRecord, Unfinished};
 pub mod problem;
 mod trust;
+mod unseen;
+pub use unseen::InView;
 mod writing;
 pub(crate) use layout_draft::same_panes;
 pub use writing::Companion;

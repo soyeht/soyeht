@@ -800,7 +800,8 @@ Each is amended in the same pull request as the code that makes it true:
 | ADR 0211 | written with this contract; it loses "not built" | writes the answer |
 | Contract 17 | a terminal harness is no longer only listed | makes a terminal pane a recipient |
 | The reasons of W1 in the schema | `not_running` | stores the messages (pull request 570) |
-| Contract 24, section 1.1 | written with this contract; it loses "not built" | lists terminal panes, and adds the open messages to the wire |
+| Contract 24, section 1.1, all but its messages | written with this contract; it lost "not built" on 2026-12-23 | lists terminal panes (done) |
+| Contract 24, section 1.1, "A message that waits for the person" | loses "not built" | adds the open messages to the wire |
 | Contract 28, section 5 | points to R11 to R13 for an agent's message; a turn may go on by a hand-over | builds the gate, and builds the hand-over |
 
 ## 17. Provisional choices, and what changes from ADR 0165
