@@ -457,6 +457,7 @@ impl State {
             self.confirm_layout(workspace);
         }
         self.workspaces = snapshot.workspaces;
+        self.replace_restarted(&snapshot.panes);
         self.panes = snapshot.panes;
         self.forget_requests();
         self.screens.retain(|id, _| {
