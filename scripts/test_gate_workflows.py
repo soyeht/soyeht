@@ -88,7 +88,58 @@ def gate_list_problems(name: str, text: str) -> list[str]:
     return problems
 
 
+def evaluate(expression: str, contexts: dict[str, object]):
+    """A workflow expression of `==`, `!=`, `!`, `&&`, `||` and brackets, with a value for each context it reads."""
+    names = "|".join(map(re.escape, sorted(contexts, key=len, reverse=True)))  # a name can begin another
+    expression = re.sub(names, lambda name: repr(contexts[name[0]]), expression)
+    expression = re.sub(r"!(?!=)", " not ", expression).replace("&&", "and").replace("||", "or")
+    return eval(expression, {"__builtins__": {}})
+
+
 class GateWorkflowTests(unittest.TestCase):
+    def test_a_gate_starts_only_for_main_and_when_the_base_becomes_main(self):
+        workflow = (WORKFLOWS / "check-all.yml").read_text()
+        condition = re.search(r"\n  plan:\n    if: (.*)\n", workflow)[1]
+        below = {"ref": {"from": "below"}}
+        for event, base, action, changed_base, starts in (
+            ("push", None, None, None, True),
+            ("pull_request", "main", "opened", None, True), ("pull_request", "below", "opened", None, False),
+            ("pull_request", "main", "synchronize", None, True), ("pull_request", "below", "synchronize", None, False),
+            ("pull_request", "main", "reopened", None, True), ("pull_request", "below", "reopened", None, False),
+            # An edit of the text, and one of the base: to main, and away from it or between two others.
+            ("pull_request", "main", "edited", None, False), ("pull_request", "below", "edited", None, False),
+            ("pull_request", "main", "edited", below, True), ("pull_request", "below", "edited", below, False),
+        ):
+            with self.subTest(event=event, base=base, action=action, changed_base=changed_base):
+                contexts = {"github.event_name": event, "github.event.pull_request.base.ref": base,
+                            "github.event.action": action, "github.event.changes.base": changed_base}
+                self.assertEqual(bool(evaluate(condition, contexts)), starts)
+                # A run without a gate cancels none, and `pr-text` looks for the gate of an earlier run.
+                group = re.search(r"\n  group: check-all-\$\{\{ github\.ref \}\}\$\{\{ (.*) \}\}\n", workflow)[1]
+                self.assertEqual(evaluate(group, contexts), "" if starts else "-text")
+                lookup = re.search(r"\n  pr-text:\n.*?\n          gate: \$\{\{ (.*?) \}\}\n", workflow, re.DOTALL)[1]
+                self.assertEqual(evaluate(lookup, contexts), "" if starts else "lookup")
+        self.assertEqual(workflow.count(condition), 3)
+
+    def test_what_follows_the_plan_takes_the_decision_from_it(self):
+        workflow = (WORKFLOWS / "check-all.yml").read_text()
+        gate = re.search(r"\n  merge-gate:\n.*?\n    if: always\(\) && (.*?)\n", workflow, re.DOTALL)[1]
+        verdict = re.search(r"\n  check-all:\n.*?\n          gate: \$\{\{ (.*?) \}\}\n", workflow, re.DOTALL)[1]
+        # A plan that failed or was cancelled is a gate that did not pass, never one that was not started.
+        for plan, runs in (("success", True), ("failure", True), ("cancelled", True), ("skipped", False)):
+            with self.subTest(plan=plan):
+                contexts = {"needs.plan.result": plan, "needs.merge-gate.result": "failure"}
+                self.assertEqual(evaluate(gate, contexts), runs)
+                self.assertEqual(evaluate(verdict, contexts), "failure" if runs else "lookup")
+
+    def test_no_workflow_compares_with_the_base_commit_of_the_event(self):
+        # GitHub leaves it where main was when the pull request was opened. The checkout merges into main as it is
+        # now, so what landed in between would count as the pull request's (`hosted_gate.merges_into`).
+        stale = re.compile(r"\bbase\s*(?:\.\s*sha\b|\[\s*['\"]sha)")
+        self.assertTrue(stale.search("BASE_OID: ${{ github.event.pull_request.base.sha }}"))
+        self.assertEqual([str(path.relative_to(ROOT)) for directory in (WORKFLOWS, ACTIONS)
+                          for path in sorted(directory.rglob("*.y*ml")) if stale.search(path.read_text())], [])
+
     def test_every_workflow_delegates_to_check_all(self):
         problems = [
             problem

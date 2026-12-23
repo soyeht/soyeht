@@ -37,6 +37,11 @@ pub(super) struct Known {
     /// (`node_modules/...`), the first is the one the install hint of the contract names; the
     /// others are older lines, still known when a person has one.
     layouts: &'static [&'static str],
+    /// The name it gives itself in the reports of its state (contract 05, section 3.1), for the
+    /// harnesses seen to write them.
+    pub(super) reports_as: Option<&'static str>,
+    /// Whether it reports only when the terminal answers its question first (ADR 0211).
+    pub(super) asks_first: bool,
 }
 
 impl Known {
@@ -61,6 +66,8 @@ pub(super) const KNOWN: [Known; 6] = [
             "node_modules/@anthropic-ai/claude-code",
             "caskroom/claude-code",
         ],
+        reports_as: Some("claude-code"),
+        asks_first: true,
     },
     Known {
         id: registry_id(1),
@@ -70,6 +77,8 @@ pub(super) const KNOWN: [Known; 6] = [
             "cellar/codex",
             "node_modules/@openai/codex",
         ],
+        reports_as: Some("codex"),
+        asks_first: false,
     },
     Known {
         id: registry_id(2),
@@ -78,6 +87,8 @@ pub(super) const KNOWN: [Known; 6] = [
             ".local/share/cursor-agent/versions",
             "appdata/local/cursor-agent",
         ],
+        reports_as: None,
+        asks_first: false,
     },
     Known {
         id: registry_id(3),
@@ -90,6 +101,8 @@ pub(super) const KNOWN: [Known; 6] = [
             "node_modules/@opencode/cli",
             "node_modules/opencode-ai",
         ],
+        reports_as: Some("opencode"),
+        asks_first: false,
     },
     Known {
         id: registry_id(4),
@@ -97,6 +110,8 @@ pub(super) const KNOWN: [Known; 6] = [
         // A single native file that the installer puts in a folder on the `PATH`: the command
         // name (rules 2 and 3 above) tells it, and it has no layout of its own.
         layouts: &[],
+        reports_as: None,
+        asks_first: false,
     },
     // Not in the readiness table: no picker offers it (ADR 0192), a terminal can still run it.
     // Its shapes are those of the npm and Homebrew installs, not measured on a running one.
