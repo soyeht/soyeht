@@ -4,6 +4,7 @@
 
 use super::{Role, button, caption, card, heading};
 use crate::{
+    move_ui,
     theme::{Palette, pane_interior},
     views::{hint::hint, prelude::*, ui::not_available},
 };
@@ -18,15 +19,38 @@ pub(super) fn move_cards(
     wb: &Workbench,
     pane: &Pane,
     palette: &'static Palette,
+    cx: &mut Context<Workbench>,
 ) -> Option<AnyElement> {
     if let Some(record) = wb.state.move_record(&pane.pane_id) {
-        // Another computer's panes are not in this window yet (contract 22, slice F4).
         let machine = record.peer.name.clone();
-        let there = |key: &str, text: &'static str| {
-            button(id(key, &pane.pane_id), Role::Secondary, text, palette)
+        // "Bring it back" asks the computer the session went to, so it is live while the window
+        // reaches that computer. The window does not go from a move to a pane of the machine it
+        // went to yet, so "Open there" is not.
+        let reaches = wb.computers.reaches(&record).is_some();
+        let pane_id = pane.pane_id.clone();
+        let bring_back = button(
+            id("move-bring-back", &pane.pane_id),
+            Role::Secondary,
+            MOVE_BRING_BACK,
+            palette,
+        );
+        let bring_back = if reaches {
+            bring_back.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                move_ui::bring_back(this, &pane_id, cx);
+            }))
+        } else {
+            bring_back
                 .opacity(pane_interior::DISABLED_OPACITY)
                 .tooltip(hint(not_available(&machine), palette))
         };
+        let open_there = button(
+            id("move-open-there", &pane.pane_id),
+            Role::Secondary,
+            MOVE_OPEN_THERE,
+            palette,
+        )
+        .opacity(pane_interior::DISABLED_OPACITY)
+        .tooltip(hint(not_available(&machine), palette));
         return Some(
             card(pane_interior::COMPACT_SPACING, palette)
                 .child(heading(Icon::ArrowRightCircle, palette.ink, record.text))
@@ -34,18 +58,13 @@ pub(super) fn move_cards(
                     row()
                         .gap(px(pane_interior::COMPACT_SPACING))
                         .justify_end()
-                        .child(there("move-bring-back", MOVE_BRING_BACK))
-                        .child(there("move-open-there", MOVE_OPEN_THERE)),
+                        .child(bring_back)
+                        .child(open_there),
                 )
                 .into_any_element(),
         );
     }
-    let this = wb
-        .computers
-        .this
-        .as_ref()
-        .map_or("this computer", |this| this.peer.name.as_str());
-    let arrival = wb.state.move_arrival(&pane.pane_id, this)?;
+    let arrival = wb.state.move_arrival(&pane.pane_id, &arrived_on(wb))?;
     Some(
         card(pane_interior::COMPACT_SPACING, palette)
             .child(heading(Icon::ArrowRightCircle, palette.ink, arrival.marker))
@@ -57,4 +76,34 @@ pub(super) fn move_cards(
             )
             .into_any_element(),
     )
+}
+
+/// What the sentences of an arrival call the computer it is on: the machine in view, whose pane
+/// this is, and not always the computer the window runs on (contract 22).
+fn arrived_on(wb: &Workbench) -> String {
+    if !wb.machines.in_view_is_local() {
+        return wb.machines.in_view_name();
+    }
+    wb.computers
+        .this
+        .as_ref()
+        .map_or("this computer", |this| this.peer.name.as_str())
+        .to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::arrived_on;
+    use crate::workbench::machines::testing;
+    use gpui::TestAppContext;
+
+    #[gpui::test]
+    fn an_arrival_on_another_machine_names_that_machine_and_not_this_computer(
+        cx: &mut TestAppContext,
+    ) {
+        for (remote, name) in [(true, "box"), (false, "this computer")] {
+            let workbench = testing::window(cx, remote);
+            assert_eq!(workbench.read_with(cx, |wb, _| arrived_on(wb)), name);
+        }
+    }
 }

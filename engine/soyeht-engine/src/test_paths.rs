@@ -19,6 +19,16 @@ pub(crate) fn scratch_folder(purpose: &str) -> Folder {
     Folder::new(path)
 }
 
+/// Writes `body` to `path` as a program a test may run.
+#[cfg(all(test, unix))]
+pub(crate) fn write_program(path: &Path, body: &str) {
+    use std::os::unix::fs::PermissionsExt as _;
+    fs::write(path, body)
+        .unwrap_or_else(|error| panic!("cannot write {}: {error}", path.display()));
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755))
+        .unwrap_or_else(|error| panic!("cannot allow {}: {error}", path.display()));
+}
+
 /// [`soyeht_platform::testing::rooted`] as text.
 pub(crate) fn rooted_text(path: &str) -> String {
     soyeht_platform::testing::rooted(path)
