@@ -3,7 +3,7 @@
 
 use super::{
     cards::{Role, button as button_row},
-    pane::close_question_strip,
+    pane_questions::close_question_strip,
     ui::{hint, id, pressable},
 };
 use crate::{theme::type_scale, workbench::Workbench};
