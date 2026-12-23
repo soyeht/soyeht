@@ -355,9 +355,10 @@ a `permission_request` item, and the phone answers it.
     be passed by what one slice costs. A look is of the output and size the pane had: when either
     changed while it ran, it says nothing.
   - **A look that ran out of time** is taken again on the same output after 750 ms, 1.5 s and
-    3 s, and then only when the pane writes or is resized. The wait doubles with each look of the
-    question in a row that ran out of time, whatever output it read, up to 6 s, which new output
-    waits too; so the same output is looked at three times at most.
+    3 s, or the pane's rest when that is longer, and then only when the pane writes or is resized.
+    The wait doubles with each look of the question in a row that ran out of time, whatever output
+    it read, up to 6 s, which new output waits too; so the same output is looked at three times at
+    most.
   - **What the looks take from the rest.** Looks run on the four background workers the engine
     shares with its other work (the terminal's drains and read-ahead, the views' reads of their
     records, moves and tasks among it), one look per pane at a time, each about 1 s at most. The
