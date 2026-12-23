@@ -51,6 +51,13 @@ impl Programs {
         by_instance.push((instance.into(), programs));
     }
 
+    /// Whether the process `pid` is among the programs of `instance`.
+    pub(crate) fn runs(&self, instance: &str, pid: u32) -> bool {
+        let known = self.by_instance.lock().unwrap();
+        let mut programs = known.iter().filter(|(id, _)| id == instance);
+        programs.any(|(_, programs)| programs.iter().any(|program| program.pid == pid))
+    }
+
     /// The process of `instance` prints `bytes`.
     pub(crate) fn print(&self, instance: &str, bytes: &[u8]) {
         let mut printed = self.printed.lock().unwrap();
