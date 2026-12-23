@@ -151,7 +151,9 @@ impl Presentation<'_> {
         Some(match self.0.unavailable_reason.as_ref()? {
             UsageUnavailableReason::NotChecked => "Usage has not been checked yet.".to_owned(),
             UsageUnavailableReason::NoData => format!("{provider} has no usage data yet."),
-            UsageUnavailableReason::ToolNotFound => format!("{provider} not found on this Mac."),
+            UsageUnavailableReason::ToolNotFound => {
+                format!("{provider} not found on the computer.")
+            }
             UsageUnavailableReason::AppServerFailed => {
                 format!("{provider} app server could not provide usage.")
             }

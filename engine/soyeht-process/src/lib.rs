@@ -22,6 +22,7 @@
 
 pub mod curl;
 mod git;
+mod user_units;
 
 #[cfg(unix)]
 #[path = "system/unix.rs"]
@@ -47,9 +48,10 @@ use std::{
 
 pub use git::{
     GIT_UNAVAILABLE_MESSAGE, ReadOnlyGit, require_config_environment, require_git,
-    require_git_with, run_git, run_git_with,
+    require_git_with, run_git, run_git_with, run_git_with_input,
 };
 use system::Running;
+pub use user_units::leave;
 
 /// How long the pipes may stay open after the command exits or is killed.
 /// A descendant that left the process group can hold them; it is abandoned.
