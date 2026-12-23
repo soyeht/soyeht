@@ -23,6 +23,8 @@ extension MachineRegistry {
     async throws -> MachineHandle
   {
     guard let vault else { throw MachineError.pairingUnavailable }
+    // Before the pairing: a device this computer cannot keep would be left on the other machine.
+    guard !loadFailed else { throw MachineError.listUnreadable }
     let link = try PairingLink(text)
     // One engine, one route: pairing again with an engine this window already reaches would leave a
     // second device on it for nothing.
@@ -65,6 +67,8 @@ extension MachineRegistry {
   /// disconnect instead of a reply: it dials again (twice at most), and a refusal of the signed `hello`
   /// (`unauthorized`) says the device was revoked. Only a real failure is `stillListed`.
   func revokeOwnDevice(of handle: MachineHandle) async -> Removal {
+    // Already refused by that engine: there is nothing left to ask it.
+    if handle.client.remote.deviceRevoked { return .removed }
     guard let vault, handle.client.connected else { return .stillListed }
     let saved: DeviceCredential?
     do { saved = try vault.load(machineId: handle.id) } catch {

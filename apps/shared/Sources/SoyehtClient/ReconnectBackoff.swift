@@ -1,5 +1,34 @@
 import SoyehtProtocol
 
+/// The time the waits between dials are measured in; a test holds it.
+struct RestClock: Sendable {
+  var now: @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }
+  var sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+}
+
+/// What a client holds of the wakes it was told of (contract 22, section 8).
+struct WakeState {
+  /// The shortest time between two dials that wakes force: a path that keeps changing would
+  /// otherwise dial, and launch `ssh`, at every change.
+  static let dialFloor: Duration = .milliseconds(ClientPolicy.wakeDialFloorMs)
+
+  /// A wake that no dial has answered yet.
+  var requested = false
+  /// The live route is being asked whether it still answers.
+  var probing = false
+  var clock = RestClock()
+  private var forced: ContinuousClock.Instant?
+
+  /// Whether a wake may dial now; one that comes before the floor is over waits for it.
+  mutating func takeForcedDial() -> Bool {
+    guard requested else { return false }
+    let now = clock.now()
+    if let forced, forced.duration(to: now) < Self.dialFloor { return false }
+    (requested, forced) = (false, now)
+    return true
+  }
+}
+
 /// How long the client waits before it connects to the engine again. A refusal that repeats
 /// is not retried every second forever: the wait doubles up to a ceiling, and a connection
 /// that was established starts it over.

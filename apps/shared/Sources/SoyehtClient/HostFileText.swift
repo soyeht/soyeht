@@ -1,0 +1,101 @@
+import SwiftUI
+
+#if os(macOS)
+  import AppKit
+#endif
+
+// The two places a file of this computer can turn into a path inside a text, and the one rule
+// they ask (contract 22, section 7): `EngineClient.sharesHostFiles`. A text view of a document
+// derives from `HostFileTextView`; a SwiftUI field or editor takes `keepsHostPathsOut`.
+
+/// What a change of a text put into it that is a file of this computer.
+enum HostPathText {
+  /// The files of `files` whose path the change from `old` to `new` added. `files` is asked only
+  /// when the change put in more than one character at once with a separator among them, as a drop
+  /// or a paste does and typing does not.
+  static func files(added new: String, to old: String, from files: () -> [URL]) -> [URL] {
+    let (before, after) = (Array(old), Array(new))
+    var head = 0
+    while head < min(before.count, after.count), before[head] == after[head] { head += 1 }
+    var tail = 0
+    while tail < min(before.count, after.count) - head,
+      before[before.count - 1 - tail] == after[after.count - 1 - tail]
+    {
+      tail += 1
+    }
+    let put = after[head..<(after.count - tail)]
+    guard put.count > 1, put.contains("/") else { return [] }
+    func count(_ path: String, in text: String) -> Int {
+      text.components(separatedBy: path).count
+    }
+    return files().filter { count($0.path, in: new) > count($0.path, in: old) }
+  }
+}
+
+#if os(macOS)
+  /// The text view of a pane's document. Left to itself AppKit writes the path of a dropped or
+  /// pasted file into the text; a document of another machine refuses that file.
+  @MainActor open class HostFileTextView: NSTextView {
+    /// The client of the engine whose document this is.
+    public weak var documentEngine: EngineClient?
+
+    private func refuses(_ pasteboard: NSPasteboard) -> Bool {
+      documentEngine?.refuseHostFiles(pasteboard) == true
+    }
+
+    open override func paste(_ sender: Any?) {
+      if !refuses(.general) { super.paste(sender) }
+    }
+
+    /// Where a paste, a drop and a service's answer all reach the text.
+    open override func readSelection(
+      from pboard: NSPasteboard, type: NSPasteboard.PasteboardType
+    ) -> Bool {
+      refuses(pboard) ? false : super.readSelection(from: pboard, type: type)
+    }
+
+    open override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+      refuses(sender.draggingPasteboard) ? false : super.performDragOperation(sender)
+    }
+  }
+#endif
+
+/// A SwiftUI text field hands a drop or a paste to a field editor no subclass can reach, so the
+/// path is taken back out of the text it went into. `take` receives the files instead, where
+/// something can send their bytes; elsewhere the person is told why nothing happened.
+struct HostPathGuard: ViewModifier {
+  @Binding var text: String
+  let client: EngineClient
+  var take: (([URL]) -> Void)?
+  #if os(macOS)
+    var pasteboards: () -> [NSPasteboard] = { [NSPasteboard(name: .drag), .general] }
+  #endif
+
+  func body(content: Content) -> some View {
+    #if os(macOS)
+      content.onChange(of: text) { old, new in
+        guard !client.sharesHostFiles else { return }
+        let added = HostPathText.files(added: new, to: old) {
+          pasteboards().flatMap { pasteboard in
+            pasteboard.readObjects(
+              forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+          }
+        }
+        guard !added.isEmpty else { return }
+        text = old
+        if let take { take(added) } else { client.reportHostFileRefused() }
+      }
+    #else
+      content
+    #endif
+  }
+}
+
+extension View {
+  /// Keeps the path of a file of this computer out of `text` when its engine is another machine.
+  public func keepsHostPathsOut(
+    of text: Binding<String>, for client: EngineClient, take: (([URL]) -> Void)? = nil
+  ) -> some View {
+    modifier(HostPathGuard(text: text, client: client, take: take))
+  }
+}

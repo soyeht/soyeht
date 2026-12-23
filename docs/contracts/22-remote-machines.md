@@ -143,7 +143,8 @@ Which route a machine takes:
   sent on the other. The person removes one of the two. When one of the two connections is by
   `ssh`, that is always the one closed, whichever came first: the local engine is the client's own
   and a paired engine proved itself, while an `ssh` route only claims its id. Of two `ssh` routes
-  the later is closed.
+  the later is closed. The local engine's connection is never the one closed: a paired machine that
+  turns out to be it gives way too.
 
 ## 4. The `ssh` route
 
@@ -478,7 +479,8 @@ engine runs; that read looks for one local file, and an engine with no answer to
 three rows) reads nothing.
 A client asks `engine.status` after each connection to a remote engine and when the person opens the
 machine's details. When the answer is `false` it shows `machineLingerWarning` with a command, and a
-"Check again" action that asks once more; it does not poll.
+"Check again" action that asks once more; it does not poll. The person may dismiss the warning;
+the Mac keeps it dismissed for that machine until the app ends.
 
 The command names the engine's account when the client can name it safely. The account whose
 programs must keep running is the engine's, which is not the account of the person at the client,
@@ -607,14 +609,19 @@ network path changed**:
   to answer. An answer leaves it alone: a path change that did not break the route costs it
   nothing, and a pane keeps its stream. No answer ends the route and dials it at once.
 
+A network that keeps changing wakes again and again, so one probe is in flight at a time, and two
+dials that wakes force are at least `wakeDialFloorMs` apart: a wake that comes sooner dials when the
+floor is over, unless the waits have dialled by then.
+
 The targets, measured by slice F7 on a wired network, the tailnet with a direct path and the tailnet
 through a relay:
 
 - the 95th percentile from a key to its echo is at most the same percentile on the machine itself,
   plus one round trip, plus 5 ms;
-- after a wake or a path change a waiting route starts to dial within 1 s and a dead one within
-  `machineProbeMs` plus 1 s, and the machine is back in the time its route takes to open (the
-  greeting, or the WebSocket's handshake);
+- after a wake or a path change a waiting route starts to dial within 1 s, unless a wake forced a
+  dial less than `wakeDialFloorMs` before, and a dead one within `machineProbeMs` plus 1 s, and
+  the machine is back in the time its route takes to open (the greeting, or the WebSocket's
+  handshake);
 - a network that fails with no event is noticed within `sshAliveSeconds` times `sshAliveMisses` on
   the `ssh` route.
 

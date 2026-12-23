@@ -16,6 +16,7 @@ export const clientPolicy = {
     "bridgeStartMs": 20000,
     "bridgeGreetingMs": 45000,
     "machineProbeMs": 3000,
+    "wakeDialFloorMs": 5000,
     "renderedViewKeepAliveMs": 10000
   },
   "webRead": {

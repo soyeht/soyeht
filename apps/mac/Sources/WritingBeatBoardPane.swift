@@ -282,7 +282,7 @@ private struct BeatEditorSheet: View {
       TextEditor(text: $bodyText)
         .font(MacTheme.ui(MacTheme.TypeScale.caption))
         .scrollContentBackground(.hidden).floatingField(textArea: true)
-        .frame(height: 112)
+        .frame(height: 112).keepsHostPathsOut(of: $bodyText, for: client)
       ViewThatFits(in: .horizontal) {
         HStack(spacing: MacTheme.Space.x10) {
           categoryPicker

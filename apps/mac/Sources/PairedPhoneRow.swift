@@ -10,7 +10,7 @@ struct PairedPhoneRow: View {
 
   var body: some View {
     HStack(spacing: MacTheme.Space.x12) {
-      Image(systemName: device.kind == .computer ? "laptopcomputer" : "iphone")
+      Image(systemName: PairingCopy.symbol(for: device.kind))
         .font(.system(size: MacTheme.TypeScale.subheading, weight: .medium))
         .foregroundStyle(MacTheme.accent)
       VStack(alignment: .leading, spacing: MacTheme.Space.x2) {
