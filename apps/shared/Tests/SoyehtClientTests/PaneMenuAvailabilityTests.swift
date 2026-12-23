@@ -1,4 +1,5 @@
 import Foundation
+import SoyehtProtocol
 import Testing
 
 @testable import SoyehtClient
@@ -56,22 +57,35 @@ private func facts(_ change: (inout PaneWindowFacts) -> Void) -> PaneWindowFacts
   #expect(shown.isEnabled)
 }
 
-@MainActor @Test func aPaneOpensOnlyWhereTheEngineInViewAnswers() {
+/// The menu item, its key and what carries it out all ask this.
+@MainActor @Test func aPaneCommandThatCanDoNothingIsOff() {
+  func allowed(_ change: @escaping (inout PaneWindowFacts) -> Void) -> Set<PaneShortcut> {
+    let shown = menu(change)
+    return Set(PaneShortcut.allCases.filter(shown.allows))
+  }
+  let engines: Set<PaneShortcut> = [.newPane, .splitRight, .splitDown, .closePane]
+  let all = Set(PaneShortcut.allCases)
+  #expect(allowed { ($0.engineAnswers, $0.selectedPaneId) = (true, "a") } == all)
+  #expect(allowed { $0.selectedPaneId = "a" } == all.subtracting(engines), "the engine is away")
+  #expect(allowed { $0.engineAnswers = true } == [.newPane], "no pane in the workspace")
+  #expect(allowed { _ in } == [], "a machine that is away, with no pane")
+
   let shown = menu()
-  #expect(shown.isEnabled && !shown.opensPane, "the other pane commands stay")
-  #expect(shown.newPaneRefusal != nil)
-  shown.report(facts { $0.engineAnswers = true }, by: view)
-  #expect(shown.opensPane && shown.newPaneRefusal == nil)
+  for command in all {
+    #expect((shown.refusal(of: command) != nil) == engines.contains(command), "\(command)")
+  }
+  shown.report(facts { ($0.engineAnswers, $0.selectedPaneId) = (true, "a") }, by: view)
+  #expect(all.allSatisfy { shown.refusal(of: $0) == nil })
   shown.open(.preferences)
-  #expect(!shown.opensPane, "the rule of the other pane commands holds too")
-  shown.close(.preferences)
-  // The top bar's "+" also works from another place, and says why when it does not.
-  shown.report(facts { ($0.destination, $0.engineAnswers) = (.editor, true) }, by: view)
-  #expect(shown.engineAnswers && !shown.opensPane)
+  #expect(!all.contains(where: shown.allows), "nothing under an overlay")
+}
+
+/// The top bar's "+" also works from another place, and says why when it does not.
+@MainActor @Test func theButtonOfANewPaneAsksOnlyTheEngineInView() {
+  let shown = menu { ($0.destination, $0.engineAnswers) = (.editor, true) }
+  #expect(shown.engineAnswers && shown.newPaneRefusal == nil && !shown.allows(.newPane))
   shown.report(facts { $0.destination = .editor }, by: view)
   #expect(!shown.engineAnswers && shown.newPaneRefusal != nil)
-  shown.windowClosed(by: view)
-  #expect(!shown.engineAnswers, "no window, no engine in view")
 }
 
 @MainActor @Test func moveToIsOfferedOnlyWhereThePaneMenuActsAndThePaneCanMove() {

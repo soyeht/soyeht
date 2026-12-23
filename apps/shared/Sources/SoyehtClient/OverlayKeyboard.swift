@@ -40,7 +40,22 @@
       _ shortcut: EditorShortcut, action: @escaping () -> Void
     ) -> some View {
       background {
-        OverlayShortcutReader(shortcut: shortcut, action: action).frame(width: 0, height: 0)
+        OverlayKeyReader(matches: { event, _ in shortcut.matches(event) }, action: action)
+          .frame(width: 0, height: 0)
+      }
+    }
+
+    /// Return, while nothing in the overlay has the keyboard: a field answers its own.
+    public func overlayReturn(action: @escaping () -> Void) -> some View {
+      background {
+        OverlayKeyReader(
+          matches: { event, window in
+            let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+            return OverlayKeyboardView.isReturn(event) && flags.isEmpty
+              && window?.firstResponder is OverlayKeyboardView
+          }, action: action
+        )
+        .frame(width: 0, height: 0)
       }
     }
   }
@@ -53,15 +68,15 @@
     func updateNSView(_ view: OverlayKeyboardView, context: Context) {}
   }
 
-  private struct OverlayShortcutReader: NSViewRepresentable {
-    let shortcut: EditorShortcut
+  private struct OverlayKeyReader: NSViewRepresentable {
+    let matches: @MainActor (NSEvent, NSWindow?) -> Bool
     let action: () -> Void
 
-    func makeNSView(context: Context) -> OverlayShortcutView { OverlayShortcutView() }
+    func makeNSView(context: Context) -> OverlayKeyView { OverlayKeyView() }
 
-    func updateNSView(_ view: OverlayShortcutView, context: Context) {
-      view.answer = { [enabled = context.environment.isEnabled] event in
-        guard enabled, shortcut.matches(event) else { return false }
+    func updateNSView(_ view: OverlayKeyView, context: Context) {
+      view.answer = { [weak view, enabled = context.environment.isEnabled] event in
+        guard enabled, matches(event, view?.window) else { return false }
         action()
         return true
       }
@@ -69,7 +84,7 @@
   }
 
   /// Where AppKit, and `OverlayKeyboardView` for the content of an overlay, offers the key.
-  @MainActor private final class OverlayShortcutView: NSView {
+  @MainActor private final class OverlayKeyView: NSView {
     var answer: ((NSEvent) -> Bool)?
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool { answer?(event) == true }
@@ -305,12 +320,19 @@
         || event.charactersIgnoringModifiers == "w" && flags == .command
     }
 
-    /// Nothing in the overlay has the keyboard. Tab gives it to the overlay's first field.
+    /// Return, and the Enter of the number pad.
+    static func isReturn(_ event: NSEvent) -> Bool { [36, 76].contains(event.keyCode) }
+
+    /// Nothing in the overlay has the keyboard. Tab gives it to the overlay's first field, and
+    /// Return is the overlay's (`overlayReturn`).
     override func keyDown(with event: NSEvent) {
-      guard event.keyCode == 48, let overlay = rule.keyboardOverlay, let drawn = view(of: overlay)
-      else { return }
-      window?.selectKeyView(following: drawn)
-      keepFromPanes()
+      guard let overlay = rule.keyboardOverlay, let drawn = view(of: overlay) else { return }
+      if event.keyCode == 48 {
+        window?.selectKeyView(following: drawn)
+        keepFromPanes()
+      } else if Self.isReturn(event) {
+        _ = drawn.performKeyEquivalent(with: event)
+      }
     }
   }
 #endif

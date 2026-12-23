@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SoyehtProtocol
 
 #if os(macOS)
   import AppKit
@@ -15,7 +16,7 @@ public struct PaneWindowFacts: Equatable, Sendable {
   public var revokingDevice = false
   /// The engine whose panes the window shows answers.
   public var engineAnswers = false
-  /// The pane the person works in.
+  /// The pane the person works in, when it is one of the workspace shown.
   public var selectedPaneId: String?
 
   public init(destination: WorkspaceDestination) { self.destination = destination }
@@ -94,20 +95,37 @@ public final class PaneMenuAvailability {
 
   private var window: Window { shownWindow.flatMap { windows[$0] } ?? Window() }
 
-  /// The one rule, for the menu and for the window's own handling of the pane commands.
+  /// The panes are what the window shows and nothing is over them. What a command needs besides is
+  /// `allows(_:)`.
   public var isEnabled: Bool {
     window.facts?.destination == .agents && !windowCovered && !newPaneForm && !window.minimized
   }
 
-  /// The same rule for the commands that open a pane: New Pane and the splits also need the engine
-  /// the pane would open on.
-  public var opensPane: Bool { isEnabled && engineAnswers }
+  /// Whether one pane command can do something: read by its menu item, by its key and by what
+  /// carries it out. Every one but New Pane acts on the selected pane, and the ones the engine
+  /// carries out need it to answer.
+  public func allows(_ command: PaneShortcut) -> Bool {
+    isEnabled && (command == .newPane || window.facts?.selectedPaneId != nil)
+      && (!Self.needsEngine(command) || engineAnswers)
+  }
+
+  /// Why `command` is off, when that is the engine's doing; the rest needs no words.
+  public func refusal(of command: PaneShortcut) -> String? {
+    Self.needsEngine(command) ? newPaneRefusal : nil
+  }
+
+  private static func needsEngine(_ command: PaneShortcut) -> Bool {
+    switch command {
+    case .newPane, .splitRight, .splitDown, .closePane: true
+    case .focusLeft, .focusRight, .focusUp, .focusDown, .nextPane, .previousPane, .zoomPane: false
+    }
+  }
 
   /// Whether the engine in view answers. A button that is no pane command (the top bar's "+", the
   /// empty grid's) asks only this.
   public var engineAnswers: Bool { window.facts?.engineAnswers == true }
 
-  /// Why no pane can open, when that is the engine's doing; what is over the window needs no words.
+  /// Why no pane can open while the engine in view does not answer.
   public var newPaneRefusal: String? { engineAnswers ? nil : Self.waitsForEngine }
   static let waitsForEngine = "Reconnecting to the engine…"
 

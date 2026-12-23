@@ -336,7 +336,9 @@ struct WorkspaceWindow: View {
     facts.closingWorkspace = workspaceCloseQuestion != nil
     facts.revokingDevice = deviceToRevoke != nil
     facts.engineAnswers = client.connected
-    facts.selectedPaneId = client.selectedPaneId
+    if selectedOutline?.workspaceId == selectedTaskWorkspaceId {
+      facts.selectedPaneId = client.selectedPaneId
+    }
     return facts
   }
 

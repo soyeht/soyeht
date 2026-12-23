@@ -14,7 +14,10 @@ struct NewPaneSheet: View {
   @State private var form = NewPaneForm()
   @State private var showsAgentPicker = false
   @State private var submitting = false
+  /// The person asked for the pane while it could not be made.
+  @State private var refused = false
   @FocusState private var promptFocused: Bool
+  @Environment(PaneMenuAvailability.self) private var menu
 
   /// The form with the kind the mode switch shows.
   private var current: NewPaneForm {
@@ -23,9 +26,12 @@ struct NewPaneSheet: View {
     value.workspaceId = slotWorkspaceId
     return value
   }
-  private var canCreate: Bool {
-    current.canCreate(harnesses: client.harnesses, submitting: submitting)
+  private var refusal: String? {
+    current.refusal(
+      harnesses: client.harnesses, engineAnswers: menu.engineAnswers,
+      choosesFolders: client.sharesHostFiles)
   }
+  private var canCreate: Bool { !submitting && refusal == nil }
   private var catalogue: AgentCatalogue? { client.agentCatalogues[form.harness] }
   private var effortOption: ConfigOption? { client.effortOption(harness: form.harness) }
 
@@ -135,8 +141,8 @@ struct NewPaneSheet: View {
                 PaneSendButtonLabel.mac
               }
               .buttonStyle(.plain)
-              .overlayShortcut(EditorShortcut(key: "\r", shift: true), action: create)
               .disabled(!canCreate)
+              .overlayShortcut(EditorShortcut(key: "\r", shift: true), action: create)
             }
           }
           .padding(EdgeInsets(top: 14, leading: 16, bottom: 12, trailing: 16))
@@ -146,9 +152,9 @@ struct NewPaneSheet: View {
 
           metadata
             .frame(height: PaneLayoutContentMetrics.newPaneMetadataHeight)
-          if !client.sharesHostFiles && form.directory.isEmpty {
-            Text(directoryHelp).font(MacTheme.ui(MacTheme.TypeScale.small))
-              .foregroundStyle(MacTheme.muted)
+          if let refusal {
+            Text(refusal).font(MacTheme.ui(MacTheme.TypeScale.small))
+              .foregroundStyle(refused ? MacTheme.danger : MacTheme.muted)
           }
           ViewThatFits(in: .horizontal) {
             modeSwitch(horizontal: true)
@@ -178,6 +184,8 @@ struct NewPaneSheet: View {
       await Task.yield()
       if mode == .agent { promptFocused = true }
     }
+    .overlayReturn(action: create)
+    .onChange(of: refusal) { _, _ in refused = false }
     .onChange(of: HarnessPickerModel.availabilityKeys(client.harnesses)) { _, _ in
       selectFirstHarness()
     }
@@ -294,7 +302,10 @@ struct NewPaneSheet: View {
   }
 
   private func create() {
-    guard canCreate else { return }
+    guard canCreate else {
+      refused = refusal != nil
+      return
+    }
     let request = current
     submitting = true
     Task { @MainActor in

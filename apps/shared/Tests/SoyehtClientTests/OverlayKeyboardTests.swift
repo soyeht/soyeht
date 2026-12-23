@@ -18,6 +18,7 @@
       var arrows = 0
       var paneButton = 0
       var overlayButton = 0
+      var returns = 0
       var showsPanes = true
       var seesMenu = false
     }
@@ -57,6 +58,7 @@
             .overlayShortcut(EditorShortcut(key: "k")) { model.overlayButton += 10 }
             .disabled(true)
         }
+        .overlayReturn { model.returns += 1 }
         .task {
           model.seesMenu = menu != nil
           await Task.yield()
@@ -152,7 +154,10 @@
         #expect(desk.window.firstResponder === desk.keyboard, "\(pane): at once")
         try await desk.settle()
         #expect(desk.model.seesMenu, "the overlay is in the environment of its place")
-        for key in ["z", "\r", " "] { try desk.press(key) }
+        for key in ["z", " "] { try desk.press(key) }
+        let returns = desk.model.returns
+        try desk.press("\r", code: enter)
+        #expect(desk.model.returns == returns + 1, "\(pane): Return is the overlay's")
         desk.window.firstResponder?.tryToPerform(#selector(NSText.paste(_:)), with: nil)
         #expect(desk.model.composer == "draft", "\(pane)")
         #expect(desk.window.firstResponder === desk.keyboard, "\(pane)")
@@ -176,6 +181,8 @@
       try desk.press("\u{F701}", code: 125, [.function, .numericPad])
       #expect(desk.model.query == "z" && desk.model.composer == "draft")
       #expect(desk.model.arrows == 1)
+      try desk.press("\r", code: enter)
+      #expect(desk.model.returns == 0, "the field answers its own Return")
 
       // A pane that asks for the keyboard while the overlay is up does not keep it.
       desk.window.makeFirstResponder(desk.terminal)

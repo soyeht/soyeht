@@ -46,7 +46,7 @@ struct PaneCommands: Commands {
       Button("Undo") { NSApp.sendAction(Selector(("undo:")), to: nil, from: nil) }
         .keyboardShortcut("z", modifiers: .command)
       Button("Redo") {
-        if !NSApp.redoWhereThereIsSomething(), menu.isEnabled {
+        if !NSApp.redoWhereThereIsSomething(), menu.allows(.zoomPane) {
           NotificationCenter.default.post(name: .zoomSoyehtPane, object: nil)
         }
       }
@@ -114,9 +114,6 @@ private struct PaneCommandItem: View {
   let name: Notification.Name
   let object: Any?
 
-  /// Whether the command opens a pane.
-  private var opens: Bool { [.newPane, .splitRight, .splitDown].contains(shortcut) }
-
   var body: some View {
     Button(title) {
       // The composer keeps the arrows for its selection while it holds text.
@@ -124,7 +121,7 @@ private struct PaneCommandItem: View {
       NotificationCenter.default.post(name: name, object: object)
     }
     .keyboardShortcut(shortcut.keyEquivalent, modifiers: PaneShortcut.modifiers)
-    .disabled(opens ? !menu.opensPane : !menu.isEnabled)
-    .help(opens ? menu.newPaneRefusal ?? "" : "")
+    .disabled(!menu.allows(shortcut))
+    .help(menu.refusal(of: shortcut) ?? "")
   }
 }
