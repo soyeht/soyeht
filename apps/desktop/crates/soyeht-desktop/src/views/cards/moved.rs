@@ -78,17 +78,14 @@ pub(super) fn move_cards(
     )
 }
 
-/// What the sentences of an arrival call the computer it is on: the machine in view, whose pane
+/// What the sentences of a move call the computer it arrives on: the machine in view, whose pane
 /// this is, and not always the computer the window runs on (contract 22).
-fn arrived_on(wb: &Workbench) -> String {
-    if !wb.machines.in_view_is_local() {
-        return wb.machines.in_view_name();
+pub(in crate::views) fn arrived_on(wb: &Workbench) -> String {
+    if wb.machines.in_view_is_local() {
+        wb.computers.this_name().to_owned()
+    } else {
+        wb.machines.in_view_name()
     }
-    wb.computers
-        .this
-        .as_ref()
-        .map_or("this computer", |this| this.peer.name.as_str())
-        .to_owned()
 }
 
 #[cfg(test)]

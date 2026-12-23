@@ -34,6 +34,18 @@ struct MoveWordsTests {
     }
   }
 
+  @Test("every warning of the vector reads as its sentence")
+  func warnings() throws {
+    let cases = try ContractVector.load("move")["warnings"].array ?? []
+    #expect(cases.count >= 5)
+    for found in cases {
+      let warning = MoveWarning(
+        kind: try #require(MoveWarningKind(rawValue: found["kind"].string ?? "")))
+      let names = MoveWords.Names(machine: found["here"].string ?? ClientPolicy.moveThisComputer)
+      #expect(MoveWords.warning(warning, names) == found["text"].string)
+    }
+  }
+
   @Test("a reason this build does not know says the general sentence")
   func unknownReason() {
     let finding = MoveFinding(reason: MoveRefusal(rawValue: "from_the_future") ?? .unknown("x"))
