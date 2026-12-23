@@ -310,15 +310,24 @@ private func textEdit() -> TextEdit {
   #expect(client.pendingClose(forPane: "p") == .drop)
 }
 
-@MainActor @Test func aWorkspaceEmptiedElsewhereIsClosedAndAGoneOneIsForgotten() throws {
-  let emptied = try client(asking: .terminal)
-  #expect(emptied.pendingClose(forWorkspace: "w").question != nil)
-  emptied.removePane("p")
-  #expect(emptied.pendingClose(forWorkspace: "w") == .close)
+@MainActor @Test func aWorkspaceClosedElsewhereIsNeverClosedAgain() throws {
+  // The engine publishes a `pane.closed` for each pane, then `workspace.closed`.
+  let client = try client(asking: .terminal)
+  var waiting: String? = "w"
+  var closed: [String] = []
+  func settle() {
+    waiting.map { client.pendingClose(forWorkspace: $0) }?.settle(&waiting) { closed.append($0) }
+  }
 
-  let gone = try client(asking: .terminal)
-  gone.applyWorkspaceClosed(.object(["workspaceId": .string("w")]))
-  #expect(gone.pendingClose(forWorkspace: "w") == .drop)
+  settle()
+  #expect(waiting == "w")
+  client.removePane("p")
+  #expect(client.pendingClose(forWorkspace: "w") == .drop)
+  settle()
+  client.applyWorkspaceClosed(.object(["workspaceId": .string("w")]))
+  #expect(client.pendingClose(forWorkspace: "w") == .drop)
+  settle()
+  #expect(waiting == nil && closed.isEmpty)
 }
 
 @MainActor @Test func eachPendingCloseIsClearedWhenItsOwnQuestionGoes() throws {

@@ -30,16 +30,19 @@ private struct QuestionSheet: View {
     .padding(MacTheme.Space.x18)
     .macSheetSurface(.question)
     .foregroundStyle(MacTheme.ink)
-    // Escape, also when the answer that changes nothing is the primary button: a button takes
-    // one keyboard shortcut, and that one takes Return.
+    // Escape, also when the answer that changes nothing is the primary button, whose one
+    // shortcut is Return.
     .background {
-      Button(question.dismissTitle) { give(.dismiss) }
-        .keyboardShortcut(.cancelAction)
-        .disabled(answering || !asking)
-        .frame(width: 0, height: 0)
-        .opacity(0)
-        .focusable(false)
-        .accessibilityHidden(true)
+      ForEach(question.answers.filter { question.keys(of: $0).contains(.escape) }, id: \.self) {
+        choice in
+        Button(question.label(of: choice)) { give(choice) }
+          .keyboardShortcut(.cancelAction)
+          .disabled(answering || !asking)
+          .frame(width: 0, height: 0)
+          .opacity(0)
+          .focusable(false)
+          .accessibilityHidden(true)
+      }
     }
     .interactiveDismissDisabled()
     // Left alone, the keyboard starts on the leading button, which may be the one that loses
@@ -58,15 +61,19 @@ private struct QuestionSheet: View {
     ) { give(choice) }
     .disabled(answering || !asking)
     .focused($focused, equals: choice)
+    .keyboardShortcut(shortcut(of: choice))
     switch question.kind(of: choice) {
-    case .primary: button.buttonStyle(.floatingPrimary).keyboardShortcut(.defaultAction)
+    case .primary: button.buttonStyle(.floatingPrimary)
     case .secondary: button.buttonStyle(.floatingSecondary)
-    case .destructive:
-      button.buttonStyle(.floatingDanger)
-        .keyboardShortcut(
-          question.keys(of: choice).contains(.commandDelete)
-            ? KeyboardShortcut(.delete, modifiers: .command) : nil)
+    case .destructive: button.buttonStyle(.floatingDanger)
     }
+  }
+
+  /// The shortcut the button itself takes. A button takes one, so Escape is given above.
+  private func shortcut(of choice: QuestionPresentation.Answer) -> KeyboardShortcut? {
+    let keys = question.keys(of: choice)
+    if keys.contains(.returnKey) { return .defaultAction }
+    return keys.contains(.commandDelete) ? KeyboardShortcut(.delete, modifiers: .command) : nil
   }
 
   private func give(_ choice: QuestionPresentation.Answer) {

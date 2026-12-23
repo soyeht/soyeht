@@ -38,7 +38,8 @@ public enum PendingClose: Equatable, Sendable {
   }
 
   /// Applies it to `id`, what waits for the answer. A question that still stands keeps the id;
-  /// otherwise the id is cleared, and `close` runs when the close is still to happen.
+  /// otherwise the id is cleared, and `close` runs when the close is still to happen. A Cancel
+  /// pressed as a save lands can lose to this: what closes then has nothing left to lose.
   public func settle(_ id: inout String?, close: (String) -> Void) {
     guard question == nil, let target = id else { return }
     id = nil
@@ -115,17 +116,22 @@ extension EngineClient {
   public func pendingClose(forPane paneId: String) -> PendingClose {
     if let question = closeConfirmation(forPane: paneId) { return .asking(question) }
     // Only a document stops asking while its pane is there, and only its file can say that it
-    // has nothing left to lose: without the file the pane stays.
+    // has nothing left to lose: without the file the pane stays. The next press closes it with
+    // no question, and nothing typed is lost by that: the engine keeps a closed pane's draft
+    // with its file (`prepare_pane_close` only marks the pane closed), and opening the path
+    // again brings it back (`reconcile_reopened_file`).
     let judged =
       panes.contains { $0.paneId == paneId }
       && editorFiles.values.contains { $0.file.paneId == paneId }
     return judged ? .close : .drop
   }
 
-  /// What the close of the workspace that waits for its answer is now.
+  /// What the close of the workspace that waits for its answer is now. It stops asking when it
+  /// is gone or empty, and neither is closed on an old press: an empty one loses nothing by
+  /// staying, and the engine, which publishes each `pane.closed` before `workspace.closed`, may
+  /// have closed it already.
   public func pendingClose(forWorkspace workspaceId: String) -> PendingClose {
-    if let question = closeConfirmation(forWorkspace: workspaceId) { return .asking(question) }
-    return workspaces.contains { $0.workspaceId == workspaceId } ? .close : .drop
+    closeConfirmation(forWorkspace: workspaceId).map(PendingClose.asking) ?? .drop
   }
 
   /// Closes a workspace and its panes, after what was typed in its documents has reached the
