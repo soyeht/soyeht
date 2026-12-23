@@ -8,10 +8,11 @@
 //!
 //! **When a pane is read.** Never on a period, for every live terminal. A pane is read on demand
 //! (`agent.list` reads them all unless the last read is younger than [`FRESH_MS`]) and, while an
-//! app watches, when the pane has printed since its last read, which a change of the foreground
-//! program always does; those reads are coalesced on a slow tick ([`INTERVAL_MS`]). An idle shell
-//! costs nothing. A pane that holds a report of its harness's state is read when it prints also
-//! with no app watching: the foreground is what ends a report (`terminal_status`).
+//! app watches or the computer is kept awake only while an agent works, when the pane has printed
+//! since its last read, which a change of the foreground program always does; those reads are
+//! coalesced on a slow tick ([`INTERVAL_MS`]). An idle shell costs nothing. A pane that holds a
+//! report of its harness's state is read when it prints also with neither: the foreground is what
+//! ends a report (`terminal_status`).
 //!
 //! Nothing here holds the Core lock across the supervisor (ADR 0079). A scan is a background job
 //! that asks the supervisor and matches what it answers; its result is applied under the lock.
@@ -249,13 +250,15 @@ impl Core {
         }
     }
 
-    /// Whether an app subscribed to events watches the panes.
+    /// Whether the panes are read as they print: an app subscribed to events watches them, or
+    /// the computer is kept awake only while an agent works (contract 27) and a harness in a
+    /// terminal would make a difference, which has to be known with every window closed.
     fn watched(&self) -> bool {
-        self.clients.values().any(|client| client.events)
+        self.host.power.scans_terminals() || self.clients.values().any(|client| client.events)
     }
 
-    /// The panes that printed since they were read and are to be read: all of them while an app
-    /// watches, else the ones that hold a report of their harness's state.
+    /// The panes that printed since they were read and are to be read: all of them while the
+    /// panes are watched, else the ones that hold a report of their harness's state.
     fn panes_to_read(&self) -> impl Iterator<Item = &String> {
         let watched = self.watched();
         let printed = self.foreground().printed.iter();

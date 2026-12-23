@@ -333,6 +333,12 @@ fn public_question(
     Ok((public, event))
 }
 
+/// Whether a native request of `method` asks the person something: a permission or a form. The
+/// others (files, terminals) are the engine's to answer, however long they take.
+pub(crate) fn asks_the_person(method: &str) -> bool {
+    matches!(method, "session/request_permission" | "elicitation/create")
+}
+
 pub fn receive(
     state: &mut State,
     saved: &mut StoredPane,
@@ -356,6 +362,8 @@ pub fn receive(
         .active
         .as_ref()
         .ok_or_else(|| invalid("Question has no active prompt"))?;
+    // Contract 27 counts its hold from when a question was asked, which `keep_awake::work` reads
+    // back as this deadline less the timeout: another deadline rule has to tell it the time.
     let expires_ms = now_ms + QUESTION_TIMEOUT_MS;
     let request_id = Uuid::new_v4().to_string();
     let expires_at = chrono::DateTime::from_timestamp_millis(expires_ms)
@@ -518,10 +526,7 @@ pub fn decision(
         expired,
         timestamp,
     } = decision;
-    if !matches!(
-        request.method.as_str(),
-        "session/request_permission" | "elicitation/create"
-    ) {
+    if !asks_the_person(&request.method) {
         super::effects::finish(
             request,
             Err(super::effects::failure(if expired {

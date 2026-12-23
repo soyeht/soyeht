@@ -28,9 +28,7 @@ pub trait Clock: Send + Sync {
     }
 
     fn timestamp(&self) -> String {
-        chrono::DateTime::from_timestamp_millis(self.now_ms())
-            .map(|value| value.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
-            .unwrap_or_else(|| "1970-01-01T00:00:00.000Z".into())
+        crate::model::timestamp_of(self.now_ms())
     }
 }
 
