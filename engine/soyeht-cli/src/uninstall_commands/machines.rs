@@ -4,10 +4,18 @@
 //! `machines` (`contracts/vectors/saved-machines.json`).
 
 use serde_json::Value;
-use soyeht_protocol::client_policy::SAVED_MACHINES_FILE;
+use soyeht_protocol::{client_policy::SAVED_MACHINES_FILE, text::scrub};
 use std::{fs, io, path::Path};
 
-/// A saved machine that was paired: the other computer lists this one among its devices.
+/// The longest name of a machine passed on and shown: the other computer chose it.
+const NAME_CHARS: usize = 64;
+/// The most names one run passes on and says; the others are counted. The command line that
+/// carries them has a limit, and a message a person reads has a length.
+pub(super) const NAMES_SAID: usize = 32;
+
+/// A saved machine that was paired: the other computer lists this one among its devices. Its
+/// name is the other computer's own word: no control or hidden characters, at most
+/// [`NAME_CHARS`] characters, and `?` when nothing is left of it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Paired {
     pub(super) id: String,
@@ -35,10 +43,19 @@ pub(super) fn paired(data: &Path) -> io::Result<Vec<Paired>> {
         .filter_map(|record| {
             Some(Paired {
                 id: record["id"].as_str()?.to_owned(),
-                name: record["name"].as_str()?.to_owned(),
+                name: said(record["name"].as_str()?),
             })
         })
         .collect())
+}
+
+fn said(name: &str) -> String {
+    let name: String = scrub(name).chars().take(NAME_CHARS).collect();
+    if name.is_empty() {
+        "?".to_owned()
+    } else {
+        name
+    }
 }
 
 #[cfg(test)]
@@ -68,6 +85,29 @@ mod tests {
                 "{form}"
             );
         }
+        let long = "n".repeat(NAME_CHARS + 1);
+        let odd = [
+            "a\nforged: ok",
+            "\u{1b}]0;t\u{7}",
+            "-x",
+            "\u{0}\n",
+            long.as_str(),
+        ];
+        let records: Vec<Value> = odd
+            .iter()
+            .map(|name| serde_json::json!({ "id": "i", "name": name, "route": "paired" }))
+            .collect();
+        let text = serde_json::to_vec(&records).unwrap();
+        fs::write(directory.join(SAVED_MACHINES_FILE), text).unwrap();
+        let read: Vec<String> = paired(&directory)
+            .unwrap()
+            .into_iter()
+            .map(|machine| machine.name)
+            .collect();
+        assert_eq!(
+            read,
+            ["aforged: ok", "]0;t", "-x", "?", &long[..NAME_CHARS]]
+        );
         fs::write(directory.join(SAVED_MACHINES_FILE), "{not json").unwrap();
         assert!(paired(&directory).is_err());
         fs::remove_dir_all(directory).unwrap();

@@ -67,6 +67,8 @@ struct Options {
     /// The names of the paired machines saved when a window asked, before it takes this computer
     /// off any: what the run after it says of them, if it has to refuse.
     saved_machines: Vec<String>,
+    /// How many more were saved than the names passed.
+    saved_more: usize,
 }
 
 fn parse(args: &[&str]) -> Result<Options> {
@@ -84,6 +86,10 @@ fn parse(args: &[&str]) -> Result<Options> {
             "--after" => {
                 let pid = args.next().and_then(|pid| pid.parse().ok());
                 options.after = Some(pid.ok_or_else(|| invalid("--after needs a process id"))?);
+            }
+            "--saved-more" => {
+                let more = args.next().and_then(|more| more.parse().ok());
+                options.saved_more = more.ok_or_else(|| invalid("--saved-more needs a number"))?;
             }
             "--saved-machine" => {
                 let name = args
@@ -123,7 +129,7 @@ fn parse(args: &[&str]) -> Result<Options> {
     if options.log.is_some() && options.after.is_none() {
         return Err(invalid("--log goes with --after PID"));
     }
-    if !options.saved_machines.is_empty() && options.after.is_none() {
+    if (!options.saved_machines.is_empty() || options.saved_more > 0) && options.after.is_none() {
         return Err(invalid("--saved-machine goes with --after PID"));
     }
     if options.detach && options.after.is_none() {

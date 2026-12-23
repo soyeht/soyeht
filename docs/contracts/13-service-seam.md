@@ -406,14 +406,18 @@ machine does (contract 22, section 5), and waits no longer than
 stays on it, keeps this computer in its list until it is revoked there, and is never waited for
 further. `soyeht uninstall --delete-data` reads the file before it deletes it and names those
 machines in `"stillListedOn"`; the run a window started says them in its message.
+A machine's name is the other computer's own word, so it is read without control or hidden
+characters and cut to 64 characters, and one run names at most 32 and counts the rest.
 From the command line, with no window, no machine is asked: every paired machine saved is named.
 **A refusal after the hand-over does not undo this.** The run that uninstalls starts only once the
 window has ended, and it can still refuse or stop part way: the window did not end in time, another
 window was opened, the check it repeats failed, or the removal itself did. The app and what was not
 removed stay, but the machines that had already answered no longer list this computer and are no
 longer saved, so the person pairs them again. The window gives that run the names of the machines
-saved when it asked (`--saved-machine`), and its message and log name those that are gone from
-`machines.json` (`uninstallMachinesLeft`).
+saved when it asked (`--saved-machine`, and `--saved-more` for the number it does not name), and
+its message and log name those that are gone from `machines.json` (`uninstallMachinesLeft`,
+`uninstallMachinesMore`). When the file cannot be read by then, they say that some may be gone
+(`uninstallMachinesMaybeLeft`).
 
 The Windows uninstaller runs the command line, so on an installed Windows copy every paired machine
 keeps the entry. An engine that asks for the person's code refuses the computer's node for 24 hours

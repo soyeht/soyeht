@@ -19334,6 +19334,8 @@
       "uninstallDoneTitle": "Soyeht was uninstalled",
       "uninstallDoneKept": "Your data stays on this computer.",
       "uninstallDoneDeleted": "Your data was removed.",
+      "uninstallMachinesMore": "and {n} more",
+      "uninstallMachinesMaybeLeft": "Computers paired with this one may already have removed it from their list. Pair them again if they do not connect.",
       "pushNeedsYouTitle": "An agent needs you",
       "pushNeedsYouBody": "Open Soyeht to see what it asks.",
       "projectTrustTitle": "Trust this folder?",

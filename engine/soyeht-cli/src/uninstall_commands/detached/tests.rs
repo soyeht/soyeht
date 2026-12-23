@@ -18,6 +18,7 @@ const DELETE_AFTER: Options = Options {
     after: Some(42),
     log: None,
     saved_machines: Vec::new(),
+    saved_more: 0,
 };
 
 /// A rig of a Mac whose app around the program is this profile's.
@@ -151,6 +152,17 @@ fn a_run_that_refuses_late_names_the_computers_already_left() {
         assert!(error.to_string().ends_with(&note), "{error}");
         assert!(log_of(&rig).exists());
     }
+    // The names a run could not pass on are counted: of three more, the two saved now stayed.
+    let options = Options {
+        saved_machines: vec!["studio".into()],
+        saved_more: 3,
+        ..DELETE_AFTER
+    };
+    let more = UNINSTALL_MACHINES_MORE.replace("{n}", "1");
+    commands.asked.borrow_mut().clear();
+    let error = ran_with(&rig, &commands, &executable, &options, Ok(false), true).unwrap_err();
+    assert!(error.to_string().ends_with(&more), "{error}");
+    assert!(told(&commands, &format!("{note} {more}")));
     // Nothing was left when every machine saved then is saved still.
     let options = Options {
         saved_machines: vec!["nas".into()],
@@ -159,6 +171,95 @@ fn a_run_that_refuses_late_names_the_computers_already_left() {
     commands.asked.borrow_mut().clear();
     ran_with(&rig, &commands, &executable, &options, Ok(false), true).unwrap_err();
     assert!(!told(&commands, UNINSTALL_MACHINES_LEFT));
+    // A file that cannot be read any more may have lost any of them.
+    fs::write(&file, "{").unwrap();
+    commands.asked.borrow_mut().clear();
+    ran_with(&rig, &commands, &executable, &options, Ok(false), true).unwrap_err();
+    assert!(told(&commands, UNINSTALL_MACHINES_MAYBE_LEFT));
+}
+
+/// The refusals the run itself comes to, after the window: each names them too.
+#[cfg(unix)]
+#[test]
+fn a_run_that_stops_in_the_removal_names_the_computers_already_left() {
+    let left_studio = || Options {
+        saved_machines: vec!["studio".into()],
+        ..DELETE_AFTER
+    };
+    let note = format!("{UNINSTALL_MACHINES_LEFT} studio");
+    let refused = |rig: &Rig, commands: &Yes, executable: &Path, message: &str| {
+        let error =
+            ran_with(rig, commands, executable, &left_studio(), Ok(true), true).unwrap_err();
+        assert!(
+            told(commands, message) && told(commands, &note),
+            "{message}"
+        );
+        assert!(error.to_string().ends_with(&note), "{error}");
+        assert!(log_of(rig).exists());
+    };
+    // The app is not this profile's: nothing changes.
+    let (rig, _, executable) = mac("late-unchanged");
+    refused(&rig, &Yes::default(), &executable, UNINSTALL_FAILED);
+
+    let (rig, commands, executable) = mac("late-window");
+    let window = soyeht_platform::fs::announce_window(&window_marks(&rig.layout), 7).unwrap();
+    refused(&rig, &commands, &executable, UNINSTALL_OTHER_WINDOW);
+    drop(window);
+
+    let (rig, commands, executable) = mac("late-partly");
+    let _engine = rig.engine_answers();
+    refused(&rig, &commands, &executable, UNINSTALL_PARTLY);
+}
+
+#[test]
+fn a_long_list_of_machines_is_passed_on_in_part_and_counted() {
+    let (rig, commands, executable) = mac("many");
+    let records: Vec<Value> = (0..machines::NAMES_SAID + 3)
+        .map(|at| json!({ "id": at.to_string(), "name": format!("m{at}"), "route": "paired" }))
+        .collect();
+    fs::create_dir_all(&rig.layout.data).unwrap();
+    let file = rig.layout.data.join(SAVED_MACHINES_FILE);
+    fs::write(file, serde_json::to_vec(&records).unwrap()).unwrap();
+    let passed = RefCell::new(Vec::new());
+    let options = Options {
+        detach: true,
+        ..DELETE_AFTER
+    };
+    let base = rig.root.join("base");
+    let log = log_of(&rig);
+    start(
+        &rig.layout,
+        &commands,
+        &options,
+        &base,
+        &executable,
+        &log,
+        |_, arguments, _| {
+            passed.borrow_mut().extend(
+                arguments
+                    .iter()
+                    .map(|argument| argument.to_string_lossy().into_owned()),
+            );
+            Ok(())
+        },
+    )
+    .unwrap();
+    // The same bound holds for the names a finished run says, here all of them.
+    let all: Vec<String> = (0..machines::NAMES_SAID + 3)
+        .map(|at| format!("m{at}"))
+        .collect();
+    let all: Vec<&str> = all.iter().map(String::as_str).collect();
+    let more = UNINSTALL_MACHINES_MORE.replace("{n}", "3");
+    let last = machines::NAMES_SAID - 1;
+    assert!(said_names(&all, 0).ends_with(&format!("m{last} {more}")));
+    assert_eq!(said_names(&[], 3), more);
+    let passed = passed.into_inner();
+    let named = passed
+        .iter()
+        .filter(|argument| *argument == "--saved-machine")
+        .count();
+    assert_eq!(named, machines::NAMES_SAID);
+    assert_eq!(passed[passed.len() - 2..], ["--saved-more", "3"]);
 }
 
 /// Whether one of the commands run was an alert that said `text`.

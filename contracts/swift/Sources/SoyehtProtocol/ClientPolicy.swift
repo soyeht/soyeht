@@ -197,6 +197,8 @@ public enum ClientPolicy {
     public static let uninstallDoneTitle = "Soyeht was uninstalled"
     public static let uninstallDoneKept = "Your data stays on this computer."
     public static let uninstallDoneDeleted = "Your data was removed."
+    public static let uninstallMachinesMore = "and {n} more"
+    public static let uninstallMachinesMaybeLeft = "Computers paired with this one may already have removed it from their list. Pair them again if they do not connect."
     public static let pushNeedsYouTitle = "An agent needs you"
     public static let pushNeedsYouBody = "Open Soyeht to see what it asks."
     public static let projectTrustTitle = "Trust this folder?"

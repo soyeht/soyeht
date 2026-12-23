@@ -13,8 +13,9 @@ use soyeht_cli::Result;
 use soyeht_protocol::client_policy::{
     UNINSTALL_APP_LEFT, UNINSTALL_DONE_DELETED, UNINSTALL_DONE_KEPT, UNINSTALL_DONE_TITLE,
     UNINSTALL_FAILED, UNINSTALL_FAILED_TITLE, UNINSTALL_LEFT_BEHIND, UNINSTALL_LOG,
-    UNINSTALL_MACHINES_LEFT, UNINSTALL_OTHER_WINDOW, UNINSTALL_PARTLY, UNINSTALL_PARTLY_DATA,
-    UNINSTALL_SKIPPED, UNINSTALL_STILL_LISTED, UNINSTALL_STILL_OPEN,
+    UNINSTALL_MACHINES_LEFT, UNINSTALL_MACHINES_MAYBE_LEFT, UNINSTALL_MACHINES_MORE,
+    UNINSTALL_OTHER_WINDOW, UNINSTALL_PARTLY, UNINSTALL_PARTLY_DATA, UNINSTALL_SKIPPED,
+    UNINSTALL_STILL_LISTED, UNINSTALL_STILL_OPEN,
 };
 use soyeht_service::{Commands, Layout};
 use std::{
@@ -104,6 +105,10 @@ pub(super) fn arguments(
     for name in &options.saved_machines {
         arguments.extend(["--saved-machine".into(), name.into()]);
     }
+    if options.saved_more > 0 {
+        let more = options.saved_more.to_string();
+        arguments.extend(["--saved-more".into(), more.into()]);
+    }
     arguments
 }
 
@@ -130,7 +135,9 @@ pub(super) fn start(
             soyeht_platform::log::failure("uninstall.machines_unreadable", &error);
             Vec::new()
         });
-        run.saved_machines = saved.into_iter().map(|machine| machine.name).collect();
+        let mut names = saved.into_iter().map(|machine| machine.name);
+        run.saved_machines = names.by_ref().take(machines::NAMES_SAID).collect();
+        run.saved_more = names.count();
     }
     let arguments = arguments(layout, &run, after, None);
     let arguments: Vec<&OsStr> = arguments.iter().map(OsString::as_os_str).collect();
@@ -208,7 +215,8 @@ pub(super) fn run(
             }
             if let Some(listed) = value[STILL_LISTED].as_array() {
                 let listed: Vec<&str> = listed.iter().filter_map(Value::as_str).collect();
-                stayed.push(format!("{UNINSTALL_STILL_LISTED} {}", listed.join(", ")));
+                let listed = said_names(&listed, 0);
+                stayed.push(format!("{UNINSTALL_STILL_LISTED} {listed}"));
             }
             if unfinished.is_some() {
                 failing(&stayed.join("\n\n"));
@@ -264,22 +272,43 @@ fn done(options: &Options) -> &'static str {
 }
 
 /// What a run that did not finish adds about the computers the window already took this one off:
-/// the ones saved when it asked that are not saved now. Nothing when there are none, or when the
-/// file cannot be read now, which the log says.
+/// the ones saved when it asked that are not saved now. Nothing when there were none; when the
+/// file cannot be read now, which the log says, that some may be gone.
 fn left_machines(layout: &Layout, options: &Options) -> Option<String> {
     let mut names: Vec<&str> = options.saved_machines.iter().map(String::as_str).collect();
     if names.is_empty() {
         return None;
     }
-    let saved = machines::paired(&layout.data)
-        .map_err(|error| soyeht_platform::log::failure("uninstall.machines_unreadable", &error))
-        .ok()?; // ignored: logged just above.
+    let saved = match machines::paired(&layout.data) {
+        Ok(saved) => saved,
+        Err(error) => {
+            soyeht_platform::log::failure("uninstall.machines_unreadable", &error);
+            return Some(UNINSTALL_MACHINES_MAYBE_LEFT.to_owned());
+        }
+    };
+    // How many are saved now that the names passed do not cover.
+    let mut others = 0;
     for machine in &saved {
-        if let Some(at) = names.iter().position(|name| *name == machine.name) {
-            names.remove(at);
+        match names.iter().position(|name| *name == machine.name) {
+            Some(at) => drop(names.remove(at)),
+            None => others += 1,
         }
     }
-    (!names.is_empty()).then(|| format!("{UNINSTALL_MACHINES_LEFT} {}", names.join(", ")))
+    let said = said_names(&names, options.saved_more.saturating_sub(others));
+    (!said.is_empty()).then(|| format!("{UNINSTALL_MACHINES_LEFT} {said}"))
+}
+
+/// Machine names as a message says them: at most [`machines::NAMES_SAID`] of `names`, then how
+/// many others there are, those of `names` and `more` that have no name here.
+fn said_names(names: &[&str], more: usize) -> String {
+    let said = &names[..names.len().min(machines::NAMES_SAID)];
+    let more = more + names.len() - said.len();
+    let said = said.join(", ");
+    if more == 0 {
+        return said;
+    }
+    let more = UNINSTALL_MACHINES_MORE.replace("{n}", &more.to_string());
+    format!("{said} {more}").trim_start().to_owned()
 }
 
 /// Waits, at most [`WINDOW_LOOKS`] looks, for the person to close the windows of the profile.
