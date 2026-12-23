@@ -92,15 +92,26 @@ public final class MoveSheetModel {
   @ObservationIgnored private var checkRounds: [Int]
   @ObservationIgnored private let updates: AsyncStream<MoveTold>.Continuation
   @ObservationIgnored private var consumer: Task<Void, Never>?
+  /// Whether the banner of section 10.5 offers the move again once the sheet is closed.
+  @ObservationIgnored private let findsAgain: @MainActor (String) -> Bool
 
-  /// A sheet over `source` and the computers the person could move the pane to.
+  /// A sheet over `source` and the computers the person could move the pane to; `open` is the
+  /// computer (by its place in `computers`) and the id of a move that is already open, which the
+  /// banner of section 10.5 finishes.
   public init(
     paneId: String, harness: String, source: MoveParty, computers: [MoveComputer],
+    open: (index: Int, moveId: String)? = nil,
+    findsAgain: @escaping @MainActor (String) -> Bool = { _ in false },
     time: any MoveTime = MoveSystemTime()
   ) {
-    sheet = MoveSheet(
-      paneId: paneId, harness: harness,
-      computers: computers.map { ($0.engineId, $0.name) })
+    self.findsAgain = findsAgain
+    let named = computers.map { (engineId: $0.engineId, name: $0.name) }
+    sheet =
+      open.map {
+        MoveSheet(
+          paneId: paneId, harness: harness, computers: named, chosen: $0.index,
+          moveId: $0.moveId)
+      } ?? MoveSheet(paneId: paneId, harness: harness, computers: named)
     self.source = source
     checkRounds = Array(repeating: 0, count: computers.count)
     let (stream, continuation) = AsyncStream.makeStream(of: MoveTold.self)
@@ -141,6 +152,8 @@ public final class MoveSheetModel {
   /// Asks `rows` that are not known yet. A row that is not asked again keeps the answer it waits
   /// for: only a row that is asked starts a new round, and so drops what an earlier ask would say.
   private func check<Rows: Sequence<Int>>(rows: Rows) {
+    // A sheet over a move that is open has nothing to ask the computers.
+    guard sheet.isChoosing else { return }
     let paneId = sheet.paneId
     for index in rows {
       guard case .checking = sheet.candidates[index].readiness else { continue }
@@ -163,6 +176,17 @@ public final class MoveSheetModel {
     }
     sheet.checkAgain()
     check(rows: failed)
+  }
+
+  /// Whether the sheet may be closed now. A pause keeps it open, because closing would lose the
+  /// move, unless the person can find the move again outside the sheet (`findsAgain`): the banner
+  /// offers it to be finished or cancelled. A move that committed is not one the banner offers, so
+  /// its pause keeps the sheet open, and a pause the sheet could not tell from the engines (the
+  /// person cancelled a read) is judged by the engines' states and not by the pause.
+  public var canDismiss: Bool {
+    guard case .ended(.paused(let held, _, _)) = sheet.stage else { return sheet.canDismiss }
+    guard let moveId = held ?? sheet.moveId else { return false }
+    return findsAgain(moveId)
   }
 
   public func choose(_ index: Int) { sheet.choose(index) }

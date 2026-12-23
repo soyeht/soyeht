@@ -274,7 +274,8 @@ public struct MoveSheet: Sendable {
 
   /// Whether the sheet may be closed now. A move that runs, or that stopped half way and waits for
   /// the person's answer, is held by this sheet's model: closing would lose it (contract 26,
-  /// section 10.5), so the sheet closes after "Cancel" or after the answer.
+  /// section 10.5), so the sheet closes after "Cancel" or after the answer. The model lets a pause
+  /// go when the banner finds the move again (`MoveSheetModel.canDismiss`).
   public var canDismiss: Bool {
     switch stage {
     case .moving, .ended(.paused): false

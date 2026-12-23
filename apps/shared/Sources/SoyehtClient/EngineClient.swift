@@ -45,6 +45,8 @@ public final class EngineClient {
   public let usage = UsageReplica()
   /// The `move.updated` events this connection received, for the carrier of a move to read.
   public let moves = MoveInbox()
+  /// The moves that are not final, for the banner of one that did not finish (contract 26).
+  public internal(set) var openMoves = MoveOpenMoves()
   /// The computers a session of this one could move to, once the app knows the machines the
   /// person has paired (contract 22); none until then, and "Move to…" is not offered.
   @ObservationIgnored public var moveRoute: (@MainActor () -> MoveRoute?)?
@@ -514,7 +516,9 @@ public final class EngineClient {
       .powerChanged:
       break
     case .writingChanged: try applyWritingEvent(params)
-    case .moveUpdated: moves.accept(eventName, params)
+    case .moveUpdated:
+      moves.accept(eventName, params)
+      openMoves.accept(eventName, params)
     }
   }
 
@@ -576,6 +580,7 @@ public final class EngineClient {
     try applyEditorSnapshot(sections, panes: panes)
     try applyWritingSnapshot(sections, panes: panes)
     try applyProjectTrustSnapshot(sections)
+    try openMoves.load(sections)
     applyWebSnapshot(panes: panes)
     pairRequests = requests
     cursor = UInt64(result.cursor)!
