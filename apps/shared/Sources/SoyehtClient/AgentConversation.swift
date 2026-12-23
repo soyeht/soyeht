@@ -360,17 +360,14 @@ extension AgentConversationView where HarnessControl == EmptyView {
           AgentSettledRows(
             entries: Array(entries.dropLast()), snapshot: snapshot, style: style,
             open: [subagents, thoughts], row: { transcriptEntry($0, in: snapshot) })
-          if let newest = entries.last { transcriptEntry(newest, in: snapshot).id(newest.id) }
+          ForEach(entries.suffix(1)) { transcriptEntry($0, in: snapshot) }
           AgentSubagentWaitingStatus(entries: entries, style: style)
-          // The end of the content, padding included: a scroll to it leaves the last line whole
-          // above the composer, with the same room under it as above the first row.
-          Color.clear.frame(height: PaneInteriorMetrics.cardVerticalPadding)
-            .id(AgentConversationFollow.bottomAnchor)
+          AgentTranscriptEnd()
         }.scrollTargetLayout()
           .padding(.horizontal, inset)
           .padding(.top, PaneInteriorMetrics.cardVerticalPadding)
       }
-      .defaultScrollAnchor(view.scroll.place == .bottom ? .bottom : nil)
+      .liesAtBottom(opensAtEnd: view.scroll.place == .bottom)
       .scrollPosition(id: $bottomVisibleId, anchor: .bottom)
       .onChange(of: bottomVisibleId) { _, _ in recordPlace() }
       .onChange(of: pin.isPinned) { _, _ in recordPlace() }

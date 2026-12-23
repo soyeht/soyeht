@@ -102,6 +102,7 @@ extension RenderedView {
   /// for them at every keystroke, and a view holds up to the window of items.
   mutating func drawRows() {
     rows = items.compactMap(RenderedRow.init)
+    latestRevision = rows.compactMap(\.revision).max() ?? 0
     waitingQuestion = nil
     for case .question(let question) in rows.reversed() where question.waiting {
       waitingQuestion = question
