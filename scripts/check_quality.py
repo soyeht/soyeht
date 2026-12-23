@@ -1,19 +1,34 @@
 #!/usr/bin/env python3
-"""Fail unless measured code quality matches the versioned baseline exactly."""
+"""Fail when measured code quality is worse than the versioned baseline (ADR 0221).
+
+An entry that measures above its baseline fails. One that measures below it passes and is
+reported: the post-merge watch lowers the file after the merge, from what the full run on main
+measured (a change may still lower it itself). Two things below the baseline fail all the same: a
+measured path that is not there, and a central object count that reaches 0 without the change
+writing it (`blind_entries`).
+
+`--if-baseline-moved SHA` is the check before a landing: SHA is the commit the gate ran on (the
+head of a pull request, or the merge commit or main commit of a hosted check). The gate read the
+baseline of the newest main that commit holds, its merge-base with `origin/main`. It does nothing
+when `origin/main` still has that file, and runs the whole check, on a tree that holds the new
+main, when it does not.
+"""
 
 from __future__ import annotations
 
 import argparse
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
 from check_pane_interior import scan as pane_interior_problems
-from gate_base import BASE_BRANCH, resolve_base
+from gate_base import BASE_BRANCH, full_oid, resolve_base
 from hardening_gate import mask, test_module_files, without_cfg_test
 from quality_core import (
     BASELINE_NAME,
+    DUPLICATION_SCANS,
     JUSTIFICATIONS_NAME,
     PANIC_CEILING,
     PANIC_KEY,
@@ -24,12 +39,13 @@ from quality_core import (
     compare,
     differences,
     justification_for,
-    load_justifications,
     measure,
+    new_justifications,
     periphery_status,
     source_files,
     tool_paths,
     unjustified_relaxations,
+    write_measured,
 )
 
 
@@ -169,6 +185,92 @@ def central_object_changes(baseline: dict, actual: dict) -> list[Change]:
     return changes
 
 
+def has_core_struct(repo: Path) -> bool:
+    path = repo / CORE_STRUCT_FILE
+    return path.is_file() and any(
+        CORE_STRUCT.search(line) for line in path.read_text(encoding="utf-8").splitlines()
+    )
+
+
+def measured_paths(baseline: dict) -> list[tuple[str, str]]:
+    """(entry, path) for every path the entries of `baseline` are measured from. Every path of
+    `AREAS` is one of a scan under the same name, so the files listed under it are covered."""
+    scans = [
+        (f"duplication {area}", path)
+        for area, (paths, _) in DUPLICATION_SCANS.items()
+        if area in baseline["duplication"]
+        for path in paths
+    ]
+    central = {
+        "core_impl_files": CORE_SOURCE,
+        "core_open_fields": CORE_STRUCT_FILE,
+        "engine_client_extension_files": ENGINE_CLIENT_SOURCE,
+        "workbench_impl_files": WORKBENCH_SOURCE,
+    }
+    return scans + [
+        (f"central object {name}", path)
+        for name, path in central.items()
+        if name in baseline.get(CENTRAL_OBJECT_KEY, {})
+    ]
+
+
+def blind_entries(repo: Path, expected: dict, current: dict) -> list[str]:
+    """What measures below the baseline only because the check no longer sees it. A missing path
+    or a renamed object reads as 0, which would pass, and the watch would then write that 0."""
+    problems = [
+        f"{entry}: {path} is not there; point the check at where it moved"
+        for entry, path in measured_paths(expected)
+        if not (repo / path).exists()
+    ]
+    if "core_open_fields" in expected.get(CENTRAL_OBJECT_KEY, {}) and not has_core_struct(repo):
+        problems.append(f"central object core_open_fields: no `pub struct Core` in {CORE_STRUCT_FILE}")
+    counted = current.get(CENTRAL_OBJECT_KEY, {})
+    problems += [
+        f"central object {name}: baseline {count}, actual 0; a count that reaches 0 is written in "
+        f"{BASELINE_NAME} by the change itself, after a look that the object was not renamed"
+        for name, count in expected.get(CENTRAL_OBJECT_KEY, {}).items()
+        if count and not counted.get(name)
+    ]
+    return problems
+
+
+def committed_baseline(repo: Path, revision: str) -> str:
+    result = subprocess.run(
+        ["git", "show", f"{revision}:{BASELINE_NAME}"], cwd=repo, capture_output=True, text=True
+    )
+    if result.returncode:
+        raise QualityError(f"cannot read {BASELINE_NAME} at {revision}")
+    return result.stdout
+
+
+def baseline_unmoved(repo: Path, gated: str) -> bool:
+    """Whether `origin/main`, fetched now, has the baseline file of the newest main that `gated`,
+    the commit a gate ran on, holds. When it has another one, the tree must already hold that
+    main to be checked."""
+    full_oid(gated, "--if-baseline-moved")
+    fetched = subprocess.run(
+        ["git", "fetch", "--quiet", "origin", "main"], cwd=repo, capture_output=True, text=True
+    )
+    if fetched.returncode:
+        raise QualityError("cannot fetch origin/main, so its baseline is unknown")
+    shared = subprocess.run(
+        ["git", "merge-base", gated, BASE_BRANCH], cwd=repo, capture_output=True, text=True
+    )
+    if shared.returncode:
+        raise QualityError(
+            f"no merge-base of {gated[:12]} and {BASE_BRANCH}: is the gated commit in this clone?"
+        )
+    if committed_baseline(repo, shared.stdout.strip()) == committed_baseline(repo, BASE_BRANCH):
+        return True
+    held = subprocess.run(["git", "merge-base", "--is-ancestor", BASE_BRANCH, "HEAD"], cwd=repo)
+    if held.returncode:
+        raise QualityError(
+            f"the baseline of {BASE_BRANCH} moved since {gated[:12]}: merge {BASE_BRANCH} into "
+            "this tree and run again"
+        )
+    return False
+
+
 def unjustified_central_objects(
     previous: dict | None, baseline: dict, justifications: dict[str, dict]
 ) -> list[Change]:
@@ -194,17 +296,25 @@ def main() -> int:
         "--base",
         help=f"full base commit OID (default: merge-base of {BASE_BRANCH} and HEAD)",
     )
+    parser.add_argument(
+        "--if-baseline-moved",
+        metavar="SHA",
+        help=f"SHA is the commit the gate ran on: check only when {BASE_BRANCH} moved the baseline",
+    )
     parser.add_argument("--root", type=Path, default=ROOT, help=argparse.SUPPRESS)
     args = parser.parse_args()
     try:
         root = args.root.resolve()
+        if args.if_baseline_moved and baseline_unmoved(root, args.if_baseline_moved):
+            print(f"quality: {BASE_BRANCH} has the baseline the gate saw; nothing to check again")
+            return 0
         base = None if args.print_baseline else resolve_base(root, args.base)
         jscpd, machete = tool_paths(root)
         current = measure_with_central_objects(root, jscpd, machete)
+        measured = baseline_from_measurement(current)
+        measured[CENTRAL_OBJECT_KEY] = current[CENTRAL_OBJECT_KEY]
         if args.print_baseline:
-            baseline = baseline_from_measurement(current)
-            baseline[CENTRAL_OBJECT_KEY] = current[CENTRAL_OBJECT_KEY]
-            print(json.dumps(baseline, indent=2, sort_keys=True))
+            print(json.dumps(measured, indent=2, sort_keys=True))
             return 0
         expected = json.loads((root / BASELINE_NAME).read_text())
         if expected["version"] != current["version"]:
@@ -219,15 +329,16 @@ def main() -> int:
             f"pane interior {problem}; keep it flat (paneShell is the only raised surface)"
             for problem in pane_interior_problems(root)
         ]
-        unlocked = [c.message for c in changes if c.direction == "IMPROVEMENT"]
-        justifications = load_justifications(root)
+        regressions += blind_entries(root, expected, current)
+        below = [c.message for c in changes if c.direction == "IMPROVEMENT"]
+        justifications = new_justifications(root, base)
         previous = baseline_at(root, base)
         unjustified = unjustified_relaxations(previous, expected, justifications)
         unjustified += unjustified_central_objects(previous, expected, justifications)
         for explanation in regressions:
             print(f"quality: REGRESSION: {explanation}", file=sys.stderr)
-        for explanation in unlocked:
-            print(f"quality: UNLOCKED IMPROVEMENT: {explanation}", file=sys.stderr)
+        for explanation in below:
+            print(f"quality: below the baseline: {explanation}; the file is lowered after a merge")
         for change in unjustified:
             print(
                 f"quality: UNJUSTIFIED BASELINE RAISE vs {base[:12]}: {change.message}",
@@ -240,13 +351,6 @@ def main() -> int:
             print(
                 "quality: FAIL: fix each regression. Raising its baseline entry is a "
                 f"relaxation that needs a written reason in {JUSTIFICATIONS_NAME}.",
-                file=sys.stderr,
-            )
-            failed = True
-        if unlocked:
-            print(
-                "quality: FAIL: the baseline still allows what this change removed; "
-                f"lock the gain in this PR: {REFRESH_COMMAND}",
                 file=sys.stderr,
             )
             failed = True
@@ -264,8 +368,9 @@ def main() -> int:
             failed = True
         if failed:
             return 1
+        write_measured(root, measured)
         print(
-            "quality: baseline matches exactly; no new clones, oversized growth, "
+            "quality: nothing is above the baseline; no new clones, oversized growth, "
             "loose literals or production panics"
         )
         return 0

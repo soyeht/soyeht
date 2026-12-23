@@ -20,7 +20,7 @@ use crate::{
     errors::{self, Result},
 };
 use soyeht_ptyd::wire::Request;
-use soyeht_store::domain::FinishedInput;
+use soyeht_store::{database::MESSAGE_OPERATION, domain::FinishedInput};
 
 /// How long an outcome waits for the next input before it is recorded alone. A person who is
 /// typing pauses for less than this between keys, so the keys share their commits: one commit a
@@ -131,6 +131,13 @@ impl Core {
                 .any(|waiting| waiting.operation_key == operation_key)
             {
                 self.orphan_inputs.remove(&operation_key);
+                continue;
+            }
+            if operation_key.starts_with(MESSAGE_OPERATION) {
+                // The intent stays and reads as an outcome nobody knows; the supervisor's
+                // receipt is of no use to anyone.
+                self.orphan_inputs.remove(&operation_key);
+                self.confirm_inputs(vec![operation_key]);
                 continue;
             }
             match self.store.drop_input_intent(&operation_key, recorded_by) {
