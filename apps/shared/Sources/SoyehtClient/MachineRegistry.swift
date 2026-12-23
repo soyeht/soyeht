@@ -3,7 +3,7 @@ import Observation
 import SoyehtProtocol
 
 /// Why a machine could not be added.
-public enum MachineError: Error, Equatable {
+public enum MachineError: Error, Equatable, LocalizedError {
   /// The text is not a target of contract 22, section 4.2.
   case notATarget
   /// This build holds nothing that starts `ssh` (the iPhone and iPad app).
@@ -12,6 +12,17 @@ public enum MachineError: Error, Equatable {
   case pairingUnavailable
   /// The machine to pair with is an engine this window already reaches.
   case alreadyHere
+  /// A pairing succeeded and the machine could not be saved: the device was revoked at the machine,
+  /// or stays listed there (`Removal.stillListed`).
+  case notSaved(Removal)
+
+  public var errorDescription: String? {
+    switch self {
+    case .notSaved(let removal):
+      [ClientPolicy.machineNotSaved, removal.text].compactMap { $0 }.joined(separator: " ")
+    default: nil
+    }
+  }
 }
 
 /// Which engine a window shows: this computer's own, or a saved machine.
@@ -193,7 +204,7 @@ public final class MachineRegistry {
     }
     // Everything this client keeps is kept for this machine, and goes with it.
     client.remote = RemoteMachineState(scope: machine.id)
-    keepApart(client, from: machine.id)
+    keepApart(client)
     client.drafts = AgentPromptDrafts()
     if machine.route != .paired {
       let holder = EngineIdentities.Holder.machine(machine.id)
@@ -204,8 +215,8 @@ public final class MachineRegistry {
 
   /// What a client of a saved machine's engine keeps is kept for that machine: the packages of this
   /// computer's avatars are never pruned to another engine's list.
-  func keepApart(_ client: EngineClient, from machineId: String) {
-    client.avatarPackages.scope = machineId
+  func keepApart(_ client: EngineClient) {
+    client.avatarPackages.isLocal = false
   }
 
   private func admit(_ engineId: String, holder: EngineIdentities.Holder) -> EngineAdmission {

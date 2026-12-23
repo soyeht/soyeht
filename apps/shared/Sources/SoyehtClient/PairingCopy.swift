@@ -57,7 +57,7 @@ public enum PairingCopy {
     "Check that the Mac shows this code, then allow it there. If the Mac shows another code or none, tap Cancel."
   /// The Mac's question for a request to pair, wherever it is shown.
   public static func allowQuestion(_ deviceName: String, kind: DeviceKind? = nil) -> String {
-    guard let word = kindWord(kind) else { return "Allow access for \(deviceName)?" }
+    guard let word = kindWord(kind) else { return "Allow \u{201C}\(deviceName)\u{201D}?" }
     return "Allow access for the \(word) \u{201C}\(deviceName)\u{201D}?"
   }
   /// What a device says it is, in the words of the clients; none for a device that says nothing
@@ -69,6 +69,12 @@ public enum PairingCopy {
     case .computer?: ClientPolicy.deviceKindComputer
     default: nil
     }
+  }
+  /// A line of the list of devices with what the device says it is in front of it, and no
+  /// separator when there is nothing after it.
+  public static func withKind(_ kind: DeviceKind?, _ note: String?) -> String {
+    let note = note?.isEmpty == false ? note : nil
+    return [kindWord(kind), note].compactMap { $0 }.joined(separator: " \u{B7} ")
   }
   /// What an allowed device can do, said under the question (a paired device is a full remote
   /// control, contract 06).

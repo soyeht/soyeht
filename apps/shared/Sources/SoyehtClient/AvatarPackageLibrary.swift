@@ -35,6 +35,8 @@ enum AvatarPackageFetchFailure: Error, Equatable {
   case notReady
   /// The engine's answer is not the one asked for.
   case badAnswer
+  /// The engine is another machine's: its packages are not kept on this computer.
+  case remoteEngine
   /// The engine has another package now: the one that was being read is gone. Nothing was kept.
   case superseded
 }
@@ -71,10 +73,13 @@ enum AvatarPackageFetchFailure: Error, Equatable {
 
   /// Where the device keeps packages, read at each use: the app installs the faces' folder once.
   var faces: @MainActor () -> AvatarFaces
-  /// The saved machine whose avatars these are; `nil` for this computer's own engine.
-  var scope: String?
-  var scopedFaces: AvatarFaces { faces().scoped(to: scope) }
-  private var store: AvatarPackageStore { AvatarPackageStore(faces: scopedFaces) }
+  /// Whether the engine is this computer's own. The packages kept here are this computer's: the
+  /// avatar list of a remote engine never prunes or forgets them, and none is fetched for it
+  /// (contract 22, section 7).
+  var isLocal = true
+  /// Where a pane draws the face from: none for a remote engine's avatars.
+  var drawnFaces: AvatarFaces? { isLocal ? faces() : nil }
+  private var store: AvatarPackageStore { AvatarPackageStore(faces: faces()) }
 
   init(faces: @escaping @MainActor () -> AvatarFaces = { AvatarVoiceKit.installed.faces }) {
     self.faces = faces
@@ -136,13 +141,15 @@ enum AvatarPackageFetchFailure: Error, Equatable {
   /// The folder of the package kept for `avatarId`, with no request to the engine; nil when none is.
   /// This is where an avatar pane reads the face from.
   public func keptFolder(for avatarId: String) async -> URL? {
-    await keptHash(for: avatarId) == nil ? nil : store.folder(for: avatarId)
+    guard isLocal else { return nil }
+    return await keptHash(for: avatarId) == nil ? nil : store.folder(for: avatarId)
   }
 
   /// Brings what the device keeps up to date after the avatars changed. `listed` says the whole
   /// library has been read (a connection began), which is when the packages of avatars that are
   /// gone are forgotten: an event read before the library is not the library.
   func settle(in client: EngineClient, listed: Bool) {
+    guard isLocal else { return }
     self.client = client
     onKept = { [weak client] avatarId in
       client.map { $0.avatarPanes.packageKept(for: avatarId, in: $0) }
@@ -231,6 +238,7 @@ enum AvatarPackageFetchFailure: Error, Equatable {
   /// Forgets the packages of the avatars that are not in `library`.
   @discardableResult
   func forget(keeping library: Set<String>) -> Task<Void, Never> {
+    guard isLocal else { return Task {} }
     let store = store
     return Task { await inTurn { await Self.prune(store, keeping: library) } }
   }
@@ -238,6 +246,7 @@ enum AvatarPackageFetchFailure: Error, Equatable {
   /// Forgets the package of an avatar the engine deleted.
   @discardableResult
   func forget(_ avatarId: String) -> Task<Void, Never> {
+    guard isLocal else { return Task {} }
     let store = store
     return Task { await inTurn { await Self.remove(avatarId, from: store) } }
   }
@@ -257,6 +266,7 @@ enum AvatarPackageFetchFailure: Error, Equatable {
   /// joined, not started again.
   @discardableResult
   func bring(_ avatar: Avatar, reader: any AvatarPackageReading) async throws -> String? {
+    guard isLocal else { throw AvatarPackageFetchFailure.remoteEngine }
     guard let build = avatar.build, build.state == Self.ready, let hash = build.packageHash else {
       return nil
     }

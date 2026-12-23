@@ -21,18 +21,18 @@ func savedAccess(
     return client
   }
 
-  @Test func anAddressOfTheMachineItselfIsNotOpenedHere() throws {
-    for text in [
-      "http://localhost:3000", "http://127.0.0.1/x", "http://[::1]:80", "http://a.localhost",
+  @Test func aLinkOfAnotherMachineOpensHereOnlyWhenItLeadsElsewhere() throws {
+    let phone = EngineClient(credential: try savedAccess())
+    for (text, refusal) in [
+      ("http://localhost:8080", ClientPolicy.machineLocalAddress),
+      ("ssh://box/", ClientPolicy.machineLinkNotOpened),
+      ("https://example.com", nil),
     ] {
-      #expect(RemoteMachineState.isMachineLocal(try #require(URL(string: text))), "\(text)")
+      let url = try #require(URL(string: text))
+      #expect(machine().systemLinkRefusal(for: url) == refusal, "\(text)")
+      #expect(phone.systemLinkRefusal(for: url) == refusal, "\(text)")
+      #expect(EngineClient(socket: "").systemLinkRefusal(for: url) == nil, "\(text)")
     }
-    for text in ["https://example.com", "http://192.168.1.4", "http://127.0.0.1.example.com"] {
-      #expect(!RemoteMachineState.isMachineLocal(try #require(URL(string: text))), "\(text)")
-    }
-    let loopback = try #require(URL(string: "http://localhost:8080"))
-    #expect(machine().systemLinkRefusal(for: loopback) == ClientPolicy.machineLocalAddress)
-    #expect(EngineClient(socket: "").systemLinkRefusal(for: loopback) == nil)
   }
 
   @Test func aWebPaneIsNeverAskedOfARemoteEngineAndARefusedRoleSaysWhoDoesIt() async throws {
@@ -45,6 +45,15 @@ func savedAccess(
     for call in [
       { _ = try await client.openWeb(workspaceId: "w", url: "https://example.com") },
       { _ = try await client.navigateWeb(paneId: "p", url: "https://example.com") },
+      {
+        try await client.reportWebNavigation(
+          paneId: "p", navigationGeneration: "1", url: "https://example.com", title: "t",
+          idempotencyKey: "k")
+      },
+      {
+        try await client.reportWebConsoleCounts(
+          paneId: "p", warnings: 1, errors: 0, idempotencyKey: "k")
+      },
     ] {
       do {
         try await call()
@@ -136,12 +145,7 @@ func savedAccess(
     #expect(client.remote.lingerWarning == nil)
   }
 
-  @Test func everythingKeptForAMachineIsItsOwnAndTheLocalFacesAreLeftAlone() {
-    let faces = AvatarFaces(root: URL(fileURLWithPath: "/tmp/data/avatar-faces"))
-    #expect(faces.scoped(to: nil).root == faces.root)
-    let scoped = faces.scoped(to: "m1").root.path
-    #expect(scoped == "/tmp/data/avatar-faces-machines/m1")
-    #expect(!scoped.hasPrefix(faces.root.path + "/"))
+  @Test func everythingKeptForAMachineIsItsOwn() {
     #expect(machine().drafts === AgentPromptDrafts.shared)
     #expect(!EngineClient(socket: "").remote.isRemote && machine().remote.isRemote)
   }
@@ -151,14 +155,14 @@ func savedAccess(
     let redial = EngineClient(credential: credential)
     redial.credentialRejection = ErrorKind.unauthorized.rawValue
     #expect(MachineRegistry.removal(after: redial) == .removed)
-    // An engine that says the access is for another engine did not hold this device.
-    redial.credentialRejection = ErrorKind.engine_identity_changed.rawValue
+    // An access that cannot check the engine says nothing of what the engine holds.
+    redial.credentialRejection = ClientFailure.pairAgain
     #expect(MachineRegistry.removal(after: redial) == .stillListed)
     // A redial keeps the avatar packages of this computer apart like a machine's own client.
     let registry = MachineRegistry(
       local: EngineClient(socket: ""), store: MemoryStore(), launcher: nil)
-    registry.keepApart(redial, from: "m1")
-    #expect(redial.avatarPackages.scope == "m1")
+    registry.keepApart(redial)
+    #expect(!redial.avatarPackages.isLocal)
   }
 
   @Test func aPairedMachineThatCannotBeReachedKeepsItsLastKnownWorkspaces() throws {

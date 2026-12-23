@@ -140,10 +140,21 @@ extension EngineClient {
     try admit(engineId: params.decoded(AuthChallengeEvent.self).engineId)
   }
 
-  /// A `hello` that an engine of another version refuses ends an `ssh` route with the reason
-  /// `version`, which waits for the person (contract 22, section 4.5): it would be refused again.
+  /// How a connection ended, as the route says it. A `hello` that an engine of another version
+  /// refuses ends an `ssh` route with the reason `version`, which waits for the person (contract
+  /// 22, section 4.5): it would be refused again. A paired machine's connection ends with the
+  /// reason of `contracts/vectors/paired-route.json` (`PairedRouteEnd`), which is also what the
+  /// window says of the machine (`remote.lastEnd`).
   func routeFailure(_ error: Error) -> Error {
-    guard route == .ssh || (route == .paired && remote.isRemote),
+    if route == .paired, remote.isRemote, let credential {
+      // What this end says replaces what the last one said, even when it says nothing.
+      let reason = PairedRouteEnd.reason(
+        of: error, wasUp: connected, address: credential.address)
+      remote.lastEnd = reason
+      guard let reason else { return error }
+      return ClientFailure.route(reason, kind: nil)
+    }
+    guard route == .ssh,
       case ClientFailure.remote(let kind, _, _) = error,
       kind == ErrorKind.protocol_version_unsupported.rawValue
     else { return error }
@@ -267,13 +278,12 @@ extension EngineClient {
   }
 
   /// Why a link of this engine's text is not opened on this computer, when it is not: an address
-  /// of the machine itself (`localhost`, a loopback address) points at that machine, not here
-  /// (contract 22, section 7). A phone's engine is another computer too.
+  /// of the machine itself (`localhost`, a loopback address) points at that machine, not here, and
+  /// what is no web or mail address is not opened on another machine's word (`MachineAddress`,
+  /// contract 22, section 7). A phone's engine is another computer too.
   func systemLinkRefusal(for url: URL) -> String? {
-    guard remote.isRemote || pairedDevice, RemoteMachineState.isMachineLocal(url) else {
-      return nil
-    }
-    return ClientPolicy.machineLocalAddress
+    guard remote.isRemote || pairedDevice else { return nil }
+    return MachineAddress.refusal(of: url.absoluteString)?.text
   }
 
   /// Runs a request and shows a refusal of a remote engine in the client's words when it is the

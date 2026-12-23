@@ -27,6 +27,7 @@
       let host: EngineClient
       let registry: MachineRegistry
       let vault: MemoryVault
+      let store: MemoryStore
     }
 
     private func start() async throws -> Rig {
@@ -43,11 +44,12 @@
       host.start()
       try await phoneWait("the engine's own client did not connect") { host.connected }
       let vault = MemoryVault()
+      let store = MemoryStore()
       let registry = MachineRegistry(
-        local: EngineClient(socket: ""), store: MemoryStore(), launcher: nil, vault: vault)
+        local: EngineClient(socket: ""), store: store, launcher: nil, vault: vault)
       return Rig(
         fixture: fixture, supervisor: supervisor, engine: engine, host: host,
-        registry: registry, vault: vault)
+        registry: registry, vault: vault, store: store)
     }
 
     private func stop(_ rig: Rig) {
@@ -59,6 +61,11 @@
 
     /// Pairs the registry's computer with the engine, the person allowing it at the engine.
     private func pair(_ rig: Rig) async throws -> MachineHandle {
+      try await approvedPairing(rig).value
+    }
+
+    /// The pairing the person allowed at the engine, still being finished by the computer.
+    private func approvedPairing(_ rig: Rig) async throws -> Task<MachineHandle, any Error> {
       rig.host.beginPairing()
       try await phoneWait { rig.host.pairCode != nil }
       let uri = try #require(rig.host.pairCode?.uri)
@@ -76,7 +83,29 @@
         PairingCopy.allowQuestion(request.deviceName, kind: request.deviceKind)
           == "Allow access for the computer \u{201C}Test Mac\u{201D}?")
       rig.host.decidePairing(request, approve: true)
-      return try await adding.value
+      return adding
+    }
+
+    @Test func aMachineThatCannotBeSavedIsNotKeptAndItsDeviceIsRevoked() async throws {
+      let rig = try await start()
+      defer { stop(rig) }
+      rig.store.failing = true
+      let adding = try await approvedPairing(rig)
+      do {
+        _ = try await adding.value
+        Issue.record("a machine that could not be saved was added")
+      } catch MachineError.notSaved(let removal) {
+        #expect(removal == .removed)
+        #expect(
+          MachineError.notSaved(removal).localizedDescription == ClientPolicy.machineNotSaved)
+        #expect(
+          MachineError.notSaved(.stillListed).localizedDescription
+            == ClientPolicy.machineNotSaved + " " + ClientPolicy.machineRemoveStillListed)
+      }
+      #expect(rig.vault.count == 0 && rig.registry.handles.isEmpty)
+      try await phoneWait("the device was not revoked at the engine") {
+        rig.host.devices.allSatisfy(\.revoked)
+      }
     }
 
     @Test func aComputerPairsKeepsItsCredentialUnderTheMachineAndRemovesItself() async throws {
@@ -128,20 +157,30 @@
       let device = try #require(rig.host.devices.first)
       rig.host.revokeDevice(device.deviceId)
       try await phoneWait("the revocation did not reach the machine") {
-        handle.client.credentialRejected
+        handle.status.state == .revoked
       }
-      #expect(handle.status.state == .revoked && handle.status.text == ClientPolicy.machineRevoked)
+      #expect(handle.status.text == ClientPolicy.machineRevoked)
       #expect(!handle.status.canTryAgain)
     }
 
     @Test func eachKindOfDeviceIsSaidOnTheQuestionAndAFullControlLineBelowIt() {
-      #expect(PairingCopy.allowQuestion("Ana's iPhone") == "Allow access for Ana's iPhone?")
+      #expect(PairingCopy.allowQuestion("Ana's iPhone") == "Allow \u{201C}Ana's iPhone\u{201D}?")
+      #expect(PairingCopy.withKind(.computer, "ab12") == "computer \u{B7} ab12")
+      #expect(PairingCopy.withKind(.computer, "") == "computer")
+      #expect(PairingCopy.withKind(.computer, nil) == "computer")
+      #expect(PairingCopy.withKind(nil, "ab12") == "ab12")
+      #expect(PairingCopy.withKind(.unknown("watch"), "") == "")
       #expect(
         PairingCopy.allowQuestion("Pad", kind: .tablet)
           == "Allow access for the tablet \u{201C}Pad\u{201D}?")
       #expect(PairingCopy.kindWord(.unknown("watch")) == nil)
       #expect(PairingCopy.fullControl == ClientPolicy.pairingFullControl)
       #expect(DeviceKind.thisDevice == .computer)
+      #expect(PairingSession().sentKind == "computer")
+      #expect(PairingSession(deviceKind: .tablet).sentKind == "tablet")
+      // A kind no engine knows, or none, is no field.
+      #expect(PairingSession(deviceKind: .unknown("watch")).sentKind == nil)
+      #expect(PairingSession(deviceKind: nil).sentKind == nil)
     }
   }
 #endif
