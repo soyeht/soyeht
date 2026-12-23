@@ -10,6 +10,12 @@ import Testing
   #expect(!PopoverFocusReturn.isDue(wasPresented: false, isPresented: false))
 }
 
+@Test func aPopoverClosedByAClickInAnotherPaneLeavesTheKeyboardThere() {
+  #expect(PopoverFocusReturn.reachesComposer(of: "agent", selectedPane: "agent"))
+  #expect(PopoverFocusReturn.reachesComposer(of: "agent", selectedPane: nil))
+  #expect(!PopoverFocusReturn.reachesComposer(of: "agent", selectedPane: "editor"))
+}
+
 @Test func theComposerFocusReturnRunsItsActionAndIsInertOutsideAComposer() {
   var returned = 0
   ComposerFocusReturn { returned += 1 }()
