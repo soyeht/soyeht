@@ -20,7 +20,7 @@ mod project_paths;
 mod project_reader;
 #[cfg(test)]
 mod project_tests;
-mod project_tree;
+pub(crate) mod project_tree;
 mod project_watch;
 #[cfg(test)]
 mod project_watch_tests;
@@ -102,7 +102,6 @@ impl Core {
             FILE_UNDO | FILE_REDO => self.file_undo(connection, method, params),
             FILE_FIND => self.file_find(params),
             FILE_REPLACE => self.file_replace(connection, params),
-            PROJECT_TREE_LIST => self.project_tree_list(params),
             PROJECT_ENTRY_CREATE => self.project_entry_create(connection, params),
             PROJECT_ENTRY_RENAME => self.project_entry_rename(connection, params),
             PROJECT_ENTRY_DELETE => self.project_entry_delete(connection, params),
