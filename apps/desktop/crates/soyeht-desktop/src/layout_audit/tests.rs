@@ -7,7 +7,10 @@ use super::{
 };
 use crate::{
     move_ui,
-    workbench::{Workbench, machines},
+    workbench::{
+        Workbench,
+        machines::{self, testing},
+    },
 };
 use gpui::Context;
 use serde_json::{Value, json};
@@ -171,9 +174,7 @@ fn the_move_sheet_opens_asks_and_closes() -> Result<(), String> {
 /// computer the session went to and cancels the move, and a pause over it closes, because the
 /// record is where the person finds the move again.
 fn bring_it_back_opens_on_the_record_and_closes_where_the_record_finds_it() -> Result<(), String> {
-    use soyeht_client::r#move::{Outcome, Pause, Update};
-    let mut window = scenes::moves_window((1280.0, 800.0))?;
-    window.settled()?;
+    let mut window = settled_moves_window()?;
     let mut opened = None;
     window.update(|wb, _, cx| {
         crate::move_ui::bring_back(wb, "codex", cx);
@@ -191,12 +192,7 @@ fn bring_it_back_opens_on_the_record_and_closes_where_the_record_finds_it() -> R
     }
     let mut stayed = false;
     window.update(|wb, _, cx| {
-        if let Some(ui) = wb.moving.as_mut() {
-            ui.told(Update::Ended {
-                index: 0,
-                outcome: Outcome::Paused(Pause::Nowhere),
-            });
-        }
+        pause(wb);
         crate::move_ui::act(wb, crate::move_ui::Act::Close, cx);
         stayed = wb.moving.is_some();
     })?;
@@ -204,6 +200,34 @@ fn bring_it_back_opens_on_the_record_and_closes_where_the_record_finds_it() -> R
         Err("a pause over the record could not be closed".into())
     } else {
         Ok(())
+    }
+}
+
+/// The window on the recorded state with moves, once it has drawn.
+fn settled_moves_window() -> Result<super::Render, String> {
+    let mut window = scenes::moves_window((1280.0, 800.0))?;
+    window.settled()?;
+    Ok(window)
+}
+
+/// What `act` found in a window on the recorded state with moves, which draws again after it.
+fn found_in_a_window<T>(
+    act: impl FnOnce(&mut Workbench, &mut Vec<T>, &mut Context<Workbench>),
+) -> Result<Vec<T>, String> {
+    let (mut window, mut found) = (settled_moves_window()?, Vec::new());
+    window.update(|wb, _, cx| act(wb, &mut found, cx))?;
+    window.settled()?;
+    Ok(found)
+}
+
+/// The carrier of the move in view says that the session runs nowhere and the person decides.
+fn pause(wb: &mut Workbench) {
+    use soyeht_client::r#move::{Outcome, Pause, Update};
+    if let Some(held) = wb.moving.as_mut() {
+        held.told(Update::Ended {
+            index: 0,
+            outcome: Outcome::Paused(Pause::Nowhere),
+        });
     }
 }
 
@@ -218,8 +242,7 @@ fn to_the_other(wb: &mut Workbench, cx: &mut Context<Workbench>) {
 /// The sheet stays with the machine it was opened on: another machine in view has none, what the
 /// carrier says meanwhile reaches the sheet, and it is there when the machine is back.
 fn an_open_move_waits_for_its_machine_to_be_back_in_view() -> Result<(), String> {
-    let mut window = scenes::moves_window((1280.0, 800.0))?;
-    window.settled()?;
+    let mut window = settled_moves_window()?;
     window.update(|wb, _, cx| {
         move_ui::open(wb, "aria", cx);
         // Before the answer of the computer it asks can be heard.
@@ -247,11 +270,7 @@ fn an_open_move_waits_for_its_machine_to_be_back_in_view() -> Result<(), String>
 /// With another machine in view its panes are what moves: the row works, the sheet offers this
 /// computer, and "Bring it back" asks the computer the record names.
 fn a_move_starts_from_the_machine_in_view() -> Result<(), String> {
-    use crate::workbench::machines::testing;
-    let mut window = scenes::moves_window((1280.0, 800.0))?;
-    window.settled()?;
-    let mut found = Vec::new();
-    window.update(|wb, _, cx| {
+    let found = found_in_a_window(|wb, found, cx| {
         to_the_other(wb, cx);
         let mut snapshot = testing::snapshot("agent");
         testing::tell(wb, vec![Event::Connected(snapshot.clone())], cx);
@@ -272,7 +291,6 @@ fn a_move_starts_from_the_machine_in_view() -> Result<(), String> {
         to_the_other(wb, cx);
         move_ui::act(wb, move_ui::Act::Cancel, cx);
     })?;
-    window.settled()?;
     if found == ["Enabled", "This computer", "m"] {
         Ok(())
     } else {
@@ -284,19 +302,11 @@ fn a_move_starts_from_the_machine_in_view() -> Result<(), String> {
 /// banner of the machine that is in view says which computer to open. One that runs waits for
 /// nobody, and is not called unfinished.
 fn a_move_paused_out_of_view_is_told_by_the_banner_of_the_other_computer() -> Result<(), String> {
-    use crate::workbench::machines::testing;
-    use soyeht_client::r#move::{Outcome, Pause, Update};
-    let mut window = scenes::moves_window((1280.0, 800.0))?;
-    window.settled()?;
-    let mut found = Vec::new();
-    window.update(|wb, _, cx| {
+    let found = found_in_a_window(|wb, found, cx| {
         for paused in [false, true] {
             move_ui::bring_back(wb, "codex", cx);
-            if let Some(held) = wb.moving.as_mut().filter(|_| paused) {
-                held.told(Update::Ended {
-                    index: 0,
-                    outcome: Outcome::Paused(Pause::Nowhere),
-                });
+            if paused {
+                pause(wb);
             }
             to_the_other(wb, cx);
             let mut snapshot = testing::snapshot("agent");
@@ -325,13 +335,10 @@ fn a_move_paused_out_of_view_is_told_by_the_banner_of_the_other_computer() -> Re
 /// in view or not, so that "Move" cannot name an engine that is gone. A sheet opened then lists
 /// the engine that answers.
 fn a_computer_that_changed_its_engine_ends_the_sheets_that_list_it() -> Result<(), String> {
-    use crate::workbench::machines::testing;
     use soyeht_client::machines::Held;
     let mut found = Vec::new();
     for sheet_in_view in [true, false] {
-        let mut window = scenes::moves_window((1280.0, 800.0))?;
-        window.settled()?;
-        window.update(|wb, _, cx| {
+        found.extend(found_in_a_window(|wb, found, cx| {
             move_ui::open(wb, "aria", cx);
             to_the_other(wb, cx);
             let studio = wb.machines.in_view().clone();
@@ -355,8 +362,7 @@ fn a_computer_that_changed_its_engine_ends_the_sheets_that_list_it() -> Result<(
             move_ui::open(wb, "aria", cx);
             let listed = wb.moving.take().map(|held| held.sheet.candidates);
             found.extend(listed.into_iter().flatten().map(|it| it.engine_id));
-        })?;
-        window.settled()?;
+        })?);
     }
     if found == ["true", "e-new", "true", "e-new"] {
         Ok(())

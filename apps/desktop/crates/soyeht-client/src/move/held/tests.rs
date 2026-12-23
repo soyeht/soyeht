@@ -213,14 +213,8 @@ fn closing_ends_the_sheet_before_move_and_hides_it_behind_the_chip_after() {
 fn a_paused_sheet_is_not_closed_when_the_banner_would_not_find_the_move_again() {
     let mut paused = held();
     ready(&mut paused);
-    paused.sheet.apply(Update::Report {
-        index: 0,
-        report: crate::r#move::Report::Move("m1".into()),
-    });
-    paused.sheet.apply(Update::Ended {
-        index: 0,
-        outcome: crate::r#move::Outcome::Paused(crate::r#move::Pause::Nowhere),
-    });
+    named(&mut paused);
+    self::paused(&mut paused);
     assert!(
         !paused.press(Act::Close, false),
         "a committed move has no banner"
@@ -267,12 +261,25 @@ fn a_move_that_ends_behind_a_closed_sheet_says_so_unless_it_moved() {
     }));
 }
 
+/// The carrier says the move of `held` ended with `outcome`; `true` when the window forgets it.
+fn ends(held: &mut Held, outcome: Outcome) -> bool {
+    held.told(Update::Ended { index: 0, outcome })
+}
+
+/// The carrier names the move of `held`.
+fn named(held: &mut Held) {
+    held.sheet.apply(Update::Report {
+        index: 0,
+        report: crate::r#move::Report::Move("m1".into()),
+    });
+}
+
 /// The sheet of a running move, which ended with `outcome`.
 fn ended_with(outcome: Outcome) -> Held {
     let mut held = held();
     ready(&mut held);
     held.sheet.begin();
-    held.sheet.apply(Update::Ended { index: 0, outcome });
+    ends(&mut held, outcome);
     held
 }
 
@@ -369,10 +376,7 @@ fn an_arrival_that_has_not_started_is_moving_but_has_no_chip() {
 
 /// The sheet of `held` ends paused, the session left nowhere.
 fn paused(held: &mut Held) {
-    held.sheet.apply(Update::Ended {
-        index: 0,
-        outcome: crate::r#move::Outcome::Paused(crate::r#move::Pause::Nowhere),
-    });
+    ends(held, Outcome::Paused(crate::r#move::Pause::Nowhere));
 }
 
 fn banner_state(side: &str, state: &str, moved_to: &str) -> State {
@@ -436,20 +440,14 @@ fn a_sheet_over_an_engine_that_was_replaced_is_over_with_unless_its_move_has_beg
         let mut held = held();
         ready(&mut held);
         held.sheet.begin();
-        held.sheet.apply(Update::Report {
-            index: 0,
-            report: crate::r#move::Report::Move("m1".into()),
-        });
+        named(&mut held);
         held
     };
     let mut held = began();
     paused(&mut held);
     assert!(!held.engine_changed("e1"));
     assert!(matches!(held.sheet.stage, Stage::Moving { .. }));
-    assert!(!held.told(Update::Ended {
-        index: 0,
-        outcome: Outcome::Paused(crate::r#move::Pause::Nowhere),
-    }));
+    paused(&mut held);
     let Stage::Ended(Ended::Paused { actions, .. }) = &held.sheet.stage else {
         panic!("{:?}", held.sheet.stage);
     };
@@ -458,13 +456,11 @@ fn a_sheet_over_an_engine_that_was_replaced_is_over_with_unless_its_move_has_beg
     // "Try again" is for the engines as they are: the person opens the sheet again.
     let mut held = began();
     assert!(!held.engine_changed("e1"));
-    held.sheet.apply(Update::Ended {
-        index: 0,
-        outcome: Outcome::Stopped {
-            cause: Cause::Cancelled,
-            try_again: true,
-        },
-    });
+    let cancelled = Outcome::Stopped {
+        cause: Cause::Cancelled,
+        try_again: true,
+    };
+    assert!(!ends(&mut held, cancelled));
     assert!(held.press(Act::Back, false));
 }
 
