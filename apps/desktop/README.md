@@ -254,8 +254,8 @@ agent works.
   browser, with an address line and back, forward and reload; the profile (cookies, local storage)
   is kept under the engine's data directory, so a sign-in lasts. The window is the engine's web
   host: an agent's `web_snapshot`, `web_screenshot`, `web_read`, `web_navigate`, `web_scroll` and
-  `web_wait` reach the page (`soyeht_client::web_host`); a person's input in the pane stops an
-  agent until "Hand back to the agent". Left out: click, type, press, hover, select, evaluate,
+  `web_wait` reach the page (`soyeht_client::web_host`); once an agent has used the pane, a
+  person's input in it stops agents until "Hand back to the agent". Left out: click, type, press, hover, select, evaluate,
   console and network for agents, a `<select>` list, a context menu, pop-up windows and file
   choosers and text composition shown inside the page. Dictation is listed with a notice.
 - Web panes (Windows, ADR 0124): the page is Microsoft Edge WebView2 (the runtime Windows 11 ships;

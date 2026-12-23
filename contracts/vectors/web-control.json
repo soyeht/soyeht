@@ -1,0 +1,40 @@
+{
+  "description": "Who has a web pane (contract 11, section 4). Each case is a run of steps on one pane: `agent` is an agent's command arriving (`admitted` says whether it may run), `person` is the person's input in the page, `handBack` is the badge's button. `personHasControl` after a step is also whether the pane shows the badge. Every client passes the same cases (WebControlHandoff in apps/shared, soyeht_client::web_host::Handoff).",
+  "cases": [
+    {
+      "name": "a pane no agent has used is never taken",
+      "steps": [
+        { "step": "person", "personHasControl": false },
+        { "step": "person", "personHasControl": false },
+        { "step": "handBack", "personHasControl": false }
+      ]
+    },
+    {
+      "name": "a person takes the pane from an agent that used it",
+      "steps": [
+        { "step": "agent", "admitted": true, "personHasControl": false },
+        { "step": "person", "personHasControl": true },
+        { "step": "agent", "admitted": false, "personHasControl": true },
+        { "step": "handBack", "personHasControl": false },
+        { "step": "agent", "admitted": true, "personHasControl": false }
+      ]
+    },
+    {
+      "name": "what the person did before an agent came does not stop it",
+      "steps": [
+        { "step": "person", "personHasControl": false },
+        { "step": "agent", "admitted": true, "personHasControl": false },
+        { "step": "person", "personHasControl": true }
+      ]
+    },
+    {
+      "name": "after a hand-back the person takes the pane again",
+      "steps": [
+        { "step": "agent", "admitted": true, "personHasControl": false },
+        { "step": "person", "personHasControl": true },
+        { "step": "handBack", "personHasControl": false },
+        { "step": "person", "personHasControl": true }
+      ]
+    }
+  ]
+}

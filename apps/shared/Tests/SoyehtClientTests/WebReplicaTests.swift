@@ -45,22 +45,28 @@ import Testing
   #expect(client.webPanes.isEmpty)
 }
 
-@Test func humanInputBlocksAgentCommandsUntilAnExplicitHandBack() {
-  var handoff = WebControlHandoff()
-  let first = handoff.beginAgentCommand()
-  #expect(first)
-  #expect(handoff.agentCommandRunning)
-  handoff.finishAgentCommand()
-  #expect(!handoff.agentCommandRunning)
-
-  handoff.noteHumanInput()
-  #expect(handoff.humanHasControl)
-  let blocked = handoff.beginAgentCommand()
-  #expect(!blocked)
-  handoff.handBack()
-  #expect(!handoff.humanHasControl)
-  let resumed = handoff.beginAgentCommand()
-  #expect(resumed)
+@Test func thePaneChangesHandsAsTheVectorSays() throws {
+  let vector = try ContractVector.load("web-control")
+  let cases = vector["cases"].array ?? []
+  #expect(!cases.isEmpty)
+  for item in cases {
+    var handoff = WebControlHandoff()
+    for (index, step) in (item["steps"].array ?? []).enumerated() {
+      let what = "\(item["name"].string ?? "") at step \(index)"
+      switch step["step"].string {
+      case "agent":
+        let admitted = handoff.beginAgentCommand()
+        #expect(admitted == (step["admitted"] == .bool(true)), "\(what)")
+        #expect(handoff.agentCommandRunning == admitted, "\(what)")
+        handoff.finishAgentCommand()
+        #expect(!handoff.agentCommandRunning, "\(what)")
+      case "person": handoff.noteHumanInput()
+      case "handBack": handoff.handBack()
+      default: Issue.record("unknown step: \(what)")
+      }
+      #expect(handoff.humanHasControl == (step["personHasControl"] == .bool(true)), "\(what)")
+    }
+  }
 }
 
 @MainActor @Test func localServerEventReplacesTheBoundedEngineList() throws {

@@ -124,10 +124,12 @@ browser. It is the same engine and claims no other browser (ADR 0109).
 Refs expire at every navigation; a stale ref returns `STALE_REFERENCE` and
 the agent must snapshot again. Every agent action is performed in the
 visible pane, so the user watches it happen; the pane shows an "agent
-driving" badge while a tool runs. Human input in the pane (click, typing,
-address bar) pauses agent driving and the next tool call returns
-`HUMAN_TOOK_OVER` until the user hands control back from the badge
-(contract 05, "your turn").
+driving" badge while a tool runs. Once an agent has used a pane, human input
+in it (click, typing, address bar) pauses agent driving and the next tool call
+returns `HUMAN_TOOK_OVER` until the user hands control back from the badge
+(contract 05, "your turn"). In a pane no agent has used there is nothing to
+hand back: the person's input pauses nothing and no badge shows. Both clients
+pass `contracts/vectors/web-control.json`.
 
 ### 5b. A project file as a page (ADR 0166, section 9)
 `web.open` takes `path` in place of `url`: a path relative to the workspace folder. Exactly one of

@@ -38,6 +38,12 @@ impl FakePage {
         page.incognito = incognito;
         Arc::new(page)
     }
+
+    /// A person touches the page after an agent used it.
+    fn take_from_an_agent(&self) {
+        self.handoff.agent_may_drive().unwrap();
+        self.handoff.note_person();
+    }
 }
 
 impl Page for FakePage {
@@ -164,7 +170,7 @@ fn a_screenshot_is_the_picture_of_what_the_pane_shows() {
 #[test]
 fn an_agent_is_refused_while_a_person_has_the_pane_and_a_person_is_not() {
     let page = FakePage::with(vec![("maxNodes", READ.into())], false, false);
-    page.handoff.note_person();
+    page.take_from_an_agent();
     let agent = host(&page).execute(&command(WebCommandKind::Snapshot, "granted", json!({})));
     assert_eq!(error_kind(&agent), ErrorKind::HumanTookOver);
     let person = host(&page).execute(&command(WebCommandKind::Snapshot, "human", json!({})));
@@ -177,7 +183,7 @@ fn an_agent_is_refused_while_a_person_has_the_pane_and_a_person_is_not() {
 #[test]
 fn the_engines_own_reload_goes_while_a_person_has_the_pane_and_does_not_take_it_over() {
     let page = FakePage::new();
-    page.handoff.note_person();
+    page.take_from_an_agent();
     let reload = background_command(
         WebCommandKind::Navigate,
         "human",
@@ -196,7 +202,7 @@ fn the_engines_own_reload_goes_while_a_person_has_the_pane_and_does_not_take_it_
 #[test]
 fn the_background_note_is_read_as_true_only_and_is_a_persons_session_only() {
     let page = FakePage::new();
-    page.handoff.note_person();
+    page.take_from_an_agent();
     let agent = host(&page).execute(&command(WebCommandKind::Snapshot, "granted", json!({})));
     assert_eq!(error_kind(&agent), ErrorKind::HumanTookOver);
     // A background note that is not `true` is not one: an agent's reload is still refused.
@@ -232,7 +238,7 @@ fn the_background_note_is_read_as_true_only_and_is_a_persons_session_only() {
 #[test]
 fn the_background_note_on_any_other_command_is_ignored() {
     let page = FakePage::with(vec![("maxNodes", READ.into())], false, false);
-    page.handoff.note_person();
+    page.take_from_an_agent();
     let others = [
         (WebCommandKind::Snapshot, json!({})),
         (

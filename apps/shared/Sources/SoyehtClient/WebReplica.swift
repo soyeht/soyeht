@@ -20,18 +20,23 @@ public struct WebPaneView: Sendable {
   }
 }
 
+/// Who has a web pane, the person or an agent (`contracts/vectors/web-control.json`). A person's
+/// input takes the pane only from an agent that used it: in a pane no agent has used there is
+/// nothing to hand back.
 public struct WebControlHandoff: Sendable {
   public private(set) var humanHasControl = false
   public private(set) var agentCommandRunning = false
+  private var agentHasUsedPane = false
 
   public init() {}
 
   public mutating func noteHumanInput() {
-    humanHasControl = true
+    if agentHasUsedPane { humanHasControl = true }
   }
 
   public mutating func beginAgentCommand() -> Bool {
     guard !humanHasControl else { return false }
+    agentHasUsedPane = true
     agentCommandRunning = true
     return true
   }
