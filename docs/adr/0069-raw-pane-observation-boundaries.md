@@ -313,6 +313,36 @@ than retried away. The complete retained controls and the limitation that the or
 was not preserved are recorded in
 [`docs/reports/evidence/2026-09-17-frame-dense-headroom/`](../reports/evidence/2026-09-17-frame-dense-headroom/README.md).
 
+**Amendment (2026-12-22): the cause, and what the fixture asserts.** Timing each lap of the two
+capture threads on a loaded Linux host found two causes, and both are the host's. A projection
+worker that was ready to run waited 325 ms for a processor, used 0.4 ms of processor time in that
+lap, and its raw queue filled (peak 33 or 34, one gap of dropped bytes: the mode above). More often
+the writer's flush took 45 to 148 ms for a batch that needs about 1 ms of processor time, against
+the 40 ms its eight frames last, and the observation queue filled. The product's own cost in the
+unoptimized build on that host is 0.3 to 0.54 ms of processor time to project a frame and 0.13 to
+0.2 ms to write one, against the 5 ms the rate leaves. The fixture therefore asserts, on any host:
+
+- the raw queue is bounded: at most its capacity, the chunk in the worker's hands and the one that
+  is refused (`capacity + 2`; the old limit, `capacity + 1`, could fail on an overflow the design
+  allows);
+- every one of the 400 frames is recorded or counted in a gap, and a gap exists only with a loss;
+- each thread uses at most a fifth of the interval in processor time per frame, which waiting for
+  a processor or the disk does not raise, and the writer flushes at most once per four rows;
+- time coverage is at least 95 percent, less the frames the host alone made the run lose. Those are
+  counted by replaying the two bounded queues with the waits the run measured: the time a thread
+  was ready to run without a processor (which only Linux reports, so the fixture is strict
+  elsewhere) and the time of the writer inside its file operations. The replay also has the
+  processor time of the projection, at most the budget in each frame, because a submitting thread
+  that wakes up late sends a burst that a healthy projection cannot take at once. One slow frame is
+  not excused, though the mean over the run would hide it. The raw queue is also judged by
+  itself, so a slow disk does not hide a slow projection. A host that makes nothing wait excuses
+  nothing, and a capture thread that sleeps or waits for a lock is not in the replay, so its losses
+  still fail. The time inside the file operations counts as the host's on every system, whatever
+  its cause; the writer's processor budget and its count of flushes are what bound it.
+
+A storage device that stalls loses experiment frames at 200 Hz. That is the bounded loss this
+decision accepts, reported as a gap; terminal output does not wait for it.
+
 The final full-gate sample with the interleaved estimator measured raw capture-off samples of
 11015, 10679, 10731, 11059, 10410, 10200, 10476, 10793, 10767 and 10395 microseconds, and
 capture-on samples of 10270, 11624, 10204, 10913, 10723, 10087, 10633, 10891, 10681 and 11292
