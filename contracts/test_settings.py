@@ -84,6 +84,7 @@ class SettingsTests(unittest.TestCase):
                 "harness.preferredId",
                 "power.batteryFloorPercent",
                 "power.keepAwake",
+                "power.keepAwakeOnlyWhileAgentsWork",
                 "record.default",
                 "terminal.defaultCols",
                 "terminal.defaultRows",

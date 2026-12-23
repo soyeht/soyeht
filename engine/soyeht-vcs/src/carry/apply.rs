@@ -22,7 +22,7 @@ use std::path::Path;
 pub fn apply(worktree: &Path, rules: &Rules, received: &Received) -> Result<()> {
     require_modern_git(rules.limits.command)?;
     let worktree = soyeht_platform::fs::canonicalize(worktree)?;
-    let git = Git::open(&worktree, rules.limits.command)?;
+    let git = Git::open_arrival(&worktree, rules.limits.command)?;
     check_trees(&git, rules, received)?;
     ensure_clean(&git, received)?;
     let Some(work) = &received.work else {
