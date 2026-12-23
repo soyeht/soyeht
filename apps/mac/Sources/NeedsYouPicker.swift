@@ -40,8 +40,9 @@ struct NeedsYouPicker: View {
       list(rows)
     }
     .padding(MacTheme.Space.x14)
-    .frame(width: DesignTokens.Layout.needsYouPickerWidth)
+    .frame(maxWidth: .infinity)
     .floatingSurface(.sheet)
+    .macCover(.needsYou)
     .task {
       // The overlay is inserted in the same update that shows it: focus the field once it exists.
       await Task.yield()
@@ -56,7 +57,7 @@ struct NeedsYouPicker: View {
   private var header: some View {
     HStack(spacing: MacTheme.Space.x8) {
       Text("Needs you")
-        .font(MacTheme.ui(MacTheme.TypeScale.body, weight: .semibold))
+        .font(MacTheme.ui(MacTheme.TypeScale.body, weight: .semibold)).lineLimit(1)
       Spacer()
       ForEach(NeedsYouFilter.allCases, id: \.self) { option in
         Button(option.title) { filter = option }
@@ -142,7 +143,7 @@ struct NeedsYouRowView: View {
         Spacer(minLength: MacTheme.Space.x8)
         Text(row.state.label)
           .font(MacTheme.mono(MacTheme.TypeScale.micro, weight: .semibold))
-          .foregroundStyle(MacTheme.muted)
+          .foregroundStyle(MacTheme.muted).fixedSize()
         check
       }
       .padding(.horizontal, MacTheme.Space.x10)

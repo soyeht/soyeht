@@ -1,0 +1,117 @@
+import SoyehtTheme
+import Testing
+
+@testable import SoyehtClient
+
+/// The Mac's numbers, with the bundled faces' widths rounded.
+private let metrics = TopBarLayoutMetrics(
+  controlWidth: 34, overflowWidth: 44, spacing: 10, tightSpacing: 6, stripSideRoom: 16,
+  tightStripSideRoom: 4, stripEdgeWidth: 36, machineChromeWidth: 56, machineNameMinimumWidth: 40,
+  tabChromeWidth: 101, tabTitleMinimumWidth: 48, tabMaximumWidth: 216, reconnectingDotWidth: 7)
+private let policy = TopBarLayoutPolicy(metrics: metrics)
+
+private func content(
+  machine: Double = 58, trust: Double? = 85, reconnecting: Double? = nil, workspaces: Int = 2
+) -> TopBarContent {
+  TopBarContent(
+    leadingSpace: 52, machineNameWidth: machine, trustLabelWidth: trust,
+    reconnectingWidth: reconnecting, workspaceCount: workspaces)
+}
+
+private let longest = content(machine: 180, reconnecting: 88, workspaces: 5)
+
+private func isAsDesigned(_ plan: TopBarPlan) -> Bool {
+  plan.spacing == 10 && plan.stripSideRoom == 16 && plan.showsTrustLabel
+    && plan.showsReconnectingWord && plan.machineNameWidth == nil && plan.showsStripEdges
+}
+
+/// The strip's width under `plan`: what the other parts leave of the bar.
+private func stripWidth(_ plan: TopBarPlan, _ content: TopBarContent, bar: Double) -> Double {
+  let reserved = 2 * plan.stripSideRoom + metrics.tabChromeWidth + metrics.tabTitleMinimumWidth
+  return bar - policy.requiredWidth(plan, content) + reserved
+}
+
+/// The default window (1440) and half of a 1440 and a 1512 point screen: the bar is as designed.
+@Test(arguments: [1440.0, 756, 720])
+func nothingInTheTopBarGivesWayAtTheDefaultAndHalfScreenWidths(window: Double) {
+  let bar = window - 2 * PaneLayoutSpacing.outerMargin
+  #expect(isAsDesigned(policy.plan(barWidth: bar, content: content())))
+}
+
+@Test func theTopBarGivesWayInOneOrderAndOnlyAsFarAsItMust() {
+  let minimum = policy.minimumBarWidth(leadingSpace: 52)
+  var reached: Set<Int> = []
+  for bar in stride(from: 1000.0, through: minimum, by: -1) {
+    let plan = policy.plan(barWidth: bar, content: longest)
+    let tight = plan.spacing == 6
+    let cut = plan.machineNameWidth != nil
+    #expect(plan.stripSideRoom == (tight ? 4 : 16), "\(bar)")
+    // Each step is taken only after the ones before it.
+    #expect(plan.showsTrustLabel || tight, "\(bar)")
+    #expect(plan.showsReconnectingWord || !plan.showsTrustLabel, "\(bar)")
+    #expect(!cut || !plan.showsReconnectingWord, "\(bar)")
+    // Everything fits: the strip still holds a tab with its title at the minimum.
+    #expect(policy.requiredWidth(plan, longest) <= bar + 0.001, "\(bar)")
+    if let name = plan.machineNameWidth { #expect(name >= 40, "\(bar)") }
+    reached.insert(
+      [tight, !plan.showsTrustLabel, !plan.showsReconnectingWord, cut].count { $0 })
+  }
+  #expect(reached == [0, 1, 2, 3, 4])
+}
+
+@Test func theNarrowestBarKeepsTheMachinesNameAndATabReadable() {
+  let minimum = policy.minimumBarWidth(leadingSpace: 52)
+  #expect(minimum == 540)
+  let plan = policy.plan(barWidth: minimum, content: longest)
+  #expect(plan.machineNameWidth == 40)
+  #expect(!plan.showsTrustLabel && !plan.showsReconnectingWord)
+  let strip = stripWidth(plan, longest, bar: minimum)
+  let tab = policy.tabMaximumWidth(stripWidth: strip, sideRoom: plan.stripSideRoom)
+  #expect(tab - metrics.tabChromeWidth >= metrics.tabTitleMinimumWidth)
+  // One point less and it no longer fits: the minimum is what the bar needs, not more.
+  let narrower = policy.plan(barWidth: minimum - 1, content: longest)
+  #expect(policy.requiredWidth(narrower, longest) > minimum - 1)
+}
+
+@Test func partsThatAreNotThereAskForNoRoomAndAShortNameIsNeverCut() {
+  let quiet = content(machine: 30, trust: nil, workspaces: 1)
+  for bar in stride(from: 900.0, through: 300, by: -1) {
+    let plan = policy.plan(barWidth: bar, content: quiet)
+    #expect(plan.showsTrustLabel && plan.showsReconnectingWord)
+    #expect(plan.machineNameWidth == nil)
+  }
+  #expect(policy.requiredWidth(policy.plan(barWidth: 900, content: quiet), quiet) < 450)
+}
+
+@Test func aTabTruncatesToANarrowStripAndKeepsItsWidestInAWideOne() {
+  #expect(policy.tabMaximumWidth(stripWidth: 157, sideRoom: 4) == 149)
+  #expect(policy.tabMaximumWidth(stripWidth: 600, sideRoom: 16) == 216)
+  // Not measured yet.
+  #expect(policy.tabMaximumWidth(stripWidth: 0, sideRoom: 16) == 216)
+}
+
+/// The strip's fades would cover the one tab of the narrowest bar; a strip with room for a tab
+/// between them keeps them.
+@Test func theStripsEdgesGiveWayOnlyWhenTheyWouldCoverTheTab() {
+  let minimum = policy.minimumBarWidth(leadingSpace: 52)
+  #expect(!policy.plan(barWidth: minimum, content: longest).showsStripEdges)
+  let few = content()
+  for bar in stride(from: 1000.0, through: minimum, by: -1) {
+    let plan = policy.plan(barWidth: bar, content: few)
+    let holdsATabBetweenTheEdges =
+      stripWidth(plan, few, bar: bar) >= 72 + 2 * plan.stripSideRoom + 149
+    #expect(plan.showsStripEdges == (plan.spacing == 10 || holdsATabBetweenTheEdges), "\(bar)")
+  }
+}
+
+@Test func theWindowIsNeverNarrowerThanTheTopBar() {
+  var window = PaneLayoutFixture.window(largestWidth: 342)
+  let panes = window.minimumWindowWidth
+  window.topBarMinimumWidth = policy.minimumBarWidth(leadingSpace: 52)
+  #expect(window.minimumWindowWidth == 540 + 2 * PaneLayoutSpacing.outerMargin)
+  #expect(window.minimumWindowWidth > panes)
+  #expect(window.horizontalInset(windowWidth: window.minimumWindowWidth) == 24)
+  #expect(!window.railOverlays(windowWidth: window.minimumWindowWidth))
+  window.topBarMinimumWidth = 100
+  #expect(window.minimumWindowWidth == panes)
+}

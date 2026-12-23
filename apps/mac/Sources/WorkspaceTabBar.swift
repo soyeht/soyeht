@@ -46,6 +46,8 @@ struct WorkspaceTopBar: View {
   let onToggleAppBar: () -> Void
   /// Space before the first control, so it starts past the window's traffic lights.
   let leadingSpace: Double
+  /// The bar's own width: what says which parts give way (`layout`).
+  let width: Double
 
   @State private var measurement = WorkspaceTabStripMeasurement.empty
   @State private var scrollOffset = 0.0
@@ -58,9 +60,43 @@ struct WorkspaceTopBar: View {
 
   private static let contentSpace = "workspace-tab-strip-content"
 
+  /// What gives way in a narrow window, and by how much (`TopBarLayoutPolicy`).
+  private var layout: TopBarPlan {
+    let chip = workspaceId.flatMap {
+      SafeDefaultsPresentation.trustChip(client.projectTrust.trust(for: $0))
+    }
+    let trustGlyphAndGap = Double(MacTheme.TypeScale.caption + 2 * MacTheme.Space.x4)
+    let dotAndGap = Double(MacTheme.Space.x7 + MacTheme.Space.x6)
+    return MacPaneLayoutMetrics.topBar.plan(
+      barWidth: width,
+      content: TopBarContent(
+        leadingSpace: leadingSpace,
+        machineNameWidth: MacPaneLayoutMetrics.textWidth(
+          machines.shownName, named: MacTheme.chromeFamily, size: MacTheme.TypeScale.caption),
+        trustLabelWidth: chip.map {
+          trustGlyphAndGap
+            + MacPaneLayoutMetrics.textWidth(
+              $0.label, named: MacTheme.chromeFamily, size: MacTheme.TypeScale.caption)
+        },
+        reconnectingWidth: client.connected
+          ? nil
+          : dotAndGap
+            + MacPaneLayoutMetrics.textWidth(
+              "Reconnecting", named: MacTheme.monoFamily, size: MacTheme.TypeScale.micro),
+        workspaceCount: client.workspaces.count))
+  }
+
+  private var stripSideRoom: Double { layout.stripSideRoom }
+
+  private var tabMaximumWidth: Double {
+    MacPaneLayoutMetrics.topBar.tabMaximumWidth(
+      stripWidth: measurement.viewportWidth, sideRoom: stripSideRoom)
+  }
+
   var body: some View {
+    let layout = layout
     ScrollViewReader { proxy in
-      HStack(spacing: MacTheme.Space.x10) {
+      HStack(spacing: CGFloat(layout.spacing)) {
         Color.clear.frame(
           width: leadingSpace,
           height: MacPaneLayoutMetrics.topBarControlHeight)
@@ -79,7 +115,8 @@ struct WorkspaceTopBar: View {
         .accessibilityLabel("Toggle app bar")
         .accessibilityIdentifier("toggle-app-bar")
 
-        MachineSwitcher(machines: machines, onAdd: onAddMachine)
+        MachineSwitcher(
+          machines: machines, onAdd: onAddMachine, nameWidth: layout.machineNameWidth)
         workspaceStrip(proxy)
 
         if showsOverflowControl, plan.hiddenCount > 0 {
@@ -109,15 +146,22 @@ struct WorkspaceTopBar: View {
           .help("Open a terminal or agent pane").disabled(!client.connected)
           .accessibilityLabel("Open a terminal or agent pane")
           .accessibilityIdentifier("new-pane")
-        WorkspaceTrustChip(client: client, workspaceId: workspaceId)
+        WorkspaceTrustChip(
+          client: client, workspaceId: workspaceId, showsLabel: layout.showsTrustLabel)
         NeedsYouButton(count: client.needsYouCount).disabled(!client.connected)
         if !client.connected {
           HStack(spacing: MacTheme.Space.x6) {
             Circle().fill(MacTheme.warning).frame(width: 7, height: 7)
-            Text("Reconnecting")
-              .font(MacTheme.mono(MacTheme.TypeScale.micro, weight: .semibold))
-              .foregroundStyle(MacTheme.secondary)
+            if layout.showsReconnectingWord {
+              Text("Reconnecting")
+                .font(MacTheme.mono(MacTheme.TypeScale.micro, weight: .semibold))
+                .foregroundStyle(MacTheme.secondary)
+            }
           }
+          .fixedSize()
+          .help("Reconnecting")
+          .accessibilityElement(children: .ignore)
+          .accessibilityLabel("Reconnecting")
         }
       }
       .frame(height: MacPaneLayoutMetrics.topBarHeight)
@@ -161,7 +205,8 @@ struct WorkspaceTopBar: View {
             keyboardFocusable: plan.sticky?.workspaceId != workspace.workspaceId,
             focusedWorkspaceId: $focusedWorkspaceId,
             action: { onSelectWorkspace(workspace.workspaceId) },
-            onClose: { onCloseWorkspace(workspace.workspaceId) }
+            onClose: { onCloseWorkspace(workspace.workspaceId) },
+            maximumWidth: tabMaximumWidth
           )
           .opacity(plan.sticky?.workspaceId == workspace.workspaceId ? 0 : 1)
           .allowsHitTesting(plan.sticky?.workspaceId != workspace.workspaceId)
@@ -176,7 +221,8 @@ struct WorkspaceTopBar: View {
           }
         }
       }
-      .padding(MacPaneLayoutMetrics.workspaceTabShadowClearance)
+      .padding(.vertical, MacPaneLayoutMetrics.workspaceTabShadowClearance)
+      .padding(.horizontal, stripSideRoom)
       .coordinateSpace(name: Self.contentSpace)
       .background {
         HorizontalScrollBridge(controller: scroller) { offset in
@@ -207,7 +253,7 @@ struct WorkspaceTopBar: View {
     }
     .onPreferenceChange(WorkspaceTabMeasurementPreferenceKey.self) { updatePlan(from: $0) }
     .onMoveCommand { direction in moveWorkspaceFocus(direction, using: proxy) }
-    .overlay { workspaceTabEdges }
+    .overlay { if layout.showsStripEdges { workspaceTabEdges } }
     .overlay(alignment: plan.sticky?.edge == .leading ? .leading : .trailing) {
       if let sticky = plan.sticky,
         let workspace = client.workspaces.first(where: { $0.workspaceId == sticky.workspaceId })
@@ -224,7 +270,7 @@ struct WorkspaceTopBar: View {
             identifierPrefix: "workspace-tab-sticky"
           )
           .frame(width: stickyTabWidth(for: sticky, in: measurement))
-          .padding(.horizontal, MacPaneLayoutMetrics.workspaceTabShadowClearance)
+          .padding(.horizontal, stripSideRoom)
         }
         .frame(
           width: stickyOcclusionWidth(for: sticky, in: measurement),
@@ -293,8 +339,7 @@ struct WorkspaceTopBar: View {
 
   private func updatePlan(from nextMeasurement: WorkspaceTabStripMeasurement) {
     measurement = nextMeasurement
-    let overflowReservation =
-      MacPaneLayoutMetrics.workspaceOverflowButtonWidth + Double(MacTheme.Space.x10)
+    let overflowReservation = MacPaneLayoutMetrics.workspaceOverflowButtonWidth + layout.spacing
     // The overflow control takes room from the strip; measure against the width the strip
     // would have without it so showing it cannot hide it again.
     let widthWithoutOverflow =
@@ -307,7 +352,7 @@ struct WorkspaceTopBar: View {
 
   private func contentWidth(for items: [WorkspaceTabStripItem]) -> Double {
     guard let maximum = items.map(\.maxX).max() else { return 0 }
-    return maximum + MacPaneLayoutMetrics.workspaceTabShadowClearance
+    return maximum + stripSideRoom
   }
 
   private func planned(
@@ -327,9 +372,8 @@ struct WorkspaceTopBar: View {
   private func stickyOcclusionWidth(
     for sticky: WorkspaceTabStickyPresentation, in measurement: WorkspaceTabStripMeasurement
   ) -> Double {
-    let clearance = MacPaneLayoutMetrics.workspaceTabShadowClearance
     let tabWidth = stickyTabWidth(for: sticky, in: measurement)
-    let footprint = tabWidth + 2 * clearance + Double(MacTheme.Space.x10)
+    let footprint = tabWidth + 2 * stripSideRoom + Double(MacTheme.Space.x10)
     return min(measurement.viewportWidth, footprint)
   }
 
@@ -339,11 +383,7 @@ struct WorkspaceTopBar: View {
     let measured =
       measurement.items.first(where: { $0.workspaceId == sticky.workspaceId })?.width
       ?? MacPaneLayoutMetrics.workspaceTabMaximumWidth
-    return min(
-      measured,
-      max(
-        0,
-        measurement.viewportWidth - 2 * MacPaneLayoutMetrics.workspaceTabShadowClearance))
+    return min(measured, max(0, measurement.viewportWidth - 2 * stripSideRoom))
   }
 
   @ViewBuilder private func workspaceStickyBackdrop(

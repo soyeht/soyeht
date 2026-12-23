@@ -79,8 +79,8 @@ struct WorkspaceWindow: View {
       // The pairing sheet shows the same approval itself while it is open.
       if let request = client.pairRequests.first, !showPairing {
         PairApprovalView(request: request) { client.decidePairing(request, approve: $0) }
-          .padding(MacTheme.Space.x20).frame(width: 420)
-          .floatingSurface(.menu).coversPanes("pairing-request")
+          .padding(MacTheme.Space.x20).frame(maxWidth: .infinity)
+          .floatingSurface(.menu).coversPanes("pairing-request").macCover(.pairRequest)
           .padding(.bottom, 40)
       }
     }
@@ -183,7 +183,8 @@ struct WorkspaceWindow: View {
         onTasks: showTasks, onToggleAppBar: { navigation.toggleAppBar() },
         leadingSpace: policy.topBarLeading(
           windowWidth: windowSize.width,
-          leadingInset: Double(DesignTokens.Layout.topBarLeadingInset)))
+          leadingInset: Double(DesignTokens.Layout.topBarLeadingInset)),
+        width: Double(rowWidth))
       ZStack(alignment: .leading) {
         workspaceContent(viewportSize: contentSize)
           .frame(width: contentSize.width, height: contentSize.height)

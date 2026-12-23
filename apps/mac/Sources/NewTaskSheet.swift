@@ -71,8 +71,9 @@ struct NewTaskSheet: View {
       actions
     }
     .padding(EdgeInsets(top: 18, leading: 22, bottom: 18, trailing: 22))
-    .frame(width: DesignTokens.Layout.newTaskSheetWidth).foregroundStyle(MacTheme.ink)
+    .frame(maxWidth: .infinity).foregroundStyle(MacTheme.ink)
     .floatingSurface(.sheet)
+    .macCover(.newTask)
     .onAppear { client.refreshHarnesses() }
     .onExitCommand { isPresented = false }
     .onChange(of: harness) { _, value in
@@ -212,6 +213,7 @@ struct NewTaskSheet: View {
         .buttonStyle(.floatingSecondary).disabled(!valid || submitting)
         .accessibilityHint(valid ? "Create this task" : actionHint)
         .keyboardShortcut(.return, modifiers: [.command])
+        .fixedSize()
       Button {
         create(dispatch: true)
       } label: {
@@ -220,6 +222,7 @@ struct NewTaskSheet: View {
       .buttonStyle(.floatingPrimary).disabled(!valid || submitting)
       .accessibilityHint(valid ? "Create and dispatch this task" : actionHint)
       .keyboardShortcut(.return, modifiers: [.command, .shift])
+      .fixedSize()
     }.padding(.top, MacTheme.Space.x6)
   }
 

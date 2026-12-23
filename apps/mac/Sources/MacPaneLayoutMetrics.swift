@@ -81,10 +81,43 @@ import SoyehtProtocol
     topInset: Double(MacTheme.Space.x8), topBarHeight: topBarHeight,
     paneVerticalInset: PaneLayoutSpacing.outerMargin, railWidth: railWidth,
     railMinimumHeight: AppRailScrollMetrics.minimumHeight(
-      ringCount: UsageProvider.allCases.count))
+      ringCount: UsageProvider.allCases.count),
+    topBarMinimumWidth: ceil(
+      topBar.minimumBarWidth(leadingSpace: Double(DesignTokens.Layout.topBarLeadingInset))))
+
+  /// What the top bar gives up, and in what order, in a narrow window (`TopBarLayoutPolicy`).
+  static let topBar = TopBarLayoutPolicy(
+    metrics: TopBarLayoutMetrics(
+      controlWidth: topBarControlHeight, overflowWidth: workspaceOverflowButtonWidth,
+      spacing: Double(MacTheme.Space.x10), tightSpacing: Double(MacTheme.Space.x6),
+      stripSideRoom: workspaceTabShadowClearance, tightStripSideRoom: Double(MacTheme.Space.x4),
+      stripEdgeWidth: 2 * workspaceTabFadeWidth,
+      // The switcher's padding, state dot, gaps and chevron (`MachineSwitcher`).
+      machineChromeWidth: Double(
+        2 * MacTheme.Space.x12 + MacTheme.Space.x7 + 2 * MacTheme.Space.x6
+          + MacTheme.TypeScale.caption),
+      machineNameMinimumWidth: Double(DesignTokens.Layout.topBarMachineNameMinimumWidth),
+      // A tab's padding, face, attention badge and close (`WorkspaceTab`).
+      tabChromeWidth: Double(
+        2 * MacTheme.Space.x12 + MacTheme.Space.x8 + MacTheme.Space.x8 + 2 * MacTheme.Space.x6
+          + MacTheme.Space.x6 + DesignTokens.Glyph.tabClose) + Double(workspaceTabFace)
+        + textWidth("0", named: MacTheme.chromeFamily, size: MacTheme.TypeScale.micro),
+      tabTitleMinimumWidth: ceil(
+        Double(DesignTokens.Layout.workspaceTabTitleMinimumCharacters)
+          * textWidth("0", named: MacTheme.chromeFamily, size: MacTheme.TypeScale.caption)),
+      tabMaximumWidth: workspaceTabMaximumWidth,
+      reconnectingDotWidth: Double(MacTheme.Space.x7)))
+
+  /// The width of `text` in the bold face of `name`, a little wider than the semibold the top bar
+  /// draws in, so a part is never given less than it needs.
+  static func textWidth(_ text: String, named name: String, size: CGFloat) -> Double {
+    let face = NSFontManager.shared.convert(
+      font(named: name, size: size), toHaveTrait: .boldFontMask)
+    return ceil(Double((text as NSString).size(withAttributes: [.font: face]).width))
+  }
 
   /// The smallest window the chrome fits: the open rail beside the widest folded pane, and the
-  /// top bar over the shortest one. `minimumExercisedViewport` is the floor report's own.
+  /// top bar whole over the shortest one. `minimumExercisedViewport` is the floor report's own.
   static let minimumWindow = PaneLayoutSize(
     width: max(minimumExercisedViewport.width, ceil(window.minimumWindowWidth)),
     height: max(minimumExercisedViewport.height, ceil(window.minimumWindowHeight)))

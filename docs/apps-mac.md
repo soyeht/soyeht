@@ -48,6 +48,17 @@ into view; scrolled away by hand, the active tab stays pinned at the edge it
 left from. "+N" lists the workspaces whose tabs are hidden. The rules live in
 `WorkspaceTabStripPolicy` (apps/shared).
 
+In a narrow window the top bar keeps room for one tab whose title is readable, and gives way in
+this order, only as far as needed: the gaps tighten, the trust chip becomes its glyph,
+"Reconnecting" becomes its dot, the machine's name is cut with an ellipsis down to a minimum, and
+the tab's title truncates to the strip. A strip too narrow to show a tab between its edge fades
+draws none; "+N" says there are more. The window is never narrower than the bar with all of that
+given way (`TopBarLayoutPolicy`).
+
+What the window draws over itself (the command palette and searches, Needs You, a request to
+pair, the crash notice, the new-task form) is its designed width, or the window's width less a
+margin on each side when that is narrower (`MacCoverFit`).
+
 An agent pane's composer follows the approved design (`DCzvR` in
 design/soyeht-desktop.pen): the message line, then one row of "+" (attach),
 the harness chip ("Claude ▾", accessibility label "Switch harness"), the
