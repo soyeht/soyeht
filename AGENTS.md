@@ -28,7 +28,7 @@ Each layer depends only on the layers listed above it.
    calls live there (ADR 0086). It also holds `hold_cost`, an accounting facility like `log`
    and not an operating-system seam: the time a hold of the engine's Core lock spent on
    statements, segment files and the file port (ADR 0147). A crate above it may keep a `cfg` module for a concern
-   specific to its own job (`soyeht-ptyd`'s child and pty, the engine's log rotation, the
+   specific to its own job (`soyeht-ptyd`'s child, pty and login session, the engine's log rotation, the
    desktop's `os_notify`), under the rule below: the same public shape on every system.
    `engine/soyeht-process`, the bounded runner for every external command the engine
    starts, depends on nothing but `soyeht-platform` (ADR 0079). Its `curl` module is the engine's
@@ -124,8 +124,8 @@ Each layer depends only on the layers listed above it.
    (`apps/ios/Sources/Watch`, the `SoyehtWatch` target of the iPhone project) is the same kind of
    thin view over `SoyehtWatchRelay`, `SoyehtAvatar` and `SoyehtTheme`: its conversation is
    `WatchCompanion`, and it links nothing of `SoyehtClient`. The Mac
-   creates and injects every observable environment object once, in `SoyehtMacApp.swift`
-   (`check_mac_environment.py`).
+   creates and injects every observable environment object once, in `SoyehtMacApp.swift`, and its
+   menus read such an object, never a SwiftUI focused value (`check_mac_environment.py`).
 7. `apps/desktop`: the Rust client for Linux and Windows (GPUI, ADR 0084). It is
    its own cargo workspace and depends on `engine/soyeht-protocol` and, for the local endpoint
    (the Unix socket, and on Windows the loopback endpoint file), `engine/soyeht-platform`, and,

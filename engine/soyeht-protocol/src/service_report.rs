@@ -26,6 +26,10 @@ pub struct ServiceState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServiceReport {
     pub services: Vec<ServiceState>,
+    /// Only after a command that worked when the service manager did not say how the services are
+    /// now: a sentence with the reason. The states are then what the app's own files say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
 }
 
 impl ServiceReport {
@@ -58,6 +62,7 @@ mod tests {
     fn the_report_is_the_json_of_contract_13_and_reads_back() {
         let report = ServiceReport {
             services: vec![state("ptyd", true), state("engine", false)],
+            warning: None,
         };
         let printed = serde_json::to_value(&report).unwrap();
         assert_eq!(

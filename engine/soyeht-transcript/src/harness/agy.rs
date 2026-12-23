@@ -8,7 +8,8 @@
 //! (calls have no id of their own) or one that carries the reply's `content` and so ends the turn.
 //! Each call is answered, in order, by the next step of the model that is not a planner step
 //! (whatever its type), with an `exit_code` for a command. The record carries no question about a
-//! call: it comes from the harness's hook (contract 28, section 3).
+//! call, and no hook says one is shown, so none is shown here (ADR 0194, "How each harness tells
+//! its question").
 
 use super::{Dialog, Harness};
 use crate::{

@@ -36,7 +36,7 @@ pub fn clone(
         return Err(Error::Io(std::io::ErrorKind::AlreadyExists));
     }
     super::git::require_modern_git(limits)?;
-    let git = Git::open(parent, limits)?;
+    let git = Git::open_arrival(parent, limits)?;
     git.call([
         "clone",
         "--quiet",

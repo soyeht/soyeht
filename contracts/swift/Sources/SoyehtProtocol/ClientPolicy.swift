@@ -67,6 +67,7 @@ public enum ClientPolicy {
     public static let capsTickerHistory = 3
     public static let capsInboxSummaryChars = 120
     public static let capsHeldMessages = 300
+    public static let capsHeldMoveNotes = 32
     public static let capsOffscreenMessages = 50
     public static let capsFollowedReadTries = 3
     public static let capsDiagnosticsReportBytes = 4194304
@@ -278,6 +279,8 @@ public enum ClientPolicy {
     public static let moveUnreachable = "{machine} is not answering. Soyeht keeps trying."
     public static let moveCloneIt = "Clone it there"
     public static let movePushIt = "Push the branch"
+    public static let movePushing = "Pushing the branch to its origin"
+    public static let movePushBusy = "The branch is still being pushed. Try again in a moment."
     public static let moveRefusalEngineTooOld = "{machine} runs a version of Soyeht that can't receive a session. Update it there."
     public static let moveRefusalRepositoryNotFound = "{machine} doesn't have this project open. Open it there first, then move."
     public static let moveRefusalNoOrigin = "This project has no origin remote, so Soyeht can't tell whether {machine} has the same one."
@@ -314,7 +317,8 @@ public enum ClientPolicy {
     public static let moveWarningModeNotCarried = "Permissions are back to {mode} on this computer. Change them here if you want more."
     public static let moveWarningWorktreeUntrusted = "This folder isn't trusted on {machine} yet, so its language features stay off until you trust it there."
     public static let moveWarningBranchInUse = "Arrived on the branch {branch} because {original} is in use here."
-    public static let moveWarningLfsPointers = "Some files are Git LFS pointers. Run git lfs pull here to fetch them."
+    public static let moveWarningLfsPointers = "Some files are Git LFS pointers. Check the server with git lfs env here, then run git lfs pull to fetch them."
+    public static let moveWarningLfsPointersFrom = "Some files are Git LFS pointers. The moved project's .lfsconfig names {name} as their server. Check with git lfs env here before running git lfs pull."
     public static let clientNameMac = "mac"
     public static let clientNameMacDev = "mac-dev"
     public static let clientNameIphone = "iphone"
