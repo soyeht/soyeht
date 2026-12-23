@@ -27,6 +27,26 @@ fn running_programs(layout: &Layout) -> Held {
     held
 }
 
+/// An uninstall after which a program still runs, which it says.
+fn left_running(layout: &Layout, recorder: &Recorder) {
+    let error = Manager::new(layout, recorder).uninstall(&BOTH).unwrap_err();
+    assert!(matches!(error, Error::StillRunning), "{error}");
+}
+
+/// A manager that answers no to everything, so that only the programs' end can be asked for, which
+/// works: what `held` holds is let go.
+fn unreachable(held: &Held) -> Recorder {
+    let held = held.clone();
+    Recorder::answering(|_| no()).ending_programs_with(move |_| held.borrow_mut().clear())
+}
+
+/// Both units installed on Linux and both programs running.
+fn installed_and_running(name: &str) -> (Scratch, Layout, Held) {
+    let (scratch, layout) = installed(System::Linux, name, &Recorder::default(), &BOTH);
+    let held = running_programs(&layout);
+    (scratch, layout, held)
+}
+
 /// A systemd manager that refuses to disable the engine's unit and does everything else.
 fn engine_stays_enabled(layout: &Layout) -> Recorder {
     let engine = layout.profile.engine_systemd_unit;
@@ -99,10 +119,7 @@ fn uninstall_says_so_when_a_program_does_not_end_and_still_asks_the_other() {
     let held = running_programs(&layout);
     // Nothing lets go of its lock.
     let recorder = Recorder::default().ending_programs_with(|_| {});
-    let error = Manager::new(&layout, &recorder)
-        .uninstall(&BOTH)
-        .unwrap_err();
-    assert!(matches!(error, Error::StillRunning), "{error}");
+    left_running(&layout, &recorder);
     assert_eq!(recorder.terminated.borrow().len(), 2);
     // The services are unregistered all the same.
     assert!(!layout.definition_file(Component::Ptyd).exists());
@@ -295,12 +312,7 @@ fn uninstall_puts_the_power_settings_back_after_the_engine_is_ended() {
 /// files and links are removed here.
 #[test]
 fn uninstall_removes_the_units_itself_when_the_service_manager_cannot_be_asked() {
-    let (_scratch, layout) = installed(
-        System::Linux,
-        "uninstall-unreachable",
-        &Recorder::default(),
-        &BOTH,
-    );
+    let (_scratch, layout, held) = installed_and_running("uninstall-unreachable");
     // The link `systemctl enable` makes, which a plain file stands in for.
     let wants = layout
         .definition_file(Component::Engine)
@@ -308,11 +320,7 @@ fn uninstall_removes_the_units_itself_when_the_service_manager_cannot_be_asked()
     std::fs::create_dir_all(&wants).unwrap();
     let link = wants.join(layout.name(Component::Engine));
     std::fs::write(&link, "").unwrap();
-    let held = running_programs(&layout);
-    let recorder = Recorder::answering(|_| no()).ending_programs_with({
-        let held = held.clone();
-        move |_| held.borrow_mut().clear()
-    });
+    let recorder = unreachable(&held);
     let manager = Manager::new(&layout, &recorder);
     assert!(
         manager.require_manager(&BOTH).is_err(),
@@ -339,10 +347,7 @@ fn with_no_units_and_no_service_manager_the_programs_are_ended_and_that_is_all()
     let layout = test_layout(System::Linux, &scratch.0);
     ensure_private_dir(&layout.data).unwrap();
     let held = running_programs(&layout);
-    let recorder = Recorder::answering(|_| no()).ending_programs_with({
-        let held = held.clone();
-        move |_| held.borrow_mut().clear()
-    });
+    let recorder = unreachable(&held);
     let manager = Manager::new(&layout, &recorder);
     assert!(!manager.uninstall(&BOTH).unwrap());
     assert_eq!(recorder.lines(), ["systemctl --user show-environment"]);
@@ -353,13 +358,7 @@ fn with_no_units_and_no_service_manager_the_programs_are_ended_and_that_is_all()
 /// A manager that runs and could not be told starts an ended program again.
 #[test]
 fn a_program_an_unreached_manager_starts_again_is_reported() {
-    let (_scratch, layout) = installed(
-        System::Linux,
-        "uninstall-restarted",
-        &Recorder::default(),
-        &BOTH,
-    );
-    let held = running_programs(&layout);
+    let (_scratch, layout, held) = installed_and_running("uninstall-restarted");
     let recorder = Recorder::answering(|_| no()).ending_programs_with({
         let (held, data) = (held.clone(), layout.data.clone());
         move |_| {
@@ -376,10 +375,7 @@ fn a_program_an_unreached_manager_starts_again_is_reported() {
             }
         }
     });
-    let error = Manager::new(&layout, &recorder)
-        .uninstall(&BOTH)
-        .unwrap_err();
-    assert!(matches!(error, Error::StillRunning), "{error}");
+    left_running(&layout, &recorder);
     assert_eq!(*recorder.pauses.borrow(), [RESTART_WAIT]);
 }
 
