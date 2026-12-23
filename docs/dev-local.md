@@ -439,7 +439,8 @@ moved, never merge it: the watch closes it when it makes the next one. A measure
 that is not there, and a central count that falls to 0 without the change writing
 it, still fail.
 Existing files above 800 lines have individual caps equal to their measured
-lines; new files above 800 lines fail.
+lines; new files above 800 lines fail. A generated output (`Generated from contracts/`
+on its first line) is not counted.
 
 Raising any other baseline entry above its value at the merge-base with `origin/main`
 is a relaxation. Each one needs a written reason in

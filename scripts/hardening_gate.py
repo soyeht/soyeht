@@ -16,11 +16,11 @@ from pathlib import Path
 from typing import Protocol
 
 from gate_base import BASE_BRANCH, resolve_base
+from generated_outputs import GENERATED_NAMES, is_generated
 from verification_gate import check_verification, waivers
 
 
 ROOT = Path(__file__).resolve().parents[1]
-GENERATED_PARTS = {"generated.rs", "Generated.swift", "generated.ts", "schema.json"}
 SOURCE_SUFFIXES = {".rs", ".swift", ".py", ".kt", ".ts"}
 # The one SQLite use outside soyeht-store: reading other applications' databases read-only, never
 # Soyeht's own data (ADR 0077, ADR 0133): the Cursor app's state, browser cookie stores, OpenCode's
@@ -139,13 +139,6 @@ class Metrics:
 
 def git(*arguments: str, stdin: bytes | None = None, cwd: Path | None = None) -> bytes:
     return subprocess.check_output(["git", *arguments], cwd=cwd or ROOT, input=stdin)
-
-
-def is_generated(path: str, source: str) -> bool:
-    """A file a generator wrote: never measured, never edited by hand."""
-    return Path(path).name in GENERATED_PARTS or source.startswith(
-        ("// Generated from ", "# Generated from ")
-    )
 
 
 LIFETIME = re.compile(r"'[A-Za-z_]\w*(?![\w'])")
@@ -284,7 +277,7 @@ def is_rust_production_source(path: str) -> bool:
     parts = path.split("/")
     return (
         path.endswith(".rs")
-        and parts[-1] not in GENERATED_PARTS
+        and parts[-1] not in GENERATED_NAMES
         and any(
             tuple(parts[: len(root)]) == root
             and len(parts) >= len(root) + 3
