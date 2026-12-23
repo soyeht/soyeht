@@ -163,6 +163,7 @@ impl TerminalHarnessSession {
         let started = launch::start(
             data_directory,
             &launch.id,
+            &command,
             &instance_key,
             &hook_binding,
             tools,
