@@ -83,6 +83,8 @@ public enum MoveWords {
     case .mode_not_carried: template = ClientPolicy.moveWarningModeNotCarried
     case .worktree_untrusted: template = ClientPolicy.moveWarningWorktreeUntrusted
     case .branch_in_use: template = ClientPolicy.moveWarningBranchInUse
+    case .lfs_pointers where warning.subject != nil:
+      template = ClientPolicy.moveWarningLfsPointersFrom
     case .lfs_pointers: template = ClientPolicy.moveWarningLfsPointers
     case .unknown: return ""
     }
@@ -90,7 +92,7 @@ public enum MoveWords {
     return fill(
       template,
       [
-        ("machine", names.machine), ("mode", subject), ("branch", subject),
+        ("machine", names.machine), ("mode", subject), ("branch", subject), ("name", subject),
         ("original", warning.original ?? ""),
       ])
   }
@@ -192,5 +194,12 @@ public enum MoveWords {
     let seconds = max(0, now - at)
     if seconds < 60 { return ClientPolicy.moveAgoNow }
     return fill(ClientPolicy.moveAgo, [("duration", UsageTimeText.duration(seconds))])
+  }
+
+  /// The same for a time as the engine spells it; none when it is missing or cannot be read.
+  static func ago(at: String?, now: Date) -> String? {
+    at.flatMap(UsageTimestamp.date(from:)).map {
+      ago(at: $0.timeIntervalSince1970, now: now.timeIntervalSince1970)
+    }
   }
 }
