@@ -1182,6 +1182,8 @@ pub enum PowerPauseReason {
     BatteryFloor,
     #[serde(rename = "battery_only")]
     BatteryOnly,
+    #[serde(rename = "no_agent_working")]
+    NoAgentWorking,
     /// A value this build does not know (ADR 0161).
     #[cfg(feature = "open-enums")]
     #[serde(other, skip_serializing)]

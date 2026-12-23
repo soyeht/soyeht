@@ -67,6 +67,7 @@ mod harness_race;
 mod harness_switch;
 mod harness_switch_names_and_failures;
 mod ink_recognition;
+mod keep_awake;
 mod language_and_project_search;
 mod language_idle;
 mod move_arrival;
