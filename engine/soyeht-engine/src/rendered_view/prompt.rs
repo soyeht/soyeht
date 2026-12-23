@@ -30,6 +30,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::Value;
 use soyeht_protocol::{
     PaneInputParams, PaneViewAnswerParams, PaneViewAskEvent, PaneViewAskParams, PaneViewAskResult,
+    client_policy::RENDERED_INPUT_SUBMIT,
 };
 use soyeht_transcript::{Draft, Harness, PermissionChoice};
 
@@ -77,7 +78,7 @@ pub(crate) fn ask(core: &mut Core, connection: &str, params: &Value) -> Result<V
     }
     match told.event {
         PaneViewAskEvent::Settled => {
-            say::settled(core, &terminal, told.turn_ended == Some(true));
+            say::settled(core, &terminal, step(&told));
             settle_told(core, &pane_id, &told)?;
         }
         PaneViewAskEvent::Asked => {
@@ -96,6 +97,17 @@ pub(crate) fn ask(core: &mut Core, connection: &str, params: &Value) -> Result<V
         shown: core.rendered_views().prompts.contains_key(&pane_id),
         pane_id,
     })
+}
+
+/// What a `settled` says the turn of the harness does.
+fn step(told: &PaneViewAskParams) -> say::Step {
+    if told.turn_ended == Some(true) {
+        say::Step::Ended
+    } else if told.prompt_sent == Some(true) {
+        say::Step::Sent
+    } else {
+        say::Step::Working
+    }
 }
 
 fn new_prompt(
@@ -188,19 +200,42 @@ fn close(entry: &mut Entry, prompt: &Prompt) {
 /// a question that is still on the screen.
 pub(crate) fn input_sent(core: &mut Core, pane_id: &str, bytes: &str) {
     let raw = STANDARD.decode(bytes);
+    // The first input after a dialog is told goes to the dialog, not to the input line.
+    let left = if is_held(core, pane_id) {
+        say::Left::Nothing
+    } else if raw.as_ref().is_ok_and(|raw| submits(raw)) {
+        say::Left::Sent
+    } else {
+        say::Left::Text
+    };
     let reports = raw.as_ref().is_ok_and(|raw| made_of(raw, report_length));
     if !reports {
         errors::log_if_failed("engine.view_prompt_settle_failed", settle(core, pane_id));
     }
     // A pointer that only moves over the pane, or its wheel, leaves the harness at its prompt.
-    let passive = raw.is_ok_and(|raw| {
-        made_of(&raw, |rest| {
-            report_length(rest).or_else(|| pointer_length(rest))
-        })
-    });
-    if !passive {
-        say::typed(core, pane_id);
+    if !raw.is_ok_and(|raw| made_of(&raw, passive_length)) {
+        say::typed(core, pane_id, left);
     }
+}
+
+/// Whether `raw` ends with the Enter that submits a prompt. With Alt it starts a line of the
+/// prompt instead.
+fn submits(raw: &[u8]) -> bool {
+    raw.strip_suffix(RENDERED_INPUT_SUBMIT.as_bytes())
+        .is_some_and(|before| !before.ends_with(b"\x1b"))
+}
+
+/// The length of what `raw` starts with that no key made: a report, or a pointer that passes.
+fn passive_length(raw: &[u8]) -> Option<usize> {
+    report_length(raw).or_else(|| pointer_length(raw))
+}
+
+/// Whether the process the pane runs now waits on a question.
+pub(super) fn is_held(core: &Core, pane_id: &str) -> bool {
+    core.rendered_views()
+        .prompts
+        .get(pane_id)
+        .is_some_and(|prompt| require_current(&core.panes, &prompt.terminal).is_ok())
 }
 
 /// Whether `raw` is made only of pieces `length_of` knows. With [`report_length`] that is only

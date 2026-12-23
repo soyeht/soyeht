@@ -656,6 +656,7 @@ export interface PaneViewAskParams {
   "summary"?: string;
   "truncated"?: boolean;
   "turnEnded"?: boolean;
+  "promptSent"?: boolean;
 }
 
 export interface PaneViewAskResult {

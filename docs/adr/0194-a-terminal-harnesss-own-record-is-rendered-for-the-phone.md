@@ -84,10 +84,18 @@ folder, allow a tool. The engine does not see the screen, so it fails toward typ
   answered `resync_required` and left to the person, because typing it again could be typing it
   into what is on the screen now.
 
+**A draft holds messages back.** Text a person typed and did not send stays in the input line through
+the end of the turn, and the Enter of a message would send both as one. So any input counts as a
+draft until the harness's own hook says a prompt was sent (or the session starts again at its prompt);
+an engine that just started does not know, so it waits for that hook too. No key is read to tell a
+draft from anything else, but the hook takes back only what an Enter sent: when the newest input did
+not end with one, something was typed after it and stays a draft. The same facts let the engine type
+the message of an agent, whose terminal is read first in place of the cursor of a view.
+
 A busy harness is refused with `harness_busy`, which the client can retry, so a message written on
 the phone while the agent works is sent when its turn ends. It costs refusals that are not needed:
-after an interrupt, a command that runs no turn or a draft at the computer, the phone waits for the
-next turn end.
+after an interrupt, a command that runs no turn or a draft at the computer, sent or deleted, the phone
+waits for the end of the next turn that starts with a prompt.
 
 Seen in Claude Code 2.1.354, run on a Mac in a scratch home with a dummy key against a stand-in
 model server on the loopback address, with `security`, the keychain and the person's own settings
