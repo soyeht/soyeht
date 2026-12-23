@@ -22,7 +22,7 @@ use crate::{
 use serde_json::{Value, json};
 use soyeht_protocol::{
     MoveArtifactKind, MoveManifest, MovePaneSpec, MovePeer, MovePhase, MovePrepareParams,
-    MovePrepareResult, MoveRefusal, MoveSide, MoveState, limits, method,
+    MovePrepareResult, MoveRefusal, MoveSide, MoveState, PaneState, limits, method,
 };
 use soyeht_store::moves::{self, MoveRow};
 use soyeht_vcs::carry::{self, CaptureRequest};
@@ -397,6 +397,11 @@ fn finish_packing(core: &mut Core, move_id: &str, packed: Result<Packed>) -> Res
 
 /// Writes the row of a move and what the pane says of it, as one commit, and tells the clients.
 /// A pane that was closed in the meantime (a record) keeps only the row.
+///
+/// The commit that releases the source also says that the agent the fence stopped is to be started
+/// again. A pane that had no process when it was fenced goes from the fence straight to a start,
+/// and one still `Faulted` then is one nothing starts: not the retry of a start that fails, not the
+/// reconciliation of a link that was down, not an engine that ended after this commit.
 pub(super) fn write(
     core: &mut Core,
     row: &MoveRow,
@@ -413,10 +418,18 @@ pub(super) fn write(
     let Some(pane) = open_pane.map(str::to_owned) else {
         return super::stage::save_engine_row(core, row, result, vec![event]);
     };
-    let state = core.agent_state(&pane)?;
+    let mut state = core.agent_state(&pane)?;
     let mut saved = core.pane(&pane)?.stored.clone();
     saved.pane.r#move = (!row.is_final()).then(|| pane_move(row));
+    if row.state == MoveState::Released && state.phase == Phase::Faulted {
+        state.phase = Phase::Recovering;
+        saved.pane.state = PaneState::Recovering;
+        saved.pane.phrase = "Starting the agent again".into();
+    }
     let changes = status::row_changes(row, event);
     core.commit_agent(saved, state, changes, user, result)
         .map(drop)
 }
+
+#[cfg(test)]
+mod tests;
