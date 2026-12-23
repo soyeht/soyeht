@@ -1,0 +1,59 @@
+{
+  "description": "What \"Remove\" does about a saved machine (contract 26, section 10.2): the Swift client's MachineRemoval. `machine` is the machine's state; `moveOpen` is whether a move that starts on it is not over and this window could finish or cancel it. `asks` is the ordinary question; `asksAboutTheMove` is the question with `machineRemoveMoveAway`; `refuses` says `machineRemoveMoveOpen` and changes nothing.",
+  "cases": [
+    {
+      "name": "the machine answers and no move is open",
+      "machine": "connected",
+      "moveOpen": false,
+      "expected": "asks"
+    },
+    {
+      "name": "the machine answers and a move that starts on it is open",
+      "machine": "connected",
+      "moveOpen": true,
+      "expected": "refuses"
+    },
+    {
+      "name": "the machine is away and no move is open",
+      "machine": "notReachable",
+      "moveOpen": false,
+      "expected": "asks"
+    },
+    {
+      "name": "the machine is away and a move that starts on it is open",
+      "machine": "notReachable",
+      "moveOpen": true,
+      "expected": "asksAboutTheMove"
+    },
+    {
+      "name": "the machine is being reached and a move is open",
+      "machine": "connecting",
+      "moveOpen": true,
+      "expected": "asksAboutTheMove"
+    },
+    {
+      "name": "the machine waits for a sign-in and a move is open",
+      "machine": "needsPerson",
+      "moveOpen": true,
+      "expected": "asksAboutTheMove"
+    },
+    {
+      "name": "the machine revoked this computer",
+      "machine": "revoked",
+      "moveOpen": true,
+      "expected": "asks"
+    },
+    {
+      "name": "another engine answers on the machine",
+      "machine": "changed",
+      "moveOpen": true,
+      "expected": "asks"
+    },
+    {
+      "name": "the machine is another route to an engine of the window",
+      "machine": "sameEngine",
+      "moveOpen": true,
+      "expected": "asks"
+    }
+  ]
+}

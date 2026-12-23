@@ -1020,10 +1020,21 @@ and can finish it from the engines' states alone.
   neither the record nor the banner has a computer to ask any more: the person cancels again or
   releases by force. A move between two other machines goes on with all its choices. In both cases
   "Try again" opens the sheet afresh, over the engines as they are, or closes it when no other machine
-  is left. A move that starts on the machine ends with its old engine when that changed. **The source
-  of a move that has begun cannot be removed** until the move is finished or cancelled: its engine
-  holds the session and is the one that cancels, and nobody could ask it once the machine is
-  forgotten. "Remove this machine" then says `machineRemoveMoveOpen` and changes nothing.
+  is left. A move that starts on the machine ends with its old engine when that changed. The machine a
+  move starts from has a rule of its own, which is the next point.
+- **The machine a move starts from**, in both clients. Its engine holds the session and is the one
+  that finishes or cancels, and nobody could ask it from here once the machine is forgotten. So while
+  a move that starts on it is open, and this window could finish or cancel it:
+  - the machine **answers**: "Remove" says `machineRemoveMoveOpen` and changes nothing;
+  - the machine is **away**: "Remove" asks its question with `machineRemoveMoveAway` added, Return
+    keeps the machine, and removing it is a press of its own. A machine that never comes back is not
+    kept in the list for ever;
+  - the machine revoked this computer, or answers as another engine: the ordinary question, because
+    nothing could be decided there any more.
+
+  The cases are `contracts/vectors/machine-remove.json`. The Windows and Linux window goes by the
+  move it holds itself, and does not ask yet while the machine is away: it refuses until that move
+  ends or the app is started again.
 - **Which computers the Mac gives a move.** `MachineRegistry.moveRoute` (`apps/shared`) is the one
   source of "Move to…", of the banner of section 10.5 and its Finish, of "Bring it back" and of the
   name of the computer in view. The machine in view, whose pane it is, is the source, and every
@@ -1042,12 +1053,9 @@ and can finish it from the engines' states alone.
   - `peer` carries the name the person gave a saved machine, and for this computer the name its
     engine gives in `welcome`. When there is none it is `moveAnotherComputer`, because the other end
     shows it on its own machine; in this window the words still say `moveThisComputer`.
-  - **The machine a move starts from is kept** until the move is over: "Remove" says
-    `machineRemoveMoveOpen`, asks nothing and changes nothing. The Mac goes by the moves the
-    machine's engine last told it, so this holds after the sheet was closed and while the machine is
-    away, for a move the banner of section 10.5 would offer to finish. A machine whose engine
-    revoked this computer, or that answers with another engine, can be removed: nothing could be
-    decided there any more.
+  - The Mac goes by the moves the machine's engine last told it (see "The machine a move starts
+    from" below), so the rule holds after the sheet was closed, and after the app started again once the machine has
+    answered.
   - A machine that is removed, or whose changed engine the person confirms, takes its handle with
     it: a move that is open on the old one is not carried to the new engine, and its sheet says that
     the computer does not answer.

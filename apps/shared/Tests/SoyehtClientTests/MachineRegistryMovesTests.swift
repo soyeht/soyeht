@@ -183,40 +183,89 @@
       #expect(Set(asked) == ["here \(status)", "box \(status)"])
     }
 
-    @Test func theMachineAMoveStartsFromIsKeptUntilTheMoveIsOver() async throws {
+    @Test func everySharedCaseOfARemovalAsksOrRefusesAsItSays() throws {
+      let states: [String: MachineStatus.State] = [
+        "connecting": .connecting, "connected": .connected, "notReachable": .notReachable,
+        "needsPerson": .needsPerson, "changed": .changed, "sameEngine": .sameEngine,
+        "revoked": .revoked,
+      ]
+      let answers: [String: MachineRemoval] = [
+        "asks": .asks, "asksAboutTheMove": .asksAboutTheMove, "refuses": .refuses,
+      ]
+      let cases = ContractVector.cases(try ContractVector.load("machine-remove"), "cases")
+      #expect(cases.count >= 9)
+      for item in cases {
+        let state = try #require(states[item["machine"].string ?? ""])
+        let shown = MachineRemoval.of(state, moveOpen: try #require(item["moveOpen"].bool))
+        #expect(shown == answers[item["expected"].string ?? ""], "\(item["name"].string ?? "")")
+      }
+    }
+
+    /// A machine reached by `ssh`, with this computer and the machine `m2` beside it.
+    private func moving() async throws -> (MachineRegistry, MachineHandle) {
       let registry = try registry([("m2", "Laptop", "e2")])
       let handle = try registry.add(name: "Linux box", target: "ana@box")
-      defer { registry.stop() }
       #expect(await settles(within: 3000) { handle.machine.engineId == "e9" })
-      let (box, id) = (handle.client, handle.id)
-      func told(_ side: MoveSide, _ state: MoveState, peer: String) {
-        box.openMoves.apply(
-          MoveUpdatedEvent(
-            eventId: "1", at: "", moveId: "m", side: side, state: state, paneId: "p",
-            peer: MovePeer(engineId: peer, name: "other")))
-      }
-      #expect(!registry.isMovingFrom(id))
+      return (registry, handle)
+    }
+
+    private func tell(
+      _ client: EngineClient, _ side: MoveSide, _ state: MoveState, peer: String
+    ) {
+      client.openMoves.apply(
+        MoveUpdatedEvent(
+          eventId: "1", at: "", moveId: "m", side: side, state: state, paneId: "p",
+          peer: MovePeer(engineId: peer, name: "other")))
+    }
+
+    @Test func onlyAMoveThatStartsThereAndCanBeDecidedHereKeepsAMachine() async throws {
+      let (registry, handle) = try await moving()
+      defer { registry.stop() }
+      greet(handle.client, name: "box")
+      #expect(registry.removal(of: handle.id) == .asks)
       for state in [MoveState.preparing, .prepared, .committing] {
-        told(.source, state, peer: "e2")
-        #expect(registry.isMovingFrom(id) && !registry.isMovingFrom("m2"), "\(state)")
+        tell(handle.client, .source, state, peer: "e2")
+        #expect(registry.removal(of: handle.id) == .refuses, "\(state)")
+        #expect(registry.removal(of: "m2") == .asks)
       }
-      told(.source, .prepared, peer: "e7")
-      #expect(!registry.isMovingFrom(id), "this window cannot decide a move to e7")
-      told(.target, .arrived, peer: "e2")
-      #expect(!registry.isMovingFrom(id), "the move ends here")
-      told(.source, .prepared, peer: "e0")
-      // The line drops: the move waits for the machine to answer again.
+      tell(handle.client, .source, .prepared, peer: "e7")
+      #expect(registry.removal(of: handle.id) == .asks, "this window cannot decide a move to e7")
+      tell(handle.client, .target, .arrived, peer: "e2")
+      #expect(registry.removal(of: handle.id) == .asks, "the move ends there")
+    }
+
+    @Test func aMachineThatAnswersIsKeptAndOneThatIsAwayGoesOnlyWhenThePersonSaysSo() async throws {
+      let (registry, handle) = try await moving()
+      defer { registry.stop() }
+      let (box, id) = (handle.client, handle.id)
+      greet(box, name: "box")
+      tell(box, .source, .prepared, peer: "e0")
+      for leaving in [false, true] {
+        await #expect(throws: MachineError.moveOpen) {
+          try await registry.remove(id, leavingMoveOpen: leaving)
+        }
+      }
+      #expect(MachineError.moveOpen.localizedDescription == ClientPolicy.machineRemoveMoveOpen)
       box.disconnect()
+      #expect(registry.removal(of: id).note == ClientPolicy.machineRemoveMoveAway)
       await #expect(throws: MachineError.moveOpen) { try await registry.remove(id) }
       #expect(registry.handles.map(\.id) == ["m2", id])
-      #expect(MachineError.moveOpen.localizedDescription == ClientPolicy.machineRemoveMoveOpen)
-      // An engine that will not let this computer in again decides nothing.
-      box.endRoute(with: .route(.revoked, kind: nil))
-      #expect(!registry.isMovingFrom(id))
-      box.routeProblem = nil
-      told(.source, .cancelled, peer: "e0")
-      try await registry.remove(id)
+      try await registry.remove(id, leavingMoveOpen: true)
       #expect(registry.handles.map(\.id) == ["m2"])
+    }
+
+    @Test func aMachineThatCanDecideNothingAnyMoreIsRemovedAsAnyOther() async throws {
+      for problem in [
+        ClientFailure.route(.revoked), .engine(.changed(engineId: "e8")),
+      ] {
+        let (registry, handle) = try await moving()
+        defer { registry.stop() }
+        tell(handle.client, .source, .prepared, peer: "e0")
+        handle.client.endRoute(with: problem)
+        #expect(registry.removal(of: handle.id) == .asks)
+        try await registry.remove(handle.id)
+        #expect(registry.handles.map(\.id) == ["m2"])
+      }
     }
 
     @Test func aMachineThatHasNotAnsweredDidNotAnswerAndIsNotTooOld() async throws {

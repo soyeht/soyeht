@@ -374,6 +374,7 @@ export const clientPolicy = {
     "machineNotSaved": "This computer could not save the machine, so it was not added.",
     "machineRemoveWaitsADay": "After you remove it, this computer cannot pair with that machine again for 24 hours.",
     "machineRemoveMoveOpen": "A move from this machine is not over. Finish it or cancel it first, then remove the machine.",
+    "machineRemoveMoveAway": "A move that began on this machine is still open. After you remove the machine, the move can only be finished or cancelled at that computer.",
     "deviceKindPhone": "phone",
     "deviceKindTablet": "tablet",
     "deviceKindComputer": "computer",

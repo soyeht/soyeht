@@ -1,6 +1,33 @@
 import Foundation
 import SoyehtProtocol
 
+/// What "Remove" does about a machine that a move may start from (contract 26, section 10.2). Its
+/// engine holds the session, and nobody here could ask it once the machine is forgotten; a machine
+/// that never comes back can still be removed. The cases are `contracts/vectors/machine-remove.json`.
+public enum MachineRemoval: Sendable, Equatable {
+  /// The ordinary question.
+  case asks
+  /// The machine is away: the question says that the move stays open there.
+  case asksAboutTheMove
+  /// The machine answers, so the move is finished or cancelled first.
+  case refuses
+
+  static func of(_ machine: MachineStatus.State, moveOpen: Bool) -> MachineRemoval {
+    guard moveOpen else { return .asks }
+    switch machine {
+    case .connected: return .refuses
+    case .connecting, .notReachable, .needsPerson: return .asksAboutTheMove
+    // Nothing could be decided there any more, or it is the engine of another entry.
+    case .revoked, .changed, .sameEngine: return .asks
+    }
+  }
+
+  /// What the question adds about the move.
+  public var note: String? {
+    self == .asksAboutTheMove ? ClientPolicy.machineRemoveMoveAway : nil
+  }
+}
+
 extension MachineRegistry {
   /// The machines a session of `source` can move between (contract 26, section 10.2): `source`, and
   /// every other machine whose engine this client has recorded, one that is away included. None
@@ -16,20 +43,15 @@ extension MachineRegistry {
     return here.map { MoveRoute(source: $0.party, targets: others, here: $0.name) }
   }
 
-  /// Whether a move that starts on the machine `id` is not over and this window can decide it, now
-  /// or when the machine answers again (contract 26, section 10.2). The machine's engine holds the
-  /// session, and nobody here could ask it once the machine is forgotten. An engine that will not
-  /// let this computer in again is not asked anyway, so its machine can be removed.
-  public func isMovingFrom(_ id: String) -> Bool {
-    guard let client = handles.first(where: { $0.id == id })?.client,
-      let route = moveRoute(from: .machine(id))
-    else { return false }
-    switch client.routeProblem {
-    case .route(.revoked, _)?, .engine?: return false
-    default: break
+  /// What "Remove" does about the machine `id` now (`MachineRemoval`). An open move is one that
+  /// starts on the machine, as its engine last told, and that this window could finish or cancel.
+  public func removal(of id: String) -> MachineRemoval {
+    guard let handle = handles.first(where: { $0.id == id }) else { return .asks }
+    let others = moveRoute(from: .machine(id))?.targets.map(\.engineId) ?? []
+    let moveOpen = handle.client.openMoves.unfinished().contains {
+      $0.otherEnd(among: others) != nil
     }
-    let others = route.targets.map(\.engineId)
-    return client.openMoves.unfinished().contains { $0.otherEnd(among: others) != nil }
+    return .of(handle.status.state, moveOpen: moveOpen)
   }
 
   /// A machine as an end of a move. The other engine keeps the name and shows it on its own
