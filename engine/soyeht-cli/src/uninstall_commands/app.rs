@@ -14,7 +14,8 @@ use std::{
 
 /// How the AppImage runtime names a folder it unpacks itself into.
 const EXTRACTED_PREFIX: &str = "appimage_extracted_";
-/// A file that only this product's AppImage unpacks.
+/// A file that only this product's AppImage unpacks. A path inside the package, not an
+/// identifier of this machine.
 const EXTRACTED_MARKER: &str = "usr/lib/soyeht/BUILD_ID";
 /// The variable the runtime gives what it starts, naming the folder it unpacked into.
 const EXTRACTED_VARIABLE: &str = "APPDIR";

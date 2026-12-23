@@ -207,7 +207,7 @@ fn end_when_asked(endpoint: PathBuf) {
         drop(EndpointFile(endpoint));
         std::process::exit(0);
     };
-    if let Err(error) = soyeht_platform::shutdown::on_asked(action) {
+    if let Err(error) = soyeht_platform::stop_request::on_asked(action) {
         log::failure("ptyd.stop_watch_failed", &error);
     }
 }
