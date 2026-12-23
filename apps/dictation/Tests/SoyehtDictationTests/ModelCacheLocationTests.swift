@@ -132,17 +132,34 @@ private func make(_ url: URL) throws {
     try make(theirs)
     try Data(count: 7).write(to: theirs.appendingPathComponent("weights"))
     // Without the marker it may be another application's.
-    #expect(now.olderCopyBytes() == nil)
+    #expect(now.olderCopy() == nil)
     try now.removeOlderCopy()
     #expect(exists(theirs.appendingPathComponent("weights")))
 
     try Data().write(to: theirs.appendingPathComponent(".soyeht-installed"))
-    #expect(now.olderCopyBytes() == 7)
+    #expect(now.olderCopy()?.bytes == 7)
+    #expect(now.olderCopy()?.folder == (theirs.path as NSString).abbreviatingWithTildeInPath)
     #expect(!now.isInstalled, "nothing loads from the older folder")
     try now.removeOlderCopy()
     #expect(!exists(theirs))
-    #expect(exists(another))
-    #expect(now.olderCopyBytes() == nil)
+    #expect(exists(another), "a folder that holds another model stays, with its parents")
+    #expect(now.olderCopy() == nil)
+
+    // With nothing else in them, the folders around the copy go too, the cache root included.
+    try FileManager.default.removeItem(at: another)
+    try make(theirs)
+    try Data().write(to: theirs.appendingPathComponent(".soyeht-installed"))
+    let loose = older.appendingPathComponent("models/loose")
+    try Data().write(to: loose)
+    try now.removeOlderCopy()
+    #expect(!exists(theirs.deletingLastPathComponent()))
+    #expect(exists(loose), "a parent that holds any other file stays")
+    try FileManager.default.removeItem(at: loose)
+    try make(theirs)
+    try Data().write(to: theirs.appendingPathComponent(".soyeht-installed"))
+    try now.removeOlderCopy()
+    #expect(!exists(older))
+    #expect(exists(root))
   }
 }
 

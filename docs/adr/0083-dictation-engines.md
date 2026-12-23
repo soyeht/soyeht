@@ -66,9 +66,13 @@ cause of the crash fixed in #465).
   (`Library/Caches/qwen3-speech` on a Mac) is not used: it is not named after this app and
   another one may share it, so no model is loaded from it or moved out of it. A Mac that
   installed a model there before shows it as not installed and downloads it again on Install.
-  Its row says how much that older copy takes and offers "Remove it": only the model's folders
-  there that carry the app's `.soyeht-installed` mark are removed, only when the person presses
-  it, and nothing else there is touched. Each profile downloads its own.
+  Its row says how much that older copy takes, where it is, and that the cache is shared, so
+  another app that uses the same speech library would download the model again after it is
+  removed. "Remove it" removes the model's folders there that carry the app's `.soyeht-installed`
+  mark, only when the person presses it, then `models/<organisation>`, `models` and
+  `qwen3-speech` itself, each only when that leaves it empty. The mark says that this app
+  completed a download there, not that no other app uses the files. Each profile downloads its
+  own.
 - There is no check of the free disk space before a download: the downloader reports a fraction
   and not the size in advance. A full disk fails the download, and the row shows the system's
   error with Retry.

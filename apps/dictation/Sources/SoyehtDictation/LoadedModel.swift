@@ -96,7 +96,7 @@ class LocalModelHolder<Model>: @unchecked Sendable {
   /// The copy of this model an earlier build left, which its row offers to remove.
   var olderCopy: OlderModelCopy {
     OlderModelCopy(
-      bytes: { [location] in location.olderCopyBytes() },
+      find: { [location] in location.olderCopy() },
       remove: { [location] in try location.removeOlderCopy() })
   }
 }

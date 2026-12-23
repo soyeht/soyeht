@@ -92,9 +92,14 @@ struct ModelCacheLocation: Sendable {
     for folder in [flat, hub] where fileManager.fileExists(atPath: folder.path) {
       try fileManager.removeItem(at: folder)
     }
+    removeEmptyFolders()
+  }
+
+  /// Removes `models/<organisation>`, `models` and the cache root itself, each only while it is
+  /// empty: `rmdir` refuses a folder that holds anything, so nothing else can go with one.
+  private func removeEmptyFolders() {
     var parent = hub.deletingLastPathComponent()
-    while parent.path.hasPrefix(base.path), Self.isEmptyDirectory(parent, fileManager) {
-      try fileManager.removeItem(at: parent)
+    while parent.path.hasPrefix(base.path), rmdir(parent.path) == 0 {
       parent.deleteLastPathComponent()
     }
   }
@@ -109,17 +114,25 @@ struct ModelCacheLocation: Sendable {
     }
   }
 
-  /// The bytes of the files an earlier build left, or nil when it left none.
-  func olderCopyBytes() -> Int64? {
+  /// What an earlier build left and where, or nil when it left nothing.
+  func olderCopy() -> OlderModelCopy.Found? {
     let copies = olderCopies
-    return copies.isEmpty ? nil : copies.reduce(0) { $0 + Self.bytes(in: $1) }
+    guard !copies.isEmpty else { return nil }
+    return OlderModelCopy.Found(
+      bytes: copies.reduce(0) { $0 + Self.bytes(in: $1) },
+      folder: copies.map { ($0.path as NSString).abbreviatingWithTildeInPath }
+        .joined(separator: ", "))
   }
 
-  /// Deletes what an earlier build left, and nothing around it.
+  /// Deletes what an earlier build left, and the folders around it that this leaves empty.
   func removeOlderCopy() throws {
-    for copy in olderCopies {
+    guard let older else { return }
+    let copies = olderCopies
+    guard !copies.isEmpty else { return }
+    for copy in copies {
       try FileManager.default.removeItem(at: copy)
     }
+    ModelCacheLocation(modelId: modelId, base: older).removeEmptyFolders()
   }
 
   private static func bytes(in folder: URL) -> Int64 {
@@ -131,11 +144,6 @@ struct ModelCacheLocation: Sendable {
       total += Int64((try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
     }
     return total
-  }
-
-  private static func isEmptyDirectory(_ url: URL, _ fileManager: FileManager) -> Bool {
-    // A folder that cannot be listed is kept: the cleanup only removes what it can see is empty.
-    (try? fileManager.contentsOfDirectory(atPath: url.path))?.isEmpty == true
   }
 
   /// Where the models are kept when the caller names no folder. The downloader's own default, a

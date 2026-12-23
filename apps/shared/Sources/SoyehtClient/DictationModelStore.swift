@@ -20,14 +20,25 @@ public typealias DictationModelInstaller =
 
 /// A copy of a model that an earlier build saved where the app no longer reads.
 public struct OlderModelCopy: Sendable {
-  /// The bytes it takes, or nil when there is none.
-  public let bytes: @Sendable () -> Int64?
+  public struct Found: Equatable, Sendable {
+    public let bytes: Int64
+    /// The folders that removing it deletes, as a person reads them.
+    public let folder: String
+
+    public init(bytes: Int64, folder: String) {
+      self.bytes = bytes
+      self.folder = folder
+    }
+  }
+
+  /// The copy, or nil when there is none.
+  public let find: @Sendable () -> Found?
   public let remove: @Sendable () throws -> Void
 
   public init(
-    bytes: @escaping @Sendable () -> Int64?, remove: @escaping @Sendable () throws -> Void
+    find: @escaping @Sendable () -> Found?, remove: @escaping @Sendable () throws -> Void
   ) {
-    self.bytes = bytes
+    self.find = find
     self.remove = remove
   }
 }
@@ -92,8 +103,8 @@ public enum DictationModelPhase: Equatable, Sendable {
   public private(set) var isInstalled: Bool
   /// Why the last removal failed, until the next one succeeds.
   public private(set) var removalFailure: String?
-  /// The bytes of a copy an earlier build left on disk, until the person removes it.
-  public private(set) var olderCopyBytes: Int64?
+  /// A copy an earlier build left on disk, until the person removes it.
+  public private(set) var olderCopy: OlderModelCopy.Found?
   @ObservationIgnored private let info: DictationModelInfo
   @ObservationIgnored private var running: Task<Void, Never>?
   /// Which run is current, so a run that was cancelled never reports over the next one.
@@ -103,7 +114,7 @@ public enum DictationModelPhase: Equatable, Sendable {
   public init(_ info: DictationModelInfo) {
     self.info = info
     isInstalled = info.isInstalled()
-    olderCopyBytes = info.olderCopy?.bytes()
+    olderCopy = info.olderCopy?.find()
   }
 
   public var isReady: Bool { phase == .ready }
@@ -166,14 +177,14 @@ public enum DictationModelPhase: Equatable, Sendable {
 
   /// Deletes the copy an earlier build left, at the person's request.
   public func removeOlderCopy() {
-    guard let olderCopy = info.olderCopy else { return }
+    guard let left = info.olderCopy else { return }
     do {
-      try olderCopy.remove()
+      try left.remove()
       removalFailure = nil
     } catch {
       removalFailure = error.localizedDescription
     }
-    olderCopyBytes = olderCopy.bytes()
+    olderCopy = left.find()
   }
 
   private func run(starting stage: DictationModelPhase) {
