@@ -170,6 +170,8 @@ public enum PaneLayoutContentMetrics {
     DesignTokens.PaneLayout.newPaneCompactFooterHeight)
   /// The room the prompt leaves for the shortcut hint at its trailing edge.
   public static let newPanePromptTrailingInset = 54.0
+  /// The least width the prompt's text keeps beside that hint.
+  public static let newPaneHintTextWidth = Double(DesignTokens.PaneLayout.newPaneHintTextWidth)
   public static let newPaneAddGlyphSize = 16.0
   public static let newPaneChevronGlyphSize = 10.0
 }

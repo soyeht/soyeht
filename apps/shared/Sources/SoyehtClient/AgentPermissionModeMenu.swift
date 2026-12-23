@@ -18,8 +18,12 @@ struct AgentPermissionModeMenu: View {
       .accessibilityIdentifier("agent-permission-mode")
   }
 
-  private var label: some View {
-    AgentComposerChip(title: title, emphasized: false, style: style) {
+  private var label: some View { Self.label(modes, style: style) }
+
+  /// The chip as drawn, which the composer's row also measures.
+  static func label(_ modes: AgentPermissionModes, style: AgentConversationStyle) -> some View {
+    let fullAccess = modes.currentMode?.fullAccess == true
+    return AgentComposerChip(title: title(modes), emphasized: false, style: style) {
       if modes.pending != nil {
         ProgressView().controlSize(.mini)
       } else {
@@ -38,16 +42,25 @@ struct AgentPermissionModeMenu: View {
       FloatingMenuPopover {
         label
       } choices: { dismiss in
-        modes.modes.map { mode in
-          FloatingMenuChoice(
-            mode.name, detail: mode.detail,
-            systemImage: mode.fullAccess ? "exclamationmark.shield" : "shield",
-            imageColor: mode.fullAccess ? style.warning : nil,
-            selected: mode.id == modes.current
-          ) {
-            if mode.id != modes.current { select(mode.id) }
-            dismiss()
-          }
+        Self.choices(modes, warning: style.warning, select: select, dismiss: dismiss)
+      }
+    }
+
+    /// The rows of the menu. `group` stands in for the description where the composer's "more"
+    /// lists the rows of several selectors.
+    static func choices(
+      _ modes: AgentPermissionModes, under group: String? = nil, warning: Color,
+      select: @escaping (String) -> Void, dismiss: @escaping () -> Void
+    ) -> [FloatingMenuChoice] {
+      modes.modes.map { mode in
+        FloatingMenuChoice(
+          mode.name, detail: group ?? mode.detail,
+          systemImage: mode.fullAccess ? "exclamationmark.shield" : "shield",
+          imageColor: mode.fullAccess ? warning : nil, selected: mode.id == modes.current,
+          enabled: modes.pending == nil
+        ) {
+          if mode.id != modes.current { select(mode.id) }
+          dismiss()
         }
       }
     }
@@ -62,14 +75,13 @@ struct AgentPermissionModeMenu: View {
     }
   #endif
 
-  private var fullAccess: Bool { modes.currentMode?.fullAccess == true }
-
-  private var title: String {
+  /// The mode the chip names: the requested one until the harness confirms it.
+  static func title(_ modes: AgentPermissionModes) -> String {
     (modes.pendingMode ?? modes.currentMode)?.name ?? modes.pending ?? modes.current ?? "Mode"
   }
 
   private var accessibilityValue: String {
-    modes.pending == nil ? title : "Applying \(title)"
+    modes.pending == nil ? Self.title(modes) : "Applying \(Self.title(modes))"
   }
 }
 

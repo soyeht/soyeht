@@ -20,10 +20,15 @@
         ComposerShot.size
       ),
       ("composer-claude-idle", AnyView(ComposerShot.host(.claudeIdle, style)), ComposerShot.size),
-      // An iPhone's compact width: the chips scroll sideways, ring, mic and send stay put.
+      // An iPhone's compact width and a narrow pane: the selectors that do not fit are behind
+      // "more", and the ring, mic and send stay whole.
       (
         "composer-codex-running-compact", AnyView(ComposerShot.host(.codexRunning, style)),
         ComposerShot.compactSize
+      ),
+      (
+        "composer-claude-idle-narrow", AnyView(ComposerShot.host(.claudeIdle, style)),
+        ComposerShot.narrowSize
       ),
       ("header-codex", AnyView(ComposerShot.header(.codexRunning, style)), ComposerShot.headerSize),
       ("header-claude", AnyView(ComposerShot.header(.claudeIdle, style)), ComposerShot.headerSize),
@@ -79,6 +84,7 @@
     /// The design's composer is 678 points wide inside a 16-point pane interior.
     static let size = CGSize(width: 710, height: 111)
     static let compactSize = CGSize(width: 375, height: 111)
+    static let narrowSize = CGSize(width: 340, height: 111)
     /// The approved pane interior pads its content by 16 points.
     static let interiorPadding: CGFloat = 16
     static let headerSize = CGSize(width: 710, height: 52)

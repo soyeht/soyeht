@@ -5,60 +5,77 @@
 
   @testable import SoyehtClient
 
-  private func width(
-    dictation: Bool, context: Bool, percentage: Bool
-  ) -> Double {
-    let spacing = Double(AgentComposerMetrics.controlSpacing)
-    let button = Double(AgentComposerMetrics.controlHeight)
-    var total =
-      button + Double(AgentComposerMetrics.sendWidth) + AgentComposerMetrics.chipsMinimumWidth
-      + 2 * spacing
-    if dictation { total += button + spacing }
-    if context {
-      total +=
-        Double(
-          AgentComposerMetrics.ringDiameter + 2 * AgentComposerMetrics.contextHorizontalPadding)
-        + spacing
-    }
-    if percentage {
-      total +=
-        Double(AgentComposerMetrics.contextSpacing) + AgentComposerMetrics.contextPercentageWidth
-    }
-    return total
+  /// The harness chip and three selectors as wide as a Mac pane draws them.
+  private let chips = AgentComposerChipWidths(
+    harness: 100, model: 120, effort: 60, permission: 110)
+
+  private func plan(_ width: Double) -> AgentComposerRowPlan {
+    .plan(rowWidth: width, chips: chips, hasContext: true)
   }
 
-  /// The control row gives things up in a fixed order as it narrows: the gauge's percentage,
-  /// then the gauge, then the mic. "+", the chips at their minimum and send always stay.
-  @Test func theControlRowGivesUpThePercentageThenTheGaugeThenTheMic() {
-    let full = width(dictation: true, context: true, percentage: true)
-    let ringOnly = width(dictation: true, context: true, percentage: false)
-    let noGauge = width(dictation: true, context: false, percentage: false)
-    let bare = width(dictation: false, context: false, percentage: false)
-    func plan(_ width: Double) -> AgentComposerRowPlan {
-      .plan(rowWidth: width, hasContext: true)
-    }
+  private func shown(
+    percentage: Bool = false, context: Bool = true, dictation: Bool = true,
+    overflow: [AgentComposerSelector] = [], model: Double? = nil
+  ) -> AgentComposerRowPlan {
+    AgentComposerRowPlan(
+      showsContext: context, showsContextPercentage: percentage, showsDictation: dictation,
+      overflow: overflow, modelWidth: model)
+  }
 
+  /// The order in which the control row gives way as it narrows, at the width where each step
+  /// begins: the percentage, the model chip's name, permission, effort and model into "more",
+  /// then the gauge and the mic. A selector behind "more" gives the model its whole name back.
+  @Test func theControlRowGivesWayInTheStatedOrder() {
+    #expect(plan(574) == shown(percentage: true))
+    #expect(plan(573) == shown())
+    #expect(plan(538) == shown())
+    #expect(plan(537) == shown(model: 119))
+    #expect(plan(490) == shown(model: 72))
+    #expect(plan(489) == shown(overflow: [.permission]))
+    #expect(plan(455) == shown(overflow: [.permission], model: 119))
+    #expect(plan(408) == shown(overflow: [.permission], model: 72))
+    #expect(plan(407) == shown(overflow: [.effort, .permission]))
+    #expect(plan(344) == shown(overflow: [.effort, .permission], model: 72))
+    #expect(plan(343) == shown(overflow: [.model, .effort, .permission]))
+    #expect(plan(268) == shown(overflow: [.model, .effort, .permission]))
+    #expect(plan(267) == shown(context: false, overflow: [.model, .effort, .permission]))
     #expect(
-      plan(full)
-        == AgentComposerRowPlan(
-          showsContext: true, showsContextPercentage: true, showsDictation: true))
-    #expect(
-      plan(full - 1)
-        == AgentComposerRowPlan(
-          showsContext: true, showsContextPercentage: false, showsDictation: true))
-    #expect(plan(ringOnly - 1).showsContext == false)
-    #expect(plan(ringOnly - 1).showsDictation)
-    #expect(plan(noGauge - 1).showsDictation == false)
-    #expect(plan(bare) == plan(noGauge - 1))
-    #expect(plan(0).showsContext == false && plan(0).showsDictation == false)
+      plan(239)
+        == shown(context: false, dictation: false, overflow: [.model, .effort, .permission]))
+    #expect(plan(0) == plan(239))
+  }
+
+  /// At every width a pane has, what the plan draws fits in the row, the ring is whole and no
+  /// selector is lost; widening the row never takes anything away.
+  @Test(arguments: [
+    AgentComposerChipWidths(harness: 100, model: 120, effort: 60, permission: 110),
+    AgentComposerChipWidths(harness: 130, model: 210, permission: 150),
+    AgentComposerChipWidths(harness: 90, effort: 70),
+    AgentComposerChipWidths(harness: 112),
+  ])
+  func noControlIsEverDrawnOverAnother(chips: AgentComposerChipWidths) {
+    var narrower: AgentComposerRowPlan?
+    for width in stride(from: 290.0, through: 900, by: 1) {
+      let plan = AgentComposerRowPlan.plan(rowWidth: width, chips: chips, hasContext: true)
+      #expect(plan.width(chips) <= width, "\(width): \(plan)")
+      #expect(plan.showsContext && plan.showsDictation, "\(width)")
+      #expect(plan.overflow.allSatisfy { chips.width(of: $0) != nil }, "\(width)")
+      if let narrower {
+        #expect(plan.overflow.count <= narrower.overflow.count, "\(width)")
+        #expect(
+          !narrower.showsContextPercentage || plan.showsContextPercentage, "\(width)")
+      }
+      narrower = plan
+    }
   }
 
   @Test func aRowWithoutContextNeverShowsTheGauge() {
-    let plan = AgentComposerRowPlan.plan(rowWidth: 1000, hasContext: false)
+    let plan = AgentComposerRowPlan.plan(rowWidth: 1000, chips: chips, hasContext: false)
     #expect(!plan.showsContext && !plan.showsContextPercentage && plan.showsDictation)
+    #expect(plan.overflow.isEmpty && plan.modelWidth == nil)
   }
 
-  /// The composer of a narrow pane: the control row keeps the chips readable and the placeholder
+  /// The composer of a narrow pane: the control row keeps its controls apart and the placeholder
   /// stays on one line. With `SOYEHT_DESIGN_SHOTS_DIR` set, each render is written there.
   @MainActor @Test(arguments: [300.0, 340.0, 480.0])
   func theComposerFitsANarrowPane(paneWidth: Double) throws {

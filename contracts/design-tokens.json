@@ -347,7 +347,8 @@
     "newPaneHeadingHeight": 24,
     "newPaneFormHeight": 150,
     "newPaneMetadataHeight": 32,
-    "newPaneCompactFooterHeight": 64
+    "newPaneCompactFooterHeight": 64,
+    "newPaneHintTextWidth": 180
   },
   "layout": {
     "raceSheetMinWidth": 360,
@@ -465,7 +466,7 @@
     "ringLineWidth": 3,
     "contextSpacing": 6,
     "contextHorizontalPadding": 4,
-    "chipsMinimumWidth": 112,
+    "modelChipMinimumWidth": 72,
     "contextPercentageWidth": 30
   },
   "editor": {
