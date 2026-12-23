@@ -126,7 +126,7 @@ found. None of these options accepts another profile or service name.
 `origin/main`, runs `scripts/post_merge.py` once on the newest commit when main moved, and
 writes `watch.json` in the health directory (the last processed commit, the result, the culprit,
 any revert and the `chronic` flaky steps). `--dry-run` is the default; `--apply` pushes and merges the revert of a
-confirmed culprit. Run it from a loop or a timer with `FORBIDDEN_TERMS` in the environment
+confirmed culprit and the lowering of the quality baseline, and `--lower-baseline` only the latter. Run it from a loop or a timer with `FORBIDDEN_TERMS` in the environment
 and `gh` authenticated; it holds a lock, so overlapping runs exit 75.
 
 ```sh
@@ -397,13 +397,16 @@ at 0, and no reason can raise it. Crate `tests/` and `benches/`, inline
 `#[cfg(test)]`/`#[cfg(all(test, ...))]` items, and modules declared
 `#[cfg(test)] mod x;` (with their submodules) are test code and are not counted.
 A measurement below the baseline passes and is printed; a pull request does not
-have to edit the baseline for it (ADR 0221). `main_watch.py --apply` lowers the
-file after the merge to what the full run on main measured, through a pull
-request of its own, and says in the `baseline` field of `watch.json` what it did:
-`planned` (dry run), `merged`, `open` (opened and not merged: merge or close it,
-since no second one is opened while it is open), `skipped` or `failed`, with the
-reason. None of these changes the exit code of the watch. A count whose source is
-gone still fails, until the change that moved or removed the source lowers it.
+have to edit the baseline for it (ADR 0221). `main_watch.py --apply`, or
+`--lower-baseline` in a dry run that reverts nothing, lowers the file after the
+merge to what the full run on main measured, through a pull request of its own,
+and says in the `baseline` field of `watch.json` what it did: `planned` (neither
+switch), `merged`, `open` (opened and not merged), `skipped` or `failed`, with the
+reason. None of these changes the exit code of the watch. An `open` one may be
+merged only while `origin/main` is still the commit it was made for; once main has
+moved, never merge it: the watch closes it when it makes the next one. A measured path
+that is not there, and a central count that falls to 0 without the change writing
+it, still fail.
 Existing files above 800 lines have individual caps equal to their measured
 lines; new files above 800 lines fail.
 

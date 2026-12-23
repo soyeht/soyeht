@@ -347,12 +347,18 @@ ADR when you change a boundary.
   `post_merge.py` puts that in the record of a green run, and `main_watch.py --apply` opens and
   merges `main-watch/lower-baseline-<sha>`, which changes only that file. It does so after a
   `pass` or `needs-measurement` run with no flaky step, while `origin/main` is still the measured
-  commit and no lowering pull request is open, and it never raises a number. A dry run lowers
-  nothing. Until the lowering lands, a change can use up what an earlier one removed.
-- A count whose source is gone (a moved directory, a renamed `struct Core`) is not an
-  improvement: it fails until the same change points the check at the new place or lowers the
-  entry.
-- Raising a baseline entry needs a written reason for the exact new value in
+  commit, and it never raises a number; a lowering left open for an older main is closed first.
+  A dry run lowers nothing unless `--lower-baseline` says so, which lowers and reverts nothing.
+  Until the lowering lands, a change can use up what an earlier one removed. And a change that
+  passed against the file before a lowering, yet lands after it, can leave main above the lowered
+  file: main turns red, the search names that change and it is reverted (it did make the number
+  worse than its base). The landing rule below is what stops it.
+- A measured path that is not there (every path of the scans and of the central objects, while the
+  file holds an entry for it), a renamed `struct Core`, and a `central_objects` count that goes
+  from above 0 to 0 are not improvements: they fail until the same change points the check at the
+  new place, or writes the 0.
+- Raising a baseline entry needs a reason for the exact new value, written by the change that
+  raises it (one `origin/main` already holds justified an earlier raise), in
   `scripts/quality_baseline_justifications.json`. `review_report.py` shows each
   reason to the reviewer.
 
@@ -569,6 +575,15 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   (env, file or none; never the terms), so a list in the file makes a normal run, not a skipped
   one. The pre-push scan reads text diffs only; the gate's full-tree scan covers binary and UTF-16
   additions. The scanners report a file and a line, never the term.
+- Landing: when `scripts/quality_baseline.json` on `origin/main` differs from the file the gate
+  ran against, `quality:check` runs again on the merge with the new main before the merge. Merge
+  `origin/main` into the branch and run
+  `uv run python scripts/check_quality.py --if-baseline-moved <origin/main commit the gate ran
+  against>`: it returns at once when the file is the same, runs the whole check when it is not, and
+  fails when the tree does not hold the new main.
+- Besides the automatic revert of a confirmed culprit (below), one merge skips the merge gate:
+  the watch's own lowering, a change to `scripts/quality_baseline.json` alone, written from what a
+  green run on main measured.
 - Full gate, after the merge: `scripts/main_watch.py` (one pass; the coordinator runs it
   continuously) fetches `origin/main` and, when it moved, calls `scripts/post_merge.py` once
   on the newest commit. That runs `check_all.sh --tier full` in a clean worktree and writes
@@ -594,7 +609,9 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   two commits and the log file (no text of the log, which is local and unscanned), merged with
   `gh pr merge --squash`. It does not revert an ambiguous culprit (candidates),
   a flaky or `host` run, a revert, or a revert that does not apply, and it never forces a push or touches
-  another branch; `--dry-run` is the default. It writes `watch.json` in the health directory, with
+  another branch; `--dry-run` is the default. The revert also reverts the baseline lowerings merged
+  after the culprit; when one does not apply, nothing is reverted (`red-not-reverted`, with the
+  reason). A revert made by hand does the same. It writes `watch.json` in the health directory, with
   the flaky steps that are `chronic` (2 or more flakes in the last 10 runs, from `flakes.json`): fix
   them, never skip them. With
   `--remote HOST --remote-root PATH` the engine, desktop, e2e and timing steps run on a Linux host
