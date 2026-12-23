@@ -26,7 +26,7 @@ use std::collections::BTreeMap;
 const RETRY_BASE_MS: i64 = 250;
 const RETRY_CAP_MS: i64 = 4_000;
 /// Failed starts of one pane (the first included) after which the pane is stopped.
-const MAX_ATTEMPTS: u32 = 5;
+pub(crate) const MAX_ATTEMPTS: u32 = 5;
 /// The event of a failed start in the log, once per change of kind and at growing intervals.
 const SPAWN_FAILED_EVENT: &str = "engine.pane_spawn_failed";
 /// Why a pane that could not be started says it stopped; it names no path or command.
