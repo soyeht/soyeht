@@ -14,6 +14,7 @@ import main_watch
 import post_merge
 import post_merge_editor
 import post_merge_gate
+import post_merge_investigate
 import post_merge_records
 from test_post_merge_fixtures import FAKE_EDITOR_GATE, FAKE_GATE, commit, git, isolate_environment
 
@@ -118,6 +119,8 @@ class WatchCase(unittest.TestCase):
             record = {"sha": sha, "result": result, "log": str(log), "failed_step": step if result != "pass" else None}
             if culprit:
                 record["culprit"] = info(culprit)
+                record["recheck"] = [{"sha": git(self.root, "rev-parse", f"{culprit}^"), "result": "good"},
+                                     {"sha": record["culprit"]["sha"], "result": "bad"}]
             if candidates:
                 record["candidates"] = [info(commit) for commit in candidates]
             if note:
@@ -204,6 +207,57 @@ class RevertTests(WatchCase):
         self.assertEqual(self.gh_calls(), [])
         self.assertEqual(self.origin_branches(), ["main"])
         self.assertEqual(self.origin_head(), head)
+
+    def test_a_culprit_that_cannot_reach_the_failing_step_plans_no_revert(self):
+        self.assertEqual(self.watch(), 0)
+        blamed = self.land("desktop only", {"apps/desktop/a.rs": "1", "broken": "x"})
+        with mock.patch.object(post_merge_investigate, "can_be_culprit", return_value=False) as judged:
+            self.assertEqual(self.watch(), main_watch.RED_EXIT)
+        self.assertEqual(judged.call_args.args[2], blamed)
+        status = self.status()
+        self.assertEqual((status["result"], status["revert"], status["culprit"]), ("host", None, None))
+        self.assertIn("no commit is blamed", status["note"])
+        self.assertEqual(self.gh_calls(), [])
+
+    def test_a_culprit_that_the_last_runs_do_not_confirm_is_not_reverted(self):
+        # The rerun, the control and the two probes go by the commits; then the recheck of each case.
+        exits = self.base / "exits.txt"
+        _, head = self.red_main()
+        opened = {"fails before it too": ("1", "host", self.start), "passes on it": ("0\n0", "flaky", head),
+                  "cannot run before it": ("71", "red-ambiguous", head),
+                  "cannot run on it": ("0\n71", "red-ambiguous", head)}
+        for name, (codes, result, last) in opened.items():
+            with self.subTest(name):
+                exits.write_text(f"-\n-\n-\n-\n{codes}\n")
+                (self.health / f"{head}.json").unlink(missing_ok=True)
+                status = self.status()
+                (self.health / main_watch.STATUS_FILE).write_text(json.dumps({**status, "last_sha": self.start}))
+                with mock.patch.dict(os.environ, {"FAKE_ONLY_EXITS": str(exits)}):
+                    self.assertEqual(self.watch("--apply"), main_watch.RED_EXIT)
+                status = self.status()
+                self.assertEqual((status["result"], status["revert"], status["culprit"]), (result, None, None))
+                self.assertEqual(status["last_sha"], last, "only a `host` pass stays open")
+                self.assertEqual(self.gh_calls(), [])
+                self.assertEqual(self.origin_head(), head)
+
+    def test_a_culprit_recorded_without_its_last_runs_is_a_candidate_and_not_reverted(self):
+        # A dry-run pass of the version before the recheck: its record names a culprit and has no `recheck`.
+        culprit, head = self.red_main()
+        self.assertEqual(self.watch(), main_watch.RED_EXIT)
+        path = self.health / f"{head}.json"
+        record = json.loads(path.read_text())
+        self.assertEqual((record["culprit"]["sha"], main_watch.classify(record)), (culprit, "culprit"))
+        good, bad = record.pop("recheck")
+        path.write_text(json.dumps(record))
+        self.assertEqual(self.watch("--apply"), main_watch.RED_EXIT)
+        status = self.status()
+        self.assertEqual((status["result"], status["revert"], status["culprit"]), ("red-ambiguous", None, None))
+        self.assertEqual([c["sha"] for c in status["candidates"]], [culprit])
+        self.assertIn(f"post_merge.py --force --sha {head[:12]}", status["note"])
+        self.assertEqual((self.gh_calls(), self.origin_head()), ([], head))
+        for runs in ([], [good], [bad, good], [good, good], [good, {**bad, "sha": head}]):
+            with self.subTest(runs=runs):
+                self.assertNotEqual(main_watch.classify({**record, "recheck": runs}), "culprit")
 
     def test_a_host_result_is_tried_again_by_a_later_pass_but_not_in_a_hurry(self):
         self.assertEqual(self.watch("--apply"), 0)
@@ -513,13 +567,12 @@ class HelperTests(unittest.TestCase):
     def test_records_are_classified(self):
         self.assertEqual(main_watch.classify({"result": "pass"}), "green")
         self.assertEqual(main_watch.classify({"result": "flaky", "failed_step": "x"}), "flaky")
-        self.assertEqual(main_watch.classify({"result": "fail", "culprit": {"sha": "a"}}), "culprit")
+        confirmed = {"result": "fail", "culprit": {"sha": "a"},
+                     "recheck": [{"sha": "b", "result": "good"}, {"sha": "a", "result": "bad"}]}
+        self.assertEqual(main_watch.classify(confirmed), "culprit")
         self.assertEqual(main_watch.classify({"result": "fail", "candidates": [{"sha": "a"}]}), "ambiguous")
         self.assertEqual(main_watch.classify({"result": "fail"}), "unknown")
-        self.assertEqual(
-            main_watch.classify({"result": "fail", "culprit": {"sha": "a"}, "candidates": [{"sha": "a"}]}),
-            "culprit",
-        )
+        self.assertEqual(main_watch.classify({**confirmed, "candidates": [{"sha": "a"}]}), "culprit")
 
     def test_the_revert_body_holds_no_text_of_the_log(self):
         log = Path(tempfile.mkdtemp()) / "abc.log"

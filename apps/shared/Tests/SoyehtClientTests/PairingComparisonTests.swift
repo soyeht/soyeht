@@ -21,6 +21,8 @@ import Testing
 @Test func theMacAndTheDeviceSayWhatToDoWithTheCode() {
   #expect(PairingCopy.compareOnMac.contains("deny"))
   #expect(PairingCopy.compareOnDevice.contains("Cancel"))
+  // A device pairs with a Mac or a Linux computer.
+  #expect(!PairingCopy.compareOnDevice.contains("Mac"))
 }
 
 @Test func aRequestWhoseFingerprintHasNoCodeHasNoCodeToShow() throws {
@@ -35,9 +37,9 @@ import Testing
 }
 
 @Test func theQuestionNamesTheDeviceAndNoCopyAsksToCompareTheFingerprint() {
-  #expect(PairingCopy.allowQuestion("Phone") == "Allow access for Phone?")
+  #expect(PairingCopy.allowQuestion("Phone") == "Allow \u{201C}Phone\u{201D}?")
   for text in [
-    PairingCopy.waitingForTheMac, PairingCopy.compareOnDevice, PairingCopy.compareOnMac,
+    PairingCopy.waitingForTheComputer, PairingCopy.compareOnDevice, PairingCopy.compareOnMac,
     PairingCopy.noComparisonCode,
   ] {
     #expect(!text.lowercased().contains("fingerprint"))

@@ -43,6 +43,9 @@ A change to the scripts that run the gate (`gate_runner`) upgrades the run to th
 tier: a mistake there is not covered by a partial run. A change to the unit tests of those
 scripts alone (`scripts/test_*.py`) does not: it selects `always` and `gate_scripts`, whose steps run
 those tests.
+
+The culprit search of a red main asks the same rules the opposite question (`can_break`, ADR 0092): a
+commit that cannot select the area of the failing step is not its culprit.
 """
 
 from __future__ import annotations
@@ -83,6 +86,7 @@ RATCHET_EXCEPTIONS = (
     "scripts/quality_baseline_justifications.json",
     "scripts/dead_pub_allowlist.json",
     "scripts/dead_public_swift_allowlist.json",
+    "scripts/mac_path_fields_allowlist.json",
 )
 CONTRACT_SOURCES = {"contracts/protocol.json", "contracts/profiles.json", "contracts/design-tokens.json"}
 WORKSPACE_FILES = {
@@ -159,6 +163,7 @@ MACOS_ENGINE = (
     "engine/soyeht-engine/tests/runtime/attack_pairing_code.rs",
     "engine/soyeht-engine/tests/runtime/attack_pairing_peers.rs",
     "engine/soyeht-engine/tests/runtime/ink_recognition.rs",
+    "engine/soyeht-engine/tests/runtime/rendered_view_served.rs",
     "engine/soyeht-engine/tests/runtime/terminal_launch.rs",
 )
 
@@ -195,8 +200,30 @@ SECRET_KEEPING = (
     "contracts/vectors/voice-providers.json",
 )
 
+# The areas whose steps are built from the engine workspace alone: the `timing` steps are tests of the
+# engine crate, in an area of their own because they need a quiet host. `can_break` rules a commit out
+# only for these: `test_gate_plan` holds the reads that leave the engine (a literal that climbs with
+# `../`, or one that names a path from the root) to `CROSS_READS` and `READ_BY_ENGINE_TESTS`, which it
+# does not do for the Swift packages, the app builds or the suites.
+ENGINE_STEP_AREAS = ("engine", "timing")
+# What a test of the engine workspace reads and the fast tier does not select the engine for:
+# `soyeht-platform/tests/tcp_listeners.rs` walks these sources. A change here can break the `engine`
+# steps after the merge. It cannot break a `timing` step, which runs one test of `soyeht-engine`.
+READ_BY_ENGINE_TESTS = ("apps/desktop/crates/",)
+# What the plan selects every code area for out of caution, and no engine step reads (`test_gate_plan`
+# scans for it). Only `can_break` leaves them out: the fast tier stays as wide as it is.
+NOT_READ_BY_THE_ENGINE = ("apps/desktop/Cargo.toml", "apps/desktop/Cargo.lock", "THIRD-PARTY-NOTICES.txt")
+
+# Git on a repository that another machine chose, and the tests that prove what it refuses to run or write.
+CARRY = (
+    "engine/soyeht-vcs/src/carry/",
+    "engine/soyeht-vcs/tests/carry_hooks.rs",
+    "engine/soyeht-vcs/tests/carry_refusals.rs",
+    "engine/soyeht-vcs/tests/hostile_repository.rs",
+)
 ENGINE_CORE = ("core", "dispatch", "server", "agents")
-SECURITY_ENGINE = ("auth", "pairing", "push", "network", "ui_attestation")
+# `moves` decides who may make this machine clone and check out a repository.
+SECURITY_ENGINE = ("auth", "moves", "pairing", "push", "network", "ui_attestation")
 
 
 @dataclass(frozen=True)
@@ -322,7 +349,7 @@ def review_reasons(path: str) -> list[str]:
          or path in {"contracts/protocol.json", "contracts/profiles.json"}),
         ("editor", path.startswith(("apps/mac/Sources/Editor", "engine/soyeht-editor/", engine + "editor/"))
          or desktop_editor(path)),
-        ("security", path.startswith(("engine/soyeht-platform/src/", "engine/soyeht-ptyd/"))
+        ("security", path.startswith(("engine/soyeht-platform/src/", "engine/soyeht-ptyd/", *CARRY))
          or name.startswith(SECURITY_ENGINE)
          or ("permissions" in path and "web" in path)),
         ("secret keeping", path.startswith(SECRET_KEEPING)),
@@ -438,6 +465,29 @@ def make_plan(
     )
 
 
+def can_break(area: str | None, files: list[str], root: Path) -> bool:
+    """Whether a change to `files` can break a step of `area`; `root` is a checkout of the change.
+
+    The answer is no only when the plan of the change does not select the engine and no engine source,
+    the `tests/` directories included, reads a vector file of it or, for the `engine` area, another file
+    of it (`READ_BY_ENGINE_TESTS`). An area this cannot judge, a path the
+    plan does not know and a workspace it cannot read are all a yes."""
+    if area not in ENGINE_STEP_AREAS:
+        return True
+    judged = [path for path in files if path not in NOT_READ_BY_THE_ENGINE]
+    if area == "engine" and any(path.startswith(READ_BY_ENGINE_TESTS) for path in judged):
+        return True
+    try:
+        readers = gate_vectors.readers(root)
+    except (subprocess.CalledProcessError, OSError):
+        return True
+    if any(group.startswith("engine/") for path in judged
+           for group in readers.get(gate_vectors.vector_name(path) or "", ())):
+        return True
+    packages, desktop = read_workspaces(root)
+    return "engine" in make_plan(judged, packages, desktop, vector_readers=readers).areas
+
+
 def full_plan() -> Plan:
     return Plan(None, (), ALL_AREAS, None, "required", ("full tier",))
 
@@ -529,8 +579,8 @@ def main_health_warning(health: Path) -> str | None:
         )
     if latest.get("result") == "host":
         return (
-            f"NOTE: the post-merge gate failed at {head} (step {latest.get('failed_step')}) and the same "
-            "step fails on the last green main too: the host or its environment, not a commit; "
+            f"NOTE: the post-merge gate failed at {head} (step {latest.get('failed_step')}) and the "
+            "culprit search says it is the host, its environment or a flaky step, not a commit; "
             "main is not proven green"
         )
     if latest.get("result") != "fail":
@@ -542,20 +592,24 @@ def main_health_warning(health: Path) -> str | None:
     )
 
 
+def read_workspaces(root: Path) -> tuple[list[Package] | None, set[str]]:
+    """The engine's packages and those the desktop builds on; no packages when they cannot be read."""
+    try:
+        packages = to_packages(metadata(root / "engine/Cargo.toml"), root)
+        return packages, desktop_engine_dependencies(metadata(root / "apps/desktop/Cargo.toml"), root)
+    except (RuntimeError, OSError, KeyError, ValueError) as error:
+        print(f"gate_plan: cannot read the cargo workspaces ({error}); selecting every code area",
+              file=sys.stderr)
+        return None, set()
+
+
 def build_plan(base_argument: str | None, files_from: str | None) -> Plan:
     base = resolve_base(ROOT, base_argument) if files_from is None else base_argument
     files = (
         changed_files(base) if files_from is None
         else [line.strip() for line in Path(files_from).read_text().splitlines() if line.strip()]
     )
-    try:
-        engine = metadata(ROOT / "engine/Cargo.toml")
-        packages: list[Package] | None = to_packages(engine)
-        desktop = desktop_engine_dependencies(metadata(ROOT / "apps/desktop/Cargo.toml"))
-    except (RuntimeError, OSError, KeyError, ValueError) as error:
-        print(f"gate_plan: cannot read the cargo workspaces ({error}); selecting every code area",
-              file=sys.stderr)
-        packages, desktop = None, set()
+    packages, desktop = read_workspaces(ROOT)
     return make_plan(files, packages, desktop, base)
 
 

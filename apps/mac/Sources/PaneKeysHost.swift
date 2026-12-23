@@ -17,16 +17,18 @@ struct PaneKeysHost: ViewModifier {
   let onSplit: (String, PaneSplitAxis) -> Void
   let onClose: (String) -> Void
   @Environment(PaneMenuAvailability.self) private var menu
+  /// Who reports to `menu`: a view that replaces this one is another.
+  @State private var owner = UUID()
 
   func body(content: Content) -> some View {
     content
       .onChange(of: client.selectedPaneId) { _, paneId in zoom.focusChanged(to: paneId) }
       .onChange(of: facts.destination == .agents) { _, _ in zoom.leave() }
       .onChange(of: workspaceId) { _, _ in zoom.leave() }
-      .onAppear { menu.report(facts) }
-      .onChange(of: facts) { _, facts in menu.report(facts) }
-      .background(PaneWindowStateReader(availability: menu))
-      .onDisappear { menu.windowClosed() }
+      .onAppear { menu.report(facts, by: owner) }
+      .onChange(of: facts) { _, facts in menu.report(facts, by: owner) }
+      .background(PaneWindowStateReader(availability: menu, owner: owner))
+      .onDisappear { menu.windowClosed(by: owner) }
       .onReceive(NotificationCenter.default.publisher(for: .newSoyehtPane)) { _ in
         guard menu.isEnabled else { return }
         onNew()
@@ -69,6 +71,7 @@ private struct PaneCover: ViewModifier {
   let covering: Bool
   @Environment(PaneMenuAvailability.self) private var menu
   @State private var frame = CGRect.null
+  @State private var owner = UUID()
 
   func body(content: Content) -> some View {
     content
@@ -78,9 +81,9 @@ private struct PaneCover: ViewModifier {
         frame = $0
       }
       .onChange(of: covering ? frame : .null, initial: true) { _, cover in
-        menu.reportCover(name, frame: cover)
+        menu.reportCover(name, frame: cover, by: owner)
       }
-      .onDisappear { menu.reportCover(name, frame: .null) }
+      .onDisappear { menu.reportCover(name, frame: .null, by: owner) }
   }
 }
 
@@ -88,16 +91,21 @@ private struct PaneCover: ViewModifier {
 /// whether it is in the Dock, and since when it is the one the person works in.
 private struct PaneWindowStateReader: NSViewRepresentable {
   let availability: PaneMenuAvailability
+  let owner: UUID
 
-  func makeNSView(context: Context) -> ReaderView { ReaderView(availability: availability) }
+  func makeNSView(context: Context) -> ReaderView {
+    ReaderView(availability: availability, owner: owner)
+  }
 
   func updateNSView(_ view: ReaderView, context: Context) {}
 
   final class ReaderView: NSView {
     private let availability: PaneMenuAvailability
+    private let owner: UUID
 
-    init(availability: PaneMenuAvailability) {
+    init(availability: PaneMenuAvailability, owner: UUID) {
       self.availability = availability
+      self.owner = owner
       super.init(frame: .zero)
     }
 
@@ -131,20 +139,24 @@ private struct PaneWindowStateReader: NSViewRepresentable {
 
     private func reportUse(at time: TimeInterval) {
       guard let window else { return }
-      availability.reportWindow(main: window.isMainWindow, appActive: NSApp.isActive, at: time)
+      availability.reportWindow(
+        main: window.isMainWindow, appActive: NSApp.isActive, at: time, by: owner)
     }
 
     /// The window has no attached sheet yet when it says one is about to begin.
     @objc private func sheetBegan() {
-      DispatchQueue.main.async { [availability] in availability.reportSheet(attached: true) }
+      DispatchQueue.main.async { [weak self] in
+        guard let self, window != nil else { return }
+        availability.reportSheet(attached: true, by: owner)
+      }
     }
 
     /// Read after the current update: the view can reach its window inside one.
     @objc private func stateChanged() {
       DispatchQueue.main.async { [weak self] in
         guard let self, let window else { return }
-        availability.reportSheet(attached: window.attachedSheet != nil)
-        availability.report(minimized: window.isMiniaturized)
+        availability.reportSheet(attached: window.attachedSheet != nil, by: owner)
+        availability.report(minimized: window.isMiniaturized, by: owner)
       }
     }
   }
