@@ -25,11 +25,10 @@ mod bind;
 mod log_told;
 mod look;
 mod prompt;
+mod say;
 mod source;
 
-pub(crate) use bind::bind;
-pub(crate) use look::answer;
-pub(crate) use prompt::{ask, input_sent};
+pub(crate) use prompt::input_sent;
 
 use crate::{
     core::Core,
@@ -46,6 +45,7 @@ use soyeht_platform::log::{self, Failure as _};
 use soyeht_protocol::{
     PaneMode, PaneViewChangedEvent, PaneViewPage, PaneViewReadParams, RenderedViewState, event,
     limits::{RENDERED_VIEW_IDLE_POLL_MS, RENDERED_VIEW_POLL_MS, RENDERED_VIEW_WATCH_SEC},
+    method,
 };
 use soyeht_transcript::{Harness, Served, Source, Step, Tail, View};
 use std::{
@@ -73,6 +73,8 @@ pub(crate) struct Service {
     refused: BTreeMap<String, String>,
     /// The question each pane's harness waits on (`pane.view.ask`).
     prompts: BTreeMap<String, prompt::Prompt>,
+    /// What is known of the screen of each pane's harness, for `pane.view.say`.
+    screens: BTreeMap<String, say::Screen>,
     /// The panes whose harness's hooks no longer say which of its dialogs the screen shows.
     unsure: BTreeMap<String, prompt::Unsure>,
     /// The harnesses whose dialog was not seen, so each is logged once until it is seen again.
@@ -109,6 +111,13 @@ struct Entry {
     busy: bool,
     /// The record that was being read went away: what its next reading finds starts the view again.
     restart: bool,
+}
+
+impl Service {
+    /// Whether the harness of the pane waits on a question its hook told.
+    pub(crate) fn holds_question(&self, pane_id: &str) -> bool {
+        self.prompts.contains_key(pane_id)
+    }
 }
 
 impl Entry {
@@ -478,6 +487,7 @@ fn tell(core: &mut Core, pane_id: &str, before: Option<(RenderedViewState, u64)>
 pub(crate) fn advance(core: &mut Core) -> Result<()> {
     bind::forget_stale(core);
     prompt::forget_stale(core);
+    say::forget_stale(core);
     look::offer(core);
     let now = core.now_ms();
     let live: Vec<String> = core.rendered_views().entries.keys().cloned().collect();
@@ -598,18 +608,54 @@ pub(crate) fn forget_pane(core: &mut Core, pane_id: &str) {
     let service = core.rendered_views_mut();
     service.refused.remove(pane_id);
     service.prompts.remove(pane_id);
+    service.screens.remove(pane_id);
     service.unsure.remove(pane_id);
 }
 
-/// `pane.view.read`.
-pub(crate) fn read(core: &mut Core, params: &Value) -> Result<Outcome> {
-    let read: PaneViewReadParams = model::typed_params(params)?;
+/// Whether `name` is one of the methods of the rendered view.
+pub(crate) fn handles(name: &str) -> bool {
+    matches!(
+        name,
+        method::PANE_VIEW_READ
+            | method::PANE_VIEW_BIND
+            | method::PANE_VIEW_ASK
+            | method::PANE_VIEW_ANSWER
+            | method::PANE_VIEW_SAY
+    )
+}
+
+/// Answers the method `name`, one of those [`handles`] names.
+pub(crate) fn request(
+    core: &mut Core,
+    connection: &str,
+    name: &str,
+    params: &Value,
+) -> Result<Outcome> {
+    match name {
+        method::PANE_VIEW_READ => read(core, params),
+        method::PANE_VIEW_BIND => bind::bind(core, connection, params).map(Outcome::Reply),
+        method::PANE_VIEW_ASK => prompt::ask(core, connection, params).map(Outcome::Reply),
+        method::PANE_VIEW_ANSWER => look::answer(core, connection, params),
+        method::PANE_VIEW_SAY => say::say(core, connection, params),
+        _ => Err(errors::invalid("Method unavailable")),
+    }
+}
+
+/// The open terminal pane `pane_id`: only one of those has a rendered view.
+fn terminal_pane<'a>(core: &'a Core, pane_id: &str) -> Result<&'a soyeht_protocol::Pane> {
     let pane = core
-        .pane(&read.pane_id)
+        .pane(pane_id)
         .map_err(|_| errors::invalid("Unknown pane"))?;
     if pane.stored.closed || pane.stored.pane.mode != PaneMode::Terminal {
         return Err(errors::invalid("Only a terminal pane has a rendered view"));
     }
+    Ok(&pane.stored.pane)
+}
+
+/// `pane.view.read`.
+fn read(core: &mut Core, params: &Value) -> Result<Outcome> {
+    let read: PaneViewReadParams = model::typed_params(params)?;
+    terminal_pane(core, &read.pane_id)?;
     let after = read
         .after_seq
         .as_deref()
@@ -704,7 +750,13 @@ fn view_page(core: &Core, pane_id: &str, ask: Ask) -> Result<Value> {
             ..filled(View::default().page(ask.after, ask.limit))
         },
     };
-    model::to_value(&page)
+    let (reports_questions, started, idle) = say::gates(core, pane_id);
+    model::to_value(&PaneViewPage {
+        reports_questions: Some(reports_questions),
+        started: Some(started),
+        idle: Some(idle),
+        ..page
+    })
 }
 
 /// A page of the view as the wire has it; the caller sets the pane, the harness and the state.
@@ -720,6 +772,9 @@ fn filled(page: soyeht_transcript::Page) -> PaneViewPage {
         earlier: page.earlier,
         reset: page.reset,
         ignored_records: page.ignored,
+        reports_questions: None,
+        started: None,
+        idle: None,
     }
 }
 
