@@ -4,7 +4,6 @@
 use super::prompt::{ask_about, id_of, kind_of, last_item, show_screen};
 use super::say_stand_in::*;
 use super::*;
-use crate::offload::Offload;
 use soyeht_protocol::ErrorKind;
 use std::sync::{Mutex, atomic::Ordering, mpsc};
 
