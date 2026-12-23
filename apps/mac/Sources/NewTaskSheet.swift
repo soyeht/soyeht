@@ -57,13 +57,15 @@ struct NewTaskSheet: View {
             .foregroundStyle(MacTheme.muted)
         }.buttonStyle(.plain)
       }
-      TaskField(title: "Title · required", text: $title)
+      TaskField(client: client, title: "Title · required", text: $title)
       TaskEditor(
-        title: "Description · required", text: $description, showsAccessories: true,
+        client: client, title: "Description · required", text: $description, showsAccessories: true,
         accessoryAction: { showHowToVerify = true }
       )
       .popover(isPresented: $showHowToVerify, arrowEdge: .bottom) { verificationEditor }
-      TaskEditor(title: "Must not change · required", text: $mustNotChange, showsAccessories: true)
+      TaskEditor(
+        client: client, title: "Must not change · required", text: $mustNotChange,
+        showsAccessories: true)
       runnerOptions
       taskOptions
       actions
@@ -196,6 +198,7 @@ struct NewTaskSheet: View {
       ).foregroundStyle(MacTheme.secondary)
       TextEditor(text: $howToVerify).font(MacTheme.ui(MacTheme.TypeScale.caption))
         .scrollContentBackground(.hidden).floatingField(textArea: true).frame(height: 112)
+        .keepsHostPathsOut(of: $howToVerify, for: client)
     }.padding(MacTheme.Space.x18).frame(width: 360).background(MacTheme.face)
   }
 
