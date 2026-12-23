@@ -482,6 +482,7 @@ pub(crate) fn advance(core: &mut Core) -> Result<()> {
     prompt::forget_stale(core);
     say::forget_stale(core);
     look::offer(core);
+    say::offer(core);
     let now = core.now_ms();
     let live: Vec<String> = core.rendered_views().entries.keys().cloned().collect();
     for id in live {
@@ -589,6 +590,7 @@ fn followed(core: &Core, id: &str, entry: &Entry, now: i64) -> bool {
 /// When the tick must run for the records: the soonest step of a record a client reads.
 pub(crate) fn dues(core: &Core, next: &mut Next, now: i64) {
     look::dues(core, next, now);
+    say::dues(core, next, now);
     for (id, entry) in &core.rendered_views().entries {
         if followed(core, id, entry, now) {
             next.at_ms(now, due_ms(core, id, entry));

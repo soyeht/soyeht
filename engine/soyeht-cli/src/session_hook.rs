@@ -83,8 +83,9 @@ const NO_DIALOG: Dialog = Dialog {
     working: &[],
 };
 
-/// The event a harness runs as a turn ends and it goes back to its input prompt.
-const TURN_END: &str = "Stop";
+/// The events a harness runs as a turn ends and it goes back to its input prompt: the second is
+/// Claude Code's for a turn that an API error ended.
+const TURN_ENDS: &[&str] = &["Stop", "StopFailure"];
 
 /// The hooks of Claude Code and Codex name the same events for the dialog: `PermissionRequest`
 /// when it is shown, and the tool that ran, the turn that ended or the prompt the person sent
@@ -92,7 +93,7 @@ const TURN_END: &str = "Stop";
 const HOOKED_DIALOG: Dialog = Dialog {
     asked: &["PermissionRequest"],
     ran: &["PostToolUse", "PostToolUseFailure"],
-    ended: &["Stop", "UserPromptSubmit"],
+    ended: &["Stop", "StopFailure", "UserPromptSubmit"],
     notice: None,
     // Codex has no hook for these installed (`CODEX_HOOK_EVENTS` of the engine), so none reaches it.
     working: &["PreToolUse", "SubagentStart"],
@@ -434,7 +435,7 @@ fn question(harness: &str, payload: &Value) -> Option<PaneViewAskParams> {
         truncated: summary
             .is_some_and(|text| text.chars().count() > SUMMARY_CHARS)
             .then_some(true),
-        turn_ended: (name == TURN_END).then_some(true),
+        turn_ended: TURN_ENDS.contains(&name).then_some(true),
     })
 }
 
@@ -455,6 +456,8 @@ fn told(harness: &str, payload: &Value) -> Option<PaneViewBindParams> {
         source: text(&["source"])
             .filter(|source| source.len() <= SOURCE_CHARS)
             .map(str::to_owned),
+        // This run of the hook: a bind tried again carries the same one.
+        attempt_id: Some(uuid::Uuid::new_v4().simple().to_string()),
     })
 }
 
@@ -547,13 +550,16 @@ mod tests {
             assert_eq!(asked.event, PaneViewAskEvent::Asked);
             assert_eq!(asked.tool.as_deref(), Some("Bash"));
             assert_eq!(asked.summary.as_deref(), Some("touch ./probe-file"));
-            for event in ["PostToolUse", "Stop", "UserPromptSubmit"] {
+            for event in ["PostToolUse", "Stop", "StopFailure", "UserPromptSubmit"] {
                 let payload = json!({"session_id":"s1","hook_event_name":event});
                 let settled = question(harness, &payload).unwrap();
                 assert_eq!(settled.event, PaneViewAskEvent::Settled, "{event}");
                 assert!(settled.tool.is_none() && settled.summary.is_none());
                 // Only the end of a turn says the harness is back at its prompt.
-                assert_eq!(settled.turn_ended, (event == "Stop").then_some(true));
+                assert_eq!(
+                    settled.turn_ended,
+                    TURN_ENDS.contains(&event).then_some(true)
+                );
             }
             // A tool or a subagent that starts says the harness is at work, and ends nothing.
             for event in ["PreToolUse", "SubagentStart"] {

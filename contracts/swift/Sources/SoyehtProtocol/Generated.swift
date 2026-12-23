@@ -1745,11 +1745,13 @@ public struct PaneViewBindParams: Codable, Sendable {
     public var `sessionId`: String
     public var `transcriptPath`: String?
     public var `source`: String?
-    public init(`harness`: String, `sessionId`: String, `transcriptPath`: String? = nil, `source`: String? = nil) {
+    public var `attemptId`: String?
+    public init(`harness`: String, `sessionId`: String, `transcriptPath`: String? = nil, `source`: String? = nil, `attemptId`: String? = nil) {
         self.`harness` = `harness`
         self.`sessionId` = `sessionId`
         self.`transcriptPath` = `transcriptPath`
         self.`source` = `source`
+        self.`attemptId` = `attemptId`
     }
 }
 

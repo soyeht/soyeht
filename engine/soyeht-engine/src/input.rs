@@ -331,15 +331,17 @@ pub(crate) struct Message(Input);
 pub(crate) type Pauses = [Box<dyn FnOnce() + Send>; 2];
 
 impl Message {
-    /// Writes `paste`, whole, and then, only if `still` allows it under the Core lock, `submit`,
-    /// in a second write of the same turn. `still` is told how many bytes of the paste went in.
-    /// The result is `{acceptedBytes, complete}`, with `refused` when the Enter was withheld.
-    pub(crate) fn type_then_submit(
+    /// Writes `paste`, whole, and hands the message to `check`, which has its Enter written, in a
+    /// second write of the same turn, or withholds it. `nothing` runs when no byte of the paste
+    /// reached the terminal. The result is `{acceptedBytes, complete}`, with `refused` when the
+    /// Enter was withheld.
+    pub(crate) fn type_then_check(
         self,
         paste: Vec<u8>,
         submit: &'static str,
         [before, after]: Pauses,
-        still: impl FnOnce(&mut Core, usize) -> Result<()> + Send + 'static,
+        nothing: impl FnOnce(&mut Core) -> Result<()> + Send + 'static,
+        check: impl FnOnce(&mut Core, Pasted) -> Result<Outcome> + Send + 'static,
     ) -> Outcome {
         let Input {
             receipt,
@@ -373,7 +375,7 @@ impl Message {
                     Err(error) => {
                         // Sends the work had not taken are never made: nothing was written.
                         if core.requeue_later(&carried) {
-                            still(core, 0)?;
+                            nothing(core)?;
                         }
                         return Err(error);
                     }
@@ -383,28 +385,58 @@ impl Message {
                     Err(error) => {
                         // A write the supervisor refused, none taken before it, wrote nothing.
                         if taken == 0 && refused(&error) {
-                            still(core, 0)?;
+                            nothing(core)?;
                         }
                         return Err(error);
                     }
                 };
-                let whole = pasted == write.message.len();
-                match still(core, pasted) {
-                    // A part of a message gets no Enter, whatever else is true.
-                    _ if !whole => Ok(receipt.reply(core, said(pasted, false, None)?)),
-                    Ok(()) => Ok(Outcome::Offload(submit_message(
-                        (used, carried, turn),
-                        write,
-                        submit,
-                        receipt,
-                    ))),
-                    Err(error) => {
-                        let result = said(pasted, false, Some(errors::kind(&error)))?;
-                        Ok(receipt.reply(core, result))
-                    }
+                if pasted == 0 {
+                    nothing(core)?;
                 }
+                // A part of a message gets no Enter, whatever else is true.
+                if pasted < write.message.len() {
+                    return Ok(receipt.reply(core, said(pasted, false, None)?));
+                }
+                let message = Pasted {
+                    link: used,
+                    carried,
+                    turn,
+                    write,
+                    submit,
+                    receipt,
+                };
+                check(core, message)
             },
         ))
+    }
+}
+
+/// A message whose paste went in whole, holding its turn: its Enter is still to be written or
+/// withheld, so no other input of the pane goes between the two.
+pub(crate) struct Pasted {
+    link: Supervisor,
+    carried: Carried,
+    turn: Turn,
+    write: Write,
+    submit: &'static str,
+    receipt: Receipt,
+}
+
+impl Pasted {
+    /// Writes the Enter.
+    pub(crate) fn submit(self) -> Outcome {
+        Outcome::Offload(submit_message(
+            (self.link, self.carried, self.turn),
+            self.write,
+            self.submit,
+            self.receipt,
+        ))
+    }
+
+    /// Ends the message with no Enter, and says `why`.
+    pub(crate) fn withhold(self, core: &mut Core, why: &errors::Error) -> Result<Outcome> {
+        let result = said(self.write.message.len(), false, Some(errors::kind(why)))?;
+        Ok(self.receipt.reply(core, result))
     }
 }
 

@@ -2251,7 +2251,7 @@
       "additionalProperties": true
     },
     "PaneViewBindParams": {
-      "description": "What a harness running in a terminal pane tells the engine about its own session, from one of its hooks (contract 28, section 3). `harness` is the harness's registry id; `sessionId` is the id the harness gives its session or conversation, which names its record; `transcriptPath` is the record's path as the harness reports it. `source` is the harness's own word for how the session started, as its session-start hook gives it (`startup`, `resume`, `clear`, `compact`), and is absent when a hook gives none. The pane is the one whose binding the connection presented, so it is not a parameter. The engine finds the record by the exact name the harness gives it and never reads the reported path: it only checks that it is the same file, and the view says `unreadable` when it is not.",
+      "description": "What a harness running in a terminal pane tells the engine about its own session, from one of its hooks (contract 28, section 3). `harness` is the harness's registry id; `sessionId` is the id the harness gives its session or conversation, which names its record; `transcriptPath` is the record's path as the harness reports it. `source` is the harness's own word for how the session started, as its session-start hook gives it (`startup`, `resume`, `clear`, `compact`), and is absent when a hook gives none. `attemptId` names one run of the hook: a bind tried a second time carries the same one, so the engine takes the first it hears, and a bind with another is another start. The pane is the one whose binding the connection presented, so it is not a parameter. The engine finds the record by the exact name the harness gives it and never reads the reported path: it only checks that it is the same file, and the view says `unreadable` when it is not.",
       "type": "object",
       "properties": {
         "harness": {
@@ -2269,6 +2269,10 @@
         "source": {
           "type": "string",
           "maxLength": 32
+        },
+        "attemptId": {
+          "type": "string",
+          "maxLength": 64
         }
       },
       "required": [

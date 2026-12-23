@@ -12,7 +12,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::{Answer, Dialog, Harness, Prompt};
+use super::{Answer, Dialog, Harness, Prompt, ShownPrompt};
 use crate::{
     draft::{Decoder, Draft},
     locate,
@@ -57,6 +57,22 @@ pub(super) const HARNESS: Harness = Harness {
         bracketed_paste: true,
         ready_starts: &[],
         seen_in: "0.169.0",
+        shown: Some(&ShownPrompt {
+            mark: '›',
+            ruled: false,
+            empty: "› Ask Codex to do anything",
+            dialog: &[
+                "esc to cancel",
+                "esc to go back",
+                "esc back",
+                "enter to confirm",
+                "enter select",
+                "enter continue",
+                "press enter to",
+            ],
+            working: &["esc to interrupt"],
+            spinner: &[],
+        }),
     },
 };
 

@@ -642,6 +642,7 @@ export interface PaneViewBindParams {
   "sessionId": string;
   "transcriptPath"?: string;
   "source"?: string;
+  "attemptId"?: string;
 }
 
 export interface PaneViewBindResult {

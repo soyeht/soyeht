@@ -1,0 +1,8 @@
+{
+  "program": "Claude Code",
+  "system": "Linux x86_64",
+  "captures": [
+    {"release": "2.1.354", "size": "120x40", "screens": ["start", "after-turn", "failed", "working", "interrupted-restored", "draft", "manual-mode", "model-menu", "trust", "startup-notice"]},
+    {"release": "2.1.354", "size": "36x30", "screens": ["start-36-columns", "after-turn-36-columns", "working-36-columns", "draft-36-columns", "model-menu-36-columns"]}
+  ]
+}

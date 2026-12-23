@@ -114,6 +114,102 @@ impl ShownDialog {
     }
 }
 
+/// What a harness's screen looks like when it waits at its input prompt with no dialog up, read
+/// from the real program (ADR 0194), so that a message is typed only there. A row is compared
+/// without its trailing blanks.
+pub struct ShownPrompt {
+    /// What the row of the input line starts with, at the left edge. The answers of a dialog
+    /// start with it too in some programs, so the last such row is read.
+    pub mark: char,
+    /// The input line is drawn under a rule and over one.
+    pub ruled: bool,
+    /// What the row of the input line reads while it holds nothing.
+    pub empty: &'static str,
+    /// What the footer of a dialog or a menu says, in lower case.
+    pub dialog: &'static [&'static str],
+    /// What the screen says while a turn runs, in lower case.
+    pub working: &'static [&'static str],
+    /// The marks a row that says a turn runs starts with, when it ends in an ellipsis.
+    pub spinner: &'static [char],
+}
+
+/// The rows at the bottom of a screen that a footer takes: a narrow one wraps onto two.
+const FOOTER_ROWS: usize = 2;
+/// The rows at the bottom of a screen where a program says a turn runs.
+const WORKING_ROWS: usize = 8;
+
+impl ShownPrompt {
+    /// Whether the screen (its rows, top first) shows the input prompt and no dialog or menu: a
+    /// message may be pasted there. A line that reads as a numbered choice is taken for the answer
+    /// a dialog highlights.
+    pub fn takes(&self, rows: &[String]) -> bool {
+        self.line(rows)
+            .is_some_and(|line| !numbered(line.trim_start_matches(self.mark).trim_start()))
+    }
+
+    /// Whether the screen still shows the input prompt once a message was pasted into it: the line
+    /// holds that message, which may well start with a number.
+    pub fn holds(&self, rows: &[String]) -> bool {
+        self.line(rows).is_some()
+    }
+
+    /// Whether the input line is empty and nothing says a turn runs.
+    pub fn rests(&self, rows: &[String]) -> bool {
+        self.line(rows) == Some(self.empty) && !self.works(rows)
+    }
+
+    /// The row of the input line, when the screen shows it and no footer of a dialog.
+    fn line<'rows>(&self, rows: &'rows [String]) -> Option<&'rows str> {
+        let footer = bottom(rows, FOOTER_ROWS).join(" ");
+        let footer = footer.to_lowercase();
+        if self.dialog.iter().any(|said| footer.contains(said)) {
+            return None;
+        }
+        let at = rows.iter().rposition(|row| row.starts_with(self.mark))?;
+        if self.ruled && !ruled_around(rows, at) {
+            return None;
+        }
+        Some(rows[at].trim_end())
+    }
+
+    fn works(&self, rows: &[String]) -> bool {
+        bottom(rows, WORKING_ROWS).iter().any(|row| {
+            let row = row.to_lowercase();
+            self.working.iter().any(|said| row.contains(said))
+                || (row.starts_with(self.spinner) && row.contains('…'))
+        })
+    }
+}
+
+/// The last `count` rows of a screen that are not blank, top first, without the blanks around each.
+fn bottom(rows: &[String], count: usize) -> Vec<&str> {
+    let mut last: Vec<&str> = rows
+        .iter()
+        .rev()
+        .map(|row| row.trim())
+        .filter(|row| !row.is_empty())
+        .take(count)
+        .collect();
+    last.reverse();
+    last
+}
+
+/// Whether a text starts as an answer of a list does: its number and a dot.
+fn numbered(text: &str) -> bool {
+    let digits = text.chars().take_while(char::is_ascii_digit).count();
+    digits > 0 && text[digits..].starts_with('.')
+}
+
+/// Whether the row `at` stands under a rule, with a rule under it and nothing between the two but
+/// the further rows of the same line, which are blank or indented.
+fn ruled_around(rows: &[String], at: usize) -> bool {
+    // A program may write the name of the session into the rule over its input line.
+    let rule = |row: &str| row.starts_with('─') && row.trim_end().ends_with('─');
+    let further = |row: &&String| row.trim().is_empty() || row.starts_with("  ");
+    let under = rows[at + 1..].iter().find(|row| !further(row));
+    at > 0 && rule(&rows[at - 1]) && under.is_some_and(|row| rule(row))
+}
+
 /// The lowest question of the screen is the one the harness waits on: what it printed before is
 /// above it. The header holds the line and nothing after it (a dialog that is one of several says
 /// "1 of 2" there, and a line too long is cut with "…"), under the top of the dialog's own box, the

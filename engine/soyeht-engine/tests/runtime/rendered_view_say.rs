@@ -8,8 +8,9 @@ use super::rendered_view_questions::{bound_pane, hook, permission_request};
 use super::terminal_sender::create_terminal_with;
 use super::*;
 
-/// A terminal pane Soyeht started with Claude Code, whose program is a stand-in that takes the
-/// terminal's bytes as they come and keeps them where the test reads them.
+/// A terminal pane Soyeht started with Claude Code, whose program is a stand-in that draws an empty
+/// input prompt as Claude Code's, takes the terminal's bytes as they come and keeps them where the
+/// test reads them.
 struct Harness {
     rig: Rig,
     client: Client,
@@ -29,11 +30,14 @@ impl Harness {
             &rig.path.join("bin").join("claude"),
             &format!(
                 "#!/bin/sh\ncase \"$1\" in --version) echo stand-in; exit 0;; esac\n\
-                 stty raw -echo\nprintf '%s' \"$SOYEHT_PANE_BINDING\" > '{}'\n: > '{}'\n: > '{}'\n\
+                 stty raw -echo\nprintf '\\033[2J\\033[H%s\\r\\n\u{276f} \\r\\n%s\\r\\n' \\
+                 '{rule}' '{rule}'\n\
+                 printf '%s' \"$SOYEHT_PANE_BINDING\" > '{}'\n: > '{}'\n: > '{}'\n\
                  exec cat >> '{2}'\n",
                 kept.display(),
                 done.display(),
-                typed.display()
+                typed.display(),
+                rule = "\u{2500}".repeat(20)
             ),
         );
         let workspace = create_workspace(&mut client, "Say", &rig.path, "say-workspace");
@@ -190,12 +194,9 @@ fn a_question_that_appears_after_the_read_is_never_answered_by_a_message() {
     other["epoch"] = json!("another");
     assert_eq!(kind(&harness.say(&other, "yes", "m-4")), "stale_reference");
     assert_eq!(harness.typed(), "");
-    // That end of a turn was told with the question held, so the dialog may still be up.
+    // A client that read after it says its message, the empty prompt being on the screen.
     let page = harness.page();
-    assert_eq!(kind(&harness.say(&page, "go on", "m-5")), "harness_busy");
-    harness.turn_ends();
-    let page = harness.page();
-    let sent = harness.say(&page, "go on", "m-6");
+    let sent = harness.say(&page, "go on", "m-5");
     assert_eq!(sent["result"]["complete"], true, "{sent}");
     harness.wait_for_typed(&entered("go on"));
 }

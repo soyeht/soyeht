@@ -88,13 +88,15 @@ pub(crate) fn terminal_hook_settings(
 /// The events the engine is told of in a Claude Code pane (contract 28, sections 5 and 7): the one
 /// that shows its question dialog, the ones after which it is over, and the start of a tool or of a
 /// subagent, which says it is at work again, a turn that goes on after its end included.
-const DIALOG_EVENTS: [&str; 7] = [
+const DIALOG_EVENTS: [&str; 8] = [
     "PreToolUse",
     "SubagentStart",
     "PermissionRequest",
     "PostToolUse",
     "PostToolUseFailure",
     "Stop",
+    // A turn that an API error ends runs this one and no `Stop` (from Claude Code 2.1.78).
+    "StopFailure",
     "UserPromptSubmit",
 ];
 
@@ -358,7 +360,7 @@ pub(crate) mod tests {
             let group = &settings["hooks"]["PermissionRequest"][0]["hooks"];
             assert_eq!(group.as_array().map(Vec::len), Some(hooks), "{settings}");
             // The start of a tool and of a subagent is told as well, to the pane's own hook.
-            for event in ["SessionStart", "PreToolUse", "SubagentStart"] {
+            for event in ["SessionStart", "PreToolUse", "SubagentStart", "StopFailure"] {
                 assert_eq!(
                     settings["hooks"][event][0]["hooks"][0]["args"][2], "__session-hook",
                     "{event}"

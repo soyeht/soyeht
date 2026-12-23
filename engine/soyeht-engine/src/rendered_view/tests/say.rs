@@ -1,7 +1,7 @@
 //! `pane.view.say`: typed whole and once, and only while what the engine was told says the harness
 //! waits at its prompt, checked before the paste and again before the Enter.
 
-use super::prompt::{ask_about, id_of, kind_of, last_item};
+use super::prompt::{ask_about, id_of, kind_of, last_item, show_screen};
 use super::*;
 use crate::offload::Offload;
 use crate::test_panes::Answering;
@@ -9,12 +9,17 @@ use soyeht_protocol::ErrorKind;
 use soyeht_ptyd::wire::{Request, Response};
 use std::sync::{Mutex, atomic::AtomicUsize, atomic::Ordering, mpsc};
 
-const CLAUDE: &str = "registry.claude-acp";
+pub(super) const CLAUDE: &str = "registry.claude-acp";
+
+/// Claude Code's screen as it starts, its input prompt empty (`soyeht-transcript`'s captures).
+pub(super) const AT_PROMPT: &str =
+    include_str!("../../../../soyeht-transcript/tests/fixtures/claude/prompts/start.txt");
 
 /// A stand-in terminal: what it was typed, the most bytes it takes of one write, and the most it
-/// takes in all.
+/// takes in all. It draws nothing of what it takes: its screen is what a test drew, the empty
+/// prompt until then.
 #[derive(Clone)]
-struct Terminal {
+pub(super) struct Terminal {
     typed: Arc<Mutex<Vec<u8>>>,
     operations: Arc<Mutex<Vec<String>>>,
     room: Arc<AtomicUsize>,
@@ -27,7 +32,8 @@ struct Terminal {
 }
 
 impl Terminal {
-    fn link(rig: &mut Rig) -> Self {
+    pub(super) fn link(rig: &mut Rig) -> Self {
+        show_screen(rig, AT_PROMPT);
         let terminal = Self {
             typed: Arc::default(),
             operations: Arc::default(),
@@ -87,20 +93,20 @@ impl Terminal {
         terminal
     }
 
-    fn typed(&self) -> String {
+    pub(super) fn typed(&self) -> String {
         String::from_utf8(self.typed.lock().unwrap().clone()).unwrap()
     }
 }
 
-fn pasted(message: &str) -> String {
+pub(super) fn pasted(message: &str) -> String {
     format!("\u{1b}[200~{message}\u{1b}[201~")
 }
 
-fn entered(message: &str) -> String {
+pub(super) fn entered(message: &str) -> String {
     pasted(message) + "\r"
 }
 
-fn starts(rig: &mut Rig, hook: &str, source: Option<&str>) {
+pub(super) fn starts(rig: &mut Rig, hook: &str, source: Option<&str>) {
     let mut params = json!({"harness": CLAUDE, "sessionId": SESSION});
     if let Some(source) = source {
         params["source"] = json!(source);
@@ -117,7 +123,7 @@ fn clears(rig: &mut Rig, hook: &str) {
 
 /// The pane whose harness waits at its prompt since it started: the rig, the connection of its
 /// hook and its terminal.
-fn started() -> (Rig, String, Terminal) {
+pub(super) fn started() -> (Rig, String, Terminal) {
     let mut rig = Rig::read_once();
     let terminal = Terminal::link(&mut rig);
     let hook = rig.pane_connection();
@@ -128,29 +134,29 @@ fn started() -> (Rig, String, Terminal) {
 }
 
 /// The cursor a client holds after a read: the view's epoch and newest `seq`.
-fn cursor(rig: &mut Rig) -> (String, String) {
+pub(super) fn cursor(rig: &mut Rig) -> (String, String) {
     let page = rig.read(None).unwrap();
     let text = |name: &str| page[name].as_str().unwrap().to_owned();
     (text("epoch"), text("lastSeq"))
 }
 
-fn say_params(rig: &Rig, at: &(String, String), text: &str, key: &str) -> Value {
+pub(super) fn say_params(rig: &Rig, at: &(String, String), text: &str, key: &str) -> Value {
     json!({"paneId": rig.pane, "epoch": at.0, "afterSeq": at.1, "text": text,
         "idempotencyKey": key})
 }
 
-fn say_at(rig: &mut Rig, at: &(String, String), text: &str, key: &str) -> Result<Value> {
+pub(super) fn say_at(rig: &mut Rig, at: &(String, String), text: &str, key: &str) -> Result<Value> {
     let params = say_params(rig, at, text, key);
     rig.call("pane.view.say", params)
 }
 
 /// What saying `text` after reading the view now is answered with.
-fn say(rig: &mut Rig, text: &str, key: &str) -> Result<Value> {
+pub(super) fn say(rig: &mut Rig, text: &str, key: &str) -> Result<Value> {
     let at = cursor(rig);
     say_at(rig, &at, text, key)
 }
 
-fn hook_says(rig: &mut Rig, hook: &str, told: Value) {
+pub(super) fn hook_says(rig: &mut Rig, hook: &str, told: Value) {
     let mut params = json!({"harness": CLAUDE, "event": "settled"});
     for (name, value) in told.as_object().unwrap() {
         params[name] = value.clone();
@@ -158,11 +164,11 @@ fn hook_says(rig: &mut Rig, hook: &str, told: Value) {
     rig.call_as(hook, "pane.view.ask", params).unwrap();
 }
 
-fn turn_ends(rig: &mut Rig, hook: &str) {
+pub(super) fn turn_ends(rig: &mut Rig, hook: &str) {
     hook_says(rig, hook, json!({"turnEnded": true}));
 }
 
-fn input(rig: &mut Rig, bytes: &[u8], key: &str) {
+pub(super) fn input(rig: &mut Rig, bytes: &[u8], key: &str) {
     rig.call(
         "pane.input",
         json!({"paneId": rig.pane, "bytes": STANDARD.encode(bytes), "idempotencyKey": key}),
@@ -170,12 +176,12 @@ fn input(rig: &mut Rig, bytes: &[u8], key: &str) {
     .unwrap();
 }
 
-fn idle(rig: &mut Rig) -> bool {
+pub(super) fn idle(rig: &mut Rig) -> bool {
     rig.read(None).unwrap()["idle"].as_bool().unwrap()
 }
 
 /// The request `method` as far as its first wait off the lock.
-fn begin(rig: &mut Rig, method: &str, params: Value) -> Offload {
+pub(super) fn begin(rig: &mut Rig, method: &str, params: Value) -> Offload {
     let connection = rig.connection.clone();
     let request = json!({"jsonrpc":"2.0","id":2,"method":method,"params":params});
     match rig.core.dispatch(&connection, request).unwrap() {
@@ -186,31 +192,38 @@ fn begin(rig: &mut Rig, method: &str, params: Value) -> Offload {
 
 /// The work of `offload`, whose result is applied when the returned closure is called: what a
 /// test does in between happens while the engine is off the lock.
-fn work(offload: Offload) -> impl FnOnce(&mut Rig) -> Outcome {
+pub(super) fn work(offload: Offload) -> Box<dyn FnOnce(&mut Rig) -> Outcome> {
     let (_, work, _) = offload.into_parts();
     let apply = work();
-    move |rig| apply(&mut rig.core).unwrap()
+    Box::new(move |rig| apply(&mut rig.core).unwrap())
 }
 
-fn answered(outcome: Outcome) -> Value {
+pub(super) fn answered(outcome: Outcome) -> Value {
     match outcome {
         Outcome::Reply(value) => value,
         _ => panic!("the message was not answered"),
     }
 }
 
-fn entering(outcome: Outcome) -> Offload {
+pub(super) fn entering(outcome: Outcome) -> Offload {
     match outcome {
         Outcome::Offload(offload) => offload,
         _ => panic!("the message was answered without its Enter"),
     }
 }
 
+/// The message of `params` as far as the write of its paste: the screen was looked at.
+pub(super) fn begin_paste(rig: &mut Rig, params: Value) -> Offload {
+    let look = work(begin(rig, "pane.view.say", params));
+    entering(look(rig))
+}
+
 /// The message `text` with its paste in the terminal and its Enter still to be written.
 fn between_the_writes(rig: &mut Rig, at: &(String, String), text: &str) -> Offload {
     let params = say_params(rig, at, text, "m-1");
-    let apply = work(begin(rig, "pane.view.say", params));
-    entering(apply(rig))
+    let pasting = work(begin_paste(rig, params));
+    let look = work(entering(pasting(rig)));
+    entering(look(rig))
 }
 
 #[test]
@@ -314,6 +327,8 @@ fn a_question_that_appeared_after_the_read_refuses_the_message() {
     turn_ends(&mut rig, &hook);
     let late = say_at(&mut rig, &before, "yes", "m-4");
     assert_eq!(kind_of(late), ErrorKind::StaleReference);
+    // The dialog is off the screen.
+    show_screen(&mut rig, AT_PROMPT);
     say(&mut rig, "go on", "m-5").unwrap();
     assert_eq!(terminal.typed(), "1".to_owned() + &entered("go on"));
 }
@@ -336,24 +351,33 @@ fn what_happens_between_the_check_the_paste_and_the_enter_holds_the_enter_back()
         (tool_starts, "harness_busy"),
         (turn_of_its_own, "harness_busy"),
     ] {
-        for before_the_paste in [true, false] {
+        for moment in [
+            "before the paste",
+            "after the paste",
+            "during the second look",
+        ] {
             let (mut rig, hook, terminal) = started();
             let at = cursor(&mut rig);
             let params = say_params(&rig, &at, "yes", "m-1");
-            let offload = begin(&mut rig, "pane.view.say", params);
-            if before_the_paste {
+            let offload = begin_paste(&mut rig, params);
+            if moment == "before the paste" {
                 event(&mut rig, &hook);
             }
-            let apply = work(offload);
-            if !before_the_paste {
+            let mut apply = work(offload);
+            if moment == "after the paste" {
                 event(&mut rig, &hook);
+            }
+            if moment == "during the second look" {
+                let look = work(entering(apply(&mut rig)));
+                event(&mut rig, &hook);
+                apply = Box::new(look);
             }
             let result = answered(apply(&mut rig));
             assert_eq!(
                 result,
                 json!({"acceptedBytes": pasted("yes").len(), "complete": false,
                     "refused": refused}),
-                "{before_the_paste}"
+                "{moment}"
             );
             assert_eq!(terminal.typed(), pasted("yes"), "no Enter");
             // A retry of the key is the same answer and types nothing more.
@@ -368,7 +392,7 @@ fn a_key_at_the_computer_while_the_message_is_pasted_holds_the_enter_back() {
     let (mut rig, _, terminal) = started();
     let at = cursor(&mut rig);
     let params = say_params(&rig, &at, "yes", "m-1");
-    let apply = work(begin(&mut rig, "pane.view.say", params));
+    let apply = work(begin_paste(&mut rig, params));
     // Its bytes wait behind the message's turn.
     let key = json!({"paneId": rig.pane, "bytes": STANDARD.encode(b"\x1b[B"),
         "idempotencyKey": "arrow"});
@@ -554,7 +578,7 @@ fn a_failure_that_wrote_nothing_leaves_the_prompt_as_it_was() {
     let (mut rig, _, terminal) = started();
     let at = cursor(&mut rig);
     let params = say_params(&rig, &at, "hi", "m-1");
-    let (_, work, expire) = begin(&mut rig, "pane.view.say", params).into_parts();
+    let (_, work, expire) = begin_paste(&mut rig, params).into_parts();
     assert!(expire(&mut rig.core).is_err());
     assert!(idle(&mut rig));
     let _ = work();
@@ -579,7 +603,7 @@ fn a_failure_that_wrote_nothing_leaves_the_prompt_as_it_was() {
     terminal.takes.store(0, Ordering::SeqCst);
     let at = cursor(&mut rig);
     let params = say_params(&rig, &at, "hi", "m-1");
-    let apply = begin(&mut rig, "pane.view.say", params);
+    let apply = begin_paste(&mut rig, params);
     hook_says(&mut rig, &hook, json!({"event": "working"}));
     apply.run_inline(&mut rig.core).map(drop).unwrap_err();
     assert!(!idle(&mut rig));
@@ -648,8 +672,10 @@ fn a_step_late_after_it_took_the_input_leaves_the_prompt_unknown() {
     let (reached, there) = mpsc::channel();
     let (release, released) = mpsc::channel();
     let held = HeldAfterPaste(Mutex::new(Some((reached, released))));
+    // The pauses of the write are taken as the screen's look is applied.
+    let look = self::work(begin(&mut rig, "pane.view.say", params));
     let kept = std::mem::replace(&mut rig.core.hooks, Arc::new(held));
-    let (_, work, expire) = begin(&mut rig, "pane.view.say", params).into_parts();
+    let (_, work, expire) = entering(look(&mut rig)).into_parts();
     rig.core.hooks = kept;
     let work = std::thread::spawn(work);
     there.recv().unwrap();
@@ -688,30 +714,6 @@ fn a_message_whose_outcome_is_unknown_is_never_typed_again_however_late() {
 }
 
 #[test]
-fn a_turn_end_with_a_dialog_that_may_be_up_does_not_give_the_prompt_back() {
-    // The end of a turn is told while the question is held: it ends the question and no more.
-    let (mut rig, hook, terminal) = started();
-    ask_about(&mut rig, &hook, "Bash");
-    turn_ends(&mut rig, &hook);
-    assert_eq!(kind_of(say(&mut rig, "yes", "m-1")), ErrorKind::HarnessBusy);
-    turn_ends(&mut rig, &hook);
-    say(&mut rig, "yes", "m-2").unwrap();
-
-    // Two questions at once, one answered at the computer: the other may still be on the screen.
-    ask_about(&mut rig, &hook, "Bash");
-    ask_about(&mut rig, &hook, "Write");
-    input(&mut rig, b"1", "k-1");
-    turn_ends(&mut rig, &hook);
-    assert_eq!(kind_of(say(&mut rig, "yes", "m-3")), ErrorKind::HarnessBusy);
-    turn_ends(&mut rig, &hook);
-    say(&mut rig, "go on", "m-4").unwrap();
-    assert_eq!(
-        terminal.typed(),
-        [entered("yes"), "1".to_owned(), entered("go on")].concat()
-    );
-}
-
-#[test]
 fn a_paste_the_terminal_does_not_let_the_engine_close_is_logged() {
     let directory = soyeht_platform::testing::scratch_dir("next-say-log");
     let file = directory.join("engine.log");
@@ -734,5 +736,27 @@ fn a_start_told_again_does_not_give_the_prompt_back_during_a_turn() {
     starts(&mut rig, &hook, Some("startup"));
     assert!(!idle(&mut rig));
     clears(&mut rig, &hook);
+    assert!(idle(&mut rig));
+}
+
+#[test]
+fn a_second_try_of_a_start_says_nothing_however_late_it_lands() {
+    let (mut rig, hook, _) = started();
+    let start = |rig: &mut Rig, session: &str, attempt: &str| {
+        let params = json!({"harness": CLAUDE, "sessionId": session, "source": "startup",
+            "attemptId": attempt});
+        rig.call_as(&hook, "pane.view.bind", params).unwrap();
+    };
+    let other = "0b7e3f1a-9c4d-4e2b-8a51-6f0d2c9b7e34";
+    start(&mut rig, SESSION, "first");
+    start(&mut rig, other, "second");
+    hook_says(&mut rig, &hook, json!({}));
+    let epoch = cursor(&mut rig).0;
+    // The first start again, of a session the pane has left: the same view, the same turn.
+    start(&mut rig, SESSION, "first");
+    assert!(!idle(&mut rig));
+    assert_eq!(cursor(&mut rig).0, epoch);
+    // Another run of the hook is another start, at the prompt.
+    start(&mut rig, other, "third");
     assert!(idle(&mut rig));
 }
