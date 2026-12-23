@@ -420,6 +420,7 @@ class ReviewTests(unittest.TestCase):
             "engine/soyeht-ptyd/src/lib.rs",
             "engine/soyeht-platform/src/anything.rs",
             "engine/soyeht-vcs/src/carry/clone.rs",
+            "engine/soyeht-vcs/tests/carry_refusals.rs",
             "engine/soyeht-web/Cargo.toml",
             "Cargo.lock",
             "scripts/quality_baseline_justifications.json",

@@ -166,6 +166,13 @@ READ_BY_ENGINE_TESTS = ("apps/desktop/crates/",)
 # scans for it). Only `can_break` leaves them out: the fast tier stays as wide as it is.
 NOT_READ_BY_THE_ENGINE = ("apps/desktop/Cargo.toml", "apps/desktop/Cargo.lock", "THIRD-PARTY-NOTICES.txt")
 
+# Git on a repository that another machine chose, and the tests that prove what it refuses to run or write.
+CARRY = (
+    "engine/soyeht-vcs/src/carry/",
+    "engine/soyeht-vcs/tests/carry_hooks.rs",
+    "engine/soyeht-vcs/tests/carry_refusals.rs",
+    "engine/soyeht-vcs/tests/hostile_repository.rs",
+)
 ENGINE_CORE = ("core", "dispatch", "server", "agents")
 SECURITY_ENGINE = ("auth", "pairing", "push", "network", "ui_attestation")
 
@@ -288,9 +295,7 @@ def review_reasons(path: str) -> list[str]:
          or path in {"contracts/protocol.json", "contracts/profiles.json"}),
         ("editor", path.startswith(("apps/mac/Sources/Editor", "engine/soyeht-editor/", engine + "editor/"))
          or desktop_editor(path)),
-        # `carry/` runs git on a repository that another machine chose.
-        ("security", path.startswith(("engine/soyeht-platform/src/", "engine/soyeht-ptyd/",
-                                      "engine/soyeht-vcs/src/carry/"))
+        ("security", path.startswith(("engine/soyeht-platform/src/", "engine/soyeht-ptyd/", *CARRY))
          or name.startswith(SECURITY_ENGINE)
          or ("permissions" in path and "web" in path)),
         ("secret keeping", path.startswith(SECRET_KEEPING)),
