@@ -1,27 +1,14 @@
 //! Reading and writing one connection's frames.
 
 use crate::{
-    core::Core,
     core_lock::{self, Shared},
     errors,
-    model::Connected,
     outbox::{self, CloseReason},
     transport,
 };
 use soyeht_platform::log;
 use soyeht_protocol::frame::Frame;
 use std::time::Duration;
-
-impl Core {
-    /// The client of a connection that is still open, which everything a connection sends is asked
-    /// for: a request, an attachment frame, a web host's response.
-    pub(crate) fn open_client(&self, connection: &str) -> errors::Result<&Connected> {
-        self.clients
-            .get(connection)
-            .filter(|client| !client.outbox.is_closed())
-            .ok_or_else(|| errors::unauthorized("Connection closed"))
-    }
-}
 
 /// Reads the next frame. Until the handshake completes it is bounded by a
 /// deadline; afterwards (`authenticated`, which never reverts) the read takes
