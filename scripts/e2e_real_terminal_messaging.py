@@ -259,11 +259,8 @@ def turns_run_at_once(rig):
         script.release()
     for pane, script in zip(rig.panes, scripts, strict=True):
         rig.shows(pane, script.reply)
-        if pane.harness.bound:
-            view_holds(rig, pane, [script])
-    # The engine sees no turn of the others yet; their replies were read from the screen.
-    rig.results.append({"name": "turns_run_at_once", "passed": True,
-                        "seen": [pane.harness.key for pane in rig.panes if pane.harness.bound]})
+        view_holds(rig, pane, [script])
+    rig.results.append({"name": "turns_run_at_once", "passed": True})
 
 
 def restart_keeps_the_panes(rig):
@@ -289,8 +286,7 @@ def restart_keeps_the_panes(rig):
         script = rig.prompt(pane)
         script.release()
         rig.shows(pane, script.reply)
-        if pane.harness.bound:
-            view_holds(rig, pane, pane.prompts if kept else [script])
+        view_holds(rig, pane, pane.prompts if kept else [script])
     rig.results.append({"name": "restart_keeps_the_panes", "passed": True})
 
 
