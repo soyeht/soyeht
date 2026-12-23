@@ -8,6 +8,10 @@ get wrong (the Preferences panel lost `WebLinkPreferences` this way). The rule: 
 environment is created and injected once, in `SoyehtMacApp.swift`, and every
 `@Environment(Model.self)` read names a model injected there. Key-path values
 (`.environment(\\.key, value)`) have defaults and are not covered.
+
+State a menu reads is such an object too, never a focused value: SwiftUI's focused values follow
+the keyboard, and the Pane menu was grey over a visible pane while the code editor, an AppKit
+view, had it.
 """
 
 from __future__ import annotations
@@ -16,11 +20,14 @@ import pathlib
 import re
 import sys
 
+from check_mac_view_colors import code_only
+
 ROOT_FILE = "apps/mac/Sources/SoyehtMacApp.swift"
 SOURCES = "apps/mac/Sources"
 
 READ = re.compile(r"@Environment\(\s*([A-Z]\w*)\.self\s*\)")
 INJECT = re.compile(r"\.environment\(\s*([a-z]\w*)\s*\)")
+FOCUSED = re.compile(r"\b(?:focused(?:Scene)?(?:Value|Object)|Focused(?:Value|Binding|Object))")
 DECLARATION = re.compile(r"@State\s+(?:private\s+)?var\s+(\w+)\s*=\s*([A-Z]\w*)\b")
 
 
@@ -41,6 +48,11 @@ def injections(source: str) -> list[int]:
     return [source.count("\n", 0, match.start()) + 1 for match in INJECT.finditer(source)]
 
 
+def focused_values(source: str) -> list[int]:
+    code = code_only(source)
+    return [code.count("\n", 0, match.start()) + 1 for match in FOCUSED.finditer(code)]
+
+
 def violations(files: dict[str, str], root: str = ROOT_FILE) -> list[str]:
     provided = injected_types(files.get(root, ""))
     found: list[str] = []
@@ -51,6 +63,8 @@ def violations(files: dict[str, str], root: str = ROOT_FILE) -> list[str]:
         if path != root:
             for line in injections(source):
                 found.append(f"{path}:{line}: inject object environments in {root}, not here")
+        for line in focused_values(source):
+            found.append(f"{path}:{line}: focused values follow the keyboard; use an object")
     return found
 
 

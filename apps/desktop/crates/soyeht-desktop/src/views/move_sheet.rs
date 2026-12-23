@@ -18,10 +18,10 @@ use soyeht_client::r#move::{
     what_goes,
 };
 use soyeht_protocol::client_policy::{
-    MOVE_BUTTON, MOVE_CANCEL_MOVE, MOVE_CHECK_FAILED, MOVE_CHECKING, MOVE_CONTINUE,
+    MOVE_BUTTON, MOVE_CANCEL_MOVE, MOVE_CHECK_FAILED, MOVE_CHECKING, MOVE_CLONE_IT, MOVE_CONTINUE,
     MOVE_CONTINUE_AFTER, MOVE_DATA_NOTICE, MOVE_DIFFERENT_ORIGIN, MOVE_DONE, MOVE_FINISH,
-    MOVE_FORCE, MOVE_READY, MOVE_SAME_PROJECT, MOVE_SHEET_MACHINE, MOVE_SHEET_PROJECT,
-    MOVE_STOP_TURN, MOVE_TITLE, MOVE_TRY_AGAIN, MOVE_WAIT,
+    MOVE_FORCE, MOVE_PUSH_IT, MOVE_PUSHING, MOVE_READY, MOVE_SAME_PROJECT, MOVE_SHEET_MACHINE,
+    MOVE_SHEET_PROJECT, MOVE_STOP_TURN, MOVE_TITLE, MOVE_TRY_AGAIN, MOVE_WAIT,
 };
 
 /// The sheet over the whole window while the person has it open.
@@ -42,11 +42,13 @@ pub(super) fn move_sheet(
         close.on_click(pressed(Act::Close, cx))
     };
     let subtitle = match &card.stage {
-        Stage::Choosing => SharedString::from(ui.pane_name.clone()),
+        // The branch is pushed from the pane's computer: its pane is what the page names.
+        Stage::Choosing | Stage::Pushing => SharedString::from(ui.pane_name.clone()),
         _ => SharedString::from(card.candidate().map(|c| c.name.clone()).unwrap_or_default()),
     };
     let body = match &card.stage {
         Stage::Choosing => choosing_page(cx, palette, card),
+        Stage::Pushing => pushing_page(palette),
         Stage::Moving { .. } => moving_page(card, cx, palette),
         Stage::Ended(ended) => ended_page(ended, card, palette, cx),
     };
@@ -83,7 +85,7 @@ fn choosing_page(
     page.push(computers.into_any_element());
     if let Some(chosen) = card.candidate() {
         let projects = card.projects();
-        if !projects.is_empty() {
+        if !projects.is_empty() || card.can_clone() {
             page.push(
                 label(
                     palette,
@@ -96,6 +98,15 @@ fn choosing_page(
                     .gap(px(space::X2))
                     .children(projects.iter().enumerate().map(|(index, project)| {
                         project_row(palette, index, project, card.project == Some(index), cx)
+                    }))
+                    .children(card.can_clone().then(|| {
+                        pick_row(
+                            palette,
+                            ("move-clone-it", MOVE_CLONE_IT),
+                            (card.clone_it, false),
+                            Act::CloneIt,
+                            cx,
+                        )
                     }))
                     .into_any_element(),
             );
@@ -127,6 +138,7 @@ fn choosing_footer(
     let notice = card.candidate().map_or_else(String::new, |chosen| {
         fill(MOVE_DATA_NOTICE, &[("machine", &chosen.name)])
     });
+    let push = card.can_push().then(|| push_button(palette, false, cx));
     let go = sheet::button(palette, "move-go".into(), true)
         .when(!can_move, |button| {
             button.opacity(pane_interior::DISABLED_OPACITY)
@@ -136,8 +148,43 @@ fn choosing_footer(
     footer(
         palette,
         notice,
-        vec![cancel_button(palette, cx), go.into_any_element()],
+        push.into_iter()
+            .chain([cancel_button(palette, cx), go.into_any_element()])
+            .collect(),
     )
+}
+
+/// "Push the branch": the person's own step, which the sheet shows while it runs.
+fn push_button(
+    palette: &'static Palette,
+    primary: bool,
+    cx: &mut Context<Workbench>,
+) -> AnyElement {
+    button(
+        palette,
+        ("move-push".into(), MOVE_PUSH_IT),
+        primary,
+        Act::Push,
+        cx,
+    )
+}
+
+/// The line of a page that waits: what is being done.
+fn progress_line(text: impl Into<SharedString>) -> AnyElement {
+    div()
+        .ui_semibold(type_scale::BODY)
+        .min_h(px(control::HEIGHT))
+        .child(text.into())
+        .into_any_element()
+}
+
+/// The page while the branch is pushed: one line, for the step has nothing to cancel on the
+/// engine and ends when git does.
+fn pushing_page(palette: &'static Palette) -> Vec<AnyElement> {
+    vec![
+        progress_line(MOVE_PUSHING),
+        footer(palette, String::new(), Vec::new()),
+    ]
 }
 
 /// The small heading of a block of the first page.
@@ -402,13 +449,7 @@ fn moving_page(
     palette: &'static Palette,
 ) -> Vec<AnyElement> {
     let line = card.progress().unwrap_or_default();
-    let mut page: Vec<AnyElement> = vec![
-        div()
-            .ui_semibold(type_scale::BODY)
-            .min_h(px(control::HEIGHT))
-            .child(SharedString::from(line))
-            .into_any_element(),
-    ];
+    let mut page: Vec<AnyElement> = vec![progress_line(line)];
     page.extend(
         card.silent()
             .into_iter()
@@ -450,13 +491,16 @@ fn ended_page(
         Ended::Refused {
             lines,
             turn_running,
+            too_large,
         } => (
             lines.clone(),
             // Close, then the way on: stopping the turn when that is what refused, else trying
             // again (the same order as a move that stopped).
             vec![
                 done_button(palette, false, cx, false),
-                if *turn_running {
+                if *too_large && !card.pushed {
+                    push_button(palette, true, cx)
+                } else if *turn_running {
                     button(
                         palette,
                         ("move-stop-and-move".into(), MOVE_STOP_TURN),

@@ -83,6 +83,21 @@ impl Launch {
     }
 }
 
+/// The key of the job that starts a process for `owner`.
+fn start_job(owner: &str) -> String {
+    format!("start:{owner}")
+}
+
+/// Who a start of the pane `id` under the identity `key` is for.
+fn pane_owner(id: &str, key: &str) -> String {
+    format!("{id}:{key}")
+}
+
+/// The key of the job that starts the process of the pane `id` under the identity `key`.
+pub(crate) fn pane_start_job(id: &str, key: &str) -> String {
+    start_job(&pane_owner(id, key))
+}
+
 impl Core {
     /// Takes a place for the start of `config`, after the sends still on their way to the
     /// processes `after` (a process this one replaces, which must not still hold its session or
@@ -136,7 +151,7 @@ impl Core {
         after: &[&str],
         done: impl FnOnce(&mut Core, Started) -> Result<()> + Send + 'static,
     ) -> Result<()> {
-        let job = format!("start:{owner}");
+        let job = start_job(owner);
         if !self.background.accepts(&job) {
             return Ok(());
         }
@@ -171,7 +186,7 @@ impl Core {
     pub(crate) fn spawn_after(&mut self, id: &str, after: Option<&str>) -> Result<()> {
         let config = self.pane_spawn_config(id)?;
         let key = config.instance_key.clone();
-        let (owner, pane) = (format!("{id}:{key}"), id.to_owned());
+        let (owner, pane) = (pane_owner(id, &key), id.to_owned());
         // The job is keyed by the identity too: a pane given another one while a start runs is
         // started under it at once, not when the first start has ended.
         self.start_process(&owner, config, after.as_slice(), move |core, started| {

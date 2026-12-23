@@ -28,7 +28,7 @@ Each layer depends only on the layers listed above it.
    calls live there (ADR 0086). It also holds `hold_cost`, an accounting facility like `log`
    and not an operating-system seam: the time a hold of the engine's Core lock spent on
    statements, segment files and the file port (ADR 0147). A crate above it may keep a `cfg` module for a concern
-   specific to its own job (`soyeht-ptyd`'s child and pty, the engine's log rotation, the
+   specific to its own job (`soyeht-ptyd`'s child, pty and login session, the engine's log rotation, the
    desktop's `os_notify`), under the rule below: the same public shape on every system.
    `engine/soyeht-process`, the bounded runner for every external command the engine
    starts, depends on nothing but `soyeht-platform` (ADR 0079). Its `curl` module is the engine's
@@ -124,8 +124,8 @@ Each layer depends only on the layers listed above it.
    (`apps/ios/Sources/Watch`, the `SoyehtWatch` target of the iPhone project) is the same kind of
    thin view over `SoyehtWatchRelay`, `SoyehtAvatar` and `SoyehtTheme`: its conversation is
    `WatchCompanion`, and it links nothing of `SoyehtClient`. The Mac
-   creates and injects every observable environment object once, in `SoyehtMacApp.swift`
-   (`check_mac_environment.py`).
+   creates and injects every observable environment object once, in `SoyehtMacApp.swift`, and its
+   menus read such an object, never a SwiftUI focused value (`check_mac_environment.py`).
 7. `apps/desktop`: the Rust client for Linux and Windows (GPUI, ADR 0084). It is
    its own cargo workspace and depends on `engine/soyeht-protocol` and, for the local endpoint
    (the Unix socket, and on Windows the loopback endpoint file), `engine/soyeht-platform`, and,
@@ -512,7 +512,9 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   slices and the watch simulator (this needs the watchOS simulator runtime that matches the SDK,
   for the app's icon), the Swift tests that read `contracts/vectors/` and the `protocol-vectors` program (`swift:test-shared-changed`, area
   `swift_vectors`: a vector file or `apps/shared` or `contracts/swift` selects it), the
-  integration tests of `soyeht-protocol` that read a vector (`engine:test-fast`), and TypeScript. The e2e suites
+  integration tests of `soyeht-protocol` that read a vector (`engine:test-fast`), the source-scanning
+  rule tests of `tests/` (`engine:source-rules` and `desktop:source-rules`: the standard `canonicalize`, TCP
+  listeners and unbounded external commands, a second each once built), and TypeScript. The e2e suites
   (`e2e:*`, with the `engine:build-product` and `engine:build-test-engine` builds and the TCC
   guard around them) run when the engine selection is the whole workspace or its reverse
   closure holds `soyeht-engine`, `soyeht-cli`, `soyeht-ptyd` or `soyeht-mcp`, which every
@@ -523,16 +525,25 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   this Mac; about one to two minutes), so an engine change that
   breaks the Swift client's integration test fails before the merge, not after it. The unit tests
   of the gate scripts (`post_merge*`, `main_watch*`, `check_quality`, `gate_list`,
-  `gate_timings`) are the `gate_scripts` area: a change under
-  `scripts/`, `contracts/*.py` or `.githooks/` selects it. The fast tier leaves out the engine
-  integration tests (`tests/` directories), the rest of the Swift tests and the dictation tests,
+  `gate_timings`, `hosted_gate`) are the `gate_scripts` area: a change under
+  `scripts/`, `contracts/*.py` or `.githooks/` selects it. The fast tier leaves out the other engine
+  integration tests (`tests/` directories; a new rule test that only reads the sources goes in
+  `engine:source-rules`), the rest of the Swift tests and the dictation tests,
   the Mac and iOS app builds, the editor measurement on the VM and the ignored timing tests: they
   are `full` steps. A change to the gate scripts (`check_all.sh`,
-  `gate_*`, `post_merge*`, `main_watch*`, `remote_gate*`, `e2e*`, the app build scripts) runs
+  `gate_*`, `hosted_gate`, `post_merge*`, `main_watch*`, `remote_gate*`, `e2e*`, the app build scripts) runs
   the full tier instead, and the log says why; a change to their unit tests alone
   (`scripts/test_*.py`) does not. A file that another directory reads (an `include_str!`, a
   font) goes in `CROSS_READS` of `gate_plan.py`; a test fails when a read is missing. A CI
-  workflow calls the script and never lists steps of its own (`test_gate_list.py`).
+  workflow calls the script and never lists steps of its own (`test_gate_workflows.py`).
+  The hosted check runs the tier in two halves: `--pr-text skip` once per push, in parallel parts that
+  `hosted_gate.py plan` makes from the step list (`LINUX_PARTS`; every other area takes the one Mac, which
+  also repeats the engine's clippy and unit tests for a path of `MACOS_ENGINE` in `gate_plan.py`: new engine
+  code with a macOS `cfg` goes there) and that the job `merge-gate` sums up, and
+  `--pr-text only` (the three `pr_text_steps`, the only ones that get the `--event-file`) again on every edit of
+  the title, body or base, in minutes and without cancelling the gate. The newest `check-all` of the head
+  commit is the verdict, once it is newer than the newest `pr-text` (ADR 0092, amendment of 2026-12-22, has
+  the query for a script that lands).
   `check_all.sh --list --tier fast` shows the steps without running them. Moving a step from
   `both` to `full`, or out of the `always` area, is a weakening the verification ratchet
   watches by step id and needs `Verification change: removes step <id> because <reason>` in the PR body.
