@@ -146,6 +146,8 @@ fn login_terminal(
     let mut pane = agent.clone();
     pane.pane_id = Uuid::new_v4().to_string();
     pane.agent = None;
+    // The terminal is a new pane: nothing of the agent's moves or arrival is its own.
+    pane.arrival = None;
     pane.name = format!("Sign in — {}", state.launch.name);
     pane.mode = PaneMode::Terminal;
     pane.state = PaneState::Starting;
@@ -440,8 +442,9 @@ pub(super) fn auth_finished(id: &str, ok: bool, reason: &str) -> Result<(String,
 
 #[cfg(test)]
 mod tests {
-    use super::terminal_auth_argv;
-    use soyeht_protocol::HarnessLaunch;
+    use super::{TerminalAuth, login_terminal, terminal_auth_argv};
+    use soyeht_protocol::{HarnessLaunch, MoveContinuation, MovePeer, PaneArrival, PaneMode};
+    use std::path::Path;
 
     fn launch(command: &str, args: &[&str]) -> HarnessLaunch {
         HarnessLaunch {
@@ -558,5 +561,34 @@ mod tests {
                     .is_err()
             );
         }
+    }
+
+    #[test]
+    fn a_sign_in_terminal_keeps_nothing_of_the_agents_arrival() {
+        let mut agent = crate::model::new_pane(PaneMode::Agent, "w", "agent", "/work");
+        agent.arrival = Some(PaneArrival {
+            move_id: "m".into(),
+            peer: MovePeer {
+                engine_id: "e".into(),
+                name: "Studio".into(),
+            },
+            at: None,
+            continuation: MoveContinuation::Native,
+            warnings: None,
+        });
+        let state = crate::agents::state::tests::state();
+        let auth = TerminalAuth {
+            argv: vec!["/agent".into(), "login".into()],
+            in_engine_folder: false,
+        };
+        let (child, _) = login_terminal(
+            Path::new("/profile"),
+            &agent,
+            &state,
+            auth,
+            Default::default(),
+        );
+        assert!(child.pane.arrival.is_none());
+        assert_eq!(child.pane.mode, PaneMode::Terminal);
     }
 }

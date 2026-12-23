@@ -1,9 +1,11 @@
 use super::*;
 use crate::{
     tasks::rules::tests::task_fixture,
-    test_panes::{core_with_workspace, insert_agent_pane},
+    test_panes::{Answering, connect_as, core_with_workspace, insert_agent_pane},
 };
-use soyeht_protocol::{Comment, TaskMove, TaskState, limits};
+use soyeht_protocol::{Attempt, Comment, TaskMove, TaskState, limits};
+use soyeht_ptyd::wire::{Instance, Request, Response};
+use std::sync::{Arc, Mutex};
 
 const WORKSPACE: &str = "workspace-1";
 
@@ -23,6 +25,19 @@ fn opened(pane: Option<&str>) -> DispatchCheckpoint {
         worktree_path: Some("/work/task".into()),
         branch: Some("task/work".into()),
         pane_id: pane.map(Into::into),
+    }
+}
+
+fn open_attempt(n: u32, pane: Option<&str>) -> Attempt {
+    Attempt {
+        n,
+        pane_id: pane.unwrap_or("none").into(),
+        harness: "test".into(),
+        model: "model".into(),
+        start: "2026-09-11T00:00:00Z".into(),
+        end: None,
+        result: None,
+        summary: None,
     }
 }
 
@@ -46,6 +61,7 @@ fn core_with_claimed_tasks(comments: Vec<Comment>) -> (Core, std::path::PathBuf)
             task.task_id = id.into();
             task.owner_pane_id = pane.map(Into::into);
             change.insert_task(&task)?;
+            change.insert_attempt(WORKSPACE, id, &open_attempt(task.current_attempt, pane))?;
             change.insert_move(
                 WORKSPACE,
                 id,
@@ -210,5 +226,121 @@ fn the_caller_gets_the_error_of_its_own_row_and_not_the_error_of_another() {
         errors::kind(&error),
         soyeht_protocol::ErrorKind::InternalError
     );
+    crate::test_paths::remove_after(core, directory);
+}
+
+/// [`core_with_claimed_tasks`] with `A-1` waiting for the supervisor link: it has its worktree and
+/// a reserved pane that never ran.
+fn core_with_dispatch_waiting_for_a_link() -> (Core, std::path::PathBuf) {
+    let (mut core, directory) = core_with_claimed_tasks(Vec::new());
+    let reserved = DispatchCheckpoint {
+        stage: "worktree_created".into(),
+        ..opened(Some("pane-1"))
+    };
+    core.store
+        .record_dispatch_checkpoint(WORKSPACE, "A-1", &reserved)
+        .unwrap();
+    core.agents.get_mut("pane-1").unwrap().state.session_id = None;
+    assert!(core.ptyd.is_none());
+    (core, directory)
+}
+
+/// Links a supervisor that starts every process, and gives the folder of each start.
+fn link_starting_supervisor(core: &mut Core) -> Arc<Mutex<Vec<String>>> {
+    let started = Arc::new(Mutex::new(Vec::new()));
+    let starts = Arc::clone(&started);
+    core.link_supervisor(Box::new(Answering(move |request| match request {
+        Request::Spawn(spawn) => {
+            starts.lock().unwrap().push(spawn.cwd.clone());
+            Ok(Response::Instance(Instance {
+                instance_id: "process".into(),
+                supervisor_id: "answering".into(),
+                spawn,
+                pid: 7,
+                closed: false,
+                exit_code: None,
+            }))
+        }
+        _ => Ok(Response::Ok),
+    })));
+    started
+}
+
+fn advance_twice(core: &mut Core) {
+    for _ in 0..2 {
+        core.advance_task_dispatches().unwrap();
+        core.apply_background();
+    }
+}
+
+/// The person takes `A-1` back with `method`; the task has no owner after it.
+fn take_back(core: &mut Core, method: &str, mut params: Value) -> Task {
+    let person = connect_as(core, Role::HumanLocal, None);
+    params["idempotencyKey"] = json!("take-back");
+    let request = json!({"jsonrpc":"2.0","id":"back","method":method,"params":params});
+    assert!(matches!(
+        core.dispatch(&person, request).unwrap(),
+        Outcome::Reply(_)
+    ));
+    let task = claimed(core);
+    assert_eq!(
+        (&task.state, &task.owner_pane_id),
+        (&TaskState::Todo, &None)
+    );
+    task
+}
+
+fn claimed(core: &Core) -> Task {
+    super::super::api::task(&core.store, WORKSPACE, "A-1").unwrap()
+}
+
+#[test]
+fn a_dispatch_without_a_supervisor_link_is_taken_and_starts_its_pane_once_there_is_one() {
+    let (mut core, directory) = core_with_dispatch_waiting_for_a_link();
+
+    // The caller is not told of a failure: nothing was lost and the dispatch goes on by itself.
+    core.advance_dispatches_for(WORKSPACE, "A-1").unwrap();
+    assert_eq!(stage(&core, "A-1"), "worktree_created");
+
+    let started = link_starting_supervisor(&mut core);
+    advance_twice(&mut core);
+
+    assert_eq!(stage(&core, "A-1"), "prompt_accepted");
+    assert_eq!(*started.lock().unwrap(), ["/work/task"]);
+    assert!(first_text(&core, "pane-1").contains("# Do the work"));
+    crate::test_paths::remove_after(core, directory);
+}
+
+#[test]
+fn a_task_taken_back_while_its_dispatch_waits_for_a_link_is_not_given_to_its_pane() {
+    let (mut core, directory) = core_with_dispatch_waiting_for_a_link();
+    let back = take_back(
+        &mut core,
+        method::TASK_MOVE,
+        json!({"workspaceId":WORKSPACE,"taskId":"A-1","state":"todo","reason":"not now"}),
+    );
+
+    let started = link_starting_supervisor(&mut core);
+    advance_twice(&mut core);
+
+    assert_eq!(claimed(&core), back, "the task stays as the person left it");
+    assert!(core.agents.agent("pane-1").state.queue.is_empty());
+    // The pane is still open, so it starts, in its own folder and with nothing to do.
+    assert_eq!(*started.lock().unwrap(), [directory.to_string_lossy()]);
+    assert_eq!(stage(&core, "A-1"), "prompt_accepted", "the row is done");
+    crate::test_paths::remove_after(core, directory);
+}
+
+#[test]
+fn a_dispatch_whose_pane_was_closed_while_it_waited_for_a_link_is_done_and_starts_nothing() {
+    let (mut core, directory) = core_with_dispatch_waiting_for_a_link();
+    let back = take_back(&mut core, method::PANE_CLOSE, json!({"paneId":"pane-1"}));
+
+    let started = link_starting_supervisor(&mut core);
+    advance_twice(&mut core);
+
+    assert_eq!(claimed(&core), back);
+    assert_eq!(*started.lock().unwrap(), Vec::<String>::new());
+    assert_eq!(stage(&core, "A-1"), "prompt_accepted", "the row is done");
     crate::test_paths::remove_after(core, directory);
 }
