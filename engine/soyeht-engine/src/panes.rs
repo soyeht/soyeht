@@ -259,8 +259,10 @@ impl Core {
         if let Some(created) = editor_like {
             return created.map(Outcome::Reply);
         }
-        if create.mode == PaneMode::Terminal && create.harness.is_some() {
-            return self.harness_terminal_create(connection, params, create);
+        if create.mode == PaneMode::Terminal
+            && let Some(harness) = create.harness.clone()
+        {
+            return self.harness_terminal_create(connection, params, create, harness);
         }
         let request = (method::PANE_CREATE, params);
         self.create_process_pane(connection, request, &create, None, None)
@@ -269,12 +271,13 @@ impl Core {
     /// `pane.create` of a terminal that runs a harness. Looking for the program on the search path
     /// and writing the files the harness starts with take as long as the disk does, so they run off
     /// the Core lock (ADR 0079). The pane is made under it, from what is true then: a workspace that
-    /// closed meanwhile refuses it, and the idempotency key of a repeat is found.
+    /// closed meanwhile refuses it, and a repeat of a request that made its pane gets that answer.
     fn harness_terminal_create(
         &mut self,
         connection: &str,
         params: &Value,
         create: PaneCreateParams,
+        harness: String,
     ) -> Result<Outcome> {
         let defaults = pane_defaults(&self.store)?;
         let workspace = model::workspace(&self.store, &create.workspace_id)?;
@@ -290,7 +293,7 @@ impl Core {
                 let cwd = process_directory(asked.cwd.as_deref().unwrap_or(&workspace.path))?;
                 TerminalHarnessSession::prepare(
                     &directory,
-                    asked.harness.as_deref().unwrap_or_default(),
+                    &harness,
                     hooks.claude_managed_servers(),
                     Uuid::new_v4().to_string(),
                     model::FIRST_GENERATION,
@@ -302,6 +305,13 @@ impl Core {
                 )
             },
             move |core, prepared| {
+                // The same request may have made its pane while this one prepared. It is answered
+                // before a pane, and the folder of its session, are made for it.
+                if let Some(pane) =
+                    core.repeated_mutation(&connection, method::PANE_CREATE, &params)?
+                {
+                    return Ok(Outcome::Reply(pane));
+                }
                 let request = (method::PANE_CREATE, &params);
                 core.create_process_pane(&connection, request, &create, Some(prepared?), None)
             },

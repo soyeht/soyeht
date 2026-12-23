@@ -7,6 +7,10 @@ use super::*;
 /// What the engine reads before each piece of disk work, and what it writes while it waits there.
 const GATE: &str = "test-hold-disk-work";
 const HELD: &str = "test-disk-work-held";
+/// The line it writes there for a request that does its disk work while it holds the lock.
+const UNDER_THE_LOCK: &str = "under the lock";
+/// The line it writes there when it let a request go by itself.
+const GIVEN_UP: &str = "given up";
 /// A harness whose terminal program is the stub `codex`.
 const HARNESS: &str = "registry.codex-acp";
 
@@ -19,9 +23,21 @@ impl<'a> Gate<'a> {
         Self(rig)
     }
 
-    /// How many requests wait at the gate.
+    /// How many requests wait at the gate. A request that holds the lock there is what these tests
+    /// are against. The engine also lets a request go after a while, whatever the test does: a host
+    /// too slow for that says nothing about the lock, and fails under its own name.
     fn holding(&self) -> usize {
-        fs::read_to_string(self.0.path.join(HELD)).map_or(0, |held| held.lines().count())
+        let held = fs::read_to_string(self.0.path.join(HELD)).unwrap_or_default();
+        let says = |note: &str| held.lines().any(|line| line == note);
+        assert!(
+            !says(UNDER_THE_LOCK),
+            "the request does its disk work under the Core lock"
+        );
+        assert!(
+            !says(GIVEN_UP),
+            "the hold limit passed on a slow host before the test was done with the gate"
+        );
+        held.lines().count()
     }
 
     fn wait_for(&self, requests: usize) {
@@ -45,10 +61,12 @@ fn assert_prints(client: &mut Client, pane: &str, watcher: &mut Client) {
         json!({"paneId":pane,"bytes":STANDARD.encode("echo printed-$((40+2))\n"),
             "idempotencyKey":Uuid::new_v4().to_string()}),
     );
+    let deadline = Instant::now() + assertion_timeout();
     let mut shown = Vec::new();
     while !String::from_utf8_lossy(&shown).contains("printed-42") {
-        if let Some(Frame::Terminal { bytes, .. }) = Frame::read_from(&mut watcher.socket).unwrap()
-        {
+        assert!(Instant::now() < deadline, "the shell never printed");
+        let frame = Frame::read_from(&mut watcher.socket).unwrap();
+        if let Frame::Terminal { bytes, .. } = frame.expect("the engine closed the watcher") {
             shown.extend(bytes);
         }
     }
@@ -67,11 +85,7 @@ fn reply_after_the_others(rig: &Rig, asker: &mut Client, method: &str, params: V
     gate.wait_for(1);
     other.call("engine.status", json!({}));
     assert_prints(&mut other, &shell, &mut watcher);
-    assert_eq!(
-        gate.holding(),
-        1,
-        "the others were served only after {method} was done with the disk"
-    );
+    assert_eq!(gate.holding(), 1, "{method} left the gate by itself");
     drop(gate);
     asker.wait(request)
 }
@@ -179,6 +193,11 @@ fn a_repeated_harness_terminal_request_makes_one_pane() {
     assert!(replies[0]["result"]["paneId"].is_string(), "{replies:?}");
     assert_eq!(replies[0]["result"], replies[1]["result"]);
     assert_eq!(panes_of(&mut first, &workspace).len(), 1);
+    let sessions = fs::read_dir(rig.path.join("sessions")).unwrap().count();
+    assert_eq!(
+        sessions, 1,
+        "the repeat left the folder of a pane nobody has"
+    );
 }
 
 /// A workspace that closes while the disk work runs gets no pane.
