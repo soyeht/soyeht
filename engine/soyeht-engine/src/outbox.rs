@@ -280,6 +280,11 @@ impl Outbox {
     pub fn close_reason(&self) -> Option<CloseReason> {
         self.budget.close_reason()
     }
+    /// Whether a writer that has ended did so with the answer the connection closes after, not at
+    /// its deadline or for another reason.
+    pub fn has_answered_last(&self) -> bool {
+        self.budget.last_answer.get().is_some() && self.close_reason().is_none()
+    }
 
     /// Whether the queue holds `level` bytes or fewer. When it holds more, `waker` is raised
     /// once, as soon as the writer has brought it down to `level`: a replay that stops short

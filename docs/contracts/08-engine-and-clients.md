@@ -157,7 +157,7 @@ no event, no terminal output, no replay, no answer, and what was queued for them
 device that revokes itself is still sent one frame, the answer to that call, and then its connection
 closes. Only the frame being written at that moment, and what the system's own buffers already held,
 can arrive before the answer. The answer has 5 seconds from the revocation to be written, and the
-close 1 more: a device that does not read loses the connection without it.
+close at most 2 more: a device that does not read loses the connection without it.
 **The person's code (ADR 0164).** On a system that cannot attest the app, the engine asks for
 an action no program of the same user can fake. The rule is chosen by platform alone, never by a
 failed attestation: `SignedApp` on macOS (everything in this section as written), `PersonsCode`

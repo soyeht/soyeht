@@ -271,7 +271,9 @@ impl Served {
     }
 
     /// Waits for the engine to let the connection go: nothing the device sent late was applied.
+    /// The time passes as soon as nothing else can happen.
     async fn end(self) {
+        tokio::time::pause();
         tokio::time::timeout(Duration::from_secs(60), self.serving)
             .await
             .expect("the connection never ended")
@@ -315,10 +317,16 @@ async fn a_slow_device_reads_what_was_already_written_then_its_answer_then_the_e
 }
 
 #[tokio::test]
+async fn a_device_that_leaves_before_its_answer_ends_the_connection_as_any_other_does() {
+    let mut served = Served::revoked(46).await;
+    let (_, gone) = soyeht_platform::local::asynchronous::pair().unwrap();
+    (served.reader, served.writer) = transport::local(gone);
+    served.end().await;
+}
+
+#[tokio::test]
 async fn a_device_that_never_reads_its_answer_loses_the_connection_at_the_deadline() {
     let served = Served::revoked(45).await;
-    // From here on the time passes as soon as nothing else can happen.
-    tokio::time::pause();
     let asked = Instant::now();
     served.end().await;
     assert!(asked.elapsed() <= Duration::from_secs(6), "{asked:?}");
