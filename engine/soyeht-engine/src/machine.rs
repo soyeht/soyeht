@@ -38,9 +38,11 @@ pub(crate) struct Host {
 
 impl Host {
     /// An engine that listens on loopback only and has asked its system nothing yet. `power` is
-    /// the port to the system's wake lock, which is the system's own when a test gives none.
+    /// the port to the system's wake lock, which is the system's own when a test gives none, and
+    /// `grace` the one a test gives in place of the contract's.
     pub(crate) fn new(
         power: Option<Box<dyn crate::keep_awake::AwakePort>>,
+        grace: Option<std::time::Duration>,
         directory: &Path,
     ) -> Self {
         Self {
@@ -49,6 +51,7 @@ impl Host {
             keeps_running_after_logout: None,
             power: crate::keep_awake::State::new(
                 power.unwrap_or_else(|| Box::new(crate::keep_awake::SystemAwake::new(directory))),
+                grace,
             ),
         }
     }
