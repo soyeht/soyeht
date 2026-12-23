@@ -466,7 +466,7 @@
     "ringLineWidth": 3,
     "contextSpacing": 6,
     "contextHorizontalPadding": 4,
-    "modelChipMinimumWidth": 72,
+    "chipMinimumWidth": 72,
     "contextPercentageWidth": 30
   },
   "editor": {

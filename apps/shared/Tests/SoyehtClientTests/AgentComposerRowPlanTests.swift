@@ -15,17 +15,19 @@
 
   private func shown(
     percentage: Bool = false, context: Bool = true, dictation: Bool = true,
-    overflow: [AgentComposerSelector] = [], model: Double? = nil
+    overflow: [AgentComposerSelector] = [], model: Double? = nil, harness: Double? = nil
   ) -> AgentComposerRowPlan {
     AgentComposerRowPlan(
       showsContext: context, showsContextPercentage: percentage, showsDictation: dictation,
-      overflow: overflow, modelWidth: model)
+      overflow: overflow, modelWidth: model, harnessWidth: harness)
   }
 
   /// The order in which the control row gives way as it narrows, at the width where each step
   /// begins: the percentage, the model chip's name, permission, effort and model into "more",
-  /// then the gauge and the mic. A selector behind "more" gives the model its whole name back.
+  /// the harness chip's name, then the gauge and the mic. A step that frees room gives a chip
+  /// cut before it its whole name back.
   @Test func theControlRowGivesWayInTheStatedOrder() {
+    let all: [AgentComposerSelector] = [.model, .effort, .permission]
     #expect(plan(574) == shown(percentage: true))
     #expect(plan(573) == shown())
     #expect(plan(538) == shown())
@@ -36,17 +38,18 @@
     #expect(plan(408) == shown(overflow: [.permission], model: 72))
     #expect(plan(407) == shown(overflow: [.effort, .permission]))
     #expect(plan(344) == shown(overflow: [.effort, .permission], model: 72))
-    #expect(plan(343) == shown(overflow: [.model, .effort, .permission]))
-    #expect(plan(268) == shown(overflow: [.model, .effort, .permission]))
-    #expect(plan(267) == shown(context: false, overflow: [.model, .effort, .permission]))
-    #expect(
-      plan(239)
-        == shown(context: false, dictation: false, overflow: [.model, .effort, .permission]))
-    #expect(plan(0) == plan(239))
+    #expect(plan(343) == shown(overflow: all))
+    #expect(plan(268) == shown(overflow: all))
+    #expect(plan(267) == shown(overflow: all, harness: 99))
+    #expect(plan(240) == shown(overflow: all, harness: 72))
+    #expect(plan(239) == shown(context: false, overflow: all, harness: 99))
+    #expect(plan(212) == shown(context: false, overflow: all, harness: 72))
+    #expect(plan(211) == shown(context: false, dictation: false, overflow: all))
+    #expect(plan(0) == shown(context: false, dictation: false, overflow: all))
   }
 
-  /// At every width a pane has, what the plan draws fits in the row, the ring is whole and no
-  /// selector is lost; widening the row never takes anything away.
+  /// At every width a pane has, what the plan draws fits in the row, the ring is whole and every
+  /// selector is in the row or behind "more"; widening the row never takes anything away.
   @Test(arguments: [
     AgentComposerChipWidths(harness: 100, model: 120, effort: 60, permission: 110),
     AgentComposerChipWidths(harness: 130, model: 210, permission: 150),
@@ -55,7 +58,8 @@
   ])
   func noControlIsEverDrawnOverAnother(chips: AgentComposerChipWidths) {
     var narrower: AgentComposerRowPlan?
-    for width in stride(from: 290.0, through: 900, by: 1) {
+    // The narrowest agent pane leaves the row about 265 points.
+    for width in stride(from: 250.0, through: 900, by: 1) {
       let plan = AgentComposerRowPlan.plan(rowWidth: width, chips: chips, hasContext: true)
       #expect(plan.width(chips) <= width, "\(width): \(plan)")
       #expect(plan.showsContext && plan.showsDictation, "\(width)")
@@ -72,7 +76,7 @@
   @Test func aRowWithoutContextNeverShowsTheGauge() {
     let plan = AgentComposerRowPlan.plan(rowWidth: 1000, chips: chips, hasContext: false)
     #expect(!plan.showsContext && !plan.showsContextPercentage && plan.showsDictation)
-    #expect(plan.overflow.isEmpty && plan.modelWidth == nil)
+    #expect(plan.overflow.isEmpty && plan.modelWidth == nil && plan.harnessWidth == nil)
   }
 
   /// The composer of a narrow pane: the control row keeps its controls apart and the placeholder

@@ -23,8 +23,8 @@ public enum AgentComposerMetrics {
   public static let contextSpacing: CGFloat = DesignTokens.Composer.contextSpacing
   public static let contextHorizontalPadding: CGFloat = DesignTokens.Composer
     .contextHorizontalPadding
-  /// The narrowest the model chip is cut to before a selector moves into "more".
-  public static let modelChipMinimumWidth = Double(DesignTokens.Composer.modelChipMinimumWidth)
+  /// The narrowest the model and harness chips are cut to.
+  public static let chipMinimumWidth = Double(DesignTokens.Composer.chipMinimumWidth)
   /// The context gauge's percentage ("100%") beside its ring.
   public static let contextPercentageWidth = Double(DesignTokens.Composer.contextPercentageWidth)
 }
@@ -64,6 +64,7 @@ public struct AgentHarnessChipLabel: View {
   let control: HarnessSwitchControl
   let harnessId: String
   let style: AgentConversationStyle
+  @Environment(\.composerHarnessWidth) private var width
 
   public init(control: HarnessSwitchControl, harnessId: String, style: AgentConversationStyle) {
     self.control = control
@@ -82,7 +83,14 @@ public struct AgentHarnessChipLabel: View {
             height: AgentComposerMetrics.harnessLogoSize)
       }
     }
+    .frame(width: width.map { CGFloat($0) })
   }
+}
+
+extension EnvironmentValues {
+  /// The width the control row cuts the harness chip to, which its host draws inside its own
+  /// button or menu; nil draws it whole.
+  @Entry var composerHarnessWidth: Double?
 }
 
 /// A model or effort menu, listing the harness's own choices.

@@ -556,7 +556,7 @@ pub mod composer {
     pub const RING_LINE_WIDTH: f32 = 3.0;
     pub const CONTEXT_SPACING: f32 = 6.0;
     pub const CONTEXT_HORIZONTAL_PADDING: f32 = 4.0;
-    pub const MODEL_CHIP_MINIMUM_WIDTH: f32 = 72.0;
+    pub const CHIP_MINIMUM_WIDTH: f32 = 72.0;
     pub const CONTEXT_PERCENTAGE_WIDTH: f32 = 30.0;
 }
 pub mod editor {

@@ -64,9 +64,9 @@ apps/shared). While the agent runs, send becomes stop, the placeholder reads
 Speech framework, on the device when possible; the microphone and speech
 recognition prompts appear on its first tap. The iPhone and iPad show the same
 composer. No control is ever drawn over another: as the row narrows, the context gauge loses its
-percentage, the model chip shortens, and the permission, effort and model selectors move, in that
-order, into a "more" menu that offers the same choices; "+", the harness chip, the ring, the mic
-and send stay (`AgentComposerRowPlan`, apps/shared). The context ring shows for every
+percentage, the model chip shortens, the permission, effort and model selectors move, in that
+order, into a "more" menu that offers the same choices, and the harness chip shortens; "+", the
+ring, the mic and send stay whole (`AgentComposerRowPlan`, apps/shared). The context ring shows for every
 agent session: an empty track and a dash until the harness reports its context use (ACP
 `usage_update`, sent after a turn), then the share in use. Menu items carry a title only; a
 choice's description is its tooltip. The model chip uses the catalogue's model name

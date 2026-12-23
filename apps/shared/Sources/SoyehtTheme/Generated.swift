@@ -393,7 +393,7 @@ public enum DesignTokens {
     public static let ringLineWidth: CGFloat = 3
     public static let contextSpacing: CGFloat = 6
     public static let contextHorizontalPadding: CGFloat = 4
-    public static let modelChipMinimumWidth: CGFloat = 72
+    public static let chipMinimumWidth: CGFloat = 72
     public static let contextPercentageWidth: CGFloat = 30
   }
 

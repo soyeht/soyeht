@@ -129,7 +129,7 @@ struct AgentComposer<HarnessControl: View>: View {
     _ controls: AgentComposerControls, plan: AgentComposerRowPlan
   ) -> some View {
     HStack(spacing: AgentComposerMetrics.controlSpacing) {
-      harnessControl
+      harnessControl.environment(\.composerHarnessWidth, plan.harnessWidth)
       if let model = controls.model, !plan.overflow.contains(.model) {
         AgentConfigMenuChip(
           menu: model, enabled: controls.configurable, style: style,
