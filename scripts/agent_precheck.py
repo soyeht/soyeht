@@ -63,12 +63,13 @@ IMPORT = re.compile(r"^\s*(?:import|from)\s+(\w+)", re.MULTILINE)
 # Swift are not among them and fail `--strict`).
 FORMAT_STEP = re.compile(r"^\s*step\s+swift\s+\S+\s+swift:format-lint\s+swift format lint --strict "
                          r"--recursive (.+)$", re.MULTILINE)
-# Unit steps that take minutes: they run only when the script they test, or a module that
-# script imports (at any depth), changed. The other unit steps take seconds and run whenever the
-# gate lists them. The area of a step says what can break it, so an `always` step is never here:
+# Unit steps that build repositories and take from several seconds to minutes: they run only when the
+# script they test, or a module that script imports (at any depth), changed. The other unit steps run
+# whenever the gate lists them. The area of a step says what can break it, so an `always` step is never here:
 # its test may read any file of the repository.
 SLOW_UNITS = ("post-merge:unit", "post-merge-editor:unit", "post-merge-flakes:unit",
-              "post-merge-remote:unit", "post-merge-halves:unit", "post-merge-load:unit", "main-watch:unit")
+              "post-merge-remote:unit", "post-merge-halves:unit", "post-merge-load:unit",
+              "post-merge-control:unit", "main-watch:unit")
 GATE_TOOLING = ("scripts/", ".githooks/")
 FETCH_TIMEOUT_SECONDS = 60
 # The checks that are not run as cheap steps: the precheck does them itself, or last.

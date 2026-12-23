@@ -125,9 +125,11 @@ class SelectionTests(unittest.TestCase):
                 self.assertEqual(expected - set(cheap), set())
 
     def test_the_slow_units_are_steps_that_only_a_script_can_break(self):
-        lines = [line.split() for line in CHECK_ALL.read_text().splitlines() if line.startswith("step ")]
-        areas = {words[3]: words[1] for words in lines}
+        text = CHECK_ALL.read_text()
+        units = unit_tests(text)
+        areas = {words[3]: words[1] for words in map(str.split, text.splitlines()) if words[:1] == ["step"]}
         for step_id in agent_precheck.SLOW_UNITS:
+            self.assertIn(step_id, units)  # select_steps looks up its test file
             self.assertEqual(areas.get(step_id), "gate_scripts", step_id)
 
 

@@ -114,7 +114,8 @@ E2E_SET = (
     "engine:build-product", "engine:build-test-engine", "e2e:tcc-snapshot", "e2e:core", "e2e:agents",
     "e2e:tasks", "e2e:editor", "e2e:web", "e2e:writing", "e2e:move", "e2e:tcc-check",
 )
-# The unit tests of the gate scripts that only a change to the scripts can break.
+# The unit tests of the gate scripts that only a change to the scripts can break, and two that a source
+# can break too (`quality:unit`, `gate-list:unit`): they take about 20 s, so they run after the merge.
 GATE_SCRIPT_UNITS = (
     "post-merge:unit", "post-merge-editor:unit", "post-merge-flakes:unit", "post-merge-remote:unit",
     "post-merge-halves:unit", "post-merge-load:unit", "post-merge-waiver:unit", "post-merge-prerequisites:unit",
@@ -321,8 +322,10 @@ class StepListTests(unittest.TestCase):
         for step_id in GATE_SCRIPT_UNITS:
             with self.subTest(step=step_id):
                 self.assertEqual(steps[step_id], ("gate_scripts", "both"))
-        # The plan's own tests read the engine and desktop sources (CROSS_READS): every change runs them.
-        self.assertEqual(steps["gate-plan:unit"], ("always", "both"))
+        # These read the sources of the engine and the apps in a few seconds: every change runs them.
+        for step_id in ("gate-plan:unit", "gate-vectors:unit", "e2e-package-fetch:unit"):
+            with self.subTest(step=step_id):
+                self.assertEqual(steps[step_id], ("always", "both"))
 
     def test_every_test_module_of_the_scripts_and_contracts_runs_in_a_step(self):
         # A test module no step runs keeps passing until someone changes it, and nothing notices.
