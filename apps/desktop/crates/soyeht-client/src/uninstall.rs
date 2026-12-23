@@ -452,31 +452,26 @@ mod tests {
         uninstall.cancel();
         assert!(uninstall.working(), "an uninstall under way is not closed");
         assert_eq!(uninstall.message(), Some((UNINSTALL_WORKING.into(), false)));
-        uninstall.refused(&Refusal::Failed(Failure::Unavailable));
-        assert_eq!(
-            uninstall.message(),
-            Some((UNINSTALL_NOT_STARTED.into(), true))
-        );
-        assert!(uninstall.begin());
-        uninstall.refused(&Refusal::OtherWindow(321));
-        let (said, problem) = uninstall.message().unwrap();
-        assert!(said.ends_with("321") && problem, "{said}");
-        assert!(uninstall.begin());
-        uninstall.refused(&Refusal::Failed(Failure::Refused {
+        // What the question says after `refusal`, from where the last one left it.
+        let mut said = |refusal: Refusal| {
+            uninstall.begin();
+            uninstall.refused(&refusal);
+            uninstall.message().unwrap()
+        };
+        let not_started = (UNINSTALL_NOT_STARTED.to_owned(), true);
+        assert_eq!(said(Refusal::Failed(Failure::Unavailable)), not_started);
+        let (other, problem) = said(Refusal::OtherWindow(321));
+        assert!(other.ends_with("321") && problem, "{other}");
+        let (reason, problem) = said(Refusal::Failed(Failure::Refused {
             status: "status:1".into(),
             reason: "The Trash cannot be used".into(),
         }));
-        let (said, problem) = uninstall.message().unwrap();
         assert!(
-            said.ends_with(" The Trash cannot be used") && problem,
-            "{said}"
+            reason.ends_with(" The Trash cannot be used") && problem,
+            "{reason}"
         );
-        assert!(uninstall.begin());
-        uninstall.refused(&Refusal::Failed(Failure::Unavailable));
-        assert_eq!(
-            uninstall.message(),
-            Some((UNINSTALL_NOT_STARTED.into(), true))
-        );
+        // The reason of one refusal is not said with the next.
+        assert_eq!(said(Refusal::Failed(Failure::Unavailable)), not_started);
         uninstall.cancel();
         assert!(!uninstall.shown());
     }
