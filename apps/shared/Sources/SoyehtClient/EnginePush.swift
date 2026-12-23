@@ -20,6 +20,7 @@ extension EngineClient {
   func recordWelcome(_ welcome: Welcome, client: String, deviceId: String?) {
     connectionActor = Actor(role: welcome.role, client: client, deviceId: deviceId)
     engineCapabilities = Set(welcome.capabilities)
+    lastOffered = engineCapabilities
     machineName = welcome.machine.flatMap { Self.shown($0.name) }
     if remote.isRemote {
       remote.user = welcome.machine?.user.flatMap(Self.shown)

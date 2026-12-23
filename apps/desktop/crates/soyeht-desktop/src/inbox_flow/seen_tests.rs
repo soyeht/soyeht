@@ -62,7 +62,7 @@ fn enter(
         "zoomed" => zoom_on(window, pane_id),
         "another_pane_zoomed" => zoom_on(window, if pane_id == "a" { "t" } else { "a" }),
         "other_machine" => {
-            let remote = window.machines.rows().last().map(|row| row.id.clone());
+            let remote = window.machines.rows(None).last().map(|row| row.id.clone());
             machines::switch(window, &remote.unwrap(), cx);
         }
         // The panes of this client are never stacked in tabs.
