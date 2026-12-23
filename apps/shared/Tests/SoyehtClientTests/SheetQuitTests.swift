@@ -20,24 +20,27 @@
   }
 
   /// Quit is refused while a sheet is up unless the sheet's window says otherwise, and AppKit's
-  /// default is that it does not: every sheet a window is about to open gets the permission, the
-  /// one attached and any queued behind it.
+  /// default is that it does not: every sheet a window has when one begins or ends gets the
+  /// permission.
   @MainActor @Test func aSheetNeverPreventsQuit() async {
     let center = NotificationCenter()
-    let observation = SheetsNeverPreventQuit.install(on: center)
-    defer { center.removeObserver(observation) }
+    let observations = SheetsNeverPreventQuit.install(on: center)
+    defer { for observation in observations { center.removeObserver(observation) } }
     let parent = window(SheetedWindow.self)
     let sheet = window(NSWindow.self)
     let queued = window(NSWindow.self)
     defer { for each in [parent, sheet, queued] { each.close() } }
     #expect(sheet.preventsApplicationTerminationWhenModal)
 
-    // As AppKit does it: the notice first, then the sheets are attached.
+    // As AppKit does it: the notice first, then the sheets change.
     center.post(name: NSWindow.willBeginSheetNotification, object: parent)
-    parent.presented = [sheet, queued]
-    await settle { !queued.preventsApplicationTerminationWhenModal }
-
+    parent.presented = [sheet]
+    await settle { !sheet.preventsApplicationTerminationWhenModal }
     #expect(!sheet.preventsApplicationTerminationWhenModal)
+
+    center.post(name: NSWindow.didEndSheetNotification, object: parent)
+    parent.presented = [queued]
+    await settle { !queued.preventsApplicationTerminationWhenModal }
     #expect(!queued.preventsApplicationTerminationWhenModal)
     // The window that opens them is not a sheet: nothing is said about it.
     #expect(parent.preventsApplicationTerminationWhenModal)
