@@ -22,6 +22,7 @@ import Testing
       let shown = host.contains(":") ? "[\(host)]" : host
       #expect("\(shown):\(link.address.port ?? 0)" == item["address"].string, "\(name)")
       #expect(link.engineId.lowercased() == item["engineId"].string, "\(name)")
+      #expect((link.codeId != nil) == (try need(item["sendsCodeId"].bool, name)), "\(name)")
     case "old":
       do {
         _ = try PairingLink(text)

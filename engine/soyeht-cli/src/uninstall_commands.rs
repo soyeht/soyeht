@@ -6,7 +6,10 @@ use crate::{args::invalid, service_commands::report};
 use serde_json::{Value, json};
 use soyeht_cli::Result;
 use soyeht_protocol::profile::Profile;
-use soyeht_service::{Commands, Component, Layout, Manager, Real, plan_removal};
+use soyeht_service::{
+    Commands, Component, Layout, MacAppData, Manager, Real, System, plan_removal,
+    remove_mac_app_data,
+};
 use std::{
     io::{self, IsTerminal, Write},
     path::{Path, PathBuf},
@@ -16,6 +19,10 @@ use std::{
 /// How long the programs are given to end, after their services are unregistered, before the
 /// data they hold open is deleted.
 const STOP_WAIT: Duration = Duration::from_secs(15);
+
+/// The field of the report that names what could not be removed. A report that has it ends the
+/// command with a failure.
+pub const LEFT_BEHIND: &str = "leftBehind";
 
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Options {
@@ -85,8 +92,21 @@ fn uninstall(
         }
         None => false,
     };
+    // The Mac app keeps its settings and its web panes' storage outside the data directory. What
+    // stays of it goes in the report: the data is gone by now.
+    let app = if options.delete_data {
+        remove_mac_app_data(layout, base, commands)
+    } else {
+        MacAppData::default()
+    };
     let mut result = report(&manager, &Component::START_ORDER)?;
     result["dataDeleted"] = json!(deleted);
+    if let Some(skipped) = app.skipped {
+        result["skipped"] = json!(skipped);
+    }
+    if !app.left.is_empty() {
+        result[LEFT_BEHIND] = json!(app.left);
+    }
     Ok(result)
 }
 
@@ -104,17 +124,27 @@ fn ask_on_terminal(layout: &Layout) -> Result<String> {
         ));
     }
     let profile = layout.profile.name;
-    write!(
-        io::stderr(),
-        "This deletes ALL Soyeht data of the {profile} profile (workspaces, transcripts, \
-         settings, logs) in {}.\nIt cannot be undone. Type the profile name ({profile}) to \
-         confirm: ",
-        layout.data.display()
-    )?;
+    write!(io::stderr(), "{}", warning(layout, profile))?;
     io::stderr().flush()?;
     let mut answer = String::new();
     io::stdin().read_line(&mut answer)?;
     Ok(answer)
+}
+
+/// What the person is about to lose, and how to say yes.
+fn warning(layout: &Layout, profile: &str) -> String {
+    let outside = if layout.system == System::Macos {
+        " On this Mac it also deletes the app's settings, the logins of its web panes and the \
+         saved voice provider keys (quit the app first)."
+    } else {
+        ""
+    };
+    format!(
+        "This deletes ALL Soyeht data of the {profile} profile (workspaces, transcripts, \
+         settings, logs, and the project folders Soyeht made, with the files in them) in {}.\
+         {outside}\nIt cannot be undone. Type the profile name ({profile}) to confirm: ",
+        layout.data.display()
+    )
 }
 
 #[cfg(test)]

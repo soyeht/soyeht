@@ -47,7 +47,8 @@ pub mod slow_disk {
 
 /// Flushes a segment to the disk. On macOS this is a full flush of the drive, which takes
 /// seconds when the machine writes a lot.
-fn flush_to_disk(file: &File) -> io::Result<()> {
+#[cfg_attr(not(feature = "test-support"), allow(unused_variables))]
+fn flush_to_disk(file: &File, path: &Path) -> io::Result<()> {
     #[cfg(feature = "test-support")]
     {
         slow_disk::wait();
@@ -55,14 +56,20 @@ fn flush_to_disk(file: &File) -> io::Result<()> {
             return Err(io::Error::other("the disk refused the flush"));
         }
     }
-    file.sync_all()
+    file.sync_all()?;
+    #[cfg(feature = "test-support")]
+    crate::test_support::segment_flushed(path);
+    Ok(())
 }
 
 /// Flushes the entries of a directory (created and removed segments).
 fn flush_directory(directory: &Path) -> io::Result<()> {
     #[cfg(feature = "test-support")]
     slow_disk::wait();
-    sync_directory(directory)
+    sync_directory(directory)?;
+    #[cfg(feature = "test-support")]
+    crate::test_support::segment_flushed(directory);
+    Ok(())
 }
 
 const MAGIC: &[u8; 8] = b"SOYPT001";
@@ -130,7 +137,7 @@ impl Unsynced {
     pub fn flush(&self) -> Result<()> {
         for (_, path) in &self.files {
             match OpenOptions::new().write(true).open_no_follow(path) {
-                Ok(file) => flush_to_disk(&file)?,
+                Ok(file) => flush_to_disk(&file, path)?,
                 // Retention removed the segment: there is nothing left to flush.
                 Err(error) if error.kind() == ErrorKind::NotFound => {}
                 Err(error) => return Err(error.into()),
@@ -203,7 +210,7 @@ impl Log {
                             && index + 1 == numbers.len() =>
                     {
                         file.set_len(position)?;
-                        flush_to_disk(&file)?;
+                        flush_to_disk(&file, &path)?;
                         truncated = true;
                         log.recovered_truncated_tail = true;
                         break;
@@ -331,10 +338,10 @@ impl Log {
                 .write(true)
                 .create_new(true)
                 .owner_only()
-                .open(path)?;
+                .open(&path)?;
             file.write_all(MAGIC)?;
             if flush {
-                flush_to_disk(&file)?;
+                flush_to_disk(&file, &path)?;
                 flush_directory(&self.directory)?;
                 self.directory_unsynced = false;
             } else {
@@ -347,15 +354,14 @@ impl Log {
             });
         }
         let segment = self.segments.back_mut().ok_or(Error::SegmentIndexMissing)?;
-        let mut file = OpenOptions::new()
-            .write(true)
-            .open_no_follow(&self.directory.join(filename(segment.number)))?;
+        let path = self.directory.join(filename(segment.number));
+        let mut file = OpenOptions::new().write(true).open_no_follow(&path)?;
         file.set_len(segment.size)?;
         file.seek(SeekFrom::Start(segment.size))?;
         file.write_all(&encoded)?;
         if flush {
             // One flush covers every earlier write to this file.
-            flush_to_disk(&file)?;
+            flush_to_disk(&file, &path)?;
             self.unsynced.remove(&segment.number);
         } else {
             self.unsynced.insert(segment.number);

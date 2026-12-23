@@ -9,8 +9,11 @@
 //! seen to send; no program here needs a login.
 
 use super::rendered_view_questions::question_of;
-use super::terminal_sender::{create_terminal_with, soyeht, soyeht_command, stderr};
+use super::terminal_sender::{
+    create_terminal_with, exchange, soyeht, soyeht_command, stderr, tool_names,
+};
 use super::*;
+use soyeht_protocol::handshake::PANE_BINDING_ENV;
 
 const SESSION: &str = "0190aaaa-bbbb-cccc-dddd-eeeeffff0001";
 
@@ -23,9 +26,21 @@ struct Started {
 
 /// Starts a terminal pane with `harness`, whose program is the stand-in `program`.
 fn start(rig: &Rig, client: &mut Client, harness: &str, program: &str) -> (String, Started) {
+    let file = rig.path.join("bin").join(program);
+    start_installed(rig, client, harness, program, &file)
+}
+
+/// As [`start`], with the stand-in written to `file`, where the command `program` leads.
+fn start_installed(
+    rig: &Rig,
+    client: &mut Client,
+    harness: &str,
+    program: &str,
+    file: &Path,
+) -> (String, Started) {
     let record = rig.path.join(format!("{program}-launch"));
     write_script(
-        &rig.path.join("bin").join(program),
+        file,
         &format!(
             // The engine runs a harness with `--version` to learn it is there, and that run must
             // not write over what the start of the pane recorded.
@@ -33,6 +48,7 @@ fn start(rig: &Rig, client: &mut Client, harness: &str, program: &str) -> (Strin
              {{ for a in \"$@\"; do printf '%s\\n' \"$a\"; done; }} > '{0}.args'\n\
              printf '%s' \"$SOYEHT_PANE_BINDING\" > '{0}.binding'\n\
              printf '%s' \"$GEMINI_CLI_SYSTEM_DEFAULTS_PATH\" > '{0}.env'\n\
+             [ -f '{0}.screen' ] && cat '{0}.screen'\n\
              : > '{0}.done'\nwhile IFS= read -r line; do :; done\n",
             record.display()
         ),
@@ -55,6 +71,12 @@ fn start(rig: &Rig, client: &mut Client, harness: &str, program: &str) -> (Strin
     (pane, started)
 }
 
+/// The stand-in for `program` draws `dialog` as it starts, as the harness's screen would.
+fn show_at_start(rig: &Rig, program: &str, dialog: &str) {
+    let screen = rig.path.join(format!("{program}-launch.screen"));
+    fs::write(screen, format!("\u{1b}[2J\u{1b}[H{dialog}")).unwrap();
+}
+
 /// The text after `--flag` in the arguments.
 fn after<'a>(started: &'a Started, flag: &str) -> &'a str {
     let position = started
@@ -65,6 +87,35 @@ fn after<'a>(started: &'a Started, flag: &str) -> &'a str {
     &started.args[position + 1]
 }
 
+/// Starts the Soyeht server a harness was given (`command` and `args`) as the harness does, with
+/// the pane's binding, and checks that it speaks for the pane: it connects, offers the tools that
+/// list and message the other panes, and lists them.
+fn assert_offers_the_pane_tools(command: &str, args: &[String], binding: &str) {
+    let server = Command::new(command)
+        .args(args)
+        .env_clear()
+        .env(PANE_BINDING_ENV, binding)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let request = |id: u32, method: &str, params: Value| json!({"jsonrpc":"2.0","id":id,"method":method,"params":params});
+    let replies = exchange(
+        server,
+        &[
+            request(1, "initialize", json!({})),
+            request(2, "tools/list", json!({})),
+            request(
+                3,
+                "tools/call",
+                json!({"name":"list_agents","arguments":{}}),
+            ),
+        ],
+    );
+    assert_eq!(tool_names(&replies[1]), ["list_agents", "message_agent"]);
+    assert_eq!(replies[2]["result"]["isError"], false, "{}", replies[2]);
+}
+
 /// Runs `line`, the command a harness's hook runs, with `payload` on its standard input and the
 /// environment of the pane's process.
 fn run_hook(rig: &Rig, started: &Started, line: &str, payload: &Value) -> std::process::Output {
@@ -73,7 +124,7 @@ fn run_hook(rig: &Rig, started: &Started, line: &str, payload: &Value) -> std::p
     Command::new("sh")
         .args(["-c", line])
         .env_clear()
-        .env("SOYEHT_PANE_BINDING", &started.binding)
+        .env(PANE_BINDING_ENV, &started.binding)
         .stdin(fs::File::open(&input).unwrap())
         .output()
         .unwrap()
@@ -109,11 +160,17 @@ fn assert_told(
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn claude_is_given_the_session_id_and_the_hook_in_its_arguments() {
     let rig = Rig::with_own_search_path();
     let mut client = rig.client();
+    show_at_start(
+        &rig,
+        "claude",
+        include_str!(
+            "../../../soyeht-transcript/tests/fixtures/claude/screens/command-60-columns.txt"
+        ),
+    );
     let (pane, started) = start(&rig, &mut client, "registry.claude-acp", "claude");
     // With no name given, the pane is named after the harness as the pickers name it.
     assert_eq!(client.pane(&pane)["name"], "Claude Terminal");
@@ -124,6 +181,15 @@ fn claude_is_given_the_session_id_and_the_hook_in_its_arguments() {
     // Its dialog events tell the same command, beside the hook of the experiment.
     let asking = &settings["hooks"]["PermissionRequest"][0]["hooks"][1];
     assert_eq!(asking["args"][2], "__session-hook");
+    // Its Soyeht server, for this launch, reads the pane's binding from the environment it inherits.
+    let servers: Value = serde_json::from_str(after(&started, "--mcp-config")).unwrap();
+    let server = &servers["mcpServers"]["soyeht-workspace"];
+    let server_args: Vec<String> = serde_json::from_value(server["args"].clone()).unwrap();
+    assert_offers_the_pane_tools(
+        server["command"].as_str().unwrap(),
+        &server_args,
+        &started.binding,
+    );
     let chosen = after(&started, "--session-id");
     assert!(chosen.len() == 36 && soyeht_transcript::is_session_id(chosen));
     // The id Soyeht chose is the pane's record before the harness says a word.
@@ -132,8 +198,7 @@ fn claude_is_given_the_session_id_and_the_hook_in_its_arguments() {
         Some("registry.claude-acp")
     );
     // What it sends when its dialog is shown (read from the program's own hook): the phone gets
-    // the question, with no answers (contract 28, section 7), and the hook that says the tool ran
-    // settles it.
+    // the keys of that dialog, and the hook that says the tool ran settles it.
     let words: Vec<&str> = asking["args"]
         .as_array()
         .unwrap()
@@ -154,12 +219,12 @@ fn claude_is_given_the_session_id_and_the_hook_in_its_arguments() {
         "tool_name":"Bash","tool_input":{"command":"touch ./probe-file","description":"probe"},
         "permission_suggestions":[{"type":"setMode","mode":"acceptEdits","destination":"session"}]}),
     );
-    assert_unanswerable(&mut client, &pane, "touch ./probe-file", "pending");
+    offered_once_shown(&mut client, &pane, &["1", "\u{1b}"]);
     run(
         json!({"session_id":chosen,"hook_event_name":"PostToolUse","tool_name":"Bash",
         "tool_input":{"command":"touch ./probe-file","description":"probe"},"tool_use_id":"toolu_01"}),
     );
-    assert_unanswerable(&mut client, &pane, "touch ./probe-file", "completed");
+    assert!(question_options(&mut client, &pane).is_empty());
 }
 
 /// `harness.list` says which harnesses a terminal pane can start (`startsInTerminal`): the ones
@@ -200,26 +265,60 @@ fn codex_line(started: &Started, event: &str) -> String {
         .replace("\\\\", "\\")
 }
 
-/// The question a hook told, as the phone reads it: the newest `permission_request`, which shows
-/// `title` in the state `status` and has nothing to tap.
-fn assert_unanswerable(client: &mut Client, pane: &str, title: &str, status: &str) {
-    let item = question_of(client, pane).expect("no question was shown");
-    assert_eq!(item["tool"]["title"], title);
-    assert_eq!(item["tool"]["status"], status);
-    assert_eq!(item["options"], json!([]));
+/// Waits for the answers of the question shown: they come once the screen shows its dialog.
+fn offered_once_shown(client: &mut Client, pane: &str, keys: &[&str]) {
+    wait_until("the answers were not offered", || {
+        question_options(client, pane) == keys
+    });
 }
 
-#[cfg(unix)]
+/// The question a hook told, as the phone reads it: the keys of the newest `permission_request`.
+fn question_options(client: &mut Client, pane: &str) -> Vec<String> {
+    let item = question_of(client, pane).expect("no question was shown");
+    let item: soyeht_protocol::RenderedItem = serde_json::from_value(item).unwrap();
+    let options = item.options.unwrap_or_default();
+    options.into_iter().map(|option| option.option_id).collect()
+}
+
 #[test]
 fn codex_is_given_its_hooks_for_its_launch_only() {
     let rig = Rig::with_own_search_path();
     let mut client = rig.client();
+    show_at_start(
+        &rig,
+        "codex",
+        include_str!(
+            "../../../soyeht-transcript/tests/fixtures/codex/screens/command-60-columns.txt"
+        ),
+    );
     let (pane, started) = start(&rig, &mut client, "registry.codex-acp", "codex");
     assert_eq!(started.args[0], "-c");
     let line = codex_line(&started, "SessionStart");
     assert!(line.contains("__session-hook") && line.ends_with("registry.codex-acp'"));
-    // One override for each event, and nothing of the person's own configuration is written.
-    assert_eq!(started.args.len(), 10);
+    // One override for each event and three for its Soyeht server, and nothing of the person's own
+    // configuration is written.
+    assert_eq!(started.args.len(), 16);
+    let server = |key: &str| {
+        let prefix = format!("mcp_servers.soyeht-workspace.{key}=");
+        started
+            .args
+            .iter()
+            .find_map(|arg| arg.strip_prefix(&prefix))
+            .unwrap_or_else(|| panic!("no {key} in {:?}", started.args))
+    };
+    // The one variable Codex is told to hand to the server, which it gives no other.
+    assert_eq!(server("env_vars"), format!("['{PANE_BINDING_ENV}']"));
+    let server_args: Vec<String> = server("args")
+        .trim_matches(['[', ']'])
+        .split(',')
+        .map(|arg| arg.trim_matches('\'').to_owned())
+        .collect();
+    assert_eq!(server_args, ["--data-dir", rig.path.to_str().unwrap()]);
+    assert_offers_the_pane_tools(
+        server("command").trim_matches('\''),
+        &server_args,
+        &started.binding,
+    );
     assert_eq!(bound_harness(&mut client, &pane), None);
     // What Codex sends at the first prompt of a session, with the path of its record.
     let payload = json!({"session_id":SESSION,"transcript_path":null,"cwd":"/w",
@@ -227,10 +326,10 @@ fn codex_is_given_its_hooks_for_its_launch_only() {
     let said = run_hook(&rig, &started, &line, &payload);
     assert_told(&rig, &mut client, &pane, "registry.codex-acp", said);
     // What it sends when its dialog is shown (read from the program's own hook): the phone gets
-    // the question, with no answers (contract 28, section 7).
+    // the keys of that dialog.
     let ask = json!({"session_id":SESSION,"turn_id":"t","transcript_path":null,"cwd":"/w",
         "hook_event_name":"PermissionRequest","model":"m","permission_mode":"default",
-        "tool_name":"Bash","tool_input":{"command":"touch probe-file","description":"probe"}});
+        "tool_name":"Bash","tool_input":{"command":"touch ./probe-file","description":"probe"}});
     let said = run_hook(
         &rig,
         &started,
@@ -238,19 +337,39 @@ fn codex_is_given_its_hooks_for_its_launch_only() {
         &ask,
     );
     assert!(said.status.success(), "{}", stderr(&said));
-    assert_unanswerable(&mut client, &pane, "touch probe-file", "pending");
+    offered_once_shown(&mut client, &pane, &["y", "\u{1b}"]);
     let over = json!({"session_id":SESSION,"hook_event_name":"PostToolUse","tool_name":"Bash",
-        "tool_input":{"command":"touch probe-file","description":"probe"}});
+        "tool_input":{"command":"touch ./probe-file","description":"probe"}});
     run_hook(&rig, &started, &codex_line(&started, "PostToolUse"), &over);
-    assert_unanswerable(&mut client, &pane, "touch probe-file", "completed");
+    assert!(question_options(&mut client, &pane).is_empty());
 }
 
+/// Gemini CLI of `release` as npm installs it: the command in the search path is a link to a file
+/// of the package, whose manifest says the release. Returns that file.
 #[cfg(unix)]
+fn install_gemini(rig: &Rig, release: &str) -> PathBuf {
+    let package = rig.path.join("npm/lib/node_modules/@google/gemini-cli");
+    fs::create_dir_all(package.join("bundle")).unwrap();
+    let manifest = json!({"name":"@google/gemini-cli","version":release});
+    fs::write(package.join("package.json"), manifest.to_string()).unwrap();
+    let file = package.join("bundle/gemini.js");
+    fs::create_dir_all(rig.path.join("bin")).unwrap();
+    std::os::unix::fs::symlink(&file, rig.path.join("bin/gemini")).unwrap();
+    file
+}
+
 #[test]
-fn gemini_reads_its_hook_from_the_system_defaults_file_the_environment_names() {
+fn gemini_before_0_60_reads_its_hook_from_the_system_defaults_file_the_environment_names() {
     let rig = Rig::with_own_search_path();
     let mut client = rig.client();
-    let (pane, started) = start(&rig, &mut client, "registry.gemini", "gemini");
+    // The program draws the dialog of the command it asks about, as the real one does.
+    fs::write(
+        rig.path.join("gemini-launch.screen"),
+        include_str!("../../../soyeht-transcript/tests/fixtures/gemini/screens/one-60-columns.txt"),
+    )
+    .unwrap();
+    let file = install_gemini(&rig, "0.46.0");
+    let (pane, started) = start_installed(&rig, &mut client, "registry.gemini", "gemini", &file);
     // A machine that has Gemini defaults of its own is left alone: no hook, nothing replaced.
     let own = if cfg!(target_os = "macos") {
         "/Library/Application Support/GeminiCli/system-defaults.json"
@@ -273,9 +392,78 @@ fn gemini_reads_its_hook_from_the_system_defaults_file_the_environment_names() {
         "hook_event_name":"SessionStart","timestamp":"2026-12-21T00:09:41.217Z","source":"startup"});
     let said = run_hook(&rig, &started, hook["command"].as_str().unwrap(), &payload);
     assert_told(&rig, &mut client, &pane, "registry.gemini", said);
+    // What it sends when its dialog is shown (ADR 0194): the phone gets the keys of that dialog,
+    // and the hook that says the tool ran settles it.
+    let run = |event: &str, payload: Value| {
+        let line = settings["hooks"][event][0]["hooks"][0]["command"]
+            .as_str()
+            .unwrap();
+        let said = run_hook(&rig, &started, line, &payload);
+        assert!(said.status.success(), "{}", stderr(&said));
+    };
+    run(
+        "Notification",
+        json!({"session_id":SESSION,"hook_event_name":"Notification",
+        "notification_type":"ToolPermission","message":"m","details":{"type":"exec",
+        "title":"Confirm Shell Command","command":"touch ./probe-file","rootCommand":"touch"}}),
+    );
+    // The answers come once no other question has followed and the screen shows this one.
+    wait_until("the answers were not offered", || {
+        question_options(&mut client, &pane) == ["1", "\u{1b}"]
+    });
+    run(
+        "AfterTool",
+        json!({"session_id":SESSION,"hook_event_name":"AfterTool",
+        "tool_name":"run_shell_command","tool_input":{"command":"touch ./probe-file"}}),
+    );
+    assert!(question_options(&mut client, &pane).is_empty());
 }
 
 #[cfg(unix)]
+#[test]
+fn gemini_from_0_60_is_given_the_session_id_its_record_is_found_by_and_no_file() {
+    let rig = Rig::with_own_search_path();
+    let mut client = rig.client();
+    let file = install_gemini(&rig, "0.74.1");
+    let (pane, started) = start_installed(&rig, &mut client, "registry.gemini", "gemini", &file);
+    assert_eq!(started.args.len(), 2, "{:?}", started.args);
+    let chosen = after(&started, "--session-id");
+    assert!(chosen.len() == 36 && soyeht_transcript::is_session_id(chosen));
+    // No variable the program would warn about, and no file for it.
+    assert!(started.env.is_empty());
+    assert!(!rig.path.join("harness-hooks").exists());
+    assert_eq!(
+        bound_harness(&mut client, &pane).as_deref(),
+        Some("registry.gemini")
+    );
+    // The record the program writes under that id, as it was seen to write it.
+    let chats = rig.path.join("home/.gemini/tmp/project/chats");
+    fs::create_dir_all(&chats).unwrap();
+    let header = json!({"sessionId":chosen,"projectHash":"p","startTime":"2026-12-22T02:49:49.537Z",
+        "lastUpdated":"2026-12-22T02:49:49.537Z","kind":"main"});
+    let said = json!({"id":"m1","timestamp":"2026-12-22T02:49:58.114Z","type":"user",
+        "content":[{"text":"say hello"}]});
+    fs::write(
+        chats.join(format!("session-2026-12-22T02-49-{}.jsonl", &chosen[..8])),
+        format!("{header}\n{said}\n"),
+    )
+    .unwrap();
+    wait_until("the record was not read", || {
+        let page = client.call("pane.view.read", json!({"paneId":pane}));
+        page["items"].to_string().contains("say hello")
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn a_gemini_whose_release_cannot_be_told_starts_untold() {
+    let rig = Rig::with_own_search_path();
+    let mut client = rig.client();
+    let (pane, started) = start(&rig, &mut client, "registry.gemini", "gemini");
+    assert!(started.args.is_empty() && started.env.is_empty());
+    assert_eq!(bound_harness(&mut client, &pane), None);
+}
+
 #[test]
 fn cursor_loads_a_plugin_of_soyehts_own_for_its_launch_only() {
     let rig = Rig::with_own_search_path();
@@ -296,7 +484,6 @@ fn cursor_loads_a_plugin_of_soyehts_own_for_its_launch_only() {
     assert_told(&rig, &mut client, &pane, "registry.cursor", said);
 }
 
-#[cfg(unix)]
 #[test]
 fn opencode_is_given_the_session_id_it_creates() {
     let rig = Rig::with_own_search_path();
@@ -309,7 +496,6 @@ fn opencode_is_given_the_session_id_it_creates() {
     assert!(soyeht_transcript::is_session_id(chosen));
 }
 
-#[cfg(unix)]
 #[test]
 fn antigravity_writes_a_log_of_its_own_that_names_its_conversation_and_it_goes_with_the_pane() {
     let rig = Rig::with_own_search_path();
@@ -384,7 +570,6 @@ fn the_command_line_opens_a_terminal_that_runs_the_harness() {
     assert_eq!(client.pane(&pane)["mode"], "terminal");
 }
 
-#[cfg(unix)]
 #[test]
 fn the_hook_command_a_harness_runs_without_a_pane_ends_quietly_and_leaves_a_log() {
     let rig = Rig::new();
@@ -399,7 +584,6 @@ fn the_hook_command_a_harness_runs_without_a_pane_ends_quietly_and_leaves_a_log(
     assert!(logged.contains("no_binding"), "{logged}");
 }
 
-#[cfg(unix)]
 #[test]
 fn a_hook_the_engine_refuses_leaves_a_line_in_both_logs_and_ends_quietly() {
     use super::terminal_sender::{create_terminal, pane_binding};

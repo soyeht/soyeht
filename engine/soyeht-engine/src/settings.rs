@@ -46,15 +46,17 @@ impl Core {
         let key = errors::param_str(params, "key")?;
         Ok(json!({"key":params["key"],"value":self.setting(key)?}))
     }
-    /// `settings.set`. Turning the wake lock on or off is made off the Core lock before the
-    /// setting is stored (`keep_awake`); every other setting is stored at once.
+    /// `settings.set`. A change of what the wake lock is asked to do stores the setting and then
+    /// takes or lets go of the lock off the Core lock (`keep_awake`); every other setting is
+    /// stored at once.
     pub fn setting_set(&mut self, connection: &str, params: &Value) -> Result<Outcome> {
         let SettingsSetParams { key, value, .. } = model::typed_params(params)?;
         setting::validate(&key, &value).map_err(unknown_or_invalid)?;
         match (key.as_str(), value.as_bool()) {
-            (setting::POWER_KEEP_AWAKE, Some(wish)) => {
-                crate::keep_awake::set(self, connection, params, wish)
-            }
+            (
+                setting::POWER_KEEP_AWAKE | setting::POWER_KEEP_AWAKE_ONLY_WHILE_AGENTS_WORK,
+                Some(wish),
+            ) => crate::keep_awake::set(self, connection, params, &key, wish),
             _ => self
                 .store_setting(connection, params, &key, &value)
                 .map(Outcome::Reply),

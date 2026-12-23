@@ -327,7 +327,7 @@ fn an_engine_refusal_while_moving_ends_the_sheet_with_its_words() {
     let mut sheet = sheet();
     ready(&mut sheet, 0, false);
     sheet.begin();
-    let Ended::Refused(lines) = ended(
+    let Ended::Refused { lines, .. } = ended(
         &mut sheet,
         Outcome::Refused(Refused {
             side: soyeht_protocol::MoveSide::Target,
@@ -339,4 +339,193 @@ fn an_engine_refusal_while_moving_ends_the_sheet_with_its_words() {
         panic!("not refused")
     };
     assert_eq!(lines, ["Linux box doesn't have room for this move."]);
+}
+
+#[test]
+fn a_sheet_over_an_open_move_is_already_moving_and_decides_with_the_states_of_the_engines() {
+    let computers = [("e1".to_owned(), "Linux box".to_owned())];
+    let mut over = Sheet::over_open_move("pane-1", "Claude Code", &computers, 0, "move-9");
+    assert!(matches!(over.stage, Stage::Moving { .. }));
+    assert_eq!(over.move_id.as_deref(), Some("move-9"));
+    let (index, move_id, choice, decision) = over.deciding(Action::Finish).unwrap();
+    assert_eq!((index, move_id.as_str()), (0, "move-9"));
+    assert_eq!(choice.pane_id, "pane-1");
+    assert!(choice.workspace_id.is_empty());
+    assert_eq!(decision, Action::Finish.decision());
+    // A computer that is not in the list is no computer to finish on.
+    over = Sheet::over_open_move("pane-1", "Claude Code", &computers, 4, "move-9");
+    assert!(over.deciding(Action::Finish).is_none());
+}
+
+#[test]
+fn a_decision_of_the_last_page_carries_what_the_person_chose() {
+    let mut sheet = sheet();
+    ready(&mut sheet, 0, false);
+    sheet.choose(0);
+    sheet.choose_project(1);
+    sheet.begin();
+    sheet.move_id = Some("move-1".to_owned());
+    let (_, _, choice, _) = sheet.deciding(Action::CancelMove).unwrap();
+    assert_eq!(choice.workspace_id, "two");
+}
+
+#[test]
+fn the_sheet_says_the_copy_is_trusted_and_sends_the_answer_only_with_it_said() {
+    let mut sheet = sheet();
+    assert_eq!(sheet.trust_notice(), None);
+    ready(&mut sheet, 0, false);
+    assert_eq!(
+        sheet.trust_notice().as_deref(),
+        Some("This copy will be trusted on Linux box, like the folder it comes from.")
+    );
+    assert!(sheet.choice().unwrap().1.trust_worktree);
+}
+
+/// What a target says that has no project of the repository and can clone it.
+fn cloneable() -> Checked {
+    let mut checked = checked(false);
+    checked.target.ready = false;
+    checked.target.workspaces = Vec::new();
+    checked.target.other_origins = Vec::new();
+    checked.target.cloneable = Some(true);
+    checked
+}
+
+#[test]
+fn a_computer_with_no_project_that_can_clone_one_offers_it_and_the_choice_clones() {
+    let mut sheet = sheet();
+    sheet.apply(Update::Checked {
+        index: 0,
+        answer: Ok(Box::new(cloneable())),
+    });
+    assert!(sheet.can_clone() && sheet.clone_it);
+    assert!(sheet.can_move());
+    assert!(
+        sheet.trust_notice().is_some(),
+        "a cloned project is trusted by the person"
+    );
+    let (index, choice) = sheet.choice().unwrap();
+    assert_eq!(index, 0);
+    assert!(choice.clone_project && choice.workspace_id.is_empty() && choice.trust_worktree);
+}
+
+#[test]
+fn a_project_there_is_the_choice_before_a_clone_and_the_person_may_switch() {
+    let mut sheet = sheet();
+    let mut with_project = cloneable();
+    with_project.target.workspaces = vec![workspace("one")];
+    sheet.apply(Update::Checked {
+        index: 0,
+        answer: Ok(Box::new(with_project)),
+    });
+    // A project of the repository is open there, so there is nothing to clone.
+    assert!(!sheet.can_clone() && !sheet.clone_it);
+    assert_eq!(sheet.choice().unwrap().1.workspace_id, "one");
+    let mut other = cloneable();
+    other.target.other_origins = vec![workspace("elsewhere")];
+    sheet.apply(Update::Checked {
+        index: 1,
+        answer: Ok(Box::new(other)),
+    });
+    sheet.choose(1);
+    assert!(sheet.can_clone());
+    assert_eq!(sheet.project, Some(0));
+    assert!(
+        !sheet.clone_it,
+        "a project that is there is the first choice"
+    );
+    sheet.choose_clone();
+    assert!(sheet.clone_it && sheet.project.is_none());
+    assert!(sheet.choice().unwrap().1.clone_project);
+    sheet.choose_project(0);
+    assert!(!sheet.clone_it && sheet.needs_confirmation());
+}
+
+fn too_large() -> Box<Outcome> {
+    refusal("too_large")
+}
+
+#[test]
+fn a_move_over_the_limits_offers_to_push_the_branch_and_asks_again_after() {
+    let mut sheet = sheet();
+    sheet.apply(Update::Checked {
+        index: 0,
+        answer: Err(too_large()),
+    });
+    assert!(sheet.can_push());
+    assert!(sheet.begin_push());
+    assert_eq!(sheet.stage, Stage::Pushing);
+    sheet.apply(Update::Pushed(Ok(soyeht_protocol::MovePushResult {
+        branch: "feat/x".into(),
+        head: "abc".into(),
+    })));
+    // The first page again, every computer asked afresh, and no second push to offer.
+    assert_eq!(sheet.stage, Stage::Choosing);
+    assert!(
+        sheet
+            .candidates
+            .iter()
+            .all(|c| c.readiness == Readiness::Checking)
+    );
+    assert!(sheet.pushed && !sheet.can_push());
+    sheet.apply(Update::Checked {
+        index: 0,
+        answer: Err(too_large()),
+    });
+    assert!(
+        !sheet.can_push(),
+        "pushing again would not make the move smaller"
+    );
+}
+
+/// A sheet whose only computer is over the limits, with "Push the branch" pressed.
+fn pushing_sheet() -> Sheet {
+    let mut sheet = sheet();
+    sheet.apply(Update::Checked {
+        index: 0,
+        answer: Err(too_large()),
+    });
+    sheet.begin_push();
+    sheet
+}
+
+#[test]
+fn a_push_that_did_not_work_ends_on_its_words_and_may_be_tried_again() {
+    let mut sheet = pushing_sheet();
+    sheet.apply(Update::Pushed(Err(refusal("push_failed"))));
+    let Stage::Ended(Ended::Stopped { lines, try_again }) = &sheet.stage else {
+        panic!("{:?}", sheet.stage);
+    };
+    assert!(*try_again && lines[0].starts_with("The branch could not be pushed"));
+    assert!(!sheet.pushed);
+}
+
+#[test]
+fn a_push_still_running_is_not_a_failure_and_may_be_asked_again() {
+    let mut sheet = pushing_sheet();
+    sheet.apply(Update::Pushed(Err(Box::new(Outcome::Stopped {
+        cause: Cause::Failed("pane_busy".to_owned()),
+        try_again: true,
+    }))));
+    let Stage::Ended(Ended::Stopped { lines, try_again }) = &sheet.stage else {
+        panic!("{:?}", sheet.stage);
+    };
+    assert!(*try_again);
+    assert_eq!(lines, &[MOVE_PUSH_BUSY.to_owned()]);
+}
+
+#[test]
+fn a_refusal_for_size_after_pressing_move_offers_the_push_on_its_page() {
+    let mut sheet = sheet();
+    ready(&mut sheet, 0, false);
+    sheet.begin();
+    sheet.apply(Update::Ended {
+        index: 0,
+        outcome: *too_large(),
+    });
+    let Stage::Ended(Ended::Refused { too_large, .. }) = &sheet.stage else {
+        panic!("{:?}", sheet.stage);
+    };
+    assert!(*too_large);
+    assert!(sheet.begin_push());
 }

@@ -239,7 +239,7 @@ fix is `STARTF_USESTDHANDLES` with `INVALID_HANDLE_VALUE` for the three handles,
 | Custom variable: an explicit environment block with `CREATE_UNICODE_ENVIRONMENT` | the child and the grandchild see it |
 | Claude Code 2.1.296 (installed on the VM) started in the pseudoconsole with the probe MCP server | the server is a **child of `claude.exe`**, has a console, and **holds the variable** |
 | A framed paste of 4096 and 12288 bytes (one line) into Claude, buffer read back through `$EDITOR` | **identical** |
-| A framed paste of 12288 bytes in lines with `→` and `·` into Claude | **not identical**: the two non-ASCII characters arrived as the UTF-8 bytes read as Windows-1252 (`â†’`, `Â·`), with or without `chcp 65001` before the launch; ASCII and `\n` were intact |
+| A framed paste of 12288 bytes in lines with `→` and `·` into Claude | **not identical**: the two non-ASCII characters arrived as the UTF-8 bytes read as Windows-1252 (`â†’`, `Â·`), with or without `chcp 65001` before the launch; ASCII and `\n` were intact. **Not reproduced on 2026-12-22**, see the correction below |
 
 Windows records (the chain is read with a process table; `console=True` is `GetConsoleProcessList` > 0):
 
@@ -248,10 +248,32 @@ start pid=9088 ppid=9336 binding=probe-123 console=True chain=python.exe <- clau
 ```
 
 The Claude test also shows that on this build Claude starts its MCP servers when the interface says "Not logged in".
-The mojibake is the open item of this section: the test program with the input code page set to UTF-8
-read `→` and `·` correctly through the same pseudoconsole, so ConPTY's decoding of the input pipe is
-not the cause, but the cause was not isolated further (Claude's console input path, or the way the pseudoconsole
-was created). The ADR's header uses `→` and `·`, and the messages of a Portuguese speaker carry accents.
+
+Correction, 2026-12-22: the mojibake was not reproduced on build 26300 (ARM64); no fix was made. The case was run
+again through the real engine and supervisor (`pane.input`), on Windows 11 build 26300.10251 (ARM64),
+with the same harness version (2.1.296), a scratch profile and a stand-in model server on loopback:
+
+| Case | Result |
+|---|---|
+| Typed one character per input, into Claude: `ç`, `ã`, `é`, `→`, `·`, an emoji | the right text in the raw bytes of the `$EDITOR` file **and** in the body of the request to the model |
+| A two-line framed paste of the same characters | the same |
+| A framed paste of 12243 bytes in lines with `→`, `·`, `ç`, `ã` (read back through `$EDITOR` only) | **identical** |
+| The three cases after `chcp 65001` | the same as with the default input code page, 437 |
+| The three cases into OpenCode 1.18.30 (x64, `$EDITOR` file only) | the same; its ARM64 build does not start its interface there |
+
+Two things were seen beside the mojibake. Claude turns `e` + U+0301 into the one character `é`. OpenCode put a U+0301
+typed as a key of its own at the end of the line; pasted, it stayed in place. The console hands both marks on unchanged.
+
+The likely cause is the rig of the spike, not the harness. Windows PowerShell 5.1 reads a UTF-8 file without a byte
+order mark as Windows-1252, and `Get-Content` on the correct 12243-byte file shows exactly `â†’` and `Â·`. The
+rig's own files are gone and its Windows build (26100) was not at hand, so this is an
+inference; what is measured is that the text arrives.
+
+What a console program reads is a test, `engine/soyeht-ptyd/tests/console_input_windows.rs`. Key records
+and wide characters carry everything, also when an input ends inside a character. A program that reads
+**bytes** with the UTF-8 code page gets every character of the BMP, but U+FFFD twice for one outside it (an emoji):
+the console converts each half of the surrogate pair alone. That is Windows' own conversion, after the
+supervisor's bytes, and neither harness was affected by it.
 
 ## Conclusions, per harness
 
@@ -260,7 +282,7 @@ was created). The ADR's header uses `→` and `·`, and the messages of a Portug
   up to 60000 bytes; `!` is the first-character hazard (and `/` with a real command name).
 - **Codex**: pane binding via environment **does not work** for the MCP server: its environment is
   an allowlist. **Fallback needed: `env_vars = ["SOYEHT_PANE_BINDING"]` in the MCP entry** (measured on 0.164.0 and
-  0.169.0; the connect step writes the entry, so it can carry it). The two weaker fallbacks both hold: the
+  0.169.0; the entry of a launch by Soyeht carries it, ADR 0165). The two weaker fallbacks both hold: the
   parent `codex` has the variable in its environment, and the server's controlling terminal is the pane's. The shell tool
   has the variable. The shared `app-server` of the ADR did not appear in this tree on either version: a plain
   `codex` runs its own MCP servers as children (`codex --remote` and the `codex agents` browser were not run).

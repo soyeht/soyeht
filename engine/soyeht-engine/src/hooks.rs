@@ -45,16 +45,29 @@ pub trait Hooks: Send + Sync {
         None
     }
 
-    /// The tools of the harness `id` whose questions get answers, in place of the ones its
-    /// dialog lists (contract 28, section 7): the answer path of a harness that lists none stays
-    /// under test with this. `None` is the shipped engine's.
-    fn answering_tools(&self, _id: &str) -> Option<&'static [&'static str]> {
+    /// The file that says an administrator manages the servers of Claude Code (ADR 0165), in place
+    /// of the system's. A test points it into its own folder, so the machine it runs on does not
+    /// decide the result.
+    fn claude_managed_servers(&self) -> Option<std::path::PathBuf> {
         None
     }
 
     /// Whether closing the process a harness switch retired fails.
     fn fail_old_close(&self) -> bool {
         false
+    }
+
+    /// How long a look replays a pane's screen for its dialog (contract 28, section 7), in place
+    /// of the engine's own. A test gives none, so that a look runs out of time.
+    fn screen_look_limit(&self) -> Option<std::time::Duration> {
+        None
+    }
+
+    /// What a look for a dialog is said to have taken, which the wait before the pane's next one
+    /// follows: what was measured. A test says a look took nearly its limit without making one
+    /// take that long.
+    fn screen_look_took(&self, measured: std::time::Duration) -> std::time::Duration {
+        measured
     }
 
     /// The longest the tick sleeps with no deadline and no event (ADR 0147, step 1b); `None` is
@@ -160,8 +173,20 @@ pub trait Hooks: Send + Sync {
         soyeht_protocol::limits::MOVE_STAGE_DAYS as u64 * 86400
     }
 
+    /// How long a language server that nothing needs stays running before it is stopped, in
+    /// milliseconds. A test shortens it.
+    fn language_idle_grace_ms(&self) -> i64 {
+        soyeht_protocol::limits::LSP_IDLE_GRACE_MS as i64
+    }
+
     /// Whether the editor holds its autosaves.
     fn pause_editor_autosave(&self) -> bool {
+        false
+    }
+
+    /// Whether writes to language servers are held back: they stay pending and are asked for
+    /// again, so a test can close an editor or restart the engine while one is unconfirmed.
+    fn hold_language_write(&self) -> bool {
         false
     }
 
@@ -231,6 +256,13 @@ pub trait Hooks: Send + Sync {
     /// A wake lock and a power source that replace the system's: a test holds nothing and says
     /// where the computer gets its power.
     fn keep_awake_port(&self) -> Option<Box<dyn crate::keep_awake::AwakePort>> {
+        None
+    }
+
+    /// How long after the last sign of an agent at work the lock is still wanted, in place of the
+    /// contract's `powerAgentGraceSec`; `None` is the shipped engine. A test shortens it to see the
+    /// lock let go.
+    fn keep_awake_grace(&self) -> Option<std::time::Duration> {
         None
     }
 

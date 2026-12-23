@@ -437,6 +437,11 @@ impl Service {
             .ok_or_else(|| errors::not_found("Open file not found"))
     }
 
+    /// The files open in the editor, each until its pane closes.
+    pub(crate) fn open_files(&self) -> impl Iterator<Item = &EditorFile> {
+        self.open.values().map(|item| &item.file)
+    }
+
     pub fn is_open(&self, file_id: &str) -> bool {
         self.open.contains_key(file_id)
     }

@@ -273,6 +273,7 @@ public enum DesignTokens {
   }
 
   public enum Layout {
+    public static let raceSheetMinWidth: CGFloat = 360
     public static let railWidth: CGFloat = 56
     public static let railButtonSize: CGFloat = 36
     public static let railDividerWidth: CGFloat = 24
@@ -284,6 +285,8 @@ public enum DesignTokens {
     public static let workspaceTabMaximumWidth: CGFloat = 216
     public static let workspaceOverflowButtonWidth: CGFloat = 44
     public static let workspaceOverflowPopoverWidth: CGFloat = 340
+    public static let machineListMinWidth: CGFloat = 280
+    public static let machineStripMaxWidth: CGFloat = 640
     public static let workspaceOverflowPopoverMaximumHeight: CGFloat = 420
     public static let readinessWidth: CGFloat = 480
     public static let readinessRowHeight: CGFloat = 30

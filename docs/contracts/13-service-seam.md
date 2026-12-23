@@ -50,8 +50,8 @@ renderer. A name or a place of the legacy app is refused before anything is writ
 | | macOS | Linux | Windows |
 | --- | --- | --- | --- |
 | Start | `RunAtLoad` | `WantedBy=default.target`, enabled | `LogonTrigger` for this user (its SID) |
-| Restart | `KeepAlive` (however it ended, while the program exists: `PathState`), `ThrottleInterval` 1 s | `Restart=always`, `RestartSec=1`, `StartLimitIntervalSec=0` | `RestartOnFailure`, every minute, up to 999 times |
-| Program gone | `KeepAlive` `PathState` on the program: launchd stops restarting it (see section 5) | `ConditionPathExists=` the program: the unit is skipped, not failed, so no restart loop (ADR 0121) | none |
+| Restart | `KeepAlive` (however it ended, while the program exists: `PathState`), `ThrottleInterval` 1 s | `Restart=always`, `RestartSec=1`, `StartLimitIntervalSec=0`, except the exit statuses of the next row | `RestartOnFailure`, every minute, up to 999 times |
+| Program gone | `KeepAlive` `PathState` on the program: launchd stops restarting it (see section 5) | `ConditionPathExists=` skips a start at login; `RestartPreventExitStatus=69 203` (and `SuccessExitStatus=69`) stops the automatic restart of a running unit, which the condition does not (ADR 0121, section 5) | none |
 | Order | none: the engine reconnects | engine `After=` the supervisor (never `Requires=` or `Wants=`, ADR 0136); `soyeht service start` and `install` of the engine alone start the supervisor first when it is registered, idle and its lock is free, and a hand-run `systemctl --user start` of the engine unit does not | none: the engine reconnects |
 | Stand-in for a login shell | `PATH` with the system and user tool folders, `HOME`, `USER` | none: the user manager's own environment (ADR 0135) | the user's own environment (ADR 0135) |
 | Log | `StandardOutPath`/`StandardErrorPath` = `logs/<component>.log` | `StandardOutput=append:` the same file | the host appends the program's output to the same file (section 6) |
@@ -144,6 +144,20 @@ The commands, all printing the state of the services after they ran as JSON
 `registered` means the system will start it at login: the definition is in place (macOS), the
 unit is enabled (Linux), the task exists (Windows). `running` means it runs now.
 
+A service manager that gives no answer is an error, never a no: with a unit file in place and no
+user manager to ask (a shell without `XDG_RUNTIME_DIR`, `sudo -u`), or a Task Scheduler question
+that prints neither of its two words, `status` prints a sentence and exits with a non-zero status.
+With no unit file nothing is asked: that service is not registered.
+
+A command that changes something acts first and reports after. When it worked and only the report
+could not be made, it exits with 0: the report then has a `"warning"`, the sentence with the reason,
+and its states are what the app's own files say (`registered`: the definition is in place;
+`running`: the program holds its lock, which one that was just started may not yet). On Windows
+`start` runs the task without knowing whether it runs (the scheduler starts no second one), and
+`stop` ends it, and fails only when the program is still there. On Linux the tool that does not
+answer is the one that would act, so the command itself usually fails; one that worked is reported
+this way on every system.
+
 ## 4. How the app finds an engine
 
 The Linux and Windows app does this (ADR 0102, ADR 0136). The Mac app has no start of its own
@@ -174,7 +188,12 @@ One window at a time makes this decision (the `desktop-start.lock` of ADR 0102);
 ## 5. Restart policy
 
 The system restarts each program after any end, one second later (a minute on Windows, the
-shortest Task Scheduler allows). The engine stopped alone keeps every terminal: the supervisor
+shortest Task Scheduler allows), with two exceptions on Linux: exit status 69, with which a
+program ends because its own file is gone, and 203, which systemd gives when it cannot execute the
+program. 203 is a permanent stop and not a retry: a program that could not be executed at that
+moment (being written in place, or missing between a removal and an install) stays down until the
+next login, `soyeht service start` or a window's autostart starts it again.
+The engine stopped alone keeps every terminal: the supervisor
 runs on, and the new engine adopts the processes. The supervisor lost alone costs the terminals
 the time to restart; the engine reconnects as it already does. On Windows a task that ended
 with exit code 0 is not restarted until the next logon, and neither is a task whose 999
@@ -198,7 +217,24 @@ an agent whose program is gone fails with "the program ... is missing", as on Li
 loading an agent that cannot run. `soyeht uninstall` is still the way to remove the registration.
 On the Mac, a program that is already running when its file is deleted ends itself (ADR 0130): the engine and the
 supervisor look at the path they were started from every 10 seconds, and when it is missing three
-looks in a row they exit with code 0, so the agent stays loaded, idle and inert.
+looks in a row they exit (status 69, which launchd's `PathState` does not restart while the file is
+missing), so the agent stays loaded, idle and inert.
+On Linux they do the same when a package is removed or the folder deleted, and first remove the
+person's units that named the missing programs (`soyeht_platform::program::unit`: the unit and its
+`default.target.wants` link, only for a unit of the app whose program was in the same folder and
+is gone). They do not look on a timer there: the kernel reports the change (`inotify`) and only
+then do the three looks run, so a folder above the programs' folder moved away is not noticed.
+Nothing restarts them. Each program then runs `systemctl --user daemon-reload` (with a deadline
+of 30 s, never under the Core lock), so the manager forgets the removed units, a unit installed by
+an earlier build without `RestartPreventExitStatus=` included, and exits with status 69, which the
+unit does not restart. The manager no longer knows the unit by then, so `systemctl --user --failed`
+lists it as `not-found failed` until `systemctl --user reset-failed` or the next login; nothing
+runs. A condition is not enough: systemd does not apply `ConditionPathExists=` to
+its automatic restarts, and a unit whose files were only deleted was started again every second.
+When the manager cannot be asked (no user bus), the program logs `program.reload_failed` and still
+exits with 69: a unit of the current text stays loaded and inactive until the next reload or
+logout, and one installed without that line is restarted every second until then. A package
+removal therefore ends the person's running terminals and agents too, about a minute later.
 An app update that replaces the bundle briefly removes the program. Whether launchd's `PathState`
 watch re-arms and starts the program again when the bundle is replaced by a rename (how an update
 or a drag over the old copy does it) is **untested**: it was not run, and this contract does not
@@ -272,8 +308,34 @@ install` removes the file; a window never does.
 
 **Data stays by default.** The programs, the data directory, the database and the logs are left
 alone. `soyeht uninstall --delete-data` also deletes the profile's data directory (workspaces,
-transcripts, settings, logs), and only after the person types the profile's name at the prompt;
-`--yes` confirms for a script (`--yes` alone is refused).
+transcripts, settings, logs, and the folders `projects` of ADR 0166, with whatever the person put in
+them), and only after the person types the profile's name at the prompt; `--yes` confirms for a
+script (`--yes` alone is refused). The prompt and the Windows uninstaller's question say that the
+project folders go too.
+
+**The Mac app keeps some of its data outside the data directory**, and `--delete-data` removes it too
+when the data directory is the profile's own (`soyeht_service::remove_mac_app_data`): under the
+person's `Library`, the preferences (`Preferences/<bundle id>.plist`, told to the system with
+`defaults delete`), `Caches`, `HTTPStorages`, `Cookies`, `WebKit` and
+`Saved Application State` of the profile's bundle identifier, and the Keychain items of the voice
+provider keys (`macVoiceKeyService` of `contracts/profiles.json`, one service for both profiles, so
+they go when the other profile has no data left). A Mac app that is running writes some of it back
+when it quits, so quit it first. On Linux and Windows the same things are inside the data directory.
+
+`defaults` and `security` work on the account's own settings and Keychain whatever `HOME` says, so
+they run only when the home folder of the run is the one the user database names for the account. A
+run with another `HOME` (a test, a script) leaves them alone and the report says so in `"skipped"`.
+The keys are deleted from the account's login keychain only, one item a call, until `security` exits
+with 44 (no item); its message is in the person's language and is never read. What could not be
+removed does not stop the rest: the report is printed with `"leftBehind"`, which names each thing and
+why, and the command exits with status 1. Running it again tries them again.
+
+**What `--delete-data` leaves on purpose:** the programs (the installer's); the dictation models the
+Mac downloads into `Library/Caches/qwen3-speech`, a folder that is not named after the app; what
+`npx` and `uvx` cache for the adapters; the records the agents keep in their own folders (`~/.claude`,
+`~/.codex`, ...), the git branches, worktrees and commits made in the person's repositories; the
+privacy permissions macOS granted, and a Windows firewall rule the person allowed (only an
+administrator can remove one).
 
 **The order is: check, confirm, unregister, wait, delete.** The check (`plan_removal`) changes
 nothing and runs first, before the prompt and before any service is touched, so a deletion that
@@ -294,7 +356,8 @@ anything else, however its name reads (`nextcloud`, `~/Documents/nextjs-app`), i
 
 A link inside the directory is removed, never followed (on Windows a link to a folder is removed
 as a folder). The data directory of another profile that lies inside this one (Dev is inside
-prod's) is kept, so deleting prod's data leaves Dev's.
+prod's) is kept, so deleting prod's data leaves Dev's; a folder above the deleted one, below the
+system's folder for application data, goes too once it is empty.
 Programs are the installer's to remove, since it chose where they are. The command touches only
 the names and the directory of its own profile (`--profile P`), and never a name or a place that
 lacks "next".

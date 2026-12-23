@@ -23,6 +23,8 @@ pub enum Effect {
     KeepAvatarPackages(Vec<String>),
     /// The avatar was deleted: remove its package.
     ForgetAvatarPackage(String),
+    /// Fetch whether the engine keeps this computer awake, and its battery floor.
+    LoadPower,
     /// Fetch the agent harnesses the engine can start.
     LoadHarnesses,
     /// Fetch the skills again: they changed on the engine, or a pane that lists them arrived.
@@ -71,6 +73,7 @@ impl Effect {
                 },
             ],
             Self::LoadUsage => vec![Command::LoadUsage],
+            Self::LoadPower => vec![Command::KeepAwake(crate::keep_awake::Command::Load)],
             Self::LoadAvatars => vec![Command::LoadAvatars],
             Self::FetchAvatarPackage(avatar) => {
                 vec![Command::FetchAvatarPackage(avatar.clone())]

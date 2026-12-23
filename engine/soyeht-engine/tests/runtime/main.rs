@@ -61,13 +61,24 @@ mod chief_opens_panes;
 mod editor_agent_writes;
 mod editor_drafts_and_web_panes;
 mod harness_catalogue_and_mcp;
+// Both of its tests are for Unix only.
+#[cfg(unix)]
+mod harness_race;
 mod harness_switch;
 mod harness_switch_names_and_failures;
 mod ink_recognition;
+mod keep_awake;
 mod language_and_project_search;
+mod language_idle;
 mod move_arrival;
 mod move_check;
 mod move_clone;
+// Its `ssh` is a `#!/bin/sh` script, which Windows does not run.
+#[cfg(unix)]
+mod move_clone_crash;
+// Its filters are shell scripts, and it reads which git started one from `ps`.
+#[cfg(unix)]
+mod move_lfs;
 mod move_native;
 mod move_push;
 mod move_source;
@@ -77,14 +88,26 @@ mod move_target;
 #[cfg(unix)]
 mod many_terminals_subscribed_at_once;
 mod native_permissions_and_modes;
+// Its terminal runs `stty`, which a Windows shell does not have.
+#[cfg(unix)]
 mod pane_size;
 mod permissions_and_queue;
+// Its terminals are a `#!/bin/sh` script and `terminal_sender`, below.
+#[cfg(unix)]
 mod rendered_view;
+// Its stand-in dialog is `stty` and `dd`, and it drives `terminal_sender`, below.
+#[cfg(unix)]
 mod rendered_view_questions;
+// Its stand-in for the harness is a `#!/bin/sh` script, which Windows does not run.
+#[cfg(unix)]
+mod rendered_view_served;
 mod report_problem;
 mod task_attempts;
 mod task_dispatch;
+mod task_dispatch_away;
 mod terminal_hooks_and_phone;
+// Its stand-in harnesses are `#!/bin/sh` scripts, which Windows does not run.
+#[cfg(unix)]
 mod terminal_launch;
 mod terminal_replay_and_capture;
 #[cfg(unix)]

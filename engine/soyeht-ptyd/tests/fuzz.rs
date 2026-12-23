@@ -30,6 +30,8 @@ fn request_values() -> Vec<Value> {
         json!({"method":"close","params":{"instance_id":id}}),
         json!({"method":"kill","params":{"instance_id":id}}),
         json!({"method":"input","params":{"instance_id":id,"bytes":"AAAA","operation_key":"k","fingerprint":"f"}}),
+        json!({"method":"guarded_input","params":{"instance_id":id,"bytes":"AAAA","operation_key":"k",
+            "fingerprint":"f","expected_pid":1}}),
         json!({"method":"confirm_input","params":{"operation_key":"k"}}),
         json!({"method":"pending_inputs"}),
         json!({"method":"pending_requests","params":{"instance_id":id}}),

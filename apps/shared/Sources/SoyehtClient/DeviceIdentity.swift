@@ -12,6 +12,21 @@ public struct PairingLink: Sendable {
   /// What a QR code carries in place of the link (ADR 0153): not a URL, so the system camera hands
   /// it to no app that has claimed the link's scheme. The scanner in the app reads both.
   static let qrPrefix = "SOYEHT-PAIR 1 "
+  /// The last characters of a canonical code: 32 bytes in base64url leave the two low bits of the
+  /// last character zero. An engine from before `codeId` writes no other.
+  private static let canonicalCodeEndings = Set("AEIMQUYcgkosw048")
+  /// What the device names the window by instead of its code (`soyeht_protocol::device_auth`), when
+  /// the engine that wrote the link takes it. A value means the code is never sent. It is read from
+  /// the link and not from anything the dialed server says, so that a server that is not the Mac
+  /// cannot ask for the code.
+  var codeId: String? {
+    guard let last = code.last, !Self.canonicalCodeEndings.contains(last) else { return nil }
+    return Self.codeId(of: code)
+  }
+  static func codeId(of code: String) -> String {
+    Data(SHA256.hash(data: Data("soyeht-pair-window-v1".utf8) + Data(code.utf8)))
+      .base64EncodedString()
+  }
   public init(_ text: String) throws {
     // Whitespace around the text is not part of it: the same rule as `PairingLink::parse` in Rust.
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -24,7 +39,7 @@ public struct PairingLink: Sendable {
     {
       throw ClientFailure.remote(
         ErrorKind.protocol_version_unsupported.rawValue,
-        "Update Soyeht on the Mac, then pair with its new QR code.")
+        "Update Soyeht on the computer, then pair with its new QR code.")
     }
     guard let parts = URLComponents(string: text), parts.scheme == "soyeht-next",
       parts.host == "pair", parts.path.isEmpty, parts.fragment == nil,
@@ -95,15 +110,8 @@ public struct PairingLink: Sendable {
     })
   static func permittedHost(_ source: String) -> Bool {
     let host = source.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-    if let ip = IPv4Address(host) {
-      let bytes = Array(ip.rawValue)
-      return bytes[0] == 127 || (bytes[0] == 100 && (64...127).contains(bytes[1]))
-    }
-    if let ip = IPv6Address(host) {
-      let bytes = Array(ip.rawValue)
-      return ip == IPv6Address("::1") || bytes.prefix(6) == [0xfd, 0x7a, 0x11, 0x5c, 0xa1, 0xe0]
-    }
-    return false
+    if let ip = IPv4Address(host), Array(ip.rawValue)[0] == 127 { return true }
+    return IPv6Address(host) == IPv6Address("::1") || PairedRouteEnd.isTailnet(host)
   }
 }
 
@@ -139,12 +147,12 @@ public struct DeviceCredential: Codable, Sendable {
       nonce.count == 32
     else {
       throw ClientFailure.remote(
-        ErrorKind.engine_identity_changed.rawValue, "The Mac identity changed. Pair again.")
+        ErrorKind.engine_identity_changed.rawValue, EngineVerification.anotherEngineText)
     }
     guard let engineKey else {
       throw ClientFailure.remote(
-        ErrorKind.engine_identity_changed.rawValue,
-        "This device cannot check that it is talking to your Mac. Pair again.")
+        ClientFailure.pairAgain,
+        "This device cannot check that it is talking to your computer. Pair again.")
     }
     var clientNonce = Data(count: 32)
     for index in clientNonce.indices { clientNonce[index] = UInt8.random(in: 0...255) }
@@ -178,13 +186,13 @@ struct EngineVerification: Sendable {
   func check(_ welcome: Welcome) throws {
     try Self.verify(
       welcome.engineProof, signed: signed, engineKey: engineKey,
-      missing: "This Mac cannot prove who it is. Update Soyeht on the Mac.")
+      missing: "This computer cannot prove who it is. Update Soyeht on the computer.")
   }
 
   /// Fails with an explanation when `proof` is absent, or not the engine's signature of `signed`.
   static func verify(_ proof: String?, signed: Data, engineKey: Data, missing: String) throws {
     guard let proof else {
-      throw ClientFailure.remote(ErrorKind.protocol_version_unsupported.rawValue, missing)
+      throw ClientFailure.remote(Self.noProof, missing)
     }
     let verified: Bool
     do {
@@ -202,17 +210,31 @@ struct EngineVerification: Sendable {
   /// The kind of a proof that does not verify. Unlike `engine_identity_changed` it does not stop
   /// the reconnecting: a server at a stale or borrowed address must not disable a real phone.
   static let notYourMac = "not_your_mac"
+  /// The kind of an engine that sends no proof at all: too old to be checked.
+  static let noProof = "engine_sent_no_proof"
+  /// What is said of a greeting that names another engine than the paired one. The timer dials
+  /// again (`ClientFailure.refusesCredential`), so it says so.
+  static let anotherEngineText =
+    "Another Soyeht engine answered at the computer's address, not the one this device paired "
+    + "with. Trying again. If you set Soyeht up again on that computer, pair again."
   static let notYourMacText =
-    "This is not your Mac: the server at this address could not prove it holds the key this device "
-    + "trusts. Trying again."
+    "This is not your computer: the server at this address could not prove it holds the key this "
+    + "device trusts. Trying again."
 }
 
 extension ClientFailure {
   /// Whether a refusal of `hello` means the saved access is no good, so reconnecting is pointless
   /// until the person pairs again. A server that fails to prove itself is not such a refusal.
+  /// A greeting that names another engine is another engine answering, which the timer dials
+  /// again; only the paired engine's own refusal, or an access that cannot check the engine,
+  /// stops the route (contract 22, section 5).
   static func refusesCredential(kind: String) -> Bool {
-    [ErrorKind.unauthorized.rawValue, ErrorKind.engine_identity_changed.rawValue].contains(kind)
+    [ErrorKind.unauthorized.rawValue, pairAgain].contains(kind)
   }
+
+  /// The kind of an access that has no key to check the engine with: the device cannot be sure
+  /// of anything it is told, so the person pairs again.
+  static let pairAgain = "pair_again"
 }
 
 struct PairingIdentity {

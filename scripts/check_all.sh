@@ -1,8 +1,9 @@
 #!/bin/bash
 # The single list of merge-gate steps. CI workflows call this script and keep
-# no step list of their own (scripts/test_gate_list.py enforces it).
+# no step list of their own (scripts/test_gate_workflows.py enforces it).
 #
-#   check_all.sh [--tier fast|full] [--only STEP_ID[,STEP_ID...]] [--list] [scanner arguments]
+#   check_all.sh [--tier fast|full] [--only STEP_ID[,STEP_ID...]] [--pr-text only|skip]
+#                [--list] [scanner arguments]
 #
 # Every step is one `step AREA TIERS ID command...` line (ADR 0089):
 #   AREA   always | gate_scripts | engine | protocol_vectors | desktop | swift | swift_vectors | dictation
@@ -17,16 +18,19 @@
 # tests of the engine and Swift, the whole `cargo test` of the desktop, and the e2e suites
 # when the change reaches the engine's programs. The tests that read a shared vector file also run:
 # the Swift ones and the `protocol-vectors` program (`swift_vectors`, for a vector file or a change to
-# the shared package), and the integration tests of `soyeht-protocol` (`protocol_vectors`). The other
-# engine integration tests, the other Swift tests, the Mac and iOS app builds, the editor measurement and the timing tests are `full`
-# steps. The unit tests of the gate scripts are the `gate_scripts` area: a change under
+# the shared package), and the integration tests of `soyeht-protocol` (`protocol_vectors`). So do the
+# rule tests that only read the sources (`engine:source-rules`, `desktop:source-rules`). The other
+# engine integration tests, the other Swift tests, the Mac and iOS app builds, the editor measurement
+# and the timing tests are `full` steps. The unit tests of the gate scripts are the `gate_scripts` area: a change under
 # scripts/, contracts/*.py or .githooks/ selects it (and the full tier runs it). The full
 # tier runs on main after the merge
 # (scripts/post_merge.py, scripts/main_watch.py), on a remote Linux host for the areas
 # that run there (--remote, scripts/remote_gate.sh). A fast step that stands in for a
 # full one is named `<full id>-changed`, `<full id>-fast` or `<full id>-build`
 # (test_gate_list.py checks that). A change to the scripts that run the gate upgrades a
-# fast run to the full tier. Exit codes: 64 bad usage, 70 unknown tier in a step,
+# fast run to the full tier. `--pr-text only` runs the steps whose result depends on the text of
+# the pull request (`pr_text_steps`) and `--pr-text skip` every other step of the tier, so that the
+# hosted check judges an edited title or body without a build (ADR 0092, amendment). Exit codes: 64 bad usage, 70 unknown tier in a step,
 # 71 unknown area in a step, 78 --only names no step.
 set -euo pipefail
 
@@ -35,6 +39,7 @@ cd "$repo_root"
 
 tier=full
 only=""
+pr_text=""
 list=0
 base=""
 gate_args=()
@@ -43,6 +48,8 @@ while (($#)); do
         --tier) tier="${2:?--tier needs fast or full}"; shift 2 ;;
         --tier=*) tier="${1#--tier=}"; shift ;;
         --only) only="${2:?--only needs a step id}"; shift 2 ;;
+        --pr-text) pr_text="${2:?--pr-text needs only or skip}"; shift 2 ;;
+        --pr-text=*) pr_text="${1#--pr-text=}"; : "${pr_text:?--pr-text needs only or skip}"; shift ;;
         --list) list=1; shift ;;
         --base) base="${2:?--base needs a commit}"; gate_args+=("$1" "$2"); shift 2 ;;
         --base=*) base="${1#--base=}"; gate_args+=("$1"); shift ;;
@@ -50,13 +57,25 @@ while (($#)); do
     esac
 done
 case "$tier" in fast | full) ;; *) echo "check_all: --tier must be fast or full" >&2; exit 64 ;; esac
+# The steps that read the pull request's title or body. They alone receive the scanner arguments
+# (`"$@"`, with the `--event-file`); every other step gets at most the base (test_gate_list.py).
+pr_text_steps="forbidden-terms:scan hardening:verification-not-weakened hardening:test-growth"
+case "$pr_text" in
+    "" | skip) ;;
+    only)
+        [[ -z "$only" ]] || { echo "check_all: --pr-text only and --only exclude each other" >&2; exit 64; }
+        only="${pr_text_steps// /,}"
+        ;;
+    *) echo "check_all: --pr-text must be only or skip" >&2; exit 64 ;;
+esac
 known_areas=" always gate_scripts engine protocol_vectors desktop swift swift_vectors dictation mac_app ios_app android_core android_app typescript e2e editor_perf timing "
 set -- ${gate_args[@]+"${gate_args[@]}"}
 # A contributor without the vocabulary sets SOYEHT_SKIP_FORBIDDEN_TERMS=1: the scan prints
 # that it was skipped (scripts/forbidden_terms.py), the run is recorded as not merge-grade, and
 # a maintainer runs the real scan before the merge. Supplied terms always mean a real scan.
+# A run that leaves the scan to `--pr-text only` needs no vocabulary and says so at the end.
 skipped_vocabulary=0
-if ((!list)); then
+if ((!list)) && [[ "$pr_text" != skip ]]; then
     # `forbidden_terms.py --print-source` says env, file or none (never the terms) and fails when
     # a required list is missing, so a list in the vocabulary file counts as the real thing.
     vocabulary_source=$(uv run python scripts/forbidden_terms.py --print-source) || exit 1
@@ -107,6 +126,7 @@ finish() {
     if [[ -s "$step_log" ]]; then
         local label="$tier"
         [[ -z "$only" ]] || label="only:$only"
+        [[ "$pr_text" != skip ]] || label="$label+pr-text-skipped"
         ((!skipped_vocabulary)) || label="$label+vocabulary-skipped"
         uv run python scripts/gate_timings.py finalize --steps "$step_log" \
             --tier "$label" --exit-code "$code" \
@@ -136,6 +156,9 @@ should_run() {
     if [[ "$known_areas" != *" $area "* ]]; then
         echo "check_all: unknown area '$area' for $id" >&2
         exit 71
+    fi
+    if [[ "$pr_text" == skip && " $pr_text_steps " == *" $id "* ]]; then
+        return 1
     fi
     if [[ -n "$only" ]]; then
         [[ ",$only," == *",$id,"* ]]
@@ -290,9 +313,11 @@ unset FORBIDDEN_TERMS
 step always both hardening:unit uv run python -m unittest discover -s scripts -p 'test_hardening_gate.py'
 step always both growth-gate:unit uv run python -m unittest discover -s scripts -p 'test_growth_gate.py'
 step gate_scripts both gate-list:unit uv run python -m unittest discover -s scripts -p 'test_gate_list.py'
+step gate_scripts both gate-workflows:unit uv run python -m unittest discover -s scripts -p 'test_gate_workflows.py'
 step always both gate-plan:unit uv run python -m unittest discover -s scripts -p 'test_gate_plan.py'
 # Reads the sources of every client for the shared vector files, so any change can break it.
 step always both gate-vectors:unit uv run python -m unittest discover -s scripts -p 'test_gate_vectors.py'
+step gate_scripts both hosted-gate:unit uv run python -m unittest discover -s scripts -p 'test_hosted_gate.py'
 step gate_scripts both gate-timings:unit uv run python -m unittest discover -s scripts -p 'test_gate_timings.py'
 step gate_scripts both post-merge:unit uv run python -m unittest discover -s scripts -p 'test_post_merge.py'
 step gate_scripts both post-merge-editor:unit uv run python -m unittest discover -s scripts -p 'test_post_merge_editor.py'
@@ -310,10 +335,10 @@ step gate_scripts both main-watch:unit uv run python -m unittest discover -s scr
 step always both require-one-rust-test:unit uv run python -m unittest discover -s scripts -p 'test_require_one_rust_test.py'
 # Without --base, the ratchets compare with the merge-base of origin/main and
 # HEAD and stop the gate when it cannot be resolved.
-step always both hardening:no-sql-outside-store uv run python scripts/hardening_gate.py check-no-sql-outside-store "$@"
-step always both hardening:no-panic-in-production uv run python scripts/hardening_gate.py check-no-panic-in-production "$@"
+step always both hardening:no-sql-outside-store uv run python scripts/hardening_gate.py check-no-sql-outside-store ${base:+--base "$base"}
+step always both hardening:no-panic-in-production uv run python scripts/hardening_gate.py check-no-panic-in-production ${base:+--base "$base"}
 step always both hardening:verification-not-weakened uv run python scripts/hardening_gate.py check-verification-not-weakened "$@"
-step always both hardening:function-length uv run python scripts/hardening_gate.py check-function-length "$@"
+step always both hardening:function-length uv run python scripts/hardening_gate.py check-function-length ${base:+--base "$base"}
 step always both hardening:test-growth uv run python scripts/growth_gate.py "$@"
 step gate_scripts both quality:unit uv run python -m unittest discover -s scripts -p 'test_check_quality.py'
 step always both pane-interior:unit uv run python -m unittest discover -s scripts -p 'test_check_pane_interior.py'
@@ -326,7 +351,7 @@ step always both no-test-backdoors:unit uv run python -m unittest discover -s sc
 step always both no-test-backdoors:check uv run python scripts/check_no_test_backdoors.py
 step always both repo-files:unit uv run python -m unittest discover -s scripts -p 'test_check_repo_files.py'
 # Like the ratchets, it compares with the merge-base unless --base is passed.
-step always both repo-files:check uv run python scripts/check_repo_files.py "$@"
+step always both repo-files:check uv run python scripts/check_repo_files.py ${base:+--base "$base"}
 step always both doc-names:unit uv run python -m unittest discover -s scripts -p 'test_check_doc_names.py'
 step always both doc-names:check uv run python scripts/check_doc_names.py
 step always both layers:unit uv run python -m unittest discover -s scripts -p 'test_check_layers.py'
@@ -396,6 +421,23 @@ protocol_vector_tests() {
     cargo test --locked -p soyeht-protocol $(uv run python "$repo_root/scripts/gate_vectors.py" protocol-tests)
 }
 step protocol_vectors fast engine:test-fast in_dir engine protocol_vector_tests
+# The rule tests of the `tests/` directories that only read the sources and assert a rule (no process
+# starts, no engine runs, no timing): the standard `canonicalize`, the TCP listeners and the external
+# commands run outside the bounded runner. They run in well under a second once built. The `--lib --bins`
+# run above leaves `tests/` out, so a change that breaks one of them was found only after the merge.
+# The rules scan every crate of the engine (and, for the listeners, the desktop's crates), so any change
+# to either area can break one: the engine step runs all three, and the desktop step the one that
+# reads the desktop. They are the area's, not `always`: a change to the docs or the Swift code cannot
+# break them and need not build the engine. A new rule test of this kind is added here.
+engine_source_rules() {
+    cargo test --locked -p soyeht-platform --test canonical_paths --test tcp_listeners &&
+        cargo test --locked -p soyeht-engine --features soyeht-engine/contract-checks --test blocking_io_rule
+}
+desktop_source_rules() {
+    cargo test --locked -p soyeht-platform --test tcp_listeners
+}
+step engine both engine:source-rules in_dir engine engine_source_rules
+step desktop both desktop:source-rules in_dir engine desktop_source_rules
 # The shipping configuration has the checks off: the one test that says an unchecked build
 # validates nothing runs without the feature, as the timing steps below do.
 step engine both engine:test-unchecked in_dir engine run_exact_rust_test \
@@ -472,6 +514,7 @@ step e2e both e2e:tasks uv run python scripts/e2e_tasks.py --report .cache/e2e-t
 step e2e both e2e:editor uv run python scripts/e2e_editor.py --report .cache/e2e-editor.json
 step e2e both e2e:web uv run python scripts/e2e_web.py --report .cache/e2e-web.json
 step e2e both e2e:writing uv run python scripts/e2e_writing.py --report .cache/e2e-writing.json
+step e2e both e2e:move uv run python scripts/e2e_move.py --report .cache/e2e-move.json
 # The Swift client's integration test against the engine just built: a change to the engine can
 # break it with every Rust test green, and the full `swift test` runs only after the merge. It sits
 # between the TCC snapshot and its check, is the `swift` area's (the Mac runs it, the Linux host has
@@ -496,6 +539,8 @@ step always both mac-environment:unit uv run python -m unittest discover -s scri
 step always both mac-environment:check uv run python scripts/check_mac_environment.py
 step always both mac-identifier-text:unit uv run python -m unittest discover -s scripts -p 'test_check_mac_identifier_text.py'
 step always both mac-identifier-text:check uv run python scripts/check_mac_identifier_text.py
+step always both mac-path-fields:unit uv run python -m unittest discover -s scripts -p 'test_check_mac_path_fields.py'
+step always both mac-path-fields:check uv run python scripts/check_mac_path_fields.py
 step always both mac-view-colors:unit uv run python -m unittest discover -s scripts -p 'test_check_mac_view_colors.py'
 step always both mac-view-colors:check uv run python scripts/check_mac_view_colors.py
 step always both representable-updates:unit uv run python -m unittest discover -s scripts -p 'test_check_representable_updates.py'
@@ -547,6 +592,8 @@ fi
 if ((!list)); then
     if ((skipped_vocabulary)); then
         echo "check_all: passed (tier $tier; vocabulary scan SKIPPED, not merge-grade)"
+    elif [[ "$pr_text" == skip ]]; then
+        echo "check_all: passed (tier $tier; without the steps that read the pull request text: $pr_text_steps)"
     else
         echo "check_all: passed (tier $tier)"
     fi

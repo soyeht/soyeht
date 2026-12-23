@@ -5,17 +5,34 @@ use std::{cell::RefCell, fs};
 
 /// A service manager that says yes to everything and remembers what it was asked.
 #[derive(Default)]
-struct Yes(RefCell<Vec<String>>);
+struct Yes {
+    asked: RefCell<Vec<String>>,
+    /// The home folder the user database names for the account.
+    account: Option<PathBuf>,
+    /// The Keychain refuses, instead of having no key.
+    locked: bool,
+}
 
 impl Commands for Yes {
     fn run(&self, program: &str, arguments: &[&str]) -> soyeht_service::Result<CommandOutput> {
-        self.0
+        self.asked
             .borrow_mut()
             .push(format!("{program} {}", arguments.join(" ")));
+        // The Keychain of this rig holds no key, which `security` says by its exit status.
+        let keychain = program.ends_with("security");
         Ok(CommandOutput {
-            success: true,
+            success: !keychain,
+            code: Some(match (keychain, self.locked) {
+                (false, _) => 0,
+                (true, false) => 44,
+                (true, true) => 36,
+            }),
             ..CommandOutput::default()
         })
+    }
+
+    fn account_home(&self) -> io::Result<Option<PathBuf>> {
+        Ok(self.account.clone())
     }
 }
 
@@ -134,7 +151,7 @@ fn the_default_unregisters_both_services_and_keeps_the_data() {
         let name = service["name"].as_str().unwrap().to_lowercase();
         assert!(name.contains("next"), "{name}");
     }
-    let asked = commands.0.borrow().join("\n");
+    let asked = commands.asked.borrow().join("\n");
     for legacy in soyeht_protocol::legacy::BUNDLE_IDS {
         assert!(!asked.contains(legacy), "{asked}");
     }
@@ -149,7 +166,7 @@ fn delete_data_asks_first_and_a_wrong_answer_changes_nothing() {
         .unwrap_err()
         .to_string();
     assert!(error.contains("nothing was changed"), "{error}");
-    assert!(commands.0.borrow().is_empty(), "no service was touched");
+    assert!(commands.asked.borrow().is_empty(), "no service was touched");
     assert!(rig.layout.data.join("soyeht.db").is_file());
 }
 
@@ -162,7 +179,68 @@ fn delete_data_with_the_profile_name_removes_the_data_after_the_services() {
         .unwrap();
     assert_eq!(result["dataDeleted"], json!(true));
     assert!(!rig.layout.data.exists());
-    assert!(!commands.0.borrow().is_empty());
+    assert!(!commands.asked.borrow().is_empty());
+}
+
+#[test]
+fn delete_data_also_removes_what_the_mac_app_keeps_outside_the_data() {
+    let mut rig = Rig::new("appdata");
+    rig.layout.system = System::Macos;
+    let preferences = rig.layout.home.join("Library/Preferences");
+    fs::create_dir_all(&preferences).unwrap();
+    let settings = preferences.join(format!("{}.plist", rig.layout.profile.macos_app_id));
+    fs::write(&settings, "settings").unwrap();
+    let account = Some(rig.layout.home.clone());
+    let commands = Yes {
+        account: account.clone(),
+        ..Yes::default()
+    };
+    rig.run(&commands, &Options::default(), no_question)
+        .unwrap();
+    assert!(settings.is_file(), "a plain uninstall keeps the settings");
+    let result = rig.run(&commands, &DELETE_YES, no_question).unwrap();
+    assert!(!settings.exists());
+    assert!(commands.asked.borrow().join("\n").contains("security"));
+    assert!(result.get("skipped").is_none() && result.get(LEFT_BEHIND).is_none());
+
+    // A Keychain that refuses is named in the report, which is still the whole report.
+    let commands = Yes {
+        account,
+        locked: true,
+        ..Yes::default()
+    };
+    let result = rig.run(&commands, &DELETE_YES, no_question).unwrap();
+    assert!(result[LEFT_BEHIND].to_string().contains("Keychain"));
+    assert_eq!(result["services"].as_array().unwrap().len(), 2);
+
+    // A home that is not the account's reaches neither tool, and the report says so.
+    let commands = Yes {
+        account: Some(rig.root.join("account")),
+        ..Yes::default()
+    };
+    let result = rig.run(&commands, &DELETE_YES, no_question).unwrap();
+    let asked = commands.asked.borrow().join("\n");
+    assert!(
+        !asked.contains("security") && !asked.contains("defaults"),
+        "{asked}"
+    );
+    assert!(result["skipped"].to_string().contains("not the account's"));
+}
+
+#[test]
+fn the_warning_names_the_project_folders_and_on_the_mac_the_apps_own_data() {
+    let mut rig = Rig::new("warning");
+    for (system, mac) in [
+        (System::Macos, true),
+        (System::Linux, false),
+        (System::Windows, false),
+    ] {
+        rig.layout.system = system;
+        let text = warning(&rig.layout, "prod");
+        assert!(text.contains("project folders"), "{text}");
+        assert_eq!(text.contains("voice provider keys"), mac, "{text}");
+        assert!(text.ends_with("(prod) to confirm: "), "{text}");
+    }
 }
 
 #[test]
@@ -185,7 +263,7 @@ fn a_refused_deletion_leaves_the_services_registered_and_asks_nothing() {
         let error = rig.refusal(&commands, &DELETE_YES);
         assert!(error.contains("nothing was deleted"), "{name}: {error}");
         assert!(
-            commands.0.borrow().is_empty(),
+            commands.asked.borrow().is_empty(),
             "{name}: a service was touched"
         );
         assert!(place.join("mine").is_file(), "{name}");
@@ -214,7 +292,7 @@ fn programs_that_do_not_stop_keep_the_data_and_the_message_says_what_happened() 
     assert!(!error.contains("soyeht service stop"), "{error}");
     assert!(rig.layout.data.join("soyeht.db").is_file());
     assert!(
-        !commands.0.borrow().is_empty(),
+        !commands.asked.borrow().is_empty(),
         "the services were unregistered"
     );
 }

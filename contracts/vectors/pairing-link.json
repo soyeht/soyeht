@@ -1,10 +1,43 @@
 {
-  "description": "What a pairing link must carry and which addresses it may name (ADR 0134). The Rust protocol crate and the Swift client both pass these cases. A case whose link starts with `SOYEHT-PAIR 1 ` is the text of a pairing QR code (ADR 0153): it is not a URL, and the same fields in the same rules make it valid or invalid. In every case `result` is valid, invalid, or old (the three-field link of an engine that does not prove itself). `weakEngineKeys` are the encodings of the eight points of small order (as hex): a link that carries one as its engine key is invalid, since such a key would sign for anyone. `nonCanonicalWeakEngineKeys` encode small-order points with y = p and y = p + 1, with and without the sign bit: a key whose y is not below p = 2^255 - 19 is refused whatever point it names. Whitespace around a link or QR text (blanks, tabs, newlines) is not part of it, and both parsers trim it before reading. A case marked `rustOnly` needs a point decompression, which the Rust client does and the Swift one does not: Swift skips it.",
+  "description": "What a pairing link must carry and which addresses it may name (ADR 0134). The Rust protocol crate and the Swift client both pass these cases. A case whose link starts with `SOYEHT-PAIR 1 ` is the text of a pairing QR code (ADR 0153): it is not a URL, and the same fields in the same rules make it valid or invalid. In every case `result` is valid, invalid, or old (the three-field link of an engine that does not prove itself). `sendsCodeId`, on a valid case, is whether a device names the window by `codeId` and never sends the code: true exactly when the code is not canonical base64url, which only an engine that takes `codeId` writes (ADR 0132). Such an engine writes the low bits 01 in the last character; 10 and 11 are reserved and mean `codeId` too. `weakEngineKeys` are the encodings of the eight points of small order (as hex): a link that carries one as its engine key is invalid, since such a key would sign for anyone. `nonCanonicalWeakEngineKeys` encode small-order points with y = p and y = p + 1, with and without the sign bit: a key whose y is not below p = 2^255 - 19 is refused whatever point it names. Whitespace around a link or QR text (blanks, tabs, newlines) is not part of it, and both parsers trim it before reading. A case marked `rustOnly` needs a point decompression, which the Rust client does and the Swift one does not: Swift skips it.",
   "cases": [
     {
       "name": "tailnet IPv4",
       "link": "soyeht-next://pair?engineId=6f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b&address=100.64.1.2:8443&code=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&engineKey=0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc",
       "result": "valid",
+      "sendsCodeId": false,
+      "address": "100.64.1.2:8443",
+      "engineId": "6f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b"
+    },
+    {
+      "name": "a code that is not canonical asks for its id",
+      "link": "soyeht-next://pair?engineId=6f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b&address=100.64.1.2:8443&code=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB&engineKey=0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc",
+      "result": "valid",
+      "sendsCodeId": true,
+      "address": "100.64.1.2:8443",
+      "engineId": "6f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b"
+    },
+    {
+      "name": "the last character of an engine that takes the id, at the end of the alphabet",
+      "link": "soyeht-next://pair?engineId=6f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b&address=100.64.1.2:8443&code=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA9&engineKey=0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc",
+      "result": "valid",
+      "sendsCodeId": true,
+      "address": "100.64.1.2:8443",
+      "engineId": "6f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b"
+    },
+    {
+      "name": "a reserved ending with the low bits 10 also asks for the id",
+      "link": "soyeht-next://pair?engineId=6f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b&address=100.64.1.2:8443&code=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAC&engineKey=0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc",
+      "result": "valid",
+      "sendsCodeId": true,
+      "address": "100.64.1.2:8443",
+      "engineId": "6f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b"
+    },
+    {
+      "name": "a reserved ending with the low bits 11 also asks for the id",
+      "link": "soyeht-next://pair?engineId=6f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b&address=100.64.1.2:8443&code=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD&engineKey=0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc",
+      "result": "valid",
+      "sendsCodeId": true,
       "address": "100.64.1.2:8443",
       "engineId": "6f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b"
     },
@@ -12,6 +45,7 @@
       "name": "loopback IPv4",
       "link": "soyeht-next://pair?engineId=6f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b&address=127.0.0.1:9&code=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&engineKey=0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc",
       "result": "valid",
+      "sendsCodeId": false,
       "address": "127.0.0.1:9",
       "engineId": "6f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b"
     },
@@ -19,6 +53,7 @@
       "name": "loopback IPv6 in brackets",
       "link": "soyeht-next://pair?engineId=6f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b&address=%5B::1%5D:9&code=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&engineKey=0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc",
       "result": "valid",
+      "sendsCodeId": false,
       "address": "[::1]:9",
       "engineId": "6f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b"
     },
@@ -26,6 +61,7 @@
       "name": "tailnet IPv6 in brackets",
       "link": "soyeht-next://pair?engineId=6f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b&address=%5Bfd7a:115c:a1e0::1%5D:9&code=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&engineKey=0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc",
       "result": "valid",
+      "sendsCodeId": false,
       "address": "[fd7a:115c:a1e0::1]:9",
       "engineId": "6f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b"
     },
@@ -33,6 +69,7 @@
       "name": "an encoded colon in the address",
       "link": "soyeht-next://pair?engineId=6f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b&address=100.64.1.2%3A8443&code=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&engineKey=0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc",
       "result": "valid",
+      "sendsCodeId": false,
       "address": "100.64.1.2:8443",
       "engineId": "6f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b"
     },
@@ -40,6 +77,7 @@
       "name": "the top of the tailnet range",
       "link": "soyeht-next://pair?engineId=6f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b&address=100.127.255.255:1&code=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&engineKey=0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc",
       "result": "valid",
+      "sendsCodeId": false,
       "address": "100.127.255.255:1",
       "engineId": "6f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b"
     },
@@ -213,6 +251,7 @@
       "name": "QR text, tailnet IPv4",
       "link": "SOYEHT-PAIR 1 engineId=6f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b&address=100.64.1.2:8443&code=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&engineKey=0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc",
       "result": "valid",
+      "sendsCodeId": false,
       "address": "100.64.1.2:8443",
       "engineId": "6f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b"
     },
@@ -220,6 +259,7 @@
       "name": "QR text with a trailing newline",
       "link": "SOYEHT-PAIR 1 engineId=6f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b&address=100.64.1.2:8443&code=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&engineKey=0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc\n",
       "result": "valid",
+      "sendsCodeId": false,
       "address": "100.64.1.2:8443",
       "engineId": "6f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b"
     },
@@ -227,6 +267,7 @@
       "name": "QR text with a trailing CRLF",
       "link": "SOYEHT-PAIR 1 engineId=6f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b&address=100.64.1.2:8443&code=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&engineKey=0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc\r\n",
       "result": "valid",
+      "sendsCodeId": false,
       "address": "100.64.1.2:8443",
       "engineId": "6f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b"
     },
@@ -234,6 +275,7 @@
       "name": "QR text with leading and trailing blanks",
       "link": "  SOYEHT-PAIR 1 engineId=6f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b&address=100.64.1.2:8443&code=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&engineKey=0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc  ",
       "result": "valid",
+      "sendsCodeId": false,
       "address": "100.64.1.2:8443",
       "engineId": "6f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b"
     },
@@ -241,6 +283,7 @@
       "name": "QR text with a leading tab and newline",
       "link": "\t\nSOYEHT-PAIR 1 engineId=6f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b&address=100.64.1.2:8443&code=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&engineKey=0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc",
       "result": "valid",
+      "sendsCodeId": false,
       "address": "100.64.1.2:8443",
       "engineId": "6f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b"
     },
@@ -248,6 +291,7 @@
       "name": "link with a trailing newline",
       "link": "soyeht-next://pair?engineId=6f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b&address=100.64.1.2:8443&code=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&engineKey=0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc\n",
       "result": "valid",
+      "sendsCodeId": false,
       "address": "100.64.1.2:8443",
       "engineId": "6f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b"
     },
@@ -255,6 +299,7 @@
       "name": "link with leading and trailing whitespace",
       "link": " \nsoyeht-next://pair?engineId=6f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b&address=100.64.1.2:8443&code=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&engineKey=0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc\r\n ",
       "result": "valid",
+      "sendsCodeId": false,
       "address": "100.64.1.2:8443",
       "engineId": "6f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b"
     },

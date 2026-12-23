@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use soyeht_protocol::{device_auth, method};
 // The bytes both sides sign are written once, in the protocol crate (ADR 0134).
-pub use device_auth::{engine_hello_bytes, engine_pair_bytes, hello_bytes};
+pub use device_auth::{engine_hello_bytes, engine_pair_bytes, hello_bytes, pair_code_id};
 
 pub fn random_bytes() -> Result<[u8; 32]> {
     let mut bytes = [0; 32];

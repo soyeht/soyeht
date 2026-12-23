@@ -191,6 +191,7 @@ impl Core {
                 }
             }
         }
+        crate::languages::parking::workspace_closed(self, id);
         // What was released ends even when a later pane fails: the close is committed.
         self.end_processes(processes);
         failure.map_or(Ok(result), Err)

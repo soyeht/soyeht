@@ -79,6 +79,34 @@ engine reports as the subsystem's error, for example `worktree_unavailable`.
 git (revision, `soyeht-vcs`), `wt`, `lsof +D` and the local-server `lsof` use
 it.
 
+**No command outlives the process that started it.** A deadline holds only while
+its starter lives, so a command still running when the engine is killed or crashes
+is ended with it, however that happens. On Windows its job object ends with the
+last handle to it. On Unix, where the command leads a process group of its own,
+`soyeht-process` keeps one `/bin/sh` per process that reads from a pipe the groups
+that run, and ends the ones still listed when the pipe closes: TERM, a wait of up
+to two seconds, then KILL for those that are still there. A group is listed only
+while its leader is not reaped, so the number cannot have been given to another
+process, and what a finished command left running is not ended. The exception is
+the at most 20 ms between a command's end and the poll that sees it: a starter
+that dies right then ends what the command left in its group. A descendant that
+moved to a session of its own is outside the group: it is ended at a deadline,
+not at a crash.
+
+The deadline kills at once, with no TERM, and the two differ on purpose. A command
+at its deadline has had all the time it was given and is taken for hung, its
+caller is waiting for the answer, and the kill reads the descendants before it
+signals, so it reaches those that left the group, which a TERM first would orphan
+out of that reach. The end of a starter instead interrupts healthy commands at any
+moment, and is far more frequent than a deadline: a git killed outright there
+leaves `index.lock` or a ref lock in the person's repository. The wait uses
+`command -p sleep`: `read -t` is not POSIX, and `/bin/sleep` is not on every
+system.
+
+The login shell probe, which asks an interactive shell for its `PATH`, runs through
+the same runner in a session of its own (`run_in_new_session`), so it has no
+controlling terminal to stop on.
+
 | Command | Deadline |
 | --- | --- |
 | git for task revisions and `file.diff` | 30 s per command |

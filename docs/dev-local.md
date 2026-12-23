@@ -17,6 +17,28 @@ to the gate scripts or the workflow runs the full tier (`gate_plan.py`), which t
 runner cannot finish (the editor measurement on VM1, the app builds), so it stays a local
 and post-merge run.
 
+The hosted check builds and tests a pushed head in parts at the same time: `gate checks`, `gate engine` and
+`gate desktop` on Linux and `gate mac`, each only when the change selects a step of it (`hosted_gate.py plan`;
+run `uv run python scripts/hosted_gate.py plan` to see the parts of a checkout). The first part of a pull
+request that fails stops the others. The engine's clippy, build and unit tests run on Linux, and on the Mac as well
+when the change holds engine code that differs on macOS (`MACOS_ENGINE` in `scripts/gate_plan.py`). The
+end-to-end suites run on Linux only, so the TCC guard around them checks nothing before a merge. It belongs
+to the full gate on main, and that gate runs it on macOS only without `--remote`: a remote run sends the
+engine and the suites to the Linux host too, where the guard says that it skipped its sources. `merge-gate` is green when
+all of them are, `pr-text` runs the steps that read the title and body (`--pr-text only`), and `check-all` is the verdict on both. An
+edit of the title, body or base runs only the cheap ones and never restarts or cancels `merge-gate`, so a
+missing `Verification change:` or `Test growth allowance:` line is fixed by editing the body: no commit and no
+rerun. The newest `check-all` of the head commit decides, once it is newer than the newest `pr-text`; an
+earlier green one stays listed beside a later red one (ADR 0092, amendment of 2026-12-22, has the query).
+`check-all (waiting for merge-gate)` means that the text passed and the gate has not ended. A head that
+never had a `merge-gate`, because it was pushed before the hosted check had this job (2026-12-22) or while
+it conflicted with its base, would wait for ever: push, or close and reopen the pull request.
+
+The compiled crates come from a cache that a push to main fills once a day and after a change of a lockfile
+or of the toolchain; a pull request only restores it (ADR 0092, second amendment of 2026-12-22). A job that
+compiles everything has found none: look at its `Restore the build cache` step. Deleting the caches
+(`gh cache list`, `gh cache delete`) is safe: the next push to main fills them.
+
 The editor performance proof is collected separately on VM1, from the same
 checkout as the PR. Set `SOYEHT_EDITOR_METER_VM=1` and a locally configured
 `SOYEHT_DEVELOPMENT_TEAM` in the VM (never commit either value), then run

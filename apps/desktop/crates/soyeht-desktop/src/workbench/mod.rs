@@ -70,6 +70,8 @@ pub struct Workbench {
     pub(crate) menus: OpenMenu,
     /// What the open harness switch popover has chosen so far.
     pub(crate) switch: Option<SwitchDraft>,
+    /// What a harness race keeps: the popover's choices and the question "Keep this one" asks.
+    pub(crate) race: crate::race_flow::RaceUi,
     /// What the open needs-you picker holds: its search, its filter and its choice.
     pub(crate) inbox: Option<Inbox>,
     /// The size of the window as the last frame saw it, for popovers that fit inside it.
@@ -141,6 +143,12 @@ pub struct Workbench {
     /// The crash reports the notice "Soyeht closed unexpectedly" shows, none when it is not on
     /// screen (contract 16).
     pub(crate) crash_notice: Vec<String>,
+    /// The move this window runs and its sheet, when there is one (contract 26).
+    pub(crate) moving: Option<soyeht_client::r#move::Held>,
+    /// The task that hears the carrier of the open move.
+    pub(crate) move_updates: Option<Task<()>>,
+    /// The computers a session can move to: none until the window holds more than this one's engine.
+    pub(crate) computers: crate::move_ui::Computers,
     _web_signals: Option<Task<()>>,
     /// Repaints once a second while an agent runs a turn, so the time in its header counts.
     _clock: Task<()>,
@@ -191,6 +199,7 @@ impl Workbench {
             rail_open: true,
             menus: OpenMenu::default(),
             switch: None,
+            race: crate::race_flow::RaceUi::default(),
             inbox: None,
             window: WindowSize::default(),
             prefs: Prefs::default(),
@@ -224,6 +233,9 @@ impl Workbench {
             diagnostics: diagnostics::Phase::default(),
             pairing_ui: PairingUi::default(),
             crash_notice: Vec::new(),
+            moving: None,
+            move_updates: None,
+            computers: crate::move_ui::Computers::default(),
             _web_signals: None,
             _clock: clock,
         };

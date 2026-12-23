@@ -80,6 +80,8 @@ Two paths, the same contract:
   “Create and dispatch” (⌘⇧Enter).
 - MCP tool `task_create` with the same fields. History says
   “created by aria”.
+- A task made for a harness race (contract 30) carries `raceId`, the id the tasks of that race share.
+  The engine only records it; the client uses it to keep one pane and cancel the others.
 
 ## 5. Start: dispatch and `task_next`
 
@@ -90,7 +92,12 @@ the first prompt (title, description, must not change, how to verify, existing s
 comments, worktree). The prompt never exceeds the prompt limit: a long description or subitem
 list is cut with a marker, and the newest comments are kept, with a line that says how many
 earlier ones were left out. A dispatch that cannot advance is logged and does not hold back
-the dispatches of other tasks.
+the dispatches of other tasks. A dispatch made while the engine has no link to the process
+supervisor (it has just started, or is reconnecting) is accepted like the opening of any pane:
+the task is claimed, and its pane starts when the link is back. Until then the pane shows as
+starting and can be closed. If the task is taken back before the first prompt (the pane is closed,
+or the task is moved), the dispatch ends there: the task is not claimed again and the pane gets no
+prompt.
 
 **`task_next`** (idle pane, usually through the loop): the pane asks “give
 me the next one”. The engine selects the first `todo` task that has no

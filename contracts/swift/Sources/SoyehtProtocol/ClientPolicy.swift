@@ -32,12 +32,16 @@ public enum ClientPolicy {
     public static let bridgeGreetingSeconds: Double = 45.0
     public static let machineProbeMs = 3000
     public static let machineProbeSeconds: Double = 3.0
+    public static let wakeDialFloorMs = 5000
+    public static let wakeDialFloorSeconds: Double = 5.0
     public static let renderedViewKeepAliveMs = 10000
     public static let renderedViewKeepAliveSeconds: Double = 10.0
     public static let webReadSettlePollMs = 80
     public static let webReadSettlePollSeconds: Double = 0.08
     public static let webReadDeadlineShare: Double = 0.8
     public static let terminalInputChunkBytes = 16384
+    public static let terminalSizeSettleMs = 100
+    public static let terminalSizeSettleSeconds: Double = 0.1
     public static let terminalInputQueueBytes = 1048576
     public static let terminalInputRetryDelayMs = 50
     public static let terminalInputRetryDelaySeconds: Double = 0.05
@@ -54,6 +58,10 @@ public enum ClientPolicy {
     public static let terminalInteractiveWindowMs = 150
     public static let terminalInteractiveWindowSeconds: Double = 0.15
     public static let terminalOutputFlushBytes = 1048576
+    public static let renderedInputPasteStart = "\u{001b}[200~"
+    public static let renderedInputPasteEnd = "\u{001b}[201~"
+    public static let renderedInputSubmit = "\r"
+    public static let renderedInputInterrupt = "\u{001b}"
     public static let capsWaitingMessages = 1000
     public static let capsFileLinks = 128
     public static let capsWebLinks = 128
@@ -61,6 +69,7 @@ public enum ClientPolicy {
     public static let capsTickerHistory = 3
     public static let capsInboxSummaryChars = 120
     public static let capsHeldMessages = 300
+    public static let capsHeldMoveNotes = 32
     public static let capsOffscreenMessages = 50
     public static let capsFollowedReadTries = 3
     public static let capsDiagnosticsReportBytes = 4194304
@@ -101,9 +110,14 @@ public enum ClientPolicy {
     public static let diagnosticsCopied = "Diagnostics copied. Paste them into your message."
     public static let diagnosticsFailed = "Soyeht could not collect the diagnostics."
     public static let diagnosticsUnavailable = "This copy of Soyeht has no diagnostics program."
+    public static let keepAwakeModeOff = "Off"
+    public static let keepAwakeModeAlways = "Always"
+    public static let keepAwakeModeWhileWorking = "While an agent works"
+    public static let keepAwakeAgentWorking = "Awake: an agent is working."
+    public static let keepAwakeAgentIdle = "Idle: no agent is working."
     public static let keepAwakeTitle = "Keep awake"
     public static let keepAwakeHelp = "Keep the computer awake for agents. The screen can still turn off."
-    public static let keepAwakeLidNote = "Closing the lid may still put this computer to sleep."
+    public static let keepAwakeLidNote = "Closing the lid of the computer Soyeht runs on may still put it to sleep."
     public static let keepAwakeBatteryNote = "On battery, a closed lid drains the charge and can heat up a bag."
     public static let keepAwakePausedFloor = "Paused: battery at {percent}%."
     public static let keepAwakePausedBatteryOnly = "Paused: running on battery."
@@ -210,12 +224,18 @@ public enum ClientPolicy {
     public static let machineLocalAddress = "This address is on that machine, not on this computer."
     public static let machineLinkNotOpened = "This link was not opened. From another machine, only a web or mail address that can be checked opens here."
     public static let machineRemoveStillListed = "This computer stays in that machine's list of devices until it is revoked there."
+    public static let machineListUnreadable = "The list of saved machines could not be read, so none is shown. The file was not changed."
     public static let machineNotSaved = "This computer could not save the machine, so it was not added."
     public static let machineRemoveWaitsADay = "After you remove it, this computer cannot pair with that machine again for 24 hours."
     public static let deviceKindPhone = "phone"
     public static let deviceKindTablet = "tablet"
     public static let deviceKindComputer = "computer"
     public static let pairingFullControl = "This device will be able to do everything you can do at this computer."
+    public static let moveMenu = "Move to…"
+    public static let moveNoComputers = "Add another computer to move a session to it."
+    public static let moveChecking = "Checking…"
+    public static let moveReady = "Ready"
+    public static let moveCheckFailed = "{machine} did not answer."
     public static let moveTitle = "Move this session"
     public static let moveSheetMachine = "Computer"
     public static let moveSheetProject = "Project on {machine}"
@@ -224,6 +244,7 @@ public enum ClientPolicy {
     public static let moveContinue = "Continue the work"
     public static let moveWait = "Wait for me"
     public static let moveStopTurn = "Stop the turn and move"
+    public static let moveTrustNotice = "This copy will be trusted on {machine}, like the folder it comes from."
     public static let moveButton = "Move"
     public static let moveProgressStopping = "Stopping the agent"
     public static let moveProgressPacking = "Packing the work"
@@ -266,6 +287,8 @@ public enum ClientPolicy {
     public static let moveUnreachable = "{machine} is not answering. Soyeht keeps trying."
     public static let moveCloneIt = "Clone it there"
     public static let movePushIt = "Push the branch"
+    public static let movePushing = "Pushing the branch to its origin"
+    public static let movePushBusy = "The branch is still being pushed. Try again in a moment."
     public static let moveRefusalEngineTooOld = "{machine} runs a version of Soyeht that can't receive a session. Update it there."
     public static let moveRefusalRepositoryNotFound = "{machine} doesn't have this project open. Open it there first, then move."
     public static let moveRefusalNoOrigin = "This project has no origin remote, so Soyeht can't tell whether {machine} has the same one."
@@ -302,7 +325,8 @@ public enum ClientPolicy {
     public static let moveWarningModeNotCarried = "Permissions are back to {mode} on this computer. Change them here if you want more."
     public static let moveWarningWorktreeUntrusted = "This folder isn't trusted on {machine} yet, so its language features stay off until you trust it there."
     public static let moveWarningBranchInUse = "Arrived on the branch {branch} because {original} is in use here."
-    public static let moveWarningLfsPointers = "Some files are Git LFS pointers. Run git lfs pull here to fetch them."
+    public static let moveWarningLfsPointers = "Some files are Git LFS pointers. Check the server with git lfs env here, then run git lfs pull to fetch them."
+    public static let moveWarningLfsPointersFrom = "Some files are Git LFS pointers. The moved project's .lfsconfig names {name} as their server. Check with git lfs env here before running git lfs pull."
     public static let clientNameMac = "mac"
     public static let clientNameMacDev = "mac-dev"
     public static let clientNameIphone = "iphone"
@@ -443,6 +467,13 @@ public enum ClientPolicy {
     public static let remoteSshAliveMisses = 4
     public static let remoteBridgeGreeting = "soyeht-connect 1"
     public static let remoteBridgeCommand = "exec sh -c 'PATH=\"$PATH:$HOME/.local/bin\" exec soyeht connect --start'"
+    public static let racePromptChars = 40
+    public static let raceMinHarnesses = 2
+    public static let raceMaxHarnesses = 4
+    public static let raceLabelPrefix = "race: "
+    public static let raceTitleSeparator = " · "
+    public static let raceMustNotChange = "Nothing outside what the prompt asks for."
+    public static let raceCancelReason = "Another harness was kept."
     public static let permissionFullAccessKind = "full_access"
     public static let movePartsInFlight = 2
     public static let movePartRetries = 3
@@ -453,6 +484,8 @@ public enum ClientPolicy {
     public static let moveCommitWaitMs = 30000
     public static let moveCommitWaitSeconds: Double = 30.0
 
+    /// The harnesses whose question dialogs the engine reports (contract 28, section 7).
+    public static let renderedDialogHarnesses = ["registry.claude-acp", "registry.codex-acp"]
     /// Image types that claude-agent-acp and codex-acp forward as model input and that both
     /// providers accept; any other image is linked.
     public static let inlineImageTypes = ["image/png", "image/jpeg", "image/gif", "image/webp"]

@@ -10,25 +10,16 @@ use crate::{
 use serde_json::Value;
 use soyeht_protocol::{
     MoveContinuation, MoveInfo, MovePeer, MoveProgressEvent, MoveSide, MoveState, MoveUpdatedEvent,
-    MoveWarning,
-    client_policy::{MOVE_MEMORY_NATIVE, MOVE_MEMORY_PACKAGE},
+    client_policy::{CAPS_HELD_MOVE_NOTES, MOVE_MEMORY_NATIVE, MOVE_MEMORY_PACKAGE},
     limits,
 };
 use std::collections::HashMap;
 
-/// What the events of a move said besides its state. An event that says nothing of a field keeps
-/// what an earlier one said: the target's `arrived` carries the warnings, and its `started` the
-/// continuation.
+/// What the events of a move said besides its state: when the engine wrote the last one, as the
+/// engine spells a time (the record says "Moved to {machine}, 5m ago" by it).
 #[derive(Debug, Default)]
 struct Note {
-    /// When the engine wrote the last one, as the engine spells a time.
     at: Option<String>,
-    continuation: Option<MoveContinuation>,
-    warnings: Vec<MoveWarning>,
-    /// The pane a session arrived in and where it came from: the target's `started` event says it
-    /// and is the only place that does, because the engine clears `Pane.move` when the agent starts
-    /// (section 7.2). The transcript keeps its own line, "Moved here from {machine}".
-    arrival: Option<(String, MovePeer)>,
 }
 
 /// What the window keeps of a move that is not final.
@@ -53,10 +44,6 @@ impl From<MoveInfo> for Open {
     }
 }
 
-/// How many moves' notes a window keeps: the oldest is let go of past it, as the Mac's
-/// `MoveOpenMoves.heldNotes` does.
-const HELD_NOTES: usize = 32;
-
 impl Moves {
     fn note(&self, move_id: &str) -> Option<&Note> {
         self.notes
@@ -64,20 +51,16 @@ impl Moves {
             .find_map(|(id, note)| (id == move_id).then_some(note))
     }
 
-    /// The note of `move_id`, taken out to be written again as the newest.
-    fn take_note(&mut self, move_id: &str) -> Note {
-        self.notes
-            .iter()
-            .position(|(id, _)| id == move_id)
-            .map(|index| self.notes.remove(index).1)
-            .unwrap_or_default()
+    /// Lets go of the note of `move_id`, to be written again as the newest.
+    fn forget_note(&mut self, move_id: &str) {
+        self.notes.retain(|(id, _)| id != move_id);
     }
 }
 
 #[derive(Debug, Default)]
 pub struct Moves {
     open: Vec<Open>,
-    /// The newest note of each move this window saw change, oldest first, up to [`HELD_NOTES`].
+    /// The newest note of each move this window saw change, oldest first, up to `caps.heldMoveNotes`.
     notes: Vec<(String, Note)>,
     progress: HashMap<String, MoveProgressEvent>,
 }
@@ -108,9 +91,18 @@ pub struct Arrival {
 /// The record a pane became (section 5.3).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Record {
+    pub move_id: String,
     pub peer: MovePeer,
     /// "Moved to {machine}, {time}".
     pub text: String,
+}
+
+/// How long ago the engine wrote `at`, as the person reads it.
+fn ago(at: &str) -> Option<String> {
+    Some(words::ago(
+        timestamp::seconds_since_epoch(at)?,
+        timestamp::now(),
+    ))
 }
 
 fn is_final(state: &MoveState) -> bool {
@@ -141,23 +133,14 @@ impl State {
     pub(super) fn move_updated(&mut self, params: Value) -> serde_json::Result<()> {
         let event: MoveUpdatedEvent = serde_json::from_value(params)?;
         let held = &mut self.moves;
-        let before = held.take_note(&event.move_id);
-        let arrival = match (&event.side, &event.state, &event.pane_id, &event.peer) {
-            (MoveSide::Target, MoveState::Started, Some(pane), Some(peer)) => {
-                Some((pane.clone(), peer.clone()))
-            }
-            _ => before.arrival,
-        };
+        held.forget_note(&event.move_id);
         held.notes.push((
             event.move_id.clone(),
             Note {
                 at: Some(event.at.clone()),
-                continuation: event.continuation.clone().or(before.continuation),
-                warnings: event.warnings.clone().unwrap_or(before.warnings),
-                arrival,
             },
         ));
-        if held.notes.len() > HELD_NOTES {
+        if held.notes.len() > CAPS_HELD_MOVE_NOTES {
             held.notes.remove(0);
         }
         held.open.retain(|info| info.move_id != event.move_id);
@@ -186,14 +169,34 @@ impl State {
         self.pane(pane_id)?.r#move.as_ref()
     }
 
+    /// Whether the pane's move runs on this side: the source is fenced or copying. The header's
+    /// chip says it, and it is one of the two ways a pane is moving.
+    fn copying(&self, pane_id: &str) -> bool {
+        self.move_of(pane_id).is_some_and(|held| {
+            matches!(
+                held.state,
+                MoveState::Preparing | MoveState::Prepared | MoveState::Committing
+            )
+        })
+    }
+
+    /// Whether a move of this pane waits for its carrier: the source copying, or a move the
+    /// banner of section 10.5 would call unfinished (an arrival that has not started is one). The
+    /// row "Move to..." of the pane's menu reads this; the chip reads [`Self::copying`].
+    pub fn moving(&self, pane_id: &str) -> bool {
+        self.copying(pane_id)
+            || self
+                .moves
+                .open
+                .iter()
+                .any(|info| info.pane_id.as_deref() == Some(pane_id) && waits(info))
+    }
+
     /// The phase a pane header's chip says while the pane's move runs (section 10.2): the engine's
     /// own phase when it has sent one, else the pane's phrase.
     pub fn move_chip(&self, pane_id: &str) -> Option<String> {
         let held = self.move_of(pane_id)?;
-        if !matches!(
-            held.state,
-            MoveState::Preparing | MoveState::Prepared | MoveState::Committing
-        ) {
+        if !self.copying(pane_id) {
             return None;
         }
         match self.moves.progress.get(&held.move_id) {
@@ -213,51 +216,46 @@ impl State {
             .filter(|held| held.state == MoveState::Committed)?;
         let time = self.when(&held.move_id);
         Some(Record {
+            move_id: held.move_id.clone(),
             peer: held.peer.clone(),
             text: words::record(&held.peer.name, time.as_deref()),
         })
     }
 
-    /// What the arrival of a pane says, when the pane is one. `this_machine` is the name the
-    /// warnings of the target call this computer.
+    /// What the arrival of a pane says, when the pane is one: the engine keeps it on the pane
+    /// when the agent starts (`Pane.arrival`), so a window that was not there draws the same card.
+    /// `this_machine` is the name the warnings of the target call this computer.
     pub fn move_arrival(&self, pane_id: &str, this_machine: &str) -> Option<Arrival> {
-        let (move_id, note, peer) = self.moves.notes.iter().find_map(|(move_id, note)| {
-            let (pane, peer) = note.arrival.as_ref()?;
-            (pane == pane_id).then_some((move_id, note, peer))
-        })?;
-        let mut lines = Vec::new();
-        match note.continuation.as_ref() {
-            Some(MoveContinuation::Native) => lines.push(MOVE_MEMORY_NATIVE.to_owned()),
-            Some(_) => lines.push(words::fill(
+        let held = self.pane(pane_id)?.arrival.as_ref()?;
+        let mut lines = vec![match held.continuation {
+            MoveContinuation::Native => MOVE_MEMORY_NATIVE.to_owned(),
+            _ => words::fill(
                 MOVE_MEMORY_PACKAGE,
                 &[("count", &limits::HARNESS_CONTINUATION_MESSAGES.to_string())],
-            )),
-            None => {}
-        }
+            ),
+        }];
         let names = Names {
             machine: this_machine,
             harness: "",
         };
         lines.extend(
-            note.warnings
+            held.warnings
                 .iter()
+                .flatten()
                 .map(|warning| words::warning(warning, names))
                 .filter(|line| !line.is_empty()),
         );
+        let time = held.at.as_deref().and_then(ago);
         Some(Arrival {
-            peer: peer.clone(),
-            marker: words::arrived(&peer.name, self.when(move_id).as_deref()),
+            peer: held.peer.clone(),
+            marker: words::arrived(&held.peer.name, time.as_deref()),
             lines,
         })
     }
 
     /// How long ago the engine last wrote this move, when this window saw it.
     fn when(&self, move_id: &str) -> Option<String> {
-        let at = self.moves.note(move_id)?.at.as_deref()?;
-        Some(words::ago(
-            timestamp::seconds_since_epoch(at)?,
-            timestamp::now(),
-        ))
+        ago(self.moves.note(move_id)?.at.as_deref()?)
     }
 
     /// The moves that wait for the person: the banner of their pane and of their machine. `driving`

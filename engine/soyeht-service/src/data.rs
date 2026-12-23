@@ -36,6 +36,8 @@ pub struct Removal {
     data: PathBuf,
     /// The canonical data directories of other profiles inside it, which stay.
     keep: Vec<PathBuf>,
+    /// The canonical system folder for application data, which the plan never removes.
+    base: PathBuf,
 }
 
 fn refuse(reason: &str) -> Error {
@@ -87,7 +89,8 @@ pub fn plan_removal(layout: &Layout, base: &Path) -> Result<Option<Removal>> {
             Err(error) => return Err(error.into()),
         }
     }
-    Ok(Some(Removal { data, keep }))
+    let base = canonicalize(base).map_err(|_| Error::Environment("the data folder"))?;
+    Ok(Some(Removal { data, keep, base }))
 }
 
 impl Removal {
@@ -107,6 +110,7 @@ impl Removal {
             std::thread::sleep(POLL);
         }
         remove_except(&self.data, &self.keep)?;
+        remove_empty_parents(&self.data, &self.base)?;
         Ok(())
     }
 
@@ -127,6 +131,24 @@ fn remove_except(path: &Path, keep: &[PathBuf]) -> io::Result<()> {
         let entry = entry?.path();
         if !keep.contains(&entry) {
             remove_except(&entry, keep)?;
+        }
+    }
+    Ok(())
+}
+
+/// Removes the folders between a deleted one and `base` that are now empty: Dev's folder is inside
+/// prod's, which the app made and which would stay behind with nothing in it.
+fn remove_empty_parents(deleted: &Path, base: &Path) -> io::Result<()> {
+    for parent in deleted.ancestors().skip(1) {
+        if parent == base || !parent.starts_with(base) {
+            break;
+        }
+        match fs::remove_dir(parent) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::DirectoryNotEmpty => break,
+            // Already gone: its parent may still be empty.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
         }
     }
     Ok(())
@@ -245,19 +267,34 @@ mod tests {
         assert!(dev.join("logs/engine.log").is_file());
     }
 
+    /// Dev's layout with its data filled in, and prod's folder, which holds Dev's.
+    fn dev_layout(scratch: &Scratch) -> (Layout, PathBuf) {
+        let mut layout = data_layout(scratch);
+        let prod = layout.data.clone();
+        layout.profile = &DEV;
+        layout.data = data_directory(&DEV, Some(base(scratch))).unwrap();
+        fs::create_dir_all(&layout.data).unwrap();
+        fill(&layout.data);
+        (layout, prod)
+    }
+
     #[test]
     fn deleting_dev_leaves_prod_alone() {
         let scratch = Scratch::short("dev");
-        let mut layout = data_layout(&scratch);
-        let prod = layout.data.clone();
-        layout.profile = &DEV;
-        layout.data = data_directory(&DEV, Some(base(&scratch))).unwrap();
-        fs::create_dir_all(&layout.data).unwrap();
+        let (layout, prod) = dev_layout(&scratch);
         fill(&prod);
-        fill(&layout.data);
         assert!(remove(&layout, &base(&scratch)).unwrap());
         assert!(!layout.data.exists());
         assert!(prod.join("soyeht.db").is_file());
+    }
+
+    #[test]
+    fn a_dev_install_alone_leaves_no_empty_folder_and_the_base_stays() {
+        let scratch = Scratch::short("devalone");
+        let (layout, prod) = dev_layout(&scratch);
+        assert!(remove(&layout, &base(&scratch)).unwrap());
+        assert!(!prod.exists(), "the folder that only held Dev's is gone");
+        assert!(base(&scratch).is_dir());
     }
 
     #[test]

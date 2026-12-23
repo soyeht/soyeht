@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     commands::{
         CommandOutput,
-        fake::{Recorder, no, ok},
+        fake::{Recorder, no, ok, state},
     },
     layout::test_layout,
     testing::Scratch,
@@ -385,7 +385,7 @@ fn linux_status_needs_the_file_and_asks_systemd() {
         if call.contains(&"is-enabled") {
             ok("enabled")
         } else {
-            no()
+            state("inactive")
         }
     });
     let status = Manager::new(&layout, &enabled_only)
@@ -520,8 +520,8 @@ fn a_command_that_fails_stops_the_install_and_says_which_step() {
     let layout = test_layout(System::Linux, &scratch.0);
     let recorder = Recorder::answering(|_| CommandOutput {
         success: false,
-        stdout: String::new(),
         stderr: "Failed to connect to bus".into(),
+        ..CommandOutput::default()
     });
     let error = Manager::new(&layout, &recorder)
         .install(&programs(), &BOTH)
@@ -584,8 +584,8 @@ fn launchd_refusing(refusals: usize, said: &'static str) -> Recorder {
             refused.set(refused.get() + 1);
             CommandOutput {
                 success: false,
-                stdout: String::new(),
                 stderr: said.to_owned(),
+                ..CommandOutput::default()
             }
         }
         ["launchctl", "bootstrap", ..] => {
@@ -679,8 +679,8 @@ fn an_idle_agent_that_is_booted_out_is_loaded_again_through_the_same_retry() {
             refused.set(1);
             CommandOutput {
                 success: false,
-                stdout: String::new(),
                 stderr: BUSY.to_owned(),
+                ..CommandOutput::default()
             }
         }
         ["launchctl", "print", target] if target.matches('/').count() == 1 => ok(""),

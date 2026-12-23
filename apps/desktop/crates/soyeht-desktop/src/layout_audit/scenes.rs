@@ -4,7 +4,7 @@ use super::{Render, capture::Frame};
 use crate::{fixture, open_menu::Menu, theme::ThemeName, workbench::Workbench};
 use gpui::Context;
 use serde_json::{Value, json};
-use soyeht_client::{Event, login_start::Registration};
+use soyeht_client::{Event, keep_awake::Event as KeepAwakeEvent, login_start::Registration};
 use soyeht_protocol::EventName;
 use std::path::{Path, PathBuf};
 
@@ -18,7 +18,7 @@ pub(super) const SIZES: [(f32, f32); 4] = [
 
 /// What a scene changes in the window once it is open, before it draws. `scratch` is a folder of
 /// the run's own, for a scene that needs one; it is removed when the scene has been drawn.
-pub(super) type Prepare = fn(&mut Workbench, &Path, &mut Context<Workbench>);
+pub(super) type Prepare = std::rc::Rc<dyn Fn(&mut Workbench, &Path, &mut Context<Workbench>)>;
 
 /// A folder that is made for one render and removed with it.
 struct Scratch(PathBuf);
@@ -45,6 +45,8 @@ impl Drop for Scratch {
 pub(super) struct Scene {
     pub name: String,
     pub features: bool,
+    /// The recorded state is the one with moves in it: a chip, a record, an arrival and the banner.
+    pub moves: bool,
     pub workspace: &'static str,
     pub open: Option<&'static str>,
     /// The workspace's panes stacked in a column, as many as it holds up to this number.
@@ -64,6 +66,7 @@ impl Scene {
         Scene {
             name: name.into(),
             features,
+            moves: false,
             workspace,
             open: None,
             stacked: None,
@@ -72,6 +75,11 @@ impl Scene {
             bodies: 0,
             shows: &[],
         }
+    }
+
+    fn with_moves(mut self) -> Scene {
+        self.moves = true;
+        self
     }
 
     fn opened(mut self, open: &'static str) -> Scene {
@@ -99,14 +107,19 @@ impl Scene {
         self
     }
 
-    fn prepared(mut self, prepare: Prepare) -> Scene {
-        self.prepare = Some(prepare);
+    fn prepared(
+        mut self,
+        prepare: impl Fn(&mut Workbench, &Path, &mut Context<Workbench>) + 'static,
+    ) -> Scene {
+        self.prepare = Some(std::rc::Rc::new(prepare));
         self
     }
 }
 
-fn recorded(features: bool) -> Value {
-    let text = if features {
+fn recorded(features: bool, moves: bool) -> Value {
+    let text = if moves {
+        include_str!("../../examples/design_audit_move.json")
+    } else if features {
         include_str!("../../examples/design_audit_features.json")
     } else {
         include_str!("../../examples/design_audit.json")
@@ -144,10 +157,61 @@ fn software_note() -> String {
     crate::graphics::software_note(Some(&specs)).unwrap_or_default()
 }
 
-const LONG_HARNESS_NAME: &str = "A harness whose name is far longer than a menu or a header holds";
+/// The engine's word about the wake lock, as the window learns it on connecting (contract 27):
+/// held with the lid not covered and a battery in use (the popover says both notes), let go at
+/// the floor, and refused by the system.
+const POWER_STATES: [(&str, &str, i64); 3] = [
+    (
+        "held, with the notes",
+        r#"{"keepAwake": true, "state": "held", "lidCovered": false, "batteryPercent": 62}"#,
+        50,
+    ),
+    (
+        "paused at the floor",
+        r#"{"keepAwake": true, "state": "paused", "pausedReason": "battery_floor",
+            "lidCovered": false, "batteryPercent": 19}"#,
+        20,
+    ),
+    (
+        "refused by the system",
+        r#"{"keepAwake": true, "state": "failed", "lidCovered": false}"#,
+        100,
+    ),
+];
 
-/// The views of the audit.
-pub(super) fn all() -> Vec<Scene> {
+/// The keep-awake button, popover and Setup block in each state the engine can say.
+fn power_scenes() -> Vec<Scene> {
+    let mut scenes = Vec::new();
+    for (name, status, floor) in POWER_STATES {
+        let power = move |wb: &mut Workbench, _: &Path, _: &mut Context<Workbench>| {
+            let status = serde_json::from_str(status).unwrap_or_else(|error| {
+                panic!("the lock's state is not the wire's shape: {error}")
+            });
+            wb.state
+                .apply(Event::KeepAwake(KeepAwakeEvent::Loaded { status, floor }));
+        };
+        let views = [
+            ("the keep-awake popover", "ws-ci", Some("keep-awake")),
+            (
+                "the keep-awake panel of setup",
+                "ws-ci",
+                Some("settings:setup"),
+            ),
+            ("the keep-awake button", "ws-mix", None),
+        ];
+        for (view, workspace, open) in views {
+            let scene = Scene::new(format!("{view} {name}"), false, workspace).prepared(power);
+            scenes.push(match open {
+                Some(open) => scene.opened(open),
+                None => scene,
+            });
+        }
+    }
+    scenes
+}
+
+/// Each workspace of the recorded state as it opens.
+fn workspace_scenes() -> Vec<Scene> {
     let mut scenes = Vec::new();
     for features in [false, true] {
         for workspace in workspaces(features) {
@@ -158,6 +222,12 @@ pub(super) fn all() -> Vec<Scene> {
             ));
         }
     }
+    scenes
+}
+
+/// Panes that share a workspace's height or one slot, with their bodies checked.
+fn pane_scenes() -> Vec<Scene> {
+    let mut scenes = Vec::new();
     // The cinema workspace holds terminals and an agent (a fourth pane is scrolled out of the
     // window); the CI workspace two agents; the editor workspace two editors, which share one
     // slot, so it paints one shell.
@@ -182,6 +252,12 @@ pub(super) fn all() -> Vec<Scene> {
             .stacked(2)
             .with_bodies(2),
     );
+    scenes
+}
+
+/// Each menu, sheet and section that opens by name, over two workspaces.
+fn opened_scenes() -> Vec<Scene> {
+    let mut scenes = Vec::new();
     for open in [
         "new-pane",
         "overflow",
@@ -201,16 +277,52 @@ pub(super) fn all() -> Vec<Scene> {
         scenes.push(Scene::new(format!("open {open}"), true, "ws-tasks").opened(open));
         scenes.push(Scene::new(format!("open {open} on the agents"), false, "ws-ci").opened(open));
     }
-    scenes.push(
-        Scene::new("avatar of the workspace", false, "ws-ci").prepared(|wb, scratch, cx| {
-            // The lists of hearing and voice, as a device with nothing installed offers them: made
-            // at once from an empty folder of the run's own, so the frame is the same every time.
-            let models = crate::voice_models::VoiceModels::over(scratch, wb.avatar_wake());
-            models.look_now();
-            wb.voice_models = Some(models);
-            crate::avatar_settings_ui::open(wb, "ws-ci", cx)
-        }),
-    );
+    scenes
+}
+
+/// What a move of a session leaves in a workspace, and each page of its sheet.
+fn move_scenes() -> Vec<Scene> {
+    let mut scenes = Vec::new();
+    // The moves: the cards of a pane that moved or arrived, and the banner of a move that did not
+    // finish, over the two workspaces that hold them; and every page of the sheet.
+    for workspace in ["ws-ci", "ws-mix"] {
+        scenes.push(Scene::new(format!("moves in {workspace}"), false, workspace).with_moves());
+    }
+    for open in [
+        "move:checking",
+        "move:ready",
+        "move:moving",
+        "move:stopped",
+        "move:paused",
+        "move:done",
+    ] {
+        scenes.push(
+            Scene::new(format!("open {open}"), false, "ws-ci")
+                .with_moves()
+                .opened(open),
+        );
+    }
+    scenes
+}
+
+/// The avatar settings of a workspace.
+fn avatar_scene() -> Scene {
+    Scene::new("avatar of the workspace", false, "ws-ci").prepared(|wb, scratch, cx| {
+        // The lists of hearing and voice, as a device with nothing installed offers them: made
+        // at once from an empty folder of the run's own, so the frame is the same every time.
+        let models = crate::voice_models::VoiceModels::over(scratch, wb.avatar_wake());
+        models.look_now();
+        wb.voice_models = Some(models);
+        crate::avatar_settings_ui::open(wb, "ws-ci", cx)
+    })
+}
+
+const LONG_HARNESS_NAME: &str = "A harness whose name is far longer than a menu or a header holds";
+
+/// The harness choice of a new terminal: offered, gone while the list is open, and a name too
+/// long for the menu and the header.
+fn new_terminal_scenes() -> Vec<Scene> {
+    let mut scenes = Vec::new();
     scenes.push(
         Scene::new("the harnesses of a new terminal", false, "ws-ci").prepared(|wb, _, cx| {
             wb.toggle_menu(Menu::NewPane, cx);
@@ -268,6 +380,12 @@ pub(super) fn all() -> Vec<Scene> {
             })
             .showing(&["A harness whose"]),
     );
+    scenes
+}
+
+/// Questions, notices and sheets the window puts up by itself or on request.
+fn window_scenes() -> Vec<Scene> {
+    let mut scenes = Vec::new();
     scenes.push(Scene::new("trust this folder", false, "ws-ci").untrusted());
     scenes.push(
         Scene::new("pairing", false, "ws-ci").prepared(|wb, _, cx| crate::pairing_ui::open(wb, cx)),
@@ -306,9 +424,22 @@ pub(super) fn all() -> Vec<Scene> {
     scenes
 }
 
+/// The views of the audit. The audit reports them in this order.
+pub(super) fn all() -> Vec<Scene> {
+    let mut scenes = workspace_scenes();
+    scenes.extend(pane_scenes());
+    scenes.extend(opened_scenes());
+    scenes.extend(move_scenes());
+    scenes.push(avatar_scene());
+    scenes.extend(new_terminal_scenes());
+    scenes.extend(power_scenes());
+    scenes.extend(window_scenes());
+    scenes
+}
+
 /// Renders `scene` at `size` and returns the frame it settles on.
 pub(super) fn render(scene: &Scene, size: (f32, f32)) -> Result<Frame, String> {
-    let mut fixture = recorded(scene.features);
+    let mut fixture = recorded(scene.features, scene.moves);
     fixture["focus"] = json!({"workspaceId": scene.workspace});
     if scene.undecided_trust {
         fixture["trust"] = json!([{"workspaceId": scene.workspace, "trust": "undecided"}]);
@@ -319,7 +450,7 @@ pub(super) fn render(scene: &Scene, size: (f32, f32)) -> Result<Frame, String> {
     let replay = fixture::replay(&fixture, ThemeName::DEFAULT, Some(size), scene.open)?;
     let mut render = Render::open(replay.into_setup(), size)?;
     let scratch = Scratch::new();
-    if let Some(prepare) = scene.prepare {
+    if let Some(prepare) = &scene.prepare {
         // The recorded state reaches the window only once it runs: without this first round the
         // replay would undo what the scene changes.
         render.settled()?;
@@ -365,4 +496,11 @@ fn stack(fixture: &mut Value, workspace: &str, count: usize) {
             "tree": {"axis": "vertical", "children": panes}
         });
     }
+}
+
+/// The window on the recorded state with moves, at `size`, the way a scene opens it.
+pub(super) fn moves_window(size: (f32, f32)) -> Result<super::Render, String> {
+    let fixture = recorded(false, true);
+    let replay = fixture::replay(&fixture, ThemeName::DEFAULT, Some(size), None)?;
+    super::Render::open(replay.into_setup(), size)
 }

@@ -1,3 +1,4 @@
+use super::language_idle::shorten_the_idle_grace;
 use super::*;
 
 #[test]
@@ -53,6 +54,14 @@ fn language_server_is_scoped_publishes_diagnostics_and_survives_engine_restart()
     rig.kill_engine();
     rig.start();
     let mut restored = rig.client();
+    // A status request that comes before the engine has the supervisor again must not count
+    // against the server: it is still the same one, under the same generation.
+    restored.call(
+        "lsp.status",
+        json!({"workspaceId":workspace,"language":"rust"}),
+    );
+    // A query is answered through the supervisor, which the engine connects to after it starts.
+    wait_for_supervisor(&mut restored);
     let status = wait_lsp_ready(&mut restored, &workspace, 1);
     assert_eq!(status["generation"], 1);
     assert_eq!(language_registry_instance(&rig)["instance_id"], instance_id);
@@ -86,15 +95,14 @@ fn closed_editor_checkpoint_does_not_block_supervisor_reconnect_when_workspace_i
         "pane.close",
         json!({"paneId":pane_id,"idempotencyKey":"close-language-pane"}),
     );
+    // The server stays for its grace; a restarted engine has nothing warm and ends it at once.
+    assert_eq!(open_language_instances(&rig).len(), 1);
 
     drop(client);
     rig.kill_engine();
     rig.start();
     let mut parked = rig.client();
-    assert_eq!(
-        parked.call("engine.status", json!({}))["ptyd"]["connected"],
-        true
-    );
+    wait_for_supervisor(&mut parked);
     assert_no_open_language_server(&rig);
 
     drop(parked);
@@ -104,17 +112,75 @@ fn closed_editor_checkpoint_does_not_block_supervisor_reconnect_when_workspace_i
     rig.start();
 
     let mut restored = rig.client();
-    let status = restored.call("engine.status", json!({}));
-    assert_eq!(status["ptyd"]["connected"], true);
+    wait_for_supervisor(&mut restored);
     assert_no_open_language_server(&rig);
+}
+
+/// The engine connects to the supervisor after it starts to answer: what needs the link waits
+/// until the engine says it has it.
+fn wait_for_supervisor(client: &mut Client) {
+    wait_until("the engine is connected to the supervisor", || {
+        client.call("engine.status", json!({}))["ptyd"]["connected"] == true
+    });
 }
 
 /// The engine asks the supervisor to close a language server it no longer wants and goes on
 /// without the answer, so the close is waited for in the supervisor's registry, not read once.
-fn assert_no_open_language_server(rig: &Rig) {
+pub(super) fn assert_no_open_language_server(rig: &Rig) {
     wait_until("the language server's process is closed", || {
         open_language_instances(rig).is_empty()
     });
+}
+
+#[test]
+fn a_language_server_kept_for_an_unconfirmed_write_is_parked_once_the_write_settles() {
+    let mut rig = Rig::new();
+    let repository = rig.path.join("held-language-repository");
+    fs::create_dir_all(&repository).unwrap();
+    fs::write(repository.join("main.rs"), "fn main() {}\n").unwrap();
+    let mut client = rig.client();
+    let workspace = create_workspace(&mut client, "Held", &repository, "held-workspace");
+    trust_folder(&rig, &workspace);
+    let opened = client.call(
+        "file.open",
+        json!({"workspaceId":workspace,"path":"main.rs","idempotencyKey":"held-open"}),
+    );
+    let file_id = opened["file"]["fileId"].as_str().unwrap().to_owned();
+    let pane_id = opened["pane"]["paneId"].as_str().unwrap().to_owned();
+    wait_lsp_ready(&mut client, &workspace, 1);
+    wait_for_lsp_revision(&rig, "1");
+
+    shorten_the_idle_grace(&rig);
+    let hold = rig.path.join("test-hold-language-writes");
+    fs::write(&hold, "").unwrap();
+    edit_first_line(&mut client, &file_id, (0, 0), "// x\n", "held-write");
+    client.call(
+        "pane.close",
+        json!({"paneId":pane_id,"idempotencyKey":"held-close"}),
+    );
+
+    drop(client);
+    rig.kill_engine();
+    rig.start();
+    let mut restored = rig.client();
+    wait_for_supervisor(&mut restored);
+    // The write has no receipt yet: the server is adopted for it, with no editor open.
+    assert_eq!(open_language_instances(&rig).len(), 1);
+
+    fs::remove_file(&hold).unwrap();
+    assert_no_open_language_server(&rig);
+}
+
+/// Replaces the `columns` of the first line of revision 1, as the person at this machine.
+fn edit_first_line(client: &mut Client, file_id: &str, columns: (u32, u32), text: &str, key: &str) {
+    client.call(
+        "file.write",
+        json!({
+            "fileId":file_id,"baseRevision":"1","author":local_file_author(),
+            "edits":[{"range":{"start":{"line":0,"column":columns.0},"end":{"line":0,"column":columns.1}},"text":text}],
+            "idempotencyKey":key
+        }),
+    );
 }
 
 fn assert_language_queries(client: &mut Client, workspace: &str, file_id: &str) {
@@ -204,14 +270,7 @@ fn every_editor_revision_is_synchronized_with_the_live_language_server() {
     wait_lsp_ready(&mut client, &workspace, 1);
     wait_for_lsp_revision(&rig, "1");
 
-    client.call(
-        "file.write",
-        json!({
-            "fileId":file_id,"baseRevision":"1","author":local_file_author(),
-            "edits":[{"range":{"start":{"line":0,"column":12},"end":{"line":0,"column":17}},"text":"bravo"}],
-            "idempotencyKey":"sync-write"
-        }),
-    );
+    edit_first_line(&mut client, &file_id, (12, 17), "bravo", "sync-write");
     wait_for_lsp_revision(&rig, "2");
     wait_for_editor_file(&mut client, &file_id, |file| file["dirty"] == false);
     let version_id =
@@ -245,7 +304,7 @@ fn every_editor_revision_is_synchronized_with_the_live_language_server() {
     );
 }
 
-fn wait_for_lsp_revision(rig: &Rig, revision: &str) {
+pub(super) fn wait_for_lsp_revision(rig: &Rig, revision: &str) {
     let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
     loop {
         if rig
@@ -266,7 +325,7 @@ fn wait_for_lsp_revision(rig: &Rig, revision: &str) {
 
 /// The person trusts the folder of `workspace`. The test program stands for the signed app here
 /// (its local client is attested), as it does for pairing.
-fn trust_folder(rig: &Rig, workspace: &str) {
+pub(super) fn trust_folder(rig: &Rig, workspace: &str) {
     decide_folder(rig, workspace, "trusted");
 }
 
@@ -279,7 +338,7 @@ pub(super) fn decide_folder(rig: &Rig, workspace: &str, trust: &str) -> Value {
     )
 }
 
-fn wait_lsp_ready(client: &mut Client, workspace: &str, generation: u64) -> Value {
+pub(super) fn wait_lsp_ready(client: &mut Client, workspace: &str, generation: u64) -> Value {
     let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
     loop {
         let result = client.call(

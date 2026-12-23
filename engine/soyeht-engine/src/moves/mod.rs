@@ -77,6 +77,8 @@ pub(crate) struct Progress {
     last_ms: BTreeMap<String, i64>,
     /// When `stage::expire` last looked for a move that waited too long.
     expiry_ms: i64,
+    /// When `clone::sweep` last looked for a clone no move owns; none since the engine started.
+    sweep_ms: Option<i64>,
 }
 
 impl Progress {
@@ -102,6 +104,18 @@ impl Progress {
         true
     }
 
+    /// Whether the sweep of clones is due at `now_ms`: at the first look and then `every`
+    /// seconds after the last, and if so, that it was made.
+    fn sweep_due(&mut self, now_ms: i64, every: i64) -> bool {
+        let due = self
+            .sweep_ms
+            .is_none_or(|last| now_ms.saturating_sub(last) >= every.saturating_mul(1000));
+        if due {
+            self.sweep_ms = Some(now_ms);
+        }
+        due
+    }
+
     fn forget(&mut self, move_id: &str) {
         self.last_ms.remove(move_id);
     }
@@ -125,12 +139,18 @@ pub(crate) fn handles(method: &str) -> bool {
     )
 }
 
+/// Whether the engine is at a step of a move: every job and hold of one has a key that begins so.
+pub(crate) fn working(core: &Core) -> bool {
+    core.background.any_under("move-")
+}
+
 /// The work of the tick: the packing and the fences of the moves that begin here, and the end of
 /// the moves nobody carries on.
 pub(crate) fn advance(core: &mut Core) -> Result<()> {
     prepare::advance(core)?;
     native::settle::settle(core)?;
-    stage::expire(core)
+    stage::expire(core)?;
+    clone::sweep(core)
 }
 
 /// Routes a request of the `move` family, but `move.part.put`, which comes with the bytes of its

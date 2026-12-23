@@ -124,7 +124,8 @@ fn device_pair_start(
         // Before a window is made: a confirmation of what is no longer there opens none.
         pairing_gate::check_confirmation(core, start.confirm_tailnet_pin.as_deref())?;
     }
-    let code = auth::token().map_err(|error| errors::internal(error.to_string()))?;
+    let random = auth::random_bytes().map_err(|error| errors::internal(error.to_string()))?;
+    let code = pairing_link::window_code(&random);
     let now = core.now_unix();
     let expires = now + limits::PAIRING_WINDOW_SECONDS as i64;
     let expires_at = chrono::DateTime::from_timestamp(expires, 0)

@@ -26,7 +26,7 @@ struct AgentComposer<HarnessControl: View>: View {
   @State private var ownCaret = AgentComposerCaret()
   private var caret: AgentComposerCaret {
     #if os(macOS)
-      AgentPromptDrafts.shared.caret(for: paneId)
+      client.drafts.caret(for: paneId)
     #else
       ownCaret
     #endif
@@ -35,6 +35,9 @@ struct AgentComposer<HarnessControl: View>: View {
     DictationEngineStore.shared.session()
   })
   @State private var slash = SlashCompletionState()
+  #if os(macOS)
+    @State private var showingRace = false
+  #endif
   /// The control row is as tall as its text: at an accessibility text size it grows instead of
   /// clipping the chips.
   @ScaledMetric(relativeTo: .body) private var controlHeight = AgentComposerMetrics.controlHeight
@@ -77,6 +80,15 @@ struct AgentComposer<HarnessControl: View>: View {
     )
     .onAppear { dictation.onTranscript = insert }
     .onDisappear { dictation.cancel() }
+    #if os(macOS)
+      .sheet(isPresented: $showingRace) {
+        if let workspaceId = pane?.workspaceId {
+          HarnessRaceSheet(
+            client: client, workspaceId: workspaceId, prompt: prompt, style: style,
+            started: { prompt = "" })
+        }
+      }
+    #endif
   }
 
   private func controlRow(
@@ -135,6 +147,7 @@ struct AgentComposer<HarnessControl: View>: View {
         }
       }
       .accessibilityLabel(placeholder)
+      .keepsHostPathsOut(of: $prompt, for: client) { attachments.attach(urls: $0) }
       .lineLimit(1...6).textFieldStyle(.plain).font(style.bodyFont)
       .foregroundStyle(style.ink).focused(focus)
       .onSubmit(submit)
@@ -155,11 +168,16 @@ struct AgentComposer<HarnessControl: View>: View {
   /// sends from a hardware keyboard. The Mac keeps Return to send.
   @ViewBuilder private func sendButton(_ action: AgentComposerAction) -> some View {
     let button = AgentComposerActionButton(
-      action: action, style: style, send: submit, stop: { client.cancelAgent(paneId) })
+      action: action, style: style, send: submit, stop: { client.cancelAgent(paneId) }
+    )
     #if os(iOS)
       button.keyboardShortcut(.return, modifiers: .command)
     #else
-      button
+      // Racing a prompt is the Mac's for now; the phone's composer is unchanged (contract 30).
+      button.contextMenu {
+        Button("Race this prompt…") { showingRace = true }
+          .disabled(!connected || prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+      }
     #endif
   }
 

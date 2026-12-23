@@ -1,0 +1,90 @@
+import SoyehtProtocol
+import SwiftUI
+
+/// "Race this prompt": the person picks the installed harnesses that will each take the prompt in
+/// a worktree of their own, side by side (contract 30). Flat, in the palette's roles.
+struct HarnessRaceSheet: View {
+  @Bindable var client: EngineClient
+  let workspaceId: String
+  let prompt: String
+  let style: AgentConversationStyle
+  /// Told once the race has started, so the composer can clear what it sent.
+  let started: () -> Void
+  @Environment(\.dismiss) private var dismiss
+  @State private var chosen: Set<String> = []
+  @State private var starting = false
+
+  private var candidates: [HarnessInfo] { HarnessRace.candidates(client.harnesses) }
+  private var selected: [HarnessInfo] { candidates.filter { chosen.contains($0.id) } }
+  private var canStart: Bool {
+    !starting && HarnessRace.canStart(prompt: prompt, selected: selected.count)
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: PaneInteriorMetrics.stackSpacing) {
+      Text("Race this prompt").font(style.headingFont).foregroundStyle(style.ink)
+      Text(HarnessRace.label(for: prompt))
+        .font(style.monoSmallFont).foregroundStyle(style.secondary).lineLimit(1)
+      Text(
+        "Pick \(ClientPolicy.raceMinHarnesses) to \(ClientPolicy.raceMaxHarnesses) harnesses. Each works on it side by side in its own worktree, and you keep the one you like."
+      )
+      .font(style.captionFont).foregroundStyle(style.secondary)
+      .fixedSize(horizontal: false, vertical: true)
+      if candidates.count < ClientPolicy.raceMinHarnesses {
+        Text("Fewer than \(ClientPolicy.raceMinHarnesses) harnesses are installed and ready.")
+          .font(style.bodyFont).foregroundStyle(style.warning)
+      }
+      VStack(spacing: PaneInteriorMetrics.tightSpacing) {
+        ForEach(candidates, id: \.id) { harness in row(harness) }
+      }
+      HStack(spacing: PaneInteriorMetrics.rowSpacing) {
+        Spacer()
+        Button("Cancel") { dismiss() }
+          .buttonStyle(PanePillButtonStyle(.secondary, style: style))
+        Button("Start race") { start() }
+          .buttonStyle(PanePillButtonStyle(.primary, style: style))
+          .disabled(!canStart).keyboardShortcut(.defaultAction)
+          .accessibilityIdentifier("harness-race-start")
+      }
+    }
+    .padding(PaneInteriorMetrics.cardPadding)
+    .frame(minWidth: DesignTokens.Layout.raceSheetMinWidth)
+    .background(style.face)
+  }
+
+  private func row(_ harness: HarnessInfo) -> some View {
+    let isChosen = chosen.contains(harness.id)
+    let full = !isChosen && chosen.count >= ClientPolicy.raceMaxHarnesses
+    return Button {
+      if isChosen { chosen.remove(harness.id) } else { chosen.insert(harness.id) }
+    } label: {
+      HStack(spacing: PaneInteriorMetrics.rowSpacing) {
+        Image(systemName: isChosen ? "checkmark.circle.fill" : "circle")
+          .foregroundStyle(isChosen ? style.accent : style.secondary)
+        Text(harness.name).font(style.bodyFont).foregroundStyle(style.ink)
+        Spacer()
+      }
+      .padding(.horizontal, PaneInteriorMetrics.cardPadding)
+      .padding(.vertical, PaneInteriorMetrics.rowVerticalPadding)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(style.canvas, in: RoundedRectangle(cornerRadius: PaneInteriorMetrics.wellRadius))
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain).disabled(full)
+    .opacity(full ? PaneInteriorMetrics.disabledOpacity : 1)
+    .accessibilityAddTraits(isChosen ? .isSelected : [])
+    .accessibilityIdentifier("harness-race-\(harness.id)")
+  }
+
+  private func start() {
+    starting = true
+    let chosenHarnesses = selected
+    Task { @MainActor in
+      let result = await client.startRace(
+        workspaceId: workspaceId, prompt: prompt, harnesses: chosenHarnesses)
+      if let failures = result.failureText { client.problem = failures }
+      if !result.paneIds.isEmpty { started() }
+      dismiss()
+    }
+  }
+}

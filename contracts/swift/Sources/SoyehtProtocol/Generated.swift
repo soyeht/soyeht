@@ -460,8 +460,9 @@ public struct Pane: Codable, Sendable {
     public var `writingSection`: WritingSection?
     public var `terminalHarness`: TerminalHarness?
     public var `move`: PaneMove?
+    public var `arrival`: PaneArrival?
     public var `sizedBy`: PaneSizedBy?
-    public init(`paneId`: Id, `workspaceId`: Id, `name`: String, `cwd`: String, `mode`: PaneMode, `state`: PaneState, `source`: StateSource, `confidence`: Double, `phrase`: String, `generation`: UInt32, `cols`: UInt32, `rows`: UInt32, `record`: Bool, `experimentCapture`: PaneExperimentCapture? = nil, `pid`: UInt32? = nil, `exitCode`: Int64? = nil, `streamId`: Id? = nil, `agent`: AgentSession? = nil, `url`: String? = nil, `title`: String? = nil, `viewport`: WebViewport? = nil, `projectPath`: String? = nil, `incognito`: Bool? = nil, `webSession`: WebSessionState? = nil, `writingKind`: WritingKind? = nil, `writingSection`: WritingSection? = nil, `terminalHarness`: TerminalHarness? = nil, `move`: PaneMove? = nil, `sizedBy`: PaneSizedBy? = nil) {
+    public init(`paneId`: Id, `workspaceId`: Id, `name`: String, `cwd`: String, `mode`: PaneMode, `state`: PaneState, `source`: StateSource, `confidence`: Double, `phrase`: String, `generation`: UInt32, `cols`: UInt32, `rows`: UInt32, `record`: Bool, `experimentCapture`: PaneExperimentCapture? = nil, `pid`: UInt32? = nil, `exitCode`: Int64? = nil, `streamId`: Id? = nil, `agent`: AgentSession? = nil, `url`: String? = nil, `title`: String? = nil, `viewport`: WebViewport? = nil, `projectPath`: String? = nil, `incognito`: Bool? = nil, `webSession`: WebSessionState? = nil, `writingKind`: WritingKind? = nil, `writingSection`: WritingSection? = nil, `terminalHarness`: TerminalHarness? = nil, `move`: PaneMove? = nil, `arrival`: PaneArrival? = nil, `sizedBy`: PaneSizedBy? = nil) {
         self.`paneId` = `paneId`
         self.`workspaceId` = `workspaceId`
         self.`name` = `name`
@@ -490,6 +491,7 @@ public struct Pane: Codable, Sendable {
         self.`writingSection` = `writingSection`
         self.`terminalHarness` = `terminalHarness`
         self.`move` = `move`
+        self.`arrival` = `arrival`
         self.`sizedBy` = `sizedBy`
     }
 }
@@ -1249,13 +1251,15 @@ public struct PushUnregisterResult: Codable, Sendable {
 }
 
 public struct PairBeginParams: Codable, Sendable {
-    public var `code`: String
+    public var `code`: String?
+    public var `codeId`: ByteString?
     public var `deviceName`: String
     public var `devicePublicKey`: ByteString
     public var `idempotencyKey`: Id
     public var `deviceKind`: String?
-    public init(`code`: String, `deviceName`: String, `devicePublicKey`: ByteString, `idempotencyKey`: Id, `deviceKind`: String? = nil) {
+    public init(`code`: String? = nil, `codeId`: ByteString? = nil, `deviceName`: String, `devicePublicKey`: ByteString, `idempotencyKey`: Id, `deviceKind`: String? = nil) {
         self.`code` = `code`
+        self.`codeId` = `codeId`
         self.`deviceName` = `deviceName`
         self.`devicePublicKey` = `devicePublicKey`
         self.`idempotencyKey` = `idempotencyKey`
@@ -1567,14 +1571,16 @@ public enum PowerState: RawRepresentable, Codable, Hashable, Sendable, CaseItera
 public enum PowerPauseReason: RawRepresentable, Codable, Hashable, Sendable, CaseIterable {
     case `battery_floor`
     case `battery_only`
+    case `no_agent_working`
     /// A value a later engine sends: shown as it comes, never an error.
     case unknown(String)
-    public static let allCases: [PowerPauseReason] = [.`battery_floor`, .`battery_only`]
+    public static let allCases: [PowerPauseReason] = [.`battery_floor`, .`battery_only`, .`no_agent_working`]
     /// Never fails: a value this build does not know is `unknown`.
     public init?(rawValue: String) {
         switch rawValue {
         case "battery_floor": self = .`battery_floor`
         case "battery_only": self = .`battery_only`
+        case "no_agent_working": self = .`no_agent_working`
         default: self = .unknown(rawValue)
         }
     }
@@ -1582,6 +1588,7 @@ public enum PowerPauseReason: RawRepresentable, Codable, Hashable, Sendable, Cas
         switch self {
         case .`battery_floor`: "battery_floor"
         case .`battery_only`: "battery_only"
+        case .`no_agent_working`: "no_agent_working"
         case .unknown(let value): value
         }
     }
@@ -1599,12 +1606,14 @@ public struct PowerStatus: Codable, Sendable {
     public var `keepAwake`: Bool
     public var `state`: PowerState
     public var `pausedReason`: PowerPauseReason?
+    public var `releaseAt`: String?
     public var `lidCovered`: Bool
     public var `batteryPercent`: UInt32?
-    public init(`keepAwake`: Bool, `state`: PowerState, `pausedReason`: PowerPauseReason? = nil, `lidCovered`: Bool, `batteryPercent`: UInt32? = nil) {
+    public init(`keepAwake`: Bool, `state`: PowerState, `pausedReason`: PowerPauseReason? = nil, `releaseAt`: String? = nil, `lidCovered`: Bool, `batteryPercent`: UInt32? = nil) {
         self.`keepAwake` = `keepAwake`
         self.`state` = `state`
         self.`pausedReason` = `pausedReason`
+        self.`releaseAt` = `releaseAt`
         self.`lidCovered` = `lidCovered`
         self.`batteryPercent` = `batteryPercent`
     }
@@ -4835,11 +4844,12 @@ public struct TaskRecord: Codable, Sendable {
     public var `createdBy`: String
     public var `version`: UInt32
     public var `phrase`: String
+    public var `raceId`: Id?
     public var `reviewBadge`: TaskReviewBadge?
     public var `summary`: String?
     public var `contractChanges`: [ContractChange]?
     public var `outOfScopeEdits`: [OutOfScopeEdit]?
-    public init(`workspaceId`: Id, `taskId`: Id, `title`: String, `description`: String, `howToVerify`: String? = nil, `mustNotChange`: String, `state`: TaskState, `priority`: TaskPriority, `plannedOwner`: Id? = nil, `ownerPaneId`: Id? = nil, `executor`: TaskExecutor? = nil, `dependencies`: [String], `worktree`: TaskWorktree? = nil, `currentAttempt`: UInt32, `blocking`: Blocking? = nil, `pr`: TaskPullRequest? = nil, `prContract`: Bool, `createdAt`: String, `createdBy`: String, `version`: UInt32, `phrase`: String, `reviewBadge`: TaskReviewBadge? = nil, `summary`: String? = nil, `contractChanges`: [ContractChange]? = nil, `outOfScopeEdits`: [OutOfScopeEdit]? = nil) {
+    public init(`workspaceId`: Id, `taskId`: Id, `title`: String, `description`: String, `howToVerify`: String? = nil, `mustNotChange`: String, `state`: TaskState, `priority`: TaskPriority, `plannedOwner`: Id? = nil, `ownerPaneId`: Id? = nil, `executor`: TaskExecutor? = nil, `dependencies`: [String], `worktree`: TaskWorktree? = nil, `currentAttempt`: UInt32, `blocking`: Blocking? = nil, `pr`: TaskPullRequest? = nil, `prContract`: Bool, `createdAt`: String, `createdBy`: String, `version`: UInt32, `phrase`: String, `raceId`: Id? = nil, `reviewBadge`: TaskReviewBadge? = nil, `summary`: String? = nil, `contractChanges`: [ContractChange]? = nil, `outOfScopeEdits`: [OutOfScopeEdit]? = nil) {
         self.`workspaceId` = `workspaceId`
         self.`taskId` = `taskId`
         self.`title` = `title`
@@ -4861,6 +4871,7 @@ public struct TaskRecord: Codable, Sendable {
         self.`createdBy` = `createdBy`
         self.`version` = `version`
         self.`phrase` = `phrase`
+        self.`raceId` = `raceId`
         self.`reviewBadge` = `reviewBadge`
         self.`summary` = `summary`
         self.`contractChanges` = `contractChanges`
@@ -4880,8 +4891,9 @@ public struct TaskCreateParams: Codable, Sendable {
     public var `permissionMode`: Id?
     public var `dependencies`: [String]?
     public var `dispatch`: Bool?
+    public var `raceId`: Id?
     public var `idempotencyKey`: Id
-    public init(`workspaceId`: Id, `title`: String, `description`: String? = nil, `howToVerify`: String? = nil, `mustNotChange`: String, `executor`: TaskExecutor? = nil, `priority`: TaskPriority? = nil, `createWorktree`: Bool? = nil, `permissionMode`: Id? = nil, `dependencies`: [String]? = nil, `dispatch`: Bool? = nil, `idempotencyKey`: Id) {
+    public init(`workspaceId`: Id, `title`: String, `description`: String? = nil, `howToVerify`: String? = nil, `mustNotChange`: String, `executor`: TaskExecutor? = nil, `priority`: TaskPriority? = nil, `createWorktree`: Bool? = nil, `permissionMode`: Id? = nil, `dependencies`: [String]? = nil, `dispatch`: Bool? = nil, `raceId`: Id? = nil, `idempotencyKey`: Id) {
         self.`workspaceId` = `workspaceId`
         self.`title` = `title`
         self.`description` = `description`
@@ -4893,6 +4905,7 @@ public struct TaskCreateParams: Codable, Sendable {
         self.`permissionMode` = `permissionMode`
         self.`dependencies` = `dependencies`
         self.`dispatch` = `dispatch`
+        self.`raceId` = `raceId`
         self.`idempotencyKey` = `idempotencyKey`
     }
 }
@@ -9594,11 +9607,28 @@ public struct PaneMove: Codable, Sendable {
     public var `state`: MoveState
     public var `peer`: MovePeer
     public var `at`: String?
-    public init(`moveId`: Id, `state`: MoveState, `peer`: MovePeer, `at`: String? = nil) {
+    public var `warnings`: [MoveWarning]?
+    public init(`moveId`: Id, `state`: MoveState, `peer`: MovePeer, `at`: String? = nil, `warnings`: [MoveWarning]? = nil) {
         self.`moveId` = `moveId`
         self.`state` = `state`
         self.`peer` = `peer`
         self.`at` = `at`
+        self.`warnings` = `warnings`
+    }
+}
+
+public struct PaneArrival: Codable, Sendable {
+    public var `moveId`: Id
+    public var `peer`: MovePeer
+    public var `at`: String?
+    public var `continuation`: MoveContinuation
+    public var `warnings`: [MoveWarning]?
+    public init(`moveId`: Id, `peer`: MovePeer, `at`: String? = nil, `continuation`: MoveContinuation, `warnings`: [MoveWarning]? = nil) {
+        self.`moveId` = `moveId`
+        self.`peer` = `peer`
+        self.`at` = `at`
+        self.`continuation` = `continuation`
+        self.`warnings` = `warnings`
     }
 }
 

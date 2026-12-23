@@ -22,6 +22,7 @@ use crate::{
 mod avatar_packages;
 mod peers;
 mod session_layout;
+mod wake_lock;
 pub use peers::{
     FIXTURE_COMPUTER_NODE, FIXTURE_NODE_KEY, FIXTURE_PHONE_ADDRESS, FIXTURE_PHONE_NODE,
     FIXTURE_TAILNET, FixturePeers, fixture_identity, fixture_node_name,
@@ -74,8 +75,8 @@ const MOVE_PUSH_DELAY: &str = "test-move-push-delay-ms";
 const SESSION_LAYOUT: &str = "test-session-layout";
 /// The folder the harnesses' records are looked for in: the path this file holds.
 const RECORD_HOME: &str = "test-record-home";
-/// A question of Claude Code about a command gets answers while this file exists.
-const ANSWER_CLAUDE_DIALOG: &str = "test-answer-claude-dialog";
+/// An administrator manages the servers of Claude Code while this file exists.
+const CLAUDE_MANAGED_SERVERS: &str = "test-claude-managed-servers";
 /// Recording what an arrival's step made fails when this file holds the step's name (`branch` or
 /// `worktree`).
 const FAIL_MOVE_RECORD: &str = "test-fail-move-record";
@@ -87,6 +88,10 @@ const MOVE_IDLE: &str = "test-move-idle-sec";
 const MOVE_STAGE: &str = "test-move-stage-sec";
 /// Holds the editor's autosaves.
 const PAUSE_EDITOR_AUTOSAVE: &str = "test-pause-editor-autosave";
+/// Milliseconds a language server that nothing needs stays running.
+const LANGUAGE_IDLE_GRACE: &str = "test-language-idle-grace-ms";
+/// Holds the writes to language servers while it exists: they stay unconfirmed.
+const HOLD_LANGUAGE_WRITES: &str = "test-hold-language-writes";
 /// While this marker exists every local client counts as the signed Mac app.
 const ATTEST_LOCAL_UI: &str = "test-attest-local-ui";
 /// Holds the way a pairing is approved (`signed-app`, `persons-code`, `refused` or `system`) in place
@@ -118,6 +123,10 @@ const MEASURE_COST_VARIABLE: &str = "SOYEHT_TEST_MEASURE_COST";
 /// Milliseconds the tick may sleep with no deadline and no event, in place of its second.
 const TICK_CEILING_VARIABLE: &str = "SOYEHT_TEST_TICK_CEILING_MS";
 
+/// Milliseconds of grace after an agent's work; set, the engine holds a stand-in wake lock in
+/// place of the system's (see [`wake_lock`]).
+const KEEP_AWAKE_VARIABLE: &str = "SOYEHT_TEST_KEEP_AWAKE_GRACE_MS";
+
 /// Takes the scan of the local servers out of the engine: it cannot list, so it is never run.
 const NO_PORT_SCAN_VARIABLE: &str = "SOYEHT_TEST_NO_PORT_SCAN";
 
@@ -148,6 +157,7 @@ pub struct FileHooks {
     poll_skills: bool,
     ink_pause: Option<std::time::Duration>,
     tick_ceiling: Option<std::time::Duration>,
+    keep_awake_grace: Option<std::time::Duration>,
     no_port_scan: bool,
     no_user_skills: bool,
     builds_avatars: bool,
@@ -175,6 +185,12 @@ impl FileHooks {
         {
             ink_pause = Some(std::time::Duration::from_millis(pause));
         }
+        let mut keep_awake_grace = None;
+        if let Ok(value) = std::env::var(KEEP_AWAKE_VARIABLE)
+            && let Ok(milliseconds) = value.parse()
+        {
+            keep_awake_grace = Some(std::time::Duration::from_millis(milliseconds));
+        }
         let mut tick_ceiling = None;
         if let Ok(value) = std::env::var(TICK_CEILING_VARIABLE)
             && let Ok(milliseconds) = value.parse()
@@ -185,6 +201,7 @@ impl FileHooks {
             directory: directory.into(),
             slow_disk,
             tick_ceiling,
+            keep_awake_grace,
             no_port_scan: std::env::var_os(NO_PORT_SCAN_VARIABLE).is_some(),
             no_user_skills: std::env::var_os(NO_USER_SKILLS_VARIABLE).is_some(),
             builds_avatars: std::env::var_os(AVATAR_BUILDER_VARIABLE).is_some(),
@@ -290,6 +307,16 @@ impl Hooks for FileHooks {
         self.marker(PAUSE_EDITOR_AUTOSAVE).is_file()
     }
 
+    fn language_idle_grace_ms(&self) -> i64 {
+        self.number(LANGUAGE_IDLE_GRACE)
+            .and_then(|value| i64::try_from(value).ok())
+            .unwrap_or(soyeht_protocol::limits::LSP_IDLE_GRACE_MS as i64)
+    }
+
+    fn hold_language_write(&self) -> bool {
+        self.marker(HOLD_LANGUAGE_WRITES).is_file()
+    }
+
     fn move_commit_delay(&self) -> std::time::Duration {
         self.number(MOVE_COMMIT_DELAY)
             .map_or(std::time::Duration::ZERO, std::time::Duration::from_millis)
@@ -313,17 +340,16 @@ impl Hooks for FileHooks {
         session_layout::of(&self.marker(SESSION_LAYOUT), harness)
     }
 
-    fn answering_tools(&self, id: &str) -> Option<&'static [&'static str]> {
-        let asked = id == "registry.claude-acp" && self.marker(ANSWER_CLAUDE_DIALOG).is_file();
-        asked.then_some(&["Bash"])
-    }
-
     fn record_home(&self) -> Option<PathBuf> {
         // A marker with no path, or one that does not read, is no marker: the hook then does nothing.
         let Ok(text) = std::fs::read_to_string(self.marker(RECORD_HOME)) else {
             return None;
         };
         Some(PathBuf::from(text.trim())).filter(|home| home.is_absolute())
+    }
+
+    fn claude_managed_servers(&self) -> Option<PathBuf> {
+        Some(self.marker(CLAUDE_MANAGED_SERVERS))
     }
 
     fn fail_move_arrival(&self) -> bool {
@@ -376,6 +402,16 @@ impl Hooks for FileHooks {
 
     fn tick_ceiling(&self) -> Option<std::time::Duration> {
         self.tick_ceiling
+    }
+
+    fn keep_awake_port(&self) -> Option<Box<dyn crate::keep_awake::AwakePort>> {
+        self.keep_awake_grace
+            .is_some()
+            .then(|| Box::new(wake_lock::StandIn) as Box<dyn crate::keep_awake::AwakePort>)
+    }
+
+    fn keep_awake_grace(&self) -> Option<std::time::Duration> {
+        self.keep_awake_grace
     }
 
     fn follows_user_skills(&self) -> bool {

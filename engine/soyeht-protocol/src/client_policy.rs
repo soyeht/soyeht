@@ -17,10 +17,12 @@ pub const SERVICE_COMMAND_MS: u64 = 60000;
 pub const BRIDGE_START_MS: u64 = 20000;
 pub const BRIDGE_GREETING_MS: u64 = 45000;
 pub const MACHINE_PROBE_MS: u64 = 3000;
+pub const WAKE_DIAL_FLOOR_MS: u64 = 5000;
 pub const RENDERED_VIEW_KEEP_ALIVE_MS: u64 = 10000;
 pub const WEB_READ_SETTLE_POLL_MS: u64 = 80;
 pub const WEB_READ_DEADLINE_SHARE: f64 = 0.8;
 pub const TERMINAL_INPUT_CHUNK_BYTES: usize = 16384;
+pub const TERMINAL_SIZE_SETTLE_MS: u64 = 100;
 pub const TERMINAL_INPUT_QUEUE_BYTES: usize = 1048576;
 pub const TERMINAL_INPUT_RETRY_DELAY_MS: u64 = 50;
 pub const TERMINAL_INPUT_RETRY_CEILING_MS: u64 = 400;
@@ -31,6 +33,10 @@ pub const TERMINAL_OUTPUT_FLOOD_MS: u64 = 50;
 pub const TERMINAL_OUTPUT_FLOOD_BYTES: usize = 8192;
 pub const TERMINAL_INTERACTIVE_WINDOW_MS: u64 = 150;
 pub const TERMINAL_OUTPUT_FLUSH_BYTES: usize = 1048576;
+pub const RENDERED_INPUT_PASTE_START: &str = "\u{001b}[200~";
+pub const RENDERED_INPUT_PASTE_END: &str = "\u{001b}[201~";
+pub const RENDERED_INPUT_SUBMIT: &str = "\r";
+pub const RENDERED_INPUT_INTERRUPT: &str = "\u{001b}";
 pub const CAPS_WAITING_MESSAGES: usize = 1000;
 pub const CAPS_FILE_LINKS: usize = 128;
 pub const CAPS_WEB_LINKS: usize = 128;
@@ -38,6 +44,7 @@ pub const CAPS_MODEL_PAGES: usize = 32;
 pub const CAPS_TICKER_HISTORY: usize = 3;
 pub const CAPS_INBOX_SUMMARY_CHARS: usize = 120;
 pub const CAPS_HELD_MESSAGES: usize = 300;
+pub const CAPS_HELD_MOVE_NOTES: usize = 32;
 pub const CAPS_OFFSCREEN_MESSAGES: usize = 50;
 pub const CAPS_FOLLOWED_READ_TRIES: usize = 3;
 pub const CAPS_DIAGNOSTICS_REPORT_BYTES: usize = 4194304;
@@ -83,10 +90,16 @@ pub const DIAGNOSTICS_WORKING: &str = "Collecting diagnostics";
 pub const DIAGNOSTICS_COPIED: &str = "Diagnostics copied. Paste them into your message.";
 pub const DIAGNOSTICS_FAILED: &str = "Soyeht could not collect the diagnostics.";
 pub const DIAGNOSTICS_UNAVAILABLE: &str = "This copy of Soyeht has no diagnostics program.";
+pub const KEEP_AWAKE_MODE_OFF: &str = "Off";
+pub const KEEP_AWAKE_MODE_ALWAYS: &str = "Always";
+pub const KEEP_AWAKE_MODE_WHILE_WORKING: &str = "While an agent works";
+pub const KEEP_AWAKE_AGENT_WORKING: &str = "Awake: an agent is working.";
+pub const KEEP_AWAKE_AGENT_IDLE: &str = "Idle: no agent is working.";
 pub const KEEP_AWAKE_TITLE: &str = "Keep awake";
 pub const KEEP_AWAKE_HELP: &str =
     "Keep the computer awake for agents. The screen can still turn off.";
-pub const KEEP_AWAKE_LID_NOTE: &str = "Closing the lid may still put this computer to sleep.";
+pub const KEEP_AWAKE_LID_NOTE: &str =
+    "Closing the lid of the computer Soyeht runs on may still put it to sleep.";
 pub const KEEP_AWAKE_BATTERY_NOTE: &str =
     "On battery, a closed lid drains the charge and can heat up a bag.";
 pub const KEEP_AWAKE_PAUSED_FLOOR: &str = "Paused: battery at {percent}%.";
@@ -218,6 +231,8 @@ pub const MACHINE_LOCAL_ADDRESS: &str = "This address is on that machine, not on
 pub const MACHINE_LINK_NOT_OPENED: &str = "This link was not opened. From another machine, only a web or mail address that can be checked opens here.";
 pub const MACHINE_REMOVE_STILL_LISTED: &str =
     "This computer stays in that machine's list of devices until it is revoked there.";
+pub const MACHINE_LIST_UNREADABLE: &str =
+    "The list of saved machines could not be read, so none is shown. The file was not changed.";
 pub const MACHINE_NOT_SAVED: &str =
     "This computer could not save the machine, so it was not added.";
 pub const MACHINE_REMOVE_WAITS_A_DAY: &str =
@@ -227,6 +242,11 @@ pub const DEVICE_KIND_TABLET: &str = "tablet";
 pub const DEVICE_KIND_COMPUTER: &str = "computer";
 pub const PAIRING_FULL_CONTROL: &str =
     "This device will be able to do everything you can do at this computer.";
+pub const MOVE_MENU: &str = "Move to…";
+pub const MOVE_NO_COMPUTERS: &str = "Add another computer to move a session to it.";
+pub const MOVE_CHECKING: &str = "Checking…";
+pub const MOVE_READY: &str = "Ready";
+pub const MOVE_CHECK_FAILED: &str = "{machine} did not answer.";
 pub const MOVE_TITLE: &str = "Move this session";
 pub const MOVE_SHEET_MACHINE: &str = "Computer";
 pub const MOVE_SHEET_PROJECT: &str = "Project on {machine}";
@@ -235,6 +255,8 @@ pub const MOVE_CONTINUE_AFTER: &str = "After the move";
 pub const MOVE_CONTINUE: &str = "Continue the work";
 pub const MOVE_WAIT: &str = "Wait for me";
 pub const MOVE_STOP_TURN: &str = "Stop the turn and move";
+pub const MOVE_TRUST_NOTICE: &str =
+    "This copy will be trusted on {machine}, like the folder it comes from.";
 pub const MOVE_BUTTON: &str = "Move";
 pub const MOVE_PROGRESS_STOPPING: &str = "Stopping the agent";
 pub const MOVE_PROGRESS_PACKING: &str = "Packing the work";
@@ -283,6 +305,8 @@ pub const MOVE_WAITING_TARGET: &str = "Waiting for {machine} to finish.";
 pub const MOVE_UNREACHABLE: &str = "{machine} is not answering. Soyeht keeps trying.";
 pub const MOVE_CLONE_IT: &str = "Clone it there";
 pub const MOVE_PUSH_IT: &str = "Push the branch";
+pub const MOVE_PUSHING: &str = "Pushing the branch to its origin";
+pub const MOVE_PUSH_BUSY: &str = "The branch is still being pushed. Try again in a moment.";
 pub const MOVE_REFUSAL_ENGINE_TOO_OLD: &str =
     "{machine} runs a version of Soyeht that can't receive a session. Update it there.";
 pub const MOVE_REFUSAL_REPOSITORY_NOT_FOUND: &str =
@@ -344,8 +368,8 @@ pub const MOVE_WARNING_MODE_NOT_CARRIED: &str =
 pub const MOVE_WARNING_WORKTREE_UNTRUSTED: &str = "This folder isn't trusted on {machine} yet, so its language features stay off until you trust it there.";
 pub const MOVE_WARNING_BRANCH_IN_USE: &str =
     "Arrived on the branch {branch} because {original} is in use here.";
-pub const MOVE_WARNING_LFS_POINTERS: &str =
-    "Some files are Git LFS pointers. Run git lfs pull here to fetch them.";
+pub const MOVE_WARNING_LFS_POINTERS: &str = "Some files are Git LFS pointers. Check the server with git lfs env here, then run git lfs pull to fetch them.";
+pub const MOVE_WARNING_LFS_POINTERS_FROM: &str = "Some files are Git LFS pointers. The moved project's .lfsconfig names {name} as their server. Check with git lfs env here before running git lfs pull.";
 pub const CLIENT_NAME_MAC: &str = "mac";
 pub const CLIENT_NAME_MAC_DEV: &str = "mac-dev";
 pub const CLIENT_NAME_IPHONE: &str = "iphone";
@@ -468,12 +492,21 @@ pub const REMOTE_SSH_ALIVE_MISSES: u64 = 4;
 pub const REMOTE_BRIDGE_GREETING: &str = "soyeht-connect 1";
 pub const REMOTE_BRIDGE_COMMAND: &str =
     "exec sh -c 'PATH=\"$PATH:$HOME/.local/bin\" exec soyeht connect --start'";
+pub const RACE_PROMPT_CHARS: u64 = 40;
+pub const RACE_MIN_HARNESSES: u64 = 2;
+pub const RACE_MAX_HARNESSES: u64 = 4;
+pub const RACE_LABEL_PREFIX: &str = "race: ";
+pub const RACE_TITLE_SEPARATOR: &str = " · ";
+pub const RACE_MUST_NOT_CHANGE: &str = "Nothing outside what the prompt asks for.";
+pub const RACE_CANCEL_REASON: &str = "Another harness was kept.";
 pub const PERMISSION_FULL_ACCESS_KIND: &str = "full_access";
 pub const MOVE_PARTS_IN_FLIGHT: u64 = 2;
 pub const MOVE_PART_RETRIES: u64 = 3;
 pub const MOVE_PROGRESS_MS: u64 = 250;
 pub const MOVE_FORCE_RELEASE_AFTER_MS: u64 = 120000;
 pub const MOVE_COMMIT_WAIT_MS: u64 = 30000;
+/// The harnesses whose question dialogs the engine reports (contract 28, section 7).
+pub const RENDERED_DIALOG_HARNESSES: &[&str] = &["registry.claude-acp", "registry.codex-acp"];
 /// Image types that claude-agent-acp and codex-acp forward as model input and that both
 /// providers accept; any other image is linked.
 pub const INLINE_IMAGE_TYPES: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/webp"];

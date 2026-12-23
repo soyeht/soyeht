@@ -117,6 +117,22 @@ impl Rules {
     }
 }
 
+/// Whether a shape drawn after `order` hides all of `part`.
+fn covered(part: &Rect, order: u32, covers: &[Cover]) -> bool {
+    covers
+        .iter()
+        .any(|cover| cover.order > order && cover.rect.contains(part))
+}
+
+/// Whether nothing of a mark is seen: its clip leaves none of it, or a shape drawn later hides
+/// what the clip leaves.
+#[cfg(test)]
+pub(super) fn hidden(mark: &Mark, covers: &[Cover]) -> bool {
+    mark.rect
+        .intersect(&mark.mask)
+        .is_none_or(|seen| covered(&seen, mark.order, covers))
+}
+
 /// Indexes of the marks that sit on each other: the part they share is at least the minimum and
 /// the share of the smaller mark in both directions, it is not hidden by a shape drawn later over
 /// it, and both marks are visible there (inside their clips).
@@ -158,11 +174,7 @@ pub(super) fn overlaps(
             else {
                 continue;
             };
-            let lower = first.order.min(second.order);
-            if covers
-                .iter()
-                .any(|cover| cover.order > lower && cover.rect.contains(&seen))
-            {
+            if covered(&seen, first.order.min(second.order), covers) {
                 continue;
             }
             found.push((a, b));

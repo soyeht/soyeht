@@ -6,6 +6,7 @@
 //! it cannot be written (under a lock, or for a test to read) is a [`Line`].
 
 pub mod rotating;
+pub mod streak;
 
 use crate::fs::set_private_dir;
 use rotating::{KEEP_ROTATED, MAX_BYTES, RotatingFile};

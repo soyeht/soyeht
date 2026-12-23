@@ -135,14 +135,12 @@ mod system {
     const FALLBACK_LIMIT: libc::c_int = 1 << 16;
 
     pub(super) fn detach_and_spawn(command: &mut Command) -> io::Result<Child> {
+        crate::process::lead_new_session(command);
         // SAFETY: the closure runs in the forked child before the exec and calls only
-        // `setsid`, `syscall`, `sysconf` and `fcntl`, which are async-signal-safe, and touches no
-        // memory of this process.
+        // `syscall`, `sysconf` and `fcntl`, which are async-signal-safe, and touches no memory
+        // of this process.
         unsafe {
             command.pre_exec(|| {
-                if libc::setsid() == -1 {
-                    return Err(io::Error::last_os_error());
-                }
                 close_on_exec_above_stderr();
                 Ok(())
             });
@@ -246,7 +244,6 @@ mod tests {
     #[test]
     fn output_and_error_go_to_the_log_and_the_child_is_not_ended_by_dropping_the_handle() {
         let _serial = crate::testing::serialize_processes();
-        let _forks = crate::spawning();
         let directory = scratch("log");
         let log = directory.join("child.log");
         let (program, arguments) = shell("echo out && echo err 1>&2");
@@ -264,7 +261,6 @@ mod tests {
     #[test]
     fn an_attached_child_writes_to_the_log_and_reports_its_exit_code() {
         let _serial = crate::testing::serialize_processes();
-        let _forks = crate::spawning();
         let directory = scratch("attached");
         let log = directory.join("child.log");
         let (program, arguments) = shell("echo attached && exit 3");
@@ -278,7 +274,6 @@ mod tests {
     #[test]
     fn a_service_gets_the_data_directory_and_its_output_goes_to_the_logs_folder() {
         let _serial = crate::testing::serialize_processes();
-        let _forks = crate::spawning();
         use std::os::unix::fs::PermissionsExt as _;
         let directory = scratch("service");
         let program = directory.join("program");
@@ -306,7 +301,6 @@ mod tests {
     #[test]
     fn a_program_that_is_missing_is_an_error_of_the_start() {
         let _serial = crate::testing::serialize_processes();
-        let _forks = crate::spawning();
         let directory = scratch("missing");
         let error = spawn_detached(
             &directory.join("no-such-program"),
@@ -333,7 +327,6 @@ mod tests {
     #[test]
     fn a_descriptor_of_this_process_does_not_reach_the_child() {
         let _serial = crate::testing::serialize_processes();
-        let _forks = crate::spawning();
         let directory = scratch("descriptors");
         let descriptor = inheritable_descriptor();
         let script = format!("test -e /dev/fd/{descriptor} && echo open || echo closed");
@@ -399,7 +392,6 @@ mod tests {
     #[test]
     fn a_detached_child_ends_on_ctrl_c() {
         let _serial = crate::testing::serialize_processes();
-        let _forks = crate::spawning();
         let directory = scratch("ctrl-c");
         let program = std::env::current_exe().unwrap();
         let mut child =
@@ -414,7 +406,6 @@ mod tests {
     #[test]
     fn a_process_group_of_its_own_ignores_ctrl_c_until_it_is_restored() {
         let _serial = crate::testing::serialize_processes();
-        let _forks = crate::spawning();
         use std::os::windows::process::CommandExt as _;
         use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
         let program = std::env::current_exe().unwrap();
@@ -435,7 +426,6 @@ mod tests {
     #[test]
     fn the_child_leads_a_session_of_its_own() {
         let _serial = crate::testing::serialize_processes();
-        let _forks = crate::spawning();
         let directory = scratch("session");
         let (program, arguments) = shell("sleep 30");
         let mut child = spawn_detached(program, &arguments, &directory.join("log")).unwrap();

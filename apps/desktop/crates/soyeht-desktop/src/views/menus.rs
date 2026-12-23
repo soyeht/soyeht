@@ -224,6 +224,22 @@ pub(super) fn row_frame(
         .when(!enabled, |row| row.opacity(pane_interior::DISABLED_OPACITY))
 }
 
+/// [`row_frame`] for a row of several lines: as tall as they make it, and at least a row, with
+/// its parts at the top. A row that cannot be picked is not dimmed: its lines say why, and they
+/// are to be read.
+pub(super) fn tall_row_frame(
+    palette: &Palette,
+    key: &str,
+    (checked, enabled): (bool, bool),
+) -> Stateful<Div> {
+    row_frame(palette, key, (menu::ROW_HEIGHT, checked, enabled))
+        .h_auto()
+        .min_h(px(menu::ROW_HEIGHT))
+        .items_start()
+        .py(px(space::X6))
+        .when(!enabled, |row| row.opacity(1.0).cursor_default())
+}
+
 /// The slot at the trailing edge of a row of a list that has a check: the check in the accent
 /// on the chosen row, empty on the others, so that the values line up.
 pub(super) fn check_slot(palette: &Palette, checked: bool) -> Div {

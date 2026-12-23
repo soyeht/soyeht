@@ -22,6 +22,66 @@ extension EngineClient {
     _ = renderedViews.detach(owner, paneId: paneId)
   }
 
+  /// Why the conversation of `paneId` does not type `message` into it now; `nil` when it does.
+  public func renderedInputBlock(_ paneId: String, message: String = "") -> RenderedInputBlock? {
+    if let block = RenderedInputPolicy.block(
+      connected: connected, pane: pane(paneId), view: renderedViews.view(of: paneId),
+      current: renderedViews.isCurrent(paneId))
+    {
+      return block
+    }
+    return RenderedInput.isTooLong(message) ? .tooLong : nil
+  }
+
+  /// Types a message into the pane as a harness reads it (contract 28, section 5): a bracketed
+  /// paste and Enter, on the terminal's own input path. False, with nothing typed, for an empty
+  /// message and for whatever `renderedInputBlock` names.
+  @discardableResult
+  public func sendRenderedMessage(_ text: String, to paneId: String) -> Bool {
+    guard renderedInputBlock(paneId, message: text) == nil,
+      let bytes = RenderedInput.message(text)
+    else { return false }
+    return type(bytes, into: paneId)
+  }
+
+  /// The harness's own interrupt, under the same rule as a message.
+  @discardableResult
+  public func interruptRenderedTurn(_ paneId: String) -> Bool {
+    guard renderedInputBlock(paneId) == nil else { return false }
+    return type(Data(ClientPolicy.renderedInputInterrupt.utf8), into: paneId)
+  }
+
+  /// Answers the harness's question with the option the person chose (contract 28, section 7). The
+  /// engine types the option's keys only while that question is the one it holds, so a question is
+  /// answered once: a second tap, or an answer to a question that is over, types nothing.
+  @discardableResult
+  public func answerRenderedQuestion(_ paneId: String, itemId: String, optionId: String) -> Bool {
+    guard connected, renderedViews.beginAnswer(paneId, itemId: itemId, optionId: optionId) else {
+      return false
+    }
+    Task { @MainActor in
+      var outcome = RenderedAnswer.answered
+      do {
+        _ = try await mutation(
+          .paneViewAnswer,
+          PaneViewAnswerParams(
+            paneId: paneId, itemId: itemId, optionId: optionId,
+            idempotencyKey: UUID().uuidString))
+      } catch ClientFailure.remote(let kind, _, _)
+        where kind == ErrorKind.stale_reference.rawValue
+        || kind == ErrorKind.invalid_params.rawValue
+      {
+        outcome = .over
+      } catch {
+        outcome = .failed
+        ClientDiagnostics.reportOnce("rendered_answer_failed", key: paneId, error: error)
+      }
+      renderedViews.finishAnswer(paneId, itemId: itemId, outcome)
+      readRenderedView(paneId)
+    }
+    return true
+  }
+
   func applyRenderedViewEvent(_ params: JsonValue) throws {
     let event = try params.decoded(PaneViewChangedEvent.self)
     if renderedViews.noteChange(event) { readRenderedView(event.paneId) }

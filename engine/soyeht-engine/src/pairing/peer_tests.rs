@@ -294,6 +294,45 @@ async fn a_begin_replayed_from_another_node_is_refused_and_binds_nothing() {
 }
 
 #[tokio::test]
+async fn a_window_named_by_its_id_pairs_with_the_persons_code() {
+    let (mut rig, app, window) = rig_with_window();
+    let begin = |id: &str| {
+        json!({"codeId":id,"deviceName":"Test phone",
+            "devicePublicKey":STANDARD.encode(key(23).verifying_key().to_bytes()),
+            "idempotencyKey":"begin-23"})
+    };
+    let phone = tailnet_peer(&mut rig, &phone_address().to_string());
+    // The id of no window this engine holds: refused before the system is asked.
+    let unknown = rig.call(
+        &phone,
+        "pair.begin",
+        begin(&auth::pair_code_id("no-window")),
+    );
+    assert_eq!(text(&unknown), "Pairing code expired or invalid");
+    assert_eq!(rig.peers.asked(), 0);
+    let named = begin(&auth::pair_code_id(&window));
+    let begun = rig.call(&phone, "pair.begin", named.clone()).unwrap();
+    let proof = prove_params(&window, 23, "Test phone", &begun);
+    let proved = rig.call(&phone, "pair.prove", proof).unwrap();
+    let device = Device {
+        connection: phone,
+        request: begun["requestId"].as_str().unwrap().to_owned(),
+        proved,
+        prove_params: Value::Null,
+    };
+    let code = code_of(&device);
+    decide(&mut rig, &app, &device.request, Some(&code)).unwrap();
+    assert_eq!(
+        pair_result(&mut rig, &device.connection).await["approved"],
+        true
+    );
+    // The window is consumed and stays held, so the same call passes the check for a window and
+    // is refused by what refuses it with the code: the node is a device now.
+    let again = tailnet_peer(&mut rig, &phone_address().to_string());
+    refused_with(&rig.call(&again, "pair.begin", named), Refusal::DeviceNode);
+}
+
+#[tokio::test]
 async fn a_call_for_no_window_or_request_of_this_engine_never_asks_the_system() {
     let (mut rig, _app, window) = rig_with_window();
     let phone = tailnet_peer(&mut rig, &phone_address().to_string());

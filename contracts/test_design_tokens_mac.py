@@ -26,10 +26,16 @@ ADDED_AFTER_GENERATION = {
     ("paneShell", "flowRimWidth"),
     ("paneShell", "flowRimFadeSeconds"),
     ("paneLayout", "headerTickerMinimumWidth"),
+    # The least width of the list of machines a window can show (contract 22), on the Mac, and the
+    # widest the strip that names the machine on show grows.
+    ("layout", "machineListMinWidth"),
+    ("layout", "machineStripMaxWidth"),
     # The widest the permission mode chip of an agent pane header grows before its name truncates.
     ("paneLayout", "headerModeChipWidth"),
     # The height of the avatar's stage above the conversation, which the Mac and the phone draw.
     ("layout", "avatarStageHeight"),
+    # The narrowest the sheet "Race this prompt" is drawn, on the Mac (contract 30).
+    ("layout", "raceSheetMinWidth"),
     # The side of the avatar's square at the left of, or above, its conversation, on the Mac and in
     # the Windows and Linux app.
     ("layout", "avatarDockSide"),

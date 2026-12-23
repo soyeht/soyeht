@@ -134,6 +134,8 @@ public enum ProtocolLimits {
     public static let inkCandidateBytes = 2048
     /// The longest the engine takes to answer one `ink.recognize` request, the wait behind other recognitions included; one that outlives it is answered with `internal_error`.
     public static let inkDeadlineSec = 10
+    /// The longest the engine waits for the system to take or let go of the wake lock before it answers `settings.set` of `power.keepAwake` with an error; a client waits this long, and the margin of `x-clientPolicy`, for the answer.
+    public static let powerLockWaitSec = 30
     /// The most avatars the library holds. `avatar.create` beyond it is `invalid_params`.
     public static let avatarCount = 200
     /// The longest avatar name (in characters); the `maxLength` of `Avatar.name`.
@@ -226,8 +228,14 @@ public enum ProtocolLimits {
     public static let renderedViewPollMs = 500
     /// How often it looks once a record has given nothing new for a few looks, in milliseconds; the first new line takes it back to `renderedViewPollMs`.
     public static let renderedViewIdlePollMs = 2000
+    /// How often a conversation a harness keeps in a server is listed for a client that reads a pane which has written nothing since the last listing, in milliseconds. A listing is a process: output of the pane is what brings the next one back to the poll cadence.
+    public static let renderedViewServedIdleMs = 10000
     /// How long after its last `pane.view.read` the engine keeps looking for new lines in a pane's record.
     public static let renderedViewWatchSec = 30
+    /// With `power.keepAwakeOnlyWhileAgentsWork`, how long after the last sign of an agent at work the engine keeps the computer awake, so that it does not sleep between two turns (contract 27, section 7).
+    public static let powerAgentGraceSec = 120
+    /// With `power.keepAwakeOnlyWhileAgentsWork`, how long after the question was asked a pane that waits for the person keeps the computer awake, so that it can be answered from another device (contract 27, section 7).
+    public static let powerAgentWaitingHoldSec = 1800
     /// The most answers one `permission_request` of the rendered view offers; the ones after it are dropped.
     public static let renderedViewChoices = 8
     /// The most bytes (UTF-8) of the text one answer types into the pane (its `optionId`). An answer with more is dropped whole, never cut, because cut keys would type something else.
@@ -240,6 +248,8 @@ public enum ProtocolLimits {
     public static let paneMaxCells = 1000
     /// The most characters of a device's name that `sizedBy` of a pane carries.
     public static let paneSizedByNameChars = 64
+    /// How long the engine keeps a language server that nothing needs (no editor of its language open, no work unfinished) before it stops it, in milliseconds. Three minutes: enough to look at another file and come back without the server indexing the project again, short enough that an abandoned one gives its memory back.
+    public static let lspIdleGraceMs = 180000
 }
 
 public enum ProtocolVersion {

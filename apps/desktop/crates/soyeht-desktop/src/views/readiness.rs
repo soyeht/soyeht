@@ -24,12 +24,17 @@ const SUMMARY: &str =
 
 impl Workbench {
     pub(super) fn setup_page(&mut self, palette: &'static Palette, cx: &mut Context<Self>) -> Div {
+        let local = self.machines.in_view_is_local();
         let mut content = self.readiness_list(palette, cx);
         // Starting at login, the app's updates, the diagnostics and the graphics note are of this
-        // computer, whatever machine is in view.
-        if self.machines.in_view_is_local() {
+        // computer, whatever machine is in view; keeping the computer awake is what the engine in
+        // view says of its own computer.
+        if local {
+            content = content.child(self.login_start_section(palette, cx));
+        }
+        content = content.child(super::keep_awake::setup_section(palette, self, cx));
+        if local {
             content = content
-                .child(self.login_start_section(palette, cx))
                 .child(self.updates_section(palette, cx))
                 .child(self.diagnostics_section(palette, cx))
                 .children(

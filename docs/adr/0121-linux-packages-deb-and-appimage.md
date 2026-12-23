@@ -69,7 +69,8 @@ instead of reporting a success that started nothing.
 
 - `.deb`: `soyeht uninstall` (as the person, before `apt remove`) stops and unregisters the units;
   `apt remove`/`purge` removes the programs and never touches `~/.local/share/soyeht-next`. The
-  `prerm` prints that instruction on `remove`.
+  `prerm` says on `remove` what ends by itself, how to drop
+  the units of a person whose programs were not running, and where the data stays.
 - AppImage: `AppImage soyeht uninstall [--delete-data]` runs the same command and, only when it
   succeeded, deletes the copied programs. The AppImage file itself is deleted by the person.
 
@@ -116,19 +117,30 @@ not covered.
 
 ## Consequences
 
-- A skipped unit is not retried. An engine that exits while the programs are briefly missing (for
-  example during the swap of `AppRun`, or a developer relinking the folder) stays stopped until the
-  next `service start` or login, where `Restart=always` alone would have started it again a second
-  later. That is the price of not restarting for ever a service whose program was removed with its
-  package, which fills the log and burns a processor with nothing the person can see; the swap itself
-  leaves the old programs in place until the new ones are complete, so the gap is short, and
-  `soyeht service start` now says plainly when the programs are not there.
+- A program that is missing at the moment of an automatic restart is not retried. An engine that
+  exits while the programs are briefly missing (for example during the swap of `AppRun`, or a
+  developer relinking the folder) stays stopped until the next login, `service start` or a
+  window's autostart. That is
+  the price of not restarting for ever a service whose program was removed with its package, which
+  fills the log and burns a processor with nothing the person can see; the swap itself leaves the
+  old programs in place until the new ones are complete, so the gap is short, and `soyeht service
+  start` says plainly when the programs are not there.
+- `ConditionPathExists=` alone did not do this. On a real user manager systemd did not apply the
+  condition to the automatic restarts of a unit that was running, so a removed package left both
+  units restarting every second (`203/EXEC`). The units therefore carry
+  `RestartPreventExitStatus=69 203` and `SuccessExitStatus=69`, and a program that ends because
+  its file is gone reloads the manager and exits with 69 (contract 13, section 5).
 - Upgrading a package or an AppImage replaces the programs on disk but not a running engine or
   supervisor; `soyeht service stop` and `start` (or the next login) pick up the new build.
-- A `.deb` removed without `soyeht uninstall` leaves the engine running until it stops or the
-  person logs out (the Mac programs end themselves when their file is gone, ADR 0130; Linux and
-  Windows do not yet, because their upgrades remove the file for a while), and leaves inert unit files that `soyeht uninstall` (reinstalling the package
-  first, or `systemctl --user disable`) can remove.
+- A `.deb` removed without `soyeht uninstall` ends the engine and the supervisor of each person
+  who has them running, within about a minute, and they remove their own units as they go
+  (ADR 0130, amendment). The terminals and agents running then end with them. Units of a person whose programs were not running at the time stay,
+  inert (`ConditionPathExists`); `systemctl --user disable` drops their start at login. The data
+  stays.
+- Deleting the AppImage file removes nothing: the programs run from the folder it copied them to
+  (`soyeht-next-appimage`), which is still there, so they neither end nor lose their units.
+  "Uninstall Soyeht…" in the window, or `soyeht uninstall` through the AppImage, removes that
+  folder.
 - The `.deb` copyright file names the project licence only; the licences of the statically linked
   Rust dependencies are not listed yet.
 - Not done: signing of packages or a repository, an update check (ADR 0122), RPM, Flatpak, a menu
@@ -177,6 +189,13 @@ the same bytes for the same commit).
   wants an administrator for lingering, the installer prints the contract's one command
   (`machineLingerCommand`) and goes on, since the engine runs without it until the last logout.
   It never uses `sudo`. A second run replaces the programs through a rename, as `AppRun` does.
+- **A way out (amendment 2026-12-21).** The installer keeps `uninstall.sh`
+  (`scripts/server_uninstall.sh`) beside the programs: the owner asked that an uninstall leave
+  nothing, and the guide's two commands left the lingering the installer had turned on. The script
+  runs `soyeht uninstall` (with `--delete-data` when asked), removes the programs, the link and the
+  folders the installer made (once empty), and turns lingering off only when the installer's marker
+  says it was the installer that turned it on. The marker is the install folder's while lingering
+  and the login services are the account's, which the guide says.
 - **A release package that is never an update.** The archive is a required package of a release
   (`release_checks.REQUIRED`), checksummed and uploaded like the others, with its own size ceiling in
   `scripts/package_sizes.json`; the update manifest skips it (`package_files`), since a window updates

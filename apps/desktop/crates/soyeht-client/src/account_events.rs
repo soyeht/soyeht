@@ -11,7 +11,7 @@ use crate::{
 use serde_json::Value;
 use soyeht_protocol::{
     EventName, PaneConfigFailedEvent, PaneHarnessSwitchFailedEvent, PaneHarnessSwitchStartedEvent,
-    SettingsChangedEvent, SkillsListResult,
+    PowerStatus, SettingsChangedEvent, SkillsListResult,
 };
 
 impl State {
@@ -99,6 +99,12 @@ impl State {
             EventName::SettingsChanged => {
                 let event = serde_json::from_value::<SettingsChangedEvent>(params)?;
                 self.preferences.apply(&event.key, &event.value);
+                self.keep_awake.setting_changed(&event.key, &event.value);
+                Vec::new()
+            }
+            EventName::PowerChanged => {
+                self.keep_awake
+                    .changed(serde_json::from_value::<PowerStatus>(params)?);
                 Vec::new()
             }
             _ => Vec::new(),

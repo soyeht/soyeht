@@ -246,7 +246,7 @@ pub(super) fn well_row(palette: &Palette) -> Div {
 }
 
 /// A line of small warning text with its mark.
-fn warning_row(palette: &Palette) -> Div {
+pub(super) fn warning_row(palette: &Palette) -> Div {
     row()
         .gap(px(space::X6))
         .text_size(px(type_scale::SMALL))
@@ -423,7 +423,7 @@ fn confirm_button(
 }
 
 /// A full-width pill of `role` that runs `press` unless it is dimmed.
-fn action_pill(
+pub(super) fn action_pill(
     key: SharedString,
     role: Role,
     enabled: bool,

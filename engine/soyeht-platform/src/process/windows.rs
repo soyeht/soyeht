@@ -50,17 +50,21 @@ mod programs;
 /// Ends the process `pid` at once, which [`super::terminate`] has checked is neither 0, 1 nor this
 /// process. A process that does not exist is `NotFound`.
 pub(super) fn terminate(pid: u32) -> io::Result<()> {
-    // SAFETY: the call returns an owned handle or null; `owned` takes it over.
-    let handle = unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid) };
-    let process = match owned(handle) {
-        Ok(process) => process,
-        Err(error) if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER.cast_signed()) => {
-            return Err(io::Error::from(io::ErrorKind::NotFound));
-        }
-        Err(error) => return Err(error),
-    };
+    let process = open_process(pid, PROCESS_TERMINATE)?;
     // SAFETY: the handle stays open for the call.
     check(unsafe { TerminateProcess(process.as_raw_handle() as HANDLE, 1) })
+}
+
+/// Opens the process `pid` for `access`. A process that does not exist is `NotFound`.
+fn open_process(pid: u32, access: u32) -> io::Result<OwnedHandle> {
+    // SAFETY: the call returns an owned handle or null; `owned` takes it over.
+    owned(unsafe { OpenProcess(access, 0, pid) }).map_err(|error| {
+        if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER.cast_signed()) {
+            io::ErrorKind::NotFound.into()
+        } else {
+            error
+        }
+    })
 }
 
 /// How often an ending job is asked whether it is empty.

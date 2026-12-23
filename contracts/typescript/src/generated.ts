@@ -113,6 +113,7 @@ export interface Pane {
   "writingSection"?: WritingSection;
   "terminalHarness"?: TerminalHarness;
   "move"?: PaneMove;
+  "arrival"?: PaneArrival;
   "sizedBy"?: PaneSizedBy;
 }
 
@@ -505,7 +506,8 @@ export interface PushUnregisterResult {
 }
 
 export interface PairBeginParams {
-  "code": string;
+  "code"?: string;
+  "codeId"?: ByteString;
   "deviceName": string;
   "devicePublicKey": ByteString;
   "idempotencyKey": Id;
@@ -600,12 +602,13 @@ export interface PowerStatusParams {
 
 export type PowerState = "off" | "held" | "paused" | "unsupported" | "failed" | (string & {});
 
-export type PowerPauseReason = "battery_floor" | "battery_only" | (string & {});
+export type PowerPauseReason = "battery_floor" | "battery_only" | "no_agent_working" | (string & {});
 
 export interface PowerStatus {
   "keepAwake": boolean;
   "state": PowerState;
   "pausedReason"?: PowerPauseReason;
+  "releaseAt"?: string;
   "lidCovered": boolean;
   "batteryPercent"?: number;
 }
@@ -2068,6 +2071,7 @@ export interface Task {
   "createdBy": string;
   "version": number;
   "phrase": string;
+  "raceId"?: Id;
   "reviewBadge"?: TaskReviewBadge;
   "summary"?: string;
   "contractChanges"?: Array<ContractChange>;
@@ -2086,6 +2090,7 @@ export interface TaskCreateParams {
   "permissionMode"?: Id;
   "dependencies"?: Array<string>;
   "dispatch"?: boolean;
+  "raceId"?: Id;
   "idempotencyKey": Id;
 }
 
@@ -4209,6 +4214,15 @@ export interface PaneMove {
   "state": MoveState;
   "peer": MovePeer;
   "at"?: string;
+  "warnings"?: Array<MoveWarning>;
+}
+
+export interface PaneArrival {
+  "moveId": Id;
+  "peer": MovePeer;
+  "at"?: string;
+  "continuation": MoveContinuation;
+  "warnings"?: Array<MoveWarning>;
 }
 
 export interface MoveCheckParams {

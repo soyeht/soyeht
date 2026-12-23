@@ -135,6 +135,8 @@ pub const INK_DURATION_MS: usize = 3600000;
 pub const INK_CANDIDATE_BYTES: usize = 2048;
 /// The longest the engine takes to answer one `ink.recognize` request, the wait behind other recognitions included; one that outlives it is answered with `internal_error`.
 pub const INK_DEADLINE_SEC: usize = 10;
+/// The longest the engine waits for the system to take or let go of the wake lock before it answers `settings.set` of `power.keepAwake` with an error; a client waits this long, and the margin of `x-clientPolicy`, for the answer.
+pub const POWER_LOCK_WAIT_SEC: usize = 30;
 /// The most avatars the library holds. `avatar.create` beyond it is `invalid_params`.
 pub const AVATAR_COUNT: usize = 200;
 /// The longest avatar name (in characters); the `maxLength` of `Avatar.name`.
@@ -227,8 +229,14 @@ pub const RENDERED_VIEW_READ_BYTES: usize = 4194304;
 pub const RENDERED_VIEW_POLL_MS: usize = 500;
 /// How often it looks once a record has given nothing new for a few looks, in milliseconds; the first new line takes it back to `renderedViewPollMs`.
 pub const RENDERED_VIEW_IDLE_POLL_MS: usize = 2000;
+/// How often a conversation a harness keeps in a server is listed for a client that reads a pane which has written nothing since the last listing, in milliseconds. A listing is a process: output of the pane is what brings the next one back to the poll cadence.
+pub const RENDERED_VIEW_SERVED_IDLE_MS: usize = 10000;
 /// How long after its last `pane.view.read` the engine keeps looking for new lines in a pane's record.
 pub const RENDERED_VIEW_WATCH_SEC: usize = 30;
+/// With `power.keepAwakeOnlyWhileAgentsWork`, how long after the last sign of an agent at work the engine keeps the computer awake, so that it does not sleep between two turns (contract 27, section 7).
+pub const POWER_AGENT_GRACE_SEC: usize = 120;
+/// With `power.keepAwakeOnlyWhileAgentsWork`, how long after the question was asked a pane that waits for the person keeps the computer awake, so that it can be answered from another device (contract 27, section 7).
+pub const POWER_AGENT_WAITING_HOLD_SEC: usize = 1800;
 /// The most answers one `permission_request` of the rendered view offers; the ones after it are dropped.
 pub const RENDERED_VIEW_CHOICES: usize = 8;
 /// The most bytes (UTF-8) of the text one answer types into the pane (its `optionId`). An answer with more is dropped whole, never cut, because cut keys would type something else.
@@ -241,6 +249,8 @@ pub const RENDERED_VIEW_SUMMARY_CHARS: usize = 200;
 pub const PANE_MAX_CELLS: usize = 1000;
 /// The most characters of a device's name that `sizedBy` of a pane carries.
 pub const PANE_SIZED_BY_NAME_CHARS: usize = 64;
+/// How long the engine keeps a language server that nothing needs (no editor of its language open, no work unfinished) before it stops it, in milliseconds. Three minutes: enough to look at another file and come back without the server indexing the project again, short enough that an abandoned one gives its memory back.
+pub const LSP_IDLE_GRACE_MS: usize = 180000;
 pub const FRAME_KIND_JSON: u8 = 1;
 pub const FRAME_KIND_TERMINAL: u8 = 2;
 pub const FRAME_KIND_ATTACHMENT: u8 = 3;

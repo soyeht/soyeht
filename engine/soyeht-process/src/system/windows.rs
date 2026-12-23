@@ -1,6 +1,6 @@
 //! A command that runs in its own job object, which is terminated as a whole.
 
-use crate::Streams;
+use crate::{Leads, Streams};
 use soyeht_platform::log;
 use soyeht_platform::process::windows::{self as winproc, Job, Launch, Spawned, Stdio};
 use std::{
@@ -23,7 +23,7 @@ impl Running {
     /// Starts `command` inside a job with both output streams piped, and standard input piped
     /// when the caller has `input` to send, closed otherwise. The command gets this process's
     /// environment with its own variables applied over it.
-    pub(crate) fn spawn(command: Command, input: bool) -> io::Result<Self> {
+    pub(crate) fn spawn(command: Command, input: bool, _leads: Leads) -> io::Result<Self> {
         let (output_read, output_write) = winproc::pipe()?;
         let (error_read, error_write) = winproc::pipe()?;
         let (input_read, input_write) = if input {

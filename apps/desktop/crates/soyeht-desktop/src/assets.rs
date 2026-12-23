@@ -103,6 +103,7 @@ icons! {
     Quote => "text-quote",
     Play => "play",
     Info => "info",
+    Coffee => "coffee",
     Inbox => "inbox",
 }
 

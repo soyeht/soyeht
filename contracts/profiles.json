@@ -1,5 +1,6 @@
 {
   "version": 2,
+  "macVoiceKeyService": "com.soyeht.next.voice-provider-keys",
   "selection": {
     "environment": "SOYEHT_PROFILE",
     "buildEnvironment": "SOYEHT_BUILD_PROFILE"

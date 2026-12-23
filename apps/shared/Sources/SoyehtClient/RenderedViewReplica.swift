@@ -20,12 +20,25 @@ public enum RenderedViewStatus: Equatable, Sendable {
   case unavailable
 }
 
+/// What became of an answer this device gave to a harness's question.
+public enum RenderedAnswer: Equatable, Sendable {
+  case sending
+  case answered
+  /// The question was no longer the one the harness held: nothing was typed.
+  case over
+  /// The engine could not be asked; the person may try again.
+  case failed
+}
+
 /// What a client holds of the rendered view of one terminal pane: the items, in the order the
 /// harness wrote them, and what the engine said about the view itself.
 public struct RenderedView: Sendable {
   /// The items oldest first (by `order`), at most `ProtocolLimits.renderedViewWindowItems`. An item
   /// that changed (a tool call that ended) is in its first place with its newest version.
   public internal(set) var items: [RenderedItem] = []
+  /// The rows the items draw, oldest first, and the question the harness waits on now.
+  var rows: [RenderedRow] = []
+  var waitingQuestion: RenderedQuestion?
   /// What the engine last said of the view; `nil` until it answered.
   public internal(set) var state: RenderedViewState?
   /// The registry id of the harness whose record is read.
@@ -100,9 +113,17 @@ enum RenderedViewStep: Equatable {
 public final class RenderedViewReplica: ClientReplica {
   /// The views of the panes some view shows.
   public private(set) var views: [String: RenderedView] = [:]
+  /// The answers this device gave, by pane and by question.
+  private var answers: [String: [String: RenderedAnswer]] = [:]
   /// Who shows each pane. Two views of one pane (a card rebuilt before the old one is taken down)
   /// never end each other's reading.
   @ObservationIgnored private var owners: [String: Set<ObjectIdentifier>] = [:]
+  /// The panes whose view holds what the engine last said of it.
+  private var current: Set<String> = []
+  /// How many times each pane's view was found behind the engine, and that count when the read in
+  /// flight was sent: a change told while a read is on its way is not in its answer.
+  @ObservationIgnored private var noticed: [String: UInt64] = [:]
+  @ObservationIgnored private var asked: [String: UInt64] = [:]
   @ObservationIgnored private var beats: [String: Task<Void, Never>] = [:]
   /// Not private: a test of the client lengthens it so that no beat runs under a loaded host.
   @ObservationIgnored var beatInterval: Duration
@@ -116,6 +137,38 @@ public final class RenderedViewReplica: ClientReplica {
   /// What the pane's view holds; empty and `loading` for a pane nobody has shown yet.
   public func view(of paneId: String) -> RenderedView { views[paneId] ?? RenderedView() }
 
+  /// The view is shown and nothing the engine told of it is still unread.
+  func isCurrent(_ paneId: String) -> Bool { current.contains(paneId) }
+
+  private func outdate(_ paneId: String) {
+    noticed[paneId, default: 0] &+= 1
+    current.remove(paneId)
+  }
+
+  public func answer(to itemId: String, of paneId: String) -> RenderedAnswer? {
+    answers[paneId]?[itemId]
+  }
+
+  /// Takes `optionId` as the one answer to the question `itemId`: true only when that question is
+  /// waiting, offers the option, and was not answered before (the engine checks all of it again).
+  func beginAnswer(_ paneId: String, itemId: String, optionId: String) -> Bool {
+    guard let question = view(of: paneId).waitingQuestion, question.itemId == itemId,
+      question.options.contains(where: { $0.optionId == optionId })
+    else { return false }
+    switch answers[paneId]?[itemId] {
+    case nil, .failed:
+      answers[paneId, default: [:]][itemId] = .sending
+      return true
+    case .sending, .answered, .over:
+      return false
+    }
+  }
+
+  func finishAnswer(_ paneId: String, itemId: String, _ outcome: RenderedAnswer) {
+    guard answers[paneId]?[itemId] != nil else { return }
+    answers[paneId]?[itemId] = outcome
+  }
+
   /// The panes some view shows now.
   var shownPaneIds: [String] { owners.keys.sorted() }
 
@@ -127,7 +180,10 @@ public final class RenderedViewReplica: ClientReplica {
   func attach(_ owner: AnyObject, paneId: String) -> Bool {
     let first = owners[paneId]?.isEmpty ?? true
     owners[paneId, default: []].insert(ObjectIdentifier(owner))
-    if first { views[paneId] = RenderedView() }
+    if first {
+      views[paneId] = RenderedView()
+      outdate(paneId)
+    }
     return first
   }
 
@@ -143,7 +199,11 @@ public final class RenderedViewReplica: ClientReplica {
   func forget(_ paneId: String) {
     owners.removeValue(forKey: paneId)
     views.removeValue(forKey: paneId)
+    answers.removeValue(forKey: paneId)
     beats.removeValue(forKey: paneId)?.cancel()
+    current.remove(paneId)
+    noticed.removeValue(forKey: paneId)
+    asked.removeValue(forKey: paneId)
   }
 
   // MARK: The beat
@@ -169,6 +229,7 @@ public final class RenderedViewReplica: ClientReplica {
   /// The parameters of the next read of `paneId`'s view, or nil when nobody shows it.
   func nextRead(of paneId: String) -> PaneViewReadParams? {
     guard let view = views[paneId], isShown(paneId) else { return nil }
+    asked[paneId] = noticed[paneId]
     return PaneViewReadParams(
       paneId: paneId,
       afterSeq: view.cursor.map { String($0.afterSeq) },
@@ -190,11 +251,17 @@ public final class RenderedViewReplica: ClientReplica {
     let foreign = view.cursor.map { $0.epoch != page.epoch } ?? false
     if foreign && !page.reset {
       // Items above an `afterSeq` of another view are not the rest of this one.
+      answers.removeValue(forKey: page.paneId)
       view = RenderedView()
       views[page.paneId] = view
+      current.remove(page.paneId)
       return .restart
     }
-    if page.reset { view = RenderedView() }
+    // A view numbered again names its questions again: an answer to the old one is not one to it.
+    if page.reset {
+      answers.removeValue(forKey: page.paneId)
+      view = RenderedView()
+    }
     view.readFailed = false
     view.state = page.state
     view.harness = page.harness
@@ -215,6 +282,11 @@ public final class RenderedViewReplica: ClientReplica {
       view.cursor = .init(afterSeq: lastSeq, epoch: page.epoch)
     }
     views[page.paneId] = view
+    if step == .done && asked[page.paneId] == noticed[page.paneId] {
+      current.insert(page.paneId)
+    } else {
+      current.remove(page.paneId)
+    }
     return step
   }
 
@@ -227,6 +299,7 @@ public final class RenderedViewReplica: ClientReplica {
       view.state = event.state
       views[event.paneId] = view
     }
+    if changed { outdate(event.paneId) }
     return changed
   }
 
@@ -239,6 +312,7 @@ public final class RenderedViewReplica: ClientReplica {
 
   /// The read of `paneId` failed: what was held stays, marked.
   func noteFailure(of paneId: String) {
+    current.remove(paneId)
     guard var view = views[paneId], !view.readFailed else { return }
     view.readFailed = true
     views[paneId] = view
@@ -250,12 +324,19 @@ public final class RenderedViewReplica: ClientReplica {
   func cancelInFlight() {
     for beat in beats.values { beat.cancel() }
     beats.removeAll()
+    // What changes while nothing is connected is not told.
+    for paneId in views.keys { outdate(paneId) }
   }
 
   /// A paired device forgets what the engine said; the views that are shown start empty and are
   /// read again with the next connection.
   func reset() {
-    for paneId in views.keys { views[paneId] = RenderedView() }
+    for paneId in views.keys {
+      views[paneId] = RenderedView()
+      outdate(paneId)
+    }
+    // The engine checks every answer, so one still on its way is all that has to be remembered.
+    answers = answers.mapValues { $0.filter { $0.value == .sending } }
   }
 
   // MARK: Merging
@@ -293,5 +374,6 @@ public final class RenderedViewReplica: ClientReplica {
     }
     view.versions = held.map(\.0)
     view.items = held.map(\.1)
+    view.drawRows()
   }
 }

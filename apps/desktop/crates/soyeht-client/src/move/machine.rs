@@ -1,8 +1,10 @@
 //! What the carrier needs of an engine, and of the clock.
 
-use crate::{Result, attachments::Upload};
+use crate::{Error, Result, attachments::Upload};
 use serde_json::Value;
-use soyeht_protocol::{EventName, MoveManifest, MoveState, MoveUpdatedEvent, Request};
+use soyeht_protocol::{
+    EngineCapability, EventName, MoveManifest, MoveState, MoveUpdatedEvent, Request,
+};
 use std::{
     collections::VecDeque,
     sync::{Condvar, Mutex, OnceLock, PoisonError},
@@ -27,6 +29,37 @@ pub trait Machine: Sync {
     /// The manifest of the last `prepared` this connection saw for `move_id`: what a carrier that
     /// takes up a move needs to send it, until `move.status` holds it (slice M4).
     fn prepared_manifest(&self, move_id: &str) -> Option<MoveManifest>;
+}
+
+/// An engine that no request reaches: every call fails with a lost connection, and it says which
+/// capabilities it offers. A replay of the window and the tests of the rules that only ask what an
+/// engine offers use it where no engine moves anything.
+pub struct Unreached(pub Vec<Value>);
+
+impl Machine for Unreached {
+    fn call(&self, _: &Request) -> Result<Value> {
+        Err(Error::Disconnected)
+    }
+    fn upload(&self, _: &Request, _: &Upload) -> Result<Value> {
+        Err(Error::Disconnected)
+    }
+    fn download(&self, _: &Request) -> Result<(Value, Vec<u8>)> {
+        Err(Error::Disconnected)
+    }
+    fn capabilities(&self) -> Vec<Value> {
+        self.0.clone()
+    }
+    fn next_update(&self, _: &str, _: Duration) -> Option<MoveUpdatedEvent> {
+        None
+    }
+    fn prepared_manifest(&self, _: &str) -> Option<MoveManifest> {
+        None
+    }
+}
+
+/// Whether the engine offers `session-move` (contract 26, section 9.1).
+pub fn offers_session_move(machine: &dyn Machine) -> bool {
+    crate::snapshot::offers(&machine.capabilities(), EngineCapability::SessionMove)
 }
 
 /// The time the carrier tells and waits by.

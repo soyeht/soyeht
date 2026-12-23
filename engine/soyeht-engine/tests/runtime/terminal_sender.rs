@@ -425,7 +425,7 @@ fn a_terminal_binding_speaks_for_messaging_only_and_for_its_own_process() {
 }
 
 /// The lines a program writes to its standard output, one JSON value each.
-fn exchange(mut child: std::process::Child, requests: &[Value]) -> Vec<Value> {
+pub(super) fn exchange(mut child: std::process::Child, requests: &[Value]) -> Vec<Value> {
     use std::io::{BufRead, BufReader};
     let mut input = child.stdin.take().unwrap();
     for request in requests {
@@ -438,6 +438,15 @@ fn exchange(mut child: std::process::Child, requests: &[Value]) -> Vec<Value> {
         .collect();
     assert!(child.wait().unwrap().success());
     replies
+}
+
+/// The names in `reply`, what a tool server answered to `tools/list`.
+pub(super) fn tool_names(reply: &Value) -> Vec<&str> {
+    let tools = reply["result"]["tools"].as_array().unwrap();
+    tools
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect()
 }
 
 /// `soyeht ARGS` as a program in a terminal pane runs it, with `binding` as the pane's variable.
@@ -513,13 +522,7 @@ fn soyeht_mcp_in_a_terminal_pane_offers_two_tools_and_outside_one_it_offers_none
             ),
         ],
     );
-    let names: Vec<_> = replies[1]["result"]["tools"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|tool| tool["name"].as_str().unwrap())
-        .collect();
-    assert_eq!(names, ["list_agents", "message_agent"]);
+    assert_eq!(tool_names(&replies[1]), ["list_agents", "message_agent"]);
     // A terminal pane cannot receive yet, so the tool does not promise an answer.
     let description = replies[1]["result"]["tools"][1]["description"]
         .as_str()

@@ -146,6 +146,7 @@ impl Core {
             .cloned()
             .collect();
         self.forget_reads(&crate::read_ahead::language(key));
+        self.languages.retries.forget(key);
         language_mut(&mut self.languages, key)?.set_trusted(trusted)?;
         self.persist_language_server(key, Vec::new())?;
         self.confirm_language_writes(pending);
@@ -176,14 +177,14 @@ impl Core {
             let started = self.follow_language_trust(&key, None).and_then(|changed| {
                 let startable = changed
                     && language(&self.languages, &key)?.refusal().is_none()
-                    && self.language_server_requires_process(&key)?;
+                    && super::parking::requires_process(self, &key)?;
                 if startable {
                     self.spawn_language_server(&key)?;
                 }
                 Ok(())
             });
             if let Err(error) = started {
-                self.language_failed(&key, &error);
+                super::retry::failed(self, &key, &error);
             }
         }
     }

@@ -4,17 +4,16 @@
 //! asks an interactive login shell for it. Only Unix has such shells.
 
 use super::LaunchPathIssue;
-use soyeht_platform::process::end_child;
 use std::{
-    io::{self, Read},
-    os::{fd::AsRawFd, unix::fs::PermissionsExt},
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    process::{ChildStdout, Command, Stdio},
-    thread,
-    time::{Duration, Instant},
+    process::Command,
+    time::Duration,
 };
 
 const PATH_PROBE_BYTES: usize = 64 * 1024;
+/// What a shell's start-up files may say on standard error.
+const PATH_PROBE_NOISE_BYTES: usize = 1 << 20;
 const PATH_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 const PATH_START: u8 = 0x1e;
 const PATH_END: u8 = 0x1f;
@@ -69,102 +68,29 @@ fn shell_command(shell: &Path) -> Option<&'static str> {
     }
 }
 
-fn set_nonblocking(stdout: &ChildStdout) -> io::Result<()> {
-    let descriptor = stdout.as_raw_fd();
-    // SAFETY: descriptor is owned by `stdout` for this call, and F_GETFL does
-    // not mutate memory. The returned flags are passed back to F_SETFL with
-    // O_NONBLOCK added; both calls are checked before the descriptor is read.
-    let flags = unsafe { libc::fcntl(descriptor, libc::F_GETFL) };
-    if flags < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: the descriptor remains alive through `stdout`, and F_SETFL only
-    // changes status flags for that descriptor. The return value is checked.
-    if unsafe { libc::fcntl(descriptor, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
-}
-
-fn read_available(stdout: &mut ChildStdout, bytes: &mut Vec<u8>) -> io::Result<bool> {
-    let mut buffer = [0_u8; 4 * 1024];
-    loop {
-        match stdout.read(&mut buffer) {
-            Ok(0) => return Ok(true),
-            Ok(count) => {
-                bytes.extend_from_slice(&buffer[..count]);
-                if bytes.len() > PATH_PROBE_BYTES {
-                    return Ok(false);
-                }
-            }
-            Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Ok(false),
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-            Err(error) => return Err(error),
-        }
-    }
-}
-
 fn run_probe_command(
     shell: &Path,
     command: &str,
     timeout: Duration,
 ) -> Result<String, LaunchPathIssue> {
     let mut probe = Command::new(shell);
-    probe
-        .args(["-l", "-i", "-c", command])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    // Not through `soyeht_process::run`: the probe reads its pipe by hand, so it can end at
-    // the first complete answer. Its start still queues with every other.
-    let mut child = soyeht_process::starting("shell", || probe.spawn())
-        .map_err(|_| LaunchPathIssue::ProbeFailed)?
-        .map_err(|_| LaunchPathIssue::ProbeFailed)?;
-    let Some(mut stdout) = child.stdout.take() else {
-        return Err(abandon(&mut child, LaunchPathIssue::ProbeFailed));
-    };
-    if set_nonblocking(&stdout).is_err() {
-        return Err(abandon(&mut child, LaunchPathIssue::ProbeFailed));
-    }
-    let deadline = Instant::now() + timeout;
-    let mut bytes = Vec::new();
-    let mut exited = None;
-    let mut eof = false;
-    while Instant::now() < deadline {
-        match read_available(&mut stdout, &mut bytes) {
-            Ok(done) => eof |= done,
-            // ignored: the typed `ProbeFailed` issue is the report; the shell's output is not logged.
-            Err(_) => return Err(abandon(&mut child, LaunchPathIssue::ProbeFailed)),
-        }
-        if bytes.len() > PATH_PROBE_BYTES {
-            return Err(abandon(&mut child, LaunchPathIssue::OutputTooLarge));
-        }
-        if exited.is_none() {
-            match child.try_wait() {
-                Ok(status) => exited = status,
-                // ignored: the typed `ProbeFailed` issue is the report.
-                Err(_) => return Err(abandon(&mut child, LaunchPathIssue::ProbeFailed)),
-            }
-        }
-        if eof && exited.is_some() {
-            break;
-        }
-        thread::sleep(Duration::from_millis(10));
-    }
-    if exited.is_none() || !eof {
-        return Err(abandon(&mut child, LaunchPathIssue::ProbeTimedOut));
-    }
-    if !exited.is_some_and(|status| status.success()) {
+    probe.args(["-l", "-i", "-c", command]);
+    let mut limits = soyeht_process::Limits::new(timeout, PATH_PROBE_BYTES);
+    limits.stderr_bytes = PATH_PROBE_NOISE_BYTES;
+    // What a start-up file left running may hold the output for a while after the shell ended.
+    limits.streams_until_timeout = true;
+    // A session of its own: an interactive shell with a terminal it is not in front of stops.
+    let output =
+        soyeht_process::run_in_new_session(probe, limits).map_err(|error| match error {
+            soyeht_process::Error::TimedOut { .. } => LaunchPathIssue::ProbeTimedOut,
+            soyeht_process::Error::OutputTooLarge { .. } => LaunchPathIssue::OutputTooLarge,
+            // The typed issue is the report; the shell's output is not logged.
+            _ => LaunchPathIssue::ProbeFailed,
+        })?;
+    if !output.success() {
         return Err(LaunchPathIssue::ProbeFailed);
     }
-    probe_output(&bytes).ok_or(LaunchPathIssue::InvalidOutput)
-}
-
-/// Stops a probe that already failed. The returned issue says why it failed; a child that
-/// cannot be ended is logged by `end_child`.
-fn abandon(child: &mut std::process::Child, issue: LaunchPathIssue) -> LaunchPathIssue {
-    end_child(child);
-    issue
+    probe_output(&output.stdout).ok_or(LaunchPathIssue::InvalidOutput)
 }
 
 /// The `PATH` an interactive login shell of the person has.
@@ -176,6 +102,7 @@ pub(super) fn login_shell_path() -> Result<String, LaunchPathIssue> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
 
     #[test]
     fn path_probe_ignores_shell_banner_and_requires_bounded_markers() {
@@ -187,18 +114,27 @@ mod tests {
         assert_eq!(probe_output(b"\x1e\x1f"), None);
     }
 
+    /// Asks a shell that answers at once and leaves a program holding its output for
+    /// `holding` seconds.
+    fn ask_leaving_a_holder(holding: u32, timeout: Duration) -> Result<String, LaunchPathIssue> {
+        let command = format!("{POSIX_PATH_COMMAND}; sleep {holding} &");
+        run_probe_command(Path::new("/bin/bash"), &command, timeout)
+    }
+
     #[test]
     fn a_background_stdout_holder_cannot_extend_the_probe_deadline() {
         let started = Instant::now();
         assert_eq!(
-            run_probe_command(
-                Path::new("/bin/bash"),
-                "printf '\\036%s\\037' \"$PATH\"; sleep 1 &",
-                Duration::from_millis(100)
-            ),
+            ask_leaving_a_holder(30, Duration::from_secs(3)),
             Err(LaunchPathIssue::ProbeTimedOut)
         );
-        assert!(started.elapsed() < Duration::from_secs(1));
+        assert!(started.elapsed() < Duration::from_secs(20));
+    }
+
+    #[test]
+    fn a_holder_that_ends_before_the_probe_deadline_does_not_lose_the_answer() {
+        // Longer than the runner waits for a stream of any other command.
+        assert!(ask_leaving_a_holder(2, Duration::from_secs(60)).is_ok());
     }
 
     #[test]

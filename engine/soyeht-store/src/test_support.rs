@@ -7,14 +7,31 @@ use crate::database::{Error, Result};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 use std::{
-    cell::Cell,
-    path::Path,
+    cell::{Cell, RefCell},
+    path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
     time::Duration,
 };
 
 thread_local! {
     static STATEMENTS: Cell<u64> = const { Cell::new(0) };
+    static FLUSHED: RefCell<Option<Vec<PathBuf>>> = const { RefCell::new(None) };
+}
+
+/// Notes a segment file or directory that reached the disk, when this thread asked for it.
+pub(crate) fn segment_flushed(path: &Path) {
+    FLUSHED.with_borrow_mut(|flushed| {
+        if let Some(flushed) = flushed {
+            flushed.push(path.to_owned());
+        }
+    });
+}
+
+/// The segment files and directories flushed on this thread since the previous call, oldest
+/// first. The first call only starts the record. A test asserts what was flushed with it, since
+/// how long a flush takes is the machine's.
+pub fn take_flushed() -> Vec<PathBuf> {
+    FLUSHED.replace(Some(Vec::new())).unwrap_or_default()
 }
 
 /// Counts a statement the engine's connection starts, per thread, so a test can assert that a

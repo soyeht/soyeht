@@ -104,8 +104,12 @@ pub fn pair(
     let key = SigningKey::from_bytes(&seed);
     let public = key.verifying_key();
     progress(Progress::Fingerprint(fingerprint(&public)));
+    // A link of an engine that takes the window's id gets the id and never the code, whatever the
+    // server dialed says of itself.
+    let code_id = link.code_id();
     let begin = PairBeginParams {
-        code: link.code.clone(),
+        code: code_id.is_none().then(|| link.code.clone()),
+        code_id,
         device_name: name.to_owned(),
         device_public_key: STANDARD.encode(public.as_bytes()),
         idempotency_key: Uuid::new_v4().to_string(),
@@ -193,8 +197,8 @@ impl Pairing<'_> {
         let engine_key = device_auth::verifying_key(&self.link.engine_key)
             .ok_or(Error::Pairing(PairingFailure::InvalidLink))?;
         let device_key = self.key.verifying_key();
-        // Only the engine whose key the link named can sign this, and the device proves the code
-        // only after it has (ADR 0132).
+        // Only the engine whose key the link named can sign this, and the device proves that it
+        // knows the code only after it has (ADR 0132).
         let signed =
             device_auth::engine_pair_bytes(&answer.request_id, &challenge, device_key.as_bytes());
         let proof = answer

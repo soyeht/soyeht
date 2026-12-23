@@ -26,6 +26,16 @@ class ClientPolicyTests(unittest.TestCase):
         )
         self.assertIn('"requestTimeoutMs"', outputs[TS_OUTPUT])
 
+    def test_a_control_character_of_the_typed_sequences_is_escaped_for_rust_and_swift(self):
+        outputs = render_client_policy(SCHEMA, HEADER)
+        self.assertIn(
+            r'pub const RENDERED_INPUT_PASTE_START: &str = "\u{001b}[200~";', outputs[RUST_OUTPUT]
+        )
+        self.assertIn(
+            r'static let renderedInputPasteEnd = "\u{001b}[201~"', outputs[SWIFT_OUTPUT]
+        )
+        self.assertIn(r'static let renderedInputSubmit = "\r"', outputs[SWIFT_OUTPUT])
+
     def test_every_pane_action_has_one_key_and_the_clients_get_it(self):
         outputs = render_client_policy(SCHEMA, HEADER)
         shortcuts = SCHEMA["x-clientPolicy"]["paneShortcuts"]

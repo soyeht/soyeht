@@ -35,6 +35,10 @@ pub const FEATURE_FOREGROUND: &str = "foreground";
 /// with a `Close` of its own.
 pub const FEATURE_CLOSE_MANY: &str = "close-many";
 
+/// The supervisor answers `GuardedInput` (ADR 0205). An engine that does not find it types nothing
+/// that needs the guard: it never sends the bytes as an `Input` instead.
+pub const FEATURE_GUARDED_INPUT: &str = "guarded-input";
+
 /// A supervisor that lists this accepts `SOYEHT_PANE_BINDING` in the environment of a terminal
 /// (ADR 0165). An older one refuses the variable as one the engine may not set, so the engine
 /// leaves it out of a start it sends to a supervisor that does not list the feature: the
@@ -116,6 +120,19 @@ pub enum Request {
         bytes: String,
         operation_key: String,
         fingerprint: String,
+    },
+    /// An `Input` to a terminal that is written only while `expected_pid`, a process of a
+    /// `Foreground` answer (on Unix the one that leads the foreground process group), still has the
+    /// terminal; otherwise nothing is written and the answer is `foreground_changed`. It is a
+    /// request of its own and not a field of `Input`: a supervisor that does not know a field
+    /// ignores it and would write without the guard, and one that does not know a request refuses
+    /// it (ADR 0205).
+    GuardedInput {
+        instance_id: String,
+        bytes: String,
+        operation_key: String,
+        fingerprint: String,
+        expected_pid: u32,
     },
     ConfirmInput {
         operation_key: String,
