@@ -69,6 +69,7 @@ public enum ClientPolicy {
     public static let capsTickerHistory = 3
     public static let capsInboxSummaryChars = 120
     public static let capsHeldMessages = 300
+    public static let capsHeldMoveNotes = 32
     public static let capsOffscreenMessages = 50
     public static let capsFollowedReadTries = 3
     public static let capsDiagnosticsReportBytes = 4194304
@@ -281,6 +282,8 @@ public enum ClientPolicy {
     public static let moveUnreachable = "{machine} is not answering. Soyeht keeps trying."
     public static let moveCloneIt = "Clone it there"
     public static let movePushIt = "Push the branch"
+    public static let movePushing = "Pushing the branch to its origin"
+    public static let movePushBusy = "The branch is still being pushed. Try again in a moment."
     public static let moveRefusalEngineTooOld = "{machine} runs a version of Soyeht that can't receive a session. Update it there."
     public static let moveRefusalRepositoryNotFound = "{machine} doesn't have this project open. Open it there first, then move."
     public static let moveRefusalNoOrigin = "This project has no origin remote, so Soyeht can't tell whether {machine} has the same one."
