@@ -24,7 +24,7 @@ const LOG_REMOVE_FAILED: &str = "engine.harness_log_remove_failed";
 /// (`startsInTerminal`), so a client offers no harness that `pane.create` would refuse or that
 /// would run untold. It reads the disk: call it off the Core lock.
 pub(crate) fn can_start(entry: &registry::RegistryEntry) -> bool {
-    launch::starts_bound(&entry.launch.id) && registry::terminal_program(entry).is_some()
+    launch::starts_bound(&entry.launch.id, || registry::terminal_program(entry))
 }
 
 /// Removes the logs in `directory` of harness processes no pane holds any more: a pane that closed
@@ -173,6 +173,7 @@ impl TerminalHarnessSession {
         let started = launch::start(
             data_directory,
             &launch.id,
+            &command,
             &instance_key,
             &hook_binding,
             tools,

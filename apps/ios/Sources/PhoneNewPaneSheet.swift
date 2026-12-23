@@ -70,7 +70,7 @@ struct PhoneNewPaneSheet: View {
           .listRowBackground(Color.clear)
           .accessibilityIdentifier("new-pane-kind")
         }
-        Section("Folder on the Mac") { folderRow }
+        Section("Folder on the computer") { folderRow }
           .listRowBackground(PhonePalette.face)
         switch form.kind {
         case .agent: agentSections

@@ -178,6 +178,7 @@ pub(crate) fn new_pane(
         writing_section: None,
         terminal_harness: None,
         r#move: None,
+        arrival: None,
         sized_by: None,
     }
 }
@@ -217,6 +218,13 @@ impl PaneSetup for Pane {
             ..self
         }
     }
+}
+
+/// The time `ms` of the engine's clock as the protocol writes one (RFC 3339, in milliseconds).
+pub(crate) fn timestamp_of(ms: i64) -> String {
+    chrono::DateTime::from_timestamp_millis(ms)
+        .map(|value| value.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+        .unwrap_or_else(|| "1970-01-01T00:00:00.000Z".into())
 }
 
 /// `pane.created` for a pane that has no document yet.

@@ -4,6 +4,8 @@ import SwiftUI
 /// the window then hands the keyboard (and a system focus ring) to its first focusable control,
 /// the workspaces button, so the next typed text would land away from the composer. A popover that
 /// opens from a pane's composer calls this when it closes; outside a composer it does nothing.
+/// The composer takes the keyboard only while its pane is still the selected one
+/// (`PopoverFocusReturn.reachesComposer`).
 public struct ComposerFocusReturn {
   let action: () -> Void
 
@@ -20,6 +22,12 @@ extension EnvironmentValues {
 public enum PopoverFocusReturn {
   public static func isDue(wasPresented: Bool, isPresented: Bool) -> Bool {
     wasPresented && !isPresented
+  }
+
+  /// A click in another pane closes a popover too. It selected that pane and gave it the keyboard,
+  /// which the composer of `composerPane` then leaves there.
+  public static func reachesComposer(of composerPane: String, selectedPane: String?) -> Bool {
+    selectedPane == nil || selectedPane == composerPane
   }
 }
 

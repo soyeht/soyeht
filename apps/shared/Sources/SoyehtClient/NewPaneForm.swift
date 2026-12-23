@@ -30,7 +30,7 @@ public enum NewPaneBlocker: Equatable, Sendable {
 
   public var explanation: String {
     switch self {
-    case .noFolder: "Choose a folder on the Mac."
+    case .noFolder: "Choose a folder on the computer."
     case .noAgent: "Choose an agent."
     case .agentUnavailable: "This agent is not ready. Choose another or check it again."
     case .terminalHarnessUnavailable:
@@ -139,7 +139,9 @@ extension EngineClient {
   /// when the Mac has none for the folder yet. Returns the new pane's identifier. The agent's
   /// first message is not sent here: the caller sends `form.firstPrompt` once the pane shows.
   public func createPane(_ form: NewPaneForm) async throws -> String {
-    let directory = URL(fileURLWithPath: form.directory, isDirectory: true)
+    // A path of the engine's machine, sent back as it is: read as a path of this computer, a
+    // Windows one would be taken for a relative one (contract 22, section 7).
+    let directory = form.directory
     switch form.kind {
     case .terminal:
       return try await createTerminalPane(
@@ -168,7 +170,7 @@ extension EngineClient {
   /// pane joins `workspaceId` when one is given (a split's placeholder is a slot of that
   /// workspace's layout), else the workspace at the folder.
   public func createTerminalPane(
-    directory: URL, workspaceId pinned: String? = nil, harness: String? = nil
+    directory: String, workspaceId pinned: String? = nil, harness: String? = nil
   ) async throws -> String {
     try await createPaneNow(directory: directory, workspaceId: pinned, selecting: true) {
       workspaceId, path in
@@ -180,25 +182,21 @@ extension EngineClient {
     }
   }
 
-  func workspaceId(for directory: URL, path: String) async throws -> String {
-    try await createWorkspace(path: path, name: directory.lastPathComponent).workspaceId
-  }
-
   /// The workspace a new pane joins: the one it was asked for, else the one rooted at its folder
   /// (made when the Mac has none). The folder is a spelling of a path and never decides which
   /// workspace a pane that was asked for one joins.
-  func paneWorkspaceId(pinned: String?, directory: URL) async throws -> String {
+  func paneWorkspaceId(pinned: String?, directory: String) async throws -> String {
     if let pinned { return pinned }
-    return try await workspaceId(for: directory, path: directory.path)
+    return try await createWorkspace(path: directory).workspaceId
   }
 
   /// Makes the pane `params` describes in `paneWorkspaceId`'s workspace.
   func createPaneNow(
-    directory: URL, workspaceId pinned: String?, selecting: Bool,
+    directory: String, workspaceId pinned: String?, selecting: Bool,
     params: (_ workspaceId: String, _ cwd: String) -> PaneCreateParams
   ) async throws -> String {
     let workspaceId = try await paneWorkspaceId(pinned: pinned, directory: directory)
-    let result = try await mutation(.paneCreate, params(workspaceId, directory.path))
+    let result = try await mutation(.paneCreate, params(workspaceId, directory))
     let paneId = try result.decoded(PaneCreateResult.self).paneId
     if selecting { select(paneId) }
     return paneId

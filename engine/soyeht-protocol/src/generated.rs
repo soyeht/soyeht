@@ -390,6 +390,8 @@ pub struct Pane {
     pub terminal_harness: Option<TerminalHarness>,
     #[serde(rename = "move", skip_serializing_if = "Option::is_none")]
     pub r#move: Option<PaneMove>,
+    #[serde(rename = "arrival", skip_serializing_if = "Option::is_none")]
+    pub arrival: Option<PaneArrival>,
     #[serde(rename = "sizedBy", skip_serializing_if = "Option::is_none")]
     pub sized_by: Option<PaneSizedBy>,
 }
@@ -1180,6 +1182,8 @@ pub enum PowerPauseReason {
     BatteryFloor,
     #[serde(rename = "battery_only")]
     BatteryOnly,
+    #[serde(rename = "no_agent_working")]
+    NoAgentWorking,
     /// A value this build does not know (ADR 0161).
     #[cfg(feature = "open-enums")]
     #[serde(other, skip_serializing)]
@@ -1193,6 +1197,8 @@ pub struct PowerStatus {
     pub state: PowerState,
     #[serde(rename = "pausedReason", skip_serializing_if = "Option::is_none")]
     pub paused_reason: Option<PowerPauseReason>,
+    #[serde(rename = "releaseAt", skip_serializing_if = "Option::is_none")]
+    pub release_at: Option<String>,
     #[serde(rename = "lidCovered")]
     pub lid_covered: bool,
     #[serde(rename = "batteryPercent", skip_serializing_if = "Option::is_none")]
@@ -7812,6 +7818,21 @@ pub struct PaneMove {
     pub peer: MovePeer,
     #[serde(rename = "at", skip_serializing_if = "Option::is_none")]
     pub at: Option<String>,
+    #[serde(rename = "warnings", skip_serializing_if = "Option::is_none")]
+    pub warnings: Option<Vec<MoveWarning>>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PaneArrival {
+    #[serde(rename = "moveId")]
+    pub move_id: Id,
+    #[serde(rename = "peer")]
+    pub peer: MovePeer,
+    #[serde(rename = "at", skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+    #[serde(rename = "continuation")]
+    pub continuation: MoveContinuation,
+    #[serde(rename = "warnings", skip_serializing_if = "Option::is_none")]
+    pub warnings: Option<Vec<MoveWarning>>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct MoveCheckParams {

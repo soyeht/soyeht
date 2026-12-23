@@ -43,13 +43,13 @@ public struct IncomingPairing: Equatable, Identifiable, Sendable {
 
   public var title: String {
     replaced?.sameEngine == true
-      ? "Pair again with the Mac at \(address)?" : "Pair with the Mac at \(address)?"
+      ? "Pair again with the computer at \(address)?" : "Pair with the computer at \(address)?"
   }
 
   public var message: String {
     let consequence: String
     if let replaced {
-      let known = "the Mac at \(replaced.address) (engine \(replaced.engineId.prefix(8)))"
+      let known = "the computer at \(replaced.address) (engine \(replaced.engineId.prefix(8)))"
       consequence =
         replaced.sameEngine
         ? "This is \(known) that this device is paired with already; pairing again replaces its saved access. "
@@ -58,7 +58,7 @@ public struct IncomingPairing: Equatable, Identifiable, Sendable {
       consequence = ""
     }
     return consequence
-      + "A paired device controls that Mac: it types in terminals and drives agents. "
+      + "A paired device controls that computer: it types in terminals and drives agents. "
       + "Only continue if you opened this link on purpose."
   }
 }

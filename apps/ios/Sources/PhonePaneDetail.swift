@@ -274,7 +274,7 @@ struct PhoneTerminalMenu: View {
       }
       Section("Pane size") {
         Button(
-          "Use the Mac's size", systemImage: mode == .followMac ? "checkmark" : "macbook"
+          "Use the computer's size", systemImage: mode == .followMac ? "checkmark" : "macbook"
         ) { choose(.followMac) }
         Button(
           "Fit to this screen", systemImage: mode == .fitThisScreen ? "checkmark" : "ipad"
@@ -364,7 +364,7 @@ struct PhoneWebPane: View {
       Button {
         openOnMac()
       } label: {
-        Label("Open on the Mac", systemImage: "macbook")
+        Label("Open on the computer", systemImage: "macbook")
           .font(.system(.headline, design: .rounded))
           .frame(maxWidth: 260)
       }
