@@ -20,14 +20,16 @@ import Testing
     )
   }
 
-  /// The selection after the replica was cleared, as the split view keeps it.
-  private func kept(_ paneId: String, fillsDetail: Bool, by client: EngineClient) -> String? {
-    PaneSidebarOrder(
+  /// The screens of `client` with the pane "b1" open: the selection is the one the split view keeps
+  /// after the replica was cleared.
+  private func screens(of client: EngineClient, fillsDetail: Bool) -> PairedDeviceScreens {
+    let kept = PaneSidebarOrder(
       PaneSidebarSection.sections(workspaces: client.workspaces, panes: client.panes)
     )
     .reconciled(
-      paneId, previous: order, preferred: client.selectedPaneId, fillsDetail: fillsDetail,
+      "b1", previous: order, preferred: client.selectedPaneId, fillsDetail: fillsDetail,
       connected: client.connected)
+    return PairedDeviceScreens(client, selection: kept)
   }
 
   @Test(arguments: [false, true])
@@ -40,8 +42,7 @@ import Testing
     }
     client.start()
     #expect(await settle { client.credentialRejected })
-    let selection = kept("b1", fillsDetail: fillsDetail, by: client)
-    let screens = PairedDeviceScreens(client, selection: selection)
+    let screens = screens(of: client, fillsDetail: fillsDetail)
     // The shared words, not the engine's, on the pane as on the home.
     let told = PairedDeviceStatus.pairAgain(ClientPolicy.deviceRevoked)
     #expect(screens.detail == .status(told))
@@ -61,8 +62,7 @@ import Testing
     // It dials again: the second `hello` is a reconnection.
     #expect(await settle { server.requests.count >= 2 })
     #expect(!client.credentialRejected)
-    let screens = PairedDeviceScreens(
-      client, selection: kept("b1", fillsDetail: fillsDetail, by: client))
+    let screens = screens(of: client, fillsDetail: fillsDetail)
     #expect(screens.detail == .pane("b1"))
     #expect(screens.home == .waiting(client.connectionText))
     #expect(PairedDeviceScreens(client, selection: nil).detail == .choosePane)
@@ -90,8 +90,7 @@ import Testing
     client.start()
     #expect(await settle { server.requests.count >= 8 })
     #expect(!client.credentialRejected)
-    let screens = PairedDeviceScreens(
-      client, selection: kept("b1", fillsDetail: fillsDetail, by: client))
+    let screens = screens(of: client, fillsDetail: fillsDetail)
     #expect(screens.detail == .pane("b1"))
     #expect(screens.home == .waiting(ClientPolicy.deviceConnectionLimit))
     // It climbs to the ceiling and stays there while the limit holds.
