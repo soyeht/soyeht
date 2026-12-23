@@ -5,7 +5,7 @@ use crate::{
     testing::{pane_json, workspace_json},
 };
 use serde_json::{Value, json};
-use soyeht_protocol::{MoveManifest, MoveUpdatedEvent, Request};
+use soyeht_protocol::{MoveManifest, MoveState, MoveUpdatedEvent, Request};
 use std::time::Duration;
 
 use super::super::{

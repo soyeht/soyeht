@@ -14,7 +14,7 @@ use crate::{
     state::{MoveRecord, Unfinished},
 };
 use soyeht_protocol::{
-    MovePeer, MoveSide, MoveState, Pane, PaneMode,
+    MovePeer, MoveSide, Pane, PaneMode,
     client_policy::{
         MOVE_NO_COMPUTERS, MOVE_PAUSED_COMPUTER_REMOVED, MOVE_PAUSED_COMPUTER_REPLACED,
         MOVE_PAUSED_SOURCE_AWAY, MOVE_REFUSAL_ENGINE_TOO_OLD, MOVE_THIS_COMPUTER, MOVE_TITLE,
