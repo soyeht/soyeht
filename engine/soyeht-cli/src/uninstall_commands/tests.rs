@@ -232,6 +232,13 @@ fn the_default_unregisters_both_services_and_keeps_the_data() {
     }
 }
 
+/// `--delete-data` confirmed with the profile's name, which deletes the data.
+fn confirmed_delete(rig: &Rig, commands: &Yes) -> serde_json::Value {
+    let result = rig.run(commands, &DELETE, |_| Ok("prod\n".into())).unwrap();
+    assert_eq!(result["dataDeleted"], json!(true));
+    result
+}
+
 /// Outside a Soyeht terminal a manager that cannot be reached stops nothing, `--delete-data`
 /// included.
 #[test]
@@ -246,10 +253,7 @@ fn with_no_service_manager_the_units_are_removed_and_the_data_goes() {
         down: &["systemctl"],
         ..Yes::default()
     };
-    let result = rig
-        .run(&commands, &DELETE, |_| Ok("prod\n".into()))
-        .unwrap();
-    assert_eq!(result["dataDeleted"], json!(true));
+    let result = confirmed_delete(&rig, &commands);
     let warning = result["warning"].as_str().unwrap();
     assert!(warning.contains("drops the units"), "{warning}");
     assert!(!unit.exists() && !rig.layout.data.exists());
@@ -272,10 +276,7 @@ fn delete_data_asks_first_and_a_wrong_answer_changes_nothing() {
 fn delete_data_with_the_profile_name_removes_the_data_after_the_services() {
     let rig = Rig::new("delete");
     let commands = Yes::default();
-    let result = rig
-        .run(&commands, &DELETE, |_| Ok("prod\n".into()))
-        .unwrap();
-    assert_eq!(result["dataDeleted"], json!(true));
+    confirmed_delete(&rig, &commands);
     assert!(!rig.layout.data.exists());
     assert!(!commands.asked.borrow().is_empty());
 }
