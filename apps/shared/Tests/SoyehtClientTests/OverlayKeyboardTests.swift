@@ -61,6 +61,21 @@
       }
     }
 
+    /// The overlays are drawn from a body, as the window's are, so that a change of `menu` is seen.
+    struct Room: View {
+      let model: Model
+      let menu: PaneMenuAvailability
+      let client: EngineClient
+
+      var body: some View {
+        Panes(model: model, client: client)
+          .frame(width: 800, height: 400)
+          .windowOverlay(.needsYou, in: menu) { Overlay(model: model, focuses: true) }
+          .windowOverlay(.preferences, in: menu) { Overlay(model: model, focuses: false) }
+          .overlaysTakeTheKeyboard(menu)
+      }
+    }
+
     init() async throws {
       _ = NSApplication.shared
       PaneInteriorRendering.registerFonts()
@@ -71,14 +86,7 @@
       menu.report(PaneWindowFacts(destination: .agents), by: UUID())
       let client = EngineClient(socket: "/tmp/sn-render-only/engine.sock")
       window.contentView = NSHostingView(
-        rootView: Panes(model: model, client: client)
-          .frame(width: 800, height: 400)
-          .windowOverlay(.needsYou, in: menu) { [model] in Overlay(model: model, focuses: true) }
-          .windowOverlay(.preferences, in: menu) { [model] in
-            Overlay(model: model, focuses: false)
-          }
-          .overlaysTakeTheKeyboard(menu)
-          .environment(menu))
+        rootView: Room(model: model, menu: menu, client: client).environment(menu))
       try await settle()
     }
 
