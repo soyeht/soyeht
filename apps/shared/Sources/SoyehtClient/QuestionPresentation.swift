@@ -40,6 +40,10 @@ public struct QuestionPresentation: Equatable, Sendable {
 
   public var primary: Answer { confirmTitle != nil && !isDestructive ? .confirm : .dismiss }
 
+  /// Where the keyboard is when the sheet opens with macOS keyboard navigation on, so the first
+  /// Space does what Return does: never an answer that loses something.
+  public var initialFocus: Answer { primary }
+
   /// The answers in the order they are drawn, the primary at the trailing edge.
   public var answers: [Answer] {
     guard confirmTitle != nil else { return [.dismiss] }

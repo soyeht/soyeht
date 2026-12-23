@@ -717,16 +717,10 @@ private struct CloseQuestions: ViewModifier {
         if answer == .confirm, let id = workspaceToClose { closeWorkspace(id) }
         workspaceToClose = nil
       }
-      .onChange(of: paneClose) { _, now in settle(now, $paneToClose, closePane) }
-      .onChange(of: workspaceClose) { _, now in settle(now, $workspaceToClose, closeWorkspace) }
-  }
-
-  private func settle(
-    _ pending: PendingClose?, _ target: Binding<String?>, _ close: (String) -> Void
-  ) {
-    guard let pending, pending.question == nil, let id = target.wrappedValue else { return }
-    target.wrappedValue = nil
-    if pending == .close { close(id) }
+      .onChange(of: paneClose) { _, now in now?.settle(&paneToClose, close: closePane) }
+      .onChange(of: workspaceClose) { _, now in
+        now?.settle(&workspaceToClose, close: closeWorkspace)
+      }
   }
 }
 

@@ -36,6 +36,14 @@ public enum PendingClose: Equatable, Sendable {
   public var question: CloseConfirmation? {
     if case .asking(let question) = self { question } else { nil }
   }
+
+  /// Applies it to `id`, what waits for the answer. A question that still stands keeps the id;
+  /// otherwise the id is cleared, and `close` runs when the close is still to happen.
+  public func settle(_ id: inout String?, close: (String) -> Void) {
+    guard question == nil, let target = id else { return }
+    id = nil
+    if self == .close { close(target) }
+  }
 }
 
 /// When closing a pane or a workspace asks first. The Mac and the paired iPhone and iPad share

@@ -10,6 +10,7 @@ private struct QuestionSheet: View {
   let answer: @MainActor (QuestionPresentation.Answer) async -> Void
   /// An answer is being applied: another press waits for it.
   @State private var answering = false
+  @FocusState private var focused: QuestionPresentation.Answer?
 
   var body: some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x18) {
@@ -41,6 +42,10 @@ private struct QuestionSheet: View {
         .accessibilityHidden(true)
     }
     .interactiveDismissDisabled()
+    // Left alone, the keyboard starts on the leading button, which may be the one that loses
+    // something.
+    .defaultFocus($focused, question.initialFocus)
+    .onChange(of: question, initial: true) { _, asked in focused = asked.initialFocus }
     .accessibilityElement(children: .contain)
     .accessibilityLabel(question.title)
     .accessibilityIdentifier("question-sheet")
@@ -52,6 +57,7 @@ private struct QuestionSheet: View {
       role: choice == .dismiss ? .cancel : question.isDestructive ? .destructive : nil
     ) { give(choice) }
     .disabled(answering || !asking)
+    .focused($focused, equals: choice)
     switch question.kind(of: choice) {
     case .primary: button.buttonStyle(.floatingPrimary).keyboardShortcut(.defaultAction)
     case .secondary: button.buttonStyle(.floatingSecondary)

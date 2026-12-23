@@ -320,3 +320,40 @@ private func textEdit() -> TextEdit {
   gone.applyWorkspaceClosed(.object(["workspaceId": .string("w")]))
   #expect(gone.pendingClose(forWorkspace: "w") == .drop)
 }
+
+@MainActor @Test func eachPendingCloseIsClearedWhenItsOwnQuestionGoes() throws {
+  let client = try client(asking: .terminal)
+  client.upsertWorkspace(
+    Workspace(workspaceId: "o", name: "other", path: "/other", layout: .object([:])))
+  try client.applyPaneCreated(
+    PaneCreatedEvent(
+      eventId: "2", at: "2026-12-23T12:00:01Z",
+      pane: pane("q", mode: .agent, workspace: "o")))
+  var paneId: String? = "p"
+  var workspaceId: String? = "o"
+  var closed: [String] = []
+  func settle() {
+    paneId.map { client.pendingClose(forPane: $0) }?.settle(&paneId) { closed.append($0) }
+    workspaceId.map { client.pendingClose(forWorkspace: $0) }?.settle(&workspaceId) {
+      closed.append($0)
+    }
+  }
+
+  settle()
+  #expect(paneId == "p" && workspaceId == "o", "a question that stands keeps its id")
+  client.removePane("p")
+  settle()
+  #expect(paneId == nil && workspaceId == "o")
+  client.applyWorkspaceClosed(.object(["workspaceId": .string("o")]))
+  settle()
+  #expect(workspaceId == nil)
+  #expect(closed.isEmpty)
+}
+
+@Test func aCloseStillToHappenRunsOnceAndClearsTheId() {
+  var id: String? = "p"
+  var closed: [String] = []
+  PendingClose.close.settle(&id) { closed.append($0) }
+  PendingClose.close.settle(&id) { closed.append($0) }
+  #expect(id == nil && closed == ["p"])
+}

@@ -19,8 +19,11 @@ func aQuestionHasOneInkButtonAtTheTrailingEdgeAndNeverOneThatLosesSomething(
   #expect(kinds.filter { $0 == .primary }.count == 1)
   #expect(question.answers.last == question.primary)
   #expect(question.answers.contains(.dismiss), "Escape always has an answer on screen")
+  #expect(question.initialFocus == question.primary, "Space and Return do the same")
+  #expect(question.kind(of: question.initialFocus) != .destructive)
   if question.isDestructive {
     #expect(question.primary == .dismiss, "Return never agrees to lose something")
+    #expect(question.initialFocus == .dismiss, "nor does Space")
     #expect(question.kind(of: .confirm) == .destructive)
     #expect(question.keys(of: .confirm) == [.commandDelete])
     #expect(question.keys(of: .dismiss) == [.returnKey, .escape])
