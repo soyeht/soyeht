@@ -75,10 +75,11 @@ record move to `<health-dir>/history/<sha>.<started_at>.*`, and the new record n
 Linux host although macOS can answer them differently (`post_merge_mac.py`: the end-to-end suites with the
 TCC guard, the engine's lint, build and tests). It writes `<health-dir>/mac.json` and nothing that the rest
 of this description names, blames no commit, has its own lock, and keeps its worktree beside the other
-(DIR with `-mac` after its name). It exits 1 when a step failed.
+(DIR with `-mac` after its name). It exits 1 when a step failed, and 3 when none did but the TCC guard could
+read neither of its sources (`unguarded`: not a pass).
 
 Only one run at a time (a lock in the health directory). A problem of the machine, not of
-main (no restricted vocabulary, a gate that cannot start) writes no record and exits 2.
+main (no restricted vocabulary, a fetch that fails, a gate that cannot start) writes no record and exits 2.
 Every gate run gets `--event-file` with the checked commit's message as a pull request (subject
 as title, the rest as body), because a squash merge keeps the pull request's text there: the
 `Verification change:` waiver (`verification_gate.py`), the `Test growth allowance:` line (`growth_gate.py`) and the forbidden-terms scan read it as
@@ -184,7 +185,7 @@ def run_mac(root: Path, sha: str, health: Path, command: list[str], worktree_dir
         print(f"post_merge: {error}; nothing was recorded", file=sys.stderr)
         return 2
     print(post_merge_mac.report(record))
-    return 0 if record["result"] == "pass" else 1
+    return {"pass": 0, post_merge_mac.UNGUARDED: post_merge_mac.UNGUARDED_EXIT}.get(record["result"], 1)
 
 
 def terminate(signal_number: int, frame) -> None:
@@ -204,7 +205,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--remote-root", metavar="PATH",
                         help="the checkout on the host that has scripts/remote_gate.sh")
     parser.add_argument("--editor-meter", type=Path, metavar="REPORT",
-                        default=os.environ.get(EDITOR_METER_ENV) or None,
                         help=f"the VM1 editor measurement to copy into the worktree (${EDITOR_METER_ENV})")
     parser.add_argument("--worktree", type=Path, metavar="DIR", default=os.environ.get(WORKTREE_ENV) or None,
                         help=f"reuse this worktree between runs, keeping its build directories (${WORKTREE_ENV})")
@@ -215,8 +215,11 @@ def main(argv: list[str] | None = None) -> int:
     arguments = parser.parse_args(argv)
     if bool(arguments.remote) != bool(arguments.remote_root):
         parser.error("--remote and --remote-root go together")
-    if arguments.mac and (arguments.remote or arguments.since or arguments.force):
-        parser.error("--mac takes no --remote, --since or --force: it runs here, always, and blames no commit")
+    if arguments.mac and (arguments.remote or arguments.since or arguments.force or arguments.editor_meter):
+        parser.error("--mac takes no --remote, --since, --force or --editor-meter: it runs here, always, blames no "
+                     "commit and has no editor measurement")
+    if arguments.editor_meter is None and os.environ.get(EDITOR_METER_ENV):
+        arguments.editor_meter = Path(os.environ[EDITOR_METER_ENV])
     remote = Remote(arguments.remote, arguments.remote_root) if arguments.remote else None
     if not arguments.mac and not os.environ.get("FORBIDDEN_TERMS"):  # no step of the Mac scans for them
         print("post_merge: provide FORBIDDEN_TERMS through the environment; nothing was recorded",
@@ -239,9 +242,13 @@ def main(argv: list[str] | None = None) -> int:
             return BUSY_EXIT
         signal.signal(signal.SIGTERM, terminate)
         remove_stale_worktrees(root, worktree_dir, prefix)
-        if arguments.sha is None:
-            git(root, "fetch", "origin", "main")
-        sha = git(root, "rev-parse", arguments.sha or "origin/main")
+        try:
+            if arguments.sha is None:
+                git(root, "fetch", "origin", "main")
+            sha = git(root, "rev-parse", arguments.sha or "origin/main")
+        except RuntimeError as error:  # not a step that failed (exit 1)
+            print(f"post_merge: {error}; nothing was recorded", file=sys.stderr)
+            return 2
         if arguments.mac:
             return run_mac(root, sha, health, arguments.check_all.split(), worktree_dir, arguments.keep)
         recorded = read_record(health / f"{sha}.json")

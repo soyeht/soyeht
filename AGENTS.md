@@ -577,7 +577,8 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   (`$SOYEHT_MAIN_HEALTH_DIR`, else `.cache/main-health` of the main checkout; one place, `gate_base.main_health_dir`). It reads
   the `Verification change:` and `Test growth allowance:` lines from the squash commit message, as
   the pre-merge gate reads them from the PR body, so the merge must keep those lines in the commit body. When it
-  is red it reruns the failing step once (a pass is recorded as flaky and blames no commit, and
+  is red it reruns the failing step once (never `e2e:tcc-check`, which cannot be judged without the suites: main
+  stays red with no culprit until a person looks; a pass is recorded as flaky and blames no commit, and
   the steps the failed run never reached still run), then finds the culprit commit by running only the failing step on the commits since the last
   green main (`last_green.json`: a `pass`, or a `needs-measurement` run, where every step passed
   and only the editor measurement on the VM is missing). A probe first runs the steps its step

@@ -36,8 +36,12 @@ RESULT_FILE = "mac.json"
 RUNS_DIRECTORY = "mac"
 SUITES_AREA = "e2e"
 ENGINE_STEPS = (*hosts.MAC_ENGINE_CHECKS, "engine:test")
-# `tcc_guard.py` passes when it may not read one of its two sources, and says so.
-GUARD_SKIPPED = re.compile(r"^tcc_guard: .* skipped$", re.MULTILINE)
+# `tcc_guard.py` passes when it may not read one of its two sources, or both, and says so in one line each.
+GUARD_SKIPPED = re.compile(r"^tcc_guard: .* (record|request) check skipped$", re.MULTILINE)
+GUARD_SOURCES = {"record", "request"}
+# No step failed, and the guard read nothing: nobody knows whether the suites asked for a permission.
+UNGUARDED = "unguarded"
+UNGUARDED_EXIT = 3
 
 
 def on_a_mac() -> bool:
@@ -54,7 +58,8 @@ def mac_steps(areas: dict[str, str]) -> dict[str, str]:
 
 def without_dependents(areas: dict[str, str], failed: str) -> dict[str, str]:
     """`areas` without the steps that read what `failed` makes: a build that failed leaves the programs
-    of an earlier commit in a kept worktree, and a suite must not be judged by those."""
+    of an earlier commit in a kept worktree, and a suite must not be judged by those. Only the direct ones:
+    no step reads what a dependent of another makes, today."""
     return {step: area for step, area in areas.items()
             if failed not in (*PREREQUISITES.get(step, ()), REMOTE_PREREQUISITES.get(step))}
 
@@ -101,9 +106,11 @@ def run_on_mac(root: Path, sha: str, health: Path, command: list[str], worktree_
     }
     with checked_out(root, sha, worktree_dir, keep, MAC_WORKTREE_PREFIX) as (worktree, scratch):
         run_steps(worktree, parent_of(root, sha), record, scratch, command)
-    record["result"] = "fail" if record["failed_steps"] else "pass"
+    skipped = list(GUARD_SKIPPED.finditer(log.read_text(errors="replace")))
+    record["unchecked"] = [line[0] for line in skipped]
+    unguarded = {line[1] for line in skipped} == GUARD_SOURCES
+    record["result"] = "fail" if record["failed_steps"] else UNGUARDED if unguarded else "pass"
     record["duration_seconds"] = round(time.time() - started, 1)
-    record["unchecked"] = GUARD_SKIPPED.findall(log.read_text(errors="replace"))
     load = hosts.local_load()
     if load:
         record["local_load"] = load.as_record()
@@ -115,6 +122,8 @@ def run_on_mac(root: Path, sha: str, health: Path, command: list[str], worktree_
 def report(record: dict) -> str:
     failed = record["failed_steps"]
     state = f"FAILED at {', '.join(failed)}" if failed else "passed"
+    if record["result"] == UNGUARDED:
+        state = "is NOT A PASS: the TCC guard could read neither of its sources"
     lines = [f"post_merge: the Mac-only run of main {record['sha'][:12]} {state} ({record['duration_seconds']:.0f}s)"]
     lines += [f"  not run: {', '.join(record['not_run'])}"] if record["not_run"] else []
     lines += [f"  unchecked: {line}" for line in record["unchecked"]]

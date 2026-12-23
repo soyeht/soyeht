@@ -233,11 +233,13 @@ class AreaTests(unittest.TestCase):
 
 
 # A condition that a Mac and the Linux runner answer differently: a system (Windows and Android are neither),
-# a vendor or a processor, in a `cfg` of either sign.
-SYSTEM_CONDITION = r'\btarget_(?:os\s*=\s*"(?!windows"|android")|(?:vendor|arch)\s*=\s*")'
+# a vendor, a C library or a processor, in a `cfg` of either sign.
+SYSTEM_CONDITION = r'\btarget_(?:os\s*=\s*"(?!windows"|android")|(?:vendor|arch|env)\s*=\s*")'
 # The same question asked at run time (the suffixes of programs are the same on both), and the C types and
-# constants that differ: a cast that one system needs is a lint error on the other.
-SYSTEM_USE = re.compile(SYSTEM_CONDITION + r"|\benv::consts::(?!EXE_|FAMILY)|\bconsts::(?:OS|ARCH|DLL_\w+)\b|\blibc::")
+# constants that differ: a cast that one system needs is a lint error on the other. A path of one system's
+# standard library inside `#[cfg(unix)]` does not compile on the other, and a foreign function is its own.
+SYSTEM_USE = re.compile(SYSTEM_CONDITION + r"|\benv::consts::(?!EXE_|FAMILY)|\bconsts::(?:OS|ARCH|DLL_\w+)\b"
+                        r"|\blibc::|\buse\s+libc\b|\bos::(?:linux|macos|darwin)\b|\bextern\s+\"C\"\s*\{")
 GATED_MODULE = re.compile(r"((?:#\[[^\]]*\]\s*)+)(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;")
 BUILD_SCRIPT = re.compile(r"engine/[^/]+/build\.rs")
 # A file of Linux alone: a Mac compiles nothing of it, so nothing in it can fail there.
@@ -278,11 +280,14 @@ class MacosEngineTests(unittest.TestCase):
         for text in ('#[cfg(target_os = "macos")]', '#[cfg(target_os = "ios")]', '#[cfg(not(target_os = "linux"))]',
                      'if cfg!(target_os="linux") {', '#[cfg(target_vendor = "apple")]', '#[cfg(target_arch = "x86_64")]',
                      "match std::env::consts::OS {", "use std::env::consts::{ARCH, OS};", "consts::ARCH.to_owned()",
+                     '#[cfg(all(unix, not(target_env = "musl")))]', "use std::os::linux::fs::MetadataExt;",
+                     "std::os::macos::fs::MetadataExt::st_flags(&m)", 'unsafe extern "C" {', "use libc as c;",
                      "mode as libc::c_uint", "use libc::{c_int, mode_t};", '#![cfg(any(target_os = "linux", target_os = "macos"))]'):
             with self.subTest(text=text):
                 self.assertEqual(macos_places({"engine/a/src/lib.rs": text}), {"engine/a/src/lib.rs"})
         for text in ("#[cfg(unix)]", "#[cfg(not(windows))]", '#[cfg(target_os = "windows")]', "std::env::consts::EXE_SUFFIX",
                      "/// As `std::env::consts::OS` spells it.", '// target_os = "macos"', "std::f64::consts::PI",
+                     "std::os::unix::fs::MetadataExt", 'extern "C" fn handler(_: i32) {}',
                      '//! Tests.\n#![cfg(target_os = "linux")]\nuse libc::c_int;'):
             with self.subTest(text=text):
                 self.assertEqual(macos_places({"engine/a/src/lib.rs": text}), set())
