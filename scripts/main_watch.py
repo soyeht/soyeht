@@ -299,11 +299,17 @@ def run_pass(root: Path, health: Path, arguments: argparse.Namespace) -> int:
     status_path = health / STATUS_FILE
     status = read_json(status_path)
     gh = arguments.gh.split()
-    gate_worktree.git(root, "fetch", "origin", "main")
-    head = gate_worktree.git(root, "rev-parse", "origin/main")
-    commits = new_commits(root, status.get("last_sha"), head)
-    base = {**status, "head": head, "dry_run": not arguments.apply,
+    base = {**status, "dry_run": not arguments.apply,
             "checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    try:
+        gate_worktree.git(root, "fetch", "origin", "main")
+        head = gate_worktree.git(root, "rev-parse", "origin/main")
+    except RuntimeError as error:  # not a red main (exit 1); the next pass tries again
+        write_json(status_path, {**base, "result": "infrastructure", "note": "origin/main could not be fetched"})
+        print(f"main_watch: {error}; no gate ran and nothing was reverted", file=sys.stderr)
+        return INFRASTRUCTURE_EXIT
+    commits = new_commits(root, status.get("last_sha"), head)
+    base["head"] = head
     if not commits:
         write_json(status_path, {**base, "result": "idle"})
         print(f"main_watch: nothing new on origin/main since {head[:12]}")
