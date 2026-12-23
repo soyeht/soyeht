@@ -121,13 +121,8 @@ private func runRow(_ seq: Int, _ status: SubagentStatus) -> TranscriptMessage {
       text: Array(repeating: "A line of thought.", count: 8).joined(separator: "\n"), complete: true
     )
     let opener = Opener()
-    let host = NSHostingView(
-      rootView: SettledThought(view: transcript([thought]), opener: opener)
-        .frame(width: 520, height: 520))
-    host.frame = CGRect(x: 0, y: 0, width: 520, height: 520)
-    let window = NSWindow(
-      contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
-    window.contentView = host
+    let (host, window) = offscreenHost(
+      SettledThought(view: transcript([thought]), opener: opener))
 
     func document(_ view: NSView) -> NSView? {
       if let scroll = view as? NSScrollView { return scroll.documentView }
@@ -151,5 +146,6 @@ private func runRow(_ seq: Int, _ status: SubagentStatus) -> TranscriptMessage {
       opener.toggle?()
       #expect(try await height { $0 == closed } == closed, "closed")
     }
+    window.contentView = nil
   }
 #endif
