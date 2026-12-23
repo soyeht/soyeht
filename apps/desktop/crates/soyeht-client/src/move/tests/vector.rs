@@ -65,6 +65,7 @@ pub fn choice_of(scenario: &Value) -> Choice {
     Choice {
         pane_id: scenario["paneId"].as_str().unwrap().to_owned(),
         workspace_id: scenario["workspaceId"].as_str().unwrap().to_owned(),
+        clone_project: false,
         confirm_same_repository: false,
         trust_worktree: true,
         stop_turn: false,

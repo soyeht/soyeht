@@ -1,0 +1,39 @@
+ 
+     /work
+ 
+ 
+› scenario-tab
+ 
+ 
+• Running printf 'a     b' > ./probe-file
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+  Would you like to run the following command?
+ 
+  Environment: local
+ 
+  Reason: probe
+ 
+  $ printf 'ab' > ./probe-file
+ 
+ 
+› 1. Yes, proceed (y)                                                                                                   
+  2. Yes, and don't ask again for commands that start with `printf 'a b' > ./probe-file` (p)
+  3. No, and tell Codex what to do differently (esc)
+ 
+  Press enter to confirm or esc to cancel                                                                               

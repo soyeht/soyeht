@@ -47,7 +47,7 @@ use std::{
 
 pub use git::{
     GIT_UNAVAILABLE_MESSAGE, ReadOnlyGit, require_config_environment, require_git,
-    require_git_with, run_git, run_git_with,
+    require_git_with, run_git, run_git_with, run_git_with_input,
 };
 use system::Running;
 
