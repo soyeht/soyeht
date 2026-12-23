@@ -119,6 +119,8 @@ pub(super) const KNOWN: [Known; 6] = [
         id: GEMINI_HARNESS_ID,
         commands: &["gemini"],
         layouts: &["cellar/gemini-cli", "node_modules/@google/gemini-cli"],
+        reports_as: None,
+        asks_first: false,
     },
 ];
 
