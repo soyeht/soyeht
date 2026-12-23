@@ -89,7 +89,7 @@ pub const RENDERED_INVALID: &str = "This message cannot be typed from here.";
 pub const RENDERED_NOT_TYPED: &str = "Nothing was typed. Send again.";
 pub const RENDERED_NO_ENTER: &str =
     "Not sent. The text may be in the program's input line: open the terminal to send or clear it.";
-pub const RENDERED_INPUT_LEFT: &str = "An earlier message may still be in the program's input line, not sent. Open the terminal to send or clear it.";
+pub const RENDERED_INPUT_LEFT: &str = "An earlier message may still be in the input line. Open the terminal and press Enter to send it, or erase it.";
 pub const RENDERED_UNKNOWN: &str =
     "It may not have arrived. Look at the conversation before sending again.";
 pub const RENDERED_GIVEN_UP: &str = "Your message was not sent.";

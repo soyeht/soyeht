@@ -83,6 +83,9 @@ const NO_DIALOG: Dialog = Dialog {
     working: &[],
 };
 
+/// The event Claude Code and Codex run as a prompt is submitted from their input line.
+const PROMPT_SENT: &str = "UserPromptSubmit";
+
 /// The events a harness runs as a turn ends and it goes back to its input prompt: the second is
 /// Claude Code's for a turn that an API error ended.
 const TURN_ENDS: &[&str] = &["Stop", "StopFailure"];
@@ -301,6 +304,7 @@ fn unread(harness: &str, payload: &[u8]) -> Option<PaneViewAskParams> {
         summary: None,
         truncated: Some(true),
         turn_ended: None,
+        prompt_sent: None,
     })
 }
 
@@ -436,6 +440,7 @@ fn question(harness: &str, payload: &Value) -> Option<PaneViewAskParams> {
             .is_some_and(|text| text.chars().count() > SUMMARY_CHARS)
             .then_some(true),
         turn_ended: TURN_ENDS.contains(&name).then_some(true),
+        prompt_sent: (name == PROMPT_SENT).then_some(true),
     })
 }
 
