@@ -1042,6 +1042,12 @@ and can finish it from the engines' states alone.
   - `peer` carries the name the person gave a saved machine, and for this computer the name its
     engine gives in `welcome`. When there is none it is `moveAnotherComputer`, because the other end
     shows it on its own machine; in this window the words still say `moveThisComputer`.
+  - **The machine a move starts from is kept** until the move is over: "Remove" says
+    `machineRemoveMoveOpen`, asks nothing and changes nothing. The Mac goes by the moves the
+    machine's engine last told it, so this holds after the sheet was closed and while the machine is
+    away, for a move the banner of section 10.5 would offer to finish. A machine whose engine
+    revoked this computer, or that answers with another engine, can be removed: nothing could be
+    decided there any more.
   - A machine that is removed, or whose changed engine the person confirms, takes its handle with
     it: a move that is open on the old one is not carried to the new engine, and its sheet says that
     the computer does not answer.

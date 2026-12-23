@@ -202,7 +202,7 @@ struct MachineStrip: View {
           .disabled(status.isDialling)
           .accessibilityIdentifier("machine-try-again")
       }
-      Button("Remove") { confirmsRemoval = true }.buttonStyle(.paneSecondary)
+      Button("Remove") { askRemoval() }.buttonStyle(.paneSecondary)
         .accessibilityIdentifier("machine-remove")
     }
   }
@@ -223,6 +223,15 @@ struct MachineStrip: View {
   private func confirm() {
     do { try machines.confirmChange(of: handle.id) } catch {
       handle.client.problem = error.localizedDescription
+    }
+  }
+
+  /// The question is not asked about a machine that would not be removed.
+  private func askRemoval() {
+    if machines.isMovingFrom(handle.id) {
+      machines.active.problem = MachineError.moveOpen.localizedDescription
+    } else {
+      confirmsRemoval = true
     }
   }
 

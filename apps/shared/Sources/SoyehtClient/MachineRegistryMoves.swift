@@ -16,6 +16,22 @@ extension MachineRegistry {
     return here.map { MoveRoute(source: $0.party, targets: others, here: $0.name) }
   }
 
+  /// Whether a move that starts on the machine `id` is not over and this window can decide it, now
+  /// or when the machine answers again (contract 26, section 10.2). The machine's engine holds the
+  /// session, and nobody here could ask it once the machine is forgotten. An engine that will not
+  /// let this computer in again is not asked anyway, so its machine can be removed.
+  public func isMovingFrom(_ id: String) -> Bool {
+    guard let client = handles.first(where: { $0.id == id })?.client,
+      let route = moveRoute(from: .machine(id))
+    else { return false }
+    switch client.routeProblem {
+    case .route(.revoked, _)?, .engine?: return false
+    default: break
+    }
+    let others = route.targets.map(\.engineId)
+    return client.openMoves.unfinished().contains { $0.otherEnd(among: others) != nil }
+  }
+
   /// A machine as an end of a move. The other engine keeps the name and shows it on its own
   /// machine, where "this computer" would be another one: this computer goes by the name its own
   /// engine gives it, and a saved machine by the name the person gave it.
