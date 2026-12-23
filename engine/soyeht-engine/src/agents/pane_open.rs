@@ -4,6 +4,7 @@
 //! draws, which carries the chief as its actor. A web pane is `web.open`'s.
 
 use super::{
+    preparation::prepare_harness,
     registry::{self, PreparedHarness},
     state::State,
 };
@@ -81,7 +82,8 @@ fn open_with(
         }
         (true, None) => {
             let harness = errors::required(create.harness, "An agent pane needs a harness")?;
-            return Ok(core.prepare_harness(
+            return Ok(prepare_harness(
+                core,
                 connection,
                 method::AGENT_PANE_OPEN,
                 raw,

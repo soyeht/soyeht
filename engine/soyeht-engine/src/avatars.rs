@@ -14,7 +14,10 @@
 //! created and then fails to start leaves the binding and the failed pane. Building the avatar is
 //! the builder's (slice 9), which brings its own calls.
 use crate::{
-    agents::registry::{self, PreparedHarness},
+    agents::{
+        preparation::prepare_harness,
+        registry::{self, PreparedHarness},
+    },
     core::Core,
     dispatch::Outcome,
     errors::{self, Result},
@@ -329,7 +332,8 @@ fn avatar_assign(
     // refused, and the binding stays as it was.
     let Some(harness) = prepared else {
         let harness = request.harness.clone();
-        return Ok(core.prepare_harness(
+        return Ok(prepare_harness(
+            core,
             connection,
             method::AVATAR_ASSIGN,
             params,

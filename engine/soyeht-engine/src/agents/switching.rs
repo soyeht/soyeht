@@ -10,6 +10,7 @@ use super::{
     harness_sign_in::{self, SignInChange},
     naming, native_error,
     pending::{Completion, UserOperation},
+    preparation::prepare_harness,
     registry::{self, PreparedHarness},
     state::{HarnessSwitchCheckpoint, InternalContinuation, Phase, RetiredAgentProcess, State},
     transcript, user_cli,
@@ -144,7 +145,8 @@ impl Core {
     ) -> Result<Outcome> {
         let params = switch_params(raw)?;
         self.switchable(&params)?;
-        Ok(self.prepare_harness(
+        Ok(prepare_harness(
+            self,
             connection,
             PANE_HARNESS_SWITCH,
             raw,
