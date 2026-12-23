@@ -47,6 +47,7 @@ struct WorkspaceTopBar: View {
   /// Space before the first control, so it starts past the window's traffic lights.
   let leadingSpace: Double
 
+  @Environment(PaneMenuAvailability.self) private var menu
   @State private var measurement = WorkspaceTabStripMeasurement.empty
   @State private var scrollOffset = 0.0
   @State private var scroller = HorizontalScrollController()
@@ -108,7 +109,8 @@ struct WorkspaceTopBar: View {
         }
 
         Button(action: onNewPane) { TopBarGlyph(name: "plus") }
-          .help("Open a terminal or agent pane").disabled(!client.connected)
+          .help(menu.newPaneRefusal ?? "Open a terminal or agent pane")
+          .disabled(!menu.engineAnswers)
           .accessibilityLabel("Open a terminal or agent pane")
           .accessibilityIdentifier("new-pane")
         WorkspaceTrustChip(client: client, workspaceId: workspaceId)

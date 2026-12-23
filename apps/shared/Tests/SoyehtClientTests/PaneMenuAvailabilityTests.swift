@@ -6,13 +6,17 @@ import Testing
 /// The view of the window that reports, unless a test has two.
 private let view = UUID()
 
+private func facts(_ change: (inout PaneWindowFacts) -> Void) -> PaneWindowFacts {
+  var facts = PaneWindowFacts(destination: .agents)
+  change(&facts)
+  return facts
+}
+
 @MainActor private func menu(
   _ change: (inout PaneWindowFacts) -> Void = { _ in }
 ) -> PaneMenuAvailability {
-  var facts = PaneWindowFacts(destination: .agents)
-  change(&facts)
   let menu = PaneMenuAvailability()
-  menu.report(facts, by: view)
+  menu.report(facts(change), by: view)
   menu.reportWindow(main: true, appActive: true, at: 0, by: view)
   return menu
 }
@@ -50,6 +54,24 @@ private let view = UUID()
   #expect(!shown.isEnabled, "a minimized window")
   shown.report(minimized: false, by: view)
   #expect(shown.isEnabled)
+}
+
+@MainActor @Test func aPaneOpensOnlyWhereTheEngineInViewAnswers() {
+  let shown = menu()
+  #expect(shown.isEnabled && !shown.opensPane, "the other pane commands stay")
+  #expect(shown.newPaneRefusal != nil)
+  shown.report(facts { $0.engineAnswers = true }, by: view)
+  #expect(shown.opensPane && shown.newPaneRefusal == nil)
+  shown.open(.preferences)
+  #expect(!shown.opensPane, "the rule of the other pane commands holds too")
+  shown.close(.preferences)
+  // The top bar's "+" also works from another place, and says why when it does not.
+  shown.report(facts { ($0.destination, $0.engineAnswers) = (.editor, true) }, by: view)
+  #expect(shown.engineAnswers && !shown.opensPane)
+  shown.report(facts { $0.destination = .editor }, by: view)
+  #expect(!shown.engineAnswers && shown.newPaneRefusal != nil)
+  shown.windowClosed(by: view)
+  #expect(!shown.engineAnswers, "no window, no engine in view")
 }
 
 @MainActor @Test func moveToIsOfferedOnlyWhereThePaneMenuActsAndThePaneCanMove() {

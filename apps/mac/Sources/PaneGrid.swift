@@ -51,6 +51,7 @@ struct PaneGrid: View {
   private static let logger = Logger(
     subsystem: "com.soyeht.next.dev.mac", category: "pane-layout")
 
+  @Environment(PaneMenuAvailability.self) private var menu
   @Bindable var client: EngineClient
   let webHost: MacWebHost
   let workspaceId: String?
@@ -123,6 +124,7 @@ struct PaneGrid: View {
           Text("Your space to begin")
             .font(MacTheme.chrome(MacTheme.TypeScale.heading, weight: .bold))
           Button("New pane", action: onNewPane).buttonStyle(NeoPillButtonStyle(accent: true))
+            .disabled(!menu.engineAnswers).help(menu.newPaneRefusal ?? "")
           if !client.readinessChecklist.complete {
             ReadinessChecklistView(client: client, offersDiagnostics: true)
               .frame(maxWidth: DesignTokens.Layout.readinessWidth)

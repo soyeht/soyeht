@@ -33,6 +33,8 @@ opened and closed there (`WindowOverlay`), and the window draws the one that is 
 - **One at a time.** With an overlay up only its own command acts; under a sheet none does. The menu items
   are disabled, and the same rule (`allows`) answers a command asked for in another way. A sheet the
   engine or an overlay raises comes on top. The order is sheet, overlay, new-pane form, panes.
+- **Opening a pane** also needs the engine in view to answer. That fact is in the same place, so New Pane,
+  the splits, the top bar's "+" and the empty grid's button are off together, with one reason.
 - **The new-pane form** has the keyboard from the moment it opens. The panes beside it are in view and
   not covered, so a click in one, and nothing else, moves the keyboard there; a click in the form takes
   it back.

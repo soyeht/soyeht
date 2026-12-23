@@ -30,11 +30,11 @@ struct PaneKeysHost: ViewModifier {
       .background(PaneWindowStateReader(availability: menu, owner: owner))
       .onDisappear { menu.windowClosed(by: owner) }
       .onReceive(NotificationCenter.default.publisher(for: .newSoyehtPane)) { _ in
-        guard menu.isEnabled else { return }
+        guard menu.opensPane else { return }
         onNew()
       }
       .onReceive(NotificationCenter.default.publisher(for: .splitSoyehtPane)) { note in
-        guard menu.isEnabled, let axis = note.object as? PaneSplitAxis,
+        guard menu.opensPane, let axis = note.object as? PaneSplitAxis,
           let paneId = client.selectedPaneId
         else { return }
         onSplit(paneId, axis)

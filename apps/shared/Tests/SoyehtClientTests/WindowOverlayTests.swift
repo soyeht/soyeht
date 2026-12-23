@@ -159,15 +159,20 @@ func anOverlayTakesTheKeyboardFromThePanesUntilItCloses(overlay: WindowOverlay) 
 
 @Test func aPopoverIgnoresAKeyUntilThePersonMovesInIt() {
   var keys = PopoverStrayKeys()
-  let space: UInt16 = 49
-  let enter: UInt16 = 36
-  for key in [space, enter, 0] {
-    #expect(!keys.passes(keyCode: key, command: false, writing: false), "\(key)")
+  let (space, enter, letter): (UInt16, UInt16, UInt16) = (49, 36, 0)
+  let steps: [(key: UInt16, command: Bool, writing: Bool, passes: Bool, String)] = [
+    (space, false, false, false, "the row the system focused"),
+    (enter, false, false, false, "the same with Return"),
+    (letter, false, false, false, "a letter"),
+    (53, false, false, true, "Escape closes it"),
+    (12, true, false, true, "a key of the menu bar"),
+    (space, false, true, true, "a word in a field of its own"),
+    (space, false, false, false, "still nobody moved"),
+    (48, false, false, true, "Tab moves"),
+    (space, false, false, true, "the row the person moved to"),
+  ]
+  for step in steps {
+    let passes = keys.passes(keyCode: step.key, command: step.command, writing: step.writing)
+    #expect(passes == step.passes, "\(step.4)")
   }
-  #expect(keys.passes(keyCode: 53, command: false, writing: false), "Escape closes it")
-  #expect(keys.passes(keyCode: 12, command: true, writing: false), "the menu bar's")
-  #expect(keys.passes(keyCode: space, command: false, writing: true), "a word in its field")
-  #expect(!keys.passes(keyCode: space, command: false, writing: false))
-  #expect(keys.passes(keyCode: 48, command: false, writing: false), "Tab moves")
-  #expect(keys.passes(keyCode: space, command: false, writing: false), "the row they moved to")
 }

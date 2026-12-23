@@ -335,6 +335,7 @@ struct WorkspaceWindow: View {
     facts.closingPane = paneToClose != nil
     facts.closingWorkspace = workspaceCloseQuestion != nil
     facts.revokingDevice = deviceToRevoke != nil
+    facts.engineAnswers = client.connected
     facts.selectedPaneId = client.selectedPaneId
     return facts
   }
@@ -364,6 +365,7 @@ struct WorkspaceWindow: View {
   }
 
   private func presentNewPane() {
+    guard menu.engineAnswers else { return }
     zoom.leave()
     do {
       let workspaceId = selectedTaskWorkspaceId

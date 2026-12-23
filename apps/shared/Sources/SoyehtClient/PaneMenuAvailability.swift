@@ -13,6 +13,8 @@ public struct PaneWindowFacts: Equatable, Sendable {
   public var closingPane = false
   public var closingWorkspace = false
   public var revokingDevice = false
+  /// The engine whose panes the window shows answers.
+  public var engineAnswers = false
   /// The pane the person works in.
   public var selectedPaneId: String?
 
@@ -54,8 +56,8 @@ public struct PaneClick: Sendable {
 /// What is over the panes of the Mac's window (ADR 0224), and what follows from it: who has the
 /// keyboard, which commands act (ADR 0183), and whether a click selects the pane under it. The
 /// overlays are opened and closed here, and the window draws the ones that are up; the rest are
-/// facts the window reports. None goes through SwiftUI's focus system, so what has the keyboard (the code editor, a terminal, a text field) cannot grey
-/// the menu.
+/// facts the window reports. None goes through SwiftUI's focus system, so what has the keyboard
+/// (the code editor, a terminal, a text field) cannot grey the menu.
 ///
 /// It assumes the app's single `Window` scene, whose view may be rebuilt: showing another machine
 /// replaces it, and the new view can appear before the old one goes. So each reporter gives an
@@ -97,6 +99,18 @@ public final class PaneMenuAvailability {
     window.facts?.destination == .agents && !windowCovered && !newPaneForm && !window.minimized
   }
 
+  /// The same rule for the commands that open a pane: New Pane and the splits also need the engine
+  /// the pane would open on.
+  public var opensPane: Bool { isEnabled && engineAnswers }
+
+  /// Whether the engine in view answers. A button that is no pane command (the top bar's "+", the
+  /// empty grid's) asks only this.
+  public var engineAnswers: Bool { window.facts?.engineAnswers == true }
+
+  /// Why no pane can open, when that is the engine's doing; what is over the window needs no words.
+  public var newPaneRefusal: String? { engineAnswers ? nil : Self.waitsForEngine }
+  static let waitsForEngine = "Reconnecting to the engine…"
+
   private var underSheet: Bool { window.sheet || window.facts?.asksForSheet == true }
 
   /// Something is over the whole window: an overlay, or a sheet, an alert or a dialog.
@@ -124,8 +138,8 @@ public final class PaneMenuAvailability {
   }
 
   /// Shows `wanted` over the pane that is selected (`selected` when the window has not reported it
-  /// yet) and takes the keyboard from the panes at once. False when another cover is up; the form of a new
-  /// pane comes up among the panes even under one.
+  /// yet) and takes the keyboard from the panes at once. False when another cover is up; the form
+  /// of a new pane comes up among the panes even under one.
   @discardableResult public func open(_ wanted: WindowOverlay, over selected: String? = nil) -> Bool
   {
     guard !isUp(wanted) else { return !underSheet }
