@@ -335,6 +335,7 @@ step gate_scripts both e2e-swift-client:unit uv run python -m unittest discover 
 step always both e2e-package-fetch:unit uv run python -m unittest discover -s scripts -p 'test_e2e_package_fetch.py'
 step gate_scripts both e2e-real-harnesses:unit uv run python -m unittest discover -s scripts -p 'test_e2e_real_harnesses.py'
 step gate_scripts both main-watch:unit uv run python -m unittest discover -s scripts -p 'test_main_watch.py'
+step gate_scripts both main-watch-baseline:unit uv run python -m unittest discover -s scripts -p 'test_main_watch_baseline.py'
 step always both require-one-rust-test:unit uv run python -m unittest discover -s scripts -p 'test_require_one_rust_test.py'
 # Without --base, the ratchets compare with the merge-base of origin/main and
 # HEAD and stop the gate when it cannot be resolved.
@@ -344,6 +345,7 @@ step always both hardening:verification-not-weakened uv run python scripts/harde
 step always both hardening:function-length uv run python scripts/hardening_gate.py check-function-length ${base:+--base "$base"}
 step always both hardening:test-growth uv run python scripts/growth_gate.py "$@"
 step gate_scripts both quality:unit uv run python -m unittest discover -s scripts -p 'test_check_quality.py'
+step gate_scripts both quality-ratchet:unit uv run python -m unittest discover -s scripts -p 'test_quality_ratchet.py'
 step always both pane-interior:unit uv run python -m unittest discover -s scripts -p 'test_check_pane_interior.py'
 step always both floating-surfaces:unit uv run python -m unittest discover -s scripts -p 'test_check_floating_surfaces.py'
 step always both floating-surfaces:check uv run python scripts/check_floating_surfaces.py
