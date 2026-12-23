@@ -124,11 +124,15 @@ import SwiftUI
   }
 
   private var composer: some View {
+    let message = client.renderedViews.message(of: paneId)
     let state = RenderedComposerState(
-      block: client.renderedInputBlock(paneId, message: draft),
+      keys: client.renderedInputBlock(paneId),
+      message: client.renderedMessageBlock(paneId, message: draft),
+      sending: message?.state == .sending,
       draftIsEmpty: draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
       turnRunning: pane?.state.isTurnRunning == true)
     return VStack(alignment: .leading, spacing: PaneInteriorMetrics.tightSpacing) {
+      if let message { delivery(message.state) }
       if let block = refused ?? state.notice { blocked(block) }
       HStack(alignment: .bottom, spacing: AgentComposerMetrics.controlSpacing) {
         caret.textField(text: draftBinding)
@@ -151,7 +155,23 @@ import SwiftUI
       .paneInteriorFill(style.canvas, radius: PaneInteriorMetrics.composerRadius)
     }
     .padding(.horizontal, inset).padding(.vertical, PaneInteriorMetrics.cardVerticalPadding)
-    .onChange(of: draft) { _, _ in refused = nil }
+    .onChange(of: draft) { _, draft in
+      refused = nil
+      client.renderedDraftChanged(draft, in: paneId)
+    }
+  }
+
+  @ViewBuilder private func delivery(_ state: RenderedDelivery) -> some View {
+    HStack(spacing: PaneInteriorMetrics.compactSpacing) {
+      note(state.sentence)
+      if state == .waiting {
+        Button("Don't send") { client.dropRenderedMessage(paneId) }
+          .buttonStyle(PanePillButtonStyle(.secondary, style: style))
+      } else if state.terminalHelps {
+        Button("Type in the terminal", action: openTerminal)
+          .buttonStyle(PanePillButtonStyle(.secondary, style: style))
+      }
+    }
   }
 
   private func blocked(_ block: RenderedInputBlock) -> some View {
@@ -168,7 +188,9 @@ import SwiftUI
   @ViewBuilder private func sendButton(_ action: AgentComposerAction) -> some View {
     let button = AgentComposerActionButton(
       action: action, style: style, send: submit,
-      stop: { if !client.interruptRenderedTurn(paneId) { sayWhy() } })
+      stop: {
+        if !client.interruptRenderedTurn(paneId) { refused = client.renderedInputBlock(paneId) }
+      })
     #if os(iOS)
       button.keyboardShortcut(.return, modifiers: .command)
     #else
@@ -176,14 +198,13 @@ import SwiftUI
     #endif
   }
 
-  private func sayWhy() { refused = client.renderedInputBlock(paneId, message: draft) }
+  private func sayWhy() { refused = client.renderedMessageBlock(paneId, message: draft) }
 
   private func submit() {
     guard client.sendRenderedMessage(draft, to: paneId) else {
       sayWhy()
       return
     }
-    AgentPromptDrafts.shared.set("", for: paneId)
     pin.repin()
     focused = true
   }
@@ -206,6 +227,8 @@ extension RenderedInputBlock {
     case .reading: "Still reading the conversation. Send again."
     case .unreportedHarness: "A dialog of this program would not show here."
     case .tooLong: "Too long to type from here in one piece."
+    case .olderEngine: "This computer's Soyeht is older and takes no message from here."
+    case .notStarted: "The program was not seen at its prompt yet."
     }
   }
 
@@ -213,7 +236,32 @@ extension RenderedInputBlock {
   fileprivate var terminalHelps: Bool {
     switch self {
     case .disconnected, .ended, .reading: false
-    case .question, .notLive, .unreportedHarness, .tooLong: true
+    case .question, .notLive, .unreportedHarness, .tooLong, .olderEngine, .notStarted: true
+    }
+  }
+}
+
+extension RenderedDelivery {
+  fileprivate var sentence: String {
+    switch self {
+    case .sending: "Sending…"
+    case .waiting: "The program is busy. This is sent when it is ready."
+    case .refused(.terminalOnly): "The computer cannot type into what the program shows now."
+    case .refused(.unread): "The computer could not read the program's screen. Send again."
+    case .refused(.stale): "The conversation changed. Read it, then send again."
+    case .refused(.invalid): "This message cannot be typed from here."
+    case .refused(.notTyped): "Nothing was typed. Send again."
+    case .refused(.noEnter):
+      "Not sent. The text may be in the terminal's input line: look there first."
+    case .refused(.unknown):
+      "It may not have arrived. Look at the conversation before sending again."
+    }
+  }
+
+  fileprivate var terminalHelps: Bool {
+    switch self {
+    case .sending, .waiting, .refused(.unread), .refused(.stale), .refused(.notTyped): false
+    case .refused(.terminalOnly), .refused(.invalid), .refused(.noEnter), .refused(.unknown): true
     }
   }
 }

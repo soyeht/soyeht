@@ -31,10 +31,11 @@ import Testing
 }
 
 @Test func theComposerOffersWhatCanBeTyped() {
-  func state(_ block: RenderedInputBlock?, empty: Bool = false, running: Bool = false)
-    -> RenderedComposerState
-  {
-    RenderedComposerState(block: block, draftIsEmpty: empty, turnRunning: running)
+  func state(
+    _ block: RenderedInputBlock?, empty: Bool = false, running: Bool = false, sending: Bool = false
+  ) -> RenderedComposerState {
+    RenderedComposerState(
+      keys: block, message: block, sending: sending, draftIsEmpty: empty, turnRunning: running)
   }
   #expect(state(nil).enabled && !state(nil).stops && state(nil).notice == nil)
   #expect(!state(nil, empty: true).enabled)
@@ -47,4 +48,9 @@ import Testing
   }
   // A read on its way does not blink the button; a tap is refused then.
   #expect(state(.reading).enabled && state(.reading).notice == nil)
+  #expect(!state(nil, sending: true).enabled, "one message at a time")
+  // What blocks a message alone, an older engine say, leaves the stop key.
+  let older = RenderedComposerState(
+    keys: nil, message: .olderEngine, sending: false, draftIsEmpty: true, turnRunning: true)
+  #expect(older.stops && older.notice == .olderEngine)
 }

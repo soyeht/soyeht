@@ -51,6 +51,16 @@ public struct RenderedView: Sendable {
   public internal(set) var ignoredRecords: UInt32 = 0
   /// The last read failed. The items and the state are those of the last one that did not.
   public internal(set) var readFailed = false
+  /// The engine's three words for `pane.view.say`: the harness reports its dialogs, it was seen at
+  /// its prompt, and it waits there now.
+  public internal(set) var reportsQuestions = false
+  public internal(set) var started = false
+  public internal(set) var idle = false
+
+  /// Whether a message that waited for the harness may go now.
+  var takesMessage: Bool {
+    status == .live && !readFailed && reportsQuestions && started && idle && waitingQuestion == nil
+  }
 
   /// The cursor of the next read: the opaque pair of the `afterSeq` and the `epoch` of the page it
   /// came from. `nil` reads the whole view.
@@ -115,6 +125,8 @@ public final class RenderedViewReplica: ClientReplica {
   public private(set) var views: [String: RenderedView] = [:]
   /// The answers this device gave, by pane and by question.
   private var answers: [String: [String: RenderedAnswer]] = [:]
+  /// The message this device sent to each pane, until it is in the pane or given up.
+  private var messages: [String: RenderedMessage] = [:]
   /// Who shows each pane. Two views of one pane (a card rebuilt before the old one is taken down)
   /// never end each other's reading.
   @ObservationIgnored private var owners: [String: Set<ObjectIdentifier>] = [:]
@@ -169,6 +181,46 @@ public final class RenderedViewReplica: ClientReplica {
     answers[paneId]?[itemId] = outcome
   }
 
+  public func message(of paneId: String) -> RenderedMessage? { messages[paneId] }
+
+  /// What `pane.view.say` names of the view the person looks at: its cursor. `nil` before a page.
+  func readCursor(of paneId: String) -> (epoch: String, afterSeq: String)? {
+    views[paneId]?.cursor.map { ($0.epoch, String($0.afterSeq)) }
+  }
+
+  /// Takes `text` as the message on its way from this device: false while another is.
+  func beginMessage(_ paneId: String, text: String) -> Bool {
+    guard isShown(paneId), messages[paneId]?.state != .sending else { return false }
+    messages[paneId] = RenderedMessage(text: text, state: .sending)
+    return true
+  }
+
+  /// What became of the message on its way: `nil` when nothing is left of it here.
+  func finishMessage(_ paneId: String, _ state: RenderedDelivery?) {
+    guard let message = messages[paneId], message.state == .sending else { return }
+    messages[paneId] = state.map { RenderedMessage(text: message.text, state: $0) }
+  }
+
+  /// The waiting message, on its way again, once the view says the harness waits for it.
+  func takeWaitingMessage(_ paneId: String) -> String? {
+    guard let message = messages[paneId], message.state == .waiting, isCurrent(paneId),
+      view(of: paneId).takesMessage
+    else { return nil }
+    messages[paneId] = RenderedMessage(text: message.text, state: .sending)
+    return message.text
+  }
+
+  /// The person changed the field or gave the message up: it does not wait, and its refusal is old.
+  func dropMessage(_ paneId: String) {
+    if messages[paneId]?.state != .sending { messages.removeValue(forKey: paneId) }
+  }
+
+  /// A message that waited does not go by itself into a session other than the one it was for, or
+  /// after a time nothing was heard.
+  private func stopWaiting(_ paneId: String) {
+    if messages[paneId]?.state == .waiting { messages.removeValue(forKey: paneId) }
+  }
+
   /// The panes some view shows now.
   var shownPaneIds: [String] { owners.keys.sorted() }
 
@@ -200,6 +252,7 @@ public final class RenderedViewReplica: ClientReplica {
     owners.removeValue(forKey: paneId)
     views.removeValue(forKey: paneId)
     answers.removeValue(forKey: paneId)
+    messages.removeValue(forKey: paneId)
     beats.removeValue(forKey: paneId)?.cancel()
     current.remove(paneId)
     noticed.removeValue(forKey: paneId)
@@ -252,6 +305,7 @@ public final class RenderedViewReplica: ClientReplica {
     if foreign && !page.reset {
       // Items above an `afterSeq` of another view are not the rest of this one.
       answers.removeValue(forKey: page.paneId)
+      stopWaiting(page.paneId)
       view = RenderedView()
       views[page.paneId] = view
       current.remove(page.paneId)
@@ -260,11 +314,15 @@ public final class RenderedViewReplica: ClientReplica {
     // A view numbered again names its questions again: an answer to the old one is not one to it.
     if page.reset {
       answers.removeValue(forKey: page.paneId)
+      stopWaiting(page.paneId)
       view = RenderedView()
     }
     view.readFailed = false
     view.state = page.state
     view.harness = page.harness
+    view.reportsQuestions = page.reportsQuestions == true
+    view.started = page.started == true
+    view.idle = page.idle == true
     view.ignoredRecords = page.ignoredRecords
     view.lastSeq = lastSeq
     Self.merge(page.items, incoming, into: &view)
@@ -300,7 +358,8 @@ public final class RenderedViewReplica: ClientReplica {
       views[event.paneId] = view
     }
     if changed { outdate(event.paneId) }
-    return changed
+    // The event of a harness back at its prompt says nothing but that the view changed.
+    return changed || messages[event.paneId]?.state == .waiting
   }
 
   /// The engine refused to read `paneId`'s view (it has none: not a terminal pane, or not a pane).
@@ -325,7 +384,10 @@ public final class RenderedViewReplica: ClientReplica {
     for beat in beats.values { beat.cancel() }
     beats.removeAll()
     // What changes while nothing is connected is not told.
-    for paneId in views.keys { outdate(paneId) }
+    for paneId in views.keys {
+      outdate(paneId)
+      stopWaiting(paneId)
+    }
   }
 
   /// A paired device forgets what the engine said; the views that are shown start empty and are

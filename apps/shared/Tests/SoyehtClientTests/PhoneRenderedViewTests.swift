@@ -129,15 +129,31 @@ private func words(_ rows: [RenderedRow]) -> [String] {
 @MainActor private final class PhoneEngine {
   var items: [RenderedItem] = []
   var state = RenderedViewState.live
+  var epoch = "e1"
+  /// The page's `reportsQuestions`, `started` and `idle`.
+  var reports = true
+  var started = true
+  var idle = true
+  /// What the next `pane.view.say` are refused with, one each; then they answer `said`.
+  var saying: [ErrorKind] = []
+  var said = PaneViewSayResult(acceptedBytes: 9, complete: true)
   var asked: [(method: RequestMethod, params: JsonValue)] = []
+  var reads = 0
   var refusal: [RequestMethod: String] = [:]
 
   func serve(_ method: RequestMethod, _ params: JsonValue) async throws -> JsonValue {
     if method == .paneViewRead {
+      reads += 1
       if let kind = refusal[method] { throw ClientFailure.remote(kind, "refused") }
-      return try .encoded(Fixture.page(state: state, items: items))
+      return try .encoded(
+        Fixture.page(
+          epoch: epoch, state: state, items: items, reports: reports, started: started, idle: idle))
     }
     asked.append((method, params))
+    if method == .paneViewSay {
+      if !saying.isEmpty { throw ClientFailure.remote(saying.removeFirst().rawValue, "refused") }
+      return try .encoded(said)
+    }
     if let kind = refusal[method] { throw ClientFailure.remote(kind, "refused") }
     return .object([:])
   }
@@ -153,6 +169,7 @@ private func words(_ rows: [RenderedRow]) -> [String] {
       token: "token", key: Data(repeating: 0, count: 32), engineKey: Data(repeating: 1, count: 32)))
   client.requestStub = { method, params in try await engine.serve(method, params) }
   client.connected = true
+  client.engineCapabilities = [EngineCapability.view_say.rawValue]
   client.connectionActor = Actor(role: .human_device, client: "iphone", deviceId: "phone")
   client.renderedViews.beatInterval = .seconds(3600)
   client.paneSizes.settleDelay = .zero
@@ -245,21 +262,188 @@ private actor Typed {
   return typed
 }
 
-@MainActor @Test func aMessageFromTheConversationIsPastedAndEnteredIntoThePane() async throws {
-  let (_, client, owner) = try await showing([Fixture.item("a", seq: 1)])
-  let typed = recordInput(client)
-  #expect(!client.sendRenderedMessage(" \n ", to: "p"))
-  #expect(client.sendRenderedMessage("fix \u{1b}[201~this\r\nand that\u{3}", to: "p"))
-  await settle { client.terminalInput.isIdle }
-  #expect(client.interruptRenderedTurn("p"))
-  await settle { client.terminalInput.isIdle }
+/// The messages `pane.view.say` was asked to type.
+@MainActor private func said(_ engine: PhoneEngine) throws -> [PaneViewSayParams] {
+  try engine.asked.filter { $0.method == .paneViewSay }
+    .map { try $0.params.decoded(PaneViewSayParams.self) }
+}
 
-  let pieces = await typed.pieces
-  #expect(pieces.map(\.paneId) == ["p", "p"])
-  #expect(
-    pieces.map(\.text) == ["\u{1b}[200~fix [201~this\nand that\u{1b}[201~\r", "\u{1b}"],
-    "no control character of the text ends the paste or presses a key")
-  client.hideRenderedView("p", owner: owner)
+/// Puts `text` in the field of `p`, as the person does, and sends it.
+@MainActor private func send(_ text: String, from client: EngineClient) -> Bool {
+  AgentPromptDrafts.shared.set(text, for: "p")
+  return client.sendRenderedMessage(text, to: "p")
+}
+
+/// Reads the view again and waits until the client holds what the engine says now.
+@MainActor private func readAgain(_ client: EngineClient, _ engine: PhoneEngine) async {
+  let before = engine.reads
+  client.resumeRenderedViews()
+  await settle { engine.reads > before && client.renderedViews.isCurrent("p") }
+}
+
+/// The event of a harness that came back to its prompt: the view's state and `lastSeq` are as
+/// they were. Waits for the read it brings.
+@MainActor private func promptEvent(_ client: EngineClient, _ engine: PhoneEngine) async throws {
+  let before = engine.reads
+  let event = PaneViewChangedEvent(paneId: "p", state: engine.state, lastSeq: "1")
+  try client.applyRenderedViewEvent(.encoded(event))
+  await settle { engine.reads > before && client.renderedViews.isCurrent("p") }
+  #expect(engine.reads > before, "a waiting message reads at every event")
+}
+
+// The field of the pane `p` is one for the process: the tests that write it run one at a time.
+@Suite(.serialized) @MainActor struct PhoneMessageTests {
+  @Test func aMessageGoesWithPaneViewSayAndTheClientTypesNothingOfIt() async throws {
+    let (engine, client, owner) = try await showing([Fixture.item("a", seq: 1)])
+    let typed = recordInput(client)
+    #expect(!send(" \n ", from: client))
+    #expect(send("fix this\r\nand that", from: client))
+    #expect(!client.sendRenderedMessage("more", to: "p"), "one at a time")
+    #expect(client.renderedViews.message(of: "p")?.state == .sending)
+    await settle { client.renderedViews.message(of: "p") == nil }
+    #expect(AgentPromptDrafts.shared.text(for: "p") == "", "it is in the pane")
+    let sent = try said(engine)
+    #expect(sent.map(\.text) == ["fix this\r\nand that"], "the engine cleans what it types")
+    #expect(sent.first?.paneId == "p" && sent.first?.epoch == "e1")
+    #expect(sent.first?.afterSeq == "1", "the cursor of the view the person looks at")
+    #expect(sent.first?.idempotencyKey.isEmpty == false)
+
+    // The harness's own interrupt is a key, not a message.
+    #expect(client.interruptRenderedTurn("p"))
+    await settle { client.terminalInput.isIdle }
+    #expect(await typed.pieces.map(\.text) == ["\u{1b}"])
+    client.hideRenderedView("p", owner: owner)
+  }
+
+  @Test func anEngineWithoutPaneViewSayIsSentNoMessage() async throws {
+    let (engine, client, owner) = try await showing([Fixture.item("a", seq: 1)])
+    let typed = recordInput(client)
+    client.engineCapabilities = []
+    #expect(client.renderedMessageBlock("p") == .olderEngine)
+    #expect(!send("hi", from: client))
+    await settle { client.terminalInput.isIdle }
+    #expect(await typed.pieces.isEmpty, "and nothing is typed with pane.input instead")
+    #expect(engine.count(.paneViewSay) == 0)
+    #expect(AgentPromptDrafts.shared.text(for: "p") == "hi")
+    #expect(client.renderedInputBlock("p") == nil, "the stop key is as before")
+    client.hideRenderedView("p", owner: owner)
+  }
+
+  @Test func theEnginesWordOfThePromptBlocksAMessage() async throws {
+    let (engine, client, owner) = try await showing([Fixture.item("a", seq: 1)])
+    engine.started = false
+    await readAgain(client, engine)
+    #expect(client.renderedMessageBlock("p") == .notStarted)
+    #expect(!send("hi", from: client))
+    engine.reports = false
+    await readAgain(client, engine)
+    #expect(client.renderedMessageBlock("p") == .unreportedHarness)
+    #expect(engine.count(.paneViewSay) == 0)
+    client.hideRenderedView("p", owner: owner)
+  }
+
+  @Test func aRefusedMessageStaysInItsFieldAndIsNeverSentAgainByItself() async throws {
+    let cases: [(ErrorKind, RenderedRefusal)] = [
+      (.terminal_only, .terminalOnly), (.stale_reference, .stale), (.invalid_params, .invalid),
+      (.internal_error, .unknown), (.resync_required, .unknown),
+    ]
+    for (kind, refusal) in cases {
+      let (engine, client, owner) = try await showing([Fixture.item("a", seq: 1)])
+      engine.saying = [kind]
+      #expect(send("hi", from: client))
+      await settle { client.renderedViews.message(of: "p")?.state == .refused(refusal) }
+      #expect(client.renderedViews.message(of: "p")?.state == .refused(refusal), "\(kind)")
+      await readAgain(client, engine)
+      #expect(engine.count(.paneViewSay) == 1, "\(kind)")
+      #expect(AgentPromptDrafts.shared.text(for: "p") == "hi")
+      #expect(client.problem == nil, "the view says it, not an alert")
+      client.hideRenderedView("p", owner: owner)
+    }
+  }
+
+  @Test func aMessageTypedWithNoEnterOrNotAtAllSaysWhich() async throws {
+    let cases: [(PaneViewSayResult, RenderedRefusal)] = [
+      (PaneViewSayResult(acceptedBytes: 14, complete: false, refused: .harness_busy), .noEnter),
+      (PaneViewSayResult(acceptedBytes: 5, complete: false), .noEnter),
+      (PaneViewSayResult(acceptedBytes: 0, complete: false), .notTyped),
+    ]
+    for (answer, refusal) in cases {
+      let (engine, client, owner) = try await showing([Fixture.item("a", seq: 1)])
+      engine.said = answer
+      #expect(send("hi", from: client))
+      await settle { client.renderedViews.message(of: "p")?.state == .refused(refusal) }
+      #expect(client.renderedViews.message(of: "p")?.state == .refused(refusal))
+      #expect(AgentPromptDrafts.shared.text(for: "p") == "hi")
+      client.hideRenderedView("p", owner: owner)
+    }
+  }
+
+  @Test func aScreenNotReadInTimeIsAskedAgainWithTheSameKey() async throws {
+    for (busy, asked) in [(2, 3), (3, 3)] {
+      let (engine, client, owner) = try await showing([Fixture.item("a", seq: 1)])
+      engine.saying = Array(repeating: .pane_busy, count: busy)
+      #expect(send("hi", from: client))
+      let left: RenderedDelivery? = busy < asked ? nil : .refused(.unread)
+      await settle { client.renderedViews.message(of: "p")?.state == left }
+      #expect(client.renderedViews.message(of: "p")?.state == left)
+      let sent = try said(engine)
+      #expect(sent.count == asked)
+      #expect(Set(sent.map(\.idempotencyKey)).count == 1)
+      client.hideRenderedView("p", owner: owner)
+    }
+  }
+
+  /// A message said while the harness works.
+  private func waiting() async throws -> (PhoneEngine, EngineClient, RenderedViewOwner) {
+    let (engine, client, owner) = try await showing([Fixture.item("a", seq: 1)])
+    engine.saying = [.harness_busy]
+    engine.idle = false
+    #expect(send("next", from: client))
+    await settle { client.renderedViews.message(of: "p")?.state == .waiting }
+    #expect(client.renderedViews.message(of: "p")?.state == .waiting)
+    return (engine, client, owner)
+  }
+
+  @Test func aMessageForABusyHarnessIsSentWhenAPageSaysItIsIdle() async throws {
+    let (engine, client, owner) = try await waiting()
+    try await promptEvent(client, engine)
+    #expect(engine.count(.paneViewSay) == 1, "not while the harness works")
+
+    engine.idle = true
+    try await promptEvent(client, engine)
+    await settle { client.renderedViews.message(of: "p") == nil }
+    let sent = try said(engine)
+    #expect(sent.map(\.text) == ["next", "next"])
+    #expect(Set(sent.map(\.idempotencyKey)).count == 2, "a new key")
+    #expect(AgentPromptDrafts.shared.text(for: "p") == "")
+    client.hideRenderedView("p", owner: owner)
+  }
+
+  @Test func aMessageNoLongerWhatThePersonSeesOrForThatSessionDoesNotGo() async throws {
+    let givenUp: [(String, @MainActor (EngineClient, PhoneEngine) -> Void)] = [
+      (
+        "changed",
+        { client, _ in
+          AgentPromptDrafts.shared.set("next, and", for: "p")
+          client.renderedDraftChanged("next, and", in: "p")
+        }
+      ),
+      ("changed with no view up", { _, _ in AgentPromptDrafts.shared.set("", for: "p") }),
+      ("given up", { client, _ in client.dropRenderedMessage("p") }),
+      ("disconnected", { client, _ in client.renderedViews.cancelInFlight() }),
+      ("another view", { _, engine in engine.epoch = "e2" }),
+    ]
+    for (name, giveUp) in givenUp {
+      let (engine, client, owner) = try await waiting()
+      giveUp(client, engine)
+      engine.idle = true
+      await readAgain(client, engine)
+      await settle { client.renderedViews.message(of: "p") == nil }
+      #expect(client.renderedViews.message(of: "p") == nil, "\(name)")
+      #expect(engine.count(.paneViewSay) == 1, "\(name)")
+      client.hideRenderedView("p", owner: owner)
+    }
+  }
 }
 
 /// What blocks a message, with nothing typed for it: `client` is asked to send and to stop.
@@ -315,7 +499,7 @@ private actor Typed {
   let (_, client, owner) = try await showing([Fixture.item("a", seq: 1)])
   let typed = recordInput(client)
   let long = String(repeating: "x", count: ClientPolicy.terminalInputChunkBytes)
-  #expect(client.renderedInputBlock("p", message: long) == .tooLong)
+  #expect(client.renderedMessageBlock("p", message: long) == .tooLong)
   #expect(!client.sendRenderedMessage(long, to: "p"))
   await settle { client.terminalInput.isIdle }
   #expect(await typed.pieces.isEmpty)
