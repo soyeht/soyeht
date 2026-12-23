@@ -1,3 +1,4 @@
+import Foundation
 import SoyehtProtocol
 
 /// Where the editor view is asked to land: a caret, or a selection, at lines of the whole file.
