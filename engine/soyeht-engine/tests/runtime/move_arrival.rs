@@ -5,7 +5,7 @@
 
 use super::language_and_project_search::decide_folder;
 use super::move_check::{agent_over_with, git};
-use super::move_source::{dirty_clone, part_bytes, prepare, updated};
+use super::move_source::{assert_harness_ready, dirty_clone, part_bytes, prepare, updated};
 use super::move_target::{names_in, put_params, send_part};
 use super::*;
 
@@ -280,13 +280,14 @@ fn a_move_arrives_in_a_worktree_with_its_work_and_nothing_runs_until_the_start()
     assert_eq!(started["state"], "starting");
     let done = updated(&mut pair.to, "arrive-one", "started");
     assert_eq!(done["continuation"], "package");
-    // The clients draw the arrival from this event: the pane carries no move once it has started
-    // (contract 26, section 9.3), so the event names the pane and the computer it came from.
+    // The pane carries no move once it has started (contract 26, section 9.3): the event names the
+    // pane and the computer it came from, and the card is on the pane.
     assert_eq!(done["side"], "target");
     assert_eq!(done["paneId"], pane);
     assert!(done["peer"]["name"].is_string() && done["at"].is_string());
     let view = pair.to.pane(&pane);
     assert!(view.get("move").is_none_or(Value::is_null));
+    let kept = arrival_kept(&mut pair, &pane, &done);
     wait_until("the agent of the arrival", || {
         pair.to.pane(&pane)["agent"]["sessionId"].is_string()
     });
@@ -294,7 +295,28 @@ fn a_move_arrives_in_a_worktree_with_its_work_and_nothing_runs_until_the_start()
     let row = pair.to.call("move.status", json!({"moveId":"arrive-one"}));
     assert_eq!(row["moves"][0]["state"], "started");
     assert_eq!(row["moves"][0]["continuation"], "package");
+    arrival_survives_a_restart(&mut pair, &pane, &kept);
     drop(pair.work);
+}
+
+/// What the card says stays on the pane (section 10.2): where from and when, how the conversation
+/// continued and what the target warned of. Returns it.
+fn arrival_kept(pair: &mut Pair, pane: &str, done: &Value) -> Value {
+    let kept = pair.to.pane(pane)["arrival"].clone();
+    assert_eq!(kept["moveId"], "arrive-one");
+    assert_eq!(kept["peer"], done["peer"]);
+    assert!(kept["at"].is_string());
+    assert_eq!(kept["continuation"], "package");
+    assert_eq!(kept["warnings"][0]["kind"], "branch_in_use");
+    kept
+}
+
+/// A window that opens after the engine started again finds the same card.
+fn arrival_survives_a_restart(pair: &mut Pair, pane: &str, kept: &Value) {
+    pair.target.kill_engine();
+    pair.target.start();
+    let mut again = pair.target.subscribed_client();
+    assert_eq!(&again.pane(pane)["arrival"], kept);
 }
 
 /// The kinds of the warnings an `arrived` event carries.
@@ -330,6 +352,7 @@ fn a_cancelled_arrival_takes_its_pane_and_worktree_away_and_a_changed_one_stays(
         params["moveId"] == "arrive-two" && params["reason"] == "worktree_kept"
     });
     assert_eq!(kept["state"], "cancelled");
+    assert_harness_ready(&mut pair.to, "on the target, after a cancelled arrival");
     assert!(worktree.join("mine.txt").exists());
     let closed = pair.to.notifications("pane.closed");
     assert!(closed.iter().any(|event| event["paneId"] == pane));
@@ -356,6 +379,7 @@ fn a_folder_that_is_not_trusted_refuses_the_arrival_and_the_move_can_still_be_ca
     );
     assert_eq!(refused["error"]["data"]["moveReason"], "folder_not_trusted");
     assert_eq!(refused["error"]["data"]["side"], "target");
+    assert_harness_ready(&mut pair.to, "on the target, after a refused arrival");
     // Nothing was made: no worktree, and the move is as it was, still to be carried on or ended.
     assert!(!pair.clone.join(".test-worktrees").exists());
     let held = pair
@@ -379,6 +403,7 @@ fn a_transcript_that_is_not_one_ends_the_move_and_leaves_no_worktree() {
     );
     let ended = updated(&mut pair.to, "arrive-four", "cancelled");
     assert_eq!(ended["reason"], "failed");
+    assert_harness_ready(&mut pair.to, "on the target, after an arrival that failed");
     assert!(!pair.clone.join(".test-worktrees").exists());
     // A step asked of a move that is over answers what it is, and starts nothing.
     let late = pair.to.request(
