@@ -122,10 +122,7 @@ public final class MachineRegistry {
 
   /// The engine the window shows. A machine that was removed leaves the window on the local one.
   public var active: EngineClient {
-    if case .machine(let id) = selection, let handle = handles.first(where: { $0.id == id }) {
-      return handle.client
-    }
-    return local
+    machineInView?.client ?? local
   }
 
   public func select(_ selection: MachineSelection) {

@@ -52,6 +52,7 @@ struct PaneGrid: View {
     subsystem: "com.soyeht.next.dev.mac", category: "pane-layout")
 
   @Bindable var client: EngineClient
+  let machines: MachineRegistry
   let webHost: MacWebHost
   let workspaceId: String?
   let mode: PaneMode?
@@ -69,13 +70,14 @@ struct PaneGrid: View {
   @State private var interaction = PaneLayoutInteractionState()
 
   init(
-    client: EngineClient, webHost: MacWebHost, workspaceId: String?, mode: PaneMode?,
-    viewportSize: CGSize, layoutPersistenceEnabled: Bool = true,
+    client: EngineClient, machines: MachineRegistry, webHost: MacWebHost, workspaceId: String?,
+    mode: PaneMode?, viewportSize: CGSize, layoutPersistenceEnabled: Bool = true,
     newPane: NewPanePlaceholderPresentation? = nil, zoomedPaneId: String? = nil,
     onClose: @escaping (String) -> Void, onNewPane: @escaping () -> Void,
     onSplit: @escaping (String, PaneSplitAxis) -> Void, onTasks: @escaping () -> Void
   ) {
     self.client = client
+    self.machines = machines
     self.webHost = webHost
     self.workspaceId = workspaceId
     self.mode = mode
@@ -114,21 +116,13 @@ struct PaneGrid: View {
         .task(id: layout.repairTaskID) {
           persistRepairIfNeeded(layout)
         }
-      } else if panes.isEmpty, mode == .editor, let workspaceId {
+      } else if panes.isEmpty, mode == .editor, let workspaceId,
+        case .answers = machines.engineInView
+      {
         EditorEmptySurface(client: client, workspaceId: workspaceId, openFile: openEditorFile)
           .padding(PaneLayoutContentMetrics.paneCardInset)
       } else if panes.isEmpty {
-        VStack(spacing: MacTheme.Space.x18) {
-          SoyehtMark()
-          Text("Your space to begin")
-            .font(MacTheme.chrome(MacTheme.TypeScale.heading, weight: .bold))
-          Button("New pane", action: onNewPane).buttonStyle(NeoPillButtonStyle(accent: true))
-          if !client.readinessChecklist.complete {
-            ReadinessChecklistView(client: client, offersDiagnostics: true)
-              .frame(maxWidth: DesignTokens.Layout.readinessWidth)
-          }
-        }
-        .frame(width: viewportSize.width, height: viewportSize.height)
+        emptyStage.frame(width: viewportSize.width, height: viewportSize.height)
       }
     }
     .frame(width: viewportSize.width, height: viewportSize.height)
@@ -147,6 +141,30 @@ struct PaneGrid: View {
       interaction.clear()
     }
     .onAppear { handleLayoutFailure(client.paneLayouts.failure) }
+  }
+
+  /// What stands where the panes would be, for the engine in view (`EngineInView`).
+  @ViewBuilder private var emptyStage: some View {
+    switch machines.engineInView {
+    case .machineAway(let name, _): MachineAwayStage(machines: machines, name: name)
+    case .thisComputerDown: beginStage(offersNewPane: false, showsSetup: true)
+    case .answers(let needsSetup): beginStage(offersNewPane: true, showsSetup: needsSetup)
+    }
+  }
+
+  private func beginStage(offersNewPane: Bool, showsSetup: Bool) -> some View {
+    VStack(spacing: MacTheme.Space.x18) {
+      SoyehtMark()
+      Text("Your space to begin")
+        .font(MacTheme.chrome(MacTheme.TypeScale.heading, weight: .bold))
+      if offersNewPane {
+        Button("New pane", action: onNewPane).buttonStyle(NeoPillButtonStyle(accent: true))
+      }
+      if showsSetup {
+        ReadinessChecklistView(client: client, offersDiagnostics: true)
+          .frame(maxWidth: DesignTokens.Layout.readinessWidth)
+      }
+    }
   }
 
   private func openEditorFile() {

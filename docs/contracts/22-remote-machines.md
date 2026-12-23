@@ -547,7 +547,15 @@ Built in slice F6, with a refusal in words wherever a feature cannot work.
    this rule.
 6. **Voice, the avatar's drawing and dictation run in the client** (contract 20). Only text crosses.
 7. **Usage, readiness, settings and skills are per engine.** A client shows them for the machine in
-   view and does not add them across machines.
+   view and does not add them across machines. A place of panes with none to draw speaks of the
+   computer in view and no other. This computer, when its engine does not answer, shows its checklist
+   (contract 12), with the way to start that engine and to copy this computer's diagnostics. A saved
+   machine that is not connected, for whatever reason, shows its name, `machineAway` and the way back
+   to this computer, under the strip that holds its state, `Try again` and `Remove`; it never shows
+   this computer's checklist, service or diagnostics. An engine that answers, here or on a machine,
+   offers to open a pane and shows its own checklist while something is missing there. The setup part
+   of Preferences follows the same rule, and shows the name and the state of a machine that is not
+   connected. The rule is `EngineInView` in the Swift client.
 8. **Two engines may differ in version.** A client reads each engine's `welcome` and offers on each
    machine what that engine offers (`capabilities`).
 9. **A question names its machine.** The trust prompt of a folder (contract 18), a permission

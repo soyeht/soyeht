@@ -4,7 +4,9 @@ import SoyehtProtocol
 import SwiftUI
 
 /// The setup checklist: what this machine has of what Soyeht needs, and the command that
-/// installs each thing it lacks. The empty workspace and Preferences both show it.
+/// installs each thing it lacks. The empty workspace and Preferences both show it, for an engine
+/// that answers or this computer's own: starting it and its diagnostics are of this computer, so a
+/// machine that is away never gets this view (`EngineInView`).
 struct ReadinessChecklistView: View {
   let client: EngineClient
   /// While the engine does not answer, the checklist also offers to copy the diagnostics: the

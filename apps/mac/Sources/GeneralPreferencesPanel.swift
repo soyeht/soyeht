@@ -5,6 +5,7 @@ import SwiftUI
 
 struct GeneralPreferencesPanel: View {
   let client: EngineClient
+  let machines: MachineRegistry
   @Environment(AgentAttentionNotifications.self) private var notifications
 
   var body: some View {
@@ -15,7 +16,18 @@ struct GeneralPreferencesPanel: View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x12) {
       Text("Setup")
         .font(MacTheme.ui(MacTheme.TypeScale.body, weight: .semibold))
-      ReadinessChecklistView(client: client)
+      if case .machineAway(let name, let status) = machines.engineInView {
+        Text("\(name): \(status.text)")
+          .font(MacTheme.ui(MacTheme.TypeScale.caption))
+          .foregroundStyle(MacTheme.secondary)
+          .accessibilityIdentifier("setup-machine-away")
+        if let command = status.command {
+          Text(verbatim: command)
+            .font(MacTheme.mono(MacTheme.TypeScale.caption)).textSelection(.enabled)
+        }
+      } else {
+        ReadinessChecklistView(client: client)
+      }
       Text("Agent attention")
         .padding(.top, MacTheme.Space.x10)
         .font(MacTheme.ui(MacTheme.TypeScale.body, weight: .semibold))

@@ -41,13 +41,9 @@ struct MachineSwitcher: View {
     .popover(isPresented: $presented, arrowEdge: .bottom) { list }
   }
 
-  private var activeHandle: MachineHandle? {
-    guard case .machine(let id) = machines.selection else { return nil }
-    return machines.handles.first { $0.id == id }
-  }
-  private var activeName: String { activeHandle?.displayName ?? "This Mac" }
+  private var activeName: String { machines.machineInView?.displayName ?? "This Mac" }
   private var activeDot: Color {
-    activeHandle.map { dot($0.status.state) }
+    machines.machineInView.map { dot($0.status.state) }
       ?? (machines.local.connected && !machines.loadFailed ? MacTheme.success : MacTheme.warning)
   }
 
@@ -125,8 +121,7 @@ struct MachineStripOverlay: View {
   let machines: MachineRegistry
 
   var body: some View {
-    if case .machine(let id) = machines.selection,
-      let handle = machines.handles.first(where: { $0.id == id }),
+    if let handle = machines.machineInView,
       handle.status.state != .connected || handle.lingerWarning != nil
     {
       MachineStrip(machines: machines, handle: handle)
@@ -235,6 +230,30 @@ struct MachineStrip: View {
         if let text = removal.text { machines.active.problem = text }
       } catch { machines.active.problem = error.localizedDescription }
     }
+  }
+}
+
+/// The pane area of a machine that is not connected: whose it is, and the way back to this
+/// computer. Its state, "Try again" and "Remove" are in the strip above (`MachineStrip`), and
+/// nothing here is about this computer's own engine (`EngineInView`).
+struct MachineAwayStage: View {
+  let machines: MachineRegistry
+  let name: String
+
+  var body: some View {
+    VStack(spacing: MacTheme.Space.x18) {
+      SoyehtMark()
+      Text(name).font(MacTheme.chrome(MacTheme.TypeScale.heading, weight: .bold))
+        .lineLimit(1).truncationMode(.middle)
+      Text(ClientPolicy.machineAway)
+        .font(MacTheme.chrome(MacTheme.TypeScale.control)).foregroundStyle(MacTheme.secondary)
+        .multilineTextAlignment(.center)
+      Button("Show This Mac") { machines.select(.local) }.buttonStyle(NeoPillButtonStyle())
+        .accessibilityIdentifier("machine-show-local")
+    }
+    .frame(maxWidth: DesignTokens.Layout.readinessWidth)
+    .accessibilityElement(children: .contain)
+    .accessibilityIdentifier("machine-away")
   }
 }
 
