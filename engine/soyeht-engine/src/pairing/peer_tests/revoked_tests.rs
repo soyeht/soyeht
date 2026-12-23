@@ -184,7 +184,8 @@ async fn what_a_device_that_revoked_itself_still_sends_is_refused_and_changes_no
 const ATTACHMENT: &str = "00112233-4455-4677-8899-aabbccddeeff";
 
 /// A device's connection served as the server serves it, over a socket whose other end is the
-/// device, with `QUEUED` frames of terminal output on their way: more than the socket holds.
+/// device, with `QUEUED` events on their way: more than the socket holds, and in the queue the
+/// answer goes to, which the writer serves before the terminals'.
 struct Served {
     core: Shared,
     _folder: crate::test_paths::Folder,
@@ -237,12 +238,9 @@ impl Served {
             serving,
         };
         for _ in 0..QUEUED {
-            let frame = Frame::Terminal {
-                pane_ref: 1,
-                generation: 1,
-                offset: 0,
-                bytes: vec![b'x'; limits::TERMINAL_PAYLOAD_BYTES],
-            };
+            let text = "x".repeat(limits::TERMINAL_PAYLOAD_BYTES);
+            let event = json!({"method":"queued","text":text});
+            let frame = Frame::Json(serde_json::to_vec(&event).unwrap());
             let core = served.core.lock().unwrap();
             assert!(core.clients[&served.connection].outbox.send(frame));
         }
@@ -308,15 +306,11 @@ async fn a_slow_device_reads_what_was_already_written_then_its_answer_then_the_e
         sent.push(frame);
     }
     assert!(is_answer(sent.last().unwrap()));
-    let (text, events) = heard(&sent);
-    assert_eq!(events, [event::AUTH_CHALLENGE]);
     // The queue was cut: only what was in the socket, and the frame being written, came first.
-    assert!(!text.is_empty());
-    assert!(
-        text.len() < QUEUED / 2 * limits::TERMINAL_PAYLOAD_BYTES,
-        "{}",
-        text.len()
-    );
+    let (_, events) = heard(&sent);
+    assert_eq!(events[0], event::AUTH_CHALLENGE);
+    assert_eq!(sent.len(), events.len() + 1);
+    assert!((2..QUEUED / 2).contains(&events.len()), "{}", events.len());
     served.end().await;
 }
 
