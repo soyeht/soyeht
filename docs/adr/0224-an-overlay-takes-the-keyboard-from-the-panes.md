@@ -37,9 +37,10 @@ opened and closed there (`WindowOverlay`), and the window draws the one that is 
 - **One at a time.** With an overlay up only its own command acts; under a sheet none does. The menu items
   are disabled, and the same rule (`allows`) answers a command asked for in another way. A sheet the
   engine or an overlay raises comes on top. The order is sheet, overlay, new-pane form, panes.
-- **A pane command that can do nothing is off** (`allows`), its key with it: every one but New Pane needs a
-  selected pane in the workspace shown, and New Pane, the splits and Close Pane need the engine in view to
-  answer. The top bar's "+" and the empty grid's button read the same fact and give the same reason.
+- **A pane command that can do nothing is off** (`allows`), its key with it: New Pane needs the
+  engine in view to answer, and every other one a selected pane in the workspace shown, whatever the engine
+  says, because a drawn pane stays through a lost connection. The top bar's "+" and the empty grid's
+  button read the same fact and give the same reason.
 - **The new-pane form** has the keyboard from the moment it opens. The panes beside it are in view and
   not covered, so a click in one, and nothing else, moves the keyboard there; a click in the form takes
   it back. With no field in use, Return is the form's (`overlayReturn`), and while the pane cannot be

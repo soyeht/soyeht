@@ -102,23 +102,10 @@ public final class PaneMenuAvailability {
   }
 
   /// Whether one pane command can do something: read by its menu item, by its key and by what
-  /// carries it out. Every one but New Pane acts on the selected pane, and the ones the engine
-  /// carries out need it to answer.
+  /// carries it out. New Pane needs the engine in view to answer. Every other one needs a pane to
+  /// act on, whatever the engine says: a pane that is drawn stays through a lost connection.
   public func allows(_ command: PaneShortcut) -> Bool {
-    isEnabled && (command == .newPane || window.facts?.selectedPaneId != nil)
-      && (!Self.needsEngine(command) || engineAnswers)
-  }
-
-  /// Why `command` is off, when that is the engine's doing; the rest needs no words.
-  public func refusal(of command: PaneShortcut) -> String? {
-    Self.needsEngine(command) ? newPaneRefusal : nil
-  }
-
-  private static func needsEngine(_ command: PaneShortcut) -> Bool {
-    switch command {
-    case .newPane, .splitRight, .splitDown, .closePane: true
-    case .focusLeft, .focusRight, .focusUp, .focusDown, .nextPane, .previousPane, .zoomPane: false
-    }
+    isEnabled && (command == .newPane ? engineAnswers : window.facts?.selectedPaneId != nil)
   }
 
   /// Whether the engine in view answers. A button that is no pane command (the top bar's "+", the

@@ -275,6 +275,9 @@
       #expect(
         desk.model.prompt == "q", "the form's own field, with panes drawn before and after it")
 
+      desk.window.makeFirstResponder(desk.window.contentView)
+      keyboard.keyboardMoved(byClick: true)
+      #expect(!desk.menu.panesTakeKeys, "a click on what takes no text")
       desk.window.makeFirstResponder(desk.composer)
       keyboard.keyboardMoved(byClick: true)
       #expect(desk.menu.panesTakeKeys && desk.menu.newPaneForm)
@@ -282,6 +285,10 @@
       #expect(desk.model.composer.contains("X"))
       desk.menu.close(.newPane)
       #expect(desk.has(try #require(desk.composer)), "the keyboard stays where the person took it")
+
+      desk.menu.open(.newPane)
+      try desk.press("\u{1b}", code: escape)
+      #expect(!desk.menu.newPaneForm, "Escape closes it with no engine to ask")
     }
 
     @Test func aStrayKeyPressesNoRowOfAPopover() throws {

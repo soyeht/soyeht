@@ -122,6 +122,6 @@ private struct PaneCommandItem: View {
     }
     .keyboardShortcut(shortcut.keyEquivalent, modifiers: PaneShortcut.modifiers)
     .disabled(!menu.allows(shortcut))
-    .help(menu.refusal(of: shortcut) ?? "")
+    .help((shortcut == .newPane ? menu.newPaneRefusal : nil) ?? "")
   }
 }

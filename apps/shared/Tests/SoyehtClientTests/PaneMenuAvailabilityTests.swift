@@ -63,19 +63,14 @@ private func facts(_ change: (inout PaneWindowFacts) -> Void) -> PaneWindowFacts
     let shown = menu(change)
     return Set(PaneShortcut.allCases.filter(shown.allows))
   }
-  let engines: Set<PaneShortcut> = [.newPane, .splitRight, .splitDown, .closePane]
   let all = Set(PaneShortcut.allCases)
   #expect(allowed { ($0.engineAnswers, $0.selectedPaneId) = (true, "a") } == all)
-  #expect(allowed { $0.selectedPaneId = "a" } == all.subtracting(engines), "the engine is away")
+  #expect(
+    allowed { $0.selectedPaneId = "a" } == all.subtracting([.newPane]), "drawn, its engine away")
   #expect(allowed { $0.engineAnswers = true } == [.newPane], "no pane in the workspace")
   #expect(allowed { _ in } == [], "a machine that is away, with no pane")
 
-  let shown = menu()
-  for command in all {
-    #expect((shown.refusal(of: command) != nil) == engines.contains(command), "\(command)")
-  }
-  shown.report(facts { ($0.engineAnswers, $0.selectedPaneId) = (true, "a") }, by: view)
-  #expect(all.allSatisfy { shown.refusal(of: $0) == nil })
+  let shown = menu { ($0.engineAnswers, $0.selectedPaneId) = (true, "a") }
   shown.open(.preferences)
   #expect(!all.contains(where: shown.allows), "nothing under an overlay")
 }

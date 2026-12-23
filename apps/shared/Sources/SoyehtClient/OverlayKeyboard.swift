@@ -260,12 +260,13 @@
     }
 
     /// The first responder changed. A click in a pane beside the form of a new one takes the
-    /// keyboard there; nothing else takes it from an overlay.
+    /// keyboard there; nothing else takes it from an overlay. What takes no text (a workspace tab)
+    /// has no use for it, and Escape would no longer close the form.
     func keyboardMoved(byClick click: Bool) {
       guard let window, rule.overlay == nil, rule.newPaneForm else { return keepFromPanes() }
       if isHeld(window, by: .newPane) {
         rule.formGivesKeyboard(false)
-      } else if click, window.firstResponder !== window {
+      } else if click, window.firstResponder is any NSTextInputClient {
         rule.formGivesKeyboard(true)
       }
       keepFromPanes()
