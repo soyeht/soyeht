@@ -1,6 +1,5 @@
 use super::*;
 
-#[cfg(unix)]
 #[test]
 fn a_race_starts_each_harness_in_its_own_worktree_and_keeping_one_leaves_it_running() {
     let rig = Rig::new();
@@ -71,7 +70,6 @@ fn a_race_starts_each_harness_in_its_own_worktree_and_keeping_one_leaves_it_runn
     assert_eq!(kept["task"]["ownerPaneId"], panes[0]);
 }
 
-#[cfg(unix)]
 #[test]
 fn closing_a_race_pane_by_hand_takes_its_task_out_of_the_race() {
     let rig = Rig::new();
