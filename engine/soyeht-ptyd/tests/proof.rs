@@ -6,7 +6,7 @@
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use soyeht_platform::local::connect;
+use soyeht_platform::local::{connect, pair};
 use soyeht_protocol::frame::write_json;
 use soyeht_ptyd::{
     Error,
@@ -16,7 +16,7 @@ use soyeht_ptyd::{
 };
 use std::{
     fs,
-    io::{Read, Write},
+    io::{ErrorKind, Read, Write},
     path::{Path, PathBuf},
     thread,
     time::{Duration, Instant},
@@ -62,10 +62,22 @@ fn touch(daemon: &Daemon, marker: &Path) -> Spawn {
 
 /// Everything the supervisor says to a connection until it closes it or `QUIET` passes.
 fn heard(mut stream: soyeht_platform::local::Stream) -> Vec<u8> {
-    stream.set_read_timeout(Some(QUIET)).unwrap();
+    // The supervisor may have hung up already, and macOS then refuses to set a timeout (EINVAL).
+    // Such a connection is read without one, which cannot block: a read that would block shows
+    // a live connection, where the refusal is a failure.
+    let refused = stream.set_read_timeout(Some(QUIET)).err();
+    if refused.is_some() {
+        stream.set_nonblocking(true).unwrap();
+    }
     let mut heard = Vec::new();
     // A reset is as good as a close: the supervisor said nothing and ended the connection.
-    drop(stream.read_to_end(&mut heard));
+    let end = stream.read_to_end(&mut heard);
+    if let Some(refused) = refused {
+        assert!(
+            !matches!(&end, Err(error) if error.kind() == ErrorKind::WouldBlock),
+            "no timeout on a live connection: {refused}"
+        );
+    }
     heard
 }
 
@@ -74,6 +86,14 @@ fn assert_still_serving(client: &mut Client) {
         client.request(Request::List).unwrap(),
         Response::Instances(_)
     ));
+}
+
+#[test]
+fn what_was_said_before_a_hang_up_is_heard_after_it() {
+    let (listening, mut speaking) = pair().unwrap();
+    speaking.write_all(b"said").unwrap();
+    drop(speaking);
+    assert_eq!(heard(listening), b"said");
 }
 
 #[test]
