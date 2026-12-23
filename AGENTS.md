@@ -419,7 +419,17 @@ folders as file-system-synchronized folders (ADR 0222). Never list a source file
 `project.pbxproj`. Those folders hold Swift files only, because Xcode ships whatever it finds
 there in the app; a resource goes under `apps/mac/Resources` and is listed in the project.
 `check_xcode_project_ids.py` enforces both. `apps/ios` still lists each file by hand in its
-project, with an object id that no other object has (the same script checks it).
+project, with an object id that no other object has (the same script checks it). The Mac
+project has `objectVersion` 77, so Xcode 16 is the oldest that opens it.
+
+For a branch that added Mac source files by listing them, when it merges this form of the
+project: Run `git merge --no-commit <main, or your base branch once it has main>`, take the
+incoming project file whole with
+`git checkout MERGE_HEAD -- apps/mac/SoyehtMac.xcodeproj/project.pbxproj`, re-apply only your
+own non-source edits to it (build settings, script phases, targets; list them with
+`git diff $(git merge-base HEAD MERGE_HEAD) HEAD -- apps/mac/SoyehtMac.xcodeproj/project.pbxproj`),
+add no entry for any file under apps/mac/Sources (being on disk is enough), and check with
+`uv run python scripts/check_xcode_project_ids.py`.
 
 ## How to add an STT engine
 
