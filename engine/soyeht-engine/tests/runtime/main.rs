@@ -89,6 +89,7 @@ mod rendered_view_questions;
 mod report_problem;
 mod task_attempts;
 mod task_dispatch;
+mod task_dispatch_away;
 mod terminal_hooks_and_phone;
 mod terminal_launch;
 mod terminal_replay_and_capture;

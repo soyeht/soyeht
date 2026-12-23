@@ -201,8 +201,8 @@ fn power_scenes() -> Vec<Scene> {
     scenes
 }
 
-/// The views of the audit.
-pub(super) fn all() -> Vec<Scene> {
+/// Each workspace of the recorded state as it opens.
+fn workspace_scenes() -> Vec<Scene> {
     let mut scenes = Vec::new();
     for features in [false, true] {
         for workspace in workspaces(features) {
@@ -213,6 +213,12 @@ pub(super) fn all() -> Vec<Scene> {
             ));
         }
     }
+    scenes
+}
+
+/// Panes that share a workspace's height or one slot, with their bodies checked.
+fn pane_scenes() -> Vec<Scene> {
+    let mut scenes = Vec::new();
     // The cinema workspace holds terminals and an agent (a fourth pane is scrolled out of the
     // window); the CI workspace two agents; the editor workspace two editors, which share one
     // slot, so it paints one shell.
@@ -237,6 +243,12 @@ pub(super) fn all() -> Vec<Scene> {
             .stacked(2)
             .with_bodies(2),
     );
+    scenes
+}
+
+/// Each menu, sheet and section that opens by name, over two workspaces.
+fn opened_scenes() -> Vec<Scene> {
+    let mut scenes = Vec::new();
     for open in [
         "new-pane",
         "overflow",
@@ -256,6 +268,12 @@ pub(super) fn all() -> Vec<Scene> {
         scenes.push(Scene::new(format!("open {open}"), true, "ws-tasks").opened(open));
         scenes.push(Scene::new(format!("open {open} on the agents"), false, "ws-ci").opened(open));
     }
+    scenes
+}
+
+/// What a move of a session leaves in a workspace, and each page of its sheet.
+fn move_scenes() -> Vec<Scene> {
+    let mut scenes = Vec::new();
     // The moves: the cards of a pane that moved or arrived, and the banner of a move that did not
     // finish, over the two workspaces that hold them; and every page of the sheet.
     for workspace in ["ws-ci", "ws-mix"] {
@@ -275,17 +293,24 @@ pub(super) fn all() -> Vec<Scene> {
                 .opened(open),
         );
     }
-    scenes.push(
-        Scene::new("avatar of the workspace", false, "ws-ci").prepared(|wb, scratch, cx| {
-            // The lists of hearing and voice, as a device with nothing installed offers them: made
-            // at once from an empty folder of the run's own, so the frame is the same every time.
-            let models = crate::voice_models::VoiceModels::over(scratch, wb.avatar_wake());
-            models.look_now();
-            wb.voice_models = Some(models);
-            crate::avatar_settings_ui::open(wb, "ws-ci", cx)
-        }),
-    );
-    scenes.extend(power_scenes());
+    scenes
+}
+
+/// The avatar settings of a workspace.
+fn avatar_scene() -> Scene {
+    Scene::new("avatar of the workspace", false, "ws-ci").prepared(|wb, scratch, cx| {
+        // The lists of hearing and voice, as a device with nothing installed offers them: made
+        // at once from an empty folder of the run's own, so the frame is the same every time.
+        let models = crate::voice_models::VoiceModels::over(scratch, wb.avatar_wake());
+        models.look_now();
+        wb.voice_models = Some(models);
+        crate::avatar_settings_ui::open(wb, "ws-ci", cx)
+    })
+}
+
+/// Questions, notices and sheets the window puts up by itself or on request.
+fn window_scenes() -> Vec<Scene> {
+    let mut scenes = Vec::new();
     scenes.push(Scene::new("trust this folder", false, "ws-ci").untrusted());
     scenes.push(
         Scene::new("pairing", false, "ws-ci").prepared(|wb, _, cx| crate::pairing_ui::open(wb, cx)),
@@ -321,6 +346,18 @@ pub(super) fn all() -> Vec<Scene> {
         Scene::new("the question closing a workspace", false, "ws-ci")
             .prepared(|wb, _, _| wb.closing_workspace = Some("ws-ci".to_owned())),
     );
+    scenes
+}
+
+/// The views of the audit. The audit reports them in this order.
+pub(super) fn all() -> Vec<Scene> {
+    let mut scenes = workspace_scenes();
+    scenes.extend(pane_scenes());
+    scenes.extend(opened_scenes());
+    scenes.extend(move_scenes());
+    scenes.push(avatar_scene());
+    scenes.extend(power_scenes());
+    scenes.extend(window_scenes());
     scenes
 }
 
