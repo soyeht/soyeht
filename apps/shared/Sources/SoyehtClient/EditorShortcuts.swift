@@ -50,7 +50,7 @@ public struct EditorShortcut: Equatable, Sendable {
   /// The editor's text view: it runs the editor's own key commands before AppKit or a
   /// subclass sees the event, so Cmd+Option+Z toggles soft wrap instead of reaching undo or
   /// the text. Subclasses override `editorKeyEquivalent(with:)`, not `performKeyEquivalent`.
-  @MainActor open class EditorKeyCommandTextView: NSTextView {
+  @MainActor open class EditorKeyCommandTextView: HostFileTextView {
     public var onToggleSoftWrap: (() -> Void)?
 
     public final override func performKeyEquivalent(with event: NSEvent) -> Bool {

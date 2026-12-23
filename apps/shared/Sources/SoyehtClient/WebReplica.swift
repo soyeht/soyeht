@@ -133,6 +133,7 @@ extension EngineClient {
     workspaceId: String, url: String, newPane: Bool = false, incognito: Bool = false,
     select showsPane: Bool = true
   ) async throws -> WebOpenResult {
+    try refuseOnRemote()
     let result = try await mutation(
       .webOpen,
       WebOpenParams(
@@ -146,7 +147,8 @@ extension EngineClient {
   public func navigateWeb(
     paneId: String, url: String? = nil, action: WebNavigationAction? = nil
   ) async throws -> WebNavigateResult {
-    try await mutation(
+    try refuseOnRemote()
+    return try await mutation(
       .webNavigate,
       WebNavigateParams(
         paneId: paneId, url: url, action: action, idempotencyKey: UUID().uuidString)

@@ -1,4 +1,5 @@
 import SoyehtProtocol
+import SwiftTerm
 import Testing
 
 @testable import SoyehtClient
@@ -7,7 +8,8 @@ import Testing
   let text =
     "Agent: Sources/App.swift:12:7\n" + "Terminal: engine/src/main.rs:4\n"
     + "CI: ./apps/mac/Tests/WindowTests.swift:81:3"
-  let references: [FilePathReference] = FilePathLinks.segments(in: text).compactMap { segment in
+  let references: [FilePathReference] = FilePathLinks.segments(in: text, dialect: .posix).compactMap
+  { segment in
     guard case .reference(_, let reference) = segment else { return nil }
     return reference
   }
@@ -32,14 +34,14 @@ import Testing
   ]
 
   for value in rejected {
-    #expect(FilePathReference.parse(value) == nil)
-    #expect(FilePathLinks.segments(in: value) == [.plain(value)])
+    #expect(FilePathReference.parse(value, dialect: .posix) == nil)
+    #expect(FilePathLinks.segments(in: value, dialect: .posix) == [.plain(value)])
   }
 }
 
 @Test func filePathLinksPreserveEveryUnlinkedByteAndMultipleMatches() {
   let text = "See (src/one.rs:7), then README.md:18."
-  let segments = FilePathLinks.segments(in: text)
+  let segments = FilePathLinks.segments(in: text, dialect: .posix)
 
   let rebuilt = segments.map { segment in
     switch segment {
@@ -90,3 +92,53 @@ import Testing
 }
 
 private enum VectorError: Error { case unknownDialect }
+
+/// The `systems` cases of the same vector: which system's paths are read which way.
+@MainActor @Test func aMachinesPathsAreReadAsItsSystemWritesThem() throws {
+  let cases = ContractVector.cases(try ContractVector.load("file-paths"), "systems")
+  #expect(cases.count > 4)
+  #expect(EngineClient(socket: "").filePathDialect == .posix)
+  for item in cases {
+    let client = EngineClient(socket: "/tmp/dialect.sock")
+    client.remote = RemoteMachineState(scope: "m1")
+    client.remote.system = try item["system"].string.map { text in
+      try JsonValue.string(text).decoded(MachineSystem.self)
+    }
+    let expected: FilePathDialect? =
+      switch item["dialect"].string {
+      case "posix": .posix
+      case "windows": .windows
+      default: nil
+      }
+    #expect(client.filePathDialect == expected, "\(item["system"].string ?? "not said")")
+  }
+}
+
+/// A terminal's link is read the way its machine writes paths, and a share's path survives the
+/// link a reply makes of it.
+@MainActor @Test func aFileLinkOfAWindowsMachineOpensAsThatMachineWritesIt() throws {
+  let client = EngineClient(socket: "/tmp/dialect.sock")
+  client.remote = RemoteMachineState(scope: "m1")
+  client.upsertPane(
+    Pane(
+      paneId: "p", workspaceId: "w", name: "shell", cwd: "C:/x", mode: .terminal, state: .idle,
+      source: .none, confidence: 1, phrase: "", generation: 1, cols: 80, rows: 24, record: false))
+  var opened: [String] = []
+  let host = TerminalHost(
+    client: client, paneId: "p", acceptsInput: true, openFile: { opened.append($1.path) })
+  let link = #"C:\x\a.rs:3"#
+  host.requestOpenLink(source: TerminalView(frame: .zero), link: link, params: [:])
+  #expect(opened.isEmpty)
+  client.remote.system = .windows
+  host.requestOpenLink(source: TerminalView(frame: .zero), link: link, params: [:])
+  #expect(opened == ["C:/x/a.rs"])
+
+  for label in [#"\\server\share\a.rs:3"#, link, #"src\a.rs:3"#] {
+    let reference = try #require(FilePathReference.parse(label, dialect: .windows))
+    let url = try #require(FilePathText.url(for: reference))
+    #expect(FilePathText.reference(from: url, dialect: .windows) == reference, "\(label)")
+  }
+  let written = FilePathReference(path: "../a.rs", line: 0)
+  let url = try #require(FilePathText.url(for: written))
+  #expect(FilePathText.reference(from: url, dialect: .windows) == nil)
+}

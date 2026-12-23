@@ -5,6 +5,7 @@ import SwiftUI
 /// searches the whole file; this view only binds fields and forwards
 /// commands to the shared controller, so the iPad can reuse the logic.
 struct EditorFindBar: View {
+  let client: EngineClient
   @Bindable var find: EditorFindController
   let revision: String
   @FocusState private var focus: Field?
@@ -66,6 +67,7 @@ struct EditorFindBar: View {
       .padding(.horizontal, MacTheme.Space.x8)
       .frame(height: PaneLayoutContentMetrics.editorFindFieldHeight)
       .background(MacTheme.face, in: RoundedRectangle(cornerRadius: MacTheme.Radius.compact))
+      .keepsHostPathsOut(of: text, for: client)
   }
 
   private func toggle(
