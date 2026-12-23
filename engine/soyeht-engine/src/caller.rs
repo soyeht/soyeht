@@ -7,7 +7,7 @@ use crate::{
     ports::StorePort,
 };
 use serde_json::Value;
-use soyeht_store::database::{Change, Mutation, Store};
+use soyeht_store::database::{Change, Mutation};
 
 pub(crate) struct Caller {
     scope: String,
@@ -33,20 +33,23 @@ impl Caller {
         })
     }
 
-    /// Makes `change` in the store under this request's key: a repeat gets the stored answer.
-    pub(crate) fn mutate<F>(&self, store: &mut Store, change: F) -> Result<Mutation>
+    /// Makes `change` in the store under this request's key, and tells the clients: a repeat gets the
+    /// stored answer.
+    pub(crate) fn mutate<F>(&self, core: &mut Core, change: F) -> Result<Mutation>
     where
         F: FnOnce(&Change<'_>) -> soyeht_store::database::Result<(Value, Vec<(String, Value)>)>,
     {
-        StorePort::mutate_as(
-            store,
+        let mutation = StorePort::mutate_as(
+            &mut core.store,
             &self.scope,
             &self.key,
             &self.fingerprint,
             Some(&self.actor),
             change,
         )
-        .map_err(errors::storage)
+        .map_err(errors::storage)?;
+        core.publish(&mutation.events)?;
+        Ok(mutation)
     }
 
     /// Whether `other` is the same request sent again. The same key on another request is refused.
