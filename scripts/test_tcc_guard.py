@@ -1,11 +1,16 @@
+import contextlib
+import io
 import json
 import sqlite3
+import subprocess
 import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest import mock
 
 import tcc_guard as guard
+from post_merge_mac import GUARD_SKIPPED, GUARD_SOURCES
 
 PREFIX = "/Users/person/Library/Caches/soyeht-e2e/0123456789abcdef/bin/"
 
@@ -15,6 +20,15 @@ def log_line(process, message):
 
 
 class TccGuardTests(unittest.TestCase):
+    def test_a_skipped_check_is_said_in_one_line_that_the_mac_only_run_finds(self):
+        failed = subprocess.CompletedProcess([], 1, "", "log: cannot open\n  the store\n")
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()) as output, \
+                mock.patch.object(guard, "current_records", side_effect=sqlite3.OperationalError("un\nable")), \
+                mock.patch.object(guard.subprocess, "run", return_value=failed):
+            guard.snapshot(Path(directory) / "state.json")
+            self.assertEqual(guard.check(Path(directory) / "state.json"), 0)
+        self.assertEqual({line[1] for line in GUARD_SKIPPED.finditer(output.getvalue())}, GUARD_SOURCES)
+
     def test_reads_only_path_records_under_the_prefix(self):
         with tempfile.TemporaryDirectory() as directory:
             database = Path(directory) / "TCC.db"

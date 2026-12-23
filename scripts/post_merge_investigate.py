@@ -15,7 +15,7 @@ import post_merge_hosts as hosts
 from gate_worktree import InfrastructureError
 from post_merge_culprit import BAD, GOOD, Search, last_green, locate_culprit, search_range
 from post_merge_editor import EDITOR_STEP, NEEDS_MEASUREMENT, lacks_measurement
-from post_merge_gate import (INFRASTRUCTURE_EXITS, UNSUPPORTED_STEP_EXIT, failing_step, gate_step_areas,
+from post_merge_gate import (INFRASTRUCTURE_EXITS, UNREPEATABLE, UNSUPPORTED_STEP_EXIT, failing_step, gate_step_areas,
                              run_gate, step_with_prerequisites)
 from post_merge_hosts import REMOTE_AREAS, Load, Remote, WaitBudget, busy_after, is_timing_sensitive
 from post_merge_records import HOST_RESULT, commit_info, parent_of
@@ -110,6 +110,10 @@ def investigate(root: Path, worktree: Path, scratch: Path, health: Path, record:
         step = record.get("failed_step")
         if not step:
             record["note"] = "the failing step is unknown, so the culprit was not searched"
+            return
+        if step in UNREPEATABLE:
+            record["note"] = (f"{step} cannot be judged alone: it compares what the suites of this run did, so it "
+                              "was not run again and no commit is blamed; read the log. The steps after it did not run")
             return
         again = rerun_on_quiet_host(worktree, parent_of(root, sha), step, scratch, command, remote, areas,
                                     record, budget)

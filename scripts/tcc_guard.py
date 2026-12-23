@@ -92,12 +92,17 @@ def current_records():
     return records
 
 
+def in_one_line(error):
+    """`post_merge_mac.py` finds a skipped check by its line, and `log show` may fail with several."""
+    return " ".join(str(error).split())
+
+
 def snapshot(path):
     state = {"started": time.time(), "records": None}
     try:
         state["records"] = current_records()
     except sqlite3.Error as error:
-        print(f"tcc_guard: TCC database unreadable ({error}); record check skipped")
+        print(f"tcc_guard: TCC database unreadable ({in_one_line(error)}); record check skipped")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(state))
 
@@ -122,13 +127,13 @@ def check(path):
             problems += [f"TCC record added or changed: {key}"
                          for key in changed_records(state["records"], current_records())]
         except sqlite3.Error as error:
-            print(f"tcc_guard: TCC database unreadable ({error}); record check skipped")
+            print(f"tcc_guard: TCC database unreadable ({in_one_line(error)}); record check skipped")
     try:
         lines = log_lines(state["started"])
         for prefix in prefixes():
             problems += [f"privacy request: {message}" for message in requests_in_log(lines, prefix)]
     except (OSError, subprocess.SubprocessError) as error:
-        print(f"tcc_guard: unified log unreadable ({error}); request check skipped")
+        print(f"tcc_guard: unified log unreadable ({in_one_line(error)}); request check skipped")
     for problem in problems:
         print(f"tcc_guard: {problem}", file=sys.stderr)
     if problems:

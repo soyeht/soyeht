@@ -290,7 +290,12 @@ a day and on demand; no timer of this repository does.
 - The result is a file of its own (`mac.json`), which nothing else reads. A day's commits are between two runs and
   the machine is busy, so a failure names steps and a log, and never a commit: no search, no revert.
 - Every step runs once, also after another one failed. A rerun is no proof here: the guard compares with the
-  snapshot of its own run, and passes when no suite ran in between.
+  snapshot of its own run, and passes when no suite ran in between. For the same reason the run after a merge
+  no longer repeats `e2e:tcc-check` when it fails there: that rerun passed and a real privacy request was
+  recorded as a flake. The record says `fail` with no culprit, so main is red until a person reads the log and
+  nothing is reverted. To judge the step again, the suites and the two builds of their programs would have to
+  be its prerequisites; that is left for later.
+- A guard that could read neither of its sources proves nothing, so the result is `unguarded` and not a pass.
 - It has its own lock and worktree, so it cannot delay the run after a merge. The price is a second build
   directory, and the load of both when they meet.
 
