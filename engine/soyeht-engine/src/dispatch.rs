@@ -76,7 +76,7 @@ pub(crate) fn log_refused_handshake(connection: &str, params: &Value, error: &er
     refused_handshake_record(connection, params, error).emit();
 }
 
-fn uses_native_rpc_result(method: &str) -> bool {
+pub(crate) fn uses_native_rpc_result(method: &str) -> bool {
     matches!(
         method,
         method::PANE_CONFIG_SET | method::PANE_HARNESS_SWITCH
@@ -444,7 +444,7 @@ impl Core {
             method::PANE_VIEW_BIND => rendered_view::bind(self, connection, params)?,
             method::PANE_VIEW_ASK => rendered_view::ask(self, connection, params)?,
             method::PANE_VIEW_ANSWER => return rendered_view::answer(self, connection, params),
-            method::PANE_HARNESS_SWITCH => self.agent_harness_switch(connection, params)?,
+            method::PANE_HARNESS_SWITCH => return self.pane_switch(connection, request_id, params),
             method::PANE_ROLE_SET => self.pane_role_set(connection, params)?,
             method::PANE_AUTH_START | method::PANE_AUTH_CANCEL | method::PANE_AUTH_LOGOUT => {
                 return self.agent_auth(connection, method, params);

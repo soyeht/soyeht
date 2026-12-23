@@ -14,6 +14,7 @@
 //! created and then fails to start leaves the binding and the failed pane. Building the avatar is
 //! the builder's (slice 9), which brings its own calls.
 use crate::{
+    agents::registry::{self, PreparedHarness},
     core::Core,
     dispatch::Outcome,
     errors::{self, Result},
@@ -154,7 +155,7 @@ pub(crate) fn avatar_request(
         }
         method::AVATAR_RENAME => avatar_rename(core, connection, params)?,
         method::AVATAR_DELETE => avatar_delete(core, connection, params)?,
-        method::AVATAR_ASSIGN => return avatar_assign(core, connection, params),
+        method::AVATAR_ASSIGN => return avatar_assign(core, connection, params, None),
         method::AVATAR_BUILD => build::avatar_build(core, connection, params)?,
         method::AVATAR_FRAMES_GENERATE => build::avatar_frames_generate(core, connection, params)?,
         method::AVATAR_PACKAGE_READ => return build::package_read(core, params),
@@ -299,7 +300,14 @@ fn avatar_delete(core: &mut Core, connection: &str, params: &Value) -> Result<Va
 /// it (`pane`): a workspace with none open, or none alive, gets one started as its chief agent; one
 /// with its pane open has the pane changed to match. The caller names the revision it read (`0` for
 /// none); another is `stale_version`, so a client with an old copy never overwrites a newer one.
-fn avatar_assign(core: &mut Core, connection: &str, params: &Value) -> Result<Outcome> {
+/// The program of the harness is read off the lock (`prepare_harness`), and the request is then
+/// judged again with it.
+fn avatar_assign(
+    core: &mut Core,
+    connection: &str,
+    params: &Value,
+    prepared: Option<PreparedHarness>,
+) -> Result<Outcome> {
     let request: AvatarAssignParams = model::typed_params(params)?;
     model::workspace(&core.store, &request.workspace_id)?;
     let avatar = stored_avatar(core, &request.avatar_id)?;
@@ -319,7 +327,18 @@ fn avatar_assign(core: &mut Core, connection: &str, params: &Value) -> Result<Ou
     }
     // Whether the workspace has a pane to change or starts one, a harness that is not there is
     // refused, and the binding stays as it was.
-    crate::agents::registry::resolve(&core.directory, &request.harness)?;
+    let Some(harness) = prepared else {
+        let harness = request.harness.clone();
+        return Ok(core.prepare_harness(
+            connection,
+            method::AVATAR_ASSIGN,
+            params,
+            move |directory| registry::prepare(directory, &harness),
+            |core, connection, params, prepared| {
+                avatar_assign(core, connection, params, Some(prepared))
+            },
+        ));
+    };
     let binding = AvatarBinding {
         workspace_id: request.workspace_id.clone(),
         avatar_id: request.avatar_id.clone(),
@@ -337,6 +356,7 @@ fn avatar_assign(core: &mut Core, connection: &str, params: &Value) -> Result<Ou
         avatar: &avatar,
         binding,
         before,
+        harness,
     };
     match open {
         Some(pane_id) => pane::update(core, connection, params, &pane_id, assignment),

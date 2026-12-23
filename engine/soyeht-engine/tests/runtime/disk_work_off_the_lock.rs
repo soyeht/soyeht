@@ -15,10 +15,10 @@ const GIVEN_UP: &str = "given up";
 const HARNESS: &str = "registry.codex-acp";
 
 /// Holds back the disk work of `method`'s requests until it is dropped.
-struct Gate<'a>(&'a Rig);
+pub(super) struct Gate<'a>(&'a Rig);
 
 impl<'a> Gate<'a> {
-    fn close(rig: &'a Rig, method: &str) -> Self {
+    pub(super) fn close(rig: &'a Rig, method: &str) -> Self {
         fs::write(rig.path.join(GATE), method).unwrap();
         Self(rig)
     }
@@ -40,7 +40,7 @@ impl<'a> Gate<'a> {
         held.lines().count()
     }
 
-    fn wait_for(&self, requests: usize) {
+    pub(super) fn wait_for(&self, requests: usize) {
         wait_until("the disk work of the request", || {
             self.holding() == requests
         });
@@ -74,20 +74,32 @@ fn assert_prints(client: &mut Client, pane: &str, watcher: &mut Client) {
 
 /// Sends a request that reads the disk, holds it there, and checks that the others are served
 /// meanwhile. Returns the reply it gets once the gate opens.
-fn reply_after_the_others(rig: &Rig, asker: &mut Client, method: &str, params: Value) -> Value {
+pub(super) fn reply_after_the_others(
+    rig: &Rig,
+    asker: &mut Client,
+    method: &str,
+    params: Value,
+) -> Value {
+    let request = others_served_during(rig, method, || asker.send(method, params));
+    asker.wait(request)
+}
+
+/// Holds the disk work of the request of `method` that `ask` makes, checks that the others are
+/// served meanwhile, and lets it go.
+pub(super) fn others_served_during<T>(rig: &Rig, method: &str, ask: impl FnOnce() -> T) -> T {
     let mut other = rig.client();
     let (_, shell) = other.create(rig);
     let mut watcher = rig.client();
     watcher.tail(&shell);
 
     let gate = Gate::close(rig, method);
-    let request = asker.send(method, params);
+    let asked = ask();
     gate.wait_for(1);
     other.call("engine.status", json!({}));
     assert_prints(&mut other, &shell, &mut watcher);
     assert_eq!(gate.holding(), 1, "{method} left the gate by itself");
     drop(gate);
-    asker.wait(request)
+    asked
 }
 
 fn harness_terminal(workspace: &str, key: &str) -> Value {
@@ -95,7 +107,7 @@ fn harness_terminal(workspace: &str, key: &str) -> Value {
 }
 
 /// The panes of the snapshot that run in `workspace`.
-fn panes_of(client: &mut Client, workspace: &str) -> Vec<Value> {
+pub(super) fn panes_of(client: &mut Client, workspace: &str) -> Vec<Value> {
     let mut panes = client.section("panes");
     panes.retain(|pane| pane["workspaceId"] == workspace);
     panes

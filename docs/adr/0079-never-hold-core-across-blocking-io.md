@@ -236,8 +236,10 @@ under the lock, and each is bounded:
   draft before a delete (the autosave, the disk watch and the save of a closed tab run off the
   lock, ADR 0097), the listing of a watched project folder and of one skill folder after a file
   event (ADR 0075), writing documents, settings and registry files. `project.tree.list`, and what a
-  harness in a terminal pane needs from the disk before it starts, run off the lock, and so does
-  `project.entry.delete`, permanent or to the trash (ADR 0097).
+  harness needs from the disk before a request starts it (its program is read whole for its digest),
+  run off the lock, and so does `project.entry.delete`, permanent or to the trash (ADR 0097).
+- The read of a harness's program for the pane a task dispatch opens or starts again. The digest is
+  kept until the file changes, so it is read once for each version.
 - `file.search` with a replacement still plans and writes under the lock, so
   the editor buffers, the disk and the replacement journal stay consistent.
   A plain search runs off the lock.
@@ -249,6 +251,12 @@ time (ADR 0147).
 
 ## Consequences
 
+- A request that starts a harness (`pane.create`, `pane.harness.switch`, `pane.auth.start`,
+  `agent.pane.open`, `avatar.assign`) runs twice: once to be refused early, and once with the
+  `PreparedHarness` that was read off the lock in between. Every check that decides trust (the
+  acknowledged package, the permission mode, the harness a sign-in is for) is made in the second
+  run, on the launch whose program was read. The digest and the launch come only from
+  `registry::prepare`.
 - A hung git, `wt`, `lsof` or usage source delays only its own reply or
   background job. It never delays terminal output or other requests.
 - Handlers that offload validate twice, before the work and again when they

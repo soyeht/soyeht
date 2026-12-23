@@ -67,6 +67,7 @@ mod harness_catalogue_and_mcp;
 // Both of its tests are for Unix only.
 #[cfg(unix)]
 mod harness_race;
+mod harness_read_off_the_lock;
 mod harness_switch;
 mod harness_switch_names_and_failures;
 mod ink_recognition;

@@ -21,6 +21,7 @@ use std::{
 };
 use uuid::Uuid;
 
+mod avatars;
 mod language_servers;
 mod locked_adapter;
 mod processes;
@@ -33,6 +34,7 @@ mod waiting;
 pub use waiting::{create_agent_pane, transcript_items, wait_for_user_message, wait_until};
 #[allow(unused_imports)] // each test crate uses the part it needs
 pub use {
+    avatars::create_avatar,
     processes::*,
     ticker::{Ticker, longest_gap},
 };

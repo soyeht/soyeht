@@ -10,12 +10,14 @@ use super::{
     harness_sign_in::{self, SignInChange},
     naming, native_error,
     pending::{Completion, UserOperation},
+    registry::{self, PreparedHarness},
     state::{HarnessSwitchCheckpoint, InternalContinuation, Phase, RetiredAgentProcess, State},
     transcript, user_cli,
 };
 use crate::supervisor_handle::Supervisor;
 use crate::{
     core::Core,
+    dispatch::Outcome,
     errors::{self, Result},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -106,6 +108,11 @@ struct Draft {
     initialize: Message,
 }
 
+fn switch_params(raw: &Value) -> Result<PaneHarnessSwitchParams> {
+    serde_json::from_value(raw.clone())
+        .map_err(|_| errors::invalid("Invalid harness switch parameters"))
+}
+
 /// The job of the step of the switch of `pane`.
 fn step_job(pane: &str) -> String {
     format!("switch:{pane}")
@@ -127,14 +134,32 @@ enum CandidatePhase {
 }
 
 impl Core {
-    pub fn agent_harness_switch(&mut self, connection: &str, raw: &Value) -> Result<Value> {
-        let params: PaneHarnessSwitchParams = serde_json::from_value(raw.clone())
-            .map_err(|_| errors::invalid("Invalid harness switch parameters"))?;
-        if let Some(result) = self.repeated_mutation(connection, PANE_HARNESS_SWITCH, raw)? {
-            return Ok(result);
-        }
+    /// `pane.harness.switch`: reads the program of the new harness off the lock, then starts the
+    /// switch, which answers the request when it ends.
+    pub(crate) fn pane_switch(
+        &self,
+        connection: &str,
+        request_id: Value,
+        raw: &Value,
+    ) -> Result<Outcome> {
+        let params = switch_params(raw)?;
+        self.switchable(&params)?;
+        Ok(self.prepare_harness(
+            connection,
+            PANE_HARNESS_SWITCH,
+            raw,
+            move |directory| registry::prepare(directory, &params.harness),
+            move |core, connection, raw, prepared| {
+                let result = core.agent_harness_switch(connection, raw, prepared)?;
+                core.native_rpc_result(connection, request_id, PANE_HARNESS_SWITCH, raw, result)
+            },
+        ))
+    }
+
+    /// The state of the pane `params` switches, when it can be switched now.
+    fn switchable(&self, params: &PaneHarnessSwitchParams) -> Result<State> {
         let pane = params.pane_id.as_str();
-        let mut state = self.agent_state(pane)?;
+        let state = self.agent_state(pane)?;
         crate::moves::refuse_busy(&self.pane(pane)?.stored.pane)?;
         if self.agents.switch(pane).is_some()
             || state.harness_switch.is_some()
@@ -150,7 +175,23 @@ impl Core {
         if state.launch.id == params.harness {
             return Err(errors::invalid("Choose a different harness"));
         }
-        let (launch, binary_digest) = super::registry::prepare(&self.directory, &params.harness)?;
+        Ok(state)
+    }
+
+    /// Starts the switch `raw` asks for, to the harness whose program was read.
+    pub fn agent_harness_switch(
+        &mut self,
+        connection: &str,
+        raw: &Value,
+        prepared: PreparedHarness,
+    ) -> Result<Value> {
+        let params = switch_params(raw)?;
+        if let Some(result) = self.repeated_mutation(connection, PANE_HARNESS_SWITCH, raw)? {
+            return Ok(result);
+        }
+        let pane = params.pane_id.as_str();
+        let mut state = self.switchable(&params)?;
+        let (launch, binary_digest) = prepared.of(&params.harness)?;
         // A package nobody acknowledged is refused before the pane is locked for the switch.
         let acknowledging =
             self.acknowledgement_of(connection, params.acknowledged_package.as_deref(), &launch)?;

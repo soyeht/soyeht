@@ -604,7 +604,8 @@ impl Core {
         }
         let preset = self.effective_task_preset(task, Some(pane_id))?;
         let (launch, digest) =
-            crate::agents::registry::prepare(&self.directory, required_harness(&preset)?)?;
+            crate::agents::registry::prepare(&self.directory, required_harness(&preset)?)?
+                .into_parts();
         crate::agents::adapter_consent::require(&self.store, &launch, None)?;
         let state = old_state.restart_for_task(launch, digest, &preset)?;
         let old_instance = existing.stored.instance_id.clone();
@@ -732,7 +733,7 @@ fn prepare_new_pane(
     ceiling: Option<ModeCeiling>,
 ) -> Result<(StoredPane, State, Screen)> {
     let (launch, digest) =
-        crate::agents::registry::prepare(&core.directory, required_harness(preset)?)?;
+        crate::agents::registry::prepare(&core.directory, required_harness(preset)?)?.into_parts();
     // A task is started by an agent or a rule, never by the person who reads the notice.
     crate::agents::adapter_consent::require(&core.store, &launch, None)?;
     let mode = core.new_pane_mode(preset)?;
