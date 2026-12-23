@@ -132,8 +132,10 @@ class SshRouteVectorTests(unittest.TestCase):
 
     def test_the_probe_of_a_live_route_has_the_deadline_of_the_policy(self):
         vectors = ssh_route_vectors.ROOT / "vectors" / "reconnect.json"
-        live = json.loads(vectors.read_text())["wake"]["live"]
-        self.assertEqual(live["probeDeadlineMs"], ssh_route_vectors.POLICY["timeouts"]["machineProbeMs"])
+        wake = json.loads(vectors.read_text())["wake"]
+        timeouts = ssh_route_vectors.POLICY["timeouts"]
+        self.assertEqual(wake["live"]["probeDeadlineMs"], timeouts["machineProbeMs"])
+        self.assertEqual(wake["dialFloorMs"], timeouts["wakeDialFloorMs"])
 
     def test_the_lingering_command_names_only_a_user_of_the_target_grammar(self):
         texts = ssh_route_vectors.TEXTS

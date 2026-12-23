@@ -60,7 +60,7 @@ struct AgentHarnessPicker: View {
         TextField("Search agents", text: $query)
           .textFieldStyle(.plain)
           .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .semibold))
-          .floatingField()
+          .floatingField().keepsHostPathsOut(of: $query, for: client)
         Button {
           client.refreshHarnesses(rescan: true)
         } label: {

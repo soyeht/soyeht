@@ -202,9 +202,9 @@ shell only through shells and launchers, never one of a harness's own children.
 path, `argv[0]` and the script argument of a host program such as `node`. A program is a harness when, and only
 when: (1) a file it runs (the executable, or the script of a host program) sits in an install layout of that
 harness (`.local/share/claude/versions/`, `.local/share/cursor-agent/versions/`, `Caskroom/codex/`,
-`Cellar/opencode-v2/`, `node_modules/@openai/codex/`, `node_modules/opencode-ai/`, and so on, as the spike
-measured them); or (2) `argv[0]` is the bare command name, so the shell found it on the person's `PATH`; or (3) a
-file named like the command (the executable, `argv[0]`, or the script of a host program) sits in a folder of the
+`Cellar/opencode-v2/`, `node_modules/@openai/codex/`, `node_modules/@opencode/cli/`, `node_modules/opencode-ai/`,
+and so on, as they were measured); or (2) `argv[0]` is the bare command name, so the shell found it on the
+person's `PATH`; or (3) a file named like the command (the executable, `argv[0]`, or the script of a host program) sits in a folder of the
 person's `PATH`: a harness installed with npm can run as `node` and the link npm made in a `PATH` folder, as it
 was invoked (measured on macOS and Linux; of the releases measured on 2026-12-22 only Codex still does, on a Node
 without `process.execve`). A binary or script merely named like a harness in a project folder is none of these and
@@ -219,21 +219,23 @@ matcher is tested on the shapes as they were measured, and on look-alikes.
 
 | Started as | What leads the terminal | Known as a harness |
 |---|---|---|
-| any of the three, installed globally | the maker's native program; for Codex on Node 20.19.1, `node` and the link | yes; OpenCode only by its name |
+| any of the three, installed globally | the maker's native program; for Codex on Node 20.19.1, `node` and the link | yes; OpenCode only by its name, until its package became a layout |
 | Claude Code, installed in a project | its native program | yes |
 | Codex, installed in a project | the native program of its platform package; on Node 20.19.1 `node` and a relative link | **no** |
-| OpenCode, installed in a project | its native program | **no** |
+| OpenCode, installed in a project | its native program | **no**, until its package became a layout |
 | any of the three, under `npx` | `node`, titled `npm exec` and the name | **no** |
 
 **Where the answer is no, the person sees a terminal pane with no status, and nothing that says something is wrong.**
 The pane is no recipient of messages and is not in the needs-you list. Its reports are dropped, and Claude Code under
 `npx` gets no answer (ADR 0211) and never reports, 75 of 75.
 
-Decided, **not built**: the table gains `node_modules/@opencode/cli/` (OpenCode 2 is that package; `opencode-ai` has no
-2.x, its latest is 1.19.6) and the platform packages of Codex (`node_modules/@openai/codex-linux-x64/`, seen, and those
-of the other systems, whose names have to be seen first). With them OpenCode and Codex are known in a project too,
-except Codex behind a relative link. `npx` stays unknown. **Not measured:** macOS and Windows, pnpm, yarn, bun, and
-`npx` when it has to download.
+Since those starts the table has gained `node_modules/@opencode/cli/` (OpenCode 2 is that package; `opencode-ai` has no
+2.x, its latest is 1.19.6, and it stays for who still has it). So OpenCode is known in a project too, tested on the path
+that was read and not by a new start. The install hint of the contract names the package the table lists first, and a
+test holds the two together. Decided, **not built**: the platform packages of Codex
+(`node_modules/@openai/codex-linux-x64/`, seen, and those of the other systems, whose names have to be seen first). With
+them Codex is known in a project too, except behind a relative link. `npx` stays unknown.
+**Not measured:** macOS and Windows, pnpm, yarn, bun, and `npx` when it has to download.
 
 **What is reported.** A program is reported with its executable path (at most 1000 bytes), at most 8 arguments of at
 most 400 bytes (`argv[0]` and the script argument are what the matcher needs), and at most 64 programs of a job; a job
