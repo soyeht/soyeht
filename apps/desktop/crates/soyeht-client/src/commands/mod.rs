@@ -141,6 +141,8 @@ pub enum Command {
     LoadOlder {
         pane_id: String,
         before: String,
+        /// The pane's read epoch when it was asked for.
+        epoch: u64,
     },
     /// The messages waiting for an agent, all of their pages.
     LoadQueue {
@@ -282,6 +284,10 @@ pub enum Command {
         prompt_id: String,
     },
     ResumeQueue {
+        pane_id: String,
+    },
+    /// Start the avatar pane's conversation over, once the person confirmed it.
+    ResetConversation {
         pane_id: String,
     },
     /// Answer the agent's question with the fields the person filled in, or decline it.

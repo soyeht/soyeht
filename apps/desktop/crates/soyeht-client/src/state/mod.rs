@@ -352,8 +352,9 @@ impl State {
                 self.connection = Connection::Starting;
                 Vec::new()
             }
-            // Shown by the window, not kept here: a machine's route (contract 22) and a listing.
+            // Why a machine's route ended is shown where machines are listed (contract 22, F4).
             Event::RouteEnded(_) | Event::Held(_) | Event::Machine(_) => Vec::new(),
+            // A listing is the window's, not kept here.
             Event::FolderListed { .. } | Event::FolderListFailed { .. } => Vec::new(),
             Event::Notification { name, params } => self.notify(name, params),
             Event::Terminal(output) => {
@@ -362,6 +363,7 @@ impl State {
             }
             Event::Problem { cause, message } => self.request_failed(&cause, message),
             event @ Event::Transcript { .. } => self.transcript_page(event),
+            Event::ConversationStartedOver { pane_id } => self.conversation_started_over(&pane_id),
             event @ (Event::Task(_) | Event::TaskMoveFailed { .. } | Event::TaskPane { .. }) => {
                 self.task_event(event)
             }
@@ -462,7 +464,7 @@ impl State {
             return Vec::new();
         };
         if let Some(view) = self.agents.get_mut(&pane_id)
-            && let Err(error) = view.merge_transcript(items, next_cursor, newest.then_some(epoch))
+            && let Err(error) = view.merge_transcript(items, next_cursor, newest, epoch)
         {
             self.report(problem::kind::TRANSCRIPT_UNREADABLE, error.to_string());
         }
@@ -475,6 +477,7 @@ impl State {
             self.confirm_layout(workspace);
         }
         self.workspaces = snapshot.workspaces;
+        self.replace_restarted(&snapshot.panes);
         self.panes = snapshot.panes;
         self.forget_requests();
         self.screens.retain(|id, _| {
