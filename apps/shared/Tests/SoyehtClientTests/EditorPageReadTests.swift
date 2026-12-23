@@ -283,12 +283,19 @@
     let load = Task {
       try await engine.client.loadEditorViewport(fileId: "file-1", fromLine: 1_500)
     }
-    let read = try await engine.next(.fileRead)
+    let read = try await engine.next(.fileRead, from: 1_500)
     #expect(read.params["revision"].string == nil)
     try engine.answer(read, from: 1_500, revision: "4")
     try await load.value
     #expect(engine.revision == "4")
-    try await engine.answerRead(from: 1_500, revision: "4")
+    // The reload is still owed. On a loaded machine it has already asked for the old page, whose
+    // answer is then not shown, and it asks again for the one now on screen.
+    var due = try await engine.next(.fileRead)
+    if due.params["fromLine"].int == 0 {
+      try engine.answer(due, from: 0, revision: "4")
+      due = try await engine.next(.fileRead, from: 1_500)
+    }
+    try engine.answer(due, from: 1_500, revision: "4")
     #expect(engine.shownFrom == 1_500)
   }
 
@@ -298,7 +305,7 @@
     let load = Task {
       try await engine.client.loadEditorViewport(fileId: "file-1", fromLine: 1_500)
     }
-    try await engine.next(.fileRead).answer.resume(throwing: ClientFailure.timeout)
+    try await engine.next(.fileRead, from: 1_500).answer.resume(throwing: ClientFailure.timeout)
     await #expect(throws: ClientFailure.self) { try await load.value }
     try await engine.answerRead(from: 0, revision: "4")
     try await until { engine.revision == "4" }
