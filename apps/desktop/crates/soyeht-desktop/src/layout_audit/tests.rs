@@ -600,9 +600,9 @@ fn a_move_with_no_computer_to_ask_is_ended_from_its_pane() -> Result<(), String>
         wb.computers.others.clear();
         cx.notify();
     })?;
-    let panes = painted(&seen(window.settled()?));
+    let panes = shown(&mut window)?;
     window.update(|wb, _, cx| move_ui::release(wb, "codex", cx))?;
-    let question = painted(&seen(window.settled()?));
+    let question = shown(&mut window)?;
     let mut asks = Vec::new();
     window.update(|wb, window, cx| {
         // What the question takes is not handed on to the pane under it.
