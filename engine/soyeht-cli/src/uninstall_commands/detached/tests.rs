@@ -5,7 +5,7 @@ use super::super::{
 use super::*;
 use soyeht_protocol::client_policy::SAVED_MACHINES_FILE;
 use soyeht_service::System;
-use std::cell::RefCell;
+use std::{cell::RefCell, collections::BTreeSet};
 
 const DELETE_AFTER: Options = Options {
     delete_data: true,
@@ -434,13 +434,10 @@ fn an_uninstall_that_finishes_removes_the_logs_earlier_runs_kept() {
     let folder = log_of(&rig).parent().unwrap().to_owned();
     fs::create_dir_all(&folder).unwrap();
     let put = |name: &str| fs::write(folder.join(name), "kept").unwrap();
-    let there = || {
-        let mut names: Vec<String> = fs::read_dir(&folder)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-            .collect();
-        names.sort();
-        names
+    let there = || -> Vec<String> {
+        let entries = fs::read_dir(&folder).unwrap().flatten();
+        let names = entries.map(|entry| entry.file_name().to_string_lossy().into_owned());
+        BTreeSet::from_iter(names).into_iter().collect()
     };
     let others = ["dev-3.log", "prod-.log", "prod-notes.log"];
     for name in ["prod-1.log", "prod-2.log"].iter().chain(&others) {

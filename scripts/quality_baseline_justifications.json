@@ -18,5 +18,9 @@
   "central_objects.engine_client_extension_files": {
     "value": 45,
     "reason": "EngineClientRenderedView.swift is the one place that sends the rendered view requests (contract 28), as every domain of ADR 0146 has its own extension file; the state and the rules are in RenderedViewReplica, and EngineClient gains one replica property and no other state. EngineClient.swift is at its 800-line cap, so the request loop cannot go in it."
+  },
+  "oversized_files.engine/soyeht-protocol/src/client_policy.rs": {
+    "value": 804,
+    "reason": "A generated output of contracts/protocol.json, one constant a line. The five texts an uninstall says (finished, data kept or deleted, the paired machines past the cap or unknown) take it from 799 lines past 800; dividing a generated file is a change of the generator, not of this one."
   }
 }

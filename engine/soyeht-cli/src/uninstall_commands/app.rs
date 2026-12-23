@@ -39,7 +39,7 @@ pub(super) fn forget_extracted(temporary: &[PathBuf], running: Option<&Path>) ->
             }
             match fs::remove_dir_all(&path) {
                 Ok(()) => {}
-                // Its runtime was removing it at the same time.
+                // ignored: its runtime was removing it at the same time.
                 Err(_) if !path.exists() => {}
                 Err(error) => left.push(format!(
                     "the folder the AppImage unpacked, {} ({})",
