@@ -210,8 +210,12 @@ fn arrive(
     row.pane_id = Some(pane_id.clone());
     row.branch = Some(landing.plan.name.clone());
     row.updated_unix = core.now_unix();
+    let warned = warnings(&landing, trust);
     saved.pane.r#move = Some(soyeht_protocol::PaneMove {
         at: status::rfc3339(row.updated_unix),
+        // The agent has not started: the pane keeps what the target warned of until it does, and
+        // then it is the arrival's (section 10.2).
+        warnings: Some(warned.clone()).filter(|warned| !warned.is_empty()),
         ..status::pane_move(&row)
     });
     saved.pane.state = PaneState::Idle;
@@ -237,11 +241,7 @@ fn arrive(
             })?);
         }
     }
-    events.push(status::updated_with(
-        &row,
-        false,
-        Some(warnings(&landing, trust)),
-    )?);
+    events.push(status::updated_with(&row, false, Some(warned))?);
     let (stored, kept) = (saved.clone(), agent.clone());
     let mutation = StorePort::mutate(
         &mut core.store,
