@@ -145,6 +145,25 @@ private func workspace(_ name: String) -> Workspace {
   #expect(client.problem == nil)
 }
 
+/// The other client's close can be told before the engine refuses this one, or after it.
+@MainActor @Test(arguments: [true, false])
+func closingAWorkspaceAlreadyGoneSaysNothing(toldFirst: Bool) async {
+  let client = EngineClient(socket: "/tmp/pane-close-workspace-gone-\(toldFirst).sock")
+  client.upsertWorkspace(workspace("repo"))
+  let told = JsonValue.object(["workspaceId": .string("w")])
+  client.requestStub = { _, _ in
+    if toldFirst { client.applyWorkspaceClosed(told) }
+    throw ClientFailure.remote(ErrorKind.not_found.rawValue, "Workspace not found")
+  }
+
+  let closed = await client.closeWorkspaceReportingFailure("w")
+  if !toldFirst { client.applyWorkspaceClosed(told) }
+
+  #expect(closed)
+  #expect(client.problem == nil)
+  #expect(client.workspaces.isEmpty)
+}
+
 private func textEdit() -> TextEdit {
   TextEdit(
     range: TextRange(
@@ -310,9 +329,24 @@ private func textEdit() -> TextEdit {
   #expect(client.pendingClose(forPane: "p") == .drop)
 }
 
+@MainActor @Test(arguments: [PaneMode.terminal, .writing, .editor])
+func closingAPaneAlreadyGoneSaysNothing(mode: PaneMode) async throws {
+  let client = try client(asking: mode)
+  client.requestStub = { _, _ in
+    throw ClientFailure.remote(ErrorKind.not_found.rawValue, "Pane not found")
+  }
+
+  await client.closePaneSavingEdits("p")
+  try await waitUntil { client.panes.isEmpty }
+
+  #expect(client.problem == nil)
+}
+
 @MainActor @Test func aWorkspaceClosedElsewhereIsNeverClosedAgain() throws {
   // The engine publishes a `pane.closed` for each pane, then `workspace.closed`.
   let client = try client(asking: .terminal)
+  try client.applyPaneCreated(
+    PaneCreatedEvent(eventId: "2", at: "2026-12-23T12:00:01Z", pane: pane("q", mode: .agent)))
   var waiting: String? = "w"
   var closed: [String] = []
   func settle() {
@@ -322,6 +356,9 @@ private func textEdit() -> TextEdit {
   settle()
   #expect(waiting == "w")
   client.removePane("p")
+  settle()
+  #expect(waiting == "w", "a pane is left, and the question with it")
+  client.removePane("q")
   #expect(client.pendingClose(forWorkspace: "w") == .drop)
   settle()
   client.applyWorkspaceClosed(.object(["workspaceId": .string("w")]))

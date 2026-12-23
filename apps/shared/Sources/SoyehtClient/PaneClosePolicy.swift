@@ -136,7 +136,8 @@ extension EngineClient {
 
   /// Closes a workspace and its panes, after what was typed in its documents has reached the
   /// engine, as `closePaneSavingEdits` does for one pane. When the engine refuses, the
-  /// workspace stays and the person is told so. Returns whether it closed.
+  /// workspace stays and the person is told so. One that another client or a script closed first
+  /// is closed as asked, and nothing is said. Returns whether it is closed.
   @discardableResult
   public func closeWorkspaceReportingFailure(_ workspaceId: String) async -> Bool {
     for editor in editorFiles.values where editor.file.workspaceId == workspaceId {
@@ -146,6 +147,7 @@ extension EngineClient {
       try await closeWorkspace(workspaceId)
       return true
     } catch {
+      if Self.isNotFound(error) { return true }
       problem = "Couldn't close the workspace. It is still available."
       return false
     }
@@ -161,7 +163,9 @@ extension EngineClient {
     guard let pane = panes.first(where: { $0.paneId == paneId }) else { return }
     switch pane.mode {
     case .editor:
-      do { try await closeEditorTab(paneId) } catch { problem = error.localizedDescription }
+      do { try await closeEditorTab(paneId) } catch {
+        if !absorbMissingPane(paneId, error) { problem = error.localizedDescription }
+      }
     case .writing:
       if let fileId = editorFiles.values.first(where: { $0.file.paneId == paneId })?.file.fileId {
         await flushEditorEdits(fileId: fileId)
