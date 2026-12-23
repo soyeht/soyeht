@@ -1,6 +1,8 @@
 # ADR 0211: The engine answers a harness that asks whether its status reports are read
 
-- Status: accepted, not built
+- Status: accepted and built (`engine/soyeht-engine/src/terminal_status/answer.rs`). Not on Windows, where
+  nothing is written until it is measured (below); the built code has run on Linux only, with a stand-in for the
+  harness
 - Date: 2026-12-22
 - Builds on ADR 0205 (an input names the program it is for), ADR 0165 (which
   harness a terminal runs), ADR 0079 (nothing blocks under the Core lock), ADR 0122 (a feature of the
@@ -71,7 +73,9 @@ That run of the harness stays silent until it is started again. Nothing is retri
 it is not in the needs-you list, and a message for it is held for the person to paste (contract 29, R18, reason
 `by_hand`). Nothing is typed because an answer failed. The engine logs that it did not answer and the kind of the
 cause, as it logs its other failed calls to the supervisor: the first failure, each change of kind, and then at
-growing intervals. It never logs the bytes of the pane.
+growing intervals. A question that is passed over is not a failure and is not logged: on Windows, with a
+supervisor that lacks the guarded input, with no such harness in front, or from a process that had its one try. It
+never logs the bytes of the pane.
 
 ### When the harness dies before it reads the answer
 

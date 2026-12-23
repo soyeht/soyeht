@@ -5,7 +5,7 @@ settled. The raw terminal pane awaits a data-driven EXPERIMENT;
 this contract defines what the engine must prepare for that experiment.
 One part of it no longer waits (2026-12-22): a harness that reports its own
 state to the terminal is believed as a hint, by the rules of section 3.1,
-which are decided and not built.
+which are built: the engine reads the reports and shows the state.
 Source: (internal analysis, outside the repository) (internal analysis).
 
 ## 1. States clients receive (both pane types)
@@ -39,7 +39,12 @@ Rules already in effect, drawn from others' mistakes (issues):
 - if hooks are introduced, they follow the harness contract (JSON stdout,
   short duration) and are not written into the user's shared configuration.
 
-### 3.1 The state a harness reports (decided 2026-12-22, not built)
+### 3.1 The state a harness reports (decided 2026-12-22, built)
+
+**Built:** the engine reads the reports, ties them to the harness in front and shows the state, on every system;
+it has run on Linux only, and with a stand-in for the harness. The answer Claude Code waits for before it reports is
+ADR 0211, which says where that stands. **Not built:** a terminal pane in the needs-you list (contract 24, section
+1.1), and what a message does with the state (contract 29).
 
 Some harness programs write their own state into the terminal's output, as an operating-system
 command numbered 7501: `ESC ] 7501 ; key=value:key=value... ` ended by BEL or `ESC \`. It needs no hook,
@@ -256,11 +261,11 @@ measured.
 second) and otherwise only when it has printed since its last
 read (or has just been adopted after an engine restart, so a harness already running and idle is labelled), a
 change of the foreground program always printing, those reads coalesced to one per 2 seconds and only while an
-app subscribed to events watches. An idle shell costs nothing. With section 3.1 (not built) a report of a pane's
-harness, and any output of a pane that holds one, make the same coalesced read due with no app watching: a
-harness that died must not stay `working` because every app was closed. ADR 0211 reads the one pane that asked
-without waiting for the 2 seconds, at most once a second. A pane restored after an engine restart keeps the
-harness it had until it prints; one whose process ended loses it at once. `agent.list` never fails for the sake
-of a terminal: with no supervisor, a supervisor that does not list the `foreground` feature, or a read that
-fails, it answers with what is known. When a read is due it waits for the supervisor's answer, which is bounded
-by the supervisor link's own timeout.
+app subscribed to events watches or the computer is kept awake only while an agent works (contract 27). An idle
+shell costs nothing. A report of a pane's harness (section 3.1), and any output of a pane that holds one, make
+the same coalesced read due with neither: a harness that died must not stay `working` because every app was
+closed. ADR 0211 reads the one pane that asked without waiting for the 2 seconds, at most once a second. A pane
+restored after an engine restart keeps the harness it had until it prints; one whose process ended loses it at
+once. `agent.list` never fails for the sake of a terminal: with no supervisor, a supervisor that does not list
+the `foreground` feature, or a read that fails, it answers with what is known. When a read is due it waits for
+the supervisor's answer, which is bounded by the supervisor link's own timeout.
