@@ -9,14 +9,10 @@ import SwiftUI
 ///
 /// A system sheet hangs from the window and reads its size (`MacSheetSurface`); a cover is offered
 /// that size by the layout, so it follows a resize with nothing to measure.
-public struct MacCoverFit: Layout {
-  public var kind: MacSheetKind
+struct MacCoverFit: Layout {
+  var kind: MacSheetKind
 
-  public init(kind: MacSheetKind) {
-    self.kind = kind
-  }
-
-  public func sizeThatFits(
+  func sizeThatFits(
     proposal: ProposedViewSize, subviews: Subviews, cache: inout Void
   ) -> CGSize {
     let width = width(offered: proposal.width)
@@ -25,7 +21,7 @@ public struct MacCoverFit: Layout {
     return CGSize(width: width, height: fitted?.height ?? 0)
   }
 
-  public func placeSubviews(
+  func placeSubviews(
     in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Void
   ) {
     subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
