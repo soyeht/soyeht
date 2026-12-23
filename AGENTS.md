@@ -497,6 +497,9 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   `--pr-text FILE`, the PR title and body you are about to give `gh pr create`) for AI
   attribution, `swift format lint --strict` (100 columns, `.swift-format`) on the changed Swift
   files, `contracts/generate.py --check` with the contracts tests, then `check_quality.py`.
+  The checks run 4 at a time (`SOYEHT_PRECHECK_JOBS`, from 1; anything else is an error) with the
+  report in the same order, and `check_quality.py` runs alone at the end; a new check must be able
+  to run beside the others, or it goes in `RUN_ALONE` of the script with its reason.
   Do not skip the forbidden-terms step: with no vocabulary it still scans messages. With a
   vocabulary (see "The vocabulary lookup" below) it runs the full scan too.
 - Fast check, also run by the pre-push hook
