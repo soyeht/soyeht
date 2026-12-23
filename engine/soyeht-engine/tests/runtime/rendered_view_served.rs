@@ -12,6 +12,9 @@ struct FakeOpenCode {
     page: PathBuf,
     calls: PathBuf,
     session: PathBuf,
+    /// The login session's variables the script had as the pane's harness, and as the listing.
+    started_with: PathBuf,
+    listed_with: PathBuf,
 }
 
 impl FakeOpenCode {
@@ -20,23 +23,30 @@ impl FakeOpenCode {
             page: rig.path.join("opencode-page.json"),
             calls: rig.path.join("opencode-calls"),
             session: rig.path.join("opencode-session"),
+            started_with: rig.path.join("opencode-started-with"),
+            listed_with: rig.path.join("opencode-listed-with"),
         };
         write_script(
             &rig.path.join("bin/opencode"),
             &format!(
                 // With no page yet the server has no such session, which it says as HTTP 404.
                 "#!/bin/sh\n\
+                 session=\"$XDG_RUNTIME_DIR $SSH_AUTH_SOCK $WAYLAND_DISPLAY $API_TOKEN\"\n\
                  case \"$1\" in\n\
                  --version) echo stand-in; exit 0;;\n\
-                 api) echo \"$*\" >> '{calls}'\n\
+                 api) echo \"$session\" > '{listed_with}'\n\
+                      echo \"$*\" >> '{calls}'\n\
                       if [ -f '{page}' ]; then cat '{page}'; exit 0; fi\n\
                       echo 'HTTP 404 Not Found' >&2; exit 1;;\n\
-                 --session) printf '%s' \"$2\" > '{session}';;\n\
+                 --session) echo \"$session\" > '{started_with}'\n\
+                      printf '%s' \"$2\" > '{session}';;\n\
                  esac\n\
                  while IFS= read -r line; do [ \"$line\" = quit ] && exit 0; echo \"$line\"; done\n",
                 calls = fake.calls.display(),
                 page = fake.page.display(),
                 session = fake.session.display(),
+                started_with = fake.started_with.display(),
+                listed_with = fake.listed_with.display(),
             ),
         );
         fake
@@ -141,4 +151,34 @@ fn an_opencode_pane_is_listed_by_its_own_program_until_its_process_ends() {
         assert_eq!(page["items"][1]["text"], "again", "{page}");
     }
     assert_eq!(fake.calls().len(), before);
+}
+
+/// A listing starts the person's background service when it is not running, so the program has the
+/// login session the pane has (ADR 0210). A stand-in for `systemctl` says what the session is.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_program_that_lists_a_pane_has_the_login_session_of_the_pane() {
+    let rig = Rig::with_own_search_path();
+    let fake = FakeOpenCode::install(&rig);
+    write_script(
+        &rig.path.join("bin/systemctl"),
+        "#!/bin/sh\n\
+         [ \"$*\" = '--user show-environment' ] || exit 1\n\
+         echo XDG_RUNTIME_DIR=/session/run\n\
+         echo SSH_AUTH_SOCK=/session/agent\n\
+         echo WAYLAND_DISPLAY=wayland-7\n\
+         echo API_TOKEN=secret\n",
+    );
+    let mut client = rig.client();
+    let workspace = create_workspace(&mut client, "Session", &rig.path, "session-workspace");
+    let harness = Some("registry.opencode");
+    let pane = create_terminal_with(&mut client, &workspace, "session-pane", harness);
+    wait_until("the conversation was not listed", || {
+        client.call("pane.view.read", json!({"paneId":pane}));
+        fake.session.exists() && !fake.calls().is_empty()
+    });
+    // The token is not of the session: neither is given it.
+    let session = "/session/run /session/agent wayland-7 \n";
+    assert_eq!(fs::read_to_string(&fake.started_with).unwrap(), session);
+    assert_eq!(fs::read_to_string(&fake.listed_with).unwrap(), session);
 }

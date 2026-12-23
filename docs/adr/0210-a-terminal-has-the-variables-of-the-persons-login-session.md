@@ -53,6 +53,12 @@ once per 10 s per engine connection, and input to other terminals waits meanwhil
 resolved from the supervisor's own `PATH`. What it prints is read as systemctl(1) documents it: the
 plain value, or `$'...'` with C escapes when a shell would read something in it.
 
+**A program that reads a pane's conversation from its harness's server is given what a terminal is
+given.** The engine runs it (contract 28), and it starts the person's background service when that
+is not running, so a service it starts must not lack the session the pane has. The engine takes both
+lists from one function (`soyeht_ptyd::terminal_environment`), asks the user manager as the
+supervisor does and shares the answer among its panes.
+
 **The screen comes from one place.** A supervisor can outlive a session. Once the manager names a
 screen, none of the four screen variables of the supervisor's own is used: an old
 `WAYLAND_DISPLAY` beside a new `DISPLAY` would send a program to a screen that is gone. The desktop's

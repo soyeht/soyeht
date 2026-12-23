@@ -11,8 +11,15 @@
 //! user manager, before there is a screen, so its own environment is old or empty and the manager
 //! is asked. A Mac's launchd gives its agents the session's values when it starts them.
 
-use crate::wire::{ProcessKind, Request};
-use std::{collections::BTreeMap, ffi::OsString};
+use crate::{
+    process::inherited_environment,
+    wire::{ProcessKind, Request},
+};
+use std::{
+    collections::BTreeMap,
+    ffi::OsString,
+    sync::{LazyLock, Mutex, PoisonError},
+};
 
 #[cfg_attr(target_os = "linux", path = "session/linux.rs")]
 #[cfg_attr(not(target_os = "linux"), path = "session/other.rs")]
@@ -59,7 +66,8 @@ const OF_THE_SCREEN: &[&str] = &["XAUTHORITY", "XDG_SESSION_TYPE"];
 #[cfg(any(target_os = "macos", windows))]
 const OF_THE_SCREEN: &[&str] = &[];
 
-/// The session's variables for the terminals of one engine connection.
+/// The session's variables for the terminals of one engine connection, or for the programs one
+/// engine runs ([`terminal_environment`]).
 #[derive(Default)]
 pub(crate) struct Session {
     manager: Manager,
@@ -71,13 +79,32 @@ impl Session {
     /// service manager, so the caller holds no lock.
     pub(crate) fn before(&mut self, request: &Request) {
         if matches!(request, Request::Spawn(config) if config.kind == ProcessKind::Pty) {
-            self.variables = choose(self.manager.answer(), |name| std::env::var_os(name));
+            self.read();
         }
+    }
+
+    fn read(&mut self) {
+        self.variables = choose(self.manager.answer(), |name| std::env::var_os(name));
     }
 
     pub(crate) fn variables(&self) -> impl Iterator<Item = (&'static str, &OsString)> {
         self.variables.iter().map(|(name, value)| (*name, value))
     }
+}
+
+/// What a terminal started now would be given by a supervisor with this process's environment: the
+/// inherited names and the login session's. The engine starts a program with it that reads what a
+/// pane's harness keeps in a server (contract 28): the program reaches what the pane reaches, and a
+/// server it starts has the session too. It can wait for the user's service manager, as
+/// `Session::before` does, so the caller holds no lock; the answer is shared by the whole process.
+pub fn terminal_environment() -> Vec<(&'static str, OsString)> {
+    static SESSION: LazyLock<Mutex<Session>> = LazyLock::new(Mutex::default);
+    let mut session = SESSION.lock().unwrap_or_else(PoisonError::into_inner);
+    session.read();
+    let of_the_session = session
+        .variables()
+        .map(|(name, value)| (name, value.clone()));
+    inherited_environment().chain(of_the_session).collect()
 }
 
 /// The listed variables that are set, each with the manager's value, else the supervisor's `own`.

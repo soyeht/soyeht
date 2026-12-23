@@ -8,7 +8,7 @@ use soyeht_protocol::{
     PaneState,
     limits::{RENDERED_VIEW_IDLE_POLL_MS, RENDERED_VIEW_SERVED_IDLE_MS, RENDERED_VIEW_WATCH_SEC},
 };
-use soyeht_ptyd::inherited_environment;
+use soyeht_ptyd::terminal_environment;
 use soyeht_transcript::{Harness, Served};
 use std::{collections::BTreeMap, ffi::OsString, path::PathBuf};
 
@@ -133,13 +133,15 @@ impl Record {
     }
 }
 
-/// What the program that lists a conversation starts with: the engine process's values for the
-/// names the supervisor hands a pane, so that it reaches the same server as the pane's harness,
-/// and nothing else (not the variables of a pane's launch configuration). The search path is the
-/// person's login shell's, which a program that is a script finds its interpreter on. It asks the
-/// shell when no answer is known yet, so it never runs under the Core lock.
+/// What the program that lists a conversation starts with: what a terminal is given, the login
+/// session's variables included, so that it reaches the same server as the pane's harness and a
+/// server it starts is like one the harness starts; and nothing else (not the variables of a pane's
+/// launch configuration). The search path is the person's login shell's, which a program that is a
+/// script finds its interpreter on. It can wait for that shell and for the user's service manager,
+/// so it never runs under the Core lock.
 pub(super) fn environment() -> BTreeMap<OsString, OsString> {
-    let mut environment: BTreeMap<OsString, OsString> = inherited_environment()
+    let mut environment: BTreeMap<OsString, OsString> = terminal_environment()
+        .into_iter()
         .map(|(name, value)| (name.into(), value))
         .collect();
     environment.insert("PATH".into(), launch_search_path());

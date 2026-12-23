@@ -139,9 +139,8 @@ fn engine_may_set(name: &str, value: &str, kind: &ProcessKind) -> bool {
 }
 
 /// What a child inherits from the process that starts it: the listed names that are set, with their
-/// values. The engine gives the same to a program it runs to read what a pane's process keeps in a
-/// server (contract 28), so that it reaches what the pane reaches.
-pub fn inherited_environment() -> impl Iterator<Item = (&'static str, OsString)> {
+/// values. A terminal is given more (`session::terminal_environment`).
+pub(crate) fn inherited_environment() -> impl Iterator<Item = (&'static str, OsString)> {
     inherited().filter_map(|name| Some((name, std::env::var_os(name)?)))
 }
 
