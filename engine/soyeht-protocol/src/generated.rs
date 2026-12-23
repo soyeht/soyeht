@@ -2757,6 +2757,18 @@ pub struct PaneConfigSetResult {
     pub session_preserved: bool,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PaneSessionResetParams {
+    #[serde(rename = "paneId")]
+    pub pane_id: Id,
+    #[serde(rename = "idempotencyKey")]
+    pub idempotency_key: Id,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PaneSessionResetResult {
+    #[serde(rename = "paneId")]
+    pub pane_id: Id,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PaneHarnessSwitchParams {
     #[serde(rename = "paneId")]
     pub pane_id: Id,
@@ -2989,6 +3001,19 @@ pub struct ModelListResult {
     pub source: ModelListSource,
     #[serde(rename = "nextCursor", skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<Id>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PaneSessionResetEvent {
+    #[serde(rename = "eventId")]
+    pub event_id: Decimal,
+    #[serde(rename = "at")]
+    pub at: String,
+    #[serde(rename = "actor", skip_serializing_if = "Option::is_none")]
+    pub actor: Option<Actor>,
+    #[serde(rename = "paneId")]
+    pub pane_id: Id,
+    #[serde(rename = "generation")]
+    pub generation: u32,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PaneSessionStartedEvent {
@@ -8202,6 +8227,8 @@ pub enum Request {
     PaneConfigSet(PaneConfigSetParams),
     #[serde(rename = "pane.harness.switch")]
     PaneHarnessSwitch(PaneHarnessSwitchParams),
+    #[serde(rename = "pane.session.reset")]
+    PaneSessionReset(PaneSessionResetParams),
     #[serde(rename = "pane.auth.start")]
     PaneAuthStart(PaneAuthStartParams),
     #[serde(rename = "pane.auth.cancel")]
@@ -8732,6 +8759,12 @@ pub const METHODS: &[(&str, &str, &str, bool)] = &[
         "pane.harness.switch",
         "PaneHarnessSwitchParams",
         "PaneHarnessSwitchResult",
+        true,
+    ),
+    (
+        "pane.session.reset",
+        "PaneSessionResetParams",
+        "PaneSessionResetResult",
         true,
     ),
     (
@@ -9312,6 +9345,7 @@ pub const PANE_ROUTE_METHODS: &[(&str, &str)] = &[
     ("pane.elicitation.answer", "paneId"),
     ("pane.config.set", "paneId"),
     ("pane.harness.switch", "paneId"),
+    ("pane.session.reset", "paneId"),
     ("pane.auth.start", "paneId"),
     ("pane.auth.cancel", "paneId"),
     ("pane.auth.logout", "paneId"),
@@ -9412,6 +9446,8 @@ pub enum EventName {
     ProjectTrustChanged,
     #[serde(rename = "pane.session_started")]
     PaneSessionStarted,
+    #[serde(rename = "pane.session_reset")]
+    PaneSessionReset,
     #[serde(rename = "pane.turn_ended")]
     PaneTurnEnded,
     #[serde(rename = "pane.queued")]
@@ -9558,6 +9594,7 @@ impl EventName {
             Self::PowerChanged => "power.changed",
             Self::ProjectTrustChanged => "project.trust_changed",
             Self::PaneSessionStarted => "pane.session_started",
+            Self::PaneSessionReset => "pane.session_reset",
             Self::PaneTurnEnded => "pane.turn_ended",
             Self::PaneQueued => "pane.queued",
             Self::PanePermissionRequested => "pane.permission_requested",
@@ -9763,6 +9800,11 @@ pub const EVENTS: &[EventDescriptor] = &[
     EventDescriptor {
         name: EventName::PaneSessionStarted,
         params_type: "PaneSessionStartedEvent",
+        durable: true,
+    },
+    EventDescriptor {
+        name: EventName::PaneSessionReset,
+        params_type: "PaneSessionResetEvent",
         durable: true,
     },
     EventDescriptor {
@@ -10274,6 +10316,16 @@ pub struct PaneSessionStartedDraft {
 }
 impl EventParams for PaneSessionStartedDraft {
     const NAME: EventName = EventName::PaneSessionStarted;
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct PaneSessionResetDraft {
+    #[serde(rename = "paneId")]
+    pub pane_id: Id,
+    #[serde(rename = "generation")]
+    pub generation: u32,
+}
+impl EventParams for PaneSessionResetDraft {
+    const NAME: EventName = EventName::PaneSessionReset;
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct PaneTurnEndedDraft {
@@ -10975,6 +11027,7 @@ pub mod method {
     pub const PANE_ELICITATION_ANSWER: &str = "pane.elicitation.answer";
     pub const PANE_CONFIG_SET: &str = "pane.config.set";
     pub const PANE_HARNESS_SWITCH: &str = "pane.harness.switch";
+    pub const PANE_SESSION_RESET: &str = "pane.session.reset";
     pub const PANE_AUTH_START: &str = "pane.auth.start";
     pub const PANE_AUTH_CANCEL: &str = "pane.auth.cancel";
     pub const PANE_AUTH_LOGOUT: &str = "pane.auth.logout";
@@ -11193,6 +11246,7 @@ pub mod event {
     pub const POWER_CHANGED: &str = "power.changed";
     pub const PROJECT_TRUST_CHANGED: &str = "project.trust_changed";
     pub const PANE_SESSION_STARTED: &str = "pane.session_started";
+    pub const PANE_SESSION_RESET: &str = "pane.session_reset";
     pub const PANE_TURN_ENDED: &str = "pane.turn_ended";
     pub const PANE_QUEUED: &str = "pane.queued";
     pub const PANE_PERMISSION_REQUESTED: &str = "pane.permission_requested";
