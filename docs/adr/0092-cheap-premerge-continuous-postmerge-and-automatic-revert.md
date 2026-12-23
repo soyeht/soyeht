@@ -170,8 +170,8 @@ are `pr_text_steps` in `check_all.sh`, the only steps that receive the `--event-
 `--pr-text only` runs them, `--pr-text skip` runs the rest of the tier, and a test proves that the two are
 the whole tier. The workflow has three jobs:
 
-- `merge-gate` (macOS; in parts since the next amendment) runs `--pr-text skip`, on `opened`, `synchronize`, `reopened` and a push to main. It
-  reads no text and gets no vocabulary. Its name carries the base commit it compared with, or zeros when the
+- `merge-gate` (macOS; in parts since the next amendment) runs `--pr-text skip`, on `opened`, `synchronize` and `reopened`
+  of a pull request into main, on a change of base to main, and on a push to main. It reads no text and gets no vocabulary. Its name carries the base commit it compared with, or zeros when the
   plan failed and there is none, so that a later run still finds a gate that failed.
 - `pr-text` (Linux) runs `--pr-text only` on every event, so a missing line is red in minutes.
 - `check-all` (Linux) is the verdict. It reads the title, the body and the base from the API when it starts

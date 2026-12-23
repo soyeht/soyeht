@@ -90,8 +90,8 @@ def gate_list_problems(name: str, text: str) -> list[str]:
 
 def evaluate(expression: str, contexts: dict[str, object]):
     """A workflow expression of `==`, `!=`, `!`, `&&`, `||` and brackets, with a value for each context it reads."""
-    for context, value in contexts.items():
-        expression = expression.replace(context, repr(value))
+    names = "|".join(map(re.escape, sorted(contexts, key=len, reverse=True)))  # a name can begin another
+    expression = re.sub(names, lambda name: repr(contexts[name[0]]), expression)
     expression = re.sub(r"!(?!=)", " not ", expression).replace("&&", "and").replace("||", "or")
     return eval(expression, {"__builtins__": {}})
 
