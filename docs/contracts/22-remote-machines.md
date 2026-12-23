@@ -97,10 +97,15 @@ Which route a machine takes:
   code of ADR 0164 is meant to be typed at the machine, so in this version the client shows no pairing
   sheet for a machine it reached by `ssh`; whether a window on another computer may stand for the
   machine's own is a later decision (section 9). The same goes for the devices the machine has: the
-  Windows and Linux app lists them, with when and from which node each was added, and offers over `ssh`
-  neither to revoke one nor to dismiss the notice of the devices added, which it leaves to the
-  machine's own window. Who pairs and who is revoked is decided at the machine, whether its engine
-  would refuse the request (a Mac) or accept it (Linux).
+  Windows and Linux app lists them, with when and from which node each was added, and over `ssh` it
+  offers to revoke none. The notice of the devices added is not shown there at all: the engine keeps
+  it, undismissed, for the machine's own window. Who pairs and who is revoked is decided at the
+  machine, whether its engine would refuse the request (a Mac) or accept it (Linux).
+- **Known limit: a machine with no window of its own**, such as a Linux server reached by `ssh` only.
+  Nobody at it can revoke a paired device or is shown the notice: `soyeht device list` names the
+  devices, and no command of `soyeht` revokes one. It pairs no new device either, since no window
+  there can approve one, but a device that was paired before stays paired until it revokes itself.
+  The command that revokes one at the machine comes after this version (section 9).
 
 ### The identity of a remote engine
 
@@ -618,7 +623,8 @@ class of service `ssh` gives a session without a terminal (`IPQoS`) costs latenc
 network.
 
 After these: approving a pairing on a Linux server without a screen, at the terminal or through a
-client on the `ssh` route (a decision under ADR 0164); copying the server package from the client;
+client on the `ssh` route (a decision under ADR 0164); a command of `soyeht` that lists and revokes the
+paired devices of a machine with no window (section 3); copying the server package from the client;
 the phones and tablets with several machines; `agent.message` and helper agents across engines; an
 id of the installation, apart from the engine's, if a machine must be known across a reset of its
 data.
