@@ -127,13 +127,14 @@ fn a_notification_keeps_the_log_only_when_something_stayed() {
         let executable = rig.root.join("soyeht");
         ran_with(&rig, &commands, &executable, &options, Ok(true), true).unwrap();
         let log = log_of(&rig);
-        assert_eq!(told(&commands, UNINSTALL_STILL_LISTED), listed);
         assert_eq!(log.is_file(), listed);
         let named = format!("{UNINSTALL_LOG} {}", log.display());
         let asked = commands.asked.borrow();
         let notification = asked.iter().find(|call| call.starts_with("notify-send"));
         let notification = notification.unwrap();
-        assert_eq!(notification.contains(&named), listed, "{notification}");
+        for said in [UNINSTALL_STILL_LISTED, &named] {
+            assert_eq!(notification.contains(said), listed, "{notification}");
+        }
     }
 }
 
