@@ -32,6 +32,23 @@ func aQuestionHasOneInkButtonAtTheTrailingEdgeAndNeverOneThatLosesSomething(
   }
 }
 
+@Test(arguments: questions)
+func theKeyboardNeverStartsOnAnAnswerThatLosesSomething(question: QuestionPresentation) {
+  let first = question.answers.first { question.takesKeyboard($0, started: false) }
+  #expect(first != nil && first.map(question.kind(of:)) != .destructive)
+  #expect(
+    question.answers.allSatisfy { question.takesKeyboard($0, started: true) },
+    "a Tab reaches every answer")
+}
+
+@Test func theReplaceQuestionStartsOnCancelThoughReplaceLeads() {
+  let question = QuestionPresentation.appMoveReplace
+  #expect(question.answers == [.confirm, .dismiss])
+  #expect(question.kind(of: .confirm) == .destructive)
+  #expect(question.answers.first { question.takesKeyboard($0, started: false) } == .dismiss)
+  #expect(question.title != QuestionPresentation.appMove.title, "so its sheet starts over")
+}
+
 @Test func theLoginStartAndMoveQuestionsAgreeOnReturn() {
   for question in [QuestionPresentation.loginStart, .appMove] {
     #expect(question.primary == .confirm)

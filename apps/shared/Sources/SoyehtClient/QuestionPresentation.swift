@@ -58,6 +58,13 @@ public struct QuestionPresentation: Equatable, Sendable {
     return answer == .confirm && isDestructive ? .destructive : .secondary
   }
 
+  /// Whether `answer` may hold the keyboard. macOS, with keyboard navigation on, starts it on
+  /// the first button that may, so one that loses something may only once another has held it
+  /// (`started`).
+  public func takesKeyboard(_ answer: Answer, started: Bool) -> Bool {
+    started || kind(of: answer) != .destructive
+  }
+
   /// The keys that give `answer`.
   public func keys(of answer: Answer) -> [Key] {
     var keys: [Key] = []

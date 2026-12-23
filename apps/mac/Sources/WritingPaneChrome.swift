@@ -63,8 +63,8 @@ import SwiftUI
 /// close waits for the person's answer.
 @MainActor @Observable final class WritingChromeModel {
   private(set) var activity = WritingChromeActivityState()
-  private(set) var closePrompt: (title: String, message: String)?
-  var isConfirmingClose = false
+  /// The question before the pane closes, while it waits for its answer.
+  var closeQuestion: CloseConfirmation?
 
   var opacity: Double { WritingChromeMetrics.standard.opacity(for: activity.visibility) }
 
@@ -79,8 +79,7 @@ import SwiftUI
   /// (`PaneClosePolicy`, shared with the iPhone).
   func requestClose(_ context: WritingPaneContext) {
     if let question = context.client.closeConfirmation(forPane: context.pane.paneId) {
-      closePrompt = (question.title, question.message)
-      isConfirmingClose = true
+      closeQuestion = question
     } else {
       context.close()
     }
@@ -97,11 +96,9 @@ private struct WritingPaneLifecycle: ViewModifier {
       .task(id: context.loadKey) {
         await context.loadIfNeeded(onlyWithoutViewport: loadsOnlyWithoutViewport)
       }
-      .alert(chrome.closePrompt?.title ?? "", isPresented: $chrome.isConfirmingClose) {
-        Button("Cancel", role: .cancel) {}
-        Button("Close", role: .destructive) { context.close() }
-      } message: {
-        Text(chrome.closePrompt?.message ?? "")
+      .questionSheet(chrome.closeQuestion.map(QuestionPresentation.closing)) { answer in
+        chrome.closeQuestion = nil
+        if answer == .confirm { context.close() }
       }
   }
 }

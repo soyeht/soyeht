@@ -63,14 +63,14 @@ private struct QuestionSheet: View {
     .disabled(answering || !asking)
     .focused($focused, equals: choice)
     .keyboardShortcut(shortcut(of: choice))
+    // macOS starts the keyboard on the first button that can take it, and neither
+    // `.defaultFocus` nor a write to the focus state moves it from there. So the button that
+    // loses something cannot take it until another one has; Tab then reaches it.
+    let skips = !question.takesKeyboard(choice, started: keyboardStarted)
     switch question.kind(of: choice) {
     case .primary: button.buttonStyle(.floatingPrimary)
     case .secondary: button.buttonStyle(.floatingSecondary)
-    case .destructive:
-      // macOS starts the keyboard on the first button that can take it, the leading one, and
-      // neither `.defaultFocus` nor a write to the focus state moves it from there. So the
-      // button that loses something cannot take it until another one has; Tab then reaches it.
-      button.buttonStyle(.floatingDanger).skippingKeyboardFocus(!keyboardStarted)
+    case .destructive: button.buttonStyle(.floatingDanger).skippingKeyboardFocus(skips)
     }
   }
 
