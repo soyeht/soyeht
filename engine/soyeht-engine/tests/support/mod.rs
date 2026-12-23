@@ -85,7 +85,12 @@ impl Rig {
     /// A second engine for a test that already holds a rig (a move has two): it shares the slot
     /// of the first, which a test could not take twice.
     pub fn alongside(&self) -> Self {
-        Self::build(&[], None)
+        self.alongside_with(&[])
+    }
+
+    /// [`alongside`](Self::alongside), with `environment` set for the second engine.
+    pub fn alongside_with(&self, environment: &[(&str, &str)]) -> Self {
+        Self::build(environment, None)
     }
 
     fn build(environment: &[(&str, &str)], runtime_slot: Option<MutexGuard<'static, ()>>) -> Self {
