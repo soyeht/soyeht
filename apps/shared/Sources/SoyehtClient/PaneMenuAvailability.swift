@@ -127,7 +127,7 @@ public final class PaneMenuAvailability {
 
   /// Why no pane can open while the engine in view does not answer.
   public var newPaneRefusal: String? { engineAnswers ? nil : Self.waitsForEngine }
-  static let waitsForEngine = "Reconnecting to the engine…"
+  nonisolated static let waitsForEngine = "Reconnecting to the engine…"
 
   private var underSheet: Bool { window.sheet || window.facts?.asksForSheet == true }
 
