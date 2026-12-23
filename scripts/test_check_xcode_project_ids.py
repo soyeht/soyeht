@@ -125,6 +125,18 @@ class XcodeProjectIdTests(unittest.TestCase):
         dangling = f"{TARGET} = {{isa = PBXBuildFile; fileRef = {MISSING} /* B.swift */; }};"
         self.assertIn("which is not an object", self.one_problem(with_objects(PROJECT, dangling), ()))
 
+    def test_reads_strings_with_escaped_quotes_and_braces(self) -> None:
+        script = f'{MISSING} = {{isa = PBXShellScriptBuildPhase; shellScript = "\\"}} ${{X}} {{ (;"; }};'
+        self.assertEqual(self.check(with_objects(PROJECT, script)), [])
+        # What follows the string is still read.
+        found = self.one_problem(with_objects(PROJECT, script, BY_HAND), ())
+        self.assertIn(f"{FILE} is defined 2 times", found)
+
+    def test_rejects_a_file_reference_that_is_a_list(self) -> None:
+        text = PROJECT.replace(f'"fileRef" = "{FILE}"', f'"fileRef" = ({FILE}, {MISSING})')
+        found = self.one_problem(text, ())
+        self.assertIn(f"project.pbxproj:8: {BUILD} has a fileRef that is not one id", found)
+
     def test_accepts_swift_files_and_the_finder_file_in_a_synchronized_folder(self) -> None:
         files = ("Sources/A.swift", "Sources/Web/B.swift", "Sources/.DS_Store")
         self.assertEqual(self.check(SYNCED_PROJECT, files), [])
@@ -133,6 +145,27 @@ class XcodeProjectIdTests(unittest.TestCase):
         found = self.one_problem(with_objects(SYNCED_PROJECT, BY_HAND))
         self.assertIn("lists A.swift by hand", found)
         self.assertIn("belongs in a synchronized folder (Sources)", found)
+        lines = (
+            f"{FILE} = {{\n\t\t\tisa = PBXFileReference;\n"
+            "\t\t\tpath = Web/A.swift;\n\t\t};"
+        )
+        found = self.one_problem(with_objects(SYNCED_PROJECT, lines))
+        self.assertIn("lists Web/A.swift by hand", found)
+
+    def test_accepts_an_empty_list_of_membership_exceptions(self) -> None:
+        key = '"path" = "Sources";\n\t\t\texceptions = ();'
+        text = SYNCED_PROJECT.replace('"path" = "Sources";', key)
+        self.assertEqual(self.check(text, ("Sources/A.swift",)), [])
+
+    def test_rejects_a_target_that_names_something_else_as_a_folder(self) -> None:
+        group = f"{MISSING} = {{isa = PBXGroup; name = Products; }};"
+        named = SYNCED_PROJECT.replace("Sources */,", f"Sources */, {MISSING},")
+        for text in (named, with_objects(named, group)):
+            found = self.one_problem(text)
+            self.assertIn(f"{TARGET} names {MISSING}", found)
+            self.assertIn("is not a synchronized folder", found)
+        lone = f"{TARGET} = {{isa = PBXNativeTarget; fileSystemSynchronizedGroups = ({MISSING}); }};"
+        self.assertIn(f"names {MISSING}", self.one_problem(with_objects(PROJECT, lone), ()))
 
     def test_rejects_a_membership_exception(self) -> None:
         found = self.one_problem(with_objects(SYNCED_PROJECT, EXCEPTION))
@@ -154,7 +187,8 @@ class XcodeProjectIdTests(unittest.TestCase):
     def test_rejects_what_a_synchronized_folder_must_not_hold(self) -> None:
         for stray in ("Sources/Web/A.swift.orig", "Sources/.notes"):
             found = self.one_problem(SYNCED_PROJECT, ("Sources/A.swift", stray))
-            self.assertIn(f"{stray} is not a Swift file", found)
+            self.assertIn(f": apps/mac/{stray} is not a Swift file", found)
+            self.assertTrue(found.endswith("delete it or move it out of the folder"), found)
 
     def test_rejects_a_synchronized_folder_that_does_not_exist(self) -> None:
         self.assertIn("no folder Sources", self.one_problem(SYNCED_PROJECT, ()))
@@ -170,8 +204,15 @@ class XcodeProjectIdTests(unittest.TestCase):
         self.assertEqual(problems(ROOT), [])
 
     def test_says_where_a_project_cannot_be_read(self) -> None:
-        found = self.one_problem(PROJECT.replace('"A.swift";', '"A.swift"'), ())
-        self.assertIn("not a readable project file, at line", found)
+        for text, where in (
+            (PROJECT.replace('"A.swift";', '"A.swift"'), "at line 13"),
+            (PROJECT.split('"rootObject"')[0], "at the end of the file"),
+            (PROJECT + "} garbage", "at line 17"),
+            ('{ objects = "unterminated', "at line 1"),
+            ("{ objects = " + "(" * 2000, "at line 1, which is nested too deeply"),
+        ):
+            found = self.one_problem(text, ())
+            self.assertIn(f"project.pbxproj: not a readable project file, {where}", found)
 
 
 if __name__ == "__main__":

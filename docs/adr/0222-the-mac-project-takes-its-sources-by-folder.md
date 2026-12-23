@@ -26,7 +26,7 @@ measurement.
 4. `check_xcode_project_ids.py` fails on a Swift file listed by hand in a project with such
    folders (what a badly resolved merge leaves behind), on a membership exception (Xcode writes
    one when somebody unticks a file's target, and the file leaves the build with no error), on a
-   folder that is not in exactly one target, on a file in a folder that is not Swift, on a folder
+   folder that is not in exactly one target, on a target that names as a folder something else, on a file in a folder that is not Swift, on a folder
    that does not exist, and on a Mac project that no longer has both folders.
 5. Resources stay listed: `Resources/Fonts` and `Resources/Assets.xcassets` are already folders
    to the build, so adding a font or an image needs no edit either.

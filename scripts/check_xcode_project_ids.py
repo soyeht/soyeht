@@ -14,7 +14,8 @@ is not an object of that dictionary.
 A project with file-system-synchronized folders (the Mac one, ADR 0222) takes its sources from
 disk. There the check also fails on a Swift file listed by hand, which is what a badly resolved
 merge leaves behind; on a membership exception, which takes a file out of the build with no
-error; on a folder that is not in exactly one target; on a folder that does not exist; and on a
+error; on a folder that is not in exactly one target, or a target that names as a folder
+something that is not one; on a folder that does not exist; and on a
 file in one that is not Swift, so that nothing but sources sits where Xcode builds whatever it
 finds. A project that was converted must still have its folders, so a whole project file from
 before fails too.
@@ -37,6 +38,8 @@ CONVERTED = {
     "apps/mac/SoyehtMac.xcodeproj/project.pbxproj": ("Sources", "PerformanceUITests"),
 }
 SYNCED = "PBXFileSystemSynchronizedRootGroup"
+# A project nests a handful of levels; far past that the text is not one.
+MAX_DEPTH = 100
 
 # The old-style property list Xcode reads, in any layout: it writes some objects on one line.
 TOKEN = re.compile(
@@ -59,7 +62,8 @@ class Field(NamedTuple):
 
 
 class Pairs(list):
-    """The fields of a dictionary in order, so that a key given twice is still seen."""
+    """The fields of a dictionary in order, so that `objects` keeps both of two objects with one
+    id. Inside one object the last value of a key wins."""
 
 
 class Entry(NamedTuple):
@@ -100,20 +104,22 @@ def take(rest: Iterator[Token], mark: str | None = None) -> Token:
     return token
 
 
-def value(first: Token, rest: Iterator[Token]) -> object:
+def value(first: Token, rest: Iterator[Token], depth: int = 0) -> object:
     """The string, list or dictionary that starts with `first`."""
+    if depth > MAX_DEPTH:
+        raise Unreadable(f"line {first.line}, which is nested too deeply")
     if first.mark == "{":
         pairs = Pairs()
         while (key := take(rest)).mark != "}":
             take(rest, "=")
-            pairs.append(Field(key.text, key.line, value(take(rest), rest)))
+            pairs.append(Field(key.text, key.line, value(take(rest), rest, depth + 1)))
             take(rest, ";")
         return pairs
     if first.mark == "(":
         items = []
         while (item := take(rest)).mark != ")":
             if item.mark != ",":
-                items.append(value(item, rest))
+                items.append(value(item, rest, depth + 1))
         return items
     if first.mark:
         raise Unreadable(f"line {first.line}")
@@ -124,6 +130,8 @@ def objects(text: str) -> list[Entry]:
     """Every object of the project's `objects` dictionary."""
     rest = tokens(text)
     root = value(take(rest, "{"), rest)
+    if (extra := next(rest, None)) is not None:
+        raise Unreadable(f"line {extra.line}")
     return [
         Entry(item.key, item.line, {field.key: field for field in item.value})
         for top in root
@@ -143,6 +151,20 @@ def folder_problems(name: str, entries: list[Entry], base: Path) -> list[str]:
         for path in CONVERTED.get(name, ())
         if path not in paths
     ]
+    folder_ids = [folder.object_id for folder in folders]
+    targeted = []
+    for entry in entries:
+        groups = entry.fields.get("fileSystemSynchronizedGroups")
+        if entry.get("isa") != "PBXNativeTarget" or groups is None:
+            continue
+        for object_id in groups.value if isinstance(groups.value, list) else [groups.value]:
+            if object_id in folder_ids:
+                targeted.append(object_id)
+            else:
+                found.append(
+                    f"{name}:{groups.line}: {entry.object_id} names {object_id} in "
+                    "`fileSystemSynchronizedGroups`, which is not a synchronized folder"
+                )
     if not folders:
         return found
     for entry in entries:
@@ -158,12 +180,6 @@ def folder_problems(name: str, entries: list[Entry], base: Path) -> list[str]:
                 f"{name}:{entry.line}: {entry.object_id} is a membership exception; a file "
                 "that a target must not build goes outside the synchronized folders"
             )
-    targeted = [
-        object_id
-        for entry in entries
-        if entry.get("isa") == "PBXNativeTarget"
-        for object_id in entry.get("fileSystemSynchronizedGroups") or []
-    ]
     for folder, path in zip(folders, paths):
         exceptions = folder.fields.get("exceptions")
         if exceptions and exceptions.value:
@@ -182,8 +198,9 @@ def folder_problems(name: str, entries: list[Entry], base: Path) -> list[str]:
             found.append(f"{name}:{folder.line}: no folder {path} to synchronize")
             continue
         found.extend(
-            f"{name}: {file.relative_to(base).as_posix()} is not a Swift file, and the "
-            f"synchronized folder {path} holds Swift files only"
+            f"{name}: {(Path(name).parents[1] / file.relative_to(base)).as_posix()} is not a "
+            f"Swift file, and the synchronized folder {path} holds Swift files only: delete it "
+            "or move it out of the folder"
             for file in sorted(directory.rglob("*"))
             if file.is_file()
             and file.suffix != ".swift"
@@ -210,10 +227,17 @@ def project_problems(name: str, text: str, base: Path) -> list[str]:
         if len(numbers) > 1
     ]
     for entry in entries:
-        file_ref = entry.get("fileRef")
-        if entry.get("isa") == "PBXBuildFile" and file_ref and file_ref not in lines:
+        reference = entry.fields.get("fileRef")
+        if entry.get("isa") != "PBXBuildFile" or reference is None:
+            continue
+        if not isinstance(reference.value, str):
             found.append(
-                f"{name}:{entry.line}: {entry.object_id} builds {file_ref}, which is not an object"
+                f"{name}:{reference.line}: {entry.object_id} has a fileRef that is not one id"
+            )
+        elif reference.value not in lines:
+            found.append(
+                f"{name}:{entry.line}: {entry.object_id} builds {reference.value}, "
+                "which is not an object"
             )
     return found + folder_problems(name, entries, base)
 
