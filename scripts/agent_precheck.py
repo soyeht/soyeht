@@ -10,8 +10,11 @@ No build, no restricted vocabulary needed. When there is one (FORBIDDEN_TERMS, e
 1. `git fetch origin main`: the ratchets compare with the merge-base and fail without it.
 2. The cheap `always` checks of the gate. The list is read from `check_all.sh --list --tier
    fast` and each step runs through `check_all.sh --only ID`, so the commands live in one place
-   and a new `always` check joins the precheck by being added to the gate. A `:unit` step (the
-   tests of a gate script) runs only when the script it tests, or the test, changed.
+   and a new `always` check joins the precheck by being added to the gate. That includes its
+   `:unit` steps, whatever changed: many of those tests read the sources of the engine and the
+   apps, so a change to a source can fail them. The unit steps of the `gate_scripts` area join
+   when the gate lists them (a script changed), and the slow ones among them (`SLOW_UNITS`) only
+   when the script they test, or the test, changed.
 3. The commit messages of `BASE..HEAD` (and `--pr-text FILE`, the title and body you are about
    to give `gh pr create`) for AI attribution; with the vocabulary, the full scan too. The same
    text is the event of the gate steps, so its `Verification change:` and `Test growth
@@ -61,11 +64,12 @@ IMPORT = re.compile(r"^\s*(?:import|from)\s+(\w+)", re.MULTILINE)
 FORMAT_STEP = re.compile(r"^\s*step\s+swift\s+\S+\s+swift:format-lint\s+swift format lint --strict "
                          r"--recursive (.+)$", re.MULTILINE)
 # Unit steps that take minutes: they run only when the script they test, or a module that
-# script imports (at any depth), changed. The other unit steps take seconds and all run when
-# any gate tooling changed.
+# script imports (at any depth), changed. The other unit steps take seconds and run whenever the
+# gate lists them. The area of a step says what can break it, so an `always` step is never here:
+# its test may read any file of the repository.
 SLOW_UNITS = ("post-merge:unit", "post-merge-editor:unit", "post-merge-flakes:unit",
               "post-merge-remote:unit", "post-merge-halves:unit", "post-merge-load:unit", "main-watch:unit")
-GATE_TOOLING = ("scripts/", ".githooks/", ".github/")
+GATE_TOOLING = ("scripts/", ".githooks/")
 FETCH_TIMEOUT_SECONDS = 60
 # The checks that are not run as cheap steps: the precheck does them itself, or last.
 OWN_STEPS = ("forbidden-terms:scan",)
@@ -157,7 +161,7 @@ def affected_by(test: str, changed: list[str], read=lambda path: path.read_text(
 
     The test file, a script module it imports at any depth, or a file it names (check_all.sh,
     a baseline) counts."""
-    names = {Path(path).name for path in changed if path.startswith(GATE_TOOLING[:2])}
+    names = {Path(path).name for path in changed if path.startswith(GATE_TOOLING)}
     closure = import_closure(test, read)
     if not closure:
         return True  # a test that cannot be read cannot be ruled out
@@ -179,14 +183,7 @@ def select_steps(steps: list[tuple[str, str]], units: dict[str, str], changed: l
             quality = True
         elif step_id.startswith("contracts:"):
             contracts.append(step_id)
-        elif step_id in units:
-            if step_id in SLOW_UNITS:
-                wanted = affected_by(units[step_id], changed, read)
-            else:
-                wanted = any(path.startswith(GATE_TOOLING) for path in changed)
-            if wanted:
-                cheap.append(step_id)
-        else:
+        elif step_id not in SLOW_UNITS or affected_by(units[step_id], changed, read):
             cheap.append(step_id)
     return cheap, contracts, quality
 

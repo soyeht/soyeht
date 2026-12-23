@@ -485,7 +485,8 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
 - Python: always `uv run python ...`, never a bare `python3`.
 - Before every push an agent runs `uv run python scripts/agent_precheck.py` (`--quick` leaves out
   the minutes-long quality scan). It needs no build and no vocabulary and reports every failure
-  at once: the cheap `always` checks of `check_all.sh --list`, the commit messages (and, with
+  at once: the cheap `always` checks of `check_all.sh --list` (their unit tests included, whatever
+  changed: some read the sources of the engine and the apps), the commit messages (and, with
   `--pr-text FILE`, the PR title and body you are about to give `gh pr create`) for AI
   attribution, `swift format lint --strict` (100 columns, `.swift-format`) on the changed Swift
   files, `contracts/generate.py --check` with the contracts tests, then `check_quality.py`.

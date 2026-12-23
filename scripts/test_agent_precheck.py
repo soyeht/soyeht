@@ -107,26 +107,40 @@ class SelectionTests(unittest.TestCase):
                                     lambda path: texts[path.name]))
         self.assertTrue(affected_by("test_missing.py", [], mock.Mock(side_effect=OSError)))
 
-    def test_nothing_runs_for_a_change_outside_the_scripts(self):
+    def test_a_change_to_a_source_runs_every_unit_step_but_the_slow_ones(self):
         cheap, _, _ = select_steps(STEPS, UNITS, ["engine/soyeht-web/src/lib.rs"], read)
-        self.assertEqual(cheap, ["layers:check"])
+        self.assertEqual(cheap, ["forbidden-terms:unit", "layers:unit", "layers:check"])
 
-    def test_the_slow_units_are_steps_of_the_gate(self):
-        units = unit_tests(CHECK_ALL.read_text())
+    def test_every_always_unit_step_runs_whatever_changed(self):
+        # `gate-plan:unit` and `gate-vectors:unit` scan the sources for reads that leave a crate: a
+        # source that adds one passed every precheck and failed the gate.
+        text = CHECK_ALL.read_text()
+        units = unit_tests(text)
+        always = [("always", line.split()[3]) for line in text.splitlines() if line.startswith("step always ")]
+        expected = {step_id for _, step_id in always if step_id in units}
+        self.assertLessEqual({"gate-plan:unit", "gate-vectors:unit"}, expected)
+        for changed in (["engine/soyeht-web/src/lib.rs"], ["apps/shared/Sources/A.swift"], ["docs/a.md"], []):
+            with self.subTest(changed=changed):
+                cheap, _, _ = select_steps(always, units, changed)
+                self.assertEqual(expected - set(cheap), set())
+
+    def test_the_slow_units_are_steps_that_only_a_script_can_break(self):
+        lines = [line.split() for line in CHECK_ALL.read_text().splitlines() if line.startswith("step ")]
+        areas = {words[3]: words[1] for words in lines}
         for step_id in agent_precheck.SLOW_UNITS:
-            self.assertIn(step_id, units)
+            self.assertEqual(areas.get(step_id), "gate_scripts", step_id)
 
 
 class RunTests(unittest.TestCase):
-    def run_main(self, results, *arguments, base=BASE, fetch=None, listed=None):
-        outcomes = iter(results)
+    def run_main(self, *arguments, failing=(), base=BASE, fetch=None, listed=None):
         output = io.StringIO()
         with (mock.patch.object(agent_precheck, "fetch_main", return_value=fetch),
               mock.patch.object(agent_precheck, "resolve_base", return_value=base),
               mock.patch.object(agent_precheck, "changed_files", return_value=["a.swift"]),
               mock.patch.object(agent_precheck, "listed_steps", return_value=listed or STEPS),
               mock.patch.object(agent_precheck, "gate_step",
-                                side_effect=lambda step_id, event=None: Result(step_id, next(outcomes), 0.1, "boom\n")),
+                                side_effect=lambda step_id, event=None:
+                                Result(step_id, step_id not in failing, 0.1, "boom\n")),
               mock.patch.object(agent_precheck, "message_checks", return_value=[Result("msgs", True, 0.1)]),
               mock.patch.object(agent_precheck, "swift_format", return_value=[Result("swift", True, 0.1)]),
               contextlib.redirect_stdout(output)):
@@ -134,17 +148,15 @@ class RunTests(unittest.TestCase):
         return code, output.getvalue()
 
     def test_every_failure_is_reported_not_only_the_first(self):
-        # "a.swift" is not gate tooling, so no unit step runs
-        # layers:check, contracts:generate-check, contracts:unit, quality:check
-        code, output = self.run_main([False, True, False, True])
+        code, output = self.run_main(failing=("layers:unit", "contracts:unit"))
         self.assertEqual(code, 1)
-        self.assertIn("FAILED: layers:check, contracts:unit", output)
+        self.assertIn("FAILED: layers:unit, contracts:unit", output)
         self.assertIn("    boom", output)
 
     def test_all_green_passes_and_quick_leaves_quality_out(self):
-        code, output = self.run_main([True, True, True, True])
+        code, output = self.run_main()
         self.assertEqual((code, "quality:check" in output), (0, True))
-        code, output = self.run_main([True, True, True], "--quick")
+        code, output = self.run_main("--quick")
         self.assertEqual((code, "quality:check" in output), (0, False))
         self.assertIn("check_quality skipped", output)
 
@@ -158,7 +170,7 @@ class RunTests(unittest.TestCase):
     def test_a_list_with_no_always_step_is_a_failure_to_run_not_a_pass(self):
         errors = io.StringIO()
         with contextlib.redirect_stderr(errors):
-            code, _ = self.run_main([], listed=[("engine", "engine:fmt")])
+            code, _ = self.run_main(listed=[("engine", "engine:fmt")])
         self.assertEqual(code, 2)
         self.assertIn("no `always` step parsed", errors.getvalue())
 
@@ -176,7 +188,7 @@ class RunTests(unittest.TestCase):
         self.assertIn("    rerun: bash scripts/check_all.sh --only layers:check", output.getvalue())
 
     def test_a_failed_fetch_with_an_older_origin_is_a_warning(self):
-        code, output = self.run_main([True, True, True, True], fetch="could not fetch origin/main")
+        code, output = self.run_main(fetch="could not fetch origin/main")
         self.assertEqual(code, 0)
         self.assertIn("warning: could not fetch", output)
 
