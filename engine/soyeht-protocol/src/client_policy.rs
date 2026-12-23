@@ -37,6 +37,7 @@ pub const RENDERED_INPUT_PASTE_START: &str = "\u{001b}[200~";
 pub const RENDERED_INPUT_PASTE_END: &str = "\u{001b}[201~";
 pub const RENDERED_INPUT_SUBMIT: &str = "\r";
 pub const RENDERED_INPUT_INTERRUPT: &str = "\u{001b}";
+pub const RENDERED_INPUT_INTERRUPT_REPORTED: &str = "\u{001b}[27u";
 pub const CAPS_WAITING_MESSAGES: usize = 1000;
 pub const CAPS_FILE_LINKS: usize = 128;
 pub const CAPS_WEB_LINKS: usize = 128;

@@ -4,7 +4,7 @@
 //! harness shows a dialog would choose the option highlighted in it: trust a folder, allow a tool.
 //! So the engine types only when what it was told says the harness waits at its input prompt and
 //! the pane's screen shows that prompt, and it checks both twice: before the message is pasted,
-//! and again before its Enter.
+//! and again before its Enter, on a screen that shows the pasted message in the input line.
 //!
 //! What says the harness waits at its prompt is the hook of a turn's end, the hook of a session
 //! start the harness was seen to run with its prompt up, or, after an interrupt, which no hook
@@ -35,6 +35,11 @@ use std::time::Duration;
 
 /// How many times the screen is looked at for the empty prompt after an interrupt.
 const REST_LOOKS: u8 = 8;
+/// The waits before each further look for the pasted message, the time the harness takes to draw
+/// it.
+const ENTER_PAUSES_MS: [u64; 5] = [50, 100, 200, 400, 800];
+/// The longest the looks for it hold the pane's input back, the Enter withheld after.
+const ENTER_WITHIN_MS: i64 = 3_000;
 /// What a request is told when a look at the screen outlives its deadline.
 const SCREEN_TIMEOUT: &str = "The pane's screen could not be read in time";
 
@@ -47,6 +52,8 @@ pub(super) struct Screen {
     started: bool,
     /// The harness waits at its input prompt.
     idle: bool,
+    /// A message the engine pasted may still be in the input line, its Enter not written.
+    left: bool,
     /// The looks for the empty prompt still to be taken, after an interrupt.
     rest: Option<Rest>,
     /// Counts what was told and typed, so a message half typed knows whether anything was.
@@ -74,6 +81,7 @@ fn change(core: &mut Core, terminal: &TerminalInstance, told: impl FnOnce(&mut S
         terminal: terminal.clone(),
         started: false,
         idle: false,
+        left: false,
         rest: None,
         changes: 0,
     };
@@ -140,6 +148,27 @@ pub(super) fn typed(core: &mut Core, pane_id: &str, interrupt: bool) {
     }
 }
 
+/// The harness is not at its prompt after all, whatever the hooks said, or is not known to be:
+/// the screen is looked at to say when it is, as after an interrupt.
+fn look_until_at_rest(core: &mut Core, pane_id: &str) {
+    typed(core, pane_id, true);
+}
+
+fn left(core: &Core, pane_id: &str) -> bool {
+    current(core, pane_id).is_some_and(|screen| screen.left)
+}
+
+/// Records whether a message the engine pasted may still be in the input line. It is not something
+/// told or typed: it changes no count and announces nothing.
+fn set_left(core: &mut Core, pane_id: &str, left: bool) {
+    if current(core, pane_id).is_none() {
+        return;
+    }
+    if let Some(screen) = core.rendered_views_mut().screens.get_mut(pane_id) {
+        screen.left = left;
+    }
+}
+
 /// What one look at the input prompt reads, copied under the lock.
 struct Sight {
     look: Look,
@@ -154,6 +183,44 @@ impl Sight {
             Ok(rows) if shows(self.prompt, &rows) => Seen::Shown,
             Ok(_) => Seen::NotShown,
             Err(gave_up) => Seen::GaveUp(gave_up),
+        }
+    }
+}
+
+/// What a look for a message saw.
+enum Looked {
+    Prompt(Prompted),
+    NoPrompt,
+    GaveUp(GaveUp),
+}
+
+/// The input prompt as a look saw it.
+struct Prompted {
+    /// The rows of the input line.
+    input: Vec<String>,
+    bare: bool,
+    working: bool,
+    takes: bool,
+    holds: bool,
+}
+
+impl Sight {
+    /// The input prompt the screen shows, `message` being the one to be typed. Off the Core lock.
+    fn prompted(&self, message: &str) -> Looked {
+        let rows = match self.look.rows(self.within) {
+            Ok(rows) => rows,
+            Err(gave_up) => return Looked::GaveUp(gave_up),
+        };
+        let prompt = self.prompt;
+        match prompt.input_holding(&rows, message) {
+            Some(input) => Looked::Prompt(Prompted {
+                input: input.to_vec(),
+                bare: prompt.bare(&rows),
+                working: prompt.works(&rows),
+                takes: prompt.takes(&rows),
+                holds: prompt.holds(&rows, message),
+            }),
+            None => Looked::NoPrompt,
         }
     }
 }
@@ -221,7 +288,10 @@ fn rested(core: &mut Core, pane_id: &str, at: At, changes: u64) {
     }
     let same = current(core, pane_id).filter(|screen| screen.changes == changes);
     if let Some(terminal) = same.map(|screen| screen.terminal.clone()) {
-        change(core, &terminal, |screen| screen.idle = true);
+        change(core, &terminal, |screen| {
+            screen.idle = true;
+            screen.left = false;
+        });
     }
 }
 
@@ -353,13 +423,13 @@ impl Said {
     }
 }
 
-/// The paste of the message, when all the engine was told allows typing it.
+/// The paste of the message, when all the engine was told allows typing it. A pane that may hold a
+/// message left in its input line is not refused as busy here: only its screen can tell.
 fn allowed(core: &Core, said: &PaneViewSayParams) -> Result<String> {
     check(core, said)?;
-    if !current(core, &said.pane_id).is_some_and(|screen| screen.idle) {
-        return Err(errors::harness_busy(
-            "The harness is not known to wait at its prompt",
-        ));
+    let waits = current(core, &said.pane_id).is_some_and(|screen| screen.idle);
+    if !waits && !left(core, &said.pane_id) {
+        return Err(busy());
     }
     let paste = rendered_input::paste(&said.text)
         .ok_or_else(|| errors::invalid("There is no message to type"))?;
@@ -369,21 +439,42 @@ fn allowed(core: &Core, said: &PaneViewSayParams) -> Result<String> {
     Ok(paste)
 }
 
+fn busy() -> errors::Error {
+    errors::harness_busy("The harness is not known to wait at its prompt")
+}
+
 fn no_prompt() -> errors::Error {
     errors::terminal_only("The pane's screen does not show the harness's input prompt")
+}
+
+fn not_drawn() -> errors::Error {
+    errors::terminal_only("The pane's screen does not show the message in the input line")
 }
 
 fn unread() -> errors::Error {
     errors::pane_busy("The pane's screen could not be read; try again")
 }
 
-/// Why the message may not be typed into a screen read as `seen`, when it may not.
-fn shown(seen: Seen) -> Result<()> {
-    match seen {
-        Seen::Shown => Ok(()),
-        Seen::NotShown | Seen::GaveUp(GaveUp::TooLarge) => Err(no_prompt()),
-        Seen::GaveUp(GaveUp::TooSlow) => Err(unread()),
+/// Whether the input prompt seen takes a message now.
+fn free(core: &mut Core, pane_id: &str, prompt: &Prompted) -> Result<()> {
+    if left(core, pane_id) {
+        if !prompt.bare {
+            return Err(errors::input_left(
+                "A message that was not sent may still be in the input line",
+            ));
+        }
+        set_left(core, pane_id, false);
+        if !current(core, pane_id).is_some_and(|screen| screen.idle) {
+            look_until_at_rest(core, pane_id);
+            return Err(busy());
+        }
     }
+    // The hooks say the harness waits and the screen says a turn runs: the screen wins.
+    if prompt.working {
+        look_until_at_rest(core, pane_id);
+        return Err(busy());
+    }
+    prompt.takes.then_some(()).ok_or_else(no_prompt)
 }
 
 /// `pane.view.say`.
@@ -404,17 +495,18 @@ pub(crate) fn say(core: &mut Core, connection: &str, params: &Value) -> Result<O
 /// hold of the lock that takes the input's place in the order of the pane.
 fn look_then_paste(core: &mut Core, said: Said, looks: u8) -> Result<Outcome> {
     let (at, sight) = sight(core, &said.params.pane_id).ok_or_else(no_prompt)?;
+    let message = rendered_input::message(&said.params.text).unwrap_or_default();
     Ok(Outcome::Offload(Offload::new(
         SCREEN_TIMEOUT,
         look::ANSWER_DEADLINE,
-        move || Ok(sight.read(ShownPrompt::takes)),
-        move |core, seen| {
+        move || Ok(sight.prompted(&message)),
+        move |core, looked| {
             // The work has no failure of its own: this is its deadline passed.
-            let seen = seen.unwrap_or(Seen::GaveUp(GaveUp::TooSlow));
+            let looked = looked.unwrap_or(Looked::GaveUp(GaveUp::TooSlow));
             if let Some(told) = said.told_before(core)? {
                 return Ok(Outcome::Reply(told));
             }
-            let message = allowed(core, &said.params)?;
+            let paste_of = allowed(core, &said.params)?;
             // Output arrived while it looked: what it saw may be gone.
             if look::now_at(core, &said.params.pane_id) != Some(at) {
                 return if looks > 1 {
@@ -423,14 +515,43 @@ fn look_then_paste(core: &mut Core, said: Said, looks: u8) -> Result<Outcome> {
                     Err(unread())
                 };
             }
-            shown(seen)?;
-            paste(core, said, message)
+            let prompt = match looked {
+                Looked::Prompt(prompt) => prompt,
+                Looked::NoPrompt | Looked::GaveUp(GaveUp::TooLarge) => return Err(no_prompt()),
+                Looked::GaveUp(GaveUp::TooSlow) => return Err(unread()),
+            };
+            free(core, &said.params.pane_id, &prompt)?;
+            paste(core, said, paste_of, (at, prompt.input))
         },
     )))
 }
 
+/// The screen as it was when the message was pasted into it: what shows that the harness drew the
+/// paste since.
+struct Before {
+    at: At,
+    input: Vec<String>,
+}
+
+/// A message pasted, whose Enter is still to be written or withheld.
+struct Entering {
+    params: PaneViewSayParams,
+    message: String,
+    /// What was told and typed, this message's own input included.
+    seen: Option<u64>,
+    before: Before,
+    pasted: Pasted,
+    looks: usize,
+    until_ms: i64,
+}
+
 /// Writes the paste of a message that was checked under this same hold of the lock.
-fn paste(core: &mut Core, said: Said, paste: String) -> Result<Outcome> {
+fn paste(
+    core: &mut Core,
+    said: Said,
+    paste: String,
+    (at, input): (At, Vec<String>),
+) -> Result<Outcome> {
     let message = core.begin_message(
         &said.connection,
         &said.params.pane_id,
@@ -447,19 +568,36 @@ fn paste(core: &mut Core, said: Said, paste: String) -> Result<Outcome> {
         core.hooks.view_say_after_paste(),
     ];
     let pane_id = said.params.pane_id.clone();
+    let text = rendered_input::message(&said.params.text).unwrap_or_default();
+    let before = Before { at, input };
     Ok(message.type_then_check(
         paste.into_bytes(),
         RENDERED_INPUT_SUBMIT,
         pauses,
-        move |core| {
+        move |core, reached| {
+            set_left(core, &pane_id, reached);
             // Nothing reached the terminal: the screen is what it was.
             let same = current(core, &pane_id).filter(|screen| Some(screen.changes) == seen);
-            if let Some(terminal) = same.map(|screen| screen.terminal.clone()) {
+            if let Some(terminal) = same.map(|screen| screen.terminal.clone())
+                && !reached
+            {
                 change(core, &terminal, |screen| screen.idle = true);
             }
             Ok(())
         },
-        move |core, pasted| look_then_enter(core, said.params, seen, pasted, look::ANSWER_LOOKS),
+        move |core, pasted| {
+            let until_ms = core.now_ms().saturating_add(ENTER_WITHIN_MS);
+            Entering {
+                params: said.params,
+                message: text,
+                seen,
+                before,
+                pasted,
+                looks: 0,
+                until_ms,
+            }
+            .look(core)
+        },
     ))
 }
 
@@ -473,38 +611,78 @@ fn undisturbed(core: &Core, said: &PaneViewSayParams, seen: Option<u64>) -> Resu
         })
 }
 
-/// The second check, before the Enter: what the engine was told, and the screen again.
-fn look_then_enter(
-    core: &mut Core,
-    said: PaneViewSayParams,
-    seen: Option<u64>,
-    pasted: Pasted,
-    looks: u8,
-) -> Result<Outcome> {
-    if let Err(error) = undisturbed(core, &said, seen) {
-        return pasted.withhold(core, &error);
+impl Entering {
+    /// The second check, before the Enter: what the engine was told, and the screen again.
+    fn look(self, core: &mut Core) -> Result<Outcome> {
+        if let Err(error) = undisturbed(core, &self.params, self.seen) {
+            return self.pasted.withhold(core, &error);
+        }
+        let Some((at, sight)) = sight(core, &self.params.pane_id) else {
+            return self.pasted.withhold(core, &no_prompt());
+        };
+        let left_ms = u64::try_from(self.until_ms.saturating_sub(core.now_ms())).unwrap_or(0);
+        let message = self.message.clone();
+        Ok(Outcome::Offload(Offload::new(
+            SCREEN_TIMEOUT,
+            look::ANSWER_DEADLINE.min(Duration::from_millis(left_ms)),
+            move || Ok(sight.prompted(&message)),
+            move |core, looked| {
+                let looked = looked.unwrap_or(Looked::GaveUp(GaveUp::TooSlow));
+                self.judge(core, at, looked)
+            },
+        )))
     }
-    let Some((at, sight)) = sight(core, &said.pane_id) else {
-        return pasted.withhold(core, &no_prompt());
-    };
-    Ok(Outcome::Offload(Offload::new(
-        SCREEN_TIMEOUT,
-        look::ANSWER_DEADLINE,
-        move || Ok(sight.read(ShownPrompt::holds)),
-        move |core, screen| {
-            let screen = screen.unwrap_or(Seen::GaveUp(GaveUp::TooSlow));
-            // The harness draws the paste as it is looked at: a screen with no prompt is looked
-            // at again while the pane writes.
-            if screen == Seen::NotShown
-                && looks > 1
-                && look::now_at(core, &said.pane_id) != Some(at)
-            {
-                return look_then_enter(core, said, seen, pasted, looks - 1);
-            }
-            match undisturbed(core, &said, seen).and_then(|()| shown(screen)) {
-                Ok(()) => Ok(pasted.submit()),
-                Err(error) => pasted.withhold(core, &error),
-            }
-        },
-    )))
+
+    /// Writes the Enter when nothing was told or typed, the screen looked at is still the one the
+    /// pane has and it shows the message the harness drew into its input line. From this hold of
+    /// the lock to the write, nothing is looked at again.
+    fn judge(self, core: &mut Core, at: At, looked: Looked) -> Result<Outcome> {
+        // What was told says more than what was not seen on the screen.
+        if let Err(error) = undisturbed(core, &self.params, self.seen) {
+            return self.pasted.withhold(core, &error);
+        }
+        if look::now_at(core, &self.params.pane_id) != Some(at) {
+            return self.again(core, unread);
+        }
+        let prompt = match looked {
+            Looked::Prompt(prompt) => prompt,
+            // The harness draws the paste as it is looked at: what shows no prompt is looked at
+            // again.
+            Looked::NoPrompt => return self.again(core, no_prompt),
+            Looked::GaveUp(GaveUp::TooSlow) => return self.again(core, unread),
+            Looked::GaveUp(GaveUp::TooLarge) => return self.pasted.withhold(core, &no_prompt()),
+        };
+        // The pane wrote since the paste, and its input line is another than the one before.
+        let drawn = at.wrote_since(self.before.at) && prompt.input != self.before.input;
+        if !drawn {
+            return self.again(core, not_drawn);
+        }
+        if !prompt.holds {
+            return self.again(core, no_prompt);
+        }
+        let pane_id = self.params.pane_id;
+        Ok(self
+            .pasted
+            .submit(move |core| set_left(core, &pane_id, false)))
+    }
+
+    /// Looks again after a wait, or gives the Enter up saying `why`.
+    fn again(mut self, core: &mut Core, why: fn() -> errors::Error) -> Result<Outcome> {
+        let pause = ENTER_PAUSES_MS.get(self.looks).copied();
+        let Some(pause) = pause.filter(|_| core.now_ms() < self.until_ms) else {
+            return self.pasted.withhold(core, &why());
+        };
+        self.looks += 1;
+        let pause = Duration::from_millis(pause);
+        Ok(Outcome::Offload(Offload::new(
+            SCREEN_TIMEOUT,
+            look::ANSWER_DEADLINE,
+            move || {
+                std::thread::sleep(pause);
+                Ok(())
+            },
+            // A wait that was not taken in time is a wait over: the look checks the time itself.
+            move |core, _| self.look(core),
+        )))
+    }
 }

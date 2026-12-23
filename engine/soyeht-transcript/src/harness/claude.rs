@@ -72,6 +72,8 @@ pub(super) const HARNESS: Harness = Harness {
             // A narrow screen cuts the footer's words.
             working: &["esc to interr"],
             spinner: &['·', '✢', '✳', '✶', '✻', '✽', '*', '∗'],
+            // Its words stand in the footer.
+            status: &[],
         }),
     },
 };

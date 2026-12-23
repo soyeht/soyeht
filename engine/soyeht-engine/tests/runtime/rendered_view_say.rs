@@ -5,12 +5,16 @@
 
 use super::rendered_view::{SESSION, line, record_in_home};
 use super::rendered_view_questions::{bound_pane, hook, permission_request};
-use super::terminal_sender::create_terminal_with;
 use super::*;
 
-/// A terminal pane Soyeht started with Claude Code, whose program is a stand-in that draws an empty
-/// input prompt as Claude Code's, takes the terminal's bytes as they come and keeps them where the
-/// test reads them.
+/// Claude Code's screen with its empty prompt, as captured from the program: 120 columns by 40
+/// rows, the input line on row 38.
+const AT_PROMPT: &str =
+    include_str!("../../../soyeht-transcript/tests/fixtures/claude/prompts/start.txt");
+
+/// A terminal pane Soyeht started with Claude Code, whose program is a stand-in that draws that
+/// screen, takes the terminal's bytes as they come and keeps them where the test reads them. As the
+/// program does, it shows a paste in its input line and empties the line at an Enter.
 struct Harness {
     rig: Rig,
     client: Client,
@@ -26,27 +30,44 @@ impl Harness {
         let typed = rig.path.join("typed");
         let kept = rig.path.join("launch-binding");
         let done = rig.path.join("launch-done");
+        let screen = rig.path.join("screen");
+        let drawn = AT_PROMPT.trim_end_matches('\n').replace('\n', "\r\n");
+        fs::write(&screen, drawn).unwrap();
         write_script(
             &rig.path.join("bin").join("claude"),
             &format!(
-                "#!/bin/sh\ncase \"$1\" in --version) echo stand-in; exit 0;; esac\n\
-                 stty raw -echo\nprintf '\\033[2J\\033[H%s\\r\\n\u{276f} \\r\\n%s\\r\\n' \\
-                 '{rule}' '{rule}'\n\
-                 printf '%s' \"$SOYEHT_PANE_BINDING\" > '{}'\n: > '{}'\n: > '{}'\n\
-                 exec cat >> '{2}'\n",
-                kept.display(),
-                done.display(),
-                typed.display(),
-                rule = "\u{2500}".repeat(20)
+                r#"#!/bin/sh
+case "$1" in --version) echo stand-in; exit 0;; esac
+stty raw -echo
+printf '\033[2J\033[H'
+cat '{screen}'
+printf '%s' "$SOYEHT_PANE_BINDING" > '{kept}'
+: > '{typed}'
+: > '{done}'
+while :; do
+    dd bs=65536 count=1 2>/dev/null > '{typed}.chunk'
+    [ -s '{typed}.chunk' ] || break
+    cat '{typed}.chunk' >> '{typed}'
+    if [ "$(tail -c 6 '{typed}')" = "$(printf '\033[201~')" ]; then
+        printf '\0337\033[38;3H[Pasted text]\0338'
+    elif [ "$(tail -c 1 '{typed}')" = "$(printf '\r')" ]; then
+        printf '\0337\033[38;1H\033[2K❯ \0338'
+    fi
+done
+"#,
+                screen = screen.display(),
+                kept = kept.display(),
+                typed = typed.display(),
+                done = done.display(),
             ),
         );
         let workspace = create_workspace(&mut client, "Say", &rig.path, "say-workspace");
-        let pane = create_terminal_with(
-            &mut client,
-            &workspace,
-            "say-pane",
-            Some("registry.claude-acp"),
+        let pane = client.call(
+            "pane.create",
+            json!({"workspaceId": workspace, "mode": "terminal", "idempotencyKey": "say-pane",
+                "harness": "registry.claude-acp", "cols": 120, "rows": 40}),
         );
+        let pane = pane["paneId"].as_str().unwrap().to_owned();
         wait_until("the harness program did not start", || {
             done.exists() && typed.exists()
         });
@@ -241,6 +262,9 @@ fn a_tool_or_a_subagent_that_starts_says_the_harness_is_at_work() {
         assert_eq!(kind(&harness.say(&page, "yes", key)), "harness_busy");
     }
     assert_eq!(harness.typed(), "");
+    // A turn that an API error ends runs another hook than `Stop`.
+    harness.says(json!({"hook_event_name": "StopFailure", "session_id": SESSION}));
+    assert_eq!(harness.page()["idle"], true);
 }
 
 #[test]

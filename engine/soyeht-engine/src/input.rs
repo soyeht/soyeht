@@ -332,15 +332,15 @@ pub(crate) type Pauses = [Box<dyn FnOnce() + Send>; 2];
 
 impl Message {
     /// Writes `paste`, whole, and hands the message to `check`, which has its Enter written, in a
-    /// second write of the same turn, or withholds it. `nothing` runs when no byte of the paste
-    /// reached the terminal. The result is `{acceptedBytes, complete}`, with `refused` when the
-    /// Enter was withheld.
+    /// second write of the same turn, or withholds it. `reached` is told first whether any byte of
+    /// the paste may have reached the terminal. The result is `{acceptedBytes, complete}`, with
+    /// `refused` when the Enter was withheld.
     pub(crate) fn type_then_check(
         self,
         paste: Vec<u8>,
         submit: &'static str,
         [before, after]: Pauses,
-        nothing: impl FnOnce(&mut Core) -> Result<()> + Send + 'static,
+        reached: impl FnOnce(&mut Core, bool) -> Result<()> + Send + 'static,
         check: impl FnOnce(&mut Core, Pasted) -> Result<Outcome> + Send + 'static,
     ) -> Outcome {
         let Input {
@@ -374,9 +374,8 @@ impl Message {
                     Ok(done) => done,
                     Err(error) => {
                         // Sends the work had not taken are never made: nothing was written.
-                        if core.requeue_later(&carried) {
-                            nothing(core)?;
-                        }
+                        let none = core.requeue_later(&carried);
+                        reached(core, !none)?;
                         return Err(error);
                     }
                 };
@@ -384,15 +383,11 @@ impl Message {
                     Ok(pasted) => pasted,
                     Err(error) => {
                         // A write the supervisor refused, none taken before it, wrote nothing.
-                        if taken == 0 && refused(&error) {
-                            nothing(core)?;
-                        }
+                        reached(core, taken > 0 || !refused(&error))?;
                         return Err(error);
                     }
                 };
-                if pasted == 0 {
-                    nothing(core)?;
-                }
+                reached(core, pasted > 0)?;
                 // A part of a message gets no Enter, whatever else is true.
                 if pasted < write.message.len() {
                     return Ok(receipt.reply(core, said(pasted, false, None)?));
@@ -423,13 +418,14 @@ pub(crate) struct Pasted {
 }
 
 impl Pasted {
-    /// Writes the Enter.
-    pub(crate) fn submit(self) -> Outcome {
+    /// Writes the Enter, and runs `sent` once the terminal took it whole.
+    pub(crate) fn submit(self, sent: impl FnOnce(&mut Core) + Send + 'static) -> Outcome {
         Outcome::Offload(submit_message(
             (self.link, self.carried, self.turn),
             self.write,
             self.submit,
             self.receipt,
+            sent,
         ))
     }
 
@@ -464,6 +460,7 @@ fn submit_message(
     write: Write,
     submit: &'static str,
     receipt: Receipt,
+    entered: impl FnOnce(&mut Core) + Send + 'static,
 ) -> Offload {
     let used = link.clone();
     let pasted = write.message.len();
@@ -478,6 +475,9 @@ fn submit_message(
             // The turn ends with this step, after the Enter.
             let (sent, _turn) = done?;
             let taken = settle(core, &used, &carried, Ok(Some((Ok(()), sent))))?;
+            if taken == submit.len() {
+                entered(core);
+            }
             let result = said(pasted + taken, taken == submit.len(), None)?;
             Ok(receipt.reply(core, result))
         },

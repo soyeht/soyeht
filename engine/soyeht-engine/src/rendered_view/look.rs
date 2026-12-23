@@ -56,6 +56,13 @@ pub(super) struct At {
     cols: u16,
 }
 
+impl At {
+    /// Whether the pane wrote between `earlier` and this moment.
+    pub(super) fn wrote_since(self, earlier: Self) -> bool {
+        self.through > earlier.through
+    }
+}
+
 /// What a look saw.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Seen {

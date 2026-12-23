@@ -142,7 +142,8 @@
         "too_many_open_files",
         "move_refused",
         "terminal_only",
-        "harness_busy"
+        "harness_busy",
+        "input_left"
       ]
     },
     "RpcError": {
@@ -2383,7 +2384,7 @@
       "additionalProperties": true
     },
     "PaneViewSayParams": {
-      "description": "A person's message for the harness of a terminal pane, typed from its rendered view (contract 28, section 5). `epoch` and `afterSeq` are the cursor of the view the person was looking at. The engine types the message itself, as a bracketed paste and Enter, only when what it knows says no question of the harness is on the screen: it refuses with `stale_reference` when `epoch` is not the view's, the view started again since `afterSeq` or is not `live`, a question is held or appeared or changed after `afterSeq`, or the pane's process ended; and with `terminal_only` when it cannot know what the screen shows (every time on Windows; `reportsQuestions` or `started` of the page is false, or a question ended without the harness saying so), which a client shows as \"Type in the terminal\". Nothing is typed on a refusal. `text` is cleaned by the engine (`contracts/vectors/rendered-input.json`); a message of nothing, or longer than one input piece (`terminalInputChunkBytes` of the typed bytes), is `invalid_params`. Only a human client and a paired device may call it, never an agent.",
+      "description": "A person's message for the harness of a terminal pane, typed from its rendered view (contract 28, section 5). `epoch` and `afterSeq` are the cursor of the view the person was looking at. The engine types the message itself, as a bracketed paste and Enter, only when what it knows says no question of the harness is on the screen: it refuses with `stale_reference` when `epoch` is not the view's, the view started again since `afterSeq` or is not `live`, a question is held or appeared or changed after `afterSeq`, or the pane's process ended; with `terminal_only` when it cannot type there (every time on Windows; `reportsQuestions` or `started` of the page is false, or the pane's screen does not show the harness's input prompt), which a client shows as \"Type in the terminal\"; with `harness_busy` while the harness is not known to wait at its prompt; and with `input_left` while a message the engine pasted and did not submit may still be in the input line. Nothing is typed on a refusal. `text` is cleaned by the engine (`contracts/vectors/rendered-input.json`); a message of nothing, or longer than one input piece (`terminalInputChunkBytes` of the typed bytes), is `invalid_params`. Only a human client and a paired device may call it, never an agent.",
       "type": "object",
       "properties": {
         "paneId": {
@@ -2414,7 +2415,7 @@
       "additionalProperties": true
     },
     "PaneViewSayResult": {
-      "description": "What became of a `pane.view.say`. `complete` is true when the whole message and its Enter went in. With `refused`, the message was pasted and its Enter withheld, because what the engine had been told by then no longer allowed it (`refused` is the kind that says why): the text may be left in the harness's input line, and a client says so and never sends it again by itself. With `acceptedBytes` 0 nothing was typed (the terminal's input had no room) and a client may ask again with a new key. Any other `complete` false is a part of a message, from a terminal that stopped taking input, which a client says (`texts.terminalNotTakingInput`) and does not send again.",
+      "description": "What became of a `pane.view.say`. `complete` is true when the whole message and its Enter went in. With `refused`, the message was pasted and its Enter withheld, because what the engine had been told or the pane's screen showed by then no longer allowed it (`refused` is the kind that says why): the text may be left in the harness's input line, a client says so and never sends it again by itself, and until the engine sees that line empty it refuses the pane's next message with `input_left`. With `acceptedBytes` 0 nothing was typed (the terminal's input had no room) and a client may ask again with a new key. Any other `complete` false is a part of a message, from a terminal that stopped taking input, which a client says (`texts.terminalNotTakingInput`) and does not send again.",
       "type": "object",
       "properties": {
         "acceptedBytes": {
@@ -18994,7 +18995,8 @@
     "too_many_open_files": -32049,
     "move_refused": -32050,
     "terminal_only": -32051,
-    "harness_busy": -32052
+    "harness_busy": -32052,
+    "input_left": -32053
   },
   "x-clientPolicy": {
     "timeouts": {
@@ -19038,7 +19040,8 @@
       "pasteStart": "\u001b[200~",
       "pasteEnd": "\u001b[201~",
       "submit": "\r",
-      "interrupt": "\u001b"
+      "interrupt": "\u001b",
+      "interruptReported": "\u001b[27u"
     },
     "caps": {
       "waitingMessages": 1000,

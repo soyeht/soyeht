@@ -23,6 +23,8 @@ mod prompt;
 mod say;
 #[cfg(not(windows))]
 mod say_screen;
+#[cfg(not(windows))]
+mod say_stand_in;
 mod say_system;
 #[cfg(unix)]
 mod served;
@@ -64,6 +66,9 @@ struct Rig {
     home: PathBuf,
     pane: String,
     looks: Arc<Watched>,
+    /// The stand-in terminal of `pane.view.say`, which draws what is pasted into it.
+    #[cfg(not(windows))]
+    terminal: Option<say_stand_in::Terminal>,
     /// The epoch of the last page a read got: the cursor a client holds is the two.
     epoch: Option<String>,
     _folder: crate::test_paths::Folder,
@@ -113,6 +118,8 @@ impl Rig {
             home,
             pane,
             looks,
+            #[cfg(not(windows))]
+            terminal: None,
             epoch: None,
             _folder: crate::test_paths::Folder::new(directory),
         }
