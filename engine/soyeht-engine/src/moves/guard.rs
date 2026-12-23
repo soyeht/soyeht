@@ -98,6 +98,7 @@ mod tests {
                 name: "Studio".into(),
             },
             at: None,
+            warnings: None,
         });
         pane
     }

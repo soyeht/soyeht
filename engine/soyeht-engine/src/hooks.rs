@@ -52,13 +52,6 @@ pub trait Hooks: Send + Sync {
         None
     }
 
-    /// The tools of the harness `id` whose questions get answers, in place of the ones its
-    /// dialog lists (contract 28, section 7): the answer path of a harness that lists none stays
-    /// under test with this. `None` is the shipped engine's.
-    fn answering_tools(&self, _id: &str) -> Option<&'static [&'static str]> {
-        None
-    }
-
     /// Whether closing the process a harness switch retired fails.
     fn fail_old_close(&self) -> bool {
         false
