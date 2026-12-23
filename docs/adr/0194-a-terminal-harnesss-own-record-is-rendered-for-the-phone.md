@@ -48,8 +48,15 @@ listing has them in their places. It reads the page `{"data": [...]}` of the ser
 SQL is needed outside the store. A harness read this way is a `Served` entry, not a `Harness`: it has
 no record file to find.
 `opencode api` talks to the person's background service and starts it when it is not running, so
-the binding slice must stop following when the pane's harness process is gone, and must run the
-absolute path of the program the engine launched. A page too big for the byte budget is asked again
+the engine lists a session only while the pane's harness process runs (and only with its
+supervisor, which is how it knows), and runs the absolute path of the program it launched in the
+pane, in the folder the harness was started in. The program starts with the engine process's values
+for the names the supervisor hands a pane and the login shell's `PATH`, without the variables of
+the pane's own launch configuration (`config.env`). With OpenCode 2.2.5 (a scratch home, a model
+served on the loopback) a session of the terminal UI is in the server from its first prompt, is
+found by a listing run from any folder, and an idle UI writes nothing to its terminal. A program
+that is gone, too old to have the command or otherwise failing makes the view `unreadable` and is run less
+and less often. A page too big for the byte budget is asked again
 for half as many messages (30, 15, ... 1) and the smaller number is kept.
 
 **The wire is one read and one hint.** `pane.view.read` returns a page of `RenderedItem` after a
@@ -225,16 +232,20 @@ no wire handling. Alternatives:
 - **Cadence.** A record that gave nothing new is looked at less often: the poll interval doubles for
   each empty step up to `renderedViewIdlePollMs`, and the first step that finds something takes it
   back. A source that costs a process per look (a served one, such as OpenCode's) rides on the same
-  rule and must also name the program the engine launched for the pane by its absolute path, never
-  by a lookup on `PATH`, and must not be stepped once the pane's harness process is gone, so a
-  look can never start the person's background service again. The first such source states this in
-  its own change.
+  rule, one step further apart (twice the poll interval, then the idle one), only while the pane
+  has written something since the last look; a silent pane is looked at again after
+  `renderedViewServedIdleMs`, which catches what a harness gained without drawing it. Its looks are
+  the tick's alone, each on a thread of its own, so no request waits for a process and no second
+  one starts while the first runs. It names the program the engine launched for the pane by its
+  absolute path, never by a lookup on `PATH`, and is not stepped once the pane's harness process
+  is gone, so a look never starts the person's background service again.
 
 ## Slices
 
 1. This change: the contract, the wire, `soyeht-transcript` with Claude Code and Codex, the
    engine's binding by session id, the read and the event, with tests.
 2. The decoders of Antigravity, Cursor Agent and Gemini CLI (one file each); OpenCode's source.
+   All done, the engine's following of OpenCode's session included.
 3. The hook's `session_id` and `transcript_path` (`pane.view.bind`, done: the command, the engine's
    binding, and the launch of every harness of the registry above).
    Its question (`pane.view.ask`, `pane.view.answer`: done for Claude Code and Codex, the rest as

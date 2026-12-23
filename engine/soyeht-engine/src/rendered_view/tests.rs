@@ -14,6 +14,8 @@ use std::{
 };
 
 mod prompt;
+#[cfg(unix)]
+mod served;
 
 const SESSION: &str = "0190aaaa-bbbb-cccc-dddd-eeeeffff0001";
 
@@ -334,11 +336,9 @@ fn a_record_nobody_reads_is_let_go_and_the_next_read_takes_the_page_whole() {
     rig.advance(RENDERED_VIEW_WATCH_SEC as i64 * 1000 + 1);
     advance(&mut rig.core).unwrap();
     let held = rig.core.rendered_views().entries.get(&rig.pane);
-    assert!(
-        held.is_some_and(
-            |entry| entry.tail.is_none() && entry.view.page(None, None).items.is_empty()
-        )
-    );
+    assert!(held.is_some_and(
+        |entry| entry.follower.is_none() && entry.view.page(None, None).items.is_empty()
+    ));
 
     let page = rig.read(Some("1")).unwrap();
     assert_eq!(page["reset"], true);
@@ -600,7 +600,7 @@ fn a_step_that_comes_back_to_an_entry_made_again_is_let_go() {
     finish_step(&mut rig.core, &rig.pane.clone(), &epoch, work.run()).unwrap();
     // Nothing of the old step's path or tail reached the new entry.
     let entry = &rig.core.rendered_views().entries[&rig.pane];
-    assert!(entry.path.is_none() && entry.tail.is_none());
+    assert!(entry.path.is_none() && entry.follower.is_none());
 }
 
 #[test]
