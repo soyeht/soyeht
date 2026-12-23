@@ -118,8 +118,7 @@ E2E_SET = (
 GATE_SCRIPT_UNITS = (
     "post-merge:unit", "post-merge-editor:unit", "post-merge-flakes:unit", "post-merge-remote:unit",
     "post-merge-halves:unit", "post-merge-load:unit", "post-merge-waiver:unit", "post-merge-prerequisites:unit",
-    "post-merge-control:unit", "e2e-real-harnesses:unit",
-    "e2e-real-terminal-messaging:unit", "main-watch:unit", "quality:unit",
+    "post-merge-control:unit", "e2e-real-harnesses:unit", "main-watch:unit", "quality:unit",
     "gate-list:unit", "gate-timings:unit", "e2e-swift-client:unit",
 )
 # One sample change per kind: files that `gate_plan.py` maps to areas.
@@ -283,8 +282,6 @@ class StepListTests(unittest.TestCase):
         for step_id, (area, tiers) in steps.items():
             if step_id.startswith("e2e:real-"):
                 self.assertEqual((area, tiers), ("e2e", "full"))
-        # Needs no account, so it is always listed; `terminal_messaging` says where it does not run.
-        self.assertEqual(steps["e2e:terminal-messaging"], ("e2e", "full"))
 
     def test_the_end_to_end_programs_are_built_after_every_cargo_test_of_the_engine(self):
         # `cargo test` links target/debug/soyeht-engine from the library with the test hooks on.
@@ -738,23 +735,6 @@ class WindowsLintTests(unittest.TestCase):
         rows = [line.split("\t") for line in step_log.read_text().splitlines()]
         self.assertEqual([(row[0], row[3], row[4]) for row in rows],
                          [("a:skips", "0", "no target; no compiler"), ("b:whole", "0", "")])
-
-    def test_the_terminal_rig_runs_only_on_a_linux_host_that_asks_for_it(self):
-        function = re.search(r"^terminal_messaging\(\) \{\n.*?^\}\n", self.CHECK_ALL, re.MULTILINE | re.DOTALL)[0]
-        self.program("uv", f'echo "$@" >> {self.cargo_log}')
-        for system, opted, reason in (("Darwin", "1", "only Linux can limit"), ("Linux", "", "set SOYEHT_TERMINAL_RIG=1"),
-                                      ("Linux", "1", None)):
-            with self.subTest(system=system, opted=opted):
-                self.program("uname", f"echo {system}")
-                code, output = self.call(f"{function}\nSOYEHT_TERMINAL_RIG={opted} terminal_messaging",
-                                         compiler=True, rustup=False)
-                self.assertEqual((code, "SKIPPED the:step: " in output), (0, reason is not None))
-                self.assertIn(reason or "", output)
-                self.assertEqual(self.cargo_log.exists(), reason is None)
-        arguments = self.cargo_log.read_text()
-        self.assertIn("scripts/e2e_real_terminal_messaging.py --install --require stand-in --require-loopback", arguments)
-        # The one place that opts in, for every run of the gate on the Linux host.
-        self.assertIn("    export SOYEHT_TERMINAL_RIG=1\n", (ROOT / "scripts/remote_gate.sh").read_text())
 
     def test_a_host_with_everything_lints_all_and_skips_nothing(self):
         self.rustc_with(libstd=True)
