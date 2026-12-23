@@ -32,6 +32,8 @@ public enum ClientPolicy {
     public static let bridgeGreetingSeconds: Double = 45.0
     public static let machineProbeMs = 3000
     public static let machineProbeSeconds: Double = 3.0
+    public static let wakeDialFloorMs = 5000
+    public static let wakeDialFloorSeconds: Double = 5.0
     public static let renderedViewKeepAliveMs = 10000
     public static let renderedViewKeepAliveSeconds: Double = 10.0
     public static let webReadSettlePollMs = 80
@@ -108,9 +110,14 @@ public enum ClientPolicy {
     public static let diagnosticsCopied = "Diagnostics copied. Paste them into your message."
     public static let diagnosticsFailed = "Soyeht could not collect the diagnostics."
     public static let diagnosticsUnavailable = "This copy of Soyeht has no diagnostics program."
+    public static let keepAwakeModeOff = "Off"
+    public static let keepAwakeModeAlways = "Always"
+    public static let keepAwakeModeWhileWorking = "While an agent works"
+    public static let keepAwakeAgentWorking = "Awake: an agent is working."
+    public static let keepAwakeAgentIdle = "Idle: no agent is working."
     public static let keepAwakeTitle = "Keep awake"
     public static let keepAwakeHelp = "Keep the computer awake for agents. The screen can still turn off."
-    public static let keepAwakeLidNote = "Closing the lid may still put this computer to sleep."
+    public static let keepAwakeLidNote = "Closing the lid of the computer Soyeht runs on may still put it to sleep."
     public static let keepAwakeBatteryNote = "On battery, a closed lid drains the charge and can heat up a bag."
     public static let keepAwakePausedFloor = "Paused: battery at {percent}%."
     public static let keepAwakePausedBatteryOnly = "Paused: running on battery."
@@ -217,6 +224,7 @@ public enum ClientPolicy {
     public static let machineLocalAddress = "This address is on that machine, not on this computer."
     public static let machineLinkNotOpened = "This link was not opened. From another machine, only a web or mail address that can be checked opens here."
     public static let machineRemoveStillListed = "This computer stays in that machine's list of devices until it is revoked there."
+    public static let machineListUnreadable = "The list of saved machines could not be read, so none is shown. The file was not changed."
     public static let machineNotSaved = "This computer could not save the machine, so it was not added."
     public static let machineRemoveWaitsADay = "After you remove it, this computer cannot pair with that machine again for 24 hours."
     public static let deviceKindPhone = "phone"

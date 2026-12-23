@@ -36,7 +36,7 @@ use crate::{
     errors::{self, Result},
     model::{self, TerminalInstance},
     offload::Offload,
-    streak::Streak,
+    streak::{KeyedStreaks, Streak},
     tick_due::Next,
 };
 use serde_json::Value;
@@ -77,6 +77,10 @@ pub(crate) struct Service {
     screens: BTreeMap<String, say::Screen>,
     /// The panes whose harness's hooks no longer say which of its dialogs the screen shows.
     unsure: BTreeMap<String, prompt::Unsure>,
+    /// The harnesses whose dialog was not seen, so each is logged once until it is seen again.
+    unseen: KeyedStreaks,
+    /// The panes not looked at for their dialog before this time, for what the last look took.
+    resting: BTreeMap<String, i64>,
 }
 
 /// One pane's record: what binds it, what has been read of it and what the clients are told.

@@ -62,7 +62,6 @@ fn answer(client: &mut Client, pane: &str, item: &str, option: &str, key: &str) 
     )
 }
 
-#[cfg(unix)]
 #[test]
 fn a_question_a_hook_tells_is_answered_from_the_phone_once_and_only_while_it_is_held() {
     let rig = Rig::new();
@@ -117,7 +116,6 @@ fn a_question_a_hook_tells_is_answered_from_the_phone_once_and_only_while_it_is_
     assert_eq!(fs::read(&typed).unwrap(), b"1");
 }
 
-#[cfg(unix)]
 #[test]
 fn a_command_the_hook_cut_is_shown_with_no_answers_and_says_so() {
     let rig = Rig::new();
@@ -152,7 +150,6 @@ fn a_command_the_hook_cut_is_shown_with_no_answers_and_says_so() {
     assert_eq!(write["options"], json!([]));
 }
 
-#[cfg(unix)]
 #[test]
 fn the_person_typing_at_the_computer_ends_the_question_the_phone_shows() {
     let rig = Rig::new();
