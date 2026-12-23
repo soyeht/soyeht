@@ -5,11 +5,11 @@ import Testing
 
 private func skill(
   _ name: String, _ scope: SkillScope = .user, detail: String = "Does things.",
-  problem: String? = nil
+  problem: String? = nil, path: String? = nil
 ) -> Skill {
   Skill(
     name: name, scope: scope, workspaceId: scope == .workspace ? "w" : nil,
-    path: "/skills/\(scope.rawValue)/\(name)", description: problem == nil ? detail : nil,
+    path: path ?? "/skills/\(scope.rawValue)/\(name)", description: problem == nil ? detail : nil,
     problem: problem)
 }
 
@@ -64,6 +64,9 @@ private func command(_ name: String, _ detail: String = "Built in.") -> AgentCom
       + "\n\nto staging")
   #expect(other.prompt(for: "/unknown text") == "/unknown text")
   #expect(other.prompt(for: "plain text") == "plain text")
+  let windows = SlashCatalog(
+    skills: [skill("notes", path: #"C:\Users\me\skills\notes"#)], commands: [])
+  #expect(windows.prompt(for: "/notes").contains(#"read C:\Users\me\skills\notes\SKILL.md and"#))
 }
 
 @Test func acceptingASkillPutsTheCaretAfterTheNameAndOneSpace() {

@@ -103,16 +103,16 @@ struct PhoneFolderPicker: View {
         Button("Use this path", action: useTypedPath)
           .disabled(typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
       } header: {
-        Text("Path on the Mac")
+        Text("Path on the computer")
       } footer: {
         if let problem {
           Text(problem.explanation).foregroundStyle(PhonePalette.danger)
         } else {
-          Text("The Mac checks that the folder exists.")
+          Text("The computer checks that the folder exists.")
         }
       }
       .listRowBackground(PhonePalette.face)
-      Section("Folders the Mac works in") {
+      Section("Folders the computer works in") {
         if recent.isEmpty {
           Text("No folders yet. Type a path above.").foregroundStyle(PhonePalette.secondary)
         }
@@ -183,7 +183,7 @@ struct PhoneFolderBrowser: View {
         case .loading:
           ProgressView().frame(maxWidth: .infinity)
         case .failed:
-          Text("The Mac did not list this folder.").foregroundStyle(PhonePalette.secondary)
+          Text("The computer did not list this folder.").foregroundStyle(PhonePalette.secondary)
           Button("Try again") { Task { await load() } }
         case .loaded(let entries):
           if entries.isEmpty {

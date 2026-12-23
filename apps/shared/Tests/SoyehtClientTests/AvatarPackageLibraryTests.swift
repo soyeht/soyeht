@@ -119,6 +119,25 @@ import Testing
   }
 }
 
+@MainActor @Test func aRemoteEnginesAvatarsNeverTouchThePackagesOfThisComputer() async throws {
+  let (library, root) = library()
+  defer { try? FileManager.default.removeItem(at: root) }
+  let engine = FakeEngine(files: FakeEngine.sample(5))
+  let hash = try #require(try await library.bring(engine.avatar, reader: engine))
+
+  library.isLocal = false
+  // Its list of avatars has none of this computer's, and a removal names one that is: neither
+  // prunes or forgets, and a fetch for it reports that it failed.
+  await library.forget(keeping: []).value
+  await library.forget("a1").value
+  await #expect(throws: AvatarPackageFetchFailure.remoteEngine) {
+    try await library.bring(engine.avatar, reader: engine)
+  }
+  #expect(await library.keptFolder(for: "a1") == nil)
+  library.isLocal = true
+  #expect(await library.keptHash(for: "a1") == hash)
+}
+
 @MainActor @Test func aNewPackageReplacesTheOneKeptAndAnAvatarThatIsGoneTakesItsPackageWithIt()
   async throws
 {

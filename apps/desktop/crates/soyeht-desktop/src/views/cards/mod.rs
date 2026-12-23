@@ -14,6 +14,7 @@ use super::{
     prelude::*,
 };
 use crate::theme::{Palette, pane_interior};
+pub(in crate::views) use moved::arrived_on;
 use soyeht_client::{
     cards::{SignInState, SilencePresentation, silence as silence_words},
     timestamp,
@@ -129,7 +130,7 @@ impl Workbench {
         };
         let mut cards: Vec<AnyElement> = Vec::new();
         cards.extend(
-            moved::move_cards(self, pane, palette).map(|card| lane(card).into_any_element()),
+            moved::move_cards(self, pane, palette, cx).map(|card| lane(card).into_any_element()),
         );
         if let Some(silent_since) = pane.agent.as_ref().and_then(|a| a.silent_since.as_deref()) {
             cards.push(lane(self.silence_card(pane, silent_since, palette, cx)).into_any_element());

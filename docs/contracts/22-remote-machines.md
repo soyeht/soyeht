@@ -19,8 +19,32 @@ holds the rules of the `ssh` route (`SSHTarget`, `BridgeGreetingReader`, `RouteO
 started by `SSHProcessLauncher`, the one place the client starts a program, which exists on macOS
 only; the client sends `web_host` on the local route only, refuses a `web.command` of any other
 engine, sends nothing but the handshake to an engine id it may not use, and dials a waiting route at
-once when the system wakes. Nothing else of this contract is built yet; each section says which
-slice builds it, and section 9 lists the slices.
+once when the system wakes. `MachineRegistry` holds the saved machines (`SavedMachine`, kept by a
+`MachineStore`) and one engine handle for each, beside the local engine: it records the first engine
+id of a machine, asks about a changed one (`confirmChange`), refuses a second route into one engine,
+and shows a name an engine sent without what hides text. The Mac shows one engine at a time: a
+switcher beside the workspace tabs lists this Mac and each saved machine with its state, and
+choosing one swaps the window to that engine, with its own drafts and its own avatars, of which
+this computer keeps no small face (that is kept for the local engine only). A
+machine that is not reachable, needs the person, or answered as another engine says so in a strip
+over the window with the command to run, `Try again` and `Remove`; a machine reached by `ssh` has no
+pairing and draws no web page, and a link to `localhost` on a remote machine is never opened on this
+computer. The paired route is built in the shared client and on the
+Mac: `PairingSession` says what the device is (`deviceKind`: a computer on the Mac, a phone or a tablet
+on the phones), the credential of each paired machine is kept under the machine's id in the Keychain
+(`MachineVault`), `MachineRegistry.addPaired` pairs and saves the machine (it checks the engine id
+before the pairing and again after it, as section 5 says of `Set`), and removing it asks the
+engine to revoke this computer's own device (`device.revoke`) and treats a disconnect after the
+request as a reply when a new dial is refused as `unauthorized`; only a real failure says
+`machineRemoveStillListed`. The approval and the list of devices on the Mac say the kind of the
+device and that it will control everything. The states of a paired machine are the cases of
+`paired-route.json` (`PairedRouteEnd`: the reason of every way a connection ends, and `no_tailnet`
+for a failed dial to a tailnet address when this computer's way to it starts from none); a saved
+access that names no address is `revoked`. Which links of a remote machine's text open on this
+computer is `own-address.json` (`MachineAddress`, asked by `openSystemLink` on the Mac and the phones).
+The avatar packages kept on this computer are the local engine's only, and a remote engine's
+avatars neither prune nor fetch. A removal dials again twice at most. Nothing else of this
+contract is built yet; each section says which slice builds it, and section 9 lists the slices.
 
 One window shows the workspaces of the engine on this computer and of engines on other machines: a
 Linux server with the GPUs, another Mac. The terminals and agents of a remote workspace run on that
@@ -96,7 +120,16 @@ Which route a machine takes:
   engine, which lets the local human open a pairing window and approve with the person's code. The
   code of ADR 0164 is meant to be typed at the machine, so in this version the client shows no pairing
   sheet for a machine it reached by `ssh`; whether a window on another computer may stand for the
-  machine's own is a later decision (section 9).
+  machine's own is a later decision (section 9). The same goes for the devices the machine has: the
+  Windows and Linux app lists them, with when and from which node each was added, and over `ssh` it
+  offers to revoke none. The notice of the devices added is not shown there at all: the engine keeps
+  it, undismissed, for the machine's own window. Who pairs and who is revoked is decided at the
+  machine, whether its engine would refuse the request (a Mac) or accept it (Linux).
+- **Known limit: a machine with no window of its own**, such as a Linux server reached by `ssh` only.
+  Nobody at it can revoke a paired device or is shown the notice: `soyeht device list` names the
+  devices, and no command of `soyeht` revokes one. It pairs no new device either, since no window
+  there can approve one, but a device that was paired before stays paired until it revokes itself.
+  The command that revokes one at the machine comes after this version (section 9).
 
 ### The identity of a remote engine
 
@@ -120,7 +153,8 @@ Which route a machine takes:
   sent on the other. The person removes one of the two. When one of the two connections is by
   `ssh`, that is always the one closed, whichever came first: the local engine is the client's own
   and a paired engine proved itself, while an `ssh` route only claims its id. Of two `ssh` routes
-  the later is closed.
+  the later is closed. The local engine's connection is never the one closed: a paired machine that
+  turns out to be it gives way too.
 
 ## 4. The `ssh` route
 
@@ -195,9 +229,8 @@ a character that hides text, or anything else outside the grammar is not a targe
 The client starts the `ssh` program of its system, never a library, so the person's SSH
 configuration, keys, agent, jump hosts and host keys are the ones they already use.
 
-- **Which `ssh`.** On macOS `/usr/bin/ssh`. On Windows `OpenSSH\ssh.exe` in the system directory the
-  system reports (slice F4 starts it there: until then the client finds none on Windows, and the
-  route ends as `ssh_unusable`). On Linux the first `ssh` that is an executable file in a directory of the search
+- **Which `ssh`.** On macOS `/usr/bin/ssh`. On Windows `System32\OpenSSH\ssh.exe` in the system directory (`SystemRoot`, an absolute path; a
+  machine without that program ends the route as `ssh_unusable`). On Linux the first `ssh` that is an executable file in a directory of the search
   path, taking only directories with an absolute path, so never the current directory. The program
   is started directly, with an argument list, and no shell on the client reads the target.
 - **The arguments**, in this order, with nothing else:
@@ -240,8 +273,8 @@ configuration, keys, agent, jump hosts and host keys are the ones they already u
   `ProxyJump` and `ProxyCommand`, `HostKeyAlias`, `StrictHostKeyChecking` and the known hosts files,
   `Compression`: they are how the person reaches and trusts the machine, which is the reason to use
   their `ssh`. The route needs OpenSSH 7.6 or later on the client, for `RemoteCommand`. The
-  arguments are checked on the `ssh` of macOS and of Linux; the `ssh` of Windows is checked by the
-  slice that starts it there (F4).
+  arguments are checked on the `ssh` of macOS and of Linux; the `ssh` of Windows is checked on a Windows machine
+  by hand until the client has a test there.
 - **The remote command** is the one text `bridgeCommand`:
 
   ```
@@ -343,7 +376,9 @@ route), and a credential refused then has its device revoked like one that could
 the local id is still unknown at that moment, the paired route is closed once the local engine
 connects (section 3) and the device stays in the other list until the machine is removed. A machine
 that revoked this computer is removed before it is paired again. `Set::add` says
-whether the machine was written to the file (`NotAdded::Unsaved` when it was not). A machine a pairing made
+whether the machine was written to the file (`NotAdded::Unsaved` when it was not). No client keeps a
+machine for one session only: one added by its `ssh` target that cannot be written is removed again, and
+the sheet that added it says so (`machineNotSaved`). A machine a pairing made
 that cannot be written is of no use and leaves a device in the other machine's list that the person
 cannot see, so `keep_paired` removes it again, which revokes the device, and tells the person
 (`machineNotSaved`, with `machineRemoveStillListed` when the device could not be revoked). A request
@@ -377,7 +412,7 @@ person's code on Linux, ADR 0164).
 | connected | `welcome`, with the engine's proof | the machine and its workspaces | |
 | not reachable | no answer at the address the pairing named | `machineUnreachable` | by the timer |
 | no tailnet | this computer has no tailnet address | `machineNoTailnet` | when the address comes back |
-| another engine answered | the proof is absent or does not verify (`not_your_mac` on a phone) | `machineNotPairedEngine` | by the timer: only the paired engine's own refusal stops the route |
+| another engine answered | the proof is absent or does not verify (`not_your_mac` on a phone), or the greeting names another engine than the paired one (`engine_identity_changed`) | `machineNotPairedEngine` | by the timer: only the paired engine's own refusal stops the route |
 | revoked | the paired engine refuses the signed `hello` (`unauthorized`) | `machineRevoked` | no: the person pairs again |
 | version | `protocol_version_unsupported` | `machineVersion` | no |
 
@@ -455,7 +490,8 @@ engine runs; that read looks for one local file, and an engine with no answer to
 three rows) reads nothing.
 A client asks `engine.status` after each connection to a remote engine and when the person opens the
 machine's details. When the answer is `false` it shows `machineLingerWarning` with a command, and a
-"Check again" action that asks once more; it does not poll.
+"Check again" action that asks once more; it does not poll. The person may dismiss the warning;
+the Mac keeps it dismissed for that machine until the app ends.
 
 The command names the engine's account when the client can name it safely. The account whose
 programs must keep running is the engine's, which is not the account of the person at the client,
@@ -483,6 +519,8 @@ Built in slice F6, with a refusal in words wherever a feature cannot work.
    the client marks no file reference there.
 2. **A file of the client reaches the engine as bytes.** A dropped or pasted file is sent as an
    attachment (contract 08, section 8), as a phone sends it; its path on the client is never sent.
+   A text field of the Mac takes a dropped or pasted path back out on a remote machine's window
+   (`check_mac_path_fields.py` holds every field to it).
 3. **A web pane is drawn by the app on the engine's machine** (contract 11). A client declares the
    `web_host` capability in `hello` on the `local` route only. On the `ssh` route the engine would
    accept it, because the connection is a local human's, so the rule is the client's: it never
@@ -494,7 +532,7 @@ Built in slice F6, with a refusal in words wherever a feature cannot work.
 5. **An address of the machine's own is not the client's.** A link to `localhost` or a loopback
    address in a remote terminal or a remote agent's reply points at that machine. The client does
    not open it on its own computer; it says where the address is (`machineLocalAddress`).
-   The rule is `machines::remote_own_address`, and its cases are `contracts/vectors/own-address.json`,
+   The rule is `machines::remote_own_address` (`MachineAddress` in the Swift client), and its cases are `contracts/vectors/own-address.json`,
    which every client passes. The address is read the way a browser reads it (the WHATWG rules: short,
    decimal, hexadecimal and octal IPv4, percent-encoding, IDNA, `\` as `/`, the host after the last
    `@`), and these hosts are the machine's own: `localhost` and `*.localhost`, `127.0.0.0/8`,
@@ -584,14 +622,19 @@ network path changed**:
   to answer. An answer leaves it alone: a path change that did not break the route costs it
   nothing, and a pane keeps its stream. No answer ends the route and dials it at once.
 
+A network that keeps changing wakes again and again, so one probe is in flight at a time, and two
+dials that wakes force are at least `wakeDialFloorMs` apart: a wake that comes sooner dials when the
+floor is over, unless the waits have dialled by then.
+
 The targets, measured by slice F7 on a wired network, the tailnet with a direct path and the tailnet
 through a relay:
 
 - the 95th percentile from a key to its echo is at most the same percentile on the machine itself,
   plus one round trip, plus 5 ms;
-- after a wake or a path change a waiting route starts to dial within 1 s and a dead one within
-  `machineProbeMs` plus 1 s, and the machine is back in the time its route takes to open (the
-  greeting, or the WebSocket's handshake);
+- after a wake or a path change a waiting route starts to dial within 1 s, unless a wake forced a
+  dial less than `wakeDialFloorMs` before, and a dead one within `machineProbeMs` plus 1 s, and
+  the machine is back in the time its route takes to open (the greeting, or the WebSocket's
+  handshake);
 - a network that fails with no event is noticed within `sshAliveSeconds` times `sshAliveMisses` on
   the `ssh` route.
 
@@ -613,7 +656,8 @@ class of service `ssh` gives a session without a terminal (`IPQoS`) costs latenc
 network.
 
 After these: approving a pairing on a Linux server without a screen, at the terminal or through a
-client on the `ssh` route (a decision under ADR 0164); copying the server package from the client;
+client on the `ssh` route (a decision under ADR 0164); a command of `soyeht` that lists and revokes the
+paired devices of a machine with no window (section 3); copying the server package from the client;
 the phones and tablets with several machines; `agent.message` and helper agents across engines; an
 id of the installation, apart from the engine's, if a machine must be known across a reset of its
 data.

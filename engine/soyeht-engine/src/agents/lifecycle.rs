@@ -61,17 +61,8 @@ impl Core {
         // Finish records under their original generation before incrementing it.
         // A crash between these transactions repeats no completed decision.
         self.commit_agent(saved.clone(), state.clone(), changes, None, json!({}))?;
-        saved.pane.generation = saved
-            .pane
-            .generation
-            .checked_add(1)
-            .ok_or_else(|| errors::internal("Pane generation exhausted"))?;
         saved.pane.stream_id = None;
-        saved.pane.pid = None;
-        saved.instance_id = None;
-        saved.supervisor_id = None;
-        saved.instance_key = uuid::Uuid::new_v4().to_string();
-        saved.sequence_base = self.pane(id)?.screen.next_offset();
+        super::reset::next_process(&mut saved, self.pane(id)?.screen.next_offset())?;
         state.client = Default::default();
         // The children of the lost agent are closed from the ledger, which outlives a lost link;
         // the ones of another supervisor are gone with it.

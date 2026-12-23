@@ -45,6 +45,11 @@ pub trait Hooks: Send + Sync {
         None
     }
 
+    /// Runs where a request does its disk work, just before it: on a thread that does not hold the
+    /// Core lock (ADR 0079). `method` is the request's. A test holds one request there and sees
+    /// that the others, and terminal output, go on.
+    fn before_disk_work(&self, _method: &str) {}
+
     /// The file that says an administrator manages the servers of Claude Code (ADR 0165), in place
     /// of the system's. A test points it into its own folder, so the machine it runs on does not
     /// decide the result.
@@ -52,16 +57,28 @@ pub trait Hooks: Send + Sync {
         None
     }
 
-    /// The tools of the harness `id` whose questions get answers, in place of the ones its
-    /// dialog lists (contract 28, section 7): the answer path of a harness that lists none stays
-    /// under test with this. `None` is the shipped engine's.
-    fn answering_tools(&self, _id: &str) -> Option<&'static [&'static str]> {
-        None
+    /// Whether the engine answers a harness that asks whether its reports are read (ADR 0211): what
+    /// the platform says. A test sets it to see both on every system.
+    fn answers_status_questions(&self) -> bool {
+        soyeht_platform::terminal::ANSWERS_STATUS_QUESTIONS
     }
 
     /// Whether closing the process a harness switch retired fails.
     fn fail_old_close(&self) -> bool {
         false
+    }
+
+    /// How long a look replays a pane's screen for its dialog (contract 28, section 7), in place
+    /// of the engine's own. A test gives none, so that a look runs out of time.
+    fn screen_look_limit(&self) -> Option<std::time::Duration> {
+        None
+    }
+
+    /// What a look for a dialog is said to have taken, which the wait before the pane's next one
+    /// follows: what was measured. A test says a look took nearly its limit without making one
+    /// take that long.
+    fn screen_look_took(&self, measured: std::time::Duration) -> std::time::Duration {
+        measured
     }
 
     /// The longest the tick sleeps with no deadline and no event (ADR 0147, step 1b); `None` is
@@ -224,6 +241,18 @@ pub trait Hooks: Send + Sync {
         None
     }
 
+    /// Run off the Core lock just before `pane.view.say` writes its paste: a test has the harness
+    /// say something between the engine's check and the write.
+    fn view_say_before_paste(&self) -> Box<dyn FnOnce() + Send> {
+        Box::new(|| {})
+    }
+
+    /// Run off the Core lock once the paste of `pane.view.say` is written, before the engine
+    /// checks again for its Enter.
+    fn view_say_after_paste(&self) -> Box<dyn FnOnce() + Send> {
+        Box::new(|| {})
+    }
+
     /// Whether [`Hooks::lock_held`] wants to hear of every hold of the Core lock. Asked as the lock
     /// is taken, so a hook that does not measure costs the hold nothing.
     fn watches_holds(&self) -> bool {
@@ -250,6 +279,13 @@ pub trait Hooks: Send + Sync {
     /// A wake lock and a power source that replace the system's: a test holds nothing and says
     /// where the computer gets its power.
     fn keep_awake_port(&self) -> Option<Box<dyn crate::keep_awake::AwakePort>> {
+        None
+    }
+
+    /// How long after the last sign of an agent at work the lock is still wanted, in place of the
+    /// contract's `powerAgentGraceSec`; `None` is the shipped engine. A test shortens it to see the
+    /// lock let go.
+    fn keep_awake_grace(&self) -> Option<std::time::Duration> {
         None
     }
 

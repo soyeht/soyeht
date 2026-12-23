@@ -34,10 +34,12 @@ mod markdown;
 mod message_flow;
 mod move_cards;
 mod move_sheet;
+mod pane_questions;
 pub(crate) use markdown::Replies;
 mod avatar_face;
 mod avatar_settings;
 mod avatar_voice_sections;
+mod machine_sheet;
 mod machines;
 pub(crate) mod menus;
 mod option_row;
@@ -179,6 +181,7 @@ impl Render for Workbench {
             .children(self.trust_prompt_sheet(cx, palette))
             .children(move_sheet::move_sheet(self, cx, palette))
             .children(pairing::pairing_sheet(self, cx, palette))
+            .children(machine_sheet::machine_sheet(self, cx))
             .children(avatar_settings::sheet(self, palette, cx))
             .children(resize_handles::handles(window))
             .child(crate::workbench::input_surface(&self.focus, cx));

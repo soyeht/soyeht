@@ -24,7 +24,7 @@ private func credential(engine: String, address: String) throws -> DeviceCredent
 @Test func aLinkFromOutsideNamesWhereItWouldConnect() throws {
   let incoming = try IncomingPairing(link("100.64.0.9:8291"), replacing: nil)
   #expect(incoming.address == "100.64.0.9:8291")
-  #expect(incoming.title == "Pair with the Mac at 100.64.0.9:8291?")
+  #expect(incoming.title == "Pair with the computer at 100.64.0.9:8291?")
   #expect(incoming.link == link("100.64.0.9:8291"))
   #expect(incoming.replaced == nil)
   #expect(!incoming.message.contains("stop controlling"))
@@ -33,24 +33,25 @@ private func credential(engine: String, address: String) throws -> DeviceCredent
 @Test func anIPv6HostIsWrittenInBracketsSoThePortCanBeToldApart() throws {
   let incoming = try IncomingPairing(link("[fd7a:115c:a1e0::9]:8291"), replacing: nil)
   #expect(incoming.address == "[fd7a:115c:a1e0::9]:8291")
-  #expect(incoming.title == "Pair with the Mac at [fd7a:115c:a1e0::9]:8291?")
+  #expect(incoming.title == "Pair with the computer at [fd7a:115c:a1e0::9]:8291?")
 }
 
 @Test func aLinkThatWouldReplaceAnotherMacNamesIt() throws {
   let current = try credential(engine: otherEngine, address: "[fd7a:115c:a1e0::2]:8291")
   let incoming = try IncomingPairing(link("100.64.0.9:8291"), replacing: current)
   #expect(incoming.replaced?.sameEngine == false)
-  #expect(incoming.title == "Pair with the Mac at 100.64.0.9:8291?")
+  #expect(incoming.title == "Pair with the computer at 100.64.0.9:8291?")
   #expect(
     incoming.message.hasPrefix(
-      "This device will stop controlling the Mac at [fd7a:115c:a1e0::2]:8291 (engine 0C9B6A52). "))
+      "This device will stop controlling the computer at [fd7a:115c:a1e0::2]:8291 (engine 0C9B6A52). "
+    ))
 }
 
 @Test func aLinkForTheMacAlreadyPairedSaysSoAndOffersToPairAgain() throws {
   let current = try credential(engine: incomingEngine.lowercased(), address: "100.64.0.5:8291")
   let incoming = try IncomingPairing(link("100.64.0.9:8291"), replacing: current)
   #expect(incoming.replaced?.sameEngine == true)
-  #expect(incoming.title == "Pair again with the Mac at 100.64.0.9:8291?")
+  #expect(incoming.title == "Pair again with the computer at 100.64.0.9:8291?")
   #expect(incoming.message.contains("that this device is paired with already"))
   #expect(!incoming.message.contains("stop controlling"))
 }

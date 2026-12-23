@@ -44,6 +44,21 @@ fn every_refusal_of_the_vector_reads_as_its_sentence() {
 }
 
 #[test]
+fn every_warning_of_the_vector_reads_as_its_sentence() {
+    let vector = vector("move");
+    let cases = vector["warnings"].as_array().expect("warnings");
+    assert!(cases.len() >= 5);
+    for case in cases {
+        let warned = serde_json::from_value(serde_json::json!({"kind": case["kind"]})).unwrap();
+        let names = Names {
+            machine: case["here"].as_str().unwrap_or(MOVE_THIS_COMPUTER),
+            harness: "",
+        };
+        assert_eq!(warning(&warned, names), case["text"], "{case}");
+    }
+}
+
+#[test]
 fn a_reason_this_build_does_not_know_says_the_general_sentence() {
     let finding: MoveFinding =
         serde_json::from_value(serde_json::json!({"reason": "from_the_future"})).unwrap();
@@ -94,6 +109,21 @@ fn the_record_and_the_arrival_say_where_and_when() {
     assert_eq!(
         unfinished("Linux box"),
         "A move to Linux box didn't finish."
+    );
+}
+
+#[test]
+fn pointers_left_by_an_arrival_name_the_server_the_project_names() {
+    let said = |subject: Option<&str>| {
+        let value = serde_json::json!({"kind": "lfs_pointers", "subject": subject});
+        warning(&serde_json::from_value(value).unwrap(), Names::default())
+    };
+    assert_eq!(said(None), MOVE_WARNING_LFS_POINTERS);
+    assert!(
+        said(Some("files.example.invalid"))
+            .contains(".lfsconfig names files.example.invalid as their server"),
+        "{}",
+        said(Some("files.example.invalid"))
     );
 }
 
