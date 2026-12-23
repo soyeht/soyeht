@@ -116,3 +116,40 @@ fn the_folder_is_the_one_the_appimage_launcher_copies_into() {
     assert!(launcher.contains(&format!("/{APPIMAGE_FOLDER}\n")));
     assert!(launcher.contains("programs=$base/programs\n"));
 }
+
+/// What the runtime left unpacked goes with an uninstall, and nothing else that is named like it.
+#[cfg(unix)]
+#[test]
+fn a_folder_this_appimage_unpacked_and_left_is_removed_and_no_other() {
+    let rig = Rig::new("extracted");
+    let temporary = rig.root.join("tmp");
+    let unpacked = |name: &str| {
+        let folder = temporary.join(name);
+        fs::create_dir_all(folder.join("usr/lib/soyeht")).unwrap();
+        fs::write(folder.join(EXTRACTED_MARKER), "build").unwrap();
+        folder
+    };
+    let left = unpacked("appimage_extracted_9e60f46d");
+    let running = unpacked("appimage_extracted_running");
+    let named_otherwise = unpacked("appimage-build");
+    let another = temporary.join("appimage_extracted_another");
+    fs::create_dir_all(another.join("usr/lib")).unwrap();
+    let elsewhere = rig.root.join("elsewhere");
+    fs::create_dir_all(elsewhere.join("usr/lib/soyeht")).unwrap();
+    fs::write(elsewhere.join(EXTRACTED_MARKER), "build").unwrap();
+    let link = temporary.join("appimage_extracted_link");
+    std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
+
+    let folders = [temporary.clone(), rig.root.join("missing")];
+    assert_eq!(
+        forget_extracted(&folders, Some(&running)),
+        Vec::<String>::new()
+    );
+    assert!(!left.exists());
+    for kept in [&running, &named_otherwise, &another, &link, &elsewhere] {
+        assert!(kept.exists(), "{}", kept.display());
+    }
+    let launcher = include_str!("../../../../../apps/desktop/packaging/linux/AppRun");
+    assert!(launcher.contains("source_folder=$appdir/usr/lib/soyeht\n"));
+    assert!(EXTRACTED_MARKER.starts_with("usr/lib/soyeht/"));
+}

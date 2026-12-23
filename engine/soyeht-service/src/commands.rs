@@ -1,7 +1,12 @@
 //! The commands the seam asks the system to run, behind a trait so a test runs none.
 
 use crate::error::{Error, Result};
-use std::{io, path::PathBuf, process::Command, time::Duration};
+use std::{
+    io,
+    path::{Path, PathBuf},
+    process::Command,
+    time::Duration,
+};
 
 /// How long a service-manager command may run. `launchctl bootstrap` and `systemctl enable
 /// --now` wait for a program to start, which on a loaded host takes a while.
@@ -74,6 +79,16 @@ pub trait Commands {
     /// whatever `HOME` says. A test names one of its own.
     fn account_home(&self) -> io::Result<Option<PathBuf>> {
         soyeht_platform::user::account_home()
+    }
+
+    /// Where an AppImage that cannot be mounted unpacks itself: `TMPDIR`, else `/tmp`. A test
+    /// names folders of its own.
+    fn temporary_folders(&self) -> Vec<PathBuf> {
+        let mut folders = vec![std::env::temp_dir()];
+        if folders[0] != Path::new("/tmp") {
+            folders.push(PathBuf::from("/tmp"));
+        }
+        folders
     }
 
     /// Waits before a command is tried again. A test waits for nothing.

@@ -388,6 +388,14 @@ folders", unticked. The prompt says whether they stay, and the report names the 
 (`"projectsKept"`). The Windows uninstaller keeps them and its question says where they are. Folders
 kept this way are not the app's data: they do not keep the Mac's voice provider keys.
 
+**What an AppImage unpacked and left** goes with every uninstall on Linux, data kept or not. Where
+the AppImage cannot mount (`--appimage-extract-and-run`, a system without FUSE), its runtime unpacks
+a copy of the programs into `appimage_extracted_<sum>` below `TMPDIR`, else `/tmp`, and removes it
+when the program ends; a kill of the whole control group (a logout, a shutdown, `systemctl stop`)
+ends the runtime too, and the folder stays. The uninstall removes each such folder that is this
+person's, not a link, and holds this product's `usr/lib/soyeht/BUILD_ID`, except the one of the run
+going on (`APPDIR`), which its runtime removes.
+
 **The machines this computer paired with** (contract 22) go with the data too. Two things are kept:
 here, the access to each (its device key and token), and there, this computer's entry in that
 machine's list of devices. `machines.json` in the data directory lists the machines

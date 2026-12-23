@@ -12,6 +12,58 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// How the AppImage runtime names a folder it unpacks itself into.
+const EXTRACTED_PREFIX: &str = "appimage_extracted_";
+/// A file that only this product's AppImage unpacks.
+const EXTRACTED_MARKER: &str = "usr/lib/soyeht/BUILD_ID";
+
+/// Removes, below `temporary`, what an AppImage of this product unpacked and left there: where it
+/// cannot mount, its runtime unpacks and removes the folder when the program ends, which a kill
+/// of the whole control group (a logout, a shutdown) prevents. `running` is the folder of the
+/// run going on now, which its runtime removes. Returns what could not be removed.
+pub(super) fn forget_extracted(temporary: &[PathBuf], running: Option<&Path>) -> Vec<String> {
+    let mut left = Vec::new();
+    for folder in temporary {
+        let entries = match fs::read_dir(folder) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                soyeht_platform::log::failure("uninstall.temporary_unreadable", &error);
+                continue;
+            }
+        };
+        // ignored: an entry that cannot be listed is left where it is.
+        for path in entries.filter_map(|entry| entry.ok().map(|entry| entry.path())) {
+            if Some(path.as_path()) == running || !unpacked_here(&path) {
+                continue;
+            }
+            match fs::remove_dir_all(&path) {
+                Ok(()) => {}
+                // Its runtime was removing it at the same time.
+                Err(_) if !path.exists() => {}
+                Err(error) => left.push(format!(
+                    "the folder the AppImage unpacked, {} ({})",
+                    path.display(),
+                    error.kind()
+                )),
+            }
+        }
+    }
+    left
+}
+
+/// Whether `path` is a folder of this person that this product's AppImage unpacked into. A link
+/// is never one, and `/tmp` is shared: another account's folder is not ours to look into.
+fn unpacked_here(path: &Path) -> bool {
+    let named = path
+        .file_name()
+        .is_some_and(|name| name.to_string_lossy().starts_with(EXTRACTED_PREFIX));
+    named
+        && fs::symlink_metadata(path)
+            .is_ok_and(|found| found.is_dir() && soyeht_platform::fs::owned_by_current_user(&found))
+        && fs::symlink_metadata(path.join(EXTRACTED_MARKER)).is_ok_and(|found| found.is_file())
+}
+
 /// The files of the app that this run removes.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum AppFiles {

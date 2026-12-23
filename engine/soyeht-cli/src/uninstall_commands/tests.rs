@@ -26,6 +26,8 @@ pub(super) struct Yes {
     pub(super) reached: RefCell<Vec<String>>,
     /// The mark of an open window, which the person closes while the run waits for it.
     pub(super) window: RefCell<Option<fs::File>>,
+    /// The temporary folders: none, so that a rig never looks into the machine's own.
+    pub(super) temporary: Vec<PathBuf>,
 }
 
 impl Commands for Yes {
@@ -66,6 +68,10 @@ impl Commands for Yes {
         self.reached
             .borrow_mut()
             .push(format!("power {}", data.display()));
+    }
+
+    fn temporary_folders(&self) -> Vec<PathBuf> {
+        self.temporary.clone()
     }
 
     fn pause(&self, duration: Duration) {
