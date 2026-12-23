@@ -245,24 +245,32 @@ fn nothing_is_written_on_windows_or_through_a_supervisor_that_cannot_guard_it() 
     }
 }
 
+/// Applies the work that ends on the workers until `done`.
+fn apply_until(core: &mut Core, done: impl Fn(&Core) -> bool) {
+    let began = Instant::now();
+    while !done(core) {
+        assert!(began.elapsed() < Duration::from_secs(30), "it never came");
+        std::thread::sleep(Duration::from_millis(1));
+        core.apply_background();
+    }
+}
+
 #[test]
 fn a_try_that_ends_after_its_process_left_the_pane_changes_nothing_of_the_next_one() {
     let after_the_try = |change: fn(&mut Scene)| {
         let mut asking = Asking::running(claude(40));
-        // The job runs on a worker, so that what it found is applied when the test says.
+        let job = format!("terminal.status-answer:{}", asking.scene.pane);
+        // The jobs run on workers, so the end of the try waits until the test applies it.
         asking.scene.rig.core.background = Background::default();
         asking.scene.print(BY_BELL);
+        apply_until(&mut asking.scene.rig.core, |core| {
+            core.background.is_active(&job)
+        });
         change(&mut asking.scene);
-        let began = Instant::now();
-        let job = format!("terminal.status-answer:{}", asking.scene.pane);
-        while asking.scene.rig.core.background.is_active(&job) {
-            assert!(
-                began.elapsed() < Duration::from_secs(30),
-                "no end of the try"
-            );
-            asking.scene.rig.core.apply_background();
-            std::thread::sleep(Duration::from_millis(1));
-        }
+        apply_until(&mut asking.scene.rig.core, |core| {
+            !core.background.is_active(&job)
+        });
+        assert_eq!(asking.written().len(), 1);
         asking
     };
 
