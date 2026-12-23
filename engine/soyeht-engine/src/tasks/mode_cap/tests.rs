@@ -162,10 +162,11 @@ impl Rig {
         self.refusal(outcome)
     }
 
-    /// Why the request was refused, once the work it does off the lock is done.
+    /// Why the request was refused, once the harness it starts was read. The worktree of a dispatch
+    /// that goes through is not made.
     fn refusal(&mut self, outcome: errors::Result<Outcome>) -> Option<ErrorKind> {
         match outcome {
-            Ok(Outcome::Offload(offload)) => offload.run_inline(&mut self.core),
+            Ok(Outcome::Offload(offload)) => offload.into_parts().1()(&mut self.core),
             outcome => outcome,
         }
         .err()
