@@ -252,10 +252,17 @@ The terminal is the one place input goes, so a harness sees the same bytes whoev
 - **Stop is a key, not a message.** It goes with `pane.input` under the rule above, against an
   older engine too: `ESC` chooses nothing that runs, though it does dismiss a menu or deny a
   dialog that no hook reported. It is offered while a message waits, whose text is still in the
-  field.
+  field. Stopping does not drop it: the message goes by itself once a page says the harness is
+  back at its prompt. "Don't send" drops it.
 - **One message at a time.** The client keeps the text in its field while it is on its way, and
   empties the field once the engine says it was typed whole. It gives each message one
   idempotency key, so a try after a lost connection or `pane_busy` types it once.
+- **A message submitted after all.** A message that was not said to have arrived (its Enter
+  withheld, cut short, left in the line, or an outcome nobody knows) may be submitted later: the
+  person opens the terminal and presses Enter on it, say. When the view shows a message of the
+  person that reads what the field's message is typed as, and that was not there when it was sent,
+  the client empties the field and drops the notice, so a tap does not type it a second time.
+  Another text leaves the field as it is.
 - **A busy harness.** A message refused with `harness_busy` waits in its field, and the client sends
   it, with a new key, when a page says the harness is back at its prompt. There is **no time
   limit** while the view is shown and connected and the notice with "Don't send" is on screen: a
@@ -325,7 +332,7 @@ input too. A change of `idle` is announced by `pane.view.changed`.
 | `terminal_only` | the engine runs on Windows; `reportsQuestions` or `started` of the page is false; the harness's prompt was not seen to take a paste; or the screen does not show its input prompt (a dialog, a menu, an empty screen, a shape the engine does not know, a pane too large to look at) | says "Type in the terminal" |
 | `pane_busy` | the screen was not read in time, or changed each time it was read | sends it again; the same key may be used |
 | `harness_busy` | `idle` of the page is false, or the screen says a turn runs | keeps the message in its field and sends it, with a new key, when a page says `idle` (above) |
-| `input_left` | a message the engine pasted and did not submit may still be in the input line (below) | says that it is there, not sent; the person sends or clears it in the terminal |
+| `input_left` | a message the engine pasted and did not submit may still be in the input line (below) | says that it is there, not sent, and what to do: open the terminal and press Enter to send it, or erase it |
 | `stale_reference` | the process of the pane ended; a question is held; `epoch` is not the view's, the view started again since `afterSeq` or is not `live`; or a question appeared or changed after `afterSeq` | reads the view and shows it; the message stays in its field |
 | `invalid_params` | nothing is left of the text, or what would be typed is longer than one input piece (`inputChunkBytes`) | says so |
 | `ptyd_unavailable`, `stale_engine_generation` or `internal_error` | the supervisor refused the first write or could not be reached, or a step ran past its deadline | reads the view, which says whether it arrived; keeps the message in its field |
@@ -346,6 +353,12 @@ input too. A change of `idle` is announced by `pane.view.changed`.
   does not recognise. A release that draws its prompt another way is refused too
   (`terminal_only`), until the engine learns it. A screen that says a turn runs ("esc to
   interrupt", a spinner) is `harness_busy`, whatever the hooks said.
+- **An empty line may show text.** Both programs write a placeholder where nothing was typed, and
+  Claude Code also a suggestion of what to say next, in faint text with its own cursor drawn over
+  the first character. A line that holds nothing else is read as empty: the mark alone, also when
+  such a text goes on to further rows. Text a person typed is not faint. The screens of the real
+  programs (empty at the start, after a turn and after a draft was cleared, and with a draft) are
+  fixtures.
 - **Two writes, checked twice.** The engine checks under the hold of the Core lock that takes the
   input's place in the order of the pane, writes the paste with no Enter, and writes the Enter, in
   the same turn so no other input goes between them, only when under one more hold of the lock:
@@ -367,10 +380,19 @@ input too. A change of `idle` is announced by `pane.view.changed`.
 - **A message left in the input line.** After a paste any byte of which may have reached the
   terminal and whose Enter did not go whole (withheld, no room, a part of the paste, an outcome
   nobody knows), the text may stand in the input line, where another message would be submitted
-  with it. The engine refuses the pane's next message with `input_left` until it has **seen that
-  line empty**: the look of a later message, or the looks after an interrupt. The person sends or
-  clears it in the terminal; the engine never types a key to clear it. The record is in memory,
-  with the rest of what the engine was told.
+  with it. The engine refuses the pane's next message with `input_left` until one of two things:
+  - it has **seen that line empty**: the look of a later message, or the looks after an interrupt;
+  - **a prompt was submitted after a person typed into the pane**, whatever the screen draws: a
+    `pane.input` of any client of theirs, the computer's keyboard or the phone's terminal, after
+    the message was left, and then `pane.view.ask` with `promptSent`, which the hook of the
+    program Soyeht started sends for `UserPromptSubmit` through that process's binding. A key
+    alone forgets nothing (after an arrow or a letter the message still stands there, and the next
+    one would be pasted onto it), and neither does a hook that arrives when nobody typed since.
+
+  So a person who holds only the phone opens the terminal and presses Enter, which sends what is
+  in the line, or erases the line there (`ctrl` then `u`, on either program) and sends from the
+  field again; with a harness that has no such hook only the empty line counts. The engine never
+  types a key to clear it. The record is in memory, with the rest of what the engine was told.
 - **`reportsQuestions`** (of the page): Soyeht started the harness in the pane, so with its hooks,
   and every release of it that the view shows tells its dialog (`renderedDialogHarnesses`,
   section 7). A harness a person started and wired by hand may tell its session and no dialog. It is never true on

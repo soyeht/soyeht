@@ -58,12 +58,14 @@ public enum RenderedInputBlock: Equatable, Sendable {
 /// The message a person sent from a pane's conversation, while it is not in the pane.
 public struct RenderedMessage: Equatable, Sendable {
   public let text: String
-  public let state: RenderedDelivery
+  public internal(set) var state: RenderedDelivery
   /// The `epoch` of the view it was sent against.
   let epoch: String?
   /// False once that view closed, started again or lost the connection while the message was on
   /// its way: it may not wait then.
   var mayWait = true
+  /// The ids of the person's messages that read this text when it was sent: another one is it.
+  var heard: Set<String> = []
 }
 
 public enum RenderedDelivery: Equatable, Sendable {
@@ -81,6 +83,18 @@ public enum RenderedDelivery: Equatable, Sendable {
       self = .refused(.noEnter)
     } else {
       self = .refused(result.acceptedBytes == 0 ? .notTyped : .partial)
+    }
+  }
+
+  /// Whether the text may be with the program although the send did not say so: in its input
+  /// line, where the person can submit it, or already taken.
+  var mayHaveArrived: Bool {
+    switch self {
+    case .sending, .waiting: false
+    case .refused(.noEnter), .refused(.partial), .refused(.inputLeft), .refused(.unknown): true
+    case .refused(.terminalOnly), .refused(.unread), .refused(.stale), .refused(.invalid),
+      .refused(.notTyped), .refused(.givenUp):
+      false
     }
   }
 
@@ -198,9 +212,19 @@ enum RenderedInputPolicy {
 /// The bytes a message is typed as (contract 28, section 5): the engine types them, and the client
 /// counts them.
 enum RenderedInput {
-  /// `nil` for a message of nothing but blanks. The control characters a person cannot see are
-  /// left out, so no text ends the paste early or types a key of its own; line breaks and tabs stay.
+  /// `nil` for a message of nothing but blanks.
   static func message(_ text: String) -> Data? {
+    self.text(text).map {
+      Data(
+        (ClientPolicy.renderedInputPasteStart + $0 + ClientPolicy.renderedInputPasteEnd
+          + ClientPolicy.renderedInputSubmit).utf8)
+    }
+  }
+
+  /// What `text` is typed as between the paste's marks; `nil` for nothing but blanks. The control
+  /// characters a person cannot see are left out, so no text ends the paste early or types a key
+  /// of its own; line breaks and tabs stay.
+  static func text(_ text: String) -> String? {
     let lines = text.replacingOccurrences(of: "\r\n", with: "\n")
       .replacingOccurrences(of: "\r", with: "\n")
     var clean = String.UnicodeScalarView()
@@ -209,10 +233,7 @@ enum RenderedInput {
         $0.properties.generalCategory != .control || $0 == "\n" || $0 == "\t"
       })
     let message = String(clean).trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !message.isEmpty else { return nil }
-    return Data(
-      (ClientPolicy.renderedInputPasteStart + message + ClientPolicy.renderedInputPasteEnd
-        + ClientPolicy.renderedInputSubmit).utf8)
+    return message.isEmpty ? nil : message
   }
 
   static func isTooLong(_ text: String) -> Bool {

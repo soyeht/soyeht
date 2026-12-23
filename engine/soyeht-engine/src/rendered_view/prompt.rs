@@ -155,6 +155,9 @@ pub(crate) fn ask(core: &mut Core, connection: &str, params: &Value) -> Result<V
     match told.event {
         PaneViewAskEvent::Settled => {
             say::settled(core, &terminal, told.turn_ended == Some(true));
+            if told.prompt_sent == Some(true) {
+                say::prompt_sent(core, &terminal);
+            }
             settle_told(core, &pane_id, &told)?;
         }
         // It ends no question: the one held may be of a call before the one that starts.
@@ -318,15 +321,26 @@ pub(crate) fn input_sent(core: &mut Core, pane_id: &str, bytes: &str) {
         }
         errors::log_if_failed("engine.view_prompt_settle_failed", settle(core, pane_id));
     }
-    // A pointer that only moves over the pane, or its wheel, leaves the harness at its prompt.
-    let passive = raw.as_ref().is_ok_and(|raw| {
+    if !passive(&raw) {
+        say::typed(core, pane_id, raw.is_ok_and(|raw| interrupts(&raw)));
+    }
+}
+
+/// `bytes` of `pane.input`, which only a person's client may call, reach the pane: what they type
+/// is noted beside a message left in the input line.
+pub(crate) fn person_typed(core: &mut Core, pane_id: &str, bytes: &str) {
+    if !passive(&STANDARD.decode(bytes)) {
+        say::person_typed(core, pane_id);
+    }
+}
+
+/// A pointer that only moves over the pane, or its wheel, leaves the harness at its prompt.
+fn passive(raw: &std::result::Result<Vec<u8>, base64::DecodeError>) -> bool {
+    raw.as_ref().is_ok_and(|raw| {
         made_of(raw, |rest| {
             report_length(rest).or_else(|| pointer_length(rest))
         })
-    });
-    if !passive {
-        say::typed(core, pane_id, raw.is_ok_and(|raw| interrupts(&raw)));
-    }
+    })
 }
 
 /// Whether `raw` is the harness's interrupt: Esc, as a client or a terminal types it, also in the

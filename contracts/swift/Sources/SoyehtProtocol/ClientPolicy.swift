@@ -109,7 +109,7 @@ public enum ClientPolicy {
     public static let renderedInvalid = "This message cannot be typed from here."
     public static let renderedNotTyped = "Nothing was typed. Send again."
     public static let renderedNoEnter = "Not sent. The text may be in the program's input line: open the terminal to send or clear it."
-    public static let renderedInputLeft = "An earlier message may still be in the program's input line, not sent. Open the terminal to send or clear it."
+    public static let renderedInputLeft = "An earlier message may still be in the input line. Open the terminal and press Enter to send it, or erase it."
     public static let renderedUnknown = "It may not have arrived. Look at the conversation before sending again."
     public static let renderedGivenUp = "Your message was not sent."
     public static let renderedDoNotSend = "Don't send"

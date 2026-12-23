@@ -124,8 +124,9 @@ pub struct ShownPrompt {
     /// The input line is drawn under a rule and over one. A program that draws no rules is known by
     /// what stands under its line instead: its further rows, which are indented, and its footer.
     pub ruled: bool,
-    /// What the row of the input line reads while it holds nothing. A program that shows another
-    /// placeholder there is never taken to be at rest, which only refuses.
+    /// What the row of the input line reads while it holds nothing, with its placeholder. The
+    /// row may also read as the mark alone: the engine takes faint text, a placeholder or a
+    /// suggestion, out of the line before it reads it.
     pub empty: &'static str,
     /// What the footer of a dialog or a menu says, in lower case.
     pub dialog: &'static [&'static str],
@@ -194,7 +195,9 @@ impl ShownPrompt {
     /// Whether the input line holds nothing.
     pub fn bare(&self, rows: &[String]) -> bool {
         self.input(rows).is_some_and(|input| {
-            input[0].trim_end() == self.empty && input[1..].iter().all(|row| row.trim().is_empty())
+            let line = input[0].trim_end();
+            (line == self.empty || line.chars().eq([self.mark]))
+                && input[1..].iter().all(|row| row.trim().is_empty())
         })
     }
 

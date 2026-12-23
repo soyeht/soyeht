@@ -254,7 +254,7 @@ export const clientPolicy = {
     "renderedInvalid": "This message cannot be typed from here.",
     "renderedNotTyped": "Nothing was typed. Send again.",
     "renderedNoEnter": "Not sent. The text may be in the program's input line: open the terminal to send or clear it.",
-    "renderedInputLeft": "An earlier message may still be in the program's input line, not sent. Open the terminal to send or clear it.",
+    "renderedInputLeft": "An earlier message may still be in the input line. Open the terminal and press Enter to send it, or erase it.",
     "renderedUnknown": "It may not have arrived. Look at the conversation before sending again.",
     "renderedGivenUp": "Your message was not sent.",
     "renderedDoNotSend": "Don't send",

@@ -120,7 +120,7 @@ struct Question {
 
 impl Question {
     fn seen(&self) -> Seen {
-        match self.look.rows(self.within) {
+        match self.look.rows(self.within, None) {
             Ok(rows) if self.dialog.shows(&rows, &self.line) => Seen::Shown,
             Ok(_) => Seen::NotShown,
             Err(gave_up) => Seen::GaveUp(gave_up),

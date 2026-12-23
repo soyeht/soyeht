@@ -294,6 +294,46 @@ fn a_message_left_in_the_input_line_is_said_so_until_the_line_is_empty() {
     say(&mut rig, "more", "m-7").unwrap();
 }
 
+#[test]
+fn a_line_that_shows_only_a_suggestion_is_an_empty_line() {
+    let (mut rig, hook, terminal) = left_in_the_line();
+    // The person sent what was left at the computer, and the program suggests what to say next.
+    input(&mut rig, b"\r", "send");
+    turn_ends(&mut rig, &hook);
+    show_screen(
+        &mut rig,
+        include_str!(
+            "../../../../soyeht-transcript/tests/fixtures/claude/prompts/empty-suggestion.ansi"
+        ),
+    );
+    say(&mut rig, "next", "m-2").unwrap();
+    assert_eq!(terminal.typed(), pasted("yes") + "\r" + &entered("next"));
+}
+
+#[test]
+fn a_prompt_the_person_sent_frees_the_line_whatever_the_screen_draws() {
+    let (mut rig, hook, terminal) = left_in_the_line();
+    // The screen keeps showing text in the line. A hook of an older turn that arrives late says
+    // nothing of the line: nobody typed since the message was left.
+    hook_says(&mut rig, &hook, json!({"promptSent": true}));
+    turn_ends(&mut rig, &hook);
+    assert_eq!(kind_of(say(&mut rig, "next", "m-2")), ErrorKind::InputLeft);
+    // A key alone leaves the message there, and so do the other hooks of a turn.
+    input(&mut rig, b"\x1b[D", "left");
+    hook_says(&mut rig, &hook, json!({"tool": "Bash"}));
+    turn_ends(&mut rig, &hook);
+    assert_eq!(kind_of(say(&mut rig, "next", "m-3")), ErrorKind::InputLeft);
+    // The person presses Enter and the program says it took a prompt.
+    input(&mut rig, b"\r", "send");
+    hook_says(&mut rig, &hook, json!({"promptSent": true}));
+    turn_ends(&mut rig, &hook);
+    say(&mut rig, "next", "m-4").unwrap();
+    assert_eq!(
+        terminal.typed(),
+        pasted("yes") + "\u{1b}[D\r" + &entered("next")
+    );
+}
+
 /// A pane whose harness works on a message that was said.
 fn at_work() -> (Rig, String) {
     let (mut rig, hook, _) = started();

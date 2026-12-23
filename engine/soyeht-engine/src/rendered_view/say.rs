@@ -55,6 +55,8 @@ pub(super) struct Screen {
     idle: bool,
     /// A message the engine pasted may still be in the input line, its Enter not written.
     left: bool,
+    /// A person typed into the pane since that message was left there.
+    typed_since_left: bool,
     /// The looks for the empty prompt still to be taken, after an interrupt.
     rest: Option<Rest>,
     /// Counts what was told and typed, so a message half typed knows whether anything was.
@@ -88,6 +90,7 @@ fn change(core: &mut Core, terminal: &TerminalInstance, told: impl FnOnce(&mut S
         started: false,
         idle: false,
         left: false,
+        typed_since_left: false,
         rest: None,
         changes: 0,
     };
@@ -154,6 +157,30 @@ pub(super) fn typed(core: &mut Core, pane_id: &str, interrupt: bool) {
     }
 }
 
+/// A person typed into the pane. A message left in its input line is still there: an arrow or a
+/// letter does not remove it, so nothing is forgotten until the line is known to be empty.
+pub(super) fn person_typed(core: &mut Core, pane_id: &str) {
+    if current(core, pane_id).is_none() {
+        return;
+    }
+    if let Some(screen) = core.rendered_views_mut().screens.get_mut(pane_id) {
+        screen.typed_since_left = screen.left;
+    }
+}
+
+/// The harness's hook says a prompt was submitted. After a person typed, what stood in the input
+/// line went with it or was erased before, so a message left there is there no more.
+pub(super) fn prompt_sent(core: &mut Core, terminal: &TerminalInstance) {
+    let screens = &mut core.rendered_views_mut().screens;
+    if let Some(screen) = screens.get_mut(&terminal.pane_id)
+        && screen.terminal == *terminal
+        && screen.typed_since_left
+    {
+        screen.left = false;
+        screen.typed_since_left = false;
+    }
+}
+
 /// The harness is not at its prompt after all, whatever the hooks said, or is not known to be:
 /// the screen is looked at to say when it is, as after an interrupt.
 fn look_until_at_rest(core: &mut Core, pane_id: &str) {
@@ -172,6 +199,7 @@ fn set_left(core: &mut Core, pane_id: &str, left: bool) {
     }
     if let Some(screen) = core.rendered_views_mut().screens.get_mut(pane_id) {
         screen.left = left;
+        screen.typed_since_left = false;
     }
 }
 
@@ -185,7 +213,7 @@ pub(super) struct Sight {
 impl Sight {
     /// Replays the screen and asks `shows` of its rows. Off the Core lock.
     pub(super) fn read(&self, shows: fn(&ShownPrompt, &[String]) -> bool) -> Seen {
-        match self.look.rows(self.within) {
+        match self.look.rows(self.within, Some(self.prompt.mark)) {
             Ok(rows) if shows(self.prompt, &rows) => Seen::Shown,
             Ok(_) => Seen::NotShown,
             Err(gave_up) => Seen::GaveUp(gave_up),
@@ -213,7 +241,7 @@ struct Prompted {
 impl Sight {
     /// The input prompt the screen shows, `message` being the one to be typed. Off the Core lock.
     fn prompted(&self, message: &str) -> Looked {
-        let rows = match self.look.rows(self.within) {
+        let rows = match self.look.rows(self.within, Some(self.prompt.mark)) {
             Ok(rows) => rows,
             Err(gave_up) => return Looked::GaveUp(gave_up),
         };

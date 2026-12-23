@@ -111,6 +111,15 @@ extension EngineClient {
     if left != .waiting || changedUnderWay { readRenderedView(paneId) }
   }
 
+  /// A message the person submitted after all, in the terminal for one, does not stay in the
+  /// field, where a tap would type it a second time.
+  private func emptyArrivedMessage(_ paneId: String) {
+    guard let text = renderedViews.takeArrivedMessage(paneId),
+      AgentPromptDrafts.shared.text(for: paneId) == text
+    else { return }
+    AgentPromptDrafts.shared.set("", for: paneId)
+  }
+
   /// Sends the message that waited, now that the view just read says the harness takes it.
   private func sendWaitingMessage(_ paneId: String) {
     guard let text = renderedViews.takeWaitingMessage(paneId) else { return }
@@ -220,6 +229,7 @@ extension EngineClient {
         restarts += 1
         if restarts > Self.renderedViewRestarts { return }
       case .done:
+        emptyArrivedMessage(paneId)
         sendWaitingMessage(paneId)
         return
       case .dropped: return

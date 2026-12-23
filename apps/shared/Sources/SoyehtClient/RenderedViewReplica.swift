@@ -57,6 +57,15 @@ public struct RenderedView: Sendable {
   public internal(set) var started = false
   public internal(set) var idle = false
 
+  /// The ids of the person's messages that read what `text` is typed as.
+  func said(_ text: String) -> Set<String> {
+    guard let typed = RenderedInput.text(text) else { return [] }
+    let said = items.filter {
+      $0.kind == .user_message && $0.text.flatMap(RenderedInput.text) == typed
+    }
+    return Set(said.map(\.localId))
+  }
+
   /// Whether a message that waited for the harness may go now.
   var takesMessage: Bool {
     status == .live && !readFailed && reportsQuestions && started && idle && waitingQuestion == nil
@@ -193,8 +202,9 @@ public final class RenderedViewReplica: ClientReplica {
   /// Takes `text` as the message on its way from this device: false while another is.
   func beginMessage(_ paneId: String, text: String) -> Bool {
     guard isShown(paneId), messages[paneId]?.state != .sending else { return false }
+    let view = view(of: paneId)
     messages[paneId] = RenderedMessage(
-      text: text, state: .sending, epoch: view(of: paneId).cursor?.epoch)
+      text: text, state: .sending, epoch: view.cursor?.epoch, heard: view.said(text))
     changedUnderWay.remove(paneId)
     return true
   }
@@ -212,8 +222,10 @@ public final class RenderedViewReplica: ClientReplica {
     {
       left = .refused(.givenUp)
     }
-    messages[paneId] = left.map {
-      RenderedMessage(text: message.text, state: $0, epoch: message.epoch)
+    if let left {
+      messages[paneId]?.state = left
+    } else {
+      messages.removeValue(forKey: paneId)
     }
     return left == .waiting && changedUnderWay.contains(paneId)
   }
@@ -223,8 +235,18 @@ public final class RenderedViewReplica: ClientReplica {
     guard let message = messages[paneId], message.state == .waiting, isCurrent(paneId),
       view(of: paneId).takesMessage
     else { return nil }
-    messages[paneId] = RenderedMessage(text: message.text, state: .sending, epoch: message.epoch)
+    messages[paneId]?.state = .sending
     changedUnderWay.remove(paneId)
+    return message.text
+  }
+
+  /// The text of a message that was not said to have arrived and that the view shows the person
+  /// said since: it was submitted, at the computer for one. What was said of it goes with it.
+  func takeArrivedMessage(_ paneId: String) -> String? {
+    guard let message = messages[paneId], message.state.mayHaveArrived,
+      !view(of: paneId).said(message.text).isSubset(of: message.heard)
+    else { return nil }
+    messages.removeValue(forKey: paneId)
     return message.text
   }
 
@@ -239,9 +261,7 @@ public final class RenderedViewReplica: ClientReplica {
   func stopWaiting(_ paneId: String) {
     guard let message = messages[paneId] else { return }
     switch message.state {
-    case .waiting:
-      messages[paneId] = RenderedMessage(
-        text: message.text, state: .refused(.givenUp), epoch: message.epoch)
+    case .waiting: messages[paneId]?.state = .refused(.givenUp)
     case .sending: messages[paneId]?.mayWait = false
     case .refused: break
     }

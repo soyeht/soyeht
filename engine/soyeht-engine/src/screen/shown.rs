@@ -101,7 +101,10 @@ impl Look {
     /// The rows the terminal shows. What is older than the output held is left blank, never
     /// guessed, and part of an output is another screen: there are none unless all of it was
     /// replayed `within` the time. Call it off the Core lock.
-    pub fn rows(&self, within: Duration) -> Result<Vec<String>, GaveUp> {
+    ///
+    /// With the `mark` a program's input line starts with, a line that holds only what the program
+    /// writes where nothing was typed (a placeholder, a suggestion: faint text) reads as the mark.
+    pub fn rows(&self, within: Duration, mark: Option<char>) -> Result<Vec<String>, GaveUp> {
         if u32::from(self.rows) * u32::from(self.cols) > SHOWN_CELLS {
             return Err(GaveUp::TooLarge);
         }
@@ -119,8 +122,44 @@ impl Look {
                 return Err(GaveUp::TooSlow);
             }
         }
-        Ok(terminal.screen().rows(0, self.cols).collect())
+        let screen = terminal.screen();
+        let mut rows: Vec<String> = screen.rows(0, self.cols).collect();
+        if let Some(mark) = mark {
+            without_ghost(screen, mark, &mut rows);
+        }
+        Ok(rows)
     }
+}
+
+/// Takes the faint text out of every row that starts with `mark` and holds nothing else, and out
+/// of the indented rows such a text goes on to.
+fn without_ghost(screen: &vt100::Screen, mark: char, rows: &mut [String]) {
+    let mut at = 0;
+    while at < rows.len() {
+        if !rows[at].starts_with(mark) || !faint(screen, at, 1) {
+            at += 1;
+            continue;
+        }
+        rows[at] = mark.to_string();
+        at += 1;
+        while at < rows.len() && rows[at].starts_with("  ") && faint(screen, at, 0) {
+            rows[at].clear();
+            at += 1;
+        }
+    }
+}
+
+/// Whether the row holds text from the column `from` on, all of it faint: the one other cell may
+/// be the first, drawn in reverse, which is how a program that hides the terminal's cursor draws
+/// its own over a placeholder.
+fn faint(screen: &vt100::Screen, row: usize, from: u16) -> bool {
+    let row = u16::try_from(row).unwrap_or(u16::MAX);
+    let mut text = (from..screen.size().1)
+        .filter_map(|col| screen.cell(row, col))
+        .filter(|cell| !cell.contents().trim().is_empty())
+        .peekable();
+    text.next_if(|cell| cell.inverse() && !cell.dim());
+    text.peek().is_some() && text.all(|cell| cell.dim())
 }
 
 #[cfg(test)]
@@ -136,7 +175,7 @@ mod tests {
         let directory = std::env::temp_dir().join(Uuid::new_v4().to_string());
         let mut screen = Screen::open(&directory, false).unwrap();
         screen.append_data(0, output.to_vec()).unwrap();
-        let rows = screen.look(rows, cols).rows(within);
+        let rows = screen.look(rows, cols).rows(within, None);
         std::fs::remove_dir_all(directory).unwrap();
         rows
     }
@@ -154,5 +193,82 @@ mod tests {
         long.extend_from_slice(drawn);
         assert_eq!(shown(&long, (3, 10), Duration::ZERO), Err(GaveUp::TooSlow));
         assert_eq!(shown(drawn, (400, 300), second), Err(GaveUp::TooLarge));
+    }
+
+    /// What a harness draws in its empty input line, replayed from the screens of the real
+    /// programs, and what a person types there.
+    #[test]
+    fn a_placeholder_or_a_suggestion_leaves_the_input_line_empty() {
+        macro_rules! recorded {
+            ($slug:literal, $name:literal) => {
+                (
+                    $slug,
+                    $name,
+                    include_bytes!(concat!(
+                        "../../../soyeht-transcript/tests/fixtures/",
+                        $slug,
+                        "/prompts/",
+                        $name,
+                        ".ansi"
+                    ))
+                    .as_slice(),
+                )
+            };
+        }
+        let recorded = [
+            recorded!("claude", "empty-placeholder"),
+            recorded!("claude", "empty-suggestion"),
+            recorded!("claude", "empty-cleared"),
+            recorded!("claude", "typed"),
+            recorded!("codex", "empty-placeholder"),
+            recorded!("codex", "empty-after-turn"),
+            recorded!("codex", "empty-cleared"),
+            recorded!("codex", "typed"),
+        ];
+        let second = Duration::from_secs(1);
+        for (slug, name, output) in recorded {
+            let harness = soyeht_transcript::HARNESSES
+                .iter()
+                .find(|harness| harness.slug == slug)
+                .unwrap();
+            let prompt = harness.prompt.shown.unwrap();
+            let directory = std::env::temp_dir().join(Uuid::new_v4().to_string());
+            let mut screen = Screen::open(&directory, false).unwrap();
+            screen.append_data(0, output.to_vec()).unwrap();
+            let rows = screen
+                .look(40, 120)
+                .rows(second, Some(prompt.mark))
+                .unwrap();
+            std::fs::remove_dir_all(directory).unwrap();
+            assert!(prompt.takes(&rows), "{slug} {name}");
+            assert_eq!(prompt.bare(&rows), name != "typed", "{slug} {name}");
+        }
+        // Text a person typed stays, also with the cursor drawn on its first character, and a
+        // lone character under the cursor is a draft. A wrapped suggestion is not.
+        let claude = soyeht_transcript::HARNESSES
+            .iter()
+            .find(|harness| harness.slug == "claude")
+            .unwrap();
+        let prompt = claude.prompt.shown.unwrap();
+        let line = |drawn: &str| {
+            let rule = "─".repeat(20);
+            let output = format!("{rule}\r\n{drawn}\r\n{rule}");
+            let rows = shown_without_ghost(output.as_bytes(), prompt.mark);
+            prompt.bare(&rows)
+        };
+        assert!(!line("❯ \u{1b}[7ma\u{1b}[0m draft"));
+        assert!(!line("❯ \u{1b}[7ma\u{1b}[0m"));
+        assert!(!line("❯ typed \u{1b}[2mthen faint\u{1b}[0m"));
+        assert!(line("❯ \u{1b}[2ma suggestion that\r\n  goes on\u{1b}[0m"));
+        assert!(!line("❯ \u{1b}[2mfaint\u{1b}[0m\r\n  typed"));
+    }
+
+    fn shown_without_ghost(output: &[u8], mark: char) -> Vec<String> {
+        let directory = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let mut screen = Screen::open(&directory, false).unwrap();
+        screen.append_data(0, output.to_vec()).unwrap();
+        let rows = screen.look(6, 40).rows(Duration::from_secs(1), Some(mark));
+        std::fs::remove_dir_all(directory).unwrap();
+        rows.unwrap()
     }
 }
