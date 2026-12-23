@@ -63,13 +63,16 @@
       let container = try #require(textView.textContainer)
       layout.ensureLayout(for: container)
       let offset = offset ?? textView.selectedRange().location
-      // A caret stands after the character before it, or before the first one.
+      // A caret stands after the character before it, or at the start of its line: a newline's
+      // own rectangle runs to the container's edge.
+      let text = textView.string as NSString
+      let startsLine = offset < text.length && (offset == 0 || text.character(at: offset - 1) == 10)
       let beside = layout.glyphRange(
-        forCharacterRange: NSRange(location: max(0, offset - 1), length: 1),
+        forCharacterRange: NSRange(location: startsLine ? offset : offset - 1, length: 1),
         actualCharacterRange: nil)
       let glyph = layout.boundingRect(forGlyphRange: beside, in: container)
       let caret = NSPoint(
-        x: (offset == 0 ? glyph.minX : glyph.maxX) + textView.textContainerOrigin.x,
+        x: (startsLine ? glyph.minX : glyph.maxX) + textView.textContainerOrigin.x,
         y: glyph.midY + textView.textContainerOrigin.y)
       return scroll.contentView.bounds.insetBy(dx: -1, dy: 0).contains(caret)
     }
