@@ -21,6 +21,7 @@ pub(super) fn pane_move(row: &MoveRow) -> PaneMove {
         state: row.state.clone(),
         peer: row.peer.clone(),
         at: row.committed_unix.and_then(rfc3339),
+        warnings: None,
     }
 }
 

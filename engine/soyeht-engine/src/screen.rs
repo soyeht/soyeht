@@ -3,6 +3,9 @@ use soyeht_protocol::limits;
 use soyeht_store::segments::{Log, Reader, Record, Unsynced};
 use std::{collections::VecDeque, path::Path, sync::Arc};
 
+mod shown;
+pub use shown::{GaveUp, Look};
+
 /// A record kept in memory: the output bytes are shared with the supervisor, so a clone is cheap.
 type LiveRecord = Record<Arc<Vec<u8>>>;
 

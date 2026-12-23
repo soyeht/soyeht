@@ -73,6 +73,9 @@ mod move_clone;
 // Its `ssh` is a `#!/bin/sh` script, which Windows does not run.
 #[cfg(unix)]
 mod move_clone_crash;
+// Its filters are shell scripts, and it reads which git started one from `ps`.
+#[cfg(unix)]
+mod move_lfs;
 mod move_native;
 mod move_push;
 mod move_source;
@@ -89,9 +92,13 @@ mod rendered_view_questions;
 // Its stand-in harness is a `#!/bin/sh` script, which Windows does not run.
 #[cfg(unix)]
 mod rendered_view_say;
+// Its stand-in for the harness is a `#!/bin/sh` script, which Windows does not run.
+#[cfg(unix)]
+mod rendered_view_served;
 mod report_problem;
 mod task_attempts;
 mod task_dispatch;
+mod task_dispatch_away;
 mod terminal_hooks_and_phone;
 mod terminal_launch;
 mod terminal_replay_and_capture;

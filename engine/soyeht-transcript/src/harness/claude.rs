@@ -23,15 +23,15 @@ pub(super) const HARNESS: Harness = Harness {
     locate: find,
     decoder: || Box::new(Claude),
     dialog: Dialog {
+        told_by_every_release: true,
         // Seen in the program's own dialog (ADR 0194): `1` is "Yes" and Esc declines, in the
         // dialog of a command. The dialog of a file written has the same keys, but its hook says
         // only the path and never what is written, so the phone could not show what it allows:
         // that question is shown with no answers. The others (an edit, a fetch, a tool of a
         // server, a plan, a question put to the person) list other options.
-        // No tool is listed: the requests of two subagents are told together while the first
-        // one's dialog is on the screen, so the question held can be another's. Answers return
-        // when the dialog is bound to the screen.
-        tools: &[],
+        // The requests of two subagents are told together while the first one's dialog is on
+        // the screen, so the dialog is told from the screen.
+        tools: &["Bash"],
         answers: &[
             Answer {
                 keys: "1",
@@ -44,6 +44,13 @@ pub(super) const HARNESS: Harness = Harness {
                 kind: PermissionOptionKind::RejectOnce,
             },
         ],
+        shown: Some(&crate::shown::ShownDialog::Ruled {
+            title: "Bash command",
+            question: "Do you want to proceed?",
+            allow: "1. Yes",
+            footer: ("tab to amend", "esc to cancel"),
+        }),
+        at_once: false,
     },
     // Seen in 2.1.354: the start hook ran once the prompt was up, after the trust, key, project
     // server and permission-mode screens. `resume` and `compact` were not seen.

@@ -10,7 +10,7 @@ pub mod pipe_guard;
 mod process;
 #[cfg(windows)]
 pub use process::SYSTEM_ENVIRONMENT;
-pub use process::{CLAUDE_CODE_EXECUTABLE, CODEX_PROMPT_SUGGESTIONS_OFF};
+pub use process::{CLAUDE_CODE_EXECUTABLE, CODEX_PROMPT_SUGGESTIONS_OFF, inherited_environment};
 pub mod pty;
 mod registry;
 pub mod retention;

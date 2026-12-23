@@ -2,7 +2,7 @@
 //!
 //! The phone shows a terminal pane as a conversation, and the Enter of a message typed while the
 //! harness shows a dialog would choose the option highlighted in it: trust a folder, allow a tool.
-//! The engine does not see the screen, so it types only when what it was told says the harness
+//! It does not look at the screen, so it types only when what it was told says the harness
 //! waits at its input prompt, and it checks that twice under the Core lock: before the message is
 //! pasted, and again before its Enter.
 //!
@@ -116,8 +116,9 @@ pub(super) fn forget_stale(core: &mut Core) {
 }
 
 /// Whether the engine is told of the dialogs of the harness `pane_id` runs: Soyeht started it in
-/// the pane, so with its hooks, and the engine knows its dialog. A harness a person started and
-/// wired by hand may tell its session and no dialog.
+/// the pane, so with its hooks, and every release of it that the view shows tells its dialog
+/// (the clients' `renderedDialogHarnesses`). A harness a person started and wired by hand may tell
+/// its session and no dialog.
 fn reports_questions(core: &Core, pane_id: &str) -> bool {
     let Some(session) = core.terminal_harnesses.get(pane_id) else {
         return false;
@@ -132,7 +133,9 @@ fn reports_questions(core: &Core, pane_id: &str) -> bool {
         && id == session.harness.id()
         && id
             .and_then(soyeht_transcript::harness)
-            .is_some_and(|harness| !harness.dialog.answers.is_empty())
+            .is_some_and(|harness| {
+                harness.dialog.told_by_every_release && !harness.dialog.answers.is_empty()
+            })
 }
 
 /// What a page says a client may send through `pane.view.say`: whether the dialogs are reported,

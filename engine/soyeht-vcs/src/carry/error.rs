@@ -76,6 +76,17 @@ impl From<std::io::Error> for Error {
 
 impl std::error::Error for Error {}
 
+/// The kind of a failure and never what it carries: an unsafe path names a file.
+impl soyeht_platform::log::Failure for Error {
+    fn failure_kind(&self) -> String {
+        match self {
+            Self::Command(error) => format!("{error:?}"),
+            Self::Io(kind) => format!("{kind:?}"),
+            _ => "Refused".to_owned(),
+        }
+    }
+}
+
 impl Error {
     fn message(&self) -> &'static str {
         match self {

@@ -1,0 +1,10 @@
+{
+  "program": "Codex",
+  "system": "Linux x86_64",
+  "captures": [
+    {"release": "0.169.0", "size": "120x40", "screens": ["blank-lines", "blanks", "carriage-return", "chain", "command", "command-in-the-reason", "cut-by-the-program", "escapes", "file-write", "first-of-two", "leading-blank-line", "long", "mimic", "near-the-width", "no-break-space", "tab", "two-lines", "wide-characters"]},
+    {"release": "0.169.0", "size": "120x12", "screens": ["ten-lines-12-rows"]},
+    {"release": "0.169.0", "size": "60x40", "screens": ["command-60-columns", "wrapped-60-columns"]},
+    {"release": "0.169.0", "size": "36x30", "screens": ["command-36-columns"]}
+  ]
+}

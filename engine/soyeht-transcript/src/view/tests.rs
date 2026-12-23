@@ -159,6 +159,9 @@ fn a_question_whose_line_was_cut_has_no_answers_and_says_so() {
         "a\u{200b}b",
         "a\u{2028}b",
         "a\u{a0}b",
+        "a\u{600}b",
+        "a\u{1d173}b",
+        "a\u{fe0f}b",
     ] {
         assert!(summary_cut(hidden), "{hidden:?}");
     }
