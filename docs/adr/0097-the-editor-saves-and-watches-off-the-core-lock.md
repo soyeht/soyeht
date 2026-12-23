@@ -72,9 +72,10 @@ own (`run_alone`) and waits for it off the lock.
 - *Nobody else changes the path meanwhile.* A create, a rename (from or to) or another delete of
   the entry, of something in it or of a folder above it is refused at once as `stale_version`.
   The path is compared by the workspace's folder, so a second workspace on the same folder is
-  refused too, and without letter case, because on many disks `Big` and `big` are one folder. Until
-  the delete has started, which is while it waits for a save, the requests behind it on the
-  connection wait with it; after that they go on.
+  refused too, and without letter case, because on many disks `Big` and `big` are one folder. On a
+  disk that does tell them apart, a request under `Big` is refused too while `big` is being deleted,
+  and the client asks again when the delete has ended. Until the delete has started, which is while
+  it waits for a save, the requests behind it on the connection wait with it; after that they go on.
 - *Everything else finds what it finds when another program deletes the folder.* A file opened
   meanwhile has its tab closed at the end. A tab with text typed (or written by an agent) since the
   delete began stays open with its text, says that the file is gone, and saving it creates the file

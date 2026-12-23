@@ -300,6 +300,36 @@ fn moving_to_the_trash_holds_back_nobody_else() {
     assert!(project.join("big/inside.txt").exists());
 }
 
+/// A delete that waited for a save lets the requests behind it on the connection go once it runs.
+/// Held behind it, they would wait until it gives up waiting and says that the delete goes on.
+#[test]
+fn a_delete_that_waited_for_a_save_lets_the_requests_behind_it_go() {
+    let rig = Rig::with_environment(&[("SOYEHT_TEST_SLOW_DISK_MS", "300")]);
+    let mut asker = rig.client();
+    let (_, workspace) = project_with_a_folder(&rig, &mut asker);
+    let opened = asker.open_file(&workspace, "big/inside.txt");
+    let start = json!({"line":0,"column":0});
+    asker.call(
+        "file.write",
+        json!({"fileId":opened["file"]["fileId"],"baseRevision":opened["file"]["revision"],
+            "author":{"actor":{"role":"human_local","client":"runtime-test"},"name":"you"},
+            "edits":[{"range":{"start":start,"end":start},"text":"zero "}],
+            "idempotencyKey":"typed"}),
+    );
+
+    let gate = Gate::close(&rig, "project.entry.delete");
+    let delete = asker.send(
+        "project.entry.delete",
+        deletion(&workspace, "big", "delete"),
+    );
+    asker.call("engine.status", json!({}));
+    gate.wait_for(1);
+    drop(gate);
+
+    let reply = asker.wait(delete);
+    assert_eq!(reply["result"]["outcome"], "deleted", "{reply}");
+}
+
 /// While a folder is being deleted, the connection that asked goes on, the same request sent again
 /// gets the same answer, and every other change of that path is refused at once and does nothing.
 #[test]
