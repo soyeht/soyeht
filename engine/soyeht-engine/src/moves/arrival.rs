@@ -25,7 +25,7 @@ use soyeht_protocol::{
     ProjectTrustChangedDraft, PromptItem, TranscriptKind, TranscriptMessage, TranscriptRole,
 };
 use soyeht_store::moves::{self, MoveRow};
-use soyeht_vcs::carry::{BranchKind, BranchPlan};
+use soyeht_vcs::carry::{BranchKind, BranchPlan, LfsLeft};
 use uuid::Uuid;
 
 /// The transcript artifact, as the source wrote it.
@@ -58,6 +58,8 @@ pub(super) struct Landing {
     pub(super) cwd: String,
     pub(super) plan: BranchPlan,
     pub(super) document: Document,
+    /// The large files the worktree holds as pointers, when it does.
+    pub(super) lfs: Option<LfsLeft>,
 }
 
 /// The messages the arrival opens with: the source's, in the order of this pane's own sequence
@@ -123,7 +125,8 @@ fn create_params(row: &MoveRow, manifest: &MoveManifest, cwd: &str) -> Result<Pa
 }
 
 /// The warnings the arrival ends with that the engine knows when it makes it.
-fn warnings(plan: &BranchPlan, trust_kept: bool) -> Vec<MoveWarning> {
+fn warnings(landing: &Landing, trust_kept: bool) -> Vec<MoveWarning> {
+    let plan = &landing.plan;
     let mut found = Vec::new();
     if plan.kind == BranchKind::MoveBranch {
         found.push(MoveWarning {
@@ -136,6 +139,13 @@ fn warnings(plan: &BranchPlan, trust_kept: bool) -> Vec<MoveWarning> {
         found.push(MoveWarning {
             kind: MoveWarningKind::WorktreeUntrusted,
             subject: None,
+            original: None,
+        });
+    }
+    if let Some(left) = &landing.lfs {
+        found.push(MoveWarning {
+            kind: MoveWarningKind::LfsPointers,
+            subject: left.server.clone(),
             original: None,
         });
     }
@@ -200,7 +210,7 @@ fn arrive(
     row.pane_id = Some(pane_id.clone());
     row.branch = Some(landing.plan.name.clone());
     row.updated_unix = core.now_unix();
-    let warned = warnings(&landing.plan, trust);
+    let warned = warnings(&landing, trust);
     saved.pane.r#move = Some(soyeht_protocol::PaneMove {
         at: status::rfc3339(row.updated_unix),
         // The agent has not started: the pane keeps what the target warned of until it does, and
