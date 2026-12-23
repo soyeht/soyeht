@@ -125,33 +125,31 @@ fn the_chip_says_the_engines_phase_and_else_the_panes_phrase() {
     assert_eq!(state.move_chip("p").as_deref(), Some("Sending 12 of 40 MB"));
 }
 
+/// A state whose pane `p` started an arrival: the engine cleared `Pane.move` and wrote
+/// `Pane.arrival`.
+fn started_arrival(arrival: Value) -> State {
+    let mut state = state_with(json!(null), json!([]));
+    let mut pane = pane_json("p", "w", "agent");
+    pane["arrival"] = arrival;
+    state.apply(Event::Connected(crate::Snapshot {
+        workspaces: vec![serde_json::from_value(workspace_json("w")).unwrap()],
+        panes: vec![serde_json::from_value(pane).unwrap()],
+        cursor: 2,
+        ..crate::Snapshot::default()
+    }));
+    state
+}
+
 #[test]
 fn an_arrival_says_where_from_how_it_continued_and_what_the_target_warned_of() {
-    // The engine clears `Pane.move` when the agent starts: the pane carries no move, and the
-    // events the window saw are what the arrival is made of.
-    let mut state = state_with(json!(null), json!([]));
-    let arrived = json!({
-        "moveId": "m4", "side": "target", "state": "arrived", "paneId": "p", "peer": peer(),
+    // The engine keeps the arrival on the pane, so a window that never saw the move draws it.
+    let at = crate::timestamp::format(crate::timestamp::now() as i64 - 300);
+    let state = started_arrival(json!({
+        "moveId": "m4", "peer": peer(), "at": at, "continuation": "package",
         "warnings": [{"kind": "model_not_offered"}],
-    });
-    updated(&mut state, arrived);
-    assert!(
-        state.move_arrival("p", "Mac Studio").is_none(),
-        "an arrival that has not started is not one yet"
-    );
-    updated(
-        &mut state,
-        json!({
-            "moveId": "m4", "side": "target", "state": "started", "paneId": "p", "peer": peer(),
-            "continuation": "package",
-        }),
-    );
+    }));
     let arrival = state.move_arrival("p", "Mac Studio").unwrap();
-    assert!(
-        arrival.marker.starts_with("Moved here from Linux box, "),
-        "{}",
-        arrival.marker
-    );
+    assert_eq!(arrival.marker, "Moved here from Linux box, 5m ago");
     assert_eq!(
         arrival.lines,
         [
@@ -159,11 +157,39 @@ fn an_arrival_says_where_from_how_it_continued_and_what_the_target_warned_of() {
             "Mac Studio doesn't offer the model this session used, so the agent uses its own default.",
         ]
     );
-    assert!(
-        state.unfinished_moves(&[]).is_empty(),
-        "a started arrival is final"
+    assert_eq!(arrival.peer.name, "Linux box");
+}
+
+#[test]
+fn an_arrival_that_kept_its_own_session_says_so_and_has_no_warning_to_add() {
+    let state = started_arrival(json!({"moveId": "m4", "peer": peer(), "continuation": "native"}));
+    let arrival = state.move_arrival("p", "Here").unwrap();
+    assert_eq!(arrival.marker, "Moved here from Linux box");
+    assert_eq!(
+        arrival.lines,
+        ["The conversation continues with its own memory"]
     );
-    assert!(state.move_arrival("other", "Mac Studio").is_none());
+}
+
+#[test]
+fn an_arrival_that_has_not_started_is_not_drawn_and_the_events_do_not_make_one() {
+    let mut state = state_with(
+        json!({"moveId": "m4", "state": "arrived", "peer": peer()}),
+        json!([{"moveId": "m4", "side": "target", "state": "arrived", "paneId": "p", "peer": peer()}]),
+    );
+    assert!(state.move_arrival("p", "Here").is_none());
+    updated(
+        &mut state,
+        json!({
+            "moveId": "m4", "side": "target", "state": "started", "paneId": "p", "peer": peer(),
+            "continuation": "native",
+        }),
+    );
+    assert!(
+        state.move_arrival("p", "Here").is_none(),
+        "the pane says it, not the event"
+    );
+    assert!(state.unfinished_moves(&[]).is_empty());
 }
 
 #[test]
@@ -175,34 +201,21 @@ fn a_pane_that_is_in_no_move_has_nothing_to_say() {
 }
 
 #[test]
-fn the_notes_of_the_newest_moves_are_kept_and_the_oldest_is_let_go_of() {
-    let mut state = state_with(json!(null), json!([]));
-    let started = |id: &str, pane: &str| {
-        json!({
-            "moveId": id, "side": "target", "state": "started", "paneId": pane,
-            "peer": peer(), "continuation": "native",
-        })
-    };
-    updated(&mut state, started("first", "p-first"));
-    for number in 0..HELD_NOTES {
-        updated(
-            &mut state,
-            started(&format!("m{number}"), &format!("p{number}")),
-        );
+fn the_times_of_the_newest_moves_are_kept_and_the_oldest_is_let_go_of() {
+    let mut state = committed_source();
+    let now = crate::timestamp::format(crate::timestamp::now() as i64 - 300);
+    let committed = |id: &str| json!({"moveId": id, "state": "committed", "paneId": "p", "peer": peer(), "at": now});
+    updated(&mut state, committed("m1"));
+    assert_eq!(
+        state.move_record("p").unwrap().text,
+        "Moved to Linux box, 5m ago"
+    );
+    for number in 0..CAPS_HELD_MOVE_NOTES {
+        updated(&mut state, committed(&format!("other{number}")));
     }
-    assert!(
-        state.move_arrival("p-first", "Here").is_none(),
-        "past {HELD_NOTES} moves the oldest note is gone"
+    assert_eq!(
+        state.move_record("p").unwrap().text,
+        "Moved to Linux box.",
+        "past {CAPS_HELD_MOVE_NOTES} moves the oldest time is gone"
     );
-    assert!(state.move_arrival("p0", "Here").is_some());
-    assert!(
-        state
-            .move_arrival(&format!("p{}", HELD_NOTES - 1), "Here")
-            .is_some()
-    );
-    // A move that changes again is the newest, and keeps what it said before.
-    updated(&mut state, started("m0", "p0"));
-    updated(&mut state, started("extra", "p-extra"));
-    assert!(state.move_arrival("p0", "Here").is_some());
-    assert!(state.move_arrival("p1", "Here").is_none());
 }

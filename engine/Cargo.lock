@@ -1764,6 +1764,7 @@ dependencies = [
  "serde",
  "serde_json",
  "soyeht-platform",
+ "soyeht-process",
  "soyeht-protocol",
  "uuid",
  "windows-sys 0.61.2",
