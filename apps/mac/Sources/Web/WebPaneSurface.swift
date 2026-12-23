@@ -53,7 +53,7 @@ struct WebPaneSurface: View {
           attach: attachSelection)
       }
       .overlay(alignment: .topTrailing) {
-        WebControlBadge(
+        WebControlBadgeView(
           session: session, view: client.webPanes[pane.paneId], url: pane.url)
       }
       WebStatusBar(
@@ -114,7 +114,7 @@ struct WebPaneSurface: View {
   }
 }
 
-private struct WebControlBadge: View {
+private struct WebControlBadgeView: View {
   let session: MacWebSession
   let view: WebPaneView?
   let url: String?
