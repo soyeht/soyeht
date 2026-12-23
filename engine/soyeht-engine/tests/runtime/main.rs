@@ -73,6 +73,9 @@ mod move_clone;
 // Its `ssh` is a `#!/bin/sh` script, which Windows does not run.
 #[cfg(unix)]
 mod move_clone_crash;
+// Its filters are shell scripts, and it reads which git started one from `ps`.
+#[cfg(unix)]
+mod move_lfs;
 mod move_native;
 mod move_push;
 mod move_source;

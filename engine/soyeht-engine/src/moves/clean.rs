@@ -227,7 +227,8 @@ mod tests {
     /// What a worktree program was asked, and what it answers to a lookup.
     #[derive(Default)]
     struct Calls {
-        prepared: usize,
+        /// The methods that make a worktree, in the order they were asked.
+        made: Vec<&'static str>,
         cleaned: Vec<PathBuf>,
     }
 
@@ -237,13 +238,23 @@ mod tests {
         calls: Arc<Mutex<Calls>>,
     }
 
-    impl WorktreePort for Port {
-        fn prepare(&mut self, _: &Path, branch: &str) -> Result<PreparedWorktree> {
-            self.calls.lock().unwrap().prepared += 1;
-            Ok(PreparedWorktree {
+    impl Port {
+        fn make(&self, method: &'static str, branch: &str) -> PreparedWorktree {
+            self.calls.lock().unwrap().made.push(method);
+            PreparedWorktree {
                 path: "/made".into(),
                 branch: branch.into(),
-            })
+            }
+        }
+    }
+
+    impl WorktreePort for Port {
+        fn prepare(&mut self, _: &Path, branch: &str) -> Result<PreparedWorktree> {
+            Ok(self.make("prepare", branch))
+        }
+
+        fn prepare_received(&mut self, _: &Path, branch: &str) -> Result<PreparedWorktree> {
+            Ok(self.make("prepare_received", branch))
         }
 
         fn locate(&mut self, _: &Path, _: &str) -> Result<Option<PathBuf>> {
@@ -298,7 +309,7 @@ mod tests {
             assert!(done(result).cleaned);
             let calls = calls.lock().unwrap();
             assert_eq!(calls.cleaned, std::slice::from_ref(&one));
-            assert_eq!(calls.prepared, 0);
+            assert!(calls.made.is_empty());
         }
     }
 
@@ -308,7 +319,7 @@ mod tests {
         assert!(!kept(&Ok(Removal::Done(done(result)))));
         let calls = calls.lock().unwrap();
         assert!(calls.cleaned.is_empty());
-        assert_eq!(calls.prepared, 0);
+        assert!(calls.made.is_empty());
     }
 
     #[test]
@@ -318,7 +329,20 @@ mod tests {
         assert!(!kept(&result));
         let calls = calls.lock().unwrap();
         assert!(calls.cleaned.is_empty());
-        assert_eq!(calls.prepared, 0);
+        assert!(calls.made.is_empty());
+    }
+
+    /// The commits of an arrival are another machine's: its worktree is asked for by the method
+    /// that runs no filter, never by the one for the person's own branch.
+    #[test]
+    fn the_worktree_of_an_arrival_is_asked_for_as_received_work() {
+        let calls: Arc<Mutex<Calls>> = Arc::default();
+        let port: SharedPort<dyn WorktreePort> = SharedPort::new(Box::new(Port {
+            found: None,
+            calls: Arc::clone(&calls),
+        }));
+        super::super::materialize::checkout(&port, Path::new("/repo"), "move/one").unwrap();
+        assert_eq!(calls.lock().unwrap().made, ["prepare_received"]);
     }
 
     #[test]
