@@ -321,6 +321,7 @@ step always both growth-gate:unit uv run python -m unittest discover -s scripts 
 step gate_scripts both gate-list:unit uv run python -m unittest discover -s scripts -p 'test_gate_list.py'
 step gate_scripts both gate-workflows:unit uv run python -m unittest discover -s scripts -p 'test_gate_workflows.py'
 step always both gate-plan:unit uv run python -m unittest discover -s scripts -p 'test_gate_plan.py'
+step always both gate-plan-macos:unit uv run python -m unittest discover -s scripts -p 'test_gate_plan_macos.py'
 # Reads the sources of every client for the shared vector files, so any change can break it.
 step always both gate-vectors:unit uv run python -m unittest discover -s scripts -p 'test_gate_vectors.py'
 step gate_scripts both hosted-gate:unit uv run python -m unittest discover -s scripts -p 'test_hosted_gate.py'

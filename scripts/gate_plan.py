@@ -127,7 +127,7 @@ CROSS_READS = (
 # Engine code that differs on macOS, so that Linux alone cannot vouch for a change of it: the hosted check
 # lints and tests the engine on its Mac too then (`hosted_gate.py`). The crates of the operating-system
 # seams, what every crate is built with, and each place that names a system or processor in a `cfg`, asks
-# for it at run time (`env::consts`) or uses `libc`, whose types differ. test_gate_plan scans the engine
+# for it at run time (`env::consts`) or uses `libc`, whose types differ. test_gate_plan_macos scans the engine
 # (`macos_places`) and fails on a place that is not here.
 MACOS_ENGINE = (
     "engine/soyeht-platform/",
