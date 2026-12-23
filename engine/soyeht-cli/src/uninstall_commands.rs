@@ -336,10 +336,8 @@ fn uninstall(
         app.skipped = mac.skipped;
     }
     if layout.system == System::Linux {
-        let running = std::env::var_os("APPDIR").map(PathBuf::from);
         let temporary = commands.temporary_folders();
-        app.left
-            .extend(app::forget_extracted(&temporary, running.as_deref()));
+        app.left.extend(app::forget_extracted(&temporary));
     }
     let mut result =
         report_uninstalled(&manager, &Component::START_ORDER, unseen).map_err(Failure::partly)?;

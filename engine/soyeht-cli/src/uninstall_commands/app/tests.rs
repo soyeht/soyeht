@@ -117,39 +117,78 @@ fn the_folder_is_the_one_the_appimage_launcher_copies_into() {
     assert!(launcher.contains("programs=$base/programs\n"));
 }
 
+/// A folder below `temporary` that holds what this product's AppImage unpacks.
+#[cfg(unix)]
+fn unpacked(temporary: &Path, name: &str) -> PathBuf {
+    let folder = temporary.join(name);
+    fs::create_dir_all(folder.join("usr/lib/soyeht")).unwrap();
+    fs::write(folder.join(EXTRACTED_MARKER), "build").unwrap();
+    folder
+}
+
 /// What the runtime left unpacked goes with an uninstall, and nothing else that is named like it.
 #[cfg(unix)]
 #[test]
 fn a_folder_this_appimage_unpacked_and_left_is_removed_and_no_other() {
     let rig = Rig::new("extracted");
     let temporary = rig.root.join("tmp");
-    let unpacked = |name: &str| {
-        let folder = temporary.join(name);
-        fs::create_dir_all(folder.join("usr/lib/soyeht")).unwrap();
-        fs::write(folder.join(EXTRACTED_MARKER), "build").unwrap();
-        folder
-    };
-    let left = unpacked("appimage_extracted_9e60f46d");
-    let running = unpacked("appimage_extracted_running");
-    let named_otherwise = unpacked("appimage-build");
+    let left = unpacked(&temporary, "appimage_extracted_9e60f46d");
+    let named_otherwise = unpacked(&temporary, "appimage-build");
     let another = temporary.join("appimage_extracted_another");
     fs::create_dir_all(another.join("usr/lib")).unwrap();
-    let elsewhere = rig.root.join("elsewhere");
-    fs::create_dir_all(elsewhere.join("usr/lib/soyeht")).unwrap();
-    fs::write(elsewhere.join(EXTRACTED_MARKER), "build").unwrap();
+    let elsewhere = unpacked(&rig.root, "elsewhere");
     let link = temporary.join("appimage_extracted_link");
     std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
 
     let folders = [temporary.clone(), rig.root.join("missing")];
-    assert_eq!(
-        forget_extracted(&folders, Some(&running)),
-        Vec::<String>::new()
-    );
+    assert_eq!(forget_extracted(&folders), Vec::<String>::new());
     assert!(!left.exists());
-    for kept in [&running, &named_otherwise, &another, &link, &elsewhere] {
+    for kept in [&named_otherwise, &another, &link, &elsewhere] {
         assert!(kept.exists(), "{}", kept.display());
     }
     let launcher = include_str!("../../../../../apps/desktop/packaging/linux/AppRun");
     assert!(launcher.contains("source_folder=$appdir/usr/lib/soyeht\n"));
     assert!(EXTRACTED_MARKER.starts_with("usr/lib/soyeht/"));
+}
+
+/// A folder a process of this person uses stays while it runs: one that runs a file inside it,
+/// and one that only names it, as the programs of another profile's window do.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_folder_a_running_process_uses_stays_until_it_ends() {
+    use std::process::{Child, Command, Stdio};
+
+    // Waits until its input closes. A program just copied can be "busy" for a moment.
+    fn waiting(mut command: Command) -> Child {
+        command.args(["-c", "read line"]).stdin(Stdio::piped());
+        loop {
+            match command.spawn() {
+                Ok(child) => return child,
+                Err(error) if error.kind() == io::ErrorKind::ExecutableFileBusy => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(error) => panic!("{error}"),
+            }
+        }
+    }
+
+    let rig = Rig::new("in-use");
+    let temporary = rig.root.join("tmp");
+    let run_from = unpacked(&temporary, "appimage_extracted_run_from");
+    let named = unpacked(&temporary, "appimage_extracted_named");
+    let program = run_from.join("sh");
+    fs::copy("/bin/sh", &program).unwrap();
+    let mut naming = Command::new("/bin/sh");
+    naming.env(EXTRACTED_VARIABLE, &named);
+    let mut children = [waiting(Command::new(&program)), waiting(naming)];
+
+    let folders = [temporary];
+    assert_eq!(forget_extracted(&folders), Vec::<String>::new());
+    assert!(run_from.exists() && named.exists());
+    for child in &mut children {
+        drop(child.stdin.take());
+        child.wait().unwrap();
+    }
+    assert_eq!(forget_extracted(&folders), Vec::<String>::new());
+    assert!(!run_from.exists() && !named.exists());
 }
