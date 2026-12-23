@@ -3,7 +3,10 @@
 //! This feature keeps driver access and query text inside the persistence
 //! crate while letting process-level tests inspect durable boundaries.
 
-use crate::database::{Error, Result};
+use crate::{
+    database::{Error, Result},
+    segments::{Log, SharedRecord},
+};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 use std::{
@@ -32,6 +35,13 @@ pub(crate) fn segment_flushed(path: &Path) {
 /// how long a flush takes is the machine's.
 pub fn take_flushed() -> Vec<PathBuf> {
     FLUSHED.replace(Some(Vec::new())).unwrap_or_default()
+}
+
+/// Writes `record` to the log without flushing it, as the engine's writer does off its lock.
+pub fn append_unsynced(log: &mut Log, record: SharedRecord) -> Result<()> {
+    let append = log.prepare(vec![record])?;
+    append.write()?;
+    log.commit(&append)
 }
 
 /// Counts a statement the engine's connection starts, per thread, so a test can assert that a

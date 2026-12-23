@@ -1,7 +1,7 @@
 # ADR 0095: A slow read or a slow disk does not hold the engine
 
 - Status: accepted
-- Date: 2026-10-18
+- Date: 2026-10-18; the write to the segment file left the Core lock too on 2026-12-23 (see below)
 
 ## Context
 
@@ -30,8 +30,9 @@ client matches it by id. It is set only for reads no later request depends on: `
 keeps its place in the connection's order, as ADR 0079 says. A connection has at most
 `CONCURRENT_OFFLOADS` of them in progress and then waits for one to end.
 
-**The tick never waits for the disk.** The terminal path writes the output to the segment file
-(`Log::append_unsynced`) and goes on; the output is readable at once. The flush runs as a
+**The tick never waits for the disk.** The terminal path takes the output into the memory of the
+screen and goes on; the output is readable at once. The write to the segment file runs off the lock
+(see "The write leaves the lock too"), and once it is taken in the flush runs as a
 background job (`Screen::take_durable`, `Core::acknowledge_when_durable`), one at a time per
 pane, and the acknowledgement to the supervisor follows it. The supervisor keeps the output
 until then, so a crash before the flush loses nothing: the engine drains it again from its
@@ -40,7 +41,7 @@ last durable position. A flush that fails is owed again by the next job
 a job that cannot start gives the owed flush back and logs it, and never stops the drain of the other panes. Creating a segment
 and removing the oldest one owe the flush of the directory with the records, so a rotation does not wait for the disk either.
 A pane that is not recorded is acknowledged at once. Agent panes
-and the other callers of `Screen::append` still flush before they return.
+and the other callers of `Screen::append_flushed` still write and flush before they return.
 
 **A folder that is not a repository has an empty diff.** `file.diff` answers with no hunks and
 no blame, without starting `git`, when no folder above the workspace holds a `.git` entry. It
@@ -54,6 +55,51 @@ editor already holds (`EditorService::viewport_of_buffer`), compares it with the
 **The client reads the diff after the text, once per revision.** `EngineClient.loadEditorDiff`
 asks only when the first page is held, after the revision has been still for a moment, and never
 twice for one revision, so appearing again or switching tabs asks for nothing.
+
+## The write leaves the lock too (2026-12-23)
+
+The first form of this decision moved the flush off the lock and left the write under it: "the
+write is only the page cache". On a spinning disk that other programs were writing to, that write
+held the lock for up to 9.2 s, and for more than half of some minutes. What waits is not the copy of
+the bytes: an append opens the file, cuts it to the recorded size (`set_len`), writes and closes, and
+on ext4 `set_len` starts a journal transaction, which waits for the commit that a flush of **any**
+file of the disk has under way. Measured with one append every 20 ms on a busy spinning disk, `open`
+and `write` never took 1 ms, and `set_len` took up to 1.1 s beside flushes of the same file and up to
+1.3 s beside flushes of another. A rotation (create) and retention (remove) use the journal as well.
+No choice of calls makes a file system promise not to wait, so no file work stays under the lock.
+
+- **Three steps.** `Log::prepare` gives the records their place in the files and `Log::commit` takes
+  the result in, both under the lock and in memory only. `Append::write` does all the file work in
+  between and refuses a thread that holds a lock (`Error::SegmentWriteUnderLock`).
+- **Order.** The screen queues what it takes in (`screen::Recorder`) and `terminal_writes` writes, one
+  write at a time for the whole engine, all that one pane has queued; the panes have their turn. The
+  order in the files is the order of the queue, across a rotation too. A write runs on a thread of its
+  own (`Background::run_alone`), so a disk that stands still takes none of the shared workers that read
+  the output of the other panes. A pane with nothing to write costs nothing.
+- **Readers.** The memory of the screen never lets go of output that is not in the files yet, so who
+  attaches or replays reads it there.
+- **Bound.** Output that waits is part of the live window, not more than it: at most `TAIL_BYTES`
+  (2 MiB) and 1024 records per pane. At the bound the pane is not read any more: its terminal stands still,
+  its program goes on, and the supervisor holds what it prints (8 MiB, and past that a declared gap, as
+  for an engine that is away). It goes on when the disk has caught up.
+- **Failure.** A write that fails is made again every second for as long as it takes, over whatever it
+  left in the files. It is logged once per kind and when it recovers. The pane goes on showing its output
+  from memory, up to the bound above.
+- **Close and stop.** The output of a pane that closed is written for up to 30 s more. An engine that
+  stops waits up to 2 s for all the writes. What is left is logged
+  (`engine.terminal_output_not_written`).
+- **What the supervisor was told, and a crash.** The acknowledgement still follows the write *and* the
+  flush, so what was acknowledged is as durable as before. What changed is output that was shown and
+  not acknowledged. It used to be in the page cache, and outlived a crash of the engine alone; now it can be
+  only in the engine's memory (normally for one tick, at most the bound). The next engine reads it again
+  from the supervisor, at the same offsets. It is lost where it was not before in one case: the engine and
+  the supervisor are both killed, and the machine is not. Output past the supervisor's 8 MiB is a declared gap.
+
+**Not moved.** Agent panes still write and flush under the lock (`Screen::append_flushed`: two places in
+`agents/recovery.rs`, one in `agents/switching/commit.rs`), and the synchronous reads of
+`Screen::read`. `tests/blocking_io_rule.rs` lists the writes by file; the list may not grow. The flushes
+still share the four background workers: enough of them on a disk that stands still delay the reads of
+the other panes, though not the requests.
 
 ## Consequences
 

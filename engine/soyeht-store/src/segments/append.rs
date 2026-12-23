@@ -1,0 +1,237 @@
+//! Writing records to a pane's segment files in three steps, so the disk is never waited for by
+//! who holds the log: [`Log::prepare`] gives each record its place, [`Append::write`] does all the
+//! work on files with no access to the log, and [`Log::commit`] takes the result in. Until the
+//! commit the records are not the log's: whoever queued them keeps them readable, and a write that
+//! failed, or stopped half way, is prepared again and overwrites what it left.
+
+use super::{
+    CHECKSUM, Entry, Error, HEADER, Log, MAGIC, Record, Result, Segment, SharedRecord, filename,
+    flush_directory, flush_to_disk,
+};
+use soyeht_platform::{fs::OpenOptionsPrivateExt, hold_cost};
+use soyeht_protocol::limits;
+use std::{
+    fs::{self, OpenOptions},
+    io::{ErrorKind, Seek, SeekFrom, Write},
+    path::{Path, PathBuf},
+};
+
+/// Records with their place in the segment files, ready to be written with no lock held.
+pub struct Append {
+    directory: PathBuf,
+    /// Segments retention let go of, whose files go before the new records are written.
+    expired: Vec<u64>,
+    pub(super) parts: Vec<Part>,
+}
+
+/// The records one write puts in one segment file.
+pub(super) struct Part {
+    pub(super) number: u64,
+    /// The write creates the file.
+    creates: bool,
+    /// Where the first record goes: what the file holds from there on is of a write that failed.
+    start: u64,
+    end: u64,
+    records: Vec<(Entry, SharedRecord)>,
+}
+
+impl Log {
+    /// Gives `records`, which go on from the end of the log, their place in the segment files.
+    /// Retention is applied here: what it lets go of is not read any more, and the write removes
+    /// its files. The records are the log's once [`Log::commit`] has the write that succeeded.
+    pub fn prepare(&mut self, records: Vec<SharedRecord>) -> Result<Append> {
+        let mut parts: Vec<Part> = Vec::new();
+        let mut open = self.segments.back().map(|last| (last.number, last.size));
+        let mut next = self.next;
+        for record in records {
+            if record.from() != next || record.end() <= record.from() {
+                return Err(Error::InvalidTerminalRecord);
+            }
+            let size = encoded_size(&record)?;
+            let fits = open.filter(|(_, used)| used + size <= limits::SEGMENT_BYTES as u64);
+            let (number, position) = fits.unwrap_or_else(|| {
+                let number = open.map_or(0, |(last, _)| last + 1);
+                (number, MAGIC.len() as u64)
+            });
+            if parts.last().is_none_or(|part| part.number != number) {
+                parts.push(Part {
+                    number,
+                    creates: fits.is_none(),
+                    start: position,
+                    end: position,
+                    records: Vec::new(),
+                });
+            }
+            let part = parts.last_mut().ok_or(Error::SegmentIndexMissing)?;
+            next = record.end();
+            let entry = Entry {
+                file: number,
+                position,
+                from: record.from(),
+                end: next,
+            };
+            part.records.push((entry, record));
+            part.end = position + size;
+            open = Some((number, part.end));
+        }
+        self.expire(&parts);
+        Ok(Append {
+            directory: self.directory.clone(),
+            expired: self.expired.clone(),
+            parts,
+        })
+    }
+
+    /// Lets go of the oldest segments that `parts` leaves no room for.
+    fn expire(&mut self, parts: &[Part]) {
+        let added: u64 = parts
+            .iter()
+            .map(|part| part.end - if part.creates { 0 } else { part.start })
+            .sum();
+        let held: u64 = self.segments.iter().map(|segment| segment.size).sum();
+        let mut total = held + added;
+        while total > limits::PANE_RETENTION_BYTES as u64 && self.segments.len() > 1 {
+            let Some(oldest) = self.segments.pop_front() else {
+                break;
+            };
+            total -= oldest.size;
+            while self
+                .index
+                .front()
+                .is_some_and(|entry| entry.file == oldest.number)
+            {
+                self.index.pop_front();
+            }
+            self.unsynced.remove(&oldest.number);
+            self.expired.push(oldest.number);
+        }
+    }
+
+    /// Takes in the records of a write that succeeded: they are read from the disk from here on,
+    /// and owe their flush (see [`Log::take_unsynced`]). One write at a time: a write prepared
+    /// before another was taken in is refused.
+    pub fn commit(&mut self, append: &Append) -> Result<()> {
+        if append.from() != Some(self.next) {
+            return Err(Error::InvalidTerminalRecord);
+        }
+        for part in &append.parts {
+            match self.segments.back_mut().filter(|_| !part.creates) {
+                Some(last) => last.size = part.end,
+                None => self.segments.push_back(Segment {
+                    number: part.number,
+                    size: part.end,
+                }),
+            }
+            self.unsynced.insert(part.number);
+            for (entry, _) in &part.records {
+                self.next = entry.end;
+                self.index.push_back(entry.clone());
+            }
+        }
+        self.directory_unsynced |= append.changes_directory();
+        self.expired.clear();
+        Ok(())
+    }
+}
+
+impl Append {
+    /// Writes the records to the segment files without flushing them. It waits for the disk as
+    /// long as the disk takes, so a thread that holds a lock is refused.
+    pub fn write(&self) -> Result<()> {
+        if hold_cost::is_holding() {
+            return Err(Error::SegmentWriteUnderLock);
+        }
+        self.write_files(false)
+    }
+
+    /// Where the first record starts.
+    fn from(&self) -> Option<u64> {
+        let (entry, _) = self.parts.first()?.records.first()?;
+        Some(entry.from)
+    }
+
+    /// Whether the write creates or removes a file.
+    pub(super) fn changes_directory(&self) -> bool {
+        !self.expired.is_empty() || self.parts.iter().any(|part| part.creates)
+    }
+
+    pub(super) fn write_files(&self, flush: bool) -> Result<()> {
+        for number in &self.expired {
+            match fs::remove_file(self.directory.join(filename(*number))) {
+                Ok(()) => {}
+                // A write that failed after it had removed the file.
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        for part in &self.parts {
+            part.write(&self.directory, flush)?;
+        }
+        if flush && self.changes_directory() {
+            flush_directory(&self.directory)?;
+        }
+        Ok(())
+    }
+}
+
+impl Part {
+    fn write(&self, directory: &Path, flush: bool) -> Result<()> {
+        // A segment starts with its header, which a write that creates one puts there.
+        let start = if self.creates { 0 } else { self.start };
+        let mut bytes = Vec::with_capacity((self.end - start) as usize);
+        if self.creates {
+            bytes.extend_from_slice(MAGIC);
+        }
+        for (_, record) in &self.records {
+            encode(record, &mut bytes);
+        }
+        let path = directory.join(filename(self.number));
+        let mut options = OpenOptions::new();
+        options.write(true);
+        if self.creates {
+            // The file is there when an earlier write of these records failed.
+            options.create(true).truncate(false).owner_only();
+        }
+        let mut file = options.open_no_follow(&path)?;
+        file.set_len(start)?;
+        file.seek(SeekFrom::Start(start))?;
+        file.write_all(&bytes)?;
+        if flush {
+            flush_to_disk(&file, &path)?;
+        }
+        Ok(())
+    }
+}
+
+/// The size of `record` in a segment file.
+fn encoded_size(record: &SharedRecord) -> Result<u64> {
+    let payload = match record {
+        Record::Data { offset, bytes }
+            if bytes.len() <= limits::TERMINAL_PAYLOAD_BYTES
+                && offset.checked_add(bytes.len() as u64).is_some() =>
+        {
+            bytes.len()
+        }
+        Record::Gap { .. } => size_of::<u64>(),
+        Record::Data { .. } => return Err(Error::TerminalRecordTooLarge),
+    };
+    Ok((HEADER + payload + CHECKSUM) as u64)
+}
+
+fn encode(record: &SharedRecord, into: &mut Vec<u8>) {
+    let start = into.len();
+    let gap_end;
+    let (kind, payload): (u8, &[u8]) = match record {
+        Record::Data { bytes, .. } => (0, bytes),
+        Record::Gap { to, .. } => {
+            gap_end = to.to_be_bytes();
+            (1, &gap_end)
+        }
+    };
+    into.push(kind);
+    into.extend_from_slice(&record.from().to_be_bytes());
+    into.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+    into.extend_from_slice(payload);
+    let checksum = crc32fast::hash(&into[start..]);
+    into.extend_from_slice(&checksum.to_be_bytes());
+}

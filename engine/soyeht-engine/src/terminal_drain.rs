@@ -3,12 +3,13 @@
 //!
 //! The tick holds the Core lock, so it never waits for the supervisor or the disk (ADR 0079,
 //! ADR 0095, ADR 0117). Each pane has one background job: it asks the supervisor for the new
-//! output with no lock, and the output is put into the screen under the lock when the job is
-//! applied. It writes the output to the pane's segment file and goes on; the flush runs on a
-//! background worker and the acknowledgement follows it, also off the lock. The supervisor
-//! keeps the output until then, so a crash before the flush loses nothing: the engine drains it
-//! again from its last durable position, and so it does for a read that no longer fits the
-//! pane when it is applied.
+//! output with no lock, and the output is put into the memory of the screen under the lock when
+//! the job is applied. `terminal_writes` writes it to the pane's segment file off the lock; the
+//! flush of what was written runs on a background worker and the acknowledgement follows it, also
+//! off the lock. The supervisor keeps the output until then, so a crash before the flush loses
+//! nothing: the engine drains it again from its last durable position, and so it does for a read
+//! that no longer fits the pane when it is applied. A pane whose memory is full of output the disk
+//! has not taken is not read until it has: the supervisor keeps the rest.
 
 use crate::supervisor_watch::ReadSummary;
 use crate::terminal_status;
@@ -16,12 +17,13 @@ use crate::{
     core::Core,
     errors::{self, Result},
     supervisor_handle::Supervisor,
+    terminal_writes,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use soyeht_platform::log;
 use soyeht_protocol::PaneState;
 use soyeht_ptyd::wire::{Output, Request, Response};
-use soyeht_store::segments::Record;
+use soyeht_store::segments::SharedRecord;
 use std::sync::Arc;
 
 /// The background job that makes a pane's output durable and then acknowledges it.
@@ -135,7 +137,7 @@ impl Core {
     /// [`Core::finish_terminal_drain`].
     pub(crate) fn drain_terminal(&mut self, id: &str) -> Result<()> {
         let job = drain_job(id);
-        if !self.background.accepts(&job) {
+        if !self.background.accepts(&job) || !self.pane(id)?.screen.has_room() {
             return Ok(());
         }
         let saved = self.pane(id)?.stored.clone();
@@ -215,41 +217,27 @@ impl Core {
             .sequence_base
             .checked_add(output.from_seq)
             .ok_or_else(|| errors::internal("Output offset exhausted"))?;
-        let mut taken = false;
         if from > running.screen.next_offset() {
-            running.screen.append_deferred(Record::Gap {
+            running.screen.append_deferred(SharedRecord::Gap {
                 from: running.screen.next_offset(),
                 to: from,
             })?;
-            taken = true;
         }
-        let capture_bytes = if !bytes.is_empty() && self.terminal_captures.contains_key(id) {
-            let shared = Arc::new(bytes);
-            running
-                .screen
-                .append_shared_data_deferred(from, Arc::clone(&shared))?;
-            taken = true;
-            Some(shared)
-        } else if !bytes.is_empty() {
-            running.screen.append_deferred(Record::Data {
+        let bytes = Arc::new(bytes);
+        if !bytes.is_empty() {
+            running.screen.append_deferred(SharedRecord::Data {
                 offset: from,
-                bytes,
+                bytes: Arc::clone(&bytes),
             })?;
-            taken = true;
-            None
-        } else {
-            None
-        };
-        if taken {
-            running.screen.take_in_through(output.next_seq);
         }
         self.watch.note_read(&started.instance_id, &summary);
-        if taken {
+        if summary.found {
             self.foreground_mut().note_output(id);
             crate::keep_awake::note_output(self, id);
+            terminal_writes::owe(self, id);
         }
         self.acknowledge_when_durable(id, &started.instance_id)?;
-        if let Some(bytes) = capture_bytes {
+        if !bytes.is_empty() && self.terminal_captures.contains_key(id) {
             self.observe_terminal(id, bytes)?;
         }
         if output.exited && saved.pane.state != PaneState::Dead {
@@ -265,19 +253,18 @@ impl Core {
         Ok(())
     }
 
-    /// Tells the supervisor it may drop the output of pane `id` once that output is on the
-    /// disk. The flush and the acknowledgement run off the lock, one job at a time per pane;
-    /// output that arrives while it runs is flushed by the next one.
-    fn acknowledge_when_durable(&mut self, id: &str, instance_id: &str) -> Result<()> {
+    /// Tells the supervisor it may drop the output of pane `id` that is written, once it is on the
+    /// disk to stay. The flush and the acknowledgement run off the lock, one job at a time per
+    /// pane; what is written while it runs is flushed by the next one.
+    pub(crate) fn acknowledge_when_durable(&mut self, id: &str, instance_id: &str) -> Result<()> {
         let job = flush_job(id);
         if !self.background.accepts(&job) {
             return Ok(());
         }
-        let Some(durable) = self
-            .panes
-            .get_mut(id)
-            .and_then(|running| running.screen.take_durable())
-        else {
+        let Some((durable, base)) = self.panes.get_mut(id).and_then(|running| {
+            let durable = running.screen.take_durable()?;
+            Some((durable, running.stored.sequence_base))
+        }) else {
             return Ok(());
         };
         let supervisor = match self.supervisor() {
@@ -291,7 +278,8 @@ impl Core {
         };
         let request = Request::Ack {
             instance_id: instance_id.to_owned(),
-            seq: durable.through,
+            // Output of a process before this one says nothing to this one's supervisor.
+            seq: durable.through.saturating_sub(base),
         };
         let pane_id = id.to_owned();
         let durable = Arc::new(durable);
@@ -310,9 +298,11 @@ impl Core {
             move |core, flushed| match flushed {
                 Ok(acknowledged) => {
                     let acknowledged = core.settle_if_current(&used, acknowledged);
-                    if !matches!(acknowledged, Ok(Some(_))) {
+                    if !matches!(acknowledged, Ok(Some(_)))
+                        && let Some(running) = core.panes.get_mut(&pane_id)
+                    {
                         // The flush is done: only the acknowledgement is owed again.
-                        core.owe_acknowledgement(&pane_id, applying.through);
+                        running.screen.owe_acknowledgement(&applying);
                     }
                     acknowledged.map(drop)
                 }
@@ -334,18 +324,13 @@ impl Core {
         }
         Ok(())
     }
-
-    fn owe_acknowledgement(&mut self, id: &str, through: u64) {
-        if let Some(running) = self.panes.get_mut(id) {
-            running.screen.take_in_through(through);
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{ports::SupervisorPort, test_panes::insert_terminal_pane};
+    use soyeht_protocol::limits;
     use soyeht_ptyd::wire::Output;
     use std::{
         collections::VecDeque,
@@ -594,6 +579,39 @@ mod tests {
         let screen = &core.panes[&id].screen;
         assert_eq!(screen.held_bytes(), 0);
         assert_eq!(screen.first_offset(), screen.next_offset());
+        crate::test_paths::remove_after(core, root);
+    }
+
+    /// Output the disk has not taken fills the memory of the screen up to a bound: then the pane is
+    /// not read, the supervisor keeps the rest, and the pane goes on once the disk has caught up.
+    #[test]
+    fn a_pane_whose_memory_waits_for_the_disk_is_not_read_until_it_has_room() {
+        let (mut core, root, id, drains) = core_counting();
+        let reads = || drains.load(std::sync::atomic::Ordering::SeqCst);
+        let screen = &mut core.panes.get_mut(&id).unwrap().screen;
+        screen.recording = true;
+        while screen.has_room() {
+            screen
+                .append_deferred(SharedRecord::Data {
+                    offset: screen.next_offset(),
+                    bytes: Arc::new(vec![b'x'; limits::TERMINAL_PAYLOAD_BYTES]),
+                })
+                .unwrap();
+        }
+        assert_eq!(screen.held_bytes(), limits::TAIL_BYTES);
+
+        tick_the_terminal_path(&mut core, &id, 20);
+        assert_eq!(reads(), 0, "it was read past the bound");
+
+        terminal_writes::owe(&mut core, &id);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !core.panes[&id].screen.has_room() {
+            assert!(Instant::now() < deadline, "the output was never written");
+            core.apply_background();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        tick_the_terminal_path(&mut core, &id, 1);
+        assert_eq!(reads(), 1);
         crate::test_paths::remove_after(core, root);
     }
 

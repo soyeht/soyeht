@@ -701,20 +701,23 @@ impl Core {
             client.streams.remove(id);
         }
         let closing = errors::invariant(self.panes.get_mut(id), "Closing pane disappeared")?;
-        closing.screen.release();
-        let saved = &closing.stored;
+        let unwritten = closing.screen.release();
+        let saved = closing.stored.clone();
+        if let Some(unwritten) = unwritten {
+            crate::terminal_writes::finish_closed(self, id, unwritten);
+        }
         if matches!(
             saved.pane.mode,
             PaneMode::Editor | PaneMode::Web | PaneMode::Writing
         ) {
             return Ok(PaneProcess::Nothing);
         }
-        Ok(match saved.instance_id.clone() {
+        Ok(match saved.instance_id {
             Some(instance_id) => PaneProcess::Recorded(instance_id),
             // A process the engine never recorded: a start that outran the pane's close ends by
             // closing its own (`finish_pane_start`), and one that was lost on the way is found
             // by the identity it was asked for.
-            None => PaneProcess::Unrecorded(saved.instance_key.clone()),
+            None => PaneProcess::Unrecorded(saved.instance_key),
         })
     }
 

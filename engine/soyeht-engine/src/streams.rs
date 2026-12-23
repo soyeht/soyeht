@@ -110,7 +110,7 @@ impl Core {
         let fed = self.feed_replays();
         let mut behind = false;
         let pumped = self.pump_each_stream(&mut behind);
-        self.note_streams_behind(behind);
+        self.tick_state_mut().streams_behind = behind;
         fed.and(pumped)
     }
 

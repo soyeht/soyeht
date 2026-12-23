@@ -35,7 +35,7 @@ impl Rig {
                     let bytes = (start..start + limits::TERMINAL_PAYLOAD_BYTES)
                         .map(pattern)
                         .collect();
-                    screen.append_data(start as u64, bytes).unwrap();
+                    screen.append_data_flushed(start as u64, bytes).unwrap();
                 }
                 id
             })

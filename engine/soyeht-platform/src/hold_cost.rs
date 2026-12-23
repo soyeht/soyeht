@@ -86,7 +86,9 @@ pub fn finish() -> Costs {
     })
 }
 
-fn charging() -> bool {
+/// Whether this thread holds a lock that is being measured. Work that waits for as long as a disk
+/// takes asks this and refuses to run there.
+pub fn is_holding() -> bool {
     ACCOUNT.with(|account| account.borrow().is_some())
 }
 
@@ -101,7 +103,7 @@ fn with_account(change: impl FnOnce(&mut Account)) {
 /// Runs `work` and charges its time to `cost`, when this thread holds a lock that is being
 /// measured. A call inside another `timed` call is not charged again.
 pub fn timed<T>(cost: Cost, work: impl FnOnce() -> T) -> T {
-    if !charging() {
+    if !is_holding() {
         return work();
     }
     let mut outermost = false;

@@ -160,13 +160,13 @@ fn engine_signing_key(store: &Store) -> Result<ed25519_dalek::SigningKey> {
 }
 
 impl Core {
-    /// Whether the last pump left a subscriber behind (see `tick_due`).
-    pub(crate) fn streams_behind(&self) -> bool {
-        self.tick.streams_behind
+    /// What the tick remembers between its runs (see `tick_due`).
+    pub(crate) fn tick_state(&self) -> &crate::tick_due::State {
+        &self.tick
     }
 
-    pub(crate) fn note_streams_behind(&mut self, behind: bool) {
-        self.tick.streams_behind = behind;
+    pub(crate) fn tick_state_mut(&mut self) -> &mut crate::tick_due::State {
+        &mut self.tick
     }
 
     /// Makes the address this engine shows for pairing follow the port of `profile`.
@@ -689,6 +689,8 @@ impl Core {
     /// never stops the terminal drain or the subsystems after it.
     pub fn poll_output(&mut self) -> Result<()> {
         self.apply_background();
+        // The disk takes what the panes have shown whether or not there is a supervisor.
+        self.isolated("terminal_writes", crate::terminal_writes::advance);
         self.isolated("editor", Self::advance_editor);
         self.isolated("project_tree", Self::advance_project_tree);
         self.isolated("skills", Self::advance_skills);

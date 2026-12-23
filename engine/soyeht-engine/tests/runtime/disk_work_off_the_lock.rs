@@ -61,6 +61,11 @@ fn assert_prints(client: &mut Client, pane: &str, watcher: &mut Client) {
         json!({"paneId":pane,"bytes":STANDARD.encode("echo printed-$((40+2))\n"),
             "idempotencyKey":Uuid::new_v4().to_string()}),
     );
+    read_printed(watcher);
+}
+
+/// Reads what the engine sends `watcher` until what the shell was asked to print is in it.
+fn read_printed(watcher: &mut Client) {
     let deadline = Instant::now() + assertion_timeout();
     let mut shown = Vec::new();
     while !String::from_utf8_lossy(&shown).contains("printed-42") {
@@ -88,6 +93,30 @@ fn reply_after_the_others(rig: &Rig, asker: &mut Client, method: &str, params: V
     assert_eq!(gate.holding(), 1, "{method} left the gate by itself");
     drop(gate);
     asker.wait(request)
+}
+
+/// The write of a terminal's output to its history waits for the disk (ADR 0095): meanwhile the
+/// others are served, the terminal itself goes on, and who opens it reads what is not written yet.
+#[test]
+fn a_terminal_whose_history_waits_for_the_disk_holds_back_nobody() {
+    let rig = Rig::new();
+    let (mut asker, mut other) = (rig.client(), rig.client());
+    let (_, slow) = asker.create(&rig);
+    let (_, shell) = other.create(&rig);
+    let (mut slow_watcher, mut watcher) = (rig.client(), rig.client());
+    slow_watcher.tail(&slow);
+    watcher.tail(&shell);
+
+    let gate = Gate::close(&rig, &format!("pane.write:{slow}"));
+    assert_prints(&mut asker, &slow, &mut slow_watcher);
+    gate.wait_for(1);
+    other.call("engine.status", json!({}));
+    assert_prints(&mut other, &shell, &mut watcher);
+    assert_prints(&mut asker, &slow, &mut slow_watcher);
+    let mut late = rig.client();
+    late.tail(&slow);
+    read_printed(&mut late);
+    assert_eq!(gate.holding(), 1, "the write left the gate by itself");
 }
 
 fn harness_terminal(workspace: &str, key: &str) -> Value {

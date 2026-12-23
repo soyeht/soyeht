@@ -178,7 +178,7 @@ impl Core {
                 .get_mut(pane)
                 .ok_or_else(|| errors::internal("Candidate pane disappeared after commit"))?
                 .screen
-                .append_data(candidate_base, std::mem::take(&mut candidate.raw_output))?;
+                .append_data_flushed(candidate_base, std::mem::take(&mut candidate.raw_output))?;
         }
         // Flow control only: a missed ack keeps output retained until the next one.
         let seq = self.agents.require(pane)?.state.acknowledged_offset;

@@ -83,6 +83,7 @@ mod terminal_foreground;
 mod terminal_harness;
 pub mod terminal_projection;
 mod terminal_status;
+mod terminal_writes;
 #[cfg(feature = "test-hooks")]
 pub mod test_hooks;
 #[cfg(test)]
