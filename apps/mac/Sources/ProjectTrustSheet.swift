@@ -18,7 +18,18 @@ struct ProjectTrustSheet: View, ProjectTrustLook {
     }
     .padding(MacTheme.Space.x18)
     .macSheetSurface(.projectTrust)
-    .onExitCommand { client.closeProjectTrustSheet(selected: selectedWorkspaceId) }
+    // Escape closes without answering. It needs a button of its own: the visible ones answer,
+    // and a button takes one keyboard shortcut.
+    .background {
+      Button(ClientPolicy.cancel) {
+        client.closeProjectTrustSheet(selected: selectedWorkspaceId)
+      }
+      .keyboardShortcut(.cancelAction)
+      .frame(width: 0, height: 0)
+      .opacity(0)
+      .focusable(false)
+      .accessibilityHidden(true)
+    }
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("project-trust-sheet")
   }
