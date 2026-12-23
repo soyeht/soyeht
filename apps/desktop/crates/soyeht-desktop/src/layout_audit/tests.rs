@@ -15,7 +15,7 @@ use crate::{
 };
 use gpui::Context;
 use serde_json::{Value, json};
-use soyeht_client::{Event, keep_awake::text};
+use soyeht_client::{Event, keep_awake::text, machines::MachineId};
 use soyeht_protocol::client_policy::MACHINE_REMOVE_MOVE_OPEN;
 
 const VECTORS: &str = include_str!("../../../../../../contracts/vectors/layout-overlap.json");
@@ -235,10 +235,27 @@ fn pause(wb: &mut Workbench) {
 
 /// Puts the other machine of the window in view.
 fn to_the_other(wb: &mut Workbench, cx: &mut Context<Workbench>) {
-    let other = wb.machines.rows(None).into_iter().find(|row| !row.in_view);
-    if let Some(id) = other.map(|row| row.id) {
-        machines::switch(wb, &id, cx);
+    let other = the_other(wb);
+    machines::switch(wb, &other, cx);
+}
+
+/// The machine of the window that is not in view.
+fn the_other(wb: &Workbench) -> MachineId {
+    let rows = wb.machines.rows(None).into_iter();
+    let mut others = rows.filter(|row| !row.in_view).map(|row| row.id);
+    others.next().unwrap_or_else(MachineId::local)
+}
+
+/// Presses "Remove this machine" and answers its question.
+fn remove(wb: &mut Workbench, id: &MachineId, cx: &mut Context<Workbench>) {
+    for _ in 0..2 {
+        machines::form::remove(wb, id, cx);
     }
+}
+
+/// The letters the window shows once it has drawn.
+fn shown(window: &mut super::Render) -> Result<Vec<String>, String> {
+    Ok(painted(&seen(window.settled()?)))
 }
 
 /// The sheet stays with the machine it was opened on: another machine in view has none, what the
@@ -395,13 +412,9 @@ fn a_machine_that_is_removed_ends_its_moves() -> Result<(), String> {
     let mut found = Vec::new();
     for begun in [false, true] {
         found.extend(found_in_a_window(|wb, found, cx| {
-            to_the_other(wb, cx);
-            let studio = wb.machines.in_view().clone();
-            to_the_other(wb, cx);
+            let studio = the_other(wb);
             open_over(wb, "aria", begun, cx);
-            for _ in 0..2 {
-                machines::form::remove(wb, &studio, cx);
-            }
+            remove(wb, &studio, cx);
             found.push((wb.moving.is_some(), wb.computers.others.len()));
             if wb.moving.is_some() {
                 stops_and_is_tried_again(wb, cx);
@@ -444,7 +457,7 @@ fn a_machine_a_move_starts_from_is_not_removed() -> Result<(), String> {
             let held = machines::moving_of(wb, &studio).and_then(|(held, _)| held.as_ref());
             kept = held.is_some_and(|held| held.has_begun() && held.is_paused() == paused);
         })?;
-        let lines = painted(&seen(window.settled()?));
+        let lines = shown(&mut window)?;
         // The list breaks the sentence into lines.
         let why = letters(MACHINE_REMOVE_MOVE_OPEN);
         let said = lines
@@ -506,12 +519,10 @@ fn a_pause_over_a_computer_that_left_says_what_stays_open_and_closes() -> Result
                 testing::tell(wb, answers_with_another("e-studio"), cx);
             }
             to_the_other(wb, cx);
-            for _ in 0..2 {
-                machines::form::remove(wb, &studio, cx);
-            }
+            remove(wb, &studio, cx);
             pause(wb);
         })?;
-        let sheet = painted(&seen(window.settled()?));
+        let sheet = shown(&mut window)?;
         window.update(|wb, _, cx| {
             move_ui::act(wb, move_ui::Act::Close, cx);
             closed = wb.moving.is_none();
@@ -530,9 +541,10 @@ fn a_pause_over_a_computer_that_left_says_what_stays_open_and_closes() -> Result
 fn a_paused_move_does_not_keep_a_source_that_never_answers() -> Result<(), String> {
     for is_changed in [false, true] {
         let mut window = settled_moves_window()?;
-        let (mut closed, mut gone) = (false, false);
+        let (mut closed, mut gone, mut studio) = (false, false, MachineId::local());
         window.update(|wb, _, cx| {
             to_the_other(wb, cx);
+            studio = wb.machines.in_view().clone();
             testing::tell(wb, vec![Event::Connected(testing::snapshot("agent"))], cx);
             move_from(wb, "t", cx);
             move_ui::act(wb, move_ui::Act::Close, cx);
@@ -543,30 +555,24 @@ fn a_paused_move_does_not_keep_a_source_that_never_answers() -> Result<(), Strin
             };
             testing::tell(wb, events, cx);
         })?;
-        let hidden = painted(&seen(window.settled()?));
+        let hidden = shown(&mut window)?;
         window.update(|wb, _, _| pause(wb))?;
-        let sheet = painted(&seen(window.settled()?));
+        let sheet = shown(&mut window)?;
         window.update(|wb, _, cx| {
-            let studio = wb.machines.in_view().clone();
             if is_changed {
                 wb.toggle_menu(Menu::Machines, cx);
-                for _ in 0..2 {
-                    machines::form::remove(wb, &studio, cx);
-                }
+                remove(wb, &studio, cx);
             } else {
                 move_ui::act(wb, move_ui::Act::Close, cx);
             }
             closed = wb.moving.is_none();
         })?;
-        let list = painted(&seen(window.settled()?));
+        let list = shown(&mut window)?;
         window.update(|wb, _, cx| {
-            let studio = wb.machines.in_view().clone();
             if is_changed {
                 machines::confirm(wb, &studio, cx);
             }
-            for _ in 0..2 {
-                machines::form::remove(wb, &studio, cx);
-            }
+            remove(wb, &studio, cx);
             gone = !wb.machines.has_remote();
         })?;
         let said = if is_changed {
