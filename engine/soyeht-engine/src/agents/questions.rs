@@ -333,6 +333,12 @@ fn public_question(
     Ok((public, event))
 }
 
+/// Whether a native request of `method` asks the person something: a permission or a form. The
+/// others (files, terminals) are the engine's to answer, however long they take.
+pub(crate) fn asks_the_person(method: &str) -> bool {
+    matches!(method, "session/request_permission" | "elicitation/create")
+}
+
 pub fn receive(
     state: &mut State,
     saved: &mut StoredPane,
@@ -518,10 +524,7 @@ pub fn decision(
         expired,
         timestamp,
     } = decision;
-    if !matches!(
-        request.method.as_str(),
-        "session/request_permission" | "elicitation/create"
-    ) {
+    if !asks_the_person(&request.method) {
         super::effects::finish(
             request,
             Err(super::effects::failure(if expired {

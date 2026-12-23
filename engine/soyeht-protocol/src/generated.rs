@@ -1197,6 +1197,8 @@ pub struct PowerStatus {
     pub state: PowerState,
     #[serde(rename = "pausedReason", skip_serializing_if = "Option::is_none")]
     pub paused_reason: Option<PowerPauseReason>,
+    #[serde(rename = "releaseAt", skip_serializing_if = "Option::is_none")]
+    pub release_at: Option<String>,
     #[serde(rename = "lidCovered")]
     pub lid_covered: bool,
     #[serde(rename = "batteryPercent", skip_serializing_if = "Option::is_none")]

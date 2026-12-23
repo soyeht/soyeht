@@ -608,6 +608,7 @@ export interface PowerStatus {
   "keepAwake": boolean;
   "state": PowerState;
   "pausedReason"?: PowerPauseReason;
+  "releaseAt"?: string;
   "lidCovered": boolean;
   "batteryPercent"?: number;
 }

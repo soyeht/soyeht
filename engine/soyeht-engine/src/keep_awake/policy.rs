@@ -27,9 +27,9 @@ impl Want {
 pub(crate) enum Agents {
     /// One is at work.
     Working,
-    /// None is, and the computer is still kept: the grace after work, or a pane that waits for
-    /// the person.
-    Lingering,
+    /// None is, and the computer is still kept, until `until_ms` in the engine's clock: the grace
+    /// after work, or a pane that waits for the person.
+    Lingering { until_ms: i64 },
     /// None is, and nothing keeps the computer for them.
     Idle,
 }
@@ -169,7 +169,7 @@ mod tests {
 
     #[test]
     fn asked_only_while_an_agent_works_it_is_held_for_the_work_alone() {
-        for agents in [Agents::Working, Agents::Lingering] {
+        for agents in [Agents::Working, Agents::Lingering { until_ms: 1 }] {
             assert_eq!(decide(while_working(agents), 20, Source::MAINS), Want::Hold);
         }
         assert_eq!(
@@ -184,7 +184,8 @@ mod tests {
 
     #[test]
     fn the_battery_floor_still_applies_to_an_agent_at_work_and_is_the_reason_told() {
-        for agents in [Agents::Working, Agents::Lingering, Agents::Idle] {
+        let lingering = Agents::Lingering { until_ms: 1 };
+        for agents in [Agents::Working, lingering, Agents::Idle] {
             assert_eq!(
                 decide(while_working(agents), 20, battery(Some(20))),
                 Want::Pause(PowerPauseReason::BatteryFloor)
