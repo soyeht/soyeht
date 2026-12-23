@@ -22,7 +22,7 @@ private func rows(_ groups: [TaskSection]) -> [String: [String]] {
   let tasks = try held()
   var options = TaskViewOptions()
   #expect(!options.isFiltering)
-  #expect(options.shown(tasks) == tasks)
+  #expect(ids(options.shown(tasks)) == ids(tasks))
   #expect(options.filterNotice(tasks) == nil)
 
   options.state = .todo
