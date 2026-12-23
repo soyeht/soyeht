@@ -101,28 +101,11 @@ pub(super) fn prepare(core: &mut Core, connection: &str, params: &Value) -> Resu
             "Too many moves are open",
         ));
     }
-    let now = core.now_unix();
-    let row = MoveRow {
-        move_id: request.move_id.clone(),
-        side: MoveSide::Source,
-        state: MoveState::Preparing,
-        pane_id: Some(request.pane_id.clone()),
-        workspace_id: Some(core.pane(pane_id)?.stored.pane.workspace_id.clone()),
-        peer: MovePeer {
-            engine_id: request.peer.engine_id.clone(),
-            name: text_reduction::name(&request.peer.name),
-        },
-        reason: None,
-        branch: None,
-        repository: None,
-        worktree: None,
-        head: None,
-        manifest: None,
-        commit_seq: None,
-        committed_unix: None,
-        created_unix: now,
-        updated_unix: now,
+    let peer = MovePeer {
+        engine_id: request.peer.engine_id.clone(),
+        name: text_reduction::name(&request.peer.name),
     };
+    let row = source_row(core, &request.move_id, pane_id, peer)?;
     let result = model::to_value(&MovePrepareResult {
         move_id: row.move_id.clone(),
         state: MoveState::Preparing,
@@ -141,6 +124,29 @@ pub(super) fn prepare(core: &mut Core, connection: &str, params: &Value) -> Resu
         start_packing(core, &row)?;
     }
     Ok(Outcome::Reply(result))
+}
+
+/// The row of a move of the pane `pane` to `peer` that begins now.
+fn source_row(core: &Core, move_id: &str, pane: &str, peer: MovePeer) -> Result<MoveRow> {
+    let now = core.now_unix();
+    Ok(MoveRow {
+        move_id: move_id.to_owned(),
+        side: MoveSide::Source,
+        state: MoveState::Preparing,
+        pane_id: Some(pane.to_owned()),
+        workspace_id: Some(core.pane(pane)?.stored.pane.workspace_id.clone()),
+        peer,
+        reason: None,
+        branch: None,
+        repository: None,
+        worktree: None,
+        head: None,
+        manifest: None,
+        commit_seq: None,
+        committed_unix: None,
+        created_unix: now,
+        updated_unix: now,
+    })
 }
 
 fn reply(move_id: &str, state: MoveState) -> Result<Outcome> {

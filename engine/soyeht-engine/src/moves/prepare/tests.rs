@@ -8,7 +8,6 @@ use crate::{
     supervisor_handle::Supervisor,
     test_panes::{Answering, Spawning, core_with_agent},
 };
-use soyeht_protocol::PaneState;
 use soyeht_ptyd::{
     wire::{Request, Response},
     wire_kind,
@@ -23,27 +22,11 @@ fn fenced(failures: &[&'static str]) -> (Core, PathBuf, MoveRow) {
     let (mut core, directory) = core_with_agent(failures);
     let stored = &mut core.panes.get_mut(AGENT).unwrap().stored;
     (stored.instance_id, stored.supervisor_id) = (None, None);
-    let row = MoveRow {
-        move_id: "move".into(),
-        side: MoveSide::Source,
-        state: MoveState::Preparing,
-        pane_id: Some(AGENT.into()),
-        workspace_id: Some("workspace".into()),
-        peer: MovePeer {
-            engine_id: "other".into(),
-            name: "Studio".into(),
-        },
-        reason: None,
-        branch: None,
-        repository: None,
-        worktree: None,
-        head: None,
-        manifest: None,
-        commit_seq: None,
-        committed_unix: None,
-        created_unix: 0,
-        updated_unix: 0,
+    let peer = MovePeer {
+        engine_id: "other".into(),
+        name: "Studio".into(),
     };
+    let row = source_row(&core, "move", AGENT, peer).unwrap();
     let fence = fence_of(&row, Vec::new(), None, json!({})).unwrap();
     core.fence_agent(AGENT, fence).unwrap();
     assert_eq!(shown(&core), (PaneState::Dead, "Moving to Studio"));
