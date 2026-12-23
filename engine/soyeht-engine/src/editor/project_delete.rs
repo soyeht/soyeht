@@ -44,9 +44,15 @@ impl ProjectDelete {
         format!("editor.delete:{}", self.place.display())
     }
 
+    /// Letter case is not compared: on many disks `Big` is `big`, and what goes there would go with it.
     fn covers(&self, place: &Path) -> bool {
-        place.starts_with(&self.place) || self.place.starts_with(place)
+        let (place, deleted) = (caseless(place), caseless(&self.place));
+        place.starts_with(&deleted) || deleted.starts_with(&place)
     }
+}
+
+fn caseless(path: &Path) -> PathBuf {
+    path.to_string_lossy().to_lowercase().into()
 }
 
 /// The deletes under way.

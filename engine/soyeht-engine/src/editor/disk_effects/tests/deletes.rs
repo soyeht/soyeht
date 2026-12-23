@@ -123,6 +123,25 @@ async fn a_delete_that_fails_closes_nothing_and_can_be_asked_again() {
     assert!(!has_tab(&mut rig) && !rig.path().exists());
 }
 
+/// The requests behind a delete go on only once it refuses the ones it clashes with.
+#[tokio::test]
+async fn a_delete_that_waits_for_a_save_keeps_its_place_until_it_started() {
+    let mut rig = Rig::typed_over_a_held_disk().await;
+    let gate = Arc::new(Gate::default());
+    gate.arm();
+    rig.fixture.core.hooks = Arc::new(HeldDeletes(Arc::clone(&gate)));
+
+    let mut wait = Rig::waiting(asked(&mut rig));
+    rig.writes.release();
+    while rig.fixture.core.project_deletes().is_empty() {
+        assert!(!wait.is_concurrent(), "the requests behind it went on");
+        let (_, work, _) = wait.into_parts();
+        wait = Rig::waiting(work()(&mut rig.fixture.core).unwrap());
+    }
+    assert!(wait.is_concurrent());
+    end(&mut rig, &gate);
+}
+
 /// What a request finds out about a delete it did not ask for.
 #[tokio::test]
 async fn another_workspace_on_the_folder_is_refused_too() {
