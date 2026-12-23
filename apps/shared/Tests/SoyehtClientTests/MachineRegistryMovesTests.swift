@@ -190,7 +190,7 @@
         "revoked": .revoked,
       ]
       let answers: [String: MachineRemoval] = [
-        "asks": .asks, "asksAboutTheMove": .asksAboutTheMove, "refuses": .refuses,
+        "ask": .asks, "askWithWarning": .asksAboutTheMove, "refuse": .refuses,
       ]
       let cases = ContractVector.cases(try ContractVector.load("machine-remove"), "cases")
       #expect(cases.count >= 9)
