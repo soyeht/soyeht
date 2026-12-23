@@ -26,7 +26,7 @@ public struct MoveRecordCard: Sendable {
       ? nil
       : MoveWords.fill(ClientPolicy.moveBringBackNeedsComputer, [("machine", record.peer.name)])
   }
-  /// The other computer's panes are not in this window yet (contract 22).
+  /// The window does not go from the record to the pane on the other computer yet.
   public var openThereReason: String {
     MoveWords.fill(ClientPolicy.moveOpenThereNotYet, [("machine", record.peer.name)])
   }

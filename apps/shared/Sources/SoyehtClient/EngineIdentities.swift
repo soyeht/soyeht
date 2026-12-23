@@ -43,6 +43,22 @@ struct EngineIdentities {
 
   func recorded(_ holder: Holder) -> String? { entries[holder]?.engineId }
 
+  /// Each engine a holder of `order` has recorded, once, with the holder whose connection stays when
+  /// two name it: the local one, then a paired one, then the first of the list.
+  func engines(in order: [Holder]) -> [(holder: Holder, engineId: String)] {
+    let recorded = order.compactMap { holder in
+      entries[holder].flatMap { entry in
+        entry.engineId.map { (holder: holder, engineId: $0, route: entry.route) }
+      }
+    }
+    let ranked = [EngineRouteKind.local, .paired, .ssh].flatMap { route in
+      recorded.filter { $0.route == route }
+    }
+    return recorded.filter { one in
+      ranked.first { $0.engineId == one.engineId }?.holder == one.holder
+    }.map { ($0.holder, $0.engineId) }
+  }
+
   /// The verdict on `engineId`, claimed by `holder`; it is recorded when admitted.
   mutating func admit(_ engineId: String, holder: Holder) -> Verdict {
     guard let entry = entries[holder] else { return Verdict(admission: .sameEngine, closes: []) }

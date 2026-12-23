@@ -66,8 +66,8 @@ public protocol MoveMachine: Sendable {
   func upload(_ method: RequestMethod, _ params: JsonValue, bytes: Data) async throws -> JsonValue
   /// As `call`, for a request whose answer carries an attachment (`move.part.get`).
   func download(_ method: RequestMethod, _ params: JsonValue) async throws -> (JsonValue, Data)
-  /// The `capabilities` of the engine, as its snapshot lists them.
-  var capabilities: [String] { get }
+  /// The `capabilities` of the engine, as it last listed them; none while it has not answered.
+  var capabilities: [String]? { get async }
   /// The next `move.updated` of `moveId` this connection has received and the carrier has not
   /// read, waiting up to `within`.
   func nextUpdate(moveId: String, within: Duration) async -> MoveUpdatedEvent?

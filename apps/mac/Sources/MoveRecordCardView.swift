@@ -41,8 +41,8 @@ struct MoveRecordCardView: View {
           .disabled(!card.canBringBack)
           .help(card.bringBackReason ?? "")
           .accessibilityIdentifier("move-bring-back")
-        // The other computer's panes are not in this window yet (contract 22): the button is there
-        // and says why it does nothing.
+        // The window does not go from the record to the pane on the other computer yet: the button
+        // is there and says so.
         Button(ClientPolicy.moveOpenThere) {}
           .buttonStyle(.paneSecondary)
           .disabled(true)

@@ -1,0 +1,185 @@
+#if os(macOS)
+  import Foundation
+  import Observation
+  import SoyehtProtocol
+  import Testing
+  import os
+
+  @testable import SoyehtClient
+
+  /// The machines a window hands to a move (contract 26, section 10.2): the one in view is where it
+  /// starts, and the others are where it can go.
+  @MainActor @Suite struct TheMachinesOfAMove {
+    private static let move = EngineCapability.session_move.rawValue
+
+    /// A registry with a paired machine for each `(id, name, engine id)`, and the engine of this
+    /// computer connected as `e0`, with an agent pane `p`.
+    private func registry(_ machines: [(String, String, String)] = []) throws -> MachineRegistry {
+      let (store, vault) = (MemoryStore(), MemoryVault())
+      try store.save(
+        machines.map { SavedMachine(id: $0.0, name: $0.1, route: .paired, engineId: $0.2) })
+      for (id, _, engineId) in machines {
+        try vault.save(savedAccess(engineId: engineId), machineId: id)
+      }
+      let greeting = Greeting.line + (try Greeting.challenge(engineId: "e9"))
+      let registry = MachineRegistry(
+        local: EngineClient(socket: ""), store: store,
+        launcher: ScriptedLauncher([{ ScriptedPipe(output: [greeting], ends: false) }]),
+        vault: vault, makeId: { "added" })
+      #expect(registry.local.identityGate?("e0") == .admitted)
+      greet(registry.local, name: "Studio")
+      registry.local.acceptPane(PaneLayoutFixture.pane("p", workspace: "w", mode: .agent))
+      return registry
+    }
+
+    /// What `recordWelcome` keeps of an engine that answered.
+    private func greet(_ client: EngineClient, name: String?, offering: Set<String> = [move]) {
+      client.connected = true
+      client.machineName = name
+      (client.engineCapabilities, client.lastOffered) = (offering, offering)
+    }
+
+    private func sheet(_ client: EngineClient) -> [String]? {
+      MoveSheetEntry.model(for: "p", in: client)?.sheet.candidates.map(\.name)
+    }
+
+    @Test func withNoOtherMachineNothingIsOfferedAndTheWordsStillNameThisComputer() throws {
+      let registry = try registry()
+      let local = registry.local
+      #expect(!MoveSheetEntry.offered(for: "p", in: local) && sheet(local) == nil)
+      #expect(local.moveRoute?()?.targets.isEmpty == true)
+      #expect(local.moveRoute?()?.here == "Studio")
+      // The other computer keeps the name, so there it is not "this computer".
+      local.machineName = nil
+      #expect(local.moveRoute?()?.here == ClientPolicy.moveThisComputer)
+      #expect(local.moveRoute?()?.source.peer.name == ClientPolicy.moveAnotherComputer)
+    }
+
+    @Test func aMachineThatHasAnsweredIsOfferedByItsNameUntilThePaneCannotMove() throws {
+      let registry = try registry([("m1", "Linux box", "e1")])
+      let (local, box) = (registry.local, try #require(registry.handles.first).client)
+      #expect(!MoveSheetEntry.offered(for: "p", in: local), "it has not answered yet")
+      greet(box, name: "box", offering: [])
+      #expect(!MoveSheetEntry.offered(for: "p", in: local), "its engine is too old")
+      greet(box, name: "box")
+      #expect(sheet(local) == ["Linux box"], "the name the person gave it")
+      // One that drops stays: the sheet says it did not answer, and its open moves are decided.
+      box.disconnect()
+      #expect(sheet(local) == ["Linux box"])
+      var pane = PaneLayoutFixture.pane("p", workspace: "w", mode: .agent)
+      let peer = MovePeer(engineId: "e1", name: "Linux box")
+      pane.move = PaneMove(moveId: "m", state: .committed, peer: peer)
+      local.acceptPane(pane)
+      #expect(sheet(local) == nil, "the record of a session that moved")
+      local.acceptPane(PaneLayoutFixture.pane("p", workspace: "w", mode: .agent))
+      local.openMoves.apply(
+        MoveUpdatedEvent(
+          eventId: "1", at: "", moveId: "m", side: .source, state: .prepared, paneId: "p"))
+      #expect(sheet(local) == nil, "a move of it is open")
+      local.connected = false
+      #expect(!MoveSheetEntry.offered(for: "p", in: local))
+    }
+
+    @Test func aMachineAddedWhileTheWindowIsOpenIsOfferedWithoutOpeningItAgain() async throws {
+      let registry = try registry()
+      let local = registry.local
+      /// Reads what the Pane menu enables by, and says when it has to be read again.
+      func asksAgain() -> Counter {
+        let counter = Counter()
+        let offered = withObservationTracking {
+          MoveSheetEntry.offered(for: "p", in: local)
+        } onChange: {
+          counter.count.withLock { $0 += 1 }
+        }
+        #expect(!offered)
+        return counter
+      }
+      let added = asksAgain()
+      let handle = try registry.add(name: "Linux box", target: "ana@box")
+      defer { registry.stop() }
+      #expect(added.count.withLock { $0 } == 1)
+      let answered = asksAgain()
+      #expect(await settles(within: 3000) { handle.machine.engineId == "e9" })
+      #expect(answered.count.withLock { $0 } == 1)
+      let greeted = asksAgain()
+      greet(handle.client, name: "box")
+      #expect(greeted.count.withLock { $0 } == 1)
+      #expect(sheet(local) == ["Linux box"])
+    }
+
+    @Test func theMachineInViewIsWhereTheMoveStartsAndThisComputerIsOneOfTheOthers() throws {
+      let registry = try registry([("m1", "Linux box", "e1"), ("m2", "Laptop", "e2")])
+      let box = registry.handles[0].client
+      for handle in registry.handles { greet(handle.client, name: "host") }
+      box.acceptPane(PaneLayoutFixture.pane("p", workspace: "w", mode: .agent))
+      let route = try #require(box.moveRoute?())
+      #expect(route.here == "Linux box" && route.source.peer.engineId == "e1")
+      #expect(route.targets.map(\.engineId) == ["e0", "e2"])
+      #expect(route.targets.map(\.party.peer.name) == ["Studio", "Laptop"])
+      #expect(sheet(box) == ["Studio", "Laptop"])
+    }
+
+    @Test func finishAsksTheMachineTheBannerFoundAndTheOneInView() async throws {
+      let registry = try registry([("m0", "Laptop", "e2"), ("m1", "Linux box", "e1")])
+      let local = registry.local
+      let peer = MovePeer(engineId: "e1", name: "box")
+      // The machine has not answered since the window opened: the move is still offered.
+      local.openMoves.apply(
+        MoveUpdatedEvent(
+          eventId: "1", at: "", moveId: "m", side: .source, state: .prepared, paneId: "p",
+          peer: peer))
+      let banner = try #require(MoveSheetEntry.banner(for: "p", in: local))
+      #expect(banner.canFinish)
+      var asked: [String] = []
+      func answer(_ client: EngineClient, _ name: String, _ side: MoveSide, _ state: MoveState)
+        throws
+      {
+        let status = try JsonValue.encoded(
+          MoveStatusResult(moves: [
+            MoveInfo(moveId: "m", side: side, state: state, paneId: "p", commitSeq: "4")
+          ]))
+        client.requestStub = { method, _ in
+          asked.append("\(name) \(method.rawValue)")
+          return status
+        }
+      }
+      try answer(local, "here", .source, .committed)
+      try answer(registry.handles[0].client, "laptop", .target, .started)
+      try answer(registry.handles[1].client, "box", .target, .started)
+      let model = try #require(MoveSheetEntry.reopening(banner.move, doing: .finish, in: local))
+      #expect(model.sheet.candidate?.name == "Linux box")
+      try await until {
+        if case .ended(.moved) = model.sheet.stage { true } else { false }
+      }
+      let status = RequestMethod.moveStatus.rawValue
+      #expect(Set(asked) == ["here \(status)", "box \(status)"])
+    }
+
+    @Test func aMachineThatHasNotAnsweredDidNotAnswerAndIsNotTooOld() async throws {
+      let registry = try registry([("m1", "Linux box", "e1")])
+      registry.local.requestStub = { _, _ in throw ClientFailure.disconnected }
+      let route = try #require(registry.local.moveRoute?())
+      func check() async -> MoveCheck {
+        await MoveCarrier(
+          source: route.source, target: route.targets[0].party, time: MoveSystemTime(),
+          report: { _, _ in }
+        ).check(paneId: "p")
+      }
+      guard case .stopped(.stopped(_, tryAgain: true)) = await check() else {
+        Issue.record("it was not asked")
+        return
+      }
+      // The route in hand reads what the engine says once it does.
+      greet(registry.handles[0].client, name: "box", offering: [])
+      guard case .stopped(.refused(let refused)) = await check() else {
+        Issue.record("an engine without the capability was asked")
+        return
+      }
+      #expect(refused.findings.map(\.reason) == [.engine_too_old])
+    }
+  }
+
+  private final class Counter: Sendable {
+    let count = OSAllocatedUnfairLock(initialState: 0)
+  }
+#endif

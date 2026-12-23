@@ -93,12 +93,13 @@ mod tests {
     use super::arrived_on;
     use crate::workbench::machines::testing;
     use gpui::TestAppContext;
+    use soyeht_protocol::client_policy::MOVE_THIS_COMPUTER;
 
     #[gpui::test]
     fn an_arrival_on_another_machine_names_that_machine_and_not_this_computer(
         cx: &mut TestAppContext,
     ) {
-        for (remote, name) in [(true, "box"), (false, "this computer")] {
+        for (remote, name) in [(true, "box"), (false, MOVE_THIS_COMPUTER)] {
             let workbench = testing::window(cx, remote);
             assert_eq!(workbench.read_with(cx, |wb, _| arrived_on(wb)), name);
         }

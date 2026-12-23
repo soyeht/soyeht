@@ -8,11 +8,14 @@ public struct MoveComputer: Sendable {
   public let engineId: String
   public let name: String
   public let party: MoveParty
+  /// Whether its engine offers `session-move`; none while it has not answered.
+  public let offersMove: Bool?
 
-  public init(engineId: String, name: String, party: MoveParty) {
+  public init(engineId: String, name: String, party: MoveParty, offersMove: Bool?) {
     self.engineId = engineId
     self.name = name
     self.party = party
+    self.offersMove = offersMove
   }
 }
 

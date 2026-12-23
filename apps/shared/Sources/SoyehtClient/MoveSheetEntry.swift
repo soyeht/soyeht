@@ -1,16 +1,22 @@
 import Foundation
 import SoyehtProtocol
 
-/// Where a session can be moved from and to (contract 26, section 10.1): this computer's engine as
-/// the source, and the engines of the computers the person has paired (contract 22) as the targets.
+/// Where a session can be moved from and to (contract 26, section 10.2): the machine in view as the
+/// source, and the other machines of the window as the targets, one that is away included.
 public struct MoveRoute: Sendable {
   public let source: MoveParty
   public let targets: [MoveComputer]
+  /// What the words of a move call the source in this window.
+  public let here: String
 
-  public init(source: MoveParty, targets: [MoveComputer]) {
+  public init(source: MoveParty, targets: [MoveComputer], here: String) {
     self.source = source
     self.targets = targets
+    self.here = here
   }
+
+  /// The targets known to take a session: one that has not answered may, once it does.
+  var takers: Int { targets.count { $0.offersMove == true } }
 }
 
 /// Whether "Move to…" is offered for a pane, and the sheet it opens.
@@ -22,13 +28,23 @@ public enum MoveSheetEntry {
     connected && engineOffersMove && mode == .agent && computers > 0
   }
 
+  /// Whether "Move to…" is offered for `paneId` now: what the Pane menu enables by, and what the
+  /// sheet opens by. The record of a session that moved, and one whose move is open, have none.
+  @MainActor
+  public static func offered(for paneId: String, in client: EngineClient) -> Bool {
+    guard let pane = client.pane(paneId), !MoveRecord.isOf(pane),
+      !client.openMoves.unfinished().contains(where: { $0.paneId == paneId })
+    else { return false }
+    return offered(
+      connected: client.connected, engineOffersMove: client.engineOffers(.session_move),
+      mode: pane.mode, computers: client.moveRoute?()?.takers ?? 0)
+  }
+
   /// The sheet of `paneId`, or none when "Move to…" is not offered for it.
   @MainActor
   public static func model(for paneId: String, in client: EngineClient) -> MoveSheetModel? {
-    guard let pane = client.pane(paneId), let route = client.moveRoute?(),
-      offered(
-        connected: client.connected, engineOffersMove: client.engineOffers(.session_move),
-        mode: pane.mode, computers: route.targets.count)
+    guard offered(for: paneId, in: client), let pane = client.pane(paneId),
+      let route = client.moveRoute?()
     else { return nil }
     let harness = pane.agent.flatMap { client.harness(id: $0.harness)?.name } ?? ""
     return MoveSheetModel(
@@ -45,11 +61,11 @@ public enum MoveSheetEntry {
       of: paneId, reaching: engineIds(in: client), here: thisComputer(in: client))
   }
 
-  /// What the words of a move call this computer: the name its route gives it, once the app knows
-  /// the computers of the person.
+  /// What the words of a move call the computer in view: the name its route gives it, once its
+  /// engine has answered.
   @MainActor
   private static func thisComputer(in client: EngineClient) -> String {
-    client.moveRoute?()?.source.peer.name ?? ClientPolicy.moveThisComputer
+    client.moveRoute?()?.here ?? ClientPolicy.moveThisComputer
   }
 
   @MainActor
