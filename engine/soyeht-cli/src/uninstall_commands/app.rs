@@ -29,9 +29,9 @@ pub(super) fn forget_extracted(temporary: &[PathBuf]) -> Vec<String> {
     let mut found = Vec::new();
     for folder in temporary {
         match fs::read_dir(folder) {
-            // ignored: an entry that cannot be listed is left where it is.
             Ok(entries) => found.extend(
                 entries
+                    // ignored: an entry that cannot be listed is left where it is.
                     .filter_map(|entry| entry.ok().map(|entry| entry.path()))
                     .filter(|path| unpacked_here(path)),
             ),
