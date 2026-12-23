@@ -323,7 +323,7 @@ impl Core {
         let client = self
             .clients
             .get(connection)
-            .filter(|c| !c.outbox.is_closed())
+            .filter(|c| !c.outbox.is_closing())
             .ok_or_else(|| errors::unauthorized("Connection closed"))?;
         let actor = client
             .actor

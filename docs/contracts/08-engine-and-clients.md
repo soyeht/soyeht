@@ -151,7 +151,9 @@ while the Mac's “Pair iPhone or iPad” window is open:
    reconnects with the normal handshake. Refusal reasons: `expired`,
    `consumed`, `bad_proof`, `denied`, `revoked`.
 `device.revoke {deviceId}` invalidates the token, closes open connections and
-removes that device's push tokens.
+removes that device's push tokens. From then on its open connections ask for nothing more: a request
+the engine had not begun is refused with `unauthorized`. A device that revokes itself still reads the
+answer to that call, after which its connection closes.
 **The person's code (ADR 0164).** On a system that cannot attest the app, the engine asks for
 an action no program of the same user can fake. The rule is chosen by platform alone, never by a
 failed attestation: `SignedApp` on macOS (everything in this section as written), `PersonsCode`
@@ -344,6 +346,7 @@ only from the engine of its own computer (contract 22, section 7).
 | view everything in the workspace | yes | yes | own task/pane only | yes |
 | `pane.input` (type into raw terminal) | yes | yes | no | no |
 | `pane.prompt`, `pane.cancel`, permission, mode, config | yes | yes | no | no |
+| `pane.session.reset` (contract 19 section 6.1) | yes | yes | no | no |
 | `task.create/comment/subitem/block/release/request_review/complete` | yes | yes | own task only | yes |
 | `task.next` | no | no | yes | no |
 | `task.dispatch`, `task.unblock`, `task.list` | yes | yes | no | yes |
@@ -476,6 +479,8 @@ answered by any permission mode),
 `pane.config.set {configId, value}` → `{applied: bool, effective, sessionPreserved: bool}`,
 `pane.harness.switch {paneId, harness, model?, effort?, idempotencyKey}` →
 `{paneId, fromHarness, toHarness, newSessionId, markerSeq}`,
+`pane.session.reset {paneId, idempotencyKey}` → `{paneId}` (an avatar pane's conversation starts
+over, contract 19 section 6.1),
 `loop.set {paneId, prompt, interval, maxRounds, stopWhen, enabled}`,
 `pane.role.set {role: "chief"|"worker"}`,
 `pane.auth.start` → opens login or, on a signed-in pane, an account switch (contract 04 §7);
@@ -586,6 +591,11 @@ sends against them (ADR 0090).
   `pane.updated` or `pane.state_changed` for that pane in the same commit or after it, so a
   client that applies events in order never sees a closed pane again.
 - `pane.session_started {harness, version, sessionId, generation, options}`
+- `pane.session_reset {generation}`: the pane's conversation was started over and its transcript
+  is empty from here (contract 19 section 6.1); a client drops what it holds of it. `generation`
+  is informational. A client that was not connected gets no event: the app for Linux and Windows
+  reads again a pane whose `generation` in the snapshot changed, and the Swift replica reads again
+  every presented pane on a new connection, without comparing generations
 - `pane.state_changed {state, confidence, phrase, source}` (single enum from 05)
 - `pane.update {kind, ...}` (closed union: `agent_message_chunk`,
   `agent_thought_chunk`, `tool_call`, `tool_call_update`, `plan`,
