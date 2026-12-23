@@ -28,7 +28,11 @@ impl Workbench {
         let local = self.machines.in_view_is_local();
         let away = self.machines.engine_in_view(&self.state) == EngineInView::MachineAway;
         let mut content = if away {
-            super::machines::away_lines(self, palette)
+            let name = SharedString::from(self.machines.in_view_name());
+            column()
+                .gap(px(space::X8))
+                .child(chrome_text(FontWeight::BOLD, type_scale::SUBHEADING).child(name))
+                .child(super::machines::away_lines(self, palette))
         } else {
             self.readiness_list(palette, cx)
         };
