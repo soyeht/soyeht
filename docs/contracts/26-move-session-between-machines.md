@@ -659,7 +659,7 @@ was removed, its engine was replaced, or another client made the move. The sourc
 without it:
 
 - **Before the commit** "Cancel the move" is `move.cancel` on the source alone, with no try at the other
-  end. A source that is `committing` answers the pause `movePausedCommitting`, and one that is
+  end. A source that is `committing` leaves the pause `movePausedCommitting`, and one that is
   `committed` is not cancelled: the person is offered the release.
 - **After the commit** "Release it here anyway" is the forced release above, and the client asks first
   (section 10.5). The carrier's own wait, `forceReleaseAfterMs`, applies only when there is a computer
