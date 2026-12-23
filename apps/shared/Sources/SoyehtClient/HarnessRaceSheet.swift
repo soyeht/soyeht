@@ -50,6 +50,7 @@ struct HarnessRaceSheet: View {
     .padding(PaneInteriorMetrics.cardPadding)
     .frame(minWidth: DesignTokens.Layout.raceSheetMinWidth)
     .background(style.face)
+    .letsAppQuit()
   }
 
   private func row(_ harness: HarnessInfo) -> some View {

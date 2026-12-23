@@ -314,6 +314,8 @@ export const clientPolicy = {
     "projectTrustRestrict": "Keep restricted",
     "projectTrustRestrictedNote": "This folder is restricted: language servers run with code execution off, or do not start.",
     "projectTrustFailed": "Soyeht could not save this choice.",
+    "projectTrustRefusedRestricted": "This build of Soyeht cannot record your answer, so this folder stays restricted.",
+    "projectTrustRefusedTrusted": "This build of Soyeht cannot record your answer, so this folder stays trusted.",
     "projectTrustStateTrusted": "Trusted",
     "projectTrustStateRestricted": "Restricted",
     "projectTrustTrustedNote": "This folder is trusted: language servers may run its build files.",
