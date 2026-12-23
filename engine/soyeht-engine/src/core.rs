@@ -370,21 +370,7 @@ impl Core {
     where
         F: FnOnce(&Change<'_>) -> soyeht_store::database::Result<(Value, Vec<(String, Value)>)>,
     {
-        let caller = crate::caller::Caller::of(self, connection, method, params)?;
-        self.mutate_for(&caller, change)
-    }
-
-    pub(crate) fn mutate_for<F>(
-        &mut self,
-        caller: &crate::caller::Caller,
-        change: F,
-    ) -> Result<Mutation>
-    where
-        F: FnOnce(&Change<'_>) -> soyeht_store::database::Result<(Value, Vec<(String, Value)>)>,
-    {
-        let mutation = caller.mutate(&mut self.store, change)?;
-        self.publish(&mutation.events)?;
-        Ok(mutation)
+        crate::caller::Caller::of(self, connection, method, params)?.mutate(self, change)
     }
 
     /// Who the connection is, as the store records it with an idempotency receipt.
