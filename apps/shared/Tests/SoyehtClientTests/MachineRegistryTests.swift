@@ -1,0 +1,222 @@
+#if os(macOS)
+  import Foundation
+  import SoyehtProtocol
+  import Testing
+
+  @testable import SoyehtClient
+
+  /// Hands each machine the program of its own destination, so that the order the machines dial
+  /// in decides nothing.
+  private final class PerMachineLauncher: ProgramLauncher, @unchecked Sendable {
+    private let lock = NSLock()
+    private let scripts: [String: @Sendable (Int) -> ScriptedPipe]
+    private var started: [String: Int] = [:]
+
+    init(_ scripts: [String: @Sendable (Int) -> ScriptedPipe]) { self.scripts = scripts }
+
+    func launches(_ destination: String) -> Int { lock.withLock { started[destination] ?? 0 } }
+
+    func launch(arguments: [String]) throws -> any ProgramPipe {
+      let destination = arguments[arguments.count - 2]
+      let count = lock.withLock { () -> Int in
+        started[destination, default: 0] += 1
+        return started[destination] ?? 0
+      }
+      guard let script = scripts[destination] else { throw ClientFailure.disconnected }
+      return script(count)
+    }
+  }
+
+  final class MemoryStore: MachineStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var machines: [SavedMachine] = []
+    var failing = false
+    func load() throws -> [SavedMachine] { lock.withLock { machines } }
+    func save(_ machines: [SavedMachine]) throws {
+      if lock.withLock({ failing }) { throw CocoaError(.fileWriteUnknown) }
+      lock.withLock { self.machines = machines }
+    }
+  }
+
+  @MainActor @Suite struct MachineRegistryRules {
+    private func claiming(_ engineId: String) -> @Sendable (Int) -> ScriptedPipe {
+      { _ in
+        ScriptedPipe(
+          output: [Greeting.line + ((try? Greeting.challenge(engineId: engineId)) ?? Data())],
+          ends: false)
+      }
+    }
+
+    private func registry(
+      _ scripts: [String: @Sendable (Int) -> ScriptedPipe], store: MemoryStore = MemoryStore()
+    ) throws -> (MachineRegistry, PerMachineLauncher) {
+      let launcher = PerMachineLauncher(scripts)
+      var count = 0
+      let registry = try MachineRegistry(
+        local: EngineClient(socket: ""), store: store, launcher: launcher,
+        makeId: {
+          count += 1
+          return "m\(count)"
+        })
+      return (registry, launcher)
+    }
+
+    @Test func aMachineIsSavedWithItsFirstIdAndAnotherIdLaterIsAChangedEngine() async throws {
+      let store = MemoryStore()
+      let (registry, _) = try registry(
+        ["ana@box": { [e1 = claiming("e1"), e2 = claiming("e2")] in $0 == 1 ? e1($0) : e2($0) }],
+        store: store)
+      let handle = try registry.add(name: "", target: "ana@box")
+      #expect(handle.machine.name == "ana@box")
+      #expect(await settles(within: 3000) { handle.machine.engineId == "e1" })
+      #expect(try store.load().first?.engineId == "e1")
+      // The same machine answers with another engine: nothing but the handshake is sent, and
+      // it is asked about, not dialled again.
+      let first = handle.client
+      first.stop()
+      first.start()
+      #expect(await settles(within: 3000) { handle.client.routeProblem != nil })
+      #expect(handle.client.connectionText == ClientPolicy.machineEngineChanged)
+      #expect(handle.machine.engineId == "e1")
+      // Confirming records the new id, with a client that holds nothing of the old engine's.
+      try registry.confirmChange(of: handle.id)
+      #expect(handle.client !== first)
+      #expect(handle.machine.engineId == "e2")
+      #expect(try store.load().first?.engineId == "e2")
+      registry.stop()
+    }
+
+    @Test func aSecondRouteToOneEngineIsRefusedAndTheLocalEngineClosesAnSshOne() async throws {
+      let (registry, launcher) = try registry([
+        "a": claiming("e1"), "b": claiming("e1"),
+      ])
+      let first = try registry.add(name: "A", target: "a")
+      #expect(await settles(within: 3000) { first.machine.engineId == "e1" })
+      let second = try registry.add(name: "B", target: "b")
+      #expect(await settles(within: 3000) { second.client.routeProblem != nil })
+      #expect(second.client.connectionText == ClientPolicy.machineSameEngine)
+      #expect(first.client.routeProblem == nil)
+      #expect(launcher.launches("b") == 1)
+      // The local engine answers with the id of the first machine: that route is the one closed.
+      #expect(registry.local.identityGate?("e1") == .admitted)
+      guard case .engine(.sameEngine)? = first.client.routeProblem else {
+        Issue.record("the route of the first machine was not closed")
+        return
+      }
+      registry.stop()
+    }
+
+    @Test func eachMachineReconnectsOnItsOwnAndTheOthersAreLeftAlone() async throws {
+      let (registry, launcher) = try registry([
+        "a": { _ in ScriptedPipe(status: 255) }, "b": claiming("e2"),
+      ])
+      let lost = try registry.add(name: "A", target: "a")
+      let other = try registry.add(name: "B", target: "b")
+      #expect(await settles(within: 3000) { launcher.launches("a") == 1 })
+      #expect(await settles(within: 3000) { other.machine.engineId == "e2" })
+      let revision = other.client.connectionRevision
+      lost.client.systemWoke()
+      #expect(await settles(within: 1000) { launcher.launches("a") == 2 })
+      #expect(launcher.launches("b") == 1 && other.client.connectionRevision == revision)
+      #expect(other.client.routeProblem == nil && other.machine.engineId == "e2")
+      registry.stop()
+    }
+
+    @Test func theFileKeepsWhatABuildThatCannotDialAnSshMachineDoesNotShow() throws {
+      let store = MemoryStore()
+      let target = try #require(SSHTarget(parsing: "ana@box"))
+      try store.save([
+        SavedMachine(id: "m1", name: "Box", route: .ssh(target), engineId: "e1")
+      ])
+      let phone = try MachineRegistry(
+        local: EngineClient(socket: ""), store: store, launcher: nil)
+      #expect(phone.handles.isEmpty)
+      #expect(throws: MachineError.sshUnavailable) { try phone.add(name: "", target: "ana@box") }
+      #expect(throws: MachineError.notATarget) {
+        try MachineRegistry(
+          local: EngineClient(socket: ""), store: store,
+          launcher: ScriptedLauncher([{ ScriptedPipe() }])
+        ).add(name: "", target: "not a target")
+      }
+      try phone.remove("none")
+      #expect(try store.load().map(\.id) == ["m1"])
+      let mac = try MachineRegistry(
+        local: EngineClient(socket: ""), store: store,
+        launcher: ScriptedLauncher([{ ScriptedPipe() }]))
+      #expect(mac.handles.map(\.machine.engineId) == ["e1"])
+    }
+
+    @Test func aNameAnEngineSendsIsShownWithoutWhatHidesText() {
+      #expect(EngineClient.shown("gpu\u{202E}-box\u{7}\n") == "gpu-box")
+      #expect(EngineClient.shown("\u{200B}\u{0}") == nil)
+      #expect(EngineClient.shown(String(repeating: "a", count: 300))?.utf8.count == 128)
+    }
+
+    @Test func theMachinesAreKeptInTheAppsOwnFileAndNothingElseOfThem() throws {
+      let directory = FileManager.default.temporaryDirectory
+        .appendingPathComponent("sn-next-machines-" + UUID().uuidString.prefix(8))
+      defer { try? FileManager.default.removeItem(at: directory) }
+      let store = FileMachineStore(url: directory.appendingPathComponent("machines.json"))
+      #expect(try store.load().isEmpty)
+      let target = try #require(SSHTarget(parsing: "ana@box:2222"))
+      let saved = [
+        SavedMachine(id: "m1", name: "Box", route: .ssh(target), engineId: "e1"),
+        SavedMachine(id: "m2", name: "Mac", route: .paired, engineId: nil),
+      ]
+      try store.save(saved)
+      #expect(try store.load() == saved)
+    }
+
+    @Test func aMachineIsNotRemovedWhenTheFileCannotBeWritten() async throws {
+      let store = MemoryStore()
+      let (registry, _) = try registry(["ana@box": claiming("e1")], store: store)
+      let handle = try registry.add(name: "", target: "ana@box")
+      store.failing = true
+      #expect(throws: CocoaError.self) { try registry.remove(handle.id) }
+      #expect(registry.handles.map(\.id) == [handle.id])
+      store.failing = false
+      try registry.remove(handle.id)
+      #expect(registry.handles.isEmpty)
+      #expect(try store.load().isEmpty)
+    }
+
+    @Test func aMachineThatCannotBeSavedIsNotHalfAdded() async throws {
+      let store = MemoryStore()
+      let (registry, launcher) = try registry(["ana@box": claiming("e1")], store: store)
+      store.failing = true
+      #expect(throws: CocoaError.self) { try registry.add(name: "", target: "ana@box") }
+      #expect(registry.handles.isEmpty)
+      try await Task.sleep(for: .milliseconds(100))
+      #expect(launcher.launches("ana@box") == 0)
+    }
+
+    @Test func theFileOfMachinesIsOwnerOnlyAndAnEntryOutsideTheGrammarIsRefused() throws {
+      let directory = FileManager.default.temporaryDirectory
+        .appendingPathComponent("sn-next-machines-" + UUID().uuidString.prefix(8))
+      defer { try? FileManager.default.removeItem(at: directory) }
+      let file = directory.appendingPathComponent("machines.json")
+      let store = FileMachineStore(url: file)
+      let target = try #require(SSHTarget(parsing: "ana@box:2222"))
+      try store.save([SavedMachine(id: "m1", name: "Box", route: .ssh(target), engineId: "e1")])
+      func mode(_ url: URL) throws -> Int {
+        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        return (attributes[.posixPermissions] as? Int) ?? -1
+      }
+      #expect(try mode(file) == 0o600)
+      #expect(try mode(directory) == 0o700)
+      // A second save replaces the file and leaves nothing beside it.
+      try store.save([])
+      #expect(try mode(file) == 0o600)
+      #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).count == 1)
+      let bad = Data(
+        #"[{"id":"m1","name":"x","route":{"ssh":{"_0":"-oProxyCommand=x@a"}}}]"#.utf8)
+      try bad.write(to: file)
+      #expect(throws: DecodingError.self) { try store.load() }
+      let fields = Data(
+        #"[{"id":"m1","name":"x","route":{"ssh":{"_0":{"user":"-oX","host":"a b;c","port":-7}}}}]"#
+          .utf8)
+      try fields.write(to: file)
+      #expect(throws: DecodingError.self) { try store.load() }
+    }
+  }
+#endif
