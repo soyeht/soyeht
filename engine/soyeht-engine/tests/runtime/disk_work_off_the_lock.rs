@@ -335,6 +335,11 @@ fn a_folder_being_deleted_is_changed_by_nobody_else() {
             "project.entry.rename",
             rename("beside.txt", "big/beside.txt"),
         ),
+        // The same folder, on a disk that does not tell letter case apart.
+        (
+            "project.entry.rename",
+            rename("beside.txt", "Big/beside.txt"),
+        ),
     ] {
         let (kind, message) = refusal(&mut other, method, params.clone());
         assert_eq!(kind, "stale_version", "{method} {params}: {message}");
