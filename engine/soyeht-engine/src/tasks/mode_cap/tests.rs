@@ -139,10 +139,8 @@ impl Rig {
         }
         let raw = json!({"workspaceId":WORKSPACE,"taskId":"SEED-1","preset":preset,
             "idempotencyKey":key});
-        self.core
-            .task_dispatch(connection, &raw)
-            .err()
-            .map(|error| errors::kind(&error))
+        let outcome = self.core.task_dispatch(connection, &raw);
+        self.refusal(outcome)
     }
 
     fn create(
@@ -159,10 +157,18 @@ impl Rig {
                 json!(executor["dispatch"].as_bool().unwrap_or(false)),
             );
         }
-        self.core
-            .task_author(connection, method::TASK_CREATE, &raw)
-            .err()
-            .map(|error| errors::kind(&error))
+        let outcome = self.core.task_author(connection, method::TASK_CREATE, &raw);
+        self.refusal(outcome)
+    }
+
+    /// Why the request was refused, once the work it does off the lock is done.
+    fn refusal(&mut self, outcome: crate::errors::Result<Outcome>) -> Option<ErrorKind> {
+        match outcome {
+            Ok(Outcome::Offload(offload)) => offload.run_inline(&mut self.core),
+            outcome => outcome,
+        }
+        .err()
+        .map(|error| errors::kind(&error))
     }
 
     fn task_count(&self) -> usize {
