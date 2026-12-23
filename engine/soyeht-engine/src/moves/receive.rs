@@ -67,6 +67,7 @@ pub(super) fn receive(core: &mut Core, connection: &str, params: &Value) -> Resu
             ));
         }
     };
+    crate::keep_awake::note_work(core);
     let data = core.directory.clone();
     let (connection, params) = (connection.to_owned(), params.clone());
     let probed: Vec<_> = candidate.iter().cloned().collect();
