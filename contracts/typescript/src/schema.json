@@ -19329,6 +19329,7 @@
       "editorNotConnected": "Not connected. Your changes are kept here.",
       "editorEditsStale": "The file changed before your last changes were saved.",
       "editorEditsPaused": "Typing is paused. Copy what you need first.",
+      "editorEditsPausedRetry": "Typing is paused. Try again, or copy what you need first.",
       "editorEditsDiscard": "Discard mine, load current text",
       "editorEditsHeld": "Your last changes are not in the file yet.",
       "editorEditsLostOnClose": "Its last changes are not saved and will be lost.",

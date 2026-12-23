@@ -37,14 +37,6 @@ struct EditorPaneView: View {
 
   private var currentDiff: FileDiffResult? { view?.readyDiff }
 
-  private func discardRefusedEdits(_ fileId: String) {
-    Task { @MainActor in
-      do {
-        try await client.discardRefusedEditorEdits(fileId)
-      } catch { client.reportEditorFailure(error, fileId: fileId) }
-    }
-  }
-
   private func saveAgain(_ fileId: String) {
     Task { @MainActor in
       do {
@@ -70,9 +62,11 @@ struct EditorPaneView: View {
         }
         if let refusal = view.refusal {
           EditorBanner(
-            text: refusal, actionTitle: ClientPolicy.editorEditsDiscard,
+            text: refusal.text, actionTitle: ClientPolicy.editorEditsDiscard,
             actionHelp: "\(ClientPolicy.editorEditsDiscard) (⇧⌘⌫)",
-            action: { discardRefusedEdits(view.file.fileId) })
+            retry: refusal.offersRetry
+              ? { client.retryRefusedEditorEdits(view.file.fileId) } : nil,
+            action: { client.discardRefusedEdits(in: view.file.fileId) })
         }
         if let text = view.saveStatus.text {
           EditorBanner(
@@ -357,7 +351,8 @@ private struct EditorCodeViewport: View {
           vimEnabled: vimEnabled, vimMode: $vimMode, vimCommandLine: $vimCommandLine,
           onDefinition: definition, onReferences: findReferences, find: find,
           softWrap: inputPreferences.softWrap,
-          onToggleSoftWrap: { inputPreferences.setSoftWrap(!inputPreferences.softWrap) }
+          onToggleSoftWrap: { inputPreferences.setSoftWrap(!inputPreferences.softWrap) },
+          onDiscardRefusedEdits: { client.discardRefusedEdits(in: view.file.fileId) }
         )
         .background(MacTheme.face)
         if view.file.language == .markdown, let viewport = view.viewport,

@@ -41,6 +41,34 @@
     #expect(client.problem == nil)
   }
 
+  /// The person is typing when the engine goes: whether it took the last key or not, nothing is
+  /// lost, nothing is made twice, and no alert says what the status bar says.
+  @MainActor @Test func anEditCutOffByTheEndOfTheEngineRaisesNoAlertAndIsInTheFile() async throws {
+    guard let fixture = EngineFixture() else { return }
+    let client = EngineClient(socket: fixture.socketPath)
+    defer { fixture.tearDown(client) }
+    try await fixture.startAndConnect(client)
+    let (file, fileId) = try await openNotes(client, in: fixture.directory)
+    try await until { client.channel.pending.count == 0 }
+
+    client.type("!", after: 3, in: fileId)
+    while client.channel.pending.count == 0, client.hasUnacknowledgedEdits(fileId) {
+      await Task.yield()
+    }
+    if let engine = fixture.engine { kill(engine.processIdentifier, SIGKILL) }
+    client.type("?", after: 4, in: fileId)
+    fixture.engine?.waitUntilExit()
+    try await until { !client.connected }
+    #expect(client.shownText(fileId) == ["one!?", "two", ""])
+    #expect(client.editorConnectionNotice == ClientPolicy.editorNotConnected)
+    #expect(client.problem == nil)
+
+    fixture.engine = try fixture.launch(fixture.engineProgram)
+    try await until { client.editorFiles[fileId]?.headerStatus == .saved && client.connected }
+    #expect(try String(contentsOf: file, encoding: .utf8) == "one!?\ntwo\n")
+    #expect(client.problem == nil)
+  }
+
   /// The file changed while this client was away, and another client saw the engine take the change
   /// before this one is back, so what was typed here is an edit of a text the engine has not got.
   @MainActor @Test func whatWasTypedOnATextThatChangedMeanwhileStaysHereAndOffTheDisk()

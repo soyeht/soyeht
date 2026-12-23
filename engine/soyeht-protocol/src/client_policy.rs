@@ -86,6 +86,8 @@ pub const EDITOR_SAVE_AGAIN: &str = "Save again";
 pub const EDITOR_NOT_CONNECTED: &str = "Not connected. Your changes are kept here.";
 pub const EDITOR_EDITS_STALE: &str = "The file changed before your last changes were saved.";
 pub const EDITOR_EDITS_PAUSED: &str = "Typing is paused. Copy what you need first.";
+pub const EDITOR_EDITS_PAUSED_RETRY: &str =
+    "Typing is paused. Try again, or copy what you need first.";
 pub const EDITOR_EDITS_DISCARD: &str = "Discard mine, load current text";
 pub const EDITOR_EDITS_HELD: &str = "Your last changes are not in the file yet.";
 pub const EDITOR_EDITS_LOST_ON_CLOSE: &str = "Its last changes are not saved and will be lost.";

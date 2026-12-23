@@ -19,7 +19,7 @@ public struct EditorFileView: Sendable {
   /// The diff against HEAD, read after the text is shown (`EngineClient.loadEditorDiff`).
   public var diff: EditorDiffState = .none
   /// Why the engine does not take what was typed, when it does not; the pane says it.
-  public internal(set) var refusal: String?
+  public internal(set) var refusal: EditorEditRefusal?
   /// The revision of the text on screen while the engine has another: after a snapshot, until
   /// the page is read again. An edit typed in between is an edit of this one.
   var textRevision: String?

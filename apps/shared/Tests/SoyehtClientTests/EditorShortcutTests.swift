@@ -84,6 +84,42 @@ import Testing
     #expect(textView.string == "abcΩ")
   }
 
+  /// Cmd+Shift+Delete discards only while the text is read-only; no other key ever does.
+  @MainActor @Test func onlyTheDiscardKeyDiscardsAndOnlyWhileTypingIsPaused() {
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled],
+      backing: .buffered, defer: false)
+    let textView = EditorKeyCommandTextView(frame: window.contentView!.bounds)
+    window.contentView!.addSubview(textView)
+    textView.string = "abc"
+    var discards = 0
+    textView.onDiscardRefusedEdits = { discards += 1 }
+    #expect(window.makeFirstResponder(textView))
+    func press(_ key: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = []) {
+      deliver(
+        keyDown(key, key: key, keyCode: code, flags: flags, window: window), in: window,
+        menu: NSMenu())
+    }
+
+    press("\u{7F}", 51, [.command, .shift])
+    #expect(discards == 0)
+
+    textView.isEditable = false
+    #expect(window.firstResponder === textView)
+    textView.string = "abc"
+    for flags in [[], .command, .shift, [.command, .shift]] as [NSEvent.ModifierFlags] {
+      press("\r", 36, flags)
+      press("\u{1B}", 53, flags)
+    }
+    press("\u{7F}", 51)
+    press("\u{7F}", 51, .command)
+    #expect(discards == 0)
+    #expect(textView.string == "abc")
+
+    press("\u{7F}", 51, [.command, .shift])
+    #expect(discards == 1)
+  }
+
   /// With the find field focused, the menu item catches the same key and nothing is typed.
   @MainActor @Test func softWrapKeyReachesTheMenuFromTheFindField() throws {
     let window = NSWindow(

@@ -164,9 +164,13 @@ import Testing
   #expect(!engine.client.connected)
   #expect(engine.shown == ["one!?"])
   #expect(engine.view?.headerStatus == .unsaved)
+  // The status bar says it: an alert would say it again.
+  #expect(engine.client.editorConnectionNotice == ClientPolicy.editorNotConnected)
+  #expect(engine.client.problem == nil)
 
   try await engine.connect()
 
+  #expect(engine.client.problem == nil)
   #expect(engine.lines == ["one!?"])
   #expect(engine.writes.map(\.text) == ["!", "!", "?"])
   #expect(engine.writes.first?.key == engine.writes.dropFirst().first?.key)
@@ -268,6 +272,9 @@ import Testing
   #expect(engine.writes.map(\.text) == ["!"])
   #expect(engine.conflicted)
   #expect(engine.view?.headerStatus == .conflict)
+  // The conflict has its own line, which compares the versions: there is nothing to try again.
+  #expect(engine.view?.refusal == nil)
+  engine.client.retryRefusedEditorEdits("file-1")
   #expect(engine.shown == ["one!?"])
   #expect(try await engine.client.previewEditorDraft("file-1").lines.map(\.text) == ["one!?"])
   #expect(
@@ -312,10 +319,13 @@ import Testing
     #expect(engine.shown == ["one!"])
     #expect(engine.view?.headerStatus == .notSaved)
     #expect(engine.view?.takesEdits == false)
-    #expect(engine.view?.refusal?.hasPrefix(ClientPolicy.editorEditsStale) == true)
+    #expect(engine.view?.refusal?.text.hasPrefix(ClientPolicy.editorEditsStale) == true)
+    #expect(engine.view?.refusal?.offersRetry == false)
     #expect(engine.lines == ["theirs"])
   }
   refused()
+  engine.client.retryRefusedEditorEdits("file-1")
+  #expect(engine.writes.count == 1)
   // Neither another tab, a read, another page, an undo nor another connection discards it.
   engine.client.select(nil)
   engine.client.select("pane-1")
@@ -350,9 +360,52 @@ import Testing
   engine.refusal = .remote("invalid_params", "Edited file exceeds the editor size limit")
   engine.type("!", line: 0, column: 3)
   await engine.client.settleEditorWrites("file-1")
-  #expect(engine.view?.refusal?.hasPrefix("Edited file exceeds the editor size limit") == true)
+  #expect(
+    engine.view?.refusal?.text
+      == "Edited file exceeds the editor size limit \(ClientPolicy.editorEditsPausedRetry)")
   #expect(engine.shown == ["one!"])
   #expect(engine.client.problem == nil)
+}
+
+@MainActor @Test func aFullDiskLeavesTheEditsToBeTriedAgain() async throws {
+  let engine = FakeFileEngine(lines: ["one"])
+  try await engine.open()
+  engine.refusal = .remote(ErrorKind.disk_full.rawValue, "The disk is full")
+  engine.type("!", line: 0, column: 3)
+  engine.type("?", line: 0, column: 4)
+  await engine.client.settleEditorWrites("file-1")
+  #expect(
+    engine.view?.refusal?.text == "The disk is full \(ClientPolicy.editorEditsPausedRetry)")
+  #expect(engine.view?.refusal?.offersRetry == true)
+  #expect(engine.client.filesWithUnsentEdits.map(\.fileId) == ["file-1"])
+  #expect(engine.writes.map(\.text) == ["!"])
+
+  // Refused again: one more request for the one press, and the pane says the new words.
+  engine.refusal = .remote(ErrorKind.internal_error.rawValue, "Engine failed")
+  engine.client.retryRefusedEditorEdits("file-1")
+  await engine.client.settleEditorWrites("file-1")
+  #expect(engine.writes.map(\.text) == ["!", "!"])
+  #expect(engine.view?.refusal?.text.hasPrefix("Engine failed") == true)
+  #expect(engine.view?.takesEdits == false)
+  #expect(engine.shown == ["one!?"])
+
+  engine.refusal = nil
+  engine.client.retryRefusedEditorEdits("file-1")
+  await engine.client.settleEditorWrites("file-1")
+  #expect(engine.lines == ["one!?"])
+  #expect(engine.writes.map(\.text) == ["!", "!", "!", "?"])
+  #expect(engine.view?.refusal == nil)
+  #expect(engine.client.filesWithUnsentEdits.isEmpty)
+  #expect(engine.client.problem == nil)
+}
+
+@MainActor @Test func onlyAnAnswerOfTheEngineIsARefusal() {
+  #expect(EditorEditRefusal(ClientFailure.disconnected) == nil)
+  #expect(EditorEditRefusal(ClientFailure.requestTimeout("file.write")) == nil)
+  #expect(EditorEditRefusal(ClientFailure.invalidFrame) == nil)
+  let gone = EditorEditRefusal(ClientFailure.remote(ErrorKind.not_found.rawValue, "No such file"))
+  #expect(gone?.offersRetry == false)
+  #expect(gone?.text == "No such file \(ClientPolicy.editorEditsPaused)")
 }
 
 @MainActor @Test func aPaneWithTextThatIsOnlyHereClosesOnlyWhenThePersonWasAsked() async throws {

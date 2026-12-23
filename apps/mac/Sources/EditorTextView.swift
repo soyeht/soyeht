@@ -144,12 +144,6 @@ import SoyehtClient
 
   override func editorKeyEquivalent(with event: NSEvent) -> Bool {
     if keepsPaneArrowChord(event) { return true }
-    if !isEditable, window?.firstResponder === self,
-      EditorShortcut.discardRefusedEdits.matches(event)
-    {
-      inputDelegate?.discardRefusedEdits()
-      return true
-    }
     let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
     let key = event.charactersIgnoringModifiers?.lowercased()
     guard flags.contains(.command), window?.firstResponder === self else {

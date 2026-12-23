@@ -106,6 +106,7 @@ public enum ClientPolicy {
     public static let editorNotConnected = "Not connected. Your changes are kept here."
     public static let editorEditsStale = "The file changed before your last changes were saved."
     public static let editorEditsPaused = "Typing is paused. Copy what you need first."
+    public static let editorEditsPausedRetry = "Typing is paused. Try again, or copy what you need first."
     public static let editorEditsDiscard = "Discard mine, load current text"
     public static let editorEditsHeld = "Your last changes are not in the file yet."
     public static let editorEditsLostOnClose = "Its last changes are not saved and will be lost."

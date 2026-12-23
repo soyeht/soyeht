@@ -56,12 +56,20 @@ public struct EditorShortcut: Equatable, Sendable {
   /// the text. Subclasses override `editorKeyEquivalent(with:)`, not `performKeyEquivalent`.
   @MainActor open class EditorKeyCommandTextView: HostFileTextView {
     public var onToggleSoftWrap: (() -> Void)?
+    /// Runs for `EditorShortcut.discardRefusedEdits`, only while the text cannot be edited.
+    public var onDiscardRefusedEdits: (() -> Void)?
 
     public final override func performKeyEquivalent(with event: NSEvent) -> Bool {
       if window?.firstResponder === self, EditorShortcut.softWrap.matches(event),
         let onToggleSoftWrap
       {
         onToggleSoftWrap()
+        return true
+      }
+      if window?.firstResponder === self, !isEditable,
+        EditorShortcut.discardRefusedEdits.matches(event), let onDiscardRefusedEdits
+      {
+        onDiscardRefusedEdits()
         return true
       }
       return editorKeyEquivalent(with: event)

@@ -39,6 +39,7 @@ struct EditorNativeViewport: NSViewRepresentable {
   var softWrap = false
   @Environment(\.askToClosePane) private var askToClosePane
   var onToggleSoftWrap: (() -> Void)? = nil
+  var onDiscardRefusedEdits: (() -> Void)? = nil
 
   func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -142,6 +143,7 @@ struct EditorNativeViewport: NSViewRepresentable {
       language = view.file.language
       textView.inputDelegate = self
       textView.onToggleSoftWrap = parent.onToggleSoftWrap
+      textView.onDiscardRefusedEdits = parent.onDiscardRefusedEdits
       textView.vimEnabled = parent.vimEnabled
       if textView.isEditable != view.takesEdits { textView.isEditable = view.takesEdits }
       if wasVimEnabled, !parent.vimEnabled { vim.reset() }
@@ -505,13 +507,6 @@ struct EditorNativeViewport: NSViewRepresentable {
         if applied == false, zoomWhenNothingToRedo {
           NotificationCenter.default.post(name: .zoomSoyehtPane, object: nil)
         }
-      }
-    }
-
-    func discardRefusedEdits() {
-      let fileId = parent.view.file.fileId
-      Task { @MainActor in
-        await report { try await self.parent.client.discardRefusedEditorEdits(fileId) }
       }
     }
 

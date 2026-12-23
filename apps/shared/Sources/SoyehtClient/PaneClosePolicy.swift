@@ -102,8 +102,8 @@ extension EngineClient {
   @discardableResult
   public func closeWorkspaceReportingFailure(_ workspaceId: String) async -> Bool {
     do {
-      for editor in editorFiles.values where editor.file.workspaceId == workspaceId {
-        try await settleEditorWritesBeforeClosing(editor.file.fileId)
+      for file in filesWithUnsentEdits where file.workspaceId == workspaceId {
+        try await settleEditorWritesBeforeClosing(file.fileId)
       }
       try await closeWorkspace(workspaceId)
       return true

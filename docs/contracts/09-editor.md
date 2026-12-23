@@ -87,13 +87,16 @@ watches the disk, keeps history); the app renders and edits.
     dialog, and the header says "saved" only of text the engine has and wrote to the disk.
     - When the file changed on disk under a draft meanwhile, the conflict of item 15 comes first:
       what was typed before the person saw it waits for their choice, and is part of their draft.
-    - When the engine refuses the edits (`stale_version`: the file changed and there was no draft;
-      or another reason), the text stays on screen, the header says "not saved", and typing is
-      paused: the text can be selected and copied. One line in the pane says so and offers to
-      load the current text (`Cmd+Shift+Delete` in the text), which is the only thing that
-      discards what was typed, and shows the same lines of the current text. Only an answer of
-      the engine is a refusal: a connection that ends or an answer that does not come in time
-      leaves the edits to be sent again.
+    - When the engine refuses the edits, the text stays on screen, the header says "not saved",
+      and typing is paused: the text can be selected and copied. One line in the pane says why
+      and offers to load the current text (`Cmd+Shift+Delete` in the text), which is the only
+      thing that discards what was typed, and shows the same lines of the current text.
+      After `stale_version` (the file changed and there was no draft) and `not_found` the text
+      the edits were typed on is gone, so that is the only offer. After any other reason, such
+      as `disk_full`, the line has the engine's words and offers to try again too, which sends
+      the edits once for each press.
+    - Only an answer of the engine is a refusal: after a connection that ends, or an answer that
+      does not come in time, the edits are sent again.
     - A pane with text the engine never got does not close without a connection, and asks first
       when its edits wait for a choice or were refused.
     - The pane of a writing document shows neither a conflict nor a refusal: its draft goes on
