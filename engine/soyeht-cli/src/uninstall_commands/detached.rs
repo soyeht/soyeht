@@ -48,8 +48,9 @@ pub(super) fn log_file(base: &Path, profile: &str, after: u32) -> PathBuf {
 
 /// How the program a window started says how it ended.
 pub(super) struct Telling<'a> {
-    /// Its log. It stays after a run that did not finish or left something behind, and after one
-    /// that had something to say and could show no message; any other removes it.
+    /// Its log. It stays after a run that did not finish or left something behind, after one that
+    /// had something to say and could show no message, and after one where only a notification
+    /// could say that something stayed; any other removes it.
     pub(super) log: &'a Path,
     /// False for a run at a terminal, which prints what it has to say.
     pub(super) alert: bool,
@@ -209,49 +210,7 @@ pub(super) fn run(
     let no_question = |_: &Layout| Err(invalid("A detached uninstall asks nothing"));
     match complete(layout, commands, options, place, executable, no_question) {
         Ok(value) => {
-            // The data is gone, and these name what stayed of it.
-            let mut stayed = Vec::new();
-            let unfinished = value[LEFT_BEHIND].as_array();
-            if let Some(left) = unfinished {
-                let left: Vec<&str> = left.iter().filter_map(Value::as_str).collect();
-                stayed.push(format!("{UNINSTALL_LEFT_BEHIND} {}", left.join("; ")));
-            }
-            if let Some(skipped) = value[SKIPPED].as_str() {
-                stayed.push(format!("{UNINSTALL_SKIPPED} {skipped}"));
-            }
-            if let Some(listed) = value[STILL_LISTED].as_array() {
-                let listed: Vec<&str> = listed.iter().filter_map(Value::as_str).collect();
-                let listed = said_names(&listed, 0);
-                stayed.push(format!("{UNINSTALL_STILL_LISTED} {listed}"));
-            }
-            if unfinished.is_some() {
-                failing(&stayed.join("\n\n"));
-            } else {
-                let (tone, title) = if stayed.is_empty() {
-                    (Tone::Done, UNINSTALL_DONE_TITLE)
-                } else {
-                    (Tone::Problem, UNINSTALL_FAILED_TITLE)
-                };
-                // A notification may vanish unread, so what stayed is kept in the log too.
-                let log_line = (tone == Tone::Problem)
-                    .then(|| format!("{UNINSTALL_LOG} {}", telling.log.display()));
-                let warning = value["warning"].as_str();
-                if stayed.is_empty() && (telling.handed || warning.is_some()) {
-                    stayed.push(done(options).to_owned());
-                }
-                stayed.extend(warning.map(str::to_owned));
-                // A run a window asked for that removed everything says nothing anyone needs.
-                let read = stayed.is_empty()
-                    || match tell(tone, title, &stayed.join("\n\n"), log_line.as_deref()) {
-                        Raised::Dialog => true,
-                        Raised::Notification => tone == Tone::Done,
-                        Raised::No => false,
-                    };
-                if read {
-                    discard(telling.log);
-                }
-                forget_earlier(telling.log, layout.profile.name);
-            }
+            say_end(&value, options, telling, layout.profile.name, tell, failing);
             Ok(value)
         }
         Err(Failure::Unchanged(error)) => {
@@ -275,6 +234,61 @@ pub(super) fn run(
             Err(error)
         }
     }
+}
+
+/// Says how a run that uninstalled ended, and drops its log when the person has what it would
+/// tell them. `tell` shows a message and `failing` one of a run that did not do all of it.
+fn say_end(
+    value: &Value,
+    options: &Options,
+    telling: &Telling,
+    profile: &str,
+    tell: impl Fn(Tone, &str, &str, Option<&str>) -> Raised,
+    failing: impl Fn(&str),
+) {
+    // The data is gone, and these name what stayed of it.
+    let mut stayed = Vec::new();
+    let unfinished = value[LEFT_BEHIND].as_array();
+    if let Some(left) = unfinished {
+        let left: Vec<&str> = left.iter().filter_map(Value::as_str).collect();
+        stayed.push(format!("{UNINSTALL_LEFT_BEHIND} {}", left.join("; ")));
+    }
+    if let Some(skipped) = value[SKIPPED].as_str() {
+        stayed.push(format!("{UNINSTALL_SKIPPED} {skipped}"));
+    }
+    if let Some(listed) = value[STILL_LISTED].as_array() {
+        let listed: Vec<&str> = listed.iter().filter_map(Value::as_str).collect();
+        let listed = said_names(&listed, 0);
+        stayed.push(format!("{UNINSTALL_STILL_LISTED} {listed}"));
+    }
+    if unfinished.is_some() {
+        failing(&stayed.join("\n\n"));
+        return;
+    }
+    let (tone, title) = if stayed.is_empty() {
+        (Tone::Done, UNINSTALL_DONE_TITLE)
+    } else {
+        (Tone::Problem, UNINSTALL_FAILED_TITLE)
+    };
+    // A notification may vanish unread, so what stayed is kept in the log too.
+    let log_line =
+        (tone == Tone::Problem).then(|| format!("{UNINSTALL_LOG} {}", telling.log.display()));
+    let warning = value["warning"].as_str();
+    if stayed.is_empty() && (telling.handed || warning.is_some()) {
+        stayed.push(done(options).to_owned());
+    }
+    stayed.extend(warning.map(str::to_owned));
+    // A run a window asked for that removed everything says nothing anyone needs.
+    let read = stayed.is_empty()
+        || match tell(tone, title, &stayed.join("\n\n"), log_line.as_deref()) {
+            Raised::Dialog => true,
+            Raised::Notification => tone == Tone::Done,
+            Raised::No => false,
+        };
+    if read {
+        discard(telling.log);
+    }
+    forget_earlier(telling.log, profile);
 }
 
 /// What a run that removed everything says of the data.
