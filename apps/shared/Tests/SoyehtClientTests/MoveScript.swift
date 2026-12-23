@@ -422,7 +422,7 @@ final class MoveEngine: MoveMachine {
     return (part, bytes)
   }
 
-  var capabilities: [String] { offers ? ["session-move"] : [] }
+  var capabilities: [String]? { offers ? ["session-move"] : [] }
 
   func nextUpdate(moveId: String, within: Duration) async -> MoveUpdatedEvent? {
     await inbox.next(moveId: moveId, within: .zero)

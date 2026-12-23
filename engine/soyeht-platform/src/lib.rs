@@ -35,6 +35,7 @@
 //! - [`fs`]: owner-only files and directories and opens that never follow a link.
 //! - [`library`]: opening a library the app installed itself by its full path, on Windows looking
 //!   for what it needs only in the system folder and in its own.
+//! - [`terminal`]: what may be written to a terminal on this system.
 //! - [`worktrunk`]: the name of the worktree program, which Windows spells `git-wt`.
 //! - [`git`]: whether `git` can run, decided without starting it (the macOS launcher opens
 //!   the system installer when the Command Line Tools are missing).
@@ -66,6 +67,7 @@ pub mod stdio;
 #[cfg(unix)]
 pub mod stop_request;
 pub mod tailscale;
+pub mod terminal;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 pub mod user;
