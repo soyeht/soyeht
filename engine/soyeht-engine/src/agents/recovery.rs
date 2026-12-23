@@ -270,7 +270,7 @@ impl Core {
             replay_messages: state.phase == Phase::Loading,
             ..Changes::default()
         };
-        transcript::complete(&self.store, pane, &mut state, &mut changes)?;
+        transcript::complete_at_gap(&self.store, pane, &mut state, &mut changes)?;
         let notice = "Agent output contains a missing section. Pending requests were recovered; the interrupted protocol record is skipped.";
         changes.messages.push(transcript::new_message(
             &mut state,
@@ -517,6 +517,7 @@ impl Core {
 mod tests {
     use super::*;
     use crate::test_panes::{Answering, apply_until_done, core_with_agent};
+    use soyeht_protocol::ToolStatus;
     use std::time::{Duration, Instant};
 
     #[test]
@@ -551,6 +552,47 @@ mod tests {
         apply_until_done(&mut core, "recover:agent");
         assert!(core.agent_output_gap("agent", 5).unwrap());
         assert_eq!(core.agents.agent("agent").decoder.next_offset(), 5);
+    }
+
+    #[test]
+    fn a_gap_while_a_cancel_is_pending_leaves_the_running_call_to_the_turns_end() {
+        for cancelling in [true, false] {
+            let (mut core, _directory) = core_with_agent(&[]);
+            core.link_supervisor(listing(Duration::ZERO, nothing_pending));
+            let saved = core.pane("agent").unwrap().stored.clone();
+            let mut state = core.agent_state("agent").unwrap();
+            let mut changes = Changes::default();
+            let mut item = transcript::new_message(
+                &mut state,
+                saved.pane.generation,
+                TranscriptRole::Assistant,
+                TranscriptKind::Tool,
+                String::new(),
+                false,
+            )
+            .unwrap();
+            item.tool = serde_json::from_value(json!({
+                "toolCallId":"t","title":"sleep 60","status":"in_progress","locations":[]
+            }))
+            .unwrap();
+            let seq = transcript::sequence(&item.seq).unwrap();
+            let key = transcript::open_key("tool", None, Some("t"));
+            state.open_messages.insert(key.clone(), seq);
+            state.cancel_at_ms = cancelling.then_some(1);
+            transcript::put(&mut changes, "agent", item, "tool_call").unwrap();
+            core.commit_agent(saved, state, changes, None, json!({}))
+                .unwrap();
+
+            while !core.agent_output_gap("agent", 5).unwrap() {}
+
+            let state = core.agent_state("agent").unwrap();
+            assert_eq!(state.open_messages.contains_key(&key), cancelling);
+            let kept = transcript::message(&core.store, &Default::default(), "agent", seq)
+                .unwrap()
+                .unwrap();
+            assert_eq!(kept.complete, !cancelling);
+            assert_eq!(kept.tool.unwrap().status, ToolStatus::InProgress);
+        }
     }
 
     /// A supervisor that takes `delay` to list the requests it holds, and then answers with `then`.
