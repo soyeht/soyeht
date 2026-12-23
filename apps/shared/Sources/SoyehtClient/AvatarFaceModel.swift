@@ -12,7 +12,7 @@ import SoyehtProtocol
 @MainActor @Observable public final class AvatarFaceModel {
   /// The avatar the screen has selected, if it is in the library.
   @ObservationIgnored private let selectedAvatar: () -> Avatar?
-  @ObservationIgnored private let client: EngineClient
+  @ObservationIgnored let client: EngineClient
 
   /// The provider the person picked, or nil for the first of the catalogue.
   private var pickedId: String?

@@ -71,7 +71,7 @@
       for _ in 0..<perWorkspace {
         creatorScreen.receive(Data(), reset: true)
         let paneId = try await creator.createTerminalPane(
-          directory: folder, workspaceId: workspaceId)
+          directory: folder.path, workspaceId: workspaceId)
         workspaceId = creator.selectedPane?.workspaceId
         try await until { creatorScreen.text.contains("SWIFT_READY>") }
         let number = surfaces.count + 1

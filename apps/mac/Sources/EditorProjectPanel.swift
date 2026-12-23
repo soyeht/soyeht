@@ -155,6 +155,7 @@ struct EditorProjectPanel: View {
         .focused($nameFocused)
         .onSubmit(commitName)
         .onExitCommand { editing = nil }
+        .keepsHostPathsOut(of: $draftName, for: client)
     }
     .padding(.leading, CGFloat(depth) * EditorProjectMetrics.indent)
     .padding(.horizontal, MacTheme.Space.x8).frame(height: EditorProjectMetrics.rowHeight)
@@ -389,9 +390,12 @@ struct EditorEmptySurface: View {
       Text("Pick one in Files, or press ⌘P to find it by name.")
         .font(MacTheme.ui(MacTheme.TypeScale.caption))
         .foregroundStyle(MacTheme.secondary)
-      Button("Open file", action: openFile)
-        .buttonStyle(.panePrimary)
-        .disabled(!client.connected)
+      // The file dialog is this computer's: it cannot choose a file of another machine.
+      if client.sharesHostFiles {
+        Button("Open file", action: openFile)
+          .buttonStyle(.panePrimary)
+          .disabled(!client.connected)
+      }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
