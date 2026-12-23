@@ -244,6 +244,16 @@ public enum ProtocolLimits {
     public static let paneSizedByNameChars = 64
     /// How long the engine keeps a language server that nothing needs (no editor of its language open, no work unfinished) before it stops it, in milliseconds. Three minutes: enough to look at another file and come back without the server indexing the project again, short enough that an abandoned one gives its memory back.
     public static let lspIdleGraceMs = 180000
+    /// The longest status sequence (`OSC 7501`) of a terminal's output that the engine reads, its two ends included; a longer one is dropped.
+    public static let statusSequenceBytes = 4096
+    /// The most reports of a harness the engine holds for one terminal pane; the least recently changed goes first.
+    public static let statusReports = 64
+    /// The longest `id` of a status report; a report with a longer one is dropped.
+    public static let statusIdBytes = 128
+    /// The most parts, joined by `/`, of the `id` of a status report.
+    public static let statusIdParts = 8
+    /// The longest program name (`app`) of a status report, and the longest part of its `id`.
+    public static let statusNameBytes = 32
 }
 
 public enum ProtocolVersion {

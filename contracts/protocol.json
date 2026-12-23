@@ -18315,7 +18315,12 @@
     "renderedViewChoiceLabelChars": "The most characters of the name of one answer of a `permission_request`; a longer name is cut.",
     "paneMaxCells": "The most columns, and the most rows, a terminal pane is sized to (`pane.resize` and `pane.size.claim`).",
     "paneSizedByNameChars": "The most characters of a device's name that `sizedBy` of a pane carries.",
-    "lspIdleGraceMs": "How long the engine keeps a language server that nothing needs (no editor of its language open, no work unfinished) before it stops it, in milliseconds. Three minutes: enough to look at another file and come back without the server indexing the project again, short enough that an abandoned one gives its memory back."
+    "lspIdleGraceMs": "How long the engine keeps a language server that nothing needs (no editor of its language open, no work unfinished) before it stops it, in milliseconds. Three minutes: enough to look at another file and come back without the server indexing the project again, short enough that an abandoned one gives its memory back.",
+    "statusSequenceBytes": "The longest status sequence (`OSC 7501`) of a terminal's output that the engine reads, its two ends included; a longer one is dropped.",
+    "statusReports": "The most reports of a harness the engine holds for one terminal pane; the least recently changed goes first.",
+    "statusIdBytes": "The longest `id` of a status report; a report with a longer one is dropped.",
+    "statusIdParts": "The most parts, joined by `/`, of the `id` of a status report.",
+    "statusNameBytes": "The longest program name (`app`) of a status report, and the longest part of its `id`."
   },
   "x-limits": {
     "jsonBytes": 1048576,
@@ -18490,7 +18495,12 @@
     "renderedViewSummaryChars": 200,
     "paneMaxCells": 1000,
     "paneSizedByNameChars": 64,
-    "lspIdleGraceMs": 180000
+    "lspIdleGraceMs": 180000,
+    "statusSequenceBytes": 4096,
+    "statusReports": 64,
+    "statusIdBytes": 128,
+    "statusIdParts": 8,
+    "statusNameBytes": 32
   },
   "x-settings": {
     "terminal.defaultCols": {

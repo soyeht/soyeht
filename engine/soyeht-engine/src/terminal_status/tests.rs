@@ -319,7 +319,10 @@ fn a_program_that_reports_without_end_costs_one_change_a_second_and_the_newest_w
     let wait = u64::try_from(PACE_MS - 1).unwrap();
     assert_eq!(scene.wakes_in(), Some(Duration::from_millis(wait)));
     let tracker = &scene.rig.core.terminal_status().trackers[&scene.pane];
-    assert_eq!(tracker.live.iter().count(), reports::MOST);
+    assert_eq!(
+        tracker.live.iter().count(),
+        soyeht_protocol::limits::STATUS_REPORTS
+    );
 
     scene.rig.advance(PACE_MS);
     advance(&mut scene.rig.core).unwrap();

@@ -1,10 +1,7 @@
 //! The reports of a harness: which ones are held, and the state of the pane they give
 //! (contract 05, section 3.1).
 
-use soyeht_protocol::{PaneState, StateSource};
-
-/// How many reports are held for a pane; the least recently changed goes first.
-pub(super) const MOST: usize = 64;
+use soyeht_protocol::{PaneState, StateSource, limits::STATUS_REPORTS};
 
 /// What a harness waits for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,7 +86,7 @@ impl Reports {
     }
 
     fn push(&mut self, report: Report) {
-        if self.0.len() >= MOST {
+        if self.0.len() >= STATUS_REPORTS {
             self.0.remove(0);
         }
         self.0.push(report);
@@ -362,7 +359,10 @@ mod tests {
             // The root goes on changing, so it is never the least recent.
             held.hold(told("state=working"));
         }
-        assert_eq!((held.0.len(), news.0.len()), (MOST, MOST));
+        assert_eq!(
+            (held.0.len(), news.0.len()),
+            (STATUS_REPORTS, STATUS_REPORTS)
+        );
         assert!(held.iter().any(|report| report.id.is_empty()));
         assert!(held.iter().any(|report| report.id == "n999"));
     }
