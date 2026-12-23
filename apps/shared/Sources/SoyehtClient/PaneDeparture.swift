@@ -79,7 +79,7 @@ extension EngineClient {
     {
       editorWorkspace.refusals[closing.workspaceId] = nil
     }
-    AgentPromptDrafts.shared.discard(paneId)
+    drafts.discard(paneId)
     discardTerminalPane(paneId)
     // Only a pane that is gone ends its input: a view going away (a tab or workspace switch)
     // does not cut off a paste that is still on its way.
@@ -159,6 +159,40 @@ extension EngineClient {
       onPane: paneId, rereading: true,
       coalescing: "\(RequestMethod.paneTranscript.rawValue):\(kind):\(paneId)"
     ) { try await self.loadAgentPane(paneId, replacing: replacing) }
+  }
+
+  /// The engine dropped the pane's transcript: the view is emptied, then read again.
+  func dropConversation(_ paneId: String) {
+    // What streamed before the reset is written first, so it is dropped with the rest.
+    partials.flush()
+    agentPanes.update(paneId) {
+      $0.notice = nil
+      $0.clearConversation()
+    }
+    agentSessionStarts[paneId, default: 0] &+= 1
+    refreshAgent(paneId, replacing: true)
+  }
+
+  func olderTranscriptParams(_ paneId: String) -> PaneTranscriptParams? {
+    guard let before = agentPanes[paneId]?.nextTranscriptCursor else { return nil }
+    return PaneTranscriptParams(
+      paneId: paneId, before: before, limit: ClientPolicy.pageSizeTranscript)
+  }
+
+  public func loadOlderAgentMessages(_ paneId: String) {
+    guard let params = olderTranscriptParams(paneId) else { return }
+    let conversation = agentPanes[paneId]?.conversation
+    perform(onPane: paneId) {
+      let result = try await self.request(
+        .paneTranscript,
+        .encoded(params)
+      )
+      .decoded(PaneTranscriptResult.self)
+      // Earlier messages of a conversation started over meanwhile are gone with it.
+      guard self.agentPanes[paneId]?.conversation == conversation else { return }
+      self.partials.flush()
+      self.agentPanes.update(paneId) { $0.mergeTranscriptPage(result, replacing: false) }
+    }
   }
 
   func refreshAgentQueue(_ paneId: String) {

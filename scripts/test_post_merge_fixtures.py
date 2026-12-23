@@ -27,6 +27,8 @@ import post_merge_hosts
 # failure removes the file), as a flake of the step on the last green commit does; FAKE_INFRA=1 makes the gate unable to start;
 # FAKE_BARRIER=DIR makes each run wait (10 s at most) until two runs are inside it and fail when the other half
 # never starts; FAKE_SLOW_LOCAL=SECONDS makes a run that is not on the host wait that long;
+# FAKE_ONLY_EXITS=FILE gives the exit codes of the next `--only` runs, one for each line (the run takes its line
+# away; `-` and an empty file leave the run to the rules above);
 # FAKE_STEP_EXIT=N makes the failing step exit with N, as a step that exits 2 does;
 # FAKE_TRACE=FILE records each run's directory and arguments; FAKE_SEEDS=FILE records the
 # SOYEHT_GATE_FUZZ_SEED and the SOYEHT_FUZZ_SEED each run was given; FAKE_EVENTS=DIR keeps the
@@ -51,6 +53,11 @@ if [[ -n "${FAKE_BARRIER:-}" ]]; then  # both halves must be running at once
 fi
 status=0
 if [[ -n "$only" ]]; then
+    if [[ -n "${FAKE_ONLY_EXITS:-}" && -s "$FAKE_ONLY_EXITS" ]]; then
+        next="$(head -n 1 "$FAKE_ONLY_EXITS")"; rest="$(tail -n +2 "$FAKE_ONLY_EXITS")"
+        printf '%s' "${rest:+$rest$'\n'}" > "$FAKE_ONLY_EXITS"
+        [[ "$next" == - ]] || exit "$next"
+    fi
     known=0; for id in unit eng sw tcc snap; do [[ ",$only," == *",$id,"* ]] && known=1; done
     ((known)) || exit 78
     [[ ",$only," == *",$step,"* ]] || exit 0

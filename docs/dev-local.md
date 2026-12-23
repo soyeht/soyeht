@@ -17,6 +17,30 @@ to the gate scripts or the workflow runs the full tier (`gate_plan.py`), which t
 runner cannot finish (the editor measurement on VM1, the app builds), so it stays a local
 and post-merge run.
 
+The hosted check builds and tests a pushed head in parts at the same time: `gate checks`, `gate engine` and
+`gate desktop` on Linux and `gate mac`, each only when the change selects a step of it (`hosted_gate.py plan`;
+run `uv run python scripts/hosted_gate.py plan` to see the parts of a checkout). The first part of a pull
+request that fails stops the others. The engine's clippy, build and unit tests run on Linux, and on the Mac as well
+when the change holds engine code that differs on macOS (`MACOS_ENGINE` in `scripts/gate_plan.py`). The
+end-to-end suites run on Linux only, so the TCC guard around them checks nothing before a merge. It belongs
+to the full gate on main, and that gate runs it on macOS only without `--remote`: a remote run sends the
+engine and the suites to the Linux host too, where the guard says that it skipped its sources. `merge-gate` is green when
+all of them are, `pr-text` runs the steps that read the title and body (`--pr-text only`), and `check-all` is the verdict on both. An
+edit of the title or body runs only the cheap ones and never restarts or cancels `merge-gate`, so a
+missing `Verification change:` or `Test growth allowance:` line is fixed by editing the body: no commit and no
+rerun. The newest `check-all` of the head commit decides, once it is newer than the newest `pr-text`; an
+earlier green one stays listed beside a later red one (ADR 0092, amendment of 2026-12-22, has the query).
+`check-all (waiting for merge-gate)` means that the text passed and the gate has not ended. A pull request
+into another branch than main stays there: its gate starts when its base becomes main, by hand or because the
+branch below was merged and deleted. If it conflicts with main then, the push that resolves it starts the gate. A head that
+never had a `merge-gate`, because it was pushed before the hosted check had this job (2026-12-22) or while
+it conflicted with its base, would wait for ever: push, or close and reopen the pull request.
+
+The compiled crates come from a cache that a push to main fills once a day and after a change of a lockfile
+or of the toolchain; a pull request only restores it (ADR 0092, second amendment of 2026-12-22). A job that
+compiles everything has found none: look at its `Restore the build cache` step. Deleting the caches
+(`gh cache list`, `gh cache delete`) is safe: the next push to main fills them.
+
 The editor performance proof is collected separately on VM1, from the same
 checkout as the PR. Set `SOYEHT_EDITOR_METER_VM=1` and a locally configured
 `SOYEHT_DEVELOPMENT_TEAM` in the VM (never commit either value), then run
@@ -126,7 +150,7 @@ found. None of these options accepts another profile or service name.
 `origin/main`, runs `scripts/post_merge.py` once on the newest commit when main moved, and
 writes `watch.json` in the health directory (the last processed commit, the result, the culprit,
 any revert and the `chronic` flaky steps). `--dry-run` is the default; `--apply` pushes and merges the revert of a
-confirmed culprit. Run it from a loop or a timer with `FORBIDDEN_TERMS` in the environment
+confirmed culprit and the lowering of the quality baseline, and `--lower-baseline` only the latter. Run it from a loop or a timer with `FORBIDDEN_TERMS` in the environment
 and `gh` authenticated; it holds a lock, so overlapping runs exit 75.
 
 ```sh
@@ -284,22 +308,29 @@ per run, `latest.json`, `last_green.json`, `watch.json`, `flakes.json`. It is `-
 `scripts/gate_base.py` is the only place that resolves it, and `gate_plan.py` uses it too, so the fast
 plan reads the directory the operator writes. Set `SOYEHT_MAIN_HEALTH_DIR` for the operator scripts
 and for any gate run that should print the warning. The plan prints `WARNING: main is RED ...` when
-`latest.json` says `fail`, `NOTE: main is FLAKY ...` when it says `flaky`, and `NOTE: the post-merge gate failed ... the host or its
-environment` when it says `host`.
+`latest.json` says `fail`, `NOTE: main is FLAKY ...` when it says `flaky`, and `NOTE: the post-merge gate failed ... the host, its
+environment or a flaky step` when it says `host`.
 
 A red step is also run on the last green main (the control run, with the steps it reads from earlier in the
 run; once more when it fails). A step that fails there both times is the host's or the environment's: the
 record's result is `host`, `control` in it names the commit, no culprit is searched and nothing is
 reverted. `main_watch.py` exits 1 and leaves the pass open, so `post_merge.py` runs that head again
 after `HOST_RETRY_SECONDS` (30 minutes), or at once with `--force`; fix the environment first. A control
-that cannot run blames nobody either, and the note lists the commits since.
+that cannot run blames nobody either, and the note lists the commits since. The result is `host` too when
+the control passes and the search ends at a commit that cannot reach the failing step (ADR 0092): the
+record keeps that commit under `cleared`, and the host's load in `load_after_search` (a
+timing-sensitive step also has `load`, from before its rerun). Before a commit is named, the step runs
+once more on the commit before it and then on it (`recheck` in the record): a failure before it is `host`
+too, a pass on it is `flaky` (both keep the commit under `suspect`), and a run that says nothing leaves
+the commit under `candidates`. `main_watch.py` treats a recorded `culprit` without that `recheck` as a
+candidate: it reverts nothing and names the command that runs the gate again.
 
 A step that fails and passes when run again on the same commit is `flaky` and blames nobody. The gate
 stops at its first failure, so `post_merge.py` then runs the steps the failed run never reached and
 records that they passed (`the steps after it ran and passed`), or that they could not run and are
 unverified. A later step that fails is judged in its turn: rerun once, then the culprit search.
 Every flake (`flaky_steps` of the record) is added to `flakes.json` (`step`, `sha`, `load`, `date`,
-`kind`: `passed-on-rerun` or `inconclusive`, with the runs in order). `watch.json` lists as `chronic`
+`kind`: `passed-on-rerun`, `inconclusive` or `failed-on-green`, with the runs in order). `watch.json` lists as `chronic`
 every step with 2 or more flakes in the last 10 runs. A chronic step is fixed (a deterministic wait,
 a retry loop like the capture cadence test's), never skipped.
 
@@ -389,16 +420,24 @@ Enable the versioned fast pre-push hook with
 `uv run python scripts/check_quality.py`, not the merge gate. The fast tier,
 `bash scripts/check_all.sh --tier fast`, remains a manual pre-merge requirement.
 
-The measurements must match `scripts/quality_baseline.json` exactly. More
+No measurement may be above `scripts/quality_baseline.json`. More
 clones or duplicated lines, a file growing past its cap, more loose literals in
 a file fail as regressions. Engine and desktop-client production code may contain no
 `unwrap`/`expect`/`panic!` calls at all: `engine_production_panics` is fixed
 at 0, and no reason can raise it. Crate `tests/` and `benches/`, inline
 `#[cfg(test)]`/`#[cfg(all(test, ...))]` items, and modules declared
 `#[cfg(test)] mod x;` (with their submodules) are test code and are not counted.
-An improvement also fails until the same PR lowers the baseline, so the gain
-cannot be spent later:
-`uv run python scripts/check_quality.py --print-baseline > scripts/quality_baseline.json`.
+A measurement below the baseline passes and is printed; a pull request does not
+have to edit the baseline for it (ADR 0221). `main_watch.py --apply`, or
+`--lower-baseline` in a dry run that reverts nothing, lowers the file after the
+merge to what the full run on main measured, through a pull request of its own,
+and says in the `baseline` field of `watch.json` what it did: `planned` (neither
+switch), `merged`, `open` (opened and not merged), `skipped` or `failed`, with the
+reason. None of these changes the exit code of the watch. An `open` one may be
+merged only while `origin/main` is still the commit it was made for; once main has
+moved, never merge it: the watch closes it when it makes the next one. A measured path
+that is not there, and a central count that falls to 0 without the change writing
+it, still fail.
 Existing files above 800 lines have individual caps equal to their measured
 lines; new files above 800 lines fail.
 

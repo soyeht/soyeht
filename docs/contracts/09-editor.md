@@ -67,7 +67,9 @@ watches the disk, keeps history); the app renders and edits.
     answered; closing a file ends the requests about it). One that stops being needed keeps running
     for `limits.lspIdleGraceMs`, so an editor opened again within it uses the same process, then it
     is stopped; closing the workspace or withdrawing the folder's trust stops it at once, and a
-    restarted engine starts none that nothing needs.
+    restarted engine starts none that nothing needs. A server that keeps failing is started
+    again with a growing wait, and a language request answers `harness_unavailable` while it
+    waits. With no process supervisor a language request answers `ptyd_unavailable`.
 13. The same LSP provides go to definition, references and the symbol list.
 
 **File and disk**

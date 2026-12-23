@@ -34,6 +34,7 @@ mod markdown;
 mod message_flow;
 mod move_cards;
 mod move_sheet;
+mod pane_questions;
 pub(crate) use markdown::Replies;
 mod avatar_face;
 mod avatar_settings;

@@ -84,3 +84,16 @@ fn every_harness_is_found_by_its_session_name_only() {
         );
     }
 }
+
+#[test]
+fn a_harness_answers_only_the_tools_of_the_dialog_it_was_seen_to_show() {
+    for (id, shell) in [
+        ("registry.gemini", 2),
+        ("registry.cursor", 0),
+        ("registry.antigravity-acp", 0),
+    ] {
+        let harness = soyeht_transcript::harness(id).unwrap();
+        assert!(harness.answers("Bash").is_empty(), "{id}");
+        assert_eq!(harness.answers("run_shell_command").len(), shell, "{id}");
+    }
+}

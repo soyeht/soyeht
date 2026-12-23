@@ -47,7 +47,6 @@ public enum PaneInteriorFont {
   final class TerminalSurface: TerminalView {
     private var keyboardInputEnabled = true
     private var claimedInitialFocus = false
-    private var onActivate: (() -> Void)?
     private(set) var isReceivingOutput = false
     private var appliedTheme: [SwiftUI.Color] = []
 
@@ -57,8 +56,6 @@ public enum PaneInteriorFont {
     convenience init(font: NSFont) {
       self.init(frame: .zero, font: font, options: .soyehtStartup)
     }
-
-    func updateActivation(_ action: @escaping () -> Void) { onActivate = action }
 
     /// Paints the surface in the theme's colors. Setting a color makes the emulator drop its
     /// attribute caches and mark every row dirty, so a surface that is updated for another
@@ -124,7 +121,6 @@ public enum PaneInteriorFont {
       claimedInitialFocus = window.makeFirstResponder(self)
     }
     override func mouseDown(with event: NSEvent) {
-      onActivate?()
       window?.makeFirstResponder(self)
       super.mouseDown(with: event)
     }
@@ -190,7 +186,6 @@ public enum PaneInteriorFont {
       view.linkReporting = .implicit
       view.linkHighlightMode = .hover
       view.setAccessibilityLabel("Terminal pane")
-      view.updateActivation { [weak client] in client?.select(paneId) }
       view.updateKeyboardInputEnabled(keyboardInputEnabled)
       client.claimTerminalOutput(paneId: paneId, owner: view) { [weak view] bytes, reset in
         view?.receive(bytes, reset: reset)
@@ -202,7 +197,6 @@ public enum PaneInteriorFont {
       applyTheme(to: view)
       context.coordinator.updateAcceptsInput(keyboardInputEnabled)
       if let surface = view as? TerminalSurface {
-        surface.updateActivation { [weak client] in client?.select(paneId) }
         surface.updateKeyboardInputEnabled(keyboardInputEnabled)
       }
       context.coordinator.updateOpenFile { workspaceId, reference in
