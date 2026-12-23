@@ -4,7 +4,8 @@
 //! failure is shown in a message of the system.
 
 use super::{
-    Failure, LEFT_BEHIND, Options, SKIPPED, STILL_LISTED, app, complete, machines, notice,
+    Failure, LEFT_BEHIND, Options, SKIPPED, STILL_LISTED, app, complete, machines,
+    notice::{self, Tone},
     open_windows, plan,
 };
 use crate::args::invalid;
@@ -163,12 +164,12 @@ pub(super) fn run(
         return Err(invalid("--after needs a process id"));
     };
     // Whether the person has it: at a terminal it is printed, and otherwise a message shows it.
-    let tell = |title: &str, text: &str| {
-        !telling.alert || notice::tell(commands, layout.system, title, text)
+    let tell = |tone: Tone, title: &str, text: &str| {
+        !telling.alert || notice::tell(commands, layout.system, tone, title, text)
     };
     let failing = |text: &str| {
         let text = format!("{text}\n\n{UNINSTALL_LOG} {}", telling.log.display());
-        tell(UNINSTALL_FAILED_TITLE, &text);
+        tell(Tone::Problem, UNINSTALL_FAILED_TITLE, &text);
     };
     let waited = ended(after, APP_WAIT);
     // Looked at before anything here touches the data. The window took these off before it ended,
@@ -221,10 +222,10 @@ pub(super) fn run(
             if unfinished.is_some() {
                 failing(&stayed.join("\n\n"));
             } else {
-                let title = if stayed.is_empty() {
-                    UNINSTALL_DONE_TITLE
+                let (tone, title) = if stayed.is_empty() {
+                    (Tone::Done, UNINSTALL_DONE_TITLE)
                 } else {
-                    UNINSTALL_FAILED_TITLE
+                    (Tone::Problem, UNINSTALL_FAILED_TITLE)
                 };
                 let warning = value["warning"].as_str();
                 if stayed.is_empty() && (telling.handed || warning.is_some()) {
@@ -232,7 +233,7 @@ pub(super) fn run(
                 }
                 stayed.extend(warning.map(str::to_owned));
                 // A run a window asked for that removed everything says nothing anyone needs.
-                if stayed.is_empty() || tell(title, &stayed.join("\n\n")) {
+                if stayed.is_empty() || tell(tone, title, &stayed.join("\n\n")) {
                     discard(telling.log);
                 }
                 forget_earlier(telling.log, layout.profile.name);
