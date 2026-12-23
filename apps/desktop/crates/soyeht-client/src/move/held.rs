@@ -15,7 +15,9 @@ use crate::{
 };
 use soyeht_protocol::{
     MovePeer, MoveSide, MoveState, Pane, PaneMode,
-    client_policy::{MOVE_NO_COMPUTERS, MOVE_REFUSAL_ENGINE_TOO_OLD, MOVE_UNREACHABLE},
+    client_policy::{
+        MOVE_NO_COMPUTERS, MOVE_REFUSAL_ENGINE_TOO_OLD, MOVE_THIS_COMPUTER, MOVE_UNREACHABLE,
+    },
 };
 use std::sync::Arc;
 
@@ -23,6 +25,8 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub struct Computer {
     pub peer: MovePeer,
+    /// What the words of a move call it in this window.
+    pub name: String,
     /// What the window's list of machines calls it.
     pub listed: String,
     pub machine: Arc<dyn Machine + Send>,
@@ -50,7 +54,7 @@ impl Computers {
     /// other computer is known to take one.
     fn obstacle(&self) -> Option<String> {
         let offers = |computer: &Computer| offers_session_move(computer.machine.as_ref());
-        let said = |text, computer: &Computer| fill(text, &[("machine", &computer.peer.name)]);
+        let said = |text, computer: &Computer| fill(text, &[("machine", &computer.name)]);
         let (Some(source), Some(first)) = (&self.source, self.others.first()) else {
             return Some(MOVE_NO_COMPUTERS.to_owned());
         };
@@ -75,11 +79,18 @@ impl Computers {
             .position(|other| other.peer.engine_id == engine_id)
     }
 
+    /// What the words of a move call the source: its name, once the window knows its computers.
+    pub fn source_name(&self) -> &str {
+        self.source
+            .as_ref()
+            .map_or(MOVE_THIS_COMPUTER, |source| &source.name)
+    }
+
     /// The `(engine id, name)` the sheet lists the others by.
     fn names(&self) -> Vec<(String, String)> {
         self.others
             .iter()
-            .map(|other| (other.peer.engine_id.clone(), other.peer.name.clone()))
+            .map(|other| (other.peer.engine_id.clone(), other.name.clone()))
             .collect()
     }
 
@@ -114,7 +125,8 @@ pub fn finds_again(state: &State, computers: &Computers, pane_id: &str, move_id:
     {
         return true;
     }
-    state.unfinished_moves(&[]).iter().any(|open| {
+    let open = state.unfinished_moves(&[], computers.source_name());
+    open.iter().any(|open| {
         open.move_id == move_id
             && matches!(open.state, MoveState::Preparing | MoveState::Prepared)
             && computers.holds_other_end(open).is_some()
@@ -198,6 +210,8 @@ impl Held {
         deliver: impl Fn(Update) + Send + Sync + 'static,
     ) -> Option<Self> {
         let pane = state.pane(pane_id)?;
+        // The last other machine may have been removed under a sheet that asks to try again.
+        computers.others.first()?;
         let sheet = Sheet::new(pane_id, &harness_name(state, pane), &computers.names());
         let mover = Self::mover(computers, deliver)?;
         mover.check(pane_id);
@@ -213,7 +227,7 @@ impl Held {
         deliver: impl Fn(Update) + Send + Sync + 'static,
     ) -> Option<Self> {
         let open = state
-            .unfinished_moves(&[])
+            .unfinished_moves(&[], computers.source_name())
             .into_iter()
             .find(|open| open.move_id == move_id)?;
         let index = computers.holds_other_end(&open)?;
@@ -305,7 +319,7 @@ impl Held {
         matches!(act, Act::Close | Act::Cancel) && self.is_paused() && !finds_again
     }
 
-    /// The person accepted another engine on the computer that had `engine_id`. A sheet that lists
+    /// The person accepted another engine on the computer that had `engine_id`, or removed it. A sheet that lists
     /// it and has begun nothing is over with (`true`: the window forgets it). A move with that
     /// computer as its other end is cancelled, and its sheet says how that ended; a move with
     /// another goes on.

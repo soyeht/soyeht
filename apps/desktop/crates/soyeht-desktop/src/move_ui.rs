@@ -32,7 +32,8 @@ fn with_held(
 }
 
 /// What a press on the sheet does to the window. "Try again" on a sheet that is over with, because
-/// a computer it lists changed its engine, opens another over the computers as they are.
+/// a computer it lists changed its engine or was removed, opens another over the computers as they
+/// are, or none when no other is left.
 pub(crate) fn act(window: &mut Workbench, act: Act, cx: &mut Context<Workbench>) {
     let finds_again = finds_again(window);
     let machine = window.machines.in_view().clone();
@@ -83,7 +84,7 @@ pub(crate) fn entry(window: &Workbench, pane: &Pane) -> soyeht_client::r#move::m
 
 /// The moves this window drives, from whichever machine, for the banner of either end not to call
 /// one unfinished. One that is paused on a machine that is not in view waits for a person who does
-/// not see its sheet, so it is not one of them: the banner names the computer to open.
+/// not see its sheet, so it is not one of them: the banner says that it did not finish.
 pub(crate) fn driven(window: &Workbench) -> Vec<&str> {
     let parked = window.machines.parked_moves();
     let parked = parked.filter(|held| !held.is_paused());

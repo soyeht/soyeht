@@ -20,6 +20,7 @@ struct PaneCardHeader: View {
   let onTasks: () -> Void
   let onSplit: (String, PaneSplitAxis) -> Void
   let onClose: (String) -> Void
+  @State private var askingToStartOver = false
 
   var body: some View {
     let plan = MacPaneLayoutMetrics.paneHeader.plan(
@@ -35,6 +36,14 @@ struct PaneCardHeader: View {
       .contentShape(Rectangle())
       .paneInteriorSeparator(MacTheme.border)
       .paneHeaderDrag(dragConfiguration)
+      .alert(PaneResetPolicy.confirmation.title, isPresented: $askingToStartOver) {
+        Button("Cancel", role: .cancel) {}
+        Button(PaneResetPolicy.confirmation.confirmTitle, role: .destructive) {
+          client.startConversationOver(pane.paneId)
+        }
+      } message: {
+        Text(PaneResetPolicy.confirmation.message)
+      }
       .raceKeepConfirmation(isPresented: $confirmingKeep, plan: keepPlan) {
         guard let plan = client.raceKeepPlan(for: pane.paneId) else { return }
         Task { await client.keepRacePane(plan) }
@@ -108,7 +117,8 @@ struct PaneCardHeader: View {
         color: MacTheme.secondary
       )
     } else {
-      let folder = PaneFolderText.display(cwd: pane.cwd, home: NSHomeDirectory())
+      let folder = PaneFolderText.display(
+        cwd: pane.cwd, home: client.sharesHostFiles ? NSHomeDirectory() : nil)
       Text(verbatim: folder)
         .font(MacTheme.mono(MacTheme.TypeScale.small, weight: .medium))
         .foregroundStyle(MacTheme.secondary)
@@ -191,7 +201,8 @@ struct PaneCardHeader: View {
     return choices
       + actions.map { action in
         FloatingMenuChoice(
-          action.title, systemImage: action.systemImage, destructive: action == .close,
+          action.title, systemImage: action.systemImage,
+          destructive: action == .close || action == .newConversation,
           enabled: !isDisabled(action)
         ) {
           actionsMenu = nil
@@ -201,11 +212,14 @@ struct PaneCardHeader: View {
   }
 
   /// The icon actions this header shows (`PaneHeaderControls`).
-  private var controls: PaneHeaderControls { PaneHeaderControls(mode: pane.mode) }
+  private var controls: PaneHeaderControls {
+    PaneHeaderControls(mode: pane.mode, isAvatar: client.avatars.binding(of: pane) != nil)
+  }
 
   private func perform(_ action: PaneHeaderAction) {
     switch action {
     case .loop: showingAutomation.toggle()
+    case .newConversation: askingToStartOver = true
     case .tasks: onTasks()
     case .splitColumns: onSplit(pane.paneId, .columns)
     case .splitRows: onSplit(pane.paneId, .rows)
@@ -216,6 +230,7 @@ struct PaneCardHeader: View {
   private func isDisabled(_ action: PaneHeaderAction) -> Bool {
     switch action {
     case .loop, .tasks: false
+    case .newConversation: !client.connected || !PaneResetPolicy.isAvailable(pane)
     case .splitColumns, .splitRows, .close:
       !client.connected || interaction?.blocksLayoutActions == true
     }

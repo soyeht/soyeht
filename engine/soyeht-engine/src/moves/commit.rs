@@ -244,7 +244,7 @@ pub(super) fn release(
             && core
                 .agents
                 .get(pane)
-                .is_some_and(|agent| agent.state.phase == Phase::Faulted)
+                .is_some_and(|agent| agent.state.phase == Phase::Recovering)
     }) {
         let pane = pane.to_owned();
         let recovered = core.recover_missing_agent(&pane);

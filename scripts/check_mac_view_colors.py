@@ -7,6 +7,8 @@ import pathlib
 import re
 import sys
 
+from check_dead_public_swift import code_only
+
 
 COLOR_CALL = re.compile(r"\bColor\s*\(")
 SYSTEM_COLOR = (
@@ -24,55 +26,6 @@ DIRECT_SHADOW = re.compile(
 SOURCE_ROOTS = (pathlib.Path("apps/mac/Sources"), pathlib.Path("apps/ios/Sources"))
 THEME_COLORS = pathlib.Path("apps/shared/Sources/SoyehtTheme/ThemeColors.swift")
 HEX_LITERAL = re.compile(r'#[0-9A-Fa-f]{6,8}')
-
-
-def code_only(source: str) -> str:
-    result = list(source)
-    index = 0
-    block_depth = 0
-    while index < len(source):
-        pair = source[index : index + 2]
-        if block_depth:
-            if pair == "/*":
-                block_depth += 1
-                result[index : index + 2] = "  "
-                index += 2
-            elif pair == "*/":
-                block_depth -= 1
-                result[index : index + 2] = "  "
-                index += 2
-            else:
-                if source[index] != "\n":
-                    result[index] = " "
-                index += 1
-            continue
-        if pair == "//":
-            newline = source.find("\n", index + 2)
-            end = len(source) if newline < 0 else newline
-            result[index:end] = " " * (end - index)
-            index = end
-            continue
-        if pair == "/*":
-            block_depth = 1
-            result[index : index + 2] = "  "
-            index += 2
-            continue
-        if source[index] == '"':
-            multiline = source.startswith('"""', index)
-            marker = '"""' if multiline else '"'
-            end = index + len(marker)
-            while end < len(source):
-                if source.startswith(marker, end) and (multiline or source[end - 1] != "\\"):
-                    end += len(marker)
-                    break
-                end += 1
-            for position in range(index, min(end, len(source))):
-                if source[position] != "\n":
-                    result[position] = " "
-            index = end
-            continue
-        index += 1
-    return "".join(result)
 
 
 def violations(source: str) -> list[int]:

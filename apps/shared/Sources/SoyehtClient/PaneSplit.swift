@@ -54,17 +54,17 @@ extension EngineClient {
       livePanes: layoutPanes(panes.filter { $0.workspaceId == workspace.workspaceId }),
       sizing: sizing
     ).state.tree
-    let folder = URL(fileURLWithPath: directory, isDirectory: true)
     let paneId: String
     let leafKind: PaneLayoutKind
     switch kind {
     case .agent(let harness):
       paneId = try await createAgentPaneNow(
-        directory: folder, harness: harness, model: nil, effort: nil,
+        directory: directory, harness: harness, model: nil, effort: nil,
         workspaceId: workspace.workspaceId)
       leafKind = .agent
     case .terminal, .chooser:
-      paneId = try await createTerminalPane(directory: folder, workspaceId: workspace.workspaceId)
+      paneId = try await createTerminalPane(
+        directory: directory, workspaceId: workspace.workspaceId)
       leafKind = .terminal
     }
     let leaf = PaneLayoutLeaf(paneId: paneId, kind: leafKind)

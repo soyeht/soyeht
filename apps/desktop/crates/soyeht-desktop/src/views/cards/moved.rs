@@ -8,7 +8,6 @@ use crate::{
     theme::{Palette, pane_interior},
     views::{hint::hint, prelude::*},
 };
-use soyeht_client::machines::THIS_COMPUTER;
 use soyeht_protocol::{
     Pane,
     client_policy::{MOVE_BRING_BACK, MOVE_OPEN_THERE},
@@ -92,24 +91,23 @@ fn opens_there(machine: &str, listed: Option<&str>) -> String {
     }
 }
 
-/// What the sentences of an arrival call the computer it is on: the machine in view, whose pane
+/// What the sentences of a move call the computer it arrives on: the machine in view, whose pane
 /// this is, and not always the computer the window runs on (contract 22).
-fn arrived_on(wb: &Workbench) -> String {
-    if !wb.machines.in_view_is_local() {
-        return wb.machines.in_view_name();
+pub(in crate::views) fn arrived_on(wb: &Workbench) -> String {
+    if wb.machines.in_view_is_local() {
+        wb.computers.source_name().to_owned()
+    } else {
+        wb.machines.in_view_name()
     }
-    wb.computers
-        .source
-        .as_ref()
-        .map_or(THIS_COMPUTER, |source| source.peer.name.as_str())
-        .to_owned()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{THIS_COMPUTER, arrived_on, opens_there};
+    use super::{arrived_on, opens_there};
     use crate::workbench::machines::testing;
     use gpui::TestAppContext;
+    use soyeht_client::machines::THIS_COMPUTER;
+    use soyeht_protocol::client_policy::MOVE_THIS_COMPUTER;
 
     #[test]
     fn a_dimmed_button_of_a_record_says_where_the_session_is_opened_from() {
@@ -125,7 +123,7 @@ mod tests {
     fn an_arrival_on_another_machine_names_that_machine_and_not_this_computer(
         cx: &mut TestAppContext,
     ) {
-        for (remote, name) in [(true, "box"), (false, THIS_COMPUTER)] {
+        for (remote, name) in [(true, "box"), (false, MOVE_THIS_COMPUTER)] {
             let workbench = testing::window(cx, remote);
             assert_eq!(workbench.read_with(cx, |wb, _| arrived_on(wb)), name);
         }

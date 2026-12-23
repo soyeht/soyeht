@@ -5,8 +5,9 @@
 //! A line is `{"role", "message": {"content": [...]}}`, a `user` or `assistant` message whose blocks
 //! are `text` or `tool_use`, or `{"type": "turn_ended", "status"}` when the turn finishes. The
 //! record carries no ids and no tool results, so an item is named by its line's offset, and the
-//! calls of a turn are settled when the turn ends. A question about a tool is not in the record: it
-//! comes from the harness's hook (contract 28, section 3).
+//! calls of a turn are settled when the turn ends. A question about a tool is not in the record, and
+//! no hook says one is shown, so none is shown here (ADR 0194, "How each harness tells its
+//! question").
 
 use serde_json::Value;
 use soyeht_protocol::TurnStopReason;

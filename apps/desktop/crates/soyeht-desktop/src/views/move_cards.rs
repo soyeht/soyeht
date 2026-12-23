@@ -2,7 +2,9 @@
 //! and 10.5): the chip with the phase on the header of the pane that moves, and the banner
 //! "A move to {machine} didn't finish." under the top bar.
 
-use super::{hint::hint, menus, preferences::hairline_button, prelude::*, ui::notice_row};
+use super::{
+    cards::arrived_on, hint::hint, menus, preferences::hairline_button, prelude::*, ui::notice_row,
+};
 use crate::{
     move_ui::{self, Act},
     theme::{Palette, desktop, type_scale},
@@ -82,11 +84,11 @@ pub(super) fn unfinished_banner(
 ) -> Option<AnyElement> {
     let open = wb
         .state
-        .unfinished_moves(&move_ui::driven(wb))
+        .unfinished_moves(&move_ui::driven(wb), &arrived_on(wb))
         .into_iter()
         .next()?;
     // The carrier starts from the source's end of a move, which is the machine in view; the other
-    // end's banner only says which computer to open, and where the other end is not in the window
+    // end's banner only says that it did not finish, and where the other end is not in the window
     // there is nothing to press (the one rule that opens the sheet too).
     let reachable = wb.computers.holds_other_end(&open).is_some();
     let buttons = reachable.then(|| {

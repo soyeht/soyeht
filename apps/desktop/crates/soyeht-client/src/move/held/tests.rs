@@ -50,6 +50,7 @@ fn computer(id: &str, offers: impl Into<Option<bool>>) -> Computer {
             engine_id: id.to_owned(),
             name: format!("Computer {id}"),
         },
+        name: format!("Computer {id}"),
         listed: format!("Computer {id}"),
         machine: Arc::new(Unreached(capabilities)),
     }

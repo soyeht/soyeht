@@ -165,12 +165,20 @@ export const limits = {
   "renderedViewReadBytes": 4194304,
   "renderedViewPollMs": 500,
   "renderedViewIdlePollMs": 2000,
+  "renderedViewServedIdleMs": 10000,
   "renderedViewWatchSec": 30,
+  "powerAgentGraceSec": 120,
+  "powerAgentWaitingHoldSec": 1800,
   "renderedViewChoices": 8,
   "renderedViewChoiceKeysBytes": 16,
   "renderedViewChoiceLabelChars": 80,
   "renderedViewSummaryChars": 200,
   "paneMaxCells": 1000,
   "paneSizedByNameChars": 64,
-  "lspIdleGraceMs": 180000
+  "lspIdleGraceMs": 180000,
+  "statusSequenceBytes": 4096,
+  "statusReports": 64,
+  "statusIdBytes": 128,
+  "statusIdParts": 8,
+  "statusNameBytes": 32
 } as const;

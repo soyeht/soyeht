@@ -14,7 +14,10 @@ use crate::{
     r#move::{Computer, Computers},
     web_host::Host,
 };
-use soyeht_protocol::{MovePeer, client_policy};
+use soyeht_protocol::{
+    MovePeer,
+    client_policy::{self, MOVE_ANOTHER_COMPUTER, MOVE_THIS_COMPUTER},
+};
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -33,11 +36,12 @@ pub struct Machine {
 impl Machine {
     /// This machine as an end of a move, its engine being `engine_id`. The other engine keeps the
     /// name and shows it on its own machine, where "This computer" would be another one: this
-    /// computer goes by the name its own engine gives it, and with none it is only another one.
+    /// computer goes by the name its own engine gives it, and with none it is only another one
+    /// there and this one here.
     fn computer(&self, engine_id: String) -> Computer {
         let (name, listed) = if self.id == MachineId::local() {
             let said = self.engine.machine_name().map(|name| scrub(&name));
-            (said, THIS_COMPUTER)
+            (said.filter(|name| !name.is_empty()), THIS_COMPUTER)
         } else {
             (Some(self.name.clone()), self.name.as_str())
         };
@@ -45,9 +49,10 @@ impl Machine {
             peer: MovePeer {
                 engine_id,
                 name: name
-                    .filter(|name| !name.is_empty())
-                    .unwrap_or_else(|| "another computer".to_owned()),
+                    .clone()
+                    .unwrap_or_else(|| MOVE_ANOTHER_COMPUTER.to_owned()),
             },
+            name: name.unwrap_or_else(|| MOVE_THIS_COMPUTER.to_owned()),
             listed: listed.to_owned(),
             machine: Arc::new(self.engine.wire()),
         }
@@ -93,7 +98,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// Why a machine was not added as asked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NotAdded {
-    /// It runs for this session and is not written to the file: it is gone at the next start.
+    /// It is in the set and not written to the file, so it would be gone at the next start: the
+    /// caller takes it out again ([`Set::remove`]).
     Unsaved(MachineId),
     /// A paired route to an engine this client holds already (its own, or a paired machine's):
     /// nothing was added, and this is what revoking the new device there left.
@@ -340,8 +346,9 @@ impl Set {
     }
 
     /// Keeps a machine the person adds and starts its route. When the machine could not be written
-    /// to the file it still runs for this session, and the answer says so
-    /// ([`NotAdded::Unsaved`]): it would be gone at the next start.
+    /// to the file the answer says so ([`NotAdded::Unsaved`]) and the machine is in the set until
+    /// the caller takes it out again with [`remove`](Self::remove), which every caller does: it
+    /// would be gone at the next start.
     ///
     /// A paired route is checked again for the engine it names, as [`Pairing::pair`] checked
     /// before it began: a pairing waits for a person, and the id of the local engine is unknown
@@ -523,6 +530,20 @@ impl Drop for Set {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn this_computer_with_no_name_of_its_own_is_another_one_to_the_other_end_of_a_move() {
+        let (engine, _unreached) = Engine::start(PathBuf::from("no-engine.sock"));
+        let set = Set::replay(engine, async_channel::unbounded().1);
+        for (said, told, here) in [
+            ("box", "box", "box"),
+            ("", MOVE_ANOTHER_COMPUTER, MOVE_THIS_COMPUTER),
+        ] {
+            set.replay_engine(&MachineId::local(), ("e", said), Vec::new());
+            let source = set.computers(&MachineId::local()).source.unwrap();
+            assert_eq!((source.peer.name.as_str(), &*source.name), (told, here));
+        }
+    }
 
     #[test]
     fn only_the_local_engine_of_a_set_keeps_the_avatar_packages() {

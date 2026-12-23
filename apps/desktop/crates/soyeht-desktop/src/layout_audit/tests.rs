@@ -233,7 +233,7 @@ fn pause(wb: &mut Workbench) {
 
 /// Puts the other machine of the window in view.
 fn to_the_other(wb: &mut Workbench, cx: &mut Context<Workbench>) {
-    let other = wb.machines.rows().into_iter().find(|row| !row.in_view);
+    let other = wb.machines.rows(None).into_iter().find(|row| !row.in_view);
     if let Some(id) = other.map(|row| row.id) {
         machines::switch(wb, &id, cx);
     }
@@ -299,7 +299,7 @@ fn a_move_starts_from_the_machine_in_view() -> Result<(), String> {
 }
 
 /// A move that waits for the person while its machine is not in view shows them no sheet: the
-/// banner of the machine that is in view says which computer to open. One that runs waits for
+/// banner of the machine that is in view says that it did not finish. One that runs waits for
 /// nobody, and is not called unfinished.
 fn a_move_paused_out_of_view_is_told_by_the_banner_of_the_other_computer() -> Result<(), String> {
     let found = found_in_a_window(|wb, found, cx| {
@@ -315,37 +315,50 @@ fn a_move_paused_out_of_view_is_told_by_the_banner_of_the_other_computer() -> Re
                 "peer": {"engineId": "e-this", "name": "This computer"}}]))
             .unwrap_or_default();
             testing::tell(wb, vec![Event::Connected(snapshot)], cx);
-            let open = wb.state.unfinished_moves(&move_ui::driven(wb));
+            let open = wb
+                .state
+                .unfinished_moves(&move_ui::driven(wb), &wb.machines.in_view_name());
             found.push(open.into_iter().map(|open| open.text).collect::<Vec<_>>());
             to_the_other(wb, cx);
             move_ui::act(wb, move_ui::Act::Cancel, cx);
         }
     })?;
     match &found[..] {
-        [running, paused] if running.is_empty() && paused.concat().contains("This computer") => {
-            Ok(())
-        }
+        [running, paused] if running.is_empty() && paused.concat().contains("Studio") => Ok(()),
         _ => Err(format!(
             "the banner is not of the paused move alone: {found:?}"
         )),
     }
 }
 
+/// "Move to..." over `pane`, whose move has begun when `begun`.
+fn open_over(wb: &mut Workbench, pane: &str, begun: bool, cx: &mut Context<Workbench>) {
+    move_ui::open(wb, pane, cx);
+    if let Some(held) = wb.moving.as_mut().filter(|_| begun) {
+        held.sheet.begin();
+    }
+}
+
+/// The move in view stops, and the person presses "Try again".
+fn stops_and_is_tried_again(wb: &mut Workbench, cx: &mut Context<Workbench>) {
+    use soyeht_client::r#move::{Cause, Outcome, Update};
+    let (cause, try_again) = (Cause::ChangedSinceCapture, true);
+    let outcome = Outcome::Stopped { cause, try_again };
+    if let Some(held) = wb.moving.as_mut() {
+        held.told(Update::Ended { index: 0, outcome });
+    }
+    move_ui::act(wb, move_ui::Act::Back, cx);
+}
+
 /// The person accepts another engine on a machine: a sheet that lists the one it had is closed,
 /// in view or not, so that "Move" cannot name an engine that is gone. A sheet opened then lists
 /// the engine that answers, and so does the one "Try again" opens over a move that had begun.
 fn a_computer_that_changed_its_engine_ends_the_sheets_that_list_it() -> Result<(), String> {
-    use soyeht_client::{
-        machines::Held,
-        r#move::{Cause, Outcome, Update},
-    };
+    use soyeht_client::machines::Held;
     let mut found = Vec::new();
     for (sheet_in_view, begun) in [(true, false), (false, false), (true, true)] {
         found.extend(found_in_a_window(|wb, found, cx| {
-            move_ui::open(wb, "aria", cx);
-            if let Some(held) = wb.moving.as_mut().filter(|_| begun) {
-                held.sheet.begin();
-            }
+            open_over(wb, "aria", begun, cx);
             to_the_other(wb, cx);
             let studio = wb.machines.in_view().clone();
             let changed = Held::Changed {
@@ -365,11 +378,8 @@ fn a_computer_that_changed_its_engine_ends_the_sheets_that_list_it() -> Result<(
                 to_the_other(wb, cx);
             }
             found.push(wb.moving.is_none().to_string());
-            if let Some(held) = wb.moving.as_mut() {
-                let (cause, try_again) = (Cause::ChangedSinceCapture, true);
-                let outcome = Outcome::Stopped { cause, try_again };
-                held.told(Update::Ended { index: 0, outcome });
-                move_ui::act(wb, move_ui::Act::Back, cx);
+            if wb.moving.is_some() {
+                stops_and_is_tried_again(wb, cx);
             } else {
                 move_ui::open(wb, "aria", cx);
             }
@@ -386,6 +396,37 @@ fn a_computer_that_changed_its_engine_ends_the_sheets_that_list_it() -> Result<(
     }
 }
 
+/// Removing a machine ends the moves that have it as an end, whichever end is in view: a sheet that
+/// lists it closes, one of a move that has begun stays to say how that ended, and "Try again" has no
+/// computer left to open it over.
+fn a_machine_that_is_removed_ends_its_moves() -> Result<(), String> {
+    let mut found = Vec::new();
+    for (from_it, begun) in [(false, false), (false, true), (true, true)] {
+        found.extend(found_in_a_window(|wb, found, cx| {
+            to_the_other(wb, cx);
+            let studio = wb.machines.in_view().clone();
+            testing::tell(wb, vec![Event::Connected(testing::snapshot("agent"))], cx);
+            if !from_it {
+                to_the_other(wb, cx);
+            }
+            open_over(wb, if from_it { "t" } else { "aria" }, begun, cx);
+            for _ in 0..2 {
+                machines::form::remove(wb, &studio, cx);
+            }
+            found.push((wb.moving.is_some(), wb.computers.others.len()));
+            if wb.moving.is_some() {
+                stops_and_is_tried_again(wb, cx);
+                found.push((wb.moving.is_some(), wb.machines.parked_moves().count()));
+            }
+        })?);
+    }
+    if found == [(false, 0), (true, 0), (false, 0), (false, 0)] {
+        Ok(())
+    } else {
+        Err(format!("a move names a machine that is gone: {found:?}"))
+    }
+}
+
 /// Every view at every size. One test and not one per size: the platform of a headless window is
 /// one per process, and tests that run side by side abort it.
 #[test]
@@ -398,6 +439,7 @@ fn no_view_collides_at_any_size() {
     report.extend(a_move_starts_from_the_machine_in_view().err());
     report.extend(a_move_paused_out_of_view_is_told_by_the_banner_of_the_other_computer().err());
     report.extend(a_computer_that_changed_its_engine_ends_the_sheets_that_list_it().err());
+    report.extend(a_machine_that_is_removed_ends_its_moves().err());
     for size in SIZES {
         report.extend(
             audit(size)
