@@ -525,6 +525,12 @@ and the worktree would always be `undecided`.
 | The folder changed between the capture and the commit | `changed_since_prepare` | "Files changed while the session was moving, so it stayed here. Try again." |
 | The pane is already in a move, or is a record | `already_moving`, `already_moved` | "This session is already being moved." / "This session already moved to {machine}." |
 
+**An agent with no process can move.** Its start may be pending, being tried again or given up.
+None of these is a refusal: the conversation, the harness's session files and the work in the folder
+are on the disk and in the store and not in the process, and a session whose agent cannot start here
+is one the person may want to move. The fence ends the start that was owed, and the release asks for
+one again (section 8.2).
+
 A pane that waits on a permission request counts as a running turn; the request is cancelled by the
 fence (section 8) and the sheet says so. `move.check` also warns, without refusing, when another
 pane works in the same folder (`folder_shared`: "Another pane works in this folder. Its changes after
@@ -585,7 +591,7 @@ Source: `preparing` → `prepared` → `committing` → `committed`, or `release
 | `prepared` | the artifacts are ready and are being read; the agent is stopped | `move.commit` → `committing`; `move.cancel` → `released` |
 | `committing` | the folder is being read again, off the Core lock; `move.cancel` and a second `move.commit` wait for it | `committed`, or back to `prepared` with `changed_since_prepare` |
 | `committed` | the point of no return for the source: the pane is the record, and `commitSeq` and the time of the commit are in its row. The old copy is intact | `move.cancel` after the target answered `cancelled` → `released` (Bring it back); `move.cancel` with `force` → `released` (forced) |
-| `released` | the fence is lifted; the agent resumes as after a restart (contract 04, section 6) | final |
+| `released` | the fence is lifted; the agent resumes as after a restart (contract 04, section 6), also when it had no process at the fence. A start that fails is tried again as any start is, and one that is given up says so on the pane and in the attention list | final |
 
 A source that is `prepared` stays so until a person decides: it has no expiry, because releasing it
 by itself could start the agent here while the target has the session.
