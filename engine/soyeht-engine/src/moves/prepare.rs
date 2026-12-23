@@ -22,7 +22,8 @@ use crate::{
 use serde_json::{Value, json};
 use soyeht_protocol::{
     MoveArtifactKind, MoveManifest, MovePaneSpec, MovePeer, MovePhase, MovePrepareParams,
-    MovePrepareResult, MoveRefusal, MoveSide, MoveState, PaneState, limits, method,
+    MovePrepareResult, MoveRefusal, MoveSide, MoveState, PaneState,
+    client_policy::MOVE_ANOTHER_COMPUTER, limits, method,
 };
 use soyeht_store::moves::{self, MoveRow};
 use soyeht_vcs::carry::{self, CaptureRequest};
@@ -291,8 +292,9 @@ fn start_packing(core: &mut Core, row: &MoveRow) -> Result<()> {
         harness_version: public.version,
         harness_fingerprint: public.fingerprint,
         native: native::source_of(&core.hooks, &state.launch.id, state.session_id.as_deref()),
+        // Read on the target, where "this computer" would be the target itself.
         source_name: text_reduction::name(
-            &soyeht_platform::hostname::get().unwrap_or_else(|| "this computer".into()),
+            &soyeht_platform::hostname::get().unwrap_or_else(|| MOVE_ANOTHER_COMPUTER.into()),
         ),
         at: core.timestamp(),
         delay: core.hooks.move_pack_delay(),

@@ -26,11 +26,13 @@ end-to-end suites run on Linux only, so the TCC guard around them checks nothing
 to the full gate on main, and that gate runs it on macOS only without `--remote`: a remote run sends the
 engine and the suites to the Linux host too, where the guard says that it skipped its sources. `merge-gate` is green when
 all of them are, `pr-text` runs the steps that read the title and body (`--pr-text only`), and `check-all` is the verdict on both. An
-edit of the title, body or base runs only the cheap ones and never restarts or cancels `merge-gate`, so a
+edit of the title or body runs only the cheap ones and never restarts or cancels `merge-gate`, so a
 missing `Verification change:` or `Test growth allowance:` line is fixed by editing the body: no commit and no
 rerun. The newest `check-all` of the head commit decides, once it is newer than the newest `pr-text`; an
 earlier green one stays listed beside a later red one (ADR 0092, amendment of 2026-12-22, has the query).
-`check-all (waiting for merge-gate)` means that the text passed and the gate has not ended. A head that
+`check-all (waiting for merge-gate)` means that the text passed and the gate has not ended. A pull request
+into another branch than main stays there: its gate starts when its base becomes main, by hand or because the
+branch below was merged and deleted. If it conflicts with main then, the push that resolves it starts the gate. A head that
 never had a `merge-gate`, because it was pushed before the hosted check had this job (2026-12-22) or while
 it conflicted with its base, would wait for ever: push, or close and reopen the pull request.
 
@@ -150,7 +152,7 @@ found. None of these options accepts another profile or service name.
 `origin/main`, runs `scripts/post_merge.py` once on the newest commit when main moved, and
 writes `watch.json` in the health directory (the last processed commit, the result, the culprit,
 any revert and the `chronic` flaky steps). `--dry-run` is the default; `--apply` pushes and merges the revert of a
-confirmed culprit. Run it from a loop or a timer with `FORBIDDEN_TERMS` in the environment
+confirmed culprit and the lowering of the quality baseline, and `--lower-baseline` only the latter. Run it from a loop or a timer with `FORBIDDEN_TERMS` in the environment
 and `gh` authenticated; it holds a lock, so overlapping runs exit 75.
 
 ```sh
@@ -420,16 +422,24 @@ Enable the versioned fast pre-push hook with
 `uv run python scripts/check_quality.py`, not the merge gate. The fast tier,
 `bash scripts/check_all.sh --tier fast`, remains a manual pre-merge requirement.
 
-The measurements must match `scripts/quality_baseline.json` exactly. More
+No measurement may be above `scripts/quality_baseline.json`. More
 clones or duplicated lines, a file growing past its cap, more loose literals in
 a file fail as regressions. Engine and desktop-client production code may contain no
 `unwrap`/`expect`/`panic!` calls at all: `engine_production_panics` is fixed
 at 0, and no reason can raise it. Crate `tests/` and `benches/`, inline
 `#[cfg(test)]`/`#[cfg(all(test, ...))]` items, and modules declared
 `#[cfg(test)] mod x;` (with their submodules) are test code and are not counted.
-An improvement also fails until the same PR lowers the baseline, so the gain
-cannot be spent later:
-`uv run python scripts/check_quality.py --print-baseline > scripts/quality_baseline.json`.
+A measurement below the baseline passes and is printed; a pull request does not
+have to edit the baseline for it (ADR 0221). `main_watch.py --apply`, or
+`--lower-baseline` in a dry run that reverts nothing, lowers the file after the
+merge to what the full run on main measured, through a pull request of its own,
+and says in the `baseline` field of `watch.json` what it did: `planned` (neither
+switch), `merged`, `open` (opened and not merged), `skipped` or `failed`, with the
+reason. None of these changes the exit code of the watch. An `open` one may be
+merged only while `origin/main` is still the commit it was made for; once main has
+moved, never merge it: the watch closes it when it makes the next one. A measured path
+that is not there, and a central count that falls to 0 without the change writing
+it, still fail.
 Existing files above 800 lines have individual caps equal to their measured
 lines; new files above 800 lines fail.
 
