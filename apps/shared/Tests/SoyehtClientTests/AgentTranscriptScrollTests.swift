@@ -25,15 +25,19 @@ import Testing
   #expect(scroll.restoration(rowIds: []) == .bottom)
 }
 
+/// A row of an assistant's reply that draws `lines` lines.
+func transcriptRow(_ id: String, _ kind: TranscriptKind = .message, lines: Int = 1)
+  -> AgentTranscriptEntry
+{
+  .message(
+    TranscriptMessage(
+      localId: id, generation: 1, seq: id, role: .assistant, kind: kind,
+      text: Array(repeating: "A line.", count: lines).joined(separator: "\n"), complete: true))
+}
+
 @Test func aPageIsWholeRowsOfAboutTenLinesAndAUsageReportCountsForNone() {
-  func row(_ id: String, _ kind: TranscriptKind = .message, lines: Int) -> AgentTranscriptEntry {
-    .message(
-      TranscriptMessage(
-        localId: id, generation: 1, seq: id, role: .assistant, kind: kind,
-        text: Array(repeating: "A line.", count: lines).joined(separator: "\n"), complete: true))
-  }
-  let replies = (1...9).map { row("\($0)", lines: 4) }
-  let rows = replies + [row("usage", .usage, lines: 40), row("last", lines: 4)]
+  let replies = (1...9).map { transcriptRow("\($0)", lines: 4) }
+  let rows = replies + [transcriptRow("usage", .usage, lines: 40), transcriptRow("last", lines: 4)]
   // Up from the newest row: the usage report is not drawn, so three replies of four lines go by.
   #expect(AgentTranscriptScroll.page(rows, from: "last", up: true) == .row("7"))
   #expect(AgentTranscriptScroll.page(rows, from: nil, up: true) == .row("7"))
