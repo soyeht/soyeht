@@ -30,8 +30,8 @@ Every failing check is reported, not only the first. Exit code 1 when any failed
 precheck itself could not run. The merge gate is `check_all.sh --tier fast`; this is not a
 substitute for it, only what to run first.
 
-The checks of 2 to 5 run several at a time: 4, or `SOYEHT_PRECHECK_JOBS` (a whole number from 1;
-anything else is an error). The report keeps the order above, each check's output whole. With 1
+The checks of 2 to 5 run several at a time: 4, or `SOYEHT_PRECHECK_JOBS` (a whole number from 1
+to 16; anything else is an error). The report keeps the order above, each check's output whole. With 1
 they run one after another. The checks of `RUN_ALONE` run after the others, one at a time, and
 those of `NOT_TOGETHER` never beside each other.
 """
@@ -51,7 +51,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -78,7 +78,7 @@ FORMAT_STEP = re.compile(r"^\s*step\s+swift\s+\S+\s+swift:format-lint\s+swift fo
 # its test may read any file of the repository.
 SLOW_UNITS = ("post-merge:unit", "post-merge-editor:unit", "post-merge-flakes:unit",
               "post-merge-remote:unit", "post-merge-halves:unit", "post-merge-load:unit",
-              "post-merge-control:unit", "main-watch:unit")
+              "post-merge-control:unit", "main-watch:unit", "main-watch-baseline:unit")
 GATE_TOOLING = ("scripts/", ".githooks/")
 FETCH_TIMEOUT_SECONDS = 60
 # The checks that are not run as cheap steps: the precheck does them itself, or last.
@@ -86,9 +86,14 @@ OWN_STEPS = ("forbidden-terms:scan",)
 QUALITY_STEP = "quality:check"
 JOBS_ENV = "SOYEHT_PRECHECK_JOBS"
 DEFAULT_JOBS = 4
+# The longest check sets the wall time long before this many; each one started beyond the cores only
+# slows tests that have deadlines of their own.
+MAX_JOBS = 16
 # Checks that never run beside another one, each with its reason. They close the report.
 RUN_ALONE = {
-    QUALITY_STEP: "its scan runs many processes under a deadline, and `quality:unit` installs the same jscpd",
+    QUALITY_STEP: "its scan runs many processes under a deadline, and `quality:unit` and `quality-ratchet:unit` "
+                  "install the same jscpd",
+    "contracts:unit": "in a clone without the commit its token tests compare with, it fetches it into the repository",
 }
 # Checks that never run beside each other, though they do beside the rest, each with its reason.
 NOT_TOGETHER = {
@@ -135,8 +140,8 @@ def parallel_jobs(environment=os.environ) -> int:
     value = environment.get(JOBS_ENV)
     if value is None:
         return DEFAULT_JOBS
-    if not (value.isascii() and value.isdigit() and int(value) > 0):
-        raise RuntimeError(f"{JOBS_ENV} must be a whole number from 1, not {value!r}")
+    if not (value.isascii() and value.isdigit() and 1 <= int(value) <= MAX_JOBS):
+        raise RuntimeError(f"{JOBS_ENV} must be a whole number from 1 to {MAX_JOBS}, not {value!r}")
     return int(value)
 
 
@@ -257,11 +262,24 @@ def step_timings(step_ids: list[str], workers: int) -> Iterator[Callable[[str], 
         try:
             yield own
         finally:
-            for step_id in step_ids:
-                run = gate_timings.load(own(step_id)).get("latest")
-                if run:  # none for a step that never started
-                    gate_timings.finalize(run["steps"], run["tier"], run["exit_code"], " ".join(run["areas"]),
-                                          TIMINGS, time.time())
+            keep_timings([(step_id, own(step_id)) for step_id in step_ids])
+
+
+def keep_timings(parts: list[tuple[str, Path]]) -> None:
+    """Add the timings each call left to `TIMINGS`. They are bookkeeping: a failure to keep them is a
+    warning, as it is in `check_all.sh`, and never the outcome of the run."""
+    lost = []
+    for step_id, part in parts:
+        try:
+            if not part.exists():
+                continue  # a step that never started
+            entry = gate_timings.load(part)["latest"]
+            gate_timings.finalize(entry["steps"], entry["tier"], entry["exit_code"], " ".join(entry["areas"]),
+                                  TIMINGS, time.time())
+        except Exception as error:  # noqa: BLE001 - whatever is wrong with a file, the checks' outcome stands
+            lost.append(f"{step_id} ({type(error).__name__}: {error})")
+    if lost:
+        print(f"precheck: warning: the timings of {len(lost)} checks were not kept, first {lost[0]}", flush=True)
 
 
 def gate_step(step_id: str, event: Path | None = None, timings: Path = TIMINGS) -> Result:
@@ -335,30 +353,38 @@ def report(result: Result) -> None:
 def in_order(jobs: list[tuple[str, Callable[[], list[Result]]]], workers: int) -> Iterator[Result]:
     """The results of the (name, job) pairs in the order of the list, `workers` of the jobs running
     at a time. With one, or for a name of `RUN_ALONE`, a job starts only when the report before it
-    is out, so nothing else is running. No two jobs of `NOT_TOGETHER` run at once."""
+    is out, so nothing else is running. No two jobs of `NOT_TOGETHER` run at once. Once a job cannot
+    run (it raises), no job listed after it starts."""
     one_of_them = threading.Lock()
+    could_not_run: list[int] = []  # positions in `jobs`
 
-    def beside_the_rest(name: str, job: Callable[[], list[Result]]) -> Callable[[], list[Result]]:
-        def guarded() -> list[Result]:
-            with one_of_them:
-                return job()
+    def in_the_pool(position: int, name: str, job: Callable[[], list[Result]]) -> Callable[[], list[Result]]:
+        def attempt() -> list[Result]:
+            with one_of_them if name in NOT_TOGETHER else nullcontext():
+                if could_not_run and position > min(could_not_run):
+                    return []  # never reported: the job that raised is listed, and raises here, before it
+                try:
+                    return job()
+                except BaseException:
+                    could_not_run.append(position)
+                    raise
 
-        return guarded if name in NOT_TOGETHER else job
+        return attempt
 
-    for alone, group in itertools.groupby(jobs, key=lambda pair: pair[0] in RUN_ALONE):
+    for alone, group in itertools.groupby(enumerate(jobs), key=lambda entry: entry[1][0] in RUN_ALONE):
         if alone or workers == 1:
-            for _, job in group:
+            for _, (_, job) in group:
                 yield from job()
             continue
         listed = list(group)
         pool = ThreadPoolExecutor(max_workers=workers)
         try:
-            futures = {name: pool.submit(beside_the_rest(name, job))
-                       for name, job in sorted(listed, key=lambda pair: pair[0] not in START_FIRST)}
-            for name, _ in listed:
-                yield from futures[name].result()
+            futures = {position: pool.submit(in_the_pool(position, name, job))
+                       for position, (name, job) in sorted(listed, key=lambda entry: entry[1][0] not in START_FIRST)}
+            for position, _ in listed:
+                yield from futures[position].result()
         finally:
-            pool.shutdown(cancel_futures=True)  # after a failure to run, start nothing more
+            pool.shutdown(cancel_futures=True)
 
 
 def checks(cheap: list[str], contracts: list[str], with_quality: bool, base: str,

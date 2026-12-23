@@ -9,6 +9,7 @@ import os
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -18,8 +19,8 @@ import gate_timings
 from forbidden_terms import VocabularyMissing
 from test_forbidden_terms import setUpModule  # noqa: F401 - no test reads the developer's vocabulary
 from agent_precheck import (
-    CHECK_ALL, DEFAULT_JOBS, JOBS_ENV, QUALITY_STEP, Result, affected_by, checks, format_roots, import_closure,
-    in_order, main, parallel_jobs, report, select_steps, unit_tests,
+    CHECK_ALL, DEFAULT_JOBS, JOBS_ENV, MAX_JOBS, QUALITY_STEP, Result, affected_by, checks, format_roots,
+    import_closure, in_order, keep_timings, main, parallel_jobs, report, select_steps, unit_tests,
 )
 
 BASE = "a" * 40
@@ -137,10 +138,12 @@ class SelectionTests(unittest.TestCase):
             self.assertEqual(areas.get(step_id), "gate_scripts", step_id)
 
 
+@mock.patch.dict(os.environ, {JOBS_ENV: "4"})  # not the developer's own value
 class RunTests(unittest.TestCase):
     def run_main(self, *arguments, failing=(), base=BASE, fetch=None, listed=None):
         output = io.StringIO()
-        with (mock.patch.object(agent_precheck, "fetch_main", return_value=fetch),
+        with (mock.patch.dict(os.environ, {JOBS_ENV: "4"}),
+              mock.patch.object(agent_precheck, "fetch_main", return_value=fetch),
               mock.patch.object(agent_precheck, "resolve_base", return_value=base),
               mock.patch.object(agent_precheck, "changed_files", return_value=["a.swift"]),
               mock.patch.object(agent_precheck, "listed_steps", return_value=listed or STEPS),
@@ -209,10 +212,10 @@ def job(name, body=lambda: None):
 class ParallelTests(unittest.TestCase):
     def test_four_checks_run_at_a_time_unless_the_variable_says_otherwise(self):
         self.assertEqual((DEFAULT_JOBS, parallel_jobs({})), (4, 4))
-        self.assertEqual([parallel_jobs({JOBS_ENV: value}) for value in ("1", "7", "16")], [1, 7, 16])
+        self.assertEqual([parallel_jobs({JOBS_ENV: value}) for value in ("1", "7", "16")], [1, 7, MAX_JOBS])
 
     def test_a_value_that_is_not_a_number_of_checks_is_an_error_and_never_unset(self):
-        for value in ("", "0", "-1", "four", "1.5", " 4", "+4", "\u00b2"):
+        for value in ("", "0", "-1", "four", "1.5", " 4", "+4", "\u00b2", str(MAX_JOBS + 1), "1000"):
             with self.subTest(value=value):
                 errors = io.StringIO()
                 with (mock.patch.dict(os.environ, {JOBS_ENV: value}),
@@ -220,7 +223,7 @@ class ParallelTests(unittest.TestCase):
                       contextlib.redirect_stderr(errors)):
                     self.assertEqual(main([]), 2)
                 fetch.assert_not_called()
-                self.assertIn(f"{JOBS_ENV} must be a whole number from 1", errors.getvalue())
+                self.assertIn(f"{JOBS_ENV} must be a whole number from 1 to {MAX_JOBS}", errors.getvalue())
 
     def test_the_report_keeps_the_order_of_the_checks_when_they_end_in_another(self):
         ended = [threading.Event() for _ in range(4)]
@@ -302,21 +305,42 @@ class ParallelTests(unittest.TestCase):
         self.assertEqual(seen, [8])
 
     def test_a_check_that_cannot_run_stops_the_precheck_and_starts_nothing_more(self):
-        started = []
+        raising = threading.Event()
+        started, reported = [], []
+
+        def still_running():
+            self.assertTrue(raising.wait(10))
+            time.sleep(1)  # holds its worker while the other one meets every job left
 
         def broken():
+            raising.set()
             raise FileNotFoundError("bash")
 
-        jobs = [job("broken", broken), *(job(str(index), lambda index=index: started.append(index))
-                                         for index in range(50))]
+        jobs = [job("before", still_running), job("broken", broken),
+                *(job(str(index), lambda index=index: started.append(index)) for index in range(50)),
+                job(QUALITY_STEP, lambda: started.append("quality"))]
         with self.assertRaises(FileNotFoundError):
-            list(in_order([*jobs, job(QUALITY_STEP, lambda: started.append("quality"))], 2))
-        self.assertNotIn("quality", started)
+            for result in in_order(jobs, 2):
+                reported.append(result.name)
+        self.assertEqual((started, reported), ([], ["before"]))
+
+    def test_the_checks_listed_before_one_that_cannot_run_still_run_and_are_reported(self):
+        raised = threading.Event()
+        reported = []
+
+        def broken():
+            raised.set()
+            raise FileNotFoundError("git")
+
+        jobs = [job("a", lambda: self.assertTrue(raised.wait(10))), job("b"), job("messages", broken), job("after")]
+        with self.assertRaises(FileNotFoundError):
+            for result in in_order(jobs, 2):  # `messages` starts first
+                reported.append(result.name)
+        self.assertEqual(reported, ["a", "b"])
 
     def test_a_failing_check_in_the_middle_is_reported_in_its_place_and_the_rest_still_run(self):
         steps = [("always", f"s{index}:check") for index in range(9)]
-        with mock.patch.dict(os.environ, {JOBS_ENV: "4"}):
-            code, output = RunTests().run_main(listed=steps, failing=("s4:check",))
+        code, output = RunTests().run_main(listed=steps, failing=("s4:check",))
         self.assertEqual(code, 1)
         marks = [line.split()[1:3] for line in output.splitlines()
                  if line.startswith(("precheck: ok", "precheck: FAIL "))]
@@ -389,6 +413,66 @@ class ParallelTests(unittest.TestCase):
             history = json.loads(timings.read_text())["history"]
         self.assertEqual([run["tier"] for run in history], [f"only:{step}" for step in [*steps, QUALITY_STEP]])
         self.assertEqual(len(set(files)), 9)
+
+
+class TimingsTests(unittest.TestCase):
+    """The timings are bookkeeping: whatever is wrong with a file, the run keeps its outcome."""
+
+    ENTRY = {"latest": {"steps": [{"id": "a:check", "area": "always", "seconds": 1.0, "status": 0}],
+                        "tier": "only:a:check", "exit_code": 0, "areas": ["always"]}, "history": []}
+
+    def keep(self, contents: list[str | None], target) -> str:
+        """Run `keep_timings` on one file per content (None: no file) with `TIMINGS` at `target(dir)`."""
+        output = io.StringIO()
+        with tempfile.TemporaryDirectory() as directory:
+            parts = []
+            for index, content in enumerate(contents):
+                part = Path(directory) / f"{index}.json"
+                if content is not None:
+                    part.write_text(content)
+                parts.append((f"s{index}:check", part))
+            self.target = target(Path(directory))
+            with (mock.patch.object(agent_precheck, "TIMINGS", self.target),
+                  contextlib.redirect_stdout(output)):
+                keep_timings(parts)
+            if self.target.is_file():
+                self.kept = len(json.loads(self.target.read_text())["history"])
+        return output.getvalue()
+
+    def test_a_missing_file_is_a_step_that_never_started_and_says_nothing(self):
+        self.assertEqual(self.keep([None, json.dumps(self.ENTRY)], lambda directory: directory / "t.json"), "")
+        self.assertEqual(self.kept, 1)
+
+    def test_a_broken_file_or_one_without_a_key_is_a_warning_and_the_others_are_kept(self):
+        for broken in ("{", "[]", '{"latest": {"tier": "x"}, "history": []}'):
+            with self.subTest(broken=broken):
+                output = self.keep([broken, json.dumps(self.ENTRY)], lambda directory: directory / "t.json")
+                self.assertIn("precheck: warning: the timings of 1 checks were not kept, first s0:check", output)
+                self.assertEqual(self.kept, 1)
+
+    def test_a_file_that_cannot_be_written_is_one_warning(self):
+        def a_directory(directory):
+            (directory / "t.json").mkdir()
+            return directory / "t.json"
+
+        output = self.keep([json.dumps(self.ENTRY)] * 3, a_directory)
+        self.assertEqual(output.count("precheck: warning:"), 1)
+        self.assertIn("the timings of 3 checks were not kept", output)
+
+    def test_timings_that_cannot_be_written_leave_the_outcome_of_the_run(self):
+        def gate(name, arguments, env=None, rerun=""):
+            Path(env["SOYEHT_GATE_TIMINGS"]).write_text(json.dumps(self.ENTRY))
+            return Result(name, name != "bad:check", 1.0)
+
+        output = io.StringIO()
+        with tempfile.TemporaryDirectory() as directory:
+            with (mock.patch.object(agent_precheck, "TIMINGS", Path(directory)),
+                  mock.patch.object(agent_precheck, "timed", side_effect=gate),
+                  mock.patch.object(agent_precheck, "message_checks", return_value=[]),
+                  contextlib.redirect_stdout(output)):
+                results = list(checks(["good:check", "bad:check"], [], False, BASE, [], [], [], 4))
+        self.assertEqual([result.ok for result in results], [True, False])
+        self.assertIn("precheck: warning: the timings of 2 checks were not kept", output.getvalue())
 
 
 class GitTests(unittest.TestCase):
