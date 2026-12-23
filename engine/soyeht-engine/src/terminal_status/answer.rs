@@ -14,7 +14,7 @@
 
 use crate::{
     core::Core,
-    errors::{self, Result},
+    errors::{self, Error, Result},
     ports::Clock,
     supervisor_handle::{Supervisor, Turn},
     terminal_foreground::{Scan, Scanned},
@@ -22,7 +22,10 @@ use crate::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha256};
-use soyeht_ptyd::wire::{Request, Response};
+use soyeht_ptyd::{
+    wire::{Request, Response},
+    wire_kind,
+};
 use std::{collections::BTreeSet, io, sync::Arc};
 
 /// How long after a question was read its answer may still be written.
@@ -134,7 +137,8 @@ struct Tried {
 impl Try {
     fn run(self) -> Tried {
         let scanned = self.scan.run();
-        let front = scanned.as_ref().ok().and_then(Scanned::only_front);
+        // A read that failed names no process; `finish` settles its error.
+        let front = scanned.iter().find_map(Scanned::only_front);
         let process = front
             .filter(|front| front.asks_first && !self.done.contains(&front.pid))
             .map(|front| (front.pid, self.answer.write(front.pid)));
@@ -162,7 +166,10 @@ impl Answer {
             Ok(Response::Accepted { bytes }) if bytes == answer.len() => Ok(()),
             Ok(Response::Accepted { .. }) => Err(errors::io(io::ErrorKind::WriteZero.into())),
             Ok(_) => Err(errors::ptyd_unavailable("Invalid input receipt")),
-            Err(error) if errors::terminal_left(&error) => {
+            // The terminal does not run the process any more (ADR 0205).
+            Err(Error::Supervisor(soyeht_ptyd::Error::Remote { kind, .. }))
+                if kind == wire_kind::FOREGROUND_CHANGED =>
+            {
                 Err(errors::stale_reference("Another program has the terminal"))
             }
             Err(error) => Err(error),

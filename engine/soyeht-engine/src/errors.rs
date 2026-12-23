@@ -370,16 +370,6 @@ pub fn missing_supervisor_instance(error: &Error) -> bool {
     )
 }
 
-/// Whether the supervisor refused a guarded input because the terminal does not run the process it
-/// names any more (ADR 0205).
-pub fn terminal_left(error: &Error) -> bool {
-    matches!(
-        error,
-        Error::Supervisor(soyeht_ptyd::Error::Remote { kind, .. })
-            if kind == wire_kind::FOREGROUND_CHANGED
-    )
-}
-
 /// Only boundaries shared by every pane may stop one polling cycle.
 ///
 /// Native/protocol/state failures belong to the pane that produced them. The
