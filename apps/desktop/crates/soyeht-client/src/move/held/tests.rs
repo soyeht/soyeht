@@ -395,37 +395,109 @@ fn a_paused_sheet_always_closes_and_cancels_nothing() {
     }
 }
 
+/// The computers of the window once `e1` left it.
+fn without_e1() -> Computers {
+    Computers {
+        others: vec![computer("e2", true)],
+        ..computers()
+    }
+}
+
 #[test]
-fn a_paused_sheet_says_where_the_move_stays_when_nothing_else_would_show_it() {
-    let all = computers();
-    let source = "Computer e0";
-    let mut state = banner_state("source", "committing", "e1");
-    // The banner or the record of a source that answers shows the move.
-    assert_eq!(waiting().stays_open(&state, &all), None);
+fn a_paused_sheet_says_what_stays_open_when_an_end_does_not_answer_or_left_the_window() {
+    let (all, away) = (computers(), without_e1());
+    let mut state = banner_state("source", "committed", "e1");
+    let pause = waiting().paused_lines(&state, &all);
+    assert_eq!(pause.len(), 1, "both ends are there: {pause:?}");
+
+    let mut held = waiting();
+    assert!(!held.engine_changed("e1"));
+    paused(&mut held);
+    // Nobody can say that the other computer did not start the session.
+    let gone = held.paused_lines(&state, &away);
+    assert_eq!(gone.len(), 1, "{gone:?}");
+    assert!(gone[0].contains("stays open on Computer e0"), "{gone:?}");
+
     state.apply(Event::Disconnected("lost".into()));
-    let said = waiting().stays_open(&state, &all).unwrap();
-    assert!(
-        said.starts_with(&format!("{source} is not answering.")),
-        "{said}"
-    );
+    let silent = waiting().paused_lines(&state, &all);
+    assert_eq!(silent[..1], pause[..]);
+    assert!(silent[1].starts_with("Computer e0 is not answering."));
+    assert_eq!(held.paused_lines(&state, &away), silent[1..]);
     let mut running = waiting();
     running.sheet.begin();
-    assert_eq!(running.stays_open(&state, &all), None, "its carrier runs");
+    assert!(running.paused_lines(&state, &all).is_empty());
+}
 
-    // The other computer left the window: only a removed one is worth adding again.
-    let others = vec![computer("e2", true)];
-    let away = Computers {
-        others,
-        ..computers()
-    };
-    for (gone, again) in [(Gone::Removed, true), (Gone::Replaced, false)] {
+#[test]
+fn a_pause_with_nobody_to_ask_offers_what_the_vector_says() {
+    use crate::r#move::alone::tests::word;
+    for case in crate::testing::vector("move")["alone"]["pauses"]
+        .as_array()
+        .unwrap()
+    {
         let mut held = waiting();
-        assert!(!held.engine_changed("e1", gone));
-        paused(&mut held);
-        let said = held.stays_open(&state, &away).unwrap();
-        assert_eq!(said.contains("add Computer e1 again"), again, "{said}");
-        assert!(said.contains(source), "{said}");
+        held.engine_changed("e1");
+        let pause = match case["at"].as_str().unwrap() {
+            "copying" => Pause::Copying,
+            "nowhere" => Pause::Nowhere,
+            "cannot_finish" => Pause::CannotFinish,
+            "too_soon" => Pause::TooSoon,
+            "cancelling" => Pause::Cancelling,
+            "cancelling_here" => Pause::CancellingHere,
+            "committing" => Pause::Committing,
+            other => panic!("unknown pause {other}"),
+        };
+        ends(&mut held, Outcome::Paused(pause));
+        let words: Vec<_> = offered(&held).iter().map(|action| word(*action)).collect();
+        assert_eq!(json!(words), case["offers"], "{case}");
     }
+}
+
+#[test]
+fn a_release_with_nobody_to_ask_is_done_at_the_second_press() {
+    let state = record_of("e1");
+    let (all, away) = (computers(), without_e1());
+    assert!(Held::releasing(&state, &all, "p", |_| {}).is_none());
+    let mut held = Held::releasing(&state, &away, "p", |_| {}).unwrap();
+    let question = &crate::testing::vector("move")["alone"]["question"];
+    let sought = question["text"].as_str().unwrap();
+    let sought = sought.replace(question["machine"].as_str().unwrap(), "Computer e1");
+    let sought = sought.replace(question["source"].as_str().unwrap(), "Computer e0");
+    assert_eq!(held.release_question(&away), Some(sought));
+    assert!(!held.press(Act::Decide(Action::Force)));
+    assert_eq!(held.release_question(&away), None);
+    assert!(matches!(held.sheet.stage, Stage::Moving { .. }));
+
+    // Refused because the lease runs, it says when, and it asks again before the next one.
+    ends(&mut held, Outcome::Paused(Pause::TooSoon));
+    let said = held.paused_lines(&state, &away);
+    assert!(said[0].contains("You can do it in 5m."), "{said:?}");
+    assert!(!held.press(Act::Decide(Action::Force)));
+    assert!(held.release_question(&away).is_some());
+    assert!(held.is_paused(), "nothing was sent");
+    assert!(held.press(Act::Close), "and any other answer ends it");
+
+    // With the computer in the window the force is what it was: one press, and its own words.
+    let mut held = waiting();
+    ends(&mut held, Outcome::Paused(Pause::TooSoon));
+    assert!(held.paused_lines(&state, &all)[0].contains("in a few minutes"));
+    held.press(Act::Decide(Action::Force));
+    assert_eq!(held.release_question(&all), None);
+    assert!(matches!(held.sheet.stage, Stage::Moving { .. }));
+}
+
+#[test]
+fn a_move_that_did_not_commit_is_cancelled_with_nobody_to_ask() {
+    let away = without_e1();
+    let over = |state: &str, action| {
+        let state = banner_state("source", state, "e1");
+        Held::over_unfinished(&state, &away, ("m1", action), |_| {})
+    };
+    let held = over("prepared", Action::CancelMove).unwrap();
+    assert!(matches!(held.sheet.stage, Stage::Moving { .. }));
+    assert!(held.end_gone());
+    assert!(over("prepared", Action::Finish).is_none());
+    assert!(over("committing", Action::CancelMove).is_none());
 }
 
 #[test]
@@ -449,11 +521,8 @@ fn a_sheet_over_an_engine_that_was_replaced_is_over_with_unless_its_move_has_beg
     // It lists the computer and began nothing: "Move" would name the engine that is gone.
     let mut open = held();
     ready(&mut open);
-    assert!(
-        !open.engine_changed("e2", Gone::Replaced),
-        "an engine it does not list"
-    );
-    assert!(open.engine_changed("e1", Gone::Replaced));
+    assert!(!open.engine_changed("e2"), "an engine it does not list");
+    assert!(open.engine_changed("e1"));
 
     // Paused on that computer: it is cancelled, and never finished on the engine that is there now.
     let began = || {
@@ -465,14 +534,14 @@ fn a_sheet_over_an_engine_that_was_replaced_is_over_with_unless_its_move_has_beg
     };
     let mut held = began();
     paused(&mut held);
-    assert!(!held.engine_changed("e1", Gone::Replaced));
+    assert!(!held.engine_changed("e1"));
     assert!(matches!(held.sheet.stage, Stage::Moving { .. }));
     paused(&mut held);
-    assert_eq!(offered(&held), [Action::CancelMove, Action::Force]);
+    assert_eq!(offered(&held), [Action::Force]);
 
     // "Try again" is for the engines as they are: the person opens the sheet again.
     let mut held = began();
-    assert!(!held.engine_changed("e1", Gone::Replaced));
+    assert!(!held.engine_changed("e1"));
     let cancelled = Outcome::Stopped {
         cause: Cause::Cancelled,
         try_again: true,
@@ -492,7 +561,7 @@ fn a_computer_that_is_no_end_of_the_move_changes_its_engine_and_the_move_keeps_i
         held.sheet.begin();
         named(&mut held);
         assert_eq!(held.sheet.chosen, Some(0));
-        assert!(!held.engine_changed("e3", Gone::Replaced));
+        assert!(!held.engine_changed("e3"));
         held
     };
     let mut held = began();

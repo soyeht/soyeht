@@ -102,6 +102,34 @@ pub(crate) fn bring_back(window: &mut Workbench, pane_id: &str, cx: &mut Context
     });
 }
 
+/// "Release it here anyway" on the record of a pane whose session went to a computer that is no
+/// machine of the window: the sheet opens on the move and asks first.
+pub(crate) fn release(window: &mut Workbench, pane_id: &str, cx: &mut Context<Workbench>) {
+    begin_held(window, cx, |state, computers, deliver| {
+        Held::releasing(state, computers, pane_id, deliver)
+    });
+}
+
+/// The question the sheet on screen asks before a release, when it asks one.
+pub(crate) fn release_question(window: &Workbench) -> Option<String> {
+    let held = window.moving.as_ref().filter(|held| held.shown)?;
+    held.release_question(&window.computers)
+}
+
+/// Whether `key` answers that question, and no pane is to have it. Return and Escape leave the move
+/// as it is: a release cannot be undone, so it takes a press on its own button.
+pub(crate) fn answers_release(
+    window: &mut Workbench,
+    key: &str,
+    cx: &mut Context<Workbench>,
+) -> bool {
+    let asks = release_question(window).is_some();
+    if asks && matches!(key, "enter" | "escape") {
+        act(window, Act::Close, cx);
+    }
+    asks
+}
+
 /// Holds the move `made` makes in the window, unless one is open (which is shown), and hears its
 /// carrier. `true` when a move began.
 fn begin_held(

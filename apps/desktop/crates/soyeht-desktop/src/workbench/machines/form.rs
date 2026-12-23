@@ -9,8 +9,8 @@ use crate::{
 };
 use gpui::{Context, Entity};
 use soyeht_client::{
-    machines::{MachineId, Presence, Target, scrub},
-    r#move::{Gone, Held},
+    machines::{MachineId, Target, scrub},
+    r#move::Held,
 };
 
 /// What the sheet says when the text is not a target.
@@ -123,9 +123,7 @@ pub(crate) fn remove(window: &mut Workbench, id: &MachineId, cx: &mut Context<Wo
     }
     let ended = window.machines.set.computers(id).source;
     let engine = ended.map(|computer| computer.peer.engine_id);
-    let presence = window.machines.presences.get(id);
-    let gone = presence.map_or(Gone::Removed, Presence::removed);
-    end_moves_of(window, id, engine.as_deref().map(|engine| (engine, gone)));
+    end_moves_of(window, id, engine.as_deref());
     // `Set::remove` waits for the engine to revoke this computer's device, which only a paired
     // machine has. One reached by `ssh` (checked above) has none: its engine is told to stop and
     // the file is written, so this runs on the interface's own thread.

@@ -23,6 +23,7 @@
 //! lacks, the parts) has a key of its call; the steps that move the move have the key of the move,
 //! whatever call sends them.
 
+mod alone;
 mod carrier;
 mod copy;
 mod held;
@@ -37,8 +38,9 @@ mod steps;
 mod wait;
 pub(crate) mod words;
 
+pub use alone::offers;
 pub use carrier::{Carrier, Checked, Choice, Control, End, Party};
-pub use held::{Act, Computer, Computers, Gone, Held, begin, pane_entry};
+pub use held::{Act, Computer, Computers, Held, begin, pane_entry};
 pub use machine::{Inbox, Machine, Time, Wall};
 pub use mover::{Mover, Side, Update};
 pub use outcome::{Arrival, Cause, Outcome, Pause, Refused, Report};

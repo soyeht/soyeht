@@ -213,7 +213,9 @@ impl Workbench {
     /// sheet. No action that changes a pane or a workspace runs under it, whichever way it
     /// arrives (its key, or the menu item, which no key handler sees); a copy may.
     pub(crate) fn sheet_is_modal(&self) -> bool {
-        modal_sheet_shown(&self.state) || self.machines.adding().is_some()
+        modal_sheet_shown(&self.state)
+            || self.machines.adding().is_some()
+            || crate::move_ui::release_question(self).is_some()
     }
 
     /// A sheet or form is on the stage and owns the keyboard: the new-task sheet, the

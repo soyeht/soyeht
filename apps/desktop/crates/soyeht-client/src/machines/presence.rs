@@ -4,11 +4,7 @@
 //! window shows it beside the machine's name without owning any rule of it.
 
 use super::{Held, Reason, RouteEnd, Target, linger_command, scrub};
-use crate::{
-    event::Event,
-    file_links::Dialect,
-    r#move::{Gone, fill},
-};
+use crate::{event::Event, file_links::Dialect, r#move::fill};
 use soyeht_protocol::client_policy as policy;
 
 /// Where a machine stands.
@@ -179,15 +175,6 @@ impl Presence {
         }
     }
 
-    /// How the machine leaves the window when the person removes it now: one where another engine
-    /// answers would not bring the old one back by being added again.
-    pub fn removed(&self) -> Gone {
-        match self.changed_to() {
-            Some(_) => Gone::Replaced,
-            None => Gone::Removed,
-        }
-    }
-
     /// Why the machine is not removed while a move that began there is open (contract 26, section
     /// 10.2). With its engine replaced the move can be neither finished nor cancelled: the step that
     /// works is to accept the engine that answers, which ends the move.
@@ -284,13 +271,11 @@ mod tests {
         assert!(presence.offers_try_again());
         let step = "Press \"Use this machine\" first";
         assert!(presence.move_open().contains(step));
-        assert_eq!(presence.removed(), Gone::Replaced);
         presence.apply(&Event::Held(Held::SameEngine));
         presence.apply(&Event::Disconnected("held".into()));
         assert_eq!(presence.words(), Some(policy::MACHINE_SAME_ENGINE));
         assert_eq!(presence.changed_to(), None);
         assert_eq!(presence.move_open(), policy::MACHINE_REMOVE_MOVE_OPEN);
-        assert_eq!(presence.removed(), Gone::Removed);
     }
 
     #[test]

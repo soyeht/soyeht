@@ -490,13 +490,11 @@ fn answers_with_another(recorded: &str) -> Vec<Event> {
     vec![Event::Held(changed), Event::Disconnected("held".into())]
 }
 
-/// The computer a paused move went to is removed: the sheet says where the move stays, and that
-/// adding the computer again helps only when its engine is still the one the move went to.
+/// The computer a paused move went to is removed, with its engine or with another answering there:
+/// the sheet says where the move stays and that its pane offers to end it.
 fn a_pause_over_a_computer_that_left_says_what_stays_open_and_closes() -> Result<(), String> {
-    for (changed, sentence) in [
-        (false, "Studio is no longer in this window."),
-        (true, "The Soyeht this move went to"),
-    ] {
+    let sentence = "This window no longer reaches the Soyeht this move went to";
+    for changed in [false, true] {
         let (mut window, mut closed) = (settled_moves_window()?, false);
         window.update(|wb, _, cx| {
             move_from(wb, "aria", cx);
@@ -586,6 +584,55 @@ fn a_paused_move_does_not_keep_a_source_that_never_answers() -> Result<(), Strin
     Ok(())
 }
 
+/// The computer the moves went to is no machine of the window: the record says so and offers the
+/// release in place of "Bring it back", the banner only the cancel, and the release asks first.
+/// Return leaves the session as it is, and no other key goes through the question to a pane.
+fn a_move_with_no_computer_to_ask_is_ended_from_its_pane() -> Result<(), String> {
+    use soyeht_protocol::client_policy as words;
+    let mut window = settled_moves_window()?;
+    window.update(|wb, _, cx| {
+        wb.computers.others.clear();
+        cx.notify();
+    })?;
+    let panes = painted(&seen(window.settled()?));
+    window.update(|wb, _, cx| move_ui::release(wb, "codex", cx))?;
+    let question = painted(&seen(window.settled()?));
+    let mut asks = Vec::new();
+    window.update(|wb, window, cx| {
+        for key in ["x", "enter"] {
+            let event = gpui::KeyDownEvent {
+                keystroke: gpui::Keystroke::parse(key).unwrap_or_default(),
+                is_held: false,
+                prefer_character_input: false,
+            };
+            wb.key_down(&event, window, cx);
+            asks.push(move_ui::release_question(wb).is_some());
+        }
+        asks.push(wb.moving.is_some());
+    })?;
+    let expected = [
+        (&panes, "is not in this window", true),
+        (&panes, words::MOVE_FORCE, true),
+        (&panes, words::MOVE_BRING_BACK, false),
+        (&panes, words::MOVE_CANCEL_MOVE, true),
+        (&panes, words::MOVE_FINISH, false),
+        (&question, "it is still running there.", true),
+        (&question, words::MOVE_RELEASE_KEEP, true),
+        (&question, words::MOVE_FORCE, true),
+    ];
+    let wrong: Vec<_> = expected
+        .iter()
+        .filter(|(frame, text, there)| shows(frame, text) != *there)
+        .map(|(_, text, there)| (text, there))
+        .collect();
+    if wrong.is_empty() && asks == [true, false, false] {
+        return Ok(());
+    }
+    Err(format!(
+        "no computer to ask: {wrong:?}, {asks:?}: {panes:?} {question:?}"
+    ))
+}
+
 /// Every view at every size. One test and not one per size: the platform of a headless window is
 /// one per process, and tests that run side by side abort it.
 #[test]
@@ -602,6 +649,7 @@ fn no_view_collides_at_any_size() {
     report.extend(a_machine_a_move_starts_from_is_not_removed().err());
     report.extend(a_pause_over_a_computer_that_left_says_what_stays_open_and_closes().err());
     report.extend(a_paused_move_does_not_keep_a_source_that_never_answers().err());
+    report.extend(a_move_with_no_computer_to_ask_is_ended_from_its_pane().err());
     for size in SIZES {
         report.extend(
             audit(size)

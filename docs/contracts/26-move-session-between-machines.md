@@ -654,6 +654,26 @@ cannot be asked. It is the one cancel the source judges by itself: the engine re
 (`reason: forced` in `move.updated`, with the client). `force` makes `targetCancelled` unnecessary and
 is refused on any state but `committed`.
 
+**With no computer to ask.** The other computer of a move may not be a machine of the window at all: it
+was removed, its engine was replaced, or another client made the move. The source then ends the move
+without it:
+
+- **Before the commit** "Cancel the move" is `move.cancel` on the source alone, with no try at the other
+  end. A source that is `committing` answers the pause `movePausedCommitting`, and one that is
+  `committed` is not cancelled: the person is offered the release.
+- **After the commit** "Release it here anyway" is the forced release above, and the client asks first
+  (section 10.5). The carrier's own wait, `forceReleaseAfterMs`, applies only when there is a computer
+  to try: here it would guard nothing, so it is skipped, and the source's lease is the only guard.
+- **When the source refuses the release because its lease runs**, the person reads when it can be done:
+  `moveReleaseIn`, with the time left in whole minutes, rounded up. The client counts it from the
+  source's `at` of the commit (`Pane.move`) and `moveLeaseSec`; when there is no `at`, or its clock and
+  the source's disagree so that the result is outside the lease, it says the whole lease.
+- **When the source does not answer**, the pause is `movePausedCancellingHere`, and "Cancel the move"
+  asks it again.
+
+What the other computer still holds ends with its own cleanup. Nobody tells it, and the source never
+learns whether it started the session.
+
 ### 8.4 Limits
 
 All are `x-limits` of `contracts/protocol.json` and are generated; nothing types them.
@@ -875,9 +895,11 @@ the usage detail's span: "5m", "1h 30m"), `moveUnfinished`, `moveFinish`, `moveC
 `moveRefusal<Reason>`, and the ones section 9.6 adds: `moveWarning<Kind>`, `moveCancelMove`,
 `moveDifferentOrigin`, `moveSameProject`, `movePushing`, `movePushBusy`, the pauses
 `movePausedCommitting` and `movePausedCancellingHere`, and the waits `moveWaitingSource` and
-`moveWaitingTarget`), and `x-clientPolicy.move` holds the rules both carriers share:
+`moveWaitingTarget`; and those of a move that waits with an end missing: `movePausedSourceAway`,
+`movePausedComputerGone`, `moveNotInWindow`, `moveReleaseQuestion`, `moveReleaseKeep` and
+`moveReleaseIn`), and `x-clientPolicy.move` holds the rules both carriers share:
 `partsInFlight` (2), `partRetries` (3), `progressMs` (250), `forceReleaseAfterMs` (120000: the
-wait before the person may force a release) and `commitWaitMs` (30000: how long a cancel waits for a
+wait before the person may force a release, when there is a computer to try) and `commitWaitMs` (30000: how long a cancel waits for a
 source that is still `committing`), with the state of the carrier's steps in
 `contracts/vectors/move.json`. The texts with `{machine}`, `{harness}`, `{size}` and `{limit}` are
 filled by one shared function, tested by the vector, so the Mac, the Windows and Linux app and the
@@ -897,7 +919,8 @@ names (with case), the words of each refusal, the banner of section 10.5 on each
 that name a computer and, with the carriers (M7), the order of the carrier's steps and what it does
 at each failure of section 8.3. That last part is the `carrier` section of the vector: a
 scenario and cases that run on two scripted engines (what the person did, every call the carrier sent, in order, how
-each part went, and how the move ended; the scripted engines keep the answer of each `idempotencyKey` as contract 08 R09 says, so a key reused for another request fails the case), which the Rust carrier passes (M7) and the Swift carrier passes (M9). The engine
+each part went, and how the move ended; the scripted engines keep the answer of each `idempotencyKey` as contract 08 R09 says, so a key reused for another request fails the case), which the Rust carrier passes (M7) and the Swift carrier passes (M9). The `alone` section is the move
+whose other computer is not in the window (section 10.5). The engine
 passes the secret names (the repository keys are passed from M3), and `contracts/test_move_rules.py` holds the words equal
 to the texts and the names of the cases equal to the schema's.
 
@@ -1017,7 +1040,8 @@ and can finish it from the engines' states alone.
   machine (contract 22, section 3) or removes the machine, a sheet that lists it and has begun
   nothing closes, and a move to that machine is cancelled: carried on, it would go to an engine it
   was not begun with. If the cancel pauses, "Finish" is not offered: the person ends the move by
-  cancelling again or releasing by force, or closes the sheet. A move between two other machines goes
+  cancelling again or releasing by force, neither of which needs that computer (section 8.3, "With no
+  computer to ask"), or closes the sheet. A move between two other machines goes
   on with all its choices. In both cases "Try again" opens the sheet afresh, over the engines as they
   are, or closes it when no other machine is left. A move that starts on the machine ends with its
   old engine when that changed. **The source of a move that has begun cannot be removed** until the
@@ -1029,15 +1053,12 @@ and can finish it from the engines' states alone.
 - **The sheet of a paused move can always be closed**, whichever computer does not answer or has left
   the window. Closing it cancels nothing on either end: the source's engine keeps the move (section
   8.2), and what the target holds waits for the person's answer or ends with the target's own cleanup
-  (section 8.3). When nothing outside the sheet would show the move, the sheet says what stays open
-  and where:
-  - the source does not answer, and the other end is a machine of the window: `movePausedSourceAway`.
-    When the source answers, the client finds the move again (section 10.5);
-  - the other end was removed from the window: `movePausedComputerRemoved`. The move stays open on the
-    source, and the banner or the record can cancel it once that computer is added again;
-  - the other end's engine was replaced, whether the person accepted the new one or removed the machine
-    while another engine answered there: `movePausedComputerReplaced`. The session stays held on the
-    source, and adding the computer again does not help, because its engine knows nothing of the move.
+  (section 8.3). The banner or the record of section 10.5 shows the move after that and offers to end
+  it. The sheet says what stays open and where in two cases:
+  - the source does not answer: `movePausedSourceAway`. When it answers, the client finds the move again
+    (section 10.5);
+  - the other computer is not a machine of the window, because it was removed or its engine was replaced:
+    `movePausedComputerGone`.
 - **Which computers the Mac gives a move.** `MachineRegistry.moveRoute` (`apps/shared`) is the one
   source of "Move to…", of the banner of section 10.5 and its Finish, of "Bring it back" and of the
   name of the computer in view. The machine in view, whose pane it is, is the source, and every
@@ -1105,7 +1126,7 @@ and can finish it from the engines' states alone.
   the machine is not in this window. "Bring it back" works when the computer the session went to is a
   machine of the window: it opens the sheet on the record and cancels the move (section 8.3), and a
   pause over it can be closed, because the record is where the person finds the move again. When that
-  computer is not in the window it is dimmed with the same reason.
+  computer is not in the window the record offers the release in its place (section 10.5).
 
 ### 10.3 The phone
 
@@ -1149,8 +1170,31 @@ the move (section 10.2). The banner finds a move the source holds `preparing` or
 other end the client reaches: it reopens the sheet on that move's page with Finish and Cancel the
 move. A move the source committed (the session runs nowhere, and a committed source is the record)
 is found on the pane that became its record, whose card has "Bring it back"; a client that does not
-offer that button yet keeps the paused sheet of a committed move open until the person answers. A
-client that cannot reach the other end of an unfinished move says it without the buttons.
+offer that button yet keeps the paused sheet of a committed move open until the person answers.
+
+**What the banner and the record offer** depends on whether the other computer is a machine of the
+window. One that is and does not answer still is, and the client asks it first. One that is not is
+nobody the client can ask, and the source ends the move alone (section 8.3, "With no computer to ask"),
+so nothing is offered while the source, which is the machine in view, does not answer.
+
+| The source holds the move | The other computer is a machine of the window | It is not |
+|---|---|---|
+| `preparing`, `prepared` | Finish, Cancel the move | Cancel the move |
+| `committing` | Finish, Cancel the move | nothing: it is `committed` or `prepared` in a moment |
+| `committed` (the record) | Bring it back; the release by force is offered on the sheet, after that computer was asked | Release it here anyway |
+
+The banner on the target's side only says that the move did not finish. A record that offers the
+release says why in one line, `moveNotInWindow`, because the move may be an old one and the button would
+be a surprise. The first press sends nothing. It asks `moveReleaseQuestion`, which says what may be true
+and promises nothing, since the window cannot know whether the other computer started the session. The
+answers are `moveReleaseKeep` ("Keep it as it is") and `moveForce`. The first is the one Return and
+Escape give; the release cannot be undone, so it takes a press on its own button. The same question
+comes before every such release, also from a paused sheet and also after the lease refused one.
+
+The rules of this part are the `alone` section of `contracts/vectors/move.json`: what each state
+offers, the question, the time left, what a paused sheet offers and the carrier's calls. The Windows and
+Linux app passes it. The Mac does not yet: its banner has no buttons when the other computer is not in
+the window, and its record keeps "Bring it back" dimmed with `moveBringBackNeedsComputer`.
 
 While the sheet of a running move is hidden, the pane's chip shows it again, also when the source fell
 silent before it told a phase.
