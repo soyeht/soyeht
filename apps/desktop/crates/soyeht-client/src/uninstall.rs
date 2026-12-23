@@ -458,7 +458,7 @@ mod tests {
             uninstall.refused(&refusal);
             uninstall.message().unwrap()
         };
-        let not_started = (UNINSTALL_NOT_STARTED.to_owned(), true);
+        let not_started = (Cow::from(UNINSTALL_NOT_STARTED), true);
         assert_eq!(said(Refusal::Failed(Failure::Unavailable)), not_started);
         let (other, problem) = said(Refusal::OtherWindow(321));
         assert!(other.ends_with("321") && problem, "{other}");
