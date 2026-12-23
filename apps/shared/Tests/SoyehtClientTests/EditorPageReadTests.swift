@@ -1,4 +1,5 @@
 #if os(macOS)
+  import Foundation
   import SoyehtProtocol
   import Testing
 
@@ -33,10 +34,14 @@
     var lines: UInt32? { client.editorFiles["file-1"]?.file.lineCount }
     var revision: String? { client.editorFiles["file-1"]?.file.revision }
 
-    /// The oldest waiting request of `method`, once one waits.
-    func next(_ method: RequestMethod) async throws -> Call {
-      try await until { self.calls.contains { $0.method == method } }
-      let index = try #require(calls.firstIndex { $0.method == method })
+    /// The oldest waiting request of `method`, once one waits; with `line`, the oldest that
+    /// reads from there, since a reload may be waiting beside it.
+    func next(_ method: RequestMethod, from line: UInt32? = nil) async throws -> Call {
+      let wanted = { (call: Call) in
+        call.method == method && (line == nil || call.params["fromLine"].int == line.map(Int.init))
+      }
+      try await until { self.calls.contains(where: wanted) }
+      let index = try #require(calls.firstIndex(where: wanted))
       return calls.remove(at: index)
     }
 
@@ -53,7 +58,8 @@
 
     /// Answers the next read, which must be of the page from `from`.
     func answerRead(from: UInt32, total: UInt32 = 20_000, revision: String = "3") async throws {
-      try answer(try await next(.fileRead), from: from, total: total, revision: revision)
+      try answer(
+        try await next(.fileRead, from: from), from: from, total: total, revision: revision)
     }
 
     func answerWrite() async throws {
@@ -65,6 +71,24 @@
 
     func type() {
       client.enqueueEditorEdits(fileId: "file-1", edits: [edit])
+    }
+
+    /// What the view asks for as it scrolls.
+    func scroll(to line: UInt32) -> Task<Void, any Error> {
+      Task { try await client.loadEditorViewport(fileId: "file-1", fromLine: line) }
+    }
+
+    func goTo(_ line: UInt32) -> Task<Void, any Error> {
+      Task { try await client.goToEditorLine("file-1", line: line) }
+    }
+
+    /// The loaded text from where the pending jump puts the caret.
+    func textAtTarget() throws -> String {
+      let page = try #require(client.editorFiles["file-1"]?.viewport)
+      let target = try #require(client.editorNavigationTarget)
+      let range = try #require(EditorViewportPaging.landing(target, in: page))
+      let text = page.lines.map(\.text).joined(separator: "\n") as NSString
+      return text.substring(from: range.location)
     }
 
     var edit: TextEdit {
@@ -137,40 +161,118 @@
     #expect(engine.shownFrom == 1_500)
   }
 
-  @MainActor @Test func theLaterOfTwoPageRequestsWinsAndTheEarlierGivesUp() async throws {
+  /// The answer is refused for what happened since it was asked, not only for what is going on
+  /// when it arrives.
+  @MainActor @Test func aPageAskedBeforeAKeyIsNotTakenAfterTheWriteIsAcknowledged() async throws {
     let engine = HeldEngine()
-    let scroll = Task {
-      try await engine.client.loadEditorViewport(fileId: "file-1", fromLine: 1_500)
-    }
+    let load = engine.scroll(to: 1_500)
     let first = try await engine.next(.fileRead)
-    let goTo = Task { try await engine.client.goToEditorLine("file-1", line: 19_998) }
+    engine.type()
+    try await engine.answerWrite()
+    try await until { engine.revision == "4" }
+    try engine.answer(first, from: 1_500)
+    try await engine.answerRead(from: 1_500, revision: "4")
+    try await load.value
+    #expect(engine.revision == "4")
+    #expect(engine.shownFrom == 1_500)
+  }
+
+  /// Keeping a draft and `:%s` write without the key queue.
+  @MainActor @Test func aPageAskedBeforeADirectWriteIsNotTaken() async throws {
+    let engine = HeldEngine()
+    let load = engine.scroll(to: 1_500)
+    let first = try await engine.next(.fileRead)
+    let kept = Task {
+      try await engine.client.keepEditorDraft(fileId: "file-1", baseRevision: "3")
+    }
+    try await engine.answerWrite()
+    _ = try await kept.value
+    try engine.answer(first, from: 1_500)
+    try await engine.answerRead(from: 1_500, revision: "4")
+    try await load.value
+    #expect(engine.revision == "4")
+  }
+
+  @MainActor @Test func theLaterOfTwoScrollReadsWinsAndTheEarlierGivesUp() async throws {
+    let engine = HeldEngine()
+    let earlier = engine.scroll(to: 1_500)
+    let first = try await engine.next(.fileRead)
+    let later = engine.scroll(to: 3_000)
     let second = try await engine.next(.fileRead)
     try engine.answer(first, from: 1_500)
     await engine.settle()
     // Asked again, each would overtake the other for ever.
     #expect(engine.reads == 2)
     #expect(engine.shownFrom == 0)
-    try engine.answer(second, from: 19_498)
-    try await goTo.value
-    try await scroll.value
-    #expect(engine.shownFrom == 19_498)
+    try engine.answer(second, from: 3_000)
+    try await earlier.value
+    try await later.value
+    #expect(engine.shownFrom == 3_000)
     #expect(engine.reads == 2)
   }
 
-  @MainActor @Test func aLineWhosePageLostToALaterOneDoesNotMoveTheCaretLater() async throws {
+  @MainActor @Test func aScrollDuringGoToLineIsDroppedAndTheLineIsReached() async throws {
     let engine = HeldEngine()
-    let goTo = Task { try await engine.client.goToEditorLine("file-1", line: 19_998) }
+    let goTo = engine.goTo(19_998)
+    let read = try await engine.next(.fileRead)
+    try await engine.scroll(to: 1_500).value
+    #expect(engine.reads == 1)
+    try engine.answer(read, from: 19_498)
+    try await goTo.value
+    #expect(try engine.textAtTarget().hasPrefix("line 19998\n"))
+    // With the jump landed, the view's own requests are served again.
+    let after = engine.scroll(to: 1_500)
+    try await engine.answerRead(from: 1_500)
+    try await after.value
+    #expect(engine.shownFrom == 1_500)
+  }
+
+  @MainActor @Test func theSecondOfTwoGoToLinesWins() async throws {
+    let engine = HeldEngine()
+    let earlier = engine.goTo(19_998)
     let first = try await engine.next(.fileRead)
-    let scroll = Task {
-      try await engine.client.loadEditorViewport(fileId: "file-1", fromLine: 1_500)
-    }
+    let later = engine.goTo(9_999)
+    let second = try await engine.next(.fileRead)
+    try engine.answer(first, from: 19_498)
+    await engine.settle()
+    #expect(engine.shownFrom == 0)
+    try engine.answer(second, from: 9_499)
+    try await earlier.value
+    try await later.value
+    #expect(engine.shownFrom == 9_499)
+    #expect(try engine.textAtTarget().hasPrefix("line 9999\n"))
+    #expect(engine.reads == 2)
+  }
+
+  /// A jump within the loaded page reads nothing, and still wins over pages on their way.
+  @MainActor @Test func aJumpWithinThePageIsNotReplacedByAPageAskedBeforeIt() async throws {
+    let engine = HeldEngine()
+    let scroll = engine.scroll(to: 1_500)
+    let first = try await engine.next(.fileRead)
+    let far = engine.goTo(19_998)
+    let second = try await engine.next(.fileRead)
+    try await engine.goTo(5).value
+    try engine.answer(first, from: 1_500)
+    try engine.answer(second, from: 19_498)
+    try await scroll.value
+    try await far.value
+    #expect(engine.shownFrom == 0)
+    #expect(try engine.textAtTarget().hasPrefix("line 5\n"))
+  }
+
+  /// Undo and Replace All read through the same path and name no target of their own here.
+  @MainActor @Test func aLineWhosePageLostToALaterCommandDoesNotMoveTheCaretLater() async throws {
+    let engine = HeldEngine()
+    let goTo = engine.goTo(19_998)
+    let first = try await engine.next(.fileRead)
+    let replaced = Task { try await engine.client.reloadEditorPage("file-1", showing: 3_000) }
     let second = try await engine.next(.fileRead)
     try engine.answer(first, from: 19_498)
     try await goTo.value
     #expect(engine.client.editorNavigationTarget == nil)
-    try engine.answer(second, from: 1_500)
-    try await scroll.value
-    #expect(engine.shownFrom == 1_500)
+    try engine.answer(second, from: 2_500)
+    try await replaced.value
+    #expect(engine.shownFrom == 2_500)
   }
 
   /// Another writer moved the file on and the reload has not fired: the read must not be one the
@@ -249,6 +351,10 @@
     await #expect(throws: ClientFailure.self) { try await goTo.value }
     // Left pending, it would move the caret when its line came into view later.
     #expect(engine.client.editorNavigationTarget == nil)
+    // And the command that failed no longer holds the view's requests back.
+    let scroll = engine.scroll(to: 1_500)
+    try await engine.answerRead(from: 1_500)
+    try await scroll.value
   }
 
   @MainActor @Test func aFileThatShrankWhileItsPageWasReadIsLandedOnItsLastLine() async throws {
