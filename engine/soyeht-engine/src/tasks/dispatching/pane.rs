@@ -14,7 +14,6 @@ use crate::{
 };
 use soyeht_protocol::{PaneMode, Task, TaskExecutor, method};
 use std::sync::Arc;
-use uuid::Uuid;
 
 /// Reads the program of the harness `id`, which the pane of a dispatch needs, off the Core lock,
 /// and takes the dispatch from where it is then.
@@ -75,14 +74,6 @@ pub(super) fn prepare(
     .with_id(pane_id)
     .starting("Starting task session")
     .recorded_agent(state.public(core.now_ms()), 80, 24);
-    let saved = StoredPane {
-        pane,
-        closed: false,
-        instance_key: Uuid::new_v4().to_string(),
-        instance_id: None,
-        supervisor_id: None,
-        sequence_base: 0,
-    };
     let screen = Screen::open(&core.directory.join("sessions").join(pane_id), true)?;
-    Ok((saved, state, screen))
+    Ok((model::stored_pane(pane), state, screen))
 }
