@@ -1,55 +1,8 @@
-import Foundation
-import SoyehtProtocol
-import Testing
-
-@testable import SoyehtClient
-
-private func document(_ path: String, _ language: EditorLanguage) -> FileDocument {
-  FileDocument(
-    fileId: "file-1", paneId: "pane-1", workspaceId: "workspace-1", path: path,
-    language: language, revision: "1", diskRevision: "1", lineCount: 1, byteCount: "1",
-    dirty: false, conflicted: false, watching: true)
-}
-
-@MainActor private final class Choices: ClientPreferenceStore {
-  private var values: [String: Bool] = [:]
-  func bool(forKey key: String) -> Bool { values[key] ?? false }
-  func storedBool(forKey key: String) -> Bool? { values[key] }
-  func set(_ value: Bool, forKey key: String) { values[key] = value }
-  func integer(forKey key: String) -> Int? { nil }
-  func set(_ value: Int, forKey key: String) {}
-}
-
-@Test func proseWrapsByDefaultAndCodeScrolls() {
-  #expect(EditorWrapLayout.wrapsByDefault(document("README.md", .markdown)))
-  #expect(EditorWrapLayout.wrapsByDefault(document("notes/Today.TXT", .plain_text)))
-  #expect(!EditorWrapLayout.wrapsByDefault(document("src/main.rs", .rust)))
-  // Plain text also covers the code the highlighter does not know.
-  #expect(!EditorWrapLayout.wrapsByDefault(document("main.go", .plain_text)))
-  #expect(!EditorWrapLayout.wrapsByDefault(document("Makefile", .plain_text)))
-}
-
-@MainActor @Test func theSoftWrapChoiceWinsOverTheDefaultOnceMade() {
-  let store = Choices()
-  let preferences = EditorInputPreferences(preferences: store)
-  let prose = document("README.md", .markdown)
-  let code = document("main.swift", .swift)
-  #expect(preferences.softWraps(prose) && !preferences.softWraps(code))
-  preferences.editorShows(prose)
-  #expect(preferences.softWrap, "the menu shows what the editor does")
-  preferences.editorShows(code)
-  #expect(!preferences.softWrap)
-
-  preferences.setSoftWrap(false)
-  #expect(!preferences.softWraps(prose))
-  let reopened = EditorInputPreferences(preferences: store)
-  #expect(!reopened.softWraps(prose) && !reopened.softWraps(code))
-  reopened.setSoftWrap(true)
-  #expect(reopened.softWraps(prose) && reopened.softWraps(code) && reopened.softWrap)
-}
-
 #if os(macOS)
   import AppKit
+  import Testing
+
+  @testable import SoyehtClient
 
   /// The code view as the Mac editor builds it: TextKit 1 in a scroll view.
   @MainActor private struct Editor {
@@ -80,8 +33,14 @@ private func document(_ path: String, _ language: EditorLanguage) -> FileDocumen
       let selections = textView.selectedRanges
       textView.textStorage?.setAttributedString(
         NSAttributedString(string: text, attributes: textView.typingAttributes))
-      EditorTextLayout.fit(textView, visible: scroll.contentSize, documentHeight: 200)
+      fit()
       textView.selectedRanges = selections
+    }
+
+    func fit() {
+      let lines = textView.string.components(separatedBy: "\n").count
+      EditorTextLayout.fit(
+        textView, visible: scroll.contentSize, documentHeight: CGFloat(20 * lines + 20))
     }
 
     func type(_ text: String, at offset: Int? = nil) throws {
@@ -126,8 +85,7 @@ private func document(_ path: String, _ language: EditorLanguage) -> FileDocumen
   @MainActor @Test func typingAfterTheViewNarrowsScrollsToTheCaret() throws {
     let editor = Editor(words)
     editor.scroll.setFrameSize(NSSize(width: 150, height: 200))
-    EditorTextLayout.fit(
-      editor.textView, visible: editor.scroll.contentSize, documentHeight: 200)
+    editor.fit()
     try editor.type("six", at: words.utf16.count)
     #expect(try editor.caretIsVisible())
   }

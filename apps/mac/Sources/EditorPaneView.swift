@@ -368,10 +368,8 @@ private struct EditorCodeViewport: View {
           agentCursors: Array(view.agentCursors.values),
           vimEnabled: vimEnabled, vimMode: $vimMode, vimCommandLine: $vimCommandLine,
           onDefinition: definition, onReferences: findReferences, find: find,
-          softWrap: inputPreferences.softWraps(view.file),
-          onToggleSoftWrap: {
-            inputPreferences.setSoftWrap(!inputPreferences.softWraps(view.file))
-          }
+          softWrap: inputPreferences.softWrap,
+          onToggleSoftWrap: { inputPreferences.setSoftWrap(!inputPreferences.softWrap) }
         )
         .background(MacTheme.face)
         if view.file.language == .markdown, let viewport = view.viewport,
@@ -390,7 +388,6 @@ private struct EditorCodeViewport: View {
       }
     }
     .task(id: view.file.fileId) {
-      inputPreferences.editorShows(view.file)
       if find?.fileId != view.file.fileId {
         find = EditorFindController(client: client, fileId: view.file.fileId)
       }

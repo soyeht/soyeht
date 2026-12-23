@@ -265,6 +265,8 @@ struct EditorNativeViewport: NSViewRepresentable {
     }
 
     @objc private func visibleBoundsChanged(_ notification: Notification) {
+      // A render has not scrolled to where it goes until it ends; it asks for its page then.
+      guard !updating else { return }
       moveWindowIfNeeded()
       requestViewportIfNeeded()
     }

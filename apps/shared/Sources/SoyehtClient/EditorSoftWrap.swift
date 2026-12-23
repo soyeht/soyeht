@@ -17,12 +17,6 @@ import SoyehtProtocol
 public struct EditorWrapLayout: Equatable, Sendable {
   public static let tabWidth = ClientPolicy.editorTabWidth
 
-  /// Until the person chooses, prose wraps at the width of the text area and every other file
-  /// scrolls sideways (contract 09).
-  public static func wrapsByDefault(_ file: FileDocument) -> Bool {
-    file.language == .markdown || file.path.lowercased().hasSuffix(".txt")
-  }
-
   /// Cells per row, or nil when lines do not wrap.
   public let columns: Int?
   /// The UTF-16 offset where each page line starts, then the page length plus one.

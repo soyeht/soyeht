@@ -1,5 +1,4 @@
 import Observation
-import SoyehtProtocol
 
 @MainActor @Observable
 public final class EditorInputPreferences {
@@ -7,9 +6,8 @@ public final class EditorInputPreferences {
   public static let softWrapKey = "soyeht.editor.softWrap"
 
   public private(set) var vimEnabled: Bool
-  /// One choice for every file, like Zed's global `soft_wrap` setting; nil until made.
-  private var softWrapChoice: Bool?
-  private var shownFileWraps = false
+  /// One choice for every file, like Zed's global `soft_wrap` setting.
+  public private(set) var softWrap: Bool
   private var projectPanels: [String: EditorProjectPanelPreference] = [:]
   @ObservationIgnored private let preferences: any ClientPreferenceStore
 
@@ -20,7 +18,7 @@ public final class EditorInputPreferences {
   public init(preferences: any ClientPreferenceStore) {
     self.preferences = preferences
     vimEnabled = preferences.bool(forKey: Self.vimEnabledKey)
-    softWrapChoice = preferences.storedBool(forKey: Self.softWrapKey)
+    softWrap = preferences.bool(forKey: Self.softWrapKey)
   }
 
   public func setVimEnabled(_ enabled: Bool) {
@@ -28,19 +26,8 @@ public final class EditorInputPreferences {
     preferences.set(enabled, forKey: Self.vimEnabledKey)
   }
 
-  /// The menu's check mark: the choice, or before one what the editor shown last does.
-  public var softWrap: Bool { softWrapChoice ?? shownFileWraps }
-
-  public func softWraps(_ file: FileDocument) -> Bool {
-    softWrapChoice ?? EditorWrapLayout.wrapsByDefault(file)
-  }
-
-  public func editorShows(_ file: FileDocument) {
-    shownFileWraps = EditorWrapLayout.wrapsByDefault(file)
-  }
-
   public func setSoftWrap(_ enabled: Bool) {
-    softWrapChoice = enabled
+    softWrap = enabled
     preferences.set(enabled, forKey: Self.softWrapKey)
   }
 
