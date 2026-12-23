@@ -581,10 +581,9 @@ class PullRequestGateTests(RemoteHostCase):
         self.assertEqual(list(self.host_state().glob("*.bundle")), [])
 
     def test_a_plan_that_cannot_be_read_tests_the_whole_workspace(self):
-        arguments = gate_remote.parse(["--remote", "h", "--remote-root", "r", "--plan", "python3 -c 'import sys; sys.exit(3)'"])
-        self.assertEqual(gate_remote.engine_test_args(arguments, self.root, self.shas[0]), "")
-        arguments = gate_remote.parse(["--remote", "h", "--remote-root", "r", "--plan", "python3 scripts/gate_plan.py"])
-        self.assertEqual(gate_remote.engine_test_args(arguments, self.root, self.shas[0]), "-p soyeht-store")
+        self.assertEqual(gate_remote.engine_test_args(self.root, self.shas[0], "python3 -c 'import sys; sys.exit(3)'"), "")
+        self.assertEqual(
+            gate_remote.engine_test_args(self.root, self.shas[0], "python3 scripts/gate_plan.py"), "-p soyeht-store")
 
     def test_a_slot_name_the_host_would_refuse_is_refused_here(self):
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):

@@ -6,7 +6,7 @@ use std::{process::ExitCode, sync::Arc};
 #[tokio::main]
 async fn main() -> ExitCode {
     match launch::run(|_| Arc::new(NoHooks)).await {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(why) => ExitCode::from(soyeht_process::leave(why)),
         Err(error) => {
             // Copy diagnostics keeps only structured lines, so the reason it will not start is one:
             // its kind, never the text, which can carry a path (ADR 0088).

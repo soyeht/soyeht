@@ -5,6 +5,7 @@ extension EngineClient {
     paneId: String, navigationGeneration: String, url: String, title: String,
     idempotencyKey: String
   ) async throws {
+    try refuseOnRemote()
     _ = try await mutation(
       .webHostNavigated,
       WebHostNavigatedParams(
@@ -17,6 +18,7 @@ extension EngineClient {
   public func reportWebConsoleCounts(
     paneId: String, warnings: UInt32, errors: UInt32, idempotencyKey: String
   ) async throws {
+    try refuseOnRemote()
     _ = try await mutation(
       .webHostConsoleCounts,
       WebHostConsoleCountsParams(
