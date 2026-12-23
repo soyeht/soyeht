@@ -69,6 +69,12 @@ fn start_installed(
     (pane, started)
 }
 
+/// The stand-in for `program` draws `dialog` as it starts, as the harness's screen would.
+fn show_at_start(rig: &Rig, program: &str, dialog: &str) {
+    let screen = rig.path.join(format!("{program}-launch.screen"));
+    fs::write(screen, format!("\u{1b}[2J\u{1b}[H{dialog}")).unwrap();
+}
+
 /// The text after `--flag` in the arguments.
 fn after<'a>(started: &'a Started, flag: &str) -> &'a str {
     let position = started
@@ -157,6 +163,13 @@ fn assert_told(
 fn claude_is_given_the_session_id_and_the_hook_in_its_arguments() {
     let rig = Rig::with_own_search_path();
     let mut client = rig.client();
+    show_at_start(
+        &rig,
+        "claude",
+        include_str!(
+            "../../../soyeht-transcript/tests/fixtures/claude/screens/command-60-columns.txt"
+        ),
+    );
     let (pane, started) = start(&rig, &mut client, "registry.claude-acp", "claude");
     let settings: Value = serde_json::from_str(after(&started, "--settings")).unwrap();
     let hook = &settings["hooks"]["SessionStart"][0]["hooks"][0];
@@ -182,8 +195,7 @@ fn claude_is_given_the_session_id_and_the_hook_in_its_arguments() {
         Some("registry.claude-acp")
     );
     // What it sends when its dialog is shown (read from the program's own hook): the phone gets
-    // the question, with no answers (contract 28, section 7), and the hook that says the tool ran
-    // settles it.
+    // the keys of that dialog, and the hook that says the tool ran settles it.
     let words: Vec<&str> = asking["args"]
         .as_array()
         .unwrap()
@@ -204,12 +216,12 @@ fn claude_is_given_the_session_id_and_the_hook_in_its_arguments() {
         "tool_name":"Bash","tool_input":{"command":"touch ./probe-file","description":"probe"},
         "permission_suggestions":[{"type":"setMode","mode":"acceptEdits","destination":"session"}]}),
     );
-    assert_unanswerable(&mut client, &pane, "touch ./probe-file", "pending");
+    offered_once_shown(&mut client, &pane, &["1", "\u{1b}"]);
     run(
         json!({"session_id":chosen,"hook_event_name":"PostToolUse","tool_name":"Bash",
         "tool_input":{"command":"touch ./probe-file","description":"probe"},"tool_use_id":"toolu_01"}),
     );
-    assert_unanswerable(&mut client, &pane, "touch ./probe-file", "completed");
+    assert!(question_options(&mut client, &pane).is_empty());
 }
 
 /// The command line the `-c` override of `event` gives Codex as its hook.
@@ -225,6 +237,13 @@ fn codex_line(started: &Started, event: &str) -> String {
         .replace("\\\\", "\\")
 }
 
+/// Waits for the answers of the question shown: they come once the screen shows its dialog.
+fn offered_once_shown(client: &mut Client, pane: &str, keys: &[&str]) {
+    wait_until("the answers were not offered", || {
+        question_options(client, pane) == keys
+    });
+}
+
 /// The question a hook told, as the phone reads it: the keys of the newest `permission_request`.
 fn question_options(client: &mut Client, pane: &str) -> Vec<String> {
     let item = question_of(client, pane).expect("no question was shown");
@@ -233,20 +252,18 @@ fn question_options(client: &mut Client, pane: &str) -> Vec<String> {
     options.into_iter().map(|option| option.option_id).collect()
 }
 
-/// Asserts that the newest `permission_request` shows `title` in the state `status` and has nothing
-/// to tap.
-fn assert_unanswerable(client: &mut Client, pane: &str, title: &str, status: &str) {
-    let item = question_of(client, pane).expect("no question was shown");
-    assert_eq!(item["tool"]["title"], title);
-    assert_eq!(item["tool"]["status"], status);
-    assert_eq!(item["options"], json!([]));
-}
-
 #[cfg(unix)]
 #[test]
 fn codex_is_given_its_hooks_for_its_launch_only() {
     let rig = Rig::with_own_search_path();
     let mut client = rig.client();
+    show_at_start(
+        &rig,
+        "codex",
+        include_str!(
+            "../../../soyeht-transcript/tests/fixtures/codex/screens/command-60-columns.txt"
+        ),
+    );
     let (pane, started) = start(&rig, &mut client, "registry.codex-acp", "codex");
     assert_eq!(started.args[0], "-c");
     let line = codex_line(&started, "SessionStart");
@@ -282,10 +299,10 @@ fn codex_is_given_its_hooks_for_its_launch_only() {
     let said = run_hook(&rig, &started, &line, &payload);
     assert_told(&rig, &mut client, &pane, "registry.codex-acp", said);
     // What it sends when its dialog is shown (read from the program's own hook): the phone gets
-    // the question, with no answers (contract 28, section 7).
+    // the keys of that dialog.
     let ask = json!({"session_id":SESSION,"turn_id":"t","transcript_path":null,"cwd":"/w",
         "hook_event_name":"PermissionRequest","model":"m","permission_mode":"default",
-        "tool_name":"Bash","tool_input":{"command":"touch probe-file","description":"probe"}});
+        "tool_name":"Bash","tool_input":{"command":"touch ./probe-file","description":"probe"}});
     let said = run_hook(
         &rig,
         &started,
@@ -293,11 +310,11 @@ fn codex_is_given_its_hooks_for_its_launch_only() {
         &ask,
     );
     assert!(said.status.success(), "{}", stderr(&said));
-    assert_unanswerable(&mut client, &pane, "touch probe-file", "pending");
+    offered_once_shown(&mut client, &pane, &["y", "\u{1b}"]);
     let over = json!({"session_id":SESSION,"hook_event_name":"PostToolUse","tool_name":"Bash",
-        "tool_input":{"command":"touch probe-file","description":"probe"}});
+        "tool_input":{"command":"touch ./probe-file","description":"probe"}});
     run_hook(&rig, &started, &codex_line(&started, "PostToolUse"), &over);
-    assert_unanswerable(&mut client, &pane, "touch probe-file", "completed");
+    assert!(question_options(&mut client, &pane).is_empty());
 }
 
 /// Gemini CLI of `release` as npm installs it: the command in the search path is a link to a file

@@ -73,8 +73,6 @@ pub(crate) struct Service {
     prompts: BTreeMap<String, prompt::Prompt>,
     /// The panes whose harness's hooks no longer say which of its dialogs the screen shows.
     unsure: BTreeMap<String, prompt::Unsure>,
-    /// How many questions the engine has held, which names the next.
-    asked: u64,
 }
 
 /// One pane's record: what binds it, what has been read of it and what the clients are told.
@@ -474,7 +472,7 @@ fn tell(core: &mut Core, pane_id: &str, before: Option<(RenderedViewState, u64)>
 pub(crate) fn advance(core: &mut Core) -> Result<()> {
     bind::forget_stale(core);
     prompt::forget_stale(core);
-    prompt::offer(core)?;
+    prompt::offer(core);
     let now = core.now_ms();
     let live: Vec<String> = core.rendered_views().entries.keys().cloned().collect();
     for id in live {

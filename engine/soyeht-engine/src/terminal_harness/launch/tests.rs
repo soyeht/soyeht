@@ -232,7 +232,7 @@ fn gemini_gets_a_defaults_file_by_the_environment_and_writes_it_once() {
         settings["hooks"].as_object().unwrap().len(),
         GEMINI_HOOK_EVENTS.len()
     );
-    for event in ["SessionStart", "Notification", "AfterTool", "AfterAgent"] {
+    for event in GEMINI_HOOK_EVENTS {
         let hook = &settings["hooks"][event][0]["hooks"][0];
         assert_eq!(hook["type"], "command", "{event}");
         assert!(

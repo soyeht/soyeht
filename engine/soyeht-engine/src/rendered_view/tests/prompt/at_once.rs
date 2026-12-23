@@ -3,56 +3,20 @@
 
 use super::*;
 
-const GEMINI: &str = "registry.gemini";
-
-/// The real dialog for `touch ./probe-file` (`soyeht-transcript`'s screen fixtures).
-const DIALOG: &str =
-    include_str!("../../../../../soyeht-transcript/tests/fixtures/gemini/screens/one.txt");
-
 /// A pane that runs Gemini CLI, with a client reading its view, and the connection of its hook.
 fn gemini() -> (Rig, String) {
-    let mut rig = Rig::new(false);
-    let hook = rig.pane_connection();
-    rig.bind(&hook, GEMINI, SESSION).unwrap();
-    rig.read(None).unwrap();
-    (rig, hook)
-}
-
-/// The pane's screen now shows the dialog of `line` (as long as the fixture's, so its box fits).
-fn draw(rig: &mut Rig, line: &str) {
-    let screen = DIALOG
-        .replace("touch ./probe-file", line)
-        .replace('\n', "\r\n");
-    let bytes = format!("\u{1b}[2J\u{1b}[H{screen}").into_bytes();
-    let held = &mut rig.core.panes.get_mut(&rig.pane).unwrap().screen;
-    held.append_data(held.next_offset(), bytes).unwrap();
-}
-
-fn tell_ask(rig: &mut Rig, hook: &str, told: Value) {
-    rig.call_as(hook, "pane.view.ask", told).unwrap();
+    pane_of(GEMINI)
 }
 
 fn ask(rig: &mut Rig, hook: &str, line: &str) {
     tell_ask(rig, hook, asked_line(GEMINI, "run_shell_command", line));
 }
 
-/// Longer than every wait the engine gives a question, a tick at a time.
-fn wait_out(rig: &mut Rig) {
-    for _ in 0..5 {
-        rig.advance(1_000);
-        advance(&mut rig.core).unwrap();
-    }
-}
-
-fn offered(rig: &mut Rig) -> Vec<String> {
-    option_ids(&last_item(rig))
-}
-
 /// What the phone is offered for `line` once it was asked, its dialog is on the screen and every
 /// wait is over.
 fn offered_once_shown(rig: &mut Rig, hook: &str, line: &str) -> Vec<String> {
     ask(rig, hook, line);
-    draw(rig, line);
+    draw(rig, GEMINI, line);
     wait_out(rig);
     offered(rig)
 }
@@ -60,7 +24,7 @@ fn offered_once_shown(rig: &mut Rig, hook: &str, line: &str) -> Vec<String> {
 #[test]
 fn the_answers_come_after_a_while_and_only_for_the_line_on_the_screen() {
     let (mut rig, hook) = gemini();
-    draw(&mut rig, "touch ./probe-file");
+    draw(&mut rig, GEMINI, "touch ./probe-file");
     ask(&mut rig, &hook, "touch ./probe-file");
     let id = id_of(&last_item(&mut rig));
     // Another question of the same reply may still be on its way: nothing to tap yet.
@@ -74,7 +38,7 @@ fn the_answers_come_after_a_while_and_only_for_the_line_on_the_screen() {
     assert_eq!(offered(&mut rig), ["1", "\u{1b}"]);
     assert_eq!(rig.changes().len(), 1, "the clients are told once");
     // The screen moved on (another dialog of the reply): the key would answer that one.
-    draw(&mut rig, "touch ./probe-else");
+    draw(&mut rig, GEMINI, "touch ./probe-else");
     assert_eq!(
         kind_of(answer(&mut rig, &id, "1")),
         ErrorKind::StaleReference
@@ -85,12 +49,12 @@ fn the_answers_come_after_a_while_and_only_for_the_line_on_the_screen() {
 fn a_question_whose_dialog_the_screen_never_shows_has_no_answers() {
     // The hook of the dialog on the screen was lost, and only this later one arrived.
     let (mut rig, hook) = gemini();
-    draw(&mut rig, "touch ./probe-else");
+    draw(&mut rig, GEMINI, "touch ./probe-else");
     ask(&mut rig, &hook, "touch ./probe-file");
     wait_out(&mut rig);
     assert!(offered(&mut rig).is_empty());
     // It is not looked for forever.
-    draw(&mut rig, "touch ./probe-file");
+    draw(&mut rig, GEMINI, "touch ./probe-file");
     wait_out(&mut rig);
     assert!(offered(&mut rig).is_empty());
 }

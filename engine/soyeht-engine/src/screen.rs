@@ -1,7 +1,12 @@
 use crate::errors::{self, Result};
 use soyeht_protocol::limits;
 use soyeht_store::segments::{Log, Reader, Record, Unsynced};
-use std::{collections::VecDeque, path::Path, sync::Arc};
+use std::{
+    collections::VecDeque,
+    path::Path,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 /// A record kept in memory: the output bytes are shared with the supervisor, so a clone is cheap.
 type LiveRecord = Record<Arc<Vec<u8>>>;
@@ -9,9 +14,16 @@ type LiveRecord = Record<Arc<Vec<u8>>>;
 /// The records a screen keeps in memory at most, so a terminal of tiny records holds bounded memory.
 const LIVE_RECORDS: usize = 1024;
 
-/// The most output `shown_rows` parses: many times what a harness writes to draw a screen, and
-/// little enough to parse under the Core lock.
+/// The most output `shown_rows` parses: many times what a harness writes to draw a screen.
 const SHOWN_BYTES: usize = 256 * 1024;
+
+/// How long `shown_rows` parses before it gives up, since its caller holds the Core lock. The
+/// bytes are no bound of the time: each clear and each scroll costs what the grid holds, so the
+/// same 256 KiB take 10 ms as lines of text and seconds as nothing but clears.
+const SHOWN_TIME: Duration = Duration::from_millis(50);
+
+/// What `shown_rows` parses between two looks at the clock: a few dozen clears at most.
+const SHOWN_SLICE: usize = 256;
 
 /// The most a record in memory of a pane that does not record grows to by taking in the short
 /// records that follow it. Two neighbours that are not merged hold more than this together, so
@@ -110,7 +122,8 @@ impl Screen {
         self.next
     }
     /// The rows a terminal of this size shows after the newest output held in memory, up to the
-    /// last gap: what is older than that is left blank, never guessed.
+    /// last gap: what is older than that is left blank, never guessed. No rows when the output is
+    /// too dear to replay ([`SHOWN_TIME`]): part of it would be another screen.
     pub fn shown_rows(&self, rows: u16, cols: u16) -> Vec<String> {
         let mut bytes = 0;
         let mut newest: Vec<&[u8]> = Vec::new();
@@ -125,7 +138,18 @@ impl Screen {
             }
         }
         let mut terminal = vt100::Parser::new(rows.max(1), cols.max(1), 0);
-        newest.iter().rev().for_each(|data| terminal.process(data));
+        let started = Instant::now();
+        let mut slices = newest
+            .iter()
+            .rev()
+            .flat_map(|data| data.chunks(SHOWN_SLICE))
+            .peekable();
+        while let Some(slice) = slices.next() {
+            terminal.process(slice);
+            if slices.peek().is_some() && started.elapsed() > SHOWN_TIME {
+                return Vec::new();
+            }
+        }
         terminal.screen().rows(0, cols.max(1)).collect()
     }
     pub fn first_offset(&self) -> u64 {
@@ -409,6 +433,25 @@ impl Screen {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn shown(output: &[u8], rows: u16, cols: u16) -> Vec<String> {
+        let directory = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let mut screen = Screen::open(&directory, false).unwrap();
+        screen.append_data(0, output.to_vec()).unwrap();
+        let rows = screen.shown_rows(rows, cols);
+        fs::remove_dir_all(directory).unwrap();
+        rows
+    }
+
+    #[test]
+    fn output_too_dear_to_replay_shows_no_screen() {
+        let drawn = b"\x1b[2J\x1b[Hfirst\r\nsecond";
+        assert_eq!(shown(drawn, 3, 10), ["first", "second", ""]);
+        // Thousands of clears of a large grid, then what would read as the screen.
+        let mut dear = b"\x1b[2J".repeat(4 * 1024);
+        dear.extend_from_slice(drawn);
+        assert!(shown(&dear, 500, 500).is_empty());
+    }
     use std::fs;
     use uuid::Uuid;
 

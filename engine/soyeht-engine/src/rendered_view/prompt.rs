@@ -12,13 +12,18 @@
 //! asked, or the next question. An answer after any of these is refused (`stale_reference`) and
 //! types nothing.
 //!
-//! **A harness that tells its questions at once** ([`ShownDialog`]) is also held to its screen,
-//! since a hook of one of its questions may be late or lost and the question held is then not the
-//! one it asks. Its answers are offered a while after the question is told, only once the screen
-//! shows that dialog for that line, and an answer types only while it still does. When two were
-//! told together, one could not be read, or input ended one, which dialog the screen shows is not
-//! known from the hooks any more ([`Unsure`]): no question has answers until the turn ends or the
-//! tool of the last one told ran.
+//! **An answer is held to the screen** ([`ShownDialog`]): a hook may tell a question before its
+//! dialog is shown (calls or subagents asking together), and a hook of one may be late or lost, so
+//! the question held is not always the one the harness asks. The answers are offered a while after
+//! the question is told, only once the screen shows that dialog for that line, and an answer types
+//! only while it still does.
+//!
+//! **A harness that tells its questions at once** ([`soyeht_transcript::Dialog::at_once`]) holds
+//! more back: when two were told together, one could not be read, or input ended one, which dialog
+//! is next is not known from the hooks any more ([`Unsure`]), and no question has answers until
+//! the turn ends or the tool of the last one told ran. The same holds for any harness after a
+//! question whose line could not be shown as its program draws it: a program draws some hidden
+//! characters as nothing, so that dialog reads as the line of the question that replaced it.
 //!
 //! The hook speaks for the pane by the binding of its process, as `pane.view.bind` does. A process
 //! of the pane that is not the harness (a command the harness runs holds the same binding) could
@@ -32,22 +37,26 @@ use crate::{
     errors::{self, Result},
     model::{self, TerminalInstance},
     pane_binding::require_current,
+    streak::{self, Streak},
     tick_due::Next,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::Value;
+use soyeht_platform::log;
 use soyeht_protocol::{
     PaneInputParams, PaneViewAnswerParams, PaneViewAskEvent, PaneViewAskParams, PaneViewAskResult,
 };
 use soyeht_transcript::{Draft, Harness, PermissionChoice, ShownDialog};
+use std::sync::Mutex;
 
-/// How long the answers of a harness that tells its questions at once wait after a question is
-/// told: the time for the hook of another question of the same reply to arrive, and for the dialog
-/// to be drawn (ADR 0194 has the measured times).
+/// How long the answers wait after a question is told: the time for the dialog to be drawn, and
+/// for the hook of another question of the same reply to arrive (ADR 0194 has the measured times).
 const OFFER_AFTER_MS: i64 = 750;
 /// How many times, that far apart, the engine looks for the dialog on the screen before it leaves
 /// the question to the terminal.
 const OFFER_LOOKS: u8 = 3;
+/// The failures to tell the clients of offered answers, so one that repeats is logged once.
+static UNTOLD: Mutex<Streak> = Mutex::new(Streak::once());
 
 /// A question a harness waits on.
 pub(super) struct Prompt {
@@ -59,8 +68,10 @@ pub(super) struct Prompt {
     /// The line was cut before the person could see it whole: there is nothing to answer here.
     truncated: bool,
     choices: Vec<PermissionChoice>,
-    /// Set for a harness that tells its questions at once: how its screen draws the dialog.
-    at_once: Option<&'static ShownDialog>,
+    /// How the harness's screen draws the dialog; a question with answers has one.
+    shown: Option<&'static ShownDialog>,
+    /// The harness tells its questions at once.
+    at_once: bool,
     /// Set while the answers are not offered yet.
     waiting: Option<Waiting>,
 }
@@ -71,8 +82,8 @@ struct Waiting {
     looks: u8,
 }
 
-/// A pane of a harness that tells its questions at once, when which of its dialogs the screen
-/// shows is no longer known from its hooks: the last question told, whose tool's end says so again.
+/// A pane where which of its dialogs the screen shows is no longer known from its hooks: the call
+/// whose tool's end says so again.
 pub(super) struct Unsure {
     terminal: TerminalInstance,
     tool: String,
@@ -94,6 +105,12 @@ impl Prompt {
                 self.choices.clone()
             },
         }
+    }
+
+    /// Whether the person could not be shown this line as the program draws it: the view cuts it,
+    /// or it holds a tab, which a dialog may draw as nothing.
+    fn unseen(&self) -> bool {
+        self.truncated || self.summary.contains('\t')
     }
 
     fn unsure(&self) -> Unsure {
@@ -124,9 +141,13 @@ pub(crate) fn ask(core: &mut Core, connection: &str, params: &Value) -> Result<V
     match told.event {
         PaneViewAskEvent::Settled => settle_told(core, &pane_id, &told)?,
         PaneViewAskEvent::Asked => {
-            let mut prompt = new_prompt(core, harness, terminal, &told);
-            if prompt.at_once.is_some() {
-                hold_back(core, &pane_id, &mut prompt, told.summary.is_none());
+            let mut prompt = new_prompt(harness, terminal, &told);
+            hold_back(core, &pane_id, &mut prompt, told.summary.is_none());
+            if !prompt.choices.is_empty() {
+                prompt.waiting = Some(Waiting {
+                    at_ms: core.now_ms().saturating_add(OFFER_AFTER_MS),
+                    looks: OFFER_LOOKS,
+                });
             }
             // A question that is asked while another is held replaces it.
             settle(core, &pane_id)?;
@@ -143,31 +164,22 @@ pub(crate) fn ask(core: &mut Core, connection: &str, params: &Value) -> Result<V
     })
 }
 
-fn new_prompt(
-    core: &mut Core,
-    harness: &Harness,
-    terminal: TerminalInstance,
-    told: &PaneViewAskParams,
-) -> Prompt {
-    let listed = core
-        .hooks
-        .answering_tools(harness.id)
-        .unwrap_or(harness.dialog.tools);
-    let service = core.rendered_views_mut();
-    service.asked += 1;
+fn new_prompt(harness: &Harness, terminal: TerminalInstance, told: &PaneViewAskParams) -> Prompt {
     let tool = told.tool.clone().unwrap_or_default();
     let summary = told.summary.clone().unwrap_or_default();
     // What the person would allow is the line, and a person is only asked to allow what they saw:
     // a line that is missing, that the hook cut or that the view cuts leaves them the terminal.
     let truncated = told.truncated == Some(true) || soyeht_transcript::summary_cut(&summary);
-    let answerable = !truncated && !summary.trim().is_empty();
+    let answerable = !truncated && !summary.contains('\t') && !summary.trim().is_empty();
     Prompt {
+        shown: harness.dialog.shown,
         at_once: harness.dialog.at_once,
         waiting: None,
-        id: format!("ask-{}", service.asked),
+        // Never one an earlier start of the engine gave: a client may still hold that one.
+        id: format!("ask-{}", uuid::Uuid::new_v4().simple()),
         terminal,
         choices: if answerable {
-            harness.answers_listing(listed, &tool)
+            harness.answers(&tool)
         } else {
             Vec::new()
         },
@@ -177,28 +189,33 @@ fn new_prompt(
     }
 }
 
-/// Holds back the answers of a question of a harness that tells them at once: for good when which
-/// dialog its screen shows cannot be known (another question is held, one was before, or this one
-/// could not be read), and until the screen was looked at otherwise.
+/// Holds back for good the answers of a question when which dialog the screen shows next cannot
+/// be known from the hooks:
+///
+/// - of any harness, one that replaces a question whose line was [`Prompt::unseen`], and every
+///   one until that call's tool ran or the turn ended;
+/// - of a harness that tells its questions at once, one told while another is held, after one
+///   that was held back, or that could not be read.
 fn hold_back(core: &mut Core, pane_id: &str, prompt: &mut Prompt, unread: bool) {
-    let now = core.now_ms();
     let service = core.rendered_views_mut();
-    let unsure = service.prompts.contains_key(pane_id)
-        || service.unsure.contains_key(pane_id)
-        || (unread && prompt.truncated);
-    if unsure {
+    let replaced = service.prompts.get(pane_id);
+    let unsure = service.unsure.contains_key(pane_id);
+    let waits_for = if prompt.at_once {
+        (replaced.is_some() || unsure || (unread && prompt.truncated)).then(|| prompt.unsure())
+    } else {
+        replaced.filter(|held| held.unseen()).map(Prompt::unsure)
+    };
+    if unsure || waits_for.is_some() {
         prompt.choices.clear();
-        service.unsure.insert(pane_id.to_owned(), prompt.unsure());
-    } else if !prompt.choices.is_empty() {
-        prompt.waiting = Some(Waiting {
-            at_ms: now.saturating_add(OFFER_AFTER_MS),
-            looks: OFFER_LOOKS,
-        });
+    }
+    if let Some(call) = waits_for {
+        service.unsure.insert(pane_id.to_owned(), call);
     }
 }
 
-/// Offers the answers of the questions whose wait is over and whose dialog is on the screen.
-pub(super) fn offer(core: &mut Core) -> Result<()> {
+/// Offers the answers of the questions whose wait is over and whose dialog is on the screen. A
+/// client that could not be told reads them at its next change: the tick goes on.
+pub(super) fn offer(core: &mut Core) {
     let now = core.now_ms();
     let due: Vec<String> = core
         .rendered_views()
@@ -234,9 +251,15 @@ pub(super) fn offer(core: &mut Core) -> Result<()> {
         {
             entry.view.apply(vec![prompt.draft()], 0, false, false);
         }
-        tell(core, &pane_id, before)?;
+        match tell(core, &pane_id, before) {
+            Ok(()) => streak::recovered(&UNTOLD),
+            Err(error) => {
+                if streak::first_failure(&UNTOLD, &format!("{:?}", errors::kind(&error))) {
+                    log::failure("engine.view_offer_untold", &error);
+                }
+            }
+        }
     }
-    Ok(())
 }
 
 /// When the tick must run for the questions whose answers wait.
@@ -258,7 +281,7 @@ fn on_screen(core: &Core, pane_id: &str) -> bool {
     };
     let pane = &running.stored.pane;
     let (Some(dialog), Ok(rows), Ok(cols)) = (
-        prompt.at_once,
+        prompt.shown,
         u16::try_from(pane.rows),
         u16::try_from(pane.cols),
     ) else {
@@ -341,10 +364,11 @@ pub(crate) fn input_sent(core: &mut Core, pane_id: &str, bytes: &str) {
     if reports {
         return;
     }
-    // Input ends a question without saying which of the dialogs it answered.
+    // Input ends a question without saying which of the dialogs it answered, and one whose line
+    // was not seen may still be the dialog on the screen.
     let service = core.rendered_views_mut();
     if let Some(prompt) = service.prompts.get(pane_id)
-        && prompt.at_once.is_some()
+        && (prompt.at_once || prompt.unseen())
     {
         service.unsure.insert(pane_id.to_owned(), prompt.unsure());
     }
@@ -441,7 +465,7 @@ pub(crate) fn answer(core: &mut Core, connection: &str, params: &Value) -> Resul
     {
         return Err(errors::invalid("The question has no such answer"));
     }
-    if prompt.at_once.is_some() && !on_screen(core, &chosen.pane_id) {
+    if !on_screen(core, &chosen.pane_id) {
         return Err(errors::stale_reference(
             "The pane's screen does not show this question",
         ));

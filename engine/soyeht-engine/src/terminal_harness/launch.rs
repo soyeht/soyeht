@@ -230,7 +230,13 @@ fn codex(data_directory: &Path, tools: &Tools) -> Result<Start> {
 
 /// The events of Gemini CLI's hooks that tell Soyeht the session and the state of its question
 /// dialog.
-const GEMINI_HOOK_EVENTS: [&str; 4] = ["SessionStart", "Notification", "AfterTool", "AfterAgent"];
+const GEMINI_HOOK_EVENTS: [&str; 5] = [
+    "SessionStart",
+    "Notification",
+    "AfterTool",
+    "AfterAgent",
+    "BeforeAgent",
+];
 
 /// Gemini CLI before 0.60.0 reads its lowest-precedence settings, "system defaults", from the file
 /// the environment names, and the hooks of every scope are put together, so these are added to the

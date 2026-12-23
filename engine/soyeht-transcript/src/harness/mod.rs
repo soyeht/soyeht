@@ -70,11 +70,14 @@ pub struct Dialog {
     /// The names the harness gives these tools in its hooks.
     pub tools: &'static [&'static str],
     pub answers: &'static [Answer],
-    /// Set for a harness whose hook tells every question of one reply at once, in no order, while
-    /// its screen shows them one at a time, so what a hook told last may not be what the screen
-    /// asks: the engine holds its answers back, and types one only while the screen shows the
-    /// dialog of the line told, as this draws it.
-    pub at_once: Option<&'static ShownDialog>,
+    /// How the screen draws the dialog. A hook can tell a question before its dialog is shown, or
+    /// after it is gone, so an answer is offered, and typed, only while the screen shows this for
+    /// the line told: a dialog that is not described here has no answers.
+    pub shown: Option<&'static ShownDialog>,
+    /// Set for a harness whose hook tells every question of one reply at once, in no order: what
+    /// it told last says nothing of the others, so once two were told, or one could not be read,
+    /// the engine holds all answers back until the turn ends or the last one told ran.
+    pub at_once: bool,
 }
 
 impl Dialog {
@@ -84,19 +87,16 @@ impl Dialog {
         told_by_every_release: false,
         tools: &[],
         answers: &[],
-        at_once: None,
+        shown: None,
+        at_once: false,
     };
 }
 
 impl Harness {
-    /// The answers the dialog of `tool` takes, none when the engine does not know that dialog.
+    /// The answers the dialog of `tool` takes, none when the engine does not know that dialog or
+    /// cannot tell it on the screen.
     pub fn answers(&self, tool: &str) -> Vec<PermissionChoice> {
-        self.answers_listing(self.dialog.tools, tool)
-    }
-
-    /// [`Self::answers`] with `listed` as the tools the dialog lists.
-    pub fn answers_listing(&self, listed: &[&str], tool: &str) -> Vec<PermissionChoice> {
-        if !listed.contains(&tool) {
+        if self.dialog.shown.is_none() || !self.dialog.tools.contains(&tool) {
             return Vec::new();
         }
         self.dialog
