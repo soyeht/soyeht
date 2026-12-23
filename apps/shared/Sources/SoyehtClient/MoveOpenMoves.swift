@@ -102,6 +102,11 @@ public struct MoveOpenMoves: Sendable {
     }
   }
 
+  /// Whether a move of `paneId` waits for the person: the pane has a banner.
+  func waits(on paneId: String) -> Bool {
+    open.contains { $0.paneId == paneId && Self.waits($0) }
+  }
+
   /// The moves that wait for the person. The banner is not drawn while this window's own sheet is
   /// open, so a move the sheet runs is never shown as unfinished. A move to `here`, this computer,
   /// is the target's side: its peer is the computer the session comes from, so the text names this

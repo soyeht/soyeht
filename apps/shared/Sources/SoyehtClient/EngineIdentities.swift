@@ -43,8 +43,8 @@ struct EngineIdentities {
 
   func recorded(_ holder: Holder) -> String? { entries[holder]?.engineId }
 
-  /// Each engine a holder of `order` has recorded, once, with the holder whose connection stays when
-  /// two name it: the local one, then a paired one, then the first of the list.
+  /// Each engine a holder of `order` has recorded, once, with the holder whose connection stays
+  /// when two name it: the local one, then a paired one, then the first of the list.
   func engines(in order: [Holder]) -> [(holder: Holder, engineId: String)] {
     let recorded = order.compactMap { holder in
       entries[holder].flatMap { entry in

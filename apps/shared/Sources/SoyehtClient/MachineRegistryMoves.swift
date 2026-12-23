@@ -16,9 +16,9 @@ extension MachineRegistry {
     return here.map { MoveRoute(source: $0.party, targets: others, here: $0.name) }
   }
 
-  /// A machine as an end of a move. The other engine keeps the name and shows it on its own machine,
-  /// where "this computer" would be another one: this computer goes by the name its own engine gives
-  /// it, and a saved machine by the name the person gave it.
+  /// A machine as an end of a move. The other engine keeps the name and shows it on its own
+  /// machine, where "this computer" would be another one: this computer goes by the name its own
+  /// engine gives it, and a saved machine by the name the person gave it.
   private func computer(_ holder: EngineIdentities.Holder, engineId: String) -> MoveComputer? {
     let client: EngineClient
     let name: String?
@@ -28,6 +28,7 @@ extension MachineRegistry {
       guard let handle = handles.first(where: { $0.id == id }) else { return nil }
       (client, name) = (handle.client, handle.displayName)
     }
+    // Only this computer can have no name: a saved machine always has one.
     return MoveComputer(
       engineId: engineId, name: name ?? ClientPolicy.moveThisComputer,
       party: MoveParty(

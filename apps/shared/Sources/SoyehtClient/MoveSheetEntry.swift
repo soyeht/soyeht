@@ -22,10 +22,11 @@ public struct MoveRoute: Sendable {
 /// Whether "Move to…" is offered for a pane, and the sheet it opens.
 public enum MoveSheetEntry {
   /// An agent pane of a connected engine that offers `session-move`, with a computer to move to.
+  /// The computers are counted last, only for a pane that could move.
   public static func offered(
-    connected: Bool, engineOffersMove: Bool, mode: PaneMode, computers: Int
+    connected: Bool, engineOffersMove: Bool, mode: PaneMode, computers: @autoclosure () -> Int
   ) -> Bool {
-    connected && engineOffersMove && mode == .agent && computers > 0
+    connected && engineOffersMove && mode == .agent && computers() > 0
   }
 
   /// Whether "Move to…" is offered for `paneId` now: what the Pane menu enables by, and what the
@@ -33,7 +34,7 @@ public enum MoveSheetEntry {
   @MainActor
   public static func offered(for paneId: String, in client: EngineClient) -> Bool {
     guard let pane = client.pane(paneId), !MoveRecord.isOf(pane),
-      !client.openMoves.unfinished().contains(where: { $0.paneId == paneId })
+      !client.openMoves.waits(on: paneId)
     else { return false }
     return offered(
       connected: client.connected, engineOffersMove: client.engineOffers(.session_move),
@@ -53,19 +54,15 @@ public enum MoveSheetEntry {
   }
 
   /// The banner of section 10.5 for the selected pane. A move this window cannot finish (the other
-  /// end is not one of its computers, or it holds the target's side) is told without buttons.
+  /// end is not one of its computers, or it holds the target's side) is told without buttons. A
+  /// pane with no open move reads nothing of the machines: one that answers does not redraw it.
   @MainActor
   public static func banner(for paneId: String?, in client: EngineClient) -> MoveBanner? {
-    guard let paneId, client.connected else { return nil }
+    guard let paneId, client.connected, client.openMoves.waits(on: paneId) else { return nil }
+    let route = client.moveRoute?()
     return client.openMoves.banner(
-      of: paneId, reaching: engineIds(in: client), here: thisComputer(in: client))
-  }
-
-  /// What the words of a move call the computer in view: the name its route gives it, once its
-  /// engine has answered.
-  @MainActor
-  private static func thisComputer(in client: EngineClient) -> String {
-    client.moveRoute?()?.here ?? ClientPolicy.moveThisComputer
+      of: paneId, reaching: route?.targets.map(\.engineId) ?? [],
+      here: route?.here ?? ClientPolicy.moveThisComputer)
   }
 
   @MainActor
@@ -113,14 +110,15 @@ public enum MoveSheetEntry {
   }
 
   /// The arrival of a pane whose session came from another computer. The warnings call this
-  /// computer by the name its route gives it.
+  /// computer by the name its route gives it, once its engine has answered. Every agent pane asks
+  /// this as it is drawn, and one that is no arrival reads nothing of the machines.
   @MainActor
   public static func arrival(for paneId: String, in client: EngineClient, now: Date = Date())
     -> MoveArrivalMarker?
   {
-    client.pane(paneId).flatMap {
-      MoveArrivalMarker(of: $0, here: thisComputer(in: client), now: now)
-    }
+    guard let pane = client.pane(paneId), pane.arrival != nil else { return nil }
+    let here = client.moveRoute?()?.here ?? ClientPolicy.moveThisComputer
+    return MoveArrivalMarker(of: pane, here: here, now: now)
   }
 
   /// "Bring it back": the sheet over the committed move, which asks the computer the session went

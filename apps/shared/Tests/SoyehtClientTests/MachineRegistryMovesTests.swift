@@ -25,7 +25,7 @@
       let registry = MachineRegistry(
         local: EngineClient(socket: ""), store: store,
         launcher: ScriptedLauncher([{ ScriptedPipe(output: [greeting], ends: false) }]),
-        vault: vault, makeId: { "added" })
+        vault: vault)
       #expect(registry.local.identityGate?("e0") == .admitted)
       greet(registry.local, name: "Studio")
       registry.local.acceptPane(PaneLayoutFixture.pane("p", workspace: "w", mode: .agent))
@@ -37,6 +37,13 @@
       client.connected = true
       client.machineName = name
       (client.engineCapabilities, client.lastOffered) = (offering, offering)
+    }
+
+    /// Runs `read` and counts the changes, one at most, that ask for it again.
+    private func observing(_ read: () -> Void) -> Counter {
+      let counter = Counter()
+      withObservationTracking(read) { counter.count.withLock { $0 += 1 } }
+      return counter
     }
 
     private func sheet(_ client: EngineClient) -> [String]? {
@@ -83,16 +90,8 @@
     @Test func aMachineAddedWhileTheWindowIsOpenIsOfferedWithoutOpeningItAgain() async throws {
       let registry = try registry()
       let local = registry.local
-      /// Reads what the Pane menu enables by, and says when it has to be read again.
       func asksAgain() -> Counter {
-        let counter = Counter()
-        let offered = withObservationTracking {
-          MoveSheetEntry.offered(for: "p", in: local)
-        } onChange: {
-          counter.count.withLock { $0 += 1 }
-        }
-        #expect(!offered)
-        return counter
+        observing { #expect(!MoveSheetEntry.offered(for: "p", in: local)) }
       }
       let added = asksAgain()
       let handle = try registry.add(name: "Linux box", target: "ana@box")
@@ -105,6 +104,35 @@
       greet(handle.client, name: "box")
       #expect(greeted.count.withLock { $0 } == 1)
       #expect(sheet(local) == ["Linux box"])
+    }
+
+    /// Every agent pane is drawn with these, and a window may hold dozens.
+    @Test func anAgentPaneWithNoMoveIsNotDrawnAgainWhenAMachineAnswers() throws {
+      let registry = try registry([("m1", "Linux box", "e1")])
+      defer { registry.stop() }
+      let local = registry.local
+      func drawn() -> Counter {
+        observing {
+          _ = MoveSheetEntry.record(for: "p", in: local)
+          _ = MoveSheetEntry.arrival(for: "p", in: local)
+          _ = MoveSheetEntry.banner(for: "p", in: local)
+        }
+      }
+      /// A machine is added, one answers, and the engine of this computer says its id again.
+      func machinesChange(adding name: String) throws {
+        try registry.add(name: name, target: "ana@box")
+        greet(registry.handles[0].client, name: "box")
+        #expect(local.identityGate?("e0") == .admitted)
+      }
+      let ordinary = drawn()
+      try machinesChange(adding: "one")
+      #expect(ordinary.count.withLock { $0 } == 0)
+      local.openMoves.apply(
+        MoveUpdatedEvent(
+          eventId: "1", at: "", moveId: "m", side: .source, state: .prepared, paneId: "p"))
+      let moving = drawn()
+      try machinesChange(adding: "two")
+      #expect(moving.count.withLock { $0 } == 1, "its banner has Finish by what the window reaches")
     }
 
     @Test func theMachineInViewIsWhereTheMoveStartsAndThisComputerIsOneOfTheOthers() throws {
