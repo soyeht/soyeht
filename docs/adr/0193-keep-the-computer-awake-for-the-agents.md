@@ -27,7 +27,10 @@ and `power.keepAwakeOnlyWhileAgentsWork` narrows it (contract 27, section 7). An
 so with a pause reason of its own, `no_agent_working`, rather than a new state, since `paused`
 already means asked, let go, and held again by itself. A harness in a terminal pane reports no
 turn: its hooks cover only some harnesses and say nothing when a turn is interrupted, so what it
-prints is its sign of work, with a grace after it (`powerAgentGraceSec`).
+prints is its sign of work, with a grace after it (`powerAgentGraceSec`). A pane that waits for
+the person keeps the computer awake for a bounded time (`powerAgentWaitingHoldSec`), since a
+sleeping computer cannot be answered from a phone. While the lock is kept with nobody at work the
+status is `held` with that same reason, so no state is added for it.
 
 **One seam, `soyeht_platform::power`,** with the same shape on every system:
 

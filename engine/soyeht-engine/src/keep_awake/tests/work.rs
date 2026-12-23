@@ -2,11 +2,20 @@
 //! through the engine's own dispatch, its look at the panes and the watch's pass.
 
 use super::*;
-use crate::{keep_awake::work, ports::Clock, test_panes, tick_due::Next};
-use soyeht_protocol::{PaneState, TerminalHarness, limits::POWER_AGENT_GRACE_SEC};
+use crate::{
+    keep_awake::work,
+    ports::{Clock, StorePort},
+    test_panes,
+    tick_due::Next,
+};
+use soyeht_protocol::{
+    PaneState, TerminalHarness,
+    limits::{POWER_AGENT_GRACE_SEC, POWER_AGENT_WAITING_HOLD_SEC},
+};
 use std::sync::atomic::{AtomicI64, Ordering};
 
 const GRACE_MS: i64 = POWER_AGENT_GRACE_SEC as i64 * 1000;
+const WAITING_MS: i64 = POWER_AGENT_WAITING_HOLD_SEC as i64 * 1000;
 const MODE: &str = setting::POWER_KEEP_AWAKE_ONLY_WHILE_AGENTS_WORK;
 
 /// A clock the test moves.
@@ -40,16 +49,30 @@ impl Office {
     /// The person asks for the lock only while an agent works.
     fn only_while_working() -> Self {
         let mut office = Self::new();
-        office.rig.set(MODE, json!(true)).unwrap();
-        office
-            .rig
-            .set(setting::POWER_KEEP_AWAKE, json!(true))
-            .unwrap();
+        office.follow_work();
         office
     }
 
+    /// The person chooses the mode that follows the agents' work.
+    fn follow_work(&mut self) {
+        self.rig.set(MODE, json!(true)).unwrap();
+        self.rig
+            .set(setting::POWER_KEEP_AWAKE, json!(true))
+            .unwrap();
+    }
+
+    /// Puts the pane in `state`, with the turn it has in that state open or closed.
     fn state(&mut self, pane: &str, state: PaneState) {
+        match state {
+            PaneState::Working | PaneState::Cancelling => self.agent(pane).active = Some(prompt()),
+            PaneState::Idle => self.agent(pane).active = None,
+            _ => {}
+        }
         self.rig.core.panes.get_mut(pane).unwrap().stored.pane.state = state;
+    }
+
+    fn agent(&mut self, pane: &str) -> &mut crate::agents::state::State {
+        &mut self.rig.core.agents.get_mut(pane).unwrap().state
     }
 
     /// The first agent works and stops, each seen by the tick.
@@ -60,13 +83,43 @@ impl Office {
         self.look();
     }
 
+    /// A subagent `session` of the pane, still going.
+    fn helper(&mut self, pane: &str, session: &str) {
+        let run = json!({"row": null, "last_message": null, "finished": false});
+        let run = serde_json::from_value(run).unwrap();
+        self.agent(pane).subagents.insert(session.into(), run);
+    }
+
+    /// The subagent `session` of the pane asks the person something that is not answered.
+    fn ask(&mut self, pane: &str, session: &str) {
+        let generation = self.rig.core.panes[pane].stored.pane.generation;
+        let asked = StorePort::agent_open_requests(&self.rig.core.store, pane).unwrap();
+        let request = soyeht_store::agents::NativeRequest {
+            request_id: session.into(),
+            pane_id: pane.into(),
+            generation,
+            source_seq: asked.len() as u64,
+            native_id: json!(session),
+            method: "session/request_permission".into(),
+            params: json!({"sessionId": session}),
+            public: json!({}),
+            expires_ms: i64::MAX,
+            result: None,
+        };
+        StorePort::mutate(&mut self.rig.core.store, "test", session, "ask", |change| {
+            soyeht_store::agents::receive(change, &request)?;
+            Ok((json!({}), Vec::new()))
+        })
+        .unwrap();
+    }
+
     fn later(&mut self, milliseconds: i64) {
         self.clock.0.fetch_add(milliseconds, Ordering::SeqCst);
     }
 
     /// What the tick does with a change: it looks, and the watch makes a pass when woken.
     fn look(&mut self) -> bool {
-        work::observe(&mut self.rig.core);
+        work::observe(&mut self.rig.core).unwrap();
         let wake = Arc::clone(&self.rig.core.host.power.wake);
         let woken = runtime().block_on(async {
             tokio::time::timeout(std::time::Duration::from_millis(5), wake.notified())
@@ -86,7 +139,18 @@ impl Office {
     }
 }
 
+fn prompt() -> soyeht_protocol::PromptItem {
+    serde_json::from_value(json!({
+        "promptId": "prompt", "text": "go", "origin": "human", "status": "active",
+        "queuedAt": "2026-01-01T00:00:00Z",
+    }))
+    .unwrap()
+}
+
 const HELD: (PowerState, Option<PowerPauseReason>) = (PowerState::Held, None);
+/// Kept with no agent at work.
+const KEPT: (PowerState, Option<PowerPauseReason>) =
+    (PowerState::Held, Some(PowerPauseReason::NoAgentWorking));
 const IDLE: (PowerState, Option<PowerPauseReason>) =
     (PowerState::Paused, Some(PowerPauseReason::NoAgentWorking));
 
@@ -118,7 +182,9 @@ fn the_first_agent_at_work_takes_the_lock_and_the_grace_after_the_last_lets_it_g
     assert!(!office.look(), "another agent works");
 
     office.state("second", PaneState::Idle);
-    assert!(!office.look());
+    assert!(office.look(), "the grace is told");
+    assert_eq!(office.told(), KEPT);
+    assert_eq!(office.rig.told_of_state(), 1);
     office.later(GRACE_MS - 1);
     assert!(!office.look());
     assert!(office.rig.held(), "within the grace");
@@ -135,7 +201,8 @@ fn a_new_turn_within_the_grace_keeps_the_lock_and_starts_the_grace_again() {
     office.works_and_stops();
     office.later(GRACE_MS / 2);
     office.state("first", PaneState::Working);
-    assert!(!office.look());
+    office.look();
+    assert_eq!(office.told(), HELD);
     office.state("first", PaneState::Idle);
     office.look();
     office.later(GRACE_MS - 1);
@@ -151,8 +218,8 @@ fn the_grace_counts_from_the_look_that_found_the_work_over() {
     // A turn longer than the grace during which nothing looked.
     office.later(3 * GRACE_MS);
     office.state("first", PaneState::Idle);
-    assert!(!office.look());
-    assert!(office.rig.held());
+    office.look();
+    assert_eq!(office.told(), KEPT);
 }
 
 #[test]
@@ -179,14 +246,13 @@ fn the_end_of_the_grace_is_a_deadline_of_the_tick() {
 }
 
 #[test]
-fn waiting_for_the_person_is_not_work_and_cancelling_is() {
+fn a_pane_with_no_turn_and_nothing_queued_is_not_work() {
     let mut office = Office::only_while_working();
     for state in [
         PaneState::Starting,
         PaneState::Idle,
-        PaneState::WaitingForYou,
         PaneState::Recovering,
-        PaneState::Dead,
+        PaneState::NoSignal,
         PaneState::Unknown,
     ] {
         office.state("first", state.clone());
@@ -198,43 +264,157 @@ fn waiting_for_the_person_is_not_work_and_cancelling_is() {
 }
 
 #[test]
-fn a_silent_agent_works_only_while_its_turn_is_open() {
+fn an_open_turn_is_work_however_the_pane_reads_unless_its_process_is_gone() {
     let mut office = Office::only_while_working();
+    office.agent("first").active = Some(prompt());
+    office.state("first", PaneState::Dead);
+    assert!(!office.look());
     office.state("first", PaneState::NoSignal);
-    assert!(!office.look(), "no turn is open");
-    let prompt = serde_json::from_value(json!({
-        "promptId": "prompt", "text": "go", "origin": "human", "status": "active",
-        "queuedAt": "2026-01-01T00:00:00Z",
+    assert!(office.look());
+    assert_eq!(office.told(), HELD);
+}
+
+#[test]
+fn a_queued_prompt_a_switch_and_a_start_are_work_of_a_session_that_can_go_on() {
+    let switch = serde_json::from_value(json!({
+        "user": {"scope": "person", "key": "switch"},
+        "from_harness": "one", "to_harness": "two", "candidate_instance_key": "next",
+        "previous_queue_paused": false,
     }))
     .unwrap();
-    office
-        .rig
-        .core
-        .agents
-        .get_mut("first")
-        .unwrap()
-        .state
-        .active = Some(prompt);
+    type Change = Box<dyn Fn(&mut Office, bool)>;
+    let cases: [(&str, Change); 3] = [
+        (
+            "queued",
+            Box::new(|office, on| {
+                let queue = &mut office.agent("first").queue;
+                queue.clear();
+                queue.extend(on.then(prompt));
+            }),
+        ),
+        (
+            "switching",
+            Box::new(move |office, on| {
+                office.agent("first").harness_switch =
+                    on.then(|| crate::agents::state::HarnessSwitchCheckpoint::clone(&switch));
+            }),
+        ),
+        (
+            "starting",
+            Box::new(|office, on| {
+                let job = crate::process_start::pane_start_job("first", "first-key");
+                if on {
+                    office.rig.core.background.busy(&job);
+                } else {
+                    office.rig.core.background = crate::offload::Background::inline();
+                }
+            }),
+        ),
+    ];
+    for (name, change) in cases {
+        let mut office = Office::only_while_working();
+        office.state("first", PaneState::Recovering);
+        change(&mut office, true);
+        assert!(office.look(), "{name}");
+        assert_eq!(office.told(), HELD, "{name}");
+        change(&mut office, false);
+        office.look();
+        assert_eq!(office.told(), KEPT, "{name}");
+    }
+
+    let mut office = Office::only_while_working();
+    office.agent("first").queue.push_back(prompt());
+    office.agent("first").queue_paused = true;
+    assert!(!office.look(), "the person paused the queue");
+    office.agent("first").queue_paused = false;
+    office.agent("first").phase = crate::agents::state::Phase::NeedsLogin;
+    assert!(!office.look(), "nothing runs before a sign-in");
+}
+
+#[test]
+fn a_move_of_a_session_is_work() {
+    let mut office = Office::only_while_working();
+    office.rig.core.background.busy("move-pack:one");
     assert!(office.look());
-    assert!(office.rig.held());
+    assert_eq!(office.told(), HELD);
+    office.rig.core.background = crate::offload::Background::inline();
+    office.look();
+    office.later(GRACE_MS);
+    office.look();
+    assert_eq!(office.told(), IDLE);
+
+    // A part carried in, with no job between two of them.
+    let params = json!({"moveId": "one", "artifact": "transcript", "index": 0});
+    assert!(
+        office.rig.call("move.part.get", params).is_err(),
+        "no such move"
+    );
+    assert!(office.look());
+    assert_eq!(office.told(), KEPT);
 }
 
 #[test]
 fn helpers_that_go_on_after_the_turn_are_work() {
     let mut office = Office::only_while_working();
-    let run = serde_json::from_value(json!({"row": null, "last_message": null, "finished": false}))
-        .unwrap();
-    let agent = office.rig.core.agents.get_mut("first").unwrap();
-    agent.state.subagents.insert("helper".into(), run);
+    office.helper("first", "helper");
     office.state("first", PaneState::Idle);
     assert!(office.look());
-    assert!(office.rig.held());
+    assert_eq!(office.told(), HELD);
+}
 
-    // A helper that waits for the person keeps nothing awake.
+#[test]
+fn helpers_go_on_under_a_parent_that_waits_unless_each_of_them_asks() {
+    let mut office = Office::only_while_working();
+    office.helper("first", "one");
+    office.helper("first", "two");
+    office.ask("first", "one");
     office.state("first", PaneState::WaitingForYou);
     office.look();
+    assert_eq!(office.told(), HELD, "the other helper goes on");
+    office.later(WAITING_MS + GRACE_MS);
+    office.look();
+    assert_eq!(office.told(), HELD, "for as long as it does");
+
+    office.ask("first", "two");
+    office.look();
     office.later(GRACE_MS);
+    office.look();
+    assert_eq!(office.told(), IDLE, "both ask, and have asked for long");
+}
+
+#[test]
+fn a_pane_that_waits_for_the_person_keeps_the_computer_for_a_bounded_time() {
+    let mut office = Office::only_while_working();
+    office.state("first", PaneState::WaitingForYou);
     assert!(office.look());
+    assert_eq!(office.told(), KEPT);
+    office.later(WAITING_MS - 1);
+    assert!(!office.look());
+    assert!(office.rig.held());
+    office.later(1);
+    assert!(office.look());
+    assert_eq!(office.told(), IDLE);
+
+    // Another question has its own time, and an answer is followed by the grace.
+    office.state("first", PaneState::Idle);
+    office.look();
+    office.state("first", PaneState::WaitingForYou);
+    office.look();
+    office.later(WAITING_MS - 1);
+    office.state("first", PaneState::Idle);
+    office.look();
+    office.later(GRACE_MS - 1);
+    office.look();
+    assert_eq!(office.told(), KEPT);
+}
+
+#[test]
+fn a_wait_counts_from_when_it_began_whatever_the_mode_was() {
+    let mut office = Office::new();
+    office.state("first", PaneState::WaitingForYou);
+    office.look();
+    office.later(WAITING_MS);
+    office.follow_work();
     assert!(!office.rig.held());
 }
 

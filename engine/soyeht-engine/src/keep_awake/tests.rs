@@ -407,7 +407,7 @@ fn what_a_pass_leaves_is_told_in_the_words_of_the_protocol() {
         wish: Wish {
             keep_awake: true,
             only_while_working: false,
-            agent_at_work: false,
+            agents: policy::Agents::Idle,
         },
         want,
         source,

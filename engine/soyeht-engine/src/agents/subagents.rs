@@ -9,6 +9,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use soyeht_acp::subagents::{Outcome, Report, Spawned};
 use soyeht_protocol::{SubagentRun, SubagentStatus, TranscriptKind, TranscriptRole};
+use std::collections::BTreeSet;
 
 /// Finished runs are forgotten oldest first beyond this many tracked runs.
 const TRACKED_RUNS: usize = 128;
@@ -92,7 +93,13 @@ pub(crate) fn folds_wait(
 /// Whether the agent has subagents the harness reported and that have not finished: helpers that
 /// would end with the agent's process.
 pub(crate) fn any_running(state: &State) -> bool {
-    state.subagents.values().any(|tracked| !tracked.finished)
+    any_running_besides(state, &BTreeSet::new())
+}
+
+/// [`any_running`], leaving out the subagents whose sessions are in `sessions`.
+pub(crate) fn any_running_besides(state: &State, sessions: &BTreeSet<&str>) -> bool {
+    let mut others = state.subagents.iter();
+    others.any(|(session, tracked)| !tracked.finished && !sessions.contains(session.as_str()))
 }
 
 /// Forgets every subagent and every wait folded into them: the session they belonged to is gone.

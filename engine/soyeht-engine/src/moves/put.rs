@@ -116,6 +116,7 @@ pub(crate) fn part_put(
         return Ok(Outcome::Reply(result));
     }
     let bytes = errors::required(bytes, "A part is sent with its bytes")?;
+    crate::keep_awake::note_work(core);
     let part = open(core, request)?;
     check(&part, &bytes)?;
     let data = core.directory.clone();

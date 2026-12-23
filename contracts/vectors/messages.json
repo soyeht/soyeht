@@ -2739,6 +2739,16 @@
     }
   },
   {
+    "name": "PowerStatus:kept with no agent working",
+    "type": "PowerStatus",
+    "value": {
+      "keepAwake": true,
+      "state": "held",
+      "pausedReason": "no_agent_working",
+      "lidCovered": true
+    }
+  },
+  {
     "name": "request:settings.set power.keepAwakeOnlyWhileAgentsWork",
     "type": "RequestEnvelope",
     "value": {
