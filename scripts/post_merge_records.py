@@ -15,7 +15,8 @@ from gate_worktree import git
 from post_merge_editor import NEEDS_MEASUREMENT
 
 HISTORY_DIRECTORY = "history"
-# The result of a run whose failing step fails on the last green main too: not a commit's failure.
+# The result of a run whose failing step fails on a commit it passed on too (the last green main, or the
+# commit before the one the search ended at): not a commit's failure.
 HOST_RESULT = "host"
 # A `host` record is run again by a later pass, but not sooner than this after it was made: a pass
 # that comes round every few seconds must not run the whole gate again each time.
@@ -111,7 +112,8 @@ def outcome(record: dict) -> str:
         lines.append(f"  note: {record['note']}")
     lines.append(f"  log: {record['log']}")
     if record["result"] == HOST_RESULT:
-        lines.append("  No commit is blamed; fix the host and run again with --force. Main is not touched.")
+        lines.append("  No commit is blamed; fix the host, or the step if it is flaky, and run again with --force. "
+                     "Main is not touched.")
     else:
         lines.append("  Fix forward or revert the culprit within the hour; main is not touched.")
     return "\n".join(lines)
