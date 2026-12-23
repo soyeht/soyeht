@@ -1,8 +1,10 @@
 //! A language server that fails again and again is started again with a backoff, not as fast as
 //! its failures come back: one whose program is missing or exits at once would otherwise be
-//! started by every tick and every request. The first failure is retried at once, so a single
-//! crash costs nothing. The wait ends by the tick, and a decision of the person (the folder's
-//! trust) or a park of the server forgets the failures.
+//! started by every tick and every request. The first failure does not make it wait, so a single
+//! crash costs nothing: a server whose process ended is started again at once, and one that could
+//! not start is started by the next edit or status request. From the second failure in a row it
+//! waits 1 s, 2 s, 4 s and so on up to 30 s, and the tick starts it when the wait ends. A decision
+//! of the person (the folder's trust) or a park of the server forgets the failures.
 //!
 //! A missing link to the supervisor is not a failure of any server: nothing is started without
 //! one, and the reconciliation of the next link starts what was never started.
@@ -20,7 +22,7 @@ use crate::{
 use soyeht_platform::log::{self, Failure as _};
 use std::collections::BTreeMap;
 
-/// The wait after the second failure in a row is four times this; it doubles up to the cap.
+/// The base and cap of the `Streak` that gives the waits.
 const RETRY_BASE_MS: i64 = 250;
 const RETRY_CAP_MS: i64 = 30_000;
 /// A server that ran this long after it was ready has recovered: its next failure is a first one.

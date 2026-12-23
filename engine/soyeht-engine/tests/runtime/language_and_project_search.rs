@@ -54,6 +54,12 @@ fn language_server_is_scoped_publishes_diagnostics_and_survives_engine_restart()
     rig.kill_engine();
     rig.start();
     let mut restored = rig.client();
+    // A status request that comes before the engine has the supervisor again must not count
+    // against the server: it is still the same one, under the same generation.
+    restored.call(
+        "lsp.status",
+        json!({"workspaceId":workspace,"language":"rust"}),
+    );
     // A query is answered through the supervisor, which the engine connects to after it starts.
     wait_for_supervisor(&mut restored);
     let status = wait_lsp_ready(&mut restored, &workspace, 1);
