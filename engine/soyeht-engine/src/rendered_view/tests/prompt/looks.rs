@@ -2,10 +2,7 @@
 //! replay.
 
 use super::*;
-use crate::{
-    dispatch::Outcome,
-    rendered_view::look::{Looks, Seen, looked, question},
-};
+use crate::rendered_view::look::{Looks, Seen, looked, question};
 use std::{sync::atomic::Ordering, time::Duration};
 
 /// The pane writes its dialog again: what was seen before says nothing of the screen now.

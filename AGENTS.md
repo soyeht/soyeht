@@ -427,6 +427,29 @@ and the `soyeht-engine-test` program exist only with the `test-hooks` feature, w
 build enables. Unit tests pass their own hook to `Core::open_with`. `scripts/check_no_test_backdoors.py`
 enforces it, with an allowlist whose entries each need a reason.
 
+## Files of the Mac app
+
+To add, rename or delete a source file of the Mac app or of its UI test, change the file under
+`apps/mac/Sources` or `apps/mac/PerformanceUITests` and nothing else: the project takes both
+folders as file-system-synchronized folders (ADR 0222). Never list a source file in
+`project.pbxproj`, and never leave one out of its target there (Xcode's membership checkbox).
+Those folders hold Swift files only. A resource goes under `apps/mac/Resources`: a font in
+`Resources/Fonts` and an image in `Resources/Assets.xcassets` need no project edit, because the
+project takes those two folders whole; only another resource is listed in the project.
+`check_xcode_project_ids.py` enforces the rules of the two source folders. `apps/ios` still
+lists each file by hand in its project, with an object id that no other object has (the same
+script checks it). The Mac project has `objectVersion` 77, so Xcode 16 is the oldest that opens
+it.
+
+For a branch that added Mac source files by listing them, when it merges this form of the
+project: run `git merge --no-commit <main, or your base branch once it has main>`, take the
+incoming project file whole with
+`git checkout MERGE_HEAD -- apps/mac/SoyehtMac.xcodeproj/project.pbxproj`, re-apply only your
+own non-source edits to it (build settings, script phases, targets; list them with
+`git diff $(git merge-base HEAD MERGE_HEAD) HEAD -- apps/mac/SoyehtMac.xcodeproj/project.pbxproj`),
+add no entry for any file under apps/mac/Sources (being on disk is enough), and check with
+`uv run python scripts/check_xcode_project_ids.py`.
+
 ## How to add an STT engine
 
 Dictation engines are a catalogue (ADR 0083). A new engine is one file and one entry:
