@@ -4,6 +4,8 @@ import SoyehtProtocol
 /// and at most two answers. The rules of the keyboard and of the buttons are here: Return gives
 /// `primary`, the one ink button, Escape gives `.dismiss`, an answer that loses something is
 /// never `primary`, and it has Command-Delete, the platform's key for throwing something away.
+/// With macOS keyboard navigation on, the keyboard never starts on it either, so Space cannot
+/// give it: it takes a Tab.
 public struct QuestionPresentation: Equatable, Sendable {
   public enum Answer: Equatable, Sendable {
     /// Does what the question proposes.
@@ -39,10 +41,6 @@ public struct QuestionPresentation: Equatable, Sendable {
   }
 
   public var primary: Answer { confirmTitle != nil && !isDestructive ? .confirm : .dismiss }
-
-  /// Where the keyboard is when the sheet opens with macOS keyboard navigation on, so the first
-  /// Space does what Return does: never an answer that loses something.
-  public var initialFocus: Answer { primary }
 
   /// The answers in the order they are drawn, the primary at the trailing edge.
   public var answers: [Answer] {

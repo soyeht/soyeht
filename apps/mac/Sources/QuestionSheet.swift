@@ -11,6 +11,8 @@ private struct QuestionSheet: View {
   /// An answer is being applied: another press waits for it.
   @State private var answering = false
   @FocusState private var focused: QuestionPresentation.Answer?
+  /// Whether macOS, with keyboard navigation on, has given the keyboard to a button yet.
+  @State private var keyboardStarted = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x18) {
@@ -45,10 +47,9 @@ private struct QuestionSheet: View {
       }
     }
     .interactiveDismissDisabled()
-    // Left alone, the keyboard starts on the leading button, which may be the one that loses
-    // something.
-    .defaultFocus($focused, question.initialFocus)
-    .onChange(of: question, initial: true) { _, asked in focused = asked.initialFocus }
+    .onChange(of: focused) { _, now in
+      if now != nil { keyboardStarted = true }
+    }
     .accessibilityElement(children: .contain)
     .accessibilityLabel(question.title)
     .accessibilityIdentifier("question-sheet")
@@ -65,7 +66,11 @@ private struct QuestionSheet: View {
     switch question.kind(of: choice) {
     case .primary: button.buttonStyle(.floatingPrimary)
     case .secondary: button.buttonStyle(.floatingSecondary)
-    case .destructive: button.buttonStyle(.floatingDanger)
+    case .destructive:
+      // macOS starts the keyboard on the first button that can take it, the leading one, and
+      // neither `.defaultFocus` nor a write to the focus state moves it from there. So the
+      // button that loses something cannot take it until another one has; Tab then reaches it.
+      button.buttonStyle(.floatingDanger).skippingKeyboardFocus(!keyboardStarted)
     }
   }
 
@@ -98,7 +103,9 @@ private struct QuestionSheetHost: ViewModifier {
       }
       .sheet(isPresented: Binding(get: { question != nil }, set: { _ in })) {
         if let shown = question ?? last {
+          // Another question is another sheet, so its keyboard starts over.
           QuestionSheet(question: shown, asking: question != nil, answer: answer)
+            .id(shown.title)
         }
       }
   }

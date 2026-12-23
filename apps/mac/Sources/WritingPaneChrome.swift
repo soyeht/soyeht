@@ -194,15 +194,6 @@ extension View {
       self
     }
   }
-
-  /// Takes the view out of the keyboard focus order.
-  @ViewBuilder fileprivate func skippingKeyboardFocus(_ skips: Bool) -> some View {
-    if skips {
-      focusable(false)
-    } else {
-      self
-    }
-  }
 }
 
 /// The accepted P5/P2 writing header: the file name, its count, and the pane's trailing control.
