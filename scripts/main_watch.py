@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Run the full gate on new main commits and revert a confirmed culprit (ADR 0092).
 
-    main_watch.py [--apply] [--repo DIR] [--health-dir DIR] [--remote HOST --remote-root PATH]
-                  [--editor-meter REPORT] [--worktree DIR]
+    main_watch.py [--apply] [--lower-baseline] [--repo DIR] [--health-dir DIR]
+                  [--remote HOST --remote-root PATH] [--editor-meter REPORT] [--worktree DIR]
 
 One pass: fetch `origin/main`; when it moved since the last pass recorded in
 `<health-dir>/watch.json`, run `scripts/post_merge.py` once on the newest commit (a batch of
@@ -29,14 +29,15 @@ and exits 4. It never reverts for it, and the pass stays open, so the next pass 
 `--worktree` (env `SOYEHT_POST_MERGE_WORKTREE`, a warm worktree for the gate) go to post_merge.
 
 `--dry-run` is the default: the gate runs and the plan is written, but nothing is pushed or
-merged, and the pass is not marked as done, so a later `--apply` still acts on it. The script
-only ever creates, pushes and deletes its own revert and lowering branches; it never rewrites
+merged (`--lower-baseline` aside), and the pass is not marked as done, so a later `--apply` still
+acts on it. The script only ever creates, pushes and deletes its own revert and lowering branches; it never rewrites
 history or touches another branch.
 
-On a green run (`pass` or `needs-measurement`, with no flaky step), `--apply` also lowers
-`scripts/quality_baseline.json` to what the run measured, through a pull request of its own
-(`main_watch_baseline.py`, ADR 0221). `watch.json` says what it did in `baseline`; a lowering that
-could not be made changes no exit code.
+On a green run (`pass` or `needs-measurement`, with no flaky step), `--lower-baseline`, with or
+without `--apply` (which implies it), lowers `scripts/quality_baseline.json` to what the run
+measured, through a pull request of its own (`main_watch_baseline.py`, ADR 0221). `watch.json` says
+what it did in `baseline`; a lowering that could not be made changes no exit code. The revert of a
+culprit also reverts the lowerings merged after it; when one does not apply, nothing is reverted.
 
 `<health-dir>/watch.json` holds the last processed commit, the result, the revert and `chronic`:
 the steps that flaked at least twice in the last ten runs (`flakes.json`, written by post_merge).
@@ -165,17 +166,36 @@ def waiver_lines(root: Path, base: str, head: str, culprit: dict) -> list[str]:
     return growth + revert_lines(metrics(before), metrics(after), reason)
 
 
-def prepare_revert(root: Path, tree: Path, branch: str, culprit: dict, record: dict) -> list[str]:
-    """Commit the revert on a new branch from origin/main in `tree`; the waiver lines it needs."""
-    gate_worktree.git(root, "worktree", "add", "-B", branch, str(tree), "origin/main")
-    parents = gate_worktree.git(root, "rev-list", "--parents", "-n", "1", culprit["sha"]).split()
+class LoweringConflict(RuntimeError):
+    """The culprit is left on main: a lowering merged after it cannot be reverted with it."""
+
+
+def apply_revert(root: Path, tree: Path, sha: str) -> bool:
+    """Stage the revert of `sha` on top of what is staged; False when it does not apply."""
+    parents = gate_worktree.git(root, "rev-list", "--parents", "-n", "1", sha).split()
     options = ["-m", "1"] if len(parents) > 2 else []
     try:
-        run_command(["git", "revert", "--no-commit", *options, culprit["sha"]], tree)
+        run_command(["git", "revert", "--no-commit", *options, sha], tree)
     except RuntimeError:
         subprocess.run(["git", "revert", "--abort"], cwd=tree, capture_output=True)
-        raise RuntimeError("the revert does not apply cleanly to origin/main") from None
+        return False
+    return True
+
+
+def prepare_revert(root: Path, tree: Path, branch: str, culprit: dict, record: dict) -> list[str]:
+    """Commit the revert on a new branch from origin/main in `tree`; the waiver lines it needs.
+    The baseline lowerings merged after the culprit go back with it (ADR 0221), newest first."""
+    gate_worktree.git(root, "worktree", "add", "-B", branch, str(tree), "origin/main")
+    lowerings = main_watch_baseline.lowerings_after(root, culprit["sha"])
+    for lowering in lowerings:
+        if not apply_revert(root, tree, lowering):
+            raise LoweringConflict(f"the baseline lowering {lowering[:12]}, merged after the culprit, "
+                                   "does not revert cleanly: revert both by hand")
+    if not apply_revert(root, tree, culprit["sha"]):
+        raise RuntimeError("the revert does not apply cleanly to origin/main")
     message = f"{revert_title(culprit['subject'])}\n\n{revert_reason(record, culprit)}"
+    message += "".join(f"\n\nIt also undoes the baseline lowering {sha[:12]}, merged after it."
+                       for sha in lowerings)
     run_command(["git", *identity(root), "commit", "--quiet", "-m", message], tree)
     lines = waiver_lines(root, gate_worktree.git(tree, "rev-parse", "origin/main"),
                          gate_worktree.git(tree, "rev-parse", "HEAD"), culprit)
@@ -201,6 +221,8 @@ def revert_culprit(root: Path, record: dict, culprit: dict, apply: bool, gh: lis
             url = land(root, branch, title, revert_body(record, culprit, lines), gh)
     except MergeFailed as error:
         return Revert(culprit["sha"], branch, title, "open", pr=error.url, reason=str(error))
+    except LoweringConflict as error:
+        return Revert(culprit["sha"], branch, title, "skipped", reason=str(error))
     except (RuntimeError, subprocess.CalledProcessError, OSError) as error:
         return Revert(culprit["sha"], branch, title, "failed", reason=str(error))
     delete_branch(root, branch)
@@ -297,7 +319,8 @@ def run_pass(root: Path, health: Path, arguments: argparse.Namespace) -> int:
     scratch = Path(tempfile.mkdtemp(prefix="soyeht-main-watch-", dir=gate_worktree.scratch_root()))
     try:
         result, revert = decide(root, record, arguments.apply, gh, scratch)
-        lowering = main_watch_baseline.lower(root, record, arguments.apply, gh, scratch)
+        lowering = main_watch_baseline.lower(root, record, arguments.apply or arguments.lower_baseline,
+                                             gh, scratch)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     chronic = gate_flakes.chronic_steps(health)
@@ -316,8 +339,10 @@ def run_pass(root: Path, health: Path, arguments: argparse.Namespace) -> int:
     # result, which nobody has fixed yet: post_merge runs it again after HOST_RETRY_SECONDS (until
     # then a pass only reads the record, so passes that come round quickly run no gate).
     if arguments.apply and result not in (post_merge_editor.NEEDS_MEASUREMENT, post_merge_records.HOST_RESULT):
-        # The lowering this pass merged on top of `head` needs no run of its own.
-        update["last_sha"] = (lowering and result == "green" and lowering.covered) or head
+        update["last_sha"] = head
+    # The lowering this pass merged on top of `head` needs no run of its own, dry run or not.
+    if result == "green" and lowering and lowering.covered:
+        update["head"] = update["last_sha"] = lowering.covered
     write_json(status_path, update)
     print(summary(result, head, record, revert, chronic))
     if lowering:
@@ -338,6 +363,8 @@ def main(argv: list[str] | None = None) -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--apply", action="store_true", help="push and merge the revert of a confirmed culprit")
     mode.add_argument("--dry-run", action="store_true", help="the default: change nothing outside .cache")
+    parser.add_argument("--lower-baseline", action="store_true",
+                        help="open and merge the lowering of the quality baseline, also in a dry run")
     parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--health-dir", type=Path)
     parser.add_argument("--since", help="last known green commit when none is recorded")

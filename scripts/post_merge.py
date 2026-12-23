@@ -175,7 +175,7 @@ def run(root: Path, sha: str, health: Path, command: list[str], since: str | Non
             except RuntimeError as error:  # the record of the red run is still written
                 record["note"] = f"the culprit search failed: {error}"
         measured = read_measured(worktree, sha) if record["result"] in GREEN_RESULTS else None
-        if measured:  # what `main_watch.py --apply` lowers the baseline to (ADR 0221)
+        if measured:  # what the watch lowers the baseline to (ADR 0221)
             record["quality_baseline"] = measured
         write_json(health / f"{sha}.json", record)
         write_json(health / "latest.json", record)

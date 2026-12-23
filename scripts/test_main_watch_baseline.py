@@ -2,7 +2,6 @@
 measured, and the watch sets the file to it through a pull request of its own. The gate and `gh`
 are the stand-ins of `test_main_watch.py`; no scanner runs here."""
 
-import copy
 import json
 import os
 import unittest
@@ -27,7 +26,8 @@ MEASURING_GATE = FAKE_GATE.replace(
 )
 LISTING_GH = FAKE_GH.replace(
     'case "$1 $2" in\n',
-    'case "$1 $2" in\n    "pr list") cat "$FAKE_GH_DIR/open.json" 2>/dev/null || echo "[]" ;;\n',
+    'case "$1 $2" in\n    "pr list") cat "$FAKE_GH_DIR/open.json" 2>/dev/null || echo "[]" ;;\n'
+    '    "pr close") ;;\n',
 )
 
 
@@ -62,9 +62,14 @@ class LoweringCase(WatchCase):
     def origin_file(self):
         return git(self.origin, "show", f"refs/heads/main:{FILE}") + "\n"
 
-    def open_pull_requests(self, *branches):
-        listed = [{"headRefName": branch, "url": "https://example.test/pull/5"} for branch in branches]
+    def open_pull_requests(self, *branches, fork=False):
+        listed = [{"headRefName": branch, "url": "https://example.test/pull/5",
+                   "isCrossRepository": fork} for branch in branches]
         (self.gh_dir / "open.json").write_text(json.dumps(listed))
+
+    def lower(self, **record):
+        record = {"sha": self.origin_head(), "result": "pass", **record}
+        return main_watch_baseline.lower(self.root, record, True, [str(self.gh)], self.scratch)
 
 
 class LoweringTests(LoweringCase):
@@ -105,15 +110,57 @@ class LoweringTests(LoweringCase):
         self.assertEqual(self.watch("--apply"), 0)  # the later --apply reads the record and acts
         self.assertEqual(self.status()["baseline"]["state"], "merged")
 
+    def test_a_dry_run_that_is_told_to_lower_lowers_and_reverts_nothing(self):
+        self.assertEqual(self.watch("--lower-baseline"), 0)
+        status = self.status()
+        self.assertEqual(status["baseline"]["state"], "merged")
+        self.assertEqual((status["last_sha"], status["head"]), (self.origin_head(), self.origin_head()))
+        git(self.root, "pull", "-q", "origin", "main")
+        head = self.land("breaks the unit step", {"broken": "x"})
+        self.assertEqual(self.watch("--dry-run", "--lower-baseline"), main_watch.RED_EXIT)
+        self.assertEqual(self.status()["revert"]["state"], "planned")
+        self.assertEqual(self.origin_head(), head)
+
     def test_a_second_pull_request_is_not_opened_while_one_is_open(self):
         head = self.origin_head()
-        self.open_pull_requests("someone/else", main_watch_baseline.BRANCH_PREFIX + "0123456789ab")
+        self.open_pull_requests("someone/else", main_watch_baseline.BRANCH_PREFIX + head[:12])
         self.assertEqual(self.watch("--apply"), 0)
         lowering = self.status()["baseline"]
         self.assertEqual(lowering["state"], "skipped")
         self.assertIn("https://example.test/pull/5", lowering["reason"])
         self.assertEqual((self.commands(), self.origin_head()), (["pr list"], head))
         self.assertEqual(self.status()["last_sha"], head)
+
+    def test_a_lowering_made_for_another_main_is_closed_and_a_new_one_made(self):
+        stale = main_watch_baseline.BRANCH_PREFIX + "0123456789ab"
+        git(self.root, "push", "-q", "origin", f"HEAD:refs/heads/{stale}")
+        self.open_pull_requests(stale)
+        self.assertEqual(self.watch("--apply"), 0)
+        self.assertEqual(self.commands(), ["pr list", "pr close", "pr create", "pr merge"])
+        self.assertEqual(self.status()["baseline"]["state"], "merged")
+        self.assertEqual(self.origin_branches(), ["main"])
+
+    def test_a_branch_of_a_fork_is_not_ours_to_close_or_to_wait_for(self):
+        self.open_pull_requests(main_watch_baseline.BRANCH_PREFIX + "0123456789ab", fork=True)
+        self.assertEqual(self.watch("--apply"), 0)
+        self.assertEqual(self.commands(), ["pr list", "pr create", "pr merge"])
+
+    def test_the_branch_of_a_pull_request_closed_by_hand_is_replaced(self):
+        branch = main_watch_baseline.BRANCH_PREFIX + self.origin_head()[:12]
+        git(self.root, "push", "-q", "origin", f"HEAD~1:refs/heads/{branch}")
+        self.assertEqual(self.watch("--apply"), 0)
+        self.assertEqual(self.status()["baseline"]["state"], "merged")
+        self.assertEqual(self.origin_branches(), ["main"])
+
+    def test_a_record_of_another_form_fails_the_lowering_and_not_the_pass(self):
+        words = baseline(3, 40)
+        words["duplication"]["engine"]["clones"] = "3"
+        short = baseline(3, 40)
+        del short["central_objects"]["core_open_fields"]
+        for measured in (words, short, "a string", [1], {"version": 3}):
+            lowering = self.lower(quality_baseline=measured)
+            self.assertEqual((lowering.state, lowering.entries), ("failed", 0), measured)
+        self.assertEqual(self.gh_calls(), [])
 
     def test_two_landings_in_a_row_are_lowered_by_the_run_on_the_second(self):
         gate = post_merge.main
@@ -180,17 +227,51 @@ class LoweringTests(LoweringCase):
         self.assertNotIn("quality_baseline", json.loads((self.health / f"{head}.json").read_text()))
 
     def test_a_number_is_never_raised_and_equal_numbers_open_nothing(self):
-        record = {"sha": self.origin_head(), "result": "pass"}
-        lower = lambda measured: main_watch_baseline.lower(
-            self.root, {**record, "quality_baseline": measured}, True, [str(self.gh)], self.scratch)
-        above = lower(baseline(6, 40))
+        above = self.lower(quality_baseline=baseline(6, 40))
         self.assertEqual((above.state, above.entries), ("skipped", 1))
         self.assertIn("raises nothing", above.reason)
-        self.assertIsNone(lower(baseline(5, 50)))
-        other = copy.deepcopy(baseline(3, 40))
+        self.assertIsNone(self.lower(quality_baseline=baseline(5, 50)))
+        other = baseline(3, 40)
         other["version"] += 1
-        self.assertIsNone(lower(other))
+        self.assertIsNone(self.lower(quality_baseline=other))
         self.assertEqual(self.gh_calls(), [])
+
+
+class RevertOfAnImprovementTests(LoweringCase):
+    """The culprit removed clones and was lowered before the run that found it (ADR 0221)."""
+
+    def setUp(self):
+        super().setUp()
+        self.culprit = self.land("breaks the unit step", {"broken": "x"})
+        self.lowering = self.land("lower", {FILE: text(baseline(3, 40))})
+
+    def revert(self):
+        with self.scripted("fail", self.culprit):
+            self.assertEqual(self.watch("--apply"), main_watch.RED_EXIT)
+        return self.status()
+
+    def test_the_revert_takes_the_lowerings_merged_after_the_culprit_with_it(self):
+        self.land("lower again", {FILE: text(baseline(2, 30))})
+        self.land("another change", {"c": "3"})
+        status = self.revert()
+        self.assertEqual(status["result"], "red-reverted")
+        self.assertEqual((self.gh_dir / "changes.txt").read_text().split(), ["D", "broken", "M", FILE])
+        self.assertEqual(self.origin_file(), text(baseline(5, 50)))
+        self.assertIn(f"baseline lowering {self.lowering[:12]}", (self.gh_dir / "commit.txt").read_text())
+
+    def test_a_lowering_that_does_not_revert_leaves_the_culprit_and_says_why(self):
+        head = self.land("raises the same numbers", {FILE: text(baseline(9, 90))})
+        status = self.revert()
+        self.assertEqual(status["result"], "red-not-reverted")
+        self.assertIn(self.lowering[:12], status["revert"]["reason"])
+        self.assertEqual((self.gh_calls(), self.origin_head()), ([], head))
+
+    def test_a_change_of_the_file_that_is_not_downward_is_not_a_lowering(self):
+        raised = self.land("raises", {FILE: text(baseline(9, 90))})
+        mixed = self.land("lowers with code", {FILE: text(baseline(1, 10)), "c": "3"})
+        self.assertEqual(main_watch_baseline.lowerings_after(self.root, self.culprit), [self.lowering])
+        self.assertNotIn(raised, [self.lowering, mixed])
+        self.assertFalse(main_watch_baseline.is_lowering(self.root, mixed))
 
 
 class MeasurementRecordTests(LoweringCase):
@@ -200,6 +281,14 @@ class MeasurementRecordTests(LoweringCase):
         self.assertEqual(quality_core.read_measured(self.root, head), baseline(1, 10))
         self.assertIsNone(quality_core.read_measured(self.root, self.start))
         self.assertIsNone(quality_core.read_measured(Path(self.base), head))
+
+    def test_the_record_keeps_what_was_measured_in_a_worktree_that_is_gone(self):
+        head = self.origin_head()
+        self.assertEqual(post_merge.main(["--repo", str(self.root), "--sha", head,
+                                          "--health-dir", str(self.health)]), 0)
+        self.assertEqual(list(self.scratch.iterdir()), [], "the worktree of the run is removed")
+        record = json.loads((self.health / f"{head}.json").read_text())
+        self.assertEqual(record["quality_baseline"], baseline(3, 40))
 
 
 if __name__ == "__main__":
