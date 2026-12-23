@@ -18,6 +18,10 @@ use std::{
 };
 
 mod prompt;
+// What the engine types: on Windows it types nothing (`say_system`).
+#[cfg(not(windows))]
+mod say;
+mod say_system;
 #[cfg(unix)]
 mod served;
 

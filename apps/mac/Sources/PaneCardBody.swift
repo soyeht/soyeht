@@ -35,11 +35,18 @@ struct PaneCardBody: View {
           - 2 * PaneLayoutContentMetrics.paneCardInset),
       task: { taskRow },
       banner: {
-        // A dead agent says why, in the engine's words, as the phone does.
-        if let notice = AgentPaneStatusPresentation.endedNotice(
+        // A moved session says where it went or came from; the agent that stopped is not news.
+        if let card = MoveSheetEntry.record(for: pane.paneId, in: client) {
+          MoveRecordCardView(card: card) {
+            NotificationCenter.default.post(name: .bringSoyehtPaneBack, object: pane.paneId)
+          }
+        } else if let notice = AgentPaneStatusPresentation.endedNotice(
           state: pane.state, phrase: pane.phrase)
         {
+          // The reason an agent ended comes before the arrival, which only says how it began.
           stateBanner(notice, identifier: "agent-ended-\(pane.paneId)")
+        } else if let arrival = MoveSheetEntry.arrival(for: pane.paneId, in: client) {
+          MoveArrivalCardView(arrival: arrival)
         }
       },
       stage: { session in MacAvatarStage(session: session, isVisible: isVisible) },

@@ -52,6 +52,12 @@ pub trait Hooks: Send + Sync {
         None
     }
 
+    /// Whether the engine answers a harness that asks whether its reports are read (ADR 0211): what
+    /// the platform says. A test sets it to see both on every system.
+    fn answers_status_questions(&self) -> bool {
+        soyeht_platform::terminal::ANSWERS_STATUS_QUESTIONS
+    }
+
     /// Whether closing the process a harness switch retired fails.
     fn fail_old_close(&self) -> bool {
         false
@@ -228,6 +234,18 @@ pub trait Hooks: Send + Sync {
     /// A recognizer that replaces the system's for `ink.recognize`.
     fn ink_recognizer(&self) -> Option<Box<dyn Recognizer>> {
         None
+    }
+
+    /// Run off the Core lock just before `pane.view.say` writes its paste: a test has the harness
+    /// say something between the engine's check and the write.
+    fn view_say_before_paste(&self) -> Box<dyn FnOnce() + Send> {
+        Box::new(|| {})
+    }
+
+    /// Run off the Core lock once the paste of `pane.view.say` is written, before the engine
+    /// checks again for its Enter.
+    fn view_say_after_paste(&self) -> Box<dyn FnOnce() + Send> {
+        Box::new(|| {})
     }
 
     /// Whether [`Hooks::lock_held`] wants to hear of every hold of the Core lock. Asked as the lock
