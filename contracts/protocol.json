@@ -5002,6 +5002,35 @@
       ],
       "additionalProperties": true
     },
+    "PaneSessionResetParams": {
+      "type": "object",
+      "description": "A person starts the conversation of a workspace's avatar pane over (contract 19, section 6.1): a turn that is running is cancelled, the queued messages and the transcript are dropped, and a new process of the same harness opens a new session. The pane, its name, role, avatar, model, effort and mode stay.",
+      "properties": {
+        "paneId": {
+          "$ref": "#/$defs/Id"
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "paneId",
+        "idempotencyKey"
+      ],
+      "additionalProperties": true
+    },
+    "PaneSessionResetResult": {
+      "type": "object",
+      "properties": {
+        "paneId": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "paneId"
+      ],
+      "additionalProperties": true
+    },
     "PaneHarnessSwitchParams": {
       "type": "object",
       "properties": {
@@ -5518,6 +5547,36 @@
         "items",
         "options",
         "source"
+      ],
+      "additionalProperties": true
+    },
+    "PaneSessionResetEvent": {
+      "type": "object",
+      "description": "A pane's conversation was started over (`pane.session.reset`): its transcript is empty from here, whether or not the new session ever opens.",
+      "properties": {
+        "eventId": {
+          "$ref": "#/$defs/Decimal"
+        },
+        "at": {
+          "type": "string"
+        },
+        "actor": {
+          "$ref": "#/$defs/Actor"
+        },
+        "paneId": {
+          "$ref": "#/$defs/Id"
+        },
+        "generation": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        }
+      },
+      "required": [
+        "eventId",
+        "at",
+        "paneId",
+        "generation"
       ],
       "additionalProperties": true
     },
@@ -16549,6 +16608,15 @@
       },
       "mutation": true
     },
+    "pane.session.reset": {
+      "params": {
+        "$ref": "#/$defs/PaneSessionResetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/PaneSessionResetResult"
+      },
+      "mutation": true
+    },
     "pane.auth.start": {
       "params": {
         "$ref": "#/$defs/PaneAuthStartParams"
@@ -17908,6 +17976,12 @@
       },
       "durable": true
     },
+    "pane.session_reset": {
+      "params": {
+        "$ref": "#/$defs/PaneSessionResetEvent"
+      },
+      "durable": true
+    },
     "pane.turn_ended": {
       "params": {
         "$ref": "#/$defs/PaneTurnEndedEvent"
@@ -18703,6 +18777,7 @@
       "bridgeStartMs": 20000,
       "bridgeGreetingMs": 45000,
       "machineProbeMs": 3000,
+      "wakeDialFloorMs": 5000,
       "renderedViewKeepAliveMs": 10000
     },
     "webRead": {
@@ -19092,6 +19167,7 @@
       "machineLocalAddress": "This address is on that machine, not on this computer.",
       "machineLinkNotOpened": "This link was not opened. From another machine, only a web or mail address that can be checked opens here.",
       "machineRemoveStillListed": "This computer stays in that machine's list of devices until it is revoked there.",
+      "machineListUnreadable": "The list of saved machines could not be read, so none is shown. The file was not changed.",
       "machineNotSaved": "This computer could not save the machine, so it was not added.",
       "machineRemoveWaitsADay": "After you remove it, this computer cannot pair with that machine again for 24 hours.",
       "deviceKindPhone": "phone",
@@ -19364,7 +19440,7 @@
           "macos": "curl -fsSL https://opencode.ai/install | bash",
           "debian": "curl -fsSL https://opencode.ai/install | bash",
           "fedora": "curl -fsSL https://opencode.ai/install | bash",
-          "windows": "npm install -g opencode-ai"
+          "windows": "npm install -g @opencode/cli"
         }
       },
       {

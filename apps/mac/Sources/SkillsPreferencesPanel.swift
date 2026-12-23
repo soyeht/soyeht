@@ -29,8 +29,10 @@ struct SkillsPreferencesPanel: View {
           .font(MacTheme.ui(MacTheme.TypeScale.small)).foregroundStyle(MacTheme.muted)
           .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
         Spacer()
-        Button("Open Folder") { open(listing?.userDirectory) }
-          .buttonStyle(.floatingSecondary).disabled(listing == nil)
+        if client.sharesHostFiles {
+          Button("Open Folder") { open(listing?.userDirectory) }
+            .buttonStyle(.floatingSecondary).disabled(listing == nil)
+        }
         Button("New Skill") { drafting = true }
           .buttonStyle(.floatingSecondary).disabled(drafting)
       }
@@ -71,8 +73,10 @@ struct SkillsPreferencesPanel: View {
       }
       .font(MacTheme.ui(MacTheme.TypeScale.control))
       Spacer()
-      Button("Open") { open((skill.path as NSString).appendingPathComponent("SKILL.md")) }
-        .buttonStyle(.floatingGhost)
+      if client.sharesHostFiles {
+        Button("Open") { open((skill.path as NSString).appendingPathComponent("SKILL.md")) }
+          .buttonStyle(.floatingGhost)
+      }
       Button("Delete") { pendingDelete = skill }.buttonStyle(.floatingDanger)
     }
     .padding(.vertical, MacTheme.Space.x8)
@@ -83,12 +87,14 @@ struct SkillsPreferencesPanel: View {
   private var draft: some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x8) {
       TextField("name (lowercase-with-hyphens)", text: $name).floatingField()
+        .keepsHostPathsOut(of: $name, for: client)
       TextField("When to use it: what it does and when an agent should load it", text: $summary)
-        .floatingField()
+        .floatingField().keepsHostPathsOut(of: $summary, for: client)
       TextEditor(text: $instructions)
         .scrollContentBackground(.hidden)
         .floatingField(textArea: true)
         .frame(minHeight: PreferenceMetrics.rowHeight)
+        .keepsHostPathsOut(of: $instructions, for: client)
       HStack {
         Spacer()
         Button("Cancel") { reset() }.buttonStyle(.floatingSecondary)
@@ -126,7 +132,7 @@ struct SkillsPreferencesPanel: View {
   }
 
   private func open(_ path: String?) {
-    guard let path else { return }
-    NSWorkspace.shared.open(URL(fileURLWithPath: path))
+    guard let path, let file = client.hostFile(path) else { return }
+    NSWorkspace.shared.open(file)
   }
 }

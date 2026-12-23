@@ -22,19 +22,28 @@ struct WebPaneSurface: View {
     // The host makes the session when the panes change; until then there is nothing to show.
     // A pane that is on screen without one asks for it here, outside the body.
     Group {
-      if let session = host.session(for: pane) {
+      if !client.drawsWebPanes {
+        Text(ClientPolicy.machineNoWebPane)
+          .font(MacTheme.ui(MacTheme.TypeScale.caption))
+          .foregroundStyle(MacTheme.secondary)
+          .multilineTextAlignment(.center)
+          .padding(MacTheme.Space.x16)
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+      } else if let session = host.session(for: pane) {
         content(session)
       } else {
         Color.clear
       }
     }
-    .task(id: WebPaneKey(pane, needsSession: true)) { host.ensureSession(for: pane) }
+    .task(id: WebPaneKey(pane, needsSession: true)) {
+      host.ensureSession(for: pane, of: client)
+    }
   }
 
   private func content(_ session: MacWebSession) -> some View {
     VStack(spacing: MacTheme.Space.x8) {
       WebNavigationBar(
-        address: $address, pane: pane, session: session,
+        client: client, address: $address, pane: pane, session: session,
         navigate: navigate, resize: resize, togglePicker: session.elementPicker.toggle,
         reportProblem: { client.problem = $0 })
       ZStack(alignment: .bottom) {
@@ -139,6 +148,7 @@ private struct WebControlBadge: View {
 }
 
 private struct WebNavigationBar: View {
+  let client: EngineClient
   @Binding var address: String
   let pane: Pane
   let session: MacWebSession
@@ -200,6 +210,7 @@ private struct WebNavigationBar: View {
             .textFieldStyle(.plain).padding(.horizontal, MacTheme.Space.x8)
             .frame(width: 220, height: 26).paneWell(radius: MacTheme.Radius.compact)
             .onSubmit { find(backwards: false) }
+            .keepsHostPathsOut(of: $findText, for: client)
           HStack {
             Button("Previous") { find(backwards: true) }
             Button("Next") { find(backwards: false) }
@@ -344,6 +355,7 @@ private struct WebNavigationBar: View {
         .font(MacTheme.mono(MacTheme.TypeScale.small))
         .simultaneousGesture(TapGesture().onEnded { session.noteHumanInput() })
         .onSubmit { navigate(address, nil) }
+        .keepsHostPathsOut(of: $address, for: client)
       if let label = serverLabel {
         Text(label)
           .font(MacTheme.ui(MacTheme.TypeScale.micro))

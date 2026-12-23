@@ -2,8 +2,8 @@
   "program": "Claude Code",
   "system": "Linux x86_64",
   "captures": [
-    {"release": "2.1.353", "size": "120x40", "screens": ["blank-lines", "command", "fetch", "file-edit", "file-write", "first-of-two", "from-agent", "from-agent-queued", "long", "mimic", "no-break-space", "question", "tab", "taller-than-the-screen", "two-lines", "wide-characters", "with-a-warning"]},
-    {"release": "2.1.353", "size": "60x40", "screens": ["command-60-columns", "wrapped-60-columns"]},
-    {"release": "2.1.353", "size": "36x30", "screens": ["command-36-columns"]}
+    {"release": "2.1.354", "size": "120x40", "screens": ["blank-lines", "command", "fetch", "file-edit", "file-write", "first-of-two", "from-agent", "from-agent-queued", "long", "mimic", "no-break-space", "question", "tab", "taller-than-the-screen", "two-lines", "wide-characters", "with-a-warning"]},
+    {"release": "2.1.354", "size": "60x40", "screens": ["command-60-columns", "wrapped-60-columns"]},
+    {"release": "2.1.354", "size": "36x30", "screens": ["command-36-columns"]}
   ]
 }
