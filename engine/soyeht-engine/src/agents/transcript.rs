@@ -380,8 +380,8 @@ pub fn append_text_role(
     }
 }
 
-/// Closes every open item. A tool call closed while a cancel is pending was cancelled with its
-/// turn.
+/// Closes every open item of a replay or of a process that ended. A tool call closed while a
+/// cancel is pending was cancelled with its turn.
 pub fn complete(
     store: &impl StorePort,
     pane: &str,
@@ -401,6 +401,20 @@ pub fn complete_turn(
     cancelled: bool,
 ) -> Result<()> {
     complete_where(store, pane, state, changes, cancelled, |_| true)
+}
+
+/// Closes what an output gap cut off. The turn goes on, so while a cancel is pending its tool
+/// calls stay open for the turn's end to say how they ended.
+pub fn complete_at_gap(
+    store: &impl StorePort,
+    pane: &str,
+    state: &mut State,
+    changes: &mut Changes,
+) -> Result<()> {
+    let cancelling = state.cancel_at_ms.is_some();
+    complete_where(store, pane, state, changes, false, |key| {
+        !cancelling || open_key_kind(key) != "tool"
+    })
 }
 
 /// Ends the streamed text of one speaker, the parent or a subagent, so text it

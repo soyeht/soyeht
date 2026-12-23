@@ -140,8 +140,9 @@ public enum NeedsYouPolicy {
     return nil
   }
 
-  static func clipped(_ text: String) -> String {
-    let limit = ClientPolicy.capsInboxSummaryChars
+  static func clipped(_ text: String, to limit: Int = ClientPolicy.capsInboxSummaryChars)
+    -> String
+  {
     guard text.count > limit else { return text }
     return String(text.prefix(limit - 1)) + "\u{2026}"
   }

@@ -4,8 +4,10 @@
 //! an agent happened to pass, and the words follow the call's kind
 //! (`contracts/vectors/agent-transcript.json`: `ticker` and `toolLines`).
 
+use crate::needs_you::clipped;
 use crate::permission_preview::{self, Kind};
 use crate::tool_row::row_text;
+use soyeht_protocol::client_policy::CAPS_TICKER_SUBJECT_CHARS;
 use soyeht_protocol::{PermissionFileChange, ToolCall, ToolStatus};
 use std::path::Path;
 
@@ -62,30 +64,60 @@ pub fn subject(tool: &ToolCall, root: Option<&Path>) -> String {
     }
 }
 
+/// The subject as the header says it: its first line, runs of whitespace as one space, cut at
+/// `tickerSubjectChars` of `x-clientPolicy`. A row of the transcript tells it whole.
+fn headline(subject: &str) -> String {
+    let line = subject
+        .trim()
+        .split(['\n', '\r'])
+        .next()
+        .unwrap_or_default();
+    let words: Vec<&str> = line.split_whitespace().collect();
+    clipped(&words.join(" "), CAPS_TICKER_SUBJECT_CHARS)
+}
+
+/// The parts that say something, with one space between them.
+fn said(parts: &[&str]) -> String {
+    let parts: Vec<&str> = parts
+        .iter()
+        .copied()
+        .filter(|part| !part.is_empty())
+        .collect();
+    parts.join(" ")
+}
+
 /// The ticker's entry for a call. A call of a kind with words is told with them: a check mark and
 /// "Edited calc.py" when it is done, "Editing calc.py" while it runs, a cross and "Editing
-/// calc.py failed", "Waiting: Editing calc.py", "Cancelled: Editing calc.py"; any other is told with its status and the subject
-/// ("Done: cargo test").
+/// calc.py failed", "Waiting: Editing calc.py", "Cancelled: Editing calc.py"; any other is told
+/// with its status and the subject ("Done: cargo test"), or its kind when nothing names it.
 pub fn describe(tool: &ToolCall, root: Option<&Path>) -> String {
-    let subject = subject(tool, root);
-    match tool.kind.as_deref().and_then(words) {
+    let subject = headline(&subject(tool, root));
+    let kind = tool.kind.as_deref();
+    match kind.and_then(words) {
         Some((now, done)) => match tool.status {
-            ToolStatus::Completed => format!("\u{2713} {done} {subject}"),
-            ToolStatus::Failed => format!("\u{2715} {now} {subject} failed"),
-            ToolStatus::Pending => format!("Waiting: {now} {subject}"),
-            ToolStatus::InProgress => format!("{now} {subject}"),
-            ToolStatus::Cancelled => format!("Cancelled: {now} {subject}"),
+            ToolStatus::Completed => said(&["\u{2713}", done, &subject]),
+            ToolStatus::Failed => said(&["\u{2715}", now, &subject, "failed"]),
+            ToolStatus::Pending => said(&["Waiting:", now, &subject]),
+            ToolStatus::InProgress => said(&[now, &subject]),
+            ToolStatus::Cancelled => said(&["Cancelled:", now, &subject]),
             // A status a later engine adds: nothing is claimed about the call.
             ToolStatus::Unknown => subject,
         },
-        None => match tool.status {
-            ToolStatus::Pending => format!("Waiting: {subject}"),
-            ToolStatus::InProgress => format!("Running {subject}"),
-            ToolStatus::Completed => format!("Done: {subject}"),
-            ToolStatus::Failed => format!("Failed: {subject}"),
-            ToolStatus::Cancelled => format!("Cancelled: {subject}"),
-            ToolStatus::Unknown => subject,
-        },
+        None => {
+            let named = if subject.is_empty() {
+                kind.unwrap_or("tool").to_owned()
+            } else {
+                subject
+            };
+            match tool.status {
+                ToolStatus::Pending => format!("Waiting: {named}"),
+                ToolStatus::InProgress => format!("Running {named}"),
+                ToolStatus::Completed => format!("Done: {named}"),
+                ToolStatus::Failed => format!("Failed: {named}"),
+                ToolStatus::Cancelled => format!("Cancelled: {named}"),
+                ToolStatus::Unknown => named,
+            }
+        }
     }
 }
 

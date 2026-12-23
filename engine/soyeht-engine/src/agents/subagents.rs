@@ -8,7 +8,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use soyeht_acp::subagents::{Outcome, Report, Spawned};
-use soyeht_protocol::{SubagentRun, SubagentStatus, TranscriptKind, TranscriptRole};
+use soyeht_protocol::{SubagentRun, SubagentStatus, ToolStatus, TranscriptKind, TranscriptRole};
 use std::collections::BTreeSet;
 
 /// Finished runs are forgotten oldest first beyond this many tracked runs.
@@ -73,7 +73,7 @@ pub(crate) fn folds_wait(
     if known.is_none() && !awaits_subagents(state, tool) {
         return false;
     }
-    let ended = matches!(tool["status"].as_str(), Some("completed" | "failed"));
+    let ended = ToolStatus::deserialize(&tool["status"]).is_ok_and(|status| status.is_finished());
     match known {
         Some(position) if ended => {
             state.folded_waits.remove(position);
