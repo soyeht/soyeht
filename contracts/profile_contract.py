@@ -253,6 +253,37 @@ def _swift_profile(profile):
 '''
 
 
+def _python_profiles(header, value, profiles):
+    python_profiles = {
+        profile["name"]: {
+            "dataDirectory": profile["data"],
+            "tcpPort": profile["port"],
+            "displayNames": {
+                "macApp": profile["mac_app_name"],
+                "window": profile["window_title"],
+                "windowsFolder": profile["windows_folder"],
+            },
+            "appIds": profile["app_ids"],
+            "launchdLabels": {"engine": profile["engine_label"], "ptyd": profile["ptyd_label"]},
+            "launchdPrefix": profile["label_prefix"],
+            "systemdUnits": {"engine": profile["engine_unit"], "ptyd": profile["ptyd_unit"]},
+            "windowsTasks": {"engine": profile["engine_task"], "ptyd": profile["ptyd_task"]},
+        }
+        for profile in profiles
+    }
+    python = f'''# {header}
+PROFILES = {json.dumps(python_profiles, indent=4)}
+SELECTION_ENVIRONMENT = {value["environment"]!r}
+BUILD_ENVIRONMENT = {value["build_environment"]!r}
+ENGINE_SOCKET = {value["engine_socket"]!r}
+PTYD_SOCKET = {value["ptyd_socket"]!r}
+ENGINE_LOG = {value["engine_log"]!r}
+PTYD_LOG = {value["ptyd_log"]!r}
+DESKTOP_LOG = {value["desktop_log"]!r}
+'''
+    return python
+
+
 def render_profiles(document):
     value = profile_values(document)
     header = header_text(PROFILES_SOURCE)
@@ -348,35 +379,8 @@ public struct ProfileValues: Sendable {{
     public static let pairedMachineAccountPrefix = {json.dumps(value["paired_machine_account_prefix"])}
 }}
 '''
-    python_profiles = {
-        profile["name"]: {
-            "dataDirectory": profile["data"],
-            "tcpPort": profile["port"],
-            "displayNames": {
-                "macApp": profile["mac_app_name"],
-                "window": profile["window_title"],
-                "windowsFolder": profile["windows_folder"],
-            },
-            "appIds": profile["app_ids"],
-            "launchdLabels": {"engine": profile["engine_label"], "ptyd": profile["ptyd_label"]},
-            "launchdPrefix": profile["label_prefix"],
-            "systemdUnits": {"engine": profile["engine_unit"], "ptyd": profile["ptyd_unit"]},
-            "windowsTasks": {"engine": profile["engine_task"], "ptyd": profile["ptyd_task"]},
-        }
-        for profile in profiles
-    }
-    python = f'''# {header}
-PROFILES = {json.dumps(python_profiles, indent=4)}
-SELECTION_ENVIRONMENT = {value["environment"]!r}
-BUILD_ENVIRONMENT = {value["build_environment"]!r}
-ENGINE_SOCKET = {value["engine_socket"]!r}
-PTYD_SOCKET = {value["ptyd_socket"]!r}
-ENGINE_LOG = {value["engine_log"]!r}
-PTYD_LOG = {value["ptyd_log"]!r}
-DESKTOP_LOG = {value["desktop_log"]!r}
-'''
     return {
         "engine/soyeht-protocol/src/profile.rs": rustfmt(rust),
         "contracts/swift/Sources/SoyehtProtocol/Profile.swift": swift,
-        "scripts/generated_profile.py": python,
+        "scripts/generated_profile.py": _python_profiles(header, value, profiles),
     }
