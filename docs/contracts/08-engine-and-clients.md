@@ -264,9 +264,9 @@ and `openPanes`, which keep running; with `--close-panes` it closes them with `p
 `closedPanes` too. An unknown id is an error that changes nothing. A pane that could not be closed, or
 a list that could not be read, is said in `incomplete` with a failing exit status: the device is revoked
 by then, and running the command again finishes the rest. A second run revokes nothing again: it lists
-the panes still open and, with `--close-panes`, closes them. Two edges. A request the device sent just
-before its connection ended may still be carried out, so a pane can open after the list was read; a
-second run has it. A command run inside one of the panes it closes ends with that pane. It has no power of its own: who may revoke is the engine's rule (§2.2),
+the panes still open and, with `--close-panes`, closes them. Two edges. A request the engine had
+already begun and finishes later (a task review that was reading the repository) may open its pane
+after the list was read, and a second run has it; one it had not begun is refused. A command run inside one of the panes it closes ends with that pane. It has no power of its own: who may revoke is the engine's rule (§2.2),
 and where only the signed app may (a Mac) it prints the engine's refusal and changes nothing.
 
 **The desktop client's pairing view (ADR 0164, slice 5).** The Windows and Linux app draws the place
