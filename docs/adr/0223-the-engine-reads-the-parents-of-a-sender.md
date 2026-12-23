@@ -45,10 +45,11 @@ follows from the binding; no message was sent that way in the measurement.
 5. **The process is the kernel's word.** The local socket names the process that connected (`SO_PEERCRED`,
    `LOCAL_PEERPID`), and the engine notes it with its start time when it accepts the connection. The line is read when
    the message is sent, off the Core lock, by system calls and `/proc` alone: no command is run.
-6. **When the line cannot be read, the message is refused** with the same kind and a text that says to try again: the
-   sender is gone, its number now names a process that started at another time, or a parent cannot be read. A line that
-   changes while it is read (a parent ends) is read again, three times at most. After each parent the engine checks
-   that it is still the parent, so a number that went to another process is never taken for it.
+6. **When the line cannot be read, the message is refused** with the same kind. The text says to try again when that can
+   help: the sender is gone, its number now names a process that started at another time, or the line kept changing. When
+   the system does not show a parent, or did not name the sender, it says that instead. A line that changes while it
+   is read (a parent ends) is read again, three times at most. After each parent the engine checks that it is still
+   the parent, so a number that went to another process is never taken for it.
 7. **A sender whose parent ended before the check is accepted.** The system gives such a process a new parent and
    keeps no trace of the old one. It looks the same as a program that detached on purpose (`nohup`, `setsid`, `tmux`),
    and those may send. A command that the shared server runs in the background, whose shell ends at once, can pass this

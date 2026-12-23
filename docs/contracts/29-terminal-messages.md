@@ -334,10 +334,11 @@ prompt. **No hand-started harness has been seen to do it.** It needs all of thes
   carried the first pane's binding, 23 of 23 runs, and after the first pane was closed the commands of the second and
   of a new third pane still carried the **closed** pane's, 23 of 23 each (Codex 0.179.0, Linux only). The server
   outlived every `codex`. With `codex --no-daemon` each command had its own pane's, 6 of 6. So Codex is not told to
-  reply this way, and **a binding found in the environment of a command that plain `codex` runs is never used to
-  say who is speaking**: the engine refuses it (below). What does tell the pane of such a Codex is its own report,
-  written into that pane's terminal by the `codex` that runs there: 368 of 368 came in the right pane. By contract 08 the engine answers the
-  binding of a closed pane with `unauthorized`; that was not tried, and no message was sent from such a command;
+  reply this way, and **a binding found in the environment of a command that plain `codex` runs does not say who is
+  speaking**: it is refused where the engine can read the sender's parents (below). What does tell the pane of such a
+  Codex is its own report, written into that pane's terminal by the `codex` that runs there: 368 of 368 came in the
+  right pane. By contract 08 the engine answers the binding of a closed pane with `unauthorized`; that was not tried,
+  and no message was sent from such a command;
 - **the engine's socket.** Codex's default sandbox refuses it to a command, and so does Claude Code's when the
   person turns that on (contract 28, section 7). So a Codex with its default sandbox cannot send, and nothing
   in this contract changes that;
@@ -353,11 +354,12 @@ prompt. **No hand-started harness has been seen to do it.** It needs all of thes
 a terminal pane's binding, the engine reads the parents of the process that connected, all of them up to the pane's own
 process. When one is the server that a harness shares between panes, the answer is `sender_unidentified`: nothing is
 stored, and the message says to start the harness with its option for that (`codex --no-daemon`). The message tools of
-such a harness are refused as well, since the server starts them too. The same kind, with a text that says to try
-again, answers a sender whose parents cannot be read, or that is no longer the process that connected. A sender whose
-parent has already ended is accepted, as every program that detached from its pane is: the system does not say who
-started it (section 14). On Windows the engine's endpoint names no process, so nothing is checked there and such a
-message is accepted under the name its binding gives.
+such a harness are refused as well, since the server starts them too. The same kind answers a sender that is no longer
+the process that connected or whose parents changed while they were read, with a text that says to try again, and one
+whose parents the system does not show, with a text that says so. A sender whose parent has already ended is accepted,
+as every program that detached from its pane is: the system does not say who started it (section 14). On Windows the
+engine's endpoint names no process, so nothing is checked there and such a message is accepted under the name its
+binding gives.
 
 The reply line is written only for a harness and system where a run has shown it to work. For the others the
 message carries no reply line, and `agent.list` still says that they receive.

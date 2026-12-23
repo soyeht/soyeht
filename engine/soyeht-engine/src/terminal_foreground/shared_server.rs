@@ -109,7 +109,11 @@ fn release_of(known: &'static Known, server: &SharedServer, program: &str) -> Op
         .as_deref()
         .and_then(Version::parse)
         .or_else(of_its_own)
-        .or_else(|| Version::parse(&Packaged::of(known, 0, program, true)?.told()?))
+        .or_else(|| {
+            // No process runs it yet. An npm install starts from the script its command leads to.
+            let (pid, is_script) = (0, true);
+            Version::parse(&Packaged::of(known, pid, program, is_script)?.told()?)
+        })
 }
 
 #[cfg(test)]

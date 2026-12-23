@@ -173,14 +173,28 @@ fn a_line_that_cannot_be_read_to_its_end_is_not_taken_for_a_good_one() {
     let line = [(SENDER, "vim"), (PANE_SHELL, "zsh")];
     let earlier = u64::from(SENDER) - 1;
     let reused = read(&Tree::of(&line), SENDER, earlier, Some(PANE_SHELL));
-    assert_eq!(reused, Line::Unread);
+    assert_eq!(reused, Line::Changed);
     // The sender is gone.
-    assert_eq!(Tree::default().read(), Line::Unread);
+    assert_eq!(Tree::default().read(), Line::Changed);
+    // The system shows no parent of the sender, though it still names one.
+    let tree = Tree::of(&[(SENDER, "soyeht message"), (95, "bash -c x")]);
+    tree.members.lock().unwrap().remove(&95);
+    assert_eq!(tree.read(), Line::Hidden);
     // A line with no end.
     let tree = Tree::of(&[(SENDER, "a"), (95, "b")]);
     let looped = (Some(SENDER), 95, "b");
     tree.members.lock().unwrap().insert(95, looped);
-    assert_eq!(tree.read(), Line::Unread);
+    assert_eq!(tree.read(), Line::Hidden);
+}
+
+/// Only what a retry can cure asks for one.
+#[test]
+fn a_refusal_says_to_try_again_only_when_that_can_help() {
+    let words = |line: &Line| refusal(line).to_string();
+    assert!(words(&Line::Changed).ends_with("Try again"));
+    let hidden = words(&Line::Hidden);
+    assert!(hidden.contains("cannot read the processes above this command"));
+    assert!(!hidden.contains("Try again"), "{hidden}");
 }
 
 const WORKSPACE: &str = "workspace";
