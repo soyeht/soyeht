@@ -20,6 +20,10 @@ export const settings = {
     "type": "boolean",
     "default": false
   },
+  "power.keepAwakeOnlyWhileAgentsWork": {
+    "type": "boolean",
+    "default": false
+  },
   "power.batteryFloorPercent": {
     "type": "integer",
     "minimum": 10,

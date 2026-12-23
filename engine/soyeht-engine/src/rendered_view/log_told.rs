@@ -195,13 +195,15 @@ mod tests {
     /// is any with a decoder: only the log is read before a conversation is known).
     fn step(session: &str, log: &Path) -> super::super::Work {
         super::super::Work {
-            harness: soyeht_transcript::harness("registry.claude-acp").unwrap(),
+            source: super::super::source::Record::File(
+                soyeht_transcript::harness("registry.claude-acp").unwrap(),
+            ),
             session: session.into(),
             epoch: "e".into(),
             reported: None,
             home: None,
             path: None,
-            tail: None,
+            follower: None,
             log: Some(log.to_path_buf()),
         }
     }
