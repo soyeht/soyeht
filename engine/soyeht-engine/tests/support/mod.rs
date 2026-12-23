@@ -85,13 +85,21 @@ impl Rig {
     /// A second engine for a test that already holds a rig (a move has two): it shares the slot
     /// of the first, which a test could not take twice.
     pub fn alongside(&self) -> Self {
-        Self::build(&[], None)
+        self.alongside_with(&[])
+    }
+
+    /// [`alongside`](Self::alongside), with `environment` set for the second engine.
+    pub fn alongside_with(&self, environment: &[(&str, &str)]) -> Self {
+        Self::build(environment, None)
     }
 
     fn build(environment: &[(&str, &str)], runtime_slot: Option<MutexGuard<'static, ()>>) -> Self {
         warm_up_binaries();
         let path = rig_root().join(format!("sn-{}", Uuid::new_v4()));
         fs::create_dir(&path).unwrap();
+        // The rig is `ZDOTDIR` below. With no startup file there, the zsh of Ubuntu and of the
+        // hosted runners opens its first-run wizard, which takes the first key typed into a pane.
+        fs::write(path.join(".zshrc"), "").unwrap();
         install_fake_worktrunk(&path);
         language_servers::install(&path);
         let ptyd = Command::new(sibling_binary("soyeht-ptyd"))

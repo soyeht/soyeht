@@ -568,7 +568,7 @@ struct EditorNativeViewport: NSViewRepresentable {
     }
 
     private func configureTextView() {
-      textView.delegate = self
+      (textView.delegate, textView.documentEngine) = (self, parent.client)
       textView.inputDelegate = self
       textView.isRichText = false
       textView.importsGraphics = false
