@@ -158,7 +158,6 @@ fn assert_told(
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn claude_is_given_the_session_id_and_the_hook_in_its_arguments() {
     let rig = Rig::with_own_search_path();
@@ -252,7 +251,6 @@ fn question_options(client: &mut Client, pane: &str) -> Vec<String> {
     options.into_iter().map(|option| option.option_id).collect()
 }
 
-#[cfg(unix)]
 #[test]
 fn codex_is_given_its_hooks_for_its_launch_only() {
     let rig = Rig::with_own_search_path();
@@ -331,7 +329,6 @@ fn install_gemini(rig: &Rig, release: &str) -> PathBuf {
     file
 }
 
-#[cfg(unix)]
 #[test]
 fn gemini_before_0_60_reads_its_hook_from_the_system_defaults_file_the_environment_names() {
     let rig = Rig::with_own_search_path();
@@ -438,7 +435,6 @@ fn a_gemini_whose_release_cannot_be_told_starts_untold() {
     assert_eq!(bound_harness(&mut client, &pane), None);
 }
 
-#[cfg(unix)]
 #[test]
 fn cursor_loads_a_plugin_of_soyehts_own_for_its_launch_only() {
     let rig = Rig::with_own_search_path();
@@ -459,7 +455,6 @@ fn cursor_loads_a_plugin_of_soyehts_own_for_its_launch_only() {
     assert_told(&rig, &mut client, &pane, "registry.cursor", said);
 }
 
-#[cfg(unix)]
 #[test]
 fn opencode_is_given_the_session_id_it_creates() {
     let rig = Rig::with_own_search_path();
@@ -472,7 +467,6 @@ fn opencode_is_given_the_session_id_it_creates() {
     assert!(soyeht_transcript::is_session_id(chosen));
 }
 
-#[cfg(unix)]
 #[test]
 fn antigravity_writes_a_log_of_its_own_that_names_its_conversation_and_it_goes_with_the_pane() {
     let rig = Rig::with_own_search_path();
@@ -491,7 +485,6 @@ fn antigravity_writes_a_log_of_its_own_that_names_its_conversation_and_it_goes_w
     wait_until("the log of a closed pane was not removed", || !log.exists());
 }
 
-#[cfg(unix)]
 #[test]
 fn the_hook_command_a_harness_runs_without_a_pane_ends_quietly_and_leaves_a_log() {
     let rig = Rig::new();
@@ -506,7 +499,6 @@ fn the_hook_command_a_harness_runs_without_a_pane_ends_quietly_and_leaves_a_log(
     assert!(logged.contains("no_binding"), "{logged}");
 }
 
-#[cfg(unix)]
 #[test]
 fn a_hook_the_engine_refuses_leaves_a_line_in_both_logs_and_ends_quietly() {
     use super::terminal_sender::{create_terminal, pane_binding};
