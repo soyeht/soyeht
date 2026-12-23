@@ -38,10 +38,8 @@ extension MoveOpenMoves {
   public func record(of pane: Pane, now: Date) -> MoveRecord? {
     guard MoveRecord.isOf(pane), let held = pane.move else { return nil }
     let at = times.first { $0.moveId == held.moveId }?.at ?? held.at
-    let seconds = at.flatMap(UsageTimestamp.date(from:))?.timeIntervalSince1970
-    let time = seconds.map { MoveWords.ago(at: $0, now: now.timeIntervalSince1970) }
     return MoveRecord(
       moveId: held.moveId, paneId: pane.paneId, peer: held.peer,
-      text: MoveWords.record(machine: held.peer.name, time: time))
+      text: MoveWords.record(machine: held.peer.name, time: MoveWords.ago(at: at, now: now)))
   }
 }

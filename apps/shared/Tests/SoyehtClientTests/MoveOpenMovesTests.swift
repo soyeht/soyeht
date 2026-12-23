@@ -228,11 +228,12 @@ struct MoveOpenMovesTests {
   @Test("the events keep a bounded list of times, the newest of each move")
   func timesAreBounded() {
     var moves = MoveOpenMoves()
-    for index in 0..<(MoveOpenMoves.heldTimes + 5) { moves.apply(updated("m\(index)", .prepared)) }
-    #expect(moves.times.count == MoveOpenMoves.heldTimes)
-    moves.apply(updated("m40", .committed))
-    #expect(moves.times.filter { $0.moveId == "m40" }.count == 1)
-    #expect(moves.times.last?.moveId == "m40")
+    let cap = ClientPolicy.capsHeldMoveNotes
+    for index in 0..<(cap + 5) { moves.apply(updated("m\(index)", .prepared)) }
+    #expect(moves.times.count == cap)
+    moves.apply(updated("m\(cap)", .committed))
+    #expect(moves.times.filter { $0.moveId == "m\(cap)" }.count == 1)
+    #expect(moves.times.last?.moveId == "m\(cap)")
   }
 
   @Test("the card of a record offers Bring it back only for a computer the window reaches")
@@ -254,6 +255,67 @@ struct MoveOpenMovesTests {
     let model = try #require(MoveSheetEntry.bringingBack(reachable.record, in: client))
     #expect(model.sheet.moveId == "m1" && model.sheet.chosen == 0)
     expectMoving(model)
+  }
+
+  private func arrivedPane(
+    _ continuation: MoveContinuation, at: String? = nil, warnings: [MoveWarning]? = nil
+  ) -> Pane {
+    var pane = PaneLayoutFixture.pane("p", workspace: "w", mode: .agent)
+    pane.arrival = PaneArrival(
+      moveId: "m1", peer: linuxBox, at: at, continuation: continuation, warnings: warnings)
+    return pane
+  }
+
+  @Test("an arrival says where from, how it continued and what the target warned of")
+  func theArrival() throws {
+    let now = try #require(UsageTimestamp.date(from: "2026-12-17T10:05:00Z"))
+    func said(_ pane: Pane) -> MoveArrivalMarker? {
+      MoveArrivalMarker(of: pane, here: "Mac Studio", now: now)
+    }
+    let arrival = try #require(
+      said(
+        arrivedPane(
+          .package, at: "2026-12-17T10:00:00Z",
+          warnings: [
+            MoveWarning(kind: .model_not_offered), MoveWarning(kind: .unknown("later")),
+          ])))
+    #expect(arrival.marker == "Moved here from Linux box, 5m ago")
+    #expect(arrival.peer.engineId == "e2" && arrival.moveId == "m1" && arrival.paneId == "p")
+    #expect(
+      arrival.lines == [
+        "The last 6 messages are handed over",
+        "Mac Studio doesn't offer the model this session used, so the agent uses its own default.",
+      ])
+    let native = try #require(said(arrivedPane(.native)))
+    #expect(native.marker == "Moved here from Linux box")
+    #expect(native.lines == ["The conversation continues with its own memory"])
+    #expect(said(movedPane(.arrived)) == nil, "it has not started yet")
+  }
+
+  @Test("pointers an arrival left name the server the project names")
+  func thePointersOfAnArrival() {
+    func said(_ host: String?) -> String {
+      MoveWords.warning(MoveWarning(kind: .lfs_pointers, subject: host), MoveWords.Names())
+    }
+    #expect(said(nil) == ClientPolicy.moveWarningLfsPointers)
+    #expect(said("files.example.invalid").contains(".lfsconfig names files.example.invalid as"))
+  }
+
+  @Test("the entry offers the arrival of a pane, naming this computer as its route does")
+  @MainActor func theArrivalEntry() throws {
+    let rig = try scriptedRig("{\"start\": {\"source\": \"committed\", \"target\": \"arrived\"}}")
+    let client = EngineClient(socket: "/tmp/move-arrival-entry.sock")
+    client.acceptPane(PaneLayoutFixture.pane("p", workspace: "w", mode: .agent))
+    client.openMoves.accept(
+      .moveUpdated, try JsonValue.encoded(updated("m1", .started, side: .target)))
+    #expect(MoveSheetEntry.arrival(for: "p", in: client) == nil, "the pane says it, not the event")
+    client.acceptPane(arrivedPane(.native, warnings: [MoveWarning(kind: .model_not_offered)]))
+    #expect(
+      MoveSheetEntry.arrival(for: "p", in: client)?.lines.last?.hasPrefix("this computer") == true)
+    client.moveRoute = route(rig)
+    #expect(MoveSheetEntry.arrival(for: "p", in: client)?.lines.last?.hasPrefix("Mac ") == true)
+    #expect(MoveSheetEntry.arrival(for: "none", in: client) == nil)
+    #expect(MoveSheetEntry.record(for: "p", in: client) == nil)
   }
 
   /// The sheet of "Bring it back" over the record of `move-1`, in a window that reaches the Linux box.

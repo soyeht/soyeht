@@ -83,6 +83,8 @@ public enum MoveWords {
     case .mode_not_carried: template = ClientPolicy.moveWarningModeNotCarried
     case .worktree_untrusted: template = ClientPolicy.moveWarningWorktreeUntrusted
     case .branch_in_use: template = ClientPolicy.moveWarningBranchInUse
+    case .lfs_pointers where warning.subject != nil:
+      template = ClientPolicy.moveWarningLfsPointersFrom
     case .lfs_pointers: template = ClientPolicy.moveWarningLfsPointers
     case .unknown: return ""
     }
@@ -90,7 +92,7 @@ public enum MoveWords {
     return fill(
       template,
       [
-        ("machine", names.machine), ("mode", subject), ("branch", subject),
+        ("machine", names.machine), ("mode", subject), ("branch", subject), ("name", subject),
         ("original", warning.original ?? ""),
       ])
   }
@@ -118,12 +120,6 @@ public enum MoveWords {
   /// What goes, under the chosen project (section 10.2): the changed and new files and their
   /// size, and how the conversation continues.
   public static func whatGoes(_ summary: MoveSummary) -> [String] {
-    let memory =
-      summary.nativeLikely
-      ? ClientPolicy.moveMemoryNative
-      : fill(
-        ClientPolicy.moveMemoryPackage,
-        [("count", String(ProtocolLimits.harnessContinuationMessages))])
     return [
       fill(
         ClientPolicy.moveFacts,
@@ -131,8 +127,17 @@ public enum MoveWords {
           ("changed", String(summary.changedFiles)), ("new", String(summary.newFiles)),
           ("size", bytes(summary.estimatedBytes)),
         ]),
-      memory,
+      memory(native: summary.nativeLikely),
     ]
+  }
+
+  /// How the conversation continues: with its own memory, or by handing over the last messages.
+  public static func memory(native: Bool) -> String {
+    native
+      ? ClientPolicy.moveMemoryNative
+      : fill(
+        ClientPolicy.moveMemoryPackage,
+        [("count", String(ProtocolLimits.harnessContinuationMessages))])
   }
 
   /// What stays on this computer (section 5.4): the ignored files counted, the large and the
@@ -189,5 +194,12 @@ public enum MoveWords {
     let seconds = max(0, now - at)
     if seconds < 60 { return ClientPolicy.moveAgoNow }
     return fill(ClientPolicy.moveAgo, [("duration", UsageTimeText.duration(seconds))])
+  }
+
+  /// The same for a time as the engine spells it; none when it is missing or cannot be read.
+  static func ago(at: String?, now: Date) -> String? {
+    at.flatMap(UsageTimestamp.date(from:)).map {
+      ago(at: $0.timeIntervalSince1970, now: now.timeIntervalSince1970)
+    }
   }
 }

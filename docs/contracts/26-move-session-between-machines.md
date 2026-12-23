@@ -1139,9 +1139,9 @@ disagree.
 | D3 | A move may push the branch for the person when the bundle is over the limit | yes | refused with the way out (section 8.4) | M14: the sheet offers "Push the branch" with the person's own git credentials on the source, a visible step, never silent |
 | D4 | An agent may ask to be moved, with a card the person answers | yes | `forbidden_role` (section 9.1) | M15: a card in the agent's pane that names a machine; the person's answer starts the move |
 
-**Open: the Mac and iPhone apps show none of the words of an arrival's warnings**
-(`arrived.warnings`, `lfs_pointers` among them), so a person who arrives there is not told. The
-Windows and Linux app shows them.
+**Open: the iPhone app shows none of the words of an arrival's warnings** (`arrived.warnings`,
+`lfs_pointers` among them), so a person who reads the arrival there is not told. The Mac and the
+Windows and Linux app show them.
 
 The protocol slice (M2) holds only what the first version needs. A method, event, field or word that
 M13, M14 or M15 needs is added by that slice, with its own entry in section 9 and in the vector.
