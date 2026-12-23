@@ -344,6 +344,7 @@ fn taking_back_works_on_a_pane_a_move_fenced_but_a_new_claim_is_refused() {
         state: soyeht_protocol::MoveState::Committed,
         peer: serde_json::from_value(json!({"engineId":"engine-2","name":"Other"})).unwrap(),
         at: None,
+        warnings: None,
     });
     rig.call(&local, method::PANE_SIZE_RELEASE, json!({}))
         .unwrap();
