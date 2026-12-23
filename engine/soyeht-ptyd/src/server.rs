@@ -15,6 +15,7 @@ use soyeht_platform::{
     fs::{LockError, PTYD_LOCK, lock_singleton},
     local::{BindError, ProvedListener, Stream, peer_is_same_user, remove_proved},
     log,
+    program::Stop,
 };
 use soyeht_protocol::{
     frame::{read_json, write_json},
@@ -134,10 +135,11 @@ pub fn run(directory: &Path) -> Result<()> {
     };
     let gone_endpoint = endpoint.clone();
     let _endpoint = EndpointFile(endpoint);
-    // The app that holds this program was deleted: end, with the terminals, as the registration
-    // of the program no longer restarts it (ADR 0130; macOS only, `program::on_gone`).
+    // The app or package that holds this program was deleted: end, with the terminals, as the
+    // registration of the program no longer restarts it (ADR 0130; not on Windows,
+    // `program::on_gone`).
     end_when_program_is_gone(soyeht_platform::program::on_gone, gone_endpoint, || {
-        std::process::exit(0)
+        std::process::exit(i32::from(soyeht_process::leave(Stop::ProgramGone)))
     });
     let registry = Registry::load(directory)?;
     let state = Arc::new(Mutex::new(State::new(directory.to_owned(), registry)));

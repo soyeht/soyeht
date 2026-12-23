@@ -284,7 +284,10 @@ The item and the answer, whatever the harness:
 - What a terminal answers on its own to the harness's queries (the cursor position, the device
   attributes, a colour query), and the report of a window gaining or losing focus, do not end a
   question when they come through `pane.input`; any other byte does. No Soyeht client answers the
-  device attributes query today: the Apple clients drop what their terminal emulator answers.
+  device attributes query today: the Apple clients drop what their terminal emulator answers, on purpose,
+  so that replayed output never types into a shell, and the screen parser of the Windows and Linux app and
+  of Android has no handler for it (read, 2026-12-22). The one query the engine itself answers is that of
+  ADR 0211.
 
 ## Where the reader lives
 
