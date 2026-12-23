@@ -12,8 +12,8 @@ from pathlib import Path
 # The prefix that marks an output, on its first line. The generator's tests check every output against it.
 PREFIX = "Generated from contracts/"
 MARKS = tuple(comment + PREFIX for comment in ("// ", "# "))
-# The outputs a gate can tell without their text; `schema.json` has no header at all.
-NAMES = frozenset({"generated.rs", "Generated.swift", "generated.ts", "schema.json"})
+# The outputs a gate can tell without their text. No other file may take one of these names.
+NAMES = frozenset({"generated.rs", "Generated.swift", "generated.ts"})
 
 
 def is_generated(path, source):

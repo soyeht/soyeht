@@ -291,8 +291,9 @@ ADR when you change a boundary.
   and the Python of `scripts/` and `contracts/`.
 - A new Rust, Swift or Python file may not exceed 800 lines, tests included. A file already above
   800 lines may not grow past its recorded cap. Split it instead. A generated output is not counted
-  by this rule in any language: its first line is the header, and `contracts/generate.py --check`
-  fails on a file that has it and that the generator does not write. The Python measured is that of
+  by this rule in any language: its first line is the header, or its name is `generated.rs`,
+  `Generated.swift` or `generated.ts`. `contracts/generate.py --check` fails on a file that has the
+  header or one of these names and that the generator does not write. The Python measured is that of
   `scripts/` and `contracts/`. The check does not measure TypeScript yet: the rule still applies to
   it, but nothing enforces it.
 - Loose Swift padding, corner-radius, system font-size and font-name literals, and the

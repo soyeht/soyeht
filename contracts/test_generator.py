@@ -1,10 +1,12 @@
 import copy
 import json
+import os
 import re
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from design_tokens import render_tokens
 from generate import (
@@ -59,7 +61,9 @@ class GeneratedHeaderTests(unittest.TestCase):
 
     def test_a_file_that_only_looks_generated_is_found(self):
         header = f"// {header_text('contracts/protocol.json')}\n"
-        with tempfile.TemporaryDirectory() as directory:
+        # A hook's GIT_DIR or GIT_WORK_TREE would send these commands to another repository.
+        own = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+        with mock.patch.dict(os.environ, own, clear=True), tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             subprocess.run(["git", "init", "-q", directory], check=True)
             for name, text in {"output.rs": header, "forged.rs": header + "fn a() {}\n", "forged.py": "#" + header[2:],

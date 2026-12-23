@@ -422,7 +422,8 @@ class QualityRatchetTests(unittest.TestCase):
         )
 
     def test_only_a_generated_header_on_the_first_line_exempts_a_file_from_the_limit(self):
-        for folder, suffix, mark in (("engine/a/src", ".rs", "//"), ("apps/mac/Sources", ".swift", "//"), ("scripts", ".py", "#")):
+        for folder, suffix, mark in (("engine/a/src", ".rs", "//"), ("apps/mac/Sources", ".swift", "//"),
+                                     ("apps/android/app/src", ".kt", "//"), ("scripts", ".py", "#")):
             header = f"{mark} Generated from contracts/protocol.json. Do not edit.\n"
             with self.subTest(suffix=suffix), tempfile.TemporaryDirectory() as directory:
                 (Path(directory) / folder).mkdir(parents=True)
