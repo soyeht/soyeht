@@ -6,7 +6,6 @@ import SwiftUI
 struct NeedsYouPicker: View {
   @Bindable var client: EngineClient
   let onOpen: (NeedsYouRow) -> Void
-  let onClose: () -> Void
   @State private var query = ""
   @State private var filter = NeedsYouFilter.all
   @State private var chosenPaneId: String?
@@ -49,7 +48,6 @@ struct NeedsYouPicker: View {
     }
     .onChange(of: query) { chosenPaneId = nil }
     .onChange(of: filter) { chosenPaneId = nil }
-    .onExitCommand(perform: onClose)
     .accessibilityIdentifier("needs-you-picker")
   }
 
@@ -182,32 +180,17 @@ extension Notification.Name {
 struct NeedsYouHost: ViewModifier {
   @Bindable var client: EngineClient
   let onOpen: (NeedsYouRow) -> Void
-  @State private var shown = false
-  @State private var owner = UUID()
   @Environment(PaneMenuAvailability.self) private var menu
 
   func body(content: Content) -> some View {
     content
-      .onAppear { menu.reportNeedsYou(shown: shown, by: owner) }
-      .onChange(of: shown) { _, shown in menu.reportNeedsYou(shown: shown, by: owner) }
-      .onDisappear { menu.reportNeedsYou(shown: false, by: owner) }
       .onReceive(NotificationCenter.default.publisher(for: .showSoyehtNeedsYou)) { _ in
-        shown.toggle()
+        if menu.overlay == .needsYou { menu.close(.needsYou) } else { menu.open(.needsYou) }
       }
-      .overlay {
-        if shown {
-          ZStack {
-            Color.clear.floatingScrim().contentShape(Rectangle())
-              .onTapGesture { shown = false }
-            NeedsYouPicker(
-              client: client,
-              onOpen: { row in
-                shown = false
-                onOpen(row)
-              },
-              onClose: { shown = false })
-          }
-          .zIndex(60)
+      .windowOverlay(.needsYou, in: menu) {
+        NeedsYouPicker(client: client) { row in
+          menu.close(.needsYou, choosing: row.paneId)
+          onOpen(row)
         }
       }
   }

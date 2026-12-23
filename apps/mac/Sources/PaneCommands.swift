@@ -67,6 +67,33 @@ struct PaneCommands: Commands {
   }
 }
 
+/// A command of the window outside the Pane menu: disabled, its key with it, while what is over
+/// the window does not allow it (`PaneMenuAvailability.allows`).
+struct WindowCommandItem: View {
+  private let menu: PaneMenuAvailability
+  private let title: String
+  private let command: WindowCommand
+  private let shortcut: KeyboardShortcut?
+  private let action: () -> Void
+
+  init(
+    _ menu: PaneMenuAvailability, _ title: String, _ command: WindowCommand,
+    _ shortcut: KeyboardShortcut? = nil, action: @escaping () -> Void
+  ) {
+    self.menu = menu
+    self.title = title
+    self.command = command
+    self.shortcut = shortcut
+    self.action = action
+  }
+
+  var body: some View {
+    Button(title, action: action)
+      .keyboardShortcut(shortcut)
+      .disabled(!menu.allows(command))
+  }
+}
+
 /// "Move to…" (contract 26): enabled where the pane commands act and the selected pane can move.
 private struct PaneMoveItem: View {
   let menu: PaneMenuAvailability

@@ -101,7 +101,9 @@ struct WorkspaceTopBar: View {
                   overflowPresented = false
                   onSelectWorkspace(workspaceId)
                   reveal(workspaceId, edge: nil, using: proxy)
-                })
+                }
+              )
+              .ignoresStrayKeys()
             }
         }
 

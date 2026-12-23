@@ -68,7 +68,6 @@ struct EditorNavigationPalette: View {
       guard mode != nil else { return }
       queryFocused = true
     }
-    .onExitCommand { mode = nil }
     .accessibilityIdentifier("editor-navigation-palette")
   }
 

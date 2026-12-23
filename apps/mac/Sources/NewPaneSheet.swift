@@ -173,6 +173,11 @@ struct NewPaneSheet: View {
       selectFirstHarness()
       selectWorkspaceDirectory()
     }
+    .task(id: mode) {
+      // The field of the first message exists once the form has been drawn for an agent.
+      await Task.yield()
+      if mode == .agent { promptFocused = true }
+    }
     .onChange(of: HarnessPickerModel.availabilityKeys(client.harnesses)) { _, _ in
       selectFirstHarness()
     }

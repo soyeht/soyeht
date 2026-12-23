@@ -30,19 +30,19 @@ private let view = UUID()
 
 @MainActor @Test func everythingOverThePanesHoldsThePaneMenu() {
   let facts: [(String, WritableKeyPath<PaneWindowFacts, Bool>)] = [
-    ("pairing", \.pairing), ("preferences", \.preferences), ("closing a pane", \.closingPane),
+    ("pairing", \.pairing), ("closing a pane", \.closingPane),
     ("closing a workspace", \.closingWorkspace), ("revoking a device", \.revokingDevice),
-    ("slide show", \.slideShow), ("editor palette", \.editorPalette),
-    ("new-pane chooser", \.newPaneChooser),
   ]
   for (name, fact) in facts {
     #expect(!menu { $0[keyPath: fact] = true }.isEnabled, "\(name)")
   }
 
   let shown = menu()
-  shown.reportNeedsYou(shown: true, by: view)
-  #expect(!shown.isEnabled, "Needs You")
-  shown.reportNeedsYou(shown: false, by: view)
+  for overlay in WindowOverlay.allCases {
+    shown.open(overlay)
+    #expect(!shown.isEnabled, "\(overlay)")
+    shown.close(overlay)
+  }
   shown.reportSheet(attached: true, by: view)
   #expect(!shown.isEnabled, "a sheet, an alert or a dialog")
   shown.reportSheet(attached: false, by: view)
@@ -91,20 +91,19 @@ private let view = UUID()
   #expect(!clickRightPane(shown, at: 100, visible: scrolledOut), "the part that is scrolled away")
   // The panes of the editor's place take clicks too, and so do the ones beside the chooser.
   #expect(clickRightPane(menu { $0.destination = .editor }, at: 100))
-  #expect(clickRightPane(menu { $0.newPaneChooser = true }, at: 100))
+  shown.open(.newPane)
+  #expect(clickRightPane(shown, at: 100))
 }
 
 @MainActor @Test func aClickOnWhatIsOverThePanesDoesNotSelectTheOneBeneath() {
-  let preferences = menu { $0.preferences = true }
-  let palette = menu { $0.editorPalette = true }
-  let slideShow = menu { $0.slideShow = true }
-  let needsYou = menu()
-  needsYou.reportNeedsYou(shown: true, by: view)
+  for overlay in WindowOverlay.allCases where overlay != .newPane {
+    let covered = menu()
+    covered.open(overlay)
+    #expect(!clickRightPane(covered, at: 100), "\(overlay)")
+  }
   let sheet = menu()
   sheet.reportSheet(attached: true, by: view)
-  for covered in [preferences, palette, slideShow, needsYou, sheet] {
-    #expect(!clickRightPane(covered, at: 100))
-  }
+  #expect(!clickRightPane(sheet, at: 100))
 }
 
 @MainActor @Test func theClickThatBringsTheWindowForwardSelectsNothing() {
@@ -152,13 +151,10 @@ private let view = UUID()
 func aWindowViewThatIsReplacedTakesBackOnlyItsOwnReports(newFirst: Bool) {
   let (shown, new) = (menu(), UUID())
   // What the old view said last must not outlive it.
-  shown.reportNeedsYou(shown: true, by: view)
+  shown.open(.needsYou)
   shown.reportSheet(attached: true, by: view)
   shown.report(minimized: true, by: view)
-  let old = {
-    shown.reportNeedsYou(shown: false, by: view)
-    shown.windowClosed(by: view)
-  }
+  let old = { shown.windowClosed(by: view) }
   if !newFirst { old() }
   // AppKit's reports can come before the facts.
   shown.reportWindow(main: true, appActive: true, at: 0, by: new)

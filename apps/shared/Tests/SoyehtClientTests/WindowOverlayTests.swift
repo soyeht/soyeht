@@ -1,0 +1,173 @@
+import Foundation
+import Testing
+
+@testable import SoyehtClient
+
+private let view = UUID()
+
+/// What the rule told the window's keyboard to do.
+@MainActor private final class KeyboardLog: OverlayKeyboard {
+  var said: [String] = []
+
+  func overlayOpened(_ overlay: WindowOverlay) { said.append("take \(overlay)") }
+  func overlayClosed(_ overlay: WindowOverlay, returning: Bool) {
+    said.append("\(returning ? "return" : "release") \(overlay)")
+  }
+}
+
+@MainActor private func window(selected: String? = "a") -> (PaneMenuAvailability, KeyboardLog) {
+  let (menu, keyboard) = (PaneMenuAvailability(), KeyboardLog())
+  menu.keyboard = keyboard
+  select(selected, in: menu)
+  return (menu, keyboard)
+}
+
+@MainActor private func select(_ paneId: String?, in menu: PaneMenuAvailability) {
+  var facts = PaneWindowFacts(destination: .agents)
+  facts.selectedPaneId = paneId
+  menu.report(facts, by: view)
+}
+
+private let covering = WindowOverlay.allCases.filter { $0 != .newPane }
+
+/// Everything a menu can ask of the window, for the table of what a cover leaves enabled.
+private let commands: [WindowCommand] =
+  covering.map(WindowCommand.showsOverlay) + [.showsSheet, .changesWindow]
+
+@MainActor @Test(arguments: WindowOverlay.allCases)
+func anOverlayTakesTheKeyboardFromThePanesUntilItCloses(overlay: WindowOverlay) {
+  let (menu, keyboard) = window()
+  #expect(menu.panesTakeKeys)
+  #expect(menu.open(overlay))
+  #expect(menu.keyboardOverlay == overlay)
+  #expect(!menu.panesTakeKeys)
+  #expect(!menu.isEnabled, "the pane commands")
+  #expect(keyboard.said == ["take \(overlay)"])
+  #expect(menu.open(overlay), "asking again changes nothing")
+  #expect(keyboard.said.count == 1)
+
+  menu.close(overlay)
+  #expect(menu.panesTakeKeys && menu.isEnabled)
+  menu.close(overlay)
+  #expect(keyboard.said == ["take \(overlay)", "return \(overlay)"])
+}
+
+@MainActor @Test func withAnOverlayUpOnlyItsOwnCommandActs() {
+  let (menu, _) = window()
+  #expect(commands.allSatisfy(menu.allows))
+  for up in covering {
+    menu.open(up)
+    #expect(commands.filter(menu.allows) == [.showsOverlay(up)], "\(up)")
+    for other in covering where other != up {
+      #expect(!menu.open(other), "\(other) over \(up)")
+      menu.close(other)
+    }
+    #expect(menu.overlay == up)
+    menu.close(up)
+  }
+}
+
+@MainActor @Test func aSheetHoldsEveryCommandAndThePanesKeys() {
+  let (menu, keyboard) = window()
+  menu.reportSheet(attached: true, by: view)
+  #expect(!commands.contains(where: menu.allows))
+  #expect(!menu.panesTakeKeys)
+  #expect(!menu.open(.preferences))
+  #expect(keyboard.said.isEmpty, "the sheet's window has the keys")
+  menu.reportSheet(attached: false, by: view)
+  #expect(commands.allSatisfy(menu.allows))
+
+  // The window says it asked for the sheet before AppKit attaches it.
+  var facts = PaneWindowFacts(destination: .agents)
+  facts.closingPane = true
+  menu.report(facts, by: view)
+  #expect(!menu.panesTakeKeys && !commands.contains(where: menu.allows))
+}
+
+/// A question of the engine's comes over an overlay, which is still there once it is answered.
+@MainActor @Test func aSheetOverAnOverlayLeavesItUp() {
+  let (menu, keyboard) = window()
+  menu.open(.preferences)
+  menu.reportSheet(attached: true, by: view)
+  #expect(!commands.contains(where: menu.allows))
+  menu.reportSheet(attached: false, by: view)
+  #expect(menu.keyboardOverlay == .preferences)
+  #expect(keyboard.said == ["take preferences"])
+}
+
+@MainActor @Test func theKeyboardDoesNotGoBackToAPaneThePersonLeft() {
+  let (menu, keyboard) = window()
+  menu.open(.needsYou)
+  menu.close(.needsYou, choosing: "b")
+  menu.open(.needsYou)
+  menu.close(.needsYou, choosing: "a")
+  menu.open(.editorPalette)
+  select("b", in: menu)
+  menu.close(.editorPalette)
+  // A split selects its pane and opens the form before the window reports the selection.
+  menu.open(.newPane, over: "c")
+  menu.close(.newPane, choosing: "c")
+  #expect(
+    keyboard.said.filter { !$0.hasPrefix("take") } == [
+      "release needsYou", "return needsYou", "release editorPalette", "return newPane",
+    ])
+}
+
+@MainActor @Test func theNewPaneFormHasTheKeyboardWithoutCoveringTheWindow() {
+  let (menu, _) = window()
+  menu.open(.newPane)
+  #expect(menu.keyboardOverlay == .newPane && !menu.panesTakeKeys)
+  #expect(!menu.isEnabled, "no pane command while one is being chosen")
+  #expect(commands.allSatisfy(menu.allows))
+
+  // A click in a pane beside it is the one thing that takes the keyboard there.
+  menu.formGivesKeyboard(true)
+  #expect(menu.panesTakeKeys && menu.newPaneForm && !menu.isEnabled)
+  menu.formGivesKeyboard(false)
+  #expect(menu.keyboardOverlay == .newPane)
+  menu.close(.newPane)
+  menu.formGivesKeyboard(true)
+  menu.open(.newPane)
+  #expect(menu.keyboardOverlay == .newPane, "a new form starts with the keyboard")
+}
+
+@MainActor @Test func anOverlayOverTheNewPaneFormIsTheOneWithTheKeyboard() {
+  let (menu, _) = window()
+  menu.open(.newPane)
+  #expect(menu.open(.preferences))
+  #expect(menu.keyboardOverlay == .preferences)
+  menu.close(.preferences)
+  #expect(menu.keyboardOverlay == .newPane)
+  menu.close(.newPane)
+  // A form that comes up under an overlay waits for it.
+  menu.open(.preferences)
+  #expect(menu.open(.newPane))
+  #expect(menu.keyboardOverlay == .preferences)
+}
+
+@MainActor @Test func anOverlayGoesWithTheWindowViewItWasOpenedOver() {
+  let (menu, _) = window()
+  menu.open(.newPane)
+  menu.open(.slideShow)
+  menu.report(PaneWindowFacts(destination: .agents), by: UUID())
+  #expect(menu.overlay == nil && !menu.newPaneForm)
+  let (closed, _) = window()
+  closed.open(.preferences)
+  closed.windowClosed(by: view)
+  #expect(closed.overlay == nil)
+}
+
+@Test func aPopoverIgnoresAKeyUntilThePersonMovesInIt() {
+  var keys = PopoverStrayKeys()
+  let space: UInt16 = 49
+  let enter: UInt16 = 36
+  for key in [space, enter, 0] {
+    #expect(!keys.passes(keyCode: key, command: false, writing: false), "\(key)")
+  }
+  #expect(keys.passes(keyCode: 53, command: false, writing: false), "Escape closes it")
+  #expect(keys.passes(keyCode: 12, command: true, writing: false), "the menu bar's")
+  #expect(keys.passes(keyCode: space, command: false, writing: true), "a word in its field")
+  #expect(!keys.passes(keyCode: space, command: false, writing: false))
+  #expect(keys.passes(keyCode: 48, command: false, writing: false), "Tab moves")
+  #expect(keys.passes(keyCode: space, command: false, writing: false), "the row they moved to")
+}

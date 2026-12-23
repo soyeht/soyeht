@@ -79,7 +79,7 @@ struct AgentComposer<HarnessControl: View>: View {
       accept: acceptSlash
     )
     .onAppear { dictation.onTranscript = insert }
-    .onDisappear { dictation.cancel() }
+    .endsDictationUnderCover(dictation)
     #if os(macOS)
       .sheet(isPresented: $showingRace) {
         if let workspaceId = pane?.workspaceId {

@@ -1,29 +1,26 @@
 import Foundation
 import Observation
 
+#if os(macOS)
+  import AppKit
+#endif
+
 /// What a window says about itself for the pane commands. The window states the facts; what they
 /// add up to is `PaneMenuAvailability`'s to say.
 public struct PaneWindowFacts: Equatable, Sendable {
   public var destination: WorkspaceDestination
   public var pairing = false
-  public var preferences = false
   public var closingPane = false
   public var closingWorkspace = false
   public var revokingDevice = false
-  public var slideShow = false
-  public var editorPalette = false
-  /// The chooser of a new pane is drawn among the panes.
-  public var newPaneChooser = false
+  /// The pane the person works in.
+  public var selectedPaneId: String?
 
   public init(destination: WorkspaceDestination) { self.destination = destination }
 
-  /// The panes are on screen, and nothing of the window's is over them or being chosen among them.
-  fileprivate var showsFreePanes: Bool {
-    let inTheWay = [
-      pairing, preferences, closingPane, closingWorkspace, revokingDevice, slideShow,
-      editorPalette, newPaneChooser,
-    ]
-    return destination == .agents && !inTheWay.contains(true)
+  /// The window asked for a sheet or an alert, which AppKit attaches a moment later.
+  fileprivate var asksForSheet: Bool {
+    pairing || closingPane || closingWorkspace || revokingDevice
   }
 }
 
@@ -54,9 +51,10 @@ public struct PaneClick: Sendable {
   }
 }
 
-/// Whether the Mac's pane commands act (ADR 0183), and whether a click selects the pane under it.
-/// Both are facts about the window, which the window reports here. None goes through SwiftUI's
-/// focus system, so what has the keyboard (the code editor, a terminal, a text field) cannot grey
+/// What is over the panes of the Mac's window (ADR 0224), and what follows from it: who has the
+/// keyboard, which commands act (ADR 0183), and whether a click selects the pane under it. The
+/// overlays are opened and closed here, and the window draws the ones that are up; the rest are
+/// facts the window reports. None goes through SwiftUI's focus system, so what has the keyboard (the code editor, a terminal, a text field) cannot grey
 /// the menu.
 ///
 /// It assumes the app's single `Window` scene, whose view may be rebuilt: showing another machine
@@ -72,7 +70,19 @@ public final class PaneMenuAvailability {
   }
   private var windows: [UUID: Window] = [:]
   private var shownWindow: UUID?
-  private var needsYou: Set<UUID> = []
+  /// The overlay over the whole window. The window draws this one and no other.
+  public private(set) var overlay: WindowOverlay?
+  /// The form of a new pane is up, among the panes; an overlay may come over it.
+  public private(set) var newPaneForm = false
+  /// The person clicked in a pane beside the form: the keyboard is there until they go back.
+  private var formGaveKeyboard = false
+  /// The pane that was selected when each overlay opened.
+  @ObservationIgnored private var paneUnder: [WindowOverlay: String] = [:]
+  @ObservationIgnored weak var keyboard: (any OverlayKeyboard)?
+  #if os(macOS)
+    /// What draws the content of each overlay that is up.
+    @ObservationIgnored let overlayViews = NSMapTable<NSString, NSView>.strongToWeakObjects()
+  #endif
   private var movable: Set<UUID> = []
   // Read when a click falls, drawn by no view.
   @ObservationIgnored private var workingSince: [UUID: TimeInterval] = [:]
@@ -84,9 +94,66 @@ public final class PaneMenuAvailability {
 
   /// The one rule, for the menu and for the window's own handling of the pane commands.
   public var isEnabled: Bool {
-    let window = window
-    return window.facts?.showsFreePanes == true && needsYou.isEmpty && !window.sheet
-      && !window.minimized
+    window.facts?.destination == .agents && !windowCovered && !newPaneForm && !window.minimized
+  }
+
+  private var underSheet: Bool { window.sheet || window.facts?.asksForSheet == true }
+
+  /// Something is over the whole window: an overlay, or a sheet, an alert or a dialog.
+  private var windowCovered: Bool { overlay != nil || underSheet }
+
+  /// The overlay that has the keyboard: the topmost. A sheet over it has a window of its own.
+  public var keyboardOverlay: WindowOverlay? {
+    overlay ?? (newPaneForm && !formGaveKeyboard ? .newPane : nil)
+  }
+
+  /// Whether what is typed, pasted or said may reach a pane: only while nothing modal is up.
+  public var panesTakeKeys: Bool { keyboardOverlay == nil && !underSheet }
+
+  /// One cover of the window at a time: with an overlay up only its own command acts, and with a
+  /// sheet none. The form of a new pane covers nothing, so an overlay may open over it.
+  public func allows(_ command: WindowCommand) -> Bool {
+    switch command {
+    case .showsOverlay(let wanted): !underSheet && (overlay ?? wanted) == wanted
+    case .showsSheet, .changesWindow: !windowCovered
+    }
+  }
+
+  private func isUp(_ wanted: WindowOverlay) -> Bool {
+    wanted.coversWindow ? overlay == wanted : newPaneForm
+  }
+
+  /// Shows `wanted` over the pane that is selected (`selected` when the window has not reported it
+  /// yet) and takes the keyboard from the panes at once. False when another cover is up; the form of a new
+  /// pane comes up among the panes even under one.
+  @discardableResult public func open(_ wanted: WindowOverlay, over selected: String? = nil) -> Bool
+  {
+    guard !isUp(wanted) else { return !underSheet }
+    guard !wanted.coversWindow || allows(.showsOverlay(wanted)) else { return false }
+    paneUnder[wanted] = selected ?? window.facts?.selectedPaneId
+    if wanted.coversWindow {
+      overlay = wanted
+    } else {
+      newPaneForm = true
+      formGaveKeyboard = false
+    }
+    keyboard?.overlayOpened(wanted)
+    return true
+  }
+
+  /// Closes `closing` if it is up. The keyboard goes back to what had it, unless the person chose
+  /// another pane in the overlay (`choosing`) or the selection moved under it.
+  public func close(_ closing: WindowOverlay, choosing paneId: String? = nil) {
+    guard isUp(closing) else { return }
+    if closing.coversWindow { overlay = nil } else { newPaneForm = false }
+    let selected = paneId ?? window.facts?.selectedPaneId
+    keyboard?.overlayClosed(
+      closing, returning: selected == paneUnder.removeValue(forKey: closing))
+  }
+
+  /// The person clicked in a pane beside the form of a new one, or went back into the form.
+  func formGivesKeyboard(_ given: Bool) {
+    if newPaneForm, formGaveKeyboard != given { formGaveKeyboard = given }
   }
 
   /// "Move to…" acts where the pane commands do, and only on a pane that can move (contract 26).
@@ -102,10 +169,8 @@ public final class PaneMenuAvailability {
   /// bounds, over the panes beside it, and the bounds reach past what a scrolled layout shows.
   public func clickSelectsPane(_ click: PaneClick, paneShown: Bool) -> Bool {
     let window = window
-    let facts = window.facts
     let overlaid =
-      !needsYou.isEmpty || window.sheet || facts?.preferences == true
-      || facts?.editorPalette == true || facts?.slideShow == true
+      overlay != nil || window.sheet
       || covers.values.contains { $0.frame.contains(click.inWindow) }
     let since = shownWindow.flatMap { workingSince[$0] }
     let working = click.intoField || since.map { click.time >= $0 } == true
@@ -114,15 +179,16 @@ public final class PaneMenuAvailability {
   }
 
   /// The first facts of a view make it the one the window shows. Later ones do not: a view being
-  /// replaced may still have something to say.
+  /// replaced may still have something to say. What was up over the old one goes with it.
   public func report(_ facts: PaneWindowFacts, by owner: UUID) {
-    if windows[owner]?.facts == nil { shownWindow = owner }
+    if windows[owner]?.facts == nil {
+      if shownWindow != nil { closeAll() }
+      shownWindow = owner
+    }
     windows[owner, default: Window()].facts = facts
   }
 
-  public func reportNeedsYou(shown: Bool, by owner: UUID) {
-    if shown { needsYou.insert(owner) } else { needsYou.remove(owner) }
-  }
+  private func closeAll() { for overlay in WindowOverlay.allCases { close(overlay) } }
 
   /// Whether the selected pane can be moved to another computer (`MoveSheetEntry.offered`).
   public func reportMove(offered: Bool, by owner: UUID) {
@@ -159,11 +225,14 @@ public final class PaneMenuAvailability {
   }
 
   /// The view of `owner` is gone. When it is the one the window showed, no window shows the panes
-  /// and there is nothing for a pane command to act on. Needs You and the covers stay: each view
-  /// takes its own back as it goes, and a cover that lives on does not report again.
+  /// and there is nothing for a pane command to act on. The covers stay: each view takes its own
+  /// back as it goes, and one that lives on does not report again.
   public func windowClosed(by owner: UUID) {
     windows[owner] = nil
     workingSince[owner] = nil
-    if shownWindow == owner { shownWindow = nil }
+    if shownWindow == owner {
+      closeAll()
+      shownWindow = nil
+    }
   }
 }

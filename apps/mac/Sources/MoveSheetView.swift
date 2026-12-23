@@ -35,12 +35,8 @@ struct MoveSheetView: View {
         .foregroundStyle(MacTheme.secondary)
         .lineLimit(1)
       Spacer()
-      Button(action: close) { Image(systemName: "xmark") }
-        .buttonStyle(.plain)
+      SheetCloseButton(action: close)
         .disabled(!model.canDismiss)
-        .foregroundStyle(MacTheme.secondary)
-        .help("Close")
-        .accessibilityLabel("Close")
         .accessibilityIdentifier("move-close")
     }
   }

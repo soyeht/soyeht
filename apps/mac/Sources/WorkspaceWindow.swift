@@ -9,6 +9,7 @@ struct WorkspaceWindow: View {
   @Environment(AgentAttentionNotifications.self) private var attentionNotifications
   @Environment(WebLinkPreferences.self) private var webLinkPreferences
   @Environment(CrashNotice.self) private var crashNotice
+  @Environment(PaneMenuAvailability.self) private var menu
   @Bindable var client: EngineClient
   let machines: MachineRegistry
   let webHost: MacWebHost
@@ -21,7 +22,6 @@ struct WorkspaceWindow: View {
   @State private var showPairing = false
   @State private var deviceToRevoke: String?
   @State private var taskWorkspaceId: String?
-  @State private var showPreferences = false
   @State private var selectedUsageProvider: UsageProvider?
   @State private var editorPaletteMode: EditorPaletteMode?
   @State private var slideShow = MacWritingSlideShowCoordinator()
@@ -33,9 +33,7 @@ struct WorkspaceWindow: View {
           PaneLayoutSize(width: geometry.size.width, height: geometry.size.height))
     }
     .background(MacTheme.window).foregroundStyle(MacTheme.ink).buttonStyle(.plain)
-    .environment(
-      \.terminalKeyboardInputEnabled, editorPaletteMode == nil && !slideShow.isPresenting
-    )
+    .environment(\.terminalKeyboardInputEnabled, menu.keyboardOverlay == nil)
     .environment(\.askToClosePane, askToClosePane)
     .sheet(isPresented: $showPairing, onDismiss: { client.clearPairCode() }) { pairing }
     .sheet(isPresented: $addingMachine) {
@@ -84,31 +82,25 @@ struct WorkspaceWindow: View {
           .padding(.bottom, 40)
       }
     }
-    .overlay {
-      if showPreferences {
-        ZStack {
-          Color.clear.floatingScrim().contentShape(Rectangle())
-            .onTapGesture { showPreferences = false }
-          PreferencesPanel(client: client, initialUsageProvider: selectedUsageProvider)
-            .onTapGesture {}
-            .transition(.scale(scale: 0.98).combined(with: .opacity))
-        }
-        .zIndex(40)
+    .windowOverlay(.preferences, in: menu) {
+      PreferencesPanel(client: client, initialUsageProvider: selectedUsageProvider) {
+        menu.close(.preferences)
       }
+      .onTapGesture {}
     }
-    .overlay {
-      if editorPaletteMode != nil {
-        ZStack {
-          Color.clear.floatingScrim().contentShape(Rectangle())
-            .onTapGesture { editorPaletteMode = nil }
-          EditorNavigationPalette(
-            client: client, workspaceId: selectedTaskWorkspaceId, mode: $editorPaletteMode
-          )
-        }
-        .zIndex(60)
-      }
+    .windowOverlay(.editorPalette, in: menu) {
+      EditorNavigationPalette(
+        client: client, workspaceId: selectedTaskWorkspaceId, mode: paletteMode)
     }
-    .background(EditorDoubleShiftMonitor { editorPaletteMode = .everywhere })
+    .overlaysTakeTheKeyboard(menu)
+    .onChange(of: newPaneFormShown) { _, shown in
+      if shown { menu.open(.newPane) } else { menu.close(.newPane) }
+    }
+    .onChange(of: menu.newPaneForm) { _, up in
+      // Escape closed it.
+      if !up, newPaneFormShown { newPaneDraft = nil }
+    }
+    .background(EditorDoubleShiftMonitor { showPalette(.everywhere) })
     .environment(
       \.filePathOpenAction,
       FilePathOpenAction(dialect: client.filePathDialect) { workspaceId, reference in
@@ -122,8 +114,7 @@ struct WorkspaceWindow: View {
       }
     )
     .onReceive(NotificationCenter.default.publisher(for: .showSoyehtPreferences)) { _ in
-      selectedUsageProvider = nil
-      showPreferences = true
+      showPreferences(usageOf: nil)
     }
     .onReceive(NotificationCenter.default.publisher(for: .toggleSoyehtAppBar)) { _ in
       navigation.toggleAppBar()
@@ -134,7 +125,7 @@ struct WorkspaceWindow: View {
       }
     }
     .onReceive(NotificationCenter.default.publisher(for: .showSoyehtEditorPalette)) { note in
-      editorPaletteMode = note.object as? EditorPaletteMode ?? .commands
+      showPalette(note.object as? EditorPaletteMode ?? .commands)
     }
     .onAppear {
       reconcileWebSessions()
@@ -149,9 +140,9 @@ struct WorkspaceWindow: View {
     .onChange(of: client.connected) { _, _ in openPendingAgentAttention() }
     .onChange(of: attentionNotifications.pendingRoute) { _, _ in openPendingAgentAttention() }
     .onExitCommand {
-      // Escape closes Preferences, else ends the zoom; a terminal and a text field that take
-      // Escape never let it reach here.
-      if showPreferences { showPreferences = false } else { zoom.escape(keyboardOwnsIt: false) }
+      // Escape ends the zoom; a terminal and a text field that take Escape never let it reach
+      // here, and an overlay closes on it before any view sees it.
+      zoom.escape(keyboardOwnsIt: false)
     }
     .modifier(NeedsYouHost(client: client, onOpen: openNeedsYouRow))
     .modifier(MoveSheetHost(client: client, agentsPlace: navigation.destination == .agents))
@@ -216,13 +207,9 @@ struct WorkspaceWindow: View {
       client: client,
       destination: railDestination,
       onSelect: selectDestination,
-      onSettings: {
-        selectedUsageProvider = nil
-        showPreferences = true
-      },
+      onSettings: { showPreferences(usageOf: nil) },
       onUsageDetails: { provider in
-        selectedUsageProvider = provider
-        showPreferences = true
+        showPreferences(usageOf: provider)
         client.refreshUsageOnDetailsClick(provider)
       })
   }
@@ -345,16 +332,35 @@ struct WorkspaceWindow: View {
   private var paneFacts: PaneWindowFacts {
     var facts = PaneWindowFacts(destination: navigation.destination)
     facts.pairing = showPairing
-    facts.preferences = showPreferences
     facts.closingPane = paneToClose != nil
-    facts.closingWorkspace = workspaceToClose != nil
+    facts.closingWorkspace = workspaceCloseQuestion != nil
     facts.revokingDevice = deviceToRevoke != nil
-    facts.slideShow = slideShow.isPresenting
-    facts.editorPalette = editorPaletteMode != nil
-    // As `PaneGrid` draws it: a chooser left for another workspace is not on screen.
-    facts.newPaneChooser =
-      newPaneDraft != nil && newPaneDraft?.workspaceId == selectedTaskWorkspaceId
+    facts.selectedPaneId = client.selectedPaneId
     return facts
+  }
+
+  /// As `PaneGrid` draws it: a chooser left for another workspace is not on screen.
+  private var newPaneFormShown: Bool {
+    guard let newPaneDraft, navigation.destination == .agents else { return false }
+    return newPaneDraft.workspaceId == selectedTaskWorkspaceId
+  }
+
+  private func showPreferences(usageOf provider: UsageProvider?) {
+    guard menu.overlay == nil, menu.open(.preferences) else { return }
+    selectedUsageProvider = provider
+  }
+  private func showPalette(_ mode: EditorPaletteMode) {
+    if menu.open(.editorPalette) { editorPaletteMode = mode }
+  }
+  /// What the palette searches while it is up. It closes itself by setting nil, after opening what
+  /// was chosen: the selection may already be another pane.
+  private var paletteMode: Binding<EditorPaletteMode?> {
+    Binding(
+      get: { menu.overlay == .editorPalette ? editorPaletteMode : nil },
+      set: { mode in
+        editorPaletteMode = mode
+        if mode == nil { menu.close(.editorPalette, choosing: client.selectedPaneId) }
+      })
   }
 
   private func presentNewPane() {
@@ -368,6 +374,7 @@ struct WorkspaceWindow: View {
           baseTree: snapshot?.state.tree,
           placeholder: PaneLayoutLeaf(paneId: newPanePlaceholderId(), kind: .terminal),
           placement: .arranged(rule: snapshot?.state.insertionRule ?? .initialByType)))
+      menu.open(.newPane)
       client.refreshHarnesses()
       navigation.select(.agents)
     } catch {
@@ -406,6 +413,7 @@ struct WorkspaceWindow: View {
           placement: .split(
             anchorPaneId: paneId, axis: axis == .columns ? .horizontal : .vertical)))
       client.select(paneId)
+      menu.open(.newPane, over: paneId)
       client.refreshHarnesses()
       navigation.select(.agents)
     } catch {
@@ -414,6 +422,7 @@ struct WorkspaceWindow: View {
   }
   private func completeNewPane(_ newPaneId: String, _ kind: PaneLayoutKind) {
     guard let draft = newPaneDraft else { return }
+    menu.close(.newPane, choosing: newPaneId)
     defer { newPaneDraft = nil }
     guard case .split = draft.insertion.placement, let workspaceId = draft.workspaceId else {
       return

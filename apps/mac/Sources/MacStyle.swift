@@ -419,6 +419,19 @@ extension View {
   }
 }
 
+/// The close control of a sheet, at the trailing edge of its title.
+struct SheetCloseButton: View {
+  let action: () -> Void
+
+  var body: some View {
+    Button(action: action) { Image(systemName: "xmark").contentShape(Rectangle()) }
+      .buttonStyle(.plain)
+      .foregroundStyle(MacTheme.secondary)
+      .help("Close")
+      .accessibilityLabel("Close")
+  }
+}
+
 struct NeoPillButtonStyle: ButtonStyle {
   var accent = false
   var elevation = MacTheme.Elevation.pill

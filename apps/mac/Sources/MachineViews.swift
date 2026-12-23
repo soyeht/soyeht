@@ -88,6 +88,7 @@ struct MachineSwitcher: View {
     .padding(MacTheme.Space.x10)
     .frame(minWidth: DesignTokens.Layout.machineListMinWidth)
     .background(MacTheme.canvas).foregroundStyle(MacTheme.ink)
+    .ignoresStrayKeys()
   }
 
   private func row(

@@ -51,7 +51,7 @@ import SwiftUI
     }
     .background(style.face).foregroundStyle(style.ink)
     .onAppear { dictation.onTranscript = insert }
-    .onDisappear { dictation.cancel() }
+    .endsDictationUnderCover(dictation)
   }
 
   private func transcript(_ view: RenderedView, waiting: RenderedQuestion?) -> some View {
