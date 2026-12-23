@@ -38,6 +38,7 @@ MAC_FILES: tuple[str, ...] = (
     f"{MAC}NewTaskFields.swift",
     f"{MAC}TaskDetailSheet.swift",
     f"{MAC}ProjectTrustSheet.swift",
+    f"{MAC}QuestionSheet.swift",
     f"{MAC}NeedsYouPicker.swift",
     f"{MAC}EditorNavigationPalette.swift",
     f"{MAC}PairApprovalView.swift",

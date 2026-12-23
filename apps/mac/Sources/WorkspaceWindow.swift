@@ -44,7 +44,7 @@ struct WorkspaceWindow: View {
     .projectTrustSheet(client: client, selectedWorkspaceId: selectedTaskWorkspaceId)
     .avatarSettingsSheet(client: client, selectedWorkspaceId: selectedTaskWorkspaceId)
     .modifier(
-      CloseAlerts(
+      CloseQuestions(
         paneToClose: $paneToClose, workspaceToClose: $workspaceToClose,
         paneQuestion: paneCloseQuestion, workspaceQuestion: workspaceCloseQuestion,
         closePane: closePane, closeWorkspace: closeWorkspace)
@@ -698,7 +698,7 @@ private struct EmptyWorkspaceView: View {
 }
 
 /// The questions a person answers before a pane or a workspace they chose to close goes.
-private struct CloseAlerts: ViewModifier {
+private struct CloseQuestions: ViewModifier {
   @Binding var paneToClose: String?
   @Binding var workspaceToClose: String?
   let paneQuestion: CloseConfirmation?
@@ -708,30 +708,13 @@ private struct CloseAlerts: ViewModifier {
 
   func body(content: Content) -> some View {
     content
-      .alert(
-        paneQuestion?.title ?? "",
-        isPresented: Binding(get: { paneToClose != nil }, set: { if !$0 { paneToClose = nil } })
-      ) {
-        Button("Cancel", role: .cancel) { paneToClose = nil }
-        Button(paneQuestion?.confirmTitle ?? "Close", role: .destructive) {
-          if let id = paneToClose { closePane(id) }
-          paneToClose = nil
-        }
-      } message: {
-        Text(paneQuestion?.message ?? "")
+      .questionSheet(paneQuestion.map(QuestionPresentation.closing)) { answer in
+        if answer == .confirm, let id = paneToClose { closePane(id) }
+        paneToClose = nil
       }
-      .alert(
-        workspaceQuestion?.title ?? "",
-        isPresented: Binding(
-          get: { workspaceQuestion != nil }, set: { if !$0 { workspaceToClose = nil } })
-      ) {
-        Button("Cancel", role: .cancel) { workspaceToClose = nil }
-        Button(workspaceQuestion?.confirmTitle ?? "Close", role: .destructive) {
-          if let id = workspaceToClose { closeWorkspace(id) }
-          workspaceToClose = nil
-        }
-      } message: {
-        Text(workspaceQuestion?.message ?? "")
+      .questionSheet(workspaceQuestion.map(QuestionPresentation.closing)) { answer in
+        if answer == .confirm, let id = workspaceToClose { closeWorkspace(id) }
+        workspaceToClose = nil
       }
   }
 }
