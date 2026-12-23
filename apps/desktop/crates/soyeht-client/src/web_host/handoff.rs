@@ -13,6 +13,12 @@ pub struct Handoff {
 }
 
 impl Handoff {
+    /// The engine says an agent drives the pane (`web.agent_driving`): a page made after the
+    /// agent's last command learns of the use here.
+    pub fn note_agent_driving(&self) {
+        self.used.store(true, Ordering::Release);
+    }
+
     /// The person pressed, scrolled or typed in the page.
     pub fn note_person(&self) {
         if self.used.load(Ordering::Acquire) {
@@ -47,7 +53,9 @@ impl Handoff {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::cases;
+    use crate::{testing::cases, web_host::access};
+    use serde_json::json;
+    use soyeht_protocol::WebCommandKind;
 
     #[test]
     fn the_pane_changes_hands_as_the_vector_says() {
@@ -66,6 +74,17 @@ mod tests {
                             Err(Handoff::took_over())
                         };
                         assert_eq!(handoff.agent_may_drive(), expected, "{what}");
+                    }
+                    "driving" => handoff.note_agent_driving(),
+                    "background" => {
+                        // As the host does it: only an agent's command asks the hand-off.
+                        let note = json!({
+                            "action": "reload",
+                            "_soyehtAccess": { "session": "human", "background": true },
+                        });
+                        let access = access(&WebCommandKind::Navigate, &note, false).unwrap();
+                        let admitted = !access.is_agents() || handoff.agent_may_drive().is_ok();
+                        assert_eq!(admitted, step["admitted"].as_bool().unwrap(), "{what}");
                     }
                     "person" => handoff.note_person(),
                     "handBack" => handoff.hand_back(),

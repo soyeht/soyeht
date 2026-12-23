@@ -41,9 +41,20 @@ import Testing
   client.applyWebSnapshot(panes: [pane])
   #expect(client.webPanes[pane.paneId]?.warnings == 0)
   #expect(client.webPanes[pane.paneId]?.agentDriving == false)
+  client.applyWebSnapshot(panes: [pane])
+  // A snapshot says nothing of the agent's use, so what the engine said of it stands.
+  #expect(client.webPanes[pane.paneId]?.agentHasDriven == true)
   client.applyWebSnapshot(panes: [])
   #expect(client.webPanes.isEmpty)
 }
+
+/// The engine's own reload of a project page, as its `web.command` carries it.
+private let backgroundReload = WebCommandParams(
+  paneId: "web-1", command: .navigate,
+  args: .object([
+    "action": .string("reload"),
+    "_soyehtAccess": .object(["session": .string("human"), "background": .bool(true)]),
+  ]), timeoutMs: 1_000, operationKey: "operation-reload")
 
 @Test func thePaneChangesHandsAsTheVectorSays() throws {
   let vector = try ContractVector.load("web-control")
@@ -60,6 +71,11 @@ import Testing
         #expect(handoff.agentCommandRunning == admitted, "\(what)")
         handoff.finishAgentCommand()
         #expect(!handoff.agentCommandRunning, "\(what)")
+      case "driving": handoff.noteAgentDriving()
+      case "background":
+        // As the Mac host does it: only an agent's command asks the hand-off.
+        let admitted = !WebCommandAccess.isAgents(backgroundReload) || handoff.beginAgentCommand()
+        #expect(admitted == (step["admitted"] == .bool(true)), "\(what)")
       case "person": handoff.noteHumanInput()
       case "handBack": handoff.handBack()
       default: Issue.record("unknown step: \(what)")

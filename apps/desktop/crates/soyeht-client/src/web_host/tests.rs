@@ -173,6 +173,11 @@ fn an_agent_is_refused_while_a_person_has_the_pane_and_a_person_is_not() {
     page.take_from_an_agent();
     let agent = host(&page).execute(&command(WebCommandKind::Snapshot, "granted", json!({})));
     assert_eq!(error_kind(&agent), ErrorKind::HumanTookOver);
+    // What the agent is told, word for word.
+    assert_eq!(
+        agent.result.unwrap_err().message,
+        "A person has control of this web pane. Wait for hand-back."
+    );
     let person = host(&page).execute(&command(WebCommandKind::Snapshot, "human", json!({})));
     assert!(person.result.is_ok());
     page.handoff.hand_back();

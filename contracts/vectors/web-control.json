@@ -1,5 +1,5 @@
 {
-  "description": "Who has a web pane (contract 11, section 4). Each case is a run of steps on one pane: `agent` is an agent's command arriving (`admitted` says whether it may run), `person` is the person's input in the page, `handBack` is the badge's button. `personHasControl` after a step is also whether the pane shows the badge. Every client passes the same cases (WebControlHandoff in apps/shared, soyeht_client::web_host::Handoff).",
+  "description": "Who has a web pane (contract 11, section 4). Each case is a run of steps on one pane: `agent` is an agent's command arriving (`admitted` says whether it may run), `driving` is the engine saying an agent drives the pane (`web.agent_driving`) to a client that did not run the agent's command, `background` is the engine's own reload of a project page arriving, `person` is the person's input in the page, `handBack` is the badge's button. `personHasControl` after a step is also whether the pane shows the badge. Every client passes the same cases (WebControlHandoff in apps/shared, soyeht_client::web_host::Handoff).",
   "cases": [
     {
       "name": "a pane no agent has used is never taken",
@@ -25,6 +25,29 @@
         { "step": "person", "personHasControl": false },
         { "step": "agent", "admitted": true, "personHasControl": false },
         { "step": "person", "personHasControl": true }
+      ]
+    },
+    {
+      "name": "the person takes a pane the engine says an agent drove",
+      "steps": [
+        { "step": "driving", "personHasControl": false },
+        { "step": "person", "personHasControl": true },
+        { "step": "agent", "admitted": false, "personHasControl": true }
+      ]
+    },
+    {
+      "name": "the engine's own reload is no agent's use",
+      "steps": [
+        { "step": "background", "admitted": true, "personHasControl": false },
+        { "step": "person", "personHasControl": false }
+      ]
+    },
+    {
+      "name": "the engine's own reload runs while the person has the pane",
+      "steps": [
+        { "step": "agent", "admitted": true, "personHasControl": false },
+        { "step": "person", "personHasControl": true },
+        { "step": "background", "admitted": true, "personHasControl": true }
       ]
     },
     {
