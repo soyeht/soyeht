@@ -1,14 +1,12 @@
 //! `pane.view.say`: typed whole and once, and only while what the engine was told says the harness
 //! waits at its prompt, checked before the paste and again before the Enter.
 
-use super::prompt::{ask_about, id_of, kind_of, last_item};
+use super::prompt::{ask_about, id_of, kind_of, last_item, show_screen};
 use super::say_stand_in::*;
 use super::*;
 use crate::offload::Offload;
-use crate::test_panes::Answering;
 use soyeht_protocol::ErrorKind;
-use soyeht_ptyd::wire::{Request, Response};
-use std::sync::{Mutex, atomic::AtomicUsize, atomic::Ordering, mpsc};
+use std::sync::{Mutex, atomic::Ordering, mpsc};
 
 #[test]
 fn a_message_is_typed_whole_as_one_paste_and_once_for_its_key() {
