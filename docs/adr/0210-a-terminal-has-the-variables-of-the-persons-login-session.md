@@ -53,6 +53,18 @@ once per 10 s per engine connection, and input to other terminals waits meanwhil
 resolved from the supervisor's own `PATH`. What it prints is read as systemctl(1) documents it: the
 plain value, or `$'...'` with C escapes when a shell would read something in it.
 
+**A program that reads a pane's conversation from its harness's server is given what a terminal is
+given.** The engine runs it (contract 28), and it starts the person's background service when that
+is not running, so a service it starts must not lack the session the pane has. The engine takes both
+lists from one function (`soyeht_ptyd::terminal_environment`) and asks the user manager itself,
+with the same deadline and the `systemctl` of its own `PATH`; where the table says the supervisor's
+own values, these are the engine's own. It asks when a pane's conversation is first listed, off the
+Core lock. The answer is one for the whole engine process, not one per connection, and stands for
+ten seconds; so does the lack of one, which is not asked for again at once. A manager that hangs
+delays that first listing by up to about two seconds, and the first listings of other panes wait
+behind it. The failure is in the engine's log under the name the supervisor's has,
+`ptyd.session_environment_unknown`.
+
 **The screen comes from one place.** A supervisor can outlive a session. Once the manager names a
 screen, none of the four screen variables of the supervisor's own is used: an old
 `WAYLAND_DISPLAY` beside a new `DISPLAY` would send a program to a screen that is gone. The desktop's

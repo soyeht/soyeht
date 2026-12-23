@@ -29,7 +29,8 @@
 //! - [`stdio`]: standard output with no buffer of its own, for a program that carries bytes
 //!   between its streams and a socket.
 //! - [`tailscale`]: a request to the local Tailscale daemon, which says who a peer address is.
-//! - [`program`]: a program that ends itself when its own file is gone.
+//! - [`program`]: a program that ends itself when its own file is gone, and the systemd units that
+//!   named it.
 //! - [`fs`]: owner-only files and directories and opens that never follow a link.
 //! - [`library`]: opening a library the app installed itself by its full path, on Windows looking
 //!   for what it needs only in the system folder and in its own.
