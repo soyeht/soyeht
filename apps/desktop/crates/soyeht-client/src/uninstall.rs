@@ -18,6 +18,7 @@ use soyeht_protocol::{
     client_policy::{
         UNINSTALL_APP_IMAGE_NOTE, UNINSTALL_NOT_STARTED, UNINSTALL_OTHER_WINDOW,
         UNINSTALL_PACKAGE_NOTE, UNINSTALL_PROGRAMS_NOTE, UNINSTALL_WORKING, WINDOW_MARKS_FOLDER,
+        WINDOW_MARKS_PROGRAM,
     },
     data_directory::APPIMAGE_FOLDER,
     profile::BUILD_PROFILE,
@@ -135,10 +136,12 @@ pub fn start(delete_data: bool, delete_projects: bool) -> Result<(), Refusal> {
     let directory =
         profile::data_directory_of_profile().map_err(|_| Refusal::Failed(Failure::Profile))?;
     let marks = directory.join(WINDOW_MARKS_FOLDER);
-    let others = platform_fs::open_windows(&marks, std::process::id()).map_err(|error| {
-        log::failure("desktop.windows_not_listed", &error);
-        Refusal::Failed(Failure::Unavailable)
-    })?;
+    let programs = [WINDOW_MARKS_PROGRAM];
+    let others =
+        platform_fs::open_windows(&marks, std::process::id(), &programs).map_err(|error| {
+            log::failure("desktop.windows_not_listed", &error);
+            Refusal::Failed(Failure::Unavailable)
+        })?;
     if let Some(other) = others.first() {
         return Err(Refusal::OtherWindow(*other));
     }

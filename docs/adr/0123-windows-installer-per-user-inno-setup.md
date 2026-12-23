@@ -154,6 +154,11 @@ files (the window's engine and supervisor are in no task); with "delete", `soyeh
 programs, the shortcut and the registry key. The data directory is deleted only through `soyeht uninstall`,
 which already refuses anything but the profile's own folder.
 
+One case leaves the lid action as keep-awake set it: both runs of `soyeht uninstall` fail for another
+reason, such as a program the system quarantined or one that ran out of time, and the tasks then go by
+name only. The record of the lid action stays in the kept data, and the engine of a reinstall puts the
+action back when it starts.
+
 ### Robustness of the script
 
 The paths the PowerShell steps use are passed in environment variables, never in the script text (a user

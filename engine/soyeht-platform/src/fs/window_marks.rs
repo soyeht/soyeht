@@ -20,9 +20,6 @@ use crate::process::inspect::executable_of;
 const CLAIM_TRIES: u32 = 100;
 const CLAIM_PAUSE: Duration = Duration::from_millis(10);
 
-/// What the names of the product's programs begin with, in lower case.
-const PROGRAM_PREFIX: &str = "soyeht";
-
 /// Marks the window of process `process` as open in `marks`, until the returned file is closed.
 /// The files that ended windows left are removed.
 ///
@@ -30,7 +27,8 @@ const PROGRAM_PREFIX: &str = "soyeht";
 /// What keeps the folder from being made private or the file from being locked.
 pub fn announce_window(marks: &Path, process: u32) -> io::Result<File> {
     ensure_private_dir(marks).map_err(io::Error::from)?;
-    for (_, path) in others(marks, process)?.closed {
+    // Where nothing can be asked of a lock, only the file of an id no process has is removed.
+    for (_, path) in others(marks, process, None)?.closed {
         match fs::remove_file(path) {
             Ok(()) => {}
             // Another window that is starting removed it.
@@ -61,30 +59,46 @@ fn claim(file: &File) -> io::Result<()> {
 }
 
 /// The process ids of the open windows marked in `marks`, other than the window of process
-/// `except`.
+/// `except`. `programs` are the names of the window programs, which decide where the file system
+/// has no locks.
 ///
 /// # Errors
 /// What keeps the folder or a file in it from being read.
-pub fn open_windows(marks: &Path, except: u32) -> io::Result<Vec<u32>> {
-    let mut open = others(marks, except)?.open;
+pub fn open_windows(marks: &Path, except: u32, programs: &[&str]) -> io::Result<Vec<u32>> {
+    let mut open = others(marks, except, Some(programs))?.open;
     open.sort_unstable();
     Ok(open)
 }
 
 /// Whether the window of process `process` is open, by what a try at its lock came to. A file
-/// system with no locks cannot be asked, so the id is: a window is open while a program of the
-/// product runs under it.
-fn is_open(lock: FileLock, process: u32, executable: impl FnOnce(u32) -> Option<String>) -> bool {
+/// system with no locks cannot be asked, so the id is: a window is open while one of `programs`,
+/// or with none named any program, runs under it.
+fn is_open(
+    lock: FileLock,
+    process: u32,
+    programs: Option<&[&str]>,
+    executable: impl FnOnce(u32) -> Option<String>,
+) -> bool {
     match lock {
         FileLock::Held => true,
         FileLock::Taken => false,
-        FileLock::Unsupported => executable(process).is_some_and(|path| {
-            Path::new(&path)
-                .file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.to_ascii_lowercase().starts_with(PROGRAM_PREFIX))
-        }),
+        FileLock::Unsupported => executable(process)
+            .is_some_and(|path| programs.is_none_or(|names| is_one_of(&path, names))),
     }
+}
+
+/// Whether the program at `path` is one of `names`, whatever the case and with or without
+/// Windows' `.exe` or the ` (deleted)` Linux adds to the path of a file that was replaced.
+fn is_one_of(path: &str, names: &[&str]) -> bool {
+    let path = path.strip_suffix(" (deleted)").unwrap_or(path);
+    Path::new(path)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .map(|name| name.to_ascii_lowercase())
+        .is_some_and(|name| {
+            let name = name.strip_suffix(".exe").unwrap_or(&name);
+            names.iter().any(|wanted| wanted.eq_ignore_ascii_case(name))
+        })
 }
 
 struct Windows {
@@ -92,7 +106,7 @@ struct Windows {
     closed: Vec<(u32, PathBuf)>,
 }
 
-fn others(marks: &Path, except: u32) -> io::Result<Windows> {
+fn others(marks: &Path, except: u32, programs: Option<&[&str]>) -> io::Result<Windows> {
     let mut windows = Windows {
         open: Vec::new(),
         closed: Vec::new(),
@@ -120,7 +134,7 @@ fn others(marks: &Path, except: u32) -> io::Result<Windows> {
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             Err(error) => return Err(error),
         };
-        if is_open(try_lock_file(&file)?, process, executable_of) {
+        if is_open(try_lock_file(&file)?, process, programs, executable_of) {
             windows.open.push(process);
         } else {
             windows.closed.push((process, path));
@@ -137,13 +151,13 @@ mod tests {
     fn a_window_is_open_while_its_file_is_held_and_a_crashed_one_is_cleared() {
         let marks = std::env::temp_dir().join(format!("next-windows-{}", std::process::id()));
         let _ = fs::remove_dir_all(&marks);
-        assert!(open_windows(&marks, 0).unwrap().is_empty());
+        assert!(open_windows(&marks, 0, &[]).unwrap().is_empty());
         let first = announce_window(&marks, 7).unwrap();
         let second = announce_window(&marks, 9).unwrap();
-        assert_eq!(open_windows(&marks, 0).unwrap(), [7, 9]);
-        assert_eq!(open_windows(&marks, 7).unwrap(), [9]);
+        assert_eq!(open_windows(&marks, 0, &[]).unwrap(), [7, 9]);
+        assert_eq!(open_windows(&marks, 7, &[]).unwrap(), [9]);
         drop(second);
-        assert_eq!(open_windows(&marks, 0).unwrap(), [7]);
+        assert_eq!(open_windows(&marks, 0, &[]).unwrap(), [7]);
         let third = announce_window(&marks, 11).unwrap();
         assert!(!marks.join("9").exists());
         drop((first, third));
@@ -163,28 +177,43 @@ mod tests {
         });
         let window = announce_window(&marks, 7).unwrap();
         look.join().unwrap();
-        assert_eq!(open_windows(&marks, 0).unwrap(), [7]);
+        assert_eq!(open_windows(&marks, 0, &[]).unwrap(), [7]);
         drop(window);
         fs::remove_dir_all(&marks).unwrap();
     }
 
     #[test]
-    fn with_no_locks_a_window_is_open_while_a_program_of_the_product_has_its_id() {
-        let runs = |path: &'static str| move |_| Some(path.to_owned());
+    fn with_no_locks_a_window_is_open_while_a_window_program_has_its_id() {
+        const PROGRAMS: [&str; 2] = ["soyeht-desktop", "Soyeht Next"];
+        let open = |lock, path: Option<&str>| {
+            is_open(lock, 7, Some(&PROGRAMS), |_| path.map(str::to_owned))
+        };
         let unlocked = FileLock::Unsupported;
-        assert!(is_open(unlocked, 7, runs("/usr/lib/soyeht/soyeht-desktop")));
-        assert!(is_open(
-            unlocked,
-            7,
-            runs("/Applications/A.app/Contents/MacOS/Soyeht Next")
-        ));
-        assert!(!is_open(unlocked, 7, runs("/usr/bin/vim")));
-        assert!(!is_open(unlocked, 7, |_| None));
-        assert!(is_open(FileLock::Held, 7, |_| None));
-        assert!(!is_open(
+        for window in [
+            "/usr/lib/soyeht/soyeht-desktop",
+            "/usr/lib/soyeht/soyeht-desktop (deleted)",
+            "/programs/Soyeht-Desktop.EXE",
+            "/Applications/A.app/Contents/MacOS/Soyeht Next",
+        ] {
+            assert!(open(unlocked, Some(window)), "{window}");
+        }
+        // The id of an ended window can be the command's own, the engine's or anyone's.
+        for other in [
+            "/usr/bin/soyeht",
+            "/usr/lib/soyeht/soyeht-engine",
+            "/usr/bin/vim",
+        ] {
+            assert!(!open(unlocked, Some(other)), "{other}");
+        }
+        assert!(!open(unlocked, None));
+        assert!(open(FileLock::Held, None));
+        assert!(!open(
             FileLock::Taken,
-            7,
-            runs("/usr/lib/soyeht/soyeht-desktop")
+            Some("/usr/lib/soyeht/soyeht-desktop")
         ));
+        // A starting window removes no file whose id a process still has.
+        assert!(is_open(unlocked, 7, None, |_| Some(
+            "/usr/bin/vim".to_owned()
+        )));
     }
 }

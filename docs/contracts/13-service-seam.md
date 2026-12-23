@@ -408,7 +408,8 @@ program files stay.
 (`flock` on macOS and Linux, `LockFileEx` on Windows) of a file of its own in `windows/`
 (`x-clientPolicy.windowMarks.folder`) of the data directory, named by its process id: the Linux and
 Windows window from Rust, the Mac app from `apps/shared` (`WindowMark`). Where the file system has no
-locks, a mark counts while a program of the product runs under its id. `soyeht uninstall
+locks, a mark counts while a window program runs under its id (`x-clientPolicy.windowMarks.program`, or
+the profile's Mac app). `soyeht uninstall
 --list-windows` says which are open and changes nothing. The uninstall refuses while a window of the
 profile other than the one that asks is open, naming its process and changing nothing: the window
 looks before it quits, and the command looks again once it has waited for that window and had its
