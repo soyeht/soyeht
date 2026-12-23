@@ -244,6 +244,8 @@ pub const PAIRING_FULL_CONTROL: &str =
     "This device will be able to do everything you can do at this computer.";
 pub const MOVE_MENU: &str = "Move to…";
 pub const MOVE_NO_COMPUTERS: &str = "Add another computer to move a session to it.";
+pub const MOVE_THIS_COMPUTER: &str = "this computer";
+pub const MOVE_ANOTHER_COMPUTER: &str = "another computer";
 pub const MOVE_CHECKING: &str = "Checking…";
 pub const MOVE_READY: &str = "Ready";
 pub const MOVE_CHECK_FAILED: &str = "{machine} did not answer.";
@@ -300,6 +302,9 @@ pub const MOVE_PAUSED_CANCELLING_HERE: &str =
     "This computer did not answer the cancel, so the move is not undone here yet.";
 pub const MOVE_PAUSED_COMMITTING: &str =
     "This computer is still finishing the move to {machine}. Cancel the move again in a moment.";
+pub const MOVE_BRING_BACK_NEEDS_COMPUTER: &str =
+    "Bring it back needs {machine}, which this window does not reach.";
+pub const MOVE_OPEN_THERE_NOT_YET: &str = "A session on {machine} can't be opened from here yet.";
 pub const MOVE_WAITING_SOURCE: &str = "Waiting for this computer to finish the move.";
 pub const MOVE_WAITING_TARGET: &str = "Waiting for {machine} to finish.";
 pub const MOVE_UNREACHABLE: &str = "{machine} is not answering. Soyeht keeps trying.";

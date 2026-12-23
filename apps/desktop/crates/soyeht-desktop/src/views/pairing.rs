@@ -114,33 +114,36 @@ fn compact(fingerprint: &str) -> String {
 
 /// The place of the rail that holds the phones: what the Mac's "iPhone or iPad" place holds, the
 /// button that pairs one, the requests that wait for the person while the sheet is closed, and
-/// the devices already paired.
+/// the devices already paired. A machine reached by `ssh` shows its devices only, to read: who pairs
+/// and who is revoked is decided at the machine (contract 22, section 3). The notice of the devices
+/// added asks to revoke them and waits until it is dismissed, so it is left for the machine's own
+/// window; the list says when and from where each was added.
 pub(super) fn phone_place(
     wb: &mut Workbench,
     cx: &mut Context<Workbench>,
     palette: &'static Palette,
 ) -> AnyElement {
     let connected = wb.state.connection == Connection::Connected;
-    let pair = pressable(
-        make_pill("pair-phone", palette, copy::PAIR_BUTTON),
-        connected,
-        cx,
-        ui::open,
-    );
+    let decides = ui::decides_here(wb);
+    let pair = decides.then(|| {
+        let pill = make_pill("pair-phone", palette, copy::PAIR_BUTTON)
+            .debug_selector(|| "pair-phone".to_owned());
+        pressable(pill, connected, cx, ui::open)
+    });
     let notice = (
         wb.state.pairing.notice().to_vec(),
         wb.state.pairing.notice_failure().map(str::to_owned),
     );
     let waiting: Vec<Request> = wb.state.pairing.requests().to_vec();
     let devices: Vec<Device> = wb.state.pairing.devices().to_vec();
-    let waiting = waiting.iter().filter(|request| !request.closed);
+    let waiting = waiting.iter().filter(|request| decides && !request.closed);
     let mut rows: Vec<AnyElement> = waiting
         .map(|request| entry_row(Entry::Waiting(request), palette, cx))
         .collect();
     rows.extend(
         devices
             .iter()
-            .map(|device| entry_row(Entry::Paired(device), palette, cx)),
+            .map(|device| entry_row(Entry::Paired(device, decides), palette, cx)),
     );
     let list = if rows.is_empty() {
         empty_state(palette, Some(Icon::Smartphone), copy::NO_DEVICES, None).into_any_element()
@@ -152,10 +155,10 @@ pub(super) fn phone_place(
             palette,
             copy::PHONE_TITLE,
             copy::PHONE_SUBTITLE,
-            pair,
+            div().children(pair),
         ))
-        .children(notice_card(notice, palette, cx))
-        .children(revoke_question(wb, palette, cx))
+        .children(decides.then(|| notice_card(notice, palette, cx)).flatten())
+        .children(decides.then(|| revoke_question(wb, palette, cx)).flatten())
         .child(list);
     place_card(palette, Icon::Smartphone, copy::PHONE_TITLE, page)
 }
@@ -165,8 +168,9 @@ enum Entry<'a> {
     /// It came in while the sheet was closed and can be denied; allowing it is the sheet's, where
     /// the code is typed.
     Waiting(&'a Request),
-    /// Its name, the ends of its key, whether it is paired, and the way to revoke.
-    Paired(&'a Device),
+    /// Its name, the ends of its key, whether it is paired, and the way to revoke where this
+    /// window decides that.
+    Paired(&'a Device, bool),
 }
 
 fn entry_row(
@@ -174,6 +178,10 @@ fn entry_row(
     palette: &'static Palette,
     cx: &mut Context<Workbench>,
 ) -> AnyElement {
+    let kind = match entry {
+        Entry::Waiting(_) => "pairing-waiting",
+        Entry::Paired(..) => "paired-device",
+    };
     let (name, note, status, button) = match entry {
         Entry::Waiting(request) => (
             request.device_name.clone(),
@@ -184,9 +192,9 @@ fn entry_row(
             (copy::WAITING_FOR_APPROVAL, palette.warning()),
             Some(deny_button(cx, palette, request, "deny-waiting")),
         ),
-        Entry::Paired(device) => {
+        Entry::Paired(device, revocable) => {
             let id = device.device_id.clone();
-            let revoke = (!device.revoked).then(|| {
+            let revoke = (revocable && !device.revoked).then(|| {
                 action(
                     cx,
                     palette,
@@ -194,6 +202,7 @@ fn entry_row(
                     (Role::Destructive, copy::REVOKE),
                     (true, move |this, cx| ui::ask_to_revoke(this, &id, cx)),
                 )
+                .debug_selector(|| "revoke-device".to_owned())
             });
             let status = if device.revoked {
                 (copy::REVOKED, palette.danger())
@@ -226,6 +235,7 @@ fn entry_row(
                 .child(status.0),
         )
         .children(button)
+        .debug_selector(|| kind.to_owned())
         .into_any_element()
 }
 
@@ -270,15 +280,16 @@ fn notice_card(
                 line.as_deref().unwrap_or_default(),
             ));
         }
-        card = card
-            .child(caption(palette).child(copy::NOTICE_NOTE))
-            .child(action(
+        card = card.child(caption(palette).child(copy::NOTICE_NOTE)).child(
+            action(
                 cx,
                 palette,
                 "notice-dismiss".into(),
                 (Role::Secondary, copy::DISMISS),
                 (true, |this, cx| ui::dismiss_notice(this, cx)),
-            ));
+            )
+            .debug_selector(|| "notice-dismiss".to_owned()),
+        );
     }
     Some(with_failure(card, failure, palette))
 }
@@ -598,7 +609,33 @@ fn request_card(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::theme::ThemeName;
+    use crate::{destination::Destination, theme::ThemeName, workbench::machines::testing};
+
+    #[gpui::test]
+    fn a_machine_reached_by_ssh_shows_its_devices_to_read_and_decides_nothing_of_them(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        // The window has this computer and a machine reached by `ssh`, which is in view or not.
+        for by_ssh in [true, false] {
+            let workbench = testing::window(cx, by_ssh);
+            workbench.update(cx, |this, cx| {
+                this.destination = Destination::Phone;
+                testing::tell_of_devices(this, cx);
+                assert_eq!(this.state.pairing.requests().len(), 1);
+                assert_eq!(this.state.pairing.notice().len(), 1);
+            });
+            assert!(testing::draws(cx, &workbench, "paired-device"));
+            for decides in [
+                "pair-phone",
+                "pairing-waiting",
+                "revoke-device",
+                "notice-dismiss",
+            ] {
+                let drawn = testing::draws(cx, &workbench, decides);
+                assert_eq!(drawn, !by_ssh, "{decides}");
+            }
+        }
+    }
 
     #[test]
     fn a_qr_code_is_dark_on_light_in_every_theme() {
