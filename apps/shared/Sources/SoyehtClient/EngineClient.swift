@@ -538,6 +538,7 @@ public final class EngineClient {
             $0.confidence = event.confidence
             $0.phrase = event.phrase
           }
+          if let changed = self.pane(event.paneId) { renderedViews.paneChanged(changed) }
         }
         if pane.mode == .agent && event.state == .dead { refreshHarnesses() }
       }

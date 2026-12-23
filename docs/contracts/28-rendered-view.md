@@ -250,14 +250,26 @@ The terminal is the one place input goes, so a harness sees the same bytes whoev
   one piece of terminal input (`inputChunkBytes`) is refused whole, so no failure part way leaves
   a paste open.
 - **Stop is a key, not a message.** It goes with `pane.input` under the rule above, against an
-  older engine too: `ESC` chooses nothing that runs.
+  older engine too: `ESC` chooses nothing that runs, though it does dismiss a menu or deny a
+  dialog that no hook reported. It is offered while a message waits, whose text is still in the
+  field.
 - **One message at a time.** The client keeps the text in its field while it is on its way, and
   empties the field once the engine says it was typed whole. It gives each message one
   idempotency key, so a try after a lost connection or `pane_busy` types it once.
 - **A busy harness.** A message refused with `harness_busy` waits in its field, and the client sends
-  it, with a new key, when a page says the harness is back at its prompt. It waits for as long as
-  the person sees it: a change of the field, "Don't send", a view that closes, a connection that
-  drops or a view the engine starts again gives it up, and the text stays in the field.
+  it, with a new key, when a page says the harness is back at its prompt. There is **no time
+  limit** while the view is shown and connected and the notice with "Don't send" is on screen: a
+  message written during a turn goes at its end, as the harness's own queued messages do. So after
+  a draft or a menu at the computer it waits until the next turn ends.
+- **A wait that ends otherwise.** The person's own change of the field or "Don't send" drops the
+  message with no word. A view that closes, a connection that drops, a view the engine starts
+  again, a pane that ends or that no longer runs the program viewed give it up: the client says it
+  was not sent, beside the field, until the field changes. A message on its way when one of these
+  happens never starts to wait.
+- **What a client says** of a refusal, of a message and of why it takes none are the sentences of
+  `x-clientPolicy.texts`, the same in every client. A message whose Enter was withheld (`refused`)
+  may be in the program's input line, and one cut short (`complete` false with no `refused`) is
+  `texts.terminalNotTakingInput`: the two are not one.
 
 ### `pane.view.say`
 

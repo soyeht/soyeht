@@ -128,7 +128,7 @@ import SwiftUI
     let state = RenderedComposerState(
       keys: client.renderedInputBlock(paneId),
       message: client.renderedMessageBlock(paneId, message: draft),
-      sending: message?.state == .sending,
+      sending: message?.state == .sending, waiting: message?.state == .waiting,
       draftIsEmpty: draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
       turnRunning: pane?.state.isTurnRunning == true)
     return VStack(alignment: .leading, spacing: PaneInteriorMetrics.tightSpacing) {
@@ -165,10 +165,10 @@ import SwiftUI
     HStack(spacing: PaneInteriorMetrics.compactSpacing) {
       note(state.sentence)
       if state == .waiting {
-        Button("Don't send") { client.dropRenderedMessage(paneId) }
+        Button(ClientPolicy.renderedDoNotSend) { client.dropRenderedMessage(paneId) }
           .buttonStyle(PanePillButtonStyle(.secondary, style: style))
       } else if state.terminalHelps {
-        Button("Type in the terminal", action: openTerminal)
+        Button(ClientPolicy.renderedTypeInTerminal, action: openTerminal)
           .buttonStyle(PanePillButtonStyle(.secondary, style: style))
       }
     }
@@ -178,7 +178,7 @@ import SwiftUI
     HStack(spacing: PaneInteriorMetrics.compactSpacing) {
       note(block.sentence)
       if block.terminalHelps {
-        Button("Type in the terminal", action: openTerminal)
+        Button(ClientPolicy.renderedTypeInTerminal, action: openTerminal)
           .buttonStyle(PanePillButtonStyle(.secondary, style: style))
       }
     }
@@ -214,55 +214,6 @@ import SwiftUI
     AgentPromptDrafts.shared.set(result.text, for: paneId)
     caret.place(at: result.cursor, in: result.text)
     focused = true
-  }
-}
-
-extension RenderedInputBlock {
-  fileprivate var sentence: String {
-    switch self {
-    case .disconnected: "Not connected to the computer."
-    case .ended: "The program has ended."
-    case .question: "Answer the question first."
-    case .notLive: "This conversation is not live: a dialog could be waiting on the terminal."
-    case .reading: "Still reading the conversation. Send again."
-    case .unreportedHarness: "A dialog of this program would not show here."
-    case .tooLong: "Too long to type from here in one piece."
-    case .olderEngine: "This computer's Soyeht is older and takes no message from here."
-    case .notStarted: "The program was not seen at its prompt yet."
-    }
-  }
-
-  /// The terminal face takes what this one refuses.
-  fileprivate var terminalHelps: Bool {
-    switch self {
-    case .disconnected, .ended, .reading: false
-    case .question, .notLive, .unreportedHarness, .tooLong, .olderEngine, .notStarted: true
-    }
-  }
-}
-
-extension RenderedDelivery {
-  fileprivate var sentence: String {
-    switch self {
-    case .sending: "Sending…"
-    case .waiting: "The program is busy. This is sent when it is ready."
-    case .refused(.terminalOnly): "The computer cannot type into what the program shows now."
-    case .refused(.unread): "The computer could not read the program's screen. Send again."
-    case .refused(.stale): "The conversation changed. Read it, then send again."
-    case .refused(.invalid): "This message cannot be typed from here."
-    case .refused(.notTyped): "Nothing was typed. Send again."
-    case .refused(.noEnter):
-      "Not sent. The text may be in the terminal's input line: look there first."
-    case .refused(.unknown):
-      "It may not have arrived. Look at the conversation before sending again."
-    }
-  }
-
-  fileprivate var terminalHelps: Bool {
-    switch self {
-    case .sending, .waiting, .refused(.unread), .refused(.stale), .refused(.notTyped): false
-    case .refused(.terminalOnly), .refused(.invalid), .refused(.noEnter), .refused(.unknown): true
-    }
   }
 }
 

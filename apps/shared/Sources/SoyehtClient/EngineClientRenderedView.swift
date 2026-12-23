@@ -13,6 +13,9 @@ extension EngineClient {
   /// the reading; `owner` is the view (or its model), which `hideRenderedView` names again.
   public func showRenderedView(_ paneId: String, owner: AnyObject) {
     guard renderedViews.attach(owner, paneId: paneId) else { return }
+    // What is said of a message goes with the next change of the field, made with no view up too.
+    let draft = AgentPromptDrafts.shared.text(for: paneId)
+    renderedDraftChanged(draft, in: paneId)
     startRenderedViewReading(paneId)
   }
 
@@ -37,7 +40,7 @@ extension EngineClient {
     if !engineOffers(.view_say) { return .olderEngine }
     if let keys { return keys }
     let view = renderedViews.view(of: paneId)
-    if !view.reportsQuestions { return .unreportedHarness }
+    if !view.reportsQuestions { return .notTypable }
     if !view.started { return .notStarted }
     return RenderedInput.isTooLong(message) ? .tooLong : nil
   }
@@ -67,9 +70,6 @@ extension EngineClient {
     renderedViews.dropMessage(paneId)
   }
 
-  /// How often a message is sent while the engine could not read the screen.
-  private static let renderedSayTries = 3
-
   private func sayRenderedMessage(_ text: String, to paneId: String) async {
     guard let cursor = renderedViews.readCursor(of: paneId) else {
       renderedViews.finishMessage(paneId, .refused(.stale))
@@ -80,14 +80,19 @@ extension EngineClient {
       paneId: paneId, epoch: cursor.epoch, afterSeq: cursor.afterSeq, text: text,
       idempotencyKey: UUID().uuidString)
     var left: RenderedDelivery?
-    for attempt in 1...Self.renderedSayTries {
+    for attempt in 1...ClientPolicy.capsRenderedSayTries {
       do {
         let answer = try await mutation(.paneViewSay, params).decoded(PaneViewSayResult.self)
         left = RenderedDelivery(answer)
       } catch ClientFailure.remote(let kind, _, _)
-        where kind == ErrorKind.pane_busy.rawValue && attempt < Self.renderedSayTries
+        where kind == ErrorKind.pane_busy.rawValue && attempt < ClientPolicy.capsRenderedSayTries
       {
-        continue
+        do {
+          try await Task.sleep(for: .milliseconds(ClientPolicy.renderedSayRetryMs))
+          continue
+        } catch {
+          left = .refused(.unread)
+        }
       } catch {
         left = RenderedDelivery(failure: error)
         if left == .refused(.unknown) {
@@ -110,10 +115,10 @@ extension EngineClient {
   private func sendWaitingMessage(_ paneId: String) {
     guard let text = renderedViews.takeWaitingMessage(paneId) else { return }
     // Only what the person still sees in the field.
-    guard AgentPromptDrafts.shared.text(for: paneId) == text,
-      renderedMessageBlock(paneId, message: text) == nil
-    else {
-      renderedViews.finishMessage(paneId, nil)
+    let unchanged = AgentPromptDrafts.shared.text(for: paneId) == text
+    guard unchanged, renderedMessageBlock(paneId, message: text) == nil else {
+      // The person's own change of the field needs no word; anything else does.
+      renderedViews.finishMessage(paneId, unchanged ? .refused(.givenUp) : nil)
       return
     }
     Task { @MainActor in await sayRenderedMessage(text, to: paneId) }

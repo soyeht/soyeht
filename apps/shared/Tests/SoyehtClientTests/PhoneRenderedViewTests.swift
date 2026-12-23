@@ -126,7 +126,7 @@ private func words(_ rows: [RenderedRow]) -> [String] {
 // MARK: The client
 
 /// A paired device's engine: it serves one view and records what it is asked.
-@MainActor private final class PhoneEngine {
+@MainActor final class PhoneEngine {
   var items: [RenderedItem] = []
   var state = RenderedViewState.live
   var epoch = "e1"
@@ -140,6 +140,17 @@ private func words(_ rows: [RenderedRow]) -> [String] {
   var asked: [(method: RequestMethod, params: JsonValue)] = []
   var reads = 0
   var refusal: [RequestMethod: String] = [:]
+  /// How many `pane.view.say` lose their connection before they are answered.
+  var dropping = 0
+  /// While true a `pane.view.say` is not answered until `answerSays`.
+  var holding = false
+  private var held: [CheckedContinuation<Void, Never>] = []
+
+  func answerSays() {
+    holding = false
+    for say in held { say.resume() }
+    held.removeAll()
+  }
 
   func serve(_ method: RequestMethod, _ params: JsonValue) async throws -> JsonValue {
     if method == .paneViewRead {
@@ -151,6 +162,11 @@ private func words(_ rows: [RenderedRow]) -> [String] {
     }
     asked.append((method, params))
     if method == .paneViewSay {
+      if holding { await withCheckedContinuation { held.append($0) } }
+      if dropping > 0 {
+        dropping -= 1
+        throw ClientFailure.disconnected
+      }
       if !saying.isEmpty { throw ClientFailure.remote(saying.removeFirst().rawValue, "refused") }
       return try .encoded(said)
     }
@@ -161,7 +177,7 @@ private func words(_ rows: [RenderedRow]) -> [String] {
   func count(_ method: RequestMethod) -> Int { asked.filter { $0.method == method }.count }
 }
 
-@MainActor private func phone(_ engine: PhoneEngine) throws -> EngineClient {
+@MainActor func phone(_ engine: PhoneEngine) throws -> EngineClient {
   let client = EngineClient(
     credential: DeviceCredential(
       engineId: "engine", deviceId: "phone",
@@ -185,7 +201,7 @@ private func pane(_ foreground: String? = "registry.claude-acp") -> Pane {
 }
 
 /// A phone whose view of `p` holds `items`.
-@MainActor private func showing(_ items: [RenderedItem]) async throws -> (
+@MainActor func showing(_ items: [RenderedItem]) async throws -> (
   PhoneEngine, EngineClient, RenderedViewOwner
 ) {
   let engine = PhoneEngine()
@@ -263,19 +279,19 @@ private actor Typed {
 }
 
 /// The messages `pane.view.say` was asked to type.
-@MainActor private func said(_ engine: PhoneEngine) throws -> [PaneViewSayParams] {
+@MainActor func said(_ engine: PhoneEngine) throws -> [PaneViewSayParams] {
   try engine.asked.filter { $0.method == .paneViewSay }
     .map { try $0.params.decoded(PaneViewSayParams.self) }
 }
 
 /// Puts `text` in the field of `p`, as the person does, and sends it.
-@MainActor private func send(_ text: String, from client: EngineClient) -> Bool {
+@MainActor func send(_ text: String, from client: EngineClient) -> Bool {
   AgentPromptDrafts.shared.set(text, for: "p")
   return client.sendRenderedMessage(text, to: "p")
 }
 
 /// Reads the view again and waits until the client holds what the engine says now.
-@MainActor private func readAgain(_ client: EngineClient, _ engine: PhoneEngine) async {
+@MainActor func readAgain(_ client: EngineClient, _ engine: PhoneEngine) async {
   let before = engine.reads
   client.resumeRenderedViews()
   await settle { engine.reads > before && client.renderedViews.isCurrent("p") }
@@ -283,7 +299,7 @@ private actor Typed {
 
 /// The event of a harness that came back to its prompt: the view's state and `lastSeq` are as
 /// they were. Waits for the read it brings.
-@MainActor private func promptEvent(_ client: EngineClient, _ engine: PhoneEngine) async throws {
+@MainActor func promptEvent(_ client: EngineClient, _ engine: PhoneEngine) async throws {
   let before = engine.reads
   let event = PaneViewChangedEvent(paneId: "p", state: engine.state, lastSeq: "1")
   try client.applyRenderedViewEvent(.encoded(event))
@@ -337,7 +353,7 @@ private actor Typed {
     #expect(!send("hi", from: client))
     engine.reports = false
     await readAgain(client, engine)
-    #expect(client.renderedMessageBlock("p") == .unreportedHarness)
+    #expect(client.renderedMessageBlock("p") == .notTypable)
     #expect(engine.count(.paneViewSay) == 0)
     client.hideRenderedView("p", owner: owner)
   }
@@ -345,7 +361,7 @@ private actor Typed {
   @Test func aRefusedMessageStaysInItsFieldAndIsNeverSentAgainByItself() async throws {
     let cases: [(ErrorKind, RenderedRefusal)] = [
       (.terminal_only, .terminalOnly), (.stale_reference, .stale), (.invalid_params, .invalid),
-      (.internal_error, .unknown), (.resync_required, .unknown),
+      (.internal_error, .unknown), (.resync_required, .unknown), (.input_left, .inputLeft),
     ]
     for (kind, refusal) in cases {
       let (engine, client, owner) = try await showing([Fixture.item("a", seq: 1)])
@@ -364,7 +380,7 @@ private actor Typed {
   @Test func aMessageTypedWithNoEnterOrNotAtAllSaysWhich() async throws {
     let cases: [(PaneViewSayResult, RenderedRefusal)] = [
       (PaneViewSayResult(acceptedBytes: 14, complete: false, refused: .harness_busy), .noEnter),
-      (PaneViewSayResult(acceptedBytes: 5, complete: false), .noEnter),
+      (PaneViewSayResult(acceptedBytes: 5, complete: false), .partial),
       (PaneViewSayResult(acceptedBytes: 0, complete: false), .notTyped),
     ]
     for (answer, refusal) in cases {
@@ -394,7 +410,7 @@ private actor Typed {
   }
 
   /// A message said while the harness works.
-  private func waiting() async throws -> (PhoneEngine, EngineClient, RenderedViewOwner) {
+  func waiting() async throws -> (PhoneEngine, EngineClient, RenderedViewOwner) {
     let (engine, client, owner) = try await showing([Fixture.item("a", seq: 1)])
     engine.saying = [.harness_busy]
     engine.idle = false
@@ -444,27 +460,25 @@ private actor Typed {
     client.hideRenderedView("p", owner: owner)
   }
 
-  @Test func aMessageNoLongerWhatThePersonSeesOrForThatSessionDoesNotGo() async throws {
-    let givenUp: [(String, @MainActor (EngineClient, PhoneEngine) -> Void)] = [
+  @Test func aMessageNoLongerWhatThePersonSeesDoesNotGo() async throws {
+    let dropped: [(String, @MainActor (EngineClient) -> Void)] = [
       (
         "changed",
-        { client, _ in
+        { client in
           AgentPromptDrafts.shared.set("next, and", for: "p")
           client.renderedDraftChanged("next, and", in: "p")
         }
       ),
-      ("changed with no view up", { _, _ in AgentPromptDrafts.shared.set("", for: "p") }),
-      ("given up", { client, _ in client.dropRenderedMessage("p") }),
-      ("disconnected", { client, _ in client.renderedViews.cancelInFlight() }),
-      ("another view", { _, engine in engine.epoch = "e2" }),
+      ("changed with no notice of it", { _ in AgentPromptDrafts.shared.set("", for: "p") }),
+      ("given up", { client in client.dropRenderedMessage("p") }),
     ]
-    for (name, giveUp) in givenUp {
+    for (name, drop) in dropped {
       let (engine, client, owner) = try await waiting()
-      giveUp(client, engine)
+      drop(client)
       engine.idle = true
       await readAgain(client, engine)
       await settle { client.renderedViews.message(of: "p") == nil }
-      #expect(client.renderedViews.message(of: "p") == nil, "\(name)")
+      #expect(client.renderedViews.message(of: "p") == nil, "\(name): their own edit needs no word")
       #expect(engine.count(.paneViewSay) == 1, "\(name)")
       client.hideRenderedView("p", owner: owner)
     }

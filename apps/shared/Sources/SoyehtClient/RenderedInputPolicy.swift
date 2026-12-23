@@ -24,12 +24,46 @@ public enum RenderedInputBlock: Equatable, Sendable {
   case olderEngine
   /// The harness was not seen at its prompt since it started, or since the engine did.
   case notStarted
+  /// The engine types no message into this program: its dialogs are not all told to it, or the
+  /// computer types none.
+  case notTypable
+
+  /// What the client says beside the field.
+  public var sentence: String {
+    switch self {
+    case .disconnected: ClientPolicy.renderedBlockDisconnected
+    case .ended: ClientPolicy.renderedBlockEnded
+    case .question: ClientPolicy.renderedBlockQuestion
+    case .notLive: ClientPolicy.renderedBlockNotLive
+    case .reading: ClientPolicy.renderedBlockReading
+    case .unreportedHarness: ClientPolicy.renderedBlockUnreportedHarness
+    case .tooLong: ClientPolicy.renderedBlockTooLong
+    case .olderEngine: ClientPolicy.renderedBlockOlderEngine
+    case .notStarted: ClientPolicy.renderedBlockNotStarted
+    case .notTypable: ClientPolicy.renderedBlockNotTypable
+    }
+  }
+
+  /// The terminal face takes what this one refuses.
+  public var terminalHelps: Bool {
+    switch self {
+    case .disconnected, .ended, .reading: false
+    case .question, .notLive, .unreportedHarness, .tooLong, .olderEngine, .notStarted,
+      .notTypable:
+      true
+    }
+  }
 }
 
 /// The message a person sent from a pane's conversation, while it is not in the pane.
 public struct RenderedMessage: Equatable, Sendable {
   public let text: String
   public let state: RenderedDelivery
+  /// The `epoch` of the view it was sent against.
+  let epoch: String?
+  /// False once that view closed, started again or lost the connection while the message was on
+  /// its way: it may not wait then.
+  var mayWait = true
 }
 
 public enum RenderedDelivery: Equatable, Sendable {
@@ -41,8 +75,13 @@ public enum RenderedDelivery: Equatable, Sendable {
   /// What the answer of `pane.view.say` leaves of a message: `nil` when it is in the pane.
   init?(_ result: PaneViewSayResult) {
     if result.complete { return nil }
-    let nothing = result.acceptedBytes == 0 && result.refused == nil
-    self = .refused(nothing ? .notTyped : .noEnter)
+    // `refused` says the message was pasted and its Enter withheld; with none, the terminal
+    // stopped taking input part way, or took none of it.
+    if result.refused != nil {
+      self = .refused(.noEnter)
+    } else {
+      self = .refused(result.acceptedBytes == 0 ? .notTyped : .partial)
+    }
   }
 
   /// What a `pane.view.say` that failed leaves of a message (the table of section 5).
@@ -55,9 +94,39 @@ public enum RenderedDelivery: Equatable, Sendable {
     case .harness_busy: self = .waiting
     case .terminal_only: self = .refused(.terminalOnly)
     case .pane_busy: self = .refused(.unread)
+    case .input_left: self = .refused(.inputLeft)
     case .stale_reference: self = .refused(.stale)
     case .invalid_params: self = .refused(.invalid)
     default: self = .refused(.unknown)
+    }
+  }
+
+  /// What the client says beside the field.
+  public var sentence: String {
+    switch self {
+    case .sending: ClientPolicy.renderedSending
+    case .waiting: ClientPolicy.renderedWaiting
+    case .refused(.terminalOnly): ClientPolicy.renderedTerminalOnly
+    case .refused(.unread): ClientPolicy.renderedNotRead
+    case .refused(.stale): ClientPolicy.renderedViewChanged
+    case .refused(.invalid): ClientPolicy.renderedInvalid
+    case .refused(.notTyped): ClientPolicy.renderedNotTyped
+    case .refused(.partial): ClientPolicy.terminalNotTakingInput
+    case .refused(.noEnter): ClientPolicy.renderedNoEnter
+    case .refused(.inputLeft): ClientPolicy.renderedInputLeft
+    case .refused(.givenUp): ClientPolicy.renderedGivenUp
+    case .refused(.unknown): ClientPolicy.renderedUnknown
+    }
+  }
+
+  /// The person goes on in the terminal face.
+  public var terminalHelps: Bool {
+    switch self {
+    case .sending, .waiting: false
+    case .refused(.unread), .refused(.stale), .refused(.notTyped), .refused(.givenUp): false
+    case .refused(.terminalOnly), .refused(.invalid), .refused(.partial), .refused(.noEnter),
+      .refused(.inputLeft), .refused(.unknown):
+      true
     }
   }
 }
@@ -65,7 +134,8 @@ public enum RenderedDelivery: Equatable, Sendable {
 public enum RenderedRefusal: Equatable, Sendable {
   /// The engine types nothing into the pane now: its screen shows no prompt it knows, say.
   case terminalOnly
-  /// The engine could not read the pane's screen.
+  /// The engine could not take the message just then: it did not read the pane's screen, or the
+  /// pane is recovering or moving.
   case unread
   /// The view moved under the message.
   case stale
@@ -73,8 +143,14 @@ public enum RenderedRefusal: Equatable, Sendable {
   case invalid
   /// Nothing reached the terminal.
   case notTyped
-  /// Typed with no Enter: the text may be in the terminal's input line.
+  /// Pasted with its Enter withheld: the text may be in the program's input line.
   case noEnter
+  /// A message pasted before may still be in the program's input line, so nothing was typed.
+  case inputLeft
+  /// The terminal stopped taking input part way: what came after that point was not sent.
+  case partial
+  /// It waited, and the wait ended with nothing sent for a reason other than the person's.
+  case givenUp
   /// It may or may not have arrived: it is never sent again by itself.
   case unknown
 }
@@ -91,12 +167,13 @@ public struct RenderedComposerState: Equatable, Sendable {
   /// (`renderedMessageBlock`). A view that is being read says nothing and keeps the button, or it
   /// would blink at every change of a running turn; a tap then is refused and the screen says why.
   public init(
-    keys: RenderedInputBlock?, message: RenderedInputBlock?, sending: Bool, draftIsEmpty: Bool,
-    turnRunning: Bool
+    keys: RenderedInputBlock?, message: RenderedInputBlock?, sending: Bool, waiting: Bool,
+    draftIsEmpty: Bool, turnRunning: Bool
   ) {
     let stoppable = keys == nil || keys == .reading
     let open = message == nil || message == .reading
-    stops = stoppable && draftIsEmpty && turnRunning
+    // A message that waits is still in the field, and the turn it waits for can be stopped.
+    stops = stoppable && turnRunning && (draftIsEmpty || waiting)
     enabled = stops || (open && !draftIsEmpty && !sending)
     notice = message == .reading ? nil : message
   }

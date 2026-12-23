@@ -28,6 +28,7 @@ extension EngineClient {
     guard !closedPaneIds.contains(pane.paneId) else { return false }
     paneStore.upsert(pane)
     paneSizes.holderChanged(pane.paneId)
+    renderedViews.paneChanged(pane)
     return true
   }
 
@@ -68,7 +69,7 @@ extension EngineClient {
     guard let paneId else { return }
     closedPaneIds.insert(paneId)
     avatarPanes.close(paneId)
-    renderedViews.forget(paneId)
+    renderedViews.remove(paneId)
     paneSizes.forget(paneId)
     let closing = pane(paneId)
     let workspaceId = closing?.workspaceId

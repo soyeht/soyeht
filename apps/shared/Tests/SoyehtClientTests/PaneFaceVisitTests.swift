@@ -32,14 +32,20 @@ import Testing
 
 @Test func theComposerOffersWhatCanBeTyped() {
   func state(
-    _ block: RenderedInputBlock?, empty: Bool = false, running: Bool = false, sending: Bool = false
+    _ block: RenderedInputBlock?, empty: Bool = false, running: Bool = false,
+    sending: Bool = false, waiting: Bool = false
   ) -> RenderedComposerState {
     RenderedComposerState(
-      keys: block, message: block, sending: sending, draftIsEmpty: empty, turnRunning: running)
+      keys: block, message: block, sending: sending, waiting: waiting, draftIsEmpty: empty,
+      turnRunning: running)
   }
   #expect(state(nil).enabled && !state(nil).stops && state(nil).notice == nil)
   #expect(!state(nil, empty: true).enabled)
   #expect(state(nil, empty: true, running: true).stops)
+  // A message that waits keeps its text in the field, and the turn it waits for can be stopped.
+  let waits = state(nil, running: true, waiting: true)
+  #expect(waits.stops && waits.enabled)
+  #expect(!state(nil, running: true).stops, "a draft is sent, not stopped")
   for block in [
     RenderedInputBlock.disconnected, .ended, .question, .notLive, .unreportedHarness, .tooLong,
   ] {
@@ -51,6 +57,7 @@ import Testing
   #expect(!state(nil, sending: true).enabled, "one message at a time")
   // What blocks a message alone, an older engine say, leaves the stop key.
   let older = RenderedComposerState(
-    keys: nil, message: .olderEngine, sending: false, draftIsEmpty: true, turnRunning: true)
+    keys: nil, message: .olderEngine, sending: false, waiting: false, draftIsEmpty: true,
+    turnRunning: true)
   #expect(older.stops && older.notice == .olderEngine)
 }
