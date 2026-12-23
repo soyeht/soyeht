@@ -5,7 +5,7 @@
 //! reply: text, thinking or a tool call; the last block of a reply carries its `stop_reason`) or
 //! bookkeeping the view does not draw.
 
-use super::{Answer, Dialog, Harness};
+use super::{Answer, Dialog, Harness, Prompt};
 use crate::{
     draft::{Decoder, Draft},
     locate,
@@ -51,6 +51,12 @@ pub(super) const HARNESS: Harness = Harness {
             footer: ("tab to amend", "esc to cancel"),
         }),
         at_once: false,
+    },
+    // Seen in 2.1.354: the start hook ran once the prompt was up, after the trust, key, project
+    // server and permission-mode screens. `resume` and `compact` were not seen.
+    prompt: Prompt {
+        bracketed_paste: true,
+        ready_starts: &["startup", "clear"],
     },
 };
 

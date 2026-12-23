@@ -33,6 +33,9 @@ pub(crate) const LINGER_MS: i64 = 3_000;
 /// How long after it was recorded an intent whose operation the supervisor holds is left for its
 /// client to retry before it is forgotten: a client retries within seconds.
 const ORPHAN_AFTER_S: i64 = 60;
+/// What the operation of a message of `pane.view.say` starts with. Its intent is never forgotten:
+/// a message is never typed a second time, however late its key comes back.
+pub(crate) const MESSAGE_OPERATION: &str = "say-";
 /// How long the sweep leaves an intent that is not old enough yet alone.
 const ORPHAN_RECHECK_MS: i64 = 10_000;
 
@@ -131,6 +134,13 @@ impl Core {
                 .any(|waiting| waiting.operation_key == operation_key)
             {
                 self.orphan_inputs.remove(&operation_key);
+                continue;
+            }
+            if operation_key.starts_with(MESSAGE_OPERATION) {
+                // The intent stays and reads as an outcome nobody knows; the supervisor's
+                // receipt is of no use to anyone.
+                self.orphan_inputs.remove(&operation_key);
+                self.confirm_inputs(vec![operation_key]);
                 continue;
             }
             match self.store.drop_input_intent(&operation_key, recorded_by) {

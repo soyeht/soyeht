@@ -18,6 +18,7 @@ use std::{
 };
 
 mod prompt;
+mod say;
 #[cfg(unix)]
 mod served;
 
