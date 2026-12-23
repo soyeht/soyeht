@@ -419,6 +419,7 @@ class ReviewTests(unittest.TestCase):
             "engine/soyeht-web/src/permissions.rs",
             "engine/soyeht-ptyd/src/lib.rs",
             "engine/soyeht-platform/src/anything.rs",
+            "engine/soyeht-vcs/src/carry/clone.rs",
             "engine/soyeht-web/Cargo.toml",
             "Cargo.lock",
             "scripts/quality_baseline_justifications.json",
