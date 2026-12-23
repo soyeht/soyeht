@@ -221,7 +221,7 @@ clipboard.
 ## Access
 
 On returning from the background, wait for full synchronization. If access was
-revoked, pair again. “Forget this Mac” removes the device's credential; revoking
+revoked, pair again. “Forget this computer” removes the device's credential; revoking
 on the Mac ends access at the engine and closes existing connections. A device
 whose access was revoked says so on the screen it is on, the home or an open
 pane, with “Forget this computer” as the way to pair again; a connection that is

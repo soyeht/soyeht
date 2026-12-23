@@ -46,6 +46,9 @@ Security.
   computer" under it. The pane used to say "Updating screen" until you left it. The iPhone, iPad and Android apps now use the
   same words for it.
 
+- A device that holds too many connections to the computer is no longer treated as removed: it says so and keeps trying,
+  and does not have to be paired again. Both the computer and the device need this version.
+
 ### Removed
 
 - `soyeht device pair-start` is gone. A pairing is started and approved only in the Soyeht app.

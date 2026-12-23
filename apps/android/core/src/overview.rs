@@ -15,7 +15,7 @@ pub enum Link {
     Disconnected {
         reason: String,
     },
-    /// The computer no longer accepts this device: the person has to pair again.
+    /// The computer refused this device's access (`refusal_text`): the person has to pair again.
     AccessRefused {
         reason: String,
     },

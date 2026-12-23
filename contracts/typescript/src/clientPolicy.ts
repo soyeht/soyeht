@@ -344,6 +344,7 @@ export const clientPolicy = {
     "pairingCodeMismatch": "If it shows another one, or none, tap Cancel.",
     "pairingCodeRefused": "The code was not accepted. Start again on the computer.",
     "deviceRevoked": "The computer no longer accepts this device.",
+    "deviceConnectionLimit": "This device has too many connections open to the computer. Soyeht keeps trying.",
     "machineNeedsLogin": "SSH could not sign in to this machine without asking you something. Sign in once in a terminal with the command below, then try again.",
     "machineHostKey": "SSH does not know this machine's key, or the key has changed. Connect once in a terminal with the command below and check it, then try again.",
     "machineNotInstalled": "Soyeht is not installed on this machine.",

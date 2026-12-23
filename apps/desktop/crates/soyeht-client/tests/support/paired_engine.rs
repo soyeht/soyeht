@@ -72,6 +72,19 @@ pub fn paired_engine_that(engine_id: &str, revoke: Revoke) -> Paired {
     serving(engine_id, engine_id, revoke, &[0x11; 32], &[0x11; 32], &[])
 }
 
+/// An engine that refuses every `hello` with `refusal`.
+pub fn paired_engine_refusing(engine_id: &str, refusal: ErrorKind) -> Paired {
+    refusing(
+        engine_id,
+        engine_id,
+        Revoke::AnswersThenCloses,
+        &[0x11; 32],
+        &[0x11; 32],
+        &[],
+        Some(refusal),
+    )
+}
+
 /// An engine that asks for the person's code to pair a device (`pairing-code`), as on Linux.
 pub fn paired_engine_asking_for_a_code(engine_id: &str) -> Paired {
     serving(
@@ -119,6 +132,27 @@ fn serving(
     signing: &[u8; 32],
     capabilities: &'static [&'static str],
 ) -> Paired {
+    refusing(
+        engine_id,
+        greets_as,
+        revoke,
+        named,
+        signing,
+        capabilities,
+        None,
+    )
+}
+
+/// As [`serving`], refusing every `hello` with `refusal` when there is one.
+fn refusing(
+    engine_id: &str,
+    greets_as: &str,
+    revoke: Revoke,
+    named: &[u8; 32],
+    signing: &[u8; 32],
+    capabilities: &'static [&'static str],
+    refusal: Option<ErrorKind>,
+) -> Paired {
     let (engine, device) = (
         SigningKey::from_bytes(signing),
         SigningKey::from_bytes(&[7; 32]),
@@ -128,7 +162,7 @@ fn serving(
     let (id, signer, verifier) = (greets_as.to_owned(), engine.clone(), device.verifying_key());
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let address = listener.local_addr().unwrap();
-    let revoked = Arc::new(AtomicBool::new(false));
+    let revoked = Arc::new(AtomicBool::new(refusal.is_some()));
     let engine = Engine {
         id,
         signer,
@@ -137,6 +171,7 @@ fn serving(
         hellos: tell_hello,
         revoke,
         revoked,
+        refusal: refusal.unwrap_or(ErrorKind::Unauthorized),
         capabilities,
     };
     std::thread::spawn(move || {
@@ -197,6 +232,8 @@ struct Engine {
     hellos: Sender<Value>,
     revoke: Revoke,
     revoked: Arc<AtomicBool>,
+    /// What the `hello` of a refused device is answered.
+    refusal: ErrorKind,
     capabilities: &'static [&'static str],
 }
 
@@ -214,8 +251,8 @@ fn script(socket: &mut Socket, engine: &Engine) {
         send(
             socket,
             &json!({"jsonrpc": "2.0", "id": hello["id"], "error": {
-            "code": error_code(&ErrorKind::Unauthorized), "message": "This device was revoked",
-            "data": {"kind": ErrorKind::Unauthorized}}}),
+            "code": error_code(&engine.refusal), "message": "The engine's own words",
+            "data": {"kind": &engine.refusal}}}),
         );
         return;
     }

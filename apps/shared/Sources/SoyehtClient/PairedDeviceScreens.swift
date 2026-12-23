@@ -1,5 +1,19 @@
 import SoyehtProtocol
 
+/// A refusal of the saved access, kept as it was said: a later dial may fail for another reason,
+/// which is not why the person has to pair again.
+public struct CredentialRefusal: Equatable, Sendable {
+  /// The engine's `unauthorized`, or this device's own "pair again" (`ClientFailure.pairAgain`).
+  let kind: String
+  let said: String
+
+  /// What the person reads: the shared text when the engine no longer knows the device, else the
+  /// refusal's own words (an access that cannot check the engine says that).
+  var words: String {
+    kind == ErrorKind.unauthorized.rawValue ? ClientPolicy.deviceRevoked : said
+  }
+}
+
 /// What a phone or tablet says in place of its computer's panes while it is not connected.
 public enum PairedDeviceStatus: Equatable, Sendable {
   /// The client is still connecting, or connecting again; the text says where it stands.
@@ -43,13 +57,6 @@ extension PairedDeviceScreens {
   @MainActor public init(_ client: EngineClient, selection: String?) {
     self.init(
       connected: client.connected, connectionText: client.connectionText,
-      refusal: client.credentialRejection.map { Self.words(for: $0, said: client.connectionText) },
-      selection: selection)
-  }
-
-  /// The words for a refused access: the shared text when the engine no longer knows the device,
-  /// else the refusal's own (an access that cannot check the engine says that).
-  private static func words(for refusal: String, said: String) -> String {
-    refusal == ErrorKind.unauthorized.rawValue ? ClientPolicy.deviceRevoked : said
+      refusal: client.credentialRejection?.words, selection: selection)
   }
 }

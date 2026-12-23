@@ -68,26 +68,73 @@ import Testing
     #expect(PairedDeviceScreens(client, selection: nil).detail == .choosePane)
   }
 
-  @Test func anAccessThatCannotCheckTheEngineSaysItsOwnReason() {
-    let client = EngineClient(socket: "")
-    client.credentialRejection = ClientFailure.pairAgain
-    client.connectionText = "This device cannot check your computer. Pair again."
+  /// The device is known, it only holds too many connections: no lock and no "pair again".
+  @Test(arguments: [false, true])
+  func aDeviceAtItsConnectionLimitWaitsAndKeepsItsPairing(fillsDetail: Bool) async throws {
+    let (client, server) = try await client(
+      answering: .init(kind: .connection_limit_reached, message: "The engine's own words"))
+    defer {
+      client.stop()
+      server.stop()
+    }
+    // What an older refusal said is over once the engine knows the device again.
+    client.credentialRejection = revoked
+    // The waits pass at once; each is added to the refusals that came before it.
+    let waits = Waits()
+    client.wake.clock = RestClock(
+      now: { waits.now },
+      sleep: { duration in
+        waits.pass(duration, after: server.requests.count)
+        await Task.yield()
+      })
+    client.start()
+    #expect(await settle { server.requests.count >= 8 })
+    #expect(!client.credentialRejected)
+    let screens = PairedDeviceScreens(
+      client, selection: kept("b1", fillsDetail: fillsDetail, by: client))
+    #expect(screens.detail == .pane("b1"))
+    #expect(screens.home == .waiting(ClientPolicy.deviceConnectionLimit))
+    // It climbs to the ceiling and stays there while the limit holds.
     #expect(
-      PairedDeviceScreens(client, selection: "b1").detail
-        == .status(.pairAgain(client.connectionText)))
+      (1...7).map { waits.passed(after: $0) } == [1, 2, 4, 8, 16, 30, 30].map { .seconds($0) })
+  }
+
+  @Test func theLockKeepsTheRefusalsOwnReasonWhenALaterDialFailsForAnother() {
+    let client = EngineClient(socket: "")
+    let own = "This device cannot check your computer. Pair again."
+    client.credentialRejection = CredentialRefusal(kind: ClientFailure.pairAgain, said: own)
+    client.connectionText = "Connection interrupted. Reconnecting…"
+    #expect(PairedDeviceScreens(client, selection: "b1").detail == .status(.pairAgain(own)))
   }
 
   @Test func aDeviceThatIsAcceptedAgainIsNoLongerRefused() throws {
     let client = EngineClient(credential: try savedAccess())
-    client.credentialRejection = ErrorKind.unauthorized.rawValue
+    client.credentialRejection = revoked
     client.recordWelcome(try engineWelcome(), client: "c", deviceId: "device")
-    client.connected = true
-    #expect(
-      PairedDeviceScreens(client, selection: "b1")
-        == .init(
-          connected: true, connectionText: "", refusal: nil, selection: "b1"))
+    #expect(!client.credentialRejected)
     // The next line it loses is only a lost one.
     client.disconnect()
     #expect(PairedDeviceScreens(client, selection: "b1").detail == .pane("b1"))
   }
+
+  private let revoked = CredentialRefusal(
+    kind: ErrorKind.unauthorized.rawValue, said: "Unknown or revoked device")
+}
+
+/// The time a client rested, by how many times the engine had refused it.
+private final class Waits: @unchecked Sendable {
+  private let lock = NSLock()
+  private var time = ContinuousClock.now
+  private var rested: [Int: Duration] = [:]
+
+  var now: ContinuousClock.Instant { lock.withLock { time } }
+
+  func pass(_ duration: Duration, after refusals: Int) {
+    lock.withLock {
+      time += duration
+      rested[refusals, default: .zero] += duration
+    }
+  }
+
+  func passed(after refusals: Int) -> Duration { lock.withLock { rested[refusals] ?? .zero } }
 }
