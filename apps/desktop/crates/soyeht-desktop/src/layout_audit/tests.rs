@@ -151,7 +151,7 @@ fn audit(size: (f32, f32)) -> Vec<String> {
                     ));
                 }
                 // The smallest window scrolls a long menu, as it does its panes.
-                if size.0 >= 1000.0 {
+                if size.0 >= 1000.0 && !scene.shows.is_empty() {
                     let lines = lines_read(&frame);
                     report.extend(
                         scene
