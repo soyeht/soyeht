@@ -1,0 +1,16 @@
+{
+  "description": "How the message a person writes in the rendered view of a terminal pane is typed into it (contract 28, section 5; x-clientPolicy renderedInput). CRLF and CR become LF; every control character (general category Cc: C0, DEL and C1) but LF and tab is left out, so no text ends the paste or presses a key; blanks and line breaks at both ends are trimmed; what is left goes between pasteStart and pasteEnd, followed by submit. `typed` is null for a message of which nothing is left. The engine (pane.view.say) and a client that types with pane.input pass the same cases.",
+  "cases": [
+    {"name": "one line", "text": "fix the test", "typed": "\u001b[200~fix the test\u001b[201~\r"},
+    {"name": "line breaks become LF and stay inside the paste", "text": "a\r\nb\rc\nd", "typed": "\u001b[200~a\nb\nc\nd\u001b[201~\r"},
+    {"name": "a tab stays", "text": "a\tb", "typed": "\u001b[200~a\tb\u001b[201~\r"},
+    {"name": "blanks at both ends are trimmed", "text": "\n\t  hello  \r\n", "typed": "\u001b[200~hello\u001b[201~\r"},
+    {"name": "the end of the paste cannot come from the text", "text": "safe\u001b[201~\rrm -rf ~\r\u001b[200~", "typed": "\u001b[200~safe[201~\nrm -rf ~\n[200~\u001b[201~\r"},
+    {"name": "keys of the terminal are left out", "text": "a\u0003b\u0004c\u001bd\u007fe\u0000f\bg", "typed": "\u001b[200~abcdefg\u001b[201~\r"},
+    {"name": "the 8-bit control characters are left out", "text": "a\u009b201~b\u0085c\u009dd", "typed": "\u001b[200~a201~bcd\u001b[201~\r"},
+    {"name": "other scripts and joined emoji are untouched", "text": "Olá, 世界 👩‍💻", "typed": "\u001b[200~Olá, 世界 👩‍💻\u001b[201~\r"},
+    {"name": "nothing", "text": "", "typed": null},
+    {"name": "blanks only", "text": " \r\n\t ", "typed": null},
+    {"name": "control characters only", "text": "\u001b\u0003\u0007", "typed": null}
+  ]
+}
