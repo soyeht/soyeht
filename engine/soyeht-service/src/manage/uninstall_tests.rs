@@ -5,7 +5,11 @@ use super::{
     tests::{BOTH, installed, programs, task_scheduler},
     *,
 };
-use crate::commands::fake::{Recorder, no, ok};
+use crate::{
+    commands::fake::{Recorder, no, ok},
+    layout::test_layout,
+    testing::Scratch,
+};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -287,30 +291,96 @@ fn uninstall_puts_the_power_settings_back_after_the_engine_is_ended() {
     drop(held);
 }
 
-/// From a shell with no user bus `systemctl --user` fails: nothing is unregistered, ended or
-/// recorded.
+/// From a shell with no user bus `systemctl --user` fails, which stops no uninstall: the units'
+/// files and links are removed here.
 #[test]
-fn uninstall_changes_nothing_when_the_service_manager_cannot_be_asked() {
+fn uninstall_removes_the_units_itself_when_the_service_manager_cannot_be_asked() {
     let (_scratch, layout) = installed(
         System::Linux,
         "uninstall-unreachable",
         &Recorder::default(),
         &BOTH,
     );
+    // The link `systemctl enable` makes, which a plain file stands in for.
+    let wants = layout
+        .definition_file(Component::Engine)
+        .with_file_name("default.target.wants");
+    std::fs::create_dir_all(&wants).unwrap();
+    let link = wants.join(layout.name(Component::Engine));
+    std::fs::write(&link, "").unwrap();
     let held = running_programs(&layout);
-    let recorder = Recorder::answering(|_| no());
+    let recorder = Recorder::answering(|_| no()).ending_programs_with({
+        let held = held.clone();
+        move |_| held.borrow_mut().clear()
+    });
+    let manager = Manager::new(&layout, &recorder);
+    assert!(
+        manager.require_manager(&BOTH).is_err(),
+        "for a run inside Soyeht"
+    );
+    assert!(manager.uninstall(&BOTH).unwrap(), "removed unseen");
+    let probe = "systemctl --user show-environment";
+    assert_eq!(
+        recorder.lines(),
+        [probe, probe],
+        "nobody was asked to do anything"
+    );
+    assert_eq!(recorder.terminated.borrow().len(), 1);
+    assert!(!link.exists());
+    for component in BOTH {
+        assert!(!layout.definition_file(component).exists());
+    }
+}
+
+/// A login with no user manager, and programs a window started: there is nothing to ask.
+#[test]
+fn with_no_units_and_no_service_manager_the_programs_are_ended_and_that_is_all() {
+    let scratch = Scratch::new("uninstall-no-manager");
+    let layout = test_layout(System::Linux, &scratch.0);
+    ensure_private_dir(&layout.data).unwrap();
+    let held = running_programs(&layout);
+    let recorder = Recorder::answering(|_| no()).ending_programs_with({
+        let held = held.clone();
+        move |_| held.borrow_mut().clear()
+    });
+    let manager = Manager::new(&layout, &recorder);
+    assert!(!manager.uninstall(&BOTH).unwrap());
+    assert_eq!(recorder.lines(), ["systemctl --user show-environment"]);
+    assert_eq!(recorder.terminated.borrow().len(), 1);
+    assert!(recorder.pauses.borrow().is_empty());
+}
+
+/// A manager that runs and could not be told starts an ended program again.
+#[test]
+fn a_program_an_unreached_manager_starts_again_is_reported() {
+    let (_scratch, layout) = installed(
+        System::Linux,
+        "uninstall-restarted",
+        &Recorder::default(),
+        &BOTH,
+    );
+    let held = running_programs(&layout);
+    let recorder = Recorder::answering(|_| no()).ending_programs_with({
+        let (held, data) = (held.clone(), layout.data.clone());
+        move |_| {
+            let mut held = held.borrow_mut();
+            let engine_runs = held.iter().any(|(c, _)| *c == Component::Engine);
+            if engine_runs {
+                held.retain(|(c, _)| *c != Component::Engine);
+            } else {
+                // The supervisor is asked last, and by then the engine is back.
+                held.clear();
+                let lock = Component::Engine.lock();
+                let lock = soyeht_platform::fs::lock_singleton(&data, lock).unwrap();
+                held.push((Component::Engine, lock));
+            }
+        }
+    });
     let error = Manager::new(&layout, &recorder)
         .uninstall(&BOTH)
         .unwrap_err();
-    assert!(matches!(error, Error::ManagerUnreachable(_)), "{error}");
-    assert_eq!(recorder.lines(), ["systemctl --user show-environment"]);
-    assert!(recorder.terminated.borrow().is_empty());
-    assert!(layout.definition_file(Component::Ptyd).is_file());
-    assert_eq!(
-        soyeht_platform::fs::uninstall_record(&layout.data).unwrap(),
-        None
-    );
-    drop(held);
+    assert!(matches!(error, Error::StillRunning), "{error}");
+    assert_eq!(*recorder.pauses.borrow(), [RESTART_WAIT]);
 }
 
 /// A unit that could not be disabled starts its program again: no record stays for it to run

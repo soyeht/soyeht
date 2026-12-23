@@ -109,8 +109,9 @@ A real run on Linux showed that `soyeht uninstall` typed in a Soyeht terminal di
 the supervisor's unit ended the command with it, and the programs started again under the record of
 an uninstall. The command now notices where it is, checks and asks there, and hands the work to a
 run outside what it ends (a transient unit, or a session of its own); on Windows it cannot leave
-the job and says to use another terminal. A service manager that cannot be asked changes nothing,
-and a failed uninstall removes its record (contract 13 section 7).
+the job and says to use another terminal. A service manager that cannot be reached changes
+nothing there; outside a Soyeht terminal it stops no uninstall, which removes the unit files itself.
+A failed uninstall removes its record (contract 13 section 7).
 
 ## Consequences
 

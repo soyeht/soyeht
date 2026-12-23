@@ -13,7 +13,7 @@ mod detached;
 mod handover;
 mod notice;
 
-use crate::{args::invalid, service_commands::report};
+use crate::{args::invalid, service_commands::report_uninstalled};
 use serde_json::{Value, json};
 use soyeht_cli::Result;
 use soyeht_protocol::{client_policy::UNINSTALL_OTHER_WINDOW, profile::Profile};
@@ -256,11 +256,10 @@ fn uninstall(
 ) -> std::result::Result<Value, Failure> {
     let (base, wait) = place;
     let removal = plan(layout, options, base).map_err(Failure::Unchanged)?;
-    handover::require_manager(layout, commands).map_err(Failure::unchanged)?;
     let manager = Manager::new(layout, commands);
     confirm(layout, options, ask).map_err(Failure::Unchanged)?;
     refuse_other_windows(layout, options)?;
-    manager
+    let unseen = manager
         .uninstall(&Component::START_ORDER)
         .map_err(Failure::partly)?;
     let (mut deleted, mut projects_kept) = (false, None);
@@ -276,7 +275,8 @@ fn uninstall(
     } else {
         MacAppData::default()
     };
-    let mut result = report(&manager, &Component::START_ORDER).map_err(Failure::partly)?;
+    let mut result =
+        report_uninstalled(&manager, &Component::START_ORDER, unseen).map_err(Failure::partly)?;
     result["dataDeleted"] = json!(deleted);
     if let Some(kept) = projects_kept {
         result["projectsKept"] = json!(kept);
