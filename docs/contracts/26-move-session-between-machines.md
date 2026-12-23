@@ -861,7 +861,9 @@ words of `moveRefusalOther`, never as a failure to decode.
 ### 9.5 Texts, secret names and client policy
 
 `x-clientPolicy.texts` gains the keys named in this file (`moveMenu` and `moveNoComputers` (the
-menu row, and why it is dimmed with no other computer), `moveChecking`, `moveReady` and
+menu row, and why it is dimmed with no other computer), `moveThisComputer` (what the words call the
+computer they are on while the client does not know its name), `moveAnotherComputer` (what such a
+computer is called on the other one, which keeps the name), `moveChecking`, `moveReady` and
 `moveCheckFailed` (a computer the sheet is asking, one that can receive the session, and one that did
 not answer), `moveTrustNotice` (the line of section 7.1 the sheet says before "Move"), `moveTitle`,
 `moveSheetMachine`, `moveSheetProject`, `moveDataNotice`, `moveContinueAfter`, `moveContinue`, `moveWait`,
@@ -879,8 +881,10 @@ wait before the person may force a release) and `commitWaitMs` (30000: how long 
 source that is still `committing`), with the state of the carrier's steps in
 `contracts/vectors/move.json`. The texts with `{machine}`, `{harness}`, `{size}` and `{limit}` are
 filled by one shared function, tested by the vector, so the Mac, the Windows and Linux app and the
-phone say the same sentence. How many moves a client keeps the time of, for the record's "Moved to
-{machine}, {time}", is `x-clientPolicy.caps.heldMoveNotes` (32); the oldest is let go of past it.
+phone say the same sentence. `moveThisComputer` takes a capital where it opens the sentence ("This
+computer doesn't offer the model ..."); a computer's own name is written as the person gave it.
+How many moves a client keeps the time of, for the record's "Moved to {machine}, {time}", is
+`x-clientPolicy.caps.heldMoveNotes` (32); the oldest is let go of past it.
 
 **The secret names are not client policy.** `x-clientPolicy` is for rules the clients share. The
 list of section 5.4 is a security rule the engine enforces on both sides, so it is a section of its
@@ -889,8 +893,9 @@ which passes it to `soyeht-vcs`. The clients see only the names the engine retur
 
 `contracts/vectors/move.json` holds the cases every client and engine passes: the repository keys
 (section 2, with a subgroup, a `user@host:path` form, a local path and a host alias), the secret
-names (with case), the words of each refusal and, with the carriers (M7), the order of the carrier's
-steps and what it does at each failure of section 8.3. That last part is the `carrier` section of the vector: a
+names (with case), the words of each refusal, the banner of section 10.5 on each side, the warnings
+that name a computer and, with the carriers (M7), the order of the carrier's steps and what it does
+at each failure of section 8.3. That last part is the `carrier` section of the vector: a
 scenario and cases that run on two scripted engines (what the person did, every call the carrier sent, in order, how
 each part went, and how the move ended; the scripted engines keep the answer of each `idempotencyKey` as contract 08 R09 says, so a key reused for another request fails the case), which the Rust carrier passes (M7) and the Swift carrier passes (M9). The engine
 passes the secret names (the repository keys are passed from M3), and `contracts/test_move_rules.py` holds the words equal
@@ -979,6 +984,29 @@ and can finish it from the engines' states alone.
   cannot work: on a terminal ("In a terminal, the conversation belongs to the program that runs
   there"), on a record ("Already moved to {machine}"), when there is no other machine with the
   capability ("Add another computer to move a session to it", with the action of contract 22).
+- **Which computers the Mac gives a move.** `MachineRegistry.moveRoute` (`apps/shared`) is the one
+  source of "Move to…", of the banner of section 10.5 and its Finish, of "Bring it back" and of the
+  name of the computer in view. The machine in view, whose pane it is, is the source, and every
+  other machine of the window, this computer included, is a possible other end: a session of a
+  remote machine moves here too. The machines given are those whose engine the client has recorded
+  (contract 22, section 3), and of two that name one engine only the one whose connection stays. The
+  views observe it, so a machine added while the window is open is offered as soon as it answers.
+  - "Move to…" is enabled when the machine in view is connected and offers `session-move`, the pane
+    is an agent's that is no record and has no open move, and at least one other machine has
+    offered `session-move` since the window opened. The Pane menu dims the item without the reason.
+  - **A machine that dropped stays**, with what it last offered: the sheet says that it did not
+    answer (`moveCheckFailed`) and asks it again, and a move with its other end there can still be
+    finished, brought back or released by force. A machine that has not answered since the window
+    opened is asked too: only an engine that answered without the capability is
+    `engine_too_old`.
+  - `peer` carries the name the person gave a saved machine, and for this computer the name its
+    engine gives in `welcome`. When there is none it is `moveAnotherComputer`, because the other end
+    shows it on its own machine; in this window the words still say `moveThisComputer`.
+  - A machine that is removed, or whose changed engine the person confirms, takes its handle with
+    it: a move that is open on the old one is not carried to the new engine, and its sheet says that
+    the computer does not answer.
+  - "Open there" is still dimmed on the Mac, with `moveOpenThereNotYet`: the person chooses the
+    machine in the list of machines.
 - **The sheet.** A list of the person's other machines, each with its state (ready, or the refusal
   of section 7.1 in words with its action), and under the chosen one the project there (the
   workspace list `move.target.check` gave, the first match preselected, and the folder shown as
@@ -1048,13 +1076,24 @@ sent to it by the person is refused with "This session is moving to {machine}."
 When a client connects (or a machine comes back) and finds a move that is not final, it shows, on
 the pane and in the list of the machine, `moveUnfinished`: "A move to {machine} didn't finish."
 with **Finish** (the carrier continues from the state, section 8.3, reading the manifest from
-`move.status`) and **Cancel the move**. The
+`move.status`) and **Cancel the move**. `{machine}` is the computer the move goes to, on both sides:
+on the source it is the peer's name, and on the target, whose peer is where the session comes from,
+it is the name of the target itself. A client that does not know that name says `moveThisComputer`
+("this computer"). The `unfinished` cases of the vector fix both sides. The
 engines never finish a move on their own, except the target's `moveStageDays` cleanup.
 
 When the person cancels the wait of a client that is reading the move, the move stays where it was
 and the client shows the pause that says so: a move the source holds only `preparing` or `prepared`
 (or that the client has not yet read) waits at its copy, a `committing` or `committed` one waits at
 the target that does not answer, and a move the source has `released`, or does not know, is cancelled.
+
+A paused sheet may be closed only when the person can find the move again outside it. The banner
+finds a move the source holds `preparing` or `prepared` whose other end the client reaches: it
+reopens the sheet on that move's page with Finish and Cancel the move. A move the source committed
+(the session runs nowhere, and a committed source is the record) is found on the pane that became
+its record, whose card has "Bring it back"; a client that does not offer that button yet keeps the
+paused sheet of a committed move open until the person answers. A client that cannot reach the
+other end of an unfinished move says it without the buttons.
 
 Known gap (slice M4 closes it): until `move.status` carries the manifest, a client that did not
 receive the source's `move.updated` event `prepared` (it connected after it, and the event cursor
@@ -1131,9 +1170,9 @@ disagree.
 | D3 | A move may push the branch for the person when the bundle is over the limit | yes | refused with the way out (section 8.4) | M14: the sheet offers "Push the branch" with the person's own git credentials on the source, a visible step, never silent |
 | D4 | An agent may ask to be moved, with a card the person answers | yes | `forbidden_role` (section 9.1) | M15: a card in the agent's pane that names a machine; the person's answer starts the move |
 
-**Open: the Mac and iPhone apps show none of the words of an arrival's warnings**
-(`arrived.warnings`, `lfs_pointers` among them), so a person who arrives there is not told. The
-Windows and Linux app shows them.
+**Open: the iPhone app shows none of the words of an arrival's warnings** (`arrived.warnings`,
+`lfs_pointers` among them), so a person who reads the arrival there is not told. The Mac and the
+Windows and Linux app show them.
 
 The protocol slice (M2) holds only what the first version needs. A method, event, field or word that
 M13, M14 or M15 needs is added by that slice, with its own entry in section 9 and in the vector.
