@@ -1,0 +1,150 @@
+"""The CI workflows and actions keep no step list of their own: they call scripts/check_all.sh."""
+
+from __future__ import annotations
+
+import re
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKFLOWS = ROOT / ".github/workflows"
+ACTIONS = ROOT / ".github/actions"
+GATE_CALL = re.compile(r"\bbash\s+scripts/check_all\.sh\b")
+# Commands that are gate steps; a workflow running one keeps a second list.
+OWN_STEPS = re.compile(
+    r"\bunittest\b"
+    r"|\bcargo\s+(?:fmt|clippy|build|test)\b"
+    r"|\bswift\s+(?:format|test)\b"
+    r"|\bnpm\s+(?:run|test)\b"
+    r"|\bscripts/(?!check_all\.sh\b)[\w./-]+\.(?:py|sh)\b"
+    r"|\bcontracts/generate\.py\b"
+)
+
+
+# A scheduled monitor is no part of the merge gate: it watches something outside the tree and runs
+# no step of it. Each is named with the one script call it may make; anything else in it is still a
+# gate step and fails, and it must run only on a schedule or by hand.
+MONITORS = {
+    "update-manifest-expiry.yml":
+        "uv run python scripts/release_manifest.py check-expiry --allow-unpublished",
+}
+# What the hosted check runs beside the gate and is no step of it. Only its files may call it.
+HOSTED_HELPER = re.compile(r"\buv run python scripts/hosted_gate\.py (?:plan|event|unchanged|gate)\b")
+HOSTED_HELPER_FILES = ("check-all.yml", "pr-text/action.yml")
+MONITOR_TRIGGERS = {"schedule", "workflow_dispatch"}
+ON_KEY = re.compile(r"""^(?:on|"on"|'on')\s*:(?P<inline>.*)$""")
+NAME = re.compile(r"[A-Za-z_][A-Za-z_-]*")
+
+
+def triggers(text: str) -> set[str]:
+    """The events a workflow runs on: `on: push`, `on: [push, pull_request]`, `on: {push: ...}` (every
+    word of an inline value counts, so none can hide) and the keys of a block `on:` (the keys at its
+    first indentation, or its `- name` items), whatever the form."""
+    lines = [line.split(" #")[0].rstrip() for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+    found: set[str] = set()
+    for number, line in enumerate(lines):
+        match = ON_KEY.match(line)
+        if not match:
+            continue
+        found.update(NAME.findall(match["inline"]))
+        indent = None
+        for after in lines[number + 1 :]:
+            width = len(after) - len(after.lstrip())
+            if width == 0:
+                break
+            indent = width if indent is None else indent
+            if width == indent:
+                item = re.match(r"\s*(?:-\s+)?[\"']?(?P<name>[A-Za-z_][A-Za-z_-]*)", after)
+                found.add(item["name"]) if item else None
+    return found
+
+
+def gate_list_problems(name: str, text: str) -> list[str]:
+    commands = "\n".join(
+        line for line in text.splitlines() if not line.lstrip().startswith("#")
+    )
+    if name in HOSTED_HELPER_FILES:
+        commands = HOSTED_HELPER.sub("", commands)
+    if name in MONITORS:
+        problems = [
+            f"{name}: runs its own gate step `{found.group()}`; add it to scripts/check_all.sh"
+            for found in OWN_STEPS.finditer(commands.replace(MONITORS[name], ""))
+        ]
+        if MONITORS[name] not in commands:
+            problems.append(f"{name}: does not run `{MONITORS[name]}`")
+        found = triggers(commands)
+        if not found or found - MONITOR_TRIGGERS:
+            problems.append(
+                f"{name}: a monitor runs only on {sorted(MONITOR_TRIGGERS)}, not on {sorted(found - MONITOR_TRIGGERS) or 'no trigger'}"
+            )
+        return problems
+    problems = [
+        f"{name}: runs its own gate step `{found.group()}`; add it to scripts/check_all.sh"
+        for found in OWN_STEPS.finditer(commands)
+    ]
+    if not GATE_CALL.search(commands):
+        problems.append(f"{name}: does not run bash scripts/check_all.sh")
+    return problems
+
+
+class GateWorkflowTests(unittest.TestCase):
+    def test_every_workflow_delegates_to_check_all(self):
+        problems = [
+            problem
+            for path in sorted(WORKFLOWS.glob("*.y*ml"))
+            for problem in gate_list_problems(path.name, path.read_text())
+        ]
+        actions = sorted(ACTIONS.rglob("*.y*ml"))
+        self.assertTrue(actions)
+        for path in actions:
+            problems += gate_list_problems(path.relative_to(ACTIONS).as_posix(), path.read_text())
+        self.assertEqual(problems, [])
+
+    def test_a_workflow_with_its_own_steps_is_rejected(self):
+        drifted = (
+            "steps:\n"
+            "  - run: cargo test --locked --workspace\n"
+            "  - run: uv run python scripts/e2e.py --report r.json\n"
+            "  # bash scripts/check_all.sh only in a comment\n"
+        )
+        problems = gate_list_problems("drifted.yml", drifted)
+        self.assertEqual(len(problems), 3)
+        self.assertIn("does not run bash scripts/check_all.sh", problems[-1])
+
+    def test_a_monitor_runs_only_its_one_script_and_only_off_the_merge_path(self):
+        name = "update-manifest-expiry.yml"
+        call = MONITORS[name]
+        monitor = f"on:\n  schedule:\n    - cron: '1 2 * * 1'\njobs:\n  j:\n    steps:\n      - run: {call}\n"
+        self.assertEqual(gate_list_problems(name, monitor), [])
+        self.assertEqual(len(gate_list_problems(name, monitor + "      - run: cargo test\n")), 1)
+        self.assertEqual(len(gate_list_problems(name, monitor + "      - run: uv run python scripts/e2e.py\n")), 1)
+        body = monitor.split("jobs:", 1)[1]
+        for bypass in ("on: [push]", "on: pull_request", "on: [schedule, pull_request_target]", "on: {push: {branches: [main]}}",
+                       "on:\n  workflow_run:\n    workflows: [x]", "on:\n  - push", "on:\n  schedule:\n    - cron: '1 2 * * 1'\n  push:"):
+            self.assertTrue(
+                [p for p in gate_list_problems(name, bypass + "\njobs:" + body) if "a monitor runs only" in p], bypass
+            )
+        for allowed in ("on: workflow_dispatch", "on: [schedule, workflow_dispatch]", "on:\n  workflow_dispatch:\n  schedule:\n    - cron: '1 2 * * 1'"):
+            self.assertEqual(gate_list_problems(name, allowed + "\njobs:" + body), [], allowed)
+        self.assertIn("does not run", "\n".join(gate_list_problems(name, "on:\n  schedule:\n")))
+        # The same call in a workflow that is not a named monitor is a gate step.
+        self.assertEqual(len(gate_list_problems("other.yml", monitor)), 2)
+
+    def test_the_hosted_helper_is_called_only_from_the_hosted_check(self):
+        call = "  - run: uv run python scripts/hosted_gate.py gate\n  - run: bash scripts/check_all.sh --pr-text only\n"
+        self.assertEqual(len(gate_list_problems("another.yml", call)), 1)
+        for name in HOSTED_HELPER_FILES:
+            self.assertEqual(gate_list_problems(name, call), [])
+            self.assertEqual(len(gate_list_problems(name, call + "  - run: cargo test\n")), 1)
+
+    def test_tool_setup_is_not_a_gate_step(self):
+        setup = (
+            "  - run: npm ci --prefix scripts/quality --ignore-scripts\n"
+            "  - run: bash scripts/check_all.sh --base \"$BASE_OID\"\n"
+        )
+        self.assertEqual(gate_list_problems("ok.yml", setup), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

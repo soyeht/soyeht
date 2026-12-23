@@ -113,6 +113,7 @@ export interface Pane {
   "writingSection"?: WritingSection;
   "terminalHarness"?: TerminalHarness;
   "move"?: PaneMove;
+  "arrival"?: PaneArrival;
   "sizedBy"?: PaneSizedBy;
 }
 
@@ -601,12 +602,13 @@ export interface PowerStatusParams {
 
 export type PowerState = "off" | "held" | "paused" | "unsupported" | "failed" | (string & {});
 
-export type PowerPauseReason = "battery_floor" | "battery_only" | (string & {});
+export type PowerPauseReason = "battery_floor" | "battery_only" | "no_agent_working" | (string & {});
 
 export interface PowerStatus {
   "keepAwake": boolean;
   "state": PowerState;
   "pausedReason"?: PowerPauseReason;
+  "releaseAt"?: string;
   "lidCovered": boolean;
   "batteryPercent"?: number;
 }
@@ -4211,6 +4213,15 @@ export interface PaneMove {
   "state": MoveState;
   "peer": MovePeer;
   "at"?: string;
+  "warnings"?: Array<MoveWarning>;
+}
+
+export interface PaneArrival {
+  "moveId": Id;
+  "peer": MovePeer;
+  "at"?: string;
+  "continuation": MoveContinuation;
+  "warnings"?: Array<MoveWarning>;
 }
 
 export interface MoveCheckParams {

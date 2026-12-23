@@ -263,6 +263,7 @@ pub(super) fn part_get(core: &mut Core, params: &Value) -> Result<Outcome> {
     let (done, total) = sent(&manifest, &artifact.kind, index);
     let last = index + 1 == artifact.parts;
     let kind = artifact.kind.clone();
+    crate::keep_awake::note_work(core);
     super::status::progress(
         core,
         &id,
