@@ -50,11 +50,6 @@ fn terminal_output_keeps_flowing_while_a_usage_source_blocks() {
     let mut client = rig.client();
     let (_, pane) = client.create(&rig);
     let ticker = Ticker::start(&rig, &mut client, &pane);
-    // Let the loop start printing before the control window opens.
-    let warmed = Instant::now() + Duration::from_millis(500);
-    while Instant::now() < warmed {
-        thread::sleep(Duration::from_millis(10));
-    }
     let control_start = Instant::now();
     thread::sleep(CONTROL_WINDOW);
     let control_end = Instant::now();
