@@ -49,6 +49,7 @@ pub mod registry;
 mod reset;
 pub mod responses;
 pub mod roster;
+pub mod sender_line;
 mod sign_in;
 pub mod state;
 pub mod subagents;

@@ -17,6 +17,7 @@ use crate::{
     errors::{self, Result},
     npm_manifest,
     streak::{Streak, first_failure},
+    terminal_foreground::without_shared_server,
 };
 use serde_json::{Value, json};
 use soyeht_platform::{
@@ -78,7 +79,7 @@ pub(super) fn start(
 ) -> Result<Start> {
     match harness {
         CLAUDE_HARNESS_ID => claude(data_directory, hook_binding, tools),
-        CODEX => codex(data_directory, tools),
+        CODEX => codex(data_directory, program, tools),
         GEMINI => gemini(data_directory, program),
         CURSOR => cursor(data_directory),
         OPENCODE => Ok(opencode()),
@@ -201,7 +202,10 @@ const CODEX_HOOK_EVENTS: [&str; 5] = [
 /// to the person's own (they are all run). Its hooks run only once the person has trusted them: the
 /// first prompt of a session asks, once, and Codex keeps the answer. Its `SessionStart` runs when
 /// the session's first prompt is sent.
-fn codex(data_directory: &Path, tools: &Tools) -> Result<Start> {
+///
+/// Without its shared server the commands it runs have the binding of this pane and not that of the
+/// first pane it was started in (ADR 0223).
+fn codex(data_directory: &Path, program: &Path, tools: &Tools) -> Result<Start> {
     let mut args = match &tools.server {
         Some((server, server_args)) => {
             let overrides = codex_server(server, server_args, cfg!(windows));
@@ -221,6 +225,7 @@ fn codex(data_directory: &Path, tools: &Tools) -> Result<Start> {
             ]
         }));
     }
+    args.extend(without_shared_server(CODEX, program).map(str::to_owned));
     Ok(Start {
         args,
         ..Start::default()

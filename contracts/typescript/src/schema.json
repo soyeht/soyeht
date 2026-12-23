@@ -140,7 +140,8 @@
         "ink_recognition_failed",
         "pairing_code_invalid",
         "too_many_open_files",
-        "move_refused"
+        "move_refused",
+        "sender_unidentified"
       ]
     },
     "RpcError": {
@@ -18990,7 +18991,8 @@
     "ink_recognition_failed": -32047,
     "pairing_code_invalid": -32048,
     "too_many_open_files": -32049,
-    "move_refused": -32050
+    "move_refused": -32050,
+    "sender_unidentified": -32054
   },
   "x-clientPolicy": {
     "timeouts": {

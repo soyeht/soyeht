@@ -499,7 +499,9 @@ workspace carries is that pane, and when the own workspace has none or several, 
 every workspace count and several are `invalid_params` that lists them; `inReplyTo` is only a hint,
 so a stale or unknown one is ignored; a web page and a terminal pane are never candidates for a name, and a name or an id
 that is one is `not_found` with the reason: a page has no recorded creator to receive messages, and
-a terminal pane cannot receive messages yet) and `agent.list` (the agent panes of every workspace
+a terminal pane cannot receive messages yet; a sender in a terminal pane whose command was run by the server a
+harness shares between panes, or whose parent processes the engine cannot read, is `sender_unidentified`, on macOS and
+Linux, contract 29 H6) and `agent.list` (the agent panes of every workspace
 that the caller can message and the terminal panes that run a known harness (contract 05, "The harness a terminal
 pane runs"), which are named and take no message yet, its own workspace first, each as `{paneId, name, harness,
 kind, workspaceName}` with `kind` `agent` or `terminal`),
@@ -707,6 +709,9 @@ and a later request succeeds once Git is installed),
 `too_many_open_files` (the supervisor had no descriptor left to start a pane's process with: the
 person's panes need more open files than the limit of the supervisor allows; the pane that could
 not start says so, and a start may pass when another pane closes, ADR 0169),
+`sender_unidentified` (`agent.message` from a terminal pane: the engine cannot tell that the binding is the one of the
+pane the command runs in; the message says how to start the harness so that it can send, and nothing is stored,
+contract 29 H6, ADR 0223),
 `push_unavailable` (`push.register` while the engine cannot send alerts, §2.3; nothing is stored),
 `pairing_code_invalid` (`device.pair.decide` with a missing or wrong `approvalCode` on an engine that offers `pairing-code`, §2.2; nothing is approved, the third wrong code denies the request, and the message says how many tries are left),
 `adapter_not_acknowledged` (a built-in agent that its package runner downloads unchecked,

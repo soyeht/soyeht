@@ -234,8 +234,7 @@ impl Core {
         if method == method::AGENT_PANE_OPEN {
             return super::pane_open::open(self, connection, params);
         }
-        self.agent_peer_method(connection, method, params)
-            .map(Outcome::Reply)
+        super::sender_line::message(self, connection, params)
     }
 
     pub fn agent_peer_method(
