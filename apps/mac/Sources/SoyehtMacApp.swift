@@ -10,6 +10,7 @@ import os
 @main @MainActor
 struct SoyehtMacApp: App {
   @State private var client: EngineClient
+  @State private var machines: MachineRegistry
   @State private var themeStore = SoyehtThemeStore.shared
   @State private var attentionNotifications = AgentAttentionNotifications()
   @State private var editorInputPreferences = EditorInputPreferences()
@@ -32,9 +33,18 @@ struct SoyehtMacApp: App {
     client.power.helper = .forTheApp()
     webHost = host
     _client = State(initialValue: client)
+    // The machines of this window are created once, here, with the one place the app starts `ssh`.
+    _machines = State(initialValue: Self.makeMachines(local: client))
     MacTheme.registerFonts()
     DictationEngineStore.shared.install(DictationCatalogue.registry)
     AvatarVoiceKit.installCatalogues()
+  }
+
+  private static func makeMachines(local: EngineClient) -> MachineRegistry {
+    MachineRegistry(
+      local: local,
+      store: FileMachineStore(url: ActiveProfile.dataDirectory.appending(path: "machines.json")),
+      launcher: SSHProcessLauncher(), vault: KeychainMachineVault(), wake: SystemWakeSignals())
   }
 
   var body: some Scene {
@@ -131,7 +141,7 @@ struct SoyehtMacApp: App {
   }
 
   private var workspaceContent: some View {
-    WorkspaceWindow(client: client, webHost: webHost)
+    MachineWindow(machines: machines, webHost: webHost)
       .ignoresSafeArea(.container, edges: .top)
       .frame(
         minWidth: MacPaneLayoutMetrics.minimumWindow.width,
@@ -149,6 +159,7 @@ struct SoyehtMacApp: App {
       .environment(paneMenu)
       .preferredColorScheme(themeStore.activeTheme.palette.isDark ? .dark : .light)
       .task { client.start() }
+      .task { machines.start() }
       .task { updateChecker.start() }
       .task { await engineService.refresh() }
       .task { await appRelocation.removeLeftovers() }
@@ -302,6 +313,12 @@ final class AgentAttentionNotifications {
 
   func setEnabled(_ requested: Bool) async {
     settings.setEnabled(requested ? await requestAuthorization() : false)
+  }
+
+  /// What the engine of this computer asks of the person: only it raises this computer's
+  /// notifications, whichever engine a window shows (contract 22, section 7).
+  func observe(_ local: EngineClient) {
+    observe(local.agentAttentionRequests, workspaces: local.workspaces, connected: local.connected)
   }
 
   func observe(_ requests: [AgentAttentionRequest], workspaces: [Workspace], connected: Bool) {

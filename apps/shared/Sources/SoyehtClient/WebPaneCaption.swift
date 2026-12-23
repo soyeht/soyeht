@@ -14,6 +14,6 @@ public enum WebPaneCaption {
   /// The line under the caption: what the phone shows of a page that stays on the Mac.
   public static func explanation(for pane: Pane) -> String {
     let shown = pane.projectPath == nil ? "address" : "file"
-    return "The page stays on your Mac. This device shows its title and \(shown) only."
+    return "The page stays on your computer. This device shows its title and \(shown) only."
   }
 }

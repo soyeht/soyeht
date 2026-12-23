@@ -1,0 +1,164 @@
+import Foundation
+import SoyehtProtocol
+
+/// What removing a machine left behind (contract 22, section 5).
+public enum Removal: Sendable, Equatable {
+  case removed
+  /// A paired machine that could not be asked to revoke this computer: the device stays in that
+  /// machine's list until it is revoked there.
+  case stillListed
+
+  /// What the person is told of it, when there is something to tell.
+  public var text: String? { self == .stillListed ? ClientPolicy.machineRemoveStillListed : nil }
+}
+
+extension MachineRegistry {
+  /// Pairs this computer with the engine that made `link` and saves it as a machine, with its one
+  /// credential in the vault under the machine's id (contract 22, section 5). The person compares
+  /// the code `session` shows with the one on the other computer, and allows it there.
+  @discardableResult
+  public func addPaired(
+    name: String, link text: String, session: PairingSession, deviceName: String
+  )
+    async throws -> MachineHandle
+  {
+    guard let vault else { throw MachineError.pairingUnavailable }
+    // Before the pairing: a device this computer cannot keep would be left on the other machine.
+    guard !loadFailed else { throw MachineError.listUnreadable }
+    let link = try PairingLink(text)
+    // One engine, one route: pairing again with an engine this window already reaches would leave a
+    // second device on it for nothing.
+    guard !identities.holds(link.engineId, otherThan: .ssh) else {
+      throw MachineError.alreadyHere(.removed)
+    }
+    let credential = try await session.pair(text, deviceName: deviceName)
+    // Again: the pairing waited for a person, and the local engine's id is unknown until it first
+    // connects. The device just made is of no use here, so it is revoked.
+    guard !identities.holds(credential.engineId, otherThan: .ssh) else {
+      throw MachineError.alreadyHere(await revokeUnkept(credential))
+    }
+    let machine = SavedMachine(
+      id: makeId(), name: name.isEmpty ? IncomingPairing.hostAndPort(link.address) : name,
+      route: .paired, engineId: credential.engineId)
+    let handle: MachineHandle
+    do {
+      try vault.save(credential, machineId: machine.id)
+      guard let made = makeHandle(machine) else { throw MachineError.pairingUnavailable }
+      handle = made
+      try append(handle)
+    } catch {
+      // The machine cannot be kept, so the pairing is undone: this computer's device is revoked at
+      // the machine, and the person is told if it could not be (`machineNotSaved`).
+      do { try vault.forget(machineId: machine.id) } catch {
+        clientLogger.error("machine_credential_unforgotten")
+      }
+      throw MachineError.notSaved(await revokeUnkept(credential))
+    }
+    closeSshRoutes(into: credential.engineId, except: machine.id)
+    handle.client.start()
+    return handle
+  }
+
+  /// An `ssh` route that reaches the engine a paired one proved is the one closed (contract 22,
+  /// section 3).
+  private func closeSshRoutes(into engineId: String, except id: String) {
+    for other in handles where other.id != id && other.machine.engineId == engineId {
+      other.client.endRoute(with: .engine(.sameEngine))
+    }
+  }
+
+  /// Asks the paired machine to revoke this computer's own device. A reply is `removed`. The real
+  /// engine closes the connection of a device inside `device.revoke`, so the client may see a
+  /// disconnect instead of a reply: it dials again (twice at most), and a refusal of the signed `hello`
+  /// (`unauthorized`) says the device was revoked. Only a real failure is `stillListed`.
+  func revokeOwnDevice(of handle: MachineHandle) async -> Removal {
+    // Already refused by that engine: there is nothing left to ask it.
+    if handle.client.remote.deviceRevoked { return .removed }
+    guard let vault, handle.client.connected else { return .stillListed }
+    let saved: DeviceCredential?
+    do { saved = try vault.load(machineId: handle.id) } catch {
+      clientLogger.error("machine_credential_unreadable")
+      return .stillListed
+    }
+    guard let credential = saved else { return .stillListed }
+    return await revoke(credential, through: handle.client)
+  }
+
+  /// Revokes the device of a pairing that was not kept: it dials with the credential for no longer
+  /// than the probe, and an engine that cannot be reached leaves the device listed.
+  private func revokeUnkept(_ credential: DeviceCredential) async -> Removal {
+    let client = EngineClient(credential: credential)
+    keepApart(client)
+    client.start()
+    defer { client.stop() }
+    var waited = Duration.zero
+    while !client.connected, waited < ReconnectBackoff.liveProbe.deadline {
+      do { try await Task.sleep(for: .milliseconds(20)) } catch { return .stillListed }
+      waited += .milliseconds(20)
+    }
+    return client.connected ? await revoke(credential, through: client) : .stillListed
+  }
+
+  /// `device.revoke` for this computer's own device, answered by `client`'s connection.
+  private func revoke(_ credential: DeviceCredential, through client: EngineClient) async
+    -> Removal
+  {
+    let probe = ReconnectBackoff.liveProbe.deadline
+    let params = DeviceRevokeParams(
+      deviceId: credential.deviceId, idempotencyKey: UUID().uuidString)
+    do {
+      _ = try await client.request(
+        .deviceRevoke, .encoded(params), timeoutSeconds: probe.seconds, lane: .priority)
+      return .removed
+    } catch ClientFailure.remote(let kind, _, _) {
+      return kind == ErrorKind.unauthorized.rawValue ? .removed : .stillListed
+    } catch ClientFailure.requestTimeout {
+      return .stillListed
+    } catch {
+      return await refusedOnRedial(credential, within: probe)
+    }
+  }
+
+  /// The engine answers and then closes the connection, and may close it first. So the client dials
+  /// again, up to `redials` times: refused as `unauthorized` means the device is gone from the
+  /// engine's list; answered means it is still on it; an attempt that reaches the engine and gets
+  /// neither is made again.
+  private func refusedOnRedial(_ credential: DeviceCredential, within probe: Duration) async
+    -> Removal
+  {
+    for _ in 0..<Self.redials {
+      let redial = EngineClient(credential: credential)
+      keepApart(redial)
+      redial.start()
+      defer { redial.stop() }
+      var waited = Duration.zero
+      while waited < probe {
+        if redial.credentialRejected { return Self.removal(after: redial) }
+        if redial.connected { return .stillListed }
+        do { try await Task.sleep(for: .milliseconds(20)) } catch { return .stillListed }
+        waited += .milliseconds(20)
+      }
+      if redial.credentialRejected { return Self.removal(after: redial) }
+    }
+    return .stillListed
+  }
+
+  /// Only the engine's own `unauthorized` says the device is gone: an engine that says the access
+  /// is for another engine is not the one that held it.
+  static func removal(after redial: EngineClient) -> Removal {
+    redial.credentialRejection == ErrorKind.unauthorized.rawValue ? .removed : .stillListed
+  }
+
+  /// How many times a removal dials again after the connection ended with no answer
+  /// (contract 22, section 5).
+  private static let redials = 2
+}
+
+extension MachineHandle {
+  /// What the person is told before a paired machine is removed: an engine that asks for the
+  /// person's code refuses this computer for a day after it leaves (contract 22, section 5).
+  public var removalNotes: [String] {
+    machine.route == .paired && client.engineOffers(.pairing_code)
+      ? [ClientPolicy.machineRemoveWaitsADay] : []
+  }
+}
