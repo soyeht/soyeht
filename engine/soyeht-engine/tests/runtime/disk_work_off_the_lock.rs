@@ -308,14 +308,7 @@ fn a_delete_that_waited_for_a_save_lets_the_requests_behind_it_go() {
     let mut asker = rig.client();
     let (_, workspace) = project_with_a_folder(&rig, &mut asker);
     let opened = asker.open_file(&workspace, "big/inside.txt");
-    let start = json!({"line":0,"column":0});
-    asker.call(
-        "file.write",
-        json!({"fileId":opened["file"]["fileId"],"baseRevision":opened["file"]["revision"],
-            "author":{"actor":{"role":"human_local","client":"runtime-test"},"name":"you"},
-            "edits":[{"range":{"start":start,"end":start},"text":"zero "}],
-            "idempotencyKey":"typed"}),
-    );
+    asker.type_text(&opened, 0, "zero ");
 
     let gate = Gate::close(&rig, "project.entry.delete");
     let delete = asker.send(
