@@ -16,10 +16,10 @@ public struct MoveArrivalMarker: Sendable {
 }
 
 extension MoveArrivalMarker {
-  /// The arrival of `pane`, when it is one. The engine writes `Pane.arrival` when the agent starts and
-  /// keeps it with the pane (contract 26, section 9.3), so a window that did not see the move says the
-  /// same. `here` is the name the warnings give this computer. A continuation this build does not know
-  /// is told as a handover, as the desktop does.
+  /// The arrival of `pane`, when it is one. The engine writes `Pane.arrival` when the agent starts
+  /// and keeps it with the pane (contract 26, section 9.3), so a window that did not see the move
+  /// says the same. `here` is the name the warnings give this computer. A continuation this build
+  /// does not know is told as a handover, as the desktop does.
   public init?(of pane: Pane, here: String, now: Date) {
     guard let held = pane.arrival else { return nil }
     let names = MoveWords.Names(machine: here)

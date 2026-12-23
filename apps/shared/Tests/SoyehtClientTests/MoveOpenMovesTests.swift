@@ -47,8 +47,8 @@ private func route(_ rig: MoveRig) -> @MainActor () -> MoveRoute? {
       targets: [
         MoveComputer(
           engineId: "e2", name: "Linux box",
-          party: MoveParty(machine: rig.target, peer: linuxBox))
-      ])
+          party: MoveParty(machine: rig.target, peer: linuxBox), offersMove: true)
+      ], here: "Mac")
   }
 }
 

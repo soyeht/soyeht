@@ -862,7 +862,8 @@ words of `moveRefusalOther`, never as a failure to decode.
 
 `x-clientPolicy.texts` gains the keys named in this file (`moveMenu` and `moveNoComputers` (the
 menu row, and why it is dimmed with no other computer), `moveThisComputer` (what the words call the
-computer they are on while the client does not know its name), `moveChecking`, `moveReady` and
+computer they are on while the client does not know its name), `moveAnotherComputer` (what such a
+computer is called on the other one, which keeps the name), `moveChecking`, `moveReady` and
 `moveCheckFailed` (a computer the sheet is asking, one that can receive the session, and one that did
 not answer), `moveTrustNotice` (the line of section 7.1 the sheet says before "Move"), `moveTitle`,
 `moveSheetMachine`, `moveSheetProject`, `moveDataNotice`, `moveContinueAfter`, `moveContinue`, `moveWait`,
@@ -892,8 +893,9 @@ which passes it to `soyeht-vcs`. The clients see only the names the engine retur
 
 `contracts/vectors/move.json` holds the cases every client and engine passes: the repository keys
 (section 2, with a subgroup, a `user@host:path` form, a local path and a host alias), the secret
-names (with case), the words of each refusal, the banner of section 10.5 on each side, the warnings that name a computer and, with the carriers (M7), the order of the carrier's
-steps and what it does at each failure of section 8.3. That last part is the `carrier` section of the vector: a
+names (with case), the words of each refusal, the banner of section 10.5 on each side, the warnings
+that name a computer and, with the carriers (M7), the order of the carrier's steps and what it does
+at each failure of section 8.3. That last part is the `carrier` section of the vector: a
 scenario and cases that run on two scripted engines (what the person did, every call the carrier sent, in order, how
 each part went, and how the move ended; the scripted engines keep the answer of each `idempotencyKey` as contract 08 R09 says, so a key reused for another request fails the case), which the Rust carrier passes (M7) and the Swift carrier passes (M9). The engine
 passes the secret names (the repository keys are passed from M3), and `contracts/test_move_rules.py` holds the words equal
@@ -982,6 +984,29 @@ and can finish it from the engines' states alone.
   cannot work: on a terminal ("In a terminal, the conversation belongs to the program that runs
   there"), on a record ("Already moved to {machine}"), when there is no other machine with the
   capability ("Add another computer to move a session to it", with the action of contract 22).
+- **Which computers the Mac gives a move.** `MachineRegistry.moveRoute` (`apps/shared`) is the one
+  source of "Move to…", of the banner of section 10.5 and its Finish, of "Bring it back" and of the
+  name of the computer in view. The machine in view, whose pane it is, is the source, and every
+  other machine of the window, this computer included, is a possible other end: a session of a
+  remote machine moves here too. The machines given are those whose engine the client has recorded
+  (contract 22, section 3), and of two that name one engine only the one whose connection stays. The
+  views observe it, so a machine added while the window is open is offered as soon as it answers.
+  - "Move to…" is enabled when the machine in view is connected and offers `session-move`, the pane
+    is an agent's that is no record and has no open move, and at least one other machine has
+    offered `session-move` since the window opened. The Pane menu dims the item without the reason.
+  - **A machine that dropped stays**, with what it last offered: the sheet says that it did not
+    answer (`moveCheckFailed`) and asks it again, and a move with its other end there can still be
+    finished, brought back or released by force. A machine that has not answered since the window
+    opened is asked too: only an engine that answered without the capability is
+    `engine_too_old`.
+  - `peer` carries the name the person gave a saved machine, and for this computer the name its
+    engine gives in `welcome`. When there is none it is `moveAnotherComputer`, because the other end
+    shows it on its own machine; in this window the words still say `moveThisComputer`.
+  - A machine that is removed, or whose changed engine the person confirms, takes its handle with
+    it: a move that is open on the old one is not carried to the new engine, and its sheet says that
+    the computer does not answer.
+  - "Open there" is still dimmed on the Mac, with `moveOpenThereNotYet`: the person chooses the
+    machine in the list of machines.
 - **The sheet.** A list of the person's other machines, each with its state (ready, or the refusal
   of section 7.1 in words with its action), and under the chosen one the project there (the
   workspace list `move.target.check` gave, the first match preselected, and the folder shown as

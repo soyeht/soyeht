@@ -105,8 +105,11 @@ public final class MoveCarrier: Sendable {
   /// Step 1 of section 10.1: both engines offer the move, the source can be moved, and the target
   /// can receive it. A refusal ends it; nothing has been changed anywhere.
   public func check(paneId: String) async -> MoveCheck {
-    for end in [MoveEnd.source, .target]
-    where !party(end).machine.capabilities.contains(EngineCapability.session_move.rawValue) {
+    for end in [MoveEnd.source, .target] {
+      // One that has not answered yet is asked, and does not answer.
+      guard let offered = await party(end).machine.capabilities,
+        !offered.contains(EngineCapability.session_move.rawValue)
+      else { continue }
       return .stopped(moveRefused(end.side, .engine_too_old))
     }
     let source: MoveCheckResult

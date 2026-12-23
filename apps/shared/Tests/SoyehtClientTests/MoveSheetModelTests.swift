@@ -21,7 +21,8 @@ private func model(
       MoveComputer(
         engineId: "engine-server", name: "server",
         party: MoveParty(
-          machine: rig.target, peer: MovePeer(engineId: "engine-server", name: "server")))
+          machine: rig.target, peer: MovePeer(engineId: "engine-server", name: "server")),
+        offersMove: true)
     ],
     open: open, findsAgain: findsAgain, time: MoveClock(world: rig.world))
 }

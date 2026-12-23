@@ -47,9 +47,9 @@ public final class EngineClient {
   public let moves = MoveInbox()
   /// The moves that are not final, for the banner of one that did not finish (contract 26).
   public internal(set) var openMoves = MoveOpenMoves()
-  /// The computers a session of this one could move to, once the app knows the machines the
-  /// person has paired (contract 22); none until then, and "Move to…" is not offered.
-  @ObservationIgnored public var moveRoute: (@MainActor () -> MoveRoute?)?
+  /// The computers a session of this engine could move to: `MachineRegistry` gives it to every
+  /// client it holds, and what it reads there is observed. With none, "Move to…" is not offered.
+  public internal(set) var moveRoute: (@MainActor () -> MoveRoute?)?
   /// The trust of each open workspace's folder; the client asks the engine, the replica keeps it.
   public let projectTrust = ProjectTrustReplica()
   /// The avatars: the library and the avatar each workspace has (contract 19).
@@ -110,6 +110,9 @@ public final class EngineClient {
   public internal(set) var remote = RemoteMachineState()
   public internal(set) var drafts: AgentPromptDrafts = .shared
   public internal(set) var engineCapabilities: Set<String> = []
+  /// What the engine offered when it last greeted this client, kept when the connection drops;
+  /// none while it has not answered.
+  public internal(set) var lastOffered: Set<String>?
   @ObservationIgnored let terminalSinks = TerminalOutputSinks()
   #if os(macOS)
     @ObservationIgnored let terminalViewRegistry = MacTerminalViewRegistry()

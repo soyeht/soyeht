@@ -8,15 +8,14 @@ import SoyehtProtocol
 public final class EngineMoveMachine: MoveMachine {
   private let client: EngineClient
   private let inbox: MoveInbox
-  public let capabilities: [String]
 
-  /// The engine `client` is connected to, with what it offered when it greeted this client.
   @MainActor
   public init(client: EngineClient) {
     self.client = client
     inbox = client.moves
-    capabilities = Array(client.engineCapabilities)
   }
+
+  public var capabilities: [String]? { get async { await client.lastOffered.map(Array.init) } }
 
   /// How long a request waits: the engine's deadline of a push and the margin, which the engine
   /// ends by itself (`push_failed`); the usual request time otherwise.

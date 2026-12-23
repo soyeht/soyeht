@@ -18,12 +18,8 @@ struct MoveSheetHost: ViewModifier {
 
   /// Whether "Move to…" is offered for the pane that has the focus: what the Pane menu enables by.
   private var offered: Bool {
-    guard agentsPlace, let paneId = client.selectedPaneId, let pane = client.pane(paneId) else {
-      return false
-    }
-    return MoveSheetEntry.offered(
-      connected: client.connected, engineOffersMove: client.engineOffers(.session_move),
-      mode: pane.mode, computers: client.moveRoute?()?.targets.count ?? 0)
+    guard agentsPlace, let paneId = client.selectedPaneId else { return false }
+    return MoveSheetEntry.offered(for: paneId, in: client)
   }
 
   /// The move of the focused pane that did not finish and that this window can finish.
