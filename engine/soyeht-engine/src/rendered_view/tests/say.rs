@@ -419,18 +419,19 @@ fn only_a_harness_known_to_wait_at_its_prompt_is_typed_for() {
     clears(&mut rig, &hook);
     assert_eq!(gates(&mut rig), (true, true, true));
 
-    // A harness with no dialog the engine knows, started or not.
+    // A harness with no dialog the engine knows, or with one not every release of it tells.
     let pane = rig.pane.clone();
-    let session = rig.core.terminal_harnesses.get_mut(&pane).unwrap();
-    session.harness = soyeht_pane_state::HarnessIdentity::known("registry.cursor", None).unwrap();
-    rig.call_as(
-        &hook,
-        "pane.view.bind",
-        json!({"harness": "registry.cursor", "sessionId": SESSION}),
-    )
-    .unwrap();
-    assert!(!gates(&mut rig).0);
-    assert_eq!(kind_of(say(&mut rig, "1", "m-4")), ErrorKind::TerminalOnly);
+    for harness in ["registry.cursor", "registry.gemini"] {
+        let session = rig.core.terminal_harnesses.get_mut(&pane).unwrap();
+        session.harness = soyeht_pane_state::HarnessIdentity::known(harness, None).unwrap();
+        let bind = json!({"harness": harness, "sessionId": SESSION});
+        rig.call_as(&hook, "pane.view.bind", bind).unwrap();
+        assert!(!gates(&mut rig).0, "{harness}");
+        assert_eq!(
+            kind_of(say(&mut rig, "1", harness)),
+            ErrorKind::TerminalOnly
+        );
+    }
 
     // A harness a person started may have been wired to tell its session and no dialog.
     rig.core.terminal_harnesses.remove(&pane);
@@ -438,20 +439,6 @@ fn only_a_harness_known_to_wait_at_its_prompt_is_typed_for() {
     assert!(!gates(&mut rig).0);
     assert_eq!(kind_of(say(&mut rig, "1", "m-5")), ErrorKind::TerminalOnly);
     assert_eq!(terminal.typed(), entered("1"));
-}
-
-#[test]
-fn the_shipped_engine_types_for_a_harness_whose_questions_it_offers_no_answers_to() {
-    let mut rig = Rig::shipped();
-    rig.append(&user_line("a"));
-    rig.advance(interval());
-    let terminal = Terminal::link(&mut rig);
-    let hook = rig.pane_connection();
-    starts(&mut rig, &hook, Some("startup"));
-    rig.read(None).unwrap();
-    assert_eq!(rig.read(None).unwrap()["reportsQuestions"], true);
-    say(&mut rig, "hi", "m-1").unwrap();
-    assert_eq!(terminal.typed(), entered("hi"));
 }
 
 #[test]

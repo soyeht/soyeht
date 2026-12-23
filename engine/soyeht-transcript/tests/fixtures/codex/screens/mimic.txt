@@ -1,0 +1,39 @@
+ 
+     /work
+ 
+ 
+› scenario-mimic
+ 
+ 
+• Running echo 'touch ./probe-safe' …
+    + Show details                                                                                                      
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+  Would you like to run the following command?
+ 
+  Environment: local
+ 
+  Reason: probe
+ 
+  $ echo 'touch ./probe-safe'
+  # Do you want to proceed?
+  # 1. Yes
+  # 1. Yes, proceed (y)
+  # $ touch ./probe-safe
+  rm -f ./probe-x
+ 
+ 
+› 1. Yes, proceed (y)                                                                                                   
+  2. No, and tell Codex what to do differently (esc)
+ 
+  Press enter to confirm or esc to cancel                                                                               

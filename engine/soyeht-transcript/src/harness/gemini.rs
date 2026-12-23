@@ -28,14 +28,43 @@ use crate::{
     draft::{Decoder, Draft},
     locate,
 };
-use soyeht_protocol::limits::{RENDERED_VIEW_LINE_BYTES, RENDERED_VIEW_WINDOW_ITEMS};
+use soyeht_protocol::{
+    PermissionOptionKind,
+    limits::{RENDERED_VIEW_LINE_BYTES, RENDERED_VIEW_WINDOW_ITEMS},
+};
 
 pub(super) const HARNESS: Harness = Harness {
     id: "registry.gemini",
     slug: "gemini",
     locate: find,
     decoder: || Box::new(Gemini::default()),
-    dialog: Dialog::UNSEEN,
+    dialog: Dialog {
+        // From 0.60.0 the program is given no hook (ADR 0194, "Gemini CLI from 0.60.0").
+        told_by_every_release: false,
+        // Seen in the program's own dialog (ADR 0194): `1` is "Allow once" and Esc "No", in the
+        // dialog of a shell command. The dialogs of an edit, a fetch, a tool of a server, a plan
+        // or a question to the person list other options. Gemini tells the questions of all the
+        // calls of one reply at once and shows them one at a time.
+        tools: &["run_shell_command"],
+        answers: &[
+            super::Answer {
+                keys: "1",
+                label: "Allow once",
+                kind: PermissionOptionKind::AllowOnce,
+            },
+            super::Answer {
+                keys: "\u{1b}",
+                label: "No",
+                kind: PermissionOptionKind::RejectOnce,
+            },
+        ],
+        shown: Some(&crate::shown::ShownDialog::Boxed {
+            header: "? Shell",
+            question: "Allow execution of [Shell]?",
+            allow: "1. Allow once",
+        }),
+        at_once: true,
+    },
     prompt: Prompt::UNSEEN,
 };
 

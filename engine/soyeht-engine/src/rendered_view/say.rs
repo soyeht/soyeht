@@ -2,7 +2,7 @@
 //!
 //! The phone shows a terminal pane as a conversation, and the Enter of a message typed while the
 //! harness shows a dialog would choose the option highlighted in it: trust a folder, allow a tool.
-//! The engine does not see the screen, so it types only when what it was told says the harness
+//! It does not look at the screen, so it types only when what it was told says the harness
 //! waits at its input prompt, and it checks that twice under the Core lock: before the message is
 //! pasted, and again before its Enter.
 //!
@@ -133,8 +133,9 @@ pub(super) fn forget_stale(core: &mut Core) {
 }
 
 /// Whether the engine is told of the dialogs of the harness `pane_id` runs: Soyeht started it in
-/// the pane, so with its hooks, and the engine knows its dialog. A harness a person started and
-/// wired by hand may tell its session and no dialog. Never where nothing may be typed unseen.
+/// the pane, so with its hooks, and every release of it that the view shows tells its dialog
+/// (the clients' `renderedDialogHarnesses`). A harness a person started and wired by hand may tell
+/// its session and no dialog. Never where nothing may be typed unseen.
 fn reports_questions(core: &Core, pane_id: &str) -> bool {
     if !types_unseen(cfg!(windows)) {
         return false;
@@ -154,7 +155,9 @@ fn reports_questions(core: &Core, pane_id: &str) -> bool {
             .and_then(soyeht_transcript::harness)
             // Its dialog was seen. Whether its questions get answers on the phone says nothing
             // here: a message waits for any of them.
-            .is_some_and(|harness| !harness.dialog.answers.is_empty())
+            .is_some_and(|harness| {
+                harness.dialog.told_by_every_release && !harness.dialog.answers.is_empty()
+            })
 }
 
 /// What a page says a client may send through `pane.view.say`: whether the dialogs are reported,
@@ -171,7 +174,7 @@ pub(super) fn gates(core: &Core, pane_id: &str) -> (bool, bool, bool) {
 /// Whether the engine may type into a harness without looking at its screen. Not on Windows: a
 /// pseudo console has no foreground group to say who reads it and `cmd.exe` knows no paste
 /// markers, so ADR 0165 (rule 4) asks for a check of the screen there before anything is typed,
-/// and the engine has none.
+/// and `pane.view.say` makes none (the engine looks at the screen for a question's answers only).
 pub(super) const fn types_unseen(windows: bool) -> bool {
     !windows
 }
