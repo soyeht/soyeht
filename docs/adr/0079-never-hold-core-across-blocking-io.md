@@ -236,7 +236,8 @@ under the lock, and each is bounded:
   draft before a delete (the autosave, the disk watch and the save of a closed tab run off the
   lock, ADR 0097), the listing of a watched project folder and of one skill folder after a file
   event (ADR 0075), writing documents, settings and registry files. `project.tree.list`, and what a
-  harness in a terminal pane needs from the disk before it starts, run off the lock.
+  harness in a terminal pane needs from the disk before it starts, run off the lock, and so does
+  `project.entry.delete`, permanent or to the trash (ADR 0097).
 - `file.search` with a replacement still plans and writes under the lock, so
   the editor buffers, the disk and the replacement journal stay consistent.
   A plain search runs off the lock.

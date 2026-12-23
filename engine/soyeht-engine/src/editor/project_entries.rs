@@ -6,10 +6,13 @@
 //! open buffer, draft and local history attached to its file. A delete saves
 //! pending drafts first, refuses while a draft conflicts with the disk, and
 //! closes the tabs of what it removed. The saves are disk jobs the request waits for off the
-//! Core lock.
+//! Core lock, and so is the delete itself (`project_delete.rs`).
 
 use super::{
-    disk_effects::SETTLE_WAIT, persistence::parameters, project_paths::normalized,
+    disk_effects::{OFFLOAD_SLACK, SETTLE_WAIT},
+    persistence::parameters,
+    project_delete::ProjectDelete,
+    project_paths::normalized,
     project_tree::project_error,
 };
 use crate::{
@@ -26,14 +29,7 @@ use soyeht_protocol::{
     ProjectEntryRenameParams, ProjectEntryRenameResult, event, method,
 };
 use soyeht_store::editor::{EditorFile, document};
-use std::{
-    collections::BTreeMap,
-    path::Path,
-    time::{Duration, Instant},
-};
-
-/// How much longer than its own wait the offloaded request may take before it is answered late.
-const OFFLOAD_SLACK: Duration = Duration::from_secs(1);
+use std::{collections::BTreeMap, path::Path, time::Instant};
 
 /// What the earlier passes of one request have settled (see `project_entry_request`).
 pub(crate) struct Settling {
@@ -65,6 +61,16 @@ impl Core {
     ) -> Result<Outcome> {
         let (workspace_id, path) = project_entry_target(method, params)?;
         let deleting = method == method::PROJECT_ENTRY_DELETE;
+        if deleting {
+            // The same request may have started the delete, or ended it, since this one was read.
+            if let Some(result) = self.repeated_mutation(connection, method, params)? {
+                return Ok(Outcome::Reply(result));
+            }
+            if let Some(joined) = self.join_delete(&self.caller(connection, method, params)?)? {
+                return Ok(joined);
+            }
+        }
+        self.refuse_while_deleting(&workspace_id, &path)?;
         let passes = earlier.as_ref().map_or(0, |earlier| earlier.passes);
         let mut drafts = earlier.map(|earlier| earlier.drafts).unwrap_or_default();
         if deleting {
@@ -72,12 +78,12 @@ impl Core {
         }
         let signals = self.disk_job_signals_under(&workspace_id, &path)?;
         if signals.is_empty() {
-            let reply = if deleting {
+            return if deleting {
                 self.project_entry_delete(connection, params)
             } else {
                 self.project_entry_rename(connection, params)
+                    .map(Outcome::Reply)
             };
-            return reply.map(Outcome::Reply);
         }
         if passes >= if deleting { DELETE_WAITS } else { RENAME_WAITS } {
             return Err(errors::stale_version("The file is being saved"));
@@ -88,7 +94,7 @@ impl Core {
             passes: passes + 1,
             drafts,
         };
-        Ok(Outcome::Offload(Offload::new(
+        let wait = Offload::new(
             "The file is still being saved",
             SETTLE_WAIT + OFFLOAD_SLACK,
             move || {
@@ -104,7 +110,13 @@ impl Core {
                 core.apply_background();
                 core.project_entry_request(&connection, &method, &params, Some(settling))
             },
-        )))
+        );
+        // A delete may go on for long, so the requests behind it on the connection do not wait.
+        Ok(Outcome::Offload(if deleting {
+            wait.concurrent()
+        } else {
+            wait
+        }))
     }
 
     /// Starts the save of each pending draft under `path`. The first pass takes the drafts there
@@ -138,6 +150,8 @@ impl Core {
 
     pub fn project_entry_create(&mut self, connection: &str, params: &Value) -> Result<Value> {
         let request: ProjectEntryCreateParams = parameters(params, "project entry create")?;
+        let path = normalized(&request.path).map_err(project_error)?;
+        self.refuse_while_deleting(&request.workspace_id, &path)?;
         let entry = self
             .project_root(&request.workspace_id)?
             .create(&request.path, request.kind)
@@ -158,6 +172,7 @@ impl Core {
         let request: ProjectEntryRenameParams = parameters(params, "project entry rename")?;
         let from = normalized(&request.from).map_err(project_error)?;
         let to = normalized(&request.to).map_err(project_error)?;
+        self.refuse_while_deleting(&request.workspace_id, &to)?;
         if !self
             .live_files_under(&request.workspace_id, &to)?
             .is_empty()
@@ -249,11 +264,9 @@ impl Core {
         Ok(mutation.result)
     }
 
-    pub fn project_entry_delete(&mut self, connection: &str, params: &Value) -> Result<Value> {
+    fn project_entry_delete(&mut self, connection: &str, params: &Value) -> Result<Outcome> {
         let request: ProjectEntryDeleteParams = parameters(params, "project entry delete")?;
         let path = normalized(&request.path).map_err(project_error)?;
-        let project = self.project_root(&request.workspace_id)?;
-        project.entry(&path).map_err(project_error)?;
         let open = self.live_files_under(&request.workspace_id, &path)?;
         self.refuse_open_writing(&open)?;
         self.refuse_while_saving(&request.workspace_id, &path)?;
@@ -278,42 +291,38 @@ impl Core {
                 file.relative_path
             )));
         }
-        let outcome = if request.permanent == Some(true) {
-            project.remove(&path).map_err(project_error)?;
-            ProjectDeleteOutcome::Deleted
-        } else {
-            match project.trash(&path) {
-                Ok(()) => ProjectDeleteOutcome::Trashed,
-                Err(error) if error.kind() == std::io::ErrorKind::Unsupported => {
-                    ProjectDeleteOutcome::NeedsConfirmation
-                }
-                Err(error) => return Err(project_error(error)),
-            }
-        };
+        let caller = self.caller(connection, method::PROJECT_ENTRY_DELETE, params)?;
+        self.start_delete(caller, request, path)
+    }
+
+    /// Records a delete that has ended on the disk, and closes the tabs of what it removed. A tab
+    /// with text typed since the delete began stays, with its text, as for a file another program
+    /// deletes; so does a file opened as a writing document since.
+    pub(super) fn record_delete(
+        &mut self,
+        deletion: &ProjectDelete,
+        outcome: ProjectDeleteOutcome,
+    ) -> Result<Value> {
+        let workspace_id = deletion.workspace_id.as_str();
         let result = serde_json::to_value(ProjectEntryDeleteResult {
-            workspace_id: request.workspace_id.clone(),
-            path,
+            workspace_id: workspace_id.to_owned(),
+            path: deletion.path.clone(),
             outcome: outcome.clone(),
         })
         .map_err(|_| errors::internal("Project delete serialization failed"))?;
         if outcome == ProjectDeleteOutcome::NeedsConfirmation {
             return Ok(self
-                .mutate(connection, method::PROJECT_ENTRY_DELETE, params, |_| {
-                    Ok((result, Vec::new()))
-                })?
+                .mutate_for(&deletion.caller, |_| Ok((result, Vec::new())))?
                 .result);
         }
-        self.close_deleted_panes(connection, params, &request.workspace_id, &open, result)
-    }
-
-    fn close_deleted_panes(
-        &mut self,
-        connection: &str,
-        params: &Value,
-        workspace_id: &str,
-        open: &[EditorFile],
-        result: Value,
-    ) -> Result<Value> {
+        let mut open = self.live_files_under(workspace_id, &deletion.path)?;
+        open.retain(|file| {
+            let drafted = self
+                .editor
+                .stored(&file.file_id)
+                .is_ok_and(|current| current.draft_text.is_some());
+            !drafted && self.refuse_open_writing(std::slice::from_ref(file)).is_ok()
+        });
         let mut workspace = model::workspace(&self.store, workspace_id)?;
         let mut layout_changed = false;
         let mut closing = Vec::new();
@@ -338,7 +347,7 @@ impl Core {
                 json!({"workspace":workspace}),
             ));
         }
-        let mutation = self.mutate(connection, method::PROJECT_ENTRY_DELETE, params, |change| {
+        let mutation = self.mutate_for(&deletion.caller, |change| {
             for saved in &closing {
                 persist_pane(change, saved)?;
             }
