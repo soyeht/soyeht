@@ -34,7 +34,7 @@ const IN_TIME_MS: i64 = 1_000;
 const PACE_MS: i64 = 1_000;
 /// How many processes of a pane are remembered as answered; the oldest is forgotten first.
 const REMEMBERED: usize = 16;
-const NOT_ANSWERED: &str = "engine.terminal_status_not_answered";
+pub(super) const NOT_ANSWERED: &str = "engine.terminal_status_not_answered";
 
 /// A question found in the output of a pane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,10 +73,6 @@ pub(super) struct Questions {
 }
 
 impl Questions {
-    pub(super) fn arrived(&mut self, question: Question) {
-        self.waiting = Some(question);
-    }
-
     /// What outlives a lost link to the supervisor: the process is still the one it was.
     pub(super) fn after_a_lost_link(self) -> Self {
         Self {
@@ -177,10 +173,25 @@ impl Answer {
     }
 }
 
+/// Takes in a question the pane printed. Where no answer may be written it is passed over, which is
+/// no failure: on a system that was not measured, and with a supervisor that cannot guard an input
+/// or say what runs. A new link to a supervisor drops the question that waits, so the supervisor
+/// is still the one looked at here when the answer is written.
+pub(super) fn arrived(core: &mut Core, id: &str, question: Question) {
+    let guarded = core.supervisor().is_ok_and(|link| link.guards_input());
+    if !guarded || !core.hooks.answers_status_questions() {
+        return;
+    }
+    if let Some(tracker) = core.terminal_status_mut().trackers.get_mut(id) {
+        tracker.questions.waiting = Some(question);
+        look_at(core, id);
+    }
+}
+
 /// Looks at the question that waits in the pane, if its time has come: reads the foreground
 /// and answers the harness that needs it. A try that cannot start is logged and given up; it
 /// keeps nothing else of the pane back.
-pub(super) fn look_at(core: &mut Core, id: &str) {
+fn look_at(core: &mut Core, id: &str) {
     if let Err(error) = start(core, id) {
         core.settle_supervisor_call(NOT_ANSWERED, Err(error));
     }
@@ -216,9 +227,7 @@ fn start(core: &mut Core, id: &str) -> Result<()> {
     )
 }
 
-/// What a try takes along, or `None` when the pane is not one that is read. It is refused where
-/// nothing may be written: on a system that was not measured, or with a supervisor that cannot
-/// guard an input or say what runs.
+/// What a try takes along, or `None` when the pane is not one that is read.
 fn prepare(
     core: &mut Core,
     id: &str,
@@ -227,9 +236,6 @@ fn prepare(
     done: Vec<u32>,
 ) -> Result<Option<Try>> {
     let supervisor = core.supervisor()?;
-    if !core.hooks.answers_status_questions() || !supervisor.guards_input() {
-        return Err(errors::platform_unsupported("No answer is written here"));
-    }
     let targets = core.foreground_targets(Some(&BTreeSet::from([id.to_owned()])))?;
     if targets.is_empty() {
         return Ok(None);
@@ -260,10 +266,13 @@ fn finish(
     tried: Tried,
 ) -> Result<()> {
     if let Some((pid, result)) = tried.process {
-        core.terminal_status_mut()
-            .tracker(id, instance_id)
-            .questions
-            .tried(pid);
+        // The pane may have been closed, or have another process, since the try began: then there
+        // is nothing to remember it for.
+        if let Some(tracker) = core.terminal_status_mut().trackers.get_mut(id)
+            && tracker.instance_id == instance_id
+        {
+            tracker.questions.tried(pid);
+        }
         // Its receipt is let go whatever came of it: a part of the answer leaves one too, and
         // letting go of one that is not there is nothing to the supervisor.
         core.send_later(Request::ConfirmInput { operation_key: key });

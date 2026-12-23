@@ -1,9 +1,11 @@
 //! Who is answered when a program asks whether its reports are read (ADR 0211), with a supervisor
 //! that guards an input as the real one does: it writes only while the named process is in front.
 
-use super::*;
+use super::{answer::NOT_ANSWERED, *};
 use crate::{
     hooks::Hooks,
+    offload::Background,
+    supervisor_link::tests::call_ended,
     test_panes::{Answering, Featured},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -11,9 +13,12 @@ use soyeht_ptyd::{
     wire::{FEATURE_FOREGROUND, FEATURE_GUARDED_INPUT, Request, Response},
     wire_kind,
 };
-use std::sync::{
-    Mutex,
-    atomic::{AtomicI64, Ordering},
+use std::{
+    sync::{
+        Mutex,
+        atomic::{AtomicI64, Ordering},
+    },
+    time::Instant,
 };
 
 const BY_BELL: &[u8] = b"\x1b]7501;?\x07";
@@ -219,7 +224,7 @@ fn questions_without_end_cost_one_read_of_the_foreground_a_second() {
 
 #[test]
 fn nothing_is_written_on_windows_or_through_a_supervisor_that_cannot_guard_it() {
-    // The shipped engine: this holds on the system the test runs on.
+    // The shipped engine asks the platform.
     let shipped = crate::hooks::NoHooks.answers_status_questions();
     assert_eq!(shipped, !cfg!(windows));
     let all = [FEATURE_FOREGROUND, FEATURE_GUARDED_INPUT];
@@ -233,8 +238,57 @@ fn nothing_is_written_on_windows_or_through_a_supervisor_that_cannot_guard_it() 
         asking.scene.rig.core.hooks = Arc::new(Answers(answers));
         asking.scene.print(BY_BELL);
         assert_eq!((asking.asked(), asking.written().len()), (0, 0));
+        // It is no failure: nothing waits for the tick, and nothing is logged.
+        assert_eq!(asking.scene.wakes_in(), None);
+        assert!(!call_ended(&asking.scene.rig.core, NOT_ANSWERED));
         asking.finish();
     }
+}
+
+#[test]
+fn a_try_that_ends_after_its_process_left_the_pane_changes_nothing_of_the_next_one() {
+    let after_the_try = |change: fn(&mut Scene)| {
+        let mut asking = Asking::running(claude(40));
+        // The job runs on a worker, so that what it found is applied when the test says.
+        asking.scene.rig.core.background = Background::default();
+        asking.scene.print(BY_BELL);
+        change(&mut asking.scene);
+        let began = Instant::now();
+        let job = format!("terminal.status-answer:{}", asking.scene.pane);
+        while asking.scene.rig.core.background.is_active(&job) {
+            assert!(
+                began.elapsed() < Duration::from_secs(30),
+                "no end of the try"
+            );
+            asking.scene.rig.core.apply_background();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        asking
+    };
+
+    let closed = after_the_try(|scene| {
+        let pane = scene.rig.core.panes.get_mut(&scene.pane).unwrap();
+        pane.stored.closed = true;
+        scene.rig.core.terminal_status_mut().forget(&scene.pane);
+    });
+    assert!(closed.scene.rig.core.terminal_status().trackers.is_empty());
+    closed.finish();
+
+    let replaced = after_the_try(|scene| {
+        let pane = scene.rig.core.panes.get_mut(&scene.pane).unwrap();
+        pane.stored.instance_id = Some("next".into());
+        let service = scene.rig.core.terminal_status_mut();
+        service.adopted(&scene.pane, "next");
+        report_working(&mut scene.rig.core, &scene.pane);
+    });
+    let tracker = &replaced.scene.rig.core.terminal_status().trackers[&replaced.scene.pane];
+    assert_eq!(
+        (tracker.instance_id.as_str(), tracker.live.iter().count()),
+        ("next", 1)
+    );
+    assert!(!tracker.questions.was_tried(40));
+    assert_eq!(replaced.scene.state(), PaneState::Working);
+    replaced.finish();
 }
 
 #[test]

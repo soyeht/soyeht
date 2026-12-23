@@ -322,8 +322,7 @@ pub(crate) fn take_reports(
         });
     }
     if let Some(question) = found.question {
-        tracker.questions.arrived(question);
-        answer::look_at(core, id);
+        answer::arrived(core, id, question);
     }
     if found.news.is_empty() {
         return Ok(());

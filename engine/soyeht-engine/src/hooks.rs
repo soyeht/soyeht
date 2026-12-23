@@ -59,11 +59,10 @@ pub trait Hooks: Send + Sync {
         None
     }
 
-    /// Whether the engine answers a harness that asks whether its reports are read (ADR 0211). The
-    /// shipped engine does not on Windows, where it was not measured what an answer does. A test
-    /// sets it to see both on every system.
+    /// Whether the engine answers a harness that asks whether its reports are read (ADR 0211): what
+    /// the platform says. A test sets it to see both on every system.
     fn answers_status_questions(&self) -> bool {
-        !cfg!(windows)
+        soyeht_platform::terminal::ANSWERS_STATUS_QUESTIONS
     }
 
     /// Whether closing the process a harness switch retired fails.

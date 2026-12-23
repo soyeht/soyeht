@@ -356,6 +356,11 @@ fn a_refused_spawn_keeps_the_link_stops_the_pane_and_reconciles_nothing() {
     );
 }
 
+/// Whether a call to the supervisor known as `event` ended, well or in a failure (which is logged).
+pub(crate) fn call_ended(core: &Core, event: &str) -> bool {
+    core.supervisor_retry.call_failures.contains_key(event)
+}
+
 #[test]
 fn a_failure_the_supervisor_reports_or_the_store_raises_keeps_the_link_and_is_one_streak() {
     let (mut core, _directory, id, _calls) = core_with_unstarted_pane(Vec::new());
