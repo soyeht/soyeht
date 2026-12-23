@@ -545,16 +545,18 @@ A Linux machine can run the merge gate's engine, desktop and end-to-end steps fo
 a Mac sends it (`post_merge.py --remote HOST --remote-root PATH`, docs/dev-local.md), so the Mac
 does not build them. `scripts/remote_gate.sh` is the entry point on the host and
 `scripts/linux-gate.nix` the Nix shell it runs the gate in. The shell holds the pinned Rust
-toolchain (`rust-toolchain.toml`, with the Windows target for the Windows lints), a C
-toolchain, the GPUI libraries, git, zsh (without its first-run wizard, as on a Mac), uv, Python
-and sccache, so it works on NixOS, where a rustup toolchain cannot run, and needs no
-administrator rights. NixOS has no `/bin/bash` or `/usr/bin/git`, which some tests and the
-end-to-end scripts name, so the gate runs inside `soyeht-gate-fhs`, a user-namespace root that
-has them (the shell exports `SHELL` as zsh, which the end-to-end suites configure through a
-startup file). The shell has no Node: a fake `npx` in the engine tests must come first on the
-search path, and the TypeScript steps (`typescript:*`) are not run on this host. A host with
-another distribution installs the same tools and runs the script without Nix; the script uses
-Nix only on Linux when `nix-shell` exists.
+toolchain (`rust-toolchain.toml`, with the Windows target for the Windows lints), a C toolchain,
+the GPUI libraries, git, zsh, uv, Python and sccache, so it works on NixOS, where a rustup
+toolchain cannot run, and needs no administrator rights. NixOS has no `/bin/bash` or
+`/usr/bin/git`, which some tests and the end-to-end scripts name, so the gate runs inside
+`soyeht-gate-fhs`, a user-namespace root that has them (the shell exports `SHELL` as zsh, which
+the end-to-end suites configure through a startup file). That zsh keeps its first-run wizard, as
+Ubuntu's does: whatever starts a pane writes a startup file in the `ZDOTDIR` it gives the
+programs, or the wizard takes the first key typed into the pane. The shell has no Node: a fake
+`npx` in the engine tests must come first on the search path, and the TypeScript steps
+(`typescript:*`) are not run on this host. A host with another distribution installs the same
+tools and runs the script without Nix; the script uses Nix only on Linux when `nix-shell`
+exists.
 
 ```sh
 scripts/remote_gate.sh --sha FULL_SHA --steps ID[,ID...] [--base FULL_SHA] [--slot NAME]
