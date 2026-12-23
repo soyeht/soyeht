@@ -521,7 +521,7 @@ the answer `promptId` is the stored message, `messageId` differs from that of ev
 longer when the short ones are crowded), and none of it is a delivery: `delivery` is `waiting` for a harness Soyeht
 started with hooks that tell its turns, with a `reason` (`behind`, `question`, else `busy`), and `held` for any other,
 whose message is the person's to paste, with a `reason`: `by_hand` for a harness the person started and
-whose state nothing tells now (every one, until the engine reads what a harness reports), `unverified` for
+whose state nothing tells now (every one, since what a harness reports is not used for this yet), `unverified` for
 one Soyeht started that nothing tells the turns of, which on Windows is every one. `agent.list` gives the reason of a
 held one too. No part of the engine types a message yet, none offers the paste, so none is answered `typing_now`,
 and a client learns nothing of a message from the snapshot or an event: it expires unread, so the texts of the MCP

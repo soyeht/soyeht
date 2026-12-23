@@ -40,7 +40,9 @@ pub(crate) fn receives(pane: &Pane) -> bool {
 /// Why the engine cannot type into the harness of `pane` safely, so that a message is the person's
 /// to paste, or none when something tells it whether the harness waits.
 pub(crate) fn held(core: &Core, pane: &Pane) -> Option<AgentMessageReason> {
-    // Nothing reads the state a harness writes into its terminal yet, so none is known by it.
+    // What a harness reports of itself is not used here yet: the other reasons to hold a message
+    // for it (contract 29, H5) have no table, and without them it would wait for a prompt nobody
+    // knows how to see.
     held_for(terminal_harness::started(core, pane), false)
 }
 
