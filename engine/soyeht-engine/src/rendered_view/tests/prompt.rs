@@ -1,7 +1,7 @@
 //! The question a harness waits on: shown from its hook, answered only while it is the one held.
 
 use super::*;
-use soyeht_protocol::{ErrorKind, Role};
+use soyeht_protocol::{ErrorKind, PaneState, Role, StateSource};
 
 mod at_once;
 mod looks;
@@ -10,7 +10,7 @@ const CLAUDE: &str = "registry.claude-acp";
 const CODEX: &str = "registry.codex-acp";
 const GEMINI: &str = "registry.gemini";
 
-fn asked(harness: &str, tool: &str) -> Value {
+pub(super) fn asked(harness: &str, tool: &str) -> Value {
     json!({"harness": harness, "event": "asked", "tool": tool, "summary": "touch ./probe-file"})
 }
 
@@ -72,7 +72,7 @@ fn tell_ask(rig: &mut Rig, hook: &str, told: Value) {
 
 /// The hook of the pane's harness (Claude Code) tells it asks about `tool`, its dialog is on the
 /// screen and every wait is over.
-fn ask_about(rig: &mut Rig, hook: &str, tool: &str) -> Value {
+pub(super) fn ask_about(rig: &mut Rig, hook: &str, tool: &str) -> Value {
     draw(rig, CLAUDE, "touch ./probe-file");
     let told = rig
         .call_as(hook, "pane.view.ask", asked(CLAUDE, tool))
@@ -96,12 +96,12 @@ fn settled(harness: &str) -> Value {
 }
 
 /// The last item of a whole read.
-fn last_item(rig: &mut Rig) -> Value {
+pub(super) fn last_item(rig: &mut Rig) -> Value {
     let page = rig.read(None).unwrap();
     page["items"].as_array().unwrap().last().unwrap().clone()
 }
 
-fn id_of(item: &Value) -> String {
+pub(super) fn id_of(item: &Value) -> String {
     item["localId"].as_str().unwrap().to_owned()
 }
 
@@ -121,7 +121,7 @@ fn answer(rig: &mut Rig, item: &str, option: &str) -> Result<Value> {
     )
 }
 
-fn kind_of(result: Result<Value>) -> ErrorKind {
+pub(super) fn kind_of(result: Result<Value>) -> ErrorKind {
     errors::kind(&result.unwrap_err())
 }
 
@@ -141,6 +141,33 @@ fn a_question_the_harness_asks_is_shown_with_the_answers_of_its_dialog() {
     assert_eq!(option_ids(&item), ["1", "\u{1b}"]);
     assert_eq!(item["options"][0]["kind"], "allow_once");
     assert_eq!(item["options"][1]["kind"], "reject_once");
+}
+
+#[test]
+fn a_held_question_makes_the_pane_wait_for_the_person_and_wins_over_what_its_harness_reports() {
+    let mut rig = Rig::read_once();
+    let pane = rig.pane.clone();
+    let shown = |rig: &Rig| {
+        let shown = &rig.core.panes[&rig.pane].stored.pane;
+        (shown.state.clone(), shown.source.clone())
+    };
+    crate::terminal_status::tests::report_working(&mut rig.core, &pane);
+    let working = (PaneState::Working, StateSource::Osc);
+    assert_eq!(shown(&rig), working);
+    rig.advance(1_000);
+    let hook = rig.pane_connection();
+    ask_about(&mut rig, &hook, "Bash");
+    let waits = (PaneState::WaitingForYou, StateSource::Hook);
+    assert_eq!(shown(&rig), waits);
+    assert_eq!(
+        rig.core.panes[&pane].stored.pane.phrase,
+        "Asks for permission"
+    );
+    // It is over: the report, which said nothing else meanwhile, holds again.
+    rig.advance(1_000);
+    rig.call_as(&hook, "pane.view.ask", settled(CLAUDE))
+        .unwrap();
+    assert_eq!(shown(&rig), working);
 }
 
 #[test]
