@@ -1,8 +1,9 @@
 //! `Spawn`: starting a process and keeping what it holds, or saying why it did not start.
 
-use super::{Live, OutputState, State, error, lock, reach, start_readers};
+use super::{Live, OutputState, State, close, error, lock, reach, start_readers, still_active};
 use crate::{
     Result,
+    child::REAP_LIMIT,
     pending::Pending,
     process,
     retention::Retention,
@@ -11,12 +12,43 @@ use crate::{
     wire_kind,
 };
 use soyeht_protocol::limits;
-use std::sync::{Arc, Mutex, atomic::AtomicBool};
+use std::{
+    sync::{Arc, Mutex, MutexGuard, atomic::AtomicBool},
+    time::Instant,
+};
 use uuid::Uuid;
 
-/// Answers `Spawn`. `session` holds the login session's variables for a terminal, read before the
-/// state was taken.
-pub(super) fn execute_spawn(
+/// Answers `Spawn`. A start that finds no descriptor left while a closed process still holds some
+/// is made again as they are given back: the close was answered when the process was gone, and the
+/// person who closes a terminal to make room for another is owed that room. The wait has the limit
+/// a close has.
+pub(super) fn answer<'a>(
+    mut state: MutexGuard<'a, State>,
+    shared: &'a Arc<Mutex<State>>,
+    connection_id: &str,
+    config: &Spawn,
+    session: &Session,
+) -> Result<Response> {
+    let deadline = Instant::now() + REAP_LIMIT;
+    loop {
+        // Looked at before the start, so what is given back during it counts.
+        let held = close::still_held(&state);
+        let response = execute_spawn(&mut state, shared, config.clone(), session)
+            .unwrap_or_else(|e| error(wire_kind::OPERATION_FAILED, &e.to_string()));
+        drop(state);
+        let refused = matches!(&response, Response::Error { kind, .. }
+            if kind == wire_kind::TOO_MANY_OPEN_FILES);
+        if !refused || held.is_empty() || !close::wait_for_a_release(&held, deadline) {
+            return Ok(response);
+        }
+        state = lock(shared, "state")?;
+        still_active(&state, connection_id)?;
+    }
+}
+
+/// Starts the process of `config`. `session` holds the login session's variables for a terminal,
+/// read before the state was taken.
+fn execute_spawn(
     state: &mut State,
     shared: &Arc<Mutex<State>>,
     config: Spawn,
@@ -81,6 +113,7 @@ pub(super) fn execute_spawn(
         watchers: Arc::clone(&state.watchers),
         exit_announced: AtomicBool::new(false),
         foreground_unreadable: AtomicBool::new(false),
+        held: Arc::default(),
     });
     state
         .registry

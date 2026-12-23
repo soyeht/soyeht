@@ -58,6 +58,13 @@ supervisor, so the costs added up and nothing could overlap.
    the feature, in batches of at most 256, and otherwise, or when a batch fails, closes each
    process with its own `Close`, which settles and retries each by itself (ADR 0119). The wire
    of the engine's protocol (`contracts/protocol.json`) does not change.
+6. **A start waits for what a close is giving back.** The answer of a close says the processes are
+   gone, not that the supervisor's own descriptors for them are: the threads that read the output
+   and waited for the exit close theirs when they next run. A `Spawn` that finds no descriptor left
+   while a closed process still holds some is made again as they are given back, for at most the
+   2 s limit of a close, with the state released. Close does not wait for them instead: a program
+   the person detached from the shell keeps the terminal open for as long as it runs, so every such
+   close would last the whole limit.
 
 ## Consequences
 
