@@ -132,6 +132,22 @@ def string_end(source: str, start: int, hashes: str, quotes: str) -> int:
     return n
 
 
+def code_only(source: str) -> str:
+    """The source with its comments and string literals blanked, keeping every offset."""
+    code = blank_comments(source)
+    out: list[str] = []
+    index = 0
+    while index < len(code):
+        if opening := STRING_START.match(code, index):
+            end = string_end(code, opening.end(), opening.group(1), opening.group(2))
+            out.append(re.sub(r"[^\n]", " ", code[index:end]))
+            index = end
+        else:
+            out.append(code[index])
+            index += 1
+    return "".join(out)
+
+
 def code_of(path: Path) -> str:
     """The source with its comments blanked and its line numbers kept."""
     return blank_comments(path.read_text(encoding="utf-8"))

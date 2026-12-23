@@ -83,6 +83,7 @@ RATCHET_EXCEPTIONS = (
     "scripts/quality_baseline_justifications.json",
     "scripts/dead_pub_allowlist.json",
     "scripts/dead_public_swift_allowlist.json",
+    "scripts/mac_path_fields_allowlist.json",
 )
 CONTRACT_SOURCES = {"contracts/protocol.json", "contracts/profiles.json", "contracts/design-tokens.json"}
 WORKSPACE_FILES = {

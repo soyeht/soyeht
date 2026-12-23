@@ -12,9 +12,9 @@ use serde_json::Value;
 use soyeht_protocol::{
     EventName, HarnessInfo, Pane, PaneConfigChangedEvent, PaneHarnessSwitchDoneEvent, PaneMode,
     PanePermissionAnsweredEvent, PanePermissionRequestedEvent, PaneSessionLostEvent,
-    PaneSessionStartedEvent, PaneState, PaneUpdateEvent, PermissionRequest, UsageChangedEvent,
-    UsageReading, Workspace, WorkspacePaneLayoutAxis, WorkspacePaneLayoutEnvelope,
-    WorkspacePaneLayoutNode,
+    PaneSessionResetEvent, PaneSessionStartedEvent, PaneState, PaneUpdateEvent, PermissionRequest,
+    UsageChangedEvent, UsageReading, Workspace, WorkspacePaneLayoutAxis,
+    WorkspacePaneLayoutEnvelope, WorkspacePaneLayoutNode,
 };
 
 impl State {
@@ -509,13 +509,21 @@ impl State {
                 }
                 if let Some(view) = self.agents.get_mut(&event.pane_id) {
                     view.notice = None;
-                    // The session was loaded again: the transcript the engine keeps is the replay,
-                    // with messages of other ids, so what follows it reads the page as a new one.
-                    view.expect_read();
+                    // The session was loaded again, or started over: the transcript the engine
+                    // keeps is the replay, or nothing, so the page read next is the conversation.
+                    view.expect_replacement();
                 }
                 let mut effects = self.reload_transcript(&params);
                 effects.push(Effect::LoadHarnesses);
                 effects
+            }
+            EventName::PaneSessionReset => {
+                let event = serde_json::from_value::<PaneSessionResetEvent>(params.clone())?;
+                if let Some(view) = self.agents.get_mut(&event.pane_id) {
+                    view.notice = None;
+                    view.clear_conversation();
+                }
+                self.reload_transcript(&params)
             }
             EventName::PaneConfigChanged => {
                 let event = serde_json::from_value::<PaneConfigChangedEvent>(params)?;
@@ -658,6 +666,16 @@ impl State {
         }
     }
 
+    /// The engine took the reset this device asked for: the conversation is read again, and the
+    /// page replaces what is held.
+    pub(crate) fn conversation_started_over(&mut self, pane_id: &str) -> Vec<Effect> {
+        let Some(view) = self.agents.get_mut(pane_id) else {
+            return Vec::new();
+        };
+        view.expect_replacement();
+        vec![self.load_transcript(pane_id)]
+    }
+
     pub(crate) fn reload_transcript(&self, params: &Value) -> Vec<Effect> {
         params
             .get("paneId")
@@ -721,5 +739,7 @@ pub(crate) fn observe_turn(view: &mut AgentView, pane: &Pane) {
 
 #[cfg(test)]
 mod hidden_tests;
+#[cfg(test)]
+mod session_tests;
 #[cfg(test)]
 mod tests;

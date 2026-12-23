@@ -40,7 +40,7 @@ private struct WebEmptyState: View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x10) {
       Text("Open a local server")
         .font(MacTheme.ui(MacTheme.TypeScale.subheading, weight: .bold))
-      Text("Choose a server detected on this Mac, or enter an address.")
+      Text("Choose a server detected on the computer, or enter an address.")
         .font(MacTheme.ui(MacTheme.TypeScale.caption))
         .foregroundStyle(MacTheme.secondary)
       serverList
@@ -100,6 +100,7 @@ private struct WebEmptyState: View {
         .textFieldStyle(.plain)
         .font(MacTheme.ui(MacTheme.TypeScale.caption))
         .onSubmit { open(address) }
+        .keepsHostPathsOut(of: $address, for: client)
     }
     .padding(.horizontal, MacTheme.Space.x12)
     .frame(height: 28)

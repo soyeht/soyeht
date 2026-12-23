@@ -72,13 +72,13 @@ struct PhoneHome: View {
   /// confirmation is a popover, and one attached to the whole screen never showed.
   private func confirmsForget(_ control: some View, isPresented: Binding<Bool>) -> some View {
     control.confirmationDialog(
-      "Forget this Mac?", isPresented: isPresented, titleVisibility: .visible
+      "Forget this computer?", isPresented: isPresented, titleVisibility: .visible
     ) {
       Button("Forget", role: .destructive) { model.forgetMac() }
       Button("Cancel", role: .cancel) {}
     } message: {
       Text(
-        "The credential will be removed from this device. To revoke access at the engine, use the Mac."
+        "The credential will be removed from this device. To revoke access at the engine, use the computer."
       )
     }
   }
@@ -105,17 +105,17 @@ struct PhoneHome: View {
     VStack(spacing: 20) {
       if client.credentialRejected {
         Image(systemName: "lock").font(.largeTitle)
-        Text("Pair again on the Mac").font(.headline)
+        Text("Pair again on the computer").font(.headline)
       } else {
         ProgressView()
-        Text("Fetching Mac state…").font(.headline)
+        Text("Fetching the computer's state…").font(.headline)
       }
       Text(client.connectionText).font(.subheadline).multilineTextAlignment(.center)
         .foregroundStyle(PhonePalette.secondary)
       Text("Keep Tailscale connected on both devices.")
         .font(.footnote).multilineTextAlignment(.center)
       confirmsForget(
-        Button("Forget this Mac") { forgetFromStatus = true }, isPresented: $forgetFromStatus)
+        Button("Forget this computer") { forgetFromStatus = true }, isPresented: $forgetFromStatus)
     }.padding(28)
   }
   private var macOptions: some View {
@@ -128,11 +128,11 @@ struct PhoneHome: View {
       } label: {
         Label("Settings", systemImage: "gearshape")
       }
-      Button("Forget this Mac", role: .destructive) { forgetFromMenu = true }
+      Button("Forget this computer", role: .destructive) { forgetFromMenu = true }
     } label: {
       Image(systemName: "ellipsis.circle")
     }
-    .accessibilityLabel("Mac options")
+    .accessibilityLabel("Computer options")
   }
   private var onboarding: some View {
     ScrollView {
@@ -145,7 +145,7 @@ struct PhoneHome: View {
         Button {
           scan()
         } label: {
-          Label("Scan Mac QR", systemImage: "qrcode.viewfinder")
+          Label("Scan QR code", systemImage: "qrcode.viewfinder")
             .font(.headline).foregroundStyle(PhonePalette.face).frame(maxWidth: .infinity).padding(
               16)
         }.buttonStyle(.borderedProminent)
@@ -163,7 +163,7 @@ struct PhoneHome: View {
           }.padding(.top, 10)
         }
         Text(
-          "This device controls your Mac: type in terminals, drive agents and answer permissions."
+          "This device controls your computer: type in terminals, drive agents and answer permissions."
         )
         .font(.footnote).foregroundStyle(PhonePalette.secondary).multilineTextAlignment(.center)
       }.padding(28).frame(maxWidth: 560).frame(maxWidth: .infinity)
@@ -172,7 +172,7 @@ struct PhoneHome: View {
   private func pairingView(_ session: PairingSession) -> some View {
     VStack(spacing: 22) {
       ProgressView()
-      Text("Confirm on the Mac").font(.system(.title2, design: .rounded, weight: .bold))
+      Text("Confirm on the computer").font(.system(.title2, design: .rounded, weight: .bold))
       Text(session.status).multilineTextAlignment(.center)
       Text(PairingCopy.compareOnDevice).font(.footnote).foregroundStyle(PhonePalette.secondary)
         .multilineTextAlignment(.center)
