@@ -34,7 +34,7 @@ use std::{
     net::SocketAddr,
     path::{Path, PathBuf},
     sync::Arc,
-    time::{Duration, Instant},
+    time::Instant,
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 
@@ -226,7 +226,7 @@ pub(crate) async fn connection(
                 // system reset the socket and could take the answer with it: it is read, and
                 // thrown away, until the client closes too.
                 // ignored: a client that does not close is not waited for any longer.
-                let _ = tokio::time::timeout(Duration::from_secs(1), &mut reading).await;
+                let _ = tokio::time::timeout(outbox::READ_ON, &mut reading).await;
             }
             result.unwrap_or(CloseReason::WorkerFailed)
         }
@@ -607,6 +607,7 @@ fn send_attachment_response(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
     use tokio::io::AsyncWriteExt;
 
     /// The close that waits for the answer to `device.revoke`, with `outcome` as the result of that

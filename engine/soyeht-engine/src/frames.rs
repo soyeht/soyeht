@@ -90,7 +90,7 @@ pub(crate) async fn write_frames(
                     .await,
                 Ok(Ok(()))
             ) {
-                packet.written();
+                receiver.last_frame_written();
             }
             break reason;
         }
@@ -107,6 +107,6 @@ pub(crate) async fn write_frames(
         }
     };
     // ignored: bounded best effort; the reason below already says why the connection ended.
-    let _ = tokio::time::timeout(Duration::from_secs(1), writer.close()).await;
+    let _ = tokio::time::timeout(outbox::CLOSE_WRITER, writer.close()).await;
     reason
 }

@@ -12,6 +12,10 @@ use tokio::{
 /// How long the last frame of a connection may take to be written, counted for a close that waits
 /// for an answer from the moment it was asked for ([`Outbox::close_after_answer`]).
 const LAST_FRAME: Duration = Duration::from_secs(5);
+/// How long the writer may then take to close its side.
+pub(crate) const CLOSE_WRITER: Duration = Duration::from_secs(1);
+/// How long the reader goes on after the last answer was written, throwing away what arrives.
+pub(crate) const READ_ON: Duration = Duration::from_secs(1);
 
 struct Budget {
     used: AtomicUsize,
@@ -37,6 +41,7 @@ struct LastAnswer {
     /// Written by then or not at all.
     by: Instant,
     queued: AtomicBool,
+    written: AtomicBool,
 }
 
 impl Budget {
@@ -237,7 +242,9 @@ pub fn channel() -> (Outbox, Receiver) {
 impl Outbox {
     /// Closes the connection now. One that already closes after an answer
     /// ([`Outbox::close_after_answer`]) keeps to that: it is sent nothing else and has its own
-    /// deadline, so a later close only could take the answer away.
+    /// deadline, so a later close only could take the answer away. The reason of that later close
+    /// is not kept either: [`Outbox::close_reason`] stays `None` until the deadline. This holds for
+    /// `ServerShutdown` too, and does not delay the engine's exit, which waits for no connection.
     pub fn close(&self, reason: CloseReason) {
         if self.budget.last_answer.get().is_none() {
             self.budget.end(reason);
@@ -255,6 +262,7 @@ impl Outbox {
             method,
             by: Instant::now() + LAST_FRAME,
             queued: AtomicBool::new(false),
+            written: AtomicBool::new(false),
         });
         // A write that is under way learns its deadline.
         self.budget.wake.notify_one();
@@ -280,10 +288,11 @@ impl Outbox {
     pub fn close_reason(&self) -> Option<CloseReason> {
         self.budget.close_reason()
     }
-    /// Whether a writer that has ended did so with the answer the connection closes after, not at
-    /// its deadline or for another reason.
+    /// Whether the answer the connection closes after was written: not before it is, and never when
+    /// its time was over or the write failed.
     pub fn has_answered_last(&self) -> bool {
-        self.budget.last_answer.get().is_some() && self.close_reason().is_none()
+        let last = self.budget.last_answer.get();
+        last.is_some_and(|last| last.written.load(Ordering::Acquire))
     }
 
     /// Whether the queue holds `level` bytes or fewer. When it holds more, `waker` is raised
@@ -437,6 +446,16 @@ impl Receiver {
             .last_answer
             .get()
             .map_or_else(|| Instant::now() + LAST_FRAME, |last| last.by)
+    }
+
+    /// The writer wrote the frame that closes the connection. It is the last answer unless a close
+    /// reason is set already: then it is the error of a queue that overflowed.
+    pub fn last_frame_written(&self) {
+        if let Some(last) = self.budget.last_answer.get()
+            && self.close_reason().is_none()
+        {
+            last.written.store(true, Ordering::Release);
+        }
     }
 
     fn closing_packet(&mut self) -> crate::errors::Result<Option<Packet>> {
