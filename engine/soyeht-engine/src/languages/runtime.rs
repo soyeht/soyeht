@@ -1,4 +1,4 @@
-use super::{DiagnosticUpdate, Server, Service, parking};
+use super::{DiagnosticUpdate, Server, Service, parking, retry, state::PENDING_WRITE_BYTES};
 use crate::{
     core::Core,
     errors::{self, Result},
@@ -59,11 +59,10 @@ impl Core {
             return;
         }
         if let Err(error) = self.ensure_language_server(file) {
-            if let Ok(key) = Service::key(&file.workspace_id, &file.language) {
-                let marked = self.mark_language_unavailable(&key, &error.to_string());
-                errors::log_if_failed("engine.lsp_mark_unavailable_failed", marked);
+            match Service::key(&file.workspace_id, &file.language) {
+                Ok(key) if self.languages.get(&key).is_some() => retry::failed(self, &key, &error),
+                _ => log::failure("engine.lsp_failed", &error),
             }
-            log::failure("engine.lsp_failed", &error);
         }
     }
 
@@ -112,13 +111,19 @@ impl Core {
         document: Option<(&str, super::state::OpenDocument)>,
     ) -> Result<()> {
         let encoded = STANDARD.encode(soyeht_lsp::encode(value).map_err(errors::lsp)?);
+        let linked = self.ptyd.is_some();
         let server = language_mut(&mut self.languages, key)?;
-        let operation_key = server.next_write_key();
-        server
-            .pending_writes
-            .insert(operation_key.clone(), encoded.clone());
+        let operation_key = server.add_pending_write(encoded.clone(), value, linked);
         if let Some((uri, document)) = document {
             server.documents.insert(uri.into(), document);
+        }
+        if !linked && server.pending_write_bytes() > PENDING_WRITE_BYTES {
+            // The next link starts a server and tells it of the documents as they are then.
+            log::event("engine.lsp_pending_writes_dropped", &[]);
+            return self.restart_language_server(
+                key,
+                "Language server input outgrew its limit with no process supervisor",
+            );
         }
         self.persist_language_server(key, Vec::new())?;
         self.deliver_language_write(key, operation_key, encoded)
@@ -137,7 +142,7 @@ impl Core {
         };
         let output = read.output;
         if output.gap.is_some() {
-            return self.restart_language_server(key, "Language server output was lost");
+            return retry::ended(self, key, "output_lost", "Language server output was lost");
         }
         let bytes = STANDARD
             .decode(&output.bytes)
@@ -162,12 +167,13 @@ impl Core {
         });
         self.publish_language_completions(key)?;
         if output.exited {
-            self.restart_language_server(key, "Language server exited")?;
-            return Ok(());
+            return retry::ended(self, key, "exited", "Language server exited");
         }
         let became_ready =
             !was_ready && language(&self.languages, key)?.state == soyeht_protocol::LspState::Ready;
         if became_ready {
+            let now = self.now_ms();
+            self.languages.retries.ready(key, now);
             self.activate_language_server(key)?;
         }
         // The output may have answered the last request the server was kept for.
@@ -189,7 +195,7 @@ impl Core {
                     && language(&self.languages, &key)?.refusal().is_none()
                     && let Err(error) = self.spawn_language_server(&key)
                 {
-                    self.language_failed(&key, &error);
+                    retry::failed(self, &key, &error);
                 }
                 continue;
             }
@@ -214,7 +220,7 @@ impl Core {
                     if let Some(instance) = existing {
                         self.close_process(&instance.instance_id);
                     }
-                    self.language_failed(&key, &error);
+                    retry::failed(self, &key, &error);
                     continue;
                 }
             };
@@ -237,6 +243,15 @@ impl Core {
                 self.resume_language_writes(&key)?;
                 self.publish_language_completions(&key)?;
                 parking::release_idle(self, &key);
+            } else if language(&self.languages, &key)?.instance_id.is_none()
+                && !instances
+                    .iter()
+                    .any(|instance| instance.spawn.instance_key == instance_key)
+            {
+                // Never started (there was no link), or waiting to be: nothing was lost.
+                if let Err(error) = self.spawn_language_server(&key) {
+                    retry::failed(self, &key, &error);
+                }
             } else if let Err(error) =
                 self.restart_language_server(&key, "Language server process was lost")
             {
@@ -259,6 +274,7 @@ impl Core {
     pub(crate) fn advance_language_servers(&mut self) {
         for key in self.languages.keys() {
             parking::park_when_due(self, &key);
+            retry::start_when_due(self, &key);
             if !super::watching::has_work(self, &key) {
                 continue;
             }
@@ -275,7 +291,7 @@ impl Core {
                 Ok(())
             };
             if let Err(error) = sent.and_then(|()| self.poll_language_server(&key)) {
-                self.language_failed(&key, &error);
+                retry::failed(self, &key, &error);
             }
         }
     }
@@ -283,6 +299,11 @@ impl Core {
     /// Asks the supervisor for the server's process, off the lock (ADR 0126). The server is
     /// adopted when it has made it; a server restarted meanwhile starts under its new identity.
     pub(super) fn spawn_language_server(&mut self, key: &str) -> Result<()> {
+        // With no link there is nothing to ask: the reconciliation of the next one starts it.
+        // A server that keeps failing is started by the tick when its wait ends.
+        if self.ptyd.is_none() || self.languages.retries.waiting(key, self.now_ms()) {
+            return Ok(());
+        }
         // A server that cannot start safely fails before it starts, not after.
         let spawn = self.language_launch(key)?.spawn;
         let (owner, key, identity) = (
@@ -321,7 +342,7 @@ impl Core {
             Started::Stale => return,
         };
         if let Err(error) = result {
-            self.language_failed(key, &error);
+            retry::failed(self, key, &error);
         }
     }
 
@@ -330,14 +351,6 @@ impl Core {
         self.languages
             .get(key)
             .is_some_and(|server| server.instance_key == identity && server.instance_id.is_none())
-    }
-
-    /// Leaves the server unavailable and fails the editor requests waiting for it, after a failure
-    /// that stops it.
-    pub(super) fn language_failed(&mut self, key: &str, error: &errors::Error) {
-        let marked = self.mark_language_unavailable(key, &error.to_string());
-        errors::log_if_failed("engine.lsp_mark_unavailable_failed", marked);
-        log::failure("engine.lsp_failed", error);
     }
 
     fn adopt_language_process(&mut self, key: &str, instance: &Instance) -> Result<()> {
@@ -527,7 +540,9 @@ impl Core {
     ) -> Result<()> {
         // The tick asks for every pending write: one on its way costs nothing here.
         let job = format!("lsp-write:{key}:{operation_key}");
-        if !self.background.accepts(&job) || self.hooks.hold_language_write() {
+        // With no link the write waits, pending: the tick sends it on the next one.
+        if !self.background.accepts(&job) || self.ptyd.is_none() || self.hooks.hold_language_write()
+        {
             return Ok(());
         }
         let decoded = STANDARD
@@ -566,7 +581,7 @@ impl Core {
         let confirm = if held {
             match self.finish_language_write(key, &operation_key, decoded_len, accepted) {
                 Ok(confirm) => confirm,
-                Err(error) => return self.language_failed(key, &error),
+                Err(error) => return retry::failed(self, key, &error),
             }
         } else {
             matches!(accepted, Ok(Some(_)))
@@ -606,7 +621,7 @@ impl Core {
         Ok(true)
     }
 
-    fn restart_language_server(&mut self, key: &str, detail: &str) -> Result<()> {
+    pub(super) fn restart_language_server(&mut self, key: &str, detail: &str) -> Result<()> {
         let pending = self.close_language_process(key)?;
         language_mut(&mut self.languages, key)?.restart(detail)?;
         self.persist_language_server(key, Vec::new())?;
@@ -644,7 +659,7 @@ impl Core {
         }
     }
 
-    fn mark_language_unavailable(&mut self, key: &str, detail: &str) -> Result<()> {
+    pub(super) fn mark_language_unavailable(&mut self, key: &str, detail: &str) -> Result<()> {
         let failed = self.fail_language_waiters(
             key,
             errors::harness_unavailable("Language server became unavailable"),

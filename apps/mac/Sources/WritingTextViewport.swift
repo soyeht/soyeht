@@ -162,7 +162,7 @@ struct WritingTextViewport: WritingScrollViewport {
       textView.configureWritingEditing(delegate: self)
       // The pure writing plan owns both the 66-character cap and the page inset.
       textView.configureWritingColumn(inset: .zero)
-      textView.acceptImages { [weak self] pasteboard in
+      textView.acceptImages(for: parent.client) { [weak self] pasteboard in
         guard let self else { return false }
         return WritingImageInsertion.insert(
           from: pasteboard, in: textView, text: text, client: parent.client,

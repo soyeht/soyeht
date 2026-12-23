@@ -32,6 +32,7 @@ impl TranscriptWindow {
             Earlier::Fetch(before) => Some(Command::LoadOlder {
                 pane_id: pane_id.to_owned(),
                 before,
+                epoch: view.read_epoch(),
             }),
             Earlier::Nothing => None,
         }
@@ -81,6 +82,7 @@ mod tests {
             Some(Command::LoadOlder {
                 pane_id: "a".into(),
                 before: "1".into(),
+                epoch: 0,
             })
         );
         assert_eq!(window.limit(), TAIL, "asking the engine reveals nothing");
