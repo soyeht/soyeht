@@ -3,7 +3,7 @@
 //! command cannot finish from there: it checks and asks what it has to, says what will happen
 //! and where the result is written, and hands the work to a run of its own.
 
-use super::{Options, confirm, detached};
+use super::{Options, confirm, detached, window_marks};
 use crate::args::invalid;
 use serde_json::{Value, json};
 use soyeht_cli::Result;
@@ -117,21 +117,8 @@ pub(super) fn hand_over(
         .append(true)
         .owner_only()
         .open_no_follow(&log)?;
-    writeln!(
-        io::stderr(),
-        "This is a Soyeht terminal, so uninstalling Soyeht closes it and ends this command \
-         with it.\nThe uninstall runs on its own: this terminal will close in a few seconds.\n\
-         The result is written to {}",
-        log.display()
-    )?;
-    if !soyeht_platform::fs::open_windows(&layout.data, 0)?.is_empty() {
-        writeln!(
-            io::stderr(),
-            "Close the Soyeht window: the uninstall starts once it is closed, and gives up after \
-             {} minutes.",
-            detached::WINDOW_LOOKS / 60
-        )?;
-    }
+    let waits = !soyeht_platform::fs::open_windows(&window_marks(layout), 0)?.is_empty();
+    writeln!(io::stderr(), "{}", announcement(waits, &log))?;
     // The person confirmed here, where they could be asked.
     let run = Options {
         yes: options.delete_data,
@@ -148,6 +135,25 @@ pub(super) fn hand_over(
         return Err(error);
     }
     Ok(json!({ "handedOver": true, "log": log }))
+}
+
+/// What the person reads before the terminal closes. With a window open it does not close
+/// shortly, and may not at all.
+fn announcement(window_open: bool, log: &Path) -> String {
+    let when = if window_open {
+        format!(
+            "Close the Soyeht window: the uninstall starts once it is closed, which closes this \
+             terminal. After {} minutes it gives up, and nothing is changed.",
+            detached::WINDOW_LOOKS / 60
+        )
+    } else {
+        "The uninstall runs on its own: this terminal will close in a few seconds.".to_owned()
+    };
+    format!(
+        "This is a Soyeht terminal, so uninstalling Soyeht closes it and ends this command with \
+         it.\n{when}\nThe result is written to {}",
+        log.display()
+    )
 }
 
 /// Starts `program` in a session of its own, away from the folders it deletes, writing to `log`.

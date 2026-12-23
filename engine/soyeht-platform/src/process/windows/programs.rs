@@ -207,6 +207,13 @@ fn creation_time(handle: HANDLE) -> Option<u64> {
     Some((u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime))
 }
 
+/// The file the process `pid` runs, or `None` when it has ended or may not be asked.
+pub(crate) fn executable_of(pid: u32) -> Option<String> {
+    // ignored: a process that cannot be opened has ended, or is not this account's
+    let process = open_process(pid, PROCESS_QUERY_LIMITED_INFORMATION).ok()?;
+    image_path(process.as_raw_handle())
+}
+
 fn image_path(handle: HANDLE) -> Option<String> {
     let mut room = FIRST_PATH;
     loop {

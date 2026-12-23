@@ -159,7 +159,7 @@ fn no_question(_: &Layout) -> Result<String> {
 fn an_open_window_refuses_a_typed_uninstall_before_anything_is_touched() {
     let rig = Rig::new("openwindow");
     let commands = Yes::default();
-    let window = soyeht_platform::fs::announce_window(&rig.layout.data, 7).unwrap();
+    let window = soyeht_platform::fs::announce_window(&window_marks(&rig.layout), 7).unwrap();
     for options in [Options::default(), DELETE_YES] {
         let message = rig.refusal(&commands, &options);
         assert_eq!(message, format!("{UNINSTALL_OTHER_WINDOW} 7"));
@@ -195,6 +195,8 @@ fn a_detached_run_needs_a_window_and_asks_no_question() {
         &["--delete-data", "--after", "42"],
         &["--delete-projects"],
         &["--list-projects", "--delete-data"],
+        &["--list-windows", "--delete-data"],
+        &["--list-projects", "--list-windows"],
     ] {
         assert!(parse(refused).is_err(), "{refused:?}");
     }
@@ -222,6 +224,7 @@ const DELETE: Options = Options {
     delete_data: true,
     delete_projects: false,
     list_projects: false,
+    list_windows: false,
     yes: false,
     remove_app: false,
     detach: false,

@@ -1,8 +1,8 @@
 //! `soyeht uninstall`: stops and unregisters the engine and the supervisor of the profile, and
 //! keeps the person's data unless `--delete-data` asks for it (ADR 0118). The project folders
 //! inside the data stay even then, unless `--delete-projects` asks for them too;
-//! `--list-projects` only says where they are. Like the service commands it never connects to the
-//! engine.
+//! `--list-projects` only says where they are and `--list-windows` which windows of the profile
+//! are open. Like the service commands it never connects to the engine.
 //!
 //! A window that uninstalls itself adds `--detach --after PID` and, with `--remove-app`, has the
 //! app's own files removed too (`detached`, `app`). Typed in a Soyeht terminal, which the
@@ -16,7 +16,10 @@ mod notice;
 use crate::{args::invalid, service_commands::report_uninstalled};
 use serde_json::{Value, json};
 use soyeht_cli::Result;
-use soyeht_protocol::{client_policy::UNINSTALL_OTHER_WINDOW, profile::Profile};
+use soyeht_protocol::{
+    client_policy::{UNINSTALL_OTHER_WINDOW, WINDOW_MARKS_FOLDER},
+    profile::Profile,
+};
 use soyeht_service::{
     Commands, Component, Layout, MacAppData, Manager, ProjectFolders, Projects, Real, Removal,
     System, plan_removal, project_folders, remove_mac_app_data,
@@ -46,6 +49,8 @@ struct Options {
     delete_projects: bool,
     /// Only say where the project folders are.
     list_projects: bool,
+    /// Only say which windows of the profile are open.
+    list_windows: bool,
     yes: bool,
     /// Remove the app's own files after the uninstall.
     remove_app: bool,
@@ -65,6 +70,7 @@ fn parse(args: &[&str]) -> Result<Options> {
             "--delete-data" => options.delete_data = true,
             "--delete-projects" => options.delete_projects = true,
             "--list-projects" => options.list_projects = true,
+            "--list-windows" => options.list_windows = true,
             "--yes" => options.yes = true,
             "--remove-app" => options.remove_app = true,
             "--detach" => options.detach = true,
@@ -79,16 +85,17 @@ fn parse(args: &[&str]) -> Result<Options> {
             other => return Err(invalid(format!("Unknown option: {other}"))),
         }
     }
-    if options.list_projects {
+    if options.list_projects || options.list_windows {
         let alone = Options {
-            list_projects: true,
+            list_projects: options.list_projects,
+            list_windows: options.list_windows,
             ..Options::default()
         };
-        return if options == alone {
+        return if options == alone && !(options.list_projects && options.list_windows) {
             Ok(options)
         } else {
             Err(invalid(
-                "--list-projects changes nothing and takes no other option",
+                "--list-projects and --list-windows change nothing and take no other option",
             ))
         };
     }
@@ -120,6 +127,10 @@ pub fn execute(profile: &'static Profile, directory: PathBuf, args: &[String]) -
     let layout = Layout::current(profile, directory)?;
     if options.list_projects {
         return projects_of(&layout);
+    }
+    if options.list_windows {
+        let windows = soyeht_platform::fs::open_windows(&window_marks(&layout), 0)?;
+        return Ok(json!({ "windows": windows }));
     }
     let base = soyeht_platform::dirs::data_base()
         .ok_or(soyeht_service::Error::Environment("the data folder"))?;
@@ -295,10 +306,15 @@ fn uninstall(
 /// window opened while the person was answering is seen.
 fn refuse_other_windows(layout: &Layout, options: &Options) -> std::result::Result<(), Failure> {
     let asked_by = options.after.unwrap_or_default(); // No window has the id 0.
-    let open =
-        soyeht_platform::fs::open_windows(&layout.data, asked_by).map_err(Failure::unchanged)?;
+    let open = soyeht_platform::fs::open_windows(&window_marks(layout), asked_by)
+        .map_err(Failure::unchanged)?;
     open.first()
         .map_or(Ok(()), |process| Err(Failure::OtherWindow(*process)))
+}
+
+/// Where the open windows of the profile are marked.
+fn window_marks(layout: &Layout) -> PathBuf {
+    layout.data.join(WINDOW_MARKS_FOLDER)
 }
 
 /// The deletion the options ask for, checked and not yet run.

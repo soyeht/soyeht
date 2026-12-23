@@ -397,9 +397,15 @@ and `start` for the registered tasks, or the next login; a supervisor restart en
 leftovers of a program still running are removed by the next install or the uninstall. The login tasks name
 the same paths in every version, so they need no re-registration.
 
-*Removal.* After the usual "are you sure" the uninstaller asks "Also delete your data?" (default: No). It runs
+*Removal.* The window whose "Uninstall Soyeht…" opened the uninstaller closes itself. The uninstaller waits a
+few seconds for the windows of the install folder: when one stays, it says that text not saved in it would be
+lost and offers Retry or Cancel, and Cancel changes nothing. **A silent run (`/SILENT`, `/VERYSILENT`, a
+package manager) asks nobody and ends the windows by force.** After the usual "are you sure" it asks whether to
+delete the data too (default: No), in the words the apps use. It runs
 `soyeht uninstall` (the tasks of the production profile, `Soyeht.Next.Engine` and `Soyeht.Next.Ptyd`, are
-stopped and unregistered; ADR 0118), ends the engine and the supervisor the window started (they are in no
+stopped and unregistered, and the power settings keep-awake changed are put back; ADR 0118; when the command
+fails, the programs of the folder are ended and it is run once more, and only then are the tasks removed by
+name), ends the engine and the supervisor the window started (they are in no
 task) by their process identifiers, only those whose program is in the install folder, and with "delete" runs
 `soyeht uninstall --delete-data --yes`, which keeps the project folders (the question says where they are). It then removes the programs, the shortcut and the registry key. A
 silent removal keeps the data unless `/DELETEDATA` is given.

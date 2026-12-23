@@ -10,9 +10,13 @@ use soyeht_platform::log;
 /// folders to offer in it.
 pub(crate) fn ask(workbench: &mut Workbench, cx: &mut Context<Workbench>) {
     if let Some(uninstaller) = workbench.uninstall.ask() {
-        if let Err(error) = uninstall::open_installer(&uninstaller) {
-            log::failure("desktop.uninstaller_not_opened", &error);
-            workbench.uninstall.uninstaller_not_opened();
+        match uninstall::open_installer(&uninstaller) {
+            // The uninstaller waits for the windows of the app to end, this one first.
+            Ok(()) => cx.quit(),
+            Err(error) => {
+                log::failure("desktop.uninstaller_not_opened", &error);
+                workbench.uninstall.uninstaller_not_opened();
+            }
         }
     } else if workbench.uninstall.shown() {
         list_projects(cx);

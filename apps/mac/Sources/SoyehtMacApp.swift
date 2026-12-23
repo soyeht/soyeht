@@ -22,6 +22,8 @@ struct SoyehtMacApp: App {
   @State private var appUninstall = AppUninstall()
   @State private var paneMenu = PaneMenuAvailability()
   private let webHost: MacWebHost
+  /// Held while the app runs, so that an uninstall asked from elsewhere waits for it to close.
+  private let windowMark = WindowMark.announce()
 
   init() {
     let host = MacWebHost()

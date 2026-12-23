@@ -151,8 +151,8 @@ fn choice(palette: &'static Palette, ticked: bool) -> gpui::Stateful<Div> {
     let mark = row()
         .flex_none()
         .justify_center()
-        .size(px(space::X18))
-        .rounded(px(space::X4))
+        .size(px(desktop::CHECKBOX_SIDE))
+        .rounded(px(desktop::CHECKBOX_RADIUS))
         .border_1()
         .border_color(rgb(palette.ink))
         .when(ticked, |mark| {

@@ -89,6 +89,9 @@ const
   // this (a program may exit with 0xFFFFFFFF, which is -1).
   PowerShellDidNotStart = -2;
   ProbeSeconds = 15;
+  // How many times the uninstall looks for a window of the app, half a second apart, before it
+  // takes the window for one that stays.
+  WindowLooks = 5;
 
 function SetEnvironmentVariable(Name, Value: String): Boolean;
   external 'SetEnvironmentVariableW@kernel32.dll stdcall';
@@ -453,26 +456,57 @@ end;
 
 // ---- uninstall ----------------------------------------------------------------------------
 
-function SwitchGiven(Name: String): Boolean;
+// Whether a window of the install folder is still open after a few seconds: the one whose button
+// opened this uninstaller ends by itself.
+function WindowStays(): Boolean;
 var
-  Index: Integer;
+  Look: Integer;
 begin
-  Result := False;
-  for Index := 1 to ParamCount do
-    if CompareText(ParamStr(Index), Name) = 0 then
-      Result := True;
+  for Look := 1 to WindowLooks do
+  begin
+    Result := WindowRuns();
+    if not Result then
+      exit;
+    Sleep(500);
+  end;
+end;
+
+// Nothing ends a window that may hold unsaved text without the person knowing, so another one
+// is the person's to close, and Cancel changes nothing. A silent run has nobody to ask and ends
+// it with the rest (CurUninstallStepChanged).
+function InitializeUninstall(): Boolean;
+begin
+  Result := True;
+  while WindowStays() do
+  begin
+    if UninstallSilent() then
+      exit;
+    if SuppressibleMsgBox('A {#AppName} window is open. Text that is not saved in it would be lost. ' +
+      'Close it, then press Retry.', mbConfirmation, MB_RETRYCANCEL, IDCANCEL) <> IDRETRY then
+    begin
+      Result := False;
+      exit;
+    end;
+  end;
 end;
 
 // A silent removal keeps the data unless /DELETEDATA is given. Otherwise the person is asked once,
-// after Inno's own "are you sure", with No as the default.
+// after Inno's own "are you sure", with No as the default, in the words the apps ask with
+// (contracts/protocol.json).
 procedure AskAboutData();
+var
+  Question, Projects: String;
 begin
   DeleteData := SwitchGiven('/DELETEDATA');
-  if not UninstallSilent() then
-    DeleteData := SuppressibleMsgBox('{#AppName} will stop your terminals and agents.' + #13#10 + #13#10 +
-      'Also delete your data (workspaces, transcripts, settings and logs)? Choose No to keep it on this computer.' + #13#10 + #13#10 +
-      'The project folders {#AppName} made stay either way, in ' + ExpandConstant('{localappdata}\{#DataFolder}\projects') + '.',
-      mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES;
+  if UninstallSilent() then
+    exit;
+  Question := '{#UninstallSummary}' + #13#10 + #13#10 + '{#UninstallKeepSummary}' + #13#10 +
+    '{#UninstallDeleteSummary}' + #13#10 + #13#10;
+  Projects := ExpandConstant('{localappdata}\{#DataFolder}\projects');
+  if DirExists(Projects) then
+    Question := Question + '{#UninstallProjectsKept} ' + Projects + #13#10 + #13#10;
+  DeleteData := SuppressibleMsgBox(Question + '{#UninstallDelete}?', mbConfirmation,
+    MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
@@ -482,10 +516,19 @@ begin
   if CurUninstallStep <> usUninstall then
     exit;
   AskAboutData();
-  // Unregister the login tasks and stop them; this keeps the data.
+  // Unregister the login tasks, stop them and put back the power settings keep-awake changed;
+  // this keeps the data.
   if FileExists(Cli()) then
   begin
     Code := RunCli('uninstall');
+    if Code <> 0 then
+    begin
+      // The command refuses while a window is open, which a silent run leaves here, and may not
+      // end a program. With everything of the folder ended it is asked again, so that what it
+      // alone puts back is put back.
+      EndProgramsOfTheFolder(True);
+      Code := RunCli('uninstall');
+    end;
     if (Code <> 0) and RemoveLoginTasks() then
       Log('{#AppName} unregistered its login tasks by name, since its command line failed (' +
         IntToStr(Code) + ').')

@@ -136,6 +136,7 @@ The commands, all printing the state of the services after they ran as JSON
 | `soyeht [--profile P] service install [--component C] [--programs DIR]` | Writes the definitions, registers and starts them (supervisor first). A component whose program already runs, which the window starts when nothing is registered, is registered and not started: the program holds a singleton lock in the data directory (`engine.lock`, `ptyd.lock`), and a second copy would fail on it and be restarted for ever, so the logon trigger starts it next time. Ask the lock, never the service manager. |
 | `soyeht service uninstall [--component C]` | Stops (engine first), unregisters, deletes the definitions. Data and logs stay. |
 | `soyeht uninstall [--delete-data [--delete-projects] [--yes]]` | `service uninstall` of both components, and with `--delete-data` the profile's data directory too (section 7). |
+| `soyeht uninstall --list-windows` | Says which windows of the profile are open, and changes nothing (section 7). |
 | `soyeht uninstall --list-projects` | Says where the project folders are and how many there are, and changes nothing (section 7). |
 | `soyeht service start [--component C]` | Starts what is registered and not running (a component whose program holds its singleton lock counts as running, as for `install`). Fails with "not registered" otherwise, and on Linux and the Mac with "the program ... does not exist" when the program is gone (systemd would skip the unit, and launchd would not run the agent, and both would report success). |
 | `soyeht service stop [--component C]` | Stops what runs (engine first). Stays registered. |
@@ -403,16 +404,25 @@ installer's uninstaller (`unins000.exe` beside the program), which asks the same
 opened is said in the window. A copy that no installer, package or AppImage made says that its
 program files stay.
 
-**One window at a time.** A window of the Windows and Linux app holds the lock of a file of its own
-in `windows/` of the data directory while it runs. The uninstall refuses while a window of the profile
-other than the one that asks is open, naming its process and changing nothing: the window looks before
-it quits, and the command looks again once it has waited for that window and had its confirmation,
-right before the first change, so a typed `soyeht uninstall` refuses too. A window opened after that
-look is not seen. The Windows installer's uninstaller does not refuse: it ends every program under the
-install folder, windows included. While one is open its first `soyeht uninstall` is refused, so it
-removes the login tasks by name, and it deletes the data once the programs have ended. The Mac app
-writes no such file: before it starts the command it looks for another running copy of itself (the
-same bundle identifier) and refuses with its process id, and a copy opened after that is not seen.
+**One window at a time.** While it runs, a window of every client holds the exclusive advisory lock
+(`flock` on macOS and Linux, `LockFileEx` on Windows) of a file of its own in `windows/`
+(`x-clientPolicy.windowMarks.folder`) of the data directory, named by its process id: the Linux and
+Windows window from Rust, the Mac app from `apps/shared` (`WindowMark`). Where the file system has no
+locks, a mark counts while a program of the product runs under its id. `soyeht uninstall
+--list-windows` says which are open and changes nothing. The uninstall refuses while a window of the
+profile other than the one that asks is open, naming its process and changing nothing: the window
+looks before it quits, and the command looks again once it has waited for that window and had its
+confirmation, right before the first change, so a typed `soyeht uninstall` refuses too. A window
+opened after that look is not seen. The Mac app also looks for another running copy of itself (the
+same bundle identifier) before it starts the command.
+
+**The Windows installer's uninstaller** follows the same rule: nothing ends a window that may hold
+unsaved text without the person knowing. The window that opened it from its button closes itself. It
+waits a few seconds for the windows of the install folder and, while one stays, asks Retry or Cancel,
+saying that text not saved in it would be lost; Cancel changes nothing. A silent run asks nobody and
+ends them by force. It then runs `soyeht uninstall`; when that fails it ends the programs of the
+folder and runs it again, so that the power settings keep-awake changed are put back, and only then
+removes the login tasks by name.
 
 **A window that uninstalls itself** runs the program that sits beside it (or inside the Mac app) as
 `soyeht uninstall [--delete-data --yes] [--remove-app] --detach --after PID`, `PID` being its own,

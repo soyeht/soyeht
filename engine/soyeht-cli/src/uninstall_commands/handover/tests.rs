@@ -232,3 +232,12 @@ fn what_cannot_be_handed_over_changes_nothing() {
     );
     assert!(unit.is_file());
 }
+
+#[test]
+fn with_a_window_open_the_terminal_is_not_said_to_close_shortly() {
+    let log = Path::new("/state/prod-4.log");
+    let waits = announcement(true, log);
+    assert!(waits.contains("Close the Soyeht window") && waits.contains("5 minutes"));
+    assert!(!waits.contains("in a few seconds"), "{waits}");
+    assert!(announcement(false, log).contains("close in a few seconds"));
+}

@@ -140,15 +140,19 @@ and the folder carries it with `PRIVACY.md`.
 
 ### Uninstall
 
-After Inno's own "are you sure", the uninstaller asks one question, "Also delete your data?", with No as the
-default (a silent removal keeps the data unless `/DELETEDATA` is given). Then, in order: `soyeht uninstall`
-(stops and unregisters the profile's tasks, keeps the data; ADR 0118, skipped when `soyeht.exe` is gone);
-the programs of the folder that still run (the window's engine and supervisor are in no task and would lock
-their files), ended by process identifier, the engine first because it would start a lost supervisor again
-(ADR 0108), then the rest, twice in case something restarted; with "delete", `soyeht uninstall
---delete-data --yes`, which keeps the project folders (ADR 0118; the question says where they are); then
-Inno removes the programs, the shortcut and the registry key. The data directory
-is deleted only through `soyeht uninstall`, which already refuses anything but the profile's own folder.
+The uninstaller first waits a few seconds for the windows of its folder to end (the window whose button
+opened it closes itself). While one stays it asks Retry or Cancel, saying that unsaved text would be lost;
+a silent run asks nobody and ends the programs by force. Then, after Inno's own "are you sure", it asks one
+question, "Also delete your data?", with No as the default (a silent removal keeps the data unless
+`/DELETEDATA` is given). In order: `soyeht uninstall` (stops and unregisters the profile's tasks, puts back
+the lid action, keeps the data; ADR 0118, skipped when `soyeht.exe` is gone); if it fails, the programs of
+the folder that still run are ended by process identifier, the engine first because it would start a lost
+supervisor again (ADR 0108), twice in case something restarted, `soyeht uninstall` is run again, and only
+then are the tasks removed by name; the programs that still run are ended, since they would lock their
+files (the window's engine and supervisor are in no task); with "delete", `soyeht uninstall --delete-data
+--yes`, which keeps the project folders (ADR 0118; the question says where they are); then Inno removes the
+programs, the shortcut and the registry key. The data directory is deleted only through `soyeht uninstall`,
+which already refuses anything but the profile's own folder.
 
 ### Robustness of the script
 
