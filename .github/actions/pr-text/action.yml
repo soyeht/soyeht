@@ -9,7 +9,7 @@ inputs:
   gate:
     description: >-
       The result of `merge-gate` in this run, `lookup` to ask for the newest one of the head commit
-      (an edit starts no gate), or nothing to leave the gate out.
+      (this run starts no gate), or nothing to leave the gate out.
     default: ""
   gate-base:
     description: The commit that the `merge-gate` of this run compared with (`base` of the plan).

@@ -80,6 +80,7 @@ struct WritingTextPane: View {
       let toolbarRect = selectionToolbarRect(selectionGeometry, plan: plan)
     {
       WritingSelectionToolbar(
+        client: client,
         paneId: pane.paneId,
         actions: MacPaneLayoutMetrics.chromePolicy.plan(kind: .text, hasSelection: true)
           .selectionActions,
@@ -221,6 +222,7 @@ struct WritingTextPane: View {
 
 /// The formats of the selected text, drawn from the selection actions of the chrome plan.
 private struct WritingSelectionToolbar: View {
+  let client: EngineClient
   let paneId: String
   let actions: [WritingChromeAction]
   let connected: Bool
@@ -324,6 +326,7 @@ private struct WritingSelectionToolbar: View {
       TextField(prompt?.placeholder ?? "", text: $destination)
         .textFieldStyle(.plain).font(MacTheme.mono(MacTheme.TypeScale.control))
         .padding(MacTheme.Space.x8).neoWell(radius: MacTheme.Radius.compact)
+        .keepsHostPathsOut(of: $destination, for: client)
       HStack {
         Button("Cancel") { destinationKind = nil }
         Spacer()

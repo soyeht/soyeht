@@ -286,6 +286,9 @@ def for_a_landed_commit(worktree: Path, command: list[str]) -> list[str]:
 
 def run_local_gate(worktree: Path, base: str | None, only: str | None, log: Path | None,
                    timings: Path, command: list[str]) -> int:
+    # The probes of a search share one file: the steps of the last one would read as those of a gate that
+    # could not start, whose exit code would then be a failed step's (`local_exit`).
+    timings.unlink(missing_ok=True)
     with commit_event_file(worktree) as event:
         return run_local_steps(worktree, "full", base, only, event, log, timings,
                                for_a_landed_commit(worktree, command))

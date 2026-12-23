@@ -1,6 +1,7 @@
 # ADR 0092: A cheap gate before the merge, a continuous gate after it, and an automatic revert
 
-- Status: accepted; the desktop and e2e steps of the fast tier and the hosted check are amended at the end
+- Status: accepted; the desktop and e2e steps of the fast tier, the hosted check, the commits the culprit
+  search may name, and the last runs before one is named, are amended at the end
 - Date: 2026-10-16
 
 ## Context
@@ -170,13 +171,14 @@ are `pr_text_steps` in `check_all.sh`, the only steps that receive the `--event-
 `--pr-text only` runs them, `--pr-text skip` runs the rest of the tier, and a test proves that the two are
 the whole tier. The workflow has three jobs:
 
-- `merge-gate` (macOS; in parts since the next amendment) runs `--pr-text skip`, on `opened`, `synchronize`, `reopened` and a push to main. It
-  reads no text and gets no vocabulary. Its name carries the base commit it compared with.
+- `merge-gate` (macOS; in parts since the next amendment) runs `--pr-text skip`, on `opened`, `synchronize` and `reopened`
+  of a pull request into main, on a change of base to main, and on a push to main. It reads no text and gets no vocabulary. Its name carries the base commit it compared with, or zeros when the
+  plan failed and there is none, so that a later run still finds a gate that failed.
 - `pr-text` (Linux) runs `--pr-text only` on every event, so a missing line is red in minutes.
 - `check-all` (Linux) is the verdict. It reads the title, the body and the base from the API when it starts
   (an event file holds the text of the moment the run was created, also in a rerun), runs the three steps
   on them, reads them once more, and is red when they changed meanwhile. It passes when they and the gate
-  passed. After a push the gate is the `merge-gate` of the run; after an edit it is the newest
+  passed. In a run that has a gate it is the `merge-gate` of the run; in another it is the newest
   `merge-gate` check of the head commit. The job also runs when its run is cancelled, and is red then: an
   earlier green verdict must not stay the newest.
 
@@ -186,7 +188,16 @@ base branch moves: against it, a gate step that another pull request removed wou
 one, a function that two others made longer as made longer by this one, and their files as files of this one. A checkout that is not the merge with the present base
 branch (GitHub makes it again after a retarget) is refused.
 
-An edit runs in a concurrency group of its own, so it cancels only an older edit. An edit before
+**A gate starts only when the base is main.** Of 54 open pull requests, 21 were stacked on another branch, and
+each push to one took every runner, a Mac too, for a combination that never lands. A pull request into another
+branch runs only `pr-text` and `check-all`, which reads `check-all (waiting for merge-gate)`. Its gate starts when
+its base becomes main, against main: an `edited` event that carries a change of base to main counts as a push.
+GitHub sends it also when it changes the base itself, after the branch below was merged and deleted, but starts
+no run at all for a pull request that conflicts with its base. Of 50 such changes, the 4 without a conflict
+each started a run and the 46 with one started none, as is usual after a squash. The push that resolves the
+conflict then starts the gate. Running an earlier run again starts none, because a rerun keeps its event.
+
+An edit that starts no gate runs in a concurrency group of its own, so it cancels only an older run without a gate. An edit before
 `merge-gate` ends is read by the `check-all` that follows it: the run of the edit reports
 `check-all (waiting for merge-gate)` when the text passed, and a red `check-all` when it did not. An edit
 after it makes a new `check-all`, red when a line it needs is gone.
@@ -206,7 +217,7 @@ What remains is the time GitHub takes to create the run of an edit, some seconds
 of the body** cannot happen any more: the gate stays green, and correcting the body gives a green
 `check-all` in minutes, with no commit and no rerun.
 
-A change of base keeps the gate while the pull request changes no file that the gate did not compare, as
+Where a change of base starts no gate, it keeps an earlier one while the pull request changes no file that the gate did not compare, as
 when the branch below it has landed. When it does (a retarget to a branch without the commits below),
 the steps were selected without those files: `check-all` is red and says to push, or to close and reopen
 the pull request (`scripts/hosted_gate.py`). It compares the set of files, not their content: the
@@ -339,3 +350,70 @@ red, and the culprit search reverts the second landing. That stays so, by choice
 the baseline must match exactly, so an excess left on main would fail every pull request after it. A long
 function fails none. The test growth limit and the `Verification change:` line apply to one pull request; added
 up over several, they would refuse work that was allowed.
+
+## Amendment (2026-12-22): a commit that cannot reach the failing step is not its culprit
+
+The timing step `engine:timing-frame-dense` failed on main `3b119ae6e` and again on its rerun, passed
+on the last green main, and failed on `53ce5f16b`: the search named that commit and planned its
+revert, and the merges stopped. The commit changes no file under `engine/`. The step ran the same
+code on both sides, on a Linux host whose load (37 to 52 on 56 processors) is under the limit that
+makes a probe inconclusive. The control run says that a step can pass on this host now; it does not
+say that a later failure is the commit's.
+
+So the last thing asked before a commit is named is whether it can have done it. `gate_plan.can_break`
+answers with the plan's own rules, those of the checkout that runs the watch, applied to the workspaces
+and vector readers of the commit's tree. A commit whose paths do not select the engine (`CROSS_READS`
+included), and that changes no vector file an engine source reads (the `tests/` directories included,
+which the fast plan leaves to the full tier) and no other file an engine test reads (below), cannot
+break a step of the areas `engine` and `timing` (the timing steps are tests of the engine crate). The run
+is then recorded as `host`, as when the control fails: no commit is blamed, no revert is planned, and a
+later pass runs the head again.
+The record keeps the commit under `cleared` and the host's load after the search (`load_after_search`);
+that of a timing-sensitive step also has `load`, from before its rerun.
+
+- The answer is "it can" whenever the plan cannot tell: an unknown path, a workspace that cannot be
+  read, any other area. The reads of the Swift packages, the app builds and the suites are not held to
+  the table by a test, so no commit is ruled out for their steps.
+- The plan selects everything for three files that no engine step reads: the desktop's `Cargo.toml` and
+  `Cargo.lock`, and `THIRD-PARTY-NOTICES.txt` (all three were in the commit above). The search leaves
+  them out (`NOT_READ_BY_THE_ENGINE`, which a test holds to the engine's sources); the fast tier is
+  as wide as it was.
+- One engine test reads sources the plan does not select the engine for: `tcp_listeners.rs` of
+  `soyeht-platform` walks `apps/desktop/crates/`, so a listener bound there passes the fast tier and
+  fails `engine:test` after the merge. Such a commit stays a possible culprit of an `engine` step
+  (`READ_BY_ENGINE_TESTS`). It is ruled out for a `timing` step, which runs one test of `soyeht-engine`:
+  the commit above changed those sources too. A test holds every path that an engine source names from
+  the root of the repository to that list or to the plan. Neither it nor the scan behind `CROSS_READS`
+  sees a path built at run time.
+- Only the commit the search ends at is asked about. A range with several candidates is reported as
+  before, and reverts nothing.
+
+## Amendment (2026-12-22): a commit is named only after the step passes before it and fails on it again
+
+Two audio tests of `swift:test-shared` failed on main `c70f86751` while other test runs used the Mac's
+audio device, and the search planned the revert of `4d0d8c223`. That commit changes the package the step
+builds, so its paths say nothing. The control and the probes run once each, minutes apart: a host that
+breaks and recovers in between, or a test that fails now and then, blames whatever commit it met.
+
+So before a commit is named, the step runs once more on the commit before it (the last green main when
+the commit is the first since) and, when it passes there, once more on the commit.
+
+- It passes before and fails on the commit: the commit is the culprit, as before.
+- It fails before: the result is `host`, with no culprit and no candidate. `host` and not `flaky`, because
+  the pass must stay open: a `host` run is done again after 30 minutes, and the steps after the failing
+  one have not run on this head. The step enters `flakes.json` (`failed-on-green`), so a second time in
+  ten runs makes it `chronic`. That counts heads: the retries of one head are one time. The last green main
+  does not move, and the gate plan prints a note, not the warning that main is red.
+- It passes on the commit: the result is `flaky`, counted in the same way.
+- A run that says nothing (the gate cannot run, or a timing step fails on a busy host): the commit stays
+  a candidate, which nobody reverts.
+
+A `host` or `flaky` result of these runs keeps the commit in the record as `suspect`. The opposite error stays
+possible: a commit that makes a step fail only sometimes is recorded as `flaky`, the pass closes, and
+`chronic` is the only net, with `suspect` as the place to start looking.
+
+The watch reverts on this evidence and not on the name alone: a record that names a culprit without the two
+runs under `recheck` (an older version wrote it) is a candidate.
+
+A control that fails twice is counted in `flakes.json` too: it is the same evidence. The cost is at most
+two more runs of one step, only when a commit is about to be named.

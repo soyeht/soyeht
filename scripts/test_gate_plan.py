@@ -65,7 +65,7 @@ class AreaTests(unittest.TestCase):
     def test_ratchet_data_is_not_gate_tooling(self):
         for path in ("scripts/quality_baseline.json", "scripts/quality_baseline_justifications.json",
                      "scripts/dead_pub_allowlist.json", "scripts/dead_public_swift_allowlist.json",
-                     "scripts/other_allowlist.json"):
+                     "scripts/mac_path_fields_allowlist.json", "scripts/other_allowlist.json"):
             with self.subTest(path=path):
                 self.assertEqual(plan(path).areas, ("always", "gate_scripts"))
 
@@ -508,11 +508,14 @@ class ReviewTests(unittest.TestCase):
             "engine/soyeht-web/src/permissions.rs",
             "engine/soyeht-ptyd/src/lib.rs",
             "engine/soyeht-platform/src/anything.rs",
+            "engine/soyeht-vcs/src/carry/clone.rs",
+            "engine/soyeht-vcs/tests/carry_refusals.rs",
             "engine/soyeht-web/Cargo.toml",
             "Cargo.lock",
             "scripts/quality_baseline_justifications.json",
             "scripts/dead_pub_allowlist.json",
             "scripts/dead_public_swift_allowlist.json",
+            "scripts/mac_path_fields_allowlist.json",
             "apps/mac/Sources/EditorView.swift",
             "apps/desktop/crates/soyeht-desktop/src/editor_view.rs",
             "apps/desktop/crates/soyeht-client/src/editor/state.rs",
@@ -526,6 +529,7 @@ class ReviewTests(unittest.TestCase):
             "apps/mac/SoyehtAvatarBuild.entitlements",
             "engine/soyeht-engine/src/auth.rs",
             "engine/soyeht-engine/src/push/mod.rs",
+            "engine/soyeht-engine/src/moves/clone.rs",
             "scripts/check_all.sh",
             "apps/desktop/crates/soyeht-voice-providers/src/vault.rs",
             "apps/desktop/crates/soyeht-voice-providers/src/cloud/store.rs",
@@ -625,6 +629,52 @@ def reads_leaving_the_crate():
                             yield relative.as_posix(), target.relative_to(gate_plan.ROOT).as_posix()
 
 
+# (engine source, path it names) -> why that literal is no read of this repository. An entry that no
+# longer names such a literal fails the test.
+NOT_A_READ_OF_THIS_REPOSITORY = {
+    ("engine/soyeht-engine/src/editor/project_paths.rs", "docs"): "a folder of the project a test creates",
+    ("engine/soyeht-engine/src/editor/project_watch_tests.rs", "docs"): "a folder of the project a test creates",
+    ("engine/soyeht-engine/src/tasks/drift.rs", "docs/adr"): "a folder of the workspace whose tasks are checked",
+    ("engine/soyeht-engine/src/tasks/drift.rs", "docs/contracts"): "a folder of the workspace whose tasks are checked",
+    ("engine/soyeht-engine/src/tasks/drift.rs", "docs/contracts/03-workspace-tasks.md"):
+        "a file of the workspace whose tasks are checked",
+}
+
+
+def git_files(path: str = ".") -> list[str]:
+    output = subprocess.run(["git", "ls-files", "-z", "--", path], cwd=gate_plan.ROOT,
+                            capture_output=True, text=True, check=True).stdout
+    return [name for name in output.split("\0") if name]
+
+
+def path_from_the_root(literal: str, tracked: set[str]) -> str | None:
+    """The path outside `engine/` that a Rust literal names from the root of the repository, or None.
+
+    `"{root}/docs/a.md"` names `docs/a.md`, and after a placeholder a file of the root counts too. A bare
+    `"README.md"` or `".gitignore"` does not: the engine's sources use those names for files of any project."""
+    rest = re.sub(r"^\{[^{}]*\}/", "", literal)
+    fixed = rest.split("{")[0].rstrip("/")
+    named = fixed in tracked and ("/" in fixed or rest != literal) or fixed + "/" in tracked
+    return fixed if named and fixed.split("/")[0] != "engine" else None
+
+
+def files_and_folders(files: list[str]) -> set[str]:
+    """The files, and each folder that holds one, with a `/` at its end."""
+    return {*files, *(f"{folder}/" for name in files for folder in Path(name).parents if folder.name)}
+
+
+def engine_paths_from_the_root():
+    """(source file, repository path) for each literal of an engine source that names an existing path from
+    the root, outside `engine/`: joined to a climb made with `parent()`, it is a read that
+    `reads_leaving_the_crate` cannot see."""
+    tracked = files_and_folders(git_files())
+    for source in git_files("engine"):
+        if source.endswith(".rs"):
+            for literal in re.findall(r'"([^"\n]*)"', (gate_plan.ROOT / source).read_text(errors="replace")):
+                if fixed := path_from_the_root(literal, tracked):
+                    yield source, fixed
+
+
 class CrossReadTests(unittest.TestCase):
     def test_every_read_that_leaves_a_crate_is_covered_by_the_plan(self):
         packages = crate_packages()
@@ -651,6 +701,96 @@ class CrossReadTests(unittest.TestCase):
         seen = set(reads_leaving_the_crate())
         self.assertIn(("engine/soyeht-engine/src/ui_attestation.rs", "apps/mac/SoyehtMac.xcodeproj/project.pbxproj"), seen)
         self.assertTrue(any(source.endswith("fonts.rs") and "mac/Resources/Fonts" in target for source, target in seen))
+
+
+class CanBreakTests(unittest.TestCase):
+    """The question the culprit search asks: whether a change can break a step of an area."""
+
+    # What the commit changed that a timing step on a loaded host once blamed (ADR 0092).
+    DESKTOP_CHANGE = [
+        "THIRD-PARTY-NOTICES.txt", "apps/android/Cargo.lock", "apps/desktop/Cargo.lock", "apps/desktop/Cargo.toml",
+        "apps/desktop/crates/soyeht-client/src/engine/remote.rs", "contracts/vectors/own-address.json",
+        "docs/contracts/22-remote-machines.md", "scripts/dead_pub_allowlist.json",
+    ]
+
+    def can_break(self, *files, area="timing", packages=PACKAGES, vector_readers=None):
+        readers = vector_readers or {"own-address": ("apps/desktop",)}
+        with mock.patch.object(gate_plan, "read_workspaces", lambda root: (packages, DESKTOP_DEPS)), \
+                mock.patch.object(gate_vectors, "readers", lambda root: readers):
+            return gate_plan.can_break(area, list(files), gate_plan.ROOT)
+
+    def test_a_change_that_selects_no_engine_cannot_break_an_engine_step(self):
+        unread = [path for path in self.DESKTOP_CHANGE if not path.startswith(gate_plan.READ_BY_ENGINE_TESTS)]
+        self.assertFalse(self.can_break(*self.DESKTOP_CHANGE, area="timing"))
+        for area in gate_plan.ENGINE_STEP_AREAS:
+            with self.subTest(area=area):
+                self.assertFalse(self.can_break(*unread, area=area))
+                self.assertFalse(self.can_break(area=area))
+        # The fast tier stays as wide as it was for the same change.
+        self.assertIn("engine", plan("apps/desktop/Cargo.lock").areas)
+        self.assertIn("engine", plan("THIRD-PARTY-NOTICES.txt").areas)
+
+    def test_a_source_that_an_engine_test_walks_can_break_the_engine_steps(self):
+        # A listener bound there fails `soyeht-platform/tests/tcp_listeners.rs`, first run after the merge.
+        self.assertTrue(self.can_break("apps/desktop/crates/soyeht-client/src/listen.rs", area="engine"))
+        self.assertTrue(self.can_break(*self.DESKTOP_CHANGE, area="engine"))
+
+    def test_every_path_the_engine_names_from_the_root_can_break_its_steps(self):
+        hits = set(engine_paths_from_the_root())
+        self.assertIn(("engine/soyeht-platform/tests/tcp_listeners.rs", "apps/desktop/crates"), hits)
+        missed = {(source, target) for source, target in hits
+                  if not all(self.can_break(path, area="engine") for path in git_files(target))}
+        exempt = set(NOT_A_READ_OF_THIS_REPOSITORY)
+        self.assertEqual(missed - exempt, set(), "a source reads a path: add the path to READ_BY_ENGINE_TESTS")
+        self.assertEqual(exempt - missed, set(), "an exemption that nothing needs: delete its entry")
+        self.assertTrue(all(reason.strip() for reason in NOT_A_READ_OF_THIS_REPOSITORY.values()))
+
+    def test_a_literal_names_a_path_of_the_root_with_or_without_a_placeholder_before_it(self):
+        tracked = files_and_folders(["LICENSE", "docs/adr/a.md", "engine/Cargo.toml"])
+        for literal, expected in (
+            ("docs/adr", "docs/adr"), ("docs/adr/{name}", "docs/adr"), ("{root}/docs/adr/a.md", "docs/adr/a.md"),
+            ("{}/docs/", "docs"), ("{}/LICENSE", "LICENSE"), ("LICENSE", None), ("doc", None), ("{}/gone", None),
+            ("{root}/engine/Cargo.toml", None), ("{root}", None), ("{a}/{b}", None), ("", None),
+        ):
+            with self.subTest(literal=literal):
+                self.assertEqual(path_from_the_root(literal, tracked), expected)
+
+    def test_one_path_that_reaches_the_engine_is_enough(self):
+        for path in ("engine/soyeht-engine/src/terminal_capture.rs", "engine/Cargo.lock", "rust-toolchain.toml",
+                     "contracts/protocol.json", "scripts/check_all.sh", "docs/contracts/prompts/a.md",
+                     "apps/mac/SoyehtMac.xcodeproj/project.pbxproj", "a-path-nobody-knows"):
+            with self.subTest(path=path):
+                self.assertTrue(self.can_break(*self.DESKTOP_CHANGE, path))
+
+    def test_a_vector_that_only_the_integration_tests_read_reaches_them(self):
+        # The fast plan leaves those tests to the full tier, whose failure is the one being judged.
+        readers = {"own-address": ("apps/desktop", "engine/soyeht-engine/tests")}
+        self.assertTrue(self.can_break("contracts/vectors/own-address.json", area="engine", vector_readers=readers))
+
+    def test_what_cannot_be_judged_can_break_the_step(self):
+        for area in ("always", "swift", "e2e", "desktop", None):
+            with self.subTest(area=area):
+                self.assertTrue(self.can_break("docs/a.md", area=area))
+        self.assertTrue(self.can_break("docs/a.md", packages=None))
+        with mock.patch.object(gate_vectors, "readers", side_effect=OSError):
+            self.assertTrue(gate_plan.can_break("engine", ["docs/a.md"], gate_plan.ROOT))
+
+    def test_a_change_to_the_package_the_failing_step_builds_is_not_ruled_out(self):
+        # A commit the watch blamed when two audio tests of `swift:test-shared` failed on a busy Mac. It
+        # changes the package those tests are built from, so its paths prove nothing: no rule about paths
+        # can tell that noise from a real failure, with the Swift areas judged or not.
+        change = ["apps/shared/Sources/SoyehtClient/EngineClient.swift",
+                  "apps/shared/Tests/SoyehtClientTests/PhoneConnectionTests.swift",
+                  "contracts/swift/Sources/SoyehtProtocol/ClientPolicy.swift"]
+        self.assertTrue(self.can_break(*change, area="swift"))
+        self.assertIn("swift", plan(*change).areas)
+
+    def test_no_engine_source_names_what_the_search_leaves_out(self):
+        for source in (gate_plan.ROOT / "engine").glob("*/**/*"):
+            if source.suffix in (".rs", ".toml") and "target" not in source.parts:
+                text = source.read_text(errors="replace")
+                for path in gate_plan.NOT_READ_BY_THE_ENGINE:
+                    self.assertNotIn(path, text, f"{source} names {path}: take it out of NOT_READ_BY_THE_ENGINE")
 
 
 class MainHealthTests(unittest.TestCase):

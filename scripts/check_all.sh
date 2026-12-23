@@ -337,7 +337,8 @@ step gate_scripts both post-merge-control:unit uv run python -m unittest discove
 step gate_scripts both post-merge-lengths:unit uv run python -m unittest discover -s scripts -p 'test_post_merge_lengths.py'
 step gate_scripts both post-merge-mac:unit uv run python -m unittest discover -s scripts -p 'test_post_merge_mac.py'
 step gate_scripts both e2e-swift-client:unit uv run python -m unittest discover -s scripts -p 'test_e2e_swift_client.py'
-step gate_scripts both e2e-package-fetch:unit uv run python -m unittest discover -s scripts -p 'test_e2e_package_fetch.py'
+# Reads every Rust and Swift test for one that starts the engine programs without an empty home.
+step always both e2e-package-fetch:unit uv run python -m unittest discover -s scripts -p 'test_e2e_package_fetch.py'
 step gate_scripts both e2e-real-harnesses:unit uv run python -m unittest discover -s scripts -p 'test_e2e_real_harnesses.py'
 step gate_scripts both main-watch:unit uv run python -m unittest discover -s scripts -p 'test_main_watch.py'
 step always both require-one-rust-test:unit uv run python -m unittest discover -s scripts -p 'test_require_one_rust_test.py'
@@ -547,6 +548,8 @@ step always both mac-environment:unit uv run python -m unittest discover -s scri
 step always both mac-environment:check uv run python scripts/check_mac_environment.py
 step always both mac-identifier-text:unit uv run python -m unittest discover -s scripts -p 'test_check_mac_identifier_text.py'
 step always both mac-identifier-text:check uv run python scripts/check_mac_identifier_text.py
+step always both mac-path-fields:unit uv run python -m unittest discover -s scripts -p 'test_check_mac_path_fields.py'
+step always both mac-path-fields:check uv run python scripts/check_mac_path_fields.py
 step always both mac-view-colors:unit uv run python -m unittest discover -s scripts -p 'test_check_mac_view_colors.py'
 step always both mac-view-colors:check uv run python scripts/check_mac_view_colors.py
 step always both representable-updates:unit uv run python -m unittest discover -s scripts -p 'test_check_representable_updates.py'
