@@ -26,11 +26,13 @@ end-to-end suites run on Linux only, so the TCC guard around them checks nothing
 to the full gate on main, and that gate runs it on macOS only without `--remote`: a remote run sends the
 engine and the suites to the Linux host too, where the guard says that it skipped its sources. `merge-gate` is green when
 all of them are, `pr-text` runs the steps that read the title and body (`--pr-text only`), and `check-all` is the verdict on both. An
-edit of the title, body or base runs only the cheap ones and never restarts or cancels `merge-gate`, so a
+edit of the title or body runs only the cheap ones and never restarts or cancels `merge-gate`, so a
 missing `Verification change:` or `Test growth allowance:` line is fixed by editing the body: no commit and no
 rerun. The newest `check-all` of the head commit decides, once it is newer than the newest `pr-text`; an
 earlier green one stays listed beside a later red one (ADR 0092, amendment of 2026-12-22, has the query).
-`check-all (waiting for merge-gate)` means that the text passed and the gate has not ended. A head that
+`check-all (waiting for merge-gate)` means that the text passed and the gate has not ended. A pull request
+into another branch than main stays there: its gate starts when its base becomes main, by hand or because the
+branch below was merged and deleted. If it conflicts with main then, the push that resolves it starts the gate. A head that
 never had a `merge-gate`, because it was pushed before the hosted check had this job (2026-12-22) or while
 it conflicted with its base, would wait for ever: push, or close and reopen the pull request.
 

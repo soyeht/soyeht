@@ -25,7 +25,7 @@ script gives those jobs what an event cannot tell them:
         fails when the pull request no longer has the text and the base of that digest.
     hosted_gate.py gate [--result RESULT --base SHA]
         prints `gate=success|failure|waiting`, the state of `merge-gate` for this head. RESULT is
-        the result of the job in this run; without it (an edit starts no gate) the state is that of
+        the result of the job in this run; without it (the run starts no gate) the state is that of
         the newest `merge-gate` check of the head commit, which also overrules a RESULT when a
         later gate of the same head failed. A green gate counts only when it covered
         every file the pull request changes against its base now (`uncovered`).
@@ -145,7 +145,7 @@ def merged_base(event: dict, root: Path = ROOT) -> str:
 
 
 def newest_gate(checks: list[dict]) -> tuple[str, str | None]:
-    """(state, base) of the newest `merge-gate` check of a commit. A run that an edit started skips
+    """(state, base) of the newest `merge-gate` check of a commit. A run that starts no gate skips
     the job, and says nothing; a gate that is queued, running or not created yet is `waiting`. The
     newest started last: when one job is run again, GitHub copies the other checks of its run, with
     new and higher ids but their old times."""
@@ -248,6 +248,9 @@ def gate_state(event: dict, result: str | None, repository: str, root: Path = RO
             raise HostedGateError("a gate that passed needs --base, the commit it compared with")
         state, base = SUCCESS, compared
     if state == WAITING and base is None:
+        if (branch := request["base"]["ref"]) != "main":
+            print(f"hosted_gate: the base of this pull request is {branch}. The gate starts when it is main.", file=sys.stderr)
+            return state
         print("hosted_gate: no merge-gate has started for this head commit. If none is about to (the head was "
               "pushed before the hosted check had this job, or while it conflicted with its base), nothing will end "
               f"this wait: {RUN_AGAIN}", file=sys.stderr)
