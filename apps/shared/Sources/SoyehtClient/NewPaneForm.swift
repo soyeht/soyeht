@@ -164,7 +164,7 @@ extension EngineClient {
   ) async throws -> String {
     try await createPaneNow(directory: directory, workspaceId: pinned, selecting: true) {
       workspaceId, path in
-      let grid = newTerminalGrid(in: workspaceId, room: room, slot: slot)
+      let grid = room?.gridOfNewTerminal(in: workspaceId, of: self, slot: slot)
       return PaneCreateParams(
         workspaceId: workspaceId, mode: .terminal, cwd: path, name: "Terminal",
         cols: grid.map { UInt32($0.cols) }, rows: grid.map { UInt32($0.rows) },

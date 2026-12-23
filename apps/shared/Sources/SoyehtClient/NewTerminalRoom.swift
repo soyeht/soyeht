@@ -68,29 +68,28 @@ private struct PlacedPane: PaneLayoutSource {
   var writingKind: WritingKind?
 }
 
-extension EngineClient {
+extension NewTerminalRoom {
   /// The size of the view a new terminal of `workspaceId` will have: in the place `slot` holds for
-  /// it (a split), else where the arrangement puts a new pane. Nil, for the engine's default size,
-  /// when the caller has no stage to draw it on.
-  func newTerminalGrid(
-    in workspaceId: String, room: NewTerminalRoom?, slot: PaneLayoutProvisionalInsertion?
+  /// it (a split), else where the arrangement puts a new pane. Nil leaves the engine's default size.
+  @MainActor func gridOfNewTerminal(
+    in workspaceId: String, of client: EngineClient, slot: PaneLayoutProvisionalInsertion?
   ) -> TerminalGrid? {
-    guard let room else { return nil }
     let new = PlacedPane(paneId: "new-terminal", workspaceId: workspaceId, mode: .terminal)
     return ClientDiagnostics.attempt("new_terminal_grid_failed", key: workspaceId) {
       let tree: PaneLayoutTree?
       if let slot, slot.fillsSlot {
-        tree = try slot.completedTree(with: PaneLayoutLeaf(pane: new), sizing: room.sizing)
+        tree = try slot.completedTree(with: PaneLayoutLeaf(pane: new), sizing: sizing)
       } else {
-        let live = layoutPanes(panes.filter { $0.workspaceId == workspaceId }).map {
+        let panes = client.panes.filter { $0.workspaceId == workspaceId }
+        let live = client.layoutPanes(panes).map {
           PlacedPane(
             paneId: $0.paneId, workspaceId: $0.workspaceId, mode: $0.mode,
             writingKind: $0.writingKind)
         }
-        tree = presentedLayoutTree(
-          workspaceId: workspaceId, livePanes: live + [new], sizing: room.sizing)
+        tree = client.presentedLayoutTree(
+          workspaceId: workspaceId, livePanes: live + [new], sizing: sizing)
       }
-      return try tree.flatMap { try room.grid(of: new.paneId, in: $0) }
+      return try tree.flatMap { try grid(of: new.paneId, in: $0) }
     } ?? nil
   }
 }

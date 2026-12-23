@@ -189,7 +189,7 @@ impl Workbench {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::workbench::machines::testing;
+    use crate::workbench::machines::testing::{draw, tell, window};
     use gpui::{Entity, TestAppContext};
     use serde_json::json;
     use soyeht_client::{Event, State};
@@ -220,10 +220,10 @@ mod tests {
                     params: json!({"eventId": id, "at": "now", "pane": pane}),
                 },
             ];
-            testing::tell(this, events, cx);
+            tell(this, events, cx);
             asked
         });
-        testing::draw(cx, workbench);
+        draw(cx, workbench);
         let drawn = workbench.update(cx, |this, _| {
             let geometry = this.panes.of(id).terminal.geometry;
             geometry.map(|(bounds, cell)| cell.grid(bounds))
@@ -234,10 +234,10 @@ mod tests {
 
     #[gpui::test]
     fn a_new_terminal_is_asked_for_at_the_size_it_is_then_drawn_at(cx: &mut TestAppContext) {
-        let workbench = testing::window(cx, false);
+        let workbench = window(cx, false);
         let before = workbench.update(cx, |this, _| this.new_terminal_size(1));
         assert_eq!(before, None, "no frame has measured the stage yet");
-        testing::draw(cx, &workbench);
+        draw(cx, &workbench);
         let split = |axis: Axis| {
             move |state: &mut State, ticket| {
                 state.expect_split(ticket, "t", axis.clone()).unwrap();

@@ -272,7 +272,6 @@ impl Workbench {
         .right(px(outer))
         .left(px(left));
         let stage = div()
-            .relative()
             .flex_1()
             .min_w_0()
             .min_h_0()
@@ -282,7 +281,8 @@ impl Workbench {
             .pb(px(outer))
             .pr(px(outer))
             .pl(px(left));
-        stage.child(room).child(self.tiles(palette, cx))
+        // The room is placed in the stage, over the same area as the panes.
+        stage.relative().child(room).child(self.tiles(palette, cx))
     }
 }
 
