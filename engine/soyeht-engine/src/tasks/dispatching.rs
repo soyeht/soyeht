@@ -10,22 +10,22 @@ use crate::{
     agents::{
         Changes,
         mode_ceiling::ModeCeiling,
+        preparation::prepare_harness,
         registry::{self, PreparedHarness},
         state::State,
     },
     core::Core,
     dispatch::Outcome,
     errors::{self, Result},
-    model::{self, PaneSetup as _, RunningPane, StoredPane},
+    model::{self, RunningPane},
     offload::{Offload, SharedPort},
     panes::persist_new_pane,
     ports::StorePort,
-    screen::Screen,
 };
 use serde_json::{Value, json};
 use soyeht_protocol::{
-    Actor, PaneMode, PaneState, PromptOrigin, Role, Task, TaskDispatchParams, TaskExecutor,
-    TaskMove, TaskNextParams, TaskState, TaskWorktree, method,
+    Actor, PaneState, PromptOrigin, Role, Task, TaskDispatchParams, TaskExecutor, TaskMove,
+    TaskNextParams, TaskState, TaskWorktree, method,
 };
 use soyeht_store::{
     database::Change,
@@ -33,7 +33,6 @@ use soyeht_store::{
 };
 use std::{
     path::{Path, PathBuf},
-    sync::Arc,
     time::Duration,
 };
 use uuid::Uuid;
@@ -106,7 +105,8 @@ impl Core {
         let (preset, ceiling) = preflight(self, &actor, &current, &params.preset)?;
         let Some(harness) = harness else {
             let id = required_harness(&preset)?.to_owned();
-            return Ok(self.prepare_harness(
+            return Ok(prepare_harness(
+                self,
                 connection,
                 method::TASK_DISPATCH,
                 raw,
@@ -224,7 +224,7 @@ impl Core {
         let harness = required_harness(&preset)?.to_owned();
         let model = preset.model.clone().unwrap_or_default();
         let repository = PathBuf::from(model::workspace(&self.store, &workspace)?.path);
-        let prepared = prepare_new_pane(
+        let prepared = pane::prepare(
             self,
             &current,
             &pane_id,
@@ -353,36 +353,6 @@ impl Core {
             self.accept_task_prompt(task, checkpoint)?;
         }
         Ok(())
-    }
-
-    /// Reads the program of the harness `id`, which the pane of a dispatch needs, off the Core lock,
-    /// and takes the dispatch from where it is then.
-    fn prepare_task_harness(&mut self, task: &Task, id: &str) -> Result<()> {
-        let (workspace, task_id) = (task.workspace_id.clone(), task.task_id.clone());
-        let (directory, id) = (self.directory.clone(), id.to_owned());
-        let hooks = Arc::clone(&self.hooks);
-        self.spawn_background(
-            format!("task_harness:{workspace}:{task_id}"),
-            move || {
-                hooks.before_disk_work(method::TASK_NEXT);
-                registry::prepare(&directory, &id)
-            },
-            move |core, prepared| {
-                let checkpoint = core
-                    .store
-                    .dispatch_checkpoint(&workspace, &task_id)
-                    .map_err(errors::storage)?;
-                match checkpoint.filter(|checkpoint| checkpoint.stage == "worktree_created") {
-                    Some(checkpoint) => core.advance_task_dispatch(
-                        &workspace,
-                        &task_id,
-                        checkpoint,
-                        Some(prepared?),
-                    ),
-                    None => Ok(()),
-                }
-            },
-        )
     }
 
     /// Creates the task's worktree off the Core lock (ADR 0079), records it,
@@ -608,10 +578,10 @@ impl Core {
         }
         let preset = self.effective_task_preset(task, None)?;
         let Some(harness) = harness else {
-            self.prepare_task_harness(task, required_harness(&preset)?)?;
+            pane::read_harness(self, task, required_harness(&preset)?)?;
             return Ok(false);
         };
-        let prepared = prepare_new_pane(self, task, pane_id, cwd, &preset, harness, None)?;
+        let prepared = pane::prepare(self, task, pane_id, cwd, &preset, harness, None)?;
         let saved = prepared.0.clone();
         let state = prepared.1.clone();
         let screen = prepared.2;
@@ -682,7 +652,7 @@ impl Core {
         let preset = self.effective_task_preset(task, Some(pane_id))?;
         let id = required_harness(&preset)?;
         let Some(harness) = harness else {
-            self.prepare_task_harness(task, id)?;
+            pane::read_harness(self, task, id)?;
             return Ok(false);
         };
         let (launch, digest) = harness.of(id)?;
@@ -804,49 +774,6 @@ impl Core {
     }
 }
 
-fn prepare_new_pane(
-    core: &Core,
-    task: &Task,
-    pane_id: &str,
-    cwd: &str,
-    preset: &TaskExecutor,
-    harness: PreparedHarness,
-    ceiling: Option<ModeCeiling>,
-) -> Result<(StoredPane, State, Screen)> {
-    let (launch, digest) = harness.of(required_harness(preset)?)?;
-    // A task is started by an agent or a rule, never by the person who reads the notice.
-    crate::agents::adapter_consent::require(&core.store, &launch, None)?;
-    let mode = core.new_pane_mode(preset)?;
-    let mut state = State::new(launch, digest, mode)?;
-    state.mode_ceiling = ceiling;
-    for (name, value) in [("model", &preset.model), ("effort", &preset.effort)] {
-        if let Some(value) = value {
-            state
-                .requested_options
-                .insert(name.into(), soyeht_protocol::ConfigValue::V0(value.clone()));
-        }
-    }
-    let pane = model::new_pane(
-        PaneMode::Agent,
-        task.workspace_id.clone(),
-        task.title.clone(),
-        cwd,
-    )
-    .with_id(pane_id)
-    .starting("Starting task session")
-    .recorded_agent(state.public(core.now_ms()), 80, 24);
-    let saved = StoredPane {
-        pane,
-        closed: false,
-        instance_key: Uuid::new_v4().to_string(),
-        instance_id: None,
-        supervisor_id: None,
-        sequence_base: 0,
-    };
-    let screen = Screen::open(&core.directory.join("sessions").join(pane_id), true)?;
-    Ok((saved, state, screen))
-}
-
 fn claimed_events(task: &Task, movement: &TaskMove, pane: &str) -> Vec<(String, Value)> {
     vec![
         events::moved(task, movement),
@@ -856,6 +783,7 @@ fn claimed_events(task: &Task, movement: &TaskMove, pane: &str) -> Vec<(String, 
     ]
 }
 
+mod pane;
 mod unowned;
 
 #[cfg(test)]

@@ -2,6 +2,7 @@ use super::{
     Changes,
     harness_sign_in::SignInChange,
     package_runner::{self, PackageRunner},
+    preparation::prepare_harness,
     purpose::Purpose,
     registry, responses,
     state::{Phase, State},
@@ -211,7 +212,8 @@ impl Core {
 
     /// Reads the harness `id` off the lock, then goes on with the sign-in `params` asks for.
     fn read_sign_in_harness(&self, connection: &str, params: &Value, id: String) -> Outcome {
-        self.prepare_harness(
+        prepare_harness(
+            self,
             connection,
             method::PANE_AUTH_START,
             params,

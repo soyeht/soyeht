@@ -250,10 +250,10 @@ time (ADR 0147).
 ## Consequences
 
 - A request that starts a harness (`pane.create`, `pane.harness.switch`, `pane.auth.start`,
-  `agent.pane.open`, `avatar.assign`, `task.dispatch`) runs twice: once to be refused early, and once with the
-  `PreparedHarness` that was read off the lock in between. Every check that decides trust (the
-  acknowledged package, the permission mode, the harness a sign-in is for) is made in the second
-  run, on the launch whose program was read. The digest and the launch come only from
+  `agent.pane.open`, `avatar.assign`, `task.dispatch`) runs twice: once to be refused early, and
+  once with the `PreparedHarness` that was read off the lock in between. Every check that decides
+  trust (the acknowledged package, the permission mode, the harness a sign-in is for) is made in the
+  second run, on the launch whose program was read. The digest and the launch come only from
   `registry::prepare`. A pane that a dispatch opens or starts again from the tick waits for a job
   that reads the program, and the dispatch then goes on from where it is.
 - A hung git, `wt`, `lsof` or usage source delays only its own reply or

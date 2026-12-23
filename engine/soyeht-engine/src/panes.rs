@@ -1,5 +1,5 @@
 use crate::{
-    agents::registry::PreparedHarness,
+    agents::{preparation::prepare_harness, registry::PreparedHarness},
     core::{Core, persist_pane, write_pane},
     dispatch::Outcome,
     errors::{self, Result},
@@ -271,7 +271,8 @@ impl Core {
         }
         if create.mode == PaneMode::Agent {
             let harness = agent_harness(&create)?.to_owned();
-            return Ok(self.prepare_harness(
+            return Ok(prepare_harness(
+                self,
                 connection,
                 method::PANE_CREATE,
                 params,
@@ -300,7 +301,8 @@ impl Core {
         let workspace = model::workspace(&self.store, &create.workspace_id)?;
         let managed_servers = self.hooks.claude_managed_servers();
         let asked = create.clone();
-        Ok(self.prepare_harness(
+        Ok(prepare_harness(
+            self,
             connection,
             method::PANE_CREATE,
             params,

@@ -19,41 +19,39 @@ use std::{path::Path, sync::Arc, time::Duration};
 /// written, before the request that starts it fails.
 const PREPARE_TIMEOUT: Duration = Duration::from_secs(30);
 
-impl Core {
-    /// Runs `prepare` off the lock, with the engine's folder, and gives what it made to `then` under
-    /// it. A `prepare` that is late fails the request, and what it makes afterwards is dropped.
-    pub(crate) fn prepare_harness<T: Send + 'static>(
-        &self,
-        connection: &str,
-        method: &'static str,
-        params: &Value,
-        prepare: impl FnOnce(&Path) -> Result<T> + Send + 'static,
-        then: impl FnOnce(&mut Core, &str, &Value, T) -> Result<Outcome> + Send + 'static,
-    ) -> Outcome {
-        let (directory, hooks) = (self.directory.clone(), Arc::clone(&self.hooks));
-        let (connection, params) = (connection.to_owned(), params.clone());
-        Outcome::Offload(Offload::new(
-            "Harness start timed out",
-            PREPARE_TIMEOUT,
-            move || {
-                hooks.before_disk_work(method);
-                prepare(&directory)
-            },
-            move |core, prepared| {
-                // The same request may have made its change while this one prepared. It is answered
-                // before anything, such as the folder of a session, is made for it. A harness switch
-                // and a task dispatch look for their own repeat, which goes on with what the first
-                // left to do.
-                if !uses_native_rpc_result(method)
-                    && method != method::TASK_DISPATCH
-                    && let Some(result) = core.repeated_mutation(&connection, method, &params)?
-                {
-                    return Ok(Outcome::Reply(result));
-                }
-                then(core, &connection, &params, prepared?)
-            },
-        ))
-    }
+/// Runs `prepare` off the lock, with the engine's folder, and gives what it made to `then` under
+/// it. A `prepare` that is late fails the request, and what it makes afterwards is dropped.
+pub(crate) fn prepare_harness<T: Send + 'static>(
+    core: &Core,
+    connection: &str,
+    method: &'static str,
+    params: &Value,
+    prepare: impl FnOnce(&Path) -> Result<T> + Send + 'static,
+    then: impl FnOnce(&mut Core, &str, &Value, T) -> Result<Outcome> + Send + 'static,
+) -> Outcome {
+    let (directory, hooks) = (core.directory.clone(), Arc::clone(&core.hooks));
+    let (connection, params) = (connection.to_owned(), params.clone());
+    Outcome::Offload(Offload::new(
+        "Harness start timed out",
+        PREPARE_TIMEOUT,
+        move || {
+            hooks.before_disk_work(method);
+            prepare(&directory)
+        },
+        move |core, prepared| {
+            // The same request may have made its change while this one prepared. It is answered
+            // before anything, such as the folder of a session, is made for it. A harness switch
+            // and a task dispatch look for their own repeat, which goes on with what the first
+            // left to do.
+            if !uses_native_rpc_result(method)
+                && method != method::TASK_DISPATCH
+                && let Some(result) = core.repeated_mutation(&connection, method, &params)?
+            {
+                return Ok(Outcome::Reply(result));
+            }
+            then(core, &connection, &params, prepared?)
+        },
+    ))
 }
 
 #[cfg(test)]

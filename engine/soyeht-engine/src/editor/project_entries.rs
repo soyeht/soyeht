@@ -11,11 +11,12 @@
 use super::{
     disk_effects::{OFFLOAD_SLACK, SETTLE_WAIT},
     persistence::parameters,
-    project_delete::ProjectDelete,
+    project_delete::{self, ProjectDelete},
     project_paths::normalized,
     project_tree::project_error,
 };
 use crate::{
+    caller::Caller,
     core::{Core, persist_pane},
     dispatch::Outcome,
     errors::{self, Result},
@@ -66,11 +67,12 @@ impl Core {
             if let Some(result) = self.repeated_mutation(connection, method, params)? {
                 return Ok(Outcome::Reply(result));
             }
-            if let Some(joined) = self.join_delete(&self.caller(connection, method, params)?)? {
+            let caller = Caller::of(self, connection, method, params)?;
+            if let Some(joined) = project_delete::join(self, &caller)? {
                 return Ok(joined);
             }
         }
-        self.refuse_while_deleting(&workspace_id, &path)?;
+        project_delete::refuse_while_deleting(self, &workspace_id, &path)?;
         let passes = earlier.as_ref().map_or(0, |earlier| earlier.passes);
         let mut drafts = earlier.map(|earlier| earlier.drafts).unwrap_or_default();
         if deleting {
@@ -151,7 +153,7 @@ impl Core {
     pub fn project_entry_create(&mut self, connection: &str, params: &Value) -> Result<Value> {
         let request: ProjectEntryCreateParams = parameters(params, "project entry create")?;
         let path = normalized(&request.path).map_err(project_error)?;
-        self.refuse_while_deleting(&request.workspace_id, &path)?;
+        project_delete::refuse_while_deleting(self, &request.workspace_id, &path)?;
         let entry = self
             .project_root(&request.workspace_id)?
             .create(&request.path, request.kind)
@@ -172,7 +174,7 @@ impl Core {
         let request: ProjectEntryRenameParams = parameters(params, "project entry rename")?;
         let from = normalized(&request.from).map_err(project_error)?;
         let to = normalized(&request.to).map_err(project_error)?;
-        self.refuse_while_deleting(&request.workspace_id, &to)?;
+        project_delete::refuse_while_deleting(self, &request.workspace_id, &to)?;
         if !self
             .live_files_under(&request.workspace_id, &to)?
             .is_empty()
@@ -291,8 +293,8 @@ impl Core {
                 file.relative_path
             )));
         }
-        let caller = self.caller(connection, method::PROJECT_ENTRY_DELETE, params)?;
-        self.start_delete(caller, request, path)
+        let caller = Caller::of(self, connection, method::PROJECT_ENTRY_DELETE, params)?;
+        project_delete::start(self, caller, request, path)
     }
 
     /// Records a delete that has ended on the disk, and closes the tabs of what it removed. A tab

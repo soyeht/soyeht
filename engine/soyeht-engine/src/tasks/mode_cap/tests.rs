@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
     agents::mode_ceiling::ModeCeiling,
+    dispatch::Outcome,
     outbox,
     ports::StorePort,
     tasks::rules::tests::task_fixture,
@@ -162,7 +163,7 @@ impl Rig {
     }
 
     /// Why the request was refused, once the work it does off the lock is done.
-    fn refusal(&mut self, outcome: crate::errors::Result<Outcome>) -> Option<ErrorKind> {
+    fn refusal(&mut self, outcome: errors::Result<Outcome>) -> Option<ErrorKind> {
         match outcome {
             Ok(Outcome::Offload(offload)) => offload.run_inline(&mut self.core),
             outcome => outcome,
