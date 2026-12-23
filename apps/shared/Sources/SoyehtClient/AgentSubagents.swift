@@ -75,7 +75,7 @@ public enum AgentTranscriptGrouping {
 
 /// Which rows of a transcript are open: subagents and thoughts. Rows start closed, so that
 /// parallel subagents stay one line each. The conversation view holds it, not the row, which is
-/// made anew when it moves into or out of the lazy stack.
+/// made anew when it stops being the newest.
 public struct AgentRowDisclosure: Equatable, Sendable {
   private var expanded: Set<String> = []
 

@@ -56,22 +56,25 @@ struct AgentSettledRows: View, Equatable {
   let style: AgentConversationStyle
   let row: (AgentTranscriptEntry) -> AnyView
   private let keys: [[TranscriptRowKey]]
+  /// The rows the person opened: a row that is opened or closed is drawn again.
+  private let open: [AgentRowDisclosure]
 
   init(
     entries: [AgentTranscriptEntry], snapshot: TranscriptSnapshot, style: AgentConversationStyle,
-    row: @escaping (AgentTranscriptEntry) -> AnyView
+    open: [AgentRowDisclosure], row: @escaping (AgentTranscriptEntry) -> AnyView
   ) {
     self.entries = entries
     workspaceId = snapshot.workspaceId
     workspaceRoot = snapshot.workspaceRoot
     self.style = style
     self.row = row
+    self.open = open
     keys = entries.map(snapshot.key)
   }
 
   nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
     lhs.style == rhs.style && lhs.workspaceId == rhs.workspaceId
-      && lhs.workspaceRoot == rhs.workspaceRoot && lhs.keys == rhs.keys
+      && lhs.workspaceRoot == rhs.workspaceRoot && lhs.keys == rhs.keys && lhs.open == rhs.open
   }
 
   var body: some View {
@@ -353,7 +356,7 @@ extension AgentConversationView where HarnessControl == EmptyView {
           // changed, so a streamed chunk evaluates the newest row and not the whole transcript.
           AgentSettledRows(
             entries: Array(entries.dropLast()), snapshot: snapshot, style: style,
-            row: { transcriptEntry($0, in: snapshot) })
+            open: [subagents, thoughts], row: { transcriptEntry($0, in: snapshot) })
           if let newest = entries.last { transcriptEntry(newest, in: snapshot).id(newest.id) }
           AgentSubagentWaitingStatus(entries: entries, style: style)
           // The end of the content, padding included: a scroll to it leaves the last line whole
