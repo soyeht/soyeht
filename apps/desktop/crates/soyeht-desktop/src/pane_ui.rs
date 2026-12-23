@@ -19,7 +19,7 @@ use soyeht_client::{
     attachments::Staged,
     composer::DraftBeat,
     pane_close::Closing,
-    slash,
+    pane_reset, slash,
     text_input::keys::Completion,
     transcript_rows::Rows,
 };
@@ -61,6 +61,8 @@ pub(crate) struct PaneUi {
     pub writing: WritingUi,
     /// Closing the pane waits for the person's answer to this question.
     pub closing: Option<Closing>,
+    /// Starting the pane's conversation over waits for the person's answer.
+    pub starting_over: bool,
     /// What a web pane keeps: the page on screen and the address line.
     pub web: WebUi,
     /// The conversation and the face of the pane when it is its workspace's avatar.
@@ -92,6 +94,19 @@ impl PaneUi {
                 .is_some_and(|open| &open.request_id == request)
         });
         self.open.forget_gone(view);
+    }
+}
+
+impl PaneUi {
+    /// The question the pane waits on, and whether it is the one starting over asks. Closing
+    /// comes first: it takes the pane with it.
+    pub fn question(&self) -> Option<(Closing, bool)> {
+        match &self.closing {
+            Some(closing) => Some((closing.clone(), false)),
+            None => self
+                .starting_over
+                .then(|| (pane_reset::confirmation(), true)),
+        }
     }
 }
 
@@ -343,6 +358,7 @@ mod tests {
             terminal: Default::default(),
             writing: WritingUi::default(),
             closing: Some(Closing::Immediately),
+            starting_over: true,
             web: WebUi::default(),
             avatar: Some(crate::avatar::pane::AvatarUi::new(
                 "avatar",

@@ -31,6 +31,7 @@ struct TestQueueMetrics {
     peak_outstanding: std::sync::atomic::AtomicUsize,
     processed: std::sync::atomic::AtomicUsize,
     recorder: std::sync::OnceLock<crate::pane_observations::RecorderQueueProbe>,
+    laps: crate::stage_laps::Laps,
 }
 
 #[cfg(test)]
@@ -42,6 +43,7 @@ impl Default for TestQueueMetrics {
             peak_outstanding: std::sync::atomic::AtomicUsize::new(0),
             processed: std::sync::atomic::AtomicUsize::new(0),
             recorder: std::sync::OnceLock::new(),
+            laps: crate::stage_laps::Laps::default(),
         }
     }
 }
@@ -370,6 +372,8 @@ fn projection_loop(
     #[cfg(test)] test_queue_metrics: Arc<TestQueueMetrics>,
     #[cfg(test)] test_projection_gate: Arc<TestProjectionGate>,
 ) -> Result<()> {
+    #[cfg(test)]
+    let mut clock = crate::stage_laps::LapClock::new();
     loop {
         match receiver.recv_timeout(FAILURE_CHECK_INTERVAL) {
             Ok(ProjectionCommand::Bytes {
@@ -380,6 +384,8 @@ fn projection_loop(
             }) => {
                 #[cfg(test)]
                 test_projection_gate.wait();
+                #[cfg(test)]
+                clock.begin();
                 let result: Result<()> = (|| {
                     if let Some(frame) = projection.process(timestamp_ms, &bytes)? {
                         recorder.try_record(frame)?;
@@ -389,6 +395,7 @@ fn projection_loop(
                 #[cfg(test)]
                 {
                     if counted {
+                        clock.end(&test_queue_metrics.laps);
                         test_queue_metrics
                             .outstanding
                             .fetch_sub(1, Ordering::Relaxed);
