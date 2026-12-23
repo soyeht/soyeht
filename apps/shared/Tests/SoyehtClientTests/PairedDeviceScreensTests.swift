@@ -41,13 +41,13 @@ import Testing
     client.start()
     #expect(await settle { client.credentialRejected })
     let selection = kept("b1", fillsDetail: fillsDetail, by: client)
-    let screens = client.pairedDeviceScreens(selection: selection)
+    let screens = PairedDeviceScreens(client, selection: selection)
     // The shared words, not the engine's, on the pane as on the home.
     let told = PairedDeviceStatus.pairAgain(ClientPolicy.deviceRevoked)
     #expect(screens.detail == .status(told))
     #expect(screens.home == told)
     // With nothing selected a tablet does not invite the person to choose a pane that is not there.
-    #expect(client.pairedDeviceScreens(selection: nil).detail == .status(told))
+    #expect(PairedDeviceScreens(client, selection: nil).detail == .status(told))
   }
 
   @Test(arguments: [false, true])
@@ -61,11 +61,11 @@ import Testing
     // It dials again: the second `hello` is a reconnection.
     #expect(await settle { server.requests.count >= 2 })
     #expect(!client.credentialRejected)
-    let screens = client.pairedDeviceScreens(
-      selection: kept("b1", fillsDetail: fillsDetail, by: client))
+    let screens = PairedDeviceScreens(
+      client, selection: kept("b1", fillsDetail: fillsDetail, by: client))
     #expect(screens.detail == .pane("b1"))
     #expect(screens.home == .waiting(client.connectionText))
-    #expect(client.pairedDeviceScreens(selection: nil).detail == .choosePane)
+    #expect(PairedDeviceScreens(client, selection: nil).detail == .choosePane)
   }
 
   @Test func anAccessThatCannotCheckTheEngineSaysItsOwnReason() {
@@ -73,7 +73,7 @@ import Testing
     client.credentialRejection = ClientFailure.pairAgain
     client.connectionText = "This device cannot check your computer. Pair again."
     #expect(
-      client.pairedDeviceScreens(selection: "b1").detail
+      PairedDeviceScreens(client, selection: "b1").detail
         == .status(.pairAgain(client.connectionText)))
   }
 
@@ -83,11 +83,11 @@ import Testing
     client.recordWelcome(try engineWelcome(), client: "c", deviceId: "device")
     client.connected = true
     #expect(
-      client.pairedDeviceScreens(selection: "b1")
+      PairedDeviceScreens(client, selection: "b1")
         == .init(
           connected: true, connectionText: "", refusal: nil, selection: "b1"))
     // The next line it loses is only a lost one.
     client.disconnect()
-    #expect(client.pairedDeviceScreens(selection: "b1").detail == .pane("b1"))
+    #expect(PairedDeviceScreens(client, selection: "b1").detail == .pane("b1"))
   }
 }

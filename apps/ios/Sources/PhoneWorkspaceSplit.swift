@@ -28,7 +28,7 @@ struct PhoneWorkspaceSplit<Status: View, Options: View>: View {
   var body: some View {
     let sections = sections
     let order = PaneSidebarOrder(sections)
-    let screens = client.pairedDeviceScreens(selection: selection)
+    let screens = PairedDeviceScreens(client, selection: selection)
     NavigationSplitView(columnVisibility: $columns) {
       Group {
         if let waiting = screens.home { status(waiting) } else { sidebar(sections) }

@@ -38,19 +38,18 @@ public struct PairedDeviceScreens: Equatable, Sendable {
   }
 }
 
-extension EngineClient {
-  /// What this paired device shows with `selection` as its selected pane.
-  public func pairedDeviceScreens(selection: String?) -> PairedDeviceScreens {
-    PairedDeviceScreens(
-      connected: connected, connectionText: connectionText, refusal: refusalText,
+extension PairedDeviceScreens {
+  /// What the paired device of `client` shows with `selection` as its selected pane.
+  @MainActor public init(_ client: EngineClient, selection: String?) {
+    self.init(
+      connected: client.connected, connectionText: client.connectionText,
+      refusal: client.credentialRejection.map { Self.words(for: $0, said: client.connectionText) },
       selection: selection)
   }
 
   /// The words for a refused access: the shared text when the engine no longer knows the device,
   /// else the refusal's own (an access that cannot check the engine says that).
-  private var refusalText: String? {
-    guard let credentialRejection else { return nil }
-    return credentialRejection == ErrorKind.unauthorized.rawValue
-      ? ClientPolicy.deviceRevoked : connectionText
+  private static func words(for refusal: String, said: String) -> String {
+    refusal == ErrorKind.unauthorized.rawValue ? ClientPolicy.deviceRevoked : said
   }
 }
