@@ -324,6 +324,15 @@ impl Core {
         Ok(())
     }
 
+    /// The client of a connection that is still open, which everything a connection sends is asked
+    /// for: a request, an attachment frame, a web host's response.
+    pub(crate) fn open_client(&self, connection: &str) -> Result<&Connected> {
+        self.clients
+            .get(connection)
+            .filter(|client| !client.outbox.is_closed())
+            .ok_or_else(|| errors::unauthorized("Connection closed"))
+    }
+
     pub(crate) fn move_progress(&mut self) -> &mut crate::moves::Progress {
         &mut self.move_progress
     }

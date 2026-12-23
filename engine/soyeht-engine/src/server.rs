@@ -255,7 +255,8 @@ async fn write_frames(
         }
         if let Some(reason) = packet.closes_connection() {
             if matches!(
-                tokio::time::timeout(Duration::from_secs(5), writer.write(&packet.frame)).await,
+                tokio::time::timeout_at(receiver.last_frame_by(), writer.write(&packet.frame))
+                    .await,
                 Ok(Ok(()))
             ) {
                 packet.written();
@@ -290,6 +291,9 @@ async fn read_requests(
     let concurrent = Arc::new(Semaphore::new(CONCURRENT_OFFLOADS));
     loop {
         let frame = match crate::frames::next_frame(&core, id, reader, &mut authenticated).await {
+            // Read and thrown away until the writer ends: what a client still sends, left unread,
+            // would reset the socket under its last answer.
+            Ok(_) if outbox.is_closed() => continue,
             Ok(Frame::Json(bytes)) => bytes,
             Ok(Frame::Attachment { header, bytes }) => {
                 let connection = id.to_owned();

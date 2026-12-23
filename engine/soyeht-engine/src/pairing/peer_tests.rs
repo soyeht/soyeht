@@ -25,6 +25,9 @@ use std::{
     },
 };
 
+/// What a connection still carries once its device revoked itself.
+mod revoked_connection;
+
 const OTHER_NODE: &str = "node-other";
 const OTHER_ADDRESS: &str = "100.100.0.3";
 const PHONE_V6: &str = "fd7a:115c:a1e0::2";
@@ -455,7 +458,7 @@ async fn a_device_that_revoked_itself_is_answered_and_asks_for_nothing_more() {
     let (mut rig, app, id, phone) = signed_in(32).await;
     let answer = rig.call(&phone, "device.revoke", json!({"deviceId":id}));
     assert_eq!(answer.unwrap()["deviceId"], id);
-    assert!(!rig.core.clients[&phone].outbox.is_closed());
+    assert_eq!(rig.core.clients[&phone].outbox.close_reason(), None);
     assert_asks_for_nothing_more(&mut rig, &app, &phone);
 }
 

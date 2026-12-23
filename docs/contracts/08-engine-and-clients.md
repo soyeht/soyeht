@@ -151,9 +151,13 @@ while the Mac's “Pair iPhone or iPad” window is open:
    reconnects with the normal handshake. Refusal reasons: `expired`,
    `consumed`, `bad_proof`, `denied`, `revoked`.
 `device.revoke {deviceId}` invalidates the token, closes open connections and
-removes that device's push tokens. From then on its open connections ask for nothing more: a request
-the engine had not begun is refused with `unauthorized`. A device that revokes itself still reads the
-answer to that call, after which its connection closes.
+removes that device's push tokens. From then on nothing its open connections send is applied (a
+request the engine had not begun, an attachment frame, a response) and nothing more is sent to them:
+no event, no terminal output, no replay, no answer, and what was queued for them is dropped unsent. A
+device that revokes itself is still sent one frame, the answer to that call, and then its connection
+closes. Only the frame being written at that moment, and what the system's own buffers already held,
+can arrive before the answer. The answer has 5 seconds from the revocation to be written, and the
+close 1 more: a device that does not read loses the connection without it.
 **The person's code (ADR 0164).** On a system that cannot attest the app, the engine asks for
 an action no program of the same user can fake. The rule is chosen by platform alone, never by a
 failed attestation: `SignedApp` on macOS (everything in this section as written), `PersonsCode`

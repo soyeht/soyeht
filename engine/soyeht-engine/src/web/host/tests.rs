@@ -323,6 +323,41 @@ async fn image_precedes_response(method: &str, value: impl Fn(Value) -> Value) -
     image_after_late_answer(method, value, false).await
 }
 
+/// Its connection closes after an answer it still waits for (contract 08): what it sends meanwhile
+/// answers no command.
+#[tokio::test]
+async fn a_host_whose_connection_is_closing_answers_no_command() {
+    let root = temp_root();
+    let mut core = Core::open(&root).unwrap();
+    let (host, mut host_receiver) = connect(&mut core, json!(["web_host"])).await;
+    let (caller, mut caller_receiver) = connect(&mut core, json!([])).await;
+    let pane = create_web_pane(&mut core, &caller, &root);
+    let raw = navigate_params(&pane, "operation");
+    let params = command_params(&pane, "operation");
+    let command = core
+        .queue_web_command(&caller, json!(46), "web.navigate", &raw, params)
+        .unwrap();
+    assert_eq!(next_json(&mut host_receiver).await["id"], command);
+    core.clients[&host].outbox.close_after_answer(
+        outbox::CloseReason::DeviceRevoked,
+        soyeht_protocol::method::DEVICE_REVOKE,
+    );
+    let answer = json!({"jsonrpc":"2.0","id":command,"result":{"paneId":pane,"value":[]}});
+    let refused = core.web_host_response(&host, answer).unwrap_err();
+    assert_eq!(
+        errors::kind(&refused),
+        soyeht_protocol::ErrorKind::Unauthorized
+    );
+    assert!(core.web_waiters.contains_key(&command));
+    let waited = std::time::Duration::from_millis(30);
+    assert!(
+        tokio::time::timeout(waited, caller_receiver.next())
+            .await
+            .is_err()
+    );
+    crate::test_paths::remove_after(core, root);
+}
+
 /// With `late`, the host first answers, with an image, a command the engine had stopped waiting
 /// for; the answer that follows must still be accepted.
 async fn image_after_late_answer(
