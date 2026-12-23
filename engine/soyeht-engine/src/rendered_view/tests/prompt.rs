@@ -4,6 +4,7 @@ use super::*;
 use soyeht_protocol::{ErrorKind, Role};
 
 mod at_once;
+mod looks;
 
 const CLAUDE: &str = "registry.claude-acp";
 const CODEX: &str = "registry.codex-acp";
@@ -61,7 +62,7 @@ fn pane_of(harness: &str) -> (Rig, String) {
     let mut rig = Rig::new(false);
     let hook = rig.pane_connection();
     rig.bind(&hook, harness, SESSION).unwrap();
-    rig.read(None).unwrap();
+    assert_eq!(rig.read(None).unwrap()["state"], "pending");
     (rig, hook)
 }
 
@@ -215,6 +216,8 @@ fn a_question_after_one_that_could_not_be_shown_as_drawn_has_no_answers() {
             "touch ./probe-\u{1b}[31mred",
             "touch ./probe-[31mred",
         ),
+        // A question with no line at all: its dialog may read as anything.
+        (screen!("tab"), "", "printf 'ab' > ./probe-file"),
     ] {
         // Told together, or with a key that answers neither in between.
         for typed in [false, true] {
@@ -246,6 +249,36 @@ fn a_question_after_one_that_could_not_be_shown_as_drawn_has_no_answers() {
             assert_eq!(offered(&mut rig), ["y", "\u{1b}"], "{drawn} {typed}");
         }
     }
+}
+
+/// Two hidden calls told the other way round from their dialogs: the end of the one answered first
+/// says nothing of the other's dialog, which is on the screen.
+#[test]
+fn two_hidden_calls_are_both_waited_for_until_the_turn_ends() {
+    let (mut rig, hook) = pane_of(CODEX);
+    let shown_second = "printf 'a\tb' > ./probe-file";
+    let shown_first = "touch\t./probe-first";
+    let reads_as = "printf 'ab' > ./probe-file";
+    for line in [shown_second, shown_first] {
+        tell_ask(&mut rig, &hook, asked_line(CODEX, "Bash", line));
+    }
+    // The person answers the first dialog in the terminal, its tool runs, the second is shown.
+    let pane = rig.pane.clone();
+    input_sent(&mut rig.core, &pane, &STANDARD.encode(b"y"));
+    show_screen(
+        &mut rig,
+        include_str!("../../../../soyeht-transcript/tests/fixtures/codex/screens/tab.txt"),
+    );
+    let mut ran = asked_line(CODEX, "Bash", shown_first);
+    ran["event"] = json!("settled");
+    tell_ask(&mut rig, &hook, ran);
+    tell_ask(&mut rig, &hook, asked_line(CODEX, "Bash", reads_as));
+    wait_out(&mut rig);
+    assert!(offered(&mut rig).is_empty());
+    tell_ask(&mut rig, &hook, settled(CODEX));
+    tell_ask(&mut rig, &hook, asked_line(CODEX, "Bash", reads_as));
+    wait_out(&mut rig);
+    assert_eq!(offered(&mut rig), ["y", "\u{1b}"]);
 }
 
 /// A client may still hold the id of a question of an earlier start of the engine.

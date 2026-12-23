@@ -189,7 +189,7 @@ and the keys are what was typed at the dialog.
 
 | Harness | Detection (per launch) | Answer typed | Verified |
 | --- | --- | --- | --- |
-| Claude Code 2.1.353 | `PermissionRequest` in `--settings`, beside the experiment's hook; settled by `PostToolUse`, `PostToolUseFailure`, `Stop`, `UserPromptSubmit`. Payload: `session_id`, `transcript_path`, `tool_name`, `tool_input`, `permission_suggestions`. | `1` Yes, Esc No, for `Bash` | The dialogs of a command ("Do you want to proceed?") and of a file written ("Do you want to create ...?") list Yes first and No last; `1` ran the tool and Esc ended it ("Interrupted"). Its other options (always allow, switch mode) vary with the tool and are not offered. The dialog of a file written takes the same keys, but its hook says only the path and never what is written, so it is shown with no answers (the person opens the terminal). Two tool calls in one reply (run, with the stand-in server answering two `Bash` calls at once): the dialogs came one at a time, and the second `PermissionRequest` fired after the first call's `PostToolUse` (45 ms later in the run). **Two subagents** (2.1.354, the stand-in server starting two, run in the background by default, each asking for one command): both `PermissionRequest` hooks fired 2 ms apart while only the first dialog was shown ("1 of 2"), and one that asked again did so while the other's was shown, so the question held is not always the one shown (their payloads carry `agent_id`; a request of the main agent queued behind one carries none). A command's dialog is the title "Bash command" under a rule, the command alone between two dashed rules, "Do you want to proceed?", "1. Yes" and, on the last row, "tab to amend … esc to cancel". A command of several rows or one that wraps is drawn otherwise, a tab is drawn as blanks, and a dialog taller than the screen loses its top. `PermissionRequest` has no `tool_use_id`; `PostToolUse` has one. |
+| Claude Code 2.1.353 | `PermissionRequest` in `--settings`, beside the experiment's hook; settled by `PostToolUse`, `PostToolUseFailure`, `Stop`, `UserPromptSubmit`. Payload: `session_id`, `transcript_path`, `tool_name`, `tool_input`, `permission_suggestions`. | `1` Yes, Esc No, for `Bash` | The dialogs of a command ("Do you want to proceed?") and of a file written ("Do you want to create ...?") list Yes first and No last; `1` ran the tool and Esc ended it ("Interrupted"). Its other options (always allow, switch mode) vary with the tool and are not offered. The dialog of a file written takes the same keys, but its hook says only the path and never what is written, so it is shown with no answers (the person opens the terminal). Two tool calls in one reply (run, with the stand-in server answering two `Bash` calls at once): the dialogs came one at a time, and the second `PermissionRequest` fired after the first call's `PostToolUse` (45 ms later in the run). **Two subagents** (2.1.354, the stand-in server starting two, run in the background by default, each asking for one command): both `PermissionRequest` hooks fired 2 ms apart while only the first dialog was shown ("1 of 2"), and one that asked again did so while the other's was shown, so the question held is not always the one shown (their payloads carry `agent_id`; a request of the main agent queued behind one carries none). A command's dialog is the title "Bash command" under a rule, the command alone between two dashed rules, "Do you want to proceed?", "1. Yes" and, on the last row, "tab to amend … esc to cancel". A command of several rows or one that wraps is drawn otherwise, a tab is drawn as blanks, and a dialog taller than the screen loses its top. A command with a carriage return or an escape is refused before the person is asked, and a zero-width space is drawn as `<U+200B>` with a warning (2.1.354, run). `PermissionRequest` has no `tool_use_id`; `PostToolUse` has one. |
 | Codex 0.169.0 | `PermissionRequest`, `PostToolUse`, `UserPromptSubmit`, `Stop` as `-c hooks.<Event>=...`, added to the person's own hooks (checked: all fire). Payload: `session_id`, `turn_id`, `transcript_path`, `tool_name` (`Bash`), `tool_input`. | `y` proceeds, Esc declines, for `Bash`; no Enter | The dialog names its hotkeys ("Yes, proceed (y)", "No, and tell Codex what to do differently (esc)"); `y` ran the command and Esc cancelled it. Codex asks the person once to trust hooks it has not seen: the new events ask again, once. **Two calls in one reply** (0.169.0, the stand-in server asking for two commands at once): both `PermissionRequest` hooks fired 1 ms apart while only the first dialog was shown, and the second, shown after `y`, was not told again. A command's dialog is "Would you like to run the following command?", a row `$ command` alone between blank rows, "1. Yes, proceed (y)" and, on the last row, "Press enter to confirm or esc to cancel". A command that wraps or has several rows adds rows, a tab and a carriage return are not drawn, and a long command is cut with "[… N lines]". |
 | Gemini CLI before 0.60.0 (run: 0.46.0) | `Notification` in the system-defaults file (beside `SessionStart`): `notification_type` `ToolPermission`, `details.type` `exec` and `details.command` for the shell tool; settled by `AfterTool`, `AfterAgent` and, at the next prompt, `BeforeAgent`; a cancel sends neither of the first two. The payload names no tool: the engine takes `exec` for `run_shell_command` and any other kind (`edit`, `mcp`, `info`, ...) by its own name, which has no answers. | `1` allow once, Esc declines, for `run_shell_command`; no Enter | Verified as above. The shell dialog lists "Allow once" first and "No, suggest changes (esc)" last; `1` ran the command and Esc cancelled it. **Two calls in one reply**: both `Notification` hooks ran together (0 to 12 ms apart over five runs, in either order; 3 to 171 ms over twelve runs with the program and its hooks on two cores shared with sixteen busy loops) while the screen showed the first ("1 of 2"), and the second dialog told nothing again, and a hook can be late or fail, so the answers of this harness are held to its screen (below). Calls made to wait for the one before (`wait_for_previous`) are told one at a time, and the first of them still says "1 of 2". A command with a `dir_path` shows that folder neither in the dialog nor in the payload. 0.74.1 draws the same dialog (its screen is a fixture). From 0.60.0 no hook can be given at all ("Gemini CLI from 0.60.0" above), so such a pane shows no question. |
 | Cursor Agent 2026.09.02 | None: its hooks run before a shell command, which does not say that a dialog is shown (a command may run unasked). The program maps another harness's `PermissionRequest` and `Notification` hooks to none of its own, and its hook documentation lists no such event. | none | **Read, not run** (it needs a login): the hook names in the installed program, and the documentation. The person opens the terminal. |
@@ -204,9 +204,9 @@ The item and the answer, whatever the harness:
 - **Every answer is held to the screen.** A hook can tell a question before its dialog is shown
   (two calls of one reply, the requests of two subagents, the calls of Gemini CLI), and a hook can
   be late, lost or too long, so the question held is not always the one the harness asks, and its
-  key would approve the other. The answers come 750 ms after the question is told and only if the
-  screen shows that harness's dialog for exactly that line; `pane.view.answer` checks the screen
-  again. Each harness's dialog is data in its descriptor (`soyeht-transcript`, `ShownDialog`), with
+  key would approve the other. The answers come 750 ms after the question is told at the earliest,
+  once the screen shows that harness's dialog for exactly that line, looked for again when the pane
+  writes; `pane.view.answer` checks the screen again. Each harness's dialog is data in its descriptor (`soyeht-transcript`, `ShownDialog`), with
   the real screens as fixtures: the dialogs of a file written or edited, a fetch and a question to
   the person take the same keys and match no line. The matchers read from the bottom of the screen
   or take the lowest question, so that what a model writes above a dialog is not the dialog.
@@ -215,23 +215,30 @@ The item and the answer, whatever the harness:
   line, so a longer command could otherwise end in the very line of another question, and a short
   pane shows no command at all (both run, both fixtures). It draws a tab, a carriage return and an
   escape as nothing, so after a question that could not be shown whole no question has answers until
-  that call's tool ran or the turn ended. The id of a question is random, so a
+  that call's tool ran or the turn ended, and with two such calls until the turn ended (their
+  dialogs need not come in the order of their hooks). What is left: such a call whose hook was lost,
+  or arrives only after the phone answered the question told for the line it reads as, cannot be
+  known, and the key answers it. The id of a question is random, so a
   client cannot answer a question of a later start of the engine with an older one's id. A
   program writing to the pane's terminal can still draw those rows, as it can replace the question
   held (below). The screen is what the engine has taken in from the supervisor, and the key is
   written after the lock: a dialog that changes with no input in that window is not seen. What it
   costs: a matcher follows how one version of the program draws, and a new drawing gives no answers
-  until it is read again. A look parses the newest output the engine holds in memory (at most
-  256 KiB, no disk) into a grid of the pane's size, under the Core lock. Ordinary output took 5 to
-  55 ms from 200 x 50 to 1000 x 1000 cells (release build, a 56-core Linux host), but each clear
-  and each scroll costs what the grid holds: 256 KiB of clears took 1.1 s at 200 x 50 and, at
-  1000 x 1000, over three minutes by the 5.5 ms of one. A look therefore gives up after 50 ms,
-  looking at the clock every 256 bytes (which lets the worst slice at the largest pane run to
-  about 0.4 s), and a screen it gave up on offers no answer.
+  until it is read again. A look parses the newest output the engine holds in memory (256 KiB
+  and at most a record more, no disk) into a grid of the pane's size. Under the Core lock it only
+  copies the pointers to that output; the parsing is background work for the offer and offloaded
+  work for the answer, applied only while the pane's output offset and size are those it read.
+  Ordinary output took 5 to 55 ms from 200 x 50 to 1000 x 1000 cells (release build, a 56-core
+  Linux host) and about 80 ms in an unoptimized build at 400 x 100, but each clear and each scroll
+  costs what the grid holds: 256 KiB of clears took 1.1 s at 200 x 50 and, at 1000 x 1000, over
+  three minutes by the 5.5 ms of one. A look therefore does not build a grid over 100,000 cells and
+  gives up after 1 s, looking at the clock every 256 bytes; one that gave up offers no answer, and
+  an answer it was for is refused as one to send again.
 - **A harness that tells its questions at once** (Gemini CLI: the questions of all the calls of a
   reply, in no order, one dialog shown at a time) holds more back: two told together, one that
   could not be read whole, or input that ended one holds back every answer until the turn ends
-  (`AfterAgent`), the next begins (`BeforeAgent`) or the last one told ran (`AfterTool`). Read in
+  (`AfterAgent`), the next begins (`BeforeAgent`) or the last one told ran (`AfterTool`; not when
+  one of them could not be shown as drawn). Read in
   the program (0.46.0): `BeforeAgent` is awaited once for a prompt, before the model is asked, so
   every dialog told before it is over; subagents do not send it. A decline sends neither other
   event.
@@ -261,9 +268,10 @@ The item and the answer, whatever the harness:
   invisible or direction-changing character) with the blanks collapsed, or its question has no answers and
   says `truncated`. A file written is shown by its
   path only, so it has no answers.
-- The terminal itself answers the harness's queries (the cursor position, the device attributes, a
-  colour query) through `pane.input` too, and a window gaining or losing focus sends its report.
-  None of these ends a question; any other byte does.
+- What a terminal answers on its own to the harness's queries (the cursor position, the device
+  attributes, a colour query), and the report of a window gaining or losing focus, do not end a
+  question when they come through `pane.input`; any other byte does. No Soyeht client answers the
+  device attributes query today: the Apple clients drop what their terminal emulator answers.
 
 ## Where the reader lives
 

@@ -335,17 +335,26 @@ a `permission_request` item, and the phone answers it.
   reply, the requests of two subagents, all the calls of a reply of Gemini CLI), and a hook can be
   late or lost, so the question held is not always the one the harness asks. Its answers are
   therefore held to what the pane's screen shows:
-  - **Nothing to tap at first.** The options appear 750 ms after the question is told, and only if
-    the screen shows that harness's dialog for exactly that line. The engine looks up to three
-    times, that far apart, and then leaves the question to the terminal.
+  - **Nothing to tap at first.** The options appear 750 ms after the question is told at the
+    earliest, and only once the screen shows that harness's dialog for exactly that line. While the
+    question is held the engine looks again each time the pane has written or changed size, at most
+    that often; until the dialog is seen, the question is the terminal's. After three looks that
+    saw none, the engine's log says once, for the harness, that its dialog is not seen.
   - **After a line not shown as drawn.** A program draws some hidden characters as nothing, so
     the dialog of such a call reads as another line. A question that replaces one that was cut,
-    unread or held a tab has no options, nor has any after it, until that call's tool ran or the
-    turn ended.
+    unread, had no line or held a tab has no options, nor has any after it, until that call's tool
+    ran or the turn ended. When a second call is waited for and either line was not shown as
+    drawn, only the end of the turn does.
   - **The screen at the answer.** `pane.view.answer` types only while the screen still shows that
-    dialog for that line, else `stale_reference`.
-  - **A bounded look.** The screen is replayed from the newest 256 KiB of output within 50 ms; a
-    pane whose output takes longer (nothing but clears or scrolls, on a large grid) shows no line.
+    dialog for that line, else `stale_reference`. A screen that cannot be read in time, or that
+    changes each time while it is read, is `pane_busy`: the same request can be sent again.
+  - **A bounded look.** The screen is replayed outside the engine's lock, into a grid of the
+    pane's size of at most 100,000 cells, within 1 s. The replay starts at a record boundary of the
+    output the engine holds, at most one record further back than 256 KiB (or at the last gap), so
+    what was drawn before that is blank. A larger pane, or output that takes longer (nothing but
+    clears or scrolls), shows no line. The time is checked between slices of 256 bytes, so it can
+    be passed by what one slice costs. A look is of the output and size the pane had: when either
+    changed while it ran, it says nothing.
   - **What "shows" means** is read from each program (ADR 0194): the line is the one row of the
     command in the dialog of a command, with the dialog's own question and first answer. Where the
     command stands alone between blank rows, only the rows the dialog itself puts there may stand
@@ -360,12 +369,16 @@ a `permission_request` item, and the phone answers it.
     terminal, and the harness's own reply is text of a model that may draw such rows too; the
     dialogs are read from the bottom of the screen, or as the lowest question on it, so what stands
     above the real one is not it. Two requests for the very same line are one to the screen. No
-    dialog shows the folder a command runs in, so neither does the phone.
+    dialog shows the folder a command runs in, so neither does the phone. One call is past what
+    the engine can know: a command its program draws as another line, whose hook was lost, or
+    arrives only after the phone answered the question told for that line. Its dialog reads as
+    that question, and the key answers it.
 - **Told at once.** Gemini CLI tells the questions of all the calls of one reply together, in no
   order, and shows them one at a time. When two were told together, one could not be read whole, or
   input ended one, which dialog comes next is not known from the hooks: no question of the pane has
   options until the turn ends (`AfterAgent`), the person's next prompt starts one (`BeforeAgent`)
-  or the tool of the last one told ran (`AfterTool`).
+  or the tool of the last one told ran (`AfterTool`), unless one of them was a line not shown as
+  drawn: then the tool's end is not enough.
 - **A long payload.** A hook payload past 64 KiB is read for what came whole at its start: a turn's
   event, or a tool that ran with its name and input, ends its question as ever. One that may have
   been a question is told as a question with no line, which has no options.

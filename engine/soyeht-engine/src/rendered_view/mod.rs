@@ -23,11 +23,13 @@
 
 mod bind;
 mod log_told;
+mod look;
 mod prompt;
 mod source;
 
 pub(crate) use bind::bind;
-pub(crate) use prompt::{answer, ask, input_sent};
+pub(crate) use look::answer;
+pub(crate) use prompt::{ask, input_sent};
 
 use crate::{
     core::Core,
@@ -472,7 +474,7 @@ fn tell(core: &mut Core, pane_id: &str, before: Option<(RenderedViewState, u64)>
 pub(crate) fn advance(core: &mut Core) -> Result<()> {
     bind::forget_stale(core);
     prompt::forget_stale(core);
-    prompt::offer(core);
+    look::offer(core);
     let now = core.now_ms();
     let live: Vec<String> = core.rendered_views().entries.keys().cloned().collect();
     for id in live {
@@ -579,7 +581,7 @@ fn followed(core: &Core, id: &str, entry: &Entry, now: i64) -> bool {
 
 /// When the tick must run for the records: the soonest step of a record a client reads.
 pub(crate) fn dues(core: &Core, next: &mut Next, now: i64) {
-    prompt::dues(core, next, now);
+    look::dues(core, next, now);
     for (id, entry) in &core.rendered_views().entries {
         if followed(core, id, entry, now) {
             next.at_ms(now, due_ms(core, id, entry));
