@@ -338,7 +338,10 @@ removes its log, and the folder when it is then empty: after its message was rai
 something to say (a machine that still lists this computer, what was left alone, a warning, or, for
 a terminal's run, that it is done), and at once when it had nothing. When no message can be raised
 (no dialog tool and no notification service), the log stays: it is then the only way to tell the
-person, and only a later uninstall removes it. A run that did not finish, or left something behind,
+person, and only a later uninstall removes it. A notification returns once it is queued, so nothing
+says it was read: where only a notification could say that a machine still lists this computer, or
+that something was left alone, the log stays too and the notification names the file; one that only
+says the uninstall is done removes it. A run that did not finish, or left something behind,
 keeps its log, and its message names the file. Every uninstall of a profile that finishes, typed
 at a terminal included, also removes the logs that earlier runs of that profile kept.
 

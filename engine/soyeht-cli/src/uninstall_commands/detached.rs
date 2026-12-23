@@ -5,7 +5,7 @@
 
 use super::{
     Failure, LEFT_BEHIND, Options, SKIPPED, STILL_LISTED, app, complete, machines,
-    notice::{self, Tone},
+    notice::{self, Raised, Tone},
     open_windows, plan,
 };
 use crate::args::invalid;
@@ -163,13 +163,18 @@ pub(super) fn run(
     let Some(after) = options.after else {
         return Err(invalid("--after needs a process id"));
     };
-    // Whether the person has it: at a terminal it is printed, and otherwise a message shows it.
-    let tell = |tone: Tone, title: &str, text: &str| {
-        !telling.alert || notice::tell(commands, layout.system, tone, title, text)
+    // How far it got: at a terminal it is printed and read there, and otherwise a message
+    // shows it.
+    let tell = |tone: Tone, title: &str, text: &str, if_notified: Option<&str>| {
+        if telling.alert {
+            notice::tell(commands, layout.system, tone, title, text, if_notified)
+        } else {
+            Raised::Dialog
+        }
     };
     let failing = |text: &str| {
         let text = format!("{text}\n\n{UNINSTALL_LOG} {}", telling.log.display());
-        tell(Tone::Problem, UNINSTALL_FAILED_TITLE, &text);
+        tell(Tone::Problem, UNINSTALL_FAILED_TITLE, &text, None);
     };
     let waited = ended(after, APP_WAIT);
     // Looked at before anything here touches the data. The window took these off before it ended,
@@ -227,13 +232,22 @@ pub(super) fn run(
                 } else {
                     (Tone::Problem, UNINSTALL_FAILED_TITLE)
                 };
+                // A notification may vanish unread, so what stayed is kept in the log too.
+                let log_line = (tone == Tone::Problem)
+                    .then(|| format!("{UNINSTALL_LOG} {}", telling.log.display()));
                 let warning = value["warning"].as_str();
                 if stayed.is_empty() && (telling.handed || warning.is_some()) {
                     stayed.push(done(options).to_owned());
                 }
                 stayed.extend(warning.map(str::to_owned));
                 // A run a window asked for that removed everything says nothing anyone needs.
-                if stayed.is_empty() || tell(tone, title, &stayed.join("\n\n")) {
+                let read = stayed.is_empty()
+                    || match tell(tone, title, &stayed.join("\n\n"), log_line.as_deref()) {
+                        Raised::Dialog => true,
+                        Raised::Notification => tone == Tone::Done,
+                        Raised::No => false,
+                    };
+                if read {
                     discard(telling.log);
                 }
                 forget_earlier(telling.log, layout.profile.name);

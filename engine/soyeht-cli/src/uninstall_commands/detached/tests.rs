@@ -110,6 +110,33 @@ fn a_warning_is_shown_and_the_log_stays_only_when_no_message_can_be() {
     assert!(log_of(&rig).is_file());
 }
 
+/// A notification returns once queued, so a session with no dialog tool keeps the log of a run
+/// that left something to do, and the notification says where it is. News alone needs none.
+#[test]
+fn a_notification_keeps_the_log_only_when_something_stayed() {
+    for listed in [true, false] {
+        let (rig, mut commands, _) = linux_with_no_manager(&format!("notified-{listed}"));
+        if listed {
+            save_machines(&rig, "desktop");
+        }
+        commands.down = &["systemctl", "zenity", "kdialog"];
+        let options = Options {
+            remove_app: false,
+            ..DELETE_AFTER
+        };
+        let executable = rig.root.join("soyeht");
+        ran_with(&rig, &commands, &executable, &options, Ok(true), true).unwrap();
+        let log = log_of(&rig);
+        assert_eq!(told(&commands, UNINSTALL_STILL_LISTED), listed);
+        assert_eq!(log.is_file(), listed);
+        let named = format!("{UNINSTALL_LOG} {}", log.display());
+        let asked = commands.asked.borrow();
+        let notification = asked.iter().find(|call| call.starts_with("notify-send"));
+        let notification = notification.unwrap();
+        assert_eq!(notification.contains(&named), listed, "{notification}");
+    }
+}
+
 /// A machine that did not answer the window keeps this computer listed, which only an alert tells
 /// a person who is not at a terminal.
 #[test]
