@@ -150,16 +150,16 @@ struct PaneGrid: View {
   }
 
   private func openEditorFile() {
-    guard let workspace = client.workspaces.first(where: { $0.workspaceId == workspaceId }) else {
-      return
-    }
+    guard let workspace = client.workspaces.first(where: { $0.workspaceId == workspaceId }),
+      let root = client.hostFile(workspace.path, isDirectory: true)
+    else { return }
     let panel = NSOpenPanel()
-    panel.directoryURL = URL(fileURLWithPath: workspace.path, isDirectory: true)
+    panel.directoryURL = root
     panel.canChooseDirectories = false
     panel.canChooseFiles = true
     panel.allowsMultipleSelection = false
     guard panel.runModal() == .OK, let file = panel.url,
-      let relative = relativePath(file, within: URL(fileURLWithPath: workspace.path))
+      let relative = relativePath(file, within: root)
     else { return }
     Task { @MainActor in
       do {

@@ -145,10 +145,14 @@ A harness read through its own program (OpenCode) is listed with
 
 - **The program of the pane.** The engine runs the absolute path it launched in the pane, never a
   name looked up on the `PATH`, in the folder the pane's harness was started in (left out when that
-  folder is gone). The program starts with the engine process's values for the names the
-  supervisor hands a pane, and the login shell's `PATH`, so that it reaches the same service as
-  the pane's harness; the variables of the pane's own launch configuration (`config.env`) are not
-  among them.
+  folder is gone). The program starts with what a terminal started now is given, the variables of
+  the login session included (ADR 0210), and the login shell's `PATH`, so that it reaches the same
+  service as the pane's harness and a service it starts has the session too; the variables of the
+  pane's own launch configuration (`config.env`) are not among them. On Linux the engine asks the
+  user manager for the session, at most once in ten seconds for all its panes, whether it answers or
+  not. One that hangs delays a pane's first listing by about two seconds, and the first listings of
+  other panes wait behind it; the program then starts with the engine's own values, and the engine
+  logs `ptyd.session_environment_unknown`.
 - **Only while the process runs.** `opencode api` talks to the person's background service and
   starts it when it is not running. It runs only while a client reads, the engine has its
   supervisor and the pane's process is alive: a pane whose harness ended is never listed, so a
