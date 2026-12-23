@@ -59,29 +59,32 @@ machine can print one. It may change what the pane shows, and it may hold a mess
 authorises typing, approving, answering or running anything. For a message it can at most make the engine
 look at the screen and the foreground (contract 29, section 6).
 
-**Reading.** The engine finds the sequences in the output it reads from the supervisor, off the Core
-lock, and the bytes go on to the clients unchanged. A sequence may be cut at any byte between two reads,
-the two characters of `ESC \` included, ends either way, is cancelled by CAN, SUB or an `ESC` that starts
-another sequence, and is dropped above 4096 bytes. Of a report the engine keeps the state, its `kind`,
-its `app` and its `id`. **`msg` and `title` are dropped where they are read**: they carry command lines and
-words of the conversation, so they are not shown, stored, sent or logged.
+**Reading.** The engine finds the sequences in the output it reads from the supervisor, off the Core lock, and the
+bytes go on to the clients unchanged. A sequence may be cut at any byte between two reads, the two characters of
+`ESC \` included, ends either way, is cancelled by CAN, SUB or an `ESC` that starts another sequence, and is
+dropped when it is too long. Only the two-character forms that begin with `ESC` are read, not the single-byte (C1)
+forms of the same controls. **The limits** (the longest sequence, the reports kept for a pane, the lengths of an
+`id` and a name) belong to `x-limits` of `contracts/protocol.json`, which gets them with the code; this text does
+not repeat the numbers. Of a report the engine keeps the state, its `kind`, its `app` and its `id`. **`msg` and
+`title` are dropped where they are read**: they carry command lines and words of the conversation, so they are not
+shown, stored, sent or logged.
 
 **Whose report it is.** The table that knows the harnesses holds the `app` name each one reports (`claude-code`,
 `codex`, `opencode`). A report counts only when that harness is the foreground program of the terminal. The engine
 then ties the report to that process, by its pid. A report whose `app` names another program than the one that
-read shows is dropped, and so is a root report with none; one with an `id` and no `app` takes the root's, as the
-protocol says. (`clear` carries no `app` and applies to what is held.)
+read shows is dropped, and so is a root report with none; one with an `id` and no `app` takes that of the nearest
+part above it (`a/b`, then `a`, then the root), as the protocol says. (`clear` carries no `app` and applies to
+what is held.)
 
 A report can come before the engine knows the harness: one is written at its very start, and the foreground is
 read only now and then. So a report that does not fit the program known to be in front is **kept aside**, the
 newest of each `id`, and makes a read of the foreground due (below, "When it is read"). After that read it is
-applied or dropped. Nothing is shown and nothing is typed on the strength of a report kept aside. It counts
-among the 64 records below.
+applied or dropped. Nothing is shown and nothing is typed on the strength of a report kept aside. It counts among
+the records below, under the same limit.
 
-**Records.** A report with no `id` is the program's own (the root). One with an `id` is about a part of it:
-a session, a screen of its start. A new report replaces the one of the same `id`, `clear` removes it and
-those below it, and a `clear` with no `id` removes all. The engine holds at most 64 a pane and lets the
-least recently changed go.
+**Records.** A report with no `id` is the program's own (the root). One with an `id` is about a part of it: a
+session, a screen of its start. A new report replaces the one of the same `id`, `clear` removes it and those below
+it, and a `clear` with no `id` removes all. At the limit of a pane the least recently changed goes.
 
 | The live reports of the process in front | `state` | `confidence` |
 |---|---|---|
@@ -165,7 +168,7 @@ the labels; decide per harness. Learn from issues: “notification with two mean
 “sticky state”, “background shell”, “permission prompt that looks idle”.
 
 ## Review applied (2026-09-10, finding R12)
-One enum for both pane types: `starting`, `working`, `idle`, `waiting_for_you`, `cancelling`, `no_signal`, `recovering` (engine reconnecting to ptyd), `dead`, `unknown`. Each state carries `source` (`protocol | hook | osc | screen | none`) and `confidence` (0–1). `waiting_for_you` requires an open request, except in a terminal pane whose harness reports that it is blocked (section 3.1); `no_signal` neither clears a request nor releases the loop/`task_next`; `starting` never becomes `idle` without a real signal; for an agent pane that signal is the open session (`pane.session_started`).
+One enum for both pane types: `starting`, `working`, `idle`, `waiting_for_you`, `cancelling`, `no_signal`, `recovering` (engine reconnecting to ptyd), `dead`, `unknown`. Each state carries `source` (`protocol | hook | osc | screen | none`) and `confidence` (0–1). A pane comes to `waiting_for_you` in one of two ways: by an open request, or, in a terminal pane, by its harness, which says so itself with a `blocked` report or through a hook (section 3.1), with no request behind it; `no_signal` neither clears a request nor releases the loop/`task_next`; `starting` never becomes `idle` without a real signal; for an agent pane that signal is the open session (`pane.session_started`).
 
 ## Exit status of a dead terminal
 A terminal pane in the `dead` state carries `exitCode` when the supervisor recorded the process's

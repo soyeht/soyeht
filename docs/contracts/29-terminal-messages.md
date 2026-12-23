@@ -749,12 +749,12 @@ A15. End to end with real programs, on macOS, a Linux VM and a Windows VM, per t
 12. A harness that needs a sign-in is named and fails the run that claims it; it is never skipped.
 
 A16. Reports, by shared vectors and with the real programs: a sequence cut at every byte, both endings, a
-cancelled one and one too long; the 65th `id` drops the least recently changed; a report that comes before the
-engine knows the harness is applied after the read, and one read late, after an engine restart, is not; each
-row of the table of contract 05, section 3.1; a `blocked` under an `id` with an `idle` root; a report with a
-foreign `app`, one with none and one with no harness in front change nothing. Killed, suspended, exited with
-no word, and replaced by another harness: the state becomes `unknown`, also with no app connected. A loop that
-prints reports makes at most one event a second. No `msg` or `title` is in the store, an event or a log.
+cancelled one and one too long; one `id` over the limit drops the least recently changed; a report that comes
+before the engine knows the harness is applied after the read, and one read late, after an engine restart, is not;
+each row of the table of contract 05, section 3.1; a `blocked` under an `id` with an `idle` root; a report with a
+foreign `app`, one with none and one with no harness in front change nothing. Killed, suspended, exited with no
+word, and replaced by another harness: the state becomes `unknown`, also with no app connected. A loop that prints
+reports makes at most one event a second. No `msg` or `title` is in the store, an event or a log.
 
 A17. The answer of ADR 0211: the harness that needs it reports after it; no shell gets it, a nested one included,
 whether or not the terminal is in raw mode; a second question of the same process, one the engine reads late, and

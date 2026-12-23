@@ -67,10 +67,11 @@ asked is the one that reads.
 
 ### When the answer is late or withheld
 
-That run of the harness stays silent until it is started again. Nothing is retried. The pane's state is
-`unknown`, it is not in the needs-you list, and a message for it is held for the person to paste
-(contract 29, R18, reason `by_hand`). Nothing is typed because an answer failed. The engine logs that it did
-not answer and the kind of the cause, once per change of kind, and never the bytes of the pane.
+That run of the harness stays silent until it is started again. Nothing is retried. The pane's state is `unknown`,
+it is not in the needs-you list, and a message for it is held for the person to paste (contract 29, R18, reason
+`by_hand`). Nothing is typed because an answer failed. The engine logs that it did not answer and the kind of the
+cause, as it logs its other failed calls to the supervisor: the first failure, each change of kind, and then at
+growing intervals. It never logs the bytes of the pane.
 
 ### When the harness dies before it reads the answer
 
@@ -150,6 +151,16 @@ input line and the model received exactly what was typed. A draft (15 runs), a t
 permission dialog (15) were untouched; the host was very busy during some of these 40, and they were not repeated.
 An answer that came too late, or at the idle prompt, started no reports (0 of 40). One given 120 ms after the
 launch, before the question, started them in 2 of 10 runs, which is what the answer is for.
+
+**What the answer can do at worst**, forged question or not:
+
+- A child of the harness that reads the terminal in the harness's own process group, a password prompt for example,
+  can receive the answer in its place. It takes a question printed at that moment, in a process that has not had its
+  one try. The child gets it once, as a few characters with no newline.
+- The terminal may take only a part of the answer. The rest is not sent, so an unfinished sequence stays in the
+  harness's input. What Claude Code makes of it was not measured.
+- The guard is one step inside the supervisor, and not for the system. A process that exits between the check and the
+  write leaves the bytes to the shell, with no newline, as measured above for one that dies before it reads them.
 
 ## Considered
 
