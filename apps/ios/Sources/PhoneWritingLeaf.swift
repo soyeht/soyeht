@@ -330,7 +330,7 @@ struct PhoneWritingLeaf: View {
           writingState("Loading presentation", systemImage: "arrow.trianglehead.2.clockwise")
         }
       } else {
-        writingState("Open this document on the Mac", systemImage: icon)
+        writingState("Open this document on the computer", systemImage: icon)
       }
     }
   }
@@ -365,7 +365,7 @@ struct PhoneWritingLeaf: View {
 
   private var documentFileName: String {
     guard let path = writing?.document.file.path else { return pane?.name ?? leaf.name }
-    return URL(fileURLWithPath: path).lastPathComponent
+    return WorkspaceFolderPolicy.name(of: path)
   }
 
   private var metadataLabel: String? {

@@ -21,7 +21,8 @@ use crate::{
 };
 use serde_json::Value;
 use soyeht_protocol::{
-    MoveManifest, MoveStartParams, MoveState, MoveStateResult, PaneState, method,
+    MoveContinuation, MoveManifest, MoveStartParams, MoveState, MoveStateResult, PaneArrival,
+    PaneState, method,
 };
 use soyeht_store::moves::MoveRow;
 use std::time::Duration;
@@ -220,7 +221,24 @@ fn finish(
         });
     }
     row.updated_unix = core.now_unix();
-    // The pane is an ordinary one from here: a restart starts it as it starts any other.
+    // The pane is an ordinary one from here: a restart starts it as it starts any other. What the
+    // arrival said of itself stays on it, so a window that was not there, or that opens again,
+    // draws the same card (section 10.2).
+    saved.pane.arrival = Some(PaneArrival {
+        move_id: row.move_id.clone(),
+        peer: row.peer.clone(),
+        at: saved.pane.r#move.as_ref().and_then(|held| held.at.clone()),
+        continuation: if native {
+            MoveContinuation::Native
+        } else {
+            MoveContinuation::Package
+        },
+        warnings: saved
+            .pane
+            .r#move
+            .as_ref()
+            .and_then(|held| held.warnings.clone()),
+    });
     saved.pane.r#move = None;
     saved.pane.state = PaneState::Starting;
     saved.pane.phrase = "Starting agent".into();

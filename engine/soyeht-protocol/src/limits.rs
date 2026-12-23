@@ -229,8 +229,14 @@ pub const RENDERED_VIEW_READ_BYTES: usize = 4194304;
 pub const RENDERED_VIEW_POLL_MS: usize = 500;
 /// How often it looks once a record has given nothing new for a few looks, in milliseconds; the first new line takes it back to `renderedViewPollMs`.
 pub const RENDERED_VIEW_IDLE_POLL_MS: usize = 2000;
+/// How often a conversation a harness keeps in a server is listed for a client that reads a pane which has written nothing since the last listing, in milliseconds. A listing is a process: output of the pane is what brings the next one back to the poll cadence.
+pub const RENDERED_VIEW_SERVED_IDLE_MS: usize = 10000;
 /// How long after its last `pane.view.read` the engine keeps looking for new lines in a pane's record.
 pub const RENDERED_VIEW_WATCH_SEC: usize = 30;
+/// With `power.keepAwakeOnlyWhileAgentsWork`, how long after the last sign of an agent at work the engine keeps the computer awake, so that it does not sleep between two turns (contract 27, section 7).
+pub const POWER_AGENT_GRACE_SEC: usize = 120;
+/// With `power.keepAwakeOnlyWhileAgentsWork`, how long after the question was asked a pane that waits for the person keeps the computer awake, so that it can be answered from another device (contract 27, section 7).
+pub const POWER_AGENT_WAITING_HOLD_SEC: usize = 1800;
 /// The most answers one `permission_request` of the rendered view offers; the ones after it are dropped.
 pub const RENDERED_VIEW_CHOICES: usize = 8;
 /// The most bytes (UTF-8) of the text one answer types into the pane (its `optionId`). An answer with more is dropped whole, never cut, because cut keys would type something else.
@@ -245,6 +251,16 @@ pub const PANE_MAX_CELLS: usize = 1000;
 pub const PANE_SIZED_BY_NAME_CHARS: usize = 64;
 /// How long the engine keeps a language server that nothing needs (no editor of its language open, no work unfinished) before it stops it, in milliseconds. Three minutes: enough to look at another file and come back without the server indexing the project again, short enough that an abandoned one gives its memory back.
 pub const LSP_IDLE_GRACE_MS: usize = 180000;
+/// The longest status sequence (`OSC 7501`) of a terminal's output that the engine reads, its two ends included; a longer one is dropped.
+pub const STATUS_SEQUENCE_BYTES: usize = 4096;
+/// The most reports of a harness the engine holds for one terminal pane; the least recently changed goes first.
+pub const STATUS_REPORTS: usize = 64;
+/// The longest `id` of a status report; a report with a longer one is dropped.
+pub const STATUS_ID_BYTES: usize = 128;
+/// The most parts, joined by `/`, of the `id` of a status report.
+pub const STATUS_ID_PARTS: usize = 8;
+/// The longest program name (`app`) of a status report, and the longest part of its `id`.
+pub const STATUS_NAME_BYTES: usize = 32;
 pub const FRAME_KIND_JSON: u8 = 1;
 pub const FRAME_KIND_TERMINAL: u8 = 2;
 pub const FRAME_KIND_ATTACHMENT: u8 = 3;

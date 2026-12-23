@@ -1,6 +1,7 @@
 use crate::{
     auth,
     core::Core,
+    editor::project_tree,
     errors::{self, Result},
     model::{self, Connected},
     moves,
@@ -323,7 +324,7 @@ impl Core {
         let client = self
             .clients
             .get(connection)
-            .filter(|c| !c.outbox.is_closed())
+            .filter(|c| !c.outbox.is_closing())
             .ok_or_else(|| errors::unauthorized("Connection closed"))?;
         let actor = client
             .actor
@@ -439,10 +440,9 @@ impl Core {
             method::PANE_EXPERIMENT_EXPORT => self.export_experiment(connection, params)?,
             method::PANE_EXPERIMENT_HOOK => return self.pane_experiment_hook(connection, params),
             method::PANE_INPUT => return self.pane_input(connection, params),
-            method::PANE_VIEW_READ => return rendered_view::read(self, params),
-            method::PANE_VIEW_BIND => rendered_view::bind(self, connection, params)?,
-            method::PANE_VIEW_ASK => rendered_view::ask(self, connection, params)?,
-            method::PANE_VIEW_ANSWER => return rendered_view::answer(self, connection, params),
+            m if rendered_view::handles(m) => {
+                return rendered_view::request(self, connection, m, params);
+            }
             method::PANE_HARNESS_SWITCH => self.agent_harness_switch(connection, params)?,
             method::PANE_ROLE_SET => self.pane_role_set(connection, params)?,
             method::PANE_AUTH_START | method::PANE_AUTH_CANCEL | method::PANE_AUTH_LOGOUT => {
@@ -490,7 +490,7 @@ impl Core {
             method::WRITING_ASSET_READ => return self.writing_asset_read(params),
             method::WRITING_SECTION_LIST => return self.writing_section_list(params),
             method::FILE_SEARCH => return self.file_search(connection, params),
-            method::PROJECT_TREE_WATCH => return self.project_tree_watch(connection, params),
+            m if project_tree::handles(m) => return self.project_tree(connection, m, params),
             method::PROJECT_FOLDER_CREATE => project_folder::create(self, connection, params)?,
             method::PROJECT_ENTRY_RENAME | method::PROJECT_ENTRY_DELETE => {
                 return self.project_entry_request(connection, method, params, None);
@@ -714,6 +714,8 @@ impl Core {
             EngineCapability::WorkspaceTasks,
             EngineCapability::SubscriptionUsage,
             EngineCapability::Avatars,
+            EngineCapability::SessionMove,
+            EngineCapability::ViewSay,
         ];
         if self.push.enabled() {
             offered.push(EngineCapability::Push);

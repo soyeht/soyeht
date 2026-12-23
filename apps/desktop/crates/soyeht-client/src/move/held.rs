@@ -8,8 +8,13 @@ use super::{
     machine::offers_session_move,
     menu::{self, Entry, Facts},
 };
-use crate::{Connection, State, harness_picker, state::Unfinished};
-use soyeht_protocol::{MovePeer, MoveSide, MoveState, Pane, PaneMode};
+use crate::{
+    Connection, State, harness_picker,
+    state::{MoveRecord, Unfinished},
+};
+use soyeht_protocol::{
+    MovePeer, MoveSide, MoveState, Pane, PaneMode, client_policy::MOVE_THIS_COMPUTER,
+};
 use std::sync::Arc;
 
 /// Another computer, or this one: how it says it is to the other end, and its engine.
@@ -48,12 +53,27 @@ impl Computers {
         }
     }
 
+    /// What the words of a move call this computer: its name, once the window knows its computers.
+    pub fn this_name(&self) -> &str {
+        self.this
+            .as_ref()
+            .map_or(MOVE_THIS_COMPUTER, |this| &this.peer.name)
+    }
+
     /// The `(engine id, name)` the sheet lists the targets by.
     fn names(&self) -> Vec<(String, String)> {
         self.targets()
             .iter()
             .map(|other| (other.peer.engine_id.clone(), other.peer.name.clone()))
             .collect()
+    }
+
+    /// Where the computer the session went to is among the targets: "Bring it back" asks it to
+    /// cancel, so the record offers it only when this window reaches it.
+    pub fn reaches(&self, record: &MoveRecord) -> Option<usize> {
+        self.targets()
+            .iter()
+            .position(|other| other.peer.engine_id == record.peer.engine_id)
     }
 
     /// Where the other end of an unfinished move is among the targets, when this window can finish
@@ -71,11 +91,19 @@ impl Computers {
     }
 }
 
-/// Whether the banner of section 10.5 offers `move_id` to be finished: the move waits before its
-/// commit and the other end is a computer this window reaches. A move that committed is a record,
-/// which the banner does not show.
-pub fn finds_again(state: &State, computers: &Computers, move_id: &str) -> bool {
-    state.unfinished_moves(&[]).iter().any(|open| {
+/// Whether the person can find `move_id` again once its sheet is closed, which is what lets a
+/// paused sheet be closed: the pane is the record of the move (its card has "Bring it back"), or
+/// the banner of section 10.5 offers the move to be finished because it waits before its commit
+/// and the other end is a computer this window reaches. The Mac reads the same two rules.
+pub fn finds_again(state: &State, computers: &Computers, pane_id: &str, move_id: &str) -> bool {
+    if state
+        .move_record(pane_id)
+        .is_some_and(|record| record.move_id == move_id)
+    {
+        return true;
+    }
+    let open = state.unfinished_moves(&[], computers.this_name());
+    open.iter().any(|open| {
         open.move_id == move_id
             && matches!(open.state, MoveState::Preparing | MoveState::Prepared)
             && computers.holds_other_end(open).is_some()
@@ -91,6 +119,10 @@ pub enum Act {
     Cancel,
     Computer(usize),
     Project(usize),
+    /// "Clone it there", in place of a project of the computer.
+    CloneIt,
+    /// "Push the branch", when the work is over the limits.
+    Push,
     /// A computer that did not answer is asked again.
     CheckAgain,
     SameRepository,
@@ -166,11 +198,46 @@ impl Held {
         deliver: impl Fn(Update) + Send + Sync + 'static,
     ) -> Option<Self> {
         let open = state
-            .unfinished_moves(&[])
+            .unfinished_moves(&[], computers.this_name())
             .into_iter()
             .find(|open| open.move_id == move_id)?;
         let index = computers.holds_other_end(&open)?;
         let pane = state.pane(open.pane_id.as_deref()?)?;
+        Self::over_move(
+            state,
+            computers,
+            (pane, index),
+            (move_id, decision),
+            deliver,
+        )
+    }
+
+    /// "Bring it back" on the record of a pane whose session moved: the sheet opens on the move,
+    /// over the computer the session went to, and cancels it, which asks that computer to cancel
+    /// and releases this computer's copy after its own answer (section 8.3). The same carrier
+    /// steps as the banner's "Cancel the move".
+    pub fn bringing_back(
+        state: &State,
+        computers: &Computers,
+        pane_id: &str,
+        deliver: impl Fn(Update) + Send + Sync + 'static,
+    ) -> Option<Self> {
+        let record = state.move_record(pane_id)?;
+        let index = computers.reaches(&record)?;
+        let pane = state.pane(pane_id)?;
+        let decision = (record.move_id.as_str(), Action::CancelMove);
+        Self::over_move(state, computers, (pane, index), decision, deliver)
+    }
+
+    /// The sheet over the move `move_id` of `pane`, which is open on the computer at `index`, and
+    /// does what `decision` says.
+    fn over_move(
+        state: &State,
+        computers: &Computers,
+        (pane, index): (&Pane, usize),
+        (move_id, decision): (&str, Action),
+        deliver: impl Fn(Update) + Send + Sync + 'static,
+    ) -> Option<Self> {
         let sheet = Sheet::over_open_move(
             &pane.pane_id,
             &harness_name(state, pane),
@@ -245,6 +312,15 @@ impl Held {
             },
             Act::Computer(index) => sheet.choose(index),
             Act::Project(index) => sheet.choose_project(index),
+            Act::CloneIt => sheet.choose_clone(),
+            Act::Push => {
+                // A sheet with no mover (a replay) has nothing to push with: it stays as it was.
+                if let Some(mover) = &self.mover
+                    && sheet.begin_push()
+                {
+                    mover.push(&sheet.pane_id);
+                }
+            }
             Act::CheckAgain => {
                 for candidate in &mut sheet.candidates {
                     if candidate.readiness == Readiness::Failed {
@@ -299,7 +375,12 @@ impl Held {
     /// it again: the person has to read what happened. `true` when the move is over with and the
     /// window forgets it (one that moved, behind a closed sheet).
     pub fn told(&mut self, update: Update) -> bool {
+        let pushed = matches!(update, Update::Pushed(Ok(_)));
         self.sheet.apply(update);
+        // The branch is on its origin: every computer is asked afresh, for the bundle is smaller.
+        if pushed && self.sheet.stage == Stage::Choosing {
+            self.check();
+        }
         let Stage::Ended(ended) = &self.sheet.stage else {
             return false;
         };

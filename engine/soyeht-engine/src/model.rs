@@ -137,6 +137,9 @@ pub fn to_value(value: &impl Serialize) -> Result<Value> {
     serde_json::to_value(value).map_err(|_| errors::internal("Serialization failed"))
 }
 
+/// The generation of a pane's first process.
+pub(crate) const FIRST_GENERATION: u32 = 1;
+
 /// A pane the engine creates: idle and in the protocol's own words, with a fresh id, a first
 /// generation, no size, no recording, the experiment capture off and no optional field set. A
 /// site sets what differs with `..new_pane(..)` or the setters of `PaneSetup`.
@@ -156,7 +159,7 @@ pub(crate) fn new_pane(
         source: StateSource::Protocol,
         confidence: 1.0,
         phrase: "Ready".into(),
-        generation: 1,
+        generation: FIRST_GENERATION,
         cols: 0,
         rows: 0,
         record: false,
@@ -178,6 +181,7 @@ pub(crate) fn new_pane(
         writing_section: None,
         terminal_harness: None,
         r#move: None,
+        arrival: None,
         sized_by: None,
     }
 }
@@ -217,6 +221,13 @@ impl PaneSetup for Pane {
             ..self
         }
     }
+}
+
+/// The time `ms` of the engine's clock as the protocol writes one (RFC 3339, in milliseconds).
+pub(crate) fn timestamp_of(ms: i64) -> String {
+    chrono::DateTime::from_timestamp_millis(ms)
+        .map(|value| value.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+        .unwrap_or_else(|| "1970-01-01T00:00:00.000Z".into())
 }
 
 /// `pane.created` for a pane that has no document yet.
