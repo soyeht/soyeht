@@ -71,7 +71,10 @@ enum AvatarPackageFetchFailure: Error, Equatable {
 
   /// Where the device keeps packages, read at each use: the app installs the faces' folder once.
   var faces: @MainActor () -> AvatarFaces
-  private var store: AvatarPackageStore { AvatarPackageStore(faces: faces()) }
+  /// The saved machine whose avatars these are; `nil` for this computer's own engine.
+  var scope: String?
+  var scopedFaces: AvatarFaces { faces().scoped(to: scope) }
+  private var store: AvatarPackageStore { AvatarPackageStore(faces: scopedFaces) }
 
   init(faces: @escaping @MainActor () -> AvatarFaces = { AvatarVoiceKit.installed.faces }) {
     self.faces = faces
@@ -141,7 +144,9 @@ enum AvatarPackageFetchFailure: Error, Equatable {
   /// gone are forgotten: an event read before the library is not the library.
   func settle(in client: EngineClient, listed: Bool) {
     self.client = client
-    onKept = { [weak client] avatarId in client?.avatarPanes.packageKept(for: avatarId) }
+    onKept = { [weak client] avatarId in
+      client.map { $0.avatarPanes.packageKept(for: avatarId, in: $0) }
+    }
     guard client.engineOffers(.avatars) else { return }
     sweepOnce()
     if listed { forget(keeping: Set(client.avatars.avatars.map(\.avatarId))) }

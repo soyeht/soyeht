@@ -52,7 +52,7 @@
     ) throws -> (MachineRegistry, PerMachineLauncher) {
       let launcher = PerMachineLauncher(scripts)
       var count = 0
-      let registry = try MachineRegistry(
+      let registry = MachineRegistry(
         local: EngineClient(socket: ""), store: store, launcher: launcher,
         makeId: {
           count += 1
@@ -128,7 +128,7 @@
       try store.save([
         SavedMachine(id: "m1", name: "Box", route: .ssh(target), engineId: "e1")
       ])
-      let phone = try MachineRegistry(
+      let phone = MachineRegistry(
         local: EngineClient(socket: ""), store: store, launcher: nil)
       #expect(phone.handles.isEmpty)
       #expect(throws: MachineError.sshUnavailable) { try phone.add(name: "", target: "ana@box") }
@@ -140,7 +140,7 @@
       }
       try phone.remove("none")
       #expect(try store.load().map(\.id) == ["m1"])
-      let mac = try MachineRegistry(
+      let mac = MachineRegistry(
         local: EngineClient(socket: ""), store: store,
         launcher: ScriptedLauncher([{ ScriptedPipe() }]))
       #expect(mac.handles.map(\.machine.engineId) == ["e1"])
@@ -217,6 +217,48 @@
           .utf8)
       try fields.write(to: file)
       #expect(throws: DecodingError.self) { try store.load() }
+    }
+
+    @Test func eachStateOfAMachineHasItsWordsItsCommandAndItsAction() async throws {
+      let (registry, _) = try registry([
+        "ana@a": { _ in ScriptedPipe(standardError: "Permission denied (publickey).", status: 255)
+        },
+        "b": { _ in ScriptedPipe(status: 255) }, "c": claiming("e1"), "d": claiming("e1"),
+      ])
+      let (a, b) = (
+        try registry.add(name: "A", target: "ana@a:22"), try registry.add(name: "B", target: "b")
+      )
+      let c = try registry.add(name: "C", target: "c")
+      #expect(await settles(within: 3000) { c.machine.engineId == "e1" })
+      let d = try registry.add(name: "D", target: "d")
+      #expect(
+        await settles(within: 3000) { a.client.routeProblem != nil && d.client.routeProblem != nil }
+      )
+      #expect(a.status.state == .needsPerson && a.status.canTryAgain)
+      #expect(
+        a.status.text == ClientPolicy.machineNeedsLogin && a.status.command == "ssh -p 22 ana@a")
+      #expect(
+        d.status
+          == MachineStatus(state: .sameEngine, text: ClientPolicy.machineSameEngine, command: nil))
+      #expect(await settles(within: 3000) { b.status.state == .notReachable })
+      #expect(b.status.text == ClientPolicy.machineUnreachable)
+      #expect(c.status.state == .connecting)
+      #expect(c.status.confirmTitle == nil && !c.status.canTryAgain)
+      registry.stop()
+    }
+
+    @Test func theWindowShowsOneEngineAndAMachineThatGoesLeavesItOnTheLocalOne() throws {
+      let (registry, _) = try registry(["a": claiming("e1")])
+      #expect(registry.active === registry.local)
+      let handle = try registry.add(name: "A", target: "a")
+      registry.select(.machine("none"))
+      #expect(registry.selection == .local)
+      registry.select(.machine(handle.id))
+      #expect(registry.active === handle.client)
+      #expect(
+        handle.client.remote.scope == handle.id && handle.client.drafts !== registry.local.drafts)
+      try registry.remove(handle.id)
+      #expect(registry.selection == .local && registry.active === registry.local)
     }
   }
 #endif
