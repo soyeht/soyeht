@@ -326,8 +326,8 @@ the option.
 A report is worth something only while it cannot go quiet. So the run does not look for what grew since some
 earlier commit: it lists every function of the commit that is over the limit (`post_merge_lengths.py`), with the
 newest landings that made it longer. That needs no green main to compare with and no memory of earlier runs, and
-an entry goes only when the function is short enough. No function was over the limit when this was written, but
-the one above, so the list starts with what there is to split. `long_functions.json` in the health directory
+an entry goes only when the function is short enough. The function above has been
+split since, and none is over the limit now, so the list starts empty. `long_functions.json` in the health directory
 holds the list of the newest main that was checked; a run of an older commit does not replace it, and a list that
 is missing is reported as unknown. Every post-merge run, every pass of the watch (also one with nothing new) and
 every fast plan prints it.
