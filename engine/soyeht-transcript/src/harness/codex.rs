@@ -12,7 +12,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::{Answer, Dialog, Harness};
+use super::{Answer, Dialog, Harness, Prompt};
 use crate::{
     draft::{Decoder, Draft},
     locate,
@@ -50,6 +50,13 @@ pub(super) const HARNESS: Harness = Harness {
             footer: "Press enter to confirm or esc to cancel",
         }),
         at_once: false,
+    },
+    // The prompt turns bracketed paste on. When its start hook runs, against the screens before
+    // the prompt, was not seen, so no start counts.
+    prompt: Prompt {
+        bracketed_paste: true,
+        ready_starts: &[],
+        seen_in: "0.169.0",
     },
 };
 

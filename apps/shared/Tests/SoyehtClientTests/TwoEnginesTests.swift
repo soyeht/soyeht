@@ -30,6 +30,16 @@
       #expect(handle.machine.engineId?.isEmpty == false)
       #expect(machine.machineName?.isEmpty == false)
 
+      // A move is given both, each by the engine that answers for it (contract 26, section 10.2).
+      let out = try #require(localClient.moveRoute?())
+      let back = try #require(machine.moveRoute?())
+      #expect(out.targets.map(\.name) == ["Server"] && out.targets.first?.offersMove == true)
+      #expect(back.targets.map(\.name) == [localClient.machineName] && back.here == "Server")
+      #expect(back.targets.map(\.engineId) == [out.source.peer.engineId])
+      let known = try await out.targets[0].party.machine.call(
+        .moveStatus, .encoded(MoveStatusParams()))
+      #expect(try known.decoded(MoveStatusResult.self).moves.isEmpty)
+
       var screens = (local: Data(), remote: Data())
       localClient.terminalOutput = { bytes, _ in screens.local.append(bytes) }
       machine.terminalOutput = { bytes, _ in screens.remote.append(bytes) }

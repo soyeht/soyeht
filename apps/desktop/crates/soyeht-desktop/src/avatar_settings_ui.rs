@@ -477,10 +477,14 @@ fn read_picture_of(wb: &mut Workbench, path: PathBuf, cx: &mut Context<Workbench
             sheet.intake.failure = None;
         });
     let read = cx.background_spawn(async move { read_picture(&path) });
+    let asked_on = wb.machines.in_view().clone();
     cx.spawn(async move |this, cx| {
         let result = read.await;
         this.update(cx, |this, cx| {
-            this.state.avatar_picture_chosen(result, &name);
+            // The sheet it was read for belongs to the machine it was opened on.
+            if this.machines.in_view() == &asked_on {
+                this.state.avatar_picture_chosen(result, &name);
+            }
             cx.notify();
         })
     })
