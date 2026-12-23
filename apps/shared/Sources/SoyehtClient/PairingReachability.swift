@@ -11,8 +11,8 @@ extension EngineReachability {
       case .tailnet_lookup_failed: "the network interfaces could not be read"
       case .tailnet_listen_failed: "Soyeht could not listen on the Tailscale address"
       case .tailnet_port_in_use:
-        "another program on this Mac is using the port Soyeht listens on; Soyeht connects by itself once the port is free"
-      case .loopback_only: "this Mac listens on loopback only"
+        "another program on the computer is using the port Soyeht listens on; Soyeht connects by itself once the port is free"
+      case .loopback_only: "the computer listens on loopback only"
       case .unknown: "the reason is not known to this version of Soyeht"
       }
     return "Not reachable from your devices: \(detail)"

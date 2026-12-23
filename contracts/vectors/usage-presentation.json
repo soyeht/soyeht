@@ -228,7 +228,7 @@
       "percentage": "—",
       "band": null,
       "emphasis": "none",
-      "unavailableMessage": "Cursor not found on this Mac.",
+      "unavailableMessage": "Cursor not found on the computer.",
       "staleHint": null
     },
     {
@@ -458,7 +458,7 @@
       "percentage": "—",
       "band": null,
       "emphasis": "none",
-      "unavailableMessage": "OpenCode not found on this Mac.",
+      "unavailableMessage": "OpenCode not found on the computer.",
       "staleHint": null
     },
     {
