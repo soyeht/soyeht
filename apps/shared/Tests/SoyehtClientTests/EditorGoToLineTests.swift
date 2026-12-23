@@ -7,7 +7,7 @@
     #expect(EditorNavigationTarget.line(named: "1") == 0)
     #expect(EditorNavigationTarget.line(named: " 5000 ") == 4_999)
     // More digits than any file has lines is still the end of the file.
-    #expect(EditorNavigationTarget.line(named: "99999999999999999999") == .max - 1)
+    #expect(EditorNavigationTarget.line(named: "99999999999999999999") == UInt32.max - 1)
     for entry in ["", "  ", "0", "-3", "+3", "12a", "1.5", "5 000"] {
       #expect(EditorNavigationTarget.line(named: entry) == nil, "\(entry)")
     }
