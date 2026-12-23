@@ -127,6 +127,8 @@ public final class RenderedViewReplica: ClientReplica {
   private var answers: [String: [String: RenderedAnswer]] = [:]
   /// The message this device sent to each pane, until it is in the pane or given up.
   private var messages: [String: RenderedMessage] = [:]
+  /// The panes whose view changed while their message was on its way.
+  private var changedUnderWay: Set<String> = []
   /// Who shows each pane. Two views of one pane (a card rebuilt before the old one is taken down)
   /// never end each other's reading.
   @ObservationIgnored private var owners: [String: Set<ObjectIdentifier>] = [:]
@@ -192,13 +194,18 @@ public final class RenderedViewReplica: ClientReplica {
   func beginMessage(_ paneId: String, text: String) -> Bool {
     guard isShown(paneId), messages[paneId]?.state != .sending else { return false }
     messages[paneId] = RenderedMessage(text: text, state: .sending)
+    changedUnderWay.remove(paneId)
     return true
   }
 
-  /// What became of the message on its way: `nil` when nothing is left of it here.
-  func finishMessage(_ paneId: String, _ state: RenderedDelivery?) {
-    guard let message = messages[paneId], message.state == .sending else { return }
+  /// What became of the message on its way: `nil` when nothing is left of it here. True when it
+  /// waits and the view changed under way: the change that says it may go can be that one, so the
+  /// view is read again.
+  @discardableResult
+  func finishMessage(_ paneId: String, _ state: RenderedDelivery?) -> Bool {
+    guard let message = messages[paneId], message.state == .sending else { return false }
     messages[paneId] = state.map { RenderedMessage(text: message.text, state: $0) }
+    return state == .waiting && changedUnderWay.contains(paneId)
   }
 
   /// The waiting message, on its way again, once the view says the harness waits for it.
@@ -252,7 +259,8 @@ public final class RenderedViewReplica: ClientReplica {
     owners.removeValue(forKey: paneId)
     views.removeValue(forKey: paneId)
     answers.removeValue(forKey: paneId)
-    messages.removeValue(forKey: paneId)
+    // What is on its way or was refused is still to be said when the pane is shown again.
+    stopWaiting(paneId)
     beats.removeValue(forKey: paneId)?.cancel()
     current.remove(paneId)
     noticed.removeValue(forKey: paneId)
@@ -358,6 +366,7 @@ public final class RenderedViewReplica: ClientReplica {
       views[event.paneId] = view
     }
     if changed { outdate(event.paneId) }
+    if messages[event.paneId]?.state == .sending { changedUnderWay.insert(event.paneId) }
     // The event of a harness back at its prompt says nothing but that the view changed.
     return changed || messages[event.paneId]?.state == .waiting
   }
@@ -399,6 +408,7 @@ public final class RenderedViewReplica: ClientReplica {
     }
     // The engine checks every answer, so one still on its way is all that has to be remembered.
     answers = answers.mapValues { $0.filter { $0.value == .sending } }
+    messages = messages.filter { $0.value.state == .sending }
   }
 
   // MARK: Merging

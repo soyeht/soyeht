@@ -419,6 +419,31 @@ private actor Typed {
     client.hideRenderedView("p", owner: owner)
   }
 
+  @Test func aChangeToldWhileAMessageIsOnItsWayIsNotLost() async throws {
+    let (engine, client, owner) = try await showing([Fixture.item("a", seq: 1)])
+    engine.saying = [.harness_busy]
+    #expect(send("next", from: client))
+    // Before the refusal is heard: the harness is back at its prompt, and says so once.
+    let event = PaneViewChangedEvent(paneId: "p", state: engine.state, lastSeq: "1")
+    try client.applyRenderedViewEvent(.encoded(event))
+    await settle { client.renderedViews.message(of: "p") == nil }
+    #expect(engine.count(.paneViewSay) == 2)
+    #expect(client.renderedViews.message(of: "p") == nil)
+    client.hideRenderedView("p", owner: owner)
+  }
+
+  @Test func aMessageWrittenOverOnItsWayIsNotLeftWaiting() async throws {
+    let (engine, client, owner) = try await showing([Fixture.item("a", seq: 1)])
+    engine.saying = [.harness_busy]
+    #expect(send("next", from: client))
+    AgentPromptDrafts.shared.set("something else", for: "p")
+    client.renderedDraftChanged("something else", in: "p")
+    await settle { client.renderedViews.message(of: "p")?.state == .refused(.notTyped) }
+    #expect(client.renderedViews.message(of: "p")?.state == .refused(.notTyped))
+    #expect(AgentPromptDrafts.shared.text(for: "p") == "something else")
+    client.hideRenderedView("p", owner: owner)
+  }
+
   @Test func aMessageNoLongerWhatThePersonSeesOrForThatSessionDoesNotGo() async throws {
     let givenUp: [(String, @MainActor (EngineClient, PhoneEngine) -> Void)] = [
       (

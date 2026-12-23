@@ -96,13 +96,14 @@ extension EngineClient {
       }
       break
     }
-    renderedViews.finishMessage(paneId, left)
-    if left == nil, AgentPromptDrafts.shared.text(for: paneId) == text {
-      AgentPromptDrafts.shared.set("", for: paneId)
-    }
-    // A refusal says the view is behind. A busy harness tells its change itself, and a read now
-    // would send the message again at once.
-    if left != .waiting { readRenderedView(paneId) }
+    let unchanged = AgentPromptDrafts.shared.text(for: paneId) == text
+    // A message the person wrote over does not wait: it was not typed, and the field says so.
+    if left == .waiting, !unchanged { left = .refused(.notTyped) }
+    let changedUnderWay = renderedViews.finishMessage(paneId, left)
+    if left == nil, unchanged { AgentPromptDrafts.shared.set("", for: paneId) }
+    // A refusal says the view is behind. A busy harness tells its change itself, and a read with
+    // none told would send the message again at once.
+    if left != .waiting || changedUnderWay { readRenderedView(paneId) }
   }
 
   /// Sends the message that waited, now that the view just read says the harness takes it.
