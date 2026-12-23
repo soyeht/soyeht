@@ -4,7 +4,8 @@
 //! agent, an executor gets the permissions of the agent that started it, never more: the mode
 //! of the executor ranks by the `kind` its own harness announces, and it is either below the
 //! rank of the chief's mode or the very same mode on the very same harness (a rank groups modes
-//! that differ). A person is not capped. Full access stays a person's decision
+//! that differ). A pane the chief opens with no task may also run at the chief's rank on another
+//! harness (contract 23). A person is not capped. Full access stays a person's decision
 //! (`Core::require_person_for_full_access`).
 //!
 //! The request is checked here, before anything is reserved. The pane then keeps the ceiling
@@ -26,13 +27,17 @@ fn refused() -> errors::Error {
 impl Core {
     /// The ceiling the agent bound to `actor` puts on what it starts: the lowest, for an agent
     /// the engine does not know.
-    fn dispatcher_ceiling(&self, actor: &Actor) -> ModeCeiling {
+    fn dispatcher_ceiling(&self, actor: &Actor, opening_pane: bool) -> ModeCeiling {
         actor
             .pane_id
             .as_deref()
             .and_then(|pane| self.agents.get(pane))
             .map_or_else(ModeCeiling::unknown, |agent| {
-                ModeCeiling::of(&agent.state, false)
+                if opening_pane {
+                    ModeCeiling::of_opened_pane(&agent.state)
+                } else {
+                    ModeCeiling::of(&agent.state, false)
+                }
             })
     }
 
@@ -80,7 +85,7 @@ impl Core {
         match (&executor.harness, &executor.permission_mode) {
             (_, None) => Ok(()),
             (Some(harness), Some(mode)) => {
-                self.require_mode_within(&self.dispatcher_ceiling(actor), harness, mode)
+                self.require_mode_within(&self.dispatcher_ceiling(actor, false), harness, mode)
             }
             (None, Some(_)) => Err(errors::forbidden_role(
                 "Name the harness of the executor to give a task a permission mode",
@@ -136,7 +141,8 @@ impl Core {
         if actor.role.is_person() {
             return Ok(None);
         }
-        let ceiling = self.dispatcher_ceiling(actor);
+        let ceiling = self.dispatcher_ceiling(actor, rank_when_opened);
+        let named = preset.permission_mode.is_some();
         let announced = preset
             .harness
             .as_deref()
@@ -168,7 +174,7 @@ impl Core {
         }
         let ranked = self.require_mode_within(&ceiling, harness, &mode);
         if rank_when_opened && ranked.is_err() {
-            return Err(refused_with_modes(&ceiling, harness, &announced));
+            return Err(refused_with_modes(&ceiling, harness, &announced, named));
         }
         ranked?;
         Ok(Some(ceiling))
@@ -190,16 +196,20 @@ impl Core {
         {
             return Ok(Some(ceiling));
         }
-        Err(refused_with_modes(&ceiling, harness, announced))
+        Err(refused_with_modes(&ceiling, harness, announced, false))
     }
 }
 
 /// The refusal of a pane a chief opens, with the modes of `harness` the chief may give, so the
-/// next call is right: none is a harness the chief cannot open at its own mode.
+/// next call is right: none is a harness the chief cannot open at its own mode. `named` is
+/// whether the chief named the mode: when it did not, the mode refused is the harness default
+/// (a person's setting, or the one the harness starts in), and leaving the mode out changes
+/// nothing, so the text does not say to.
 fn refused_with_modes(
     ceiling: &ModeCeiling,
     harness: &str,
     announced: &[&soyeht_acp::config::Options],
+    named: bool,
 ) -> errors::Error {
     let mut within: Vec<&str> = Vec::new();
     for choice in announced
@@ -218,11 +228,18 @@ fn refused_with_modes(
              tell the person, who can open it or give you a higher mode"
         ));
     }
-    errors::forbidden_role(format!(
-        "That permission mode is not within your own on {harness}. Modes you may give: {}; \
-         or leave permissionMode out",
-        within.join(", ")
-    ))
+    let modes = within.join(", ");
+    errors::forbidden_role(if named {
+        format!(
+            "That permission mode is not within your own on {harness}. \
+             Modes you may give: {modes}"
+        )
+    } else {
+        format!(
+            "The default permission mode of {harness} is not within your own. \
+             Name one you may give in permissionMode: {modes}"
+        )
+    })
 }
 
 #[cfg(test)]

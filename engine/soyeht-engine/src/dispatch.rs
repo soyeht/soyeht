@@ -592,10 +592,7 @@ impl Core {
             return Ok(outcome);
         }
         if matches!(method, method::HARNESS_LIST | method::MODEL_LIST) {
-            return Ok(Outcome::Catalog {
-                method: method.to_owned(),
-                params,
-            });
+            return self.catalog_request(connection, method, params);
         }
         if method == method::MOVE_PART_PUT {
             return moves::part_put(self, connection, &params, attachments.move_part);
