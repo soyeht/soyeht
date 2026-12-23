@@ -1,0 +1,39 @@
+ 
+     /work
+ 
+ 
+› scenario-long
+ 
+ 
+• Running echo 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 01234…
+    + Show details                                                                                                      
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+  Would you like to run the following command?
+ 
+  Environment: local
+ 
+  Reason: probe
+ 
+  $ echo 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789
+  0123456789 0123456789 0123456789 0123456789 && touch ./probe-long
+ 
+ 
+› 1. Yes, proceed (y)                                                                                                   
+  2. Yes, and don't ask again for commands that start with `echo 0123456789 0123456789 0123456789 0123456789 0123456789
+     0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789` (p)
+  3. No, and tell Codex what to do differently (esc)
+ 
+  Press enter to confirm or esc to cancel                                                                               
