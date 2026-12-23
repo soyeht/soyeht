@@ -52,13 +52,6 @@ pub trait Hooks: Send + Sync {
         None
     }
 
-    /// The tools of the harness `id` whose questions get answers, in place of the ones its
-    /// dialog lists (contract 28, section 7): the answer path of a harness that lists none stays
-    /// under test with this. `None` is the shipped engine's.
-    fn answering_tools(&self, _id: &str) -> Option<&'static [&'static str]> {
-        None
-    }
-
     /// Whether the engine answers a harness that asks whether its reports are read (ADR 0211): what
     /// the platform says. A test sets it to see both on every system.
     fn answers_status_questions(&self) -> bool {
@@ -256,6 +249,13 @@ pub trait Hooks: Send + Sync {
     /// A wake lock and a power source that replace the system's: a test holds nothing and says
     /// where the computer gets its power.
     fn keep_awake_port(&self) -> Option<Box<dyn crate::keep_awake::AwakePort>> {
+        None
+    }
+
+    /// How long after the last sign of an agent at work the lock is still wanted, in place of the
+    /// contract's `powerAgentGraceSec`; `None` is the shipped engine. A test shortens it to see the
+    /// lock let go.
+    fn keep_awake_grace(&self) -> Option<std::time::Duration> {
         None
     }
 

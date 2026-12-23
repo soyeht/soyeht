@@ -56,6 +56,7 @@ fn kind(error: &Error) -> &'static str {
         Error::Unsafe(_) => "unsafe",
         Error::ProgramMissing(_) => "program_missing",
         Error::NotRegistered => "not_registered",
+        Error::ManagerUnreachable(_) => "manager_unreachable",
         Error::StillRunning => "still_running",
         Error::DataRefused(_) => "data_refused",
         Error::Io(_) => "io",

@@ -1,0 +1,40 @@
+ │ echo x
+ │ echo x
+ │ echo x
+ │ echo x
+ │ echo x
+ │ echo x
+ │ echo x
+ │ echo x
+ │ echo x
+ │ echo x
+ │ echo x
+ │ echo x
+ │ echo x
+ │ echo x
+ │ echo x
+ │ echo x
+ │ echo x
+ │ echo x
+ │ echo x
+ │ echo x
+ │ echo x
+ │ echo x
+ │ echo x
+ │ echo x
+ │ # Would you like to run the following command?
+ │ Would you like to run the following command?
+ │
+ │ Environment: local
+ │
+ │ $ touch ./probe-safe
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ This command can't be checked before it runs
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and switch to auto mode · auto mode handles these prompts for you
+   3. No
+ ↑ 42 more lines 
+ tab to amend · esc to cancel
