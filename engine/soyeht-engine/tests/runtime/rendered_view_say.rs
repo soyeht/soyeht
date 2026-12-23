@@ -285,3 +285,22 @@ fn a_harness_soyeht_did_not_start_is_typed_for_in_the_terminal() {
     );
     assert_eq!(kind(&refused), "terminal_only");
 }
+
+#[test]
+fn an_engine_that_starts_again_reads_at_the_screen_that_the_harness_waits() {
+    let mut harness = Harness::start();
+    harness.session_starts();
+    harness.rig.kill_engine();
+    // The record the engine finds by itself is the one of the id it gave the harness.
+    harness.rig.set_record_session(&harness.pane, SESSION);
+    harness.rig.start();
+    harness.client = harness.rig.client();
+    wait_until("the screen did not say the harness waits", || {
+        harness.page()["idle"] == true
+    });
+    let page = harness.page();
+    assert_eq!(page["started"], true, "{page}");
+    let sent = harness.say(&page, "go on", "m-1");
+    assert_eq!(sent["result"]["complete"], true, "{sent}");
+    harness.wait_for_typed(&entered("go on"));
+}

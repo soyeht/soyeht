@@ -27,8 +27,10 @@ mod look;
 mod prompt;
 mod say;
 mod source;
+mod unheard;
 
 pub(crate) use prompt::input_sent;
+pub(crate) use unheard::found as found_running;
 
 use crate::{
     core::Core,
@@ -75,6 +77,8 @@ pub(crate) struct Service {
     prompts: BTreeMap<String, prompt::Prompt>,
     /// What is known of the screen of each pane's harness, for `pane.view.say`.
     screens: BTreeMap<String, say::Screen>,
+    /// The harnesses found running when the engine started, of which nothing has been told since.
+    unheard: BTreeMap<String, unheard::Unheard>,
     /// The panes whose harness's hooks no longer say which of its dialogs the screen shows.
     unsure: BTreeMap<String, prompt::Unsure>,
     /// The harnesses whose dialog was not seen, so each is logged once until it is seen again.
@@ -483,6 +487,7 @@ pub(crate) fn advance(core: &mut Core) -> Result<()> {
     say::forget_stale(core);
     look::offer(core);
     say::offer(core);
+    unheard::offer(core);
     let now = core.now_ms();
     let live: Vec<String> = core.rendered_views().entries.keys().cloned().collect();
     for id in live {
@@ -591,6 +596,7 @@ fn followed(core: &Core, id: &str, entry: &Entry, now: i64) -> bool {
 pub(crate) fn dues(core: &Core, next: &mut Next, now: i64) {
     look::dues(core, next, now);
     say::dues(core, next, now);
+    unheard::dues(core, next, now);
     for (id, entry) in &core.rendered_views().entries {
         if followed(core, id, entry, now) {
             next.at_ms(now, due_ms(core, id, entry));

@@ -2,6 +2,8 @@
 //! the cost of a few shared pointers ([`Screen::look`]), and replayed off it ([`Look::rows`]).
 
 use super::{LiveRecord, Screen};
+use crate::errors;
+use soyeht_store::segments::Record;
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -35,6 +37,44 @@ pub enum GaveUp {
 }
 
 impl Screen {
+    /// Takes the newest recorded output back into memory, as a screen that has run all along holds
+    /// it, so that a look sees the screen after the engine starts again. A pane that records
+    /// nothing keeps none. It reads the disk: call it before the engine serves.
+    pub(crate) fn recall(&mut self) -> errors::Result<()> {
+        let Some(disk) = &self.disk else {
+            return Ok(());
+        };
+        if !self.live.is_empty() {
+            return Ok(());
+        }
+        let mut from = disk.align_forward(self.next.saturating_sub(SHOWN_BYTES as u64));
+        let mut records = Vec::new();
+        // One read returns a bounded batch.
+        while from < self.next {
+            let batch = disk
+                .read(from, self.next, SHOWN_BYTES)
+                .map_err(errors::storage)?;
+            let Some(end) = batch.last().map(Record::end).filter(|end| *end > from) else {
+                break;
+            };
+            from = end;
+            records.extend(batch);
+        }
+        // What memory holds reaches the newest output, or it would not be its tail.
+        if from == self.next {
+            for record in records {
+                self.keep_live(match record {
+                    Record::Data { offset, bytes } => LiveRecord::Data {
+                        offset,
+                        bytes: Arc::new(bytes),
+                    },
+                    Record::Gap { from, to } => LiveRecord::Gap { from, to },
+                });
+            }
+        }
+        Ok(())
+    }
+
     /// What a look at this screen reads: the newest output held in memory, up to the last gap.
     pub fn look(&self, rows: u16, cols: u16) -> Look {
         let mut bytes = 0;

@@ -372,6 +372,12 @@ impl crate::core::Core {
             .and_then(|pane| pane.stored.instance_id.as_deref())
             .is_some_and(|instance_id| self.watch.is_marked(instance_id))
     }
+
+    /// Whether the screen of pane `id` holds what the supervisor has of it: a supervisor is
+    /// linked, it announced nothing unread and no read is under way.
+    pub(crate) fn screen_is_read(&self, id: &str) -> bool {
+        self.ptyd.is_some() && !self.pane_marked(id) && self.drain_idle(id)
+    }
 }
 
 fn mark(inner: &mut Inner, instance_id: &str, end_seq: u64, exited: bool) {
