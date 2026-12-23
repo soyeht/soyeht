@@ -1,3 +1,6 @@
+import Foundation
+import SoyehtTheme
+
 /// The top bar's parts that do not depend on what it says: its controls and gaps, and the least
 /// each part keeps. A width that depends on a font is measured by the client and handed in.
 public struct TopBarLayoutMetrics: Equatable, Sendable {
@@ -24,25 +27,45 @@ public struct TopBarLayoutMetrics: Equatable, Sendable {
   /// The dot that stands for "Reconnecting".
   public var reconnectingDotWidth: Double
 
-  public init(
-    controlWidth: Double, overflowWidth: Double, spacing: Double, tightSpacing: Double,
-    stripSideRoom: Double, tightStripSideRoom: Double, stripEdgeWidth: Double,
-    machineChromeWidth: Double, machineNameMinimumWidth: Double, tabChromeWidth: Double,
-    tabTitleMinimumWidth: Double, tabMaximumWidth: Double, reconnectingDotWidth: Double
-  ) {
-    self.controlWidth = controlWidth
-    self.overflowWidth = overflowWidth
-    self.spacing = spacing
-    self.tightSpacing = tightSpacing
-    self.stripSideRoom = stripSideRoom
-    self.tightStripSideRoom = tightStripSideRoom
-    self.stripEdgeWidth = stripEdgeWidth
-    self.machineChromeWidth = machineChromeWidth
-    self.machineNameMinimumWidth = machineNameMinimumWidth
-    self.tabChromeWidth = tabChromeWidth
-    self.tabTitleMinimumWidth = tabTitleMinimumWidth
-    self.tabMaximumWidth = tabMaximumWidth
-    self.reconnectingDotWidth = reconnectingDotWidth
+  /// The width of the button on each edge fade of the tab strip; the fade is twice as wide.
+  public static let stripFadeWidth = Double(DesignTokens.Space.x18)
+
+  /// How far a tab's shadow reaches: the room the strip keeps around its tabs.
+  public static let tabShadowReach: Double = {
+    let elevation = DesignTokens.Elevation.pill
+    return Double(
+      max(
+        elevation.lightOffset + elevation.lightBlur, elevation.darkOffset + elevation.darkBlur))
+  }()
+
+  /// The Mac's bar, from the design tokens. Only the width of a "0" in the bar's bold face, at the
+  /// size of a tab's title and at the size of its attention badge, depends on the font: the client
+  /// measures those two.
+  public static func designed(
+    titleDigitWidth: Double, badgeDigitWidth: Double
+  ) -> TopBarLayoutMetrics {
+    typealias Space = DesignTokens.Space
+    typealias Layout = DesignTokens.Layout
+    // The switcher's padding, state dot, gaps and chevron (`MachineSwitcher`).
+    let machineChrome =
+      2 * Space.x12 + Space.x7 + 2 * Space.x6 + DesignTokens.TypeScale.caption + Space.x3
+    // A tab's padding, face, attention badge and close (`WorkspaceTab`).
+    let tabPadding = 2 * Space.x12 + Space.x8 + Space.x8
+    let tabControls = 3 * Space.x6 + DesignTokens.Glyph.tabClose + Space.x1
+    let tabChrome = tabPadding + tabControls + Layout.workspaceTabFace
+    return TopBarLayoutMetrics(
+      controlWidth: Double(Layout.topBarControlHeight),
+      overflowWidth: Double(Layout.workspaceOverflowButtonWidth),
+      spacing: Double(Space.x10), tightSpacing: Double(Space.x6),
+      stripSideRoom: tabShadowReach, tightStripSideRoom: Double(Space.x4),
+      stripEdgeWidth: 2 * stripFadeWidth,
+      machineChromeWidth: Double(machineChrome),
+      machineNameMinimumWidth: Double(Layout.topBarMachineNameMinimumWidth),
+      tabChromeWidth: Double(tabChrome) + badgeDigitWidth,
+      tabTitleMinimumWidth: ceil(
+        Double(Layout.workspaceTabTitleMinimumCharacters) * titleDigitWidth),
+      tabMaximumWidth: Double(Layout.workspaceTabMaximumWidth),
+      reconnectingDotWidth: Double(Space.x7))
   }
 }
 
@@ -77,8 +100,8 @@ public struct TopBarPlan: Equatable, Sendable {
   public var showsReconnectingWord: Bool
   /// The width the machine's name is cut to with an ellipsis; nil when the whole name shows.
   public var machineNameWidth: Double?
-  /// The strip's edge fades and chevrons are drawn over its tabs: off in a strip so narrow that
-  /// they would cover the name of the tab in it, where "+N" says there are more.
+  /// The strip's edge fades and chevrons are drawn over its tabs: off in a strip that cannot hold
+  /// a tab with its title at the minimum between them, where "+N" says there are more.
   public var showsStripEdges: Bool
 }
 
@@ -116,10 +139,8 @@ public struct TopBarLayoutPolicy: Equatable, Sendable {
       plan.machineNameWidth = max(
         metrics.machineNameMinimumWidth, content.machineNameWidth - over)
     }
-    if plan.spacing < metrics.spacing {
-      let strip = barWidth - requiredWidth(plan, content) + stripRoom(plan, content)
-      plan.showsStripEdges = strip >= 2 * metrics.stripEdgeWidth + stripRoom(plan, content)
-    }
+    let strip = barWidth - requiredWidth(plan, content) + stripRoom(plan, content)
+    plan.showsStripEdges = strip >= 2 * metrics.stripEdgeWidth + stripRoom(plan, content)
     return plan
   }
 

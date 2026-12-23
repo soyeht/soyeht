@@ -16,19 +16,13 @@ import SoyehtProtocol
     DesignTokens.Layout.workspaceOverflowPopoverWidth)
   static let workspaceOverflowPopoverMaximumHeight = Double(
     DesignTokens.Layout.workspaceOverflowPopoverMaximumHeight)
-  static let workspaceTabFadeWidth = Double(MacTheme.Space.x18)
+  static let workspaceTabFadeWidth = TopBarLayoutMetrics.stripFadeWidth
   static let railWidth = Double(DesignTokens.Layout.railWidth)
   static let railButtonSize = Double(DesignTokens.Layout.railButtonSize)
 
   /// Pane cards fill their footprints; their shadows share the gap (`PaneLayoutSpacing`).
   static let paneHalo = PaneLayoutSpacing.paneHalo
-  static let workspaceTabShadowClearance: Double = {
-    let elevation = MacTheme.Elevation.pill
-    return Double(
-      max(
-        elevation.lightOffset + elevation.lightBlur,
-        elevation.darkOffset + elevation.darkBlur))
-  }()
+  static let workspaceTabShadowClearance = TopBarLayoutMetrics.tabShadowReach
   static let workspaceTabViewportHeight =
     workspaceTabHeight + 2 * workspaceTabShadowClearance
 
@@ -87,27 +81,11 @@ import SoyehtProtocol
 
   /// What the top bar gives up, and in what order, in a narrow window (`TopBarLayoutPolicy`).
   static let topBar = TopBarLayoutPolicy(
-    metrics: TopBarLayoutMetrics(
-      controlWidth: topBarControlHeight, overflowWidth: workspaceOverflowButtonWidth,
-      spacing: Double(MacTheme.Space.x10), tightSpacing: Double(MacTheme.Space.x6),
-      stripSideRoom: workspaceTabShadowClearance, tightStripSideRoom: Double(MacTheme.Space.x4),
-      stripEdgeWidth: 2 * workspaceTabFadeWidth,
-      // The switcher's padding, state dot, gaps and chevron (`MachineSwitcher`).
-      machineChromeWidth: Double(
-        2 * MacTheme.Space.x12 + MacTheme.Space.x7 + 2 * MacTheme.Space.x6
-          + MacTheme.TypeScale.caption + MacTheme.Space.x3),
-      machineNameMinimumWidth: Double(DesignTokens.Layout.topBarMachineNameMinimumWidth),
-      // A tab's padding, face, attention badge and close (`WorkspaceTab`).
-      tabChromeWidth: Double(
-        2 * MacTheme.Space.x12 + MacTheme.Space.x8 + MacTheme.Space.x8 + 2 * MacTheme.Space.x6
-          + MacTheme.Space.x6 + DesignTokens.Glyph.tabClose + MacTheme.Space.x1)
-        + Double(workspaceTabFace)
-        + textWidth("0", named: MacTheme.chromeFamily, size: MacTheme.TypeScale.micro),
-      tabTitleMinimumWidth: ceil(
-        Double(DesignTokens.Layout.workspaceTabTitleMinimumCharacters)
-          * textWidth("0", named: MacTheme.chromeFamily, size: MacTheme.TypeScale.caption)),
-      tabMaximumWidth: workspaceTabMaximumWidth,
-      reconnectingDotWidth: Double(MacTheme.Space.x7)))
+    metrics: .designed(
+      titleDigitWidth: textWidth(
+        "0", named: MacTheme.chromeFamily, size: MacTheme.TypeScale.caption),
+      badgeDigitWidth: textWidth(
+        "0", named: MacTheme.chromeFamily, size: MacTheme.TypeScale.micro)))
 
   /// The width of `text` in the bold face of `name`, a little wider than the semibold the top bar
   /// draws in, so a part is never given less than it needs.

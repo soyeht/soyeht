@@ -151,7 +151,8 @@ struct WorkspaceTopBar: View {
         NeedsYouButton(count: client.needsYouCount).disabled(!client.connected)
         if !client.connected {
           HStack(spacing: MacTheme.Space.x6) {
-            Circle().fill(MacTheme.warning).frame(width: 7, height: 7)
+            Circle().fill(MacTheme.warning)
+              .frame(width: MacTheme.Space.x7, height: MacTheme.Space.x7)
             if layout.showsReconnectingWord {
               Text("Reconnecting")
                 .font(MacTheme.mono(MacTheme.TypeScale.micro, weight: .semibold))

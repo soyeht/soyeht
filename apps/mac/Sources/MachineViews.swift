@@ -49,7 +49,7 @@ struct MachineSwitcher: View {
       .frame(height: MacPaneLayoutMetrics.topBarControlHeight)
       .neoRaised(radius: MacTheme.Radius.pill, elevation: .pill)
     }
-    .help("Machines")
+    .help(nameWidth == nil ? "Machines" : activeName)
     .accessibilityLabel("Machine: \(activeName)")
     .accessibilityIdentifier("machine-switcher")
     .popover(isPresented: $presented, arrowEdge: .bottom) { list }

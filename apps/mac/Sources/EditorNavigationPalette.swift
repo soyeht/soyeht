@@ -81,7 +81,7 @@ struct EditorNavigationPalette: View {
         .font(MacTheme.ui(MacTheme.TypeScale.body, weight: .semibold)).lineLimit(1)
       Spacer()
       Text("esc").font(MacTheme.mono(MacTheme.TypeScale.micro, weight: .semibold))
-        .foregroundStyle(MacTheme.secondary)
+        .foregroundStyle(MacTheme.secondary).fixedSize()
     }
   }
 
@@ -91,7 +91,7 @@ struct EditorNavigationPalette: View {
         .textFieldStyle(.plain).floatingField()
         .keepsHostPathsOut(of: $replacement, for: client)
       Button("Replace all") { replaceAll() }
-        .buttonStyle(.floatingPrimary).disabled(query.isEmpty)
+        .buttonStyle(.floatingPrimary).disabled(query.isEmpty).fixedSize()
     }
   }
 
