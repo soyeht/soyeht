@@ -1,17 +1,23 @@
 import contextlib
 import io
 import json
-import os
+import re
+import subprocess
 import unittest
 from unittest import mock
 
+import gate_plan
 import hardening_gate
 import main_watch
 import post_merge_lengths
+from gate_plan import ROOT
 from test_post_merge_fixtures import FAKE_GATE, SyntheticRepositoryCase, git
 
-# The gate's stand-in, which also fails when the run did not ask its length step for a report.
-GATE = FAKE_GATE.replace("status=0\n", 'status=0\n[[ "${SOYEHT_GATE_LENGTHS_REPORT:-}" == 1 ]] || status=1\n', 1)
+# The stand-in gate, which also fails when the run does not say that the commit has landed.
+MERGED_GATE = FAKE_GATE.replace('--list) list=1; shift;;', '--list) list=1; shift;; --merged) merged=1; shift;;').replace(
+    "status=0\n", 'status=0\n[[ "${merged:-}" == 1 ]] || status=1\n', 1)
+# One from before the option, which refuses what it does not know.
+OLD_GATE = FAKE_GATE.replace("*) shift;;", "--merge*) exit 71;; *) shift;;")
 
 
 def function(lines: int, name: str = "all") -> str:
@@ -19,74 +25,116 @@ def function(lines: int, name: str = "all") -> str:
 
 
 class LongFunctionTests(SyntheticRepositoryCase):
-    FILES = {"scripts/check_all.sh": GATE, "a": "1", "scenes.py": function(101)}
+    FILES = {"scripts/check_all.sh": MERGED_GATE, "a": "1", "scenes.py": function(101)}
 
-    def run_at(self, sha: str, code: int = 0) -> tuple[list[dict], str]:
+    def run_at(self, sha: str, *extra: str, code: int = 0) -> tuple[list[dict], str]:
+        """The functions that a run of `sha` lists, and what it prints."""
         with contextlib.redirect_stdout(io.StringIO()) as printed:
-            self.assertEqual(self.run_main(sha), code)
+            self.assertEqual(self.run_main(sha, *extra), code)
         return self.record(sha)["long_functions"], printed.getvalue()
 
+    def listed(self) -> list[tuple[str, int]]:
+        return [(entry["name"], entry["lines"])
+                for entry in json.loads((self.health / post_merge_lengths.LIST_FILE).read_text())["functions"]]
+
     def two_landings(self) -> tuple[str, str]:
-        self.assertEqual(self.run_at(self.shas[0])[0], [])
         return (self.add("first landing", {"scenes.py": function(111)}),
                 self.add("second landing", {"scenes.py": function(121)}))
 
-    def test_the_two_landings_are_named_and_main_stays_green_wherever_the_batch_ends(self):
+    def test_the_landings_are_named_and_main_stays_green_wherever_the_batch_ends(self):
+        self.assertEqual(self.run_at(self.shas[0])[0], [])
         first, second = self.two_landings()
         later = self.add("unrelated", {"b": "2"})
-        for head in (second, later):  # the newest landing made the excess, or another one hides it
+        for head in (second, later):  # the newest landing made the excess, or another one is on top of it
             with self.subTest(head=head):
-                (self.health / "last_green.json").write_text(json.dumps({"sha": self.shas[0]}))
-                (self.health / post_merge_lengths.LEDGER_FILE).unlink()
                 [entry], printed = self.run_at(head)
-                self.assertEqual((entry["path"], entry["name"], entry["lines"], entry["limit"]),
-                                 ("scenes.py", "all", 121, 120))
-                self.assertEqual([(c["sha"], c["before"], c["after"]) for c in entry["commits"]],
-                                 [(first, 101, 111), (second, 111, 121)])
+                self.assertEqual((entry["path"], entry["line"], entry["name"], entry["lines"]), ("scenes.py", 1, "all", 121))
+                self.assertEqual([(landing["sha"], landing["before"], landing["after"]) for landing in entry["landings"]],
+                                 [(self.shas[0], 0, 101), (first, 101, 111), (second, 111, 121)])
                 self.assertEqual(self.record(head)["result"], "pass")
-                self.assertEqual(json.loads((self.health / "last_green.json").read_text())["sha"], head)
-                self.assertIn("second landing", printed)
-        self.assertNotIn(post_merge_lengths.REPORT_ENV, os.environ)
+                self.assertIn("scenes.py:1 all has 121 lines, limit 120", printed)
+                self.assertIn(f"111 -> 121 lines: {second[:12]} second landing", printed)
 
-    def test_the_report_returns_until_the_function_is_short_again(self):
+    def test_the_first_run_lists_what_is_long_already_without_a_green_main_to_compare_with(self):
+        self.two_landings()
+        self.assertEqual(len(self.run_at(self.shas[-1])[0]), 1)
+
+    def test_the_list_holds_until_the_function_is_short_again(self):
         _, second = self.two_landings()
         self.run_at(second)
-        grown = self.add("third landing", {"scenes.py": function(125)})
-        [entry], _ = self.run_at(grown)
-        self.assertEqual((entry["lines"], [c["after"] for c in entry["commits"]]), (125, [111, 121, 125]))
-        self.assertEqual(len(self.run_at(self.add("unrelated", {"b": "2"}))[0]), 1)
-        self.assertEqual(self.run_at(self.add("split", {"scenes.py": function(120)}))[0], [])
+        self.run_at(self.add("unrelated", {"b": "2"}))
+        self.assertEqual(self.listed(), [("all", 121)])
+        self.assertIn("all has 121 lines", self.run_at(self.shas[-1])[1])  # recorded already: no run, and said
+        self.run_at(self.shas[0], "--force")  # a run of an older commit does not clear it
+        self.assertEqual(self.listed(), [("all", 121)])
+        self.run_at(self.add("moved", {"scenes.py": None, "moved.py": function(121)}))
+        self.assertEqual(self.listed(), [("all", 121)])
+        self.assertEqual(self.run_at(self.add("split", {"moved.py": function(120)}))[0], [])
+        self.assertEqual(self.listed(), [])
 
-    def test_a_red_run_reports_it_too_and_blames_the_commit_of_the_step(self):
+    def test_a_lost_list_is_said_and_the_next_run_writes_it_again(self):
+        self.two_landings()
+        self.run_at(self.shas[-1])
+        path = self.health / post_merge_lengths.LIST_FILE
+        for lose in (path.unlink, lambda: path.write_text("{")):
+            lose()
+            self.assertIn("are unknown", self.run_at(self.shas[-1])[1])
+        self.run_at(self.add("unrelated", {"b": "2"}))
+        self.assertEqual(self.listed(), [("all", 121)])
+
+    def test_two_functions_of_one_name_are_two_entries(self):
+        both = "class A:\n" + "    " + function(130).replace("\n", "\n    ") + "\nclass B:\n    pass\n"
+        self.add("one long method", {"twice.py": both})
+        head = self.add("another of that name", {"twice.py": both + "\n" + function(140)})
+        entries, _ = self.run_at(head)
+        self.assertEqual([(entry["name"], entry["lines"], entry["landings"][-1]["subject"]) for entry in entries],
+                         [("all", 140, "another of that name"), ("all", 130, "one long method")])
+
+    def test_a_red_run_lists_them_too_and_blames_the_commit_of_the_step(self):
+        self.run_at(self.shas[0])
         self.two_landings()
         broken = self.add("breaks", {"broken": "x"})
-        [entry], _ = self.run_at(broken, code=1)
-        self.assertEqual(entry["lines"], 121)
+        self.assertEqual(len(self.run_at(broken, code=1)[0]), 1)
         self.assertEqual(self.record(broken)["culprit"]["sha"], broken)
 
-    def test_growth_within_the_limit_and_a_first_run_report_nothing(self):
-        self.assertEqual(self.run_at(self.shas[0])[0], [])
-        self.assertEqual(self.run_at(self.add("within", {"scenes.py": function(120)}))[0], [])
-
-    def test_a_comparison_that_fails_does_not_cost_the_run_its_record(self):
-        with mock.patch("post_merge.long_functions", side_effect=ValueError("bad ledger")), \
-                contextlib.redirect_stdout(io.StringIO()) as printed:
+    def test_lengths_that_cannot_be_read_are_said_and_do_not_cost_the_run_its_record(self):
+        with mock.patch("post_merge.long_functions", side_effect=ValueError("bad source")), \
+                contextlib.redirect_stdout(io.StringIO()) as printed, contextlib.redirect_stderr(io.StringIO()) as errors:
             self.assertEqual(self.run_main(self.shas[0]), 0)
-        self.assertEqual(self.record(self.shas[0])["result"], "pass")
-        self.assertIn("could not be compared: ValueError: bad ledger", printed.getvalue())
+        self.assertEqual(self.record(self.shas[0])["long_functions_unknown"], "ValueError: bad source")
+        self.assertIn("could not be read: bad source", errors.getvalue())
+        self.assertIn("are unknown", printed.getvalue())
 
-    def test_the_watch_prints_and_keeps_the_report(self):
+    def test_a_pass_of_the_watch_prints_them_also_when_nothing_is_new(self):
         self.two_landings()
-        git(self.root, "update-ref", "refs/remotes/origin/main", "HEAD")
         git(self.root, "remote", "add", "origin", str(self.root))
-        with contextlib.redirect_stdout(io.StringIO()) as printed:
-            code = main_watch.main(["--repo", str(self.root), "--health-dir", str(self.health)])
-        self.assertEqual(code, 0)
-        self.assertIn("scenes.py all has 121 lines", printed.getvalue())
-        self.assertEqual(len(json.loads((self.health / "watch.json").read_text())["long_functions"]), 1)
+        for state in ("needs a gate", "is idle"):
+            with self.subTest(state=state), contextlib.redirect_stdout(io.StringIO()) as printed:
+                self.assertEqual(main_watch.main(["--apply", "--repo", str(self.root), "--health-dir", str(self.health)]), 0)
+            self.assertEqual(printed.getvalue().count("scenes.py:1 all has 121 lines"), 1)
+        self.assertIn("nothing new", printed.getvalue())
+
+    def test_the_plan_prints_them_beside_the_state_of_main(self):
+        self.run_at(self.shas[0])
+        self.assertIsNone(gate_plan.main_health_warning(self.health))
+        self.two_landings()
+        self.run_at(self.add("breaks", {"broken": "x"}), code=1)
+        warning = gate_plan.main_health_warning(self.health)
+        self.assertIn("main is RED", warning)
+        self.assertIn("all has 121 lines", warning)
+
+
+class OlderGateTests(SyntheticRepositoryCase):
+    FILES = {"scripts/check_all.sh": OLD_GATE, "a": "1"}
+
+    def test_a_gate_without_the_option_is_not_given_it(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.run_main(self.shas[0]), 0)
 
 
 class ReportModeTests(unittest.TestCase):
+    CHECK_ALL = ROOT / "scripts/check_all.sh"
+
     def run_check(self, check: str, *arguments: str) -> int:
         with mock.patch("sys.argv", ["hardening_gate.py", check, *arguments]), \
                 mock.patch.object(hardening_gate, "resolve_base", return_value="base"), \
@@ -101,6 +149,14 @@ class ReportModeTests(unittest.TestCase):
         self.assertEqual(self.run_check("check-function-length"), 1)
         self.assertEqual(self.run_check("check-function-length", "--report"), 0)
         self.assertEqual(self.run_check("check-no-sql-outside-store", "--report"), 1)
+
+    def test_only_the_option_of_a_full_run_asks_for_it(self):
+        text = self.CHECK_ALL.read_text()
+        self.assertEqual(re.findall(r"step \S+ \S+ (\S+) .*--report\}", text), ["hardening:function-length"])
+        self.assertIn('\nmerged=""\n', text)  # not from the environment
+        self.assertEqual(re.findall(r"\bmerged=(\S+)", text), ['""', "1;"])
+        refused = subprocess.run(["bash", self.CHECK_ALL, "--tier", "fast", "--merged", "--list"], capture_output=True, text=True)
+        self.assertEqual((refused.returncode, "after the merge" in refused.stderr), (64, True))
 
 
 if __name__ == "__main__":

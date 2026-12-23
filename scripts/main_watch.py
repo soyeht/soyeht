@@ -61,6 +61,7 @@ import gate_flakes
 import gate_worktree
 import post_merge
 import post_merge_editor
+import post_merge_lengths
 import post_merge_records
 from gate_base import main_checkout, main_health_dir
 from growth_gate import ALLOWANCE_LABEL, LIMIT, tree_test_lines
@@ -285,7 +286,6 @@ def summary(result: str, head: str, record: dict, revert: Revert | None, chronic
         lines.append(f"  editor tree to measure on VM1: {record['editor_tree_hash']}")
     if record.get("note"):
         lines.append(f"  note: {record['note']}")
-    lines += post_merge_records.long_function_lines(record)
     if revert:
         lines.append(f"  revert of {revert.culprit[:12]}: {revert.state}"
                      + (f" ({revert.reason})" if revert.reason else "")
@@ -308,6 +308,8 @@ def run_pass(root: Path, health: Path, arguments: argparse.Namespace) -> int:
     if not commits:
         write_json(status_path, {**base, "result": "idle"})
         print(f"main_watch: nothing new on origin/main since {head[:12]}")
+        for line in post_merge_lengths.list_lines(health):  # a pass that runs the gate prints them there
+            print(line)
         return GREEN_EXIT
     argv = ["--repo", str(root), "--sha", head, "--health-dir", str(health),
             "--check-all", arguments.check_all]
@@ -337,7 +339,6 @@ def run_pass(root: Path, health: Path, arguments: argparse.Namespace) -> int:
         "candidates": record.get("candidates", []), "note": record.get("note"),
         "revert": asdict(revert) if revert else None, "reverts": history,
         "editor_tree_hash": record.get("editor_tree_hash"),
-        "long_functions": record.get("long_functions", []),
         "chronic": chronic,
     }
     # A dry run leaves the pass open for a later --apply; so does a missing measurement, which

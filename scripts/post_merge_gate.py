@@ -276,10 +276,19 @@ def commit_event_file(worktree: Path):
         yield event
 
 
+def for_a_landed_commit(worktree: Path, command: list[str]) -> list[str]:
+    """`command` with `--merged` when the gate of that commit has it; an older gate hands an argument that it
+    does not know to its scanners, which refuse it."""
+    gate = worktree / "scripts/check_all.sh"
+    known = gate.exists() and "--merged)" in gate.read_text(errors="replace")
+    return [*command, "--merged"] if known else command
+
+
 def run_local_gate(worktree: Path, base: str | None, only: str | None, log: Path | None,
                    timings: Path, command: list[str]) -> int:
     with commit_event_file(worktree) as event:
-        return run_local_steps(worktree, "full", base, only, event, log, timings, command)
+        return run_local_steps(worktree, "full", base, only, event, log, timings,
+                               for_a_landed_commit(worktree, command))
 
 
 def gate_step_areas(worktree: Path, command: list[str], tier: str = "full", only: str | None = None,
@@ -509,7 +518,8 @@ def run_split_gate(worktree: Path, base: str | None, only: str | None, log: Path
     pre-merge gate does the same); both halves are reported, so a failure in one does not hide one in
     the other. The commit's title and body go to the local half as the pull request event."""
     with commit_event_file(worktree) as event:
-        code, steps = split_gate(worktree, base, only, log, timings, command, remote, event=event,
+        code, steps = split_gate(worktree, base, only, log, timings, for_a_landed_commit(worktree, command),
+                                 remote, event=event,
                                  concurrent=True, abandon_when_host_fails=True)
     if steps:
         write_json(timings, {"latest": {"steps": steps}})

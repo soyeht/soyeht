@@ -324,7 +324,7 @@ remote host, a host's load and the wait budget; `post_merge_investigate.py` reru
 decides a flake and runs the steps a failed run never reached; `post_merge_culprit.py` is the
 search for the culprit commit; `post_merge_editor.py` is the editor measurement from VM1;
 `post_merge_records.py` writes the records, the history of a `--force` rerun and the final
-report; `post_merge_mac.py` is the Mac-only run. Their unit tests are the `test_post_merge*.py` files (`test_post_merge_fixtures.py`
+report; `post_merge_mac.py` is the Mac-only run; `post_merge_lengths.py` lists the functions over the length limit. Their unit tests are the `test_post_merge*.py` files (`test_post_merge_fixtures.py`
 holds the stand-in gate and repository they share).
 
 ### The health directory, flaky steps and the flake ledger

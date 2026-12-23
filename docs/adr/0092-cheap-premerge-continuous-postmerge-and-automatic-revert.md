@@ -304,15 +304,14 @@ Still not checked on macOS by any automatic run: `engine:test-unchecked`, `secur
 `security:attacks`, the timing steps (a quiet Linux host is their reference) and the desktop client, which does
 not ship there.
 
-## Fourth amendment (2026-12-22): lengths that several landings add up to
+## Fourth amendment (2026-12-22): function lengths are reported after a merge
 
 `hardening:function-length` compares a pull request with the main it started from. Two landings took one
 function from 101 to 102 and from 102 to 121 lines, each within the limit on its own branch. The run after
 them compared its commit with that commit's parent, and a later landing of the same batch hid the excess. Had
 the second landing been the newest, the same excess would have made main red and reverted it.
 
-The post-merge run now compares the lengths with the last green main (`post_merge_lengths.py`), and names every
-landing since then that made the function longer. This is a report and never a red main:
+After a merge a length is now a report and never a red main:
 
 - Each of the pull requests passed its own gate, and the code works. A revert would take a working change out
   of main, and send it through the gate again, for a function a few lines too long.
@@ -320,13 +319,23 @@ landing since then that made the function longer. This is a report and never a r
   builds and tests of the whole batch unrun.
 - Nobody is held up meanwhile: a pull request is compared with the main that already has the long function.
 
-So that the outcome does not depend on which landing is the newest, the gate's own length step also reports
-instead of failing in this run (`SOYEHT_GATE_LENGTHS_REPORT`). Before the merge it fails as before. A report is
-easy to forget, so `long_functions.json` in the health directory keeps an entry until the function is back
-within the limit, and every run and every pass of the watch prints it.
+The post-merge run gives the gate `--merged`, with which that step prints what it finds and passes, whatever the
+cause: also for a single landing that skipped its gate. Before the merge nothing changes, and a fast run refuses
+the option.
 
-Lengths are the only ratchet with this hole. The panic, file size, duplication and repository file checks hold
-the tree to a fixed number and find an excess on main whoever made it. Of SQL outside the store there is none,
-so the first statement already fails the pull request that adds it. The test growth limit and the
-`Verification change:` line apply to one pull request; added up over several, they would refuse work that was
-allowed.
+A report is worth something only while it cannot go quiet. So the run does not look for what grew since some
+earlier commit: it lists every function of the commit that is over the limit (`post_merge_lengths.py`), with the
+newest landings that made it longer. That needs no green main to compare with and no memory of earlier runs, and
+an entry goes only when the function is short enough. No function was over the limit when this was written, but
+the one above, so the list starts with what there is to split. `long_functions.json` in the health directory
+holds the list of the newest main that was checked; a run of an older commit does not replace it, and a list that
+is missing is reported as unknown. Every post-merge run, every pass of the watch (also one with nothing new) and
+every fast plan prints it.
+
+Lengths are not the only ratchet that two landings can break together. They can also take a file over its cap,
+add up to more clones or duplicated lines than the baseline has, or leave a `pub` function that nothing calls.
+Those checks hold the tree to a fixed state, so they fail on main whichever landing is the newest, main goes
+red, and the culprit search reverts the second landing. That stays so, by choice: they were never invisible, and
+the baseline must match exactly, so an excess left on main would fail every pull request after it. A long
+function fails none. The test growth limit and the `Verification change:` line apply to one pull request; added
+up over several, they would refuse work that was allowed.

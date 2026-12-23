@@ -13,6 +13,7 @@ import gate_base
 import gate_plan
 import gate_vectors
 from gate_plan import Package, make_plan
+from post_merge_lengths import LIST_FILE
 
 PACKAGES = [
     Package("soyeht-protocol", "engine/soyeht-protocol", ()),
@@ -657,6 +658,7 @@ class MainHealthTests(unittest.TestCase):
         directory = Path(tempfile.mkdtemp())
         if record is not None:
             (directory / "latest.json").write_text(json.dumps(record))
+        (directory / LIST_FILE).write_text(json.dumps({"sha": "a" * 40, "limit": 120, "functions": []}))
         return directory
 
     def test_a_red_main_is_a_warning(self):

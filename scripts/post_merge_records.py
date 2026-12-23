@@ -86,23 +86,9 @@ def archive_previous_run(health: Path, sha: str) -> dict | None:
 def report(record: dict) -> str:
     """The run's outcome, and the steps that passed without checking all they name, if any."""
     skipped = [step["id"] for step in record.get("steps", []) if step.get("skipped")]
-    text = "\n".join([outcome(record), *long_function_lines(record)])
     if not skipped:
-        return text
-    return text + f"\n  SKIPPED (checked less than their names say; the reasons are in the record and the log): {', '.join(skipped)}"
-
-
-def long_function_lines(record: dict) -> list[str]:
-    """The functions that several landings together made too long: a report beside the result."""
-    lines = []
-    for entry in record.get("long_functions", []):
-        lines.append(f"  TOO LONG, to be split (main is not red for it, nothing is reverted): {entry['path']} "
-                     f"{entry['name']} has {entry['lines']} lines, limit {entry['limit']}")
-        lines += [f"    {commit['before']} -> {commit['after']} lines: {commit['sha'][:12]} {commit['subject']}"
-                  for commit in entry["commits"]]
-    if record.get("long_functions_unknown"):
-        lines.append(f"  the function lengths could not be compared: {record['long_functions_unknown']}")
-    return lines
+        return outcome(record)
+    return outcome(record) + f"\n  SKIPPED (checked less than their names say; the reasons are in the record and the log): {', '.join(skipped)}"
 
 
 def outcome(record: dict) -> str:

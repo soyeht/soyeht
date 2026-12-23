@@ -380,7 +380,7 @@ class PartsTests(unittest.TestCase):
         self.assertEqual(engine_tests, "")
         mac = next(row for row in parts if row["part"] == hosted_gate.MAC_PART)["steps"].split(",")
         self.assertLessEqual(set(hosted_gate.MAC_ENGINE_STEPS), set(mac))
-        self.assertNotIn("SOYEHT_GATE_FILES_FROM", os.environ)
+        self.assertIsNone(os.environ.get("SOYEHT_GATE_FILES_FROM"))
 
 
 class CacheTests(unittest.TestCase):

@@ -11,7 +11,6 @@ import re
 import subprocess
 import sys
 from bisect import bisect_left
-from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -662,20 +661,6 @@ def check_panic(base: Metrics, head: Metrics) -> bool:
     return refuse_increase("check-no-panic-in-production", base.panic_calls, head.panic_calls)
 
 
-def grown_functions(
-    base: Sequence[Function], head: Sequence[Function]
-) -> list[tuple[Function, int]]:
-    """The functions over the limit that are longer than in `base`, each with the lines it may have."""
-    allowed = {(function.path, function.name): function.lines for function in base}
-    return [
-        (function, before)
-        for function in head
-        if function.lines > LONG_FUNCTION_LINES
-        and function.lines
-        > (before := allowed.get((function.path, function.name), LONG_FUNCTION_LINES))
-    ]
-
-
 def check_lengths(base: Metrics, head: Metrics) -> bool:
     base_long = [function for function in base.functions if function.lines > LONG_FUNCTION_LINES]
     head_long = [function for function in head.functions if function.lines > LONG_FUNCTION_LINES]
@@ -689,13 +674,18 @@ def check_lengths(base: Metrics, head: Metrics) -> bool:
         )
     failed = refuse_increase("check-function-length >120", len(base_long), len(head_long))
     failed |= refuse_increase("check-function-length >200", len(base_critical), len(head_critical))
-    for function, before in grown_functions(base.functions, head.functions):
-        print(
-            f"check-function-length: {function.path}:{function.first_line} "
-            f"{function.name} grew from {before} to {function.lines}",
-            file=sys.stderr,
-        )
-        failed = True
+    base_by_identity = {
+        (function.path, function.name): function.lines for function in base.functions
+    }
+    for function in head_long:
+        before = base_by_identity.get((function.path, function.name), LONG_FUNCTION_LINES)
+        if function.lines > before:
+            print(
+                f"check-function-length: {function.path}:{function.first_line} "
+                f"{function.name} grew from {before} to {function.lines}",
+                file=sys.stderr,
+            )
+            failed = True
     base_max = max((function.lines for function in base.functions), default=0)
     head_max = max((function.lines for function in head.functions), default=0)
     print(f"check-function-length: max base={base_max} head={head_max}")
@@ -724,7 +714,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--report",
         action="store_true",
-        help="after a merge: print what check-function-length finds and pass (post_merge_lengths.py)",
+        help="for a commit that has landed: print what check-function-length finds, and pass",
     )
     return parser.parse_args()
 
@@ -746,7 +736,7 @@ def main() -> int:
     }
     failed = checks[arguments.check]()
     if failed and arguments.report and arguments.check == "check-function-length":
-        print(f"{arguments.check}: reported, not failed; the record of the run names the commits")
+        print(f"{arguments.check}: reported, not failed (scripts/post_merge_lengths.py)")
         return 0
     if failed:
         return 1

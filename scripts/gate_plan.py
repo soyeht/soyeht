@@ -60,6 +60,7 @@ from pathlib import Path, PurePosixPath
 
 import gate_vectors
 from gate_base import BaseError, main_health_dir, resolve_base
+from post_merge_lengths import list_lines
 
 ROOT = Path(__file__).resolve().parents[1]
 CODE_AREAS = ("engine", "desktop", "android_core", "swift", "swift_vectors", "protocol_vectors", "typescript")
@@ -513,11 +514,16 @@ def render_shell(plan: Plan) -> str:
 
 
 def main_health_warning(health: Path) -> str | None:
-    """A warning when the post-merge run says main is red, a note when its head is flaky."""
+    """A warning when the post-merge run says main is red, a note when its head is flaky, and a note for
+    every function of main over the length limit."""
     try:
         latest = json.loads((health / "latest.json").read_text())
     except (OSError, ValueError):
         return None  # no post-merge run has been recorded here
+    return "\n".join(filter(None, [main_result_warning(latest), *list_lines(health)])) or None
+
+
+def main_result_warning(latest: dict) -> str | None:
     head = str(latest.get("sha"))[:12]
     if latest.get("result") == "flaky":
         return (

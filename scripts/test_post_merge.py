@@ -188,8 +188,9 @@ class FuzzSeedTests(SyntheticRepositoryCase):
         # The seed is the gate's own variable: no step but the long fuzz run reads it, so the
         # short fuzz step keeps its fixed cases, and nothing leaks out of the run.
         self.assertEqual({explicit for _, _, explicit in runs}, {"unset"})
-        self.assertNotIn("SOYEHT_GATE_FUZZ_SEED", os.environ)
-        self.assertNotIn("SOYEHT_FUZZ_SEED", os.environ)
+        # Never `assertNotIn(..., os.environ)`: its failure prints every variable into the log of the run.
+        self.assertIsNone(os.environ.get("SOYEHT_GATE_FUZZ_SEED"))
+        self.assertIsNone(os.environ.get("SOYEHT_FUZZ_SEED"))
 
     def test_a_seed_in_the_environment_is_kept(self):
         with mock.patch.dict(os.environ, {"SOYEHT_GATE_FUZZ_SEED": "12345"}):

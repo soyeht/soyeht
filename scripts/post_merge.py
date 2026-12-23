@@ -85,6 +85,10 @@ as title, the rest as body), because a squash merge keeps the pull request's tex
 `Verification change:` waiver (`verification_gate.py`), the `Test growth allowance:` line (`growth_gate.py`) and the forbidden-terms scan read it as
 they read the pull request before the merge. The culprit search checks each commit with its own.
 
+The gate runs with `--merged`, so its function length step reports and never fails. The run lists every
+function of the commit over the limit (`post_merge_lengths.py`) in its record, as `long_functions`, and in
+`<health-dir>/long_functions.json` for the newest main that was checked; it prints that list each time.
+
 The coordinator session runs this after each merge or every few merges; the editor
 measurement on the VM is collected separately, when the editor hash changes.
 """
@@ -96,6 +100,7 @@ import fcntl
 import json
 import os
 import signal
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -105,13 +110,12 @@ import post_merge_hosts as hosts
 import post_merge_mac
 from gate_base import main_checkout, main_health_dir
 from gate_worktree import WORKTREE_PREFIX, InfrastructureError, checked_out, git, remove_stale_worktrees
-from post_merge_culprit import last_green
 from post_merge_editor import (EDITOR_METER_ENV, EDITOR_STEP, GREEN_RESULTS, NEEDS_MEASUREMENT,
                                NEEDS_MEASUREMENT_EXIT, install_editor_meter, lacks_measurement, measured_since)
 from post_merge_gate import INFRASTRUCTURE_EXITS, failing_step, fuzz_seed_of, run_gate
 from post_merge_hosts import Remote
 from post_merge_investigate import UnjudgedFailure, investigate, settle_missing_measurement
-from post_merge_lengths import lengths_reported, long_functions
+from post_merge_lengths import keep_list, list_lines, long_functions
 from post_merge_records import (archive_previous_run, commit_info, host_retry_due, parent_of, read_record, report,
                                 write_json)
 
@@ -128,7 +132,7 @@ def run(root: Path, sha: str, health: Path, command: list[str], since: str | Non
     log, timings = health / f"{sha}.log", health / f"{sha}.timings.json"
     health.mkdir(parents=True, exist_ok=True)
     # The seed holds until the run, and its culprit search, are over.
-    with fuzz_seed_of(sha), lengths_reported(), checked_out(root, sha, worktree_dir, keep) as (worktree, scratch):
+    with fuzz_seed_of(sha), checked_out(root, sha, worktree_dir, keep) as (worktree, scratch):
         meter = install_editor_meter(editor_meter, worktree)
         started = time.time()
         previous = archive_previous_run(health, sha)
@@ -173,9 +177,12 @@ def run(root: Path, sha: str, health: Path, command: list[str], since: str | Non
             except RuntimeError as error:  # the record of the red run is still written
                 record["note"] = f"the culprit search failed: {error}"
         try:
-            record["long_functions"] = long_functions(root, health, last_green(health, since), sha)
-        except (RuntimeError, OSError, ValueError, KeyError) as error:  # a report never costs the run its record
+            record["long_functions"] = long_functions(root, sha)
+            keep_list(root, health, sha, record["long_functions"])
+        except (RuntimeError, OSError, ValueError, subprocess.CalledProcessError) as error:
+            # Said here and in the record; the list of the run before stays, and names its commit.
             record["long_functions_unknown"] = f"{type(error).__name__}: {error}"
+            print(f"post_merge: the function lengths could not be read: {error}", file=sys.stderr)
         write_json(health / f"{sha}.json", record)
         write_json(health / "latest.json", record)
         if record["result"] in GREEN_RESULTS:
@@ -260,7 +267,7 @@ def main(argv: list[str] | None = None) -> int:
         recorded = read_record(health / f"{sha}.json")
         if (health / f"{sha}.json").exists() and not arguments.force and not host_retry_due(
                 recorded) and not measured_since(recorded, arguments.editor_meter):
-            print(f"post_merge: {sha[:12]} is already recorded in {health}")
+            print(*[f"post_merge: {sha[:12]} is already recorded in {health}", *list_lines(health)], sep="\n")
             return NEEDS_MEASUREMENT_EXIT if recorded.get("result") == NEEDS_MEASUREMENT else 0
         try:
             record = run(root, sha, health, arguments.check_all.split(), arguments.since, arguments.keep,
@@ -268,7 +275,7 @@ def main(argv: list[str] | None = None) -> int:
         except InfrastructureError as error:
             print(f"post_merge: {error}; nothing was recorded", file=sys.stderr)
             return 2
-    print(report(record))
+    print(*[report(record), *list_lines(health)], sep="\n")
     if record["result"] == NEEDS_MEASUREMENT:
         return NEEDS_MEASUREMENT_EXIT
     return 0 if record["result"] == "pass" else 1
