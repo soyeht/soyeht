@@ -88,7 +88,7 @@ pub struct Core {
     pub editor: crate::editor::Service,
     pub(crate) project_watches: crate::editor::ProjectWatches,
     /// The deletes of project entries under way (`editor/project_delete.rs`).
-    pub(crate) project_deletes: Vec<crate::editor::ProjectDelete>,
+    project_deletes: crate::editor::ProjectDeletes,
     pub(crate) skill_watches: crate::skills::Watches,
     /// What the tick remembers between its runs (ADR 0147, step 1b).
     tick: crate::tick_due::State,
@@ -239,7 +239,7 @@ impl Core {
                     .unwrap_or_else(|| Box::new(crate::editor::SystemFiles)),
             ))),
             project_watches: Default::default(),
-            project_deletes: Vec::new(),
+            project_deletes: Default::default(),
             skill_watches: Default::default(),
             tick: Default::default(),
             languages: crate::languages::Service::restore(language_servers)?,
@@ -327,6 +327,10 @@ impl Core {
         Ok(())
     }
 
+    pub(crate) fn project_deletes(&mut self) -> &mut crate::editor::ProjectDeletes {
+        &mut self.project_deletes
+    }
+
     pub(crate) fn move_progress(&mut self) -> &mut crate::moves::Progress {
         &mut self.move_progress
     }
@@ -366,8 +370,21 @@ impl Core {
     where
         F: FnOnce(&Change<'_>) -> soyeht_store::database::Result<(Value, Vec<(String, Value)>)>,
     {
-        let caller = self.caller(connection, method, params)?;
+        let caller = crate::caller::Caller::of(self, connection, method, params)?;
         self.mutate_for(&caller, change)
+    }
+
+    pub(crate) fn mutate_for<F>(
+        &mut self,
+        caller: &crate::caller::Caller,
+        change: F,
+    ) -> Result<Mutation>
+    where
+        F: FnOnce(&Change<'_>) -> soyeht_store::database::Result<(Value, Vec<(String, Value)>)>,
+    {
+        let mutation = caller.mutate(&mut self.store, change)?;
+        self.publish(&mutation.events)?;
+        Ok(mutation)
     }
 
     /// Who the connection is, as the store records it with an idempotency receipt.

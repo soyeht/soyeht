@@ -40,7 +40,7 @@ fn asked(rig: &mut Rig) -> Outcome {
 fn end(rig: &mut Rig, gate: &Gate) {
     gate.release();
     tick_until(rig, "the delete never ended", |rig| {
-        rig.fixture.core.project_deletes.is_empty()
+        rig.fixture.core.project_deletes().is_empty()
     });
 }
 

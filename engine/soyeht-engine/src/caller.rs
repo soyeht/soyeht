@@ -7,7 +7,7 @@ use crate::{
     ports::StorePort,
 };
 use serde_json::Value;
-use soyeht_store::database::{Change, Mutation};
+use soyeht_store::database::{Change, Mutation, Store};
 
 pub(crate) struct Caller {
     scope: String,
@@ -17,6 +17,38 @@ pub(crate) struct Caller {
 }
 
 impl Caller {
+    pub(crate) fn of(core: &Core, connection: &str, method: &str, params: &Value) -> Result<Self> {
+        let client = core
+            .clients
+            .get(connection)
+            .ok_or_else(|| errors::unauthorized("Connection not found"))?;
+        Ok(Self {
+            scope: client.scope.clone(),
+            actor: core.actor_json(connection)?,
+            key: params["idempotencyKey"]
+                .as_str()
+                .ok_or_else(|| errors::invalid("Missing idempotency key"))?
+                .to_owned(),
+            fingerprint: crate::auth::call_fingerprint(method, params),
+        })
+    }
+
+    /// Makes `change` in the store under this request's key: a repeat gets the stored answer.
+    pub(crate) fn mutate<F>(&self, store: &mut Store, change: F) -> Result<Mutation>
+    where
+        F: FnOnce(&Change<'_>) -> soyeht_store::database::Result<(Value, Vec<(String, Value)>)>,
+    {
+        StorePort::mutate_as(
+            store,
+            &self.scope,
+            &self.key,
+            &self.fingerprint,
+            Some(&self.actor),
+            change,
+        )
+        .map_err(errors::storage)
+    }
+
     /// Whether `other` is the same request sent again. The same key on another request is refused.
     pub(crate) fn repeats(&self, other: &Self) -> Result<bool> {
         if (&self.scope, &self.key) != (&other.scope, &other.key) {
@@ -28,40 +60,5 @@ impl Caller {
             ));
         }
         Ok(true)
-    }
-}
-
-impl Core {
-    pub(crate) fn caller(&self, connection: &str, method: &str, params: &Value) -> Result<Caller> {
-        let client = self
-            .clients
-            .get(connection)
-            .ok_or_else(|| errors::unauthorized("Connection not found"))?;
-        Ok(Caller {
-            scope: client.scope.clone(),
-            actor: self.actor_json(connection)?,
-            key: params["idempotencyKey"]
-                .as_str()
-                .ok_or_else(|| errors::invalid("Missing idempotency key"))?
-                .to_owned(),
-            fingerprint: crate::auth::call_fingerprint(method, params),
-        })
-    }
-
-    pub(crate) fn mutate_for<F>(&mut self, caller: &Caller, change: F) -> Result<Mutation>
-    where
-        F: FnOnce(&Change<'_>) -> soyeht_store::database::Result<(Value, Vec<(String, Value)>)>,
-    {
-        let mutation = StorePort::mutate_as(
-            &mut self.store,
-            &caller.scope,
-            &caller.key,
-            &caller.fingerprint,
-            Some(&caller.actor),
-            change,
-        )
-        .map_err(errors::storage)?;
-        self.publish(&mutation.events)?;
-        Ok(mutation)
     }
 }
