@@ -31,6 +31,11 @@ import Testing
             == .machineAway(name: "Box", status: status), "\(state)")
       }
     }
+    // A status that still says connected does not make a lost line this computer's engine.
+    let status = status(.connected)
+    #expect(
+      EngineInView.of(machine: ("Box", status), connected: false, setupComplete: true)
+        == .machineAway(name: "Box", status: status))
   }
 
   @Test func aMachineThatAnswersShowsItsChecklistWhileSomethingIsMissingThere() {

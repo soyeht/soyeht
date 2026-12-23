@@ -16,10 +16,13 @@ public enum EngineInView: Sendable, Equatable {
   static func of(
     machine: (name: String, status: MachineStatus)?, connected: Bool, setupComplete: Bool
   ) -> EngineInView {
-    if let machine, machine.status.state != .connected {
+    guard let machine else {
+      return connected ? .answers(needsSetup: !setupComplete) : .thisComputerDown
+    }
+    guard machine.status.state == .connected, connected else {
       return .machineAway(name: machine.name, status: machine.status)
     }
-    return connected ? .answers(needsSetup: !setupComplete) : .thisComputerDown
+    return .answers(needsSetup: !setupComplete)
   }
 }
 

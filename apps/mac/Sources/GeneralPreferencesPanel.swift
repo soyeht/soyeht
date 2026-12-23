@@ -16,7 +16,8 @@ struct GeneralPreferencesPanel: View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x12) {
       Text("Setup")
         .font(MacTheme.ui(MacTheme.TypeScale.body, weight: .semibold))
-      if case .machineAway(let name, let status) = machines.engineInView {
+      let engine = machines.engineInView
+      if case .machineAway(let name, let status) = engine {
         Text("\(name): \(status.text)")
           .font(MacTheme.ui(MacTheme.TypeScale.caption))
           .foregroundStyle(MacTheme.secondary)
@@ -26,7 +27,7 @@ struct GeneralPreferencesPanel: View {
             .font(MacTheme.mono(MacTheme.TypeScale.caption)).textSelection(.enabled)
         }
       } else {
-        ReadinessChecklistView(client: client)
+        ReadinessChecklistView(client: client, engine: engine)
       }
       Text("Agent attention")
         .padding(.top, MacTheme.Space.x10)

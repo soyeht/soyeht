@@ -349,6 +349,7 @@
       handle.client.connected = true
       #expect(registry.engineInView == .answers(needsSetup: true))
       handle.client.connected = false
+      #expect(registry.engineInView == .machineAway(name: "B", status: handle.status))
       registry.select(.local)
       #expect(registry.engineInView == .answers(needsSetup: true))
     }

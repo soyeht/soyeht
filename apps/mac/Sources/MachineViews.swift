@@ -3,6 +3,9 @@ import SoyehtClient
 import SoyehtProtocol
 import SwiftUI
 
+/// What the window calls the computer it runs on.
+private let thisMac = "This Mac"
+
 /// The colour of a machine's state dot, from the palette's roles.
 @MainActor private func dot(_ state: MachineStatus.State) -> Color {
   switch state {
@@ -41,7 +44,7 @@ struct MachineSwitcher: View {
     .popover(isPresented: $presented, arrowEdge: .bottom) { list }
   }
 
-  private var activeName: String { machines.machineInView?.displayName ?? "This Mac" }
+  private var activeName: String { machines.machineInView?.displayName ?? thisMac }
   private var activeDot: Color {
     machines.machineInView.map { dot($0.status.state) }
       ?? (machines.local.connected && !machines.loadFailed ? MacTheme.success : MacTheme.warning)
@@ -50,7 +53,7 @@ struct MachineSwitcher: View {
   private var list: some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x4) {
       row(
-        name: "This Mac", detail: nil,
+        name: thisMac, detail: nil,
         color: machines.local.connected ? MacTheme.success : MacTheme.warning,
         selected: machines.selection == .local, id: "local"
       ) { choose(.local) }
@@ -248,7 +251,7 @@ struct MachineAwayStage: View {
       Text(ClientPolicy.machineAway)
         .font(MacTheme.chrome(MacTheme.TypeScale.control)).foregroundStyle(MacTheme.secondary)
         .multilineTextAlignment(.center)
-      Button("Show This Mac") { machines.select(.local) }.buttonStyle(NeoPillButtonStyle())
+      Button("Show \(thisMac)") { machines.select(.local) }.buttonStyle(NeoPillButtonStyle())
         .accessibilityIdentifier("machine-show-local")
     }
     .frame(maxWidth: DesignTokens.Layout.readinessWidth)

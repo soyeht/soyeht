@@ -145,14 +145,17 @@ struct PaneGrid: View {
 
   /// What stands where the panes would be, for the engine in view (`EngineInView`).
   @ViewBuilder private var emptyStage: some View {
-    switch machines.engineInView {
+    let engine = machines.engineInView
+    switch engine {
     case .machineAway(let name, _): MachineAwayStage(machines: machines, name: name)
-    case .thisComputerDown: beginStage(offersNewPane: false, showsSetup: true)
-    case .answers(let needsSetup): beginStage(offersNewPane: true, showsSetup: needsSetup)
+    case .thisComputerDown: beginStage(engine, offersNewPane: false, showsSetup: true)
+    case .answers(let needsSetup): beginStage(engine, offersNewPane: true, showsSetup: needsSetup)
     }
   }
 
-  private func beginStage(offersNewPane: Bool, showsSetup: Bool) -> some View {
+  private func beginStage(
+    _ engine: EngineInView, offersNewPane: Bool, showsSetup: Bool
+  ) -> some View {
     VStack(spacing: MacTheme.Space.x18) {
       SoyehtMark()
       Text("Your space to begin")
@@ -161,7 +164,7 @@ struct PaneGrid: View {
         Button("New pane", action: onNewPane).buttonStyle(NeoPillButtonStyle(accent: true))
       }
       if showsSetup {
-        ReadinessChecklistView(client: client, offersDiagnostics: true)
+        ReadinessChecklistView(client: client, engine: engine, offersDiagnostics: true)
           .frame(maxWidth: DesignTokens.Layout.readinessWidth)
       }
     }
