@@ -85,6 +85,9 @@ export const clientPolicy = {
   "usageWindow": {
     "weeklyKeyword": "week"
   },
+  "windowMarks": {
+    "folder": "windows"
+  },
   "crashReports": {
     "folder": "crashes",
     "incomingPrefix": "incoming-"

@@ -420,6 +420,7 @@ pub const CONTEXT_BAND_DANGER_ABOVE: f64 = 0.9;
 pub const USAGE_RING_LAST_KNOWN_ARC_OPACITY: f64 = 0.45;
 pub const USAGE_RING_UNAVAILABLE_OPACITY: f64 = 0.46;
 pub const USAGE_WINDOW_WEEKLY_KEYWORD: &str = "week";
+pub const WINDOW_MARKS_FOLDER: &str = "windows";
 pub const CRASH_REPORTS_FOLDER: &str = "crashes";
 pub const CRASH_REPORTS_INCOMING_PREFIX: &str = "incoming-";
 pub const RESPONSE_ATTACHMENTS_TRANSFERS: u64 = 4;

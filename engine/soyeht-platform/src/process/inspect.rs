@@ -17,6 +17,10 @@ use std::collections::{HashMap, HashSet};
 #[cfg(unix)]
 mod unix;
 
+#[cfg(windows)]
+pub(crate) use crate::process::windows::executable_of;
+#[cfg(unix)]
+pub(crate) use unix::executable_of;
 #[cfg(unix)]
 pub use unix::{foreground_is_led_by, foreground_of_terminal};
 

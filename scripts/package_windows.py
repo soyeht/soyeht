@@ -21,6 +21,7 @@ password or a token never enters this repository.
 """
 
 import argparse
+import json
 import os
 import shutil
 import struct
@@ -68,6 +69,11 @@ APP_ID = PROFILE["appIds"]["windows"]
 ENGINE_TASK = PROFILE["windowsTasks"]["engine"]
 # The folder below %LOCALAPPDATA% where the profile keeps its data, which the uninstaller names.
 DATA_FOLDER = PROFILE["dataDirectory"]["windows"].replace("/", "\\")
+# The words the uninstaller asks with are the apps' own.
+UNINSTALL_TEXTS = (
+    "uninstallSummary", "uninstallKeepSummary", "uninstallDeleteSummary",
+    "uninstallProjectsKept", "uninstallDelete",
+)
 PTYD_TASK = PROFILE["windowsTasks"]["ptyd"]
 
 ENGINE_PROGRAMS = (
@@ -287,6 +293,18 @@ def stage(plan, out):
     return staging
 
 
+def pascal_text(text):
+    """`text` as it stands between the quotes of a Pascal string."""
+    return text.replace("'", "''")
+
+
+def inno_texts():
+    """The shared texts, as the values `soyeht.iss` reads them by (`UninstallSummary`, ...)."""
+    contract = json.loads((ROOT / "contracts/protocol.json").read_text(encoding="utf-8"))
+    texts = contract["x-clientPolicy"]["texts"]
+    return {name[0].upper() + name[1:]: pascal_text(texts[name]) for name in UNINSTALL_TEXTS}
+
+
 def inno_arguments(plan, staging, out, signing, signtool):
     """The `ISCC` command line after the compiler: every value `soyeht.iss` reads, then the script."""
     values = {
@@ -306,6 +324,7 @@ def inno_arguments(plan, staging, out, signing, signtool):
         "Publisher": PUBLISHER,
         "Url": HOMEPAGE,
         "Icon": PACKAGING / "soyeht.ico",
+        **inno_texts(),
     }
     arguments = [f"/D{name}={value}" for name, value in values.items()]
     if signing:

@@ -159,7 +159,7 @@ fn no_question(_: &Layout) -> Result<String> {
 fn an_open_window_refuses_a_typed_uninstall_before_anything_is_touched() {
     let rig = Rig::new("openwindow");
     let commands = Yes::default();
-    let window = soyeht_platform::fs::announce_window(&rig.layout.data, 7).unwrap();
+    let window = soyeht_platform::fs::announce_window(&window_marks(&rig.layout), 7).unwrap();
     for options in [Options::default(), DELETE_YES] {
         let message = rig.refusal(&commands, &options);
         assert_eq!(message, format!("{UNINSTALL_OTHER_WINDOW} 7"));
@@ -195,6 +195,8 @@ fn a_detached_run_needs_a_window_and_asks_no_question() {
         &["--delete-data", "--after", "42"],
         &["--delete-projects"],
         &["--list-projects", "--delete-data"],
+        &["--list-windows", "--delete-data"],
+        &["--list-projects", "--list-windows"],
     ] {
         assert!(parse(refused).is_err(), "{refused:?}");
     }
@@ -222,6 +224,7 @@ const DELETE: Options = Options {
     delete_data: true,
     delete_projects: false,
     list_projects: false,
+    list_windows: false,
     yes: false,
     remove_app: false,
     detach: false,
@@ -253,6 +256,29 @@ fn the_default_unregisters_both_services_and_keeps_the_data() {
     for legacy in soyeht_protocol::legacy::BUNDLE_IDS {
         assert!(!asked.contains(legacy), "{asked}");
     }
+}
+
+/// Outside a Soyeht terminal a manager that cannot be reached stops nothing, `--delete-data`
+/// included.
+#[test]
+fn with_no_service_manager_the_units_are_removed_and_the_data_goes() {
+    let mut rig = Rig::new("no-manager");
+    rig.layout.system = System::Linux;
+    let units = rig.layout.home.join(".config/systemd/user");
+    fs::create_dir_all(&units).unwrap();
+    let unit = units.join(soyeht_protocol::profile::PROD.ptyd_systemd_unit);
+    fs::write(&unit, "[Unit]\n").unwrap();
+    let commands = Yes {
+        down: &["systemctl"],
+        ..Yes::default()
+    };
+    let result = rig
+        .run(&commands, &DELETE, |_| Ok("prod\n".into()))
+        .unwrap();
+    assert_eq!(result["dataDeleted"], json!(true));
+    let warning = result["warning"].as_str().unwrap();
+    assert!(warning.contains("drops the units"), "{warning}");
+    assert!(!unit.exists() && !rig.layout.data.exists());
 }
 
 #[test]

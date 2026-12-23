@@ -82,6 +82,11 @@ fn can_read(pid: u32) -> io::Result<bool> {
     }
 }
 
+/// The file the process `pid` runs, or `None` when it has ended or cannot be read.
+pub fn executable_of(pid: u32) -> Option<String> {
+    read_process(pid)?.0
+}
+
 /// What the process `pid` runs, or `None` when it has ended or cannot be read (another user's).
 fn program_of(pid: u32) -> Option<Program> {
     let (executable, arguments) = read_process(pid)?;

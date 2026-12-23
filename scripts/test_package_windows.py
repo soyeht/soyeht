@@ -229,10 +229,31 @@ class InstallerScriptTests(unittest.TestCase):
         # An unsigned command line can be quarantined by the system's antivirus: the tasks would
         # stay and fail at every login. The names are the profile's, given by the script.
         uninstall = self.script[self.script.index("procedure CurUninstallStepChanged") :]
-        self.assertRegex(uninstall, r"Code := RunCli\('uninstall'\);\s+if \(Code <> 0\) and RemoveLoginTasks\(\)")
+        # Refused or failed, it is asked again once the programs are ended: only the command line
+        # puts back what keep-awake changed. The names go last.
+        self.assertRegex(
+            uninstall,
+            r"Code := RunCli\('uninstall'\);\s+if Code <> 0 then\s+begin\s+(//[^\n]*\s+)*"
+            r"EndProgramsOfTheFolder\(True\);\s+Code := RunCli\('uninstall'\);\s+end;\s+"
+            r"if \(Code <> 0\) and RemoveLoginTasks\(\)",
+        )
         self.assertIn("RemoveLoginTask(EngineTask)", self.script)
         self.assertIn("RemoveLoginTask(PtydTask)", self.script)
         self.assertIn("EngineTask = '{#EngineTask}'", self.script)
+
+    def test_an_open_window_is_waited_for_and_asked_about_before_anything_changes(self):
+        starts = self.script[self.script.index("function InitializeUninstall") :]
+        starts = starts[: starts.index("\nend;")]
+        self.assertLess(starts.index("WindowStays()"), starts.index("UninstallSilent()"))
+        self.assertIn("MB_RETRYCANCEL, IDCANCEL) <> IDRETRY", starts)
+        self.assertIn("Result := False", starts)
+        self.assertNotIn("EndProgramsOfTheFolder", starts)
+
+    def test_the_uninstaller_asks_in_the_words_of_the_apps(self):
+        values = dict(argument[2:].split("=", 1) for argument in self.arguments() if argument.startswith("/D"))
+        self.assertEqual(values["UninstallDelete"], "Delete my data")
+        self.assertIn("{#UninstallDelete}?", self.script)
+        self.assertEqual(package.pascal_text("the app's"), "the app''s")
 
     def test_the_command_line_is_given_the_profile_it_was_built_for(self):
         self.assertIn("'--profile ' + Profile", self.script)

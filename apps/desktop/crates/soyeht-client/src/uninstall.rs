@@ -17,7 +17,7 @@ use soyeht_protocol::{
     Pane, PaneMode, PaneState,
     client_policy::{
         UNINSTALL_APP_IMAGE_NOTE, UNINSTALL_NOT_STARTED, UNINSTALL_OTHER_WINDOW,
-        UNINSTALL_PACKAGE_NOTE, UNINSTALL_PROGRAMS_NOTE, UNINSTALL_WORKING,
+        UNINSTALL_PACKAGE_NOTE, UNINSTALL_PROGRAMS_NOTE, UNINSTALL_WORKING, WINDOW_MARKS_FOLDER,
     },
     data_directory::APPIMAGE_FOLDER,
     profile::BUILD_PROFILE,
@@ -83,7 +83,7 @@ fn afterwards(executable: &Path) -> &'static str {
     }
 }
 
-/// Opens the installer's uninstaller, which outlives this window and ends it.
+/// Opens the installer's uninstaller, which outlives this window; the window ends itself.
 pub fn open_installer(uninstaller: &Path) -> io::Result<()> {
     let log = std::env::temp_dir().join("soyeht-next-uninstaller.log");
     soyeht_platform::process::detached::spawn_detached(uninstaller, &[], &log).map(drop)
@@ -93,7 +93,7 @@ pub fn open_installer(uninstaller: &Path) -> io::Result<()> {
 /// window can refuse while it is. The mark lasts as long as the returned file.
 pub fn announce() -> Option<File> {
     let directory = profile::data_directory_of_profile().ok()?; // ignored: the window says it.
-    platform_fs::announce_window(&directory, std::process::id())
+    platform_fs::announce_window(&directory.join(WINDOW_MARKS_FOLDER), std::process::id())
         .map_err(|error| log::failure("desktop.window_not_announced", &error))
         .ok() // ignored: logged above, and the window works without the mark.
 }
@@ -134,7 +134,8 @@ pub enum Refusal {
 pub fn start(delete_data: bool, delete_projects: bool) -> Result<(), Refusal> {
     let directory =
         profile::data_directory_of_profile().map_err(|_| Refusal::Failed(Failure::Profile))?;
-    let others = platform_fs::open_windows(&directory, std::process::id()).map_err(|error| {
+    let marks = directory.join(WINDOW_MARKS_FOLDER);
+    let others = platform_fs::open_windows(&marks, std::process::id()).map_err(|error| {
         log::failure("desktop.windows_not_listed", &error);
         Refusal::Failed(Failure::Unavailable)
     })?;
@@ -196,6 +197,8 @@ pub struct Uninstall {
     phase: Phase,
     projects: Option<Projects>,
     delete_projects: bool,
+    /// Why `soyeht` did not start the uninstall, in its words, when it said.
+    reason: Option<String>,
 }
 
 impl Uninstall {
@@ -211,6 +214,7 @@ impl Uninstall {
             phase: Phase::Closed,
             projects: None,
             delete_projects: false,
+            reason: None,
         }
     }
 
@@ -285,13 +289,19 @@ impl Uninstall {
             return false;
         }
         self.phase = Phase::Working;
+        self.reason = None;
         true
     }
 
     pub fn refused(&mut self, refusal: &Refusal) {
         self.phase = match refusal {
             Refusal::OtherWindow(process) => Phase::OtherWindow(*process),
-            Refusal::Failed(_) => Phase::NotStarted,
+            Refusal::Failed(failure) => {
+                if let Failure::Refused { reason, .. } = failure {
+                    self.reason = Some(reason.clone());
+                }
+                Phase::NotStarted
+            }
         };
     }
 
@@ -312,7 +322,14 @@ impl Uninstall {
         match self.phase {
             Phase::Closed | Phase::Asking => None,
             Phase::Working => Some((UNINSTALL_WORKING.into(), false)),
-            Phase::NotStarted | Phase::NoUninstaller => Some((UNINSTALL_NOT_STARTED.into(), true)),
+            Phase::NotStarted | Phase::NoUninstaller => Some((
+                self.reason
+                    .as_ref()
+                    .map_or(UNINSTALL_NOT_STARTED.into(), |reason| {
+                        format!("{UNINSTALL_NOT_STARTED} {reason}").into()
+                    }),
+                true,
+            )),
             Phase::OtherWindow(process) => {
                 Some((format!("{UNINSTALL_OTHER_WINDOW} {process}").into(), true))
             }
@@ -445,7 +462,21 @@ mod tests {
         let (said, problem) = uninstall.message().unwrap();
         assert!(said.ends_with("321") && problem, "{said}");
         assert!(uninstall.begin());
+        uninstall.refused(&Refusal::Failed(Failure::Refused {
+            status: "status:1".into(),
+            reason: "The Trash cannot be used".into(),
+        }));
+        let (said, problem) = uninstall.message().unwrap();
+        assert!(
+            said.ends_with(" The Trash cannot be used") && problem,
+            "{said}"
+        );
+        assert!(uninstall.begin());
         uninstall.refused(&Refusal::Failed(Failure::Unavailable));
+        assert_eq!(
+            uninstall.message(),
+            Some((UNINSTALL_NOT_STARTED.into(), true))
+        );
         uninstall.cancel();
         assert!(!uninstall.shown());
     }

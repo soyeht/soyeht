@@ -13,7 +13,9 @@ fn in_unit(unit: &str) -> String {
 #[test]
 fn a_command_the_uninstall_would_end_is_told_from_one_it_would_not() {
     let units = [PTYD, ENGINE];
-    let way = |system, cgroup: &str, supervisor| way(system, cgroup, units, supervisor, &[30, 20]);
+    let way = |system, cgroup: &str, supervisor| {
+        way(system, cgroup, units, [supervisor, None], &[30, 20])
+    };
     // In a unit of the profile, whoever the parents are (a multiplexer outlives its shell).
     for unit in units {
         assert_eq!(way(System::Linux, &in_unit(unit), None), Way::Unit);
@@ -31,6 +33,22 @@ fn a_command_the_uninstall_would_end_is_told_from_one_it_would_not() {
     }
     assert_eq!(way(System::Windows, "", Some(20)), Way::Stuck);
     assert_eq!(way(System::Windows, "", Some(7)), Way::Stays);
+}
+
+/// What an agent's shell tool runs is below the engine, not the supervisor.
+#[test]
+fn a_command_below_the_engine_is_handed_over_too() {
+    let units = [PTYD, ENGINE];
+    for system in [System::Linux, System::Macos] {
+        let below = way(system, "", units, [Some(7), Some(30)], &[30, 20]);
+        assert_eq!(below, Way::Session);
+    }
+    let terminal = Terminal::new("engine-holder");
+    let data = &terminal.rig.layout.data;
+    assert_eq!(holders(data), [None, None]);
+    let _engine =
+        soyeht_platform::fs::lock_singleton(data, soyeht_platform::fs::ENGINE_LOCK).unwrap();
+    assert_eq!(holders(data), [None, Some(std::process::id())]);
 }
 
 /// What a session would have been started with.
@@ -213,4 +231,13 @@ fn what_cannot_be_handed_over_changes_nothing() {
         ["systemctl --user show-environment"]
     );
     assert!(unit.is_file());
+}
+
+#[test]
+fn with_a_window_open_the_terminal_is_not_said_to_close_shortly() {
+    let log = Path::new("/state/prod-4.log");
+    let waits = announcement(true, log);
+    assert!(waits.contains("Close the Soyeht window") && waits.contains("5 minutes"));
+    assert!(!waits.contains("in a few seconds"), "{waits}");
+    assert!(announcement(false, log).contains("close in a few seconds"));
 }
