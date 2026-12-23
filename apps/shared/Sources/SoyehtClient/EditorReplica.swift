@@ -176,13 +176,48 @@ extension EngineClient {
   }
 
   public func loadEditorViewport(fileId: String, fromLine: UInt32) async throws {
-    if let task = editorWriteTasks[fileId] { await task.value }
-    guard let revision = editorFiles[fileId]?.file.revision else {
-      throw ClientFailure.invalidSnapshot
+    guard editorFiles[fileId] != nil else { throw ClientFailure.invalidSnapshot }
+    try await takeEditorPage(fileId, from: fromLine)
+  }
+
+  /// Whether a read asked at `generation` may still replace the page: since then the person has
+  /// queued no edit and no other page or reload was asked for, and nothing typed is on its way.
+  private func editorReadIsCurrent(_ fileId: String, _ generation: UInt64) -> Bool {
+    editorRefreshGeneration[fileId] == generation
+      && editorWriteQueues[fileId]?.isEmpty != false && editorWriteTasks[fileId] == nil
+  }
+
+  /// Reads the page from `start` and takes it when it is current. A key typed or a change
+  /// reported while it was on its way sends the read again, after the writes: an answer without
+  /// that key would take it off the screen. Nil when nothing was taken, as when the file closed.
+  @discardableResult
+  private func takeEditorPage(_ fileId: String, from start: UInt32) async throws
+    -> FileReadResult?
+  {
+    while editorFiles[fileId] != nil {
+      await settleEditorWrites(fileId)
+      // A key that came meanwhile is written first.
+      if editorWriteTasks[fileId] != nil { continue }
+      // Edits that nothing is sending would keep every read from being current.
+      guard editorWriteQueues[fileId]?.isEmpty != false,
+        let revision = editorFiles[fileId]?.file.revision
+      else { break }
+      // A reload still waiting or on its way holds the page this one replaces.
+      invalidateEditorRefresh(fileId)
+      let generation = editorRefreshGeneration[fileId] ?? 0
+      do {
+        let page = try await previewEditorFile(
+          fileId: fileId, revision: revision, source: .buffer, fromLine: start,
+          lineCount: EditorViewportPaging.pageLines)
+        guard editorReadIsCurrent(fileId, generation) else { continue }
+        acceptEditorRead(page, requested: EditorViewportPaging.pageLines)
+        return page
+      } catch {
+        // A refusal because the file moved on under the revision asked for is asked again.
+        guard !editorReadIsCurrent(fileId, generation) else { throw error }
+      }
     }
-    _ = try await readEditorFile(
-      fileId: fileId, revision: revision, fromLine: fromLine,
-      lineCount: EditorViewportPaging.pageLines)
+    return nil
   }
 
   @discardableResult
@@ -338,21 +373,20 @@ extension EngineClient {
     let fromLine = EditorViewportPaging.landingStart(
       line: line ?? loaded.fromLine, loadedFrom: loaded.fromLine, loadedTo: loaded.toLine,
       askedLines: editorFiles[fileId]?.viewportRequestedLines)
-    try await readEditorPage(fileId, from: fromLine, holding: line)
+    try await readEditorLines(fileId, from: fromLine, holding: line)
   }
 
-  /// Reads the page from `start`, again from `line` when the engine cut it short of that line.
+  /// Reads the page from `start`, again from `line` when that page does not hold it: the engine
+  /// cut it short, or the file shrank while it was on its way, and then from its last line.
   @discardableResult
-  func readEditorPage(
-    _ fileId: String, from start: UInt32, holding line: UInt32?, revision: String? = nil
-  ) async throws -> FileReadResult {
-    let page = try await readEditorFile(
-      fileId: fileId, revision: revision, fromLine: start,
-      lineCount: EditorViewportPaging.pageLines)
-    guard let line, page.toLine <= line else { return page }
-    return try await readEditorFile(
-      fileId: fileId, revision: revision, fromLine: line,
-      lineCount: EditorViewportPaging.pageLines)
+  private func readEditorLines(_ fileId: String, from start: UInt32, holding line: UInt32?)
+    async throws -> FileReadResult?
+  {
+    let page = try await takeEditorPage(fileId, from: start)
+    guard let page, let line else { return page }
+    let wanted = min(line, max(page.file.lineCount, 1) - 1)
+    guard wanted < page.fromLine || wanted >= page.toLine else { return page }
+    return try await takeEditorPage(fileId, from: wanted)
   }
 
   // A command that names a line counts it in the whole file: the loaded page is only what is
@@ -384,19 +418,18 @@ extension EngineClient {
   }
 
   /// Reads the page that holds `line` when the loaded one does not, and returns it; nil when
-  /// nothing had to be read.
+  /// nothing had to be read. `start` is the page to read when the caller knows a better one.
   @discardableResult
-  func loadEditorPage(
-    _ fileId: String, holding line: UInt32, from start: UInt32? = nil, revision: String? = nil
-  ) async throws -> FileReadResult? {
+  func loadEditorPage(_ fileId: String, holding line: UInt32, from start: UInt32? = nil)
+    async throws -> FileReadResult?
+  {
     guard let loaded = editorFiles[fileId]?.viewport,
       line < loaded.fromLine || line >= loaded.toLine
     else { return nil }
     let landing = EditorViewportPaging.landingStart(
       line: line, loadedFrom: loaded.fromLine, loadedTo: loaded.toLine,
       askedLines: editorFiles[fileId]?.viewportRequestedLines)
-    return try await readEditorPage(
-      fileId, from: start ?? landing, holding: line, revision: revision)
+    return try await readEditorLines(fileId, from: start ?? landing, holding: line)
   }
 
   /// Moves to a boundary of the file that the text `held` stops short of. False leaves the key
@@ -645,10 +678,7 @@ extension EngineClient {
     let result = try await previewEditorFile(
       fileId: fileId, source: .buffer, fromLine: viewport.fromLine,
       lineCount: max(1, viewport.toLine - viewport.fromLine))
-    guard editorRefreshGeneration[fileId] == generation,
-      editorWriteQueues[fileId]?.isEmpty != false,
-      editorWriteTasks[fileId] == nil
-    else { return }
+    guard editorReadIsCurrent(fileId, generation) else { return }
     acceptEditorRead(result)
   }
 

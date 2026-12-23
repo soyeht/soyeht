@@ -40,9 +40,7 @@ extension EngineClient {
     editorNavigationTarget = EditorNavigationTarget(
       id: UUID().uuidString, fileId: fileId, position: current.range.start,
       selectionEnd: current.range.end)
-    if let page = try await loadEditorPage(
-      fileId, holding: current.range.start.line, revision: result.revision)
-    {
+    if let page = try await loadEditorPage(fileId, holding: current.range.start.line) {
       result = try await requestEditorFind(
         fileId, revision: result.revision, query: query, from: current.range.start,
         direction: .next, page: page)

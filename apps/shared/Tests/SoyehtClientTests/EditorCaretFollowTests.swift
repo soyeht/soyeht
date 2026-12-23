@@ -38,9 +38,14 @@
     }
 
     func fit() {
-      let lines = textView.string.components(separatedBy: "\n").count
-      EditorTextLayout.fit(
-        textView, visible: scroll.contentSize, documentHeight: CGFloat(20 * lines + 20))
+      var height = CGFloat(20 * textView.string.components(separatedBy: "\n").count + 20)
+      if textView.textContainer?.widthTracksTextView == false, let layout = textView.layoutManager,
+        let container = textView.textContainer
+      {
+        layout.ensureLayout(for: container)
+        height = max(height, layout.usedRect(for: container).height + 20)
+      }
+      EditorTextLayout.fit(textView, visible: scroll.contentSize, documentHeight: height)
     }
 
     func type(_ text: String, at offset: Int? = nil) throws {
@@ -52,16 +57,19 @@
       EditorTextLayout.apply(plan, to: textView)
     }
 
-    func caretIsVisible() throws -> Bool {
+    /// Whether a caret at `offset`, by default the selection's start, is on screen.
+    func caretIsVisible(at offset: Int? = nil) throws -> Bool {
       let layout = try #require(textView.layoutManager)
       let container = try #require(textView.textContainer)
       layout.ensureLayout(for: container)
-      let offset = textView.selectedRange().location
-      let before = layout.glyphRange(
-        forCharacterRange: NSRange(location: offset - 1, length: 1), actualCharacterRange: nil)
-      let glyph = layout.boundingRect(forGlyphRange: before, in: container)
+      let offset = offset ?? textView.selectedRange().location
+      // A caret stands after the character before it, or before the first one.
+      let beside = layout.glyphRange(
+        forCharacterRange: NSRange(location: max(0, offset - 1), length: 1),
+        actualCharacterRange: nil)
+      let glyph = layout.boundingRect(forGlyphRange: beside, in: container)
       let caret = NSPoint(
-        x: glyph.maxX + textView.textContainerOrigin.x,
+        x: (offset == 0 ? glyph.minX : glyph.maxX) + textView.textContainerOrigin.x,
         y: glyph.midY + textView.textContainerOrigin.y)
       return scroll.contentView.bounds.insetBy(dx: -1, dy: 0).contains(caret)
     }
@@ -99,10 +107,30 @@
   }
 
   @MainActor @Test func aWrappedLineKeepsTheCaretInViewWithoutScrollingSideways() throws {
-    let editor = Editor("", wraps: true)
-    try editor.type(words)
+    // One line that wraps to more rows than the view holds.
+    let long = String(repeating: words, count: 4)
+    let editor = Editor(long, wraps: true)
+    try editor.type("x", at: long.utf16.count)
     #expect(try editor.caretIsVisible())
+    #expect(editor.scroll.contentView.bounds.minY > 0)
     #expect(editor.scroll.contentView.bounds.minX == 0)
+  }
+
+  /// A Vim visual selection taller than the view follows the end the motion drags.
+  @MainActor @Test func theDraggedEndOfASelectionIsBroughtIntoView() throws {
+    let lines = Array(repeating: "line", count: 60).joined(separator: "\n")
+    let editor = Editor(lines)
+    let middle = lines.utf16.count / 2
+    func select(_ from: Int, _ to: Int) {
+      EditorTextLayout.select([NSRange(location: from, length: to - from)], in: editor.textView)
+    }
+    select(middle, middle)
+    select(middle, lines.utf16.count)
+    #expect(try editor.caretIsVisible(at: lines.utf16.count))
+    select(0, middle + 1)
+    #expect(try editor.caretIsVisible(at: 0))
+    select(10, middle + 1)
+    #expect(try editor.caretIsVisible(at: 10))
   }
 
   /// Vim motions set the selection themselves; the view follows them too.
