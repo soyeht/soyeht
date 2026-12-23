@@ -33,37 +33,6 @@ public struct EditorFileView: Sendable {
   }
 }
 
-public struct EditorNavigationTarget: Sendable {
-  public let id: String
-  public let fileId: String
-  public let position: TextPosition
-  /// When set, the landing selects `position..<selectionEnd`, such as a match.
-  public let selectionEnd: TextPosition?
-  /// When set, the landing is a move to this end of the file.
-  public let boundary: EditorDocumentBoundary?
-
-  public init(
-    id: String, fileId: String, position: TextPosition, selectionEnd: TextPosition? = nil,
-    boundary: EditorDocumentBoundary? = nil
-  ) {
-    self.id = id
-    self.fileId = fileId
-    self.position = position
-    self.selectionEnd = selectionEnd
-    self.boundary = boundary
-  }
-
-  /// What of the `landing` the view brings on screen: all of it, or, for a move to an end of
-  /// the file, the side that moved.
-  public func revealed(in landing: NSRange) -> NSRange {
-    switch boundary {
-    case .start: NSRange(location: landing.location, length: 0)
-    case .end: NSRange(location: NSMaxRange(landing), length: 0)
-    case nil: landing
-    }
-  }
-}
-
 /// Which end of the engine-owned edit history a replay walks.
 public enum EditorHistoryDirection: Sendable {
   case undo
@@ -384,6 +353,91 @@ extension EngineClient {
     return try await readEditorFile(
       fileId: fileId, revision: revision, fromLine: line,
       lineCount: EditorViewportPaging.pageLines)
+  }
+
+  // A command that names a line counts it in the whole file: the loaded page is only what is
+  // drawn.
+
+  /// Puts the caret on `line` of the file and shows it. A line past the end is the last one.
+  public func goToEditorLine(_ fileId: String, line: UInt32, column: UInt32 = 0) async throws {
+    await settleEditorWrites(fileId)
+    guard let file = editorFiles[fileId]?.file else { throw ClientFailure.invalidSnapshot }
+    let position = TextPosition(line: min(line, max(file.lineCount, 1) - 1), column: column)
+    try await showEditorTarget(
+      EditorNavigationTarget(id: UUID().uuidString, fileId: fileId, position: position))
+  }
+
+  /// Names the target before its page is read, so the view gets both together: a page without
+  /// its target is scrolled where the last one was, and the view asks for the page of that
+  /// place instead. `start` is the page to read for it when the caller knows a better one.
+  func showEditorTarget(_ target: EditorNavigationTarget, reading start: UInt32? = nil)
+    async throws
+  {
+    editorNavigationTarget = target
+    do {
+      try await loadEditorPage(target.fileId, holding: target.position.line, from: start)
+    } catch {
+      // Left pending, it would move the caret when its line came into view later.
+      if editorNavigationTarget?.id == target.id { editorNavigationTarget = nil }
+      throw error
+    }
+  }
+
+  /// Reads the page that holds `line` when the loaded one does not, and returns it; nil when
+  /// nothing had to be read.
+  @discardableResult
+  func loadEditorPage(
+    _ fileId: String, holding line: UInt32, from start: UInt32? = nil, revision: String? = nil
+  ) async throws -> FileReadResult? {
+    guard let loaded = editorFiles[fileId]?.viewport,
+      line < loaded.fromLine || line >= loaded.toLine
+    else { return nil }
+    let landing = EditorViewportPaging.landingStart(
+      line: line, loadedFrom: loaded.fromLine, loadedTo: loaded.toLine,
+      askedLines: editorFiles[fileId]?.viewportRequestedLines)
+    return try await readEditorPage(
+      fileId, from: start ?? landing, holding: line, revision: revision)
+  }
+
+  /// Moves to a boundary of the file that the text `held` stops short of. False leaves the key
+  /// to the text view, whose own motion reaches it.
+  public func reachEditorBoundary(
+    _ boundary: EditorDocumentBoundary, held: FileReadResult?,
+    extending selection: SoyehtProtocol.TextRange?
+  ) -> Bool {
+    guard let held, !boundary.isHeld(by: held) else { return false }
+    Task {
+      do {
+        try await goToEditorBoundary(held.file.fileId, boundary, extending: selection)
+      } catch {
+        problem = error.localizedDescription
+      }
+    }
+    return true
+  }
+
+  /// Goes to the boundary as to any line of the file, reading the page that holds it when the
+  /// loaded one does not. Only that page is read, however long the file is.
+  func goToEditorBoundary(
+    _ fileId: String, _ boundary: EditorDocumentBoundary,
+    extending selection: SoyehtProtocol.TextRange?
+  ) async throws {
+    await settleEditorWrites(fileId)
+    guard let file = editorFiles[fileId]?.file else { throw ClientFailure.invalidSnapshot }
+    let line = boundary == .start ? 0 : max(file.lineCount, 1) - 1
+    // A selection that fits the last page reads that page, so that both its ends are on it.
+    let lastPage =
+      max(file.lineCount, EditorViewportPaging.pageLines) - EditorViewportPaging.pageLines
+    let fitting = selection.map { boundary == .end && $0.start.line >= lastPage } ?? false
+    try await showEditorTarget(
+      EditorNavigationTarget(
+        id: UUID().uuidString, fileId: fileId,
+        position: TextPosition(line: line, column: boundary == .start ? 0 : .max),
+        boundary: boundary),
+      reading: fitting ? lastPage : nil)
+    // The selection is named once the page says how much of it that page holds.
+    guard selection != nil, let page = editorFiles[fileId]?.viewport else { return }
+    editorNavigationTarget = boundary.target(in: page, extending: selection)
   }
 
   @discardableResult
