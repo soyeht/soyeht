@@ -212,7 +212,8 @@ def settle_recheck(root: Path, record: dict, result: Search) -> None:
     A step that fails on the commit before it, where it passed earlier in this search, is recorded as
     `host` and not as `flaky`: both blame nobody, count toward `chronic` and leave the last green main
     where it is, but a `flaky` pass is closed while a `host` run is done again after
-    `HOST_RETRY_SECONDS`, and the steps after the failing one have not run on this head."""
+    `HOST_RETRY_SECONDS`, and the steps after the failing one have not run on this head. Both keep the
+    commit as `suspect`: where to start on a step that becomes `chronic`."""
     step = record["failed_step"]
     record["recheck"] = [{"sha": commit, "result": outcome} for commit, outcome in result.recheck.items()]
     if not result.suspect:
@@ -220,12 +221,12 @@ def settle_recheck(root: Path, record: dict, result: Search) -> None:
     suspect, (parent, before) = commit_info(root, result.suspect), next(iter(result.recheck.items()))
     named = f"{suspect['sha'][:12]} ({suspect['subject']})"
     if before == BAD:
-        record["result"] = HOST_RESULT
+        record["suspect"], record["result"] = suspect, HOST_RESULT
         note_flake(record, gate_flakes.FAILED_ON_GREEN)
         text = (f"step {step} also fails on {parent[:12]}, the commit before {named}, where it passed earlier in "
                 "this search: the host or a flaky test, not a commit, so nothing is reverted")
     elif result.recheck.get(result.suspect) == GOOD:
-        record["result"] = "flaky"
+        record["suspect"], record["result"] = suspect, "flaky"
         note_flake(record, gate_flakes.PASSED_ON_RERUN)
         text = (f"step {step} passed when run once more on {named}, where the search ended: it is flaky, no "
                 "commit is blamed, and the steps after it have not run on this commit")

@@ -209,11 +209,18 @@ the commit is the first since) and, when it passes there, once more on the commi
 - It fails before: the result is `host`, with no culprit and no candidate. `host` and not `flaky`, because
   the pass must stay open: a `host` run is done again after 30 minutes, and the steps after the failing
   one have not run on this head. The step enters `flakes.json` (`failed-on-green`), so a second time in
-  ten runs makes it `chronic`. The last green main does not move, and the gate plan prints a note, not the
-  warning that main is red.
+  ten runs makes it `chronic`. That counts heads: the retries of one head are one time. The last green main
+  does not move, and the gate plan prints a note, not the warning that main is red.
 - It passes on the commit: the result is `flaky`, counted in the same way.
 - A run that says nothing (the gate cannot run, or a timing step fails on a busy host): the commit stays
   a candidate, which nobody reverts.
+
+A `host` or `flaky` result of these runs keeps the commit in the record as `suspect`. The opposite error stays
+possible: a commit that makes a step fail only sometimes is recorded as `flaky`, the pass closes, and
+`chronic` is the only net, with `suspect` as the place to start looking.
+
+The watch reverts on this evidence and not on the name alone: a record that names a culprit without the two
+runs under `recheck` (an older version wrote it) is a candidate.
 
 A control that fails twice is counted in `flakes.json` too: it is the same evidence. The cost is at most
 two more runs of one step, only when a commit is about to be named.

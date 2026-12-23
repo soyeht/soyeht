@@ -244,6 +244,7 @@ class RecheckTests(SyntheticRepositoryCase):
         record = self.judge(1)
         self.assert_blames_nobody(record, post_merge_records.HOST_RESULT)
         self.assertNotIn("candidates", record)
+        self.assertEqual(record["suspect"]["sha"], self.shas[2])
         self.assertEqual(self.ran_on()[-1], 1, "the commit itself is not run again")
         self.assertIn(f"also fails on {self.shas[1][:12]}, the commit before {self.shas[2][:12]}", record["note"])
         self.assertIn("the host or a flaky test, not a commit", post_merge_records.report(record))
@@ -256,6 +257,7 @@ class RecheckTests(SyntheticRepositoryCase):
         record = self.judge(0, 0)
         self.assert_blames_nobody(record, "flaky")
         self.assertNotIn("candidates", record)
+        self.assertEqual(record["suspect"]["sha"], self.shas[2])
         self.assertIn(f"passed when run once more on {self.shas[2][:12]}", record["note"])
         self.assertNotIn("flaked earlier in this run", record["note"])
         self.assertEqual(self.chronic_kinds(), [("unit", gate_flakes.PASSED_ON_RERUN)])
@@ -263,6 +265,7 @@ class RecheckTests(SyntheticRepositoryCase):
     def assert_leaves_a_candidate(self, record, asked):
         self.assert_blames_nobody(record, "fail")
         self.assertEqual([c["sha"] for c in record["candidates"]], [self.shas[2]])
+        self.assertNotIn("suspect", record)
         self.assertIn(f"on {self.shas[asked][:12]}", record["note"])
         self.assertIn("is not reverted", record["note"])
         self.assertEqual(self.chronic_kinds(), [])

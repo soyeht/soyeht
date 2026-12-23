@@ -536,12 +536,16 @@ def reads_leaving_the_crate():
                             yield relative.as_posix(), target.relative_to(gate_plan.ROOT).as_posix()
 
 
-# Engine sources whose `docs` literals are paths in the project a person has open, not in this repository.
-NAMES_A_PERSONS_PROJECT = (
-    "engine/soyeht-engine/src/editor/project_paths.rs",
-    "engine/soyeht-engine/src/editor/project_watch_tests.rs",
-    "engine/soyeht-engine/src/tasks/drift.rs",
-)
+# (engine source, path it names) -> why that literal is no read of this repository. An entry that no
+# longer names such a literal fails the test.
+NOT_A_READ_OF_THIS_REPOSITORY = {
+    ("engine/soyeht-engine/src/editor/project_paths.rs", "docs"): "a folder of the project a test creates",
+    ("engine/soyeht-engine/src/editor/project_watch_tests.rs", "docs"): "a folder of the project a test creates",
+    ("engine/soyeht-engine/src/tasks/drift.rs", "docs/adr"): "a folder of the workspace whose tasks are checked",
+    ("engine/soyeht-engine/src/tasks/drift.rs", "docs/contracts"): "a folder of the workspace whose tasks are checked",
+    ("engine/soyeht-engine/src/tasks/drift.rs", "docs/contracts/03-workspace-tasks.md"):
+        "a file of the workspace whose tasks are checked",
+}
 
 
 def git_files(path: str = ".") -> list[str]:
@@ -550,16 +554,31 @@ def git_files(path: str = ".") -> list[str]:
     return [name for name in output.split("\0") if name]
 
 
+def path_from_the_root(literal: str, tracked: set[str]) -> str | None:
+    """The path outside `engine/` that a Rust literal names from the root of the repository, or None.
+
+    `"{root}/docs/a.md"` names `docs/a.md`, and after a placeholder a file of the root counts too. A bare
+    `"README.md"` or `".gitignore"` does not: the engine's sources use those names for files of any project."""
+    rest = re.sub(r"^\{[^{}]*\}/", "", literal)
+    fixed = rest.split("{")[0].rstrip("/")
+    named = fixed in tracked and ("/" in fixed or rest != literal) or fixed + "/" in tracked
+    return fixed if named and fixed.split("/")[0] != "engine" else None
+
+
+def files_and_folders(files: list[str]) -> set[str]:
+    """The files, and each folder that holds one, with a `/` at its end."""
+    return {*files, *(f"{folder}/" for name in files for folder in Path(name).parents if folder.name)}
+
+
 def engine_paths_from_the_root():
     """(source file, repository path) for each literal of an engine source that names an existing path from
     the root, outside `engine/`: joined to a climb made with `parent()`, it is a read that
     `reads_leaving_the_crate` cannot see."""
-    tops = {name.split("/")[0] for name in git_files() if "/" in name} - {"engine"}
+    tracked = files_and_folders(git_files())
     for source in git_files("engine"):
         if source.endswith(".rs"):
             for literal in re.findall(r'"([^"\n]*)"', (gate_plan.ROOT / source).read_text(errors="replace")):
-                fixed = literal.split("{")[0].rstrip("/")
-                if fixed.split("/")[0] in tops and (gate_plan.ROOT / fixed).exists():
+                if fixed := path_from_the_root(literal, tracked):
                     yield source, fixed
 
 
@@ -626,14 +645,22 @@ class CanBreakTests(unittest.TestCase):
     def test_every_path_the_engine_names_from_the_root_can_break_its_steps(self):
         hits = set(engine_paths_from_the_root())
         self.assertIn(("engine/soyeht-platform/tests/tcp_listeners.rs", "apps/desktop/crates"), hits)
-        for source, target in sorted(hits):
-            if source in NAMES_A_PERSONS_PROJECT:
-                continue
-            files = git_files(target)
-            with self.subTest(source=source, target=target):
-                self.assertTrue(files)
-                missed = [path for path in files if not self.can_break(path, area="engine")]
-                self.assertEqual(missed, [], f"{source} reads {target}: add it to READ_BY_ENGINE_TESTS")
+        missed = {(source, target) for source, target in hits
+                  if not all(self.can_break(path, area="engine") for path in git_files(target))}
+        exempt = set(NOT_A_READ_OF_THIS_REPOSITORY)
+        self.assertEqual(missed - exempt, set(), "a source reads a path: add the path to READ_BY_ENGINE_TESTS")
+        self.assertEqual(exempt - missed, set(), "an exemption that nothing needs: delete its entry")
+        self.assertTrue(all(reason.strip() for reason in NOT_A_READ_OF_THIS_REPOSITORY.values()))
+
+    def test_a_literal_names_a_path_of_the_root_with_or_without_a_placeholder_before_it(self):
+        tracked = files_and_folders(["LICENSE", "docs/adr/a.md", "engine/Cargo.toml"])
+        for literal, expected in (
+            ("docs/adr", "docs/adr"), ("docs/adr/{name}", "docs/adr"), ("{root}/docs/adr/a.md", "docs/adr/a.md"),
+            ("{}/docs/", "docs"), ("{}/LICENSE", "LICENSE"), ("LICENSE", None), ("doc", None), ("{}/gone", None),
+            ("{root}/engine/Cargo.toml", None), ("{root}", None), ("{a}/{b}", None), ("", None),
+        ):
+            with self.subTest(literal=literal):
+                self.assertEqual(path_from_the_root(literal, tracked), expected)
 
     def test_one_path_that_reaches_the_engine_is_enough(self):
         for path in ("engine/soyeht-engine/src/terminal_capture.rs", "engine/Cargo.lock", "rust-toolchain.toml",

@@ -11,8 +11,10 @@ once, a pass is `flaky` and blames nobody. Otherwise the failing step runs on th
 as a control: a step that fails there too is the host's or the environment's (result `host`, nothing
 is reverted, and the pass stays open: post_merge runs it again after `HOST_RETRY_SECONDS`), and one that passes there starts a search over the commits since, which names one
 culprit, or several candidates when commits cannot run the failing step. A search that ends at a commit
-that cannot reach the failing step names nobody: that result is `host` too. So does one whose commit the
-last two runs of the step, on the commit before it and on it, do not confirm (`host`, `flaky` or a candidate).
+that cannot reach the failing step names nobody: that result is `host` too. Before a commit is named, the
+step runs once more on the commit before it and once more on it. Unless it passes and then fails, there is
+no culprit: the result is `host` or `flaky`, or the commit is only a candidate. A culprit recorded without
+those two runs (`recheck`), by an older version of the gate, is a candidate here and is not reverted.
 
 On a confirmed culprit, with `--apply`, it reverts that commit: a branch `main-watch/revert-<sha>`
 from `origin/main` with `git revert`, pushed as a new branch, a pull request titled
@@ -62,6 +64,7 @@ from pathlib import Path
 import gate_flakes
 import gate_worktree
 import post_merge
+import post_merge_culprit
 import post_merge_editor
 import post_merge_records
 from gate_base import main_checkout, main_health_dir
@@ -238,6 +241,24 @@ def revert_culprit(root: Path, record: dict, culprit: dict, apply: bool, gh: lis
     return Revert(culprit["sha"], branch, title, "merged", pr=url)
 
 
+def is_confirmed(record: dict) -> bool:
+    """The step passed on the commit before the culprit and then failed on the culprit (`recheck`)."""
+    runs = record.get("recheck") or []
+    return ([run.get("result") for run in runs] == [post_merge_culprit.GOOD, post_merge_culprit.BAD]
+            and runs[1].get("sha") == record["culprit"]["sha"])
+
+
+def without_unconfirmed_culprit(record: dict) -> dict:
+    """The record, with a culprit that its own evidence does not confirm turned into a candidate."""
+    culprit = record.get("culprit")
+    if not culprit or is_confirmed(record):
+        return record
+    note = (f"the record names {culprit['sha'][:12]} without the two last runs that confirm a culprit, so it is a "
+            f"candidate and is not reverted; run the gate again with post_merge.py --force --sha {record['sha'][:12]}")
+    return {**record, "culprit": None, "candidates": [culprit],
+            "note": "; ".join(filter(None, [record.get("note"), note]))}
+
+
 def classify(record: dict) -> str:
     if record.get("result") == "pass":
         return "green"
@@ -247,7 +268,7 @@ def classify(record: dict) -> str:
         return "flaky"
     if record.get("result") == post_merge_records.HOST_RESULT:
         return "host"
-    if record.get("culprit"):
+    if record.get("culprit") and is_confirmed(record):
         return "culprit"
     if record.get("candidates"):
         return "ambiguous"
@@ -320,7 +341,7 @@ def run_pass(root: Path, health: Path, arguments: argparse.Namespace) -> int:
     code = post_merge.main(argv)
     if code == post_merge.BUSY_EXIT:
         return post_merge.BUSY_EXIT
-    record = read_json(health / f"{head}.json")
+    record = without_unconfirmed_culprit(read_json(health / f"{head}.json"))
     if code not in (0, 1, NEEDS_MEASUREMENT_EXIT) or not record:
         write_json(status_path, {**base, "result": "infrastructure", "note": "the gate could not run"})
         print("main_watch: the gate could not run; nothing was recorded or reverted", file=sys.stderr)

@@ -297,7 +297,9 @@ the control passes and the search ends at a commit that cannot reach the failing
 record keeps that commit under `cleared`, and the host's load in `load_after_search` (a
 timing-sensitive step also has `load`, from before its rerun). Before a commit is named, the step runs
 once more on the commit before it and then on it (`recheck` in the record): a failure before it is `host`
-too, a pass on it is `flaky`, and a run that says nothing leaves the commit under `candidates`.
+too, a pass on it is `flaky` (both keep the commit under `suspect`), and a run that says nothing leaves
+the commit under `candidates`. `main_watch.py` treats a recorded `culprit` without that `recheck` as a
+candidate: it reverts nothing and names the command that runs the gate again.
 
 A step that fails and passes when run again on the same commit is `flaky` and blames nobody. The gate
 stops at its first failure, so `post_merge.py` then runs the steps the failed run never reached and
