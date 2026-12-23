@@ -97,6 +97,7 @@ impl Core {
             (key, fingerprint, operation),
             &bytes,
         )?;
+        crate::rendered_view::person_typed(self, id, &bytes);
         let request = Request::Input {
             instance_id: input.instance_id.clone(),
             bytes,
