@@ -210,7 +210,6 @@ public enum ClientPolicy {
     public static let machineUnreachable = "This machine cannot be reached. Soyeht keeps trying."
     public static let machineAway = "Its workspaces and panes open here once it is connected."
     public static let machineConnecting = "Connecting to the engine…"
-    public static let machineShowLocal = "Show this computer"
     public static let machineNotSoyeht = "This machine answered with something that is not Soyeht."
     public static let machineEngineChanged = "The Soyeht on this machine is not the one this app knew: it was set up again, or another machine answered. Nothing kept for the old one is used until you confirm."
     public static let machineEngineChangedConfirm = "Use this machine"

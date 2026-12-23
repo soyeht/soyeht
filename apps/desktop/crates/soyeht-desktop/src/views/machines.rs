@@ -25,7 +25,7 @@ use gpui::{
 use soyeht_client::machines::{MachineId, Presence};
 use soyeht_protocol::client_policy::{
     MACHINE_AWAY, MACHINE_CONNECTING, MACHINE_ENGINE_CHANGED_CONFIRM, MACHINE_LINGER_WARNING,
-    MACHINE_SHOW_LOCAL, TRY_AGAIN,
+    TRY_AGAIN,
 };
 
 /// The dot that marks something not as it should be: a connection that is not up.
@@ -253,7 +253,7 @@ pub(super) fn away_stage(
                 .on_click(cx.listener(move |this, _, _, cx| machines::try_again(this, &id, cx))),
         );
     }
-    let back = button("back", Role::Secondary, MACHINE_SHOW_LOCAL)
+    let back = button("back", Role::Secondary, "Show this computer")
         .debug_selector(|| "machine-away-back".to_owned())
         .on_click(cx.listener(|this, _, _, cx| machines::switch(this, &MachineId::local(), cx)));
     empty_state(palette, None, window.machines.in_view_name(), None)
