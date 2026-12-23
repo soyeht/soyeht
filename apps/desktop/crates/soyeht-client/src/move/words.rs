@@ -22,8 +22,8 @@ use soyeht_protocol::{
         MOVE_REFUSAL_TOO_MANY_MOVES, MOVE_REFUSAL_TURN_RUNNING, MOVE_REFUSAL_UNSAFE_PATH,
         MOVE_STAYS_IGNORED, MOVE_STAYS_LARGE, MOVE_STAYS_SECRET, MOVE_UNFINISHED,
         MOVE_WARNING_BRANCH_IN_USE, MOVE_WARNING_EFFORT_NOT_OFFERED, MOVE_WARNING_FOLDER_SHARED,
-        MOVE_WARNING_LFS_POINTERS, MOVE_WARNING_MODE_NOT_CARRIED, MOVE_WARNING_MODEL_NOT_OFFERED,
-        MOVE_WARNING_WORKTREE_UNTRUSTED,
+        MOVE_WARNING_LFS_POINTERS, MOVE_WARNING_LFS_POINTERS_FROM, MOVE_WARNING_MODE_NOT_CARRIED,
+        MOVE_WARNING_MODEL_NOT_OFFERED, MOVE_WARNING_WORKTREE_UNTRUSTED,
     },
 };
 
@@ -106,6 +106,7 @@ pub fn warning(warning: &MoveWarning, names: Names<'_>) -> String {
         MoveWarningKind::ModeNotCarried => MOVE_WARNING_MODE_NOT_CARRIED,
         MoveWarningKind::WorktreeUntrusted => MOVE_WARNING_WORKTREE_UNTRUSTED,
         MoveWarningKind::BranchInUse => MOVE_WARNING_BRANCH_IN_USE,
+        MoveWarningKind::LfsPointers if warning.subject.is_some() => MOVE_WARNING_LFS_POINTERS_FROM,
         MoveWarningKind::LfsPointers => MOVE_WARNING_LFS_POINTERS,
         _ => return String::new(),
     };
@@ -117,6 +118,7 @@ pub fn warning(warning: &MoveWarning, names: Names<'_>) -> String {
             ("machine", names.machine),
             ("mode", subject),
             ("branch", subject),
+            ("name", subject),
             ("original", original),
         ],
     )
