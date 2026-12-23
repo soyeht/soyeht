@@ -25,7 +25,10 @@ private struct Scroller {
   /// estimated heights); none left, it lands on the end.
   var landsShort: [CGFloat] = []
   /// How many reports one report may be followed by before the pin is called a loop.
-  static let rounds = 20
+  static let rounds = TranscriptFollowBudget.limit + 8
+  /// What the transcript holds: a report with another height stands for a message written,
+  /// unless it says the height was only estimated again.
+  var written = TranscriptContent()
   /// When the reports arrive: all at once, unless a test lets time pass.
   var time = ContinuousClock.now
 
@@ -37,8 +40,9 @@ private struct Scroller {
   /// reports where it landed. `byPerson` is whether a finger or a wheel is driving it.
   mutating func report(
     content: CGFloat? = nil, container: CGFloat? = nil, offset: CGFloat? = nil,
-    byPerson: Bool = false
+    byPerson: Bool = false, estimated: Bool = false
   ) {
+    if content != nil && !estimated { written.revision += 1 }
     var next = geometry(
       content: content ?? now.contentHeight, container: container ?? now.containerHeight,
       offset: offset ?? now.offsetY)
@@ -49,7 +53,7 @@ private struct Scroller {
       }
       let follows = pin.observe(from: now, to: next, byPerson: byPerson)
       now = next
-      guard follows, budget.spend(on: now, at: time) == .follow else { return }
+      guard follows, budget.spend(on: written, at: now, now: time) == .follow else { return }
       followed += 1
       next = now
       next.offsetY = now.maxOffsetY - (landsShort.isEmpty ? 0 : landsShort.removeFirst())
@@ -332,8 +336,11 @@ private struct Scroller {
 @Test func aScrollViewThatKeepsMovingBackIsNotTakenToItsEndForever() {
   var view = Scroller(content: 1000, offset: 600)
   // Every scroll lands short, somewhere else each time, and the content stays as it is.
-  view.landsShort = (1...20).map { CGFloat(200 - $0 * 5) }
-  view.report(offset: 500)
+  view.landsShort = (1...TranscriptFollowBudget.limit * 2).map { CGFloat(200 - $0 % 40) }
+  for report in 1...TranscriptFollowBudget.limit {
+    view.time += TranscriptFollowBudget.window
+    view.report(offset: 500 - CGFloat(report % 7))
+  }
   #expect(view.followed == TranscriptFollowBudget.limit)
   // The next change of the content is followed again.
   view.landsShort = []
@@ -341,26 +348,32 @@ private struct Scroller {
   #expect(view.showsTheLastLine)
 }
 
-@Test func aContentThatIsEstimatedAgainByEveryScrollIsNotFollowedWithoutRest() {
-  var view = Scroller(content: 5000, offset: 4600)
-  // Recorded: each scroll to the end made the lazy stack report a content a little shorter, a
-  // new content each time, about ninety scrolls in 200 ms.
-  func drift(from content: CGFloat) {
-    for step in 1...60 {
-      let shorter = content - CGFloat(step * 2)
-      view.report(content: shorter, offset: shorter - 408)
+@Test func aContentThatIsEstimatedAgainByEveryScrollIsNotFollowedForEver() {
+  // Recorded: each scroll to the end made the lazy stack report a height a little shorter,
+  // about ninety scrolls in 200 ms. A height that grows with each scroll does the same.
+  for step in [CGFloat(-2), 40] {
+    var view = Scroller(content: 5000, offset: 4600)
+    var content: CGFloat = 5000
+    /// The stack reports `count` more estimates, `apart` from each other.
+    func drift(_ count: Int, apart: Duration = .zero) {
+      for _ in 1...count {
+        view.time += apart
+        content += step
+        view.report(content: content, offset: content - 408, estimated: true)
+      }
     }
+    drift(100)
+    // Without rest, a height that does not grow is followed a burst at a time.
+    #expect(view.followed == (step < 0 ? TranscriptFollowBudget.burst + 1 : 100))
+    drift(TranscriptFollowBudget.limit * 2, apart: TranscriptFollowBudget.window)
+    #expect(view.followed == TranscriptFollowBudget.limit, "a height moving by \(step)")
+    // A message written is followed again, and so is another room.
+    view.time += TranscriptFollowBudget.window
+    view.report(content: content + 100)
+    #expect(view.showsTheLastLine)
+    view.report(container: 300)
+    #expect(view.showsTheLastLine)
   }
-  // The first content is taller than any scrolled to yet; all after it are not.
-  drift(from: 5000)
-  #expect(view.followed == TranscriptFollowBudget.burst + 1)
-  view.time += TranscriptFollowBudget.window
-  drift(from: 4800)
-  #expect(view.followed == 2 * TranscriptFollowBudget.burst + 1)
-  // Refused for now, not for good: the keeper asks again when the window is over.
-  view.time += TranscriptFollowBudget.window
-  view.report(content: 4700)
-  #expect(view.showsTheLastLine)
 }
 
 @Test func aSlowScrollUpInStepsOfAPointOrLessReleasesThePinAndIsNeverPulledBack() {

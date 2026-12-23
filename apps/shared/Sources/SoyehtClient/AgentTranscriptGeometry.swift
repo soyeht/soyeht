@@ -6,6 +6,7 @@ struct AgentTranscriptGeometry: Equatable, Sendable {
   var contentHeight: CGFloat
   var containerHeight: CGFloat
   var offsetY: CGFloat
+  var containerWidth: CGFloat = 0
 
   var distanceFromBottom: CGFloat { contentHeight - containerHeight - offsetY }
   /// The furthest the content can be scrolled; none when it fits.
@@ -90,14 +91,25 @@ struct AgentTranscriptPin: Equatable, Sendable {
   }
 }
 
-/// How often the transcript may be taken to its end. A scroll that lands short is asked again,
-/// and one content in one room is taken there `limit` times. A lazy stack estimates its height
-/// again as it is scrolled, so each scroll can report another content and reset that count: a
-/// content that has not grown since the last scroll is also held to `burst` scrolls in a
-/// `window`. A reply that streams grows, and is followed chunk after chunk.
-/// It is not part of the pin, so that counting a scroll redraws nothing.
+/// What makes a transcript's content another one: a message written, a row added or removed, a row
+/// the person opened or closed. A height the lazy stack estimates again is none of these.
+struct TranscriptContent: Equatable, Sendable {
+  /// The newest revision any of its messages was written at.
+  var revision: UInt64 = 0
+  var rows = 0
+  var open: [AgentRowDisclosure] = []
+}
+
+/// How often the transcript may be taken to its end. A lazy stack estimates its height again as it
+/// is scrolled, up or down, so a scroll that lands short can report another height for as long as
+/// it is asked: a height starts no new count. One content in one room is taken there `limit` times
+/// (the estimate has been seen to need about a hundred to reach the end), and then the transcript
+/// stays where it is until its content or its room changes. A height that has not grown since the
+/// last scroll is also held to `burst` scrolls in a `window`; a reply that streams grows, and is
+/// followed chunk after chunk. It is not part of the pin, so that counting a scroll redraws
+/// nothing.
 struct TranscriptFollowBudget {
-  static let limit = 8
+  static let limit = 256
   static let burst = 16
   static let window = Duration.milliseconds(500)
 
@@ -109,20 +121,22 @@ struct TranscriptFollowBudget {
     case stop
   }
 
-  private var content: CGFloat = -1
-  private var container: CGFloat = -1
+  private var content = TranscriptContent()
+  private var room = CGSize(width: -1, height: -1)
   private var spent = 0
   /// The content's height at the last scroll.
   private var followed: CGFloat = -1
   private var windowStart: ContinuousClock.Instant?
   private var inWindow = 0
 
-  mutating func spend(on geometry: AgentTranscriptGeometry, at now: ContinuousClock.Instant)
-    -> Verdict
-  {
-    if geometry.contentHeight != content || geometry.containerHeight != container {
-      content = geometry.contentHeight
-      container = geometry.containerHeight
+  mutating func spend(
+    on content: TranscriptContent, at geometry: AgentTranscriptGeometry,
+    now: ContinuousClock.Instant
+  ) -> Verdict {
+    let room = CGSize(width: geometry.containerWidth, height: geometry.containerHeight)
+    if content != self.content || room != self.room {
+      self.content = content
+      self.room = room
       spent = 0
     }
     guard spent < Self.limit else { return .stop }
@@ -152,11 +166,11 @@ extension View {
   /// Takes the transcript to its end whenever it is pinned and a report finds it short of it
   /// (`AgentTranscriptPin`); a person's scroll releases the pin. Before macOS 15 and iOS 18 the
   /// scroll view does not say where it is, and the transcript follows only a new message.
-  @ViewBuilder func keepsAtBottom(_ proxy: ScrollViewProxy, pin: Binding<AgentTranscriptPin>)
-    -> some View
-  {
+  @ViewBuilder func keepsAtBottom(
+    _ proxy: ScrollViewProxy, pin: Binding<AgentTranscriptPin>, content: TranscriptContent
+  ) -> some View {
     if #available(macOS 15, iOS 18, *) {
-      modifier(TranscriptBottomKeeper(proxy: proxy, pin: pin))
+      modifier(TranscriptBottomKeeper(proxy: proxy, pin: pin, content: content))
     } else {
       self
     }
@@ -178,7 +192,8 @@ extension ScrollPhase {
 
 /// What the keeper remembers without redrawing anything for it.
 @MainActor private final class TranscriptKeeperMemory {
-  let input = TranscriptPersonInput()
+  /// Made when first read: the modifier's state is given a new one of these on every pass.
+  lazy var input = TranscriptPersonInput()
   var latest: AgentTranscriptGeometry?
   var budget = TranscriptFollowBudget()
 }
@@ -187,6 +202,7 @@ extension ScrollPhase {
 private struct TranscriptBottomKeeper: ViewModifier {
   let proxy: ScrollViewProxy
   @Binding var pin: AgentTranscriptPin
+  let content: TranscriptContent
   @State private var byPhase = false
   @State private var memory = TranscriptKeeperMemory()
   /// Counts the reports a person's input kept from being followed, to look again once it is over.
@@ -199,7 +215,7 @@ private struct TranscriptBottomKeeper: ViewModifier {
     }.onScrollGeometryChange(for: AgentTranscriptGeometry.self) { geometry in
       AgentTranscriptGeometry(
         contentHeight: geometry.contentSize.height, containerHeight: geometry.containerSize.height,
-        offsetY: geometry.contentOffset.y)
+        offsetY: geometry.contentOffset.y, containerWidth: geometry.containerSize.width)
     } action: { old, new in
       memory.latest = new
       let byPerson = byPhase || memory.input.isActiveNow
@@ -221,7 +237,7 @@ private struct TranscriptBottomKeeper: ViewModifier {
   }
 
   private func scrollToEnd(_ geometry: AgentTranscriptGeometry) {
-    switch memory.budget.spend(on: geometry, at: .now) {
+    switch memory.budget.spend(on: content, at: geometry, now: .now) {
     case .follow: proxy.scrollTo(AgentConversationFollow.bottomAnchor, anchor: .bottom)
     case .later: deferred += 1
     case .stop: break

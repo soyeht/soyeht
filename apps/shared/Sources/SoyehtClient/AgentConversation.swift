@@ -373,7 +373,11 @@ extension AgentConversationView where HarnessControl == EmptyView {
       .onChange(of: pin.isPinned) { _, _ in recordPlace() }
       .task { await restoreScroll(proxy) }
       .onDisappear { view.scroll.isRestoring = true }
-      .keepsAtBottom(proxy, pin: $pin)
+      .keepsAtBottom(
+        proxy, pin: $pin,
+        content: TranscriptContent(
+          revision: view.latestRevision, rows: view.messages.count, open: [subagents, thoughts])
+      )
       // VoiceOver's and a switch's scroll, which no input of the pointer or keyboard tells.
       .accessibilityScrollAction { page(toward: $0, proxy) }
       .onChange(of: sends) { _, _ in

@@ -9,6 +9,8 @@ public struct AgentPaneView: Sendable {
   /// counter lives outside the view, so a revision is never reused: not after a replaced page,
   /// and not when a disconnect drops the view and a new one is made for the same pane.
   public internal(set) var revisions: [String: UInt64] = [:]
+  /// The newest revision given out to this view: it moves with every message written.
+  private(set) var latestRevision: UInt64 = 0
   private static let revisionClock = OSAllocatedUnfairLock(initialState: UInt64(0))
   public var permission: PermissionRequest?
   public var elicitation: ElicitationRequest?
@@ -43,10 +45,11 @@ public struct AgentPaneView: Sendable {
   private var tracksEveryMessage: Bool { revisions.count == messages.count }
 
   private mutating func stamp(_ localId: String) {
-    revisions[localId] = Self.revisionClock.withLock { clock in
+    latestRevision = Self.revisionClock.withLock { clock in
       clock &+= 1
       return clock
     }
+    revisions[localId] = latestRevision
   }
 
   @discardableResult mutating func merge(_ incoming: TranscriptMessage) -> MergeCost {

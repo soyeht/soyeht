@@ -75,7 +75,11 @@ import SwiftUI
         .padding(.top, PaneInteriorMetrics.cardVerticalPadding)
       }
       .defaultScrollAnchor(.bottom)
-      .keepsAtBottom(proxy, pin: $pin)
+      .keepsAtBottom(
+        proxy, pin: $pin,
+        content: TranscriptContent(
+          revision: rows.compactMap(\.revision).max() ?? 0, rows: rows.count, open: [thoughts])
+      )
       .onChange(of: AgentTranscriptNewest(count: rows.count, id: rows.last?.id)) { _, _ in
         guard pin.isPinned else { return }
         proxy.scrollTo(AgentConversationFollow.bottomAnchor, anchor: .bottom)
