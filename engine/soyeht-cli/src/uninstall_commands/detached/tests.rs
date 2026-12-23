@@ -1,4 +1,7 @@
-use super::super::tests::{Rig, Yes, linux_with_no_manager};
+use super::super::{
+    tests::{Rig, Yes, linux_with_no_manager},
+    window_marks,
+};
 use super::*;
 use soyeht_service::System;
 use std::cell::RefCell;
