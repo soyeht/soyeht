@@ -257,7 +257,8 @@ impl Served {
         let late = json!({"name":"Late","path":path});
         served.request(8, method::WORKSPACE_CREATE, late).await;
         until(&served.core, |core| {
-            let device = StorePort::device(&core.store, &id).unwrap();
+            let device: Option<soyeht_protocol::Device> =
+                StorePort::device(&core.store, &id).unwrap();
             device.unwrap().revoked.then_some(())
         })
         .await;
