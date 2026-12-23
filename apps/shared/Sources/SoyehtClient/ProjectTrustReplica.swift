@@ -79,7 +79,7 @@ public final class ProjectTrustReplica: ClientReplica {
 
   /// The workspace to ask about while `selected` is the one on screen: the one the person asked
   /// to review, else `selected` when it needs a decision and no answer about its `folder` failed.
-  public func promptedWorkspace(selected: String?, folder: String? = nil) -> String? {
+  public func promptedWorkspace(selected: String?, folder: String?) -> String? {
     if let requested { return requested }
     guard let selected, needsDecision(selected) else { return nil }
     if let folder, unrecordedFolders.contains(folder) { return nil }

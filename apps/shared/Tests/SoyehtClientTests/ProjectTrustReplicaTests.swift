@@ -45,7 +45,7 @@ private func changed(_ ids: [String], _ trust: ProjectTrust) -> ProjectTrustChan
   #expect(replica.trust(for: "new") == .undecided)
   #expect(replica.needsDecision("new"))
   #expect(replica.isRestricted("new"))
-  #expect(replica.promptedWorkspace(selected: "new") == "new")
+  #expect(replica.promptedWorkspace(selected: "new", folder: nil) == "new")
 }
 
 @MainActor @Test func undecidedBehavesAsRestrictedAndAnUnlistedWorkspaceIsNotClaimed() {
@@ -71,7 +71,7 @@ private func changed(_ ids: [String], _ trust: ProjectTrust) -> ProjectTrustChan
   replica.load([entry("u", .undecided)])
   replica.putOff("u")
   #expect(!replica.needsDecision("u"))
-  #expect(replica.promptedWorkspace(selected: "u") == nil)
+  #expect(replica.promptedWorkspace(selected: "u", folder: nil) == nil)
   replica.reset()
   replica.load([entry("u", .undecided)])
   #expect(!replica.needsDecision("u"))
@@ -89,20 +89,20 @@ private func changed(_ ids: [String], _ trust: ProjectTrust) -> ProjectTrustChan
 @MainActor @Test func theSheetAsksAboutTheSelectedWorkspaceOnceAndAReviewReopensIt() {
   let replica = ProjectTrustReplica()
   replica.load([entry("u", .undecided), entry("r", .restricted)])
-  #expect(replica.promptedWorkspace(selected: "u") == "u")
-  #expect(replica.promptedWorkspace(selected: "r") == nil)
-  #expect(replica.promptedWorkspace(selected: nil) == nil)
+  #expect(replica.promptedWorkspace(selected: "u", folder: nil) == "u")
+  #expect(replica.promptedWorkspace(selected: "r", folder: nil) == nil)
+  #expect(replica.promptedWorkspace(selected: nil, folder: nil) == nil)
 
   replica.putOff("u")
-  #expect(replica.promptedWorkspace(selected: "u") == nil)
+  #expect(replica.promptedWorkspace(selected: "u", folder: nil) == nil)
   replica.requestReview("r")
-  #expect(replica.promptedWorkspace(selected: "u") == "r")
+  #expect(replica.promptedWorkspace(selected: "u", folder: nil) == "r")
   replica.requestReview("u")
   #expect(replica.needsDecision("u"))
 
   replica.apply(changed(["u"], .restricted))
   #expect(replica.requested == nil)
-  #expect(replica.promptedWorkspace(selected: "u") == nil)
+  #expect(replica.promptedWorkspace(selected: "u", folder: nil) == nil)
 }
 
 @MainActor @Test func closingAWorkspaceDropsItsTrust() {
@@ -235,10 +235,10 @@ private func notice(
 @MainActor @Test func aRefusedAnswerRedrawsTheSheet() async {
   let client = undecidedClient(failing: refusal)
   let redrawn = await redraws(
-    { _ = client.projectTrust.promptedWorkspace(selected: "a") },
+    { _ = client.projectTrust.promptedWorkspace(selected: "a", folder: nil) },
     when: { await client.setProjectTrust(workspaceId: "a", to: .trusted) })
   #expect(redrawn)
-  #expect(client.projectTrust.promptedWorkspace(selected: "a") == nil)
+  #expect(client.projectTrust.promptedWorkspace(selected: "a", folder: nil) == nil)
 }
 
 @MainActor @Test func aRefusedAnswerIsSaidInPlaceOfTheQuestionAndCanBeClosed() async {
