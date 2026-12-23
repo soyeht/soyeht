@@ -2,8 +2,8 @@
 //!
 //! A terminal pane has a harness when the foreground program of its terminal is one the engine
 //! knows: Claude Code, Codex, OpenCode or Cursor Agent. The supervisor reports the programs
-//! (`Foreground`), [`harnesses`] tells which is a harness, and the install path says its version
-//! (no program is ever run to ask). The result is `Pane.terminalHarness`, which `agent.list` also
+//! (`Foreground`), [`harnesses`] tells which is a harness, and the install path says its version, or
+//! the manifest of the npm package it is a file of ([`package`]); no program is ever run to ask. The result is `Pane.terminalHarness`, which `agent.list` also
 //! reads to list the pane.
 //!
 //! **When a pane is read.** Never on a period, for every live terminal. A pane is read on demand
@@ -20,6 +20,7 @@
 //! it answers with what is known.
 
 mod harnesses;
+mod package;
 
 use crate::{
     core::Core,
@@ -30,6 +31,7 @@ use crate::{
     terminal_status,
     tick_due::Next,
 };
+use package::{Packaged, Versions};
 use soyeht_protocol::{Pane, PaneMode, PaneState, TerminalHarness};
 use soyeht_ptyd::wire::{MAX_FOREGROUND, Program, Request, Response};
 use std::{cell::OnceCell, collections::BTreeSet, time::Duration};
@@ -54,6 +56,8 @@ pub(crate) struct Service {
     scanned_ms: Option<i64>,
     /// The terminal panes that printed since they were last read.
     printed: BTreeSet<String>,
+    /// The versions that manifests said, by process.
+    versions: Versions,
 }
 
 impl Service {
@@ -77,6 +81,7 @@ pub(crate) struct Scan {
     whole: bool,
     supervisor: Supervisor,
     targets: Vec<Target>,
+    versions: Versions,
 }
 
 /// The process of a known harness that has the foreground of a terminal.
@@ -101,6 +106,8 @@ struct Found {
     pane_id: String,
     instance_id: String,
     harness: Option<(TerminalHarness, Front)>,
+    /// The harness as a file of an npm package, when its path carries no version.
+    packaged: Option<Packaged>,
 }
 
 /// What a scan read.
@@ -108,6 +115,7 @@ pub(crate) struct Scanned {
     number: u64,
     whole: bool,
     found: Vec<Found>,
+    versions: Versions,
 }
 
 impl Scanned {
@@ -118,13 +126,29 @@ impl Scanned {
         };
         harness.as_ref().map(|(_, front)| *front)
     }
+
+    /// Reads the versions that only a manifest says. It runs with no lock.
+    pub(crate) fn with_versions(mut self) -> Self {
+        for found in &mut self.found {
+            if let (Some((harness, _)), Some(packaged)) = (&mut found.harness, &found.packaged) {
+                harness.version = self.versions.of(&found.instance_id, packaged);
+            }
+        }
+        self
+    }
 }
 
 impl Scan {
+    /// What each terminal runs, with the version of its harness. It runs with no lock.
+    pub(crate) fn run(self) -> Result<Scanned> {
+        self.look().map(Scanned::with_versions)
+    }
+
     /// Asks the supervisor and matches the programs it reports. It runs with no lock. A pane the
     /// supervisor does not answer for keeps what it had: the supervisor could not read it, which
-    /// does not say the harness left.
-    pub(crate) fn run(self) -> Result<Scanned> {
+    /// does not say the harness left. It reads no file of a harness, so a version that only a
+    /// manifest says is missing until [`Scanned::with_versions`].
+    pub(crate) fn look(self) -> Result<Scanned> {
         let instance_ids = self
             .targets
             .iter()
@@ -149,7 +173,7 @@ impl Scan {
                 let answer = answers
                     .iter()
                     .find(|answer| answer.instance_id == target.instance_id)?;
-                let harness = harness_of(&answer.programs, &on_path);
+                let (harness, packaged) = harness_of(&answer.programs, &on_path).unzip();
                 // Programs were left out for want of room (a large build in another pane used the
                 // budget): none shown does not say none runs, so the pane keeps what it had.
                 if answer.truncated && harness.is_none() {
@@ -159,6 +183,7 @@ impl Scan {
                     pane_id: target.pane_id.clone(),
                     instance_id: target.instance_id.clone(),
                     harness,
+                    packaged: packaged.flatten(),
                 })
             })
             .collect();
@@ -166,6 +191,7 @@ impl Scan {
             number: self.number,
             whole: self.whole,
             found,
+            versions: self.versions,
         })
     }
 }
@@ -177,11 +203,12 @@ fn person_path_folders() -> Vec<String> {
         .collect()
 }
 
-/// The harness the programs of a terminal hold, with its version and its process, if they hold one.
+/// The harness the programs of a terminal hold, with the version its path carries and its process, if
+/// they hold one; and the npm package that says the version when the path does not.
 fn harness_of(
     programs: &[Program],
     on_path: &dyn Fn(&str) -> bool,
-) -> Option<(TerminalHarness, Front)> {
+) -> Option<((TerminalHarness, Front), Option<Packaged>)> {
     let matched = harnesses::pick(programs, on_path)?;
     let harness = TerminalHarness {
         id: matched.known.id.into(),
@@ -193,7 +220,8 @@ fn harness_of(
         reports_as: matched.known.reports_as,
         asks_first: matched.known.asks_first,
     };
-    Some((harness, front))
+    let packaged = harness.version.is_none().then(|| matched.packaged());
+    Some(((harness, front), packaged.flatten()))
 }
 
 impl Core {
@@ -256,6 +284,7 @@ impl Core {
             whole,
             supervisor,
             targets,
+            versions: self.foreground().versions.clone(),
         }))
     }
 
@@ -346,6 +375,7 @@ impl Core {
             number,
             whole,
             found,
+            ..
         } = match self.settle_if_current(used, scanned) {
             Ok(Some(scanned)) => scanned,
             other => {
@@ -360,6 +390,7 @@ impl Core {
             pane_id,
             instance_id,
             harness,
+            ..
         } in found
         {
             let current = self.panes.get(&pane_id).is_some_and(|running| {

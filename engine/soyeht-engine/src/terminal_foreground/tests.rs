@@ -667,3 +667,28 @@ fn a_process_that_is_adopted_is_read_once_so_a_running_idle_harness_is_labelled(
     assert!(rig.core.foreground().printed.contains(&pane));
     rig.finish();
 }
+
+#[test]
+fn the_version_of_an_npm_install_is_read_once_and_stays_while_the_pane_prints() {
+    let folder = crate::test_paths::scratch_folder("npm-pane");
+    let package = folder.join("node_modules/@opencode/cli");
+    std::fs::create_dir_all(&package).unwrap();
+    let manifest = package.join("package.json");
+    std::fs::write(&manifest, r#"{"version":"2.2.5"}"#).unwrap();
+    let exe = package.join("bin/opencode.exe");
+    let run = |pid| vec![program(pid, exe.to_str().unwrap(), &["opencode"])];
+
+    let (mut rig, pane, instance) = Rig::scanned(run(12));
+    let version = |rig: &Rig| rig.harness_of(&pane).unwrap().version;
+    assert_eq!(version(&rig).as_deref(), Some("2.2.5"));
+    // It is what the process was started with, whatever the package says by now.
+    std::fs::write(&manifest, r#"{"version":"2.2.6"}"#).unwrap();
+    rig.rescan(&pane);
+    assert_eq!(rig.programs.asked(), 2);
+    assert_eq!(version(&rig).as_deref(), Some("2.2.5"));
+    // The harness is started again.
+    rig.programs.set(&instance, run(13));
+    rig.rescan(&pane);
+    assert_eq!(version(&rig).as_deref(), Some("2.2.6"));
+    rig.finish();
+}

@@ -15,6 +15,7 @@ use crate::{
         user_cli::Version,
     },
     errors::{self, Result},
+    npm_manifest,
     streak::{Streak, first_failure},
 };
 use serde_json::{Value, json};
@@ -26,7 +27,7 @@ use soyeht_protocol::handshake::PANE_BINDING_ENV;
 use soyeht_ptyd::wire::GEMINI_SYSTEM_DEFAULTS_ENV;
 use std::{
     collections::BTreeMap,
-    io::Read,
+    io,
     path::{Path, PathBuf},
     sync::Mutex,
 };
@@ -52,8 +53,6 @@ const GEMINI_PACKAGE: &str = "@google/gemini-cli";
 /// The first Gemini CLI release that reads a system-defaults file only when the file and every
 /// folder above it are root's, and warns about any other (ADR 0194, "Gemini CLI from 0.60.0").
 const GEMINI_ROOT_OWNED_DEFAULTS: Version = Version::new(0, 60, 0);
-/// The most of a package manifest that is read.
-const MANIFEST_BYTES: u64 = 64 * 1024;
 
 /// What a harness is started with, after its program.
 #[derive(Default)]
@@ -290,30 +289,18 @@ fn gemini(data_directory: &Path, program: &Path) -> Result<Start> {
 /// script that starts it) or a manifest that does not say. It reads a few small files and runs
 /// nothing.
 fn installed_release(program: &Path, package: &str) -> Option<Version> {
-    program
-        .ancestors()
-        .skip(1)
-        .filter_map(|folder| manifest(&folder.join("package.json")))
-        .find(|manifest| manifest["name"] == package)?["version"]
-        .as_str()
-        .and_then(Version::parse)
-}
-
-/// The JSON of the plain file at `path`, if there is one. Anything else there (a pipe would hold
-/// the Core lock this runs under) is not read.
-fn manifest(path: &Path) -> Option<Value> {
-    if !path.metadata().is_ok_and(|metadata| metadata.is_file()) {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    let read = std::fs::File::open(path)
-        .and_then(|file| file.take(MANIFEST_BYTES).read_to_end(&mut bytes));
-    if let Err(error) = read {
-        log::failure("engine.harness_manifest_unread", &error);
-        return None;
-    }
-    // ignored: a manifest that is not JSON names no package, and the walk goes on
-    serde_json::from_slice(&bytes).ok()
+    let named = |folder: &Path| match npm_manifest::read(folder) {
+        Ok(manifest) => (manifest.name.as_deref() == Some(package)).then_some(manifest),
+        // Most folders above a program have none.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => {
+            npm_manifest::unread(&error);
+            None
+        }
+    };
+    let manifest = program.ancestors().skip(1).find_map(named)?;
+    npm_manifest::was_read();
+    manifest.version.as_deref().and_then(Version::parse)
 }
 
 /// Whether the machine already has a Gemini system-defaults file at the place the program looks for

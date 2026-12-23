@@ -21,6 +21,7 @@
 //! A binary named like a harness in a project folder is none of them. A wrong match only
 //! mislabels an `agent.list` entry; it grants nothing.
 
+use super::package::{Packaged, is_version, split_at_layout};
 use soyeht_platform::process::inspect::MAX_ARGUMENT_BYTES;
 use soyeht_protocol::readiness::HARNESSES;
 use soyeht_ptyd::wire::Program;
@@ -35,8 +36,9 @@ pub(super) struct Known {
     /// The install layouts: runs of folder names, lowercase and joined by `/`, that the path of
     /// this harness's file or script holds whole and in order. Of several npm packages
     /// (`node_modules/...`), the first is the one the install hint of the contract names; the
-    /// others are older lines, still known when a person has one.
-    layouts: &'static [&'static str],
+    /// others are older lines, still known when a person has one, and the packages a harness ships
+    /// for each system, which come after its own (`package::system_ending`).
+    pub(super) layouts: &'static [&'static str],
     /// The name it gives itself in the reports of its state (contract 05, section 3.1), for the
     /// harnesses seen to write them.
     pub(super) reports_as: Option<&'static str>,
@@ -70,6 +72,14 @@ pub(super) const KNOWN: [Known; 5] = [
             "caskroom/codex",
             "cellar/codex",
             "node_modules/@openai/codex",
+            // One package for each system, whose native program runs in a project's own install.
+            // The first was seen; the others are the names its own manifest gives them.
+            "node_modules/@openai/codex-linux-x64",
+            "node_modules/@openai/codex-darwin-arm64",
+            "node_modules/@openai/codex-darwin-x64",
+            "node_modules/@openai/codex-linux-arm64",
+            "node_modules/@openai/codex-win32-arm64",
+            "node_modules/@openai/codex-win32-x64",
         ],
         reports_as: Some("codex"),
         asks_first: false,
@@ -155,6 +165,12 @@ impl Matched<'_> {
             .into_iter()
             .flatten()
             .find_map(|path| version_after_layout(self.known, path))
+    }
+
+    /// The program as a file of an npm package, whose manifest says the version its path does not.
+    pub(super) fn packaged(&self) -> Option<Packaged> {
+        let script = self.program.executable.as_deref() != Some(self.file);
+        Packaged::of(self.known, self.program.pid, self.file, script)
     }
 }
 
@@ -304,9 +320,6 @@ pub(super) fn pick<'a>(
     None
 }
 
-/// The longest a version is, as the contract says (`TerminalHarness.version`).
-const LONGEST_VERSION: usize = 64;
-
 /// How many parts after the install layout may hold the version (`.../versions/<version>`).
 const PARTS_AFTER_LAYOUT: usize = 2;
 
@@ -317,41 +330,20 @@ const PARTS_AFTER_LAYOUT: usize = 2;
 /// that was cut short (it is as long as the longest the supervisor keeps) and ends in the part is
 /// not read: the part may be cut.
 fn version_after_layout(known: &Known, path: &str) -> Option<String> {
-    let parts: Vec<&str> = path
-        .split(['/', '\\'])
-        .filter(|part| !part.is_empty())
-        .collect();
-    let lowered: Vec<String> = parts.iter().map(|part| part.to_lowercase()).collect();
     let cut = path.len() >= MAX_ARGUMENT_BYTES;
     known.layouts.iter().find_map(|layout| {
-        let wanted: Vec<&str> = layout.split('/').collect();
-        let at = lowered
-            .windows(wanted.len())
-            .position(|window| window.iter().zip(&wanted).all(|(part, want)| part == want))?;
-        let after = at + wanted.len();
+        let (_, after) = split_at_layout(path, layout)?;
+        let parts: Vec<&str> = after
+            .split(['/', '\\'])
+            .filter(|part| !part.is_empty())
+            .collect();
         parts
             .iter()
             .enumerate()
-            .skip(after)
             .take(PARTS_AFTER_LAYOUT)
             .find(|(index, part)| is_version(part) && !(cut && index + 1 == parts.len()))
             .map(|(_, part)| (*part).to_owned())
     })
-}
-
-fn is_version(part: &str) -> bool {
-    let Some(number) = part.split(['-', '+']).next() else {
-        return false;
-    };
-    let numbers: Vec<&str> = number.split('.').collect();
-    numbers.len() == 3
-        && numbers
-            .iter()
-            .all(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
-        && part.len() <= LONGEST_VERSION
-        && part
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+' | '_'))
 }
 
 /// A program as the tests of this module and of its users spell one.
