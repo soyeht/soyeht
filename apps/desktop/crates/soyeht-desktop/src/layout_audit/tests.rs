@@ -599,15 +599,15 @@ fn a_move_with_no_computer_to_ask_is_ended_from_its_pane() -> Result<(), String>
     let question = painted(&seen(window.settled()?));
     let mut asks = Vec::new();
     window.update(|wb, window, cx| {
-        for key in ["x", "enter"] {
-            let event = gpui::KeyDownEvent {
-                keystroke: gpui::Keystroke::parse(key).unwrap_or_default(),
-                is_held: false,
-                prefer_character_input: false,
-            };
-            wb.key_down(&event, window, cx);
-            asks.push(move_ui::release_question(wb).is_some());
-        }
+        // What the question takes is not handed on to the pane under it.
+        asks.push(move_ui::answers_release(wb, "x", cx));
+        let event = gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke::parse("enter").unwrap_or_default(),
+            is_held: false,
+            prefer_character_input: false,
+        };
+        wb.key_down(&event, window, cx);
+        asks.push(move_ui::answers_release(wb, "x", cx));
         asks.push(wb.moving.is_some());
     })?;
     let expected = [

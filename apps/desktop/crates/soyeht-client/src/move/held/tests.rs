@@ -616,3 +616,59 @@ fn bring_it_back_is_not_offered_where_the_record_is_not_or_its_computer_is_not_r
 fn record_move(moved_to: &str) -> MoveRecord {
     record_of(moved_to).move_record("p").unwrap()
 }
+
+/// A source that committed the move `m1`, and that takes its release.
+struct Committed;
+
+impl Machine for Committed {
+    fn call(&self, request: &Request) -> Result<Value> {
+        Ok(match request {
+            Request::MoveCancel(cancel) => {
+                assert_eq!(cancel.force, Some(true));
+                json!({"moveId": "m1", "state": "released"})
+            }
+            _ => json!({"moves": [{"moveId": "m1", "side": "source", "state": "committed"}]}),
+        })
+    }
+    fn upload(&self, _: &Request, _: &Upload) -> Result<Value> {
+        Err(Error::Disconnected)
+    }
+    fn download(&self, _: &Request) -> Result<(Value, Vec<u8>)> {
+        Err(Error::Disconnected)
+    }
+    fn capabilities(&self) -> Option<Vec<Value>> {
+        None
+    }
+    fn next_update(&self, _: &str, _: Duration) -> Option<MoveUpdatedEvent> {
+        None
+    }
+    fn prepared_manifest(&self, _: &str) -> Option<MoveManifest> {
+        None
+    }
+}
+
+#[test]
+fn with_nobody_to_ask_the_carrier_asks_the_source_alone() {
+    let mut away = without_e1();
+    away.source.as_mut().unwrap().machine = Arc::new(Committed);
+    let (tell, told) = std::sync::mpsc::channel();
+    let deliver = move |update| tell.send(update).unwrap();
+    let mut held = Held::releasing(&record_of("e1"), &away, "p", deliver).unwrap();
+    let ended = || loop {
+        // The other end never answers, so a carrier that asked it would not end here.
+        if let Update::Ended { outcome, .. } = told.recv_timeout(Duration::from_secs(10)).unwrap() {
+            return outcome;
+        }
+    };
+    held.press(Act::Decide(Action::CancelMove));
+    let outcome = ended();
+    assert_eq!(outcome, Outcome::Paused(Pause::Nowhere));
+    ends(&mut held, outcome);
+    held.press(Act::Decide(Action::Force));
+    held.press(Act::Decide(Action::Force));
+    let forced = Outcome::Stopped {
+        cause: Cause::Forced,
+        try_again: false,
+    };
+    assert_eq!(ended(), forced);
+}
