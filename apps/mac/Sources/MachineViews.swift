@@ -193,10 +193,11 @@ struct MachineStrip: View {
           .accessibilityIdentifier("machine-confirm")
       }
       if status.canTryAgain {
-        Button("Try again") { handle.client.retry() }.buttonStyle(.panePrimary)
+        Button(status.retryTitle) { handle.tryAgain() }.buttonStyle(.panePrimary)
+          .disabled(status.isDialling)
           .accessibilityIdentifier("machine-try-again")
       } else if status.state == .notReachable {
-        Button(status.retryTitle) { handle.client.retry() }.buttonStyle(.paneSecondary)
+        Button(status.retryTitle) { handle.tryAgain() }.buttonStyle(.paneSecondary)
           .disabled(status.isDialling)
           .accessibilityIdentifier("machine-try-again")
       }

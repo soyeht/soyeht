@@ -319,6 +319,32 @@
       registry.stop()
     }
 
+    @Test func aPressOfTryAgainShowsAsTakenEvenWhenTheMachineRefusesAtOnce() async throws {
+      let (registry, launcher) = try registry([
+        "a": { _ in ScriptedPipe(status: 255) },
+        "b": { _ in ScriptedPipe(standardError: "Permission denied (publickey).", status: 255) },
+      ])
+      for (target, state) in [("a", MachineStatus.State.notReachable), ("b", .needsPerson)] {
+        let handle = try registry.add(name: target, target: target)
+        #expect(await settles(within: 3000) { handle.status.state == state })
+        handle.tryAgain(shownFor: .seconds(60))
+        #expect(await settles(within: 3000) { launcher.launches(target) >= 2 })
+        // The dial has ended, and the press still shows.
+        #expect(
+          await settles(within: 3000) {
+            !handle.client.remote.dialling && handle.status.state == state
+          })
+        #expect(handle.status.isDialling && handle.status.retryTitle == "Trying…")
+        // A later press takes over the time of the one before it.
+        handle.tryAgain(shownFor: .zero)
+        #expect(
+          await settles(within: 3000) {
+            handle.status.state == state && handle.status.retryTitle == "Try again"
+          })
+      }
+      registry.stop()
+    }
+
     @Test func theWindowShowsOneEngineAndAMachineThatGoesLeavesItOnTheLocalOne() async throws {
       let (registry, _) = try registry(["a": claiming("e1")])
       #expect(registry.active === registry.local)

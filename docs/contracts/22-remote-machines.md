@@ -342,7 +342,9 @@ them against the `ssh` of each system, and a text that differs there is added to
 - **Only `unreachable` and `ended` are tried again by a timer**, with the client's reconnect waits
   (`reconnectDelayMs` doubling to `reconnectCeilingMs`). Every other reason waits for the person:
   the machine shows the reason and a "Try again" action, and nothing dials until they use it. So a
-  machine whose services are not registered is asked to start them once, not at every wait.
+  machine whose services are not registered is asked to start them once, not at every wait. A press
+  shows as taken for at least `copiedFeedbackMs`, since a machine that refuses ends the dial at once
+  (the Mac's button says "Trying…").
 - A target that needs a password, a code or an answer about a host key is not connected in this
   version: the reason says so, and the command the person runs once in a terminal is beside it.
 - The programs the client starts are ended with the route: closing a machine, or the app, ends its
