@@ -2,42 +2,52 @@ import Foundation
 import Security
 
 public enum CredentialVault {
-  private static var query: [String: Any] {
+  /// The phone's one credential, and the account a computer keeps for each saved machine under
+  /// the same service (contract 22, section 5).
+  static let phoneAccount = "paired-engine"
+  static func machineAccount(_ machineId: String) -> String { "paired-machine-" + machineId }
+
+  private static func query(_ account: String) -> [String: Any] {
     [
       kSecClass as String: kSecClassGenericPassword,
       // Kept on purpose, for every build: a different service name would hide the credential of
       // every device already paired and force each one to pair again.
       kSecAttrService as String: "com.soyeht.next.dev.ios.identity",
-      kSecAttrAccount as String: "paired-engine",
+      kSecAttrAccount as String: account,
     ]
   }
-  public static func load() throws -> DeviceCredential? {
-    guard let data = try KeychainItem.read(query, failure: failure) else { return nil }
+  public static func load() throws -> DeviceCredential? { try load(account: phoneAccount) }
+  public static func save(_ credential: DeviceCredential) throws {
+    try save(credential, account: phoneAccount)
+  }
+  static func load(account: String) throws -> DeviceCredential? {
+    guard let data = try KeychainItem.read(query(account), failure: failure) else { return nil }
     let credential = try JSONDecoder().decode(DeviceCredential.self, from: data)
-    migrateAccessibility()
+    migrateAccessibility(account)
     return credential
   }
-  public static func save(_ credential: DeviceCredential) throws {
+  static func save(_ credential: DeviceCredential, account: String) throws {
     let values: [String: Any] = [
       kSecValueData as String: try JSONEncoder().encode(credential),
       kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
     ]
-    let status = KeychainItem.upsert(query, values)
+    let status = KeychainItem.upsert(query(account), values)
     guard status == errSecSuccess else { throw failure(status) }
   }
   /// An item saved before ADR 0177 is readable only while the phone is unlocked; it is made
   /// readable after the first unlock, which is when this runs (the phone is unlocked: the app is in
   /// front). A failure leaves the item as it was and is logged by its status.
-  private static func migrateAccessibility() {
+  private static func migrateAccessibility(_ account: String) {
     let values = [kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
-    let status = SecItemUpdate(query as CFDictionary, values as CFDictionary)
+    let status = SecItemUpdate(query(account) as CFDictionary, values as CFDictionary)
     if status != errSecSuccess {
       clientLogger.error("credential_migration_failed status=\(status)")
     }
   }
 
-  public static func forget() throws {
-    let status = SecItemDelete(query as CFDictionary)
+  public static func forget() throws { try forget(account: phoneAccount) }
+  static func forget(account: String) throws {
+    let status = SecItemDelete(query(account) as CFDictionary)
     guard status == errSecSuccess || status == errSecItemNotFound else { throw failure(status) }
   }
   private static func failure(_ status: OSStatus) -> ClientFailure {

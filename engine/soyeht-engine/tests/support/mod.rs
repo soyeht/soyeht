@@ -97,6 +97,9 @@ impl Rig {
         warm_up_binaries();
         let path = rig_root().join(format!("sn-{}", Uuid::new_v4()));
         fs::create_dir(&path).unwrap();
+        // The rig is `ZDOTDIR` below. With no startup file there, the zsh of Ubuntu and of the
+        // hosted runners opens its first-run wizard, which takes the first key typed into a pane.
+        fs::write(path.join(".zshrc"), "").unwrap();
         install_fake_worktrunk(&path);
         language_servers::install(&path);
         let ptyd = Command::new(sibling_binary("soyeht-ptyd"))
