@@ -33,7 +33,9 @@ pub(super) struct Known {
     /// The command names, lowercase and with no extension, that are this harness.
     commands: &'static [&'static str],
     /// The install layouts: runs of folder names, lowercase and joined by `/`, that the path of
-    /// this harness's file or script holds whole and in order.
+    /// this harness's file or script holds whole and in order. Of several npm packages
+    /// (`node_modules/...`), the first is the one the install hint of the contract names; the
+    /// others are older lines, still known when a person has one.
     layouts: &'static [&'static str],
 }
 
@@ -81,6 +83,7 @@ pub(super) const KNOWN: [Known; 5] = [
             "cellar/opencode",
             "cellar/opencode-v2",
             "caskroom/opencode",
+            "node_modules/@opencode/cli",
             "node_modules/opencode-ai",
         ],
     },
@@ -351,6 +354,14 @@ pub(super) fn sample(pid: u32, parent: Option<u32>, exe: &str, args: &[&str]) ->
 mod tests {
     use super::sample as program;
     use super::*;
+    use soyeht_protocol::ReadinessSystem;
+
+    const SYSTEMS: [ReadinessSystem; 4] = [
+        ReadinessSystem::Macos,
+        ReadinessSystem::Debian,
+        ReadinessSystem::Fedora,
+        ReadinessSystem::Windows,
+    ];
 
     /// A `PATH` of this person: the folders `which` would search.
     fn on_path(folder: &str) -> bool {
@@ -437,6 +448,40 @@ mod tests {
             // than the product (`agy` is Antigravity).
             let product = known.name.split(' ').next().unwrap().to_lowercase();
             assert!(known.id.contains(&product), "{} / {product}", known.id);
+        }
+    }
+
+    #[test]
+    fn an_npm_install_hint_names_the_package_the_table_knows_the_harness_by() {
+        let mut checked = Vec::new();
+        for (known, harness) in KNOWN.iter().zip(HARNESSES) {
+            let packages = SYSTEMS
+                .iter()
+                .filter_map(|system| harness.hints.for_system(system))
+                .filter_map(|hint| hint.strip_prefix("npm install -g "));
+            for package in packages {
+                let current = known
+                    .layouts
+                    .iter()
+                    .find_map(|layout| layout.strip_prefix("node_modules/"));
+                assert_eq!(current, Some(package), "{}", known.name);
+                checked.push(known.name);
+            }
+        }
+        // The hints that are npm commands today: a reworded one must not leave this test empty.
+        assert_eq!(checked, ["Codex", "OpenCode"]);
+    }
+
+    #[test]
+    fn both_npm_packages_of_a_harness_are_known_away_from_the_path() {
+        // A project's own install, run through the link npm made in it. The first path was
+        // measured on Linux; the second is the older line's in the same place.
+        for exe in [
+            "/work/repo/node_modules/@opencode/cli/bin/opencode.exe",
+            "/work/repo/node_modules/opencode-ai/bin/opencode.exe",
+        ] {
+            let local = program(1, None, exe, &["./node_modules/.bin/opencode"]);
+            assert_eq!(named(&[local]), Some("OpenCode"), "{exe}");
         }
     }
 

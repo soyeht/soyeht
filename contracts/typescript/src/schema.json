@@ -19609,7 +19609,7 @@
           "macos": "curl -fsSL https://opencode.ai/install | bash",
           "debian": "curl -fsSL https://opencode.ai/install | bash",
           "fedora": "curl -fsSL https://opencode.ai/install | bash",
-          "windows": "npm install -g opencode-ai"
+          "windows": "npm install -g @opencode/cli"
         }
       },
       {

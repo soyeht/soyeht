@@ -86,7 +86,7 @@ shell only through shells and launchers, never one of a harness's own children.
 `argv[0]` and the script argument of a host program such as `node`. A program is a harness when, and only when:
 (1) a file it runs (the executable, or the script of a host program) sits in an install layout of that harness
 (`.local/share/claude/versions/`, `.local/share/cursor-agent/versions/`, `Caskroom/codex/`, `Cellar/opencode-v2/`,
-`node_modules/@openai/codex/`, `node_modules/opencode-ai/`, and so on, as the spike measured them); or (2) `argv[0]`
+`node_modules/@openai/codex/`, `node_modules/@opencode/cli/`, `node_modules/opencode-ai/`, and so on, as the spike measured them); or (2) `argv[0]`
 is the bare command name, so the shell found it on the person's `PATH`; or (3) a file named like the command (the executable, `argv[0]`, or the script of a host program) sits in a
 folder of the person's `PATH`: a harness installed with npm runs as `node` and the link npm made in a `PATH` folder, as
 it was invoked (measured on macOS and Linux). A binary or script merely named like a harness in a project folder is none of these and

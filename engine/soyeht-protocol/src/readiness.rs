@@ -194,7 +194,7 @@ pub const HARNESSES: &[Harness] = &[
                 ReadinessSystem::Fedora,
                 "curl -fsSL https://opencode.ai/install | bash",
             ),
-            (ReadinessSystem::Windows, "npm install -g opencode-ai"),
+            (ReadinessSystem::Windows, "npm install -g @opencode/cli"),
         ]),
     },
     Harness {
