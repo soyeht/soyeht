@@ -26,10 +26,9 @@ use std::{
     time::Duration,
 };
 
-/// Longest a watch may take to start and list its folders before the request fails.
-const WATCH_TIMEOUT: Duration = Duration::from_secs(30);
-/// Longest the listing of one folder may take before the request fails.
-const LIST_TIMEOUT: Duration = Duration::from_secs(30);
+/// Longest a request may take to list folders, or to start a watch and list its folders, before it
+/// fails.
+const TREE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The methods `project_tree` answers.
 pub(crate) fn handles(method: &str) -> bool {
@@ -61,7 +60,7 @@ impl Core {
         let hooks = Arc::clone(&self.hooks);
         Ok(Outcome::Offload(Offload::new(
             "Project folder listing timed out",
-            LIST_TIMEOUT,
+            TREE_TIMEOUT,
             move || {
                 hooks.before_disk_work(method::PROJECT_TREE_LIST);
                 let listing = open_root(&workspace.path)?
@@ -102,7 +101,7 @@ impl Core {
         let paths = request.paths.clone();
         Ok(Outcome::Offload(Offload::new(
             "Project watch timed out",
-            WATCH_TIMEOUT,
+            TREE_TIMEOUT,
             move || prepare_watch(&root, &paths, plan),
             move |core, prepared| {
                 core.apply_project_watch(key, prepared?)?;

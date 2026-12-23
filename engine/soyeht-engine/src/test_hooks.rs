@@ -82,8 +82,14 @@ const HOLD_DISK_WORK: &str = "test-hold-disk-work";
 /// Has a line for each request held there until one goes on, so a test knows they got there and
 /// are there still.
 const DISK_WORK_HELD: &str = "test-disk-work-held";
+/// The line of a request whose thread holds the Core lock while it does its disk work: it is not held
+/// there, for nobody could be served meanwhile, and the file stays.
+const HELD_UNDER_THE_LOCK: &[u8] = b"under the lock\n";
+/// The line a request adds there when it went on because it was held for too long, not because the
+/// test let it go. The file then stays.
+const HOLD_GIVEN_UP: &[u8] = b"given up\n";
 /// How long a held request waits for the marker to go: a test that fails does not hold the engine
-/// for ever.
+/// for ever. It stays under the deadline of the request's `Offload`.
 const HOLD_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
 /// Recording what an arrival's step made fails when this file holds the step's name (`branch` or
 /// `worktree`).
@@ -365,16 +371,25 @@ impl Hooks for FileHooks {
             return;
         }
         let held = self.marker(DISK_WORK_HELD);
-        // A marker that cannot be written leaves the test waiting for it, which it reports.
-        std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&held)
-            .and_then(|mut file| std::io::Write::write_all(&mut file, b"held\n"))
-            .unwrap_or_default();
+        let note = |line: &[u8]| {
+            // A marker that cannot be written leaves the test waiting for it, which it reports.
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&held)
+                .and_then(|mut file| std::io::Write::write_all(&mut file, line))
+                .unwrap_or_default();
+        };
+        if soyeht_process::forbidden().is_some() {
+            return note(HELD_UNDER_THE_LOCK);
+        }
+        note(b"held\n");
         let limit = std::time::Instant::now() + HOLD_LIMIT;
         while holds() && std::time::Instant::now() < limit {
             std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        if holds() {
+            return note(HOLD_GIVEN_UP);
         }
         std::fs::remove_file(&held).unwrap_or_default();
     }
