@@ -306,10 +306,10 @@ async fn a_subscription_that_is_dropped_while_its_slice_is_read_is_not_sent() {
             &pane_params(&pane, Value::Null),
         )
         .unwrap();
+    let sent = rig.queued();
     rig.tick_until("the read never ended", |rig| {
         !rig.core.clients[&rig.connection].replays.reading
     });
-    let sent = rig.queued();
     for _ in 0..20 {
         rig.tick();
     }
