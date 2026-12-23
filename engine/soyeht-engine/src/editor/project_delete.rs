@@ -49,105 +49,117 @@ impl ProjectDelete {
     }
 }
 
-impl Core {
-    /// Refuses a request that would change `path` while a delete of it, of a folder above it or of
-    /// something in it runs: what the request made there would go with the rest.
-    pub(super) fn refuse_while_deleting(&mut self, workspace_id: &str, path: &str) -> Result<()> {
-        let place = self.workspace_root(workspace_id)?.join(path);
-        let running = self.project_deletes.iter().find(|it| it.covers(&place));
-        running.map_or(Ok(()), |it| {
-            Err(errors::stale_version(format!(
-                "{} is being deleted; try again when it is gone",
-                it.path
-            )))
-        })
+/// The deletes under way.
+#[derive(Default)]
+pub(crate) struct ProjectDeletes(Vec<ProjectDelete>);
+
+impl ProjectDeletes {
+    #[cfg(test)]
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 
-    /// The wait for the delete that `caller` has already started with this same request.
-    pub(super) fn join_delete(&self, caller: &Caller) -> Result<Option<Outcome>> {
-        for running in &self.project_deletes {
-            if running.caller.repeats(caller)? {
-                return self
-                    .await_delete(running.job(), &running.path, &running.answer)
-                    .map(Some);
-            }
-        }
-        Ok(None)
+    fn take(&mut self, job: &str) -> Option<ProjectDelete> {
+        let index = self.0.iter().position(|it| it.job() == job)?;
+        Some(self.0.remove(index))
     }
+}
 
-    pub(super) fn start_delete(
-        &mut self,
-        caller: Caller,
-        request: ProjectEntryDeleteParams,
-        path: String,
-    ) -> Result<Outcome> {
-        let root = self.workspace_root(&request.workspace_id)?;
-        let deletion = ProjectDelete {
-            place: root.join(&path),
-            workspace_id: request.workspace_id,
-            path: path.clone(),
-            caller,
-            answer: Answer::default(),
-        };
-        let (job, answer) = (deletion.job(), Arc::clone(&deletion.answer));
-        let (hooks, entry) = (Arc::clone(&self.hooks), path.clone());
-        let permanent = request.permanent == Some(true);
-        if !self.background.accepts(&job) {
-            // Its thread could not start a moment ago; a job that is not taken would never end.
-            return Err(errors::internal("The delete could not start"));
-        }
-        self.background.run_alone(&job);
-        self.project_deletes.push(deletion);
-        let ended = job.clone();
-        let started = self.spawn_background(
-            job.clone(),
-            move || {
-                hooks.before_disk_work(method::PROJECT_ENTRY_DELETE);
-                delete(&root, &entry, permanent)
-            },
-            move |core, outcome| {
-                core.finish_delete(&ended, outcome);
-                Ok(())
-            },
-        );
-        if let Err(error) = started {
-            self.project_deletes.retain(|it| it.job() != job);
-            return Err(error);
-        }
-        self.await_delete(job, &path, &answer)
-    }
+/// Refuses a request that would change `path` while a delete of it, of a folder above it or of
+/// something in it runs: what the request made there would go with the rest.
+pub(super) fn refuse_while_deleting(core: &mut Core, workspace_id: &str, path: &str) -> Result<()> {
+    let place = core.workspace_root(workspace_id)?.join(path);
+    let running = core.project_deletes().0.iter().find(|it| it.covers(&place));
+    running.map_or(Ok(()), |it| {
+        Err(errors::stale_version(format!(
+            "{} is being deleted; try again when it is gone",
+            it.path
+        )))
+    })
+}
 
-    /// The answer to a request once the delete of `job` ends. One that takes longer goes on, and the
-    /// request says so. The requests behind it on the connection do not wait for it (ADR 0095).
-    fn await_delete(&self, job: String, path: &str, answer: &Answer) -> Result<Outcome> {
-        let Some(done) = self.background.done_of(&job) else {
-            return answered(path, answer);
-        };
-        let (path, answer) = (path.to_owned(), Arc::clone(answer));
-        let wait = Offload::new(
-            "The delete has not ended",
-            DELETE_WAIT + OFFLOAD_SLACK,
-            move || Ok(done.wait(DELETE_WAIT)),
-            move |core, _| {
-                core.apply_background();
-                answered(&path, &answer)
-            },
-        );
-        Ok(Outcome::Offload(wait.concurrent()))
-    }
-
-    fn finish_delete(&mut self, job: &str, outcome: Result<ProjectDeleteOutcome>) {
-        let Some(index) = self.project_deletes.iter().position(|it| it.job() == job) else {
-            return;
-        };
-        let deletion = self.project_deletes.remove(index);
-        let result = outcome.and_then(|outcome| self.record_delete(&deletion, outcome));
-        if let Err(error) = &result {
-            // Nobody may be waiting for the answer any more.
-            log::failure("engine.project_delete_failed", error);
+/// The wait for the delete that `caller` has already started with this same request.
+pub(super) fn join(core: &mut Core, caller: &Caller) -> Result<Option<Outcome>> {
+    for running in &core.project_deletes().0 {
+        if running.caller.repeats(caller)? {
+            let (path, answer) = (running.path.clone(), Arc::clone(&running.answer));
+            let job = running.job();
+            return wait_for(core, &job, path, answer).map(Some);
         }
-        deletion.answer.get_or_init(|| result.map_err(errors::wire));
     }
+    Ok(None)
+}
+
+pub(super) fn start(
+    core: &mut Core,
+    caller: Caller,
+    request: ProjectEntryDeleteParams,
+    path: String,
+) -> Result<Outcome> {
+    let root = core.workspace_root(&request.workspace_id)?;
+    let deletion = ProjectDelete {
+        place: root.join(&path),
+        workspace_id: request.workspace_id,
+        path: path.clone(),
+        caller,
+        answer: Answer::default(),
+    };
+    let (job, answer) = (deletion.job(), Arc::clone(&deletion.answer));
+    let (hooks, entry) = (Arc::clone(&core.hooks), path.clone());
+    let permanent = request.permanent == Some(true);
+    if !core.background.accepts(&job) {
+        // Its thread could not start a moment ago; a job that is not taken would never end.
+        return Err(errors::internal("The delete could not start"));
+    }
+    core.background.run_alone(&job);
+    core.project_deletes().0.push(deletion);
+    let ended = job.clone();
+    let started = core.spawn_background(
+        job.clone(),
+        move || {
+            hooks.before_disk_work(method::PROJECT_ENTRY_DELETE);
+            delete(&root, &entry, permanent)
+        },
+        move |core, outcome| {
+            finish(core, &ended, outcome);
+            Ok(())
+        },
+    );
+    if let Err(error) = started {
+        core.project_deletes().take(&job);
+        return Err(error);
+    }
+    wait_for(core, &job, path, answer)
+}
+
+/// The answer to a request once the delete of `job` ends. One that takes longer goes on, and the
+/// request says so. The requests behind it on the connection do not wait for it (ADR 0095).
+fn wait_for(core: &Core, job: &str, path: String, answer: Answer) -> Result<Outcome> {
+    let Some(done) = core.background.done_of(job) else {
+        return answered(&path, &answer);
+    };
+    let wait = Offload::new(
+        "The delete has not ended",
+        DELETE_WAIT + OFFLOAD_SLACK,
+        move || Ok(done.wait(DELETE_WAIT)),
+        move |core, _| {
+            core.apply_background();
+            answered(&path, &answer)
+        },
+    );
+    Ok(Outcome::Offload(wait.concurrent()))
+}
+
+fn finish(core: &mut Core, job: &str, outcome: Result<ProjectDeleteOutcome>) {
+    let Some(deletion) = core.project_deletes().take(job) else {
+        return;
+    };
+    let result = outcome.and_then(|outcome| core.record_delete(&deletion, outcome));
+    if let Err(error) = &result {
+        // Nobody may be waiting for the answer any more.
+        log::failure("engine.project_delete_failed", error);
+    }
+    deletion.answer.get_or_init(|| result.map_err(errors::wire));
 }
 
 fn answered(path: &str, answer: &Answer) -> Result<Outcome> {
