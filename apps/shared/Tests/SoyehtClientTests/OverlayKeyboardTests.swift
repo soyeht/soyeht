@@ -51,7 +51,11 @@
               model.arrows += 1
               return .handled
             }
-          Button("Go") { model.overlayButton += 1 }.keyboardShortcut("k", modifiers: .command)
+          Button("Go") { model.overlayButton += 1 }
+            .overlayShortcut(EditorShortcut(key: "\r")) { model.overlayButton += 1 }
+          Button("Off") {}
+            .overlayShortcut(EditorShortcut(key: "k")) { model.overlayButton += 10 }
+            .disabled(true)
         }
         .task {
           model.seesMenu = menu != nil
@@ -90,9 +94,9 @@
       try await settle()
     }
 
-    func settle() async throws {
+    func settle(_ time: Duration = .milliseconds(120)) async throws {
       window.contentView?.layoutSubtreeIfNeeded()
-      try await Task.sleep(for: .milliseconds(120))
+      try await Task.sleep(for: time)
     }
 
     func find<V: NSView>(_ type: V.Type, where matches: (V) -> Bool = { _ in true }) -> V? {
@@ -133,134 +137,151 @@
   private let tab: UInt16 = 48
   private let enter: UInt16 = 36
 
-  /// The report: Preferences over a pane, with no field of its own in use.
-  @MainActor @Test func nothingTypedOverAPaneReachesItWhileAnOverlayWithNoFieldIsUp() async throws {
-    let desk = try await Desk()
-    defer { desk.window.close() }
-    let terminal = try #require(desk.terminal)
-    let composer = try #require(desk.composer)
-    for (pane, holder) in [("terminal", terminal as NSView), ("field", composer)] {
-      desk.window.makeFirstResponder(holder)
+  /// One at a time: SwiftUI lends one text editor to the fields of every window of the process, so
+  /// two of these at once would take it from each other. The application has one window.
+  @Suite(.serialized) @MainActor struct OverlayKeyboardTests {
+    /// The report: Preferences over a pane, with no field of its own in use.
+    @Test func nothingTypedOverAPaneReachesItWhileAnOverlayWithNoFieldIsUp() async throws {
+      let desk = try await Desk()
+      defer { desk.window.close() }
+      let terminal = try #require(desk.terminal)
+      let composer = try #require(desk.composer)
+      for (pane, holder) in [("terminal", terminal as NSView), ("field", composer)] {
+        desk.window.makeFirstResponder(holder)
+        desk.menu.open(.preferences)
+        #expect(desk.window.firstResponder === desk.keyboard, "\(pane): at once")
+        try await desk.settle()
+        #expect(desk.model.seesMenu, "the overlay is in the environment of its place")
+        for key in ["z", "\r", " "] { try desk.press(key) }
+        desk.window.firstResponder?.tryToPerform(#selector(NSText.paste(_:)), with: nil)
+        #expect(desk.model.composer == "draft", "\(pane)")
+        #expect(desk.window.firstResponder === desk.keyboard, "\(pane)")
+
+        try desk.press("\u{1b}", code: escape)
+        #expect(desk.menu.overlay == nil, "\(pane): Escape closes it")
+        try await desk.settle()
+        #expect(desk.has(holder), "\(pane): the keyboard is back")
+      }
+    }
+
+    @Test func aFieldOfTheOverlayTakesTheKeysAndThePaneGetsItsOwnBack() async throws {
+      let desk = try await Desk()
+      defer { desk.window.close() }
+      let composer = try #require(desk.composer)
+      desk.window.makeFirstResponder(composer)
+      composer.currentEditor()?.selectedRange = NSRange(location: 2, length: 0)
+      desk.menu.open(.needsYou)
+      try await desk.settle()
+      try desk.press("z")
+      try desk.press("\u{F701}", code: 125, [.function, .numericPad])
+      #expect(desk.model.query == "z" && desk.model.composer == "draft")
+      #expect(desk.model.arrows == 1)
+
+      // A pane that asks for the keyboard while the overlay is up does not keep it.
+      desk.window.makeFirstResponder(desk.terminal)
+      try desk.press("y")
+      #expect(desk.model.composer == "draft")
+      #expect(desk.window.firstResponder === desk.keyboard)
+
+      try desk.press("w", code: 13, .command)
+      #expect(desk.menu.overlay == nil)
+      try await desk.settle()
+      #expect(desk.has(composer))
+      try desk.press("X")
+      #expect(desk.model.composer == "drXaft", "the caret is where it was")
+    }
+
+    /// SwiftUI gives the overlay's field the keyboard a moment after it is asked to.
+    @Test func anOverlayClosedAsItsFieldAsksForTheKeyboardStillGivesItBack() async throws {
+      let desk = try await Desk()
+      defer { desk.window.close() }
+      let composer = try #require(desk.composer)
+      desk.window.makeFirstResponder(composer)
+      desk.menu.open(.needsYou)
+      try await desk.settle(.milliseconds(1))
+      desk.menu.close(.needsYou)
+      try await desk.settle()
+      #expect(desk.has(composer))
+    }
+
+    @Test func aPaneThatTakesTheKeyboardUnderAnOverlayLosesItWithoutAKey() async throws {
+      let desk = try await Desk()
+      defer { desk.window.close() }
       desk.menu.open(.preferences)
-      #expect(desk.window.firstResponder === desk.keyboard, "\(pane): at once")
       try await desk.settle()
-      #expect(desk.model.seesMenu, "the overlay is in the environment of its place")
-      for key in ["z", "\r", " "] { try desk.press(key) }
-      desk.window.firstResponder?.tryToPerform(#selector(NSText.paste(_:)), with: nil)
-      #expect(desk.model.composer == "draft", "\(pane)")
-      #expect(desk.window.firstResponder === desk.keyboard, "\(pane)")
+      desk.window.makeFirstResponder(desk.composer)
+      try await desk.settle()
+      #expect(desk.window.firstResponder === desk.keyboard)
+      try desk.press("\t", code: tab)
+      #expect(!desk.has(try #require(desk.composer)), "Tab does not walk into a pane")
+      try desk.press("q")
+      #expect(desk.model.query == "q", "it goes to the overlay's field")
+    }
 
+    @Test func aCommandKeyGoesToTheOverlayAndNotToAButtonBehindIt() async throws {
+      let desk = try await Desk()
+      defer { desk.window.close() }
+      try desk.press("\r", code: enter, .command)
+      #expect(desk.model.paneButton == 1, "with no overlay up")
+      desk.menu.open(.preferences)
+      try await desk.settle()
+      try desk.press("\r", code: enter, .command)
+      try desk.press("k", code: 40, .command)
+      #expect(desk.model.paneButton == 1)
+      #expect(desk.model.overlayButton == 1, "one key for both: the overlay's, once")
+    }
+
+    @Test func theSlideShowReadsItsOwnPlainKeys() async throws {
+      let desk = try await Desk()
+      defer { desk.window.close() }
+      desk.window.makeFirstResponder(desk.composer)
+      desk.menu.open(.slideShow)
       try desk.press("\u{1b}", code: escape)
-      #expect(desk.menu.overlay == nil, "\(pane): Escape closes it")
-      try await desk.settle()
-      #expect(desk.has(holder), "\(pane): the keyboard is back")
+      #expect(desk.menu.overlay == .slideShow, "it ends itself")
+      try desk.press("z")
+      #expect(desk.model.composer == "draft")
     }
-  }
 
-  @MainActor @Test func aFieldOfTheOverlayTakesTheKeysAndThePaneGetsItsOwnBack() async throws {
-    let desk = try await Desk()
-    defer { desk.window.close() }
-    let composer = try #require(desk.composer)
-    desk.window.makeFirstResponder(composer)
-    composer.currentEditor()?.selectedRange = NSRange(location: 2, length: 0)
-    desk.menu.open(.needsYou)
-    try await desk.settle()
-    try desk.press("z")
-    try desk.press("\u{F701}", code: 125, [.function, .numericPad])
-    #expect(desk.model.query == "z" && desk.model.composer == "draft")
-    #expect(desk.model.arrows == 1)
+    @Test func onlyAClickInAPaneTakesTheKeyboardFromTheNewPaneForm() async throws {
+      let desk = try await Desk()
+      defer { desk.window.close() }
+      let keyboard = try #require(desk.keyboard)
+      desk.window.makeFirstResponder(desk.terminal)
+      desk.menu.open(.newPane)
+      #expect(desk.window.firstResponder === keyboard)
+      desk.window.makeFirstResponder(desk.composer)
+      keyboard.keyboardMoved(byClick: false)
+      #expect(desk.window.firstResponder === keyboard)
 
-    // A pane that asks for the keyboard while the overlay is up does not keep it.
-    desk.window.makeFirstResponder(desk.terminal)
-    try desk.press("y")
-    #expect(desk.model.composer == "draft")
-    #expect(desk.window.firstResponder === desk.keyboard)
-
-    try desk.press("w", code: 13, .command)
-    #expect(desk.menu.overlay == nil)
-    try await desk.settle()
-    #expect(desk.has(composer))
-    try desk.press("X")
-    #expect(desk.model.composer == "drXaft", "the caret is where it was")
-  }
-
-  @MainActor @Test func aPaneThatTakesTheKeyboardUnderAnOverlayLosesItWithoutAKey() async throws {
-    let desk = try await Desk()
-    defer { desk.window.close() }
-    desk.menu.open(.preferences)
-    try await desk.settle()
-    desk.window.makeFirstResponder(desk.composer)
-    try await desk.settle()
-    #expect(desk.window.firstResponder === desk.keyboard)
-    try desk.press("\t", code: tab)
-    #expect(!desk.has(try #require(desk.composer)), "Tab does not walk into a pane")
-    try desk.press("q")
-    #expect(desk.model.query == "q", "it goes to the overlay's field")
-  }
-
-  @MainActor @Test func aCommandKeyGoesToTheOverlayAndNotToAButtonBehindIt() async throws {
-    let desk = try await Desk()
-    defer { desk.window.close() }
-    try desk.press("\r", code: enter, .command)
-    #expect(desk.model.paneButton == 1, "with no overlay up")
-    desk.menu.open(.preferences)
-    try await desk.settle()
-    try desk.press("\r", code: enter, .command)
-    try desk.press("k", code: 40, .command)
-    #expect(desk.model.paneButton == 1)
-    #expect(desk.model.overlayButton == 1)
-  }
-
-  @MainActor @Test func theSlideShowReadsItsOwnPlainKeys() async throws {
-    let desk = try await Desk()
-    defer { desk.window.close() }
-    desk.window.makeFirstResponder(desk.composer)
-    desk.menu.open(.slideShow)
-    try desk.press("\u{1b}", code: escape)
-    #expect(desk.menu.overlay == .slideShow, "it ends itself")
-    try desk.press("z")
-    #expect(desk.model.composer == "draft")
-  }
-
-  @MainActor @Test func onlyAClickInAPaneTakesTheKeyboardFromTheNewPaneForm() async throws {
-    let desk = try await Desk()
-    defer { desk.window.close() }
-    let keyboard = try #require(desk.keyboard)
-    desk.window.makeFirstResponder(desk.terminal)
-    desk.menu.open(.newPane)
-    #expect(desk.window.firstResponder === keyboard)
-    desk.window.makeFirstResponder(desk.composer)
-    keyboard.keyboardMoved(byClick: false)
-    #expect(desk.window.firstResponder === keyboard)
-
-    desk.window.makeFirstResponder(desk.composer)
-    keyboard.keyboardMoved(byClick: true)
-    #expect(desk.menu.panesTakeKeys && desk.menu.newPaneForm)
-    try desk.press("X")
-    #expect(desk.model.composer.contains("X"))
-    desk.menu.close(.newPane)
-    #expect(desk.has(try #require(desk.composer)), "the keyboard stays where the person took it")
-  }
-
-  @MainActor @Test func aStrayKeyPressesNoRowOfAPopover() throws {
-    _ = NSApplication.shared
-    let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled],
-      backing: .buffered, defer: false)
-    window.isReleasedWhenClosed = false
-    defer { window.close() }
-    let reader = StrayKeyView()
-    window.contentView?.addSubview(reader)
-    func event(_ code: UInt16, of number: Int) throws -> NSEvent {
-      try #require(
-        NSEvent.keyEvent(
-          with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: number,
-          context: nil, characters: " ", charactersIgnoringModifiers: " ", isARepeat: false,
-          keyCode: code))
+      desk.window.makeFirstResponder(desk.composer)
+      keyboard.keyboardMoved(byClick: true)
+      #expect(desk.menu.panesTakeKeys && desk.menu.newPaneForm)
+      try desk.press("X")
+      #expect(desk.model.composer.contains("X"))
+      desk.menu.close(.newPane)
+      #expect(desk.has(try #require(desk.composer)), "the keyboard stays where the person took it")
     }
-    let space = try event(49, of: window.windowNumber)
-    #expect(reader.filter(space) == nil)
-    #expect(reader.filter(try event(tab, of: window.windowNumber)) != nil)
-    #expect(reader.filter(space) != nil, "the row the person moved to")
+
+    @Test func aStrayKeyPressesNoRowOfAPopover() throws {
+      _ = NSApplication.shared
+      let window = NSWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled],
+        backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      defer { window.close() }
+      let reader = StrayKeyView()
+      window.contentView?.addSubview(reader)
+      func event(_ code: UInt16, of number: Int) throws -> NSEvent {
+        try #require(
+          NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: number,
+            context: nil, characters: " ", charactersIgnoringModifiers: " ", isARepeat: false,
+            keyCode: code))
+      }
+      let space = try event(49, of: window.windowNumber)
+      #expect(reader.filter(space) == nil)
+      #expect(reader.filter(try event(tab, of: window.windowNumber)) != nil)
+      #expect(reader.filter(space) != nil, "the row the person moved to")
+    }
   }
 #endif

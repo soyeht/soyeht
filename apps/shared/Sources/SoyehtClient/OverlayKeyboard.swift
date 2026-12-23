@@ -32,6 +32,17 @@
     public func overlaysTakeTheKeyboard(_ menu: PaneMenuAvailability) -> some View {
       background { OverlayKeyboardReader(menu: menu).frame(width: 0, height: 0) }
     }
+
+    /// A Command key of an overlay's content. SwiftUI's own `keyboardShortcut` cannot serve there:
+    /// one place answers for the whole window, and of two buttons with one key it presses the one
+    /// behind. Nothing while the view is disabled.
+    public func overlayShortcut(
+      _ shortcut: EditorShortcut, action: @escaping () -> Void
+    ) -> some View {
+      background {
+        OverlayShortcutReader(shortcut: shortcut, action: action).frame(width: 0, height: 0)
+      }
+    }
   }
 
   private struct OverlayKeyboardReader: NSViewRepresentable {
@@ -40,6 +51,28 @@
     func makeNSView(context: Context) -> OverlayKeyboardView { OverlayKeyboardView(rule: menu) }
 
     func updateNSView(_ view: OverlayKeyboardView, context: Context) {}
+  }
+
+  private struct OverlayShortcutReader: NSViewRepresentable {
+    let shortcut: EditorShortcut
+    let action: () -> Void
+
+    func makeNSView(context: Context) -> OverlayShortcutView { OverlayShortcutView() }
+
+    func updateNSView(_ view: OverlayShortcutView, context: Context) {
+      view.answer = { [enabled = context.environment.isEnabled] event in
+        guard enabled, shortcut.matches(event) else { return false }
+        action()
+        return true
+      }
+    }
+  }
+
+  /// Where AppKit, and `OverlayKeyboardView` for the content of an overlay, offers the key.
+  @MainActor private final class OverlayShortcutView: NSView {
+    var answer: ((NSEvent) -> Bool)?
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool { answer?(event) == true }
   }
 
   /// The hosting view of an overlay's content, in the environment of the place it is written in.
@@ -53,7 +86,8 @@
     }
 
     func makeNSView(context: Context) -> NSView {
-      let view = NSHostingView(rootView: AnyView(root(context)))
+      let view = OverlayHostingView(rootView: AnyView(root(context)))
+      view.left = { [weak menu] in menu?.keyboard?.overlayLeft(overlay) }
       view.sizingOptions = []
       // An overlay covers the strip of the window's buttons too.
       view.safeAreaRegions = []
@@ -67,6 +101,15 @@
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSView, context: Context) -> CGSize? {
       proposal.replacingUnspecifiedDimensions()
+    }
+  }
+
+  private final class OverlayHostingView: NSHostingView<AnyView> {
+    var left: (() -> Void)?
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      if window == nil { left?() }
     }
   }
 
@@ -89,6 +132,8 @@
 
     private let rule: PaneMenuAvailability
     private var holders: [WindowOverlay: Holder] = [:]
+    /// What got the keyboard back from an overlay whose content is still in the window.
+    private var givenBack: (from: WindowOverlay, to: Holder)?
     private var watch: NSKeyValueObservation?
     private var monitor: Any?
 
@@ -129,17 +174,37 @@
       if !overlay.coversWindow, rule.overlay != nil { return }
       // What is not the overlay's or this view's is where the person took the keyboard to.
       guard let window, rule.keyboardOverlay != nil || isHeld(window, by: overlay) else { return }
-      guard returning, let responder = last?.responder, Self.isShown(responder, in: window),
-        window.makeFirstResponder(responder)
-      else {
+      givenBack = nil
+      if returning, let last, give(last, in: window) {
+        givenBack = (overlay, last)
+      } else {
         window.makeFirstResponder(nil)
-        keepFromPanes()
-        return
-      }
-      if let selection = last?.selection {
-        (responder as? NSTextField)?.currentEditor()?.selectedRange = selection
       }
       keepFromPanes()
+    }
+
+    /// The content of a closed overlay is out of the window. A field of it that was asking for the
+    /// keyboard as it closed got it after the pane did, and left it with nobody.
+    func overlayLeft(_ overlay: WindowOverlay) {
+      guard let holder = givenBack?.to, givenBack?.from == overlay else { return }
+      givenBack = nil
+      // After the removal SwiftUI and AppKit are in the middle of.
+      DispatchQueue.main.async { [self] in
+        guard let window, rule.keyboardOverlay == nil, window.firstResponder === window else {
+          return
+        }
+        _ = give(holder, in: window)
+      }
+    }
+
+    private func give(_ holder: Holder, in window: NSWindow) -> Bool {
+      guard let responder = holder.responder, Self.isShown(responder, in: window),
+        window.makeFirstResponder(responder)
+      else { return false }
+      if let selection = holder.selection {
+        (responder as? NSTextField)?.currentEditor()?.selectedRange = selection
+      }
+      return true
     }
 
     private func startWatching(_ window: NSWindow) {

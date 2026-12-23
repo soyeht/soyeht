@@ -78,7 +78,7 @@ struct NewPaneSheet: View {
                   Spacer()
                   Button("⌘⇧C") { promptFocused = true }
                     .buttonStyle(.plain)
-                    .keyboardShortcut("c", modifiers: [.command, .shift])
+                    .overlayShortcut(EditorShortcut(key: "c", shift: true)) { promptFocused = true }
                     .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
                     .foregroundStyle(MacTheme.muted)
                     .accessibilityLabel("Focus new agent message")
@@ -135,8 +135,8 @@ struct NewPaneSheet: View {
                 PaneSendButtonLabel.mac
               }
               .buttonStyle(.plain)
+              .overlayShortcut(EditorShortcut(key: "\r", shift: true), action: create)
               .disabled(!canCreate)
-              .keyboardShortcut(.return, modifiers: [.command, .shift])
             }
           }
           .padding(EdgeInsets(top: 14, leading: 16, bottom: 12, trailing: 16))

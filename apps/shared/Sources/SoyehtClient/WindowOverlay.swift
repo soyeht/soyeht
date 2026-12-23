@@ -36,6 +36,8 @@ public enum WindowCommand: Equatable, Sendable {
   func overlayOpened(_ overlay: WindowOverlay)
   /// It is gone. `returning` gives the keyboard back to what had it.
   func overlayClosed(_ overlay: WindowOverlay, returning: Bool)
+  /// What drew it is out of the window, a moment later.
+  func overlayLeft(_ overlay: WindowOverlay)
 }
 
 extension View {

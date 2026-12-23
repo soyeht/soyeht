@@ -26,8 +26,11 @@ opened and closed there (`WindowOverlay`), and the window draws the one that is 
   overlay and the menu bar, because AppKit offers those to every view of the window. No pane kind has
   code for this. The overlay's content has its own hosting view so that inside and behind can be told
   apart. With no overlay up nothing is watched and typing costs nothing more.
+- **Command keys of an overlay** are `overlayShortcut`, not SwiftUI's `keyboardShortcut`: SwiftUI answers
+  for the whole window in one place, and of two buttons with one key it presses the one behind.
 - **Back.** Closing gives the keyboard and the selection back to what had them, unless another pane was
-  chosen.
+  chosen. A field of the overlay that was still asking for the keyboard can take it once more as it goes,
+  so it is given back again when the overlay's view has left.
 - **Escape** closes the top overlay, always, except while an input method is composing. Command-W does the
   same: it would otherwise close the tab or the window behind.
 - **One at a time.** With an overlay up only its own command acts; under a sheet none does. The menu items

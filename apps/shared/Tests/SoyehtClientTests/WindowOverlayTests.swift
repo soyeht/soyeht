@@ -10,6 +10,7 @@ private let view = UUID()
   var said: [String] = []
 
   func overlayOpened(_ overlay: WindowOverlay) { said.append("take \(overlay)") }
+  func overlayLeft(_ overlay: WindowOverlay) {}
   func overlayClosed(_ overlay: WindowOverlay, returning: Bool) {
     said.append("\(returning ? "return" : "release") \(overlay)")
   }
