@@ -27,6 +27,7 @@ use soyeht_protocol::readiness::HARNESSES;
 use soyeht_ptyd::wire::Program;
 
 /// What a terminal harness is called, and how the engine tells that a program is it.
+#[derive(PartialEq, Eq)]
 pub(super) struct Known {
     /// The harness id of the registry, which the apps already know it by.
     pub(super) id: &'static str,
@@ -154,6 +155,8 @@ pub(super) struct Matched<'a> {
     pub(super) program: &'a Program,
     /// The file that is the harness: the script a host program runs, or the executable.
     file: &'a str,
+    /// Whether it is such a script.
+    is_script: bool,
 }
 
 impl Matched<'_> {
@@ -169,8 +172,7 @@ impl Matched<'_> {
 
     /// The program as a file of an npm package, whose manifest says the version its path does not.
     pub(super) fn packaged(&self) -> Option<Packaged> {
-        let script = self.program.executable.as_deref() != Some(self.file);
-        Packaged::of(self.known, self.program.pid, self.file, script)
+        Packaged::of(self.known, self.program.pid, self.file, self.is_script)
     }
 }
 
@@ -240,6 +242,7 @@ pub(super) fn identify<'a>(
         known,
         program,
         file,
+        is_script: false,
     };
     let file = executable.or(launch)?;
     if let Some(known) = KNOWN
@@ -278,7 +281,10 @@ pub(super) fn identify<'a>(
                 || (named(known, script)
                     && folder_of(script).is_some_and(|folder| on_path(&folder)))
         })
-        .map(|known| matched(known, script))
+        .map(|known| Matched {
+            is_script: true,
+            ..matched(known, script)
+        })
 }
 
 /// Whether `program` only starts other programs or hosts them (a shell, a console host), so the

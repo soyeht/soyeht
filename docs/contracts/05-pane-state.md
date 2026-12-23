@@ -258,19 +258,29 @@ layout, so the link is followed first; a relative one gives no version, since th
 
 - **What is taken.** A plain file of at most 64 KiB, not a link and not a pipe, whose `version` has the shape above
   and at most 64 characters. A file that is missing, larger, no JSON or without such a version gives no version and
-  changes nothing else; the engine logs the kind of the failure, at the first and at each change of kind.
-- **When.** By the read of the foreground that found the harness, off the Core lock, once for a process: the engine
-  remembers what it read, or that it could not, for the 256 processes seen last. So the version is the one the package
-  had when the engine first saw the process, also after the package was updated under it. After a restart of the
-  engine it is read once more, and then a harness that was updated while it ran shows the new version. The answer of
-  ADR 0211 is written before the file is read.
+  changes nothing else. The engine logs the kind of the failure, for all the panes together: at the first, at each
+  change of kind, and at the first after any manifest was read.
+- **When.** No read of the foreground opens the file: not the one `agent.list` waits for, not the coalesced one, not
+  the one of ADR 0211. Once a read of the foreground is applied, the engine reads the file for each pane it found such
+  a harness in, unless it has it. So the harness is shown first and its version follows, in a second `pane.updated`.
+- **How often.** Once for a process. For each pane the engine remembers the last process it found this way, with its
+  version or that it has none, until another such harness is in front of the pane or the pane closes. So the version
+  is the one the package had when the engine first saw the process, also after the package was updated under it.
+  After a restart of the engine it is read once more, and then a harness that was updated while it ran shows the new
+  version.
+- **A disk that does not answer** holds back the version of the harnesses of that pane, and nothing else. Each read
+  has a thread of its own, one at a time for a pane, and it holds no lock, no shared worker, no request and no place in
+  the order of the sends to the pane. It has no deadline: the thread stays until the disk answers, also after the pane
+  closed.
 - **What it is worth.** A program chooses the path it runs from, and so the file: it can say any version. It is a
   label, and nothing in the engine acts on it. Where contract 29 (R15) will use the release to choose the shape of an
   empty prompt, the screen still has to match that shape: nothing is typed, answered or approved for a version alone.
 
 **Measured** on Linux only, by applying the rule to the recorded paths of the starts above: it gives the right version
-for every global install, and for Codex in a project started by its native program. macOS and Windows are not
-measured. An install that says no version in either place has none.
+for every global install, and for Codex in a project started by its native program. An install that says no version
+in either place has none. **Not measured:** macOS and Windows. On Windows a program can name a path on another
+computer (`\\host\share\...`), and reading the file would then open a connection to that host, as the person who
+runs the engine; nothing was tried there.
 
 **When it is read.** Never on a period for every terminal. A pane is read on demand (`agent.list` reads every
 terminal unless the last read is younger than a second) and otherwise only when it has printed since its last

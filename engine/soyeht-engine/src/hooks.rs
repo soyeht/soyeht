@@ -58,6 +58,10 @@ pub trait Hooks: Send + Sync {
         soyeht_platform::terminal::ANSWERS_STATUS_QUESTIONS
     }
 
+    /// Runs on the thread that reads the manifest of a harness's package, just before it does
+    /// (contract 05, "The version"). A test holds it there, as a disk that does not answer would.
+    fn before_manifest_read(&self) {}
+
     /// Whether closing the process a harness switch retired fails.
     fn fail_old_close(&self) -> bool {
         false

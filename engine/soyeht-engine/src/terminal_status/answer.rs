@@ -132,17 +132,13 @@ struct Tried {
 
 impl Try {
     fn run(self) -> Tried {
-        // The answer has to be in time, so the files that say a version are read after it.
-        let scanned = self.scan.look();
+        let scanned = self.scan.run();
         // A read that failed names no process; `finish` settles its error.
         let front = scanned.iter().find_map(Scanned::only_front);
         let process = front
             .filter(|front| front.asks_first && !self.done.contains(&front.pid))
             .map(|front| (front.pid, self.answer.write(front.pid)));
-        Tried {
-            scanned: scanned.map(Scanned::with_versions),
-            process,
-        }
+        Tried { scanned, process }
     }
 }
 

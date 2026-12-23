@@ -8,32 +8,23 @@
 //! answered or approved for a version alone.
 
 use super::harnesses::Known;
-use crate::npm_manifest;
+use crate::{core::Core, errors::Result, npm_manifest};
 use soyeht_platform::{fs::canonicalize, process::inspect::MAX_ARGUMENT_BYTES};
-use soyeht_ptyd::wire::MAX_FOREGROUND;
-use std::{
-    borrow::Cow,
-    collections::VecDeque,
-    io,
-    path::Path,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
-};
+use soyeht_protocol::TerminalHarness;
+use std::{borrow::Cow, collections::BTreeMap, io, path::Path, sync::Arc};
 
 /// How a layout that is an npm package starts.
 const PACKAGES: &str = "node_modules/";
 
-/// How many processes are remembered: one for each terminal a scan may ask about, so that a scan
-/// never pushes out what it needs itself.
-const REMEMBERED: usize = MAX_FOREGROUND;
-
 /// The longest a version is, as the contract says (`TerminalHarness.version`).
 const LONGEST_VERSION: usize = 64;
 
-/// A process of a harness that may be a file of an npm package.
+/// A program of a harness that may be a file of an npm package.
+#[derive(Clone, PartialEq, Eq)]
 pub(super) struct Packaged {
-    known: &'static Known,
     pid: u32,
     file: String,
+    known: &'static Known,
     /// The file is the link npm made in a folder of the `PATH`, as it was invoked: it leads to the
     /// package and holds no layout itself.
     is_link: bool,
@@ -107,11 +98,25 @@ impl Packaged {
         }
         let is_link = package_of(known, file).is_none();
         (!is_link || (script && file.len() < MAX_ARGUMENT_BYTES)).then(|| Self {
-            known,
             pid,
             file: file.to_owned(),
+            known,
             is_link,
         })
+    }
+
+    /// The version, or none when the manifest cannot be read or does not say one, which is logged.
+    fn told(&self) -> Option<String> {
+        match self.version() {
+            Ok(version) => {
+                npm_manifest::was_read();
+                version
+            }
+            Err(error) => {
+                npm_manifest::unread(&error);
+                None
+            }
+        }
     }
 
     /// Reads the version. The files are the machine's, so this never runs under the Core lock.
@@ -140,67 +145,156 @@ impl Packaged {
     }
 }
 
-/// A process whose manifest was read, and what it said.
-struct Read {
+/// A process of a terminal whose version only a manifest says.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct Process {
     instance_id: String,
-    pid: u32,
-    file: String,
+    packaged: Packaged,
+}
+
+impl Process {
+    pub(super) fn new(instance_id: &str, packaged: Packaged) -> Self {
+        Self {
+            instance_id: instance_id.to_owned(),
+            packaged,
+        }
+    }
+}
+
+/// The version that the manifest of each pane's harness says. It is remembered, so that a pane that
+/// prints all day, and is scanned all day, has it read once.
+#[derive(Default)]
+pub(super) struct Versions(BTreeMap<String, Latest>);
+
+/// The last process of a pane whose version only a manifest says.
+struct Latest {
+    process: Process,
+    /// It is what the last read of the pane found in front, not a process the person put aside.
+    in_front: bool,
+    was_read: bool,
+    /// What was read. None, once it was read, is a manifest that gave no version.
     version: Option<String>,
 }
 
-/// The versions read from manifests, by process: a pane that prints all day is scanned all day, and
-/// its harness's manifest is read once. The least recently seen process is forgotten first. This is
-/// the engine's memory, so after a restart of the engine a manifest is read once more.
-#[derive(Clone, Default)]
-pub(super) struct Versions(Arc<Mutex<VecDeque<Read>>>);
-
 impl Versions {
-    /// The version of the harness that `packaged` is, in the terminal process `instance_id`. A
-    /// manifest that cannot be read, or says no version, gives none, and is not tried again for
-    /// that process.
-    pub(super) fn of(&self, instance_id: &str, packaged: &Packaged) -> Option<String> {
-        if let Some(version) = self.remembered(instance_id, packaged) {
-            return version;
-        }
-        let version = match packaged.version() {
-            Ok(version) => {
-                npm_manifest::was_read();
-                version
+    /// Takes in what is in front of the pane, and says its version when that was read before.
+    pub(super) fn seen(&mut self, pane_id: &str, process: Option<Process>) -> Option<String> {
+        let latest = self.0.get_mut(pane_id);
+        let Some(process) = process else {
+            if let Some(latest) = latest {
+                latest.in_front = false;
             }
-            Err(error) => {
-                npm_manifest::unread(&error);
-                None
-            }
+            return None;
         };
-        let mut read = self.lock();
-        if read.len() >= REMEMBERED {
-            read.pop_front();
+        if let Some(latest) = latest.filter(|latest| latest.process == process) {
+            latest.in_front = true;
+            return latest.version.clone();
         }
-        read.push_back(Read {
-            instance_id: instance_id.to_owned(),
-            pid: packaged.pid,
-            file: packaged.file.clone(),
-            version: version.clone(),
-        });
-        version
+        let latest = Latest {
+            process,
+            in_front: true,
+            was_read: false,
+            version: None,
+        };
+        self.0.insert(pane_id.to_owned(), latest);
+        None
     }
 
-    fn remembered(&self, instance_id: &str, packaged: &Packaged) -> Option<Option<String>> {
-        let mut read = self.lock();
-        let at = read.iter().position(|read| {
-            read.pid == packaged.pid
-                && read.instance_id == instance_id
-                && read.file == packaged.file
-        })?;
-        let found = read.remove(at)?;
-        let version = found.version.clone();
-        read.push_back(found);
-        Some(version)
+    /// The process in front of the pane, when its manifest is still to be read.
+    fn unread(&self, pane_id: &str) -> Option<&Process> {
+        let latest = self.0.get(pane_id)?;
+        (latest.in_front && !latest.was_read).then_some(&latest.process)
     }
 
-    /// Held for the list alone, never while a file is read.
-    fn lock(&self) -> MutexGuard<'_, VecDeque<Read>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    /// Takes in what the manifest of `process` said. Whether the process is in front of the pane.
+    fn read(&mut self, pane_id: &str, process: &Process, version: Option<String>) -> bool {
+        let latest = self.0.get_mut(pane_id);
+        let Some(latest) = latest.filter(|latest| latest.process == *process) else {
+            return false;
+        };
+        latest.was_read = true;
+        latest.version = version;
+        latest.in_front
+    }
+
+    pub(super) fn forget(&mut self, pane_id: &str) {
+        self.0.remove(pane_id);
+    }
+}
+
+/// The job that reads the manifest for a pane.
+pub(super) fn job(pane_id: &str) -> String {
+    format!("terminal.harness-version:{pane_id}")
+}
+
+/// Reads the manifest of the harness in front of the pane, if it was not read. The path is one a
+/// program in the pane chose, and its disk may never answer. So nothing waits for the read: it
+/// has a thread of its own, and a pane has one at a time.
+pub(super) fn read_version(core: &mut Core, pane_id: &str) {
+    let job = job(pane_id);
+    if !core.background.accepts(&job) {
+        return;
+    }
+    let Some(process) = core.foreground().versions.unread(pane_id).cloned() else {
+        return;
+    };
+    core.background.run_alone(&job);
+    let hooks = Arc::clone(&core.hooks);
+    let packaged = process.packaged.clone();
+    let pane_id = pane_id.to_owned();
+    core.spawn_prompt_background(
+        job,
+        move || {
+            hooks.before_manifest_read();
+            Ok(packaged.told())
+        },
+        move |core, told| finish_version(core, &pane_id, &process, told),
+        |_| true,
+    )
+    // A job that cannot start logs it under its own name, and says nothing of the scan. The
+    // next scan tries again.
+    .unwrap_or_default();
+}
+
+/// Takes in what a manifest said, and shows it if its process is still in front of the pane.
+fn finish_version(
+    core: &mut Core,
+    pane_id: &str,
+    process: &Process,
+    told: Result<Option<String>>,
+) -> Result<()> {
+    // Work that failed is not tried again for the process.
+    let (version, ended) = match told {
+        Ok(version) => (version, Ok(())),
+        Err(error) => (None, Err(error)),
+    };
+    let versions = &mut core.foreground_mut().versions;
+    if versions.read(pane_id, process, version.clone()) {
+        show_version(core, pane_id, process, version)?;
+    } else if versions.unread(pane_id).is_some() {
+        // Another process came in front while this one was read: the next scan has it read.
+        core.foreground_mut().note_output(pane_id);
+    }
+    ended
+}
+
+fn show_version(
+    core: &mut Core,
+    pane_id: &str,
+    process: &Process,
+    version: Option<String>,
+) -> Result<()> {
+    // A pane whose process ended since the last scan has no harness to show it of.
+    let stored = core.panes.get(pane_id).map(|running| &running.stored);
+    let harness = stored
+        .filter(|stored| !stored.closed)
+        .filter(|stored| stored.instance_id.as_ref() == Some(&process.instance_id))
+        .and_then(|stored| stored.pane.terminal_harness.clone());
+    match harness {
+        Some(harness) => {
+            core.set_terminal_harness(pane_id, Some(TerminalHarness { version, ..harness }))
+        }
+        None => Ok(()),
     }
 }
 

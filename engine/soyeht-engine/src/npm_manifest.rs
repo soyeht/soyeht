@@ -29,7 +29,8 @@ pub(crate) fn read(folder: &Path) -> io::Result<Manifest> {
     serde_json::from_slice(&bytes).map_err(|_| io::ErrorKind::InvalidData.into())
 }
 
-/// The manifests that could not be read: logged at the first and at each change of kind.
+/// The manifests that could not be read: logged at the first, at each change of kind, and at the
+/// first after any manifest was read.
 static UNREAD: Mutex<Streak> = Mutex::new(Streak::once());
 
 /// Logs that a manifest could not be read, with the kind of the failure and never its path or text.

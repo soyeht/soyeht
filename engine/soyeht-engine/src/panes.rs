@@ -635,6 +635,7 @@ impl Core {
         crate::terminal_harness::release(self, id);
         crate::rendered_view::forget_pane(self, id);
         self.terminal_status_mut().forget(id);
+        self.foreground_mut().forget(id);
         self.forget_reads(&crate::read_ahead::agent(id));
         for client in self.clients.values_mut() {
             client.streams.remove(id);

@@ -7,7 +7,9 @@ use super::*;
 use crate::test_paths::{Folder, scratch_folder};
 use std::path::PathBuf;
 
-/// The systems the maker's manifest lists a package for.
+/// The systems the maker's manifest lists a package for. Each is published under the name of the
+/// harness's own package, with the system in its version: that is read in the registry's manifest of
+/// it, not in an installed folder.
 const SYSTEMS: [&str; 6] = [
     "linux-x64",
     "linux-arm64",
@@ -55,7 +57,7 @@ fn packaged(pid: u32, exe: &str, args: &[&str]) -> Option<Packaged> {
 }
 
 fn version(exe: &str, args: &[&str]) -> Option<String> {
-    Versions::default().of("instance", &packaged(1, exe, args)?)
+    packaged(1, exe, args)?.told()
 }
 
 #[test]
@@ -158,6 +160,12 @@ fn a_path_that_leads_nowhere_known_is_not_read() {
     // A link whose path was cut short.
     let cut = format!("/{}/npm/bin/codex", "d".repeat(MAX_ARGUMENT_BYTES));
     assert!(packaged(1, node, &["node", &cut]).is_none());
+    // The supervisor could not say the executable: a file that no interpreter runs is no link.
+    let mut unsaid = sample(1, None, "", &["/home/x/npm/bin/codex"]);
+    unsaid.executable = None;
+    let programs = [unsaid];
+    let found = pick(&programs, &|folder| folder.ends_with("/npm/bin/")).unwrap();
+    assert!(found.packaged().is_none());
     // No package: a native file on the `PATH`, and a harness that is never an npm package.
     for command in ["codex", "agy"] {
         let native = format!("/home/x/npm/bin/{command}");
@@ -194,26 +202,40 @@ fn a_manifest_that_says_no_version_gives_none() {
 
 #[test]
 fn a_manifest_is_read_once_for_a_process_and_again_for_another() {
-    let machine = Machine::new();
-    let folder = "work/node_modules/@opencode/cli";
-    let exe = machine.path(&format!("{folder}/bin/opencode.exe"));
-    let process = |pid| packaged(pid, &exe, &["opencode"]).unwrap();
-    let versions = Versions::default();
+    let of = |instance: &str, pid| {
+        let exe = "/w/node_modules/@opencode/cli/bin/opencode.exe";
+        Process::new(instance, packaged(pid, exe, &["opencode"]).unwrap())
+    };
+    let first = of("a", 1);
+    let mut versions = Versions::default();
+    assert_eq!(versions.seen("pane", Some(first.clone())), None);
+    assert!(versions.unread("pane") == Some(&first));
     // None is remembered too: a missing manifest is not looked for at every scan.
-    assert_eq!(versions.of("a", &process(1)), None);
-    machine.package(folder, "@opencode/cli", "2.2.5");
-    assert_eq!(versions.of("a", &process(1)), None);
-    assert_eq!(versions.of("a", &process(2)).as_deref(), Some("2.2.5"));
-    // The package is updated: the process that runs keeps the version it was started with.
-    machine.package(folder, "@opencode/cli", "2.2.6");
-    assert_eq!(versions.of("a", &process(2)).as_deref(), Some("2.2.5"));
-    assert_eq!(versions.of("b", &process(2)).as_deref(), Some("2.2.6"));
-    // What a scan asks for again stays, however many processes come and go.
-    for pid in 0..u32::try_from(REMEMBERED).unwrap() * 2 {
-        versions.of("c", &process(pid));
-        assert_eq!(versions.of("a", &process(2)).as_deref(), Some("2.2.5"));
+    assert!(versions.read("pane", &first, None));
+    assert_eq!(versions.seen("pane", Some(first.clone())), None);
+    assert!(versions.unread("pane").is_none());
+    // The same id under another shell, and another process, are read.
+    for next in [of("b", 1), of("b", 2)] {
+        assert_eq!(versions.seen("pane", Some(next.clone())), None);
+        assert!(versions.unread("pane") == Some(&next));
+        // What is said of the one before it comes too late.
+        assert!(!versions.read("pane", &first, Some("1.0.0".into())));
+        assert!(versions.unread("pane") == Some(&next));
+        assert!(versions.read("pane", &next, Some("2.2.5".into())));
+        let seen = versions.seen("pane", Some(next));
+        assert_eq!(seen.as_deref(), Some("2.2.5"));
     }
-    assert_eq!(versions.lock().len(), REMEMBERED);
-    // The rest is forgotten and read again.
-    assert_eq!(versions.of("a", &process(1)).as_deref(), Some("2.2.6"));
+    // One that left before its manifest was read is not read, and is not shown for what came.
+    let left = of("b", 3);
+    versions.seen("pane", Some(left.clone()));
+    assert_eq!(versions.seen("pane", None), None);
+    assert!(versions.unread("pane").is_none());
+    assert!(!versions.read("pane", &left, Some("2.2.5".into())));
+    assert_eq!(
+        versions.seen("pane", Some(left)).as_deref(),
+        Some("2.2.5"),
+        "it came back"
+    );
+    versions.forget("pane");
+    assert!(versions.0.is_empty());
 }
