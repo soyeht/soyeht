@@ -96,12 +96,12 @@ fn a_slow_autosave_does_not_stall_terminal_output_or_requests() {
     wait_for_text(&folder.join("note.txt"), "one two\n");
 }
 
-/// How long a rename waits for a save in flight before it is refused (`SETTLE_WAIT`).
-const RENAME_WAITS: Duration = Duration::from_millis(1500);
+/// How long a rename waits for a save in flight before it is refused, as in `editor/disk_effects.rs`.
+const SETTLE_WAIT: Duration = Duration::from_millis(1500);
 
 /// A rename that meets a save in flight waits for it, but off the lock: the person who renamed
 /// waits, nobody else does (ADR 0097). It used to sleep under the Core lock. The disk is held for
-/// longer than the rename waits, so the last `RENAME_WAITS` before its answer are all wait, and a
+/// longer than the rename waits, so the last `SETTLE_WAIT` before its answer are all wait, and a
 /// request sent in them is answered in them only when the lock is free.
 #[test]
 fn a_rename_during_a_slow_save_waits_without_stalling_the_engine() {
@@ -132,7 +132,7 @@ fn a_rename_during_a_slow_save_waits_without_stalling_the_engine() {
     let (refused, ended, mut editor) = renaming.join().unwrap();
     let meanwhile = answered
         .iter()
-        .filter(|(sent, received)| ended - *sent < RENAME_WAITS && *received < ended)
+        .filter(|(sent, received)| ended - *sent < SETTLE_WAIT && *received < ended)
         .count();
     assert!(meanwhile >= 3, "the rename waited with the Core lock held");
     assert_eq!(refused["error"]["data"]["kind"], "stale_version");

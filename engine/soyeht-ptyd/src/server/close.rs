@@ -10,7 +10,10 @@ use crate::{
 };
 use soyeht_platform::log;
 use std::{
-    sync::{Arc, MutexGuard, Weak},
+    sync::{
+        Arc, MutexGuard, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::Instant,
 };
@@ -88,17 +91,22 @@ fn mark_closed(state: &mut State, instance_ids: &[String]) -> Result<Vec<Arc<Liv
     Ok(lives)
 }
 
-/// The closed processes whose descriptors are not all given back yet.
-pub(super) fn still_held(state: &State) -> Vec<Weak<()>> {
+/// The closed processes whose descriptors are not all given back yet, without those that a start
+/// has already waited for in vain ([`waited_out`]).
+pub(super) fn still_held(state: &State) -> Vec<Weak<AtomicBool>> {
     let held = state.closing.values().map(|closing| closing.held.clone());
-    held.filter(|held| held.strong_count() > 0).collect()
+    held.filter(|held| {
+        held.upgrade()
+            .is_some_and(|waited_out| !waited_out.load(Ordering::Relaxed))
+    })
+    .collect()
 }
 
 /// Waits until one of the processes `held` names has given its descriptors back. False when none
 /// did by `deadline`: a program the person detached from a closed terminal holds the terminal open
 /// for as long as it runs. The caller holds no lock: the threads that give the descriptors back
 /// take the state's.
-pub(super) fn wait_for_a_release(held: &[Weak<()>], deadline: Instant) -> bool {
+pub(super) fn wait_for_a_release(held: &[Weak<AtomicBool>], deadline: Instant) -> bool {
     let mut pause = FIRST_PAUSE;
     while held.iter().all(|one| one.strong_count() > 0) {
         if Instant::now() >= deadline {
@@ -108,6 +116,25 @@ pub(super) fn wait_for_a_release(held: &[Weak<()>], deadline: Instant) -> bool {
         pause = (pause * 2).min(LAST_PAUSE);
     }
     true
+}
+
+/// No start waits again for what is still held of `held`: whatever holds it for this long is no
+/// thread about to let go, and each wait keeps the engine's other requests waiting too. Logged
+/// here, so once for each process and not for each refused start.
+pub(super) fn waited_out(held: &[Weak<AtomicBool>]) {
+    let stuck = held.iter().filter_map(Weak::upgrade);
+    let count = stuck
+        .filter(|waited_out| !waited_out.swap(true, Ordering::Relaxed))
+        .count();
+    if count > 0 {
+        log::event(
+            "ptyd.closed_process_still_held",
+            &[
+                ("kind", wire_kind::TOO_MANY_OPEN_FILES),
+                ("count", &count.to_string()),
+            ],
+        );
+    }
 }
 
 /// Ends every process still running, together, and announces their exits. A poisoned lock is
@@ -201,11 +228,14 @@ mod tests {
             "it is still held"
         );
 
-        let deadline = Instant::now() + Duration::from_secs(60);
-        let waiting = thread::spawn(move || wait_for_a_release(&held, deadline));
+        let (given_back, deadline) = (held.clone(), Instant::now() + Duration::from_secs(60));
+        let waiting = thread::spawn(move || wait_for_a_release(&given_back, deadline));
+        // One that outlived a whole wait is not waited for by the next start.
+        waited_out(&held);
+        assert!(still_held(&state).is_empty());
+        assert_eq!(held[0].strong_count(), 1, "though it is still held");
         drop(reading);
         assert!(waiting.join().unwrap());
-        assert!(still_held(&state).is_empty());
         std::fs::remove_dir_all(directory).unwrap();
     }
 }

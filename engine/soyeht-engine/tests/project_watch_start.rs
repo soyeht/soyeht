@@ -36,6 +36,8 @@ fn starting_a_project_watcher_does_not_stall_terminal_output_or_requests() {
         "project.tree.watch",
         json!({"workspaceId":workspace,"paths":[""]}),
     );
+    // Any stream says "start"; this is the project's, because the rig's engine polls the skill
+    // folders (`SOYEHT_TEST_SKILL_POLL`) and so starts no other.
     wait_until("the start of the stream", || service.reached("start"));
     ticker.assert_flowing(&mut prober);
     drop(service);

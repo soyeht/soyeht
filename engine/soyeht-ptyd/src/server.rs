@@ -61,7 +61,8 @@ struct Live {
     foreground_unreadable: AtomicBool,
     /// Whether anything still holds the descriptors of the process ([`Closing::held`]). The last
     /// field, because fields are dropped in order: it goes once the descriptors above are closed.
-    held: Arc<()>,
+    /// True once a start has waited for them as long as one may, in vain (`close::waited_out`).
+    held: Arc<AtomicBool>,
 }
 
 /// A process a close is ending or has ended.
@@ -70,7 +71,7 @@ struct Closing {
     /// Alive until every descriptor the supervisor had for the process is closed. That is later
     /// than the answer of the close: the threads that read its output and waited for its exit let
     /// go of theirs when they next run.
-    held: Weak<()>,
+    held: Weak<AtomicBool>,
 }
 
 struct OutputState {

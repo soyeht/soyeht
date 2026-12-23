@@ -20,8 +20,9 @@ use uuid::Uuid;
 
 /// Answers `Spawn`. A start that finds no descriptor left while a closed process still holds some
 /// is made again as they are given back: the close was answered when the process was gone, and the
-/// person who closes a terminal to make room for another is owed that room. The wait has the limit
-/// a close has.
+/// person who closes a terminal to make room for another is owed that room. The engine's other
+/// requests wait meanwhile, so the wait has the limit a close has, and a closed process that
+/// outlives it is not waited for again.
 pub(super) fn answer<'a>(
     mut state: MutexGuard<'a, State>,
     shared: &'a Arc<Mutex<State>>,
@@ -38,7 +39,11 @@ pub(super) fn answer<'a>(
         drop(state);
         let refused = matches!(&response, Response::Error { kind, .. }
             if kind == wire_kind::TOO_MANY_OPEN_FILES);
-        if !refused || held.is_empty() || !close::wait_for_a_release(&held, deadline) {
+        if !refused || held.is_empty() {
+            return Ok(response);
+        }
+        if !close::wait_for_a_release(&held, deadline) {
+            close::waited_out(&held);
             return Ok(response);
         }
         state = lock(shared, "state")?;
