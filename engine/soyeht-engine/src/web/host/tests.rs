@@ -30,8 +30,21 @@ fn assert_human_args(command: &Value, args: Value) {
     assert_eq!(command["params"]["args"], human_args(args));
 }
 
-async fn connect(core: &mut Core, capabilities: Value) -> (String, outbox::Receiver) {
+async fn connect(core: &mut Core, capabilities: Value) -> Client {
     connect_local(core, "web-host-test", capabilities).await
+}
+
+type Client = (String, outbox::Receiver);
+
+/// A core and its folder, the connection that hosts its web panes, one that does not, and a web
+/// pane that one opened.
+async fn hosted_pane() -> ((Core, std::path::PathBuf), Client, Client, String) {
+    let root = temp_root();
+    let mut core = Core::open(&root).unwrap();
+    let host = connect(&mut core, json!(["web_host"])).await;
+    let caller = connect(&mut core, json!([])).await;
+    let pane = create_web_pane(&mut core, &caller.0, &root);
+    ((core, root), host, caller, pane)
 }
 
 #[tokio::test]
@@ -191,11 +204,8 @@ async fn a_second_live_host_and_nonlocal_host_claims_are_rejected() {
 
 #[tokio::test]
 async fn reads_are_fresh_and_mutations_are_typed_bounded_and_idempotent() {
-    let root = temp_root();
-    let mut core = Core::open(&root).unwrap();
-    let (host, mut host_receiver) = connect(&mut core, json!(["web_host"])).await;
-    let (caller, mut caller_receiver) = connect(&mut core, json!([])).await;
-    let pane = create_web_pane(&mut core, &caller, &root);
+    let ((mut core, root), (host, mut host_receiver), (caller, mut caller_receiver), pane) =
+        hosted_pane().await;
     let Outcome::Queued = core
         .dispatch(
             &caller,
@@ -327,11 +337,8 @@ async fn image_precedes_response(method: &str, value: impl Fn(Value) -> Value) -
 /// answers no command.
 #[tokio::test]
 async fn a_host_whose_connection_is_closing_answers_no_command() {
-    let root = temp_root();
-    let mut core = Core::open(&root).unwrap();
-    let (host, mut host_receiver) = connect(&mut core, json!(["web_host"])).await;
-    let (caller, mut caller_receiver) = connect(&mut core, json!([])).await;
-    let pane = create_web_pane(&mut core, &caller, &root);
+    let ((mut core, root), (host, mut host_receiver), (caller, mut caller_receiver), pane) =
+        hosted_pane().await;
     let raw = navigate_params(&pane, "operation");
     let params = command_params(&pane, "operation");
     let command = core
