@@ -23,6 +23,14 @@ impl Engine {
             }
             (Request::MoveMaterialize(_), End::Target) => Ok(self.materialize()),
             (Request::MoveCommit(_), End::Source) => Ok(self.commit()),
+            (Request::MovePush(_), End::Source) => match self.config["pushFails"].as_bool() {
+                Some(true) => Err(remote(
+                    ErrorKind::MoveRefused,
+                    Some("push_failed"),
+                    self.end,
+                )),
+                _ => Ok(json!({"branch": "feat/x", "head": "abc"})),
+            },
             (Request::MoveStart(params), End::Target) => self.start(&params.commit_seq),
             (Request::MoveCancel(params), _) => self.cancel(
                 params.target_cancelled == Some(true),
@@ -60,7 +68,9 @@ impl Engine {
                 json!({"movable": false, "refusals": [{"reason": reason}], "warnings": []})
             }
             Some(reason) => {
-                json!({"ready": false, "refusals": [{"reason": reason}], "workspaces": [], "otherOrigins": []})
+                let mut answer = json!({"ready": false, "refusals": [{"reason": reason}], "workspaces": [], "otherOrigins": []});
+                answer["cloneable"] = self.config["cloneable"].clone();
+                answer
             }
             None if self.end == End::Source => self.ready_source(),
             None => json!({"ready": true, "refusals": [], "workspaces": [], "otherOrigins": []}),

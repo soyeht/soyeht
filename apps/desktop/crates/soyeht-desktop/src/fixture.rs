@@ -577,11 +577,11 @@ mod tests {
     }
 
     #[test]
-    fn the_arrival_of_the_moves_fixture_is_drawn_from_its_started_event_and_not_from_the_pane() {
+    fn the_arrival_of_the_moves_fixture_is_drawn_from_the_pane_the_engine_kept_it_on() {
         let fixture: Value =
             serde_json::from_str(include_str!("../examples/design_audit_move.json")).unwrap();
         let state = state_of(&fixture);
-        // The engine clears `Pane.move` when the agent starts, so the card comes from the event.
+        // The engine clears `Pane.move` when the agent starts and writes `Pane.arrival`.
         assert!(state.pane("aria").unwrap().r#move.is_none());
         assert!(state.move_arrival("aria", "This computer").is_some());
     }
