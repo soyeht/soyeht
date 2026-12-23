@@ -32,7 +32,8 @@ substitute for it, only what to run first.
 
 The checks of 2 to 5 run several at a time: 4, or `SOYEHT_PRECHECK_JOBS` (a whole number from 1;
 anything else is an error). The report keeps the order above, each check's output whole. With 1
-they run one after another. The checks of `RUN_ALONE` run after the others, one at a time.
+they run one after another. The checks of `RUN_ALONE` run after the others, one at a time, and
+those of `NOT_TOGETHER` never beside each other.
 """
 
 from __future__ import annotations
@@ -46,6 +47,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -87,6 +89,11 @@ DEFAULT_JOBS = 4
 # Checks that never run beside another one, each with its reason. They close the report.
 RUN_ALONE = {
     QUALITY_STEP: "its scan runs many processes under a deadline, and `quality:unit` installs the same jscpd",
+}
+# Checks that never run beside each other, though they do beside the rest, each with its reason.
+NOT_TOGETHER = {
+    "quality:unit": "in a fresh checkout it installs the duplication scanner under scripts/quality",
+    "quality-ratchet:unit": "the same install into the same folder, which `npm ci` empties first",
 }
 # Started before the others, though reported in their place: with the vocabulary, the scan of the whole
 # tree is the longest check, and the end would wait for it alone if it started where it is listed.
@@ -328,7 +335,16 @@ def report(result: Result) -> None:
 def in_order(jobs: list[tuple[str, Callable[[], list[Result]]]], workers: int) -> Iterator[Result]:
     """The results of the (name, job) pairs in the order of the list, `workers` of the jobs running
     at a time. With one, or for a name of `RUN_ALONE`, a job starts only when the report before it
-    is out, so nothing else is running."""
+    is out, so nothing else is running. No two jobs of `NOT_TOGETHER` run at once."""
+    one_of_them = threading.Lock()
+
+    def beside_the_rest(name: str, job: Callable[[], list[Result]]) -> Callable[[], list[Result]]:
+        def guarded() -> list[Result]:
+            with one_of_them:
+                return job()
+
+        return guarded if name in NOT_TOGETHER else job
+
     for alone, group in itertools.groupby(jobs, key=lambda pair: pair[0] in RUN_ALONE):
         if alone or workers == 1:
             for _, job in group:
@@ -337,7 +353,7 @@ def in_order(jobs: list[tuple[str, Callable[[], list[Result]]]], workers: int) -
         listed = list(group)
         pool = ThreadPoolExecutor(max_workers=workers)
         try:
-            futures = {name: pool.submit(job)
+            futures = {name: pool.submit(beside_the_rest(name, job))
                        for name, job in sorted(listed, key=lambda pair: pair[0] not in START_FIRST)}
             for name, _ in listed:
                 yield from futures[name].result()

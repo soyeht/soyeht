@@ -236,6 +236,31 @@ class ParallelTests(unittest.TestCase):
         self.assertEqual([result.name for result in in_order(jobs, 4)], ["0", "1", "2", "3"])
         self.assertEqual(order, [3, 2, 1, 0])
 
+    def test_two_checks_that_share_an_install_never_run_together_and_the_others_run_beside_them(self):
+        first, second = list(agent_precheck.NOT_TOGETHER)
+        inside, overlaps, other_ran = threading.Event(), [], threading.Event()
+
+        def holds():
+            inside.set()
+            self.assertTrue(other_ran.wait(10))  # a check of neither runs while this one does
+            overlaps.append(inside.is_set())
+            inside.clear()
+
+        def follows():
+            overlaps.append(inside.is_set())
+
+        def other():
+            self.assertTrue(inside.wait(10))
+            other_ran.set()
+
+        list(in_order([job(first, holds), job(second, follows), job("other", other)], 3))
+        self.assertEqual(overlaps, [True, False])
+
+    def test_the_checks_kept_apart_are_steps_of_the_gate(self):
+        listed = {words[3] for words in map(str.split, CHECK_ALL.read_text().splitlines()) if words[:1] == ["step"]}
+        for step_id in (*agent_precheck.NOT_TOGETHER, *agent_precheck.RUN_ALONE):
+            self.assertIn(step_id, listed)
+
     def test_the_message_checks_start_first_and_are_reported_in_their_place(self):
         messages_started = threading.Event()
 
