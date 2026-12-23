@@ -1,6 +1,7 @@
 //! Machines other than the one the window runs on (contract 22, ADR 0178). A route is how a
 //! client reaches one engine; this module holds the `ssh` route's side of the client.
 
+mod engine_in_view;
 mod gate;
 mod greeting;
 mod host_files;
@@ -18,6 +19,7 @@ mod ssh;
 mod target;
 mod wake;
 
+pub use engine_in_view::EngineInView;
 pub use gate::{Admission, Gate, Held};
 pub use greeting::{Greeting, Preamble};
 pub use host_files::{folder_dialog_refusal, paths_dialect, stage_file, web_pane_refusal};

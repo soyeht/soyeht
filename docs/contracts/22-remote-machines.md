@@ -557,7 +557,12 @@ Built in slice F6, with a refusal in words wherever a feature cannot work.
    the editors' place show its "Open a file" surface, and the web place its list of local servers.
    The setup part of Preferences follows the same rule, and shows the name and the state of a machine
    that is not connected. The Diagnostics and Updates parts of Preferences are this computer's,
-   whichever machine is in view. The rule is `EngineInView` in the Swift client.
+   whichever machine is in view. The Windows and Linux window starts its own engine (ADR 0102), so
+   for this computer it says how that stands instead of the checklist, with the diagnostics; and it
+   has no strip, so the state of a machine, its command and `Try again` stand in the same place, and
+   `Remove` is in its list of machines. The rule is `EngineInView` in the Swift client and in
+   `soyeht_client::machines`, and its cases are `contracts/vectors/engine-in-view.json`, which both
+   pass.
 8. **Two engines may differ in version.** A client reads each engine's `welcome` and offers on each
    machine what that engine offers (`capabilities`).
 9. **A question names its machine.** The trust prompt of a folder (contract 18), a permission

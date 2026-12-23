@@ -240,7 +240,6 @@ impl Workbench {
         cx: &mut Context<Self>,
         palette: &'static Palette,
     ) -> AnyElement {
-        let connected = self.state.connection == soyeht_client::Connection::Connected;
         super::ui::pane_card_shell(palette)
             .child(
                 super::ui::empty_state(
@@ -256,7 +255,7 @@ impl Workbench {
                         "Open a web pane",
                         palette,
                     ),
-                    connected,
+                    true,
                     cx,
                     Workbench::open_web,
                 )),

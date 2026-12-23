@@ -20,10 +20,12 @@ use crate::{
 };
 use gpui::{Context, Task};
 use soyeht_client::{
-    Command, Effect, Engine, Error, Event, State,
+    Command, Connection, Effect, Engine, Error, Event, State,
     attention::Cursor,
     file_links::Dialect,
-    machines::{self, Clock, Linger, MachineId, NotAdded, Presence, Route, Set, Target},
+    machines::{
+        self, Clock, EngineInView, Linger, MachineId, NotAdded, Presence, Route, Set, Target,
+    },
 };
 use soyeht_protocol::client_policy::{MACHINE_NOT_SAVED, MACHINE_SAME_ENGINE};
 use std::{
@@ -263,6 +265,17 @@ impl Roster {
     /// The presence of the machine in view.
     pub(crate) fn presence(&self) -> Option<&Presence> {
         self.presences.get(&self.current)
+    }
+
+    /// What a place with nothing to draw may say, `state` being the replica of the machine in view.
+    pub(crate) fn engine_in_view(&self, state: &State) -> EngineInView {
+        let silent = Presence::default();
+        let machine = (!self.in_view_is_local()).then(|| self.presence().unwrap_or(&silent));
+        EngineInView::of(
+            machine,
+            state.connection == Connection::Connected,
+            state.readiness().complete,
+        )
     }
 
     /// The replica of `id` when it is not the one in view.
