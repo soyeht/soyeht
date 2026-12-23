@@ -2,7 +2,10 @@
 //! judged again, with what was read, on what is true when it comes back.
 
 use super::{
-    disk_work_off_the_lock::{Gate, others_served_during, panes_of, reply_after_the_others},
+    disk_work_off_the_lock::{
+        Gate, assert_a_closed_workspace_gets_no_pane, assert_a_repeat_makes_one_pane,
+        others_served_during, panes_of, reply_after_the_others, session_folders,
+    },
     task_dispatch::{chief_of_a_workspace, wait_dispatched},
     *,
 };
@@ -13,6 +16,13 @@ fn agent_pane(workspace: &str, key: &str) -> Value {
 
 fn switch_to_next(pane: &str) -> Value {
     json!({"paneId":pane,"harness":"next-agent","idempotencyKey":"switch"})
+}
+
+/// An idle agent pane, with the harness it can switch to.
+fn agent_that_can_switch(rig: &Rig) -> (Client, String) {
+    let agent = rig.agent();
+    rig.install_switch_harnesses();
+    agent
 }
 
 fn sign_in(pane: &str) -> Value {
@@ -51,15 +61,6 @@ fn dispatch(workspace: &str, task: &Value, key: &str) -> Value {
         "preset":{"workspaceDefault":false,"harness":"test-agent"}})
 }
 
-/// How many panes ever got the folder of a session.
-fn session_folders(rig: &Rig) -> usize {
-    fs::read_dir(rig.path.join("sessions")).map_or(0, Iterator::count)
-}
-
-fn refusal(reply: &Value) -> &str {
-    reply["error"]["data"]["kind"].as_str().unwrap_or_default()
-}
-
 #[test]
 fn starting_an_agent_holds_back_nobody_else() {
     let rig = Rig::new();
@@ -77,11 +78,10 @@ fn starting_an_agent_holds_back_nobody_else() {
 #[test]
 fn switching_the_harness_holds_back_nobody_else() {
     let rig = Rig::new();
-    let (mut asker, pane) = rig.agent();
-    rig.install_switch_harnesses();
+    let (mut asker, pane) = agent_that_can_switch(&rig);
 
-    let params = switch_to_next(&pane);
-    let reply = reply_after_the_others(&rig, &mut asker, "pane.harness.switch", params);
+    let switch = switch_to_next(&pane);
+    let reply = reply_after_the_others(&rig, &mut asker, "pane.harness.switch", switch);
 
     assert!(reply["error"].is_null(), "{reply}");
     assert_eq!(asker.pane(&pane)["agent"]["harness"], "next-agent");
@@ -140,42 +140,14 @@ fn assigning_an_avatar_holds_back_nobody_else() {
 fn a_repeated_agent_request_makes_one_pane() {
     let rig = Rig::new();
     rig.install_fake_harness_with(&[]);
-    let (mut first, mut second) = (rig.client(), rig.client());
-    let workspace = first.add_workspace(&rig.path, "repeated");
-
-    let gate = Gate::close(&rig, "pane.create");
-    let requests = [&mut first, &mut second]
-        .map(|client| client.send("pane.create", agent_pane(&workspace, "same-key")));
-    gate.wait_for(2);
-    drop(gate);
-
-    let replies = [first.wait(requests[0]), second.wait(requests[1])];
-    assert!(replies[0]["result"]["paneId"].is_string(), "{replies:?}");
-    assert_eq!(replies[0]["result"], replies[1]["result"]);
-    assert_eq!(panes_of(&mut first, &workspace).len(), 1);
-    assert_eq!(session_folders(&rig), 1);
+    assert_a_repeat_makes_one_pane(&rig, agent_pane);
 }
 
 #[test]
 fn a_workspace_closed_meanwhile_gets_no_agent() {
     let rig = Rig::new();
     rig.install_fake_harness_with(&[]);
-    let (mut asker, mut other) = (rig.client(), rig.client());
-    let workspace = asker.add_workspace(&rig.path, "closing");
-
-    let gate = Gate::close(&rig, "pane.create");
-    let request = asker.send("pane.create", agent_pane(&workspace, "late-pane"));
-    gate.wait_for(1);
-    other.call(
-        "workspace.close",
-        json!({"workspaceId":workspace,"idempotencyKey":"close"}),
-    );
-    drop(gate);
-
-    let reply = asker.wait(request);
-    assert_eq!(refusal(&reply), "not_found", "{reply}");
-    assert!(panes_of(&mut other, &workspace).is_empty());
-    assert_eq!(session_folders(&rig), 0);
+    assert_a_closed_workspace_gets_no_pane(&rig, agent_pane);
 }
 
 /// Holds the request of `method` of `asker`, closes `pane` meanwhile, and returns the reply.
@@ -200,9 +172,7 @@ fn reply_after_closing(
 #[test]
 fn a_pane_closed_meanwhile_does_not_switch() {
     let rig = Rig::new();
-    let (mut asker, pane) = rig.agent();
-    rig.install_switch_harnesses();
-
+    let (mut asker, pane) = agent_that_can_switch(&rig);
     let params = switch_to_next(&pane);
     let reply = reply_after_closing(&rig, &mut asker, &pane, "pane.harness.switch", params);
 
@@ -282,7 +252,7 @@ fn a_task_taken_meanwhile_is_dispatched_once() {
     } else {
         (&replies[0], &replies[2])
     };
-    assert_eq!(refusal(lost), "task_has_owner", "{lost}");
+    assert_eq!(lost["error"]["data"]["kind"], "task_has_owner", "{lost}");
     let pane = won["result"]["paneId"].as_str().expect("a pane");
     let shown = wait_dispatched(&mut clients[0], &workspace, &task, pane);
     assert_eq!(shown["attempts"].as_array().unwrap().len(), 1, "{shown}");
