@@ -389,16 +389,21 @@ Enable the versioned fast pre-push hook with
 `uv run python scripts/check_quality.py`, not the merge gate. The fast tier,
 `bash scripts/check_all.sh --tier fast`, remains a manual pre-merge requirement.
 
-The measurements must match `scripts/quality_baseline.json` exactly. More
+No measurement may be above `scripts/quality_baseline.json`. More
 clones or duplicated lines, a file growing past its cap, more loose literals in
 a file fail as regressions. Engine and desktop-client production code may contain no
 `unwrap`/`expect`/`panic!` calls at all: `engine_production_panics` is fixed
 at 0, and no reason can raise it. Crate `tests/` and `benches/`, inline
 `#[cfg(test)]`/`#[cfg(all(test, ...))]` items, and modules declared
 `#[cfg(test)] mod x;` (with their submodules) are test code and are not counted.
-An improvement also fails until the same PR lowers the baseline, so the gain
-cannot be spent later:
-`uv run python scripts/check_quality.py --print-baseline > scripts/quality_baseline.json`.
+A measurement below the baseline passes and is printed; a pull request does not
+have to edit the baseline for it (ADR 0221). `main_watch.py --apply` lowers the
+file after the merge to what the full run on main measured, through a pull
+request of its own, and says in the `baseline` field of `watch.json` what it did:
+`planned` (dry run), `merged`, `open` (opened and not merged: merge or close it,
+since no second one is opened while it is open), `skipped` or `failed`, with the
+reason. None of these changes the exit code of the watch. A count whose source is
+gone still fails, until the change that moved or removed the source lowers it.
 Existing files above 800 lines have individual caps equal to their measured
 lines; new files above 800 lines fail.
 

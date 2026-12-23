@@ -280,7 +280,8 @@ ADR when you change a boundary.
 
 ## No duplication and no god files
 
-`scripts/check_quality.py` must match `scripts/quality_baseline.json` exactly:
+`scripts/check_quality.py` fails when a measurement is above `scripts/quality_baseline.json`
+(ADR 0221):
 
 - jscpd clones and duplicated lines per area may not grow. The areas are the engine, the
   desktop (and its views at a smaller window), the Android core and the Kotlin of the Android app
@@ -339,10 +340,19 @@ ADR when you change a boundary.
   `scripts/check_dead_public_swift.py` does the same for a `public` declaration of `apps/shared`
   that no Swift code in `apps`, the tests or the generated `contracts/swift` refers to, with
   `scripts/dead_public_swift_allowlist.json` for the names a framework calls.
-- When a number improves, lower the baseline in the same PR:
-  `uv run python scripts/check_quality.py --print-baseline > scripts/quality_baseline.json`.
-  The check fails until you do.
-- Raising any other baseline entry needs a written reason for the exact new value in
+- A number that improves passes: the check prints it, and the change leaves the baseline alone
+  (it may still lower it, with
+  `uv run python scripts/check_quality.py --print-baseline > scripts/quality_baseline.json`).
+  The baseline is lowered after the merge: `quality:check` records what it measured,
+  `post_merge.py` puts that in the record of a green run, and `main_watch.py --apply` opens and
+  merges `main-watch/lower-baseline-<sha>`, which changes only that file. It does so after a
+  `pass` or `needs-measurement` run with no flaky step, while `origin/main` is still the measured
+  commit and no lowering pull request is open, and it never raises a number. A dry run lowers
+  nothing. Until the lowering lands, a change can use up what an earlier one removed.
+- A count whose source is gone (a moved directory, a renamed `struct Core`) is not an
+  improvement: it fails until the same change points the check at the new place or lowers the
+  entry.
+- Raising a baseline entry needs a written reason for the exact new value in
   `scripts/quality_baseline_justifications.json`. `review_report.py` shows each
   reason to the reviewer.
 

@@ -530,7 +530,8 @@ class HelperTests(unittest.TestCase):
                          "host")
 
     def test_the_script_never_forces_a_push_or_touches_other_branches(self):
-        source = Path(main_watch.__file__).read_text()
+        source = "".join(Path(main_watch.__file__).with_name(f"{name}.py").read_text()
+                         for name in ("main_watch", "main_watch_pull_request", "main_watch_baseline"))
         for forbidden in ("--force-with-lease", "push -f", "push --force", "reset --hard", "checkout main"):
             self.assertNotIn(forbidden, source)
         pushes = [line for line in source.splitlines() if '"push"' in line]

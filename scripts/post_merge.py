@@ -9,8 +9,10 @@ In a clean worktree of the commit (default: `origin/main` after a fetch) it runs
 `<health-dir>/<sha>.json`, the log `<sha>.log`, `latest.json` and, when green,
 `last_green.json`. A `needs-measurement` run (every step passed except the editor measurement,
 which VM1 collects separately) counts as green here: it is where the culprit search starts. A
-`flaky`, `host` or `fail` run never does. The directory is `--health-dir`, else `$SOYEHT_MAIN_HEALTH_DIR`, else
-`.cache/main-health` of the main checkout (`gate_base.main_health_dir`, which the fast plan reads too).
+`flaky`, `host` or `fail` run never does. A green record also holds `quality_baseline`, what the
+`quality:check` step of the run measured (ADR 0221).
+The directory is `--health-dir`, else `$SOYEHT_MAIN_HEALTH_DIR`, else `.cache/main-health` of the
+main checkout (`gate_base.main_health_dir`, which the fast plan reads too).
 
 When the gate is red it first reruns the failing step once on the same commit: if that
 passes the failure is recorded as flaky and no commit is blamed, but the run goes on: the steps the
@@ -107,6 +109,7 @@ from post_merge_hosts import Remote
 from post_merge_investigate import UnjudgedFailure, investigate, settle_missing_measurement
 from post_merge_records import (archive_previous_run, commit_info, host_retry_due, parent_of, read_record, report,
                                 write_json)
+from quality_core import read_measured
 
 BUSY_EXIT = 75
 # A persistent worktree (--worktree), see gate_worktree.py, keeps its cargo targets between runs.
@@ -171,6 +174,9 @@ def run(root: Path, sha: str, health: Path, command: list[str], since: str | Non
                 raise  # nothing is recorded, and a later pass runs the gate again
             except RuntimeError as error:  # the record of the red run is still written
                 record["note"] = f"the culprit search failed: {error}"
+        measured = read_measured(worktree, sha) if record["result"] in GREEN_RESULTS else None
+        if measured:  # what `main_watch.py --apply` lowers the baseline to (ADR 0221)
+            record["quality_baseline"] = measured
         write_json(health / f"{sha}.json", record)
         write_json(health / "latest.json", record)
         if record["result"] in GREEN_RESULTS:

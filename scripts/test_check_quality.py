@@ -28,6 +28,8 @@ from quality_core import (
     measure,
     periphery_status,
     scan_timeout,
+    head_commit,
+    read_measured,
     source_measurements,
     tool_paths,
     unjustified_relaxations,
@@ -114,7 +116,7 @@ def empty_measurement() -> dict:
 
 
 class QualityRatchetTests(unittest.TestCase):
-    def test_clone_increase_is_red_and_decrease_requires_baseline_update(self):
+    def test_a_clone_increase_is_a_relaxation_and_a_decrease_an_improvement(self):
         baseline = empty_measurement()
         actual = copy.deepcopy(baseline)
         actual["duplication"]["engine"]["clones"] = 1
@@ -639,25 +641,19 @@ class QualityRatchetTests(unittest.TestCase):
             justify(900)
             self.assertEqual(fixture.gate().returncode, 0)
 
-            # An improvement fails until the baseline is lowered in the same change.
+            # An improvement passes without editing the baseline, and is recorded.
             big.write_text("".join(f"let distinct{i} = {i}\n" for i in range(850)))
             fixture.mac_item.write_text(MAC_ITEM.replace(".padding(12)\n", ""))
             improved = fixture.gate()
-            self.assertEqual(improved.returncode, 1)
+            self.assertEqual(improved.returncode, 0, improved.stderr)
             self.assertIn(
-                "UNLOCKED IMPROVEMENT: file apps/mac/Sources/Big.swift: cap 900, actual 850",
-                improved.stderr,
+                "IMPROVED: file apps/mac/Sources/Big.swift: cap 900, actual 850; "
+                "the baseline is lowered after the merge",
+                improved.stdout,
             )
-            self.assertIn(
-                "UNLOCKED IMPROVEMENT: literal apps/mac/Sources/Item.swift padding",
-                improved.stderr,
-            )
-            self.assertIn(
-                "uv run python scripts/check_quality.py --print-baseline > "
-                "scripts/quality_baseline.json",
-                improved.stderr,
-            )
-            print(first_line_with(improved.stderr, "Big.swift"))
+            self.assertIn("IMPROVED: literal apps/mac/Sources/Item.swift padding", improved.stdout)
+            measured = read_measured(fixture.root, head_commit(fixture.root))
+            self.assertEqual(measured["oversized_files"], {"apps/mac/Sources/Big.swift": 850})
             fixture.refresh_baseline()
             justify(850)
             self.assertEqual(fixture.gate().returncode, 0)
@@ -683,7 +679,7 @@ class QualityRatchetTests(unittest.TestCase):
                 "REGRESSION: central object core_impl_files: baseline 0, actual 1",
                 grown.stderr,
             )
-            # A count that drops before the baseline is lowered fails the same way.
+            # A count that drops passes; one whose source is gone does not.
             path = fixture.root / "scripts/quality_baseline.json"
             baseline = json.loads(path.read_text())
             baseline[CENTRAL_OBJECT_KEY]["core_impl_files"] = 1
@@ -691,10 +687,15 @@ class QualityRatchetTests(unittest.TestCase):
             publish_as_origin_main(fixture.root)
             (core / "spread.rs").unlink()
             dropped = fixture.gate()
+            self.assertEqual(dropped.returncode, 0, dropped.stderr)
             self.assertIn(
-                "UNLOCKED IMPROVEMENT: central object core_impl_files: baseline 1, actual 0",
-                dropped.stderr,
+                "IMPROVED: central object core_impl_files: baseline 1, actual 0",
+                dropped.stdout,
             )
+            core.rmdir()
+            gone = fixture.gate()
+            self.assertEqual(gone.returncode, 1)
+            self.assertIn("central object core_impl_files: its source is gone", gone.stderr)
 
     def test_unresolvable_base_fails_loudly(self):
         with tempfile.TemporaryDirectory() as directory:

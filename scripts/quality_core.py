@@ -77,6 +77,8 @@ IGNORED_PARTS = {"target", ".build", ".cache", "node_modules"}
 IGNORED_FILES = {"generated.rs", "Generated.swift"}
 BASELINE_NAME = "scripts/quality_baseline.json"
 JUSTIFICATIONS_NAME = "scripts/quality_baseline_justifications.json"
+# What the last passing check of a checkout measured; `post_merge.py` puts it in the health record.
+MEASURED_NAME = ".cache/quality-measured.json"
 PANIC_KEY = "engine_production_panics"
 # try?, .ok() and let _ = in production code: each new one must log, propagate,
 # surface the error, or be justified like any other baseline raise.
@@ -497,6 +499,27 @@ def baseline_relaxations(before: dict, after: dict) -> list[Change]:
     return [
         change for change in differences(before, after) if change.direction == "RELAXATION"
     ]
+
+
+def head_commit(repo: Path) -> str:
+    result = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True)
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def write_measured(repo: Path, baseline: dict) -> None:
+    """Keep the measurement of this checkout, in the form of the baseline file."""
+    path = repo / MEASURED_NAME
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"commit": head_commit(repo), "baseline": baseline}))
+
+
+def read_measured(repo: Path, commit: str) -> dict | None:
+    """What a check measured in `repo` at `commit`, or None when it left nothing for that commit."""
+    try:
+        record = json.loads((repo / MEASURED_NAME).read_text())
+        return record["baseline"] if record["commit"] == commit else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
 
 
 def baseline_at(repo: Path, commit: str) -> dict | None:

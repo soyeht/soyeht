@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Fail unless measured code quality matches the versioned baseline exactly."""
+"""Fail when measured code quality is worse than the versioned baseline (ADR 0221).
+
+An entry that measures above its baseline fails. One that measures below it passes and is
+reported: `main_watch.py --apply` lowers the file after the merge, from what the full run on
+main measured (a change may still lower it itself). An entry whose source is gone is not an
+improvement: it fails until the change that removed the source lowers it.
+"""
 
 from __future__ import annotations
 
@@ -14,6 +20,7 @@ from gate_base import BASE_BRANCH, resolve_base
 from hardening_gate import mask, test_module_files, without_cfg_test
 from quality_core import (
     BASELINE_NAME,
+    DUPLICATION_SCANS,
     JUSTIFICATIONS_NAME,
     PANIC_CEILING,
     PANIC_KEY,
@@ -30,6 +37,7 @@ from quality_core import (
     source_files,
     tool_paths,
     unjustified_relaxations,
+    write_measured,
 )
 
 
@@ -169,6 +177,39 @@ def central_object_changes(baseline: dict, actual: dict) -> list[Change]:
     return changes
 
 
+def has_core_struct(repo: Path) -> bool:
+    path = repo / CORE_STRUCT_FILE
+    return path.is_file() and any(
+        CORE_STRUCT.search(line) for line in path.read_text(encoding="utf-8").splitlines()
+    )
+
+
+def vanished_sources(repo: Path, baseline: dict) -> list[str]:
+    """Baseline counts above 0 whose measured source is not there. Such a count reads as 0, which
+    would pass as an improvement while nothing is measured any more."""
+    counted = baseline.get(CENTRAL_OBJECT_KEY, {})
+    present = {
+        "core_impl_files": (repo / CORE_SOURCE).is_dir(),
+        "core_open_fields": has_core_struct(repo),
+        "engine_client_extension_files": (repo / ENGINE_CLIENT_SOURCE).is_dir(),
+        "workbench_impl_files": (repo / WORKBENCH_SOURCE).is_dir(),
+    }
+    gone = [
+        f"central object {name}" for name, there in present.items() if counted.get(name) and not there
+    ]
+    gone += [
+        f"duplication {area}"
+        for area, (paths, _) in DUPLICATION_SCANS.items()
+        if any(baseline["duplication"].get(area, {}).values())
+        and not any((repo / path).is_dir() for path in paths)
+    ]
+    return [
+        f"{name}: its source is gone; point the check at where it moved, or lower the entry in "
+        f"this change: {REFRESH_COMMAND}"
+        for name in gone
+    ]
+
+
 def unjustified_central_objects(
     previous: dict | None, baseline: dict, justifications: dict[str, dict]
 ) -> list[Change]:
@@ -201,10 +242,10 @@ def main() -> int:
         base = None if args.print_baseline else resolve_base(root, args.base)
         jscpd, machete = tool_paths(root)
         current = measure_with_central_objects(root, jscpd, machete)
+        measured = baseline_from_measurement(current)
+        measured[CENTRAL_OBJECT_KEY] = current[CENTRAL_OBJECT_KEY]
         if args.print_baseline:
-            baseline = baseline_from_measurement(current)
-            baseline[CENTRAL_OBJECT_KEY] = current[CENTRAL_OBJECT_KEY]
-            print(json.dumps(baseline, indent=2, sort_keys=True))
+            print(json.dumps(measured, indent=2, sort_keys=True))
             return 0
         expected = json.loads((root / BASELINE_NAME).read_text())
         if expected["version"] != current["version"]:
@@ -219,15 +260,16 @@ def main() -> int:
             f"pane interior {problem}; keep it flat (paneShell is the only raised surface)"
             for problem in pane_interior_problems(root)
         ]
-        unlocked = [c.message for c in changes if c.direction == "IMPROVEMENT"]
+        regressions += vanished_sources(root, expected)
+        improved = [c.message for c in changes if c.direction == "IMPROVEMENT"]
         justifications = load_justifications(root)
         previous = baseline_at(root, base)
         unjustified = unjustified_relaxations(previous, expected, justifications)
         unjustified += unjustified_central_objects(previous, expected, justifications)
         for explanation in regressions:
             print(f"quality: REGRESSION: {explanation}", file=sys.stderr)
-        for explanation in unlocked:
-            print(f"quality: UNLOCKED IMPROVEMENT: {explanation}", file=sys.stderr)
+        for explanation in improved:
+            print(f"quality: IMPROVED: {explanation}; the baseline is lowered after the merge")
         for change in unjustified:
             print(
                 f"quality: UNJUSTIFIED BASELINE RAISE vs {base[:12]}: {change.message}",
@@ -240,13 +282,6 @@ def main() -> int:
             print(
                 "quality: FAIL: fix each regression. Raising its baseline entry is a "
                 f"relaxation that needs a written reason in {JUSTIFICATIONS_NAME}.",
-                file=sys.stderr,
-            )
-            failed = True
-        if unlocked:
-            print(
-                "quality: FAIL: the baseline still allows what this change removed; "
-                f"lock the gain in this PR: {REFRESH_COMMAND}",
                 file=sys.stderr,
             )
             failed = True
@@ -264,8 +299,9 @@ def main() -> int:
             failed = True
         if failed:
             return 1
+        write_measured(root, measured)
         print(
-            "quality: baseline matches exactly; no new clones, oversized growth, "
+            "quality: nothing is above the baseline; no new clones, oversized growth, "
             "loose literals or production panics"
         )
         return 0

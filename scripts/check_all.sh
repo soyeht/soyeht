@@ -308,6 +308,7 @@ step gate_scripts both e2e-swift-client:unit uv run python -m unittest discover 
 step gate_scripts both e2e-package-fetch:unit uv run python -m unittest discover -s scripts -p 'test_e2e_package_fetch.py'
 step gate_scripts both e2e-real-harnesses:unit uv run python -m unittest discover -s scripts -p 'test_e2e_real_harnesses.py'
 step gate_scripts both main-watch:unit uv run python -m unittest discover -s scripts -p 'test_main_watch.py'
+step gate_scripts both main-watch-baseline:unit uv run python -m unittest discover -s scripts -p 'test_main_watch_baseline.py'
 step always both require-one-rust-test:unit uv run python -m unittest discover -s scripts -p 'test_require_one_rust_test.py'
 # Without --base, the ratchets compare with the merge-base of origin/main and
 # HEAD and stop the gate when it cannot be resolved.

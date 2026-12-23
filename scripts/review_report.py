@@ -176,7 +176,7 @@ def render(
         lines.append("FAIL: current measurements regress past the checked-in baseline:")
         lines.extend(f"  {explanation}" for explanation in regressions)
     if improvements:
-        lines.append("FAIL: improvements not yet recorded; lower the baseline in this PR:")
+        lines.append("Improvements (the post-merge watch lowers the baseline after the merge):")
         lines.extend(f"  {explanation}" for explanation in improvements)
     return "\n".join(lines)
 
@@ -210,11 +210,12 @@ def main() -> int:
                 justifications,
             )
         )
-        failed = bool(differences(after, current)) or bool(
+        drift = differences(after, current) + (
             central_object_changes(after, current)
             if CENTRAL_OBJECT_KEY in after
             else []
-        ) or bool(
+        )
+        failed = any(change.direction == "RELAXATION" for change in drift) or bool(
             unjustified_relaxations(previous_baseline, after, justifications)
         ) or bool(
             unjustified_central_objects(previous_baseline, after, justifications)

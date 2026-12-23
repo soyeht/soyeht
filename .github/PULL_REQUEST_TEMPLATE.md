@@ -10,7 +10,7 @@ Rules are in `AGENTS.md`; how to run the checks is in `CONTRIBUTING.md`.
 - [ ] Wire values, limits, error codes and design tokens come from `contracts/`; I used the generated forms and typed no method, event or error-code name by hand.
 - [ ] Generated outputs are committed with their source (`uv run python contracts/generate.py`, and `--check` is clean). I edited no generated file by hand.
 - [ ] One rule, one place: I searched for an existing helper, constant or policy before adding one. No dead code, no new file over 800 lines.
-- [ ] `uv run python scripts/check_quality.py` passes. Baselines that improved are lowered in this PR; any raised baseline has its reason in `scripts/quality_baseline_justifications.json`.
+- [ ] `uv run python scripts/check_quality.py` passes. A number that improved needs no edit (it is lowered after the merge); any raised baseline has its reason in `scripts/quality_baseline_justifications.json`.
 - [ ] No `unwrap`, `expect` or `panic!` in engine or desktop production code, no new swallowed errors, no blocking IO under the Core lock.
 - [ ] `uv run python scripts/agent_precheck.py` passes, and so does `bash scripts/check_all.sh --tier fast` (outside contributors: with `SOYEHT_SKIP_FORBIDDEN_TERMS=1`; a maintainer runs the vocabulary scan).
 - [ ] Tests cover the change, within 400 net new lines of test code (more needs a `Test growth allowance:` line below). No acceptance or gate step was removed, and no test ignored; if one was, a `Verification change:` line below names it.
