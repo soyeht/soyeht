@@ -1,7 +1,8 @@
-//! The rule of ADR 0079 for work that takes as long as the disk does: a walk of a folder, and the
-//! read of a whole program. It runs off the Core lock, and a thread that holds it is refused, as
-//! `soyeht_process::run` refuses a command. A walk the ADR accepts under the lock says which one it
-//! is, and `Accepted` lists them all.
+//! The rule of ADR 0079 for work that takes as long as the disk does: a walk of a folder, the read
+//! of a whole program, and what a harness reads and writes before it starts in a terminal. It runs
+//! off the Core lock, and a thread that holds it is refused, as `soyeht_process::run` refuses a
+//! command. A walk the ADR accepts under the lock says which one it is, and `Accepted` lists them
+//! all.
 
 use std::{cell::Cell, io};
 

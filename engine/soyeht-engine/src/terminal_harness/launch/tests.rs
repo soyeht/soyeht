@@ -31,6 +31,23 @@ fn started_as(harness: &str, directory: &Path, program: &Path) -> Start {
     .unwrap()
 }
 
+#[test]
+fn a_thread_holding_the_core_lock_cannot_prepare_a_launch() {
+    let directory = folder();
+    let program = gemini_program(&directory, "0.46.0");
+    let _held = soyeht_process::forbid("Core");
+    let refused = start(
+        &directory,
+        GEMINI,
+        &program,
+        "instance-1",
+        &Binding::generate().unwrap(),
+        &tools(directory.join("no-managed-servers")),
+    );
+    let refused = refused.err().unwrap().to_string();
+    assert!(refused.contains("Core lock is held"), "{refused}");
+}
+
 /// A machine with the Soyeht server installed, and `managed` as the administrator's file.
 pub(in crate::terminal_harness) fn tools(managed: PathBuf) -> Tools {
     let args = ["--data-dir".to_owned(), "/data".to_owned()];
