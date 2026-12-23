@@ -256,20 +256,20 @@ fn deleting_a_folder_holds_back_nobody_else() {
     assert!(!project.join("big").exists());
 }
 
-/// The trash does the same work, on the thread of the same job. Where there is no trash the person is
-/// asked first and nothing is removed.
+/// The trash is the same job. This engine has none here, so the person is asked first and nothing is
+/// removed; on a Mac the test would put a folder in the person's trash.
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn moving_to_the_trash_holds_back_nobody_else() {
     let rig = Rig::new();
     let mut asker = rig.client();
     let (project, workspace) = project_with_a_folder(&rig, &mut asker);
 
-    // Not there: a Mac that runs this test gets nothing in its trash.
-    let request = json!({"workspaceId":workspace,"path":"missing","idempotencyKey":"trash"});
+    let request = json!({"workspaceId":workspace,"path":"big","idempotencyKey":"trash"});
     let reply = reply_after_the_others(&rig, &mut asker, "project.entry.delete", request);
 
-    assert_eq!(reply["error"]["data"]["kind"], "not_found", "{reply}");
-    assert!(project.join("big").exists());
+    assert_eq!(reply["result"]["outcome"], "needs_confirmation", "{reply}");
+    assert!(project.join("big/inside.txt").exists());
 }
 
 /// While a folder is being deleted, the connection that asked goes on, the same request sent again
