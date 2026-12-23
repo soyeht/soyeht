@@ -13,10 +13,10 @@ record, and the engine typing the phone's message).
 Contract 28 section 5 keeps the rules of the phone's message and points here for an agent's.
 
 **Built**, of what this contract needs: the engine reads the state a harness reports (contract 05, section 3.1)
-and answers the harness that reports only after an answer (ADR 0211; not on Windows). It reads the rows a pane's
-screen shows (contract 28, section 7) and follows the record of a harness that keeps it in a server (contract
-28, section 3). The supervisor has the guarded write (ADR 0205), and a harness that Soyeht starts has the
-message tools (R9).
+and answers the harness that reports only after an answer (ADR 0211; not on Windows). It reads the version of a
+harness installed with npm (contract 05, "The version") and the rows a pane's screen shows (contract 28, section 7),
+and it follows the record of a harness that keeps it in a server (contract 28, section 3). The supervisor has the
+guarded write (ADR 0205), and a harness that Soyeht starts has the message tools (R9).
 
 **Not built:** storing the messages (section 8), the gate (R11 to R13), the engine typing a message in two
 checked writes (R12, and a person's message for contract 28, section 5), and the rest of this contract.
@@ -185,9 +185,8 @@ and it drops the cells drawn as a placeholder, so it needs the cells' attributes
 releases it was verified on. For a harness whose turn hooks have spoken it also applies to later releases of the
 same major version; for a harness without turn hooks it applies to the named releases only. The release comes from
 how the program is installed and never from running it: a versioned path, or, for an npm install, the
-`package.json` in the folder where the harness's install layout ends (contract 05, "The version"; **not built**,
-measured on Linux only). A program with neither matches no shape. A screen it does not match, or one it could not
-read in its bounds, is not an empty prompt. A dialog, a menu, a history search, an editor mode that does not
+`package.json` in the folder where the harness's install layout ends (contract 05, "The version"; measured on Linux
+only). A program with neither matches no shape. A screen it does not match, or one it could not read in its bounds, is not an empty prompt. A dialog, a menu, a history search, an editor mode that does not
 insert, a trust screen, a turn at work, an external editor, a shell and a row a tool printed to look like a prompt
 are never a match.
 
@@ -594,11 +593,10 @@ older Windows console host is not measured.
 0.179.0, OpenCode 2.2.5). It saw the reports. It typed no message, so no "receives" is automatic yet: each opens
 with the run named beside it, for that harness, release and system. "Delivered" is confirmed for none of them
 (H4), and none is handed a message at a turn's end. **A harness installed with npm** has no version in its path:
-it is held with the reason `unverified` until the engine reads its version from its package (R15), which is not
-built. Measured on Linux only: every global install is recognised; Codex installed in a project, and all three under
-`npx`, are not, and such a pane is no recipient (contract 05, "How the npm installs look"). For
-every row the pane's shell must also be in the list of H10. The rows on `PATH` wait for the engine to put `soyeht`
-there (H6).
+the engine reads it from its package (R15). Measured on Linux only: every global install is recognised; Codex
+installed in a project and started behind a relative link, and all three under `npx`, are not, and such a pane is no
+recipient (contract 05, "How the npm installs look"). For every row the pane's shell must also be in the list of
+H10. The rows on `PATH` wait for the engine to put `soyeht` there (H6).
 
 | Harness and system | State comes from | Receives | Sends (H6) | Held until |
 | --- | --- | --- | --- | --- |
@@ -800,7 +798,7 @@ Each is amended in the same pull request as the code that makes it true:
 | Contract 05 | its list of harnesses gains Antigravity, which the engine already knows | makes a terminal pane a recipient |
 | The start of this contract | what is built moves out of "Not built" | builds any part of it |
 | Contract 05, section 3.1 | done: it says "built" | reads the reports (built) |
-| Contract 05, "The version" | says it; it loses "not built" | reads an npm install's version |
+| Contract 05, "The version" | done: it says what is read and when | reads an npm install's version (built) |
 | ADR 0211 | done: it says "built", and not on Windows | writes the answer (built) |
 | Contract 17 | a terminal harness is no longer only listed | makes a terminal pane a recipient |
 | The reasons of W1 in the schema | `not_running` | stores the messages |
