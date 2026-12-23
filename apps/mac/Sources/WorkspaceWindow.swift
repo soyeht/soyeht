@@ -567,9 +567,12 @@ struct WorkspaceWindow: View {
       Text(PairingCopy.continueTitle).font(
         MacTheme.ui(MacTheme.TypeScale.heading, weight: .semibold))
       let guidance = client.pairingGuidance
-      Text(guidance.text)
-        .multilineTextAlignment(.center)
-        .foregroundStyle(guidance.isProblem ? MacTheme.danger : MacTheme.secondary)
+      let window = client.pairingSheetCode
+      if window != .failed {
+        Text(guidance.text)
+          .multilineTextAlignment(.center)
+          .foregroundStyle(guidance.isProblem ? MacTheme.danger : MacTheme.secondary)
+      }
       if let code = client.pairCode, let image = qr(code.qr ?? code.uri) {
         Image(nsImage: image).interpolation(.none).resizable().frame(width: 260, height: 260)
           .padding(MacTheme.Space.x16)
@@ -577,13 +580,14 @@ struct WorkspaceWindow: View {
             MacTheme.onAccent, in: RoundedRectangle(cornerRadius: MacTheme.Radius.control))
         Text("Code valid for 10 minutes.").font(MacTheme.ui(MacTheme.TypeScale.caption))
           .foregroundStyle(MacTheme.secondary)
-      } else {
+      } else if window != .failed {
         ProgressView().frame(width: 292, height: 292)
       }
+      SheetFailureText(client.pairingFailure, style: MacTheme.agentConversation)
       if let request = client.pairRequests.first {
         PairApprovalView(request: request) { approve in
-          client.decidePairing(request, approve: approve)
-          if approve { showPairing = false }
+          client.decidePairing(request, approve: approve, from: client.pairingFailure)
+          if approve { closePairing() }
         }
       }
       if !client.devices.isEmpty {
@@ -599,7 +603,7 @@ struct WorkspaceWindow: View {
           }
         }.padding(.vertical, 12)
       }
-      Button("Close") { showPairing = false }.buttonStyle(.floatingSecondary)
+      Button("Close", action: closePairing).buttonStyle(.floatingSecondary)
     }.padding(32).frame(maxWidth: .infinity).foregroundStyle(
       MacTheme.ink
     )
@@ -609,13 +613,19 @@ struct WorkspaceWindow: View {
         get: { deviceToRevoke != nil }, set: { if !$0 { deviceToRevoke = nil } })
     ) {
       Button("Revoke", role: .destructive) {
-        if let id = deviceToRevoke { client.revokeDevice(id) }
+        if let id = deviceToRevoke { client.revokeDevice(id, from: client.pairingFailure) }
         deviceToRevoke = nil
       }
       Button("Cancel", role: .cancel) { deviceToRevoke = nil }
     } message: {
       Text("Connections will close. Access will require pairing again.")
     }
+  }
+
+  private func closePairing() {
+    // Before the sheet leaves the screen: a call that fails from here on is the window's to say.
+    client.pairingFailure.close()
+    showPairing = false
   }
 
   private var phoneWorkspace: some View {

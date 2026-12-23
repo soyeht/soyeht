@@ -30,7 +30,21 @@ extension PairingLink {
   }
 }
 
+/// What the pairing sheet shows where the code goes.
+public enum PairingSheetCode: Equatable {
+  /// The window was asked for.
+  case waiting
+  case code
+  /// The engine opened no window: the sheet says why, and neither waits nor asks for a scan.
+  case failed
+}
+
 extension EngineClient {
+  public var pairingSheetCode: PairingSheetCode {
+    if pairCode != nil { return .code }
+    return pairingFailure.notice == nil ? .waiting : .failed
+  }
+
   /// The pairing sheet's instruction, or why paired devices cannot reach this Mac.
   public var pairingGuidance: (text: String, isProblem: Bool) {
     if let problem = reachability?.problemText { return (problem, true) }
@@ -38,7 +52,7 @@ extension EngineClient {
   }
 
   public func beginPairing() {
-    perform {
+    pairingFailure.run(in: self, saying: ClientPolicy.pairingUnavailable) {
       let code = try await self.mutation(
         .devicePairStart,
         DevicePairStartParams(idempotencyKey: UUID().uuidString)
@@ -47,15 +61,22 @@ extension EngineClient {
       if let reachability = code.reachability { self.reachability = reachability }
     }
   }
-  public func revokeDevice(_ id: String) {
-    perform {
+  /// `sheet` is the failure of the sheet the person asked from; without one the window says it.
+  public func revokeDevice(_ id: String, from sheet: SheetFailure? = nil) {
+    pairingCall(from: sheet) {
       _ = try await self.mutation(
         .deviceRevoke, DeviceRevokeParams(deviceId: id, idempotencyKey: UUID().uuidString))
     }
   }
-  public func clearPairCode() { pairCode = nil }
-  public func decidePairing(_ request: PairPrompt, approve: Bool) {
-    perform {
+  /// The pairing sheet closed: its code and what it said go.
+  public func clearPairCode() {
+    pairCode = nil
+    pairingFailure.close()
+  }
+  public func decidePairing(
+    _ request: PairPrompt, approve: Bool, from sheet: SheetFailure? = nil
+  ) {
+    pairingCall(from: sheet) {
       _ = try await self.mutation(
         .devicePairDecide,
         DevicePairDecideParams(
@@ -63,6 +84,12 @@ extension EngineClient {
       self.pairRequests.removeAll { $0.requestId == request.requestId }
       if approve { self.pairCode = nil }
     }
+  }
+
+  private func pairingCall(
+    from sheet: SheetFailure?, _ call: @escaping @MainActor () async throws -> Void
+  ) {
+    if let sheet { sheet.run(in: self, call) } else { perform(call) }
   }
 
   func applyReachability(_ params: JsonValue) throws {

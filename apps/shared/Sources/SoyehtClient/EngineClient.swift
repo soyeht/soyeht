@@ -103,6 +103,8 @@ public final class EngineClient {
       livePanes: self.layoutPanes(self.panes.filter { $0.workspaceId == workspaceId }))
   }
   public internal(set) var pairCode: DevicePairStartResult?
+  /// What the pairing sheet says when one of its calls did not succeed.
+  @ObservationIgnored public let pairingFailure = SheetFailure()
   /// Whether paired devices can reach the engine; `nil` until the engine says.
   public internal(set) var reachability: EngineReachability?
   public internal(set) var connectionActor: Actor?

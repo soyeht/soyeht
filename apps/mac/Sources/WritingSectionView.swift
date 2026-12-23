@@ -205,6 +205,7 @@ private struct WritingDocumentCreateSheet: View {
   @Environment(\.dismiss) private var dismiss
   @State private var draft = WritingDocumentDraft()
   @State private var creating = false
+  @State private var failure = SheetFailure()
 
   var body: some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x16) {
@@ -222,6 +223,7 @@ private struct WritingDocumentCreateSheet: View {
         .keepsHostPathsOut(of: $draft.folder, for: client)
       Text(WritingDisplayText.newDocumentNote(section))
         .font(MacTheme.ui(MacTheme.TypeScale.caption)).foregroundStyle(MacTheme.secondary)
+      SheetFailureText(failure, style: MacTheme.agentConversation)
       HStack {
         Button("Cancel") { dismiss() }.buttonStyle(.floatingSecondary)
         Spacer()
@@ -233,21 +235,18 @@ private struct WritingDocumentCreateSheet: View {
     }
     .padding(MacTheme.Space.x18)
     .macSheetSurface(.writingCreate)
+    .onDisappear { failure.close() }
   }
 
   private func create() {
     guard let submission = draft.submission(creating: creating) else { return }
     creating = true
-    Task { @MainActor in
-      do {
-        let result = try await client.createWritingDocument(
-          workspaceId: workspaceId, section: section, title: submission.title,
-          relativeFolder: submission.relativeFolder)
-        onCreated(result.pane.paneId)
-      } catch {
-        creating = false
-        client.problem = error.localizedDescription
-      }
+    failure.run(in: client) {
+      defer { creating = false }
+      let result = try await client.createWritingDocument(
+        workspaceId: workspaceId, section: section, title: submission.title,
+        relativeFolder: submission.relativeFolder)
+      onCreated(result.pane.paneId)
     }
   }
 }

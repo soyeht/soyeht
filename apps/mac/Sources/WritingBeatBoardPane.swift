@@ -256,6 +256,7 @@ private struct BeatEditorSheet: View {
   @State private var category: BeatCategory
   @State private var sceneId: String?
   @State private var saving = false
+  @State private var failure = SheetFailure()
 
   init(
     client: EngineClient, fileId: String, scenes: [ScreenplayScene], draft: BeatDraft,
@@ -294,6 +295,7 @@ private struct BeatEditorSheet: View {
         }
       }
       .font(MacTheme.ui(MacTheme.TypeScale.control))
+      SheetFailureText(failure, style: MacTheme.agentConversation)
       HStack {
         Button("Cancel") { dismiss() }.buttonStyle(.floatingSecondary)
         Spacer()
@@ -302,6 +304,7 @@ private struct BeatEditorSheet: View {
       }
     }
     .padding(MacTheme.Space.x18).macSheetSurface(.ideaEditor)
+    .onDisappear { failure.close() }
   }
 
   private var categoryPicker: some View {
@@ -326,19 +329,15 @@ private struct BeatEditorSheet: View {
 
   private func save() {
     saving = true
-    Task { @MainActor in
-      do {
-        _ = try await client.putWritingBeat(
-          fileId: fileId, beatId: draft.beatId,
-          title: title.trimmingCharacters(in: .whitespacesAndNewlines),
-          body: bodyText.trimmingCharacters(in: .whitespacesAndNewlines),
-          category: category, order: draft.order, sceneId: sceneId)
-        dismiss()
-        complete()
-      } catch {
-        saving = false
-        client.problem = error.localizedDescription
-      }
+    failure.run(in: client) {
+      defer { saving = false }
+      _ = try await client.putWritingBeat(
+        fileId: fileId, beatId: draft.beatId,
+        title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+        body: bodyText.trimmingCharacters(in: .whitespacesAndNewlines),
+        category: category, order: draft.order, sceneId: sceneId)
+      dismiss()
+      complete()
     }
   }
 }
