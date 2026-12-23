@@ -114,6 +114,38 @@ CROSS_READS = (
     # The privacy policy, which a test of the Voice panel reads to tie the hosts it names to the hosts
     # the models are fetched from: `include_str!` in `voice_models.rs`.
     ("PRIVACY.md", ("desktop",), ()),
+    # The screens captured from the real harnesses, which the engine's tests of a held question draw
+    # in a pane: `include_str!` in `rendered_view/tests/prompt.rs`.
+    ("engine/soyeht-transcript/tests/fixtures/", ("engine",), ("soyeht-engine",)),
+)
+
+# Engine code that differs on macOS, so that Linux alone cannot vouch for a change of it: the hosted check
+# lints and tests the engine on its Mac too then (`hosted_gate.py`). The crates of the operating-system
+# seams, what every crate is built with, and each place that names macOS in a `cfg`; test_gate_plan scans
+# the engine and fails on a place that is not here.
+MACOS_ENGINE = (
+    "engine/soyeht-platform/",
+    "engine/soyeht-process/",
+    "engine/soyeht-ptyd/",
+    "engine/soyeht-service/",
+    "engine/soyeht-ink/",
+    "engine/Cargo.toml",
+    "engine/Cargo.lock",
+    "rust-toolchain.toml",
+    "engine/soyeht-protocol/src/profile.rs",
+    "engine/soyeht-engine/Cargo.toml",
+    "engine/soyeht-engine/src/editor/trash.rs",
+    "engine/soyeht-engine/src/keep_awake/",
+    "engine/soyeht-engine/src/log_rotation",
+    "engine/soyeht-engine/src/pairing",
+    "engine/soyeht-engine/src/readiness.rs",
+    "engine/soyeht-engine/src/terminal_harness/launch.rs",
+    "engine/soyeht-engine/src/ui_attestation.rs",
+    "engine/soyeht-engine/src/usage/",
+    "engine/soyeht-engine/tests/idle_wakeups.rs",
+    "engine/soyeht-engine/tests/typing_cost.rs",
+    "engine/soyeht-engine/tests/runtime/ink_recognition.rs",
+    "engine/soyeht-engine/tests/runtime/terminal_launch.rs",
 )
 
 # What decides which library a program loads, and what a program may do once it has: a change here
@@ -175,6 +207,11 @@ class Plan:
     vectors: tuple[str, ...] = ()
 
 
+def differs_on_macos(path: str) -> bool:
+    """A path of the engine whose lint and unit tests on Linux say nothing about macOS."""
+    return path.startswith(MACOS_ENGINE) and not is_documentation(path)
+
+
 def gate_data(path: str) -> bool:
     return any(fnmatch.fnmatchcase(path, pattern) for pattern in GATE_DATA_PATTERNS)
 
@@ -192,7 +229,7 @@ def gate_runner(path: str) -> bool:
         and not gate_test(path)
         and (name == "check_all.sh"
              or name.startswith(("gate_", "post_merge", "main_watch", "remote_gate",
-                                 "e2e", "tcc_guard", "require_one_rust_test"))
+                                 "hosted_gate", "e2e", "tcc_guard", "require_one_rust_test"))
              or name in {"check_mac.sh", "check_ios.sh", "check_swift.sh", "check_watchos.sh",
                          "check_editor_performance.py"})
     )

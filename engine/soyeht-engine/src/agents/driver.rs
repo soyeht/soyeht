@@ -233,10 +233,7 @@ impl Core {
                     }
                     // Receipt and native outbox were committed together. The
                     // outbox resumes its byte offset instead of sending twice.
-                } else if matches!(
-                    method.as_str(),
-                    "session/request_permission" | "elicitation/create"
-                ) {
+                } else if questions::asks_the_person(&method) {
                     changes = self.receive_question(context, id, &method, params, state, saved)?;
                 } else if matches!(
                     method.as_str(),
