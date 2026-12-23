@@ -347,7 +347,7 @@ Lengths are not the only ratchet that two landings can break together. They can 
 add up to more clones or duplicated lines than the baseline has, or leave a `pub` function that nothing calls.
 Those checks hold the tree to a fixed state, so they fail on main whichever landing is the newest, main goes
 red, and the culprit search reverts the second landing. That stays so, by choice: they were never invisible, and
-the baseline must match exactly, so an excess left on main would fail every pull request after it. A long
+the baseline is a maximum (ADR 0221), so an excess left on main would fail every pull request after it. A long
 function fails none. The test growth limit and the `Verification change:` line apply to one pull request; added
 up over several, they would refuse work that was allowed.
 
