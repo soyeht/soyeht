@@ -43,6 +43,7 @@ pub const CAPS_MODEL_PAGES: usize = 32;
 pub const CAPS_TICKER_HISTORY: usize = 3;
 pub const CAPS_INBOX_SUMMARY_CHARS: usize = 120;
 pub const CAPS_HELD_MESSAGES: usize = 300;
+pub const CAPS_HELD_MOVE_NOTES: usize = 32;
 pub const CAPS_OFFSCREEN_MESSAGES: usize = 50;
 pub const CAPS_FOLLOWED_READ_TRIES: usize = 3;
 pub const CAPS_DIAGNOSTICS_REPORT_BYTES: usize = 4194304;
@@ -295,6 +296,8 @@ pub const MOVE_WAITING_TARGET: &str = "Waiting for {machine} to finish.";
 pub const MOVE_UNREACHABLE: &str = "{machine} is not answering. Soyeht keeps trying.";
 pub const MOVE_CLONE_IT: &str = "Clone it there";
 pub const MOVE_PUSH_IT: &str = "Push the branch";
+pub const MOVE_PUSHING: &str = "Pushing the branch to its origin";
+pub const MOVE_PUSH_BUSY: &str = "The branch is still being pushed. Try again in a moment.";
 pub const MOVE_REFUSAL_ENGINE_TOO_OLD: &str =
     "{machine} runs a version of Soyeht that can't receive a session. Update it there.";
 pub const MOVE_REFUSAL_REPOSITORY_NOT_FOUND: &str =
@@ -356,8 +359,8 @@ pub const MOVE_WARNING_MODE_NOT_CARRIED: &str =
 pub const MOVE_WARNING_WORKTREE_UNTRUSTED: &str = "This folder isn't trusted on {machine} yet, so its language features stay off until you trust it there.";
 pub const MOVE_WARNING_BRANCH_IN_USE: &str =
     "Arrived on the branch {branch} because {original} is in use here.";
-pub const MOVE_WARNING_LFS_POINTERS: &str =
-    "Some files are Git LFS pointers. Run git lfs pull here to fetch them.";
+pub const MOVE_WARNING_LFS_POINTERS: &str = "Some files are Git LFS pointers. Check the server with git lfs env here, then run git lfs pull to fetch them.";
+pub const MOVE_WARNING_LFS_POINTERS_FROM: &str = "Some files are Git LFS pointers. The moved project's .lfsconfig names {name} as their server. Check with git lfs env here before running git lfs pull.";
 pub const CLIENT_NAME_MAC: &str = "mac";
 pub const CLIENT_NAME_MAC_DEV: &str = "mac-dev";
 pub const CLIENT_NAME_IPHONE: &str = "iphone";

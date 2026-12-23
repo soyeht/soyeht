@@ -9,7 +9,8 @@
 //! The command speaks for the pane whose binding is in its environment (ADR 0165).
 
 use crate::args::{invalid, rpc};
-use serde_json::{Value, json};
+use serde::de::DeserializeOwned;
+use serde_json::{Map, Value, json};
 use soyeht_cli::{Client, Error, Result};
 use soyeht_platform::log;
 use soyeht_protocol::{
@@ -41,13 +42,40 @@ struct Fields {
 /// The events of a harness's question dialog.
 struct Dialog {
     asked: &'static [&'static str],
-    settled: &'static [&'static str],
+    /// The events of a tool that ran, which end the question of that call.
+    ran: &'static [&'static str],
+    /// The events of a turn that ended or began, which end whatever is held.
+    ended: &'static [&'static str],
+    /// Set when the event that says the dialog is a notification, which holds the dialog's
+    /// details in place of the tool's name and input.
+    notice: Option<Notice>,
+}
+
+impl Dialog {
+    fn has(&self, event: &str) -> bool {
+        [self.asked, self.ran, self.ended]
+            .iter()
+            .any(|events| events.contains(&event))
+    }
+}
+
+/// The notification of a harness's dialog.
+struct Notice {
+    /// Its `notification_type`: another one is no dialog.
+    permission: &'static str,
+    /// The kinds of its details that are a tool's whose dialog the engine knows, each with the
+    /// tool's name; another kind is told by its own name.
+    tools: &'static [(&'static str, &'static str)],
+    /// The fields of the details that say what is asked, the first present first.
+    summary: &'static [&'static str],
 }
 
 /// A harness whose hooks say nothing of a dialog.
 const NO_DIALOG: Dialog = Dialog {
     asked: &[],
-    settled: &[],
+    ran: &[],
+    ended: &[],
+    notice: None,
 };
 
 /// The hooks of Claude Code and Codex name the same events for the dialog: `PermissionRequest`
@@ -55,16 +83,29 @@ const NO_DIALOG: Dialog = Dialog {
 /// when it is over.
 const HOOKED_DIALOG: Dialog = Dialog {
     asked: &["PermissionRequest"],
-    settled: &[
-        "PostToolUse",
-        "PostToolUseFailure",
-        "Stop",
-        "UserPromptSubmit",
-    ],
+    ran: &["PostToolUse", "PostToolUseFailure"],
+    ended: &["Stop", "UserPromptSubmit"],
+    notice: None,
 };
 
 /// The fields of the payload that say what a tool is asked to do, the first present first.
 const SUMMARY_FIELDS: &[&str] = &["command", "file_path", "path", "url", "pattern", "query"];
+
+/// Gemini CLI says its dialog by a `Notification` with the details of the dialog and no tool
+/// name: the details of the kind `exec` are its shell tool's, the one whose dialog the engine
+/// knows.
+const GEMINI_DIALOG: Dialog = Dialog {
+    asked: &["Notification"],
+    ran: &["AfterTool"],
+    // `BeforeAgent` comes once for a prompt of the person, before the model is asked: a decline
+    // sends neither other event, and no dialog of the turn before is left to be shown.
+    ended: &["AfterAgent", "BeforeAgent"],
+    notice: Some(Notice {
+        permission: "ToolPermission",
+        tools: &[("exec", "run_shell_command")],
+        summary: &["command", "filePath", "toolName", "prompt", "title"],
+    }),
+};
 
 /// The most characters of a summary and of a tool's name the command tells (the wire's bounds of
 /// 1024 and 128); the view keeps a line of the summary, and a longer one is told as `truncated`.
@@ -112,7 +153,7 @@ const FIELDS: &[(&str, Fields)] = &[
         Fields {
             session: &["session_id"],
             path: &["transcript_path"],
-            dialog: NO_DIALOG,
+            dialog: GEMINI_DIALOG,
         },
     ),
     (
@@ -133,23 +174,39 @@ fn fields(harness: &str) -> &'static Fields {
 }
 
 pub fn session_hook(client: &mut Client, harness: &str, argument: Option<&str>) -> Result<Value> {
-    let payload = match argument {
-        Some(argument) => argument.as_bytes().to_vec(),
-        None => {
-            let mut bytes = Vec::new();
-            io::stdin()
-                .take(MAX_PAYLOAD_BYTES + 1)
-                .read_to_end(&mut bytes)?;
-            bytes
+    let mut payload = Vec::new();
+    let read = match argument {
+        Some(argument) => {
+            payload.extend_from_slice(argument.as_bytes());
+            Ok(payload.len())
+        }
+        None => io::stdin()
+            .take(MAX_PAYLOAD_BYTES + 1)
+            .read_to_end(&mut payload),
+    };
+    let whole = match read {
+        Ok(_) => parse(&payload),
+        Err(error) => Err(error.into()),
+    };
+    let payload = match whole {
+        Ok(whole) => whole,
+        Err(error) => {
+            // A question that may have been in it is told as one that cannot be shown.
+            if let Some(asked) = unread(harness, &payload) {
+                tell_question(client, asked)?;
+            }
+            return Err(error);
         }
     };
-    if payload.len() as u64 > MAX_PAYLOAD_BYTES {
-        return Err(invalid("Hook input exceeds its bound"));
-    }
-    let payload: Value = serde_json::from_slice(&payload)?;
     // The hooks of a question dialog say whether it is shown, not which session this is.
-    if let Some(asked) = question(harness, &payload) {
-        rpc::<PaneViewAskResult>(client, method::PANE_VIEW_ASK, serde_json::to_value(asked)?)?;
+    let dialog = &fields(harness).dialog;
+    if payload["hook_event_name"]
+        .as_str()
+        .is_some_and(|event| dialog.has(event))
+    {
+        if let Some(asked) = question(harness, &payload) {
+            tell_question(client, asked)?;
+        }
         return Ok(json!({}));
     }
     // An event that carries no session (some hooks do not) has nothing to say.
@@ -159,6 +216,90 @@ pub fn session_hook(client: &mut Client, harness: &str, argument: Option<&str>) 
     rpc::<PaneViewBindResult>(client, method::PANE_VIEW_BIND, serde_json::to_value(told)?)?;
     // Command hooks read an empty JSON object as "no change to the turn".
     Ok(json!({}))
+}
+
+fn tell_question(client: &mut Client, asked: PaneViewAskParams) -> Result<()> {
+    rpc::<PaneViewAskResult>(client, method::PANE_VIEW_ASK, serde_json::to_value(asked)?).map(drop)
+}
+
+/// The payload as its JSON, when it is within its bound.
+fn parse(payload: &[u8]) -> Result<Value> {
+    if payload.len() as u64 > MAX_PAYLOAD_BYTES {
+        return Err(invalid("Hook input exceeds its bound"));
+    }
+    Ok(serde_json::from_slice(payload)?)
+}
+
+/// What a hook whose payload cannot be read whole tells the engine, for a harness with a dialog,
+/// from the members that came whole (the harnesses write the event's name and the call before what
+/// the tool returned). A turn's event, and a tool's whose call is whole, end their question as
+/// ever. What may have been a question is told as one with no line, which has no answers and
+/// leaves none to the ones told around it (contract 28, section 7). Another event says nothing.
+fn unread(harness: &str, payload: &[u8]) -> Option<PaneViewAskParams> {
+    let dialog = &fields(harness).dialog;
+    if dialog.asked.is_empty() {
+        return None;
+    }
+    let members = leading(payload);
+    let event = members.get("hook_event_name").and_then(Value::as_str);
+    // A tool's end names its call by both: with one missing it could read as a turn's end.
+    let call = ["tool_name", "tool_input"]
+        .iter()
+        .all(|name| members.contains_key(*name));
+    let ends = event.is_some_and(|event| {
+        dialog.ended.contains(&event) || (dialog.ran.contains(&event) && call)
+    });
+    let other = event.is_some_and(|event| !dialog.asked.contains(&event));
+    if ends {
+        return question(harness, &Value::Object(members));
+    }
+    if other {
+        return None;
+    }
+    Some(PaneViewAskParams {
+        harness: harness.to_owned(),
+        event: PaneViewAskEvent::Asked,
+        tool: None,
+        summary: None,
+        truncated: Some(true),
+    })
+}
+
+/// The members of the object `payload` starts with that came whole, up to where it is cut or
+/// stops being JSON. Only its own members: what a call holds cannot name the event.
+fn leading(payload: &[u8]) -> Map<String, Value> {
+    let mut members = Map::new();
+    let Some(mut rest) = payload.trim_ascii_start().strip_prefix(b"{") else {
+        return members;
+    };
+    while let Some((name, after)) = first::<String>(rest) {
+        let Some(after) = after.trim_ascii_start().strip_prefix(b":") else {
+            break;
+        };
+        let Some((value, after)) = first::<Value>(after) else {
+            break;
+        };
+        // A number cut in two reads as a number: a member counts once something follows it.
+        let after = after.trim_ascii_start();
+        if !(after.starts_with(b",") || after.starts_with(b"}")) {
+            break;
+        }
+        members.insert(name, value);
+        let Some(next) = after.strip_prefix(b",") else {
+            break;
+        };
+        rest = next;
+    }
+    members
+}
+
+/// The JSON value `text` starts with, and what follows it.
+fn first<T: DeserializeOwned>(text: &[u8]) -> Option<(T, &[u8])> {
+    let mut values = serde_json::Deserializer::from_slice(text).into_iter::<T>();
+    let Some(Ok(value)) = values.next() else {
+        return None;
+    };
+    Some((value, &text[values.byte_offset()..]))
 }
 
 /// The file the hook command's own log lines go to, in the profile's `logs` folder: a harness
@@ -206,19 +347,41 @@ fn question(harness: &str, payload: &Value) -> Option<PaneViewAskParams> {
     let dialog = &fields(harness).dialog;
     let event = if dialog.asked.contains(&event) {
         PaneViewAskEvent::Asked
-    } else if dialog.settled.contains(&event) {
+    } else if dialog.ran.contains(&event) || dialog.ended.contains(&event) {
         PaneViewAskEvent::Settled
     } else {
         return None;
     };
-    let input = &payload["tool_input"];
-    let summary = SUMMARY_FIELDS.iter().find_map(|key| input[*key].as_str());
+    let notice = dialog
+        .notice
+        .as_ref()
+        .filter(|_| event == PaneViewAskEvent::Asked);
+    let (tool, input, keys) = match notice {
+        Some(notice) => {
+            if payload["notification_type"] != notice.permission {
+                return None;
+            }
+            let details = &payload["details"];
+            let tool = details["type"].as_str().map(|kind| {
+                notice
+                    .tools
+                    .iter()
+                    .find(|(named, _)| *named == kind)
+                    .map_or(kind, |(_, tool)| tool)
+            });
+            (tool, details, notice.summary)
+        }
+        None => (
+            payload["tool_name"].as_str(),
+            &payload["tool_input"],
+            SUMMARY_FIELDS,
+        ),
+    };
+    let summary = keys.iter().find_map(|key| input[*key].as_str());
     Some(PaneViewAskParams {
         harness: harness.to_owned(),
         event,
-        tool: payload["tool_name"]
-            .as_str()
-            .map(|name| name.chars().take(TOOL_CHARS).collect()),
+        tool: tool.map(|name| name.chars().take(TOOL_CHARS).collect()),
         summary: summary.map(|text| text.chars().take(SUMMARY_CHARS).collect()),
         // A summary the command cut is one the person is not shown whole.
         truncated: summary
@@ -362,10 +525,110 @@ mod tests {
         assert!(question("registry.claude-acp", &start).is_none());
         // A harness whose hook does not say the dialog is shown is never asked for one.
         let asked = json!({"hook_event_name":"PermissionRequest","tool_name":"Bash"});
-        for harness in ["registry.gemini", "registry.cursor", "registry.unknown"] {
+        for harness in [
+            "registry.gemini",
+            "registry.cursor",
+            "registry.antigravity-acp",
+            "registry.unknown",
+        ] {
             assert!(question(harness, &asked).is_none(), "{harness}");
         }
         assert!(question("registry.claude-acp", &json!({"session_id":"s1"})).is_none());
+    }
+
+    /// The payloads Gemini CLI 0.46.0 sent its hooks (ADR 0194), with the values replaced.
+    #[test]
+    fn gemini_asks_by_its_notification_and_settles_after_the_tool_and_the_turn() {
+        let notice = |details: Value| {
+            json!({"session_id":"g1","hook_event_name":"Notification",
+                "notification_type":"ToolPermission","message":"m","details":details})
+        };
+        let command = notice(json!({"type":"exec","title":"Confirm Shell Command",
+            "command":"touch ./probe-file","rootCommand":"touch"}));
+        let asked = question("registry.gemini", &command).unwrap();
+        assert_eq!(asked.event, PaneViewAskEvent::Asked);
+        assert_eq!(asked.tool.as_deref(), Some("run_shell_command"));
+        assert_eq!(asked.summary.as_deref(), Some("touch ./probe-file"));
+        // A dialog of another kind is told by its kind, which has no answers.
+        let edit = notice(json!({"type":"edit","title":"Confirm Write: w.txt",
+            "fileName":"w.txt","filePath":"/w/w.txt","newContent":"hello"}));
+        let asked = question("registry.gemini", &edit).unwrap();
+        assert_eq!(asked.tool.as_deref(), Some("edit"));
+        assert_eq!(asked.summary.as_deref(), Some("/w/w.txt"));
+        // The event after the tool ran names the tool and line of the question it ends.
+        let ran = json!({"hook_event_name":"AfterTool","tool_name":"run_shell_command",
+            "tool_input":{"command":"touch ./probe-file"}});
+        let settled = question("registry.gemini", &ran).unwrap();
+        assert_eq!(settled.event, PaneViewAskEvent::Settled);
+        assert_eq!(settled.tool.as_deref(), Some("run_shell_command"));
+        assert_eq!(settled.summary.as_deref(), Some("touch ./probe-file"));
+        let done = json!({"hook_event_name":"AfterAgent","prompt":"p","prompt_response":"r"});
+        let settled = question("registry.gemini", &done).unwrap();
+        assert_eq!(settled.event, PaneViewAskEvent::Settled);
+        assert!(settled.tool.is_none() && settled.summary.is_none());
+        // Another notification is not a dialog.
+        let other = json!({"hook_event_name":"Notification","notification_type":"other"});
+        assert!(question("registry.gemini", &other).is_none());
+        assert!(question("registry.claude-acp", &command).is_none());
+    }
+
+    #[test]
+    fn a_payload_that_cannot_be_read_whole_is_a_question_that_cannot_be_shown() {
+        let over = json!({"session_id":"g1","hook_event_name":"Notification",
+            "notification_type":"ToolPermission","details":{"type":"edit",
+            "newContent":"x".repeat(MAX_PAYLOAD_BYTES as usize)}})
+        .to_string();
+        assert!(parse(over.as_bytes()).is_err());
+        // The command reads one byte past the bound, so what it holds is cut JSON.
+        let cut = &over.as_bytes()[..MAX_PAYLOAD_BYTES as usize + 1];
+        for payload in [cut, b"not json", b""] {
+            let asked = unread("registry.gemini", payload).unwrap();
+            assert_eq!(asked.event, PaneViewAskEvent::Asked);
+            assert_eq!(asked.truncated, Some(true));
+            assert!(asked.tool.is_none() && asked.summary.is_none());
+        }
+        // A tool that ran says nothing while its call is not whole, an event that asks nothing says
+        // nothing, and a harness with no dialog never asks.
+        for nothing in [
+            &br#"{"hook_event_name":"AfterTool","tool_response":""#[..],
+            br#"{"hook_event_name":"AfterTool","tool_name":"write_file","tool_input":{"content":""#,
+            br#"{"hook_event_name":"AfterTool","tool_input":{},"tool_response":""#,
+            br#"{"hook_event_name":"SessionStart","source":""#,
+        ] {
+            assert!(unread("registry.gemini", nothing).is_none());
+        }
+        assert!(unread("registry.cursor", cut).is_none());
+        // The name of the event is the payload's own, not one inside what the call holds.
+        let inside = br#"{"details":{"hook_event_name":"AfterAgent"},"hook_event_name":"Notific"#;
+        assert_eq!(
+            unread("registry.gemini", inside).unwrap().event,
+            PaneViewAskEvent::Asked
+        );
+    }
+
+    #[test]
+    fn what_came_whole_of_a_long_payload_still_ends_its_question() {
+        // The result of the tool is past the bound; what was called comes before it.
+        let ran = br#"{"session_id":"s","hook_event_name":"PostToolUse","tool_name":"Bash",
+            "tool_input":{"command":"touch ./probe-a"},"duration_ms": 12,"tool_response":{"out":"xx"#;
+        for harness in ["registry.claude-acp", "registry.codex-acp"] {
+            let settled = unread(harness, ran).unwrap();
+            assert_eq!(settled.event, PaneViewAskEvent::Settled);
+            assert_eq!(settled.tool.as_deref(), Some("Bash"));
+            assert_eq!(settled.summary.as_deref(), Some("touch ./probe-a"));
+        }
+        for (harness, event) in [
+            ("registry.claude-acp", "Stop"),
+            ("registry.codex-acp", "UserPromptSubmit"),
+            ("registry.gemini", "AfterAgent"),
+            ("registry.gemini", "BeforeAgent"),
+        ] {
+            let turn = format!(r#"{{"hook_event_name":"{event}","prompt":"xx"#);
+            let settled = unread(harness, turn.as_bytes()).unwrap();
+            assert_eq!(settled.event, PaneViewAskEvent::Settled, "{event}");
+            assert!(settled.tool.is_none() && settled.summary.is_none());
+        }
+        assert_eq!(leading(b"{\"a\":1,\"b\":23").len(), 1);
     }
 
     #[test]

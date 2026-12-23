@@ -52,11 +52,15 @@ const VERSION_OUTPUT_BYTES: usize = 1024;
 pub(crate) struct Version(u32, u32, u32);
 
 impl Version {
+    pub(crate) const fn new(major: u32, minor: u32, patch: u32) -> Self {
+        Self(major, minor, patch)
+    }
+
     /// The version a program prints for `--version`: it leads the output (`2.1.312 (Claude
     /// Code)`). A pre-release or build suffix (`2.1.313-beta.1`, `2.1.3+build`) counts as the
     /// release it precedes or builds: a person on a pre-release channel is the one who wants
     /// their own CLI, and the numbers are what the models need. Anything else is no version.
-    fn parse(output: &str) -> Option<Self> {
+    pub(crate) fn parse(output: &str) -> Option<Self> {
         let word = output.split_whitespace().next()?;
         let numbers = word
             .split_once(['-', '+'])

@@ -1,0 +1,37 @@
+
+
+
+❯ scenario-ask                                                                                                          
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · probe
+
+  Do you want to proceed?
+  ❯ 1. Yes
+       a
+    2. No
+       b
+    3. Type something else
+
+  ↑/↓ to navigate · enter to select · esc to cancel

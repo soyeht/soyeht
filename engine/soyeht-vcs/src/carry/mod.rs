@@ -42,6 +42,7 @@ pub use error::{Error, Operation, Refusal, Result};
 pub use git::{is_move_id, is_object_id};
 pub use identify::{Identity, identify};
 pub use inspect::{Inspection, inspect};
+pub use lfs::{LfsLeft, pointers_left};
 pub use paths::check_paths;
 pub use plan::LeftBehind;
 pub use push::{Pushed, push};
