@@ -19,7 +19,9 @@ open '.cache/mac-derived/Build/Products/Debug/Soyeht Dev.app'
 
 The development account and certificate must be configured in Xcode.
 No distribution profile or certificate is used. The project is
-`apps/mac/SoyehtMac.xcodeproj`, scheme `SoyehtMac`.
+`apps/mac/SoyehtMac.xcodeproj`, scheme `SoyehtMac`. It needs Xcode 16 or later to open: every
+Swift file under `apps/mac/Sources` and `apps/mac/PerformanceUITests` belongs to its target
+because it is there, with no entry in the project file (ADR 0222).
 
 Client tests use disposable processes and never the installed socket:
 
