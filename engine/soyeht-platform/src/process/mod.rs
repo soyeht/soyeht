@@ -95,7 +95,6 @@ mod tests {
     #[test]
     fn a_running_program_is_asked_to_end() {
         let _serial = serialize_processes();
-        let _forks = crate::spawning();
         let mut child = Command::new("sleep").arg("30").spawn().unwrap();
         terminate(child.id()).unwrap();
         let status = child.wait().unwrap();
@@ -106,7 +105,6 @@ mod tests {
     #[test]
     fn a_program_that_ended_is_not_found() {
         let _serial = serialize_processes();
-        let _forks = crate::spawning();
         let mut child = Command::new("true").spawn().unwrap();
         let pid = child.id();
         child.wait().unwrap();
