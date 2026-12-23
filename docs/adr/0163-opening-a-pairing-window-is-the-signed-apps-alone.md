@@ -31,7 +31,8 @@ the same defect as letting it decide.
   (the command line is never the signed app), so a command that always fails would only mislead; the
   command line already has no way to decide or to revoke, and now none to open a window either. The
   Mac app starts a pairing through its own connection (`device.pair.start` from `EngineClient`).
-  `soyeht device list` stays: it reads and changes nothing.
+  `soyeht device list` stays: it reads and changes nothing. (Since ADR 0164 the person at a Linux
+  computer may revoke, and `soyeht device revoke` is the command for it; on a Mac it gets the refusal.)
 - Tests and the headless emulator run of `docs/apps-android.md` stand for the app with the
   `test-hooks` marker `test-attest-local-ui`, as they already did to decide a pairing; the marker is
   checked on every local connection, so a test that starts a window needs it before it connects.

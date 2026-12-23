@@ -6,6 +6,7 @@ mod avatar_program;
 mod commands;
 mod connect_commands;
 mod crash_commands;
+mod device_commands;
 mod diagnostics_commands;
 mod editor_commands;
 mod service_commands;
@@ -35,6 +36,15 @@ enum Output {
 /// The product version of this program, from the one place that holds it (`CARGO_PKG_VERSION`).
 fn version() -> Output {
     Output::Json(json!({"version":env!("CARGO_PKG_VERSION")}))
+}
+
+/// `report`, which failed when it has the field that says what the command could not do.
+fn reported(report: Value, failed: &str) -> Output {
+    if report.get(failed).is_some() {
+        Output::Incomplete(report)
+    } else {
+        Output::Json(report)
+    }
 }
 
 /// Runs the command line. `hook` says whether it is the session hook, which ends quietly
@@ -87,13 +97,8 @@ fn run(hook: &mut bool) -> Result<Output> {
             return connect_commands::execute(profile, directory, &args[1..]).map(Output::Exit);
         }
         Some("uninstall") => {
-            return uninstall_commands::execute(profile, directory, &args[1..]).map(|report| {
-                if report.get(uninstall_commands::LEFT_BEHIND).is_some() {
-                    Output::Incomplete(report)
-                } else {
-                    Output::Json(report)
-                }
-            });
+            return uninstall_commands::execute(profile, directory, &args[1..])
+                .map(|report| reported(report, uninstall_commands::LEFT_BEHIND));
         }
         Some("avatar") => {
             return avatar_commands::execute(directory, &args[1..]).map(Output::Json);
@@ -136,7 +141,8 @@ fn run(hook: &mut bool) -> Result<Output> {
         Error::Remote(_) | Error::PaneBindingNotCurrent => error,
         other => Error::EngineUnavailable(Box::new(other)),
     })?;
-    commands::execute(&mut client, &args).map(Output::Json)
+    let report = commands::execute(&mut client, &args)?;
+    Ok(reported(report, device_commands::INCOMPLETE))
 }
 
 fn main() {

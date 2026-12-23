@@ -88,7 +88,11 @@ Responses are JSON; errors go to stderr with a nonzero exit code.
 ```sh
 engine/target/debug/soyeht --profile dev pane close ID
 engine/target/debug/soyeht --profile dev device list
+engine/target/debug/soyeht --profile dev device revoke ID --close-panes
 ```
+
+`device revoke` works where the engine lets the person at the computer revoke, which is Linux
+(contract 08, section 2.2). On a Mac it prints the engine's refusal: there the signed app revokes.
 
 A pairing is started and approved in the Mac app, and only there: on macOS the engine accepts
 `device.pair.start`, `device.pair.decide` and the revocation of another device only from the signed

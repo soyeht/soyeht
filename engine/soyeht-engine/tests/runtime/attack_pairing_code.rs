@@ -13,7 +13,7 @@ const MARKER: &str = "test-pairing-approval";
 /// it as a node of the tailnet (`attack_pairing_peers` shows the rules themselves).
 const PEERS_MARKER: &str = "test-pairing-peers";
 
-fn persons_code_rig() -> Rig {
+pub(super) fn persons_code_rig() -> Rig {
     let rig = Rig::new();
     fs::write(rig.path.join(MARKER), "persons-code").unwrap();
     fs::write(rig.path.join(PEERS_MARKER), "phone").unwrap();
@@ -21,20 +21,20 @@ fn persons_code_rig() -> Rig {
 }
 
 /// A local client that has asked for events, and everything the engine sent it.
-struct Local {
-    client: Client,
+pub(super) struct Local {
+    pub(super) client: Client,
     sent: Vec<String>,
 }
 
 impl Local {
-    fn new(rig: &Rig) -> Self {
+    pub(super) fn new(rig: &Rig) -> Self {
         Self {
             client: rig.subscribed_client(),
             sent: vec![],
         }
     }
 
-    fn request(&mut self, method: &str, params: Value) -> Value {
+    pub(super) fn request(&mut self, method: &str, params: Value) -> Value {
         let answer = self.client.request(method, params);
         self.sent.push(answer.to_string());
         answer
@@ -123,6 +123,51 @@ fn decide(local: &mut Local, request: &Request, code: Option<&str>, key: &str) -
         params["approvalCode"] = json!(code);
     }
     local.request("device.pair.decide", params)
+}
+
+/// A device the person approved with its code, connected again as the paired device.
+pub(super) struct PairedPhone {
+    pub(super) phone: Phone,
+    pub(super) device: String,
+    address: String,
+    key: SigningKey,
+    token: String,
+}
+
+impl PairedPhone {
+    /// What the engine answers the device's `hello` on a new connection.
+    pub(super) fn hello_again(&self) -> Value {
+        Phone::connect(&self.address).hello(&self.key, &self.token)
+    }
+}
+
+pub(super) fn paired_phone(local: &mut Local, seed: u8) -> PairedPhone {
+    let mut request = request_on_new_window(local, seed);
+    let code = request.code.clone();
+    let approved = decide(local, &request, Some(&code), &format!("approve-{seed}"));
+    assert_eq!(approved["result"]["approved"], true, "{approved}");
+    let result = request.phone.read()["params"].clone();
+    let token = result["deviceToken"].as_str().unwrap().to_owned();
+    let key = SigningKey::from_bytes(&[seed; 32]);
+    let mut phone = Phone::connect(&request.address);
+    let welcome = phone.hello(&key, &token);
+    assert!(welcome.get("error").is_none(), "{welcome}");
+    PairedPhone {
+        phone,
+        device: result["deviceId"].as_str().unwrap().to_owned(),
+        address: request.address,
+        key,
+        token,
+    }
+}
+
+/// The id of a terminal the device opens in `workspace`.
+pub(super) fn phone_pane(phone: &mut Phone, workspace: &str, key: &str) -> String {
+    let made = phone.request(
+        "pane.create",
+        json!({"workspaceId":workspace,"mode":"terminal","idempotencyKey":key}),
+    );
+    made["result"]["paneId"].as_str().unwrap().to_owned()
 }
 
 fn wrong_for(code: &str) -> &'static str {
@@ -287,22 +332,9 @@ fn the_panes_a_paired_device_made_are_listed_for_its_revocation_and_the_new_devi
     let rig = persons_code_rig();
     let mut local = Local::new(&rig);
     let (workspace, own_pane) = local.client.create(&rig);
-    let mut request = request_on_new_window(&mut local, 38);
-    let code = request.code.clone();
-    let approved = decide(&mut local, &request, Some(&code), "approve-panes");
-    assert_eq!(approved["result"]["approved"], true, "{approved}");
-    let result = request.phone.read()["params"].clone();
-    let device = result["deviceId"].as_str().unwrap().to_owned();
-    // The phone connects again, now as the paired device, and opens a terminal of its own.
-    let key = SigningKey::from_bytes(&[38; 32]);
-    let mut phone = Phone::connect(&request.address);
-    let welcome = phone.hello(&key, result["deviceToken"].as_str().unwrap());
-    assert!(welcome.get("error").is_none(), "{welcome}");
-    let made = phone.request(
-        "pane.create",
-        json!({"workspaceId":workspace,"mode":"terminal","idempotencyKey":"phone-pane"}),
-    );
-    let made = made["result"]["paneId"].as_str().unwrap().to_owned();
+    let mut paired = paired_phone(&mut local, 38);
+    let (device, phone) = (paired.device.clone(), &mut paired.phone);
+    let made = phone_pane(phone, &workspace, "phone-pane");
 
     // The list is the device's own panes: not the person's, and not another device's.
     let listed = local.request("device.panes.list", json!({"deviceId":device}));
