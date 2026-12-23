@@ -5,7 +5,7 @@ use super::prompt::show_screen;
 use super::*;
 use crate::offload::Offload;
 use crate::test_panes::Answering;
-use soyeht_ptyd::wire::{Request, Response};
+use soyeht_ptyd::wire::{Output, Request, Response};
 use std::sync::{Mutex, atomic::AtomicUsize, atomic::Ordering};
 
 pub(super) const CLAUDE: &str = "registry.claude-acp";
@@ -32,6 +32,8 @@ pub(super) struct Terminal {
     drawn: Arc<AtomicUsize>,
     /// The program draws what is pasted into it.
     pub(super) echoes: Arc<std::sync::atomic::AtomicBool>,
+    /// Output the supervisor holds that the engine has not read.
+    pub(super) unread: Arc<Mutex<Vec<u8>>>,
 }
 
 impl Terminal {
@@ -47,10 +49,23 @@ impl Terminal {
             keeps_paste: Arc::default(),
             drawn: Arc::default(),
             echoes: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            unread: Arc::default(),
         };
         rig.terminal = Some(terminal.clone());
         let held = terminal.clone();
         rig.core.link_supervisor(Box::new(Answering(move |request| {
+            if let Request::Drain { from_seq, .. } = request {
+                let bytes = std::mem::take(&mut *held.unread.lock().unwrap());
+                let next_seq = from_seq + bytes.len() as u64;
+                return Ok(Response::Output(Output {
+                    from_seq,
+                    next_seq,
+                    end_seq: next_seq,
+                    bytes: STANDARD.encode(bytes),
+                    gap: None,
+                    exited: false,
+                }));
+            }
             let Request::Input {
                 bytes,
                 operation_key,

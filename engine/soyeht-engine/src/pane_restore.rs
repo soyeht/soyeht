@@ -94,7 +94,9 @@ impl Core {
                     .insert(stored.pane.pane_id.clone(), session);
             }
             let mut screen = restored_screen(directory, &stored)?;
-            if self.terminal_harnesses.contains_key(&stored.pane.pane_id) {
+            if self.terminal_harnesses.contains_key(&stored.pane.pane_id)
+                && stored.pane.state != soyeht_protocol::PaneState::Dead
+            {
                 // Without it a look sees nothing until the program draws again.
                 errors::log_if_failed("engine.screen_recall_failed", screen.recall());
             }

@@ -3,6 +3,7 @@
 
 use super::{LiveRecord, Screen};
 use crate::errors;
+use soyeht_platform::log::Line;
 use soyeht_store::segments::Record;
 use std::{
     sync::Arc,
@@ -61,7 +62,9 @@ impl Screen {
             records.extend(batch);
         }
         // What memory holds reaches the newest output, or it would not be its tail.
-        if from == self.next {
+        if from != self.next {
+            Line::new("engine.screen_recall_short").emit();
+        } else {
             for record in records {
                 self.keep_live(match record {
                     Record::Data { offset, bytes } => LiveRecord::Data {
@@ -270,5 +273,51 @@ mod tests {
         let rows = screen.look(6, 40).rows(Duration::from_secs(1), Some(mark));
         std::fs::remove_dir_all(directory).unwrap();
         rows.unwrap()
+    }
+
+    #[test]
+    fn a_recorded_screen_is_taken_back_after_a_restart() {
+        let second = Duration::from_secs(1);
+        let rows = |screen: &Screen| screen.look(6, 40).rows(second, None).unwrap();
+        let directory = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        // More than one read of the disk returns, and more than a look takes.
+        let mut output = Vec::new();
+        for line in 0..40_000 {
+            output.extend_from_slice(format!("line {line}\r\n").as_bytes());
+        }
+        output.extend_from_slice(b"last");
+        let mut screen = Screen::open(&directory, true).unwrap();
+        screen.append_data(0, output.clone()).unwrap();
+        let shown = rows(&screen);
+        drop(screen);
+        let mut screen = Screen::open(&directory, true).unwrap();
+        assert!(rows(&screen).iter().all(String::is_empty));
+        screen.recall().unwrap();
+        assert_eq!(rows(&screen), shown);
+        assert!(shown.contains(&"last".to_owned()), "{shown:?}");
+        // What follows a gap is all a look sees.
+        let next = screen.next_offset();
+        screen
+            .append_deferred(Record::Gap {
+                from: next,
+                to: next + 10,
+            })
+            .unwrap();
+        screen.append_data(next + 10, b"after".to_vec()).unwrap();
+        drop(screen);
+        let mut screen = Screen::open(&directory, true).unwrap();
+        screen.recall().unwrap();
+        assert_eq!(rows(&screen)[0], "after");
+        std::fs::remove_dir_all(directory).unwrap();
+
+        // A pane that records nothing keeps nothing.
+        let directory = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let mut screen = Screen::open(&directory, false).unwrap();
+        screen.append_data(0, b"gone".to_vec()).unwrap();
+        drop(screen);
+        let mut screen = Screen::open(&directory, false).unwrap();
+        screen.recall().unwrap();
+        assert!(rows(&screen).iter().all(String::is_empty));
+        std::fs::remove_dir_all(directory).unwrap();
     }
 }

@@ -419,19 +419,25 @@ input too. A change of `idle` is announced by `pane.view.changed`.
 - **After the engine restarts** nothing it was told is left, its processes go on, and a harness
   that waits at its prompt runs no hook to say so. So for each harness it had started (from what it
   stored of the pane: the harness, and the process it started it in), when that harness's dialogs
-  are all told to the engine, **the screen says where it is**: while the view is read, once the
-  engine has on the screen what the supervisor holds of the pane (the recorded screen may be an
-  old one until then) and the pane has written nothing for 750 ms, a look asks what the look after
-  an interrupt asks (the empty prompt, nothing that says a turn runs), and then `started` and
-  `idle` are true. A screen
-  that says anything else (a dialog, a menu, a turn, a draft, a message left in the line) is
-  looked at again after the pane next writes; meanwhile every message is `terminal_only`. The
-  first hook heard says more than the screen and ends these looks; the end of a turn may come
-  while a dialog is still up (its question was asked before the restart and is forgotten), which
-  the look of a message refuses. A pane made after the engine started is told of by its hooks
-  only. The screen is the newest output the pane recorded, taken back into memory at the start:
-  of a pane that records nothing the engine holds no screen until the program draws again, and
-  every message is `terminal_only` until then.
+  are all told to the engine, **the screen says where it is**: while the view is read, once a read
+  of that process was applied to the end of its output since the watch of the supervisor
+  connected, nothing was announced since and no read is under way (the recorded screen may be an
+  old one until then), and the pane has written nothing for 750 ms, a look asks what the look
+  after an interrupt asks (the empty prompt, nothing that says a turn runs), and then `started`
+  and `idle` are true. **With no watch** (an older supervisor, or the watch connection down)
+  nothing says the screen is current, so there is no such look at all. A screen that says anything
+  else (a dialog, a menu, a turn, a draft, a message left in the line) is looked at again after
+  the pane next writes or a key is typed; meanwhile every message is `terminal_only`. A look that
+  ran out of time, or that ended while output was not read yet or after something was told, is
+  taken again. A key typed while a look is under way takes the look back. The looks end at the
+  first rest seen, at the first hook that says the harness is past its start (a turn's hook, a
+  question, a start with its prompt up; not a `pane.view.bind` of another source), or when the
+  process ends: nothing else bounds them. The end of a turn may come while a dialog is still up
+  (its question was asked before the restart and is forgotten), which the look of a message
+  refuses. A pane made after the engine started is told of by its hooks only. The screen is the
+  newest output the pane recorded, taken back into memory at the start: of a pane that records
+  nothing the engine holds no screen until the program draws again, and every message is
+  `terminal_only` until then.
 - **A subagent in the background** goes on after the turn's end, and the tools it starts refuse
   the phone (`harness_busy`). The busy period ends by itself: when the subagent finishes or fails,
   the harness takes its result in a turn of its own, which ends with `Stop` (seen in Claude Code

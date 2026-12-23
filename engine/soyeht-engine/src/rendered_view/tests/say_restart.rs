@@ -2,29 +2,40 @@
 //! says when that harness waits at its prompt (contract 28, section 5).
 
 use super::prompt::{kind_of, show_screen};
-use super::say_stand_in::{AT_PROMPT, say, started, turn_ends, with_line};
+use super::say_stand_in::{
+    AT_PROMPT, Terminal, hook_says, input, say, started, turn_ends, with_line,
+};
 use super::*;
-use crate::rendered_view::found_running;
-use soyeht_protocol::ErrorKind;
+use crate::{offload::Background, rendered_view::found_running};
+use soyeht_protocol::{ErrorKind, PaneState};
 
 const DIALOG: &str =
     include_str!("../../../../soyeht-transcript/tests/fixtures/claude/screens/command.txt");
 const WORKING: &str =
     include_str!("../../../../soyeht-transcript/tests/fixtures/claude/prompts/working.txt");
 
-/// What the engine holds of the pane's view after it starts again, its process still running.
+/// What the engine holds of the pane's view after it starts again, its process still running: the
+/// watch of its new link is up and nothing is read yet.
 fn restart(rig: &mut Rig) {
     *rig.core.rendered_views_mut() = Default::default();
+    rig.core.watch = Default::default();
+    rig.core.watch.pretend_active();
     found_running(&mut rig.core, &rig.pane);
+}
+
+/// A tick of the engine: what the supervisor announced is read, then the screens are looked at.
+fn tick(rig: &mut Rig) {
+    rig.core.drain_panes().unwrap();
+    advance(&mut rig.core).unwrap();
 }
 
 /// A tick that sees the screen, and one after it stood long enough to be looked at.
 fn quiet(rig: &mut Rig) {
     for _ in 0..2 {
-        advance(&mut rig.core).unwrap();
+        tick(rig);
         rig.advance(look::LOOK_AFTER_MS);
     }
-    advance(&mut rig.core).unwrap();
+    tick(rig);
 }
 
 fn gates(rig: &mut Rig) -> (bool, bool) {
@@ -110,4 +121,171 @@ fn only_a_harness_found_running_whose_view_is_read_and_whose_screen_stands_is_lo
     assert_eq!(gates(&mut rig), (false, false));
     quiet(&mut rig);
     assert_eq!(gates(&mut rig), (true, true));
+}
+
+/// The supervisor holds output that draws `screen` and announces it.
+fn draws(rig: &mut Rig, terminal: &Terminal, screen: &str) {
+    let screen = screen.replace('\n', "\r\n");
+    let output = format!("\u{1b}[2J\u{1b}[H{screen}").into_bytes();
+    let more = output.len() as u64;
+    *terminal.unread.lock().unwrap() = output;
+    notice(rig, more);
+}
+
+/// The supervisor announces `more` bytes of output of the pane's process past what was read.
+fn notice(rig: &mut Rig, more: u64) {
+    let running = &rig.core.panes[&rig.pane];
+    let end = running.screen.next_offset() - running.stored.sequence_base + more;
+    let instance = running.stored.instance_id.clone().unwrap();
+    rig.core.watch.pretend_notice(&instance, end);
+}
+
+#[test]
+fn a_recorded_prompt_says_nothing_until_output_is_read() {
+    let (mut rig, _, terminal) = started();
+    restart(&mut rig);
+    rig.read(None).unwrap();
+    for _ in 0..4 {
+        advance(&mut rig.core).unwrap();
+        rig.advance(look::LOOK_AFTER_MS);
+    }
+    assert!(!rig.core.screen_is_read(&rig.pane));
+    assert_eq!(gates(&mut rig), (false, false));
+    assert_eq!(
+        kind_of(say(&mut rig, "yes", "m-1")),
+        ErrorKind::TerminalOnly
+    );
+    assert_eq!(terminal.typed(), "");
+    // What was not read yet shows a dialog: the recorded prompt was an old screen.
+    draws(&mut rig, &terminal, DIALOG);
+    quiet(&mut rig);
+    assert!(rig.core.screen_is_read(&rig.pane));
+    assert_eq!(gates(&mut rig), (false, false));
+    assert_eq!(
+        kind_of(say(&mut rig, "yes", "m-2")),
+        ErrorKind::TerminalOnly
+    );
+    assert_eq!(terminal.typed(), "");
+}
+
+#[test]
+fn a_screen_is_read_only_after_a_read_on_a_watched_link_with_nothing_on_its_way() {
+    let (mut rig, _, _) = started();
+    restart(&mut rig);
+    tick(&mut rig);
+    eprintln!(
+        "DBG marked={} idle={} link={} fail={:?}",
+        rig.core.pane_marked(&rig.pane),
+        rig.core.drain_idle(&rig.pane),
+        rig.core.ptyd.is_some(),
+        rig.core
+            .background
+            .last_failure(&format!("pane.drain:{}", rig.pane))
+    );
+    assert!(rig.core.screen_is_read(&rig.pane));
+    notice(&mut rig, 0);
+    assert!(!rig.core.screen_is_read(&rig.pane), "announced, not read");
+    rig.core.background = Background::default();
+    rig.core.drain_panes().unwrap();
+    assert!(!rig.core.screen_is_read(&rig.pane), "a read under way");
+    while !rig.core.drain_idle(&rig.pane) {
+        rig.core.apply_background();
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(rig.core.screen_is_read(&rig.pane));
+    rig.core.watch.stop();
+    assert!(
+        !rig.core.screen_is_read(&rig.pane),
+        "no watch, nothing says"
+    );
+}
+
+/// A look at the screen at rest that has not come back, off this thread, and its job.
+fn looking(rig: &mut Rig) -> String {
+    rig.read(None).unwrap();
+    tick(rig);
+    rig.core.background = Background::default();
+    rig.advance(look::LOOK_AFTER_MS);
+    advance(&mut rig.core).unwrap();
+    let job = format!("view.start:{}", rig.pane);
+    assert!(rig.core.background.is_active(&job));
+    job
+}
+
+/// The look comes back.
+fn comes_back(rig: &mut Rig, job: &str) {
+    while rig.core.background.is_active(job) {
+        rig.core.apply_background();
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    rig.core.background = Background::inline();
+}
+
+#[test]
+fn a_look_that_comes_back_before_output_is_read_is_taken_again() {
+    let (mut rig, _, terminal) = started();
+    restart(&mut rig);
+    let job = looking(&mut rig);
+    // The sweep marked the pane while the screen was replayed; the read brings nothing new.
+    notice(&mut rig, 0);
+    comes_back(&mut rig, &job);
+    assert_eq!(gates(&mut rig), (false, false));
+    quiet(&mut rig);
+    assert_eq!(gates(&mut rig), (true, true));
+    assert_eq!(terminal.typed(), "");
+}
+
+#[test]
+fn a_key_typed_or_a_hook_heard_while_the_screen_is_looked_at_takes_the_look_back() {
+    let (mut rig, _, _) = started();
+    restart(&mut rig);
+    let job = looking(&mut rig);
+    input(&mut rig, b"x", "typed");
+    comes_back(&mut rig, &job);
+    assert_eq!(
+        gates(&mut rig),
+        (false, false),
+        "the echo is not on the screen yet"
+    );
+
+    let (mut rig, hook, _) = started();
+    restart(&mut rig);
+    let job = looking(&mut rig);
+    hook_says(&mut rig, &hook, json!({"tool": "Bash"}));
+    comes_back(&mut rig, &job);
+    assert_eq!(gates(&mut rig), (true, false), "the hook is what is known");
+
+    let (mut rig, _, terminal) = started();
+    restart(&mut rig);
+    let job = looking(&mut rig);
+    draws(&mut rig, &terminal, WORKING);
+    rig.core.drain_panes().unwrap();
+    comes_back(&mut rig, &job);
+    quiet(&mut rig);
+    assert_eq!(gates(&mut rig), (false, false), "it wrote since");
+}
+
+#[test]
+fn a_harness_gone_or_not_started_by_soyeht_is_not_looked_at_after_a_restart() {
+    for (name, gone) in [
+        ("ended while the engine was down", 0),
+        ("no stored session", 1),
+        ("closed", 2),
+    ] {
+        let (mut rig, _, terminal) = started();
+        match gone {
+            0 => {
+                let stored = &mut rig.core.panes.get_mut(&rig.pane).unwrap().stored;
+                stored.pane.state = PaneState::Dead;
+            }
+            1 => {
+                rig.core.terminal_harnesses.remove(&rig.pane);
+            }
+            _ => rig.core.panes.get_mut(&rig.pane).unwrap().stored.closed = true,
+        }
+        restart(&mut rig);
+        quiet(&mut rig);
+        assert!(rig.core.rendered_views().unheard.is_empty(), "{name}");
+        assert_eq!(terminal.typed(), "", "{name}");
+    }
 }

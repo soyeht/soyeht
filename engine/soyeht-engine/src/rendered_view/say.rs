@@ -145,6 +145,7 @@ pub(super) fn settled(core: &mut Core, terminal: &TerminalInstance, turn_ended: 
 /// After an `interrupt` of a harness past its start, the screen is looked at to say when the
 /// harness is back at its prompt, which no hook does.
 pub(super) fn typed(core: &mut Core, pane_id: &str, interrupt: bool) {
+    super::unheard::touched(core, pane_id);
     let next_ms = core.now_ms().saturating_add(look::LOOK_AFTER_MS);
     if let Some(terminal) = current(core, pane_id).map(|screen| screen.terminal.clone()) {
         change(core, &terminal, |screen| {
@@ -212,7 +213,7 @@ pub(super) struct Sight {
 
 impl Sight {
     /// Replays the screen and asks `shows` of its rows. Off the Core lock.
-    pub(super) fn read(&self, shows: fn(&ShownPrompt, &[String]) -> bool) -> Seen {
+    fn read(&self, shows: fn(&ShownPrompt, &[String]) -> bool) -> Seen {
         match self.look.rows(self.within, Some(self.prompt.mark)) {
             Ok(rows) if shows(self.prompt, &rows) => Seen::Shown,
             Ok(_) => Seen::NotShown,
@@ -259,6 +260,27 @@ impl Sight {
     }
 }
 
+/// Replays the screen `sight` copied, off the Core lock, asks it for the prompt at rest and gives
+/// what was seen to `then`.
+pub(super) fn look_for_rest(
+    core: &mut Core,
+    job: String,
+    sight: Sight,
+    then: impl FnOnce(&mut Core, Seen) + Send + 'static,
+) {
+    let spawned = core.spawn_prompt_background(
+        job,
+        move || Ok(sight.read(ShownPrompt::rests)),
+        move |core, seen| {
+            then(core, seen?);
+            Ok(())
+        },
+        |seen| matches!(seen, Ok(Seen::Shown)),
+    );
+    // ignored: a look that could not be run is reported by `Background`, once per streak.
+    let _ = spawned;
+}
+
 /// A look at the screen `pane_id` has now, when the engine knows its harness's prompt.
 pub(super) fn sight(core: &Core, pane_id: &str) -> Option<(At, Sight)> {
     let harness = super::harness_of(core, pane_id).and_then(soyeht_transcript::harness)?;
@@ -298,19 +320,16 @@ pub(super) fn offer(core: &mut Core) {
             continue;
         };
         let pane = pane_id.clone();
-        let spawned = core.spawn_prompt_background(
+        look_for_rest(
+            core,
             format!("view.rest:{pane_id}"),
-            move || Ok(sight.read(ShownPrompt::rests)),
+            sight,
             move |core, seen| {
-                if seen? == Seen::Shown {
+                if seen == Seen::Shown {
                     rested(core, &pane, at, changes);
                 }
-                Ok(())
             },
-            |seen| matches!(seen, Ok(Seen::Shown)),
         );
-        // ignored: a look that could not be run is reported by `Background`, once per streak.
-        let _ = spawned;
     }
 }
 
