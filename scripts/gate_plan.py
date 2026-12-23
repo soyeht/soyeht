@@ -148,6 +148,7 @@ MACOS_ENGINE = (
     "engine/soyeht-engine/src/usage/",
     "engine/soyeht-engine/tests/idle_wakeups.rs",
     "engine/soyeht-engine/tests/typing_cost.rs",
+    "engine/soyeht-engine/tests/runtime/disk_work_off_the_lock.rs",
     "engine/soyeht-engine/tests/runtime/ink_recognition.rs",
     "engine/soyeht-engine/tests/runtime/terminal_launch.rs",
 )
