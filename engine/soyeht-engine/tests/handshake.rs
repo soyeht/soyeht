@@ -39,6 +39,23 @@ fn hello(rig: &Rig, capabilities: Value) -> Value {
     )
 }
 
+/// A client offers "Move to..." only between engines that list it (contract 26, section 9.1): in the
+/// greeting, and in the snapshot a client reads again after a reconnect.
+#[test]
+fn the_engine_lists_the_move_of_a_session_in_welcome_and_in_the_snapshot() {
+    let rig = Rig::new();
+    let listed = |offered: &[Value]| {
+        offered
+            .iter()
+            .filter(|name| *name == "session-move")
+            .count()
+    };
+    let welcome = hello(&rig, json!([]));
+    let offered = welcome["result"]["capabilities"].as_array().unwrap();
+    assert_eq!(listed(offered), 1, "{offered:?}");
+    assert_eq!(listed(&rig.client().section("capabilities")), 1);
+}
+
 #[test]
 fn a_second_web_host_is_refused_as_unavailable_not_as_unauthorized() {
     let rig = Rig::new();
