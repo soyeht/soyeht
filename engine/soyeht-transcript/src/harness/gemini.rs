@@ -23,7 +23,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::{Dialog, Harness};
+use super::{Dialog, Harness, Prompt};
 use crate::{
     draft::{Decoder, Draft},
     locate,
@@ -65,6 +65,7 @@ pub(super) const HARNESS: Harness = Harness {
         }),
         at_once: true,
     },
+    prompt: Prompt::UNSEEN,
 };
 
 /// Message kinds that are the harness's notes to the person (an update notice, a sign-in wait),

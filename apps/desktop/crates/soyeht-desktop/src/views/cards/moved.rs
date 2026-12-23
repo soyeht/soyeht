@@ -78,17 +78,14 @@ pub(super) fn move_cards(
     )
 }
 
-/// What the sentences of an arrival call the computer it is on: the machine in view, whose pane
+/// What the sentences of a move call the computer it arrives on: the machine in view, whose pane
 /// this is, and not always the computer the window runs on (contract 22).
-fn arrived_on(wb: &Workbench) -> String {
-    if !wb.machines.in_view_is_local() {
-        return wb.machines.in_view_name();
+pub(in crate::views) fn arrived_on(wb: &Workbench) -> String {
+    if wb.machines.in_view_is_local() {
+        wb.computers.this_name().to_owned()
+    } else {
+        wb.machines.in_view_name()
     }
-    wb.computers
-        .this
-        .as_ref()
-        .map_or("this computer", |this| this.peer.name.as_str())
-        .to_owned()
 }
 
 #[cfg(test)]
@@ -96,12 +93,13 @@ mod tests {
     use super::arrived_on;
     use crate::workbench::machines::testing;
     use gpui::TestAppContext;
+    use soyeht_protocol::client_policy::MOVE_THIS_COMPUTER;
 
     #[gpui::test]
     fn an_arrival_on_another_machine_names_that_machine_and_not_this_computer(
         cx: &mut TestAppContext,
     ) {
-        for (remote, name) in [(true, "box"), (false, "this computer")] {
+        for (remote, name) in [(true, "box"), (false, MOVE_THIS_COMPUTER)] {
             let workbench = testing::window(cx, remote);
             assert_eq!(workbench.read_with(cx, |wb, _| arrived_on(wb)), name);
         }

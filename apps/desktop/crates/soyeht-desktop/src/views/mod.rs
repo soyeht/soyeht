@@ -39,6 +39,7 @@ pub(crate) use markdown::Replies;
 mod avatar_face;
 mod avatar_settings;
 mod avatar_voice_sections;
+mod machine_sheet;
 mod machines;
 pub(crate) mod menus;
 mod option_row;
@@ -190,6 +191,7 @@ impl Render for Workbench {
                 crate::uninstall_ui::act,
             ))
             .children(pairing::pairing_sheet(self, cx, palette))
+            .children(machine_sheet::machine_sheet(self, cx))
             .children(avatar_settings::sheet(self, palette, cx))
             .children(resize_handles::handles(window))
             .child(crate::workbench::input_surface(&self.focus, cx));
