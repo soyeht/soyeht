@@ -74,7 +74,9 @@ struct HostPathGuard: ViewModifier {
   func body(content: Content) -> some View {
     #if os(macOS)
       content.onChange(of: text) { old, new in
-        guard !client.sharesHostFiles else { return }
+        // A text shown by two views (a pane in two windows has one draft) is seen by two guards:
+        // the first puts `old` back, and then there is nothing left for the second to take.
+        guard !client.sharesHostFiles, text == new else { return }
         let added = HostPathText.files(added: new, to: old) {
           pasteboards().flatMap { pasteboard in
             pasteboard.readObjects(

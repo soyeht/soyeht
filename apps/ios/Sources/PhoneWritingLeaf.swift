@@ -365,7 +365,7 @@ struct PhoneWritingLeaf: View {
 
   private var documentFileName: String {
     guard let path = writing?.document.file.path else { return pane?.name ?? leaf.name }
-    return URL(fileURLWithPath: path).lastPathComponent
+    return WorkspaceFolderPolicy.name(of: path)
   }
 
   private var metadataLabel: String? {

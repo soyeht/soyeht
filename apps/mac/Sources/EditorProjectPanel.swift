@@ -155,6 +155,7 @@ struct EditorProjectPanel: View {
         .focused($nameFocused)
         .onSubmit(commitName)
         .onExitCommand { editing = nil }
+        .keepsHostPathsOut(of: $draftName, for: client)
     }
     .padding(.leading, CGFloat(depth) * EditorProjectMetrics.indent)
     .padding(.horizontal, MacTheme.Space.x8).frame(height: EditorProjectMetrics.rowHeight)

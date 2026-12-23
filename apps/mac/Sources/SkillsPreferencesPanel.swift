@@ -87,8 +87,9 @@ struct SkillsPreferencesPanel: View {
   private var draft: some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x8) {
       TextField("name (lowercase-with-hyphens)", text: $name).floatingField()
+        .keepsHostPathsOut(of: $name, for: client)
       TextField("When to use it: what it does and when an agent should load it", text: $summary)
-        .floatingField()
+        .floatingField().keepsHostPathsOut(of: $summary, for: client)
       TextEditor(text: $instructions)
         .scrollContentBackground(.hidden)
         .floatingField(textArea: true)

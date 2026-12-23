@@ -341,7 +341,7 @@ struct PhoneWritingWorkspace: View {
           guard let workspace = client.workspaces.first(where: { $0.workspaceId == workspaceId })
           else { throw PhoneWritingSplitFailure.missingWorkspace }
           paneId = try await client.createAgentPaneNow(
-            directory: URL(fileURLWithPath: workspace.path), harness: harnessId,
+            directory: workspace.path, harness: harnessId,
             model: nil, effort: nil, selectPane: false)
           completed = try insertion.completedWritingCompanionTree(
             with: PaneLayoutLeaf(paneId: paneId, kind: .agent),

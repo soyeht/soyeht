@@ -357,7 +357,7 @@ private struct EditorCodeViewport: View {
   var body: some View {
     VStack(spacing: 0) {
       if let find, find.isPresented {
-        EditorFindBar(find: find, revision: view.file.revision)
+        EditorFindBar(client: client, find: find, revision: view.file.revision)
       }
       HStack(spacing: 0) {
         EditorNativeViewport(
@@ -450,9 +450,8 @@ struct EditorAgentReviewBar: View {
       .background(MacTheme.canvas)
       .sheet(isPresented: $showComment) {
         EditorReviewCommentSheet(
-          line: selectedPosition?.line, comment: $commentBody, isPresented: $showComment,
-          submit: submitComment
-        ).keepsHostPathsOut(of: $commentBody, for: client)
+          client: client, line: selectedPosition?.line, comment: $commentBody,
+          isPresented: $showComment, submit: submitComment)
       }
     }
   }
@@ -528,6 +527,7 @@ private struct EditorAgentReviewHunkCard: View {
 }
 
 private struct EditorReviewCommentSheet: View {
+  let client: EngineClient
   let line: UInt32?
   @Binding var comment: String
   @Binding var isPresented: Bool
@@ -546,6 +546,7 @@ private struct EditorReviewCommentSheet: View {
       TextEditor(text: $comment)
         .font(MacTheme.ui(MacTheme.TypeScale.caption)).scrollContentBackground(.hidden)
         .floatingField(textArea: true).frame(minHeight: 120)
+        .keepsHostPathsOut(of: $comment, for: client)
       HStack {
         Spacer()
         Button("Cancel") { isPresented = false }.buttonStyle(.floatingSecondary)

@@ -61,7 +61,7 @@ public enum PaneClosePolicy {
   }
 
   private static func fileName(_ file: FileDocument?, fallback: String) -> String {
-    file.map { URL(fileURLWithPath: $0.path).lastPathComponent } ?? fallback
+    file.map { WorkspaceFolderPolicy.name(of: $0.path) } ?? fallback
   }
 }
 

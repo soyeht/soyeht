@@ -23,7 +23,11 @@ public struct MachineStatus: Sendable, Equatable {
   public let text: String
   /// Run once in a terminal, beside the words (`ssh …`, or the command that registers the services).
   public let command: String?
+  /// Whether a machine that is out of reach is being dialled now.
+  public internal(set) var isDialling = false
   public var canTryAgain: Bool { state == .needsPerson }
+  /// The words of the button that asks for a dial.
+  public var retryTitle: String { isDialling ? "Trying…" : "Try again" }
   /// The label of the action that records the new engine, when there is one.
   public var confirmTitle: String? {
     state == .changed ? ClientPolicy.machineEngineChangedConfirm : nil
@@ -56,7 +60,8 @@ extension MachineHandle {
     }
     // What the last end of the route said: not reachable, no tailnet, or another engine answered.
     let text = client.remote.lastEnd?.text ?? ClientPolicy.machineUnreachable
-    return MachineStatus(state: .notReachable, text: text, command: nil)
+    return MachineStatus(
+      state: .notReachable, text: text, command: nil, isDialling: client.remote.dialling)
   }
 
   /// The logout warning to show (`RemoteMachineState.lingerWarning`), unless it was dismissed.

@@ -33,8 +33,8 @@
       var screens = (local: Data(), remote: Data())
       localClient.terminalOutput = { bytes, _ in screens.local.append(bytes) }
       machine.terminalOutput = { bytes, _ in screens.remote.append(bytes) }
-      let localPane = try await localClient.createTerminalPane(directory: local.directory)
-      let remotePane = try await machine.createTerminalPane(directory: remote.directory)
+      let localPane = try await localClient.createTerminalPane(directory: local.directory.path)
+      let remotePane = try await machine.createTerminalPane(directory: remote.directory.path)
       try await until { localClient.selectedPane?.pid != nil && machine.selectedPane?.pid != nil }
       #expect(localClient.panes.map(\.paneId) == [localPane])
       #expect(machine.panes.map(\.paneId) == [remotePane])

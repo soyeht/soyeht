@@ -196,13 +196,21 @@ extension EngineClient {
     disconnect()
   }
 
-  /// "Try again": dials a route that stopped for a reason of its own, once.
+  /// The person's "Try again". A route that stopped for a reason of its own is dialled once
+  /// more. One that waits for its next dial is dialled now, without the floor that keeps the
+  /// dials of wakes apart, and one that is live is asked as a wake asks it. It never adds a dial
+  /// or a probe beside the one in flight.
   public func retry() {
-    guard routeProblem != nil else { return }
-    routeProblem = nil
-    lifecycle?.cancel()
-    lifecycle = nil
-    start()
+    if routeProblem != nil {
+      routeProblem = nil
+      lifecycle?.cancel()
+      lifecycle = nil
+      start()
+    } else if connected {
+      systemWoke()
+    } else if lifecycle != nil, !remote.dialling {
+      (wake.pressed, remote.dialling) = (true, true)
+    }
   }
 
   /// The client's system woke, or says that its network path changed (contract 22, section 8):

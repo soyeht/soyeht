@@ -44,6 +44,20 @@
     }
   }
 
+  /// `count` dials were made and `condition` holds, and there are still `count` after the waiting
+  /// client has looked again.
+  @MainActor private func onlyDials(
+    _ count: Int, _ launcher: ScriptedLauncher, _ clock: HandClock,
+    where condition: () -> Bool = { true }
+  ) async -> Bool {
+    guard await settles(within: 10000, { launcher.launches.count == count && condition() }) else {
+      return false
+    }
+    let seen = clock.looks
+    return await settles(within: 10000) { clock.looks >= seen + 3 }
+      && launcher.launches.count == count
+  }
+
   @MainActor @Suite struct WakeRules {
     @Test func theSignalsOfOneWakeAreOneWake() async throws {
       let settler = WakeSettler(window: .milliseconds(100))
@@ -86,15 +100,7 @@
       client.wake.clock = clock.rest
       defer { client.stop() }
       client.start()
-      /// `count` dials, and still `count` after the waiting client has looked again.
-      func dials(_ count: Int) async -> Bool {
-        guard await settles(within: 10000, { launcher.launches.count == count }) else {
-          return false
-        }
-        let seen = clock.looks
-        return await settles(within: 10000) { clock.looks >= seen + 3 }
-          && launcher.launches.count == count
-      }
+      func dials(_ count: Int) async -> Bool { await onlyDials(count, launcher, clock) }
       #expect(await dials(1))
       client.systemWoke()
       #expect(await dials(2))
@@ -111,6 +117,43 @@
       #expect(await dials(4))
       clock.pass(.milliseconds(1))
       #expect(await dials(5))
+    }
+
+    @Test func aPersonsTryAgainDialsInsideTheFloorAndSaysThatItIsDialling() async throws {
+      let clock = HandClock()
+      let launcher = ScriptedLauncher([
+        { ScriptedPipe(status: 255) }, { ScriptedPipe(status: 255) }, { ScriptedPipe(ends: false) },
+      ])
+      let registry = MachineRegistry(
+        local: EngineClient(socket: ""), store: MemoryStore(), launcher: launcher,
+        wake: HandSignals())
+      let handle = try registry.add(name: "A", target: "a")
+      let client = handle.client
+      client.wake.clock = clock.rest
+      registry.start()
+      defer { registry.stop() }
+      /// The machine is out of reach, `count` dials were made and the client waits for the next.
+      func waiting(after count: Int) async -> Bool {
+        await onlyDials(count, launcher, clock) {
+          handle.status.state == .notReachable && !handle.status.isDialling
+        }
+      }
+      #expect(await waiting(after: 1))
+      client.systemWoke()
+      #expect(await waiting(after: 2))
+      // A wake inside the floor waits for it, and the time is held: nothing dials.
+      client.systemWoke()
+      #expect(await waiting(after: 2))
+      #expect(handle.status.retryTitle == "Try again")
+      client.retry()
+      // The press is answered at once, before the waiting client has looked for it.
+      #expect(handle.status.isDialling && handle.status.retryTitle == "Trying…")
+      #expect(await settles(within: 10000) { launcher.launches.count == 3 })
+      // A press while a dial is under way adds none, and leaves none for after it.
+      client.retry()
+      #expect(!client.wake.pressed && handle.status.isDialling)
+      try await Task.sleep(for: .milliseconds(100))
+      #expect(launcher.launches.count == 3)
     }
 
     @Test func oneProbeOfALiveRouteIsInFlightAtATime() async throws {

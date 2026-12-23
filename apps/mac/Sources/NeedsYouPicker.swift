@@ -36,6 +36,7 @@ struct NeedsYouPicker: View {
         .onKeyPress(.tab) { cycleFilter() }
         .onSubmit { if let row = chosen(in: rows) { onOpen(row) } }
         .accessibilityIdentifier("needs-you-search")
+        .keepsHostPathsOut(of: $query, for: client)
       list(rows)
     }
     .padding(MacTheme.Space.x14)
