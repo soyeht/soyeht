@@ -177,6 +177,8 @@ struct AgentPersistence<'a> {
     id: &'a str,
     saved: &'a StoredPane,
     state: &'a State,
+    /// The agent had stopped before this commit.
+    stopped_before: bool,
     old_queue: &'a VecDeque<PromptItem>,
     changes: &'a Changes,
     outgoing: &'a [Outgoing],
@@ -205,9 +207,12 @@ fn persist_agent_metadata(
 fn persist_harness_readiness(
     tx: &Change<'_>,
     state: &State,
+    stopped_before: bool,
     changes: &Changes,
 ) -> soyeht_store::database::Result<()> {
-    if changes.setup_unaffected {
+    // The commit that stops an agent says what became of its harness. A later one on the stopped
+    // agent (a move's row, a task's notice) says nothing of it.
+    if changes.setup_unaffected || (stopped_before && state.phase == state::Phase::Faulted) {
         return Ok(());
     }
     if let Some((status, reason)) = readiness_after_changes(state, changes) {
@@ -253,11 +258,11 @@ fn persist_agent_checkpoint(
     tx: &Change<'_>,
     id: &str,
     generation: u32,
-    state: &State,
+    (state, stopped_before): (&State, bool),
     changes: &Changes,
 ) -> soyeht_store::database::Result<()> {
     agents::save_runtime(tx, id, generation, state)?;
-    persist_harness_readiness(tx, state, changes)
+    persist_harness_readiness(tx, state, stopped_before, changes)
 }
 
 fn persist_completion(
@@ -337,7 +342,7 @@ impl AgentPersistence<'_> {
             tx,
             self.id,
             self.saved.pane.generation,
-            self.state,
+            (self.state, self.stopped_before),
             self.changes,
         )?;
         let attention_changed = self.changes.clear_attention
@@ -482,11 +487,9 @@ impl Core {
                     })
         }) && saved.pane.source
             == soyeht_protocol::StateSource::Protocol;
-        let old_queue = self
-            .agents
-            .get(&id)
-            .map(|a| a.state.queue.clone())
-            .unwrap_or_default();
+        let before = self.agents.get(&id).map(|agent| &agent.state);
+        let old_queue = before.map(|state| state.queue.clone()).unwrap_or_default();
+        let stopped_before = before.is_some_and(|state| state.phase == state::Phase::Faulted);
         let outgoing = outgoing_messages(&id, &saved, &changes.outgoing)?;
         let mut events = changes.events.clone();
         // A closing commit already carries `pane.closed`; a client that applied a state or pane
@@ -513,6 +516,7 @@ impl Core {
             id: &id,
             saved: &saved,
             state: &state,
+            stopped_before,
             old_queue: &old_queue,
             changes: &changes,
             outgoing: &outgoing,
@@ -565,6 +569,7 @@ mod readiness_tests {
         Changes, readiness_after_changes,
         state::{Phase, State},
     };
+    use crate::{core::Core, ports::StorePort};
     use serde_json::json;
     use soyeht_protocol::{HarnessLaunch, HarnessSetupReason, HarnessSetupState};
 
@@ -605,6 +610,33 @@ mod readiness_tests {
             readiness_after_changes(&state, &authenticated),
             Some((HarnessSetupState::Ready, None))
         );
+    }
+
+    /// The commit that stops an agent says its harness failed. A later commit on the stopped agent
+    /// (a move's row, a task's notice) says nothing new of it, and must not undo what another
+    /// agent of the harness proved since.
+    #[test]
+    fn a_later_commit_on_a_stopped_agent_leaves_what_is_known_of_its_harness() {
+        let (mut core, directory) = crate::test_panes::core_with_agent(&[]);
+        let harness = core.agent_state("agent").unwrap().launch.id;
+        let known = |core: &Core| {
+            let recorded = core.store.harness_readiness(&harness);
+            recorded.unwrap().unwrap().state
+        };
+        core.fail_agent("agent", "The agent crashed").unwrap();
+        assert_eq!(known(&core), HarnessSetupState::CheckSetup);
+        StorePort::mutate(&mut core.store, "test", "ready", "ready", |change| {
+            let ready = HarnessSetupState::Ready;
+            soyeht_store::agents::save_harness_readiness(change, &harness, ready, None, 1)?;
+            Ok((json!({}), Vec::new()))
+        })
+        .unwrap();
+        let saved = core.pane("agent").unwrap().stored.clone();
+        let state = core.agent_state("agent").unwrap();
+        core.commit_agent(saved, state, Changes::default(), None, json!({}))
+            .unwrap();
+        assert_eq!(known(&core), HarnessSetupState::Ready);
+        crate::test_paths::remove_after(core, directory);
     }
 }
 

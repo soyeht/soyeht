@@ -190,19 +190,21 @@
     #expect(client.terminalOutputSinkCount == 2)
   }
 
-  @MainActor @Test func terminalBodyClickRunsActivationBeforeNativeMouseHandling() throws {
+  @MainActor @Test func aClickInTheTerminalGivesItTheKeyboard() throws {
+    let window = terminalWindow()
+    defer { window.close() }
     let surface = TerminalSurface(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
-    var activated = false
-    surface.updateActivation { activated = true }
+    window.contentView?.addSubview(surface)
+    window.makeFirstResponder(nil)
     let event = try #require(
       NSEvent.mouseEvent(
         with: .leftMouseDown, location: NSPoint(x: 20, y: 20), modifierFlags: [],
-        timestamp: 0, windowNumber: 0, context: nil, eventNumber: 1, clickCount: 1,
-        pressure: 1))
+        timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1,
+        clickCount: 1, pressure: 1))
 
     surface.mouseDown(with: event)
 
-    #expect(activated)
+    #expect(window.firstResponder === surface)
   }
 
   @MainActor @Test func retiringTerminalCannotDetachItsReplacementOutputSink() {

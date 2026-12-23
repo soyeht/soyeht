@@ -165,6 +165,7 @@ export const limits = {
   "renderedViewReadBytes": 4194304,
   "renderedViewPollMs": 500,
   "renderedViewIdlePollMs": 2000,
+  "renderedViewServedIdleMs": 10000,
   "renderedViewWatchSec": 30,
   "powerAgentGraceSec": 120,
   "powerAgentWaitingHoldSec": 1800,
