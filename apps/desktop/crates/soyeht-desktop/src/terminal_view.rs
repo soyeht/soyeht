@@ -1,7 +1,12 @@
 //! Paints a terminal screen: backgrounds, text and the cursor, on the character grid.
 
 use crate::{
-    theme::{Palette, desktop, fonts::MONO as MONO_FAMILY, pane_layout::TERMINAL_FONT_SIZE},
+    theme::{
+        Palette, desktop,
+        fonts::MONO as MONO_FAMILY,
+        pane_layout::{HEADER_HEIGHT, PANE_CARD_INSET, TERMINAL_FONT_SIZE},
+        space,
+    },
     workbench::Workbench,
 };
 use gpui::{
@@ -14,6 +19,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Whether the last run to paint failed: a failure is logged when it starts, not on every frame.
 static PAINT_FAILING: AtomicBool = AtomicBool::new(false);
+
+/// The space a pane keeps beside and above its terminal's screen.
+pub(crate) const SCREEN_SIDE: f32 = space::X2;
+pub(crate) const SCREEN_TOP: f32 = space::X8;
 
 /// The size of one character cell.
 #[derive(Clone, Copy)]
@@ -53,6 +62,18 @@ impl CellSize {
             fit(bounds.size.width, self.width),
         )
     }
+}
+
+/// The `(rows, columns)` of the screen in a pane card of `size` (width, height), as `terminal_body`
+/// lays it out under the header: with no notice over it, which a terminal that starts has not.
+pub(crate) fn grid_in_card(cell: CellSize, (width, height): (f64, f64)) -> (u16, u16) {
+    let around = 2.0 * PANE_CARD_INSET;
+    let above = HEADER_HEIGHT + desktop::HAIRLINE + SCREEN_TOP;
+    let room = size(
+        px(width as f32 - around - 2.0 * SCREEN_SIDE),
+        px(height as f32 - around - above),
+    );
+    cell.grid(Bounds::new(gpui::Point::default(), room))
 }
 
 /// What a frame needs from the screen, copied out so painting holds no borrow of the app.

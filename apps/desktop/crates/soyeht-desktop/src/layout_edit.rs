@@ -2,10 +2,10 @@
 //! divider as the Mac does (`PaneDividerEditing`). The rules that decide the new weights are
 //! `soyeht_client::layout`'s; this keeps the gesture and carries out what the replica asks for.
 
-use crate::{destination::Destination, neo, workbench::Workbench};
+use crate::{destination::Destination, terminal_view, workbench::Workbench};
 use gpui::{Context, Pixels, Point};
-use soyeht_client::layout;
 use soyeht_client::state::problem::kind;
+use soyeht_client::{Command, layout};
 use soyeht_protocol::{WorkspacePaneLayoutAxis as Axis, WorkspacePaneLayoutNode as Node};
 
 const NOT_RESIZED: &str = "Couldn't resize the panes. The layout was not changed.";
@@ -158,8 +158,97 @@ impl Workbench {
 
     /// The room the panes are drawn in (width, height): the stage without the halo around it.
     fn stage_size(&self) -> (f64, f64) {
-        let size = self.stage.scroll.bounds().size;
-        let inner = |extent: Pixels| f64::from((f32::from(extent) - 2.0 * neo::PANE_HALO).max(0.0));
-        (inner(size.width), inner(size.height))
+        self.stage.room.map_or((0.0, 0.0), |room| room.size)
+    }
+
+    /// The size `(rows, columns)` the terminal that request `ticket` opens will have, once the
+    /// stage has been drawn.
+    fn new_terminal_size(&self, ticket: u64) -> Option<(u16, u16)> {
+        let room = self.stage.room?;
+        // The new pane takes the focus, and the zoom follows it.
+        let card = if self.stage.zoom.is_zoomed() {
+            room.size
+        } else {
+            let terminals_only = self.destination == Destination::Terminal;
+            self.state
+                .new_terminal_room(ticket, room.size, terminals_only)?
+        };
+        Some(terminal_view::grid_in_card(room.cell, card))
+    }
+
+    /// `command`, with the size of its view when it opens a terminal: the shell writes its first
+    /// prompt for the size it starts at.
+    pub(crate) fn sized(&self, mut command: Command) -> Command {
+        if let Command::CreateTerminal { ticket, size, .. } = &mut command {
+            *size = self.new_terminal_size(*ticket);
+        }
+        command
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workbench::machines::testing;
+    use gpui::{Entity, TestAppContext};
+    use serde_json::json;
+    use soyeht_client::{Event, State};
+    use soyeht_protocol::EventName;
+
+    /// Opens pane `id` for the request `expect` makes. Answers the size it is asked for at, which
+    /// is the size its screen has once the window has drawn it.
+    fn opened(
+        workbench: &Entity<Workbench>,
+        cx: &mut TestAppContext,
+        id: &str,
+        expect: impl Fn(&mut State, u64),
+    ) -> (u16, u16) {
+        let asked = workbench.update(cx, |this, cx| {
+            let ticket = this.next_ticket();
+            expect(&mut this.state, ticket);
+            let asked = this.new_terminal_size(ticket);
+            let anchor = this.state.pane("t").unwrap();
+            let mut pane = serde_json::to_value(anchor).unwrap();
+            pane["paneId"] = json!(id);
+            let events = vec![
+                Event::Opened {
+                    ticket,
+                    pane_id: id.to_owned(),
+                },
+                Event::Notification {
+                    name: EventName::PaneCreated,
+                    params: json!({"eventId": id, "at": "now", "pane": pane}),
+                },
+            ];
+            testing::tell(this, events, cx);
+            asked
+        });
+        testing::draw(cx, workbench);
+        let drawn = workbench.update(cx, |this, _| {
+            let geometry = this.panes.of(id).terminal.geometry;
+            geometry.map(|(bounds, cell)| cell.grid(bounds))
+        });
+        assert_eq!(asked, drawn, "{id}");
+        asked.unwrap()
+    }
+
+    #[gpui::test]
+    fn a_new_terminal_is_asked_for_at_the_size_it_is_then_drawn_at(cx: &mut TestAppContext) {
+        let workbench = testing::window(cx, false);
+        let before = workbench.update(cx, |this, _| this.new_terminal_size(1));
+        assert_eq!(before, None, "no frame has measured the stage yet");
+        testing::draw(cx, &workbench);
+        let split = |axis: Axis| {
+            move |state: &mut State, ticket| {
+                state.expect_split(ticket, "t", axis.clone()).unwrap();
+            }
+        };
+        let beside = opened(&workbench, cx, "beside", split(Axis::Horizontal));
+        let below = opened(&workbench, cx, "below", split(Axis::Vertical));
+        assert!(below.0 < beside.0, "{below:?} is not lower than {beside:?}");
+        let workspace = workbench.update(cx, |this, _| this.workspace_id().unwrap());
+        opened(&workbench, cx, "placed", |state, ticket| {
+            state.expect_open(ticket, &workspace);
+        });
     }
 }

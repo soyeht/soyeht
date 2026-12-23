@@ -655,6 +655,7 @@ pub use effect::Effect;
 use panes::{is_terminal, screen_for};
 mod layout_draft;
 mod moves;
+mod new_terminal;
 pub use moves::{Arrival as MoveArrival, Record as MoveRecord, Unfinished};
 pub mod problem;
 mod trust;

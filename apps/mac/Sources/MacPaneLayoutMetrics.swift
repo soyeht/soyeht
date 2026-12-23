@@ -73,6 +73,15 @@ import SoyehtProtocol
   static func sizing(newPanePlaceholderId: String) -> PaneLayoutSizingPolicy {
     sizing.overridingFloor(forPaneId: newPanePlaceholderId, with: newPaneFootprintFloor)
   }
+  /// The room a new terminal will be drawn in, on a stage of `viewport`.
+  static func newTerminalRoom(
+    viewport: CGSize, projectPanel: EditorProjectPanelPreference, terminalsOnly: Bool = false
+  ) -> NewTerminalRoom {
+    NewTerminalRoom(
+      stage: PaneLayoutSize(width: viewport.width, height: viewport.height), sizing: sizing,
+      halo: paneHalo, cell: MacTerminalFont.cell(), scrollerWidth: MacTerminal.scrollerWidth,
+      projectPanel: projectPanel, terminalsOnly: terminalsOnly)
+  }
   static let window = PaneLayoutWindowPolicy(
     minimumExercisedViewport: minimumExercisedViewport,
     largestPaneFootprintWidth: sizing.foldedFloors.values.map(\.width).max() ?? 0,
@@ -140,10 +149,7 @@ import SoyehtProtocol
   }
 
   private static let fontMetrics = PaneLayoutFontMetrics(
-    terminal: metric(
-      MacTerminalFont.active(),
-      character: "W",
-      snapToDisplayPixels: true),
+    terminal: MacTerminalFont.cell(),
     editor: metric(
       font(named: MacTheme.monoFamily, size: PaneLayoutContentMetrics.editorFontPointSize),
       character: "0"),
@@ -177,19 +183,12 @@ import SoyehtProtocol
     return font
   }
 
-  private static func metric(
-    _ font: NSFont, character: String, snapToDisplayPixels: Bool = false
-  ) -> PaneLayoutFontMetric {
+  private static func metric(_ font: NSFont, character: String) -> PaneLayoutFontMetric {
     let coreTextFont = font as CTFont
-    var characterWidth = (character as NSString).size(withAttributes: [.font: font]).width
-    var lineHeight = ceil(
+    let characterWidth = (character as NSString).size(withAttributes: [.font: font]).width
+    let lineHeight = ceil(
       CTFontGetAscent(coreTextFont) + CTFontGetDescent(coreTextFont)
         + CTFontGetLeading(coreTextFont))
-    if snapToDisplayPixels {
-      let scale = NSScreen.main?.backingScaleFactor ?? 2
-      characterWidth = (characterWidth * scale).rounded() / scale
-      lineHeight = ceil(lineHeight * scale) / scale
-    }
     return PaneLayoutFontMetric(
       characterWidth: Double(characterWidth), lineHeight: Double(lineHeight),
       pointSize: Double(font.pointSize))

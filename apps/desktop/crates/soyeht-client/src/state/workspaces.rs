@@ -365,6 +365,7 @@ impl State {
             None => Command::CreateTerminal {
                 workspace_id,
                 cwd,
+                size: None,
                 ticket,
             },
         };

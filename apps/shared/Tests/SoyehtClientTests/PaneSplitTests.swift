@@ -101,6 +101,30 @@ private func pane(_ id: String, mode: PaneMode = .terminal, cwd: String = "/repo
   #expect(tree.paneIdsInCanonicalOrder == ["a", "n1"])
 }
 
+/// The shell must start at the width of its own half: what it writes first is kept in the history.
+@MainActor @Test func aSplitStartsTheShellAtTheSizeItsHalfIsThenLaidOutAt() async throws {
+  let room = NewTerminalRoom(
+    stage: PaneLayoutSize(width: 1_400, height: 900), sizing: sizing,
+    halo: PaneLayoutFixture.halo,
+    cell: PaneLayoutFontMetric(characterWidth: 8, lineHeight: 17, pointSize: 13), scrollerWidth: 16)
+  var sizes: [TerminalGrid] = []
+  for axis in [PaneLayoutAxis.horizontal, .vertical] {
+    let seen = Seen()
+    let client = splitClient(workspacePath: "/repo", panes: [pane("a")], seen: seen)
+
+    try await client.split("a", axis: axis, sizing: sizing, room: room)
+
+    let request = try #require(seen.requests(.paneCreate).first)
+    let sent = try TerminalGrid(
+      cols: #require(request["cols"].int), rows: #require(request["rows"].int))
+    let tree = try #require(await storedTree(seen, client))
+    #expect(try room.grid(of: "n1", in: tree) == sent)
+    sizes.append(sent)
+  }
+  #expect(sizes[0].cols < sizes[1].cols)
+  #expect(sizes[0].rows > sizes[1].rows)
+}
+
 @MainActor @Test func aSplitOfARemoteWindowsPaneStartsInItsFolderAsTheEngineGaveIt() async throws {
   let folder = #"C:\Users\ana\app"#
   for mode in [PaneMode.terminal, .agent] {

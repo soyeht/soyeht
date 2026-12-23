@@ -41,6 +41,19 @@ public enum PaneInteriorFont {
       }
       return font
     }
+
+    /// The cell the terminal view draws with this font: as wide as a "W", as tall as a line, and
+    /// snapped to the pixels of the main display, where a view that has no window yet snaps it.
+    @MainActor public static func cell() -> PaneLayoutFontMetric {
+      let font = active()
+      let scale = NSScreen.main?.backingScaleFactor ?? 1
+      let width = font.advancement(forGlyph: font.glyph(withName: "W")).width
+      let face = font as CTFont
+      let line = ceil(CTFontGetAscent(face) + CTFontGetDescent(face) + CTFontGetLeading(face))
+      return PaneLayoutFontMetric(
+        characterWidth: Double((width * scale).rounded() / scale),
+        lineHeight: Double(ceil(line * scale) / scale), pointSize: Double(font.pointSize))
+    }
   }
 
   @MainActor
@@ -162,6 +175,11 @@ public enum PaneInteriorFont {
     @Environment(\.terminalKeyboardInputEnabled) private var keyboardInputEnabled
     @Environment(\.filePathOpenAction) private var openFile
     @Environment(\.webLinkOpenAction) private var openWeb
+    /// What the surface keeps for its scroller, whose style is the overlay one: its columns are
+    /// what fits in the rest.
+    public static var scrollerWidth: Double {
+      Double(NSScroller.scrollerWidth(for: .regular, scrollerStyle: .overlay))
+    }
     public init(client: EngineClient, paneId: String) {
       self.client = client
       self.paneId = paneId

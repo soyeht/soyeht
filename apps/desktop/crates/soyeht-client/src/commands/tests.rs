@@ -96,6 +96,7 @@ fn requests_use_the_generated_method_names_and_wire_shapes() {
     let create = body(Command::CreateTerminal {
         workspace_id: "w".into(),
         cwd: None,
+        size: None,
         ticket: 7,
     });
     assert_eq!(create["method"], "pane.create");
@@ -114,6 +115,7 @@ fn a_pane_is_created_in_the_folder_it_is_asked_for() {
     let terminal = body(Command::CreateTerminal {
         workspace_id: "w".into(),
         cwd: Some("/home/ana/notes".into()),
+        size: None,
         ticket: 1,
     });
     assert_eq!(terminal["params"]["cwd"], "/home/ana/notes");
@@ -140,6 +142,7 @@ fn a_pane_is_created_in_the_folder_it_is_asked_for() {
     let default = body(Command::CreateTerminal {
         workspace_id: "w".into(),
         cwd: None,
+        size: None,
         ticket: 3,
     });
     assert!(default["params"].get("cwd").is_none());
@@ -359,6 +362,7 @@ fn only_fetches_run_in_the_background_and_only_opening_a_pane_has_a_ticket() {
     let open = Command::CreateTerminal {
         workspace_id: "w".into(),
         cwd: None,
+        size: None,
         ticket: 3,
     };
     assert_eq!(open.ticket(), Some(3));
@@ -370,6 +374,7 @@ fn the_answer_to_opening_a_pane_carries_its_ticket() {
     let open = Command::CreateTerminal {
         workspace_id: "w".into(),
         cwd: None,
+        size: None,
         ticket: 3,
     };
     let event = outcome(&open, serde_json::json!({"paneId": "p9"})).unwrap();

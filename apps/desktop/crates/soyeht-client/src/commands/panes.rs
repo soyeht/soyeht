@@ -31,8 +31,11 @@ pub(super) fn request(command: &Command) -> Option<Request> {
             idempotency_key: key(),
         }),
         Command::CreateTerminal {
-            workspace_id, cwd, ..
-        } => create(workspace_id, PaneMode::Terminal, None, cwd.as_ref()),
+            workspace_id,
+            cwd,
+            size,
+            ..
+        } => create(workspace_id, PaneMode::Terminal, None, cwd.as_ref(), *size),
         Command::CreateAgent {
             workspace_id,
             harness,
@@ -44,6 +47,7 @@ pub(super) fn request(command: &Command) -> Option<Request> {
             PaneMode::Agent,
             Some((harness, acknowledged.as_ref())),
             cwd.as_ref(),
+            None,
         ),
         Command::ClosePane { pane_id } => Request::PaneClose(PaneCloseParams {
             pane_id: pane_id.clone(),
@@ -133,14 +137,15 @@ fn create(
     mode: PaneMode,
     harness: Option<(&String, Option<&String>)>,
     cwd: Option<&String>,
+    size: Option<(u16, u16)>,
 ) -> Request {
     Request::PaneCreate(PaneCreateParams {
         workspace_id: workspace_id.to_owned(),
         mode,
         cwd: cwd.cloned(),
         name: None,
-        cols: None,
-        rows: None,
+        cols: size.map(|(_, cols)| u32::from(cols)),
+        rows: size.map(|(rows, _)| u32::from(rows)),
         idempotency_key: key(),
         harness: harness.map(|(harness, _)| harness.clone()),
         model: None,

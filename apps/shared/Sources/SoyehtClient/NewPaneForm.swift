@@ -122,13 +122,19 @@ extension EngineClient {
   /// Creates the pane the form describes in its folder's workspace, opening that workspace
   /// when the Mac has none for the folder yet. Returns the new pane's identifier. The agent's
   /// first message is not sent here: the caller sends `form.firstPrompt` once the pane shows.
-  public func createPane(_ form: NewPaneForm) async throws -> String {
+  ///
+  /// `room` is where the pane will be drawn and `slot` the place a split holds for it: a terminal
+  /// starts at the size it will have there (`NewTerminalRoom`).
+  public func createPane(
+    _ form: NewPaneForm, room: NewTerminalRoom? = nil, slot: PaneLayoutProvisionalInsertion? = nil
+  ) async throws -> String {
     // A path of the engine's machine, sent back as it is: read as a path of this computer, a
     // Windows one would be taken for a relative one (contract 22, section 7).
     let directory = form.directory
     switch form.kind {
     case .terminal:
-      return try await createTerminalPane(directory: directory, workspaceId: form.workspaceId)
+      return try await createTerminalPane(
+        directory: directory, workspaceId: form.workspaceId, room: room, slot: slot)
     case .agent:
       return try await createAgentPaneNow(
         directory: directory, harness: form.harness,
@@ -149,14 +155,19 @@ extension EngineClient {
 
 extension EngineClient {
   /// Starts a shell in `directory`. The pane joins `workspaceId` when one is given (a split's
-  /// placeholder is a slot of that workspace's layout), else the workspace at the folder.
-  public func createTerminalPane(directory: String, workspaceId pinned: String? = nil) async throws
-    -> String
-  {
+  /// placeholder is a slot of that workspace's layout), else the workspace at the folder. The
+  /// shell starts at the size of the view it will have in `room`: a shell started at another size
+  /// writes its first prompt for that one, and the history keeps it.
+  public func createTerminalPane(
+    directory: String, workspaceId pinned: String? = nil, room: NewTerminalRoom? = nil,
+    slot: PaneLayoutProvisionalInsertion? = nil
+  ) async throws -> String {
     try await createPaneNow(directory: directory, workspaceId: pinned, selecting: true) {
       workspaceId, path in
-      PaneCreateParams(
+      let grid = newTerminalGrid(in: workspaceId, room: room, slot: slot)
+      return PaneCreateParams(
         workspaceId: workspaceId, mode: .terminal, cwd: path, name: "Terminal",
+        cols: grid.map { UInt32($0.cols) }, rows: grid.map { UInt32($0.rows) },
         idempotencyKey: UUID().uuidString)
     }
   }

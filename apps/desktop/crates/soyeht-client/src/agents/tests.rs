@@ -740,6 +740,7 @@ fn a_pane_opens_in_the_folder_it_is_asked_for_else_in_the_one_of_its_workspace()
         Command::CreateTerminal {
             workspace_id: "w".into(),
             cwd: Some("/work".into()),
+            size: None,
             ticket: 3,
         }
     );
@@ -758,6 +759,7 @@ fn a_pane_opens_in_the_folder_it_is_asked_for_else_in_the_one_of_its_workspace()
         Command::CreateTerminal {
             workspace_id: "gone".into(),
             cwd: None,
+            size: None,
             ticket: 5,
         }
     );

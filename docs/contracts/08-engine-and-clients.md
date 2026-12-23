@@ -458,8 +458,10 @@ for queries). Paginated lists: `{items, nextCursor?}` with `limit`.
 (focus is **per client**, not global: tapping on iPhone does not move the Mac keyboard).
 
 **Panes**: `pane.create {workspaceId, mode: "terminal"|"agent"|"editor", harness?,
-model?, effort?, permission?, cwd|worktree?, taskId?, name?}` →
-`{paneId, binding?}`; `pane.close`, `pane.rename`, `pane.arrange
+model?, effort?, permission?, cwd|worktree?, taskId?, name?, cols?, rows?}` →
+`{paneId, binding?}` (a client that knows where the pane will be drawn sends the size its view will
+have: a shell writes its first prompt for the size it starts at, and the history keeps it; without
+them the size is `terminal.defaultCols` by `terminal.defaultRows`); `pane.close`, `pane.rename`, `pane.arrange
 {workspaceId, layout}` (layout is shared and changes only through this request),
 `pane.focus` (per client), `pane.resize {cols, rows}` (policy: the engine uses
 size from the last human client to resize; a phone that shows the raw terminal holds the size

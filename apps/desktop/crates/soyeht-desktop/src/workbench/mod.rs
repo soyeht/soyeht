@@ -299,6 +299,7 @@ impl Workbench {
     /// Queues a command for the engine. Typing and clicking never wait for the engine, so a
     /// command the queue cannot take is reported to the user instead; false means it was not taken.
     pub(crate) fn send(&mut self, command: Command) -> bool {
+        let command = self.sized(command);
         let sent = match self.machines.engine() {
             Some(engine) => engine.send(command),
             None => Err(soyeht_client::Error::Disconnected),

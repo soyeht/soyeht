@@ -55,6 +55,10 @@ pub enum Command {
         workspace_id: String,
         /// The folder the shell starts in; `None` is the workspace's folder.
         cwd: Option<String>,
+        /// The size `(rows, columns)` its view will have, which the window fills in
+        /// (`State::new_terminal_room`): the shell writes its first prompt for it. `None` is the
+        /// engine's default.
+        size: Option<(u16, u16)>,
         /// Names this request in the answer (`Event::Opened`, `Event::OpenFailed`).
         ticket: u64,
     },
