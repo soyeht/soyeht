@@ -55,7 +55,11 @@ impl Launcher {
         let root = env::temp_dir().join(format!("soyeht-run-git-{label}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("usr/bin")).unwrap();
-        let script = format!("#!/bin/sh\ntouch '{}'\n", root.join("ran").display());
+        // `command -p`: the search path a probe gives the launcher holds only its own folder.
+        let script = format!(
+            "#!/bin/sh\ncommand -p touch '{}'\n",
+            root.join("ran").display()
+        );
         write_executable(&root.join("usr/bin/git"), &script);
         Self { root }
     }
@@ -407,6 +411,7 @@ fn the_settings_come_after_the_ones_the_environment_carries() {
     let git = ReadOnlyGit {
         repository: PathBuf::from("/r"),
         settings: vec!["core.fsmonitor=false".to_owned()],
+        environment: &[],
     };
     let mut command = Command::new("true");
     git.harden_environment(&mut command).unwrap();
@@ -447,6 +452,53 @@ fn append(file: &Path, text: &str) {
 
 fn cleared(git: &ReadOnlyGit, driver: &str) -> bool {
     git.settings.contains(&format!("filter.{driver}.clean="))
+}
+
+/// A probe whose `git` is a script of its own: its system configuration names the filter `driver`,
+/// and it says it is `version`.
+fn another_git(root: &Path, driver: &str, version: &str) -> Probe {
+    let folder = root.join(driver);
+    fs::create_dir_all(&folder).unwrap();
+    let listing = format!(
+        "system\\000file:/etc/gitconfig\\000filter.{driver}.smudge\\ncat\\000\
+         local\\000file:.git/config\\000core.bare\\nfalse\\000"
+    );
+    write_executable(
+        &folder.join("git"),
+        &format!(
+            "#!/bin/sh\ncase \"$*\" in\n  *--version*) echo 'git version {version}' ;;\n  \
+             *rev-parse*) echo .git ;;\n  *) printf '{listing}' ;;\nesac\n"
+        ),
+    );
+    Probe {
+        launcher: None,
+        path: folder.into_os_string(),
+        developer_dir: None,
+        select_link: PathBuf::new(),
+        default_tools: PathBuf::new(),
+    }
+}
+
+/// A program started with another search path (`wt`) runs the `git` found there, whose system
+/// configuration and version are not those of this process's `git`: they are the ones asked.
+#[test]
+fn the_git_of_the_probes_search_path_is_the_one_that_is_asked() {
+    let root = env::temp_dir().join(format!("soyeht-other-git-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    for driver in ["one", "two"] {
+        let probe = another_git(&root, driver, "2.50.0");
+        let git = ReadOnlyGit::prepare_arrival(&probe, &root, lists()).unwrap();
+        assert!(cleared(&git, driver), "{:?}", git.settings);
+        let fed = run_git_with_input(&probe, Command::new("git"), Vec::new(), lists()).unwrap();
+        assert!(String::from_utf8_lossy(&fed.stdout).contains(driver));
+    }
+    let old = another_git(&root, "old", "2.20.0");
+    assert!(matches!(
+        require_config_environment(&old, lists()),
+        Err(Error::GitTooOld { .. })
+    ));
+    fs::remove_dir_all(&root).unwrap();
 }
 
 fn lists() -> Limits {
@@ -595,6 +647,7 @@ fn a_count_in_the_environment_that_cannot_be_added_to_fails() {
     let git = ReadOnlyGit {
         repository: PathBuf::from("/r"),
         settings: vec!["a=b".to_owned(), "c=d".to_owned()],
+        environment: &[],
     };
     let hardened = |inherited: Option<&str>| {
         let mut command = Command::new("true");

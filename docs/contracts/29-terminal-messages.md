@@ -12,11 +12,11 @@ record, and the engine typing the phone's message).
 **The gate for typing an agent's message is defined here, in R11 to R13 and section 6, and nowhere else.**
 Contract 28 section 5 keeps the rules of the phone's message and points here for an agent's.
 
-What this contract builds on is in open pull requests when it is written: the engine typing a person's
-message in two checked writes (contract 28, section 5, pull request 534), the engine reading the rows
-a pane's screen shows (pull request 545) and the engine following the record of a harness that keeps it in a
-server (pull request 520). Two more build parts of it: the inbox table (pull request 570) and the gate (pull
-request 550). Built already: the supervisor's guarded write (ADR 0205) and the message tools of a harness that
+One thing this contract builds on is in an open pull request when it is written: the engine typing a person's
+message in two checked writes (contract 28, section 5, pull request 534). Two more build parts of it: the inbox
+table (pull request 570) and the gate (pull request 550). Built already: the engine reading the rows a pane's
+screen shows (contract 28, section 7), the engine following the record of a harness that keeps it in a server
+(contract 28, section 3), the supervisor's guarded write (ADR 0205) and the message tools of a harness that
 Soyeht starts (R9).
 
 The new methods, fields, event, limits, error codes and reason values are written in words or as field lists.
@@ -177,9 +177,9 @@ says it may not. A harness started by hand has none; its facts are its reports (
 the foreground shows anything else.
 
 **R15. The screen witness.** The harness table holds, per harness, the shape of its **empty main
-input line** and the marks of a **turn at work**, as data beside the dialog shapes of pull request
-545. The look reads the rows the screen shows, under the same byte and time bounds, and it drops
-the cells drawn as a placeholder, so it needs the cells' attributes and not only their text. A shape names the
+input line** and the marks of a **turn at work**, as data beside the dialog shapes the engine
+already reads. The look reads the rows the screen shows, under the bounds contract 28 sets for a look (section 7),
+and it drops the cells drawn as a placeholder, so it needs the cells' attributes and not only their text. A shape names the
 releases it was verified on. For a harness whose turn hooks have spoken it also applies to later releases of the
 same major version; for a harness without turn hooks it applies to the named releases only. The release comes from
 how the program is installed and never from running it: a versioned path, or, for an npm install, the

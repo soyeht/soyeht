@@ -92,6 +92,8 @@
     try await phoneWait { local.pairCode != nil }
     let pairing = PairingSession()
     let uri = try #require(local.pairCode?.uri)
+    // This engine takes the window's id: what follows pairs without the code on the wire.
+    #expect(try PairingLink(uri).codeId != nil)
     let pair = Task { try await pairing.pair(uri, deviceName: "Test iPhone") }
     defer {
       pair.cancel()

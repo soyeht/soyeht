@@ -467,6 +467,9 @@
         "move": {
           "$ref": "#/$defs/PaneMove"
         },
+        "arrival": {
+          "$ref": "#/$defs/PaneArrival"
+        },
         "sizedBy": {
           "$ref": "#/$defs/PaneSizedBy"
         }
@@ -1798,9 +1801,15 @@
     },
     "PairBeginParams": {
       "type": "object",
+      "description": "The window is named by exactly one of `codeId` and `code` (contract 08 section 2.2, ADR 0132).",
       "properties": {
         "code": {
-          "type": "string"
+          "type": "string",
+          "description": "The window's code, from a device whose link carries a canonical code (an engine from before `codeId`), or from a device from before `codeId`. A device never sends it with a link whose code is not canonical."
+        },
+        "codeId": {
+          "$ref": "#/$defs/ByteString",
+          "description": "Names the window without disclosing its code: SHA-256 of `soyeht-pair-window-v1` followed by the code. An engine takes it for any open window. The link alone says which of the two a device sends: this one when the code is not canonical base64url (the last character is none of `AEIMQUYcgkosw048`), which no engine from before this field writes. Vectors: `contracts/vectors/engine-proof.json` (the id) and `pairing-link.json` (`sendsCodeId`)."
         },
         "deviceName": {
           "type": "string"
@@ -1818,7 +1827,6 @@
         }
       },
       "required": [
-        "code",
         "deviceName",
         "devicePublicKey",
         "idempotencyKey"
@@ -7193,6 +7201,10 @@
         "phrase": {
           "type": "string"
         },
+        "raceId": {
+          "$ref": "#/$defs/Id",
+          "description": "Present on a task made for a race (contract 30): the id the tasks of that race share."
+        },
         "reviewBadge": {
           "$ref": "#/$defs/TaskReviewBadge"
         },
@@ -7270,6 +7282,10 @@
         },
         "dispatch": {
           "type": "boolean"
+        },
+        "raceId": {
+          "$ref": "#/$defs/Id",
+          "description": "The race this task belongs to (contract 30, ADR 0185): the tasks of one race carry the same id, each on its own harness and worktree. The engine only records it."
         },
         "idempotencyKey": {
           "$ref": "#/$defs/Id"
@@ -14820,7 +14836,7 @@
         "subject": {
           "type": "string",
           "maxLength": 256,
-          "description": "What fills `{mode}` or `{branch}`, whichever the warning has."
+          "description": "What fills `{mode}`, `{branch}` or `{name}`, whichever the warning has. For `lfs_pointers`, the host the moved project's `.lfsconfig` names as their server, when it names one."
         },
         "original": {
           "type": "string",
@@ -15315,7 +15331,7 @@
     },
     "PaneMove": {
       "type": "object",
-      "description": "The move a pane is part of while it is open: how a client that was not there draws the fenced pane, the record and the arrival that has not started. The engine clears it when the move ends, and the pane that started an arrival is an ordinary pane.",
+      "description": "The move a pane is part of while it is open: how a client that was not there draws the fenced pane, the record and the arrival that has not started. The engine clears it when the move ends, and the pane that started an arrival is an ordinary pane that keeps `Pane.arrival`.",
       "properties": {
         "moveId": {
           "$ref": "#/$defs/Id"
@@ -15329,12 +15345,50 @@
         "at": {
           "type": "string",
           "description": "When the move committed (on the source) or arrived (on the target), by this engine's clock, so that a client that was not there can say \"Moved to {machine} at {time}\"."
+        },
+        "warnings": {
+          "type": "array",
+          "description": "What the target warned of when it made the arrival, kept until the agent starts and the warnings pass to `Pane.arrival`.",
+          "items": {
+            "$ref": "#/$defs/MoveWarning"
+          }
         }
       },
       "required": [
         "moveId",
         "state",
         "peer"
+      ],
+      "additionalProperties": true
+    },
+    "PaneArrival": {
+      "type": "object",
+      "description": "How a session that came from another computer arrived, kept on the pane the target started for it, beside the transcript's own \"Moved here from {machine}\" line: a client that was not there, or that restarts, draws the arrival card from it (contract 26, section 10.2). The engine writes it when the agent starts, and it stays with the pane.",
+      "properties": {
+        "moveId": {
+          "$ref": "#/$defs/Id"
+        },
+        "peer": {
+          "$ref": "#/$defs/MovePeer"
+        },
+        "at": {
+          "type": "string",
+          "description": "When the arrival was made, by this engine's clock, so the card can say \"Moved here from {machine}, {time}\"."
+        },
+        "continuation": {
+          "$ref": "#/$defs/MoveContinuation"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MoveWarning"
+          }
+        }
+      },
+      "required": [
+        "moveId",
+        "peer",
+        "continuation"
       ],
       "additionalProperties": true
     },
@@ -18295,6 +18349,7 @@
     "renderedViewReadBytes": "The most bytes the engine reads from a harness's record at one time: its newest bytes when the view starts, and each step after it.",
     "renderedViewPollMs": "How often the engine looks for new lines in a record a client is reading, in milliseconds.",
     "renderedViewIdlePollMs": "How often it looks once a record has given nothing new for a few looks, in milliseconds; the first new line takes it back to `renderedViewPollMs`.",
+    "renderedViewServedIdleMs": "How often a conversation a harness keeps in a server is listed for a client that reads a pane which has written nothing since the last listing, in milliseconds. A listing is a process: output of the pane is what brings the next one back to the poll cadence.",
     "renderedViewWatchSec": "How long after its last `pane.view.read` the engine keeps looking for new lines in a pane's record.",
     "renderedViewChoices": "The most answers one `permission_request` of the rendered view offers; the ones after it are dropped.",
     "renderedViewChoiceKeysBytes": "The most bytes (UTF-8) of the text one answer types into the pane (its `optionId`). An answer with more is dropped whole, never cut, because cut keys would type something else.",
@@ -18470,6 +18525,7 @@
     "renderedViewReadBytes": 4194304,
     "renderedViewPollMs": 500,
     "renderedViewIdlePollMs": 2000,
+    "renderedViewServedIdleMs": 10000,
     "renderedViewWatchSec": 30,
     "renderedViewChoices": 8,
     "renderedViewChoiceKeysBytes": 16,
@@ -18668,6 +18724,7 @@
       "tickerHistory": 3,
       "inboxSummaryChars": 120,
       "heldMessages": 300,
+      "heldMoveNotes": 32,
       "offscreenMessages": 50,
       "followedReadTries": 3,
       "diagnosticsReportBytes": 4194304,
@@ -18705,6 +18762,15 @@
     "crashReports": {
       "folder": "crashes",
       "incomingPrefix": "incoming-"
+    },
+    "race": {
+      "promptChars": 40,
+      "minHarnesses": 2,
+      "maxHarnesses": 4,
+      "labelPrefix": "race: ",
+      "titleSeparator": " \u00b7 ",
+      "mustNotChange": "Nothing outside what the prompt asks for.",
+      "cancelReason": "Another harness was kept."
     },
     "responseAttachments": {
       "transfers": 4,
@@ -19034,6 +19100,8 @@
       "moveUnreachable": "{machine} is not answering. Soyeht keeps trying.",
       "moveCloneIt": "Clone it there",
       "movePushIt": "Push the branch",
+      "movePushing": "Pushing the branch to its origin",
+      "movePushBusy": "The branch is still being pushed. Try again in a moment.",
       "moveRefusalEngineTooOld": "{machine} runs a version of Soyeht that can't receive a session. Update it there.",
       "moveRefusalRepositoryNotFound": "{machine} doesn't have this project open. Open it there first, then move.",
       "moveRefusalNoOrigin": "This project has no origin remote, so Soyeht can't tell whether {machine} has the same one.",
@@ -19070,7 +19138,8 @@
       "moveWarningModeNotCarried": "Permissions are back to {mode} on this computer. Change them here if you want more.",
       "moveWarningWorktreeUntrusted": "This folder isn't trusted on {machine} yet, so its language features stay off until you trust it there.",
       "moveWarningBranchInUse": "Arrived on the branch {branch} because {original} is in use here.",
-      "moveWarningLfsPointers": "Some files are Git LFS pointers. Run git lfs pull here to fetch them."
+      "moveWarningLfsPointers": "Some files are Git LFS pointers. Check the server with git lfs env here, then run git lfs pull to fetch them.",
+      "moveWarningLfsPointersFrom": "Some files are Git LFS pointers. The moved project's .lfsconfig names {name} as their server. Check with git lfs env here before running git lfs pull."
     },
     "renderedDialogHarnesses": ["registry.claude-acp", "registry.codex-acp"],
     "inlineImageTypes": ["image/png", "image/jpeg", "image/gif", "image/webp"],

@@ -390,6 +390,8 @@ pub struct Pane {
     pub terminal_harness: Option<TerminalHarness>,
     #[serde(rename = "move", skip_serializing_if = "Option::is_none")]
     pub r#move: Option<PaneMove>,
+    #[serde(rename = "arrival", skip_serializing_if = "Option::is_none")]
+    pub arrival: Option<PaneArrival>,
     #[serde(rename = "sizedBy", skip_serializing_if = "Option::is_none")]
     pub sized_by: Option<PaneSizedBy>,
 }
@@ -982,8 +984,10 @@ pub struct PushUnregisterResult {
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PairBeginParams {
-    #[serde(rename = "code")]
-    pub code: String,
+    #[serde(rename = "code", skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    #[serde(rename = "codeId", skip_serializing_if = "Option::is_none")]
+    pub code_id: Option<ByteString>,
     #[serde(rename = "deviceName")]
     pub device_name: String,
     #[serde(rename = "devicePublicKey")]
@@ -3888,6 +3892,8 @@ pub struct Task {
     pub version: u32,
     #[serde(rename = "phrase")]
     pub phrase: String,
+    #[serde(rename = "raceId", skip_serializing_if = "Option::is_none")]
+    pub race_id: Option<Id>,
     #[serde(rename = "reviewBadge", skip_serializing_if = "Option::is_none")]
     pub review_badge: Option<TaskReviewBadge>,
     #[serde(rename = "summary", skip_serializing_if = "Option::is_none")]
@@ -3921,6 +3927,8 @@ pub struct TaskCreateParams {
     pub dependencies: Option<Vec<String>>,
     #[serde(rename = "dispatch", skip_serializing_if = "Option::is_none")]
     pub dispatch: Option<bool>,
+    #[serde(rename = "raceId", skip_serializing_if = "Option::is_none")]
+    pub race_id: Option<Id>,
     #[serde(rename = "idempotencyKey")]
     pub idempotency_key: Id,
 }
@@ -7804,6 +7812,21 @@ pub struct PaneMove {
     pub peer: MovePeer,
     #[serde(rename = "at", skip_serializing_if = "Option::is_none")]
     pub at: Option<String>,
+    #[serde(rename = "warnings", skip_serializing_if = "Option::is_none")]
+    pub warnings: Option<Vec<MoveWarning>>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PaneArrival {
+    #[serde(rename = "moveId")]
+    pub move_id: Id,
+    #[serde(rename = "peer")]
+    pub peer: MovePeer,
+    #[serde(rename = "at", skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+    #[serde(rename = "continuation")]
+    pub continuation: MoveContinuation,
+    #[serde(rename = "warnings", skip_serializing_if = "Option::is_none")]
+    pub warnings: Option<Vec<MoveWarning>>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct MoveCheckParams {

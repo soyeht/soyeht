@@ -114,6 +114,9 @@ CROSS_READS = (
     # The privacy policy, which a test of the Voice panel reads to tie the hosts it names to the hosts
     # the models are fetched from: `include_str!` in `voice_models.rs`.
     ("PRIVACY.md", ("desktop",), ()),
+    # The screens captured from the real harnesses, which the engine's tests of a held question draw
+    # in a pane: `include_str!` in `rendered_view/tests/prompt.rs`.
+    ("engine/soyeht-transcript/tests/fixtures/", ("engine",), ("soyeht-engine",)),
 )
 
 # What decides which library a program loads, and what a program may do once it has: a change here

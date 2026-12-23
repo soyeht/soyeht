@@ -849,7 +849,7 @@ better. The hooks a harness is given at its launch say when it is started, at wo
 question or back at its prompt, and the engine types a person's message from that in two checked
 writes (contract 28, section 5, and ADR 0194; pull request 534, open on this date). The engine also
 reads the rows a pane's screen shows, to hold a question's answer to the dialog on it (ADR 0194;
-pull request 545, open on this date).
+pull request 545, merged on 2026-12-22).
 
 So slice 3 (a terminal model off the lock with its own paste-mode tracking, a profile per harness, a
 decision function, a guarded write and an echo check) and slice 4 (1000 labelled screens per harness

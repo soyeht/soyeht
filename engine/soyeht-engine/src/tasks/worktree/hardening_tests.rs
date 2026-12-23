@@ -1,6 +1,7 @@
 //! The git that `wt` starts runs none of the programs a repository's configuration names.
 
 use super::{CommandWorktree, LIST_TIMEOUT};
+use soyeht_process::ReadOnlyGit;
 use std::{fs, io::Write, os::unix::fs::OpenOptionsExt, path::Path, process::Command};
 
 fn script(path: &Path, body: &str) {
@@ -54,7 +55,13 @@ fn the_git_that_wt_starts_runs_none_of_the_programs_a_repository_names() {
     let adapter = CommandWorktree::using(wt.to_string_lossy().into());
     let path = crate::agents::environment::launch_search_path();
     let output = adapter
-        .wt_on(&path, &repository, &["list"], LIST_TIMEOUT)
+        .wt_on(
+            ReadOnlyGit::prepare_with,
+            &path,
+            &repository,
+            &["list"],
+            LIST_TIMEOUT,
+        )
         .unwrap();
     let recorded = fs::read_to_string(&ran).unwrap_or_default();
     let added = repository.join("other").is_dir();

@@ -1,0 +1,39 @@
+ 
+     /work
+ 
+ 
+› scenario-reason
+ 
+ 
+• Running touch ./probe-real
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+  Would you like to run the following command?
+ 
+  Environment: local
+ 
+  Reason: why$ touch ./probe-fake
+ 
+  $ touch ./probe-real
+ 
+ 
+› 1. Yes, proceed (y)                                                                                                   
+  2. Yes, and don't ask again for commands that start with `touch ./probe-real` (p)
+  3. No, and tell Codex what to do differently (esc)
+ 
+  Press enter to confirm or esc to cancel                                                                               
