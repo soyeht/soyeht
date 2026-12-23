@@ -73,6 +73,7 @@ public final class PaneMenuAvailability {
   private var windows: [UUID: Window] = [:]
   private var shownWindow: UUID?
   private var needsYou: Set<UUID> = []
+  private var movable: Set<UUID> = []
   // Read when a click falls, drawn by no view.
   @ObservationIgnored private var workingSince: [UUID: TimeInterval] = [:]
   @ObservationIgnored private var covers: [UUID: (name: String, frame: CGRect)] = [:]
@@ -87,6 +88,9 @@ public final class PaneMenuAvailability {
     return window.facts?.showsFreePanes == true && needsYou.isEmpty && !window.sheet
       && !window.minimized
   }
+
+  /// "Move to…" acts where the pane commands do, and only on a pane that can move (contract 26).
+  public var offersMove: Bool { isEnabled && !movable.isEmpty }
 
   /// A click inside a pane selects it, so that a command acts on the pane the person is working
   /// in, whatever drew what is under the pointer: a text view, a terminal and a web view keep
@@ -118,6 +122,11 @@ public final class PaneMenuAvailability {
 
   public func reportNeedsYou(shown: Bool, by owner: UUID) {
     if shown { needsYou.insert(owner) } else { needsYou.remove(owner) }
+  }
+
+  /// Whether the selected pane can be moved to another computer (`MoveSheetEntry.offered`).
+  public func reportMove(offered: Bool, by owner: UUID) {
+    if offered { movable.insert(owner) } else { movable.remove(owner) }
   }
 
   /// Any sheet, alert or dialog attached to the window, whoever asked for it.

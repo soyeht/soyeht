@@ -58,6 +58,9 @@ mod beat_board_and_messages;
 mod cancel_and_agent_auth;
 mod chief_notices;
 mod chief_opens_panes;
+// Its harness is a `#!/bin/sh` stub, and it reads what a shell prints.
+#[cfg(unix)]
+mod disk_work_off_the_lock;
 mod editor_agent_writes;
 mod editor_drafts_and_web_panes;
 mod harness_catalogue_and_mcp;
@@ -98,6 +101,9 @@ mod rendered_view;
 // Its stand-in dialog is `stty` and `dd`, and it drives `terminal_sender`, below.
 #[cfg(unix)]
 mod rendered_view_questions;
+// Its stand-in harness is a `#!/bin/sh` script, which Windows does not run.
+#[cfg(unix)]
+mod rendered_view_say;
 // Its stand-in for the harness is a `#!/bin/sh` script, which Windows does not run.
 #[cfg(unix)]
 mod rendered_view_served;
