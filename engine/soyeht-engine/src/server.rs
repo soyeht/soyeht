@@ -635,6 +635,7 @@ fn send_attachment_response(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use soyeht_platform::testing::load_scaled;
     use tokio::io::AsyncWriteExt;
 
     /// The close that waits for the answer to `device.revoke`, with `outcome` as the result of that
@@ -744,12 +745,14 @@ mod tests {
             .unwrap();
             client.write_all(&bytes).await.unwrap();
         }
-        let queued = tokio::time::timeout(Duration::from_secs(1), catalog_rx.recv())
+        // The worker never runs, so what waits for it waits for ever: this only ends the test.
+        let hang = load_scaled(Duration::from_secs(30));
+        let queued = tokio::time::timeout(hang, catalog_rx.recv())
             .await
             .unwrap()
             .unwrap();
         assert_eq!(queued.method, "harness.list");
-        let response = tokio::time::timeout(Duration::from_secs(1), async {
+        let response = tokio::time::timeout(hang, async {
             loop {
                 let packet = replies.next().await.unwrap().unwrap();
                 if let Frame::Json(bytes) = packet.frame {
@@ -774,11 +777,13 @@ mod tests {
         let directory =
             std::env::temp_dir().join(format!("soyeht-offload-timeout-{}", uuid::Uuid::new_v4()));
         let core = Arc::new(std::sync::Mutex::new(Core::open(&directory).unwrap()));
+        // The work goes on until the request has been answered.
+        let (release, gate) = std::sync::mpsc::channel::<()>();
         let offload = crate::offload::Offload::new(
             "bounded work timed out",
             Duration::from_millis(5),
-            || {
-                std::thread::sleep(Duration::from_millis(50));
+            move || {
+                gate.recv_timeout(Duration::from_secs(30)).ok();
                 Ok(())
             },
             |_, result| result.map(|()| Outcome::Queued),
@@ -788,6 +793,7 @@ mod tests {
             result,
             Err(Error::Internal(message)) if message == "bounded work timed out"
         ));
+        release.send(()).unwrap();
         drop(core);
         std::fs::remove_dir_all(directory).unwrap();
     }

@@ -1,6 +1,7 @@
 use super::*;
 use crate::{core::Core, outbox, test_panes::insert_terminal_pane, test_paths::remove_after};
 use serde_json::Value;
+use soyeht_platform::testing::load_scaled;
 use soyeht_protocol::{Actor, Role, event, frame::Frame};
 use std::time::{Duration, Instant};
 
@@ -141,6 +142,17 @@ impl Rig {
         }
     }
 
+    /// Ticks until `done`, for as long as it takes: how long a read of the disk lasts is the
+    /// host's.
+    fn tick_until(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
+        let deadline = Instant::now() + load_scaled(Duration::from_secs(30));
+        while !done(self) {
+            assert!(Instant::now() < deadline, "{what}");
+            self.tick();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
     fn queued(&self) -> usize {
         self.core.clients[&self.connection].outbox.queued()
     }
@@ -171,6 +183,7 @@ async fn a_replay_waits_in_slices_for_a_client_that_reads_nothing_and_arrives_wh
     let pane = rig.panes[0].clone();
     rig.subscribe_from_start(&pane);
     // The client reads nothing for a while: the engine queues a few slices and stops.
+    rig.tick_until("no slice was queued", |rig| rig.queued() > 0);
     rig.tick_for(Duration::from_millis(300));
     let waiting = rig.queued();
     assert!(waiting > 0 && waiting <= QUEUE_BYTES + 1024, "{waiting}");
@@ -250,9 +263,11 @@ async fn a_subscription_made_again_while_its_slice_is_read_is_replayed_once_whol
 async fn a_connection_that_ends_while_its_slice_is_read_leaves_nothing_behind() {
     let (mut rig, _) = Rig::with_a_disk_read_in_flight();
     rig.core.disconnect(&rig.connection).unwrap();
-    rig.tick_for(Duration::from_millis(300));
     assert!(rig.core.clients.is_empty());
-    assert!(!rig.core.background.has_work());
+    rig.tick_until("work was left behind", |rig| {
+        !rig.core.background.has_work()
+    });
+    assert!(rig.core.clients.is_empty());
     remove_after(rig.core, rig.root);
 }
 
@@ -291,7 +306,9 @@ async fn a_subscription_that_is_dropped_while_its_slice_is_read_is_not_sent() {
             &pane_params(&pane, Value::Null),
         )
         .unwrap();
-    rig.tick_for(Duration::from_millis(300));
+    rig.tick_until("the read never ended", |rig| {
+        !rig.core.clients[&rig.connection].replays.reading
+    });
     let sent = rig.queued();
     for _ in 0..20 {
         rig.tick();

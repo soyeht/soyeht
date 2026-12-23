@@ -30,7 +30,9 @@ mod waiting;
 
 // Each test program reads a part of what the rig offers.
 #[allow(unused_imports)]
-pub use waiting::{create_agent_pane, transcript_items, wait_for_user_message, wait_until};
+pub use waiting::{
+    create_agent_pane, transcript_items, wait_for_user_message, wait_until, waits_while_held,
+};
 #[allow(unused_imports)] // each test crate uses the part it needs
 pub use {
     processes::*,
@@ -647,12 +649,20 @@ impl Client {
         .unwrap();
         id
     }
-    /// Reads until the reply to request `id`, keeping every other frame in `messages`.
-    pub fn wait(&mut self, id: u64) -> Value {
-        let early = self.messages.iter().position(|frame| {
+    /// Where the reply to request `id` is in `messages`, when it came before another one.
+    fn early_reply(&self, id: u64) -> Option<usize> {
+        self.messages.iter().position(|frame| {
             matches!(frame, Frame::Json(bytes)
                 if serde_json::from_slice::<Value>(bytes).is_ok_and(|value| value["id"] == id))
-        });
+        })
+    }
+    /// Whether the reply to request `id` came before a reply waited for since.
+    pub fn has_reply(&self, id: u64) -> bool {
+        self.early_reply(id).is_some()
+    }
+    /// Reads until the reply to request `id`, keeping every other frame in `messages`.
+    pub fn wait(&mut self, id: u64) -> Value {
+        let early = self.early_reply(id);
         if let Some(Frame::Json(bytes)) = early.map(|index| self.messages.remove(index)) {
             return serde_json::from_slice(&bytes).unwrap();
         }
