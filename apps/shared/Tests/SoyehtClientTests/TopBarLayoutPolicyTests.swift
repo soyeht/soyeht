@@ -3,22 +3,22 @@ import Testing
 
 @testable import SoyehtClient
 
-/// The Mac's numbers, with the bundled faces' widths rounded.
+/// The Mac's numbers: `MacPaneLayoutMetrics.topBar` with the widths of the bundled faces.
 private let metrics = TopBarLayoutMetrics(
   controlWidth: 34, overflowWidth: 44, spacing: 10, tightSpacing: 6, stripSideRoom: 16,
-  tightStripSideRoom: 4, stripEdgeWidth: 36, machineChromeWidth: 56, machineNameMinimumWidth: 40,
-  tabChromeWidth: 101, tabTitleMinimumWidth: 48, tabMaximumWidth: 216, reconnectingDotWidth: 7)
+  tightStripSideRoom: 4, stripEdgeWidth: 36, machineChromeWidth: 59, machineNameMinimumWidth: 40,
+  tabChromeWidth: 102, tabTitleMinimumWidth: 48, tabMaximumWidth: 216, reconnectingDotWidth: 7)
 private let policy = TopBarLayoutPolicy(metrics: metrics)
 
 private func content(
-  machine: Double = 58, trust: Double? = 85, reconnecting: Double? = nil, workspaces: Int = 2
+  machine: Double = 55, trust: Double? = 83, reconnecting: Double? = nil, workspaces: Int = 2
 ) -> TopBarContent {
   TopBarContent(
     leadingSpace: 52, machineNameWidth: machine, trustLabelWidth: trust,
     reconnectingWidth: reconnecting, workspaceCount: workspaces)
 }
 
-private let longest = content(machine: 180, reconnecting: 88, workspaces: 5)
+private let longest = content(machine: 180, reconnecting: 85, workspaces: 5)
 
 private func isAsDesigned(_ plan: TopBarPlan) -> Bool {
   plan.spacing == 10 && plan.stripSideRoom == 16 && plan.showsTrustLabel
@@ -54,14 +54,14 @@ func nothingInTheTopBarGivesWayAtTheDefaultAndHalfScreenWidths(window: Double) {
     #expect(policy.requiredWidth(plan, longest) <= bar + 0.001, "\(bar)")
     if let name = plan.machineNameWidth { #expect(name >= 40, "\(bar)") }
     reached.insert(
-      [tight, !plan.showsTrustLabel, !plan.showsReconnectingWord, cut].count { $0 })
+      [tight, !plan.showsTrustLabel, !plan.showsReconnectingWord, cut].filter { $0 }.count)
   }
   #expect(reached == [0, 1, 2, 3, 4])
 }
 
 @Test func theNarrowestBarKeepsTheMachinesNameAndATabReadable() {
   let minimum = policy.minimumBarWidth(leadingSpace: 52)
-  #expect(minimum == 540)
+  #expect(minimum == 544)
   let plan = policy.plan(barWidth: minimum, content: longest)
   #expect(plan.machineNameWidth == 40)
   #expect(!plan.showsTrustLabel && !plan.showsReconnectingWord)
@@ -80,11 +80,12 @@ func nothingInTheTopBarGivesWayAtTheDefaultAndHalfScreenWidths(window: Double) {
     #expect(plan.showsTrustLabel && plan.showsReconnectingWord)
     #expect(plan.machineNameWidth == nil)
   }
-  #expect(policy.requiredWidth(policy.plan(barWidth: 900, content: quiet), quiet) < 450)
+  // The leading space, the toggle, the machine, the strip, "+" and Needs You, and five gaps.
+  #expect(policy.requiredWidth(policy.plan(barWidth: 900, content: quiet), quiet) == 475)
 }
 
 @Test func aTabTruncatesToANarrowStripAndKeepsItsWidestInAWideOne() {
-  #expect(policy.tabMaximumWidth(stripWidth: 157, sideRoom: 4) == 149)
+  #expect(policy.tabMaximumWidth(stripWidth: 158, sideRoom: 4) == 150)
   #expect(policy.tabMaximumWidth(stripWidth: 600, sideRoom: 16) == 216)
   // Not measured yet.
   #expect(policy.tabMaximumWidth(stripWidth: 0, sideRoom: 16) == 216)
@@ -99,7 +100,7 @@ func nothingInTheTopBarGivesWayAtTheDefaultAndHalfScreenWidths(window: Double) {
   for bar in stride(from: 1000.0, through: minimum, by: -1) {
     let plan = policy.plan(barWidth: bar, content: few)
     let holdsATabBetweenTheEdges =
-      stripWidth(plan, few, bar: bar) >= 72 + 2 * plan.stripSideRoom + 149
+      stripWidth(plan, few, bar: bar) >= 72 + 2 * plan.stripSideRoom + 150
     #expect(plan.showsStripEdges == (plan.spacing == 10 || holdsATabBetweenTheEdges), "\(bar)")
   }
 }
@@ -108,7 +109,7 @@ func nothingInTheTopBarGivesWayAtTheDefaultAndHalfScreenWidths(window: Double) {
   var window = PaneLayoutFixture.window(largestWidth: 342)
   let panes = window.minimumWindowWidth
   window.topBarMinimumWidth = policy.minimumBarWidth(leadingSpace: 52)
-  #expect(window.minimumWindowWidth == 540 + 2 * PaneLayoutSpacing.outerMargin)
+  #expect(window.minimumWindowWidth == 544 + 2 * PaneLayoutSpacing.outerMargin)
   #expect(window.minimumWindowWidth > panes)
   #expect(window.horizontalInset(windowWidth: window.minimumWindowWidth) == 24)
   #expect(!window.railOverlays(windowWidth: window.minimumWindowWidth))

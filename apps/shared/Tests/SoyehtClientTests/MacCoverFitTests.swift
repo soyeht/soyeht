@@ -22,7 +22,7 @@
   func aCoverIsNeverWiderThanTheWindowLessItsMargin(kind: MacSheetKind) {
     let designed = MacSheetLayoutPolicy().preferredSize(for: kind).width
     let margin = Double(DesignTokens.Layout.coverWindowInset)
-    for window in [375.0, 446, 588, 720, 1440] {
+    for window in [375.0, 446, 592, 720, 1440] {
       #expect(drawn(kind, window: window) == min(designed, window - 2 * margin), "\(window)")
     }
   }

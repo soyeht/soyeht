@@ -95,12 +95,13 @@ import SoyehtProtocol
       // The switcher's padding, state dot, gaps and chevron (`MachineSwitcher`).
       machineChromeWidth: Double(
         2 * MacTheme.Space.x12 + MacTheme.Space.x7 + 2 * MacTheme.Space.x6
-          + MacTheme.TypeScale.caption),
+          + MacTheme.TypeScale.caption + MacTheme.Space.x3),
       machineNameMinimumWidth: Double(DesignTokens.Layout.topBarMachineNameMinimumWidth),
       // A tab's padding, face, attention badge and close (`WorkspaceTab`).
       tabChromeWidth: Double(
         2 * MacTheme.Space.x12 + MacTheme.Space.x8 + MacTheme.Space.x8 + 2 * MacTheme.Space.x6
-          + MacTheme.Space.x6 + DesignTokens.Glyph.tabClose) + Double(workspaceTabFace)
+          + MacTheme.Space.x6 + DesignTokens.Glyph.tabClose + MacTheme.Space.x1)
+        + Double(workspaceTabFace)
         + textWidth("0", named: MacTheme.chromeFamily, size: MacTheme.TypeScale.micro),
       tabTitleMinimumWidth: ceil(
         Double(DesignTokens.Layout.workspaceTabTitleMinimumCharacters)
