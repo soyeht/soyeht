@@ -40,20 +40,9 @@ extension EngineClient {
     editorNavigationTarget = EditorNavigationTarget(
       id: UUID().uuidString, fileId: fileId, position: current.range.start,
       selectionEnd: current.range.end)
-    let line = current.range.start.line
-    let landing = EditorViewportPaging.landingStart(
-      line: line, loadedFrom: loaded.fromLine, loadedTo: loaded.toLine,
-      askedLines: view.viewportRequestedLines)
-    if landing != loaded.fromLine {
-      var page = try await readEditorFile(
-        fileId: fileId, revision: result.revision, fromLine: landing,
-        lineCount: EditorViewportPaging.pageLines)
-      if page.toLine <= line {
-        // A page the engine cut short ended before the match: read it again from the match.
-        page = try await readEditorFile(
-          fileId: fileId, revision: result.revision, fromLine: line,
-          lineCount: EditorViewportPaging.pageLines)
-      }
+    if let page = try await loadEditorPage(
+      fileId, holding: current.range.start.line, revision: result.revision)
+    {
       result = try await requestEditorFind(
         fileId, revision: result.revision, query: query, from: current.range.start,
         direction: .next, page: page)

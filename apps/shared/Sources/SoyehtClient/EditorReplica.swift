@@ -369,13 +369,21 @@ extension EngineClient {
     let fromLine = EditorViewportPaging.landingStart(
       line: line ?? loaded.fromLine, loadedFrom: loaded.fromLine, loadedTo: loaded.toLine,
       askedLines: editorFiles[fileId]?.viewportRequestedLines)
+    try await readEditorPage(fileId, from: fromLine, holding: line)
+  }
+
+  /// Reads the page from `start`, again from `line` when the engine cut it short of that line.
+  @discardableResult
+  func readEditorPage(
+    _ fileId: String, from start: UInt32, holding line: UInt32?, revision: String? = nil
+  ) async throws -> FileReadResult {
     let page = try await readEditorFile(
-      fileId: fileId, fromLine: fromLine, lineCount: EditorViewportPaging.pageLines)
-    if let line, page.toLine <= line {
-      // A page the engine cut short ended before the line: read it again from the line.
-      _ = try await readEditorFile(
-        fileId: fileId, fromLine: line, lineCount: EditorViewportPaging.pageLines)
-    }
+      fileId: fileId, revision: revision, fromLine: start,
+      lineCount: EditorViewportPaging.pageLines)
+    guard let line, page.toLine <= line else { return page }
+    return try await readEditorFile(
+      fileId: fileId, revision: revision, fromLine: line,
+      lineCount: EditorViewportPaging.pageLines)
   }
 
   @discardableResult

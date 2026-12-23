@@ -58,30 +58,27 @@ extension EngineClient {
     return true
   }
 
-  /// Reads the page that holds the boundary, when the loaded one does not, and lands there as
-  /// any navigation does. Only that page is read, however long the file is.
+  /// Goes to the boundary as to any line of the file, reading the page that holds it when the
+  /// loaded one does not. Only that page is read, however long the file is.
   func goToEditorBoundary(
     _ fileId: String, _ boundary: EditorDocumentBoundary,
     extending selection: SoyehtProtocol.TextRange?
   ) async throws {
     await settleEditorWrites(fileId)
-    guard let view = editorFiles[fileId] else { throw ClientFailure.invalidSnapshot }
-    let total = view.file.lineCount
-    let line = boundary == .start ? 0 : max(total, 1) - 1
-    var isLoaded: Bool {
-      guard let page = editorFiles[fileId]?.viewport else { return false }
-      return page.fromLine <= line && line < page.toLine
-    }
-    if !isLoaded {
-      // A selection that fits the last page reads that page, so that both its ends are on it.
-      let lastPage = max(total, EditorViewportPaging.pageLines) - EditorViewportPaging.pageLines
-      if boundary == .end, let selection, selection.start.line >= lastPage {
-        try await readEditorFile(
-          fileId: fileId, fromLine: lastPage, lineCount: EditorViewportPaging.pageLines)
-      }
-      if !isLoaded { try await reloadEditorPage(fileId, showing: line) }
-    }
-    guard let page = editorFiles[fileId]?.viewport else { return }
+    guard let file = editorFiles[fileId]?.file else { throw ClientFailure.invalidSnapshot }
+    let line = boundary == .start ? 0 : max(file.lineCount, 1) - 1
+    // A selection that fits the last page reads that page, so that both its ends are on it.
+    let lastPage =
+      max(file.lineCount, EditorViewportPaging.pageLines) - EditorViewportPaging.pageLines
+    let fitting = selection.map { boundary == .end && $0.start.line >= lastPage } ?? false
+    try await showEditorTarget(
+      EditorNavigationTarget(
+        id: UUID().uuidString, fileId: fileId,
+        position: TextPosition(line: line, column: boundary == .start ? 0 : .max),
+        boundary: boundary),
+      reading: fitting ? lastPage : nil)
+    // The selection is named once the page says how much of it that page holds.
+    guard selection != nil, let page = editorFiles[fileId]?.viewport else { return }
     editorNavigationTarget = boundary.target(in: page, extending: selection)
   }
 }

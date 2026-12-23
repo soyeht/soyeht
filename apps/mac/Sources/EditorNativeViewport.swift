@@ -265,6 +265,8 @@ struct EditorNativeViewport: NSViewRepresentable {
     }
 
     @objc private func visibleBoundsChanged(_ notification: Notification) {
+      // A render has not scrolled to where it goes until it ends; it asks for its page then.
+      guard !updating else { return }
       moveWindowIfNeeded()
       requestViewportIfNeeded()
     }
@@ -528,7 +530,6 @@ struct EditorNativeViewport: NSViewRepresentable {
       selectionChanged()
     }
 
-    /// Past the text held, the start and the end of the file are read first.
     func reach(_ boundary: EditorDocumentBoundary, extending: Bool) -> Bool {
       parent.client.reachEditorBoundary(
         boundary, held: shownViewport, extending: extending ? selectedTextRange() : nil)
