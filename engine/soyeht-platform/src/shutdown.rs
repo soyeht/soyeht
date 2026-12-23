@@ -4,15 +4,7 @@
 use crate::{log, program};
 use std::{future::Future, io};
 
-/// Why the process is to stop.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Stop {
-    /// The person or the system asked.
-    Asked,
-    /// The file the process runs from is gone: the program ends with
-    /// [`program::GONE_EXIT_STATUS`].
-    ProgramGone,
-}
+pub use crate::program::Stop;
 
 /// Resolves when a stop is requested: interrupt or terminate on Unix; interrupt, break, console
 /// close or system shutdown on Windows; and, on macOS and Linux, when the file the process runs

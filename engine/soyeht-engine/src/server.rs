@@ -182,15 +182,9 @@ pub async fn run(config: Config) -> crate::errors::Result<Stop> {
         Ok::<(), Error>(())
     }
     .await;
-    match ended {
-        // A program that is gone leaves with its own status whatever stopping met: any other
-        // would have the service manager try to start it again.
-        Ok(Stop::ProgramGone) => {
-            errors::log_if_failed("engine.stop_incomplete", stopped);
-            Ok(Stop::ProgramGone)
-        }
-        ended => stopped.and(ended),
-    }
+    soyeht_platform::program::after_stopping(ended, stopped, |error| {
+        errors::log_if_failed("engine.stop_incomplete", Err(error));
+    })
 }
 
 pub(crate) async fn connection(

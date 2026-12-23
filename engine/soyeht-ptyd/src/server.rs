@@ -15,6 +15,7 @@ use soyeht_platform::{
     fs::{LockError, PTYD_LOCK, lock_singleton},
     local::{BindError, ProvedListener, Stream, peer_is_same_user, remove_proved},
     log,
+    program::Stop,
 };
 use soyeht_protocol::{
     frame::{read_json, write_json},
@@ -138,10 +139,7 @@ pub fn run(directory: &Path) -> Result<()> {
     // registration of the program no longer restarts it (ADR 0130; not on Windows,
     // `program::on_gone`).
     end_when_program_is_gone(soyeht_platform::program::on_gone, gone_endpoint, || {
-        // The units that start the programs are gone with them: have the service manager read its
-        // files again, and leave with the status it does not restart.
-        soyeht_process::reload_user_units();
-        std::process::exit(i32::from(soyeht_platform::program::GONE_EXIT_STATUS))
+        std::process::exit(i32::from(soyeht_process::leave(Stop::ProgramGone)))
     });
     let registry = Registry::load(directory)?;
     let state = Arc::new(Mutex::new(State::new(directory.to_owned(), registry)));

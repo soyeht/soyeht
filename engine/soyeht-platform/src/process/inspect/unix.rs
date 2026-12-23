@@ -1,6 +1,8 @@
 //! The foreground program of a terminal on macOS and Linux.
 
 use super::{Program, bounded, bounded_executable};
+#[cfg(any(target_os = "linux", target_os = "android"))]
+use crate::program::at_its_path;
 use std::{io, os::fd::AsRawFd};
 
 /// The program that leads the foreground process group of the terminal whose master side is
@@ -101,13 +103,9 @@ fn read_process(pid: u32) -> Option<(Option<String>, Vec<String>)> {
         // ignored: a process of another user, or one that ended, has no readable file; its
         // arguments still name it
         .ok()
-        // ignored: a path that is not text is not a harness's
-        .and_then(|path| path.into_os_string().into_string().ok())
         // A replaced file reads as "<path> (deleted)"; the harness is still the one at the path.
-        .map(|path| match path.strip_suffix(" (deleted)") {
-            Some(live) => live.to_owned(),
-            None => path,
-        });
+        // ignored: a path that is not text is not a harness's
+        .and_then(|path| at_its_path(&path).to_str().map(str::to_owned));
     Some((executable, split_nul(&cmdline)))
 }
 

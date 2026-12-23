@@ -330,9 +330,9 @@ private folder, maintainer scripts included; `desktop-file-validate` and `appstr
 Neither format registers the login services by itself, and both keep the person's data on removal
 (`soyeht uninstall --delete-data` deletes it). Because the units hold the path of the programs and
 the programs sit in a path that does not move, an AppImage can be renamed or upgraded without
-breaking them; a unit whose program has gone is skipped by systemd (`ConditionPathExists`), not
-restarted every second. A running engine keeps its old build after an upgrade until
-`soyeht service stop` and `start`, or the next login.
+breaking them; a unit whose program has gone is skipped at login (`ConditionPathExists`) and not
+restarted (`RestartPreventExitStatus=`, contract 13). A running engine keeps its old build after an
+upgrade until `soyeht service stop` and `start`, or the next login.
 
 *The server archive.* A machine with no screen takes `soyeht-<version>-linux-<arch>.server.tar.xz`
 instead (`--format server`, and part of `--format all`): the command line, the engine, the supervisor

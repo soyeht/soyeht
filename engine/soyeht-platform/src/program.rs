@@ -30,6 +30,57 @@ pub mod unit;
 /// missing program again (ADR 0121).
 pub const GONE_EXIT_STATUS: u8 = 69;
 
+/// Why a program of the app is to stop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stop {
+    /// The person or the system asked.
+    Asked,
+    /// The file the process runs from is gone.
+    ProgramGone,
+}
+
+impl Stop {
+    /// The status a program that stops for this reason leaves with.
+    pub const fn exit_status(self) -> u8 {
+        match self {
+            Self::Asked => 0,
+            Self::ProgramGone => GONE_EXIT_STATUS,
+        }
+    }
+}
+
+/// What a run ends with, from why it ended and how stopping went. A program that is gone stops
+/// for that reason whatever stopping met, which `note` is told: any other status would have the
+/// service manager start the missing program again.
+///
+/// # Errors
+/// The failure of stopping, or else that of the run, unless the program is gone.
+pub fn after_stopping<E>(
+    ended: Result<Stop, E>,
+    stopped: Result<(), E>,
+    note: impl FnOnce(E),
+) -> Result<Stop, E> {
+    match ended {
+        Ok(Stop::ProgramGone) => {
+            if let Err(error) = stopped {
+                note(error);
+            }
+            Ok(Stop::ProgramGone)
+        }
+        ended => stopped.and(ended),
+    }
+}
+
+/// The file at `program`, a path the system gives for a running program. Linux marks the path of
+/// a file that was removed or replaced; the file meant is the one at the path, if there is one.
+#[cfg(any(target_os = "linux", target_os = "android", all(test, unix)))]
+pub(crate) fn at_its_path(program: &std::path::Path) -> &std::path::Path {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _};
+    let bytes = program.as_os_str().as_bytes();
+    let live = bytes.strip_suffix(b" (deleted)").unwrap_or(bytes);
+    std::path::Path::new(OsStr::from_bytes(live))
+}
+
 #[cfg(any(test, target_os = "macos", target_os = "linux"))]
 mod watching {
     use std::{io, path::Path, time::Duration};
@@ -39,17 +90,6 @@ mod watching {
     pub(super) const POLL: Duration = Duration::from_secs(10);
     /// How many looks in a row must find nothing before the file is gone.
     pub(super) const MISSES: u32 = 3;
-
-    /// `program`, the path the system gives for the running one, when it names a file that can be
-    /// watched. Linux marks the path of a file that was already removed or replaced, and no file
-    /// is ever at that path.
-    #[cfg(any(test, target_os = "linux"))]
-    pub(super) fn own_file(program: std::path::PathBuf) -> io::Result<std::path::PathBuf> {
-        if program.to_string_lossy().ends_with(" (deleted)") {
-            return Err(io::Error::from(io::ErrorKind::NotFound));
-        }
-        Ok(program)
-    }
 
     /// Whether anything is at `path`: false only when the system says there is nothing.
     pub(super) fn present(path: &Path) -> bool {
@@ -120,7 +160,8 @@ pub fn on_gone(action: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
     }
     #[cfg(target_os = "linux")]
     {
-        let program = watching::own_file(std::env::current_exe()?)?;
+        // A file removed before this line is watched at its path all the same, and is gone.
+        let program = at_its_path(&std::env::current_exe()?).to_path_buf();
         let gone = program.clone();
         notified::watch(
             program,
@@ -140,7 +181,8 @@ pub fn on_gone(action: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::watch;
-    use super::watching::{MISSES, confirmed_gone, own_file, present, wait_until_gone};
+    use super::watching::{MISSES, confirmed_gone, present, wait_until_gone};
+    use super::{Stop, after_stopping};
     use std::cell::Cell;
     use std::time::Duration;
 
@@ -160,11 +202,36 @@ mod tests {
         (looked.get(), paused.get())
     }
 
+    #[cfg(unix)]
     #[test]
-    fn a_program_the_system_calls_deleted_is_not_watched() {
-        let file = std::path::PathBuf::from("/opt/next/soyeht-engine");
-        assert_eq!(own_file(file.clone()).unwrap(), file);
-        assert!(own_file("/opt/next/soyeht-engine (deleted)".into()).is_err());
+    fn a_path_the_system_calls_deleted_is_the_file_at_that_path() {
+        let file = std::path::Path::new("/opt/next/soyeht-engine");
+        assert_eq!(super::at_its_path(file), file);
+        let marked = std::path::Path::new("/opt/next/soyeht-engine (deleted)");
+        assert_eq!(super::at_its_path(marked), file);
+    }
+
+    #[test]
+    fn each_reason_to_stop_has_its_status() {
+        assert_eq!(Stop::Asked.exit_status(), 0);
+        assert_eq!(Stop::ProgramGone.exit_status(), super::GONE_EXIT_STATUS);
+    }
+
+    #[test]
+    fn a_program_that_is_gone_stops_for_that_reason_even_when_stopping_failed() {
+        let mut noted = Vec::new();
+        let ended = after_stopping(Ok(Stop::ProgramGone), Err("socket"), |e| noted.push(e));
+        assert_eq!(ended, Ok(Stop::ProgramGone));
+        assert_eq!(noted, ["socket"]);
+    }
+
+    #[test]
+    fn any_other_end_reports_the_failure_of_stopping_first() {
+        let end = |ended, stopped| after_stopping(ended, stopped, |_| {});
+        assert_eq!(end(Ok(Stop::Asked), Ok(())), Ok(Stop::Asked));
+        assert_eq!(end(Ok(Stop::Asked), Err("socket")), Err("socket"));
+        assert_eq!(end(Err("run"), Ok(())), Err("run"));
+        assert_eq!(end(Err("run"), Err("socket")), Err("socket"));
     }
 
     #[test]

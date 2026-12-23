@@ -5,7 +5,11 @@ set -e
 if [ "$1" = remove ]; then
     echo "Soyeht: its running terminals and agents end within about a minute, and the" >&2
     echo "programs that run remove their own start at login." >&2
-    echo "Soyeht: each person's data stays, projects folder included, in" >&2
-    echo "~/.local/share/soyeht-next." >&2
+    echo "Soyeht: a person whose programs were not running keeps two units that do" >&2
+    echo "nothing. As that person, this stops them from being loaded at login:" >&2
+    echo "  systemctl --user disable soyeht-next-engine.service soyeht-next-ptyd.service" >&2
+    echo "after which the two files of those names in ~/.config/systemd/user can be deleted." >&2
+    echo "Soyeht: each person's data stays, projects folder included, in the Soyeht data" >&2
+    echo "folder (soyeht-next, under XDG_DATA_HOME when it is set, else ~/.local/share)." >&2
 fi
 exit 0

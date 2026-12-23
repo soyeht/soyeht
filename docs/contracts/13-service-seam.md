@@ -190,7 +190,10 @@ One window at a time makes this decision (the `desktop-start.lock` of ADR 0102);
 The system restarts each program after any end, one second later (a minute on Windows, the
 shortest Task Scheduler allows), with two exceptions on Linux: exit status 69, with which a
 program ends because its own file is gone, and 203, which systemd gives when it cannot execute the
-program. The engine stopped alone keeps every terminal: the supervisor
+program. 203 is a permanent stop and not a retry: a program that could not be executed at that
+moment (being written in place, or missing between a removal and an install) stays down until the
+next login, `soyeht service start` or a window's autostart starts it again.
+The engine stopped alone keeps every terminal: the supervisor
 runs on, and the new engine adopts the processes. The supervisor lost alone costs the terminals
 the time to restart; the engine reconnects as it already does. On Windows a task that ended
 with exit code 0 is not restarted until the next logon, and neither is a task whose 999

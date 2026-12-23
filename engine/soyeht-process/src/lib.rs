@@ -51,7 +51,7 @@ pub use git::{
     require_git_with, run_git, run_git_with,
 };
 use system::Running;
-pub use user_units::reload_user_units;
+pub use user_units::leave;
 
 /// How long the pipes may stay open after the command exits or is killed.
 /// A descendant that left the process group can hold them; it is abandoned.

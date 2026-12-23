@@ -69,7 +69,8 @@ instead of reporting a success that started nothing.
 
 - `.deb`: `soyeht uninstall` (as the person, before `apt remove`) stops and unregisters the units;
   `apt remove`/`purge` removes the programs and never touches `~/.local/share/soyeht-next`. The
-  `prerm` prints that instruction on `remove`.
+  `prerm` says on `remove` what ends by itself, how to drop
+  the units of a person whose programs were not running, and where the data stays.
 - AppImage: `AppImage soyeht uninstall [--delete-data]` runs the same command and, only when it
   succeeded, deletes the copied programs. The AppImage file itself is deleted by the person.
 
@@ -118,7 +119,8 @@ not covered.
 
 - A program that is missing at the moment of an automatic restart is not retried. An engine that
   exits while the programs are briefly missing (for example during the swap of `AppRun`, or a
-  developer relinking the folder) stays stopped until the next `service start` or login. That is
+  developer relinking the folder) stays stopped until the next login, `service start` or a
+  window's autostart. That is
   the price of not restarting for ever a service whose program was removed with its package, which
   fills the log and burns a processor with nothing the person can see; the swap itself leaves the
   old programs in place until the new ones are complete, so the gap is short, and `soyeht service
@@ -133,7 +135,8 @@ not covered.
 - A `.deb` removed without `soyeht uninstall` ends the engine and the supervisor of each person
   who has them running, within about a minute, and they remove their own units as they go
   (ADR 0130, amendment). The terminals and agents running then end with them. Units of a person whose programs were not running at the time stay,
-  inert (`ConditionPathExists`), until `systemctl --user disable` removes them. The data stays.
+  inert (`ConditionPathExists`); `systemctl --user disable` drops their start at login. The data
+  stays.
 - Deleting the AppImage file removes nothing: the programs run from the folder it copied them to
   (`soyeht-next-appimage`), which is still there, so they neither end nor lose their units.
   "Uninstall Soyeht…" in the window, or `soyeht uninstall` through the AppImage, removes that
