@@ -86,6 +86,8 @@ public enum ClientPolicy {
     public static let pageSizeTranscript: UInt32 = 100
     public static let pageSizeTasks: UInt32 = 100
     public static let pageSizeWritingSection: UInt32 = 100
+    public static let webAgentDriving = "Agent driving · {host}"
+    public static let webAgentDrivingNoHost = "web pane"
     public static let terminalNotTakingInput = "The terminal is not taking input. What was typed or pasted after that point was not sent."
     public static let harnessSwitchTitle = "Switch agent"
     public static let harnessSwitchHandover = "This starts a new agent session. Recent messages and pending prompts are handed over as historical data."

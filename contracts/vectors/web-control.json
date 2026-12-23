@@ -1,5 +1,5 @@
 {
-  "description": "Who has a web pane (contract 11, section 4). Each case is a run of steps on one pane: `agent` is an agent's command arriving (`admitted` says whether it may run), `driving` is the engine saying an agent drives the pane (`web.agent_driving`) to a client that did not run the agent's command, `background` is the engine's own reload of a project page arriving, `person` is the person's input in the page, `handBack` is the badge's button. `personHasControl` after a step is also whether the pane shows the badge. Every client passes the same cases (WebControlHandoff in apps/shared, soyeht_client::web_host::Handoff).",
+  "description": "Who has a web pane (contract 11, section 4). Each case is a run of steps on one pane: `agent` is an agent's command arriving (`admitted` says whether it may run), `driving` is the engine saying an agent drives the pane (`web.agent_driving`) to a client that did not run the agent's command, `background` is the engine's own reload of a project page arriving, `person` is the person's input in the page, `handBack` is the badge's button. `personHasControl` after a step is also whether the pane shows the badge. `badges` are what the pane shows for a state: `agentActive` is an agent's command running or the engine saying one drives, `domain` is the engine's, `address` the page's. Every client passes the same cases (WebControlHandoff and WebControlBadge in apps/shared, soyeht_client::web_host::Handoff and Badge).",
   "cases": [
     {
       "name": "a pane no agent has used is never taken",
@@ -58,6 +58,47 @@
         { "step": "handBack", "personHasControl": false },
         { "step": "person", "personHasControl": true }
       ]
+    }
+  ],
+  "badges": [
+    {
+      "name": "nobody drives",
+      "personHasControl": false,
+      "agentActive": false,
+      "address": "http://127.0.0.1:5173/",
+      "badge": "none"
+    },
+    {
+      "name": "the engine names the site an agent drives",
+      "personHasControl": false,
+      "agentActive": true,
+      "domain": "docs.example.com",
+      "address": "http://127.0.0.1:5173/",
+      "badge": "agentDriving",
+      "text": "Agent driving · docs.example.com"
+    },
+    {
+      "name": "with no domain the address names the site",
+      "personHasControl": false,
+      "agentActive": true,
+      "address": "http://127.0.0.1:5173/a?b=1",
+      "badge": "agentDriving",
+      "text": "Agent driving · 127.0.0.1"
+    },
+    {
+      "name": "an address with no host",
+      "personHasControl": false,
+      "agentActive": true,
+      "address": "about:blank",
+      "badge": "agentDriving",
+      "text": "Agent driving · web pane"
+    },
+    {
+      "name": "the person's turn comes before an agent's command",
+      "personHasControl": true,
+      "agentActive": true,
+      "address": "http://127.0.0.1:5173/",
+      "badge": "yourTurn"
     }
   ]
 }

@@ -85,6 +85,25 @@ private let backgroundReload = WebCommandParams(
   }
 }
 
+@Test func thePaneSaysWhoDrivesItAsTheVectorSays() throws {
+  let cases = try ContractVector.load("web-control")["badges"].array ?? []
+  #expect(!cases.isEmpty)
+  for item in cases {
+    let badge = WebControlBadge(
+      personHasControl: item["personHasControl"] == .bool(true),
+      agentActive: item["agentActive"] == .bool(true),
+      domain: item["domain"].string, address: item["address"].string)
+    let expected: WebControlBadge? =
+      switch item["badge"].string {
+      case "none": .nothing
+      case "yourTurn": .yourTurn
+      case "agentDriving": item["text"].string.map(WebControlBadge.agentDriving)
+      default: nil
+      }
+    #expect(badge == expected, "\(item["name"].string ?? "")")
+  }
+}
+
 @MainActor @Test func localServerEventReplacesTheBoundedEngineList() throws {
   let client = EngineClient(socket: "/tmp/web-servers.sock")
   let server = LocalServer(

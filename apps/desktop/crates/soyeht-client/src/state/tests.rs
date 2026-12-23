@@ -3,6 +3,7 @@ use crate::commands::Command;
 use crate::screen::TerminalScreen;
 use crate::streams::StreamOutput;
 use crate::testing::{pane, pane_json, workspace, workspace_json};
+use crate::web_host::Badge;
 use serde_json::json;
 use soyeht_protocol::{ClientFocus, ProjectTrust, ProjectTrustEntry};
 
@@ -435,11 +436,20 @@ fn the_panes_an_agent_has_driven_are_kept_across_a_snapshot_and_forgotten_with_t
             json!({"paneId": pane, "on": on}),
         )
     };
+    let badge = |state: &State| state.web_badge("web1", false, "http://localhost:8000/");
     state.apply(driving("web2", false));
     assert!(!state.agent_has_driven("web2"));
     state.apply(driving("web1", true));
+    assert_eq!(
+        badge(&state),
+        Badge::AgentDriving("Agent driving \u{b7} localhost".into())
+    );
     state.apply(driving("web1", false));
+    assert_eq!(badge(&state), Badge::Nothing);
+    // An "off" lost with the connection does not leave the badge standing.
+    state.apply(driving("web1", true));
     state.apply(Event::Connected(panes()));
+    assert_eq!(badge(&state), Badge::Nothing);
     assert!(state.agent_has_driven("web1") && !state.agent_has_driven("web2"));
     state.remove_pane("web1");
     assert!(!state.agent_has_driven("web1"));
