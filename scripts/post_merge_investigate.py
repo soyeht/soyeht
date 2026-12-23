@@ -13,7 +13,7 @@ import check_editor_performance
 import gate_flakes
 import post_merge_hosts as hosts
 from gate_worktree import InfrastructureError
-from post_merge_culprit import BAD, GOOD, Search, last_green, locate_culprit, search_range
+from post_merge_culprit import BAD, GOOD, Search, can_be_culprit, last_green, locate_culprit, search_range
 from post_merge_editor import EDITOR_STEP, NEEDS_MEASUREMENT, lacks_measurement
 from post_merge_gate import (INFRASTRUCTURE_EXITS, UNSUPPORTED_STEP_EXIT, failing_step, gate_step_areas,
                              run_gate, step_with_prerequisites)
@@ -138,15 +138,14 @@ def investigate(root: Path, worktree: Path, scratch: Path, health: Path, record:
         record["note"] = (f"step {step} failed again, but {again.busy_after.describe()} is busy: the result is "
                           f"inconclusive, no commit is blamed and the next pass measures it again{load_note}")
         return
-    blame(root, worktree, scratch, health, record, since, command, remote, persistent, again, budget,
-          is_timing_sensitive(step, areas))
+    blame(root, worktree, scratch, health, record, since, command, remote, persistent, again, budget, areas)
 
 
 def blame(root: Path, worktree: Path, scratch: Path, health: Path, record: dict, since: str | None,
           command: list[str], remote: Remote | None, persistent: bool, again: Rerun,
-          budget: WaitBudget, timing: bool) -> None:
+          budget: WaitBudget, areas: dict[str, str] | None) -> None:
     """The failing step failed again: run it on the last green main, and only when it passes there
-    name the commit that broke it, or the candidates."""
+    name the commit that broke it, or the candidates. A commit that cannot reach the step is not named."""
     sha, step = record["sha"], record["failed_step"]
     green = last_green(health, since)
     commits = search_range(root, green, sha)
@@ -158,8 +157,11 @@ def blame(root: Path, worktree: Path, scratch: Path, health: Path, record: dict,
     else:
         # Also for one commit: the step has not been run on the last green main on this host yet.
         result = locate_culprit(root, worktree, green, commits, step, command, scratch, remote, persistent,
-                                again.measure if timing else None, budget)
+                                again.measure if is_timing_sensitive(step, areas) else None, budget)
         settle_control(root, record, green, commits, result)
+        if result.culprit and not can_be_culprit(root, worktree, result.culprit, (areas or {}).get(step),
+                                                 persistent):
+            clear_culprit(record, again.measure())
     notes = [record.get("note"), f"the rerun also failed ({again.note})" if again.note else None]
     if record.get("flaky_steps"):
         flaked = ", ".join(flake["step"] for flake in record["flaky_steps"])
@@ -191,6 +193,20 @@ def settle_control(root: Path, record: dict, green: str, commits: list[str], res
         record["control"]["flaked"] = True
         record["note"] = "; ".join(filter(None, [record.get("note"), f"the control run of {step} on "
                                   f"{green[:12]} failed once and passed when run again"]))
+
+
+def clear_culprit(record: dict, load: Load | None) -> None:
+    """The search ended at a commit that cannot reach the failing step: the failure is the host's. The
+    commit stays in the record as `cleared`, with the load of the host after the search."""
+    commit, step = record.pop("culprit"), record["failed_step"]
+    record["cleared"], record["result"] = commit, HOST_RESULT
+    if load is not None:
+        record["load_after_search"] = load.as_record()
+    record["note"] = "; ".join(filter(None, [
+        record.get("note"), f"the search ended at {commit['sha'][:12]} ({commit['subject']}), which changes "
+        f"nothing that step {step} is built from: the step failed there on the code it passed on before, so the "
+        "failure is the host's or the environment's, no commit is blamed and nothing is reverted"
+        + (f" ({load.describe()} after the search)" if load is not None else "")]))
 
 
 def run_unrun_steps(worktree: Path, base: str | None, record: dict, log: Path, scratch: Path,

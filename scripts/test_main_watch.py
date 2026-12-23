@@ -14,6 +14,7 @@ import main_watch
 import post_merge
 import post_merge_editor
 import post_merge_gate
+import post_merge_investigate
 import post_merge_records
 from test_post_merge_fixtures import FAKE_EDITOR_GATE, FAKE_GATE, commit, git, isolate_environment
 
@@ -204,6 +205,17 @@ class RevertTests(WatchCase):
         self.assertEqual(self.gh_calls(), [])
         self.assertEqual(self.origin_branches(), ["main"])
         self.assertEqual(self.origin_head(), head)
+
+    def test_a_culprit_that_cannot_reach_the_failing_step_plans_no_revert(self):
+        self.assertEqual(self.watch(), 0)
+        blamed = self.land("desktop only", {"apps/desktop/a.rs": "1", "broken": "x"})
+        with mock.patch.object(post_merge_investigate, "can_be_culprit", return_value=False) as judged:
+            self.assertEqual(self.watch(), main_watch.RED_EXIT)
+        self.assertEqual(judged.call_args.args[2], blamed)
+        status = self.status()
+        self.assertEqual((status["result"], status["revert"], status["culprit"]), ("host", None, None))
+        self.assertIn("no commit is blamed", status["note"])
+        self.assertEqual(self.gh_calls(), [])
 
     def test_a_host_result_is_tried_again_by_a_later_pass_but_not_in_a_hurry(self):
         self.assertEqual(self.watch("--apply"), 0)

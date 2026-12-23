@@ -10,7 +10,8 @@ all the new ones). The gate and the culprit search are post_merge's: a red step 
 once, a pass is `flaky` and blames nobody. Otherwise the failing step runs on the last green main
 as a control: a step that fails there too is the host's or the environment's (result `host`, nothing
 is reverted, and the pass stays open: post_merge runs it again after `HOST_RETRY_SECONDS`), and one that passes there starts a search over the commits since, which names one
-culprit, or several candidates when commits cannot run the failing step.
+culprit, or several candidates when commits cannot run the failing step. A search that ends at a commit
+that cannot reach the failing step names nobody: that result is `host` too.
 
 On a confirmed culprit, with `--apply`, it reverts that commit: a branch `main-watch/revert-<sha>`
 from `origin/main` with `git revert`, pushed as a new branch, a pull request titled

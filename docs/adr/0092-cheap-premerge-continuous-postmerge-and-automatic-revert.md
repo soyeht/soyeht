@@ -1,6 +1,7 @@
 # ADR 0092: A cheap gate before the merge, a continuous gate after it, and an automatic revert
 
-- Status: accepted; the desktop and e2e steps of the fast tier and the hosted check are amended at the end
+- Status: accepted; the desktop and e2e steps of the fast tier, the hosted check, and the commits the
+  culprit search may name, are amended at the end
 - Date: 2026-10-16
 
 ## Context
@@ -267,3 +268,40 @@ not kept either, for the reason given above. The pinned release of `sccache` is 
   so nothing that a pull request compiled can reach main.
 - `SCCACHE_CACHE_SIZE` bounds each directory. GitHub keeps 10 GB for the repository and evicts what was
   used least recently.
+
+## Amendment (2026-12-22): a commit that cannot reach the failing step is not its culprit
+
+The timing step `engine:timing-frame-dense` failed on main `3b119ae6e` and again on its rerun, passed
+on the last green main, and failed on `53ce5f16b`: the search named that commit and planned its
+revert, and the merges stopped. The commit changes no file under `engine/`. The step ran the same
+code on both sides, on a Linux host whose load (37 to 52 on 56 processors) is under the limit that
+makes a probe inconclusive. The control run says that a step can pass on this host now; it does not
+say that a later failure is the commit's.
+
+So the last thing asked before a commit is named is whether it can have done it. `gate_plan.can_break`
+answers with the plan's own rules, those of the checkout that runs the watch, applied to the workspaces
+and vector readers of the commit's tree. A commit whose paths do not select the engine (`CROSS_READS`
+included), and that changes no vector file an engine source reads (the `tests/` directories included,
+which the fast plan leaves to the full tier) and no other file an engine test reads (below), cannot
+break a step of the areas `engine` and `timing` (the timing steps are tests of the engine crate). The run
+is then recorded as `host`, as when the control fails: no commit is blamed, no revert is planned, and a
+later pass runs the head again.
+The record keeps the commit under `cleared` and the host's load after the search (`load_after_search`);
+that of a timing-sensitive step also has `load`, from before its rerun.
+
+- The answer is "it can" whenever the plan cannot tell: an unknown path, a workspace that cannot be
+  read, any other area. The reads of the Swift packages, the app builds and the suites are not held to
+  the table by a test, so no commit is ruled out for their steps.
+- The plan selects everything for three files that no engine step reads: the desktop's `Cargo.toml` and
+  `Cargo.lock`, and `THIRD-PARTY-NOTICES.txt` (all three were in the commit above). The search leaves
+  them out (`NOT_READ_BY_THE_ENGINE`, which a test holds to the engine's sources); the fast tier is
+  as wide as it was.
+- One engine test reads sources the plan does not select the engine for: `tcp_listeners.rs` of
+  `soyeht-platform` walks `apps/desktop/crates/`, so a listener bound there passes the fast tier and
+  fails `engine:test` after the merge. Such a commit stays a possible culprit of an `engine` step
+  (`READ_BY_ENGINE_TESTS`). It is ruled out for a `timing` step, which runs one test of `soyeht-engine`:
+  the commit above changed those sources too. A test holds every path that an engine source names from
+  the root of the repository to that list or to the plan. Neither it nor the scan behind `CROSS_READS`
+  sees a path built at run time.
+- Only the commit the search ends at is asked about. A range with several candidates is reported as
+  before, and reverts nothing.

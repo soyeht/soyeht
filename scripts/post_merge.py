@@ -32,7 +32,9 @@ and no commit is blamed or reverted; one that cannot run there blames nobody eit
 run is run again by a later pass, not sooner than `HOST_RETRY_SECONDS` after it started.
 Only when it passes there does it find the culprit among the first-parent commits since the last
 green main, running only the failing step (`check_all.sh --only STEP_ID`, with the steps it depends on) on a binary search of
-them. It never pushes, reverts or edits main: it reports the culprit commit, the failing
+them. When the search ends at a commit whose paths cannot select the area of the failing step
+(`gate_plan.can_break`), the result is `host` as well: the step ran the same code there as on the commit
+before it. It never pushes, reverts or edits main: it reports the culprit commit, the failing
 step and the log, and exits 1. A commit that cannot run the step, or cannot be checked
 out, is skipped; if that leaves several candidates, all of them are reported.
 
