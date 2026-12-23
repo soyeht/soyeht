@@ -439,6 +439,7 @@ class ReviewTests(unittest.TestCase):
             "apps/mac/SoyehtAvatarBuild.entitlements",
             "engine/soyeht-engine/src/auth.rs",
             "engine/soyeht-engine/src/push/mod.rs",
+            "engine/soyeht-engine/src/moves/clone.rs",
             "scripts/check_all.sh",
             "apps/desktop/crates/soyeht-voice-providers/src/vault.rs",
             "apps/desktop/crates/soyeht-voice-providers/src/cloud/store.rs",

@@ -174,7 +174,8 @@ CARRY = (
     "engine/soyeht-vcs/tests/hostile_repository.rs",
 )
 ENGINE_CORE = ("core", "dispatch", "server", "agents")
-SECURITY_ENGINE = ("auth", "pairing", "push", "network", "ui_attestation")
+# `moves` decides who may make this machine clone and check out a repository.
+SECURITY_ENGINE = ("auth", "moves", "pairing", "push", "network", "ui_attestation")
 
 
 @dataclass(frozen=True)

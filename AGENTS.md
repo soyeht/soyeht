@@ -611,7 +611,8 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   protocol and `contracts/profiles.json`, an editor, security-sensitive code (all of
   `soyeht-platform/src`, `soyeht-ptyd`, `soyeht-vcs/src/carry` (git on a repository another machine
   chose) with the tests of what it refuses (`carry_hooks`, `carry_refusals`, `hostile_repository`),
-  `auth`, `pairing`, `push`, `network`, `ui_attestation`, web permissions), dependencies
+  `moves` (who may start such a clone), `auth`, `pairing`, `push`, `network`, `ui_attestation`,
+  web permissions), dependencies
   (`Cargo.toml`, `Cargo.lock`, `Package.swift`), a ratchet exception
   (`quality_baseline_justifications.json`, `dead_pub_allowlist.json`) or the gate scripts and their tests. A required review is done by a second
   agent before the merge. An `optional` change merges on a green fast tier with no separate
