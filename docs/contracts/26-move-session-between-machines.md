@@ -1054,8 +1054,8 @@ and can finish it from the engines' states alone.
     engine gives in `welcome`. When there is none it is `moveAnotherComputer`, because the other end
     shows it on its own machine; in this window the words still say `moveThisComputer`.
   - The Mac goes by the moves the machine's engine last told it (see "The machine a move starts
-    from" below), so the rule holds after the sheet was closed, and after the app started again once the machine has
-    answered.
+    from" above), so the rule holds after the sheet was closed, and after the app started again once
+    the machine has answered.
   - A machine that is removed, or whose changed engine the person confirms, takes its handle with
     it: a move that is open on the old one is not carried to the new engine, and its sheet says that
     the computer does not answer.
