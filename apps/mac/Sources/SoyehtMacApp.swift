@@ -202,12 +202,10 @@ private struct AppQuestions: ViewModifier {
     let move = relocation.question
     let question = move ?? engineService.question(engineConnected: client.connected)
     content.questionSheet(question) { answer in
-      Task {
-        if let move {
-          await relocation.answer(answer, to: move)
-        } else {
-          await engineService.answer(answer)
-        }
+      if let move {
+        await relocation.answer(answer, to: move)
+      } else {
+        await engineService.answer(answer)
       }
     }
   }

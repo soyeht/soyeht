@@ -2,10 +2,14 @@ import SoyehtClient
 import SwiftUI
 
 /// One question (`QuestionPresentation`) on the flat surface of the app's sheets: one ink button,
-/// Return for it, Escape for the answer that changes nothing. Only an answer takes it away.
+/// and the keys the question names. Only an answer, or the state that asked, takes it away.
 private struct QuestionSheet: View {
   let question: QuestionPresentation
-  let answer: (QuestionPresentation.Answer) -> Void
+  /// False while the sheet goes away: it still draws its last question and answers nothing.
+  let asking: Bool
+  let answer: @MainActor (QuestionPresentation.Answer) async -> Void
+  /// An answer is being applied: another press waits for it.
+  @State private var answering = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x18) {
@@ -28,8 +32,9 @@ private struct QuestionSheet: View {
     // Escape, also when the answer that changes nothing is the primary button: a button takes
     // one keyboard shortcut, and that one takes Return.
     .background {
-      Button(question.dismissTitle) { answer(.dismiss) }
+      Button(question.dismissTitle) { give(.dismiss) }
         .keyboardShortcut(.cancelAction)
+        .disabled(answering || !asking)
         .frame(width: 0, height: 0)
         .opacity(0)
         .focusable(false)
@@ -42,16 +47,47 @@ private struct QuestionSheet: View {
   }
 
   @ViewBuilder private func button(_ choice: QuestionPresentation.Answer) -> some View {
-    let kind = question.kind(of: choice)
     let button = Button(
       question.label(of: choice),
       role: choice == .dismiss ? .cancel : question.isDestructive ? .destructive : nil
-    ) { answer(choice) }
-    switch kind {
+    ) { give(choice) }
+    .disabled(answering || !asking)
+    switch question.kind(of: choice) {
     case .primary: button.buttonStyle(.floatingPrimary).keyboardShortcut(.defaultAction)
     case .secondary: button.buttonStyle(.floatingSecondary)
-    case .destructive: button.buttonStyle(.floatingDanger)
+    case .destructive:
+      button.buttonStyle(.floatingDanger)
+        .keyboardShortcut(
+          question.keys(of: choice).contains(.commandDelete)
+            ? KeyboardShortcut(.delete, modifiers: .command) : nil)
     }
+  }
+
+  private func give(_ choice: QuestionPresentation.Answer) {
+    answering = true
+    Task {
+      await answer(choice)
+      answering = false
+    }
+  }
+}
+
+private struct QuestionSheetHost: ViewModifier {
+  let question: QuestionPresentation?
+  let answer: @MainActor (QuestionPresentation.Answer) async -> Void
+  /// The last question asked, drawn while the sheet goes away.
+  @State private var last: QuestionPresentation?
+
+  func body(content: Content) -> some View {
+    content
+      .onChange(of: question, initial: true) { _, now in
+        if let now { last = now }
+      }
+      .sheet(isPresented: Binding(get: { question != nil }, set: { _ in })) {
+        if let shown = question ?? last {
+          QuestionSheet(question: shown, asking: question != nil, answer: answer)
+        }
+      }
   }
 }
 
@@ -59,10 +95,9 @@ extension View {
   /// Asks `question` in a sheet while there is one. The state that makes the question decides when
   /// the sheet shows, so an answer must change that state.
   func questionSheet(
-    _ question: QuestionPresentation?, answer: @escaping (QuestionPresentation.Answer) -> Void
+    _ question: QuestionPresentation?,
+    answer: @escaping @MainActor (QuestionPresentation.Answer) async -> Void
   ) -> some View {
-    sheet(isPresented: Binding(get: { question != nil }, set: { _ in })) {
-      if let question { QuestionSheet(question: question, answer: answer) }
-    }
+    modifier(QuestionSheetHost(question: question, answer: answer))
   }
 }

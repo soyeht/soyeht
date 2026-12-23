@@ -272,3 +272,51 @@ private func textEdit() -> TextEdit {
   let closed = try await closing(.terminal, typing: false)
   #expect(closed.methods == [.paneClose])
 }
+
+/// A client that holds one document pane and its file, as it is while the close question shows.
+@MainActor private func client(
+  asking mode: PaneMode, dirty: Bool = false, conflicted: Bool = false
+) throws -> EngineClient {
+  let client = EngineClient(socket: "/tmp/pane-close-pending.sock")
+  client.upsertWorkspace(workspace("repo"))
+  try client.applyPaneCreated(
+    PaneCreatedEvent(eventId: "1", at: "2026-12-23T12:00:00Z", pane: pane("p", mode: mode)))
+  client.editorFiles["f"] = EditorFileView(
+    file: file(path: "/repo/texts/essay.md", dirty: dirty, conflicted: conflicted))
+  return client
+}
+
+@MainActor @Test func aDocumentWhoseSaveLandsOrConflictEndsIsClosedAsAsked() throws {
+  for (mode, dirty, conflicted) in [(PaneMode.writing, true, false), (.editor, false, true)] {
+    let client = try client(asking: mode, dirty: dirty, conflicted: conflicted)
+    #expect(client.pendingClose(forPane: "p").question != nil, "\(mode)")
+    client.editorFiles["f"] = EditorFileView(file: file(path: "/repo/texts/essay.md"))
+    #expect(client.pendingClose(forPane: "p") == .close, "\(mode)")
+  }
+}
+
+@MainActor @Test func aPaneThatWentAwayLeavesNothingToClose() throws {
+  for mode in [PaneMode.terminal, .agent, .web, .writing, .editor] {
+    let client = try client(asking: mode, dirty: true, conflicted: true)
+    #expect(client.pendingClose(forPane: "p").question != nil, "\(mode)")
+    client.removePane("p")
+    #expect(client.pendingClose(forPane: "p") == .drop, "\(mode)")
+  }
+}
+
+@MainActor @Test func aDocumentWhoseFileCannotBeReadIsNotClosedUnasked() throws {
+  let client = try client(asking: .writing, dirty: true)
+  client.editorFiles = [:]
+  #expect(client.pendingClose(forPane: "p") == .drop)
+}
+
+@MainActor @Test func aWorkspaceEmptiedElsewhereIsClosedAndAGoneOneIsForgotten() throws {
+  let emptied = try client(asking: .terminal)
+  #expect(emptied.pendingClose(forWorkspace: "w").question != nil)
+  emptied.removePane("p")
+  #expect(emptied.pendingClose(forWorkspace: "w") == .close)
+
+  let gone = try client(asking: .terminal)
+  gone.applyWorkspaceClosed(.object(["workspaceId": .string("w")]))
+  #expect(gone.pendingClose(forWorkspace: "w") == .drop)
+}

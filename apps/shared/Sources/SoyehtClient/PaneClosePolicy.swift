@@ -6,16 +6,36 @@ public struct CloseConfirmation: Equatable, Sendable {
   public let title: String
   public let message: String
   public let confirmTitle: String
+  /// Whether agreeing loses something: a running program ends, or unsaved text is gone.
+  public let isDestructive: Bool
 
-  public init(title: String, message: String, confirmTitle: String = "Close") {
+  public init(
+    title: String, message: String, confirmTitle: String = "Close", isDestructive: Bool = true
+  ) {
     self.title = title
     self.message = message
     self.confirmTitle = confirmTitle
+    self.isDestructive = isDestructive
   }
 
   /// The question for a pane that runs a process: a terminal, an agent or a web page.
   public static let runningPane = CloseConfirmation(
     title: "Close pane?", message: "The process in this pane will be terminated.")
+}
+
+/// What a close that waits for the person's answer is now. The question is read from the replica,
+/// so it can go by itself: the pane is closed from elsewhere, or a document's save lands.
+public enum PendingClose: Equatable, Sendable {
+  /// The question still stands.
+  case asking(CloseConfirmation)
+  /// Nothing is left to ask: the close the person asked for happens.
+  case close
+  /// What was to close is gone, or can no longer be judged: the request is dropped.
+  case drop
+
+  public var question: CloseConfirmation? {
+    if case .asking(let question) = self { question } else { nil }
+  }
 }
 
 /// When closing a pane or a workspace asks first. The Mac and the paired iPhone and iPad share
@@ -42,7 +62,8 @@ public enum PaneClosePolicy {
       guard EditorTabPolicy.closeNeedsConfirmation(file) else { return nil }
       return CloseConfirmation(
         title: "Close \(fileName(file, fallback: pane.name))?",
-        message: "Its changes conflict with the file on disk. The draft stays on the computer.")
+        message: "Its changes conflict with the file on disk. The draft stays on the computer.",
+        isDestructive: false)
     }
   }
 
@@ -80,6 +101,23 @@ extension EngineClient {
     }
     return PaneClosePolicy.confirmation(
       for: workspace, paneCount: panes.filter { $0.workspaceId == workspaceId }.count)
+  }
+
+  /// What the close of the pane that waits for its answer is now.
+  public func pendingClose(forPane paneId: String) -> PendingClose {
+    if let question = closeConfirmation(forPane: paneId) { return .asking(question) }
+    // Only a document stops asking while its pane is there, and only its file can say that it
+    // has nothing left to lose: without the file the pane stays.
+    let judged =
+      panes.contains { $0.paneId == paneId }
+      && editorFiles.values.contains { $0.file.paneId == paneId }
+    return judged ? .close : .drop
+  }
+
+  /// What the close of the workspace that waits for its answer is now.
+  public func pendingClose(forWorkspace workspaceId: String) -> PendingClose {
+    if let question = closeConfirmation(forWorkspace: workspaceId) { return .asking(question) }
+    return workspaces.contains { $0.workspaceId == workspaceId } ? .close : .drop
   }
 
   /// Closes a workspace and its panes, after what was typed in its documents has reached the

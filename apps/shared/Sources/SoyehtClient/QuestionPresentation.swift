@@ -2,8 +2,8 @@ import SoyehtProtocol
 
 /// A question the app asks in its own flat sheet (ADR 0191), never in a system alert: the words
 /// and at most two answers. The rules of the keyboard and of the buttons are here: Return gives
-/// `primary`, the one ink button, Escape gives `.dismiss`, and an answer that loses something is
-/// never `primary`.
+/// `primary`, the one ink button, Escape gives `.dismiss`, an answer that loses something is
+/// never `primary`, and it has Command-Delete, the platform's key for throwing something away.
 public struct QuestionPresentation: Equatable, Sendable {
   public enum Answer: Equatable, Sendable {
     /// Does what the question proposes.
@@ -14,6 +14,10 @@ public struct QuestionPresentation: Equatable, Sendable {
 
   public enum ButtonKind: Equatable, Sendable {
     case primary, secondary, destructive
+  }
+
+  public enum Key: Equatable, Sendable {
+    case returnKey, escape, commandDelete
   }
 
   public let title: String
@@ -52,12 +56,21 @@ public struct QuestionPresentation: Equatable, Sendable {
     return answer == .confirm && isDestructive ? .destructive : .secondary
   }
 
+  /// The keys that give `answer`.
+  public func keys(of answer: Answer) -> [Key] {
+    var keys: [Key] = []
+    if answer == primary { keys.append(.returnKey) }
+    if answer == .dismiss { keys.append(.escape) }
+    if kind(of: answer) == .destructive { keys.append(.commandDelete) }
+    return keys
+  }
+
   /// What a person is asked before a pane or a workspace goes (`PaneClosePolicy`).
   public static func closing(_ confirmation: CloseConfirmation) -> Self {
     Self(
       title: confirmation.title, message: confirmation.message,
       confirmTitle: confirmation.confirmTitle, dismissTitle: ClientPolicy.cancel,
-      isDestructive: true)
+      isDestructive: confirmation.isDestructive)
   }
 
   /// The one question before the engine is set up to start at login.

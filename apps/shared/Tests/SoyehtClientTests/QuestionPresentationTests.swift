@@ -8,6 +8,7 @@ private let questions: [QuestionPresentation] = [
   .appMoveReport(title: "Failed", report: "No.", offersRetry: true),
   .appMoveReport(title: "Moved", report: "Open it.", offersRetry: false),
   .closing(.runningPane),
+  .closing(CloseConfirmation(title: "Close a.rs?", message: "Stays.", isDestructive: false)),
 ]
 
 @Test(arguments: questions)
@@ -21,6 +22,13 @@ func aQuestionHasOneInkButtonAtTheTrailingEdgeAndNeverOneThatLosesSomething(
   if question.isDestructive {
     #expect(question.primary == .dismiss, "Return never agrees to lose something")
     #expect(question.kind(of: .confirm) == .destructive)
+    #expect(question.keys(of: .confirm) == [.commandDelete])
+    #expect(question.keys(of: .dismiss) == [.returnKey, .escape])
+  } else if question.confirmTitle != nil {
+    #expect(question.keys(of: .confirm) == [.returnKey])
+    #expect(question.keys(of: .dismiss) == [.escape])
+  } else {
+    #expect(question.keys(of: .dismiss) == [.returnKey, .escape])
   }
 }
 
@@ -62,4 +70,18 @@ func aQuestionHasOneInkButtonAtTheTrailingEdgeAndNeverOneThatLosesSomething(
   #expect(only.answers == [.dismiss])
   #expect(only.kind(of: .dismiss) == .primary)
   #expect(only.label(of: .dismiss) == ClientPolicy.ok)
+}
+
+@Test func aCloseThatLosesNothingAgreesOnReturn() throws {
+  let editor = PaneLayoutFixture.pane("p", workspace: "w", mode: .editor)
+  let conflicted = FileDocument(
+    fileId: "f", paneId: "p", workspaceId: "w", path: "/repo/a.rs", language: .plain_text,
+    revision: "1", diskRevision: "2", lineCount: 1, byteCount: "1", dirty: true, conflicted: true,
+    watching: true)
+  let asked = try #require(PaneClosePolicy.confirmation(for: editor, file: conflicted))
+  #expect(!asked.isDestructive, "the draft stays on the computer")
+  let question = QuestionPresentation.closing(asked)
+  #expect(question.primary == .confirm)
+  #expect(question.answers == [.dismiss, .confirm])
+  #expect(CloseConfirmation.runningPane.isDestructive)
 }
