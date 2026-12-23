@@ -58,7 +58,7 @@ fn refused_with(answer: &Answer, expected: Refusal) {
 }
 
 /// The hello of a paired device on `connection`: its signed proof and its own nonce.
-fn device_hello(rig: &mut Rig, connection: &str, seed: u8, token: &str) -> Answer {
+fn signed_hello(rig: &Rig, connection: &str, seed: u8, token: &str) -> Value {
     let nonce = rig.core.clients[connection].nonce;
     let client_nonce = [9u8; 32];
     let proof = key(seed).sign(&auth::hello_bytes(
@@ -67,9 +67,13 @@ fn device_hello(rig: &mut Rig, connection: &str, seed: u8, token: &str) -> Answe
         &rig.core.store.db_id,
         token,
     ));
-    let hello = json!({"jsonrpc":"2.0","id":1,"method":"hello","params":{
+    json!({"jsonrpc":"2.0","id":1,"method":"hello","params":{
         "client":"phone","clientVersion":"1","protocolVersion":1,"deviceToken":token,
-        "proof":STANDARD.encode(proof.to_bytes()),"clientNonce":STANDARD.encode(client_nonce)}});
+        "proof":STANDARD.encode(proof.to_bytes()),"clientNonce":STANDARD.encode(client_nonce)}})
+}
+
+fn device_hello(rig: &mut Rig, connection: &str, seed: u8, token: &str) -> Answer {
+    let hello = signed_hello(rig, connection, seed, token);
     rig.core
         .dispatch_inline(connection, hello)
         .map(|outcome| match outcome {
@@ -410,6 +414,64 @@ async fn a_paired_device_s_node_cannot_pair_another_over_either_family() {
     rig.peers.set_node(ip(OTHER_ADDRESS), Some(OTHER_NODE));
     let other = tailnet_peer(&mut rig, OTHER_ADDRESS);
     assert!(begin(&mut rig, &other, &window, "Second phone", 8).is_ok());
+}
+
+/// The requests a device sends on `phone` after its revocation are refused and change nothing.
+fn assert_asks_for_nothing_more(rig: &mut Rig, app: &str, phone: &str) {
+    let folder = rig.core.directory.to_str().unwrap().to_owned();
+    for (method, params) in [
+        ("workspace.create", json!({"name":"Late","path":folder})),
+        ("pane.create", json!({"workspaceId":"w","mode":"terminal"})),
+        ("pane.input", json!({"paneId":"p","bytes":"bHMK"})),
+    ] {
+        let answer = rig.call(phone, method, params);
+        assert_eq!(kind(&answer), ErrorKind::Unauthorized, "{method}");
+        assert_eq!(text(&answer), "Connection closed", "{method}");
+    }
+    let workspaces = rig.call(app, "workspace.list", json!({})).unwrap();
+    assert_eq!(workspaces["items"], json!([]));
+}
+
+/// The app, the id of a device it approved, and the device's signed-in connection.
+async fn signed_in(seed: u8) -> (Rig, String, String, String) {
+    let (mut rig, app, window) = rig_with_window();
+    let (token, id) = paired(&mut rig, &app, &window, seed).await;
+    let phone = tailnet_peer(&mut rig, &phone_address().to_string());
+    device_hello(&mut rig, &phone, seed, &token).unwrap();
+    (rig, app, id, phone)
+}
+
+#[tokio::test]
+async fn a_device_the_person_revoked_asks_for_nothing_more_on_its_connection() {
+    let (mut rig, app, id, phone) = signed_in(31).await;
+    rig.call(&app, "device.revoke", json!({"deviceId":id}))
+        .unwrap();
+    assert_asks_for_nothing_more(&mut rig, &app, &phone);
+}
+
+/// Its connection stays open until the answer is written, which a slow reader can put off.
+#[tokio::test]
+async fn a_device_that_revoked_itself_is_answered_and_asks_for_nothing_more() {
+    let (mut rig, app, id, phone) = signed_in(32).await;
+    let answer = rig.call(&phone, "device.revoke", json!({"deviceId":id}));
+    assert_eq!(answer.unwrap()["deviceId"], id);
+    assert!(!rig.core.clients[&phone].outbox.is_closed());
+    assert_asks_for_nothing_more(&mut rig, &app, &phone);
+}
+
+#[tokio::test]
+async fn a_hello_that_waits_for_its_node_is_refused_when_the_device_is_revoked_meanwhile() {
+    let (mut rig, app, window) = rig_with_window();
+    let (token, id) = paired(&mut rig, &app, &window, 33).await;
+    let phone = tailnet_peer(&mut rig, &phone_address().to_string());
+    let hello = signed_hello(&rig, &phone, 33, &token);
+    let Outcome::Offload(lookup) = rig.core.dispatch(&phone, hello).unwrap() else {
+        panic!("the hello did not look its node up")
+    };
+    rig.call(&app, "device.revoke", json!({"deviceId":id}))
+        .unwrap();
+    let refused = lookup.run_inline(&mut rig.core).map(|_| json!({}));
+    assert_eq!(kind(&refused), ErrorKind::Unauthorized);
 }
 
 #[tokio::test]

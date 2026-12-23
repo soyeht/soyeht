@@ -3613,6 +3613,22 @@ public struct PaneConfigSetResult: Codable, Sendable {
     }
 }
 
+public struct PaneSessionResetParams: Codable, Sendable {
+    public var `paneId`: Id
+    public var `idempotencyKey`: Id
+    public init(`paneId`: Id, `idempotencyKey`: Id) {
+        self.`paneId` = `paneId`
+        self.`idempotencyKey` = `idempotencyKey`
+    }
+}
+
+public struct PaneSessionResetResult: Codable, Sendable {
+    public var `paneId`: Id
+    public init(`paneId`: Id) {
+        self.`paneId` = `paneId`
+    }
+}
+
 public struct PaneHarnessSwitchParams: Codable, Sendable {
     public var `paneId`: Id
     public var `harness`: Id
@@ -3896,6 +3912,21 @@ public struct ModelListResult: Codable, Sendable {
         self.`options` = `options`
         self.`source` = `source`
         self.`nextCursor` = `nextCursor`
+    }
+}
+
+public struct PaneSessionResetEvent: Codable, Sendable {
+    public var `eventId`: Decimal
+    public var `at`: String
+    public var `actor`: Actor?
+    public var `paneId`: Id
+    public var `generation`: UInt32
+    public init(`eventId`: Decimal, `at`: String, `actor`: Actor? = nil, `paneId`: Id, `generation`: UInt32) {
+        self.`eventId` = `eventId`
+        self.`at` = `at`
+        self.`actor` = `actor`
+        self.`paneId` = `paneId`
+        self.`generation` = `generation`
     }
 }
 
@@ -10030,6 +10061,7 @@ public enum RequestMethod: String, Codable, Sendable, CaseIterable {
     case paneElicitationAnswer = "pane.elicitation.answer"
     case paneConfigSet = "pane.config.set"
     case paneHarnessSwitch = "pane.harness.switch"
+    case paneSessionReset = "pane.session.reset"
     case paneAuthStart = "pane.auth.start"
     case paneAuthCancel = "pane.auth.cancel"
     case paneAuthLogout = "pane.auth.logout"
@@ -10193,6 +10225,7 @@ public enum EventName: String, Codable, Sendable, CaseIterable {
     case powerChanged = "power.changed"
     case projectTrustChanged = "project.trust_changed"
     case paneSessionStarted = "pane.session_started"
+    case paneSessionReset = "pane.session_reset"
     case paneTurnEnded = "pane.turn_ended"
     case paneQueued = "pane.queued"
     case panePermissionRequested = "pane.permission_requested"
@@ -10290,6 +10323,7 @@ public let eventRegistry: [EventName: EventDescriptor] = [
     .powerChanged: EventDescriptor(paramsType: "PowerStatus", durable: false),
     .projectTrustChanged: EventDescriptor(paramsType: "ProjectTrustChangedEvent", durable: true),
     .paneSessionStarted: EventDescriptor(paramsType: "PaneSessionStartedEvent", durable: true),
+    .paneSessionReset: EventDescriptor(paramsType: "PaneSessionResetEvent", durable: true),
     .paneTurnEnded: EventDescriptor(paramsType: "PaneTurnEndedEvent", durable: true),
     .paneQueued: EventDescriptor(paramsType: "PaneQueuedEvent", durable: true),
     .panePermissionRequested: EventDescriptor(paramsType: "PanePermissionRequestedEvent", durable: true),
