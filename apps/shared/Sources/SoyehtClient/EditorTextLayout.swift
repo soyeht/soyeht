@@ -60,10 +60,17 @@
       select(plan.selections, in: textView)
     }
 
-    /// Selects `ranges` and brings the first one into view, down and sideways.
+    /// Selects `ranges` and brings into view, down and sideways, the end of the first one that
+    /// moved: the caret, or the end a Vim visual motion drags.
     public static func select(_ ranges: [NSRange], in textView: NSTextView) {
+      let before = textView.selectedRange()
       textView.selectedRanges = ranges.map(NSValue.init(range:))
-      textView.scrollRangeToVisible(textView.selectedRange())
+      let range = textView.selectedRange()
+      let startMoved =
+        range.location < before.location
+        || (range.location > before.location && NSMaxRange(range) == NSMaxRange(before))
+      let end = startMoved ? range.location : NSMaxRange(range)
+      textView.scrollRangeToVisible(NSRange(location: end, length: 0))
     }
 
     /// The paragraph style of code: fixed line height, tab stops every
