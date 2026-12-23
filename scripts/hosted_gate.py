@@ -1,11 +1,20 @@
 #!/usr/bin/env python3
 """What the hosted check knows beside the gate's own steps (ADR 0092, amendment of 2026-12-22).
 
-`.github/workflows/check-all.yml` builds and tests a pull request once per push, in the job
-`merge-gate`, which reads no text of the pull request. The steps that do read it run in the cheap
-Linux jobs (`check_all.sh --pr-text only`), also when only the title, the body or the base branch
-changes. This script gives those jobs what an event cannot tell them:
+`.github/workflows/check-all.yml` builds and tests a pull request once per push, in parts that run at
+the same time on Linux and on a Mac; the job `merge-gate` is green when all of them are. None reads the
+text of the pull request. The steps that do read it run in the cheap Linux jobs
+(`check_all.sh --pr-text only`), also when only the title, the body or the base branch changes. This
+script gives those jobs what an event cannot tell them:
 
+    hosted_gate.py plan [--base SHA] [--fill-caches]
+        prints `parts=JSON`, `engine-tests=ARGS` and `day=DATE`: the steps `check_all.sh --list` names
+        for the change, each in one part (`LINUX_PARTS`), which the part's job runs with
+        `check_all.sh --only`, as `gate_remote.py` runs the two halves of the local gate. A change of
+        engine code that differs on macOS repeats `MAC_ENGINE_STEPS` on the Mac. A part that
+        compiles Rust has the prefix of its build cache; the day ends the key. `--fill-caches`, for a
+        push to main, plans every area when main has no cache of the day for one of the parts: only
+        main saves caches, and the pull requests restore them.
     hosted_gate.py event --out FILE
         writes the event with the title, body and base the pull request has now: an event file
         holds the text of the moment the run was created, also in a rerun. Prints `base=SHA`, the
@@ -19,8 +28,9 @@ changes. This script gives those jobs what an event cannot tell them:
         later gate of the same head failed. A green gate counts only when it covered
         every file the pull request changes against its base now (`uncovered`).
 
-All read GITHUB_REPOSITORY and GITHUB_EVENT_PATH and ask the API through `gh`, and run in a checkout
-of the pull request's merge commit. The lines they print are for `$GITHUB_OUTPUT`.
+`plan` needs the checkout, and the API for `--fill-caches`. The others read GITHUB_REPOSITORY and
+GITHUB_EVENT_PATH, ask the API through `gh` and run in a checkout of the pull request's merge commit.
+The lines printed are for `$GITHUB_OUTPUT`.
 """
 
 from __future__ import annotations
@@ -32,15 +42,41 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
+from gate_base import resolve_base
+from gate_plan import changed_files, differs_on_macos
+from gate_remote import engine_test_args
 from gate_worktree import git
+from post_merge_gate import gate_step_areas, plan_problem
 
 ROOT = Path(__file__).resolve().parents[1]
 # The name of the job in the workflow: the base commit the gate compared with is part of it, which
 # is how a later run learns what the gate covered.
 GATE_CHECK = re.compile(r"merge-gate \(base ([0-9a-f]{40})\)")
+# The parts of the hosted gate and the areas of `check_all.sh` each runs. An area that no Linux part
+# names (Swift, the Apple apps, the editor measurement, the Android app) runs on the Mac.
+LINUX_PARTS = {
+    "checks": ("always", "gate_scripts", "typescript"),
+    "engine": ("engine", "protocol_vectors", "e2e", "timing"),
+    "desktop": ("desktop", "android_core"),
+}
+MAC_PART = "mac"
+# Run on the Mac as well when the change holds engine code that differs there (`gate_plan.MACOS_ENGINE`).
+# Linux runs them too: it is what compiles the other side of each `cfg`. The build is there for the tests,
+# which start its programs. The end-to-end suites and the TCC guard around them run on Linux only, where the
+# guard has nothing to check.
+MAC_ENGINE_STEPS = ("engine:clippy", "engine:build", "engine:test-changed")
+CACHED_PARTS = ("engine", "desktop", MAC_PART)
+# What the compiled dependencies, most of a build cache, are a function of.
+CACHE_INPUTS = ("rust-toolchain.toml", "engine/Cargo.lock", "apps/desktop/Cargo.lock", "apps/android/Cargo.lock")
+LINUX_RUNNER, MAC_RUNNER = "ubuntu-24.04", "macos-26"
+CHECK_ALL = ("bash", "scripts/check_all.sh", "--pr-text", "skip")
+# A changed path that selects every code area (`gate_plan.forces_everything`).
+EVERYTHING = "engine/Cargo.lock"
 NOT_STARTED = "9"  # after every time
 API_ATTEMPTS = 3
 API_PAUSE_SECONDS = 5
@@ -134,6 +170,55 @@ def uncovered(base: str, head: str, root: Path = ROOT) -> list[str]:
     return sorted(set(now) - set(then))
 
 
+def divide(areas: dict[str, str], macos_engine: bool = False) -> list[dict[str, str]]:
+    """The parts that have a step to run, as the rows of the workflow's matrix. `areas` maps the id
+    of each step of the run to its area; every step is in exactly one part, and with `macos_engine`
+    the Mac repeats `MAC_ENGINE_STEPS`."""
+    part_of = {area: part for part, names in LINUX_PARTS.items() for area in names}
+    steps: dict[str, list[str]] = {}
+    for step_id, area in areas.items():
+        steps.setdefault(part_of.get(area, MAC_PART), []).append(step_id)
+    if macos_engine:
+        steps.setdefault(MAC_PART, []).extend(MAC_ENGINE_STEPS)
+    return [{"part": part, "runner": runner(part), "steps": ",".join(ids)} for part, ids in steps.items()]
+
+
+def runner(part: str) -> str:
+    return MAC_RUNNER if part == MAC_PART else LINUX_RUNNER
+
+
+def cache_prefix(part: str, root: Path = ROOT) -> str:
+    """The key of a part's build cache without its day, or nothing for a part that has none."""
+    if part not in CACHED_PARTS:
+        return ""
+    inputs = hashlib.sha256(b"".join((root / path).read_bytes() for path in CACHE_INPUTS))
+    return f"gate-{part}-{runner(part)}-{inputs.hexdigest()[:16]}-"
+
+
+def lacks_a_cache(day: str, repository: str) -> bool:
+    """Whether main has no build cache of `day` for one of the parts that have one."""
+    pages = api(f"repos/{repository}/actions/caches?ref=refs/heads/main&key=gate-&per_page=100")
+    present = {cache["key"] for page in pages for cache in page["actions_caches"]}
+    return any(cache_prefix(part) + day not in present for part in CACHED_PARTS)
+
+
+def plan(base: str | None, everything: bool, root: Path = ROOT) -> tuple[list[dict[str, str]], str]:
+    """The parts of the fast tier for the checkout against `base`, and the engine crates to test."""
+    base = resolve_base(root, base)
+    with tempfile.TemporaryDirectory() as scratch:
+        command = list(CHECK_ALL)
+        if everything:
+            changed = Path(scratch) / "changed.txt"
+            changed.write_text(EVERYTHING + "\n")
+            command = ["env", f"SOYEHT_GATE_FILES_FROM={changed}", *command]
+        areas = gate_step_areas(root, command, "fast", None, base)
+    problem = plan_problem(areas, None)
+    if problem:
+        raise HostedGateError(problem)
+    macos_engine = everything or any(map(differs_on_macos, changed_files(base)))
+    return divide(areas, macos_engine), "" if everything else engine_test_args(root, base)
+
+
 def gate_state(event: dict, result: str | None, repository: str, root: Path = ROOT) -> str:
     request = event.get("pull_request")
     if request is None:  # a push has no text and no other base
@@ -162,10 +247,20 @@ def gate_state(event: dict, result: str | None, repository: str, root: Path = RO
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
+    planner = commands.add_parser("plan")
+    planner.add_argument("--base", help="full commit OID (default: merge-base of origin/main and HEAD)")
+    planner.add_argument("--fill-caches", action="store_true")
     commands.add_parser("event").add_argument("--out", type=Path, required=True)
     commands.add_parser("unchanged").add_argument("--digest", required=True)
     commands.add_parser("gate").add_argument("--result", help="the result of `merge-gate` in this run")
     arguments = parser.parse_args(argv)
+    if arguments.command == "plan":
+        day = datetime.now(UTC).date().isoformat()
+        everything = arguments.fill_caches and lacks_a_cache(day, os.environ["GITHUB_REPOSITORY"])
+        parts, engine_tests = plan(arguments.base or None, everything)
+        parts = [{**row, "cache": cache_prefix(row["part"])} for row in parts]
+        print(f"parts={json.dumps(parts)}\nengine-tests={engine_tests}\nday={day}")
+        return 0
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     repository = os.environ["GITHUB_REPOSITORY"]
     try:

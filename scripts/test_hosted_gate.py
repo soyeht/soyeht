@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -12,8 +13,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import gate_plan
 import hardening_gate
 import hosted_gate
+import post_merge_gate
+import post_merge_hosts
 import test_gate_list as gate_list
 from hosted_gate import FAILURE, SUCCESS, WAITING
 
@@ -257,11 +261,157 @@ class PullRequestTextTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 64)
 
 
+class PartsTests(unittest.TestCase):
+    """The hosted gate runs its steps in parts, on two systems: together they are the gate, no less."""
+
+    def parts_for(self, tier: str, files: list[str]) -> tuple[dict[str, list[str]], list[str]]:
+        """The steps of each part, and the steps of the whole run, for a change of `files`."""
+        rest = gate_list.listed_steps(tier, files, "--pr-text", "skip")
+        areas = {step_id: area for area, _, step_id in gate_list.gate_steps()}
+        rows = hosted_gate.divide({step_id: areas[step_id] for step_id in rest})
+        for row in rows:
+            self.assertEqual(row["runner"].startswith("macos"), row["part"] == hosted_gate.MAC_PART)
+        return {row["part"]: row["steps"].split(",") for row in rows}, rest
+
+    def test_the_parts_and_the_text_steps_are_the_whole_tier_for_every_kind_of_change(self):
+        for tier in ("fast", "full"):
+            for files in (gate_list.DOCS_ONLY, gate_list.DESKTOP_ONLY, gate_list.ENGINE_CORE, gate_list.SCRIPTS_ONLY,
+                          gate_list.ANDROID_APP, ["contracts/protocol.json"], ["apps/mac/Sources/A.swift"]):
+                with self.subTest(tier=tier, files=files):
+                    parts, rest = self.parts_for(tier, files)
+                    self.assertEqual(sorted(step_id for steps in parts.values() for step_id in steps), sorted(rest))
+                    text = gate_list.listed_steps(tier, files, "--pr-text", "only")
+                    self.assertEqual(sorted(rest + text), sorted(gate_list.listed_steps(tier, files)))
+
+    def test_only_a_change_that_needs_a_mac_takes_one(self):
+        for files, parts in (
+            (gate_list.DOCS_ONLY, {"checks"}),
+            (gate_list.DESKTOP_ONLY, {"checks", "desktop"}),
+            (["apps/mac/Sources/A.swift"], {"checks", "mac"}),
+            (gate_list.ENGINE_CORE, {"checks", "engine", "mac"}),
+        ):
+            with self.subTest(files=files):
+                self.assertEqual(set(self.parts_for("fast", files)[0]), parts)
+        self.assertEqual(
+            {step_id.split(":")[0] for step_id in self.parts_for("fast", ["contracts/protocol.json"])[0]["mac"]}, {"swift"})
+
+    def planned(self, files: list[str]) -> dict[str, list[str]]:
+        """The steps of each part, as the `plan` command divides a change of `files`."""
+        areas = {step_id: area for area, _, step_id in gate_list.gate_steps()}
+        listed = {step_id: areas[step_id] for step_id in gate_list.listed_steps("fast", files, "--pr-text", "skip")}
+        with mock.patch.object(hosted_gate, "gate_step_areas", return_value=listed), \
+                mock.patch.object(hosted_gate, "changed_files", return_value=files), \
+                mock.patch.object(hosted_gate, "engine_test_args", return_value=""):
+            rows, _ = hosted_gate.plan(None, everything=False)
+        return {row["part"]: row["steps"].split(",") for row in rows}
+
+    def test_the_mac_repeats_the_engine_lint_and_unit_tests_when_the_change_differs_on_macos(self):
+        for path in ("engine/soyeht-platform/src/power/macos.rs", "engine/soyeht-process/src/lib.rs",
+                     "engine/soyeht-ptyd/src/pty.rs", "engine/soyeht-service/src/system.rs",
+                     "engine/soyeht-engine/src/keep_awake/policy.rs", "engine/Cargo.lock"):
+            with self.subTest(path=path):
+                parts = self.planned([path])
+                self.assertEqual([step for step in parts["mac"] if not step.startswith("swift:")],
+                                 list(hosted_gate.MAC_ENGINE_STEPS))
+                self.assertLessEqual(set(hosted_gate.MAC_ENGINE_STEPS), set(parts["engine"]))
+
+    def test_the_mac_has_what_its_engine_steps_need(self):
+        for step_id in hosted_gate.MAC_ENGINE_STEPS:
+            needed = post_merge_gate.REMOTE_PREREQUISITES.get(step_id)
+            self.assertIn(needed, (None, *hosted_gate.MAC_ENGINE_STEPS), step_id)
+
+    def test_another_change_gives_the_mac_no_engine_step_or_no_job(self):
+        for files in (gate_list.ENGINE_CORE, ["engine/soyeht-store/src/lib.rs"], ["contracts/protocol.json"]):
+            with self.subTest(files=files):
+                self.assertEqual({step.split(":")[0] for step in self.planned(files)["mac"]}, {"swift"})
+        for files in (gate_list.DOCS_ONLY, ["engine/soyeht-platform/README.md"], gate_list.DESKTOP_ONLY):
+            with self.subTest(files=files):
+                self.assertNotIn("mac", self.planned(files))
+
+    def test_a_step_and_what_it_needs_are_in_one_part(self):
+        parts, _ = self.parts_for("full", gate_list.ENGINE_CORE)
+        part_of = {step_id: part for part, steps in parts.items() for step_id in steps}
+        for step_id, needed in post_merge_gate.PREREQUISITES.items():
+            for prerequisite in needed if step_id in part_of else ():
+                with self.subTest(step=step_id, prerequisite=prerequisite):
+                    self.assertEqual(part_of[prerequisite], part_of[step_id])
+
+    def test_what_the_local_gate_sends_to_a_linux_host_runs_on_linux_here_too(self):
+        linux = [area for areas in hosted_gate.LINUX_PARTS.values() for area in areas]
+        self.assertEqual(len(linux), len(set(linux)))
+        self.assertLessEqual(set(linux), set(gate_plan.ALL_AREAS))
+        self.assertLessEqual(set(post_merge_hosts.REMOTE_AREAS), set(linux))
+
+    def test_a_plan_that_cannot_be_listed_or_is_empty_is_an_error(self):
+        for areas in (None, {}):
+            with mock.patch.object(hosted_gate, "gate_step_areas", return_value=areas), \
+                    self.assertRaises(hosted_gate.HostedGateError):
+                hosted_gate.plan(OLD, everything=False)
+
+    def test_a_plan_of_everything_has_every_part_and_the_whole_workspace(self):
+        parts, engine_tests = hosted_gate.plan(None, everything=True)
+        self.assertEqual({row["part"] for row in parts}, {*hosted_gate.LINUX_PARTS, hosted_gate.MAC_PART})
+        self.assertEqual(engine_tests, "")
+        mac = next(row for row in parts if row["part"] == hosted_gate.MAC_PART)["steps"].split(",")
+        self.assertLessEqual(set(hosted_gate.MAC_ENGINE_STEPS), set(mac))
+        self.assertNotIn("SOYEHT_GATE_FILES_FROM", os.environ)
+
+
+class CacheTests(unittest.TestCase):
+    """Main saves the build caches, once a day and for each set of locked dependencies."""
+
+    def plan_command(self, *arguments: str, cached: list[str]) -> tuple[bool, dict[str, str]]:
+        """Whether every area was planned, and the lines printed."""
+        output, page = io.StringIO(), {"actions_caches": [{"key": key} for key in cached]}
+        rows = [{"part": "checks", "runner": "", "steps": ""}, {"part": "engine", "runner": "", "steps": ""}]
+        with mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/r"}), contextlib.redirect_stdout(output), \
+                mock.patch.object(hosted_gate, "api", return_value=[page]), \
+                mock.patch.object(hosted_gate, "plan", return_value=(rows, "-p x")) as plan:
+            self.assertEqual(hosted_gate.main(["plan", *arguments]), 0)
+        return plan.call_args.args[1], dict(line.split("=", 1) for line in output.getvalue().splitlines())
+
+    def test_main_plans_everything_only_when_a_part_has_no_cache_of_the_day(self):
+        _, lines = self.plan_command(cached=[])
+        keys = [hosted_gate.cache_prefix(part) + lines["day"] for part in hosted_gate.CACHED_PARTS]
+        for cached, everything in ((keys, False), (keys[1:], True), ([], True), ([key[:-1] for key in keys], True)):
+            with self.subTest(cached=cached):
+                self.assertEqual(self.plan_command("--fill-caches", cached=cached)[0], everything)
+        self.assertFalse(self.plan_command("--base", OLD, cached=[])[0])
+
+    def test_a_part_that_compiles_has_the_prefix_of_its_cache(self):
+        rows = json.loads(self.plan_command(cached=[])[1]["parts"])
+        self.assertEqual([row["cache"] for row in rows], ["", hosted_gate.cache_prefix("engine")])
+
+    def test_the_key_follows_every_lockfile_and_the_toolchain(self):
+        locked = subprocess.run(["git", "ls-files", "*Cargo.lock"], cwd=hosted_gate.ROOT, capture_output=True, text=True)
+        self.assertEqual(set(hosted_gate.CACHE_INPUTS), {"rust-toolchain.toml", *locked.stdout.split()})
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for path in hosted_gate.CACHE_INPUTS:
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
+            (root / path).write_text("1")
+        keys = {hosted_gate.cache_prefix("engine", root), hosted_gate.cache_prefix("mac", root)}
+        for path in hosted_gate.CACHE_INPUTS:
+            (root / path).write_text("2")
+            keys.add(hosted_gate.cache_prefix("engine", root))
+        self.assertEqual(len(keys), 2 + len(hosted_gate.CACHE_INPUTS))
+
+    def test_only_main_saves_a_cache_and_never_a_target_directory(self):
+        self.assertEqual(re.findall(r"uses: actions/cache(\S*)@", WORKFLOW), ["/restore", "/save"])
+        save = WORKFLOW.split("- name: Save the build cache\n")[1].split("\n      - ")[0]
+        self.assertIn("if: github.ref == 'refs/heads/main' && !cancelled()", save)
+        self.assertNotIn("/target", WORKFLOW)
+        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", WORKFLOW)
+        self.assertIn("fail-fast: ${{ github.event_name == 'pull_request' }}", WORKFLOW)
+
+
 class WorkflowTests(unittest.TestCase):
     """What the workflow must keep saying for the script above to be right."""
 
     def verdict(self, **environment: str) -> int:
         script = re.search(r"- name: Verdict\n.*?run: \|\n(.*)", WORKFLOW, re.DOTALL)[1]
+        return self.shell(script, **environment)
+
+    def shell(self, script: str, **environment: str) -> int:
         return subprocess.run(["bash", "-e", "-c", script], env={"PATH": "/usr/bin:/bin", **environment},
                               capture_output=True).returncode
 
@@ -298,10 +448,20 @@ class WorkflowTests(unittest.TestCase):
 
     def test_an_edit_starts_no_gate_and_cancels_none(self):
         self.assertIn("group: check-all-${{ github.ref }}${{ github.event.action == 'edited' && '-text' || '' }}", WORKFLOW)
-        gate = WORKFLOW.split("\n  merge-gate:\n")[1].split("\n  pr-text:\n")[0]
-        self.assertIn("if: github.event.action != 'edited'", gate)
-        self.assertEqual(gate.count("--pr-text skip"), gate.count("bash scripts/check_all.sh"))
+        gate = WORKFLOW.split("\n  plan:\n")[1].split("\n  pr-text:\n")[0]
+        self.assertIn("  if: github.event.action != 'edited'\n", gate.split("\n  part:\n")[0])
+        self.assertIn("    if: always() && github.event.action != 'edited'\n", gate.split("\n  merge-gate:\n")[1])
+        self.assertEqual(gate.count('--pr-text skip --only "$STEPS"'), gate.count("bash scripts/check_all.sh"))
         self.assertNotIn("FORBIDDEN_TERMS", gate)
+
+    def test_the_gate_is_green_only_when_the_plan_and_every_part_are(self):
+        script = re.search(r"- name: Every part passed\n.*?run: \|\n(.*?)\n  #", WORKFLOW, re.DOTALL)[1]
+        self.assertIn("needs: [plan, part]", WORKFLOW)
+        for plan in ("success", "failure", "cancelled", "skipped", ""):
+            for parts in ("success", "failure", "cancelled", "skipped", ""):
+                with self.subTest(plan=plan, parts=parts):
+                    code = self.shell(script, PLAN=plan, PARTS=parts)
+                    self.assertEqual(code == 0, plan == parts == "success")
 
     def test_the_name_of_the_gate_job_carries_its_base(self):
         name = re.search(r"name: merge-gate\$\{\{ github\.event\.pull_request && format\('(.*?)', (\S+)\)", WORKFLOW)
@@ -313,7 +473,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("pull_request_target", WORKFLOW)
         for text in (WORKFLOW, ACTION):
             for action in re.findall(r"uses: (\S+)", text):
-                self.assertRegex(action, r"^(\./\.github/actions/\S+|actions/[\w-]+@[0-9a-f]{40})$")
+                self.assertRegex(action, r"^(\./\.github/actions/\S+|actions/[\w/-]+@[0-9a-f]{40})$")
 
 
 if __name__ == "__main__":

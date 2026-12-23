@@ -170,7 +170,7 @@ are `pr_text_steps` in `check_all.sh`, the only steps that receive the `--event-
 `--pr-text only` runs them, `--pr-text skip` runs the rest of the tier, and a test proves that the two are
 the whole tier. The workflow has three jobs:
 
-- `merge-gate` (macOS) runs `--pr-text skip`, on `opened`, `synchronize`, `reopened` and a push to main. It
+- `merge-gate` (macOS; in parts since the next amendment) runs `--pr-text skip`, on `opened`, `synchronize`, `reopened` and a push to main. It
   reads no text and gets no vocabulary. Its name carries the base commit it compared with.
 - `pr-text` (Linux) runs `--pr-text only` on every event, so a missing line is red in minutes.
 - `check-all` (Linux) is the verdict. It reads the title, the body and the base from the API when it starts
@@ -211,3 +211,59 @@ the steps were selected without those files: `check-all` is red and says to push
 the pull request (`scripts/hosted_gate.py`). It compares the set of files, not their content: the
 gate built the head with the base it had then, as it does when the base branch moves without an edit, and
 the full gate on main judges the combination.
+
+## Second amendment (2026-12-22): the hosted gate runs in parts, with a build cache
+
+The one macOS job took 48 to 56 minutes from its start, and started about 20 minutes late: macOS runners
+are few, Linux runners are not. Two thirds of its steps need no Mac.
+
+**Parts.** The job `plan` asks `check_all.sh --list` for the steps of the change and divides them by area
+(`hosted_gate.py plan`): `checks` (the checks of every change, the tests of the gate scripts and
+TypeScript), `engine` (with the end-to-end suites) and `desktop` (with the Rust core of the Android app)
+run on Linux, and every other area runs on the Mac, so a new area is never left out. Each part is one
+job that runs `check_all.sh --only` with its steps, as the two halves of the local gate do
+(`gate_remote.py`), and gets the engine crates to test from the same plan. A part without a step gets
+no job: a change of documents, of the gate or of the desktop client takes no Mac. The parts are together
+exactly the steps of the run (the Mac may repeat a few, below), and a step is with the steps it needs; tests
+prove both for each kind of change. `merge-gate` keeps its name and its base, and passes only when the plan and every part passed.
+
+The engine differs on macOS in a few places: the crates of the operating-system seams and the modules that
+name macOS in a `cfg` (`MACOS_ENGINE` in `gate_plan.py`; a test of the `always` area finds a new one). For a
+change of them the Mac repeats `engine:clippy` and `engine:test-changed`, with the `engine:build` whose
+programs the tests start. Linux runs them too, since it compiles the other side of each `cfg`. Without this, a
+lint error or a failed test on macOS would show after the merge, or not at all (below).
+
+What the hosted check no longer shows before a merge: the clippy and the unit tests of the desktop client on
+macOS; those of the engine for any other change; and the end-to-end suites on macOS, with the TCC guard
+around them, which has nothing to check on Linux. The full gate on main has them only when it runs on a Mac
+alone: with `--remote` it sends the engine, desktop and e2e steps to the Linux host, and the guard says there
+that it skipped the TCC database and the log.
+
+The first part of a pull request that fails stops the others: a Mac is not held for 20 minutes by a change
+that cannot land. The price is that a push shows one failure at a time, and that a failure by chance on
+Linux costs the Mac part its place in the queue. On main nothing is stopped, because each part has a cache to
+save.
+
+**Cache.** Compared on the `engine` and `desktop` parts, with nothing changed between the runs (gate step
+only, without setup; one run each):
+
+| | engine, cold | engine, warm | size | desktop, cold | desktop, warm | size |
+| --- | --- | --- | --- | --- | --- | --- |
+| compiled dependencies (`target` after `cargo clean --workspace`) | 8:46 | 7:29 | 233 MB | 9:32 | 6:09 | 1574 MB |
+| `sccache` directory | 7:33 | 4:01 | 473 MB | 12:48 | 5:09 | 1555 MB |
+
+`sccache` it is. It knows a crate by what it was compiled from, so it also returns the crates of this
+workspace that a change leaves alone. A whole `target` directory was not an option: cargo trusts file
+times, which a checkout does not keep, and a stale build would pass for a fresh one. Swift's `.build` is
+not kept either, for the reason given above. The pinned release of `sccache` is checked against its hash.
+
+- Only a push to main saves, one cache for each part that compiles, under a key of the part, the runner,
+  the lockfiles with the toolchain, and the day. When one of them is missing, the push runs every area
+  and fills them; the next one is not cancelled by a later push. Any other push to main runs the steps
+  that every change has, and takes no Mac.
+- A pull request restores the newest cache of main and saves nothing. GitHub gives a run the caches of its
+  own branch, of its base branch and of the default branch, and those of a pull request to no other one
+  (["Restrictions for accessing a cache"](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching)),
+  so nothing that a pull request compiled can reach main.
+- `SCCACHE_CACHE_SIZE` bounds each directory. GitHub keeps 10 GB for the repository and evicts what was
+  used least recently.
