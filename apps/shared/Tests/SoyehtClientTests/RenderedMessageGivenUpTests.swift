@@ -152,6 +152,36 @@ extension PhoneMessageTests {
     client.hideRenderedView("p", owner: owner)
   }
 
+  /// The person opens the terminal and presses Enter on the text that was left there: the field
+  /// that still holds it is emptied, so no tap types it a second time.
+  @Test func aMessageSubmittedInTheTerminalAfterAllLeavesTheField() async throws {
+    let withheld = PaneViewSayResult(acceptedBytes: 9, complete: false, refused: .pane_busy)
+    let refusals: [(String, ErrorKind?)] = [
+      ("no Enter", nil), ("left", .input_left), ("unknown", .internal_error),
+    ]
+    for (name, refusal) in refusals {
+      // The same words said before are not this message.
+      let before = Fixture.item("old", seq: 1, kind: .user_message, text: "next")
+      let (engine, client, owner) = try await showing([before])
+      if let refusal { engine.saying = [refusal] } else { engine.said = withheld }
+      #expect(send("next", from: client))
+      await settle { client.renderedViews.message(of: "p")?.state.mayHaveArrived == true }
+      let other = Fixture.item("other", seq: 2, kind: .user_message, text: "something else")
+      engine.items = [before, other]
+      await readAgain(client, engine)
+      #expect(client.renderedViews.message(of: "p") != nil, "another message: \(name)")
+      #expect(AgentPromptDrafts.shared.text(for: "p") == "next", "\(name)")
+      // In the terminal the conversation is not shown; it is read anew after.
+      client.hideRenderedView("p", owner: owner)
+      engine.items.append(Fixture.item("sent", seq: 3, kind: .user_message, text: "next\n"))
+      client.showRenderedView("p", owner: owner)
+      await settle { client.renderedViews.message(of: "p") == nil }
+      #expect(client.renderedViews.message(of: "p") == nil, "\(name)")
+      #expect(AgentPromptDrafts.shared.text(for: "p") == "", "\(name)")
+      client.hideRenderedView("p", owner: owner)
+    }
+  }
+
   @Test func wordsDictatedIntoTheFieldAreThePersonsEdit() async throws {
     let (engine, client, owner) = try await waiting()
     let dictated = DictationInsertion.insert("and more", into: "next", at: 4).text
