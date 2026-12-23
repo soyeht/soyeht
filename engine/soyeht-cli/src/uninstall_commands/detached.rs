@@ -3,7 +3,7 @@
 //! nothing writes the data back while it is deleted. Nobody reads that program's output, so a
 //! failure is shown in a message of the system.
 
-use super::{Failure, LEFT_BEHIND, Options, SKIPPED, app, complete, notice, plan, window_marks};
+use super::{Failure, LEFT_BEHIND, Options, SKIPPED, app, complete, notice, open_windows, plan};
 use crate::args::invalid;
 use serde_json::{Value, json};
 use soyeht_cli::Result;
@@ -172,8 +172,9 @@ pub(super) fn run(
             }
             if !stayed.is_empty() {
                 tell(&stayed.join("\n\n"));
-            } else if !telling.keep {
-                // The log of a run that removed everything says nothing anyone needs.
+            } else if !telling.keep && value["warning"].is_null() {
+                // The log of a run that removed everything, with nothing to warn of, says
+                // nothing anyone needs.
                 discard(telling.log);
             }
             Ok(value)
@@ -205,7 +206,7 @@ pub(super) fn run(
 /// What is still open, or cannot be looked for, is refused by the uninstall that follows.
 fn wait_for_windows(layout: &Layout, commands: &impl Commands) {
     for _ in 0..WINDOW_LOOKS {
-        match soyeht_platform::fs::open_windows(&window_marks(layout), 0) {
+        match open_windows(layout, 0) {
             Ok(open) if !open.is_empty() => commands.pause(WINDOW_LOOK),
             // ignored: the uninstall looks again and says what it finds.
             _ => return,

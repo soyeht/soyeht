@@ -40,6 +40,15 @@ def make_plan(programs=None, arch="x86_64", revision=0):
     return package.Plan("0.1.0", revision, arch, 1_700_000_000, programs or {})
 
 
+# What the installer language gives, of what the script calls.
+INSTALLER_ROUTINES = set(
+    """Add CompareText DeleteFile DirExists Exec ExpandConstant ExpandFileName FileCopy FileExists
+    FindClose FindFirst FindNext GetArrayLength GetDateTimeString IntToStr LoadStringsFromFile Log
+    MsgBox ParamStr RemoveBackslash RenameFile Sleep SuppressibleMsgBox Trim UninstallSilent
+    WizardIsTaskSelected WizardSilent""".split()
+)
+
+
 class ProgramTests(unittest.TestCase):
     def test_the_header_names_the_processor_and_the_subsystem(self):
         self.assertEqual(package.pe_header(pe_file(IMAGE_ARM64, package.GUI)), (IMAGE_ARM64, package.GUI))
@@ -248,6 +257,18 @@ class InstallerScriptTests(unittest.TestCase):
         self.assertIn("MB_RETRYCANCEL, IDCANCEL) <> IDRETRY", starts)
         self.assertIn("Result := False", starts)
         self.assertNotIn("EndProgramsOfTheFolder", starts)
+
+    def test_every_routine_the_code_calls_is_the_installers_own_or_defined_in_the_script(self):
+        # A call of a routine that is not there stops the compiler, and nothing else compiles it.
+        code = self.script[self.script.index("\n[Code]") :]
+        code = re.sub(r"'[^'\n]*'|//[^\n]*|\{[^}]*\}", " ", code)
+        called = set(re.findall(r"\b([A-Za-z_]\w*)\s*\(", code)) - {"and", "if", "not", "or"}
+        defined = set(re.findall(r"(?m)^(?:function|procedure)\s+(\w+)", code))
+        self.assertEqual(called - defined - INSTALLER_ROUTINES, set())
+        # A routine is also declared before its first call.
+        for name in called & defined:
+            first = re.search(rf"\b{name}\b", code).start()
+            self.assertRegex(code[:first][-20:], r"(function|procedure)\s+$", name)
 
     def test_the_uninstaller_asks_in_the_words_of_the_apps(self):
         values = dict(argument[2:].split("=", 1) for argument in self.arguments() if argument.startswith("/D"))

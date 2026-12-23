@@ -411,7 +411,8 @@ program files stay.
 (`flock` on macOS and Linux, `LockFileEx` on Windows) of a file of its own in `windows/`
 (`x-clientPolicy.windowMarks.folder`) of the data directory, named by its process id: the Linux and
 Windows window from Rust, the Mac app from `apps/shared` (`WindowMark`). Where the file system has no
-locks, a mark counts while a program of the product runs under its id. `soyeht uninstall
+locks, a mark counts while a window program runs under its id (`x-clientPolicy.windowMarks.program`, or
+the profile's Mac app). `soyeht uninstall
 --list-windows` says which are open and changes nothing. The uninstall refuses while a window of the
 profile other than the one that asks is open, naming its process and changing nothing: the window
 looks before it quits, and the command looks again once it has waited for that window and had its
@@ -445,8 +446,9 @@ What the program prints (for a run handed over from a terminal, the report too) 
 private folder of the person's own,
 `soyeht-next-uninstall/<profile>-<PID>.log` under `~/Library/Logs` (macOS),
 `%LOCALAPPDATA%` (Windows) or `$XDG_STATE_HOME`, else `~/.local/state` (Linux). Every message names
-the file. A run that removed everything it was asked to deletes the log, and the folder when it is
-empty; a run that had anything to say leaves them, and so does a run handed over from a terminal. A run whose standard error is a terminal (someone
+the file. A run that removed everything it was asked to, with no `warning` in its report, deletes the
+log, and the folder when it is empty; a run that had anything to say leaves them, a warning included
+(a service manager that could not be reached, say), and so does a run handed over from a terminal. A run whose standard error is a terminal (someone
 typed `--after`) prints as any command does and shows no message.
 
 `--remove-app` removes the app's own files last, after everything else worked:

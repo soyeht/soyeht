@@ -3,7 +3,7 @@
 //! command cannot finish from there: it checks and asks what it has to, says what will happen
 //! and where the result is written, and hands the work to a run of its own.
 
-use super::{Options, confirm, detached, window_marks};
+use super::{Options, confirm, detached, open_windows};
 use crate::args::invalid;
 use serde_json::{Value, json};
 use soyeht_cli::Result;
@@ -117,7 +117,7 @@ pub(super) fn hand_over(
         .append(true)
         .owner_only()
         .open_no_follow(&log)?;
-    let waits = !soyeht_platform::fs::open_windows(&window_marks(layout), 0)?.is_empty();
+    let waits = !open_windows(layout, 0)?.is_empty();
     writeln!(io::stderr(), "{}", announcement(waits, &log))?;
     // The person confirmed here, where they could be asked.
     let run = Options {

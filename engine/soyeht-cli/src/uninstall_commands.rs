@@ -17,7 +17,7 @@ use crate::{args::invalid, service_commands::report_uninstalled};
 use serde_json::{Value, json};
 use soyeht_cli::Result;
 use soyeht_protocol::{
-    client_policy::{UNINSTALL_OTHER_WINDOW, WINDOW_MARKS_FOLDER},
+    client_policy::{UNINSTALL_OTHER_WINDOW, WINDOW_MARKS_FOLDER, WINDOW_MARKS_PROGRAM},
     profile::Profile,
 };
 use soyeht_service::{
@@ -129,7 +129,7 @@ pub fn execute(profile: &'static Profile, directory: PathBuf, args: &[String]) -
         return projects_of(&layout);
     }
     if options.list_windows {
-        let windows = soyeht_platform::fs::open_windows(&window_marks(&layout), 0)?;
+        let windows = open_windows(&layout, 0)?;
         return Ok(json!({ "windows": windows }));
     }
     let base = soyeht_platform::dirs::data_base()
@@ -306,10 +306,16 @@ fn uninstall(
 /// window opened while the person was answering is seen.
 fn refuse_other_windows(layout: &Layout, options: &Options) -> std::result::Result<(), Failure> {
     let asked_by = options.after.unwrap_or_default(); // No window has the id 0.
-    let open = soyeht_platform::fs::open_windows(&window_marks(layout), asked_by)
-        .map_err(Failure::unchanged)?;
+    let open = open_windows(layout, asked_by).map_err(Failure::unchanged)?;
     open.first()
         .map_or(Ok(()), |process| Err(Failure::OtherWindow(*process)))
+}
+
+/// The open windows of the profile other than `except`. The window of Linux and Windows and the
+/// Mac app are the programs that mark one.
+fn open_windows(layout: &Layout, except: u32) -> io::Result<Vec<u32>> {
+    let programs = [WINDOW_MARKS_PROGRAM, layout.profile.mac_app_name];
+    soyeht_platform::fs::open_windows(&window_marks(layout), except, &programs)
 }
 
 /// Where the open windows of the profile are marked.

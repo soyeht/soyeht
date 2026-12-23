@@ -490,6 +490,16 @@ begin
   end;
 end;
 
+function SwitchGiven(Name: String): Boolean;
+var
+  Index: Integer;
+begin
+  Result := False;
+  for Index := 1 to ParamCount do
+    if CompareText(ParamStr(Index), Name) = 0 then
+      Result := True;
+end;
+
 // A silent removal keeps the data unless /DELETEDATA is given. Otherwise the person is asked once,
 // after Inno's own "are you sure", with No as the default, in the words the apps ask with
 // (contracts/protocol.json).

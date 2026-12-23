@@ -86,7 +86,8 @@ export const clientPolicy = {
     "weeklyKeyword": "week"
   },
   "windowMarks": {
-    "folder": "windows"
+    "folder": "windows",
+    "program": "soyeht-desktop"
   },
   "crashReports": {
     "folder": "crashes",
