@@ -43,6 +43,11 @@ public final class EngineClient {
   public internal(set) var paneLoops: [String: LoopConfig] = [:]
   /// The usage readings of the providers; the client asks the engine, the replica keeps them.
   public let usage = UsageReplica()
+  /// The `move.updated` events this connection received, for the carrier of a move to read.
+  public let moves = MoveInbox()
+  /// The computers a session of this one could move to, once the app knows the machines the
+  /// person has paired (contract 22); none until then, and "Move to…" is not offered.
+  @ObservationIgnored public var moveRoute: (@MainActor () -> MoveRoute?)?
   /// The trust of each open workspace's folder; the client asks the engine, the replica keeps it.
   public let projectTrust = ProjectTrustReplica()
   /// The avatars: the library and the avatar each workspace has (contract 19).
@@ -503,46 +508,20 @@ public final class EngineClient {
     case .avatarModelsProgress: try avatarFace.applyProgress(params)
     case .authChallenge, .pairResult, .devicePairTailnetChanged, .engineUpdating, .engineRestarted,
       .ptydReconnected, .ptydLost, .paneConfigChanging, .paneConfigChanged,
-      // The carrier of a move (contract 26) reads these; nothing draws them before it exists.
-      .moveUpdated, .moveProgress,
+      // The progress of a move is told by the phases of its updates (contract 26).
+      .moveProgress,
       // The keep-awake switch (contract 27) reads this later.
       .powerChanged:
       break
     case .writingChanged: try applyWritingEvent(params)
+    case .moveUpdated: moves.accept(eventName, params)
     }
   }
+
   func applyWorkspaceClosed(_ params: JsonValue) {
     let workspaceId = params["workspaceId"].string
     workspaces.removeAll { $0.workspaceId == workspaceId }
     forgetWorkspace(workspaceId)
-  }
-  func applyPaneEvent(_ eventName: EventName, _ params: JsonValue) throws {
-    switch eventName {
-    case .paneCreated:
-      try applyPaneCreated(params.decoded(PaneCreatedEvent.self))
-    case .paneUpdated, .paneRenamed:
-      let pane = try params["pane"].decoded(Pane.self)
-      acceptPane(pane)
-    case .paneClosed: removePane(params["paneId"].string)
-    case .paneStateChanged:
-      let event = try params.decoded(PaneStateChangedEvent.self)
-      if let pane = pane(event.paneId) {
-        // The engine sends the pane and then its state: a state the pane holds already is not a
-        // change for any view.
-        if pane.state != event.state || pane.source != event.source
-          || pane.confidence != event.confidence || pane.phrase != event.phrase
-        {
-          paneStore.update(event.paneId) {
-            $0.state = event.state
-            $0.source = event.source
-            $0.confidence = event.confidence
-            $0.phrase = event.phrase
-          }
-        }
-        if pane.mode == .agent && event.state == .dead { refreshHarnesses() }
-      }
-    default: break
-    }
   }
 
   func acceptPane(_ pane: Pane) {
