@@ -33,8 +33,9 @@ import Testing
   let statuses = ContractVector.cases(try ContractVector.load("tool-rows"), "statuses")
   #expect(statuses.count == 5)
   for item in statuses {
-    let status = try #require(ToolStatus(rawValue: try #require(item["status"].string)))
+    let wire = try #require(item["status"].string)
+    let status = try #require(ToolStatus(rawValue: wire))
     #expect(status.rowWord == item["word"].string)
   }
-  #expect(ToolStatus.unknown.rowWord.isEmpty)
+  #expect(ToolStatus.unknown("later").rowWord.isEmpty)
 }
