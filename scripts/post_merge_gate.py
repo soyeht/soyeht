@@ -45,6 +45,9 @@ PREREQUISITES: dict[str, tuple[str, ...]] = {
     # The attack tests start the supervisor and the fake programs the workspace build leaves beside them.
     "security:attacks": ("engine:build",),
 }
+# A step that judges what the steps before it did in the same run, so it cannot be repeated on its own: with
+# only the snapshot before it, the guard compares nothing and passes.
+UNREPEATABLE = frozenset({"e2e:tcc-check"})
 REMOTE_UNSUPPORTED_EXIT = UNSUPPORTED_STEP_EXIT
 # The exit codes of the host's run that say the gate did not run there (ssh failed, the host's
 # worktree is busy, or the gate could not run), not that a step failed.

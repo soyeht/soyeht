@@ -232,13 +232,13 @@ uv run python scripts/post_merge.py --mac --worktree ~/.cache/soyeht-post-merge
 - It writes `mac.json` in the health directory, and keeps every run in `mac/<time>.<sha>.json` and `.log`. It
   touches no other record, so nothing is blamed, reverted or shown by the plan: read the failing steps
   (`failed_steps`) and the log. Exit codes: 0 passed, 1 a step failed, 2 it could not run (nothing is recorded),
-  75 another Mac-only run is in progress.
+  3 `unguarded` (no step failed, and the TCC guard could read neither of its sources), 75 another Mac-only run is in progress.
 - A failed step does not hide the ones after it. Those that read what it makes (the suites after a failed
   build) do not run and are in `not_run`. Nothing is run again: `e2e:agents` is known to fail by chance on a
   busy machine, and `local_load` is the load at the end of the run.
 - `unchecked` holds what the TCC guard could not read. The guard reads the TCC database (the terminal needs Full
-  Disk Access) and the unified log; without one of them it passes on the other alone, and without both a pass
-  of `e2e:tcc-check` proves nothing.
+  Disk Access) and the unified log; without one of them it passes on the other alone, and without both the
+  result is `unguarded`, not a pass: nobody knows whether the suites asked for a permission.
 - It has a lock and a worktree of its own (DIR with `-mac` after its name, or a temporary one without
   `--worktree`), so a run after a merge does not wait for it. The kept worktree holds a second `engine/target`.
 - It needs no `FORBIDDEN_TERMS` when the vocabulary file is there: none of its steps scans, but `check_all.sh`

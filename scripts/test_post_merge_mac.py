@@ -31,6 +31,7 @@ echo "$PWD $only" >> "$FAKE_TRACE"
 [[ -z "${FAKE_INFRA_AFTER:-}" || ! -e ran ]] || exit 71
 touch ran
 [[ -z "${FAKE_NO_ACCESS:-}" ]] || echo "tcc_guard: TCC database unreadable (denied); record check skipped"
+[[ -z "${FAKE_NO_LOG:-}" ]] || echo "tcc_guard: unified log unreadable (denied); request check skipped"
 steps=""
 for id in """ + " ".join(step for steps in STEPS.values() for step in steps) + r"""; do
     [[ ",$only," == *",$id,"* ]] || continue
@@ -132,6 +133,19 @@ class MacRunTests(SyntheticRepositoryCase):
         self.assertEqual((code, len(self.result()["unchecked"])), (0, 1))
         self.assertIn("unchecked: tcc_guard: TCC database unreadable", output)
 
+    def test_a_guard_that_read_neither_source_is_not_a_pass(self):
+        code, output = self.run_mac(FAKE_NO_ACCESS="1", FAKE_NO_LOG="1")
+        self.assertEqual((code, self.result()["result"], len(self.result()["unchecked"])), (3, "unguarded", 2))
+        self.assertIn("NOT A PASS", output)
+        self.assertEqual(self.run_mac(FAKE_NO_ACCESS="1", FAKE_NO_LOG="1", FAKE_FAIL="e2e:core")[0], 1)
+
+    def test_a_fetch_that_fails_is_not_a_step_that_failed(self):
+        for extra in ([], ["--mac"]):  # the repository has no `origin`
+            with self.subTest(extra=extra), contextlib.redirect_stderr(io.StringIO()) as output, \
+                    mock.patch.dict(os.environ, {"FORBIDDEN_TERMS": "placeholder"}):
+                self.assertEqual(post_merge.main(["--repo", str(self.root), "--health-dir", str(self.health), *extra]), 2)
+                self.assertIn("nothing was recorded", output.getvalue())
+
     def test_it_shares_no_lock_and_no_worktree_with_the_run_after_a_merge(self):
         other = self.scratch / f"{WORKTREE_PREFIX}running"
         other.mkdir()
@@ -150,7 +164,7 @@ class MacRunTests(SyntheticRepositoryCase):
     def test_it_runs_on_a_mac_and_blames_no_commit(self):
         with mock.patch.object(post_merge_mac, "on_a_mac", return_value=False):
             self.assertEqual(self.run_mac()[0], 2)
-        for extra in (["--remote", "h", "--remote-root", "/r"], ["--since", "x"], ["--force"]):
+        for extra in (["--remote", "h", "--remote-root", "/r"], ["--since", "x"], ["--force"], ["--editor-meter", "m"]):
             with self.subTest(extra=extra), self.assertRaises(SystemExit):
                 self.run_mac(*extra)
 

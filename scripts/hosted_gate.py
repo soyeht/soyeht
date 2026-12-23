@@ -23,7 +23,7 @@ script gives those jobs what an event cannot tell them:
         first parent of the merge commit, and `digest=HEX` of that text and base.
     hosted_gate.py unchanged --digest HEX
         fails when the pull request no longer has the text and the base of that digest.
-    hosted_gate.py gate [--result RESULT]
+    hosted_gate.py gate [--result RESULT --base SHA]
         prints `gate=success|failure|waiting`, the state of `merge-gate` for this head. RESULT is
         the result of the job in this run; without it (an edit starts no gate) the state is that of
         the newest `merge-gate` check of the head commit, which also overrules a RESULT when a
@@ -232,7 +232,10 @@ def plan(base: str | None, everything: bool, root: Path = ROOT) -> tuple[list[di
     return divide(areas, macos_engine), "" if everything else engine_test_args(root, base)
 
 
-def gate_state(event: dict, result: str | None, repository: str, root: Path = ROOT) -> str:
+def gate_state(event: dict, result: str | None, repository: str, root: Path = ROOT,
+               compared: str | None = None) -> str:
+    """The state of the gate of this head: of the `result` of `merge-gate` in this run, which `compared` it with
+    that commit (the `base` of the plan), or of the newest check, whose name says with which."""
     request = event.get("pull_request")
     if request is None:  # a push has no text and no other base
         return SUCCESS if result == SUCCESS else FAILURE
@@ -242,7 +245,9 @@ def gate_state(event: dict, result: str | None, repository: str, root: Path = RO
     pages = api(f"repos/{repository}/commits/{head}/check-runs?filter=all&per_page=100")
     state, base = newest_gate([check for page in pages for check in page["check_runs"]])
     if result and state != FAILURE:
-        state, base = SUCCESS, request["base"]["sha"]
+        if not compared:  # the event's base commit is another one: it can be older
+            raise HostedGateError("a gate that passed needs --base, the commit it compared with")
+        state, base = SUCCESS, compared
     if state == WAITING and base is None:
         print("hosted_gate: no merge-gate has started for this head commit. If none is about to (the head was "
               "pushed before the hosted check had this job, or while it conflicted with its base), nothing will end "
@@ -266,7 +271,9 @@ def main(argv: list[str] | None = None) -> int:
     checkout.add_argument("--fill-caches", action="store_true")
     commands.add_parser("event").add_argument("--out", type=Path, required=True)
     commands.add_parser("unchanged").add_argument("--digest", required=True)
-    commands.add_parser("gate").add_argument("--result", help="the result of `merge-gate` in this run")
+    gate = commands.add_parser("gate")
+    gate.add_argument("--result", help="the result of `merge-gate` in this run")
+    gate.add_argument("--base", help="with --result: the commit that gate compared with, as the plan printed it")
     arguments = parser.parse_args(argv)
     if arguments.command == "plan":
         day = datetime.now(UTC).date().isoformat()
@@ -285,7 +292,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise HostedGateError("the title, body or base changed while it was judged; the run of that edit decides")
             base = merged_base(live)
         if arguments.command == "gate":
-            print(f"gate={gate_state(event, arguments.result, repository)}")
+            print(f"gate={gate_state(event, arguments.result, repository, compared=arguments.base)}")
         elif arguments.command == "event":
             arguments.out.write_text(json.dumps(live))
             print(f"base={base}\ndigest={digest(live)}")
