@@ -41,7 +41,8 @@ fn git(repository: &Path, arguments: &[&str]) {
     assert!(status.success());
 }
 
-/// Puts a `git` that waits `pause` seconds ahead of the real one on the engine's path.
+/// Puts a `git` that waits `pause` seconds ahead of the real one on the path the engine starts
+/// git from, the launch `PATH` of a rig with a search path of its own.
 fn install_slow_git(rig: &Rig, pause: &str) {
     let search = std::env::var("PATH").unwrap();
     let shim = rig.path.join("bin/git");
@@ -56,7 +57,7 @@ fn install_slow_git(rig: &Rig, pause: &str) {
 
 #[test]
 fn a_slow_file_diff_does_not_hold_back_the_next_file_on_its_connection() {
-    let rig = Rig::new();
+    let rig = Rig::with_own_search_path();
     let repository = rig.path.join("order-repository");
     fs::create_dir_all(&repository).unwrap();
     for name in ["a.txt", "b.txt"] {

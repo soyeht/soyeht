@@ -107,7 +107,7 @@ impl Capture {
         let Some(work) = &self.work else {
             return Ok(());
         };
-        let git = Git::open(&self.root, rules.limits.command)?;
+        let git = Git::open(&self.root, rules)?;
         let name = format!("{MOVED_REFERENCES}/{}", self.move_id);
         git.call(["update-ref", &name, work]).run()?;
         Ok(())

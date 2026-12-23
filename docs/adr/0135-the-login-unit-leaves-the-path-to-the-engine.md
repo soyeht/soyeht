@@ -35,9 +35,15 @@ availability of `git` (`readiness.rs`, and the `git` that `wt` starts), the read
 and `wt`, and `lsof` (`web/system.rs`). With the fixed list gone, an engine started at login would
 have lost `wt` in `~/.local/bin` or `~/.cargo/bin`, which the manager's `PATH` does not name. They
 now search `agents::environment::launch_search_path()`, the same answer, and `wt` is started with
-it as its `PATH`. `soyeht-vcs` and `soyeht-process` run `git` from the process `PATH`; `git` sits
-in a system folder on every system the engine supports, and those crates cannot see the engine's
-probe (ADR 0079 keeps them below it).
+it as its `PATH`.
+
+**The same for every git the engine runs.** The editor, the task review and a session move first
+stayed on the process `PATH`, because `git` itself sits in a system folder. The programs git starts
+need not: a filter driver such as Git LFS, or a credential helper, is wherever the person installed
+it, and a move failed for want of one. So every git of the engine takes one probe,
+`agents::environment::git_probe()`, whose search path is the launch `PATH`. `soyeht-vcs` stays
+below the engine (ADR 0079): it is handed that function (`GitEnvironment`) and asks it off the
+Core lock.
 
 **The Mac keeps its list.** launchd starts a program with almost no environment and no session to
 import one from, so the agent still names the system and user tool folders under the shell's

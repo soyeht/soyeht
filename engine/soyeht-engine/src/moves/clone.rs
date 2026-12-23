@@ -232,7 +232,8 @@ fn place(
         .zip(staging.file_name().and_then(|name| name.to_str()))
         .ok_or_else(|| failed(&errors::invalid("The project's folder has no name")))?;
     let limits = soyeht_process::Limits::new(CLONE_DEADLINE, OUTPUT_BYTES);
-    let cloned = soyeht_vcs::carry::clone(origin, parent, name, &protocols, limits)
+    let environment = crate::agents::environment::git_probe;
+    let cloned = soyeht_vcs::carry::clone(origin, parent, name, &protocols, environment, limits)
         .map_err(|error| failed(&check::failure(error)))?;
     // The clone is whole and has no name yet.
     whole();

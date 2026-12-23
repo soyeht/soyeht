@@ -18,8 +18,26 @@ pub trait CommandPort: Send {
     fn blame(&mut self, repository: &Path, path: &Path) -> Result<String>;
 }
 
-#[derive(Default)]
-pub struct SystemGit;
+/// Where the caller has git and the programs git starts looked up. It is asked for each request,
+/// off the caller's locks: the answer may wait for a shell.
+pub type GitEnvironment = fn() -> Probe;
+
+pub struct SystemGit(pub GitEnvironment);
+
+impl SystemGit {
+    fn at<'a>(&self, path: &'a Path) -> Folder<'a> {
+        Folder {
+            probe: (self.0)(),
+            path,
+        }
+    }
+}
+
+/// A folder and the git that reads it.
+struct Folder<'a> {
+    probe: Probe,
+    path: &'a Path,
+}
 
 impl CommandPort for SystemGit {
     fn repository_root(&mut self, workspace: &Path) -> Result<PathBuf> {
@@ -33,7 +51,7 @@ impl CommandPort for SystemGit {
             return Err(Error::InvalidRepository);
         }
         let output = run(
-            &workspace,
+            &self.at(&workspace),
             [
                 OsString::from("rev-parse"),
                 OsString::from("--show-toplevel"),
@@ -50,12 +68,13 @@ impl CommandPort for SystemGit {
 
     fn head_file(&mut self, repository: &Path, path: &Path) -> Result<Option<String>> {
         validate_relative(path)?;
-        if !has_head(repository)? || !head_has_path(repository, path)? {
+        let repository = self.at(repository);
+        if !has_head(&repository)? || !head_has_path(&repository, path)? {
             return Ok(None);
         }
         let spec = object_spec(path)?;
         let output = run(
-            repository,
+            &repository,
             [OsString::from("cat-file"), OsString::from("blob"), spec],
         )?;
         text(output).map(Some)
@@ -64,7 +83,7 @@ impl CommandPort for SystemGit {
     fn blame(&mut self, repository: &Path, path: &Path) -> Result<String> {
         validate_relative(path)?;
         text(run(
-            repository,
+            &self.at(repository),
             [
                 OsString::from("blame"),
                 // The folder's own configuration may name a filter program for a path; blame
@@ -79,7 +98,7 @@ impl CommandPort for SystemGit {
     }
 }
 
-fn has_head(repository: &Path) -> Result<bool> {
+fn has_head(repository: &Folder) -> Result<bool> {
     let output = run_allow_failure(
         repository,
         [
@@ -91,7 +110,7 @@ fn has_head(repository: &Path) -> Result<bool> {
     Ok(output.status.success())
 }
 
-fn head_has_path(repository: &Path, path: &Path) -> Result<bool> {
+fn head_has_path(repository: &Folder, path: &Path) -> Result<bool> {
     let output = run(
         repository,
         [
@@ -125,7 +144,7 @@ fn validate_relative(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn run<I, S>(repository: &Path, arguments: I) -> Result<Output>
+fn run<I, S>(repository: &Folder, arguments: I) -> Result<Output>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
@@ -138,18 +157,18 @@ where
         .ok_or(Error::CommandFailed)
 }
 
-fn run_allow_failure<I, S>(repository: &Path, arguments: I) -> Result<Output>
+fn run_allow_failure<I, S>(repository: &Folder, arguments: I) -> Result<Output>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    let probe = Probe::system();
     let limits = soyeht_process::Limits::new(COMMAND_TIMEOUT, COMMAND_OUTPUT_BYTES);
-    let mut command = soyeht_process::ReadOnlyGit::prepare_with(&probe, repository, limits)
-        .map_err(process_error)?
-        .command();
+    let mut command =
+        soyeht_process::ReadOnlyGit::prepare_with(&repository.probe, repository.path, limits)
+            .map_err(process_error)?
+            .command();
     command.args(arguments);
-    run_git(&probe, command)
+    run_git(&repository.probe, command)
 }
 
 fn run_git(probe: &Probe, command: Command) -> Result<Output> {
@@ -234,7 +253,7 @@ mod tests {
             std::env::temp_dir().join(format!("soyeht-vcs-no-repo-{}", std::process::id()));
         let _ = fs::remove_dir_all(&directory);
         fs::create_dir_all(&directory).unwrap();
-        let result = SystemGit.repository_root(&directory);
+        let result = SystemGit(Probe::system).repository_root(&directory);
         fs::remove_dir_all(&directory).unwrap();
         assert_eq!(result, Err(Error::InvalidRepository));
     }
@@ -266,7 +285,7 @@ mod tests {
         let filter = format!("sh -c 'touch \"{}\"; cat \"$1\"' --", marker.display());
         git(&["config", "diff.probe.textconv", &filter]);
 
-        let blame = SystemGit.blame(&root, Path::new("a.bin"));
+        let blame = SystemGit(Probe::system).blame(&root, Path::new("a.bin"));
         let ran = marker.exists();
         fs::remove_dir_all(&root).unwrap();
         assert!(blame.unwrap().contains("\tone\n"));

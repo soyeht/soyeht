@@ -230,7 +230,9 @@ impl Core {
             ink: crate::ink::Service::new(
                 hooks.ink_recognizer().map_or_else(soyeht_ink::system, Ok),
             ),
-            vcs: soyeht_vcs::Service::new(Box::new(soyeht_vcs::SystemGit)),
+            vcs: soyeht_vcs::Service::new(Box::new(soyeht_vcs::SystemGit(
+                crate::agents::environment::git_probe,
+            ))),
             editor: crate::editor::Service::new(Box::new(crate::editor::timed_files::TimedFiles(
                 hooks
                     .editor_disk()

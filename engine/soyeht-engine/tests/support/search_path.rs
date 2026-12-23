@@ -18,15 +18,24 @@ impl Rig {
     /// rig's fakes.
     #[cfg(unix)]
     pub fn with_own_search_path() -> Self {
+        Self::with_login_folders(&[])
+    }
+
+    /// [`with_own_search_path`](Self::with_own_search_path) whose login shell also names
+    /// `folders` of the rig, ahead of the rest. The engine's own `PATH` holds none of them.
+    #[cfg(unix)]
+    pub fn with_login_folders(folders: &[&str]) -> Self {
         let mut rig = Self::new();
         let shell_directory = rig.path.join("shell");
         fs::create_dir(&shell_directory).unwrap();
+        let search: String = folders
+            .iter()
+            .chain(&["bin"])
+            .map(|folder| format!("{}:", rig.path.join(folder).display()))
+            .collect();
         write_script(
             &shell_directory.join("bash"),
-            &format!(
-                "#!/bin/sh\nprintf '\\036%s\\037' '{}:/usr/bin:/bin'\n",
-                rig.path.join("bin").display()
-            ),
+            &format!("#!/bin/sh\nprintf '\\036%s\\037' '{search}/usr/bin:/bin'\n"),
         );
         rig.kill_engine();
         // The first engine may have logged its own choice before it was stopped; a test counts
@@ -48,5 +57,16 @@ impl Rig {
             .push(("HOME".to_owned(), home.display().to_string()));
         rig.start();
         rig
+    }
+
+    /// A stand-in login shell, written in `directory`, that answers with the `PATH` the engine was
+    /// started with: a program a test puts in the rig's `bin` stays ahead of the machine's, which a
+    /// real login shell does not promise. An engine takes it as its `SHELL`.
+    #[cfg(unix)]
+    pub fn shell_keeping_path(directory: &std::path::Path) -> String {
+        let shell = directory.join("keeps-path/bash");
+        fs::create_dir_all(shell.parent().unwrap()).unwrap();
+        write_script(&shell, "#!/bin/sh\nprintf '\\036%s\\037' \"$PATH\"\n");
+        shell.display().to_string()
     }
 }

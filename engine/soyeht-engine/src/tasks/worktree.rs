@@ -97,10 +97,7 @@ impl CommandWorktree {
         timeout: Duration,
     ) -> Result<Output> {
         // `wt` starts git itself, so the check comes before `wt` does.
-        let probe = soyeht_platform::git::Probe {
-            path: path.to_owned(),
-            ..soyeht_platform::git::Probe::system()
-        };
+        let probe = crate::agents::environment::git_probe_on(path);
         soyeht_process::require_git_with(&probe).map_err(errors::worktree_process)?;
         // `wt` runs git on the repository, and git starts the programs the repository's own
         // configuration names (the file system monitor, a filter driver, a hook). The settings that

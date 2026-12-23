@@ -90,21 +90,23 @@ fn canonical_repository(repository: &Path) -> Result<PathBuf> {
 struct ReviewGit {
     root: PathBuf,
     git: soyeht_process::ReadOnlyGit,
+    probe: soyeht_platform::git::Probe,
 }
 
 impl ReviewGit {
     fn new(root: PathBuf) -> Result<Self> {
         let limits = soyeht_process::Limits::new(GIT_TIMEOUT, OUTPUT_LIMIT);
-        let git = soyeht_process::ReadOnlyGit::prepare(&root, limits)
+        let probe = crate::agents::environment::git_probe();
+        let git = soyeht_process::ReadOnlyGit::prepare_with(&probe, &root, limits)
             .map_err(errors::worktree_process)?;
-        Ok(Self { root, git })
+        Ok(Self { root, git, probe })
     }
 
     fn run(&self, args: &[&str]) -> Result<Output> {
         let limits = soyeht_process::Limits::new(GIT_TIMEOUT, OUTPUT_LIMIT);
         let mut command = self.git.command();
         command.args(args);
-        soyeht_process::run_git(command, limits).map_err(errors::worktree_process)
+        soyeht_process::run_git_with(&self.probe, command, limits).map_err(errors::worktree_process)
     }
 }
 

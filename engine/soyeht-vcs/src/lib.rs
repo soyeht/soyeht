@@ -11,5 +11,5 @@ mod service;
 
 pub use error::{Error, Result};
 pub use model::{Blame, Diff, Hunk, Line, LineKind};
-pub use port::{CommandPort, SystemGit};
+pub use port::{CommandPort, GitEnvironment, SystemGit};
 pub use service::Service;

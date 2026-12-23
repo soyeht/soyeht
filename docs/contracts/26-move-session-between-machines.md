@@ -123,8 +123,10 @@ the protocol:
   and system configuration (Git LFS) stay, as for every other use of `ReadOnlyGit`, so a tracked
   file under such a driver is read as that driver reads it. The commands that write the sender's
   files on the target (the clone, the apply) switch every driver off instead
-  (`ReadOnlyGit::prepare_arrival`, section 5.2). The module has a runner of its own and does not use
-  `CommandPort`, which is the editor's seam.
+  (`ReadOnlyGit::prepare_arrival`, section 5.2). Git, and the programs git starts (such a driver, a
+  credential helper), are looked up on the launch `PATH` the engine passes in (ADR 0135), so one the
+  person installed outside the system folders is found. The module has a runner of its own and does
+  not use `CommandPort`, which is the editor's seam.
 - **`soyeht-engine`** owns the worktree: it makes and removes the move's worktree through
   `tasks::worktree::WorktreePort` (`prepare_received` and `clean`, which run `wt`, ADR 0029), and passes the
   carry module the limits and names the generated `soyeht_protocol` code holds.

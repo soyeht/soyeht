@@ -230,7 +230,7 @@ mod tests {
                 "baseline",
             ],
         );
-        let service = Service::new(Box::new(SystemGit));
+        let service = Service::new(Box::new(SystemGit(soyeht_platform::git::Probe::system)));
         let result = service
             .inspect(
                 &root,
@@ -256,7 +256,7 @@ mod tests {
         let root = temporary("untracked");
         fs::create_dir_all(&root).unwrap();
         command(&root, &["init", "-q"]);
-        let service = Service::new(Box::new(SystemGit));
+        let service = Service::new(Box::new(SystemGit(soyeht_platform::git::Probe::system)));
         let result = service
             .inspect(&root, Path::new("new.rs"), "new\n")
             .unwrap();
@@ -269,7 +269,7 @@ mod tests {
     fn a_folder_that_is_not_a_repository_has_no_hunks_and_no_blame() {
         let root = temporary("no-repository");
         fs::create_dir_all(&root).unwrap();
-        let service = Service::new(Box::new(SystemGit));
+        let service = Service::new(Box::new(SystemGit(soyeht_platform::git::Probe::system)));
         let result = service
             .inspect(&root, Path::new("note.txt"), "one\ntwo\n")
             .unwrap();

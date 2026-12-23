@@ -84,6 +84,9 @@ mod move_clone_crash;
 mod move_lfs;
 mod move_native;
 mod move_push;
+// Its filter and its git are shell scripts, on the search path of a stand-in login shell.
+#[cfg(unix)]
+mod move_search_path;
 mod move_source;
 mod move_source_states;
 mod move_target;

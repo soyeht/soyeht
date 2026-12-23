@@ -1,7 +1,7 @@
 use soyeht_protocol::HarnessEnvironmentVariable;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     path::{Path, PathBuf},
 };
 
@@ -92,6 +92,23 @@ pub fn refresh_launch_path() -> LaunchPath {
 /// Waits for the shell when no answer is known yet, so it never runs under the Core lock.
 pub fn launch_search_path() -> OsString {
     launch_path().into()
+}
+
+/// The environment of a git command the engine runs on the person's behalf: git, and every program
+/// git itself starts (a filter driver, a credential helper), are looked up on the launch `PATH`,
+/// so they are found where the person's shell finds them (ADR 0135). On Windows, and where no
+/// login shell answers, the launch `PATH` is the engine's own.
+/// Waits for the shell when no answer is known yet, so it never runs under the Core lock.
+pub fn git_probe() -> soyeht_platform::git::Probe {
+    git_probe_on(&launch_search_path())
+}
+
+/// [`git_probe`] with `path` as the launch `PATH`.
+pub fn git_probe_on(path: &OsStr) -> soyeht_platform::git::Probe {
+    soyeht_platform::git::Probe {
+        path: path.to_owned(),
+        ..soyeht_platform::git::Probe::system()
+    }
 }
 
 pub fn launch_environment() -> BTreeMap<String, String> {
