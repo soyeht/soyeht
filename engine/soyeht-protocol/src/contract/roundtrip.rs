@@ -269,6 +269,8 @@ pub(super) fn roundtrip(name: &str, value: &Value) -> Result<Value, Mismatch> {
         "PaneElicitationAnswerResult" => decode_encode::<PaneElicitationAnswerResult>(name, value),
         "PaneConfigSetParams" => decode_encode::<PaneConfigSetParams>(name, value),
         "PaneConfigSetResult" => decode_encode::<PaneConfigSetResult>(name, value),
+        "PaneSessionResetParams" => decode_encode::<PaneSessionResetParams>(name, value),
+        "PaneSessionResetResult" => decode_encode::<PaneSessionResetResult>(name, value),
         "PaneHarnessSwitchParams" => decode_encode::<PaneHarnessSwitchParams>(name, value),
         "PaneHarnessSwitchResult" => decode_encode::<PaneHarnessSwitchResult>(name, value),
         "PaneHarnessSwitchStartedEvent" => {
@@ -299,6 +301,7 @@ pub(super) fn roundtrip(name: &str, value: &Value) -> Result<Value, Mismatch> {
         "HarnessCustomRemoveResult" => decode_encode::<HarnessCustomRemoveResult>(name, value),
         "ModelListParams" => decode_encode::<ModelListParams>(name, value),
         "ModelListResult" => decode_encode::<ModelListResult>(name, value),
+        "PaneSessionResetEvent" => decode_encode::<PaneSessionResetEvent>(name, value),
         "PaneSessionStartedEvent" => decode_encode::<PaneSessionStartedEvent>(name, value),
         "PaneTurnEndedEvent" => decode_encode::<PaneTurnEndedEvent>(name, value),
         "PaneQueuedEvent" => decode_encode::<PaneQueuedEvent>(name, value),
