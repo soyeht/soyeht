@@ -1,37 +1,25 @@
-import SwiftUI
-
-extension View {
-  /// For the content of a sheet of the Mac: lets the person quit the app while the sheet is up.
-  /// AppKit otherwise refuses Quit, without saying anything, for as long as a window has a sheet
-  /// attached (`NSWindow.preventsApplicationTerminationWhenModal`, yes by default). Nothing on a
-  /// system with no Quit.
-  public func letsAppQuit() -> some View {
-    #if os(macOS)
-      background { SheetQuitPermission().frame(width: 0, height: 0) }
-    #else
-      self
-    #endif
-  }
-}
-
 #if os(macOS)
   import AppKit
 
-  private struct SheetQuitPermission: NSViewRepresentable {
-    func makeNSView(context: Context) -> SheetQuitPermissionView { SheetQuitPermissionView() }
-
-    func updateNSView(_ view: SheetQuitPermissionView, context: Context) { view.allow() }
-  }
-
-  /// Sets the permission on the window it is put in, which for a sheet's content is the sheet.
-  private final class SheetQuitPermissionView: NSView {
-    override func viewDidMoveToWindow() {
-      super.viewDidMoveToWindow()
-      allow()
-    }
-
-    func allow() {
-      window?.preventsApplicationTerminationWhenModal = false
+  /// The app's one rule about sheets and Quit: a sheet never prevents it.
+  ///
+  /// AppKit refuses Quit, without a word and without asking the application's delegate, while a
+  /// window has a sheet whose `preventsApplicationTerminationWhenModal` is set, as it is by
+  /// default. The rule is installed once, where the app is assembled, and holds for every sheet
+  /// of every window, SwiftUI's and the system's alike, so no sheet says anything about it.
+  public enum SheetsNeverPreventQuit {
+    /// Watches `center` for windows about to open a sheet. The observation lasts until it is
+    /// removed from `center`; the app keeps it for as long as it runs.
+    @MainActor @discardableResult
+    public static func install(on center: NotificationCenter = .default) -> any NSObjectProtocol {
+      center.addObserver(forName: NSWindow.willBeginSheetNotification, object: nil, queue: nil) {
+        notice in
+        guard let window = notice.object as? NSWindow else { return }
+        // The notice comes before the sheet is attached: its sheets are read on the next turn.
+        Task { @MainActor in
+          for sheet in window.sheets { sheet.preventsApplicationTerminationWhenModal = false }
+        }
+      }
     }
   }
 #endif

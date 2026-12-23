@@ -24,6 +24,7 @@ struct SoyehtMacApp: App {
   private let webHost: MacWebHost
 
   init() {
+    SheetsNeverPreventQuit.install()
     let host = MacWebHost()
     let client = EngineClient(webHost: host)
     host.bind(client)

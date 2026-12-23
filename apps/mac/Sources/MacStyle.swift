@@ -359,8 +359,7 @@ private struct MacSheetSurfaceModifier: ViewModifier {
 
   func body(content: Content) -> some View {
     // A system sheet frames the window and casts its shadow; the sheet draws the `face` (ADR 0191).
-    // Every sheet of the app passes here: none of them keeps the person from quitting.
-    MacSheetSurface(kind: kind) { _ in content }.background(MacTheme.face).letsAppQuit()
+    MacSheetSurface(kind: kind) { _ in content }.background(MacTheme.face)
   }
 }
 
