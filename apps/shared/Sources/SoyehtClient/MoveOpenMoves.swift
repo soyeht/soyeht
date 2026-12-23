@@ -42,6 +42,10 @@ public struct MoveOpenMoves: Sendable {
   }
 
   private var open: [Open] = []
+  /// When the engine last wrote each move this window saw change, as the engine spells a time (the
+  /// record says "Moved to {machine}, 5m ago" by it). The oldest is let go of past `heldTimes`.
+  private(set) var times: [(moveId: String, at: String)] = []
+  static let heldTimes = 32
 
   public init() {}
 
@@ -68,6 +72,9 @@ public struct MoveOpenMoves: Sendable {
   }
 
   mutating func apply(_ event: MoveUpdatedEvent) {
+    times.removeAll { $0.moveId == event.moveId }
+    times.append((event.moveId, event.at))
+    if times.count > Self.heldTimes { times.removeFirst() }
     open.removeAll { $0.moveId == event.moveId }
     guard !Self.isFinal(event.state) else { return }
     open.append(

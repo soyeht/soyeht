@@ -180,9 +180,9 @@ public final class MoveSheetModel {
 
   /// Whether the sheet may be closed now. A pause keeps it open, because closing would lose the
   /// move, unless the person can find the move again outside the sheet (`findsAgain`): the banner
-  /// offers it to be finished or cancelled. A move that committed is not one the banner offers, so
-  /// its pause keeps the sheet open, and a pause the sheet could not tell from the engines (the
-  /// person cancelled a read) is judged by the engines' states and not by the pause.
+  /// offers it to be finished or cancelled, or the pane is its record, whose card has "Bring it
+  /// back". A pause the sheet could not tell from the engines (the person cancelled a read) is
+  /// judged by the engines' states and not by the pause.
   public var canDismiss: Bool {
     guard case .ended(.paused(let held, _, _)) = sheet.stage else { return sheet.canDismiss }
     guard let moveId = held ?? sheet.moveId else { return false }

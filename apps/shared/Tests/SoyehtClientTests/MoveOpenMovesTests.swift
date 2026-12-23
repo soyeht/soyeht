@@ -39,6 +39,26 @@ private func snapshot(_ infos: [MoveInfo]) throws -> [String: [JsonValue]] {
   [SnapshotSection.moves.rawValue: try infos.map { try JsonValue.encoded($0) }]
 }
 
+/// The route of a window that reaches the Linux box and is itself the Mac.
+private func route(_ rig: MoveRig) -> @MainActor () -> MoveRoute? {
+  {
+    MoveRoute(
+      source: MoveParty(machine: rig.source, peer: MovePeer(engineId: "e1", name: "Mac")),
+      targets: [
+        MoveComputer(
+          engineId: "e2", name: "Linux box",
+          party: MoveParty(machine: rig.target, peer: linuxBox))
+      ])
+  }
+}
+
+@MainActor private func expectMoving(_ model: MoveSheetModel) {
+  guard case .moving = model.sheet.stage else {
+    Issue.record("\(model.sheet.stage)")
+    return
+  }
+}
+
 @Suite("The banner of a move that did not finish")
 struct MoveOpenMovesTests {
   @Test("a committed source is a record and not an unfinished move")
@@ -138,16 +158,7 @@ struct MoveOpenMovesTests {
     let client = EngineClient(socket: "/tmp/move-banner-entry.sock")
     client.connected = true
     client.acceptPane(PaneLayoutFixture.pane("p", workspace: "w", mode: .agent))
-    client.moveRoute = {
-      MoveRoute(
-        source: MoveParty(
-          machine: rig.source, peer: MovePeer(engineId: "e1", name: "Mac")),
-        targets: [
-          MoveComputer(
-            engineId: "e2", name: "Linux box",
-            party: MoveParty(machine: rig.target, peer: linuxBox))
-        ])
-    }
+    client.moveRoute = route(rig)
     try client.openMoves.load(snapshot([info("m1", .source, .prepared)]))
     let banner = try #require(MoveSheetEntry.banner(for: "p", in: client))
     #expect(banner.move.moveId == "m1" && banner.canFinish)
@@ -156,10 +167,7 @@ struct MoveOpenMovesTests {
     #expect(MoveSheetEntry.banner(for: "p", in: client) == nil)
     let model = try #require(MoveSheetEntry.reopening(banner.move, doing: .cancelMove, in: client))
     #expect(model.sheet.moveId == "m1" && model.sheet.chosen == 0)
-    guard case .moving = model.sheet.stage else {
-      Issue.record("\(model.sheet.stage)")
-      return
-    }
+    expectMoving(model)
     client.moveRoute = { nil }
     client.connected = true
     let told = try #require(MoveSheetEntry.banner(for: "p", in: client))
@@ -170,5 +178,127 @@ struct MoveOpenMovesTests {
     #expect(
       MoveSheetEntry.banner(for: "p", in: client)?.move.text
         == "A move to this computer didn't finish.")
+  }
+
+  /// A pane whose session moved: the move it holds, and the time the pane carries for it.
+  private func movedPane(
+    _ state: MoveState = .committed, at: String? = nil, id: String = "m1"
+  ) -> Pane {
+    var pane = PaneLayoutFixture.pane("p", workspace: "w", mode: .agent)
+    pane.move = PaneMove(moveId: id, state: state, peer: linuxBox, at: at)
+    return pane
+  }
+
+  @Test("a pane whose move committed is a record, with the time this window saw it commit")
+  func theRecord() throws {
+    var moves = MoveOpenMoves()
+    let now = try #require(UsageTimestamp.date(from: "2026-12-17T10:05:00Z"))
+    // The window did not see the commit, so it has no time to say.
+    #expect(moves.record(of: movedPane(), now: now)?.text == "Moved to Linux box.")
+    moves.apply(updated("m1", .committed))
+    let record = try #require(moves.record(of: movedPane(), now: now))
+    #expect(record.text == "Moved to Linux box, 5m ago")
+    #expect(record.peer.engineId == "e2" && record.moveId == "m1" && record.paneId == "p")
+    #expect(moves.unfinished().isEmpty, "a committed source is a record, not an unfinished move")
+  }
+
+  @Test("the time the pane carries says when the window did not see the commit")
+  func theRecordOfAPaneThatCarriesItsTime() throws {
+    let moves = MoveOpenMoves()
+    let now = try #require(UsageTimestamp.date(from: "2026-12-17T11:30:00Z"))
+    let pane = movedPane(at: "2026-12-17T10:00:00Z")
+    #expect(moves.record(of: pane, now: now)?.text == "Moved to Linux box, 1h 30m ago")
+    let soon = try #require(UsageTimestamp.date(from: "2026-12-17T10:00:20Z"))
+    #expect(moves.record(of: pane, now: soon)?.text == "Moved to Linux box, just now")
+  }
+
+  @Test("a pane in any other move, or in none, is no record")
+  func notARecord() throws {
+    let moves = MoveOpenMoves()
+    for state in [MoveState.preparing, .prepared, .committing, .released, .started, .cancelled] {
+      #expect(moves.record(of: movedPane(state), now: Date()) == nil, "\(state)")
+      #expect(!MoveRecord.isOf(movedPane(state)))
+    }
+    #expect(
+      moves.record(of: PaneLayoutFixture.pane("p", workspace: "w", mode: .agent), now: Date())
+        == nil)
+    #expect(MoveRecord.isOf(movedPane()))
+  }
+
+  @Test("the events keep a bounded list of times, the newest of each move")
+  func timesAreBounded() {
+    var moves = MoveOpenMoves()
+    for index in 0..<(MoveOpenMoves.heldTimes + 5) { moves.apply(updated("m\(index)", .prepared)) }
+    #expect(moves.times.count == MoveOpenMoves.heldTimes)
+    moves.apply(updated("m40", .committed))
+    #expect(moves.times.filter { $0.moveId == "m40" }.count == 1)
+    #expect(moves.times.last?.moveId == "m40")
+  }
+
+  @Test("the card of a record offers Bring it back only for a computer the window reaches")
+  @MainActor func theCard() throws {
+    let rig = try scriptedRig("{\"start\": {\"source\": \"committed\", \"target\": \"arrived\"}}")
+    let client = EngineClient(socket: "/tmp/move-record-card.sock")
+    client.connected = true
+    client.acceptPane(movedPane())
+    #expect(MoveSheetEntry.record(for: "p", in: client)?.canBringBack == false)
+    let card = try #require(MoveSheetEntry.record(for: "p", in: client))
+    #expect(card.bringBackReason?.contains("Linux box") == true)
+    #expect(card.openThereReason.contains("Linux box"))
+    client.moveRoute = route(rig)
+    let reachable = try #require(MoveSheetEntry.record(for: "p", in: client))
+    #expect(reachable.canBringBack && reachable.bringBackReason == nil)
+    client.connected = false
+    #expect(MoveSheetEntry.record(for: "p", in: client)?.canBringBack == false)
+    #expect(MoveSheetEntry.record(for: "none", in: client) == nil)
+    let model = try #require(MoveSheetEntry.bringingBack(reachable.record, in: client))
+    #expect(model.sheet.moveId == "m1" && model.sheet.chosen == 0)
+    expectMoving(model)
+  }
+
+  /// The sheet of "Bring it back" over the record of `move-1`, in a window that reaches the Linux box.
+  @MainActor private func bringingBack(_ rig: MoveRig, socket: String) throws -> (
+    EngineClient, MoveSheetModel
+  ) {
+    let client = EngineClient(socket: socket)
+    client.connected = true
+    client.acceptPane(movedPane(id: "move-1"))
+    client.moveRoute = route(rig)
+    let record = try #require(client.openMoves.record(of: movedPane(id: "move-1"), now: Date()))
+    return (client, try #require(MoveSheetEntry.bringingBack(record, in: client)))
+  }
+
+  @Test("a paused Bring it back can be closed while the pane is still the record that offers it")
+  @MainActor func closingAPausedBringBack() async throws {
+    let rig = try scriptedRig(
+      """
+      {"start": {"source": "committed", "target": "arrived"},
+       "faults": [{"on": "target move.cancel", "do": "disconnect", "times": 99}]}
+      """)
+    let (client, model) = try bringingBack(rig, socket: "/tmp/move-record-close.sock")
+    try await waitUntil {
+      if case .ended(.paused) = model.sheet.stage { true } else { false }
+    }
+    #expect(model.canDismiss, "the record's card is the way back to it")
+    // A pane that is no longer the record has no card to come back by.
+    var pane = movedPane(.released, id: "move-1")
+    pane.move = nil
+    client.acceptPane(pane)
+    #expect(!model.canDismiss)
+  }
+
+  @Test("Bring it back asks the target first and releases the source after its answer")
+  @MainActor func bringingItBack() async throws {
+    let rig = try scriptedRig("{\"start\": {\"source\": \"committed\", \"target\": \"arrived\"}}")
+    let (_, model) = try bringingBack(rig, socket: "/tmp/move-record-back.sock")
+    try await waitUntil {
+      if case .ended(.stopped(let lines, _)) = model.sheet.stage {
+        lines.first == ClientPolicy.moveCancelled
+      } else {
+        false
+      }
+    }
+    #expect(
+      sent(rig, "target move.cancel").count == 1 && sent(rig, "source move.cancel").count == 1)
   }
 }

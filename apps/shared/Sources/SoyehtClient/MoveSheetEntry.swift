@@ -1,3 +1,4 @@
+import Foundation
 import SoyehtProtocol
 
 /// Where a session can be moved from and to (contract 26, section 10.1): this computer's engine as
@@ -32,7 +33,7 @@ public enum MoveSheetEntry {
     let harness = pane.agent.flatMap { client.harness(id: $0.harness)?.name } ?? ""
     return MoveSheetModel(
       paneId: paneId, harness: harness, source: route.source, computers: route.targets,
-      findsAgain: finder(in: client))
+      findsAgain: finder(in: client, paneId: paneId))
   }
 
   /// The banner of section 10.5 for the selected pane. A move this window cannot finish (the other
@@ -56,11 +57,17 @@ public enum MoveSheetEntry {
     client.moveRoute?()?.targets.map(\.engineId) ?? []
   }
 
-  /// Whether the banner offers a move to be finished: what lets a paused sheet be closed.
+  /// Whether the person can find a move again after closing the sheet, which is what lets a paused
+  /// sheet be closed: the banner offers it to be finished, or the pane is the record of it, whose
+  /// card has "Bring it back".
   @MainActor
-  private static func finder(in client: EngineClient) -> @MainActor (String) -> Bool {
+  private static func finder(in client: EngineClient, paneId: String) -> @MainActor (String) -> Bool
+  {
     { [weak client] moveId in
       guard let client else { return false }
+      if let held = client.pane(paneId), MoveRecord.isOf(held), held.move?.moveId == moveId {
+        return true
+      }
       return client.connected
         && client.openMoves.finishable(moveId, reaching: engineIds(in: client))
     }
@@ -72,14 +79,46 @@ public enum MoveSheetEntry {
   public static func reopening(
     _ move: UnfinishedMove, doing action: MoveAction, in client: EngineClient
   ) -> MoveSheetModel? {
-    guard let paneId = move.paneId, client.pane(paneId) != nil, let route = client.moveRoute?(),
-      let index = move.otherEnd(among: route.targets.map(\.engineId))
+    guard let paneId = move.paneId, let peer = move.peer, move.side == .source else { return nil }
+    return reopen(paneId: paneId, moveId: move.moveId, peer: peer, doing: action, in: client)
+  }
+
+  /// The record of a pane whose session moved, and what its buttons can do here.
+  @MainActor
+  public static func record(for paneId: String, in client: EngineClient, now: Date = Date())
+    -> MoveRecordCard?
+  {
+    guard let pane = client.pane(paneId), let record = client.openMoves.record(of: pane, now: now)
     else { return nil }
-    let pane = client.pane(paneId)
-    let harness = pane?.agent.flatMap { client.harness(id: $0.harness)?.name } ?? ""
+    let reaches =
+      client.connected
+      && engineIds(in: client).contains(record.peer.engineId)
+    return MoveRecordCard(record: record, canBringBack: reaches)
+  }
+
+  /// "Bring it back": the sheet over the committed move, which asks the computer the session went
+  /// to to cancel and releases this computer's copy after its own answer (section 8.3).
+  @MainActor
+  public static func bringingBack(_ record: MoveRecord, in client: EngineClient)
+    -> MoveSheetModel?
+  {
+    reopen(
+      paneId: record.paneId, moveId: record.moveId, peer: record.peer, doing: .cancelMove,
+      in: client)
+  }
+
+  @MainActor
+  private static func reopen(
+    paneId: String, moveId: String, peer: MovePeer, doing action: MoveAction,
+    in client: EngineClient
+  ) -> MoveSheetModel? {
+    guard let pane = client.pane(paneId), let route = client.moveRoute?(),
+      let index = route.targets.map(\.engineId).firstIndex(of: peer.engineId)
+    else { return nil }
+    let harness = pane.agent.flatMap { client.harness(id: $0.harness)?.name } ?? ""
     let model = MoveSheetModel(
       paneId: paneId, harness: harness, source: route.source, computers: route.targets,
-      open: (index, move.moveId), findsAgain: finder(in: client))
+      open: (index, moveId), findsAgain: finder(in: client, paneId: paneId))
     model.decide(action)
     return model
   }

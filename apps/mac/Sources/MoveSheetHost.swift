@@ -3,6 +3,8 @@ import SwiftUI
 
 extension Notification.Name {
   static let moveSoyehtPane = Notification.Name("moveSoyehtPane")
+  /// "Bring it back" on the record of a pane; the object is the pane's id.
+  static let bringSoyehtPaneBack = Notification.Name("bringSoyehtPaneBack")
 }
 
 /// Shows "Move to…" as a sheet of the window when the Pane menu asks for it, for the pane that has the
@@ -54,6 +56,13 @@ struct MoveSheetHost: ViewModifier {
       .onReceive(NotificationCenter.default.publisher(for: .moveSoyehtPane)) { _ in
         guard menu.isEnabled, shown == nil, let paneId = client.selectedPaneId,
           let model = MoveSheetEntry.model(for: paneId, in: client)
+        else { return }
+        shown = (model, client.pane(paneId)?.name ?? "")
+      }
+      .onReceive(NotificationCenter.default.publisher(for: .bringSoyehtPaneBack)) { note in
+        guard agentsPlace, shown == nil, let paneId = note.object as? String,
+          let card = MoveSheetEntry.record(for: paneId, in: client),
+          let model = MoveSheetEntry.bringingBack(card.record, in: client)
         else { return }
         shown = (model, client.pane(paneId)?.name ?? "")
       }
