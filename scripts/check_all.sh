@@ -318,6 +318,7 @@ step always both hardening:verification-not-weakened uv run python scripts/harde
 step always both hardening:function-length uv run python scripts/hardening_gate.py check-function-length "$@"
 step always both hardening:test-growth uv run python scripts/growth_gate.py "$@"
 step gate_scripts both quality:unit uv run python -m unittest discover -s scripts -p 'test_check_quality.py'
+step gate_scripts both quality-ratchet:unit uv run python -m unittest discover -s scripts -p 'test_quality_ratchet.py'
 step always both pane-interior:unit uv run python -m unittest discover -s scripts -p 'test_check_pane_interior.py'
 step always both floating-surfaces:unit uv run python -m unittest discover -s scripts -p 'test_check_floating_surfaces.py'
 step always both floating-surfaces:check uv run python scripts/check_floating_surfaces.py

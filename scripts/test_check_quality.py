@@ -647,11 +647,11 @@ class QualityRatchetTests(unittest.TestCase):
             improved = fixture.gate()
             self.assertEqual(improved.returncode, 0, improved.stderr)
             self.assertIn(
-                "IMPROVED: file apps/mac/Sources/Big.swift: cap 900, actual 850; "
-                "the baseline is lowered after the merge",
+                "below the baseline: file apps/mac/Sources/Big.swift: cap 900, actual 850; "
+                "the file is lowered after a merge",
                 improved.stdout,
             )
-            self.assertIn("IMPROVED: literal apps/mac/Sources/Item.swift padding", improved.stdout)
+            self.assertIn("below the baseline: literal apps/mac/Sources/Item.swift", improved.stdout)
             measured = read_measured(fixture.root, head_commit(fixture.root))
             self.assertEqual(measured["oversized_files"], {"apps/mac/Sources/Big.swift": 850})
             fixture.refresh_baseline()
@@ -671,31 +671,23 @@ class QualityRatchetTests(unittest.TestCase):
             fixture = GateFixture(Path(directory), jscpd, machete)
             self.assertEqual(fixture.gate().returncode, 0)
             core = fixture.root / "engine/soyeht-engine/src"
-            core.mkdir(parents=True)
             (core / "spread.rs").write_text("impl Core {\n}\n")
             grown = fixture.gate()
             self.assertEqual(grown.returncode, 1)
-            self.assertIn(
-                "REGRESSION: central object core_impl_files: baseline 0, actual 1",
-                grown.stderr,
-            )
-            # A count that drops passes; one whose source is gone does not.
+            self.assertIn("REGRESSION: central object core_impl_files: baseline 0", grown.stderr)
+            # A count that drops passes, one that reaches 0 only when the change writes it.
             path = fixture.root / "scripts/quality_baseline.json"
             baseline = json.loads(path.read_text())
-            baseline[CENTRAL_OBJECT_KEY]["core_impl_files"] = 1
+            baseline[CENTRAL_OBJECT_KEY]["core_impl_files"] = 2
             path.write_text(json.dumps(baseline))
             publish_as_origin_main(fixture.root)
-            (core / "spread.rs").unlink()
             dropped = fixture.gate()
             self.assertEqual(dropped.returncode, 0, dropped.stderr)
-            self.assertIn(
-                "IMPROVED: central object core_impl_files: baseline 1, actual 0",
-                dropped.stdout,
-            )
-            core.rmdir()
-            gone = fixture.gate()
-            self.assertEqual(gone.returncode, 1)
-            self.assertIn("central object core_impl_files: its source is gone", gone.stderr)
+            self.assertIn("central object core_impl_files: baseline 2, actual 1", dropped.stdout)
+            (core / "spread.rs").unlink()
+            emptied = fixture.gate()
+            self.assertEqual(emptied.returncode, 1)
+            self.assertIn("a count that reaches 0 is written", emptied.stderr)
 
     def test_unresolvable_base_fails_loudly(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -779,6 +771,15 @@ class GateFixture:
             + "".join(f"    value_{i} = values[{i}] + {i} * 2\n" for i in range(12))
             + "    return value_0\n"
         )
+        # Every measured path is there (`blind_entries`), with enough source for jscpd to report.
+        for name in ("apps/android/core/item.rs", "apps/android/app/src/Item.kt",
+                     "apps/desktop/crates/soyeht-desktop/src/item.rs"):
+            (root / name).parent.mkdir(parents=True)
+            (root / name).write_text("".join(f"val a{i} = {i}\n" for i in range(20)))
+        (root / "contracts").mkdir()
+        core = root / "engine/soyeht-engine/src/core.rs"
+        core.parent.mkdir(parents=True)
+        core.write_text("pub struct Core {\n}\n")
         self.refresh_baseline()
         publish_as_origin_main(root)
 
@@ -792,8 +793,6 @@ class GateFixture:
 
     def gate(self) -> subprocess.CompletedProcess[str]:
         return run_gate(self.root)
-
-
 
 
 if __name__ == "__main__":

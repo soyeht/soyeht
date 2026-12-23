@@ -2,9 +2,14 @@
 """Fail when measured code quality is worse than the versioned baseline (ADR 0221).
 
 An entry that measures above its baseline fails. One that measures below it passes and is
-reported: `main_watch.py --apply` lowers the file after the merge, from what the full run on
-main measured (a change may still lower it itself). An entry whose source is gone is not an
-improvement: it fails until the change that removed the source lowers it.
+reported: the post-merge watch lowers the file after the merge, from what the full run on main
+measured (a change may still lower it itself). Two things below the baseline fail all the same: a
+measured path that is not there, and a central object count that reaches 0 without the change
+writing it (`blind_entries`).
+
+`--if-baseline-moved SHA` is the check before a landing: SHA is the `origin/main` the gate ran
+against. It does nothing when `origin/main` still has the same baseline file, and runs the whole
+check, on a tree that holds the new main, when it does not.
 """
 
 from __future__ import annotations
@@ -12,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -31,8 +37,8 @@ from quality_core import (
     compare,
     differences,
     justification_for,
-    load_justifications,
     measure,
+    new_justifications,
     periphery_status,
     source_files,
     tool_paths,
@@ -184,30 +190,74 @@ def has_core_struct(repo: Path) -> bool:
     )
 
 
-def vanished_sources(repo: Path, baseline: dict) -> list[str]:
-    """Baseline counts above 0 whose measured source is not there. Such a count reads as 0, which
-    would pass as an improvement while nothing is measured any more."""
-    counted = baseline.get(CENTRAL_OBJECT_KEY, {})
-    present = {
-        "core_impl_files": (repo / CORE_SOURCE).is_dir(),
-        "core_open_fields": has_core_struct(repo),
-        "engine_client_extension_files": (repo / ENGINE_CLIENT_SOURCE).is_dir(),
-        "workbench_impl_files": (repo / WORKBENCH_SOURCE).is_dir(),
-    }
-    gone = [
-        f"central object {name}" for name, there in present.items() if counted.get(name) and not there
-    ]
-    gone += [
-        f"duplication {area}"
+def measured_paths(baseline: dict) -> list[tuple[str, str]]:
+    """(entry, path) for every path the entries of `baseline` are measured from. Every path of
+    `AREAS` is one of a scan under the same name, so the files listed under it are covered."""
+    scans = [
+        (f"duplication {area}", path)
         for area, (paths, _) in DUPLICATION_SCANS.items()
-        if any(baseline["duplication"].get(area, {}).values())
-        and not any((repo / path).is_dir() for path in paths)
+        if area in baseline["duplication"]
+        for path in paths
     ]
-    return [
-        f"{name}: its source is gone; point the check at where it moved, or lower the entry in "
-        f"this change: {REFRESH_COMMAND}"
-        for name in gone
+    central = {
+        "core_impl_files": CORE_SOURCE,
+        "core_open_fields": CORE_STRUCT_FILE,
+        "engine_client_extension_files": ENGINE_CLIENT_SOURCE,
+        "workbench_impl_files": WORKBENCH_SOURCE,
+    }
+    return scans + [
+        (f"central object {name}", path)
+        for name, path in central.items()
+        if name in baseline.get(CENTRAL_OBJECT_KEY, {})
     ]
+
+
+def blind_entries(repo: Path, expected: dict, current: dict) -> list[str]:
+    """What measures below the baseline only because the check no longer sees it. A missing path
+    or a renamed object reads as 0, which would pass, and the watch would then write that 0."""
+    problems = [
+        f"{entry}: {path} is not there; point the check at where it moved"
+        for entry, path in measured_paths(expected)
+        if not (repo / path).exists()
+    ]
+    if "core_open_fields" in expected.get(CENTRAL_OBJECT_KEY, {}) and not has_core_struct(repo):
+        problems.append(f"central object core_open_fields: no `pub struct Core` in {CORE_STRUCT_FILE}")
+    counted = current.get(CENTRAL_OBJECT_KEY, {})
+    problems += [
+        f"central object {name}: baseline {count}, actual 0; a count that reaches 0 is written in "
+        f"{BASELINE_NAME} by the change itself, after a look that the object was not renamed"
+        for name, count in expected.get(CENTRAL_OBJECT_KEY, {}).items()
+        if count and not counted.get(name)
+    ]
+    return problems
+
+
+def committed_baseline(repo: Path, revision: str) -> str:
+    result = subprocess.run(
+        ["git", "show", f"{revision}:{BASELINE_NAME}"], cwd=repo, capture_output=True, text=True
+    )
+    if result.returncode:
+        raise QualityError(f"cannot read {BASELINE_NAME} at {revision}")
+    return result.stdout
+
+
+def baseline_unmoved(repo: Path, gated: str) -> bool:
+    """Whether `origin/main`, fetched now, has the baseline file of `gated`, the main a gate ran
+    against. When it has another one, the tree must already hold that main to be checked."""
+    fetched = subprocess.run(
+        ["git", "fetch", "--quiet", "origin", "main"], cwd=repo, capture_output=True, text=True
+    )
+    if fetched.returncode:
+        raise QualityError("cannot fetch origin/main, so its baseline is unknown")
+    if committed_baseline(repo, gated) == committed_baseline(repo, BASE_BRANCH):
+        return True
+    held = subprocess.run(["git", "merge-base", "--is-ancestor", BASE_BRANCH, "HEAD"], cwd=repo)
+    if held.returncode:
+        raise QualityError(
+            f"the baseline of {BASE_BRANCH} moved since {gated[:12]}: merge {BASE_BRANCH} into "
+            "this tree and run again"
+        )
+    return False
 
 
 def unjustified_central_objects(
@@ -235,10 +285,18 @@ def main() -> int:
         "--base",
         help=f"full base commit OID (default: merge-base of {BASE_BRANCH} and HEAD)",
     )
+    parser.add_argument(
+        "--if-baseline-moved",
+        metavar="SHA",
+        help=f"check only when {BASE_BRANCH} has another baseline than at SHA, where the gate ran",
+    )
     parser.add_argument("--root", type=Path, default=ROOT, help=argparse.SUPPRESS)
     args = parser.parse_args()
     try:
         root = args.root.resolve()
+        if args.if_baseline_moved and baseline_unmoved(root, args.if_baseline_moved):
+            print(f"quality: {BASE_BRANCH} has the baseline the gate saw; nothing to check again")
+            return 0
         base = None if args.print_baseline else resolve_base(root, args.base)
         jscpd, machete = tool_paths(root)
         current = measure_with_central_objects(root, jscpd, machete)
@@ -260,16 +318,16 @@ def main() -> int:
             f"pane interior {problem}; keep it flat (paneShell is the only raised surface)"
             for problem in pane_interior_problems(root)
         ]
-        regressions += vanished_sources(root, expected)
-        improved = [c.message for c in changes if c.direction == "IMPROVEMENT"]
-        justifications = load_justifications(root)
+        regressions += blind_entries(root, expected, current)
+        below = [c.message for c in changes if c.direction == "IMPROVEMENT"]
+        justifications = new_justifications(root, base)
         previous = baseline_at(root, base)
         unjustified = unjustified_relaxations(previous, expected, justifications)
         unjustified += unjustified_central_objects(previous, expected, justifications)
         for explanation in regressions:
             print(f"quality: REGRESSION: {explanation}", file=sys.stderr)
-        for explanation in improved:
-            print(f"quality: IMPROVED: {explanation}; the baseline is lowered after the merge")
+        for explanation in below:
+            print(f"quality: below the baseline: {explanation}; the file is lowered after a merge")
         for change in unjustified:
             print(
                 f"quality: UNJUSTIFIED BASELINE RAISE vs {base[:12]}: {change.message}",

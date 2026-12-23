@@ -544,6 +544,18 @@ def load_justifications(repo: Path) -> dict[str, dict]:
     return data
 
 
+def new_justifications(repo: Path, commit: str) -> dict[str, dict]:
+    """The reasons written since `commit`. One that `commit` already holds was written for an
+    earlier raise, and justifies no other: the baseline may have been lowered below it since."""
+    result = subprocess.run(
+        ["git", "show", f"{commit}:{JUSTIFICATIONS_NAME}"], cwd=repo, capture_output=True, text=True
+    )
+    held = json.loads(result.stdout) if result.returncode == 0 else {}
+    return {
+        key: entry for key, entry in load_justifications(repo).items() if held.get(key) != entry
+    }
+
+
 def justification_for(change: Change, justifications: dict[str, dict]) -> str:
     """The written reason for raising this entry to its new value, or ""."""
     if change.key == PANIC_KEY:

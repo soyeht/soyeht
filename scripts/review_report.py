@@ -26,14 +26,15 @@ from quality_core import (
     baseline_relaxations,
     differences,
     justification_for,
-    load_justifications,
     measure,
+    new_justifications,
     periphery_status,
     tool_paths,
     unjustified_relaxations,
 )
 from check_quality import (
     CENTRAL_OBJECT_KEY,
+    blind_entries,
     central_object_changes,
     measure_with_central_objects,
     unjustified_central_objects,
@@ -103,6 +104,7 @@ def render(
     periphery: str,
     previous_baseline: dict | None = None,
     justifications: dict[str, dict] | None = None,
+    blind: list[str] | None = None,
 ) -> str:
     lines = [f"Q1 quality delta vs {base}"]
     for area in DUPLICATION_SCANS:
@@ -170,13 +172,13 @@ def render(
         if CENTRAL_OBJECT_KEY in after
         else []
     )
-    regressions = [c.message for c in drift if c.direction == "RELAXATION"]
+    regressions = [c.message for c in drift if c.direction == "RELAXATION"] + (blind or [])
     improvements = [c.message for c in drift if c.direction == "IMPROVEMENT"]
     if regressions:
         lines.append("FAIL: current measurements regress past the checked-in baseline:")
         lines.extend(f"  {explanation}" for explanation in regressions)
     if improvements:
-        lines.append("Improvements (the post-merge watch lowers the baseline after the merge):")
+        lines.append("Below the baseline (the post-merge watch lowers the file after a merge):")
         lines.extend(f"  {explanation}" for explanation in improvements)
     return "\n".join(lines)
 
@@ -198,7 +200,8 @@ def main() -> int:
         previous_baseline = base_baseline(commit, before)
         after = json.loads((ROOT / BASELINE_NAME).read_text())
         current = measure_with_central_objects(ROOT, jscpd, machete)
-        justifications = load_justifications(ROOT)
+        justifications = new_justifications(ROOT, commit)
+        blind = blind_entries(ROOT, after, current)
         print(
             render(
                 before,
@@ -208,6 +211,7 @@ def main() -> int:
                 periphery_status(ROOT),
                 previous_baseline,
                 justifications,
+                blind,
             )
         )
         drift = differences(after, current) + (
@@ -215,7 +219,7 @@ def main() -> int:
             if CENTRAL_OBJECT_KEY in after
             else []
         )
-        failed = any(change.direction == "RELAXATION" for change in drift) or bool(
+        failed = bool(blind) or any(change.direction == "RELAXATION" for change in drift) or bool(
             unjustified_relaxations(previous_baseline, after, justifications)
         ) or bool(
             unjustified_central_objects(previous_baseline, after, justifications)
