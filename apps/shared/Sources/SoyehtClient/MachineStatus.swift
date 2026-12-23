@@ -28,6 +28,15 @@ public struct MachineStatus: Sendable, Equatable {
   public var canTryAgain: Bool { state == .needsPerson }
   /// The words of the button that asks for a dial.
   public var retryTitle: String { isDialling ? "Trying…" : "Try again" }
+
+  static let tryingMinimum: Duration = .milliseconds(ClientPolicy.copiedFeedbackMs)
+
+  /// Whether a press of "Try again" shows as taken: while a dial runs, and for at least
+  /// `copiedFeedbackMs` after the press, since a machine that refuses ends the dial at once. The
+  /// cases of `contracts/vectors/machine-try-again.json` check it here and on the desktop.
+  static func showsTrying(dialling: Bool, sincePress: Duration?) -> Bool {
+    dialling || sincePress.map { $0 < tryingMinimum } ?? false
+  }
   /// The label of the action that records the new engine, when there is one.
   public var confirmTitle: String? {
     state == .changed ? ClientPolicy.machineEngineChangedConfirm : nil
@@ -45,7 +54,7 @@ extension MachineHandle {
       var command: String?
       if case .ssh(let target) = machine.route { command = reason.command(for: target) }
       return MachineStatus(
-        state: .needsPerson, text: text, command: command, isDialling: retryTaken)
+        state: .needsPerson, text: text, command: command, isDialling: isTrying(dialling: false))
     case .engine(.changed)?:
       return MachineStatus(state: .changed, text: ClientPolicy.machineEngineChanged, command: nil)
     case .engine(.sameEngine)?:
@@ -63,22 +72,24 @@ extension MachineHandle {
     let text = client.remote.lastEnd?.text ?? ClientPolicy.machineUnreachable
     return MachineStatus(
       state: .notReachable, text: text, command: nil,
-      isDialling: client.remote.dialling || retryTaken)
+      isDialling: isTrying(dialling: client.remote.dialling))
   }
 
-  /// The person's "Try again". A machine that refuses ends the dial at once, so the press shows as
-  /// taken for at least as long as the app answers a press of "Copy".
-  public func tryAgain(
-    shownFor shown: Duration = .seconds(ClientPolicy.copiedFeedbackSeconds)
-  ) {
+  /// The person's "Try again", which shows as taken for a moment even when the machine refuses at
+  /// once (`MachineStatus.showsTrying`).
+  public func tryAgain(at pressed: ContinuousClock.Instant = .now) {
     client.retry()
-    retryTaken = true
+    retryPressed = pressed
     retryFeedback?.cancel()
     retryFeedback = Task { [weak self] in
       // A sleep throws only when a later press took over.
-      do { try await Task.sleep(for: shown) } catch { return }
-      self?.retryTaken = false
+      do { try await Task.sleep(until: pressed + MachineStatus.tryingMinimum) } catch { return }
+      self?.retryPressed = nil
     }
+  }
+
+  private func isTrying(dialling: Bool) -> Bool {
+    MachineStatus.showsTrying(dialling: dialling, sincePress: retryPressed.map { .now - $0 })
   }
 
   /// The logout warning to show (`RemoteMachineState.lingerWarning`), unless it was dismissed.

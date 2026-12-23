@@ -27,7 +27,7 @@ pub use names::{linger_command, scrub};
 pub use own_address::remote_own_address;
 pub(crate) use paired::{dial_failed, reason as paired_reason};
 pub use pane_links::{address_refusal, file_opening};
-pub use presence::{Linger, Named, Presence, Status};
+pub use presence::{Linger, Named, Presence, Status, shows_trying};
 pub use route_end::{Exit, Reason};
 pub use saved::{MachineId, Route, Saved};
 pub use set::{Cause, Machine, NotAdded, NotKept, Pairing, Removal, Set};

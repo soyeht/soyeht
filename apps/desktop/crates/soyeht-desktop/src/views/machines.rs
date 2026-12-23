@@ -164,7 +164,7 @@ fn workspaces_of(window: &Workbench, row: &Row<'_>) -> Vec<(String, String)> {
 fn machine_notes(row: &Row<'_>, wb: &Workbench, cx: &mut Context<Workbench>) -> Vec<AnyElement> {
     let palette = wb.theme.palette();
     let mut notes = Vec::new();
-    if let Some(words) = row.presence.words() {
+    if let Some(words) = state_words(row.presence) {
         notes.push(menus::note(palette, words).into_any_element());
         if let Some(kind) = row.presence.kind() {
             notes.push(menus::note(palette, kind).into_any_element());
@@ -210,6 +210,12 @@ fn machine_notes(row: &Row<'_>, wb: &Workbench, cx: &mut Context<Workbench>) -> 
         notes.push(pick(palette, "confirm", row, text, None, cx, confirm));
     }
     notes
+}
+
+/// What a machine that is not connected says of itself: why, or that it is being dialled.
+fn state_words(presence: &Presence) -> Option<&'static str> {
+    let dialling = (!presence.is_connected()).then_some("Connecting\u{2026}");
+    presence.words().or(dialling)
 }
 
 /// Where the panes of a machine that is not connected would be: whose place it is, why nothing is
@@ -261,14 +267,14 @@ pub(super) fn away_lines(window: &Workbench, palette: &Palette) -> Div {
     let rows = window.machines.rows(None);
     let row = rows.iter().find(|row| row.in_view);
     let presence = row.map(|row| row.presence);
-    let words = presence.and_then(Presence::words);
+    let words = presence.and_then(state_words);
     let kind = presence.and_then(Presence::kind).map(str::to_owned);
     let command = row.and_then(|row| row.presence.command(row.target.as_ref()));
     column()
         .debug_selector(|| "machine-away".to_owned())
         .max_w(px(layout::READINESS_WIDTH))
         .gap(px(space::X8))
-        .child(caption(palette).child(words.unwrap_or("Connecting\u{2026}")))
+        .children(words.map(|words| caption(palette).child(words)))
         .children(kind.map(|kind| caption(palette).child(kind)))
         .children(command.map(|command| command_line(palette, &command)))
 }
@@ -309,14 +315,16 @@ mod tests {
         prefs::Section,
         workbench::{
             Workbench,
-            machines::{switch, testing},
+            machines::{switch, testing, try_again},
         },
     };
     use gpui::{Entity, TestAppContext};
     use soyeht_client::{
         Event, Snapshot,
-        machines::{MachineId, Reason, RouteEnd},
+        machines::{MachineId, Presence, Reason, RouteEnd},
     };
+    use soyeht_protocol::client_policy::COPIED_FEEDBACK_MS;
+    use std::time::Duration;
 
     /// The machine in view loses its connection, or never had one, after `last` was its state.
     fn lost(cx: &mut TestAppContext, remote: bool, last: Snapshot) -> Entity<Workbench> {
@@ -362,6 +370,37 @@ mod tests {
                 assert_eq!(drawn(cx, &workbench), [remote, !remote], "{place:?}");
             }
         }
+    }
+
+    #[gpui::test]
+    fn a_press_of_try_again_shows_until_its_time_has_passed_when_the_machine_refuses_at_once(
+        cx: &mut TestAppContext,
+    ) {
+        let workbench = lost(cx, true, Snapshot::default());
+        let words = |cx: &mut TestAppContext| {
+            workbench.read_with(cx, |this, _| {
+                this.machines.presence().and_then(Presence::words)
+            })
+        };
+        assert_eq!(words(cx), Some(Reason::Unreachable.text()));
+        workbench.update(cx, |this, cx| {
+            let machine = this.machines.in_view().clone();
+            try_again(this, &machine, cx);
+            let end = RouteEnd {
+                reason: Reason::Refused,
+                kind: None,
+            };
+            let refused = Event::Disconnected("refused".into());
+            testing::tell(this, vec![Event::RouteEnded(end), refused], cx);
+        });
+        let minimum = Duration::from_millis(COPIED_FEEDBACK_MS);
+        cx.executor()
+            .advance_clock(minimum - Duration::from_millis(1));
+        cx.run_until_parked();
+        assert_eq!(words(cx), None);
+        cx.executor().advance_clock(Duration::from_millis(1));
+        cx.run_until_parked();
+        assert_eq!(words(cx), Some(Reason::Refused.text()));
     }
 
     #[gpui::test]

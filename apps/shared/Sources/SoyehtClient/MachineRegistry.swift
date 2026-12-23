@@ -53,8 +53,8 @@ public final class MachineHandle: Identifiable {
   public let id: String
   /// The person dismissed the logout warning of this machine; kept until the app ends.
   public internal(set) var lingerDismissed = false
-  /// "Try again" was pressed a moment ago (`tryAgain`).
-  var retryTaken = false
+  /// When "Try again" was last pressed, while that must still show (`tryAgain`).
+  var retryPressed: ContinuousClock.Instant?
   @ObservationIgnored var retryFeedback: Task<Void, Never>?
 
   init(machine: SavedMachine, client: EngineClient) {
