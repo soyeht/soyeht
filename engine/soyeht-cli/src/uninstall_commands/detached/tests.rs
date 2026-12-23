@@ -1,4 +1,4 @@
-use super::super::tests::{Rig, Yes};
+use super::super::tests::{Rig, Yes, linux_with_no_manager};
 use super::*;
 use soyeht_service::System;
 use std::cell::RefCell;
@@ -39,13 +39,24 @@ fn ran_telling(
     ended: io::Result<bool>,
     alert: bool,
 ) -> Result<Value> {
+    ran_with(rig, commands, executable, &DELETE_AFTER, ended, alert)
+}
+
+fn ran_with(
+    rig: &Rig,
+    commands: &Yes,
+    executable: &Path,
+    options: &Options,
+    ended: io::Result<bool>,
+    alert: bool,
+) -> Result<Value> {
     let log = log_of(rig);
     fs::create_dir_all(log.parent().unwrap()).unwrap();
     fs::write(&log, "what the run printed").unwrap();
     run(
         &rig.layout,
         commands,
-        &DELETE_AFTER,
+        options,
         (&rig.root.join("base"), Duration::ZERO),
         executable,
         |pid, _| {
@@ -62,6 +73,20 @@ fn ran_telling(
 
 fn ran(rig: &Rig, commands: &Yes, executable: &Path, ended: io::Result<bool>) -> Result<Value> {
     ran_telling(rig, commands, executable, ended, true)
+}
+
+/// Nobody reads a warning off a run a window started unless its log stays.
+#[test]
+fn a_run_that_warns_keeps_its_log() {
+    let (rig, commands, _) = linux_with_no_manager("warned");
+    let options = Options {
+        remove_app: false,
+        ..DELETE_AFTER
+    };
+    let executable = rig.root.join("soyeht");
+    let result = ran_with(&rig, &commands, &executable, &options, Ok(true), true).unwrap();
+    assert!(result["warning"].is_string(), "{result}");
+    assert!(log_of(&rig).exists());
 }
 
 /// Whether one of the commands run was an alert that said `text`.

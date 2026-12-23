@@ -239,11 +239,9 @@ fn confirmed_delete(rig: &Rig, commands: &Yes) -> serde_json::Value {
     result
 }
 
-/// Outside a Soyeht terminal a manager that cannot be reached stops nothing, `--delete-data`
-/// included.
-#[test]
-fn with_no_service_manager_the_units_are_removed_and_the_data_goes() {
-    let mut rig = Rig::new("no-manager");
+/// A rig of a Linux with one unit file and no user service manager to reach, and that file.
+pub(super) fn linux_with_no_manager(label: &str) -> (Rig, Yes, PathBuf) {
+    let mut rig = Rig::new(label);
     rig.layout.system = System::Linux;
     let units = rig.layout.home.join(".config/systemd/user");
     fs::create_dir_all(&units).unwrap();
@@ -253,6 +251,14 @@ fn with_no_service_manager_the_units_are_removed_and_the_data_goes() {
         down: &["systemctl"],
         ..Yes::default()
     };
+    (rig, commands, unit)
+}
+
+/// Outside a Soyeht terminal a manager that cannot be reached stops nothing, `--delete-data`
+/// included.
+#[test]
+fn with_no_service_manager_the_units_are_removed_and_the_data_goes() {
+    let (rig, commands, unit) = linux_with_no_manager("no-manager");
     let result = confirmed_delete(&rig, &commands);
     let warning = result["warning"].as_str().unwrap();
     assert!(warning.contains("drops the units"), "{warning}");

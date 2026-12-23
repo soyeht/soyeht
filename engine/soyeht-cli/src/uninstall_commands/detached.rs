@@ -167,8 +167,9 @@ pub(super) fn run(
             }
             if !stayed.is_empty() {
                 tell(&stayed.join("\n\n"));
-            } else if !telling.keep {
-                // The log of a run that removed everything says nothing anyone needs.
+            } else if !telling.keep && value["warning"].is_null() {
+                // The log of a run that removed everything, with nothing to warn of, says
+                // nothing anyone needs.
                 discard(telling.log);
             }
             Ok(value)
