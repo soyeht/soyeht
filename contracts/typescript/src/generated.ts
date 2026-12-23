@@ -1460,6 +1460,15 @@ export interface PaneConfigSetResult {
   "sessionPreserved": boolean;
 }
 
+export interface PaneSessionResetParams {
+  "paneId": Id;
+  "idempotencyKey": Id;
+}
+
+export interface PaneSessionResetResult {
+  "paneId": Id;
+}
+
 export interface PaneHarnessSwitchParams {
   "paneId": Id;
   "harness": Id;
@@ -1614,6 +1623,14 @@ export interface ModelListResult {
   "options": Array<ConfigOption>;
   "source": ModelListSource;
   "nextCursor"?: Id;
+}
+
+export interface PaneSessionResetEvent {
+  "eventId": Decimal;
+  "at": string;
+  "actor"?: Actor;
+  "paneId": Id;
+  "generation": number;
 }
 
 export interface PaneSessionStartedEvent {
@@ -4443,6 +4460,7 @@ export interface Methods {
   "pane.elicitation.answer": { params: PaneElicitationAnswerParams; result: PaneElicitationAnswerResult };
   "pane.config.set": { params: PaneConfigSetParams; result: PaneConfigSetResult };
   "pane.harness.switch": { params: PaneHarnessSwitchParams; result: PaneHarnessSwitchResult };
+  "pane.session.reset": { params: PaneSessionResetParams; result: PaneSessionResetResult };
   "pane.auth.start": { params: PaneAuthStartParams; result: PaneAuthStartResult };
   "pane.auth.cancel": { params: PaneAuthCancelParams; result: PaneAuthCancelResult };
   "pane.auth.logout": { params: PaneAuthLogoutParams; result: PaneAuthLogoutResult };
@@ -4606,6 +4624,7 @@ export interface Events {
   "power.changed": PowerStatus;
   "project.trust_changed": ProjectTrustChangedEvent;
   "pane.session_started": PaneSessionStartedEvent;
+  "pane.session_reset": PaneSessionResetEvent;
   "pane.turn_ended": PaneTurnEndedEvent;
   "pane.queued": PaneQueuedEvent;
   "pane.permission_requested": PanePermissionRequestedEvent;
@@ -4698,6 +4717,7 @@ export const eventRegistry = {
   "power.changed": { paramsType: "PowerStatus", durable: false },
   "project.trust_changed": { paramsType: "ProjectTrustChangedEvent", durable: true },
   "pane.session_started": { paramsType: "PaneSessionStartedEvent", durable: true },
+  "pane.session_reset": { paramsType: "PaneSessionResetEvent", durable: true },
   "pane.turn_ended": { paramsType: "PaneTurnEndedEvent", durable: true },
   "pane.queued": { paramsType: "PaneQueuedEvent", durable: true },
   "pane.permission_requested": { paramsType: "PanePermissionRequestedEvent", durable: true },

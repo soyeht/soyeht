@@ -261,6 +261,11 @@ fn the_queue_the_question_and_the_sign_in_use_the_engines_methods() {
         pane_id: "p".into(),
     });
     assert_eq!(resume["method"], "pane.queue.resume");
+    let reset = body(Command::ResetConversation {
+        pane_id: "p".into(),
+    });
+    assert_eq!(reset["method"], "pane.session.reset");
+    assert_eq!(reset["params"]["paneId"], "p");
     let answer = body(Command::AnswerElicitation {
         pane_id: "p".into(),
         request_id: "e".into(),
@@ -291,6 +296,7 @@ fn the_queue_the_question_and_the_sign_in_use_the_engines_methods() {
     let older = body(Command::LoadOlder {
         pane_id: "p".into(),
         before: "40".into(),
+        epoch: 0,
     });
     assert_eq!(older["method"], "pane.transcript");
     assert_eq!(older["params"]["before"], "40");
@@ -352,6 +358,7 @@ fn a_page_of_the_transcript_carries_its_cursor() {
     let load = Command::LoadOlder {
         pane_id: "p".into(),
         before: "40".into(),
+        epoch: 0,
     };
     let page = serde_json::json!({"items": [], "nextCursor": "20"});
     let event = outcome(&load, page).unwrap();

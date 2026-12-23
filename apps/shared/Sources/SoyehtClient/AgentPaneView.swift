@@ -15,6 +15,9 @@ public struct AgentPaneView: Sendable {
   public var queue: [PromptItem] = []
   public var queuePaused = false
   public internal(set) var nextTranscriptCursor: String?
+  /// How many times the conversation was started over: a page asked for before one is not of
+  /// this conversation.
+  private(set) var conversation = 0
   public var hasOlderMessages: Bool { nextTranscriptCursor != nil }
   public var notice: String?
   public var authMethods: [AuthMethod] = []
@@ -33,6 +36,14 @@ public struct AgentPaneView: Sendable {
   }
 
   public func revision(of localId: String) -> UInt64 { revisions[localId] ?? 0 }
+
+  /// The engine dropped the transcript (`pane.session_reset`): nothing held belongs to the pane.
+  mutating func clearConversation() {
+    messages = []
+    revisions = [:]
+    nextTranscriptCursor = nil
+    conversation += 1
+  }
 
   private static func order(_ message: TranscriptMessage) -> (UInt64, String) {
     (UInt64(message.seq) ?? 0, message.localId)
