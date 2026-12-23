@@ -185,7 +185,7 @@ jobs:
     # name, and the run of the gate reads the new text when it ends. A text that failed is a
     # verdict: it is red under the name that a landing reads.
     name: check-all${{ needs.pr-text.result == 'success' && needs.pr-text.outputs.gate == 'waiting' && ' (waiting for merge-gate)' || '' }}
-    needs: [merge-gate, pr-text]
+    needs: [plan, merge-gate, pr-text]
     # Also when the run is cancelled: without a verdict of its own, an earlier green `check-all` of
     # the same head would stay the newest.
     if: always() && github.event.pull_request.state != 'closed'
@@ -204,6 +204,7 @@ jobs:
         with:
           vocabulary: ${{ secrets.FORBIDDEN_TERMS }}
           gate: ${{ github.event.action == 'edited' && 'lookup' || needs.merge-gate.result }}
+          gate-base: ${{ needs.plan.outputs.base }}
       - name: Verdict
         if: always()
         env:

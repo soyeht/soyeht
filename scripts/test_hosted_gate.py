@@ -96,12 +96,14 @@ class GateStateTests(unittest.TestCase):
         self.git("checkout", "-q", "--detach", branch)
         self.git("merge", "-q", "--no-ff", "-m", "merge", self.head)
 
-    def state(self, result: str | None = None, checks: list[dict] = ()) -> tuple[str, str]:
-        event = {"pull_request": {"head": {"sha": self.head}, "base": {"sha": self.below}}}
+    def state(self, result: str | None = None, checks: list[dict] = (), compared: str | None = None,
+              event_base: str | None = None) -> tuple[str, str]:
+        event = {"pull_request": {"head": {"sha": self.head}, "base": {"sha": event_base or self.below}}}
         errors = io.StringIO()
         with mock.patch.object(hosted_gate, "api", return_value=[{"check_runs": list(checks)}]), \
                 contextlib.redirect_stderr(errors):
-            return hosted_gate.gate_state(event, result, "o/r", self.root), errors.getvalue()
+            return (hosted_gate.gate_state(event, result, "o/r", self.root, compared or self.below),
+                    errors.getvalue())
 
     def test_the_result_of_this_run_or_of_the_newest_check(self):
         self.merge_onto("below")
@@ -126,6 +128,19 @@ class GateStateTests(unittest.TestCase):
             self.assertEqual(state, FAILURE)
             self.assertIn("below.txt", errors)
             self.assertIn("close and reopen", errors)
+
+    def test_the_base_of_a_result_is_the_one_its_gate_compared_with_and_not_the_events(self):
+        old = self.git("rev-parse", "main")
+        self.merge_onto("main")
+        # The gate compared with the branch below, so it did not see `below.txt`; the event names main.
+        state, errors = self.state("success", compared=self.below, event_base=old)
+        self.assertEqual((state, "below.txt" in errors), (FAILURE, True))
+        self.assertEqual(self.state("success", compared=old, event_base=self.below), (SUCCESS, ""))
+        event = {"pull_request": {"head": {"sha": self.head}, "base": {"sha": old}}}
+        with mock.patch.object(hosted_gate, "api", return_value=[{"check_runs": []}]):
+            for missing in (None, ""):
+                with self.assertRaisesRegex(hosted_gate.HostedGateError, "--base"):
+                    hosted_gate.gate_state(event, "success", "o/r", self.root, missing)
 
     def test_a_later_gate_of_the_same_head_that_failed_overrules_the_result_of_this_run(self):
         self.merge_onto("below")
@@ -395,6 +410,10 @@ class CacheTests(unittest.TestCase):
             everything, lines = self.plan_command("--merge", cached=[])
         self.assertEqual((self.planned_base, everything, lines["base"]), (NEW, False, NEW))
         self.assertIn("BASE_OID: ${{ needs.plan.outputs.base }}\n", WORKFLOW)
+        self.assertIn("    needs: [plan, merge-gate, pr-text]\n", WORKFLOW)
+        self.assertIn("          gate-base: ${{ needs.plan.outputs.base }}\n", WORKFLOW)
+        self.assertIn('gate --result "$GATE" --base "$GATE_BASE"', ACTION)
+        self.assertIn("GATE_BASE: ${{ inputs.gate-base }}\n", ACTION)
         # The event's base is only the name of a gate that has no plan.
         self.assertEqual(WORKFLOW.count("pull_request.base.sha"), 1)
 
