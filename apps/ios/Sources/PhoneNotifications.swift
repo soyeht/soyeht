@@ -151,7 +151,7 @@ struct PhoneNotice: Sendable {
   func postUndelivered() async {
     let content = UNMutableNotificationContent()
     content.title = title
-    content.body = "The answer did not reach your Mac. Try again or open the pane."
+    content.body = "The answer did not reach your computer. Try again or open the pane."
     content.categoryIdentifier = PushCategory.permission
     content.threadIdentifier = info["paneId"] ?? ""
     content.userInfo = ["soyeht": info]

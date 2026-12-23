@@ -334,8 +334,7 @@ impl State {
                 self.connection = Connection::Starting;
                 Vec::new()
             }
-            // The reason a machine's route ended is the machine's, shown with its name where the
-            // machines are listed (contract 22, slice F4); this engine's state is the same.
+            // Why a machine's route ended is shown where machines are listed (contract 22, F4).
             Event::RouteEnded(_) | Event::Held(_) | Event::Machine(_) => Vec::new(),
             Event::Notification { name, params } => self.notify(name, params),
             Event::Terminal(output) => {
@@ -344,6 +343,7 @@ impl State {
             }
             Event::Problem { cause, message } => self.request_failed(&cause, message),
             event @ Event::Transcript { .. } => self.transcript_page(event),
+            Event::ConversationStartedOver { pane_id } => self.conversation_started_over(&pane_id),
             event @ (Event::Task(_) | Event::TaskMoveFailed { .. } | Event::TaskPane { .. }) => {
                 self.task_event(event)
             }
@@ -444,7 +444,7 @@ impl State {
             return Vec::new();
         };
         if let Some(view) = self.agents.get_mut(&pane_id)
-            && let Err(error) = view.merge_transcript(items, next_cursor, newest.then_some(epoch))
+            && let Err(error) = view.merge_transcript(items, next_cursor, newest, epoch)
         {
             self.report(problem::kind::TRANSCRIPT_UNREADABLE, error.to_string());
         }

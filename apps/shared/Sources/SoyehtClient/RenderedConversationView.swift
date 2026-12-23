@@ -139,6 +139,7 @@ import SwiftUI
             }
           }
           .accessibilityLabel("Message")
+          .keepsHostPathsOut(of: draftBinding, for: client)
           .accessibilityIdentifier("rendered-composer")
           .lineLimit(1...6).textFieldStyle(.plain).font(style.bodyFont).focused($focused)
           .frame(minHeight: AgentComposerMetrics.controlHeight)
