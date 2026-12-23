@@ -28,7 +28,7 @@ Each layer depends only on the layers listed above it.
    calls live there (ADR 0086). It also holds `hold_cost`, an accounting facility like `log`
    and not an operating-system seam: the time a hold of the engine's Core lock spent on
    statements, segment files and the file port (ADR 0147). A crate above it may keep a `cfg` module for a concern
-   specific to its own job (`soyeht-ptyd`'s child and pty, the engine's log rotation, the
+   specific to its own job (`soyeht-ptyd`'s child, pty and login session, the engine's log rotation, the
    desktop's `os_notify`), under the rule below: the same public shape on every system.
    `engine/soyeht-process`, the bounded runner for every external command the engine
    starts, depends on nothing but `soyeht-platform` (ADR 0079). Its `curl` module is the engine's

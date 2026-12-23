@@ -4,7 +4,11 @@
 //! login (and, with lingering enabled by the person, at boot).
 
 use super::{Install, Manager, remove_definition, write_definition};
-use crate::{commands::Commands, error::Result, system::Component};
+use crate::{
+    commands::Commands,
+    error::{Error, Result},
+    system::Component,
+};
 
 const SYSTEMCTL: &str = "systemctl";
 /// The line of a unit that makes systemd skip it, without a failure, when the program is gone.
@@ -18,10 +22,17 @@ impl<C: Commands> Manager<'_, C> {
         self.require(step, SYSTEMCTL, &all)
     }
 
-    /// Whether a `systemctl --user` question about the unit has the answer yes.
+    /// Whether a `systemctl --user` question about the unit has the answer yes. A no is a failure
+    /// that prints the unit's state (`disabled`, `inactive`); a failure that prints no state is a
+    /// manager that was not reached (a shell without `XDG_RUNTIME_DIR`, a system without systemd),
+    /// which says nothing about the unit.
     fn systemd_says(&self, question: &str, component: Component) -> Result<bool> {
         let unit = self.name(component);
-        Ok(self.ask(SYSTEMCTL, &["--user", question, unit])?.success)
+        let output = self.ask(SYSTEMCTL, &["--user", question, unit])?;
+        if !output.success && output.stdout.trim().is_empty() {
+            return Err(Error::ManagerUnreachable(output.stderr));
+        }
+        Ok(output.success)
     }
 
     pub(super) fn systemd_install(&self, component: Component, install: &Install) -> Result<()> {
