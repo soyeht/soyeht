@@ -199,7 +199,6 @@
     }
   },
   "oversized_files": {
-    "engine/soyeht-protocol/src/client_policy.rs": 804,
     "engine/soyeht-store/src/editor.rs": 828,
     "engine/soyeht-store/tests/agents.rs": 953,
     "engine/soyeht-store/tests/tasks.rs": 887
