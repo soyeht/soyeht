@@ -73,15 +73,22 @@ fn wait_for_the_loop(watcher: &mut Client, pane_ref: u64, replay: Vec<Frame>) {
         let next = replay
             .next()
             .map_or_else(|| Frame::read_from(&mut watcher.socket), |f| Ok(Some(f)));
+        // The deadline is checked whatever arrived: a pane may print for ever without the line.
         match next {
-            Ok(Some(Frame::Terminal {
-                pane_ref: found,
-                bytes,
-                ..
-            })) if u64::from(found) == pane_ref => shown.extend(bytes),
-            Ok(Some(_)) if Instant::now() < deadline => {}
+            Ok(Some(frame)) if Instant::now() < deadline => {
+                if let Frame::Terminal {
+                    pane_ref: found,
+                    bytes,
+                    ..
+                } = frame
+                    && u64::from(found) == pane_ref
+                {
+                    shown.extend(bytes);
+                }
+            }
             end => panic!(
-                "the loop never printed ({end:?}); the pane shows: {}",
+                "the loop never printed (read error: {:?}); the pane shows: {}",
+                end.err(),
                 String::from_utf8_lossy(&shown)
             ),
         }
