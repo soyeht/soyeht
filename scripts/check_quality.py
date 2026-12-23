@@ -7,9 +7,11 @@ measured (a change may still lower it itself). Two things below the baseline fai
 measured path that is not there, and a central object count that reaches 0 without the change
 writing it (`blind_entries`).
 
-`--if-baseline-moved SHA` is the check before a landing: SHA is the `origin/main` the gate ran
-against. It does nothing when `origin/main` still has the same baseline file, and runs the whole
-check, on a tree that holds the new main, when it does not.
+`--if-baseline-moved SHA` is the check before a landing: SHA is the commit the gate ran on (the
+head of a pull request, or the merge commit or main commit of a hosted check). The gate read the
+baseline of the newest main that commit holds, its merge-base with `origin/main`. It does nothing
+when `origin/main` still has that file, and runs the whole check, on a tree that holds the new
+main, when it does not.
 """
 
 from __future__ import annotations
@@ -22,7 +24,7 @@ import sys
 from pathlib import Path
 
 from check_pane_interior import scan as pane_interior_problems
-from gate_base import BASE_BRANCH, resolve_base
+from gate_base import BASE_BRANCH, full_oid, resolve_base
 from hardening_gate import mask, test_module_files, without_cfg_test
 from quality_core import (
     BASELINE_NAME,
@@ -242,14 +244,23 @@ def committed_baseline(repo: Path, revision: str) -> str:
 
 
 def baseline_unmoved(repo: Path, gated: str) -> bool:
-    """Whether `origin/main`, fetched now, has the baseline file of `gated`, the main a gate ran
-    against. When it has another one, the tree must already hold that main to be checked."""
+    """Whether `origin/main`, fetched now, has the baseline file of the newest main that `gated`,
+    the commit a gate ran on, holds. When it has another one, the tree must already hold that
+    main to be checked."""
+    full_oid(gated, "--if-baseline-moved")
     fetched = subprocess.run(
         ["git", "fetch", "--quiet", "origin", "main"], cwd=repo, capture_output=True, text=True
     )
     if fetched.returncode:
         raise QualityError("cannot fetch origin/main, so its baseline is unknown")
-    if committed_baseline(repo, gated) == committed_baseline(repo, BASE_BRANCH):
+    shared = subprocess.run(
+        ["git", "merge-base", gated, BASE_BRANCH], cwd=repo, capture_output=True, text=True
+    )
+    if shared.returncode:
+        raise QualityError(
+            f"no merge-base of {gated[:12]} and {BASE_BRANCH}: is the gated commit in this clone?"
+        )
+    if committed_baseline(repo, shared.stdout.strip()) == committed_baseline(repo, BASE_BRANCH):
         return True
     held = subprocess.run(["git", "merge-base", "--is-ancestor", BASE_BRANCH, "HEAD"], cwd=repo)
     if held.returncode:
@@ -288,7 +299,7 @@ def main() -> int:
     parser.add_argument(
         "--if-baseline-moved",
         metavar="SHA",
-        help=f"check only when {BASE_BRANCH} has another baseline than at SHA, where the gate ran",
+        help=f"SHA is the commit the gate ran on: check only when {BASE_BRANCH} moved the baseline",
     )
     parser.add_argument("--root", type=Path, default=ROOT, help=argparse.SUPPRESS)
     args = parser.parse_args()

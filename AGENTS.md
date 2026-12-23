@@ -575,12 +575,16 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   (env, file or none; never the terms), so a list in the file makes a normal run, not a skipped
   one. The pre-push scan reads text diffs only; the gate's full-tree scan covers binary and UTF-16
   additions. The scanners report a file and a line, never the term.
-- Landing: when `scripts/quality_baseline.json` on `origin/main` differs from the file the gate
-  ran against, `quality:check` runs again on the merge with the new main before the merge. Merge
-  `origin/main` into the branch and run
-  `uv run python scripts/check_quality.py --if-baseline-moved <origin/main commit the gate ran
-  against>`: it returns at once when the file is the same, runs the whole check when it is not, and
-  fails when the tree does not hold the new main.
+- Landing: the gate checked the baseline of the newest main that the gated commit held. When
+  `scripts/quality_baseline.json` on `origin/main` differs from that one, `quality:check` runs
+  again on the merge with the new main before the merge. Merge `origin/main` into the branch and
+  run `uv run python scripts/check_quality.py --if-baseline-moved <gated commit>`: it returns at
+  once when the file is the same, runs the whole check when it is not, and fails when the tree does
+  not hold the new main. The gated commit is the full id of what the gate ran on, not of the merge
+  the landing has just made: the pull request's head for a local gate, and for a hosted check the
+  main commit its merge ref was built on (or that merge commit). The landing script runs the copy
+  of the script inside the tree it is landing, with that tree as its working directory: the script
+  measures the checkout it belongs to, so another checkout's copy tests the wrong `HEAD`.
 - Besides the automatic revert of a confirmed culprit (below), one merge skips the merge gate:
   the watch's own lowering, a change to `scripts/quality_baseline.json` alone, written from what a
   green run on main measured.

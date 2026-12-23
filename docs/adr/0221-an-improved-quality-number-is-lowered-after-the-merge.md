@@ -79,10 +79,14 @@ no gate runs again. Main measures 260 against 258, `quality:check` is red, and t
 names P. The outcome is P's revert, and it is the right one: P made the number worse than its own
 base, and the exact rule would have refused it before the merge.
 
-**The landing rule** keeps that from happening: when `scripts/quality_baseline.json` on
-`origin/main` differs from the file the gate ran against, `quality:check` runs again on the merge
-with the new main before the merge, with
-`check_quality.py --if-baseline-moved <origin/main commit the gate ran against>`.
+**The landing rule** keeps that from happening. The gate checked the baseline of the newest main
+that the gated commit held, which for a pull request's head is older than `origin/main` at the time
+it ran. When `scripts/quality_baseline.json` on `origin/main` differs from that one,
+`quality:check` runs again on the merge with the new main before the merge, with
+`check_quality.py --if-baseline-moved <gated commit>`, which compares the file at
+`git merge-base <gated commit> origin/main` with the file at `origin/main`. One rule covers a
+head gated locally (the main it held), a commit of main (itself) and a merge ref (the main it was
+built on).
 
 The lowering itself fails the step when a change that added to a number merged in the seconds
 between the last look at main and the lowering's own merge. The search then names the lowering, its
@@ -96,7 +100,9 @@ main would stay red on `quality:check`, and the watch does not revert a revert. 
 branch also reverts the lowerings merged after the culprit, newest first. A lowering is recognised
 by what it holds, not by its name: a commit that changes only `scripts/quality_baseline.json`, and
 only downward. When one of them does not apply, nothing is reverted, the result is
-`red-not-reverted` and the reason names it.
+`red-not-reverted` and the reason names it. So a commit made by hand that only lowers the file is
+taken for one and reverted with the culprit, which is harmless since the file is a maximum. Undoing
+every lowering after the culprit also reopens the window above until the next green run.
 
 A revert made by hand does the same: it reverts the culprit and, newest first, every such commit of
 `git log --first-parent <culprit>..origin/main -- scripts/quality_baseline.json`. Restoring the file

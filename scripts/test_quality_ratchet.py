@@ -82,47 +82,85 @@ class ReasonTests(unittest.TestCase):
 
 
 class LandingTests(unittest.TestCase):
-    def test_a_landing_gated_before_a_lowering_is_checked_again_on_the_new_main(self):
-        jscpd, machete = tool_paths(ROOT)
-        with tempfile.TemporaryDirectory() as directory:
-            base = Path(directory)
-            fixture = GateFixture(base / "repo", jscpd, machete)
-            origin = base / "origin.git"
-            subprocess.run(["git", "init", "--quiet", "--bare", str(origin)], check=True)
-            git(fixture.root, "remote", "add", "origin", str(origin))
-            git(fixture.root, "push", "--quiet", "origin", "HEAD:refs/heads/main")
-            gated = self.head(fixture.root)
-            # The file the gate saw: nothing is measured, so no scanner is needed.
-            same = self.landing(fixture.root, gated)
-            self.assertEqual(same.returncode, 0, same.stderr)
-            self.assertIn("has the baseline the gate saw", same.stdout)
-            # The watch lowers the padding literal that this tree (the landing change) still holds.
-            path = fixture.root / BASELINE_NAME
-            lowered = json.loads(path.read_text())
-            lowered["loose_literals"] = {}
-            path.write_text(json.dumps(lowered))
-            publish_as_origin_main(fixture.root)
-            git(fixture.root, "push", "--quiet", "origin", "HEAD:refs/heads/main")
-            moved = self.head(fixture.root)
-            git(fixture.root, "checkout", "--quiet", gated)
-            unmerged = self.landing(fixture.root, gated)
-            self.assertEqual(unmerged.returncode, 1)
-            self.assertIn("merge origin/main into this tree", unmerged.stderr)
-            git(fixture.root, "checkout", "--quiet", moved)
-            checked = self.landing(fixture.root, gated)
-            self.assertEqual(checked.returncode, 1)
-            self.assertIn("REGRESSION: literal apps/mac/Sources/Item.swift", checked.stderr)
+    """A tree on `main` with a padding literal in its baseline, and a bare `origin`."""
 
-    def head(self, root):
-        return subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, check=True,
+    def setUp(self):
+        jscpd, machete = tool_paths(ROOT)
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        base = Path(directory.name)
+        self.root = GateFixture(base / "repo", jscpd, machete).root
+        origin = base / "origin.git"
+        subprocess.run(["git", "init", "--quiet", "--bare", str(origin)], check=True)
+        git(self.root, "remote", "add", "origin", str(origin))
+        git(self.root, "push", "--quiet", "origin", "HEAD:refs/heads/main")
+        self.first = self.head()
+
+    def head(self):
+        return subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.root, check=True,
                               capture_output=True, text=True).stdout.strip()
 
-    def landing(self, root, gated):
+    def lower_file(self):
+        path = self.root / BASELINE_NAME
+        lowered = json.loads(path.read_text())
+        lowered["loose_literals"] = {}
+        path.write_text(json.dumps(lowered))
+
+    def lower_main(self):
+        """The watch lowers the padding literal, which every tree made before still holds."""
+        self.lower_file()
+        publish_as_origin_main(self.root)
+        git(self.root, "push", "--quiet", "origin", "HEAD:refs/heads/main")
+        return self.head()
+
+    def pull_request(self):
+        """A head branched from the first main that lowers the file itself, gated as it is."""
+        git(self.root, "checkout", "--quiet", "-b", "change", self.first)
+        self.lower_file()
+        git(self.root, "commit", "--quiet", "--all", "-m", "change")
+        return self.head()
+
+    def landing(self, gated):
         return subprocess.run(
-            [sys.executable, str(ROOT / "scripts/check_quality.py"), "--root", str(root),
+            [sys.executable, str(ROOT / "scripts/check_quality.py"), "--root", str(self.root),
              "--if-baseline-moved", gated],
             capture_output=True, text=True, timeout=600,
         )
+
+    def assert_unmoved(self, gated):
+        result = self.landing(gated)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("has the baseline the gate saw", result.stdout)
+
+    def assert_refused(self, gated, reason):
+        result = self.landing(gated)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn(reason, result.stderr)
+
+    def test_a_landing_gated_before_a_lowering_is_checked_again_on_the_new_main(self):
+        self.assert_unmoved(self.first)  # nothing is measured, so no scanner is needed
+        lowered = self.lower_main()
+        git(self.root, "checkout", "--quiet", self.first)
+        self.assert_refused(self.first, "merge origin/main into this tree")
+        git(self.root, "checkout", "--quiet", lowered)
+        self.assert_refused(self.first, "REGRESSION: literal apps/mac/Sources/Item.swift")
+
+    def test_a_head_gated_without_the_lowered_main_is_not_taken_for_current(self):
+        change = self.pull_request()
+        git(self.root, "checkout", "--quiet", "-b", "ref", self.first)
+        git(self.root, "merge", "--quiet", "--no-ff", "-m", "merge ref", change)
+        merge_ref = self.head()
+        self.assert_unmoved(change)
+        git(self.root, "checkout", "--quiet", self.first)
+        lowered = self.lower_main()
+        git(self.root, "checkout", "--quiet", change)
+        for gated in (change, merge_ref):
+            self.assert_refused(gated, "merge origin/main into this tree")
+        self.assert_unmoved(lowered)  # a gate that ran on the new main itself
+
+    def test_the_gated_commit_is_named_by_its_full_id(self):
+        for name in ("origin/main", "HEAD", self.first[:12]):
+            self.assert_refused(name, "--if-baseline-moved must be a full commit OID")
 
 
 if __name__ == "__main__":

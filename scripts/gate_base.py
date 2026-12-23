@@ -19,12 +19,17 @@ class BaseError(ValueError):
     """The comparison base cannot be resolved; a ratchet must not guess one."""
 
 
+def full_oid(value: str, option: str) -> str:
+    """`value`, when it is a full commit id: a name such as `origin/main` moves."""
+    if not re.fullmatch(r"[0-9a-f]{40}", value):
+        raise BaseError(f"{option} must be a full commit OID")
+    return value
+
+
 def resolve_base(root: Path, explicit: str | None = None) -> str:
     """Return the explicit full OID, or the merge-base of origin/main and HEAD."""
     if explicit:
-        if not re.fullmatch(r"[0-9a-f]{40}", explicit):
-            raise BaseError("--base must be a full commit OID")
-        return explicit
+        return full_oid(explicit, "--base")
     result = subprocess.run(
         ["git", "merge-base", BASE_BRANCH, "HEAD"],
         cwd=root,
