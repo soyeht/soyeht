@@ -3,6 +3,8 @@
 pub(crate) mod agent_review;
 pub(crate) mod api;
 #[cfg(test)]
+mod conflict_history_tests;
+#[cfg(test)]
 mod containment_fuzz;
 mod creation;
 mod disk_effects;

@@ -1,5 +1,6 @@
 use super::schedule::{WATCH_INTERVAL_MS, save_backoff, watch_backoff};
 use super::{
+    persistence::outside_version,
     project_files::ProjectFile,
     project_reader::{ProjectReader, disk_text, list_project_files},
     save_failure::ReadOnly,
@@ -12,7 +13,10 @@ use soyeht_editor::{
 use soyeht_protocol::{
     EditorLanguage, EditorLine, FileAuthor, TextEdit, TextPosition, shared_text::SharedText,
 };
-use soyeht_store::editor::EditorFile;
+use soyeht_store::{
+    database::Change,
+    editor::{EditorFile, StoredFileVersion},
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
@@ -81,6 +85,19 @@ pub struct PreparedEdit {
     steps: Vec<Vec<TextEdit>>,
     history: HistoryChange,
     pub cursor: Option<TextPosition>,
+    /// The text the disk held, when the change ends a conflict and will be saved over it.
+    replaced: Option<StoredFileVersion>,
+}
+
+impl PreparedEdit {
+    /// Stores the changed file in the transaction of the request that made the change, after the
+    /// text it replaces on the disk: every request that prepares an edit stores it this way.
+    pub(crate) fn persist(&self, change: &Change<'_>) -> soyeht_store::database::Result<()> {
+        if let Some(replaced) = &self.replaced {
+            change.record_file_version(replaced)?;
+        }
+        change.save_editor_file(&self.file)
+    }
 }
 
 enum HistoryChange {
@@ -341,6 +358,7 @@ impl Service {
                 steps: Vec::new(),
                 history,
                 cursor: None,
+                replaced: None,
             });
         }
         let replay = Replay {
@@ -602,6 +620,7 @@ fn prepared_text(
     if next_text.len() > soyeht_protocol::limits::EDITOR_HISTORY_BYTES {
         return Err(errors::invalid("Edited file exceeds the editor size limit"));
     }
+    let replaced = outside_version(current, crate::model::timestamp_of(now_ms));
     let mut file = current.clone();
     if let Some(disk) = file.conflict_text.take() {
         file.disk_text = disk;
@@ -619,6 +638,7 @@ fn prepared_text(
         steps: replay.edits,
         history,
         cursor: replay.cursor,
+        replaced,
     })
 }
 

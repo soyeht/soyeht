@@ -210,7 +210,7 @@ impl Core {
             mutation.method,
             mutation.params,
             |change| {
-                change.save_editor_file(&next_file)?;
+                prepared.persist(change)?;
                 change.advance_writing_sidecar(
                     expected,
                     &next_record,

@@ -50,7 +50,7 @@ impl Core {
     ) -> Result<Value> {
         let file = prepared.file.clone();
         let mutation = self.mutate(connection, method, params, |change| {
-            change.save_editor_file(&file)?;
+            prepared.persist(change)?;
             Ok((result, Vec::new()))
         })?;
         if !mutation.repeated {
@@ -113,6 +113,7 @@ impl Core {
             .map_err(errors::storage)?
             .ok_or_else(|| errors::not_found("File version not found"))?;
         let mut file = current;
+        let replaced = conflicting_versions(&mut file, &self.timestamp())?;
         if let Some(disk) = file.conflict_text.take() {
             file.disk_text = disk;
         }
@@ -126,6 +127,9 @@ impl Core {
         .map_err(|_| errors::internal("File revert result serialization failed"))?;
         let saved = file.clone();
         let mutation = self.mutate(connection, method::FILE_REVERT, params, |change| {
+            for version in &replaced {
+                change.record_file_version(version)?;
+            }
             change.save_editor_file(&saved)?;
             Ok((result, Vec::new()))
         })?;
@@ -318,6 +322,31 @@ pub(crate) fn stored_version(
         },
         content,
     }
+}
+
+/// The history version of the text another program left on the disk, while `file` is in a
+/// conflict with it. It has the revision of the draft: a draft in a conflict was never saved, so
+/// no version has that revision.
+pub(super) fn outside_version(file: &EditorFile, created_at: String) -> Option<StoredFileVersion> {
+    let text = file.conflict_text.clone()?;
+    Some(stored_version(file, text, filesystem_author(), created_at))
+}
+
+/// The history versions of both texts of a conflict, for a request that replaces both: the
+/// draft, then the text found on the disk. A revision of a file names one version, so the second
+/// takes the next revision of `file`. Without a conflict there are none.
+fn conflicting_versions(file: &mut EditorFile, created_at: &str) -> Result<Vec<StoredFileVersion>> {
+    let (Some(_), Some(text), Some(author)) = (
+        &file.conflict_text,
+        file.draft_text.clone(),
+        file.draft_author.clone(),
+    ) else {
+        return Ok(Vec::new());
+    };
+    let draft = stored_version(file, text, author, created_at.into());
+    file.revision = next_revision(file.revision)?;
+    let outside = outside_version(file, created_at.into());
+    Ok(std::iter::once(draft).chain(outside).collect())
 }
 
 pub(super) fn filesystem_author() -> FileAuthor {
