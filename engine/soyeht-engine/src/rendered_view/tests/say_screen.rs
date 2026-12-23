@@ -5,8 +5,9 @@
 use super::super::{look, say::dues};
 use super::prompt::{ask_about, kind_of, show_screen};
 use super::say_stand_in::{
-    AT_PROMPT, Terminal, answered, begin, begin_paste, cursor, entered, entering, finish,
-    hook_says, idle, input, pasted, say, say_at, say_params, started, turn_ends, with_line, work,
+    AT_PROMPT, Terminal, answered, begin, cursor, entered, entering, finish, hook_says, idle,
+    input, pasted, pasting_yes, say, say_at, say_params, started, turn_ends, typed_yes, with_line,
+    work,
 };
 use super::*;
 use crate::offload::Offload;
