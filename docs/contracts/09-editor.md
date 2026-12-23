@@ -58,9 +58,10 @@ watches the disk, keeps history); the app renders and edits.
     wraps at the width of the text area; either way within what the project panel and the
     Markdown preview leave of the pane. Go to Line and Go to Symbol count lines in the whole
     file: the page that holds the line is read when the loaded one does not, and the view
-    scrolls to it. A page asked for by scrolling or by a command is not shown over newer work:
-    of two page requests the later one wins, and a key or a change that overtook one asks it
-    again. The reload after a save, a change or a write is held the same way.
+    scrolls to it. A page a command asks for (a line, a symbol, a find jump, undo, redo,
+    Replace All) is never overtaken by one that only follows the scroll position, which is
+    dropped until the jump has landed; between two of a kind the later wins, and a key or a
+    change that overtook one asks it again, as for the reload after a save, a change or a write.
 10. VS Code keybindings by default.
 11. Vim mode (optional, off by default): normal/insert/visual, common motions
     and operators; ex commands limited to `:w`, `:q`, `:e`, `:%s`.
