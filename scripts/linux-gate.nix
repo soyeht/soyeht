@@ -42,14 +42,6 @@ let
     zstd
   ];
 
-  # A Mac's zsh has no first-run wizard; this package's would take over every terminal pane
-  # that starts in a directory without startup files, as the engine tests' panes do.
-  zsh = pkgs.zsh.overrideAttrs (old: {
-    postInstall = (old.postInstall or "") + ''
-      rm -f $out/share/zsh/*/functions/zsh-newuser-install $out/share/zsh/*/functions/Newuser/* $out/share/zsh/*/scripts/newuser
-    '';
-  });
-
   tools = with pkgs; [
     bash
     clang
@@ -70,7 +62,8 @@ let
     sccache
     util-linux
     uv
-  ] ++ [ zsh ];
+    zsh
+  ];
 
   # Several tests and the end-to-end scripts name programs by their usual Linux paths
   # (/bin/bash, /usr/bin/git, coreutils in /usr/bin), which NixOS does not have. This runs a
@@ -87,8 +80,10 @@ pkgs.mkShell {
   packages = [ fhs rust ] ++ tools ++ gpuiLibraries;
 
   # The end-to-end suites configure the shell prompt through a zsh startup file, and the engine
-  # starts the person's $SHELL for a terminal pane, as it does on a Mac.
-  shellHook = "export SHELL=${zsh}/bin/zsh";
+  # starts the person's $SHELL for a terminal pane, as it does on a Mac. The package keeps its
+  # first-run wizard, as Ubuntu's on the hosted runners does, so whatever starts a pane writes a
+  # startup file in the ZDOTDIR it gives the programs.
+  shellHook = "export SHELL=${pkgs.zsh}/bin/zsh";
 
   # `uv run` uses this interpreter and never downloads one, which could not run on NixOS.
   UV_PYTHON = "${pkgs.python3}/bin/python3";
