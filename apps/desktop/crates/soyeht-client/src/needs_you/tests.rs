@@ -98,23 +98,13 @@ fn show(state: &mut crate::State, shown: bool) {
     });
 }
 
-#[test]
-fn the_marks_of_a_pane_follow_the_shared_vector() {
-    for case in cases("needs-you", "marks") {
-        let mut state = crate::testing::connected(&[("p", "agent")]);
+/// Plays the sequences `key` of the vector on a new `start` each, and compares what is left unseen
+/// of the pane `p` after every step.
+fn follows(key: &str, start: fn() -> crate::State, play: fn(&mut crate::State, &Value)) {
+    for case in cases("needs-you", key) {
+        let mut state = start();
         for (index, step) in case["steps"].as_array().unwrap().iter().enumerate() {
-            match text(&step["event"]) {
-                "turn_ended" => {
-                    show(&mut state, step["shown"].as_bool().unwrap());
-                    ended(&mut state, text(&step["stopReason"]));
-                }
-                "shown" => show(&mut state, true),
-                _ => {
-                    let mut running = pane("p", "w", "agent");
-                    running.state = PaneState::Working;
-                    tell(&mut state, &running);
-                }
-            }
+            play(&mut state, step);
             assert_eq!(
                 state.unseen.get("p").copied(),
                 unseen(&step["unseen"]),
@@ -123,6 +113,23 @@ fn the_marks_of_a_pane_follow_the_shared_vector() {
             );
         }
     }
+}
+
+#[test]
+fn the_marks_of_a_pane_follow_the_shared_vector() {
+    let start = || crate::testing::connected(&[("p", "agent")]);
+    follows("marks", start, |state, step| match text(&step["event"]) {
+        "turn_ended" => {
+            show(state, step["shown"].as_bool().unwrap());
+            ended(state, text(&step["stopReason"]));
+        }
+        "shown" => show(state, true),
+        _ => {
+            let mut running = pane("p", "w", "agent");
+            running.state = PaneState::Working;
+            tell(state, &running);
+        }
+    });
 }
 
 #[test]
@@ -307,25 +314,19 @@ fn tell(state: &mut crate::State, pane: &Pane) {
 
 #[test]
 fn the_marks_of_a_terminal_follow_the_shared_vector() {
-    for case in cases("needs-you", "terminalMarks") {
+    let start = || {
         let mut state = crate::State::default();
         connect(&mut state, Vec::new());
-        for (index, step) in case["steps"].as_array().unwrap().iter().enumerate() {
-            let shown = step["shown"].as_bool().unwrap();
-            show(&mut state, shown);
-            match text(&step["event"]) {
-                "change" => tell(&mut state, &described(step)),
-                "snapshot" => connect(&mut state, vec![described(step)]),
-                _ => {}
-            }
-            assert_eq!(
-                state.unseen.get("p").copied(),
-                unseen(&step["unseen"]),
-                "{}, step {index}",
-                text(&case["name"])
-            );
+        state
+    };
+    follows("terminalMarks", start, |state, step| {
+        show(state, step["shown"].as_bool().unwrap());
+        match text(&step["event"]) {
+            "change" => tell(state, &described(step)),
+            "snapshot" => connect(state, vec![described(step)]),
+            _ => {}
         }
-    }
+    });
 }
 
 #[test]
