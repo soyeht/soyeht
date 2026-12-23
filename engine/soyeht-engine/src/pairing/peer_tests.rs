@@ -26,7 +26,7 @@ use std::{
 };
 
 /// What a connection still carries once its device revoked itself.
-mod revoked_connection;
+mod revoked_tests;
 
 const OTHER_NODE: &str = "node-other";
 const OTHER_ADDRESS: &str = "100.100.0.3";
