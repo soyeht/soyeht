@@ -460,8 +460,9 @@ public struct Pane: Codable, Sendable {
     public var `writingSection`: WritingSection?
     public var `terminalHarness`: TerminalHarness?
     public var `move`: PaneMove?
+    public var `arrival`: PaneArrival?
     public var `sizedBy`: PaneSizedBy?
-    public init(`paneId`: Id, `workspaceId`: Id, `name`: String, `cwd`: String, `mode`: PaneMode, `state`: PaneState, `source`: StateSource, `confidence`: Double, `phrase`: String, `generation`: UInt32, `cols`: UInt32, `rows`: UInt32, `record`: Bool, `experimentCapture`: PaneExperimentCapture? = nil, `pid`: UInt32? = nil, `exitCode`: Int64? = nil, `streamId`: Id? = nil, `agent`: AgentSession? = nil, `url`: String? = nil, `title`: String? = nil, `viewport`: WebViewport? = nil, `projectPath`: String? = nil, `incognito`: Bool? = nil, `webSession`: WebSessionState? = nil, `writingKind`: WritingKind? = nil, `writingSection`: WritingSection? = nil, `terminalHarness`: TerminalHarness? = nil, `move`: PaneMove? = nil, `sizedBy`: PaneSizedBy? = nil) {
+    public init(`paneId`: Id, `workspaceId`: Id, `name`: String, `cwd`: String, `mode`: PaneMode, `state`: PaneState, `source`: StateSource, `confidence`: Double, `phrase`: String, `generation`: UInt32, `cols`: UInt32, `rows`: UInt32, `record`: Bool, `experimentCapture`: PaneExperimentCapture? = nil, `pid`: UInt32? = nil, `exitCode`: Int64? = nil, `streamId`: Id? = nil, `agent`: AgentSession? = nil, `url`: String? = nil, `title`: String? = nil, `viewport`: WebViewport? = nil, `projectPath`: String? = nil, `incognito`: Bool? = nil, `webSession`: WebSessionState? = nil, `writingKind`: WritingKind? = nil, `writingSection`: WritingSection? = nil, `terminalHarness`: TerminalHarness? = nil, `move`: PaneMove? = nil, `arrival`: PaneArrival? = nil, `sizedBy`: PaneSizedBy? = nil) {
         self.`paneId` = `paneId`
         self.`workspaceId` = `workspaceId`
         self.`name` = `name`
@@ -490,6 +491,7 @@ public struct Pane: Codable, Sendable {
         self.`writingSection` = `writingSection`
         self.`terminalHarness` = `terminalHarness`
         self.`move` = `move`
+        self.`arrival` = `arrival`
         self.`sizedBy` = `sizedBy`
     }
 }
@@ -9598,11 +9600,28 @@ public struct PaneMove: Codable, Sendable {
     public var `state`: MoveState
     public var `peer`: MovePeer
     public var `at`: String?
-    public init(`moveId`: Id, `state`: MoveState, `peer`: MovePeer, `at`: String? = nil) {
+    public var `warnings`: [MoveWarning]?
+    public init(`moveId`: Id, `state`: MoveState, `peer`: MovePeer, `at`: String? = nil, `warnings`: [MoveWarning]? = nil) {
         self.`moveId` = `moveId`
         self.`state` = `state`
         self.`peer` = `peer`
         self.`at` = `at`
+        self.`warnings` = `warnings`
+    }
+}
+
+public struct PaneArrival: Codable, Sendable {
+    public var `moveId`: Id
+    public var `peer`: MovePeer
+    public var `at`: String?
+    public var `continuation`: MoveContinuation
+    public var `warnings`: [MoveWarning]?
+    public init(`moveId`: Id, `peer`: MovePeer, `at`: String? = nil, `continuation`: MoveContinuation, `warnings`: [MoveWarning]? = nil) {
+        self.`moveId` = `moveId`
+        self.`peer` = `peer`
+        self.`at` = `at`
+        self.`continuation` = `continuation`
+        self.`warnings` = `warnings`
     }
 }
 
