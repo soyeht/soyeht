@@ -5,7 +5,7 @@ use super::{
     *,
 };
 use crate::{
-    commands::fake::{Recorder, no, ok},
+    commands::fake::{Recorder, ok, state},
     layout::test_layout,
     testing::Scratch,
 };
@@ -15,7 +15,7 @@ fn idle_services(system: System) -> Recorder {
     if system == System::Linux {
         Recorder::answering(|arguments| {
             if arguments.contains(&"is-active") {
-                no()
+                state("inactive")
             } else {
                 ok("")
             }
