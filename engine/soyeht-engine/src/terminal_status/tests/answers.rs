@@ -245,6 +245,26 @@ fn nothing_is_written_on_windows_or_through_a_supervisor_that_cannot_guard_it() 
     }
 }
 
+#[test]
+fn a_question_that_waited_is_not_answered_through_a_new_link_that_cannot_guard_it() {
+    let mut asking = Asking::running(shell());
+    asking.scene.print(BY_BELL);
+    asking.scene.runs(claude(40));
+    asking.scene.print(BY_BELL);
+    assert!(asking.scene.wakes_in().is_some());
+    // The link alone is replaced: nothing found the pane again on it.
+    let foreground_only = vec![FEATURE_FOREGROUND.to_owned()];
+    let link = Featured(asking.scene.rig.programs.answering(), foreground_only);
+    asking.scene.rig.core.link_supervisor(Box::new(link));
+    asking.scene.rig.advance(PACE_MS);
+    advance(&mut asking.scene.rig.core).unwrap();
+    // The one read is the one for the shell.
+    assert_eq!((asking.asked(), asking.written().len()), (1, 0));
+    assert_eq!(asking.scene.wakes_in(), None);
+    assert!(!call_ended(&asking.scene.rig.core, NOT_ANSWERED));
+    asking.finish();
+}
+
 /// Applies the work that ends on the workers until `done`.
 fn apply_until(core: &mut Core, done: impl Fn(&Core) -> bool) {
     let began = Instant::now();

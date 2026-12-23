@@ -175,8 +175,7 @@ impl Answer {
 
 /// Takes in a question the pane printed. Where no answer may be written it is passed over, which is
 /// no failure: on a system that was not measured, and with a supervisor that cannot guard an input
-/// or say what runs. A new link to a supervisor drops the question that waits, so the supervisor
-/// is still the one looked at here when the answer is written.
+/// or say what runs.
 pub(super) fn arrived(core: &mut Core, id: &str, question: Question) {
     let guarded = core.supervisor().is_ok_and(|link| link.guards_input());
     if !guarded || !core.hooks.answers_status_questions() {
@@ -227,7 +226,8 @@ fn start(core: &mut Core, id: &str) -> Result<()> {
     )
 }
 
-/// What a try takes along, or `None` when the pane is not one that is read.
+/// What a try takes along, or `None` when the pane is not one that is read, or when the link was
+/// replaced while the question waited by one that cannot guard an input.
 fn prepare(
     core: &mut Core,
     id: &str,
@@ -236,6 +236,9 @@ fn prepare(
     done: Vec<u32>,
 ) -> Result<Option<Try>> {
     let supervisor = core.supervisor()?;
+    if !supervisor.guards_input() {
+        return Ok(None);
+    }
     let targets = core.foreground_targets(Some(&BTreeSet::from([id.to_owned()])))?;
     if targets.is_empty() {
         return Ok(None);
