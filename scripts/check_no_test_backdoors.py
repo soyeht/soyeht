@@ -61,6 +61,9 @@ ENV_NAMES_FROM_LISTS = {
     "engine/soyeht-ptyd/src/process.rs::var_os(name)": (
         "copies the inherited-variable list into the pane's environment"
     ),
+    "engine/soyeht-ptyd/src/session.rs::var_os(name)": (
+        "copies the login session's list into a terminal's environment (ADR 0210)"
+    ),
     "engine/soyeht-platform/src/process/windows.rs::vars_os()": (
         "copies the whole environment into a launched child when the caller asks it to inherit"
     ),
