@@ -9548,6 +9548,15 @@
     }
   },
   {
+    "name": "FileSaveParams:keep",
+    "type": "FileSaveParams",
+    "value": {
+      "fileId": "x",
+      "keep": "disk",
+      "diskRevision": "2"
+    }
+  },
+  {
     "name": "request:file.save",
     "type": "RequestEnvelope",
     "value": {

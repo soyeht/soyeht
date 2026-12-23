@@ -49,7 +49,17 @@ it. A revert replaces both texts and records both: the draft with its own
 author, then the text found on the disk. A revision names one version of a
 file, so the second takes the next revision and the restored text the one
 after. The text found on the disk has the author of an external change, as
-above. A `file.save` during a conflict is not a resolution: it writes nothing.
+above.
+
+A person can also choose. `file.save` takes an optional `keep` (`draft` or
+`disk`) with the `diskRevision` the person was shown. `draft` makes the draft a
+change of the text found on the disk and saves it on the next tick. `disk`
+makes the text found on the disk the text of the file, writes nothing, and
+tells the clients with `file.changed_on_disk`. Either way the text that is not
+kept goes into the history first. A choice made on an older `diskRevision` is
+refused as `stale_version` and both texts stay. Only a person may choose. A
+`file.save` without `keep` during a conflict writes nothing, and `keep` on a
+file with no conflict is a plain save, so a repeated request is harmless.
 
 Each completed engine or external write creates one attributed history version.
 History remains bounded and paged by the store limits. Restoring a version

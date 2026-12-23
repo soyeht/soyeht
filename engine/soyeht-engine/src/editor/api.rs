@@ -240,11 +240,19 @@ impl Core {
     /// Saves the file now, instead of after the autosave delay or the backoff of a failing
     /// save, and creates it again if it is gone from the disk. The answer is the file as it
     /// is now; the save itself happens on the next tick, and its outcome is `file.saved` or
-    /// the `saveFailure` of the file.
-    pub fn file_save(&mut self, params: &Value) -> Result<Value> {
+    /// the `saveFailure` of the file. In a conflict it saves nothing, unless the request says
+    /// which text to keep.
+    pub fn file_save(&mut self, connection: &str, params: &Value) -> Result<Value> {
         let request: FileSaveParams = serde_json::from_value(params.clone())
             .map_err(|_| errors::invalid("Invalid file save parameters"))?;
-        self.editor.stored(&request.file_id)?;
+        if self
+            .editor
+            .stored(&request.file_id)?
+            .conflict_text
+            .is_some()
+        {
+            self.resolve_editor_conflict(connection, &request)?;
+        }
         self.editor.save_requested(&request.file_id, self.now_ms());
         serde_json::to_value(FileSaveResult {
             file: document(self.editor.stored(&request.file_id)?).map_err(errors::storage)?,

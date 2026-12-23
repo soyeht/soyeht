@@ -451,6 +451,14 @@ impl Service {
         item.file = prepared.file;
     }
 
+    /// Keeps the undo history of a file whose revision moved from `from` to `to` with its text
+    /// unchanged.
+    pub(super) fn carry_edit_history(&mut self, file_id: &str, from: u64, to: u64) {
+        if let Some(item) = self.open.get_mut(file_id) {
+            item.history.carry(from, to);
+        }
+    }
+
     pub fn replace(&mut self, file: EditorFile, now_ms: i64) {
         self.replace_with_syntax(file, now_ms, false);
     }
@@ -466,6 +474,10 @@ impl Service {
             }
             item.save_due_ms = (file.draft_text.is_some() && file.conflict_text.is_none())
                 .then_some(now_ms.saturating_add(autosave_ms()));
+            if file.draft_text.is_none() {
+                // Nothing is left to save, so there is no failed save to tell about.
+                item.save_state = Default::default();
+            }
             item.watch_due_ms = now_ms.saturating_add(WATCH_INTERVAL_MS);
             item.file = file;
         }

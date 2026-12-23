@@ -365,6 +365,8 @@ pub(crate) fn failure(command: &EditorCommand, reason: &str) -> Option<Event> {
 fn save(rpc: &Rpc, page: &PageRequest) -> Result<Event> {
     rpc.call(&Request::FileSave(FileSaveParams {
         file_id: page.file_id.clone(),
+        keep: None,
+        disk_revision: None,
     }))?;
     let mut attempt = 0;
     loop {

@@ -16,7 +16,7 @@ use std::{
     },
 };
 
-const TICK_MS: i64 = 250;
+pub(super) const TICK_MS: i64 = 250;
 const TEN_MINUTES_MS: i64 = 600_000;
 const EXPECTED_ATTEMPTS_IN_TEN_MINUTES: u32 = 15;
 

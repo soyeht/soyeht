@@ -251,12 +251,10 @@ impl Core {
         connection: &str,
         request: &EditorReviewCommentParams,
     ) -> Result<(String, String)> {
-        let author = self.file_author(connection)?;
-        if !matches!(author.actor.role, Role::HumanLocal | Role::HumanDevice) {
-            return Err(errors::forbidden_role(
-                "Only a person may request an editor review change",
-            ));
-        }
+        self.require_person(
+            connection,
+            "Only a person may request an editor review change",
+        )?;
         let body = request.body.trim();
         if body.is_empty() {
             return Err(errors::invalid("Review comment must not be empty"));

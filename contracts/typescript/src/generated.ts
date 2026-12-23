@@ -2701,6 +2701,8 @@ export interface FileWriteResult {
 
 export interface FileSaveParams {
   "fileId": Id;
+  "keep"?: FileConflictChoice;
+  "diskRevision"?: Decimal;
 }
 
 export interface FileSaveResult {
@@ -3122,6 +3124,8 @@ export interface FileSaveFailedEvent {
   "fileId": Id;
   "reason": EditorSaveFailure;
 }
+
+export type FileConflictChoice = "draft" | "disk";
 
 export interface FileConflictEvent {
   "eventId": Decimal;

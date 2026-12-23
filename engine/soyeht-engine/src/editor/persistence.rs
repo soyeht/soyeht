@@ -183,7 +183,7 @@ impl Core {
         let wire = document(&file).map_err(errors::storage)?;
         let result = json!({"file":wire});
         let events = vec![(event::FILE_SAVED.into(), json!({"file":wire,"by":author}))];
-        self.persist_editor_system("save", file, Some(version), result, events, true)
+        self.persist_editor_system("save", file, &[version], result, events, true)
     }
 
     fn reload_editor_file(
@@ -207,7 +207,7 @@ impl Core {
         self.persist_editor_system(
             "reload",
             file,
-            Some(version),
+            &[version],
             json!({}),
             vec![(event::FILE_CHANGED_ON_DISK.into(), event)],
             false,
@@ -233,18 +233,18 @@ impl Core {
         self.persist_editor_system(
             "conflict",
             file,
-            None,
+            &[],
             json!({}),
             vec![(event::FILE_CONFLICT.into(), event)],
             true,
         )
     }
 
-    fn persist_editor_system(
+    pub(super) fn persist_editor_system(
         &mut self,
         action: &str,
         file: EditorFile,
-        version: Option<StoredFileVersion>,
+        versions: &[StoredFileVersion],
         result: Value,
         events: Vec<(String, Value)>,
         preserve_syntax: bool,
@@ -253,7 +253,7 @@ impl Core {
         let saved = file.clone();
         let mutation = StorePort::mutate(&mut self.store, "engine-editor", &key, &key, |change| {
             change.save_editor_file(&saved)?;
-            if let Some(version) = &version {
+            for version in versions {
                 change.record_file_version(version)?;
             }
             Ok((result, events))
@@ -268,6 +268,14 @@ impl Core {
         self.publish(&mutation.events)?;
         self.track_language_file(&file);
         Ok(())
+    }
+
+    /// Refuses a request that only a person makes, with `refusal`, when an agent sent it.
+    pub(super) fn require_person(&self, connection: &str, refusal: &str) -> Result<()> {
+        match self.file_author(connection)?.actor.role {
+            Role::HumanLocal | Role::HumanDevice => Ok(()),
+            Role::Agent | Role::Chief => Err(errors::forbidden_role(refusal)),
+        }
     }
 
     pub(crate) fn file_author(&self, connection: &str) -> Result<FileAuthor> {
@@ -335,7 +343,10 @@ pub(super) fn outside_version(file: &EditorFile, created_at: String) -> Option<S
 /// The history versions of both texts of a conflict, for a request that replaces both: the
 /// draft, then the text found on the disk. A revision of a file names one version, so the second
 /// takes the next revision of `file`. Without a conflict there are none.
-fn conflicting_versions(file: &mut EditorFile, created_at: &str) -> Result<Vec<StoredFileVersion>> {
+pub(super) fn conflicting_versions(
+    file: &mut EditorFile,
+    created_at: &str,
+) -> Result<Vec<StoredFileVersion>> {
     let (Some(_), Some(text), Some(author)) = (
         &file.conflict_text,
         file.draft_text.clone(),
@@ -361,7 +372,7 @@ pub(super) fn filesystem_author() -> FileAuthor {
     }
 }
 
-fn changed_lines(before: &str, after: &str) -> Vec<u32> {
+pub(super) fn changed_lines(before: &str, after: &str) -> Vec<u32> {
     let before: Vec<_> = before.split('\n').collect();
     let after: Vec<_> = after.split('\n').collect();
     let count = before.len().max(after.len());
