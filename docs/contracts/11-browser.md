@@ -129,7 +129,9 @@ in it (click, typing, address bar) pauses agent driving and the next tool call
 returns `HUMAN_TOOK_OVER` until the user hands control back from the badge
 (contract 05, "your turn"). In a pane no agent has used there is nothing to
 hand back: the person's input pauses nothing and no badge shows. Both clients
-pass `contracts/vectors/web-control.json`.
+pass `contracts/vectors/web-control.json`. In the Mac's address field the local
+server's name shows only while the whole address fits beside it, and an address
+longer than the field ends in an ellipsis.
 
 ### 5b. A project file as a page (ADR 0166, section 9)
 `web.open` takes `path` in place of `url`: a path relative to the workspace folder. Exactly one of
