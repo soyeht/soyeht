@@ -13,8 +13,11 @@ is not an object of that dictionary.
 
 A project with file-system-synchronized folders (the Mac one, ADR 0222) takes its sources from
 disk. There the check also fails on a Swift file listed by hand, which is what a badly resolved
-merge leaves behind and which builds the file twice; on a synchronized folder that does not
-exist; and on a file in one that is not Swift, because Xcode ships whatever the folder holds.
+merge leaves behind; on a membership exception, which takes a file out of the build with no
+error; on a folder that is not in exactly one target; on a folder that does not exist; and on a
+file in one that is not Swift, so that nothing but sources sits where Xcode builds whatever it
+finds. A project that was converted must still have its folders, so a whole project file from
+before fails too.
 
 It exits 0 with a line `ok` otherwise.
 """
@@ -23,120 +26,194 @@ from __future__ import annotations
 
 import re
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 from typing import NamedTuple
 
 PROJECTS = "apps/*/*.xcodeproj/project.pbxproj"
 
-ID = r"[0-9A-Fa-f]{24}"
-OBJECTS = re.compile(r'^\s*"?objects"?\s*=\s*\{\s*$')
-# `"<id>" = {`, `<id> /* Name */ = {`, or the quoted form of the second.
-ENTRY = re.compile(rf'^\s*(?:"({ID})"|({ID}))\s*(?:/\*.*?\*/\s*)?=\s*\{{\s*$')
-ISA = re.compile(r'^\s*"?isa"?\s*=\s*"?([A-Za-z]+)"?\s*;')
-FILE_REF = re.compile(rf'^\s*"?fileRef"?\s*=\s*"?({ID})"?\s*;')
-PATH = re.compile(r'^\s*"?path"?\s*=\s*(?:"([^"]*)"|([^\s";]+))\s*;')
-COMMENT = re.compile(r"/\*.*?\*/")
+# The projects that take their sources from synchronized folders (ADR 0222), and the folders.
+CONVERTED = {
+    "apps/mac/SoyehtMac.xcodeproj/project.pbxproj": ("Sources", "PerformanceUITests"),
+}
 SYNCED = "PBXFileSystemSynchronizedRootGroup"
+
+# The old-style property list Xcode reads, in any layout: it writes some objects on one line.
+TOKEN = re.compile(
+    r'(?P<skip>\s+|//[^\n]*|/\*.*?\*/)|(?P<mark>[{}()=;,])'
+    r'|"(?P<quoted>(?:[^"\\]|\\.)*)"|(?P<bare>[^\s{}()=;,"]+)',
+    re.DOTALL,
+)
+
+
+class Token(NamedTuple):
+    text: str
+    line: int
+    mark: str
+
+
+class Field(NamedTuple):
+    key: str
+    line: int
+    value: object
+
+
+class Pairs(list):
+    """The fields of a dictionary in order, so that a key given twice is still seen."""
 
 
 class Entry(NamedTuple):
-    """One object of the project, with the fields the check reads."""
+    """One object of the project."""
 
     object_id: str
     line: int
-    isa: str | None = None
-    file_ref: str | None = None
-    path: str | None = None
+    fields: dict[str, Field]
+
+    def get(self, key: str) -> object:
+        field = self.fields.get(key)
+        return field.value if field else None
 
 
-def depth_change(line: str) -> int:
-    """The net brace depth a line adds, with its `/* ... */` comments left out."""
-    code = COMMENT.sub("", line)
-    return code.count("{") - code.count("}")
+class Unreadable(ValueError):
+    """The text is not a property list; the message says where."""
 
 
-def scan(text: str) -> tuple[dict[str, list[int]], list[Entry]]:
-    """Return each object id with its line numbers, and each object."""
-    keys: dict[str, list[int]] = {}
-    entries: list[Entry] = []
-    depth = 0
-    inside = False
-    open_depth = 0
-    current: Entry | None = None
-    for number, line in enumerate(text.splitlines(), 1):
-        if not inside:
-            if OBJECTS.match(line):
-                inside = True
-                open_depth = depth + 1
-            depth += depth_change(line)
-            continue
-        if current is None:
-            match = ENTRY.match(line) if depth == open_depth else None
-            if match:
-                object_id = match.group(1) or match.group(2)
-                current = Entry(object_id, number)
-                keys.setdefault(object_id, []).append(number)
-        else:
-            match = ISA.match(line)
-            if match:
-                current = current._replace(isa=match.group(1))
-            match = FILE_REF.match(line)
-            if match:
-                current = current._replace(file_ref=match.group(1))
-            match = PATH.match(line)
-            if match and depth == open_depth + 1:
-                current = current._replace(path=match.group(1) or match.group(2))
-        depth += depth_change(line)
-        if current is not None and depth == open_depth:
-            entries.append(current)
-            current = None
-        if depth < open_depth:
-            break
-    return keys, entries
+def tokens(text: str) -> Iterator[Token]:
+    position, line = 0, 1
+    while position < len(text):
+        match = TOKEN.match(text, position)
+        if match is None:
+            raise Unreadable(f"line {line}")
+        kind = match.lastgroup
+        if kind != "skip":
+            yield Token(match.group(kind), line, match.group(kind) if kind == "mark" else "")
+        line += match.group().count("\n")
+        position = match.end()
+
+
+def take(rest: Iterator[Token], mark: str | None = None) -> Token:
+    token = next(rest, None)
+    if token is None:
+        raise Unreadable("the end of the file")
+    if mark is not None and token.mark != mark:
+        raise Unreadable(f"line {token.line}")
+    return token
+
+
+def value(first: Token, rest: Iterator[Token]) -> object:
+    """The string, list or dictionary that starts with `first`."""
+    if first.mark == "{":
+        pairs = Pairs()
+        while (key := take(rest)).mark != "}":
+            take(rest, "=")
+            pairs.append(Field(key.text, key.line, value(take(rest), rest)))
+            take(rest, ";")
+        return pairs
+    if first.mark == "(":
+        items = []
+        while (item := take(rest)).mark != ")":
+            if item.mark != ",":
+                items.append(value(item, rest))
+        return items
+    if first.mark:
+        raise Unreadable(f"line {first.line}")
+    return first.text
+
+
+def objects(text: str) -> list[Entry]:
+    """Every object of the project's `objects` dictionary."""
+    rest = tokens(text)
+    root = value(take(rest, "{"), rest)
+    return [
+        Entry(item.key, item.line, {field.key: field for field in item.value})
+        for top in root
+        if top.key == "objects" and isinstance(top.value, Pairs)
+        for item in top.value
+        if isinstance(item.value, Pairs)
+    ]
 
 
 def folder_problems(name: str, entries: list[Entry], base: Path) -> list[str]:
     """What bypasses the synchronized folders of one project, whose paths start at `base`."""
-    folders = [entry for entry in entries if entry.isa == SYNCED]
-    if not folders:
-        return []
+    folders = [entry for entry in entries if entry.get("isa") == SYNCED]
+    paths = [str(folder.get("path") or "") for folder in folders]
     found = [
-        f"{name}:{entry.line}: {entry.object_id} lists {entry.path} by hand; the sources of "
-        "this project join by folder, so delete the entry"
-        for entry in entries
-        if entry.isa == "PBXFileReference" and (entry.path or "").endswith(".swift")
+        f"{name}: {path} is not a synchronized folder, and this project takes its sources "
+        "from it (ADR 0222): take the converted project file and re-apply your own edits"
+        for path in CONVERTED.get(name, ())
+        if path not in paths
     ]
-    for folder in folders:
-        directory = base / (folder.path or "")
-        if not folder.path or not directory.is_dir():
-            found.append(f"{name}:{folder.line}: no folder {folder.path} to synchronize")
+    if not folders:
+        return found
+    for entry in entries:
+        isa, path = str(entry.get("isa")), str(entry.get("path"))
+        if isa == "PBXFileReference" and path.endswith(".swift"):
+            found.append(
+                f"{name}:{entry.line}: {entry.object_id} lists {path} by hand; a Swift source "
+                f"of this project belongs in a synchronized folder ({', '.join(paths)}), "
+                "where it needs no entry"
+            )
+        elif isa.startswith("PBXFileSystemSynchronized") and isa.endswith("ExceptionSet"):
+            found.append(
+                f"{name}:{entry.line}: {entry.object_id} is a membership exception; a file "
+                "that a target must not build goes outside the synchronized folders"
+            )
+    targeted = [
+        object_id
+        for entry in entries
+        if entry.get("isa") == "PBXNativeTarget"
+        for object_id in entry.get("fileSystemSynchronizedGroups") or []
+    ]
+    for folder, path in zip(folders, paths):
+        exceptions = folder.fields.get("exceptions")
+        if exceptions and exceptions.value:
+            found.append(
+                f"{name}:{exceptions.line}: the synchronized folder {path} has membership "
+                "exceptions, which leave files out of the build with no error"
+            )
+        uses = targeted.count(folder.object_id)
+        if uses != 1:
+            found.append(
+                f"{name}:{folder.line}: the synchronized folder {path} is in {uses} targets "
+                "(`fileSystemSynchronizedGroups`), not exactly one"
+            )
+        directory = base / path
+        if not path or not directory.is_dir():
+            found.append(f"{name}:{folder.line}: no folder {path} to synchronize")
             continue
         found.extend(
-            f"{name}: {file.relative_to(base).as_posix()} is not a Swift file, and Xcode "
-            f"ships whatever the synchronized folder {folder.path} holds"
+            f"{name}: {file.relative_to(base).as_posix()} is not a Swift file, and the "
+            f"synchronized folder {path} holds Swift files only"
             for file in sorted(directory.rglob("*"))
             if file.is_file()
             and file.suffix != ".swift"
-            # Xcode leaves hidden files out (`.DS_Store`).
-            and not any(part.startswith(".") for part in file.relative_to(directory).parts)
+            # The Finder writes `.DS_Store` into a folder it opens, and Xcode 27.3 leaves it
+            # out of the product. It copies every other hidden file (`.gitkeep`, a swap file).
+            and file.name != ".DS_Store"
         )
     return found
 
 
 def project_problems(name: str, text: str, base: Path) -> list[str]:
     """The problems of one project, whose group paths start at the directory `base`."""
-    keys, entries = scan(text)
+    try:
+        entries = objects(text)
+    except Unreadable as where:
+        return [f"{name}: not a readable project file, at {where}"]
+    lines: dict[str, list[int]] = {}
+    for entry in entries:
+        lines.setdefault(entry.object_id, []).append(entry.line)
     found = [
-        f"{name}: {object_id} is defined {len(lines)} times, on lines "
-        f"{', '.join(str(line) for line in lines)}"
-        for object_id, lines in sorted(keys.items())
-        if len(lines) > 1
+        f"{name}: {object_id} is defined {len(numbers)} times, on lines "
+        f"{', '.join(str(number) for number in numbers)}"
+        for object_id, numbers in sorted(lines.items())
+        if len(numbers) > 1
     ]
     for entry in entries:
-        if entry.isa == "PBXBuildFile" and entry.file_ref and entry.file_ref not in keys:
+        file_ref = entry.get("fileRef")
+        if entry.get("isa") == "PBXBuildFile" and file_ref and file_ref not in lines:
             found.append(
-                f"{name}:{entry.line}: {entry.object_id} builds {entry.file_ref}, "
-                "which is not an object"
+                f"{name}:{entry.line}: {entry.object_id} builds {file_ref}, which is not an object"
             )
     return found + folder_problems(name, entries, base)
 

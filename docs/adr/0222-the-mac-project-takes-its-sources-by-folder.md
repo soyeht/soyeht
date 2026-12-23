@@ -21,13 +21,19 @@ measurement.
 2. Adding, renaming or deleting a source file does not touch the project file. No folder has a
    membership exception. A file that one of these folders must not build goes outside it.
 3. The folders hold Swift files only. Xcode puts any other file it finds in them into the app
-   (a note, a `.orig` left by a merge tool), which the hand-written list never did.
+   (a note, a `.orig` left by a merge tool, a hidden file other than `.DS_Store`), which the
+   hand-written list never did.
 4. `check_xcode_project_ids.py` fails on a Swift file listed by hand in a project with such
-   folders (what a badly resolved merge leaves behind), on a file in them that is
-   not Swift, and on a folder that does not exist. Its test also requires the Mac project to keep
-   both folders.
+   folders (what a badly resolved merge leaves behind), on a membership exception (Xcode writes
+   one when somebody unticks a file's target, and the file leaves the build with no error), on a
+   folder that is not in exactly one target, on a file in a folder that is not Swift, on a folder
+   that does not exist, and on a Mac project that no longer has both folders.
 5. Resources stay listed: `Resources/Fonts` and `Resources/Assets.xcassets` are already folders
    to the build, so adding a font or an image needs no edit either.
+6. Adding, renaming or deleting a Mac file outside the editor's own paths (`editor_path` in
+   `check_editor_performance.py`) no longer changes the editor measurement's hash. Before, each
+   of these changed the project file and so forced a new measurement, while an edit to such a
+   file never did; the measurement now follows the editor's paths for both.
 
 ## Not done
 

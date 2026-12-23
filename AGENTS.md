@@ -416,14 +416,17 @@ enforces it, with an allowlist whose entries each need a reason.
 To add, rename or delete a source file of the Mac app or of its UI test, change the file under
 `apps/mac/Sources` or `apps/mac/PerformanceUITests` and nothing else: the project takes both
 folders as file-system-synchronized folders (ADR 0222). Never list a source file in
-`project.pbxproj`. Those folders hold Swift files only, because Xcode ships whatever it finds
-there in the app; a resource goes under `apps/mac/Resources` and is listed in the project.
-`check_xcode_project_ids.py` enforces both. `apps/ios` still lists each file by hand in its
-project, with an object id that no other object has (the same script checks it). The Mac
-project has `objectVersion` 77, so Xcode 16 is the oldest that opens it.
+`project.pbxproj`, and never leave one out of its target there (Xcode's membership checkbox).
+Those folders hold Swift files only. A resource goes under `apps/mac/Resources`: a font in
+`Resources/Fonts` and an image in `Resources/Assets.xcassets` need no project edit, because the
+project takes those two folders whole; only another resource is listed in the project.
+`check_xcode_project_ids.py` enforces the rules of the two source folders. `apps/ios` still
+lists each file by hand in its project, with an object id that no other object has (the same
+script checks it). The Mac project has `objectVersion` 77, so Xcode 16 is the oldest that opens
+it.
 
 For a branch that added Mac source files by listing them, when it merges this form of the
-project: Run `git merge --no-commit <main, or your base branch once it has main>`, take the
+project: run `git merge --no-commit <main, or your base branch once it has main>`, take the
 incoming project file whole with
 `git checkout MERGE_HEAD -- apps/mac/SoyehtMac.xcodeproj/project.pbxproj`, re-apply only your
 own non-source edits to it (build settings, script phases, targets; list them with
