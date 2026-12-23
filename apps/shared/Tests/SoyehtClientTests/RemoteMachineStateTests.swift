@@ -146,6 +146,21 @@ func savedAccess(
     #expect(!EngineClient(socket: "").remote.isRemote && machine().remote.isRemote)
   }
 
+  @Test func aRedialSaysTheDeviceIsGoneOnlyWhenTheEngineRefusesItAsUnauthorized() throws {
+    let credential = try savedAccess()
+    let redial = EngineClient(credential: credential)
+    redial.credentialRejection = ErrorKind.unauthorized.rawValue
+    #expect(MachineRegistry.removal(after: redial) == .removed)
+    // An engine that says the access is for another engine did not hold this device.
+    redial.credentialRejection = ErrorKind.engine_identity_changed.rawValue
+    #expect(MachineRegistry.removal(after: redial) == .stillListed)
+    // A redial keeps the avatar packages of this computer apart like a machine's own client.
+    let registry = MachineRegistry(
+      local: EngineClient(socket: ""), store: MemoryStore(), launcher: nil)
+    registry.keepApart(redial, from: "m1")
+    #expect(redial.avatarPackages.scope == "m1")
+  }
+
   @Test func aPairedMachineThatCannotBeReachedKeepsItsLastKnownWorkspaces() throws {
     let credential = try savedAccess()
     let workspace = Workspace(workspaceId: "w", name: "w", path: "/tmp", layout: .null)

@@ -35,6 +35,12 @@ struct EngineIdentities {
     entries[holder]?.engineId = engineId
   }
 
+  /// Whether a connection that is not an `ssh` one already reaches `engineId`: the local engine, or
+  /// a paired machine.
+  func holds(_ engineId: String, otherThan route: EngineRouteKind) -> Bool {
+    entries.values.contains { $0.engineId == engineId && $0.route != route }
+  }
+
   func recorded(_ holder: Holder) -> String? { entries[holder]?.engineId }
 
   /// The verdict on `engineId`, claimed by `holder`; it is recorded when admitted.
