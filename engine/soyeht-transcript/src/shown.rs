@@ -121,16 +121,22 @@ pub struct ShownPrompt {
     /// What the row of the input line starts with, at the left edge. The answers of a dialog
     /// start with it too in some programs, so the last such row is read.
     pub mark: char,
-    /// The input line is drawn under a rule and over one.
+    /// The input line is drawn under a rule and over one. A program that draws no rules is known by
+    /// what stands under its line instead: its further rows, which are indented, and its footer.
     pub ruled: bool,
-    /// What the row of the input line reads while it holds nothing.
+    /// What the row of the input line reads while it holds nothing. A program that shows another
+    /// placeholder there is never taken to be at rest, which only refuses.
     pub empty: &'static str,
     /// What the footer of a dialog or a menu says, in lower case.
     pub dialog: &'static [&'static str],
     /// What the screen says while a turn runs, in lower case.
     pub working: &'static [&'static str],
-    /// The marks a row that says a turn runs starts with, when it ends in an ellipsis.
+    /// The marks a row at the left edge starts with when it says a turn runs and ends in an
+    /// ellipsis.
     pub spinner: &'static [char],
+    /// The marks a row at the left edge starts with when it says a turn runs in the words of
+    /// `working`.
+    pub status: &'static [char],
 }
 
 /// The rows at the bottom of a screen that a footer takes: a narrow one wraps onto two.
@@ -139,45 +145,95 @@ const FOOTER_ROWS: usize = 2;
 const WORKING_ROWS: usize = 8;
 
 impl ShownPrompt {
-    /// Whether the screen (its rows, top first) shows the input prompt and no dialog or menu: a
-    /// message may be pasted there. A line that reads as a numbered choice is taken for the answer
-    /// a dialog highlights.
-    pub fn takes(&self, rows: &[String]) -> bool {
-        self.line(rows)
-            .is_some_and(|line| !numbered(line.trim_start_matches(self.mark).trim_start()))
+    /// The rows of the input line, the one with the mark and the further ones of what it holds,
+    /// when the screen (its rows, top first) shows the input prompt and no dialog or menu.
+    pub fn input<'rows>(&self, rows: &'rows [String]) -> Option<&'rows [String]> {
+        self.block(rows, 0)
     }
 
-    /// Whether the screen still shows the input prompt once a message was pasted into it: the line
-    /// holds that message, which may well start with a number.
-    pub fn holds(&self, rows: &[String]) -> bool {
-        self.line(rows).is_some()
+    /// As [`input`](Self::input), of a line that may hold `message`, whose blank lines part it.
+    pub fn input_holding<'rows>(
+        &self,
+        rows: &'rows [String],
+        message: &str,
+    ) -> Option<&'rows [String]> {
+        self.block(rows, breaks(message))
     }
 
-    /// Whether the input line is empty and nothing says a turn runs.
-    pub fn rests(&self, rows: &[String]) -> bool {
-        self.line(rows) == Some(self.empty) && !self.works(rows)
-    }
-
-    /// The row of the input line, when the screen shows it and no footer of a dialog.
-    fn line<'rows>(&self, rows: &'rows [String]) -> Option<&'rows str> {
-        let footer = bottom(rows, FOOTER_ROWS).join(" ");
-        let footer = footer.to_lowercase();
+    fn block<'rows>(&self, rows: &'rows [String], breaks: usize) -> Option<&'rows [String]> {
+        let footer = bottom(rows, FOOTER_ROWS).join(" ").to_lowercase();
         if self.dialog.iter().any(|said| footer.contains(said)) {
             return None;
         }
         let at = rows.iter().rposition(|row| row.starts_with(self.mark))?;
-        if self.ruled && !ruled_around(rows, at) {
-            return None;
-        }
-        Some(rows[at].trim_end())
+        let end = if self.ruled {
+            ruled_around(rows, at)?
+        } else {
+            over_a_footer(rows, at, breaks)?
+        };
+        Some(&rows[at..end])
     }
 
-    fn works(&self, rows: &[String]) -> bool {
-        bottom(rows, WORKING_ROWS).iter().any(|row| {
+    /// Whether a message may be pasted into the screen: it shows the input prompt, and the line
+    /// does not read as a numbered choice, which is taken for the answer a dialog highlights.
+    pub fn takes(&self, rows: &[String]) -> bool {
+        self.input(rows)
+            .is_some_and(|input| !self.numbered(&input[0]))
+    }
+
+    /// Whether the screen shows the input prompt with `message` pasted into it: a line that reads
+    /// as a numbered choice is one only when it is the start of the message itself.
+    pub fn holds(&self, rows: &[String], message: &str) -> bool {
+        self.input_holding(rows, message).is_some_and(|input| {
+            let held = self.after_mark(&input[0]);
+            let first = message.lines().next().unwrap_or_default().trim_start();
+            !self.numbered(&input[0]) || first.starts_with(held)
+        })
+    }
+
+    /// Whether the input line holds nothing.
+    pub fn bare(&self, rows: &[String]) -> bool {
+        self.input(rows).is_some_and(|input| {
+            input[0].trim_end() == self.empty && input[1..].iter().all(|row| row.trim().is_empty())
+        })
+    }
+
+    /// Whether the input line is empty and nothing says a turn runs.
+    pub fn rests(&self, rows: &[String]) -> bool {
+        self.bare(rows) && !self.works(rows)
+    }
+
+    /// Whether the screen says a turn runs: a row at the left edge that starts as the program's
+    /// own status does, or its words under the input line. What a reply says is indented.
+    pub fn works(&self, rows: &[String]) -> bool {
+        let says = |row: &str| {
             let row = row.to_lowercase();
             self.working.iter().any(|said| row.contains(said))
-                || (row.starts_with(self.spinner) && row.contains('…'))
-        })
+        };
+        let status = |row: &&String| {
+            (row.starts_with(self.spinner) && row.contains('…'))
+                || (row.starts_with(self.status) && says(row))
+        };
+        let line = rows.iter().rposition(|row| row.starts_with(self.mark));
+        let under = line.is_some_and(|at| rows[at + 1..].iter().any(|row| says(row)));
+        under
+            || rows
+                .iter()
+                .rev()
+                .filter(|row| !row.trim().is_empty())
+                .take(WORKING_ROWS)
+                .any(|row| status(&row))
+    }
+
+    fn after_mark<'row>(&self, row: &'row str) -> &'row str {
+        row.trim_start_matches(self.mark).trim()
+    }
+
+    /// Whether the row starts as an answer of a list does: its number and a dot.
+    fn numbered(&self, row: &str) -> bool {
+        let text = self.after_mark(row);
+        let digits = text.chars().take_while(char::is_ascii_digit).count();
+        digits > 0 && text[digits..].starts_with('.')
     }
 }
 
@@ -194,20 +250,54 @@ fn bottom(rows: &[String], count: usize) -> Vec<&str> {
     last
 }
 
-/// Whether a text starts as an answer of a list does: its number and a dot.
-fn numbered(text: &str) -> bool {
-    let digits = text.chars().take_while(char::is_ascii_digit).count();
-    digits > 0 && text[digits..].starts_with('.')
-}
-
-/// Whether the row `at` stands under a rule, with a rule under it and nothing between the two but
-/// the further rows of the same line, which are blank or indented.
-fn ruled_around(rows: &[String], at: usize) -> bool {
+/// Where the input line at `at` ends, when it stands under a rule, with a rule under it and nothing
+/// between the two but the further rows of the same line, which are blank or indented.
+fn ruled_around(rows: &[String], at: usize) -> Option<usize> {
     // A program may write the name of the session into the rule over its input line.
     let rule = |row: &str| row.starts_with('─') && row.trim_end().ends_with('─');
-    let further = |row: &&String| row.trim().is_empty() || row.starts_with("  ");
-    let under = rows[at + 1..].iter().find(|row| !further(row));
-    at > 0 && rule(&rows[at - 1]) && under.is_some_and(|row| rule(row))
+    let further = |row: &String| row.trim().is_empty() || row.starts_with("  ");
+    let under = at + 1 + rows[at + 1..].iter().position(|row| !further(row))?;
+    (at > 0 && rule(&rows[at - 1]) && rule(&rows[under])).then_some(under)
+}
+
+/// Where the input line at `at` ends, when everything under it is blank or indented, and what a
+/// blank row parts from the line is no more than the further parts of a message with `breaks` of
+/// them and then the footer: history or a list drawn under a message the person sent before is not
+/// the prompt.
+fn over_a_footer(rows: &[String], at: usize, breaks: usize) -> Option<usize> {
+    let below = &rows[at + 1..];
+    let blank = |row: &String| row.trim().is_empty();
+    if below.iter().any(|row| !blank(row) && !row.starts_with(' ')) {
+        return None;
+    }
+    // The rows of each part under a blank one, as where it starts and how many it has.
+    let mut parted: Vec<(usize, usize)> = Vec::new();
+    for (index, row) in below.iter().enumerate() {
+        if blank(row) || index == 0 || (parted.is_empty() && !below[..index].iter().any(blank)) {
+            continue;
+        }
+        match parted.last_mut() {
+            Some((start, count)) if *start + *count == index => *count += 1,
+            _ => parted.push((index, 1)),
+        }
+    }
+    let footer = match parted.len() {
+        parts if parts <= breaks => None,
+        parts if parts == breaks + 1 => Some(parted[breaks]).filter(|part| part.1 <= FOOTER_ROWS),
+        _ => return None,
+    };
+    if parted.len() > breaks && footer.is_none() {
+        return None;
+    }
+    let end = footer.map_or(below.len(), |(start, _)| start);
+    let held = below[..end].iter().rposition(|row| !blank(row));
+    Some(at + 1 + held.map_or(0, |last| last + 1))
+}
+
+/// How many times blank lines part `message`.
+fn breaks(message: &str) -> usize {
+    let blank: Vec<bool> = message.lines().map(|line| line.trim().is_empty()).collect();
+    blank.windows(2).filter(|two| !two[0] && two[1]).count()
 }
 
 /// The lowest question of the screen is the one the harness waits on: what it printed before is

@@ -42,7 +42,8 @@ use crate::{
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::Value;
 use soyeht_protocol::{
-    PaneViewAskEvent, PaneViewAskParams, PaneViewAskResult, client_policy::RENDERED_INPUT_INTERRUPT,
+    PaneViewAskEvent, PaneViewAskParams, PaneViewAskResult,
+    client_policy::{RENDERED_INPUT_INTERRUPT, RENDERED_INPUT_INTERRUPT_REPORTED},
 };
 use soyeht_transcript::{Draft, Harness, PermissionChoice, ShownDialog};
 use std::collections::{BTreeMap, btree_map};
@@ -329,7 +330,9 @@ pub(crate) fn input_sent(core: &mut Core, pane_id: &str, bytes: &str) {
 /// Whether `raw` is the harness's interrupt: Esc, as a client or a terminal types it, also in the
 /// form of the keyboard protocol a harness may turn on.
 fn interrupts(raw: &[u8]) -> bool {
-    raw == RENDERED_INPUT_INTERRUPT.as_bytes() || raw == b"\x1b[27u"
+    [RENDERED_INPUT_INTERRUPT, RENDERED_INPUT_INTERRUPT_REPORTED]
+        .iter()
+        .any(|key| raw == key.as_bytes())
 }
 
 /// Whether `raw` is made only of pieces `length_of` knows. With [`report_length`] that is only

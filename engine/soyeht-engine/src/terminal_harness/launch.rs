@@ -49,6 +49,9 @@ const LINE_HOOKS: bool = !cfg!(windows);
 const HOOK_TIMEOUT_MS: u64 = HOOK_TIMEOUT_SECONDS * 1_000;
 /// The package Gemini CLI is installed as; its manifest says the release.
 const GEMINI_PACKAGE: &str = "@google/gemini-cli";
+const CLAUDE_PACKAGE: &str = "@anthropic-ai/claude-code";
+/// The first Claude Code release with the hook of a turn that an API error ends.
+const TURN_FAILURE_FROM: Version = Version::new(2, 1, 78);
 /// The first Gemini CLI release that reads a system-defaults file only when the file and every
 /// folder above it are root's, and warns about any other (ADR 0194, "Gemini CLI from 0.60.0").
 const GEMINI_ROOT_OWNED_DEFAULTS: Version = Version::new(0, 60, 0);
@@ -78,7 +81,7 @@ pub(super) fn start(
     tools: &Tools,
 ) -> Result<Start> {
     match harness {
-        CLAUDE_HARNESS_ID => claude(data_directory, hook_binding, tools),
+        CLAUDE_HARNESS_ID => claude(data_directory, program, hook_binding, tools),
         CODEX => codex(data_directory, tools),
         GEMINI => gemini(data_directory, program),
         CURSOR => cursor(data_directory),
@@ -144,11 +147,19 @@ impl Tools {
 /// server, which is added to the person's own and inherits the pane's environment. `--mcp-config`
 /// takes every word up to the next option, so it is never the last one. Where an administrator
 /// manages the servers Claude Code refuses to start with the option, so the pane starts without the
-/// server, as it does when the server is not installed.
-fn claude(data_directory: &Path, hook_binding: &Binding, tools: &Tools) -> Result<Start> {
+/// server, as it does when the server is not installed. The hook of a failed turn is written only
+/// for a release its package shows to have it: of one installed another way it is not known.
+fn claude(
+    data_directory: &Path,
+    program: &Path,
+    hook_binding: &Binding,
+    tools: &Tools,
+) -> Result<Start> {
     let session_id = uuid::Uuid::new_v4().to_string();
     let mut settings = terminal_hook_settings(data_directory, hook_binding)?;
-    add_view_hooks(&mut settings, data_directory)?;
+    let turn_failure = installed_release(program, CLAUDE_PACKAGE)
+        .is_some_and(|release| release >= TURN_FAILURE_FROM);
+    add_view_hooks(&mut settings, data_directory, turn_failure)?;
     let mut args = Vec::new();
     if let Some((server, server_args)) = &tools.server
         && !defaults_taken(&tools.claude_managed)

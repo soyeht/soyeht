@@ -209,6 +209,8 @@ pub enum ErrorKind {
     TerminalOnly,
     #[serde(rename = "harness_busy")]
     HarnessBusy,
+    #[serde(rename = "input_left")]
+    InputLeft,
     /// A value this build does not know (ADR 0161).
     #[cfg(feature = "open-enums")]
     #[serde(other, skip_serializing)]
@@ -11431,6 +11433,7 @@ pub fn error_code(kind: &ErrorKind) -> i64 {
         ErrorKind::MoveRefused => -32050,
         ErrorKind::TerminalOnly => -32051,
         ErrorKind::HarnessBusy => -32052,
+        ErrorKind::InputLeft => -32053,
         #[cfg(feature = "open-enums")]
         ErrorKind::Unknown => -32018,
     }

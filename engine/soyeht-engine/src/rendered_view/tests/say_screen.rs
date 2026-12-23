@@ -4,12 +4,15 @@
 
 use super::super::{look, say::dues};
 use super::prompt::{ask_about, kind_of, show_screen};
-use super::say::{
-    AT_PROMPT, Terminal, answered, begin, begin_paste, cursor, entered, entering, hook_says, idle,
-    input, pasted, say, say_params, started, turn_ends, work,
+use super::say_stand_in::{
+    AT_PROMPT, Terminal, answered, begin, begin_paste, cursor, entered, entering, finish,
+    hook_says, idle, input, pasted, say, say_at, say_params, started, turn_ends, with_line, work,
 };
 use super::*;
+use crate::offload::Offload;
+use soyeht_pane_state::HarnessIdentity;
 use soyeht_protocol::ErrorKind;
+use std::sync::atomic::Ordering;
 
 macro_rules! claude_screen {
     ($name:literal) => {
@@ -20,6 +23,18 @@ macro_rules! claude_screen {
         ))
     };
 }
+
+macro_rules! codex_screen {
+    ($name:literal) => {
+        include_str!(concat!(
+            "../../../../soyeht-transcript/tests/fixtures/codex/",
+            $name,
+            ".txt"
+        ))
+    };
+}
+
+const CODEX: &str = "registry.codex-acp";
 
 /// Claude Code's dialog for a command, its `Enter` allowing it.
 const DIALOG: &str = claude_screen!("screens/command");
@@ -91,37 +106,113 @@ fn the_end_of_a_turn_ends_every_question_asked_in_it() {
     assert_eq!(terminal.typed(), "11".to_owned() + &entered("go on"));
 }
 
+/// The message "yes" with its paste written and drawn, and the look for it on its way.
+fn second_look(rig: &mut Rig) -> Offload {
+    let at = cursor(rig);
+    let params = say_params(rig, &at, "yes", "m-1");
+    let pasting = begin_paste(rig, params);
+    let pasting = work(rig, pasting);
+    entering(pasting(rig))
+}
+
+fn withheld(refused: &str) -> Value {
+    json!({"acceptedBytes": pasted("yes").len(), "complete": false, "refused": refused})
+}
+
 #[test]
-fn a_prompt_that_is_gone_after_the_paste_holds_the_enter_back() {
-    // A dialog that no hook told appears as the message is pasted, or the screen is cleared.
+fn a_dialog_that_appears_after_the_paste_holds_the_enter_back() {
+    // A dialog no hook told, or a screen cleared, as the message is pasted.
     for screen in [DIALOG, ""] {
         let (mut rig, _, terminal) = started();
         let at = cursor(&mut rig);
         let params = say_params(&rig, &at, "yes", "m-1");
-        let pasting = work(begin_paste(&mut rig, params));
+        let pasting = begin_paste(&mut rig, params);
+        let pasting = work(&mut rig, pasting);
         show_screen(&mut rig, screen);
-        let look = work(entering(pasting(&mut rig)));
-        let result = answered(look(&mut rig));
-        assert_eq!(
-            result,
-            json!({"acceptedBytes": pasted("yes").len(), "complete": false,
-                "refused": "terminal_only"})
-        );
+        let outcome = pasting(&mut rig);
+        let result = finish(&mut rig, outcome).unwrap();
+        assert_eq!(result, withheld("terminal_only"), "{screen}");
         assert_eq!(terminal.typed(), pasted("yes"), "no Enter");
     }
+}
+
+#[test]
+fn a_dialog_that_appears_while_the_message_is_looked_for_holds_the_enter_back() {
+    let (mut rig, _, terminal) = started();
+    let look = second_look(&mut rig);
+    // The look reads the message in the input line, and the dialog is drawn meanwhile.
+    let look = work(&mut rig, look);
+    show_screen(&mut rig, DIALOG);
+    let outcome = look(&mut rig);
+    assert_eq!(
+        finish(&mut rig, outcome).unwrap(),
+        withheld("terminal_only")
+    );
+    assert_eq!(terminal.typed(), pasted("yes"), "no Enter");
+}
+
+#[test]
+fn the_enter_waits_for_the_screen_to_show_the_message() {
+    // The harness draws nothing of the paste: the empty prompt is not the message's.
+    let (mut rig, _, terminal) = started();
+    terminal.echoes.store(false, Ordering::SeqCst);
+    let at = cursor(&mut rig);
+    assert_eq!(
+        say_at(&mut rig, &at, "yes", "m-1").unwrap(),
+        withheld("terminal_only")
+    );
+    // Nor is the screen that showed those words before the paste.
+    let (mut rig, _, other) = started();
+    other.echoes.store(false, Ordering::SeqCst);
+    show_screen(&mut rig, &with_line("yes"));
+    let at = cursor(&mut rig);
+    assert_eq!(
+        say_at(&mut rig, &at, "yes", "m-1").unwrap(),
+        withheld("terminal_only")
+    );
+    assert_eq!(terminal.typed() + &other.typed(), pasted("yes").repeat(2));
 
     // A screen read while the harness draws the paste is read again.
     let (mut rig, _, terminal) = started();
-    let at = cursor(&mut rig);
-    let params = say_params(&rig, &at, "yes", "m-1");
-    let pasting = work(begin_paste(&mut rig, params));
+    terminal.echoes.store(false, Ordering::SeqCst);
+    let look = second_look(&mut rig);
     show_screen(&mut rig, "");
-    let early = work(entering(pasting(&mut rig)));
-    show_screen(&mut rig, AT_PROMPT);
-    let again = work(entering(early(&mut rig)));
-    let enter = work(entering(again(&mut rig)));
-    assert_eq!(answered(enter(&mut rig))["complete"], true);
+    let early = work(&mut rig, look);
+    show_screen(&mut rig, &with_line("yes"));
+    let outcome = early(&mut rig);
+    assert_eq!(finish(&mut rig, outcome).unwrap()["complete"], true);
     assert_eq!(terminal.typed(), entered("yes"));
+}
+
+#[test]
+fn a_look_the_pane_wrote_under_is_taken_again_and_not_without_end() {
+    let (mut rig, _, terminal) = started();
+    let mut offload = second_look(&mut rig);
+    let mut looks = 0;
+    let result = loop {
+        let (_, work, _) = offload.into_parts();
+        let apply = work();
+        looks += 1;
+        // The pane writes after every look was taken, the message still in the line.
+        show_screen(&mut rig, &with_line("yes"));
+        match apply(&mut rig.core).unwrap() {
+            Outcome::Offload(next) => offload = next,
+            Outcome::Reply(result) => break result,
+            _ => panic!("neither waited nor answered"),
+        }
+    };
+    assert_eq!(result, withheld("pane_busy"));
+    // The looks and the waits between them.
+    assert_eq!(looks, 11);
+    assert_eq!(terminal.typed(), pasted("yes"), "no Enter");
+
+    // Nor for longer than three seconds, however few the looks so far.
+    let (mut rig, _, terminal) = started();
+    terminal.echoes.store(false, Ordering::SeqCst);
+    let offload = second_look(&mut rig);
+    rig.advance(3_000);
+    let apply = work(&mut rig, offload);
+    assert_eq!(answered(apply(&mut rig)), withheld("terminal_only"));
 }
 
 #[test]
@@ -148,6 +239,68 @@ fn a_screen_that_changes_at_each_look_or_is_read_too_slowly_is_busy() {
     *rig.looks.limit.lock().unwrap() = None;
     say(&mut rig, "hi", "m-1").unwrap();
     assert_eq!(terminal.typed(), entered("hi"));
+}
+
+#[test]
+fn a_screen_that_says_a_turn_runs_is_not_typed_into_whatever_the_hooks_said() {
+    let (mut rig, _, terminal) = started();
+    show_screen(&mut rig, claude_screen!("prompts/working"));
+    assert!(idle(&mut rig));
+    assert_eq!(kind_of(say(&mut rig, "yes", "m-1")), ErrorKind::HarnessBusy);
+    assert!(!idle(&mut rig), "the clients are told to wait");
+    show_screen(&mut rig, AT_PROMPT);
+    tick(&mut rig);
+    assert!(idle(&mut rig), "and told when it rests");
+    assert_eq!(terminal.typed(), "");
+    say(&mut rig, "yes", "m-1").unwrap();
+}
+
+/// A message whose Enter was withheld for a dialog, which is dismissed, the message left in the
+/// input line and the turn over.
+fn left_in_the_line() -> (Rig, String, Terminal) {
+    let (mut rig, hook, terminal) = started();
+    let at = cursor(&mut rig);
+    let params = say_params(&rig, &at, "yes", "m-1");
+    let pasting = begin_paste(&mut rig, params);
+    let pasting = work(&mut rig, pasting);
+    show_screen(&mut rig, DIALOG);
+    let outcome = pasting(&mut rig);
+    assert_eq!(
+        finish(&mut rig, outcome).unwrap(),
+        withheld("terminal_only")
+    );
+    show_screen(&mut rig, &with_line("yes"));
+    (rig, hook, terminal)
+}
+
+#[test]
+fn a_message_left_in_the_input_line_is_said_so_until_the_line_is_empty() {
+    let (mut rig, hook, terminal) = left_in_the_line();
+    // While the turn runs or after it ended, at the hooks' word or after an interrupt.
+    assert_eq!(kind_of(say(&mut rig, "next", "m-2")), ErrorKind::InputLeft);
+    turn_ends(&mut rig, &hook);
+    assert_eq!(kind_of(say(&mut rig, "next", "m-3")), ErrorKind::InputLeft);
+    input(&mut rig, b"\x1b", "esc");
+    assert_eq!(kind_of(say(&mut rig, "next", "m-4")), ErrorKind::InputLeft);
+    assert_eq!(terminal.typed(), pasted("yes") + "\u{1b}");
+    // The person clears the line in the terminal: no hook says so, the screen does.
+    input(&mut rig, b"\x15", "clear");
+    show_screen(&mut rig, AT_PROMPT);
+    assert_eq!(
+        kind_of(say(&mut rig, "next", "m-5")),
+        ErrorKind::HarnessBusy
+    );
+    tick(&mut rig);
+    assert!(idle(&mut rig));
+    say(&mut rig, "next", "m-6").unwrap();
+    assert_eq!(
+        terminal.typed(),
+        pasted("yes") + "\u{1b}\u{15}" + &entered("next")
+    );
+    // Sent whole, nothing is left: a draft typed since is the person's own.
+    turn_ends(&mut rig, &hook);
+    show_screen(&mut rig, &with_line("a draft"));
+    say(&mut rig, "more", "m-7").unwrap();
 }
 
 /// A pane whose harness works on a message that was said.
@@ -209,4 +362,70 @@ fn a_message_the_harness_put_back_or_another_key_leaves_it_busy() {
         tick(&mut rig);
         assert!(!idle(&mut rig), "{after_esc}");
     }
+}
+
+/// A pane Soyeht started with the second harness whose dialogs are reported, its record read and a
+/// turn over, which is how it is known to be past its start.
+fn started_codex() -> (Rig, Terminal) {
+    let mut rig = Rig::new(true);
+    let session = rig.core.terminal_harnesses.get_mut(&rig.pane).unwrap();
+    session.harness = HarnessIdentity::known(CODEX, None).unwrap();
+    let folder = rig.home.join(".codex/sessions/2026/12/01");
+    std::fs::create_dir_all(&folder).unwrap();
+    let record = json!({"timestamp":"2026-12-01T10:00:00.000Z","type":"response_item",
+        "payload":{"type":"message","role":"user",
+            "content":[{"type":"input_text","text":"a"}]}});
+    let file = format!("rollout-2026-12-01T10-00-00-{SESSION}.jsonl");
+    std::fs::write(folder.join(file), format!("{record}\n")).unwrap();
+    rig.advance(interval());
+    rig.read(None).unwrap();
+    let terminal = Terminal::link(&mut rig);
+    terminal.echoes.store(false, Ordering::SeqCst);
+    let hook = rig.pane_connection();
+    rig.bind(&hook, CODEX, SESSION).unwrap();
+    rig.read(None).unwrap();
+    let told = json!({"harness": CODEX, "event": "settled", "turnEnded": true});
+    rig.call_as(&hook, "pane.view.ask", told).unwrap();
+    rig.read(None).unwrap();
+    (rig, terminal)
+}
+
+#[test]
+fn the_second_harness_is_typed_for_only_into_its_own_prompt() {
+    let prompt = codex_screen!("prompts/start");
+    for (name, screen) in [
+        ("its dialog", codex_screen!("screens/command")),
+        ("its model menu", codex_screen!("prompts/model-menu")),
+        ("another program's prompt", AT_PROMPT),
+    ] {
+        let (mut rig, terminal) = started_codex();
+        show_screen(&mut rig, screen);
+        let refused = say(&mut rig, "yes", "m-1");
+        assert_eq!(kind_of(refused), ErrorKind::TerminalOnly, "{name}");
+        assert_eq!(terminal.typed(), "", "{name}");
+    }
+
+    let (mut rig, terminal) = started_codex();
+    show_screen(&mut rig, prompt);
+    let at = cursor(&mut rig);
+    let params = say_params(&rig, &at, "yes", "m-1");
+    let pasting = begin_paste(&mut rig, params);
+    let pasting = work(&mut rig, pasting);
+    let empty = "› Ask Codex to do anything";
+    assert_eq!(prompt.matches(empty).count(), 1);
+    show_screen(&mut rig, &prompt.replace(empty, "› yes"));
+    let outcome = pasting(&mut rig);
+    assert_eq!(finish(&mut rig, outcome).unwrap()["complete"], true);
+    assert_eq!(terminal.typed(), entered("yes"));
+}
+
+#[test]
+fn a_pane_too_large_to_look_at_is_typed_for_in_the_terminal() {
+    let (mut rig, _, terminal) = started();
+    let at = cursor(&mut rig);
+    let stored = &mut rig.core.panes.get_mut(&rig.pane).unwrap().stored;
+    (stored.pane.rows, stored.pane.cols) = (400, 300);
+    let refused = say_at(&mut rig, &at, "yes", "m-1");
+    assert_eq!(kind_of(refused), ErrorKind::TerminalOnly);
+    assert_eq!(terminal.typed(), "");
 }

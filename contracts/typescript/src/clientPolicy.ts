@@ -41,7 +41,8 @@ export const clientPolicy = {
     "pasteStart": "\u001b[200~",
     "pasteEnd": "\u001b[201~",
     "submit": "\r",
-    "interrupt": "\u001b"
+    "interrupt": "\u001b",
+    "interruptReported": "\u001b[27u"
   },
   "caps": {
     "waitingMessages": 1000,

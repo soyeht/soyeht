@@ -103,7 +103,7 @@ fn no_screen_of_a_dialog_takes_a_message() {
         assert!(screens.len() > 15, "{slug}: the dialogs were read");
         for (name, rows) in screens {
             assert!(!prompt(slug).takes(&rows), "{slug}: {name}");
-            assert!(!prompt(slug).holds(&rows), "{slug}: {name}");
+            assert!(!prompt(slug).holds(&rows, "yes"), "{slug}: {name}");
         }
     }
 }
@@ -139,8 +139,13 @@ fn a_pasted_message_that_starts_with_a_number_is_still_in_the_line() {
         ),
     ] {
         let rows: Vec<String> = rows.iter().map(|row| (*row).to_owned()).collect();
-        assert!(prompt(slug).holds(&rows), "{slug}");
-        // Before anything is pasted such a line is taken for the choice a dialog highlights.
+        assert!(
+            prompt(slug).holds(&rows, "1. fix the test\n2. run it"),
+            "{slug}"
+        );
+        // Such a line that is not the message, or before anything is pasted, is taken for the
+        // choice a dialog highlights.
+        assert!(!prompt(slug).holds(&rows, "yes"), "{slug}");
         assert!(!prompt(slug).takes(&rows), "{slug}");
     }
 }
@@ -162,4 +167,54 @@ fn only_a_prompt_that_was_seen_is_typed_into() {
     // An empty screen shows no prompt.
     let blank = vec![String::new(); 10];
     assert!(!prompt("claude").takes(&blank) && !prompt("codex").takes(&blank));
+}
+
+fn rows(text: &str) -> Vec<String> {
+    text.lines().map(str::to_owned).collect()
+}
+
+/// A message the person sent before is drawn as the input line is. What stands under it is not the
+/// prompt's: history, or a list drawn over the input line with a footer the engine does not know.
+#[test]
+fn a_message_of_the_history_is_not_taken_for_the_input_line() {
+    let after = &screens("codex", "prompts")["after-turn"];
+    let line = after.iter().rposition(|row| row.starts_with('›')).unwrap();
+    // The recorded screen cut above its input line: the reply stands under the message.
+    let history = after[..line].to_vec();
+    assert!(history.iter().any(|row| row.starts_with("› ")));
+    assert!(!prompt("codex").takes(&history));
+    for under in [
+        "• Done.",
+        "  a model\n  another model\n  a third one\n\n  tab to choose",
+        "\n  a model\n  another model\n  a third one\n  tab to choose",
+    ] {
+        let screen = rows(&format!("› scenario-one\n\n{under}"));
+        assert!(!prompt("codex").takes(&screen), "{under}");
+    }
+    // A message of two paragraphs is the line's only as the message looked for, the footer under
+    // it or none.
+    for under in ["\n\n  a-model default · /work\n  ? for shortcuts", ""] {
+        let pasted = rows(&format!("› one\n\n  two\n  three\n  four{under}"));
+        assert!(
+            prompt("codex").holds(&pasted, "one\n\ntwo\nthree\nfour"),
+            "{under}"
+        );
+        assert!(!prompt("codex").takes(&pasted), "{under}");
+        assert!(!prompt("codex").holds(&pasted, "yes"), "{under}");
+    }
+}
+
+/// The engine does not type while the screen says a turn runs, so the words of a reply must not
+/// say it.
+#[test]
+fn a_turn_is_said_to_run_by_the_program_and_not_by_what_a_reply_says() {
+    for slug in ["claude", "codex"] {
+        for (name, rows) in screens(slug, "prompts") {
+            let running = name.starts_with("working");
+            assert_eq!(prompt(slug).works(&rows), running, "{slug}: {name}");
+        }
+    }
+    let reply =
+        rows("● Press esc to interrupt.\n  * Loading…\n\n──────\n❯\u{a0}\n──────\n  auto mode on");
+    assert!(!prompt("claude").works(&reply));
 }
