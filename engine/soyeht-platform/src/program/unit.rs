@@ -163,14 +163,14 @@ mod tests {
     fn a_process_knows_the_unit_of_the_app_it_runs_as() {
         let slice = "0::/user.slice/user-1000.slice/user@1000.service/app.slice";
         assert_eq!(
-            unit_of_cgroup(&format!("{slice}/soyeht-next-engine.service\n")).as_deref(),
-            Some("soyeht-next-engine.service")
+            unit_of_cgroup(&format!("{slice}/soyeht-next-proof.service\n")).as_deref(),
+            Some("soyeht-next-proof.service")
         );
         for other in [
             format!("{slice}/soyeht-proof-window.service"),
             format!("{slice}/app-gnome-com.soyeht.next-42.scope"),
             "0::/user.slice/user-1000.slice/session-3.scope".to_owned(),
-            "1:name=systemd:/soyeht-next-engine.service".to_owned(),
+            "1:name=systemd:/soyeht-next-proof.service".to_owned(),
         ] {
             assert_eq!(unit_of_cgroup(&other), None, "{other}");
         }

@@ -99,7 +99,7 @@ mod tests {
         assert!(not_found(b"not-found\n"));
         assert!(!not_found(b"loaded\n") && !not_found(b""));
         for program in ["true", "false", "/nonexistent/next-systemctl"] {
-            assert!(!unknown_to(program, "soyeht-next-engine.service"));
+            assert!(!unknown_to(program, "soyeht-next-proof.service"));
         }
     }
 
