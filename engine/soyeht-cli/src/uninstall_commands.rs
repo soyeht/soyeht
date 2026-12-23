@@ -11,7 +11,7 @@ mod detached;
 mod handover;
 mod notice;
 
-use crate::{args::invalid, service_commands::report};
+use crate::{args::invalid, service_commands::report_uninstalled};
 use serde_json::{Value, json};
 use soyeht_cli::Result;
 use soyeht_protocol::profile::Profile;
@@ -224,10 +224,9 @@ fn uninstall(
     } else {
         None
     };
-    handover::require_manager(layout, commands).map_err(Failure::unchanged)?;
     let manager = Manager::new(layout, commands);
     confirm(layout, options, ask).map_err(Failure::Unchanged)?;
-    manager
+    let unseen = manager
         .uninstall(&Component::START_ORDER)
         .map_err(Failure::partly)?;
     let deleted = match removal {
@@ -244,7 +243,8 @@ fn uninstall(
     } else {
         MacAppData::default()
     };
-    let mut result = report(&manager, &Component::START_ORDER).map_err(Failure::partly)?;
+    let mut result =
+        report_uninstalled(&manager, &Component::START_ORDER, unseen).map_err(Failure::partly)?;
     result["dataDeleted"] = json!(deleted);
     if let Some(skipped) = app.skipped {
         result[SKIPPED] = json!(skipped);

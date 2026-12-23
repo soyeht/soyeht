@@ -7,7 +7,7 @@ use super::{Options, confirm, detached};
 use crate::args::invalid;
 use serde_json::{Value, json};
 use soyeht_cli::Result;
-use soyeht_platform::fs::{OpenOptionsPrivateExt as _, PTYD_LOCK, ensure_private_dir};
+use soyeht_platform::fs::{ENGINE_LOCK, OpenOptionsPrivateExt as _, PTYD_LOCK, ensure_private_dir};
 use soyeht_service::{Commands, Component, Layout, Manager, System};
 use std::{
     ffi::{OsStr, OsString},
@@ -35,47 +35,52 @@ pub(super) enum Way {
 }
 
 /// [`current`] from what it reads: `cgroup` is this process's `/proc/self/cgroup` (empty away
-/// from Linux), `units` the names of the programs' systemd units, `supervisor` the process that
-/// holds the supervisor's lock and `ancestors` the processes above this one.
+/// from Linux), `units` the names of the programs' systemd units, `holders` the processes that
+/// hold the programs' locks and `ancestors` the processes above this one. A terminal is below
+/// the supervisor; a command an agent runs is below the engine.
 fn way(
     system: System,
     cgroup: &str,
     units: [&str; 2],
-    supervisor: Option<u32>,
+    holders: [Option<u32>; 2],
     ancestors: &[u32],
 ) -> Way {
     let in_a_unit = cgroup.split(['/', '\n']).any(|part| units.contains(&part));
     if system == System::Linux && in_a_unit {
         return Way::Unit;
     }
-    match supervisor {
-        Some(supervisor) if ancestors.contains(&supervisor) => {
-            if system == System::Windows {
-                Way::Stuck
-            } else {
-                Way::Session
-            }
-        }
-        _ => Way::Stays,
+    if !holders
+        .iter()
+        .flatten()
+        .any(|holder| ancestors.contains(holder))
+    {
+        Way::Stays
+    } else if system == System::Windows {
+        Way::Stuck
+    } else {
+        Way::Session
     }
+}
+
+/// The processes that run the programs of the data directory, as their locks name them.
+fn holders(data: &Path) -> [Option<u32>; 2] {
+    [PTYD_LOCK, ENGINE_LOCK].map(|lock| {
+        soyeht_platform::fs::singleton_process(data, lock).unwrap_or_else(|error| {
+            soyeht_platform::log::failure("uninstall.program_unknown", &error);
+            None
+        })
+    })
 }
 
 /// What ending this profile's programs would do to this command.
 pub(super) fn current(layout: &Layout) -> Way {
     // A system without it has no control groups to be in.
     let cgroup = fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
-    let supervisor = match soyeht_platform::fs::singleton_process(&layout.data, PTYD_LOCK) {
-        Ok(supervisor) => supervisor,
-        Err(error) => {
-            soyeht_platform::log::failure("uninstall.supervisor_unknown", &error);
-            None
-        }
-    };
     way(
         layout.system,
         &cgroup,
         Component::START_ORDER.map(|component| layout.name(component)),
-        supervisor,
+        holders(&layout.data),
         &soyeht_platform::process::ancestors(std::process::id()),
     )
 }

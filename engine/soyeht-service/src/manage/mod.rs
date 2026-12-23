@@ -13,6 +13,7 @@ use crate::{
     commands::{CommandOutput, Commands, require},
     error::{Error, Result},
     layout::Layout,
+    policy,
     render::{encode_task_file, render},
     system::{Component, System},
 };
@@ -31,6 +32,8 @@ use std::{
 const END_WAIT: Duration = Duration::from_secs(10);
 /// How often the lock of a program that was asked to end is looked at.
 const END_POLL: Duration = Duration::from_millis(100);
+/// How long a program that a manager might start again is given to take its lock.
+const RESTART_WAIT: Duration = Duration::from_secs(3 * policy::RESTART_DELAY_SECONDS as u64);
 
 /// What the system says about one component.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -167,8 +170,12 @@ impl<'a, C: Commands> Manager<'a, C> {
     /// An uninstall is first recorded in the data directory, so that a window that is open does
     /// not start the programs again when it finds them gone. An uninstall that failed takes the
     /// record back: a program it left, or that its registration starts again, is not to run
-    /// under one. Nothing is changed when the service manager cannot be asked
-    /// ([`Self::require_manager`]).
+    /// under one.
+    ///
+    /// A person's systemd manager that cannot be reached does not stop it (contract 13, section
+    /// 7): the units' files and links are removed here, and the answer is true when there were
+    /// any, so the caller can say that the manager drops them when it next starts. A program one
+    /// that runs unreached starts again is reported.
     ///
     /// Every component is tried, whatever happens to the one before it, both to unregister it and
     /// to end its program, so that one that fails (a process of another account, one that is
@@ -177,8 +184,9 @@ impl<'a, C: Commands> Manager<'a, C> {
     /// # Errors
     /// The first failure, after every component was tried: [`Error::StillRunning`] when a program
     /// could not be ended, or what the system said. The services are unregistered by then.
-    pub fn uninstall(&self, components: &[Component]) -> Result<()> {
-        self.require_manager(components)?;
+    pub fn uninstall(&self, components: &[Component]) -> Result<bool> {
+        let unseen = self.layout.system == System::Linux && self.systemd_silence().is_some();
+        let unseen_units = unseen && self.has_definition(components);
         if let Err(error) = soyeht_platform::fs::mark_uninstalled(&self.layout.data) {
             // Not fatal: the programs are ended all the same, and an open window may start them
             // again.
@@ -188,7 +196,7 @@ impl<'a, C: Commands> Manager<'a, C> {
         for component in ordered(components).into_iter().rev() {
             let unregistered = match self.layout.system {
                 System::Macos => self.launchd_uninstall(component),
-                System::Linux => self.systemd_uninstall(component),
+                System::Linux => self.systemd_uninstall(component, unseen),
                 System::Windows => self.task_uninstall(component),
             };
             // A registration that cannot be removed still leaves the program to end, and the
@@ -200,6 +208,9 @@ impl<'a, C: Commands> Manager<'a, C> {
                 }
             }
         }
+        if unseen_units && let Err(error) = self.stayed_down(components) {
+            deferred.get_or_insert(error);
+        }
         // The task is gone, so nothing starts the engine again to put the system's settings
         // right: it is done here, whatever else failed.
         if let Err(error) = self.put_power_back(components) {
@@ -210,19 +221,35 @@ impl<'a, C: Commands> Manager<'a, C> {
         {
             soyeht_platform::log::failure("service.uninstall_marker_failed", &error);
         }
-        deferred.map_or(Ok(()), Err)
+        deferred.map_or(Ok(unseen_units), Err)
+    }
+
+    /// Whether the definition of one of `components` is in place.
+    fn has_definition(&self, components: &[Component]) -> bool {
+        components
+            .iter()
+            .any(|component| self.file(*component).is_file())
+    }
+
+    /// A manager that could not be told may still run, with the units loaded, and starts a
+    /// program that ended again after [`policy::RESTART_DELAY_SECONDS`]: given long enough to, a
+    /// program that holds its lock is reported.
+    fn stayed_down(&self, components: &[Component]) -> Result<()> {
+        self.commands.pause(RESTART_WAIT);
+        for component in components {
+            if self.program_runs(*component)? {
+                return Err(Error::StillRunning);
+            }
+        }
+        Ok(())
     }
 
     /// Fails, before anything changes, when a unit of `components` is there and the person's
-    /// systemd manager does not answer, as from a shell with no user bus: an uninstall would end
-    /// the programs and leave the units, which start them again. Linux only; the other systems'
-    /// tools need nothing from the shell.
+    /// systemd manager does not answer, as from a shell with no user bus. For a command that runs
+    /// inside Soyeht, which needs the manager to hand its work to a run outside what it ends.
+    /// Linux only; the other systems' tools need nothing from the shell.
     pub fn require_manager(&self, components: &[Component]) -> Result<()> {
-        if self.layout.system != System::Linux
-            || !components
-                .iter()
-                .any(|component| self.file(*component).is_file())
-        {
+        if self.layout.system != System::Linux || !self.has_definition(components) {
             return Ok(());
         }
         self.systemd_silence()

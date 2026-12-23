@@ -35,11 +35,12 @@ fn linux_with_no_manager_to_ask_is_an_error_and_not_a_service_that_is_off() {
     // The commands that change something fail too, and keep the units they could not disable.
     assert!(manager.start(&BOTH).is_err());
     assert!(manager.stop(&BOTH).is_err());
-    assert!(manager.uninstall(&BOTH).is_err());
     assert!(manager.install(&programs(), &BOTH).is_err());
     for component in BOTH {
         assert!(layout.definition_file(component).is_file());
     }
+    // An uninstall does not: it removes the units itself (contract 13, section 7).
+    assert!(manager.uninstall(&BOTH).unwrap());
 }
 
 #[test]

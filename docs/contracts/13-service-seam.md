@@ -277,10 +277,11 @@ both were tried; the registrations that could be removed are removed by then.
 **Typed in a Soyeht terminal, it runs on its own.** Ending the supervisor closes its terminals,
 which ends a command typed in one of them, and on Linux systemd ends everything in the unit of a
 program it stops. So `soyeht uninstall` first looks at what it is in: its control groups name a unit
-of the profile (Linux), or the process that holds the supervisor's lock is above it. When either is
-so, it does there what can be refused or asked (the service manager answers, the deletion and app
-checks, the `--delete-data` confirmation), says that the terminal will close and where the result is
-written, and starts the same command with `--after PID --log FILE` outside what is about to end:
+of the profile (Linux), or a process that holds the supervisor's or the engine's lock is above it (a
+command an agent runs is below the engine). When either is so, it does there what can be refused or
+asked (the service manager answers, the deletion and app checks, the `--delete-data` confirmation),
+says that the terminal will close and where the result is written, and starts the same command with
+`--after PID --log FILE` outside what is about to end:
 
 - **Linux, in a unit:** a transient unit of the person's manager (`systemd-run --user --collect`,
   unit `soyeht-next-uninstall-PID`), given the command's `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and
@@ -299,9 +300,15 @@ The run waits for the command to end, then five seconds so the message can be re
 Its log (below) holds the report and stays; a run that did not finish, or left something, also shows
 a message of the system.
 
-**A service manager that cannot be asked changes nothing.** On Linux, when a unit file of the
-profile is there and `systemctl --user show-environment` fails, `uninstall` and `service uninstall`
-stop before anything is recorded, unregistered or ended. **A failed uninstall leaves no record:**
+**Outside a Soyeht terminal, a service manager that cannot be reached never stops an uninstall.**
+On Linux, when `systemctl --user show-environment` fails (WSL or a container without systemd, a
+plain ssh login with no lingering), `uninstall` and `service uninstall` ask it for nothing. With no
+unit file of the profile there is nothing to ask; with unit files, the command removes them and
+their `default.target.wants` links itself, and says that the manager drops the units when it next
+starts. A manager that runs and could not be reached still has the units loaded and starts an ended
+program again after the units' restart delay, so the command then waits three times that delay and
+fails when a program holds its lock. Inside a Soyeht terminal the hand-over needs the manager: with
+a unit file there and no answer, nothing is changed. **A failed uninstall leaves no record:**
 when a registration could not be removed or a program could not be ended, the file `uninstalled`
 (below) is removed again, so no program runs, or is started by its registration, under one.
 

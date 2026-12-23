@@ -232,6 +232,29 @@ fn the_default_unregisters_both_services_and_keeps_the_data() {
     }
 }
 
+/// Outside a Soyeht terminal a manager that cannot be reached stops nothing, `--delete-data`
+/// included.
+#[test]
+fn with_no_service_manager_the_units_are_removed_and_the_data_goes() {
+    let mut rig = Rig::new("no-manager");
+    rig.layout.system = System::Linux;
+    let units = rig.layout.home.join(".config/systemd/user");
+    fs::create_dir_all(&units).unwrap();
+    let unit = units.join(soyeht_protocol::profile::PROD.ptyd_systemd_unit);
+    fs::write(&unit, "[Unit]\n").unwrap();
+    let commands = Yes {
+        down: &["systemctl"],
+        ..Yes::default()
+    };
+    let result = rig
+        .run(&commands, &DELETE, |_| Ok("prod\n".into()))
+        .unwrap();
+    assert_eq!(result["dataDeleted"], json!(true));
+    let warning = result["warning"].as_str().unwrap();
+    assert!(warning.contains("drops the units"), "{warning}");
+    assert!(!unit.exists() && !rig.layout.data.exists());
+}
+
 #[test]
 fn delete_data_asks_first_and_a_wrong_answer_changes_nothing() {
     let rig = Rig::new("refuse");
