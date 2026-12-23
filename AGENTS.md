@@ -411,6 +411,16 @@ and the `soyeht-engine-test` program exist only with the `test-hooks` feature, w
 build enables. Unit tests pass their own hook to `Core::open_with`. `scripts/check_no_test_backdoors.py`
 enforces it, with an allowlist whose entries each need a reason.
 
+## Files of the Mac app
+
+To add, rename or delete a source file of the Mac app or of its UI test, change the file under
+`apps/mac/Sources` or `apps/mac/PerformanceUITests` and nothing else: the project takes both
+folders as file-system-synchronized folders (ADR 0222). Never list a source file in
+`project.pbxproj`. Those folders hold Swift files only, because Xcode ships whatever it finds
+there in the app; a resource goes under `apps/mac/Resources` and is listed in the project.
+`check_xcode_project_ids.py` enforces both. `apps/ios` still lists each file by hand in its
+project, with an object id that no other object has (the same script checks it).
+
 ## How to add an STT engine
 
 Dictation engines are a catalogue (ADR 0083). A new engine is one file and one entry:
