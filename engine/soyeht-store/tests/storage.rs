@@ -119,6 +119,32 @@ fn old_cursor_is_rejected_even_after_all_events_are_pruned() {
 }
 
 #[test]
+fn a_message_intent_is_forgotten_with_the_receipts_and_no_other_intent_is() {
+    let directory = Profile::new();
+    let mut store = Store::open(&directory.0).unwrap();
+    let now = chrono::Utc::now().timestamp();
+    for (operation, created) in [
+        ("say-old", now - 90_000),
+        ("say-new", now),
+        ("input-old", 0),
+    ] {
+        store
+            .connection()
+            .execute(
+                "INSERT INTO input_intents(scope,key,fingerprint,operation_key,supervisor_id,\
+                 instance_id,created_unix) VALUES ('s',?1,'f',?1,'p','i',?2)",
+                rusqlite::params![operation, created],
+            )
+            .unwrap();
+    }
+    store.prune().unwrap();
+    let kept = |operation| store.input_intent_operation_pending(operation).unwrap();
+    assert!(!kept("say-old"));
+    assert!(kept("say-new"));
+    assert!(kept("input-old"));
+}
+
+#[test]
 fn future_database_version_is_refused() {
     let directory = Profile::new();
     let store = Store::open(&directory.0).unwrap();
