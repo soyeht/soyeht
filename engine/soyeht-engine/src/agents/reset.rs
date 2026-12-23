@@ -108,7 +108,7 @@ fn decide_open_requests(core: &mut Core, pane: &str) -> Result<()> {
     if open.map_err(errors::storage)?.is_empty() {
         return Ok(());
     }
-    let saved = core.pane(pane)?.stored.clone();
+    let mut saved = core.pane(pane)?.stored.clone();
     let mut state = core.agent_state(pane)?;
     let mut changes = Changes::default();
     questions::decide_open_as_system(
@@ -118,6 +118,11 @@ fn decide_open_requests(core: &mut Core, pane: &str) -> Result<()> {
         &mut changes,
         &core.timestamp(),
     )?;
+    // As when a person answers the last one: nothing is left to wait for.
+    if state.active.is_some() {
+        saved.pane.state = PaneState::Working;
+        saved.pane.phrase = "Agent is working".into();
+    }
     core.commit_agent(saved, state, changes, None, json!({}))?;
     Ok(())
 }

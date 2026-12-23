@@ -93,6 +93,13 @@ fn starting_the_conversation_over_drops_the_turn_the_queue_and_the_transcript() 
         .expect("the reset is published");
     assert_eq!(published.params["paneId"], pane.as_str());
     assert_eq!(published.params["generation"], before.pane.generation + 1);
+    // That it ends in the reset's own commit is the failed reset's test: nothing earlier ends it.
+    let methods: Vec<&str> = events.iter().map(|event| event.method.as_str()).collect();
+    let at = |name| methods.iter().position(|method| *method == name);
+    let ended = at(event_name::PANE_TURN_ENDED).expect("the running turn ends");
+    let started_over = at(event_name::PANE_SESSION_RESET).unwrap();
+    assert!(ended < started_over);
+    assert_eq!(events[ended].params["stopReason"], "cancelled");
 
     assert_eq!(transcript_of(&mut rig, &pane), json!([]));
     let state = rig.core.agent_state(&pane).unwrap();
@@ -130,6 +137,7 @@ fn a_reset_that_fails_after_the_decisions_leaves_the_turn_running() {
     // The last generation there is: what follows the decisions cannot give the next process one.
     let mut saved = rig.core.panes[&pane].stored.clone();
     saved.pane.generation = u32::MAX;
+    saved.pane.state = PaneState::WaitingForYou;
     let state = rig.core.agent_state(&pane).unwrap();
     rig.core
         .commit_agent(saved, state, Changes::default(), None, json!({}))
@@ -142,6 +150,7 @@ fn a_reset_that_fails_after_the_decisions_leaves_the_turn_running() {
 
     assert_eq!(rig.core.store.agent_open_requests(&pane).unwrap(), []);
     assert!(rig.core.agent_state(&pane).unwrap().active.is_some());
+    assert_eq!(rig.core.panes[&pane].stored.pane.state, PaneState::Working);
     assert_eq!(transcript_of(&mut rig, &pane), said);
     let (_, events) = rig.core.store.replay(since).unwrap();
     assert!(

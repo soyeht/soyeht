@@ -112,6 +112,12 @@ fn the_reply_to_a_reset_reads_the_conversation_that_replaced_it() {
 #[test]
 fn a_reconnect_after_a_missed_reset_shows_only_the_new_conversation() {
     let mut state = holding_a_message();
+    state.apply(notification(
+        EventName::PaneSessionLost,
+        json!({"eventId": "9", "at": "now", "paneId": "a", "reason": "the process ended",
+               "recovery": "resumed"}),
+    ));
+    assert!(state.agent("a").unwrap().notice.is_some());
     state.apply(Event::Disconnected("away".into()));
 
     let mut restarted = pane("a", "w", "agent");
@@ -125,6 +131,7 @@ fn a_reconnect_after_a_missed_reset_shows_only_the_new_conversation() {
     let messages = state.agent("a").unwrap().messages();
     assert_eq!(messages.len(), 1);
     assert_eq!(messages[0].local_id, "new question");
+    assert_eq!(state.agent("a").unwrap().notice, None);
 }
 
 /// The page a session start asks for is enough for a pane on screen.

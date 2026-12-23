@@ -365,6 +365,8 @@ impl State {
                 .iter()
                 .any(|old| old.pane_id == new.pane_id && old.generation != new.generation);
             if changed && let Some(view) = self.agents.get_mut(&new.pane_id) {
+                // What was said of the earlier process is not said of the new conversation.
+                view.notice = None;
                 view.expect_replacement();
             }
         }
