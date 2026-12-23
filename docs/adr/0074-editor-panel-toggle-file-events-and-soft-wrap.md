@@ -51,7 +51,10 @@ starts, as when inotify runs out of watches, that workspace falls back to the
 old one-second polling. Watchers stop when no connection shows the workspace.
 
 **Soft wrap.** View > Soft Wrap (Cmd+Option+Z) is one global choice, like
-Zed's `soft_wrap` setting. The key must carry Command:
+Zed's `soft_wrap` setting. Until the person makes it, prose files (Markdown
+and `.txt`) wrap and every other file scrolls sideways (amended 2026-12-23: a
+prose line cut at the preview's edge hid what was typed past it). The key must
+carry Command:
 
 - Option+Z, VS Code's key, types "Ω" on a US layout. The focused text view
   inserted it into the file and the menu never saw it.

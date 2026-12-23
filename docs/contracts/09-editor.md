@@ -52,6 +52,12 @@ watches the disk, keeps history); the app renders and edits.
 9b. In-file find and replace (`Cmd+F`, `Cmd+Option+F`, `Cmd+G`,
     `Cmd+Shift+G`, Escape) over the whole file with case, whole-word and
     regex toggles, a match count, and Replace All as one undo step (ADR 0073).
+9c. Long lines and the caret, on the Mac (ADR 0074). Prose files (Markdown and `.txt`) wrap
+    at the width of the text area, which is what the project panel and the Markdown preview
+    leave; every other file scrolls sideways. View > Soft Wrap (`Cmd+Option+Z`) is one choice
+    for every file and, once made, wins over that default. In both, the view follows the caret
+    after typing, deleting, pasting and Vim motions, so what is typed is on screen. The
+    Windows and Linux app has no soft wrap.
 10. VS Code keybindings by default.
 11. Vim mode (optional, off by default): normal/insert/visual, common motions
     and operators; ex commands limited to `:w`, `:q`, `:e`, `:%s`.
