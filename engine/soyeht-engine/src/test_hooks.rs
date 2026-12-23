@@ -77,6 +77,14 @@ const SESSION_LAYOUT: &str = "test-session-layout";
 const RECORD_HOME: &str = "test-record-home";
 /// An administrator manages the servers of Claude Code while this file exists.
 const CLAUDE_MANAGED_SERVERS: &str = "test-claude-managed-servers";
+/// Holds the request whose method this file names at its disk work, until the file is gone.
+const HOLD_DISK_WORK: &str = "test-hold-disk-work";
+/// Has a line for each request held there until one goes on, so a test knows they got there and
+/// are there still.
+const DISK_WORK_HELD: &str = "test-disk-work-held";
+/// How long a held request waits for the marker to go: a test that fails does not hold the engine
+/// for ever.
+const HOLD_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
 /// Recording what an arrival's step made fails when this file holds the step's name (`branch` or
 /// `worktree`).
 const FAIL_MOVE_RECORD: &str = "test-fail-move-record";
@@ -346,6 +354,29 @@ impl Hooks for FileHooks {
             return None;
         };
         Some(PathBuf::from(text.trim())).filter(|home| home.is_absolute())
+    }
+
+    fn before_disk_work(&self, method: &str) {
+        let holds = || {
+            std::fs::read_to_string(self.marker(HOLD_DISK_WORK))
+                .is_ok_and(|text| text.trim() == method)
+        };
+        if !holds() {
+            return;
+        }
+        let held = self.marker(DISK_WORK_HELD);
+        // A marker that cannot be written leaves the test waiting for it, which it reports.
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&held)
+            .and_then(|mut file| std::io::Write::write_all(&mut file, b"held\n"))
+            .unwrap_or_default();
+        let limit = std::time::Instant::now() + HOLD_LIMIT;
+        while holds() && std::time::Instant::now() < limit {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        std::fs::remove_file(&held).unwrap_or_default();
     }
 
     fn claude_managed_servers(&self) -> Option<PathBuf> {
