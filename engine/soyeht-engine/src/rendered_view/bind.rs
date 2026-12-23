@@ -163,7 +163,13 @@ fn set(core: &mut Core, bound: Bound, ready: Option<bool>) -> Result<()> {
         .bound
         .get(&pane_id)
         .is_none_or(|held| !held.same(&bound));
-    if let Some(ready) = ready.or(changed.then_some(false)) {
+    let ready = ready.or(changed.then_some(false));
+    // A start of the session already bound, told again once the harness is past its start, says
+    // nothing new, and a turn may run by then: the hook tries its bind twice. `/clear` makes a
+    // new session, so its start is not one of these.
+    let (_, started, _) = super::say::gates(core, &pane_id);
+    let again = !changed && started && ready == Some(true);
+    if let Some(ready) = ready.filter(|_| !again) {
         super::say::session_told(core, &bound.terminal, ready);
     }
     let service = core.rendered_views_mut();

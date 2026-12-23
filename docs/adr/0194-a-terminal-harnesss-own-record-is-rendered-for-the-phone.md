@@ -76,12 +76,14 @@ option's own keys, `ESC` stops. The terminal is the one input, so a harness cann
 **The engine types the message, not the phone** (`pane.view.say`, contract 28, section 5). Typed
 with `pane.input`, a message could reach a dialog that appeared after the phone's last read (or
 while its input waited out a reconnect), and its Enter would choose the highlighted option: trust a
-folder, allow a tool. The engine does not see the screen, so it fails toward typing nothing:
+folder, allow a tool. The engine does not look at the screen for this, so it fails toward typing
+nothing:
 
 - it types only while it is told the harness **waits at its input prompt**: the last word of the
   process is the hook of a turn's end, or of a session start the harness was seen to run with its
   prompt up, and nothing was told or typed since. "No question is known to be open" was not enough:
-  it typed into whatever screen had not been reported;
+  it typed into whatever screen had not been reported. A turn can also go on after its end, so
+  Claude Code tells each tool and subagent that starts, at the price of one more hook run for each;
 - only for a harness Soyeht started with its hooks, whose dialog is in the harness table and whose
   prompt was seen to take a bracketed paste;
 - the paste and the Enter are two writes in one input turn, and the whole check runs again under
@@ -111,7 +113,9 @@ denied to it:
   `PermissionRequest` hook still runs**. So having `pane.view.ask` wait for a message in flight
   would not keep the dialog off the screen, and the engine does not do it. Codex was not checked
   for this. After Esc at the menu neither `PostToolUse` nor `Stop` ran. The dialog that approves a
-  plan also runs `PermissionRequest` (`ExitPlanMode`) while it is shown.
+  plan also runs `PermissionRequest` (`ExitPlanMode`) while it is shown;
+- `PreToolUse` runs before the `PermissionRequest` of the same call, and before a call to a
+  subagent, and `SubagentStart` runs as that subagent starts.
 
 Codex 0.169.0 turns bracketed paste on at its prompt (same sandbox). When its start hook runs
 against its own start screens was not seen, so its first message is typed in the terminal.

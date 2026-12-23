@@ -29,6 +29,9 @@ pub(super) struct Screen {
     started: bool,
     /// The harness waits at its input prompt.
     idle: bool,
+    /// A question was asked while another was held: two dialogs may be stacked and input answers
+    /// one of them, so the next end of a turn does not say the harness is at its prompt.
+    stacked: bool,
     /// Counts what was told and typed, so a message half typed knows whether anything was.
     changes: u64,
 }
@@ -47,6 +50,7 @@ fn change(core: &mut Core, terminal: &TerminalInstance, told: impl FnOnce(&mut S
         terminal: terminal.clone(),
         started: false,
         idle: false,
+        stacked: false,
         changes: 0,
     };
     let screen = core
@@ -74,23 +78,36 @@ pub(super) fn session_told(core: &mut Core, terminal: &TerminalInstance, ready: 
     change(core, terminal, |screen| {
         screen.started |= ready;
         screen.idle = ready;
+        screen.stacked &= !ready;
     });
 }
 
-/// The hook says a dialog is shown.
+/// The hook says a dialog is shown. Called before the caller replaces the question held.
 pub(super) fn asked(core: &mut Core, terminal: &TerminalInstance) {
+    let another = core
+        .rendered_views()
+        .prompts
+        .contains_key(&terminal.pane_id);
     change(core, terminal, |screen| {
         screen.started = true;
         screen.idle = false;
+        screen.stacked |= another;
     });
 }
 
-/// A hook of a turn: a tool ran, a prompt was sent, or, with `turn_ended`, the turn is over and
-/// the harness is back at its prompt.
+/// A hook of a turn: a tool or a subagent started, a tool ran, a prompt was sent, or, with
+/// `turn_ended`, the turn is over. The harness is then back at its prompt, unless a question is
+/// still held or two were stacked, when a dialog may be on the screen. Called before the caller
+/// ends the question held.
 pub(super) fn settled(core: &mut Core, terminal: &TerminalInstance, turn_ended: bool) {
+    let held = core
+        .rendered_views()
+        .prompts
+        .contains_key(&terminal.pane_id);
     change(core, terminal, |screen| {
         screen.started = true;
-        screen.idle = turn_ended;
+        screen.idle = turn_ended && !held && !screen.stacked;
+        screen.stacked &= !turn_ended;
     });
 }
 
@@ -118,8 +135,11 @@ pub(super) fn forget_stale(core: &mut Core) {
 /// Whether the engine is told of the dialogs of the harness `pane_id` runs: Soyeht started it in
 /// the pane, so with its hooks, and every release of it that the view shows tells its dialog
 /// (the clients' `renderedDialogHarnesses`). A harness a person started and wired by hand may tell
-/// its session and no dialog.
+/// its session and no dialog. Never where nothing may be typed unseen.
 fn reports_questions(core: &Core, pane_id: &str) -> bool {
+    if !types_unseen(cfg!(windows)) {
+        return false;
+    }
     let Some(session) = core.terminal_harnesses.get(pane_id) else {
         return false;
     };
@@ -133,6 +153,8 @@ fn reports_questions(core: &Core, pane_id: &str) -> bool {
         && id == session.harness.id()
         && id
             .and_then(soyeht_transcript::harness)
+            // Its dialog was seen. Whether its questions get answers on the phone says nothing
+            // here: a message waits for any of them.
             .is_some_and(|harness| {
                 harness.dialog.told_by_every_release && !harness.dialog.answers.is_empty()
             })
@@ -147,6 +169,14 @@ pub(super) fn gates(core: &Core, pane_id: &str) -> (bool, bool, bool) {
         screen.is_some_and(|screen| screen.started),
         screen.is_some_and(|screen| screen.idle),
     )
+}
+
+/// Whether the engine may type into a harness without looking at its screen. Not on Windows: a
+/// pseudo console has no foreground group to say who reads it and `cmd.exe` knows no paste
+/// markers, so ADR 0165 (rule 4) asks for a check of the screen there before anything is typed,
+/// and `pane.view.say` makes none (the engine looks at the screen for a question's answers only).
+pub(super) const fn types_unseen(windows: bool) -> bool {
+    !windows
 }
 
 /// Why the message may not be typed, apart from the harness's being busy.

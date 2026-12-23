@@ -190,8 +190,12 @@ fn a_question_that_appears_after_the_read_is_never_answered_by_a_message() {
     other["epoch"] = json!("another");
     assert_eq!(kind(&harness.say(&other, "yes", "m-4")), "stale_reference");
     assert_eq!(harness.typed(), "");
+    // That end of a turn was told with the question held, so the dialog may still be up.
     let page = harness.page();
-    let sent = harness.say(&page, "go on", "m-5");
+    assert_eq!(kind(&harness.say(&page, "go on", "m-5")), "harness_busy");
+    harness.turn_ends();
+    let page = harness.page();
+    let sent = harness.say(&page, "go on", "m-6");
     assert_eq!(sent["result"]["complete"], true, "{sent}");
     harness.wait_for_typed(&entered("go on"));
 }
@@ -221,6 +225,21 @@ fn a_question_asked_while_the_message_is_on_its_way_gets_no_enter() {
         );
         harness.wait_for_typed(&pasted("yes"));
     }
+}
+
+#[test]
+fn a_tool_or_a_subagent_that_starts_says_the_harness_is_at_work() {
+    let mut harness = Harness::start();
+    harness.session_starts();
+    for (event, key) in [("PreToolUse", "m-1"), ("SubagentStart", "m-2")] {
+        harness.turn_ends();
+        assert_eq!(harness.page()["idle"], true, "{event}");
+        harness.says(json!({"hook_event_name": event, "session_id": SESSION}));
+        let page = harness.page();
+        assert_eq!(page["idle"], false, "{event}");
+        assert_eq!(kind(&harness.say(&page, "yes", key)), "harness_busy");
+    }
+    assert_eq!(harness.typed(), "");
 }
 
 #[test]

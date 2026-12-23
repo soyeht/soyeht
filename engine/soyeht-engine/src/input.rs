@@ -2,21 +2,27 @@ use crate::{
     core::Core,
     dispatch::Outcome,
     errors::{self, Result},
-    input_receipts::{MESSAGE_OPERATION, Waiting, operation_keys},
+    input_receipts::{Waiting, operation_keys},
     offload::Offload,
     ports::StorePort,
     supervisor_handle::{self, Carried, Supervisor, Turn},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
+use soyeht_platform::log;
 use soyeht_protocol::{
+    ErrorKind, PaneViewSayResult,
     client_policy::{
-        TERMINAL_INPUT_RETRY_CEILING_MS, TERMINAL_INPUT_RETRY_DELAY_MS, TERMINAL_INPUT_STALL_MS,
+        RENDERED_INPUT_PASTE_END, RENDERED_INPUT_PASTE_START, TERMINAL_INPUT_RETRY_CEILING_MS,
+        TERMINAL_INPUT_RETRY_DELAY_MS, TERMINAL_INPUT_STALL_MS,
     },
     method::PANE_INPUT,
 };
 use soyeht_ptyd::wire::{Request, Response};
-use soyeht_store::domain::{FinishedInput, InputIntent};
+use soyeht_store::{
+    database::MESSAGE_OPERATION,
+    domain::{FinishedInput, InputIntent},
+};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
@@ -231,6 +237,10 @@ impl Core {
     }
 }
 
+/// What a write off the lock brings back: the follow-up sends it carried and the supervisor's
+/// answer, or nothing when it came too late for its turn.
+type Sent = Option<(Result<()>, Result<Response>)>;
+
 /// An input whose intent is recorded, ready to be written off the lock.
 struct Input {
     receipt: Receipt,
@@ -274,9 +284,7 @@ impl Input {
     /// replies with what `result` makes of the number of bytes the terminal took.
     fn write(
         self,
-        send: impl FnOnce(&Supervisor, &Turn, &Carried) -> Option<(Result<()>, Result<Response>)>
-        + Send
-        + 'static,
+        send: impl FnOnce(&Supervisor, &Turn, &Carried) -> Sent + Send + 'static,
         result: impl FnOnce(usize) -> Value + Send + 'static,
     ) -> Outcome {
         let Self {
@@ -307,7 +315,7 @@ fn settle(
     core: &mut Core,
     used: &Supervisor,
     carried: &Carried,
-    sent: Result<Option<(Result<()>, Result<Response>)>>,
+    sent: Result<Sent>,
 ) -> Result<usize> {
     // Whatever the work did not take is sent after all, by the follow-up job. A receipt of a
     // link that was replaced is no receipt: the client is told.
@@ -360,20 +368,30 @@ impl Message {
                 }
             },
             move |core, done| {
-                let (sent, write, turn) = match done {
-                    Ok((sent, write, turn)) => (Ok(sent), write, turn),
+                let ((sent, taken), write, turn) = match done {
+                    Ok(done) => done,
                     Err(error) => {
-                        core.requeue_later(&carried);
+                        // Sends the work had not taken are never made: nothing was written.
+                        if core.requeue_later(&carried) {
+                            still(core, 0)?;
+                        }
                         return Err(error);
                     }
                 };
-                let pasted = settle(core, &used, &carried, sent)?;
+                let pasted = match settle(core, &used, &carried, Ok(sent)) {
+                    Ok(pasted) => pasted,
+                    Err(error) => {
+                        // A write the supervisor refused, none taken before it, wrote nothing.
+                        if taken == 0 && refused(&error) {
+                            still(core, 0)?;
+                        }
+                        return Err(error);
+                    }
+                };
                 let whole = pasted == write.message.len();
-                let allowed = still(core, pasted);
-                let mut result = json!({"acceptedBytes":pasted,"complete":false});
-                match allowed {
+                match still(core, pasted) {
                     // A part of a message gets no Enter, whatever else is true.
-                    _ if !whole => Ok(receipt.reply(core, result)),
+                    _ if !whole => Ok(receipt.reply(core, said(pasted, false, None)?)),
                     Ok(()) => Ok(Outcome::Offload(submit_message(
                         (used, carried, turn),
                         write,
@@ -381,13 +399,31 @@ impl Message {
                         receipt,
                     ))),
                     Err(error) => {
-                        result["refused"] = crate::model::to_value(&errors::kind(&error))?;
+                        let result = said(pasted, false, Some(errors::kind(&error)))?;
                         Ok(receipt.reply(core, result))
                     }
                 }
             },
         ))
     }
+}
+
+/// Whether the supervisor answered and refused the write, which then wrote nothing.
+fn refused(error: &errors::Error) -> bool {
+    matches!(
+        error,
+        errors::Error::Supervisor(soyeht_ptyd::Error::Remote { .. })
+    )
+}
+
+/// The result of `pane.view.say`: the bytes the terminal took, whether they are the whole message
+/// and its Enter, and why the Enter was withheld.
+fn said(accepted: usize, complete: bool, refused: Option<ErrorKind>) -> Result<Value> {
+    crate::model::to_value(&PaneViewSayResult {
+        accepted_bytes: u32::try_from(accepted).unwrap_or(u32::MAX),
+        complete,
+        refused,
+    })
 }
 
 /// The second write of a message: its Enter, in the turn that pasted it.
@@ -410,10 +446,7 @@ fn submit_message(
             // The turn ends with this step, after the Enter.
             let (sent, _turn) = done?;
             let taken = settle(core, &used, &carried, Ok(Some((Ok(()), sent))))?;
-            let result = json!({
-                "acceptedBytes": pasted + taken,
-                "complete": taken == submit.len(),
-            });
+            let result = said(pasted + taken, taken == submit.len(), None)?;
             Ok(receipt.reply(core, result))
         },
     )
@@ -443,52 +476,92 @@ impl Write {
     }
 
     /// Writes the message in the input's turn, and gives what the terminal took in all as the
-    /// receipt of one input.
-    fn send(
-        &self,
-        link: &Supervisor,
-        turn: &Turn,
-        carried: &Carried,
-    ) -> Option<(Result<()>, Result<Response>)> {
+    /// receipt of one input, with the bytes taken even when a later write failed. A paste marker
+    /// the terminal took a part of, and a paste it left open, are closed.
+    fn send(&self, link: &Supervisor, turn: &Turn, carried: &Carried) -> (Sent, usize) {
         let started = Instant::now();
         let first = self.request(self.operation_key.clone(), 0);
-        let (earlier, receipt) = link.send_input(turn, carried, first)?;
-        Some((earlier, self.rest(link, started, receipt)))
+        let Some((earlier, receipt)) = link.send_input(turn, carried, first) else {
+            return (None, 0);
+        };
+        let (receipt, taken) = self.rest(link, started, receipt);
+        self.close(link, taken);
+        (Some((earlier, receipt)), taken)
     }
 
-    /// Writes the Enter that submits the pasted message, an operation of its own.
+    /// Writes the Enter that submits the pasted message, once: a terminal with no room for it
+    /// gets none, because a later try would come after the last check.
     fn submit(&self, link: &Supervisor, submit: &[u8]) -> Result<Response> {
-        let enter = Self {
+        self.then(link, "enter", submit).1
+    }
+
+    /// The bytes of the paste markers that a message of which the terminal took `taken` bytes
+    /// still needs, which press no key: the rest of a marker that was cut, and the end of a paste
+    /// that was opened.
+    fn missing(&self, taken: usize) -> Vec<u8> {
+        let start = RENDERED_INPUT_PASTE_START.len();
+        let end = self
+            .message
+            .len()
+            .saturating_sub(RENDERED_INPUT_PASTE_END.len());
+        if taken == 0 {
+            Vec::new()
+        } else if taken > end {
+            self.message.get(taken..).unwrap_or_default().to_vec()
+        } else {
+            let opening = self.message.get(taken..start).unwrap_or_default();
+            [opening, RENDERED_INPUT_PASTE_END.as_bytes()].concat()
+        }
+    }
+
+    /// Writes [`Write::missing`] once, at once, so that what the person types next is not taken as
+    /// pasted text. A terminal that takes none or a part of it keeps the paste open, which is
+    /// logged: a later try could reach a program that reads after this one.
+    fn close(&self, link: &Supervisor, taken: usize) {
+        let missing = self.missing(taken);
+        if missing.is_empty() {
+            return;
+        }
+        const LEFT_OPEN: &str = "engine.view_say_paste_left_open";
+        match self.then(link, "end", &missing).1 {
+            Ok(Response::Accepted { bytes }) if bytes == missing.len() => {}
+            Ok(_) => log::event(LEFT_OPEN, &[]),
+            Err(error) => log::failure(LEFT_OPEN, &error),
+        }
+    }
+
+    /// Writes `bytes` once as an operation of its own beside the message's, `name` apart.
+    fn then(&self, link: &Supervisor, name: &str, bytes: &[u8]) -> (Self, Result<Response>) {
+        let next = Self {
             instance_id: self.instance_id.clone(),
-            message: submit.to_vec(),
-            operation_key: format!("{}.enter", self.operation_key),
+            message: bytes.to_vec(),
+            operation_key: format!("{}.{name}", self.operation_key),
             fingerprint: self.fingerprint.clone(),
         };
-        let started = Instant::now();
-        let receipt = link.call(enter.request(enter.operation_key.clone(), 0));
+        let receipt = link.call(next.request(next.operation_key.clone(), 0));
         if receipt.is_ok() {
-            confirm(link, enter.operation_key.clone());
+            confirm(link, next.operation_key.clone());
         }
-        enter.rest(link, started, receipt)
+        (next, receipt)
     }
 
     /// Writes again and again from where the terminal stopped after its first answer `receipt`,
-    /// with the waits of a client's own retries (x-clientPolicy `terminal`). The writes after the
-    /// first are operations of their own, which are confirmed at once: a message is never
-    /// replayed.
+    /// with the waits of a client's own retries (x-clientPolicy `terminal`), and gives the answer
+    /// of the whole with the bytes taken. The writes after the first are operations of their own,
+    /// which are confirmed at once: a message is never replayed.
     fn rest(
         &self,
         link: &Supervisor,
         started: Instant,
         mut receipt: Result<Response>,
-    ) -> Result<Response> {
+    ) -> (Result<Response>, usize) {
         let mut taken = 0;
         let mut writes = 0;
         let mut waited = 0;
         let mut wait = TERMINAL_INPUT_RETRY_DELAY_MS;
         loop {
             let Ok(Response::Accepted { bytes }) = receipt else {
-                return receipt;
+                return (receipt, taken);
             };
             taken += bytes;
             if bytes > 0 {
@@ -497,7 +570,7 @@ impl Write {
             }
             let stalled = bytes == 0 && waited >= TERMINAL_INPUT_STALL_MS;
             if taken >= self.message.len() || stalled || started.elapsed() > WRITE_BUDGET {
-                return Ok(Response::Accepted { bytes: taken });
+                return (Ok(Response::Accepted { bytes: taken }), taken);
             }
             if bytes == 0 {
                 std::thread::sleep(Duration::from_millis(wait));
