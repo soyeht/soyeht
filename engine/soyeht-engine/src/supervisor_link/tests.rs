@@ -139,17 +139,14 @@ fn a_link_lost_soon_after_it_was_made_keeps_the_delay_and_a_stable_one_resets_it
 /// A program that records each start of it: one line in `started` of the folder it is in.
 #[cfg(unix)]
 fn recording_program(directory: &std::path::Path) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt as _;
     let program = directory.join("fake-ptyd");
-    std::fs::write(
+    crate::test_paths::write_program(
         &program,
-        format!(
+        &format!(
             "#!/bin/sh\necho started >> '{}'\n",
             directory.join("started").display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     program
 }
 
@@ -354,6 +351,11 @@ fn a_refused_spawn_keeps_the_link_stops_the_pane_and_reconciles_nothing() {
         events_named(&mut core, soyeht_protocol::event::PTYD_RECONNECTED),
         0
     );
+}
+
+/// Whether a call to the supervisor known as `event` ended, well or in a failure (which is logged).
+pub(crate) fn call_ended(core: &Core, event: &str) -> bool {
+    core.supervisor_retry.call_failures.contains_key(event)
 }
 
 #[test]

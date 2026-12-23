@@ -63,10 +63,16 @@ pub(crate) fn core_with_workspace(workspace_id: &str) -> (Core, std::path::PathB
     let mut core = Core::open(&directory).unwrap();
     core.clock = Arc::new(FixedClock(1_000_000));
     core.background = crate::offload::Background::inline();
+    insert_workspace(&mut core, workspace_id, &directory);
+    (core, directory)
+}
+
+/// Stores the workspace `workspace_id` at `folder`.
+pub(crate) fn insert_workspace(core: &mut Core, workspace_id: &str, folder: &Path) {
     let workspace = Workspace {
         workspace_id: workspace_id.into(),
         name: "Tasks".into(),
-        path: directory.to_string_lossy().into(),
+        path: folder.to_string_lossy().into(),
         layout: json!({}),
     };
     StorePort::mutate(&mut core.store, "test", "workspace", "seed", |change| {
@@ -74,7 +80,6 @@ pub(crate) fn core_with_workspace(workspace_id: &str) -> (Core, std::path::PathB
         Ok((json!({}), Vec::new()))
     })
     .unwrap();
-    (core, directory)
 }
 
 /// Adds the idle agent pane `id`, ready for work and with no process, to `core` and to its

@@ -151,9 +151,16 @@ while the Mac's “Pair iPhone or iPad” window is open:
    reconnects with the normal handshake. Refusal reasons: `expired`,
    `consumed`, `bad_proof`, `denied`, `revoked`.
 `device.revoke {deviceId}` invalidates the token, closes open connections and
-removes that device's push tokens. Called again for a device that is already revoked it answers the
-same and changes nothing: no second `device.revoked` event, and the 24 hours its node is refused
-(below) still run from the first revocation. Another device of the same node has its own time.
+removes that device's push tokens. From then on nothing its open connections send is applied (a
+request the engine had not begun, an attachment frame, a response) and nothing more is sent to them:
+no event, no terminal output, no replay, no answer, and what was queued for them is dropped unsent. A
+device that revokes itself is still sent one frame, the answer to that call, and then its connection
+closes. Only the frame being written at that moment, and what the system's own buffers already held,
+can arrive before the answer. The answer has 5 seconds from the revocation to be written, and the
+close at most 2 more: a device that does not read loses the connection without it.
+Called again for a device that is already revoked it answers the same and changes nothing: no second
+`device.revoked` event, and the 24 hours its node is refused (below) still run from the first
+revocation. Another device of the same node has its own time.
 **The person's code (ADR 0164).** On a system that cannot attest the app, the engine asks for
 an action no program of the same user can fake. The rule is chosen by platform alone, never by a
 failed attestation: `SignedApp` on macOS (everything in this section as written), `PersonsCode`
@@ -266,8 +273,10 @@ a list that could not be read, is said in `incomplete` with a failing exit statu
 by then, and running the command again finishes the rest. A second run revokes nothing again: it lists
 the panes still open and, with `--close-panes`, closes them. Two edges. A request the engine had
 already begun and finishes later (a task review that was reading the repository) may open its pane
-after the list was read, and a second run has it; one it had not begun is refused. A command run inside one of the panes it closes ends with that pane. It has no power of its own: who may revoke is the engine's rule (§2.2),
-and where only the signed app may (a Mac) it prints the engine's refusal and changes nothing.
+after the list was read, and a second run has it; one it had not begun is not applied (§2.2). A command
+run inside one of the panes it closes ends with that pane. It has no power of its own: who may revoke is
+the engine's rule (§2.2), and where only the signed app may (a Mac) it prints the engine's refusal and
+changes nothing.
 
 **The desktop client's pairing view (ADR 0164, slice 5).** The Windows and Linux app draws the place
 "iPhone or iPad" of the rail: the paired devices, each with Revoke (after "Revoke this device's
@@ -359,6 +368,7 @@ only from the engine of its own computer (contract 22, section 7).
 | view everything in the workspace | yes | yes | own task/pane only | yes |
 | `pane.input` (type into raw terminal) | yes | yes | no | no |
 | `pane.prompt`, `pane.cancel`, permission, mode, config | yes | yes | no | no |
+| `pane.session.reset` (contract 19 section 6.1) | yes | yes | no | no |
 | `task.create/comment/subitem/block/release/request_review/complete` | yes | yes | own task only | yes |
 | `task.next` | no | no | yes | no |
 | `task.dispatch`, `task.unblock`, `task.list` | yes | yes | no | yes |
@@ -491,6 +501,8 @@ answered by any permission mode),
 `pane.config.set {configId, value}` → `{applied: bool, effective, sessionPreserved: bool}`,
 `pane.harness.switch {paneId, harness, model?, effort?, idempotencyKey}` →
 `{paneId, fromHarness, toHarness, newSessionId, markerSeq}`,
+`pane.session.reset {paneId, idempotencyKey}` → `{paneId}` (an avatar pane's conversation starts
+over, contract 19 section 6.1),
 `loop.set {paneId, prompt, interval, maxRounds, stopWhen, enabled}`,
 `pane.role.set {role: "chief"|"worker"}`,
 `pane.auth.start` → opens login or, on a signed-in pane, an account switch (contract 04 §7);
@@ -601,6 +613,11 @@ sends against them (ADR 0090).
   `pane.updated` or `pane.state_changed` for that pane in the same commit or after it, so a
   client that applies events in order never sees a closed pane again.
 - `pane.session_started {harness, version, sessionId, generation, options}`
+- `pane.session_reset {generation}`: the pane's conversation was started over and its transcript
+  is empty from here (contract 19 section 6.1); a client drops what it holds of it. `generation`
+  is informational. A client that was not connected gets no event: the app for Linux and Windows
+  reads again a pane whose `generation` in the snapshot changed, and the Swift replica reads again
+  every presented pane on a new connection, without comparing generations
 - `pane.state_changed {state, confidence, phrase, source}` (single enum from 05)
 - `pane.update {kind, ...}` (closed union: `agent_message_chunk`,
   `agent_thought_chunk`, `tool_call`, `tool_call_update`, `plan`,

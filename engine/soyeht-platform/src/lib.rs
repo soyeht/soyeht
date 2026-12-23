@@ -29,10 +29,12 @@
 //! - [`stdio`]: standard output with no buffer of its own, for a program that carries bytes
 //!   between its streams and a socket.
 //! - [`tailscale`]: a request to the local Tailscale daemon, which says who a peer address is.
-//! - [`program`]: a program that ends itself when its own file is gone.
+//! - [`program`]: a program that ends itself when its own file is gone, and the systemd units that
+//!   named it.
 //! - [`fs`]: owner-only files and directories and opens that never follow a link.
 //! - [`library`]: opening a library the app installed itself by its full path, on Windows looking
 //!   for what it needs only in the system folder and in its own.
+//! - [`terminal`]: what may be written to a terminal on this system.
 //! - [`worktrunk`]: the name of the worktree program, which Windows spells `git-wt`.
 //! - [`git`]: whether `git` can run, decided without starting it (the macOS launcher opens
 //!   the system installer when the Command Line Tools are missing).
@@ -62,30 +64,8 @@ pub mod session;
 pub mod shutdown;
 pub mod stdio;
 pub mod tailscale;
+pub mod terminal;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 pub mod user;
 pub mod worktrunk;
-
-/// Tests that start a child and tests that wait for a lock to be released when its file closes
-/// exclude each other. On Unix a lock lives as long as its open file description, and a child
-/// forked by another test thread holds a copy of it until the child execs, so the lock of a
-/// dropped listener would still read as held. Spawning tests share the read side.
-#[cfg(test)]
-static CHILD_FORKS: std::sync::RwLock<()> = std::sync::RwLock::new(());
-
-/// Held by a test that starts a child process, for as long as the child may be forked.
-#[cfg(test)]
-pub(crate) fn spawning() -> std::sync::RwLockReadGuard<'static, ()> {
-    CHILD_FORKS
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-/// Held by a test that drops a lock and then expects it to be free: no child is mid-fork.
-#[cfg(test)]
-pub(crate) fn releasing() -> std::sync::RwLockWriteGuard<'static, ()> {
-    CHILD_FORKS
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}

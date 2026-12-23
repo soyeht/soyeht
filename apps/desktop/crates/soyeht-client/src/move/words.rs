@@ -20,21 +20,37 @@ use soyeht_protocol::{
         MOVE_REFUSAL_OTHER, MOVE_REFUSAL_OWNS_TASK, MOVE_REFUSAL_PUSH_FAILED,
         MOVE_REFUSAL_REPOSITORY_NOT_FOUND, MOVE_REFUSAL_SUBMODULE_UNPUSHED, MOVE_REFUSAL_TOO_LARGE,
         MOVE_REFUSAL_TOO_MANY_MOVES, MOVE_REFUSAL_TURN_RUNNING, MOVE_REFUSAL_UNSAFE_PATH,
-        MOVE_STAYS_IGNORED, MOVE_STAYS_LARGE, MOVE_STAYS_SECRET, MOVE_UNFINISHED,
-        MOVE_WARNING_BRANCH_IN_USE, MOVE_WARNING_EFFORT_NOT_OFFERED, MOVE_WARNING_FOLDER_SHARED,
-        MOVE_WARNING_LFS_POINTERS, MOVE_WARNING_MODE_NOT_CARRIED, MOVE_WARNING_MODEL_NOT_OFFERED,
+        MOVE_STAYS_IGNORED, MOVE_STAYS_LARGE, MOVE_STAYS_SECRET, MOVE_THIS_COMPUTER,
+        MOVE_UNFINISHED, MOVE_WARNING_BRANCH_IN_USE, MOVE_WARNING_EFFORT_NOT_OFFERED,
+        MOVE_WARNING_FOLDER_SHARED, MOVE_WARNING_LFS_POINTERS, MOVE_WARNING_LFS_POINTERS_FROM,
+        MOVE_WARNING_MODE_NOT_CARRIED, MOVE_WARNING_MODEL_NOT_OFFERED,
         MOVE_WARNING_WORKTREE_UNTRUSTED,
     },
 };
 
 /// `template` with each `{key}` replaced by its value in `fills`. A `{key}` that has no value is
-/// left as it is.
+/// left as it is. `MOVE_THIS_COMPUTER` stands for a name the client does not know: it is words and
+/// not a name, so it takes a capital where it opens the sentence. A name is never changed.
 pub fn fill(template: &str, fills: &[(&str, &str)]) -> String {
     fills
         .iter()
         .fold(template.to_owned(), |text, (key, value)| {
-            text.replace(&format!("{{{key}}}"), value)
+            let place = format!("{{{key}}}");
+            let filled = text.replace(&place, value);
+            if *value == MOVE_THIS_COMPUTER && text.starts_with(&place) {
+                capitalized(&filled)
+            } else {
+                filled
+            }
         })
+}
+
+/// `sentence` with its first letter in upper case.
+fn capitalized(sentence: &str) -> String {
+    let mut letters = sentence.chars();
+    letters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(letters).collect()
+    })
 }
 
 /// What a sentence of a move names: the other computer, and the agent's harness as the person
@@ -106,6 +122,7 @@ pub fn warning(warning: &MoveWarning, names: Names<'_>) -> String {
         MoveWarningKind::ModeNotCarried => MOVE_WARNING_MODE_NOT_CARRIED,
         MoveWarningKind::WorktreeUntrusted => MOVE_WARNING_WORKTREE_UNTRUSTED,
         MoveWarningKind::BranchInUse => MOVE_WARNING_BRANCH_IN_USE,
+        MoveWarningKind::LfsPointers if warning.subject.is_some() => MOVE_WARNING_LFS_POINTERS_FROM,
         MoveWarningKind::LfsPointers => MOVE_WARNING_LFS_POINTERS,
         _ => return String::new(),
     };
@@ -117,6 +134,7 @@ pub fn warning(warning: &MoveWarning, names: Names<'_>) -> String {
             ("machine", names.machine),
             ("mode", subject),
             ("branch", subject),
+            ("name", subject),
             ("original", original),
         ],
     )
@@ -235,7 +253,8 @@ pub fn arrived(machine: &str, time: Option<&str>) -> String {
     }
 }
 
-/// "A move to {machine} didn't finish.": the banner of section 10.5.
+/// "A move to {machine} didn't finish.": the banner of section 10.5. `machine` is the computer the
+/// move goes to, on both sides of it.
 pub fn unfinished(machine: &str) -> String {
     fill(MOVE_UNFINISHED, &[("machine", machine)])
 }
