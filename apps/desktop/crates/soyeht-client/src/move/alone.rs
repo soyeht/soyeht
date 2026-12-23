@@ -75,4 +75,4 @@ impl Machine for Unreachable {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

@@ -5,8 +5,8 @@ use super::{
     carrier::{Call, Choice, End},
     outcome::{Arrival, Cause, Outcome, Pause, Report},
     seen::Seen,
-    steps::{Cancel, Next, Run, Step, Undo, cancel_request, cancelled, started_arrival},
-    wait::{Halt, Persist, is_busy, is_lost},
+    steps::{Cancel, Next, Run, Step, Undo, cancel_request, cancelled, is_busy, started_arrival},
+    wait::{Halt, Persist, is_lost},
 };
 use soyeht_protocol::{
     MoveInfo, MovePhase, MoveRefusal, MoveState, MoveStateResult, Request, client_policy,
