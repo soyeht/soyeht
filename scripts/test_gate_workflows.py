@@ -89,6 +89,14 @@ def gate_list_problems(name: str, text: str) -> list[str]:
 
 
 class GateWorkflowTests(unittest.TestCase):
+    def test_no_workflow_compares_with_the_base_commit_of_the_event(self):
+        # GitHub leaves it where main was when the pull request was opened. The checkout merges into main as it is
+        # now, so what landed in between would count as the pull request's (`hosted_gate.merges_into`).
+        stale = re.compile(r"\bbase\s*(?:\.\s*sha\b|\[\s*['\"]sha)")
+        self.assertTrue(stale.search("BASE_OID: ${{ github.event.pull_request.base.sha }}"))
+        self.assertEqual([str(path.relative_to(ROOT)) for directory in (WORKFLOWS, ACTIONS)
+                          for path in sorted(directory.rglob("*.yml")) if stale.search(path.read_text())], [])
+
     def test_every_workflow_delegates_to_check_all(self):
         problems = [
             problem

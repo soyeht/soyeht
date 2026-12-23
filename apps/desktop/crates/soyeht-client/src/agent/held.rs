@@ -165,10 +165,12 @@ impl AgentView {
         }
         self.replacing = true;
         self.replaced_epoch = self.read_epoch;
-        // A read that fails is made again when the pane is shown, followed or not: what is held
-        // was replaced at the engine.
+        // What is held was replaced at the engine, so it stays stale until a page lands. A pane on
+        // screen now is read by the request this comes with, and is not asked for twice. If that
+        // read fails, a followed pane asks again at once (`retry_read`), and any pane is read
+        // again once it is hidden and shown, a turn ends or the window reconnects.
         self.stale = true;
-        self.refilled = false;
+        self.refilled = self.shown;
     }
 
     /// The person started the conversation over: nothing held belongs to it any more.

@@ -594,8 +594,8 @@ older Windows console host is not measured.
 with the run named beside it, for that harness, release and system. "Delivered" is confirmed for none of them
 (H4), and none is handed a message at a turn's end. **A harness installed with npm** has no version in its path:
 it is held with the reason `unverified` until the engine reads its version from its package (R15), which is not
-built. Measured on Linux only: every global install is recognised; Codex and OpenCode installed in a project, and
-all three under `npx`, are not, and such a pane is no recipient (contract 05, "How the npm installs look"). For
+built. Measured on Linux only: every global install is recognised; Codex installed in a project, and all three under
+`npx`, are not, and such a pane is no recipient (contract 05, "How the npm installs look"). For
 every row the pane's shell must also be in the list of H10. The rows on `PATH` wait for the engine to put `soyeht`
 there (H6).
 
