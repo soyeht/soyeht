@@ -188,12 +188,12 @@ extension AgentConversationView where HarnessControl == EmptyView {
   }
   /// What is typed and not sent; it outlives this view (see `AgentPromptDrafts`).
   private var prompt: String {
-    get { AgentPromptDrafts.shared.text(for: paneId) }
-    nonmutating set { AgentPromptDrafts.shared.set(newValue, for: paneId) }
+    get { client.drafts.text(for: paneId) }
+    nonmutating set { client.drafts.set(newValue, for: paneId) }
   }
   /// The files attached and not sent; they outlive this view with the typed text.
   private var attachments: AgentComposerAttachments {
-    AgentPromptDrafts.shared.attachments(for: paneId, linkHostFiles: client.sharesHostFiles)
+    client.drafts.attachments(for: paneId, linkHostFiles: client.sharesHostFiles)
   }
   private var promptBinding: Binding<String> { Binding(get: { prompt }, set: { prompt = $0 }) }
   private var view: AgentPaneView { client.agentPanes[paneId] ?? AgentPaneView() }
@@ -224,7 +224,14 @@ extension AgentConversationView where HarnessControl == EmptyView {
     .background(style.face).foregroundStyle(style.ink)
     .overlayScrollersWithin()
     #if os(macOS)
-      .environment(\.composerFocusReturn, ComposerFocusReturn { promptFocused = true })
+      .environment(
+        \.composerFocusReturn,
+        ComposerFocusReturn {
+          let selected = client.selectedPaneId
+          if PopoverFocusReturn.reachesComposer(of: paneId, selectedPane: selected) {
+            promptFocused = true
+          }
+        })
     #endif
     .modifier(AgentAttachmentDropTarget(attachments: attachments, style: style))
     .task(id: prompt.isEmpty) {
@@ -251,7 +258,7 @@ extension AgentConversationView where HarnessControl == EmptyView {
         // key would replace it. The cursor goes after the draft.
         guard focused, placeCaretAtEnd else { return }
         placeCaretAtEnd = false
-        AgentPromptDrafts.shared.caret(for: paneId).place(at: prompt.count, in: prompt)
+        client.drafts.caret(for: paneId).place(at: prompt.count, in: prompt)
       }
     #endif
     .onChange(of: paneId) { old, new in
@@ -261,8 +268,8 @@ extension AgentConversationView where HarnessControl == EmptyView {
     .onDisappear {
       client.agentPaneShown(viewer, paneId, false)
       #if os(macOS)
-        AgentPromptDrafts.shared.keepFocus(promptFocused, for: paneId)
-        AgentPromptDrafts.shared.caret(for: paneId).reset()
+        client.drafts.keepFocus(promptFocused, for: paneId)
+        client.drafts.caret(for: paneId).reset()
       #endif
       if !prompt.isEmpty { client.setDraft(paneId, active: false) }
     }
@@ -562,7 +569,7 @@ extension AgentConversationView where HarnessControl == EmptyView {
     /// on the Mac: a phone or a tablet raises its software keyboard when a field takes focus, which
     /// the person asks for by tapping.
     private func restoreKeyboard(_ shown: Bool) {
-      guard shown, AgentPromptDrafts.shared.takeFocus(for: paneId),
+      guard shown, client.drafts.takeFocus(for: paneId),
         client.selectedPaneId == paneId
       else { return }
       placeCaretAtEnd = true
@@ -578,7 +585,7 @@ extension AgentConversationView where HarnessControl == EmptyView {
 
   private func submit() {
     let catalog = client.slashCatalog(paneId: paneId)
-    let sent = AgentPromptDrafts.shared.submit(
+    let sent = client.drafts.submit(
       paneId, to: client, expanding: catalog.prompt(for:), beforeSend: onExplicitRemoteAction)
     if sent { promptFocused = true }
   }

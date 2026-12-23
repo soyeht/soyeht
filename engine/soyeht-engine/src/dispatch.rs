@@ -714,6 +714,7 @@ impl Core {
             EngineCapability::WorkspaceTasks,
             EngineCapability::SubscriptionUsage,
             EngineCapability::Avatars,
+            EngineCapability::SessionMove,
         ];
         if self.push.enabled() {
             offered.push(EngineCapability::Push);

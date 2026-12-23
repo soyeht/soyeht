@@ -65,6 +65,7 @@ struct NewPaneSheet: View {
                   // Return creates the pane, as it sends in the agent's own composer.
                   .onSubmit(create)
                   .padding(.trailing, PaneLayoutContentMetrics.newPanePromptTrailingInset)
+                  .keepsHostPathsOut(of: $form.prompt, for: client)
                   .accessibilityLabel("Ask anything")
                   .accessibilityHint("Type the first message for the new agent")
                 if form.prompt.isEmpty {
@@ -98,7 +99,8 @@ struct NewPaneSheet: View {
               Button(action: chooseDirectory) {
                 Image(systemName: "plus")
                   .font(.system(size: PaneLayoutContentMetrics.newPaneAddGlyphSize))
-              }.help("Choose a directory")
+              }
+              .help(directoryHelp).disabled(!client.sharesHostFiles)
               if mode == .agent {
                 Button {
                   showsAgentPicker.toggle()
@@ -144,6 +146,10 @@ struct NewPaneSheet: View {
 
           metadata
             .frame(height: PaneLayoutContentMetrics.newPaneMetadataHeight)
+          if !client.sharesHostFiles && form.directory.isEmpty {
+            Text(directoryHelp).font(MacTheme.ui(MacTheme.TypeScale.small))
+              .foregroundStyle(MacTheme.muted)
+          }
           ViewThatFits(in: .horizontal) {
             modeSwitch(horizontal: true)
             modeSwitch(horizontal: false)
@@ -218,8 +224,9 @@ struct NewPaneSheet: View {
         )
         .lineLimit(1)
       }
+      .help(directoryHelp).disabled(!client.sharesHostFiles)
       .layoutPriority(1)
-      Label("Local", systemImage: "desktopcomputer")
+      Label(client.sharesHostFiles ? "Local" : "Remote", systemImage: "desktopcomputer")
         .fixedSize()
       Label("main", systemImage: "arrow.triangle.branch")
         .fixedSize()
@@ -257,7 +264,13 @@ struct NewPaneSheet: View {
     form.keepOrChooseHarness(in: client.harnesses, preferredId: client.preferredHarnessId)
   }
 
+  private var directoryHelp: String {
+    client.sharesHostFiles
+      ? "Choose a directory" : ClientPolicy.machineFolderNotChoosable
+  }
+
   private func chooseDirectory() {
+    guard client.sharesHostFiles else { return }
     let panel = NSOpenPanel()
     panel.canChooseDirectories = true
     panel.canChooseFiles = false

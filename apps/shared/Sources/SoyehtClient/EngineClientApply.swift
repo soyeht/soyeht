@@ -1,6 +1,10 @@
 import Foundation
 import SoyehtProtocol
 
+#if os(macOS)
+  import AppKit
+#endif
+
 extension EngineClient {
   /// Applies what the reader queued, in order, giving the window a turn every
   /// `ClientPolicy.applyBudgetMs`; what is not applied when the connection ends fails its requests.
@@ -142,10 +146,6 @@ extension EngineClient {
 extension EngineClient {
   public var route: EngineRouteKind { pairedDevice ? .paired : bridge == nil ? .local : .ssh }
 
-  /// A web view, a file of this computer and a program of this computer belong to the local engine
-  /// only (contract 22, section 7): on another engine's word the client does none of them.
-  public var sharesHostFiles: Bool { route == .local }
-
   /// A client that reaches the engine of another machine through `ssh`.
   public convenience init(ssh target: SSHTarget, launcher: any ProgramLauncher) {
     self.init(bridge: SSHBridge(target: target, launcher: launcher))
@@ -171,10 +171,26 @@ extension EngineClient {
     try admit(engineId: params.decoded(AuthChallengeEvent.self).engineId)
   }
 
-  /// A `hello` that an engine of another version refuses ends an `ssh` route with the reason
-  /// `version`, which waits for the person (contract 22, section 4.5): it would be refused again.
+  /// How a connection ended, as the route says it. A `hello` that an engine of another version
+  /// refuses ends an `ssh` route with the reason `version`, which waits for the person (contract
+  /// 22, section 4.5): it would be refused again. A paired machine's connection ends with the
+  /// reason of `contracts/vectors/paired-route.json` (`PairedRouteEnd`), which is also what the
+  /// window says of the machine (`remote.lastEnd`).
   func routeFailure(_ error: Error) -> Error {
-    guard route == .ssh, case ClientFailure.remote(let kind, _, _) = error,
+    if route == .paired, remote.isRemote, let credential {
+      // What this end says replaces what the last one said, even when it says nothing.
+      let reason = PairedRouteEnd.reason(
+        of: error, wasUp: connected, address: credential.address)
+      remote.lastEnd = reason
+      guard let reason else { return error }
+      // Only the engine's own `unauthorized` says this device is gone from its list.
+      if case ClientFailure.remote(ErrorKind.unauthorized.rawValue, _, _) = error {
+        remote.deviceRevoked = true
+      }
+      return ClientFailure.route(reason, kind: nil)
+    }
+    guard route == .ssh,
+      case ClientFailure.remote(let kind, _, _) = error,
       kind == ErrorKind.protocol_version_unsupported.rawValue
     else { return error }
     return ClientFailure.route(.version, kind: kind)
@@ -202,13 +218,30 @@ extension EngineClient {
     }
   }
 
-  /// "Try again": dials a route that stopped for a reason of its own, once.
-  public func retry() {
-    guard routeProblem != nil else { return }
-    routeProblem = nil
+  /// Stops the route for a reason that waits for the person, and sends the engine nothing more.
+  func endRoute(with failure: ClientFailure) {
     lifecycle?.cancel()
     lifecycle = nil
-    start()
+    routeProblem = failure
+    connectionText = failure.localizedDescription
+    disconnect()
+  }
+
+  /// The person's "Try again". A route that stopped for a reason of its own is dialled once
+  /// more. One that waits for its next dial is dialled now, without the floor that keeps the
+  /// dials of wakes apart, and one that is live is asked as a wake asks it. It never adds a dial
+  /// or a probe beside the one in flight.
+  public func retry() {
+    if routeProblem != nil {
+      routeProblem = nil
+      lifecycle?.cancel()
+      lifecycle = nil
+      start()
+    } else if connected {
+      systemWoke()
+    } else if lifecycle != nil, !remote.dialling {
+      (wake.pressed, remote.dialling) = (true, true)
+    }
   }
 
   /// The client's system woke, or says that its network path changed (contract 22, section 8):
@@ -219,12 +252,16 @@ extension EngineClient {
   func systemWoke(probe: Duration) {
     guard lifecycle != nil, routeProblem == nil else { return }
     guard connected else {
-      wakeRequested = true
+      wake.requested = true
       return
     }
+    // One probe at a time: a path that keeps changing is one question, not one for each change.
+    guard !wake.probing else { return }
+    wake.probing = true
     let revision = connectionRevision
     Task { [weak self] in
       guard let self else { return }
+      defer { self.wake.probing = false }
       do {
         _ = try await self.request(
           ReconnectBackoff.liveProbe.method, .object([:]), timeoutSeconds: probe.seconds,
@@ -232,7 +269,7 @@ extension EngineClient {
       } catch ClientFailure.requestTimeout {
         // Only an answer that does not come ends the line; an error the engine sent is an answer.
         guard self.connected, self.connectionRevision == revision else { return }
-        self.wakeRequested = true
+        self.wake.requested = true
         self.wire?.close()
       } catch {
         // The engine answered, with an error or a lost line the connection loop already handles:
@@ -241,25 +278,121 @@ extension EngineClient {
     }
   }
 
-  /// Waits `wait` before the next dial, in slices so that a wake ends it at once. `true` when it
-  /// was woken, which starts the waits over.
+  /// Waits `wait` before the next dial, in slices so that a wake ends it at once, or as soon as
+  /// the floor allows. `true` when it was woken, which starts the waits over.
   func rest(for wait: Duration) async throws -> Bool {
     let slice = Duration.milliseconds(50)
-    var left = wait
-    while left > .zero {
-      if wakeRequested {
-        wakeRequested = false
-        return true
-      }
-      try await Task.sleep(for: min(slice, left))
-      left -= slice
+    let end = wake.clock.now().advanced(by: wait)
+    while wake.clock.now() < end {
+      if wake.takeForcedDial() { return true }
+      try await wake.clock.sleep(min(slice, wake.clock.now().duration(to: end)))
     }
     return false
   }
 }
 
+extension EngineClient {
+  /// The saved access was refused and reconnecting is pointless until the person pairs again.
+  public var credentialRejected: Bool { credentialRejection != nil }
+
+  /// Whether this window draws the web panes of its engine: this computer's own engine's only.
+  public var drawsWebPanes: Bool { !remote.isRemote }
+
+  /// A web pane is drawn by the app on the machine of the engine, and this client asks a remote
+  /// engine for none in this version (contract 22, section 7).
+  func refuseOnRemote() throws {
+    guard remote.isRemote else { return }
+    throw ClientFailure.remote(
+      ErrorKind.web_host_unavailable.rawValue, ClientPolicy.machineNoWebPane)
+  }
+
+  /// Asks `engine.status` once after a connection to a remote engine, for what it says of the
+  /// logout. An engine that does not answer in time says nothing: the warning is not shown.
+  func checkLogoutBehaviour() async {
+    do {
+      let status = try await request(
+        .engineStatus, .object([:]), timeoutSeconds: ReconnectBackoff.liveProbe.deadline.seconds,
+        lane: .priority
+      )
+      .decoded(EngineStatusResult.self)
+      remote.keepsRunningAfterLogout = status.keepsRunningAfterLogout
+    } catch {
+      // The status is a courtesy of the machine's details; a failure of it is not the route's.
+    }
+  }
+
+  /// Why a link of this engine's text is not opened on this computer, when it is not: an address
+  /// of the machine itself (`localhost`, a loopback address) points at that machine, not here, and
+  /// what is no web or mail address is not opened on another machine's word (`MachineAddress`,
+  /// contract 22, section 7). A phone's engine is another computer too.
+  func systemLinkRefusal(for url: URL) -> String? {
+    guard remote.isRemote || pairedDevice else { return nil }
+    return MachineAddress.refusal(of: url.absoluteString)?.text
+  }
+
+  /// Runs a request and shows a refusal of a remote engine in the client's words when it is the
+  /// signed app's decision (`shownRefusal`).
+  func refusalsShown<T>(of method: RequestMethod, _ body: () async throws -> T) async throws -> T {
+    do { return try await body() } catch  where remote.isRemote {
+      throw remote.shownRefusal(error, of: method, over: route)
+    }
+  }
+
+  /// Opens a link on this computer through `open`, or says why it is not (`systemLinkRefusal`).
+  public func openSystemLink(_ url: URL, using open: (URL) -> Void) {
+    if let refusal = systemLinkRefusal(for: url) { problem = refusal } else { open(url) }
+  }
+
+  /// The person asked again ("Check again"): one more `engine.status`, never a poll.
+  public func recheckLogoutBehaviour() { perform { await self.checkLogoutBehaviour() } }
+
+  /// The pairing sheet opens a window for another device at the engine's own computer; on a
+  /// machine reached by `ssh` the code is meant to be typed at that machine (contract 22, section 3).
+  public var canOpenPairing: Bool { route != .ssh }
+}
+
+// The one rule about paths and files (contract 22, section 7): a path an engine sends is a path
+// on the engine's machine. Only this computer's own engine's paths are opened or chosen in a file
+// dialog here, and only that engine is sent the path of a file of this computer; every other one
+// receives a file as its bytes.
+extension EngineClient {
+  /// A web view, a file of this computer and a program of this computer belong to the local engine
+  /// only: on another engine's word the client does none of them.
+  public var sharesHostFiles: Bool { route == .local }
+
+  /// How the paths of this engine's workspaces are written: this computer's way for its own, and
+  /// for another machine what its `welcome` said. None while it has not said, or said a system
+  /// this build does not know: no file reference is then read by a guess.
+  public var filePathDialect: FilePathDialect? {
+    remote.isRemote ? remote.system.flatMap(FilePathDialect.init(system:)) : .posix
+  }
+
+  /// The engine's `path` as a file of this computer, or `nil` when the engine is not its own.
+  public func hostFile(_ path: String, isDirectory: Bool = false) -> URL? {
+    sharesHostFiles ? URL(fileURLWithPath: path, isDirectory: isDirectory) : nil
+  }
+
+  /// Says why a file of this computer did not go into a text of another machine.
+  func reportHostFileRefused() {
+    problem = "A file of this computer cannot go into a text of another machine."
+  }
+
+  #if os(macOS)
+    /// Whether `pasteboard` holds a file whose path must not go into this engine's text; the
+    /// person is told when it does (`HostFileTextView`).
+    func refuseHostFiles(_ pasteboard: NSPasteboard) -> Bool {
+      guard !sharesHostFiles,
+        pasteboard.canReadObject(
+          forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+      else { return false }
+      reportHostFileRefused()
+      return true
+    }
+  #endif
+}
+
 extension Duration {
-  fileprivate var seconds: Double {
+  var seconds: Double {
     Double(components.seconds) + Double(components.attoseconds) / 1e18
   }
 }
