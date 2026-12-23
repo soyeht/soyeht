@@ -4,10 +4,10 @@ use crate::{
     io::Output,
     pending::Pending,
     pipe_guard::Guard,
-    process,
     pty::Resizer,
     registry::Registry,
     retention::Retention,
+    session::Session,
     wire::*,
     wire_kind,
 };
@@ -15,6 +15,7 @@ use soyeht_platform::{
     fs::{LockError, PTYD_LOCK, lock_singleton},
     local::{BindError, ProvedListener, Stream, peer_is_same_user, remove_proved},
     log,
+    program::Stop,
 };
 use soyeht_protocol::{
     frame::{read_json, write_json},
@@ -35,11 +36,13 @@ mod close;
 mod foreground;
 mod input;
 mod linger;
+mod spawn;
 #[cfg(all(test, unix))]
 mod test_rig;
 mod watch;
 
 use close::{close_answer, close_many_answer, record_exit};
+use spawn::execute_spawn;
 use watch::{Watchers, hello_refusal, welcome};
 
 struct Live {
@@ -132,10 +135,11 @@ pub fn run(directory: &Path) -> Result<()> {
     };
     let gone_endpoint = endpoint.clone();
     let _endpoint = EndpointFile(endpoint);
-    // The app that holds this program was deleted: end, with the terminals, as the registration
-    // of the program no longer restarts it (ADR 0130; macOS only, `program::on_gone`).
+    // The app or package that holds this program was deleted: end, with the terminals, as the
+    // registration of the program no longer restarts it (ADR 0130; not on Windows,
+    // `program::on_gone`).
     end_when_program_is_gone(soyeht_platform::program::on_gone, gone_endpoint, || {
-        std::process::exit(0)
+        std::process::exit(i32::from(soyeht_process::leave(Stop::ProgramGone)))
     });
     let registry = Registry::load(directory)?;
     let state = Arc::new(Mutex::new(State::new(directory.to_owned(), registry)));
@@ -256,7 +260,10 @@ fn connection(stream: &mut Stream, shared: Arc<Mutex<State>>) -> Result<()> {
     }
     let result: Result<()> = (|| {
         stream.set_read_timeout(None)?;
+        let mut session = Session::default();
         while let Some(request) = read_json(&mut *stream)? {
+            // Asked with the state released: it can wait for the user's service manager.
+            session.before(&request);
             let mut state = lock(&shared, "state")?;
             if state.active.as_ref().map(|(id, _)| id.as_str()) != Some(connection_id.as_str()) {
                 return Err(Error::ConnectionSuperseded);
@@ -274,7 +281,7 @@ fn connection(stream: &mut Stream, shared: Arc<Mutex<State>>) -> Result<()> {
                 Request::Close { instance_id } => close_answer(state, &[instance_id]),
                 Request::CloseMany { instance_ids } => close_many_answer(state, &instance_ids),
                 request => {
-                    let response = execute(&mut state, &shared, request)
+                    let response = execute(&mut state, &shared, request, &session)
                         .unwrap_or_else(|e| error(wire_kind::OPERATION_FAILED, &e.to_string()));
                     drop(state);
                     response
@@ -291,11 +298,16 @@ fn connection(stream: &mut Stream, shared: Arc<Mutex<State>>) -> Result<()> {
     result
 }
 
-fn execute(state: &mut State, shared: &Arc<Mutex<State>>, request: Request) -> Result<Response> {
+fn execute(
+    state: &mut State,
+    shared: &Arc<Mutex<State>>,
+    request: Request,
+    session: &Session,
+) -> Result<Response> {
     match request {
         Request::Hello { .. } => execute_hello(),
         Request::List => execute_list(state),
-        Request::Spawn(config) => execute_spawn(state, shared, config),
+        Request::Spawn(config) => execute_spawn(state, shared, config, session),
         Request::Kill { instance_id } => execute_kill(state, &instance_id),
         Request::Close { .. } | Request::CloseMany { .. } => Ok(error(
             wire_kind::OPERATION_FAILED,
@@ -367,92 +379,6 @@ fn execute_list(state: &State) -> Result<Response> {
             .cloned()
             .collect(),
     ))
-}
-
-fn execute_spawn(state: &mut State, shared: &Arc<Mutex<State>>, config: Spawn) -> Result<Response> {
-    if let Some(existing) = state.registry.instances.get(&config.instance_key) {
-        return Ok(if existing.spawn == config {
-            Response::Instance(existing.clone())
-        } else {
-            error(
-                wire_kind::IDEMPOTENCY_CONFLICT,
-                "spawn key has different parameters",
-            )
-        });
-    }
-    let instance_id = Uuid::new_v4().to_string();
-    let process::Spawned {
-        child,
-        input,
-        output: reader,
-        pid,
-        resizer,
-        guard,
-    } = match process::spawn(&config, &state.directory, &instance_id) {
-        Ok(spawned) => spawned,
-        Err(failure) if failure.out_of_descriptors() => {
-            return Ok(error(wire_kind::TOO_MANY_OPEN_FILES, &failure.to_string()));
-        }
-        Err(failure) if failure.spawn_refused() => {
-            // Setup either never starts a child or kills and reaps it before returning an
-            // error. No process needs adoption.
-            return Ok(error(wire_kind::SPAWN_REFUSED, &failure.to_string()));
-        }
-        Err(failure) if config.kind == ProcessKind::Pty => {
-            // Terminal setup also leaves no process behind, whatever the cause.
-            return Ok(error(wire_kind::SPAWN_FAILED, &failure.to_string()));
-        }
-        Err(failure) => return Err(failure),
-    };
-    let pipes = config.kind == ProcessKind::PipesAcp;
-    let instance = Instance {
-        instance_id,
-        supervisor_id: state.supervisor_id.clone(),
-        pid,
-        spawn: config,
-        closed: false,
-        exit_code: None,
-    };
-    let live = Arc::new(Live {
-        master: Mutex::new(input),
-        resizer,
-        child: Mutex::new(child),
-        output: Mutex::new(OutputState {
-            retention: Retention::new(limits::PTY_RETENTION_BYTES)?,
-            pending: pipes.then(Pending::default),
-            told: false,
-        }),
-        guard: guard.map(Mutex::new),
-        exited: AtomicBool::new(false),
-        read_done: AtomicBool::new(false),
-        instance_id: instance.instance_id.clone(),
-        watchers: Arc::clone(&state.watchers),
-        exit_announced: AtomicBool::new(false),
-        foreground_unreadable: AtomicBool::new(false),
-    });
-    state
-        .registry
-        .instances
-        .insert(instance.spawn.instance_key.clone(), instance.clone());
-    if let Err(failure) = state.registry.save(&state.directory) {
-        state
-            .registry
-            .instances
-            .remove(&instance.spawn.instance_key);
-        let mut child = lock(&live.child, "child")?;
-        child.end(reach(&live));
-        return Err(failure);
-    }
-    state
-        .live
-        .insert(instance.instance_id.clone(), Arc::clone(&live));
-    start_readers(
-        reader,
-        live,
-        Arc::clone(shared),
-        instance.spawn.instance_key.clone(),
-    );
-    Ok(Response::Instance(instance))
 }
 
 /// How far ending an instance's process reaches. A guarded process is an agent adapter or a

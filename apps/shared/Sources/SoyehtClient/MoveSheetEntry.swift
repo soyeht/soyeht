@@ -102,7 +102,9 @@ public enum MoveSheetEntry {
   public static func arrival(for paneId: String, in client: EngineClient, now: Date = Date())
     -> MoveArrivalMarker?
   {
-    client.openMoves.arrival(of: paneId, here: thisComputer(in: client), now: now)
+    client.pane(paneId).flatMap {
+      MoveArrivalMarker(of: $0, here: thisComputer(in: client), now: now)
+    }
   }
 
   /// "Bring it back": the sheet over the committed move, which asks the computer the session went

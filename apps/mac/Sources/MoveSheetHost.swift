@@ -7,24 +7,14 @@ extension Notification.Name {
   static let bringSoyehtPaneBack = Notification.Name("bringSoyehtPaneBack")
 }
 
-private struct MoveOfferedKey: FocusedValueKey {
-  typealias Value = Bool
-}
-
-extension FocusedValues {
-  /// Whether the focused pane can be moved to another computer (`MoveSheetEntry`).
-  var moveOffered: Bool? {
-    get { self[MoveOfferedKey.self] }
-    set { self[MoveOfferedKey.self] = newValue }
-  }
-}
-
 /// Shows "Move to…" as a sheet of the window when the Pane menu asks for it, for the pane that has the
 /// focus. There is no sheet while no computer can be moved to: the menu item is not offered then.
 struct MoveSheetHost: ViewModifier {
   @Bindable var client: EngineClient
   let agentsPlace: Bool
   @State private var shown: (model: MoveSheetModel, paneName: String)?
+  @State private var owner = UUID()
+  @Environment(PaneMenuAvailability.self) private var menu
 
   /// Whether "Move to…" is offered for the pane that has the focus: what the Pane menu enables by.
   private var offered: Bool {
@@ -52,15 +42,19 @@ struct MoveSheetHost: ViewModifier {
 
   func body(content: Content) -> some View {
     content
-      .focusedSceneValue(\.moveOffered, offered)
+      .onChange(of: offered, initial: true) { _, offered in
+        menu.reportMove(offered: offered, by: owner)
+      }
+      .onDisappear { menu.reportMove(offered: false, by: owner) }
       .overlay(alignment: .top) {
         if let banner = unfinished {
           MoveUnfinishedBanner(banner: banner) { reopen(banner.move, $0) }
+            .coversPanes("unfinished-move")
             .padding(.top, DesignTokens.Layout.topBarHeight + MacTheme.Space.x16)
         }
       }
       .onReceive(NotificationCenter.default.publisher(for: .moveSoyehtPane)) { _ in
-        guard agentsPlace, shown == nil, let paneId = client.selectedPaneId,
+        guard menu.isEnabled, shown == nil, let paneId = client.selectedPaneId,
           let model = MoveSheetEntry.model(for: paneId, in: client)
         else { return }
         shown = (model, client.pane(paneId)?.name ?? "")

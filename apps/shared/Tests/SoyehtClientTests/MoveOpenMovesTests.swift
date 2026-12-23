@@ -18,12 +18,11 @@ private func info(
 }
 
 private func updated(
-  _ id: String, _ state: MoveState, side: MoveSide = .source, pane: String? = "p",
-  continuation: MoveContinuation? = nil, warnings: [MoveWarning]? = nil
+  _ id: String, _ state: MoveState, side: MoveSide = .source, pane: String? = "p"
 ) -> MoveUpdatedEvent {
   MoveUpdatedEvent(
     eventId: "9", at: "2026-12-17T10:00:00Z", moveId: id, side: side, state: state, paneId: pane,
-    peer: linuxBox, warnings: warnings, continuation: continuation)
+    peer: linuxBox)
 }
 
 private func held(_ infos: [MoveInfo]) -> MoveOpenMoves {
@@ -233,14 +232,15 @@ struct MoveOpenMovesTests {
     #expect(MoveRecord.isOf(movedPane()))
   }
 
-  @Test("the events keep a bounded list of notes, the newest of each move")
+  @Test("the events keep a bounded list of times, the newest of each move")
   func timesAreBounded() {
     var moves = MoveOpenMoves()
-    for index in 0..<(MoveOpenMoves.heldNotes + 5) { moves.apply(updated("m\(index)", .prepared)) }
-    #expect(moves.notes.count == MoveOpenMoves.heldNotes)
-    moves.apply(updated("m40", .committed))
-    #expect(moves.notes.filter { $0.moveId == "m40" }.count == 1)
-    #expect(moves.notes.last?.moveId == "m40")
+    let cap = ClientPolicy.capsHeldMoveNotes
+    for index in 0..<(cap + 5) { moves.apply(updated("m\(index)", .prepared)) }
+    #expect(moves.times.count == cap)
+    moves.apply(updated("m\(cap)", .committed))
+    #expect(moves.times.filter { $0.moveId == "m\(cap)" }.count == 1)
+    #expect(moves.times.last?.moveId == "m\(cap)")
   }
 
   @Test("the card of a record offers Bring it back only for a computer the window reaches")
@@ -264,48 +264,48 @@ struct MoveOpenMovesTests {
     expectMoving(model)
   }
 
+  private func arrivedPane(
+    _ continuation: MoveContinuation, at: String? = nil, warnings: [MoveWarning]? = nil
+  ) -> Pane {
+    var pane = PaneLayoutFixture.pane("p", workspace: "w", mode: .agent)
+    pane.arrival = PaneArrival(
+      moveId: "m1", peer: linuxBox, at: at, continuation: continuation, warnings: warnings)
+    return pane
+  }
+
   @Test("an arrival says where from, how it continued and what the target warned of")
   func theArrival() throws {
-    var moves = MoveOpenMoves()
     let now = try #require(UsageTimestamp.date(from: "2026-12-17T10:05:00Z"))
-    // The engine clears the pane's move when the agent starts: the events are what the arrival is.
-    moves.apply(
-      updated(
-        "m1", .arrived, side: .target, warnings: [MoveWarning(kind: .model_not_offered)]))
-    #expect(
-      moves.arrival(of: "p", here: "Mac Studio", now: now) == nil, "it has not started yet")
-    moves.apply(updated("m1", .started, side: .target, continuation: .package))
-    let arrival = try #require(moves.arrival(of: "p", here: "Mac Studio", now: now))
+    func said(_ pane: Pane) -> MoveArrivalMarker? {
+      MoveArrivalMarker(of: pane, here: "Mac Studio", now: now)
+    }
+    let arrival = try #require(
+      said(
+        arrivedPane(
+          .package, at: "2026-12-17T10:00:00Z",
+          warnings: [
+            MoveWarning(kind: .model_not_offered), MoveWarning(kind: .unknown("later")),
+          ])))
     #expect(arrival.marker == "Moved here from Linux box, 5m ago")
     #expect(arrival.peer.engineId == "e2" && arrival.moveId == "m1" && arrival.paneId == "p")
     #expect(
       arrival.lines == [
         "The last 6 messages are handed over",
         "Mac Studio doesn't offer the model this session used, so the agent uses its own default.",
-      ], "the warnings of `arrived` are kept by `started`")
-    #expect(moves.unfinished().isEmpty, "a started arrival is final")
-    #expect(moves.arrival(of: "other", here: "Mac", now: now) == nil)
-    moves.apply(
-      updated(
-        "m1", .started, side: .target, continuation: .native,
-        warnings: [MoveWarning(kind: .unknown("later"))]))
-    #expect(
-      moves.arrival(of: "p", here: "Mac Studio", now: now)?.lines == [
-        "The conversation continues with its own memory"
       ])
+    let native = try #require(said(arrivedPane(.native)))
+    #expect(native.marker == "Moved here from Linux box")
+    #expect(native.lines == ["The conversation continues with its own memory"])
+    #expect(said(movedPane(.arrived)) == nil, "it has not started yet")
   }
 
-  @Test("a move that did not start on this side is no arrival")
-  func notAnArrival() {
-    var moves = MoveOpenMoves()
-    for state in [MoveState.preparing, .prepared, .committing, .committed, .released] {
-      moves.apply(updated("s", state, side: .source))
+  @Test("pointers an arrival left name the server the project names")
+  func thePointersOfAnArrival() {
+    func said(_ host: String?) -> String {
+      MoveWords.warning(MoveWarning(kind: .lfs_pointers, subject: host), MoveWords.Names())
     }
-    moves.apply(updated("t", .started, side: .source, pane: "q"))
-    moves.apply(updated("u", .arrived, side: .target, pane: "r"))
-    for pane in ["p", "q", "r"] {
-      #expect(moves.arrival(of: pane, here: "Mac", now: Date()) == nil)
-    }
+    #expect(said(nil) == ClientPolicy.moveWarningLfsPointers)
+    #expect(said("files.example.invalid").contains(".lfsconfig names files.example.invalid as"))
   }
 
   @Test("the entry offers the arrival of a pane, naming this computer as its route does")
@@ -314,14 +314,13 @@ struct MoveOpenMovesTests {
     let client = EngineClient(socket: "/tmp/move-arrival-entry.sock")
     client.acceptPane(PaneLayoutFixture.pane("p", workspace: "w", mode: .agent))
     client.openMoves.accept(
-      .moveUpdated,
-      try JsonValue.encoded(
-        updated(
-          "m1", .started, side: .target, warnings: [MoveWarning(kind: .model_not_offered)])))
+      .moveUpdated, try JsonValue.encoded(updated("m1", .started, side: .target)))
+    #expect(MoveSheetEntry.arrival(for: "p", in: client) == nil, "the pane says it, not the event")
+    client.acceptPane(arrivedPane(.native, warnings: [MoveWarning(kind: .model_not_offered)]))
     #expect(
-      MoveSheetEntry.arrival(for: "p", in: client)?.lines.first?.hasPrefix("This computer") == true)
+      MoveSheetEntry.arrival(for: "p", in: client)?.lines.last?.hasPrefix("This computer") == true)
     client.moveRoute = route(rig)
-    #expect(MoveSheetEntry.arrival(for: "p", in: client)?.lines.first?.hasPrefix("Mac ") == true)
+    #expect(MoveSheetEntry.arrival(for: "p", in: client)?.lines.last?.hasPrefix("Mac ") == true)
     #expect(MoveSheetEntry.arrival(for: "none", in: client) == nil)
     #expect(MoveSheetEntry.record(for: "p", in: client) == nil)
   }

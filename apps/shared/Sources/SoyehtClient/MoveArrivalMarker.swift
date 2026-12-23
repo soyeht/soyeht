@@ -15,26 +15,19 @@ public struct MoveArrivalMarker: Sendable {
   public let lines: [String]
 }
 
-extension MoveOpenMoves {
-  /// The arrival of the pane `paneId`, when this window saw its move start there: the engine keeps
-  /// no move on a pane that started (contract 26, section 9.3), so the target's `started` event is
-  /// what says it. `here` is the name the warnings give this computer. A continuation this build
-  /// does not know is told as a handover, as the desktop does.
-  public func arrival(of paneId: String, here: String, now: Date) -> MoveArrivalMarker? {
-    guard let note = notes.first(where: { $0.arrival?.paneId == paneId }),
-      let peer = note.arrival?.peer
-    else { return nil }
-    var lines: [String] = []
-    if let continuation = note.continuation {
-      lines.append(MoveWords.memory(native: continuation == .native))
-    }
+extension MoveArrivalMarker {
+  /// The arrival of `pane`, when it is one. The engine writes `Pane.arrival` when the agent starts and
+  /// keeps it with the pane (contract 26, section 9.3), so a window that did not see the move says the
+  /// same. `here` is the name the warnings give this computer. A continuation this build does not know
+  /// is told as a handover, as the desktop does.
+  public init?(of pane: Pane, here: String, now: Date) {
+    guard let held = pane.arrival else { return nil }
     let names = MoveWords.Names(machine: here)
-    lines += note.warnings.map { MoveWords.warning($0, names) }.filter { !$0.isEmpty }
-    let ago = UsageTimestamp.date(from: note.at).map {
-      MoveWords.ago(at: $0.timeIntervalSince1970, now: now.timeIntervalSince1970)
-    }
-    return MoveArrivalMarker(
-      moveId: note.moveId, paneId: paneId, peer: peer,
-      marker: MoveWords.arrived(machine: peer.name, time: ago), lines: lines)
+    self.init(
+      moveId: held.moveId, paneId: pane.paneId, peer: held.peer,
+      marker: MoveWords.arrived(
+        machine: held.peer.name, time: MoveWords.ago(at: held.at, now: now)),
+      lines: [MoveWords.memory(native: held.continuation == .native)]
+        + (held.warnings ?? []).map { MoveWords.warning($0, names) }.filter { !$0.isEmpty })
   }
 }
