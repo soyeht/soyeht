@@ -118,6 +118,38 @@ fn a_slow_autosave_does_not_stall_terminal_output_or_requests() {
     assert_flowing(silence, slowest_request, "the save");
 }
 
+/// The delete of a folder whose text is still being saved, and a file made in it right behind, on one
+/// connection. The file is refused or made after the delete: it never goes with the folder.
+#[test]
+fn a_file_made_behind_a_delete_that_waits_for_a_save_is_not_lost() {
+    // Shorter than the wait of a delete for a save, so that the delete goes on after it.
+    let rig = Rig::with_environment(&[("SOYEHT_TEST_SLOW_DISK_MS", "500")]);
+    let mut editor = rig.client();
+    let project = rig.path.join("project");
+    fs::create_dir_all(project.join("big")).unwrap();
+    fs::write(project.join("big/note.txt"), "one\n").unwrap();
+    let workspace = editor.add_workspace(&project, "delete-then-create");
+    let opened = editor.open_file(&workspace, "big/note.txt");
+    type_after(&mut editor, &opened, 3, " two");
+
+    let delete = editor.send(
+        "project.entry.delete",
+        json!({"workspaceId":workspace,"path":"big","permanent":true,"idempotencyKey":"delete"}),
+    );
+    let create = editor.send(
+        "project.entry.create",
+        json!({"workspaceId":workspace,"path":"big/new.txt","kind":"file",
+            "idempotencyKey":"create"}),
+    );
+    let (deleted, created) = (editor.wait(delete), editor.wait(create));
+
+    let refused = created["error"]["data"]["kind"] == "stale_version";
+    assert!(
+        refused || project.join("big/new.txt").exists(),
+        "the file went with the folder: {deleted} {created}"
+    );
+}
+
 /// A rename that meets a save in flight waits for it, but off the lock: the person who renamed
 /// waits, nobody else does (ADR 0097). It used to sleep under the Core lock.
 #[test]

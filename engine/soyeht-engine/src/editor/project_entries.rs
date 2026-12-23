@@ -96,7 +96,9 @@ impl Core {
             passes: passes + 1,
             drafts,
         };
-        let wait = Offload::new(
+        // The requests behind this one on the connection wait too: a delete has not taken its place yet,
+        // so nothing would refuse the ones it clashes with.
+        Ok(Outcome::Offload(Offload::new(
             "The file is still being saved",
             SETTLE_WAIT + OFFLOAD_SLACK,
             move || {
@@ -112,13 +114,7 @@ impl Core {
                 core.apply_background();
                 core.project_entry_request(&connection, &method, &params, Some(settling))
             },
-        );
-        // A delete may go on for long, so the requests behind it on the connection do not wait.
-        Ok(Outcome::Offload(if deleting {
-            wait.concurrent()
-        } else {
-            wait
-        }))
+        )))
     }
 
     /// Starts the save of each pending draft under `path`. The first pass takes the drafts there
