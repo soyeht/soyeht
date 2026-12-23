@@ -102,7 +102,7 @@
         .fileChangedOnDisk,
         try .encoded(
           FileChangedOnDiskEvent(
-            eventId: 1, at: "", fileId: "file-1", diskRevision: 4, changedLines: [])))
+            eventId: "1", at: "", fileId: "file-1", diskRevision: "4", changedLines: [])))
     }
 
     /// Lets what was just answered run to wherever it waits next.
