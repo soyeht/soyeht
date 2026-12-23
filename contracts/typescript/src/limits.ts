@@ -172,5 +172,10 @@ export const limits = {
   "renderedViewSummaryChars": 200,
   "paneMaxCells": 1000,
   "paneSizedByNameChars": 64,
-  "lspIdleGraceMs": 180000
+  "lspIdleGraceMs": 180000,
+  "statusSequenceBytes": 4096,
+  "statusReports": 64,
+  "statusIdBytes": 128,
+  "statusIdParts": 8,
+  "statusNameBytes": 32
 } as const;

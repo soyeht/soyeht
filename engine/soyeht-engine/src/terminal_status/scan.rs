@@ -3,9 +3,12 @@
 //!
 //! It runs in the job that reads the output, with no lock. A read may cut a sequence at any byte,
 //! so what is open at the end of a read is carried to the next. Everything else of the output is
-//! passed over by looking for the next `ESC`.
+//! passed over by looking for the next `ESC`. The 8-bit forms of the two ends (`0x9d`, `0x9c`) are
+//! not read: in UTF-8 text those bytes are parts of other characters, and a harness that used them
+//! would only show no state.
 
 use super::reports::{Kind, Report, State};
+use soyeht_protocol::limits;
 
 const ESC: u8 = 0x1b;
 pub(super) const BEL: u8 = 0x07;
@@ -13,17 +16,9 @@ pub(super) const BEL: u8 = 0x07;
 const CAN: u8 = 0x18;
 const SUB: u8 = 0x1a;
 const INTRODUCER: &[u8] = b"\x1b]7501;";
-/// The longest whole sequence that is read, its two ends included; a longer one is dropped.
-const LONGEST: usize = 4 * 1024;
 
-/// What an id may be: segments of letters, digits and `_.+-`, joined by `/`.
-const LONGEST_ID: usize = 128;
-const LONGEST_SEGMENT: usize = 32;
-const DEEPEST_ID: usize = 8;
-/// The longest name of a program.
-const LONGEST_APP: usize = 32;
-
-/// The open sequence, from its `ESC` on; empty between sequences. It never holds [`LONGEST`].
+/// The open sequence, from its `ESC` on; empty between sequences. It never holds
+/// [`limits::STATUS_SEQUENCE_BYTES`].
 #[derive(Clone, Default)]
 pub(super) struct Scanner {
     held: Vec<u8>,
@@ -66,7 +61,7 @@ impl Scanner {
                     CAN | SUB => self.held.clear(),
                     _ => self.held.push(byte),
                 }
-                if self.held.len() >= LONGEST {
+                if self.held.len() >= limits::STATUS_SEQUENCE_BYTES {
                     self.held = Vec::new();
                 }
             }
@@ -103,7 +98,7 @@ pub(super) fn report(body: &[u8]) -> Option<Report> {
         match key.trim() {
             "state" => state = Some(value),
             "kind" => kind = Kind::told(value),
-            "app" => app = is_name(value, LONGEST_APP).then(|| value.to_owned()),
+            "app" => app = is_name(value).then(|| value.to_owned()),
             "id" if is_id(value) => id = value,
             "id" => return None,
             _ => {}
@@ -126,24 +121,24 @@ pub(super) fn report(body: &[u8]) -> Option<Report> {
     })
 }
 
-fn is_name(text: &str, longest: usize) -> bool {
-    (1..=longest).contains(&text.len())
+/// Whether `text` is the name of a program, or one part of an id.
+fn is_name(text: &str) -> bool {
+    (1..=limits::STATUS_NAME_BYTES).contains(&text.len())
         && text
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || b"_.+-".contains(&byte))
 }
 
 fn is_id(text: &str) -> bool {
-    text.len() <= LONGEST_ID
-        && text.split('/').count() <= DEEPEST_ID
-        && text
-            .split('/')
-            .all(|segment| is_name(segment, LONGEST_SEGMENT))
+    text.len() <= limits::STATUS_ID_BYTES
+        && text.split('/').count() <= limits::STATUS_ID_PARTS
+        && text.split('/').all(is_name)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use limits::STATUS_SEQUENCE_BYTES as LONGEST;
 
     /// The bodies found in `reads`, one read after another.
     fn bodies<'a>(reads: impl IntoIterator<Item = &'a [u8]>) -> Vec<String> {
@@ -303,7 +298,7 @@ mod tests {
             stream.extend(format!("\x1b]7501;state=working:progress={number}").bytes());
             stream.extend(end);
         }
-        for size in [4095, 65_536] {
+        for size in [LONGEST - 1, 65_536] {
             let found = bodies(stream.chunks(size));
             assert_eq!(found.len(), 600);
             assert_eq!(found[599], "state=working:progress=599");

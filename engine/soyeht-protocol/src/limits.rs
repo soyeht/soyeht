@@ -245,6 +245,16 @@ pub const PANE_MAX_CELLS: usize = 1000;
 pub const PANE_SIZED_BY_NAME_CHARS: usize = 64;
 /// How long the engine keeps a language server that nothing needs (no editor of its language open, no work unfinished) before it stops it, in milliseconds. Three minutes: enough to look at another file and come back without the server indexing the project again, short enough that an abandoned one gives its memory back.
 pub const LSP_IDLE_GRACE_MS: usize = 180000;
+/// The longest status sequence (`OSC 7501`) of a terminal's output that the engine reads, its two ends included; a longer one is dropped.
+pub const STATUS_SEQUENCE_BYTES: usize = 4096;
+/// The most reports of a harness the engine holds for one terminal pane; the least recently changed goes first.
+pub const STATUS_REPORTS: usize = 64;
+/// The longest `id` of a status report; a report with a longer one is dropped.
+pub const STATUS_ID_BYTES: usize = 128;
+/// The most parts, joined by `/`, of the `id` of a status report.
+pub const STATUS_ID_PARTS: usize = 8;
+/// The longest program name (`app`) of a status report, and the longest part of its `id`.
+pub const STATUS_NAME_BYTES: usize = 32;
 pub const FRAME_KIND_JSON: u8 = 1;
 pub const FRAME_KIND_TERMINAL: u8 = 2;
 pub const FRAME_KIND_ATTACHMENT: u8 = 3;
