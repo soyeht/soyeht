@@ -1,7 +1,10 @@
 """The culprit search of a red main (ADR 0089): a binary search of the first-parent commits since
 the last green main, probing each with only the failing step (`check_all.sh --only STEP`). It
 starts with a control run: the same probe on the last green main itself, on today's host. A step
-that fails there too is the host's or the environment's failure, and no commit is blamed.
+that fails there too is the host's or the environment's failure, and no commit is blamed. So is one
+whose search ends at a commit that cannot reach the step (`can_be_culprit`). Any other commit the search
+ends at is checked again before it is blamed (`recheck`): the commit before it still passes the step and
+it still fails it.
 """
 
 from __future__ import annotations
@@ -12,6 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
+import gate_plan
 import post_merge_hosts as hosts
 from gate_worktree import clean_worktree, git
 from post_merge_editor import EDITOR_STEP, lacks_measurement
@@ -29,6 +33,9 @@ class Search:
     probes: dict[str, str] = field(default_factory=dict)
     control: str = GOOD  # the probe of the last green main: BAD is the host's failure, SKIP unknown
     control_flaked: bool = False  # the control failed once and passed when run again
+    cleared: bool = False  # `culprit` cannot reach the failing step, so nothing was run again
+    suspect: str | None = None  # the commit the recheck did not confirm; `culprit` is None then
+    recheck: dict[str, str] = field(default_factory=dict)  # the last runs, the commit before it first
 
 
 def find_culprit(commits: list[str], probe: Callable[[str], str]) -> Search:
@@ -56,6 +63,21 @@ def find_culprit(commits: list[str], probe: Callable[[str], str]) -> Search:
     return Search(None, commits[low + 1 : high + 1], probes)
 
 
+def recheck(search: Search, parent: str, probe: Callable[[str], str]) -> None:
+    """Before `search.culprit` is blamed, the step runs once more on `parent`, the commit before it, and,
+    when it passes there, once more on the commit. Only a pass and then a failure confirm it: the runs
+    that led here can be minutes old, and a host that broke and recovered in between, or a test that
+    fails now and then, blames whatever commit it met. A run that says nothing (SKIP) leaves the commit
+    a candidate, which nobody reverts."""
+    suspect = search.culprit
+    for commit, confirms in ((parent, GOOD), (suspect, BAD)):
+        result = search.recheck[commit] = probe(commit)
+        if result != confirms:
+            search.culprit, search.suspect = None, suspect
+            search.candidates = [suspect] if result == SKIP else []
+            return
+
+
 def supports_only(root: Path, sha: str) -> bool:
     result = subprocess.run(["git", "show", f"{sha}:scripts/check_all.sh"], cwd=root,
                             capture_output=True, text=True)
@@ -75,10 +97,34 @@ def search_range(root: Path, green: str | None, sha: str) -> list[str]:
     return git(root, "rev-list", "--first-parent", "--reverse", f"{green}..{sha}", check=False).split()
 
 
+def check_out(worktree: Path, commit: str, persistent: bool) -> bool:
+    checkout = subprocess.run(
+        ["git", "checkout", "--quiet", "--detach", *(["--force"] if persistent else []), commit],
+        cwd=worktree, capture_output=True, text=True)
+    if checkout.returncode:
+        print(f"post_merge: cannot check out {commit[:12]}: {checkout.stderr.strip()}", flush=True)
+    elif persistent:
+        clean_worktree(worktree)
+    return checkout.returncode == 0
+
+
+def can_be_culprit(root: Path, worktree: Path, commit: str, area: str | None, persistent: bool) -> bool:
+    """Whether the paths `commit` changed can select the `area` of the failing step, by this
+    checkout's rules of the gate plan, applied to the workspaces and vector readers of the commit's own
+    tree. A probe that failed on a commit that cannot is noise: the
+    step ran the same code as on the commit before it. A commit that cannot be judged can be one."""
+    parent = parent_of(root, commit)
+    if parent is None or not check_out(worktree, commit, persistent):
+        return True
+    files = git(root, "diff", "--name-only", "--no-renames", "-z", parent, commit).split("\0")
+    return gate_plan.can_break(area, [path for path in files if path], worktree)
+
+
 def locate_culprit(root: Path, worktree: Path, green: str, commits: list[str], step: str,
                    command: list[str], scratch: Path, remote: Remote | None = None,
                    persistent: bool = False, measure: Callable[[], Load | None] | None = None,
-                   budget: WaitBudget | None = None) -> Search:
+                   budget: WaitBudget | None = None,
+                   can_be: Callable[[str], bool] = lambda commit: True) -> Search:
     """The control run first: `step` on `green`, the last green main, with the probe every commit
     gets, and once more when it fails: a flake on the green commit must not hide a real regression,
     so the host is blamed only for a failure that repeats. Only when it passes there does the search over `commits` (oldest to newest, the newest
@@ -87,7 +133,10 @@ def locate_culprit(root: Path, worktree: Path, green: str, commits: list[str], s
 
     `measure` (a timing step) reads the load of the host the probes run on: a probe waits for it
     to be quiet, and one that fails on a host that is (or turned) busy is skipped, so a busy host
-    never blames a commit; one that passes is good wherever it ran."""
+    never blames a commit; one that passes is good wherever it ran.
+
+    `can_be` says whether the commit the search ends at can be the culprit: one that cannot is `cleared`
+    with no further run, and any other goes through `recheck`."""
     probe = probe_of(root, worktree, step, command, scratch, remote, persistent, measure, budget)
     control = probe(green)
     flaked = False
@@ -98,6 +147,10 @@ def locate_culprit(root: Path, worktree: Path, green: str, commits: list[str], s
         return Search(None, [], {green: control}, control)
     search = find_culprit(commits, probe)
     search.control_flaked = flaked
+    if search.culprit:
+        search.cleared = not can_be(search.culprit)
+        if not search.cleared:
+            recheck(search, [green, *commits][commits.index(search.culprit)], probe)
     return search
 
 
@@ -110,15 +163,7 @@ def probe_of(root: Path, worktree: Path, step: str, command: list[str], scratch:
     probe_log = scratch / "probe.log" if step == EDITOR_STEP else None
 
     def probe(commit: str) -> str:
-        checkout = subprocess.run(
-            ["git", "checkout", "--quiet", "--detach", *(["--force"] if persistent else []), commit],
-            cwd=worktree, capture_output=True, text=True)
-        if persistent and not checkout.returncode:
-            clean_worktree(worktree)
-        if checkout.returncode:
-            print(f"post_merge: cannot check out {commit[:12]}: {checkout.stderr.strip()}", flush=True)
-            return SKIP
-        if not supports_only(root, commit):
+        if not check_out(worktree, commit, persistent) or not supports_only(root, commit):
             return SKIP
         if probe_log:
             probe_log.unlink(missing_ok=True)

@@ -43,6 +43,13 @@ public final class EngineClient {
   public internal(set) var paneLoops: [String: LoopConfig] = [:]
   /// The usage readings of the providers; the client asks the engine, the replica keeps them.
   public let usage = UsageReplica()
+  /// The `move.updated` events this connection received, for the carrier of a move to read.
+  public let moves = MoveInbox()
+  /// The moves that are not final, for the banner of one that did not finish (contract 26).
+  public internal(set) var openMoves = MoveOpenMoves()
+  /// The computers a session of this engine could move to: `MachineRegistry` gives it to every
+  /// client it holds, and what it reads there is observed. With none, "Move to…" is not offered.
+  public internal(set) var moveRoute: (@MainActor () -> MoveRoute?)?
   /// The trust of each open workspace's folder; the client asks the engine, the replica keeps it.
   public let projectTrust = ProjectTrustReplica()
   /// The avatars: the library and the avatar each workspace has (contract 19).
@@ -103,6 +110,9 @@ public final class EngineClient {
   public internal(set) var remote = RemoteMachineState()
   public internal(set) var drafts: AgentPromptDrafts = .shared
   public internal(set) var engineCapabilities: Set<String> = []
+  /// What the engine offered when it last greeted this client, kept when the connection drops;
+  /// none while it has not answered.
+  public internal(set) var lastOffered: Set<String>?
   @ObservationIgnored let terminalSinks = TerminalOutputSinks()
   #if os(macOS)
     @ObservationIgnored let terminalViewRegistry = MacTerminalViewRegistry()
@@ -472,7 +482,7 @@ public final class EngineClient {
       try applyDeviceEvent(eventName, params)
     case .paneUpdate, .panePermissionRequested, .panePermissionAnswered,
       .paneElicitationRequested, .paneElicitationAnswered, .paneQueued,
-      .paneQueuePaused, .paneQueueResumed, .paneSessionStarted, .paneTurnEnded,
+      .paneQueuePaused, .paneQueueResumed, .paneSessionStarted, .paneSessionReset, .paneTurnEnded,
       .paneSessionLost, .paneNeedsLogin, .paneAuthFinished, .paneConfigFailed,
       .paneHarnessSwitchStarted, .paneHarnessSwitchDone, .paneHarnessSwitchFailed:
       try applyAgentEvent(eventName, params)
@@ -503,47 +513,22 @@ public final class EngineClient {
     case .avatarModelsProgress: try avatarFace.applyProgress(params)
     case .authChallenge, .pairResult, .devicePairTailnetChanged, .engineUpdating, .engineRestarted,
       .ptydReconnected, .ptydLost, .paneConfigChanging, .paneConfigChanged,
-      // The carrier of a move (contract 26) reads these; nothing draws them before it exists.
-      .moveUpdated, .moveProgress,
+      // The progress of a move is told by the phases of its updates (contract 26).
+      .moveProgress,
       // The keep-awake switch (contract 27) reads this later.
       .powerChanged:
       break
     case .writingChanged: try applyWritingEvent(params)
+    case .moveUpdated:
+      moves.accept(eventName, params)
+      openMoves.accept(eventName, params)
     }
   }
+
   func applyWorkspaceClosed(_ params: JsonValue) {
     let workspaceId = params["workspaceId"].string
     workspaces.removeAll { $0.workspaceId == workspaceId }
     forgetWorkspace(workspaceId)
-  }
-  func applyPaneEvent(_ eventName: EventName, _ params: JsonValue) throws {
-    switch eventName {
-    case .paneCreated:
-      try applyPaneCreated(params.decoded(PaneCreatedEvent.self))
-    case .paneUpdated, .paneRenamed:
-      let pane = try params["pane"].decoded(Pane.self)
-      acceptPane(pane)
-    case .paneClosed: removePane(params["paneId"].string)
-    case .paneStateChanged:
-      let event = try params.decoded(PaneStateChangedEvent.self)
-      if let pane = pane(event.paneId) {
-        // The engine sends the pane and then its state: a state the pane holds already is not a
-        // change for any view.
-        if pane.state != event.state || pane.source != event.source
-          || pane.confidence != event.confidence || pane.phrase != event.phrase
-        {
-          paneStore.update(event.paneId) {
-            $0.state = event.state
-            $0.source = event.source
-            $0.confidence = event.confidence
-            $0.phrase = event.phrase
-          }
-          if let changed = self.pane(event.paneId) { renderedViews.paneChanged(changed) }
-        }
-        if pane.mode == .agent && event.state == .dead { refreshHarnesses() }
-      }
-    default: break
-    }
   }
 
   func acceptPane(_ pane: Pane) {
@@ -598,6 +583,7 @@ public final class EngineClient {
     try applyEditorSnapshot(sections, panes: panes)
     try applyWritingSnapshot(sections, panes: panes)
     try applyProjectTrustSnapshot(sections)
+    try openMoves.load(sections)
     applyWebSnapshot(panes: panes)
     pairRequests = requests
     cursor = UInt64(result.cursor)!

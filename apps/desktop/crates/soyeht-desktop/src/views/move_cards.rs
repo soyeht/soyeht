@@ -2,7 +2,9 @@
 //! and 10.5): the chip with the phase on the header of the pane that moves, and the banner
 //! "A move to {machine} didn't finish." under the top bar.
 
-use super::{hint::hint, menus, preferences::hairline_button, prelude::*, ui::notice_row};
+use super::{
+    cards::arrived_on, hint::hint, menus, preferences::hairline_button, prelude::*, ui::notice_row,
+};
 use crate::{
     move_ui::{self, Act},
     theme::{Palette, desktop, type_scale},
@@ -82,7 +84,7 @@ pub(super) fn unfinished_banner(
 ) -> Option<AnyElement> {
     let open = wb
         .state
-        .unfinished_moves(&move_ui::driven(wb))
+        .unfinished_moves(&move_ui::driven(wb), &arrived_on(wb))
         .into_iter()
         .next()?;
     // The carrier of this window starts from this computer's end of a move; the other end's
