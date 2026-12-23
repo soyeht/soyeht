@@ -82,7 +82,7 @@ impl Destination {
     }
 
     /// The panes this place is for: all of them, or those of one mode.
-    fn panes(self) -> InView {
+    fn panes(self) -> InView<'static> {
         match self {
             Self::Agents => InView::All,
             Self::Terminal => InView::Mode(PaneMode::Terminal),
@@ -103,13 +103,13 @@ impl Destination {
     }
 
     /// The panes the window draws in this place, for the state to tell what the person has seen
-    /// (contract 24, section 2): none while the form that starts an agent covers the stage, and the
-    /// `zoomed` pane alone while there is one.
-    pub fn in_view(self, start_shown: bool, zoomed: Option<&str>) -> InView {
-        if start_shown || !self.is_pane_grid() {
+    /// (contract 24, section 2): none while the `form` that starts an agent covers the stage, and
+    /// one pane when it is drawn `alone`.
+    pub fn in_view(self, form: bool, alone: Option<&str>) -> InView<'_> {
+        if form || !self.is_pane_grid() {
             return InView::Nothing;
         }
-        zoomed.map_or_else(|| self.panes(), |pane_id| InView::Only(pane_id.to_owned()))
+        alone.map_or_else(|| self.panes(), |pane_id| InView::Only(pane_id.into()))
     }
 
     /// Whether this place draws panes at all. The three writing places list the documents of
@@ -140,10 +140,7 @@ mod tests {
             terminal.in_view(false, None),
             InView::Mode(PaneMode::Terminal)
         );
-        assert_eq!(
-            agents.in_view(false, Some("p")),
-            InView::Only("p".to_owned())
-        );
+        assert_eq!(agents.in_view(false, Some("p")), InView::Only("p".into()));
         assert_eq!(
             Destination::Tasks.in_view(false, Some("p")),
             InView::Nothing

@@ -112,7 +112,7 @@ impl Render for Workbench {
         self.hold_trust_keys(window, cx);
         crate::inbox_flow::settle(self, window, cx);
         self.apply_focus_request(window, cx);
-        self.tell_what_is_in_view();
+        let on_stage = self.set_stage();
         self.settle_preedit(window, cx);
         self.settle_rename(window, cx);
         self.window.height = f32::from(window.viewport_size().height);
@@ -172,7 +172,7 @@ impl Render for Workbench {
                         row.pl(px(pane_layout::SCREEN_PADDING))
                     })
                     .children(self.rail_open.then(|| self.rail(palette, cx)))
-                    .child(self.stage(palette, cx)),
+                    .child(self.stage(on_stage, palette, cx)),
             )
             .children(
                 self.prefs_open()
@@ -243,7 +243,12 @@ impl Workbench {
     /// The panes of the selected workspace, tiled as its layout says. The outermost panes keep
     /// the margin the design gives them from the window and the top bar (24); beside the open
     /// rail the first one follows it after the grid's padding.
-    fn stage(&mut self, palette: &'static crate::theme::Palette, cx: &mut Context<Self>) -> Div {
+    fn stage(
+        &mut self,
+        on_stage: tiles::OnStage,
+        palette: &'static crate::theme::Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let outer = pane_layout::SCREEN_PADDING + pane_layout::GRID_PADDING;
         let stage = div()
             .flex_1()
@@ -259,7 +264,7 @@ impl Workbench {
             } else {
                 outer
             }));
-        stage.child(self.tiles(palette, cx))
+        stage.child(self.tiles(on_stage, palette, cx))
     }
 }
 

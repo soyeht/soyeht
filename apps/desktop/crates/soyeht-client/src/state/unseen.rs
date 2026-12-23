@@ -5,10 +5,11 @@
 use super::State;
 use crate::needs_you;
 use soyeht_protocol::{Pane, PaneMode, PaneState, TurnStopReason};
+use std::borrow::Cow;
 
 /// The panes of the selected workspace that the window draws.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub enum InView {
+pub enum InView<'a> {
     /// None: the place in view draws no panes, or another machine is in view.
     #[default]
     Nothing,
@@ -16,14 +17,25 @@ pub enum InView {
     /// Those of one mode: the place of the terminals, of the editors or of the web pages.
     Mode(PaneMode),
     /// One, drawn alone: the panes are zoomed.
-    Only(String),
+    Only(Cow<'a, str>),
+}
+
+impl InView<'_> {
+    fn into_owned(self) -> InView<'static> {
+        match self {
+            InView::Nothing => InView::Nothing,
+            InView::All => InView::All,
+            InView::Mode(mode) => InView::Mode(mode),
+            InView::Only(pane_id) => InView::Only(Cow::Owned(pane_id.into_owned())),
+        }
+    }
 }
 
 impl State {
     /// The window says what it draws. It says so every frame, and only a change does anything.
-    pub fn show(&mut self, in_view: InView) {
+    pub fn show(&mut self, in_view: InView<'_>) {
         if self.in_view != in_view {
-            self.in_view = in_view;
+            self.in_view = in_view.into_owned();
             self.settle_unseen();
         }
     }
@@ -111,7 +123,7 @@ mod tests {
         for (in_view, expected) in [
             (InView::All, [true, true]),
             (InView::Mode(PaneMode::Terminal), [true, false]),
-            (InView::Only("a".to_owned()), [false, true]),
+            (InView::Only("a".into()), [false, true]),
             (InView::Nothing, [false, false]),
         ] {
             state.show(in_view.clone());

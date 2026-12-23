@@ -174,17 +174,9 @@ impl Workbench {
         }
     }
 
-    /// Whether the form that starts an agent covers the stage.
-    fn start_shown(&self) -> bool {
+    /// Whether the form that starts an agent is open in this place.
+    pub(crate) fn start_shown(&self) -> bool {
         self.start.as_ref().is_some_and(|start| start.shown)
-    }
-
-    /// Tells the state which panes this frame draws: what ends in one of them is seen.
-    pub(crate) fn tell_what_is_in_view(&mut self) {
-        let focused = self.state.focused_pane().map(|pane| pane.pane_id.as_str());
-        let zoomed = self.stage.zoom.shown(focused);
-        let in_view = self.destination.in_view(self.start_shown(), zoomed);
-        self.state.show(in_view);
     }
 
     /// The pane that takes the keys, the paste and the typed text: the editor or the terminal in

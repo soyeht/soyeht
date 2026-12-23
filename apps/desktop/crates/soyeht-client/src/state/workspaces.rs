@@ -146,8 +146,13 @@ impl State {
         }
     }
 
-    /// Tells each agent's replica whether its conversation is on screen: the panes of the
-    /// selected workspace are, and the rest hold the small window.
+    /// Tells each agent's replica whether it keeps its whole conversation: the panes of the
+    /// selected workspace do, and the rest hold the small window.
+    ///
+    /// This is wider than what the person has seen (`State::is_seen`, the panes the window draws)
+    /// on purpose. A look at another place, or at one zoomed pane, must not drop the transcripts of
+    /// the workspace and read them again on the way back, while a reply that ends there was not
+    /// seen.
     pub(crate) fn settle_agent_windows(&mut self) {
         let selected = self.selected_workspace.as_deref();
         for pane in &self.panes {

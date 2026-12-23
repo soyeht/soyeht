@@ -9,10 +9,14 @@ use crate::{
         machines::{self, testing},
     },
 };
-use gpui::{Context, Entity, TestAppContext};
+use gpui::{Context, Entity, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
-use soyeht_client::{Event, State, machines::MachineId, needs_you};
-use soyeht_protocol::EventName;
+use soyeht_client::{
+    Connection, Event, State,
+    machines::MachineId,
+    needs_you::{self, Filter},
+};
+use soyeht_protocol::{EventName, WorkspacePaneLayoutAxis};
 
 const VECTOR: &str = include_str!("../../../../../../contracts/vectors/needs-you.json");
 
@@ -77,8 +81,9 @@ fn local(window: &Workbench) -> &State {
     }
 }
 
-/// Whether what ends in `pane_id` in `situation` is seen; none when this client has no such one.
-fn seen(cx: &mut TestAppContext, situation: &str, pane_id: &str) -> Option<bool> {
+/// A window that draws the workspace `w`, with `t` and `a` at work in it, and has the workspace
+/// `other`.
+fn at_work(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     let window: Entity<Workbench> = testing::window(cx, false);
     let other = json!({ "eventId": "9", "at": "now", "workspace": { "workspaceId": "other",
         "name": "other", "path": "/not-here/other", "layout": {} } });
@@ -91,27 +96,50 @@ fn seen(cx: &mut TestAppContext, situation: &str, pane_id: &str) -> Option<bool>
         told("a", "w", "working"),
     ];
     window.update(cx, |this, cx| testing::tell_local(this, open, cx));
-    // Both panes are in view first: the situation takes them away, or does not.
     let drawn = testing::draw(cx, &window);
-    let entered = window.update(drawn, |this, cx| {
+    (window, drawn)
+}
+
+/// Does something to the window and draws the frame that follows.
+fn then<T>(
+    window: &Entity<Workbench>,
+    drawn: &mut VisualTestContext,
+    act: impl FnOnce(&mut Workbench, &mut Context<Workbench>) -> T,
+) -> T {
+    let done = window.update(drawn, |this, cx| {
         cx.notify();
+        act(this, cx)
+    });
+    drawn.run_until_parked();
+    done
+}
+
+/// What the list says of a pane of this computer.
+fn needs_the_person(window: &Workbench, pane_id: &str) -> bool {
+    let rows = local(window).needs_you_rows();
+    let row = rows.iter().find(|row| row.pane_id == pane_id).unwrap();
+    row.state == needs_you::State::NeedsYou
+}
+
+/// Whether what ends in `pane_id` in `situation` is seen; none when this client has no such one.
+fn seen(cx: &mut TestAppContext, situation: &str, pane_id: &str) -> Option<bool> {
+    // Both panes are in view first: the situation takes them away, or does not.
+    let (window, drawn) = at_work(cx);
+    let entered = then(&window, drawn, |this, cx| {
         enter(situation, pane_id, this, cx)
     });
     if !entered {
         return None;
     }
-    drawn.run_until_parked();
     if situation.starts_with("window_") {
         // No frame says otherwise once the window is behind another one or minimised.
         drawn.deactivate_window();
         drawn.run_until_parked();
     }
-    let rows = window.update(drawn, |this, cx| {
+    Some(window.update(drawn, |this, cx| {
         testing::tell_local(this, vec![told(pane_id, "w", "idle"), turn_ended()], cx);
-        local(this).needs_you_rows()
-    });
-    let row = rows.iter().find(|row| row.pane_id == pane_id).unwrap();
-    Some(row.state != needs_you::State::NeedsYou)
+        !needs_the_person(this, pane_id)
+    }))
 }
 
 #[gpui::test]
@@ -129,4 +157,57 @@ fn a_view_shows_a_pane_when_the_shared_vector_says(cx: &mut TestAppContext) {
         }
     }
     assert_eq!(without, ["tab_not_open"; 2]);
+}
+
+/// The zoom is on a new pane that waits for its place, so the stage draws the others.
+#[gpui::test]
+fn the_panes_behind_a_zoom_that_has_no_pane_to_draw_are_seen(cx: &mut TestAppContext) {
+    let (window, drawn) = at_work(cx);
+    then(&window, drawn, |this, cx| {
+        let axis = WorkspacePaneLayoutAxis::Horizontal;
+        this.state.expect_split(9, "t", axis).unwrap();
+        testing::tell(this, vec![told("new", "w", "working")], cx);
+        zoom_on(this, "new");
+    });
+    then(&window, drawn, |this, cx| {
+        assert!(this.stage.zoom.is_zoomed());
+        testing::tell(this, vec![told("t", "w", "idle")], cx);
+        assert!(!needs_the_person(this, "t"));
+    });
+}
+
+/// The form that starts an agent covers the panes, and gives way to them while the engine is away.
+#[gpui::test]
+fn the_panes_drawn_in_place_of_a_form_are_seen(cx: &mut TestAppContext) {
+    let (window, drawn) = at_work(cx);
+    then(&window, drawn, |this, cx| this.open_start(cx));
+    then(&window, drawn, |this, cx| {
+        testing::tell(this, vec![told("t", "w", "idle")], cx);
+        assert!(needs_the_person(this, "t"), "behind the form");
+        testing::tell(this, vec![Event::Disconnected("gone".to_owned())], cx);
+    });
+    then(&window, drawn, |this, _| {
+        this.state.connection = Connection::Connected;
+        assert!(!needs_the_person(this, "t"), "drawn while the form was not");
+    });
+}
+
+/// Choosing the row of a terminal goes to its pane, whatever the window shows, and it is the one
+/// thing a row does (contract 24, section 1.1).
+#[gpui::test]
+fn choosing_the_row_of_a_terminal_opens_its_pane(cx: &mut TestAppContext) {
+    let (window, drawn) = at_work(cx);
+    then(&window, drawn, |this, cx| {
+        this.state.select_workspace("other");
+        this.destination = Destination::Tasks;
+        testing::tell(this, vec![told("t", "w", "waiting_for_you")], cx);
+        super::toggle(this, cx);
+        this.inbox.as_mut().unwrap().set_filter(Filter::NeedsYou);
+        super::request_open(this, cx);
+    });
+    window.update(drawn, |this, _| {
+        assert_eq!(this.state.focused_pane().unwrap().pane_id, "t");
+        assert_eq!(this.state.selected_workspace().unwrap().workspace_id, "w");
+        assert_eq!(this.destination, Destination::Agents);
+    });
 }

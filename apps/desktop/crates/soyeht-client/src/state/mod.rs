@@ -70,7 +70,7 @@ pub struct State {
     /// What the person has not seen of each pane's last turn, and the panes the window draws
     /// (`unseen`).
     pub(crate) unseen: HashMap<String, crate::needs_you::Unseen>,
-    in_view: InView,
+    in_view: InView<'static>,
     /// The message each pane sent or received a moment ago, for its header.
     pub(crate) message_flows: crate::message_flow::MessageFlows,
     /// The question an agent put to the person about a web pane (may it use the signed-in
