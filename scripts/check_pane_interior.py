@@ -103,6 +103,30 @@ RAW_COLOR = re.compile(
     rf"|\.(?:foregroundStyle|foregroundColor|background|fill|stroke|tint|border)"
     rf"\s*\(\s*\.{SYSTEM_COLOR}\b"
 )
+# AppKit takes a colour as an implicit member (`.labelColor`, `= .white`), which names no type. A
+# system colour name is refused wherever it stands; a plain colour name only where a colour is
+# expected, so that an enum case of the same name (`case .blue`, `== .red`) passes. `.clear` passes.
+SYSTEM_APPKIT_COLOR = (
+    r"(?:(?:label|secondaryLabel|tertiaryLabel|quaternaryLabel|text|textBackground|selectedText"
+    r"|selectedTextBackground|control|controlBackground|controlText|controlAccent|disabledControlText"
+    r"|windowBackground|windowFrameText|underPageBackground|separator|grid|link|placeholderText"
+    r"|selectedContentBackground|unemphasizedSelectedContentBackground|keyboardFocusIndicator"
+    r"|findHighlight|headerText|selectedMenuItemText)Color"
+    r"|system(?:Red|Green|Blue|Orange|Yellow|Brown|Pink|Purple|Gray|Teal|Indigo|Mint|Cyan|Fill"
+    r"|Background)|(?:secondary|tertiary)SystemBackground)"
+)
+PLAIN_COLOR = (
+    r"(?:black|white|gray|lightGray|darkGray|red|green|blue|cyan|magenta|yellow|orange|purple|pink"
+    r"|brown|teal|indigo|mint)"
+)
+IMPLICIT_COLOR = re.compile(
+    rf"(?<![\w)\]}}>?!])\.{SYSTEM_APPKIT_COLOR}\b"
+    # Assigned to something named a colour, a ternary's branches included.
+    rf"|[Cc]olor\w*\??[ \t]*=(?!=)[ \t]*(?:[^\n=]*?[?:][ \t]*)?\.{PLAIN_COLOR}\b"
+    # Passed as a colour: `color: .red`, `blended(withFraction: 0.5, of: .white)`.
+    rf"|(?:\bof|[Cc]olor)\s*:\s*\.{PLAIN_COLOR}\b"
+    r"|\bCGColor\s*[(.]"
+)
 HEX_LITERAL = re.compile(r'"#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?"')
 # The interior speaks Inter (`MacTheme.ui`); Nunito (`MacTheme.chrome`) stays in the window chrome.
 CHROME_FONT = re.compile(r"\bMacTheme\.chrome\s*\(")
@@ -161,6 +185,9 @@ def violations(source: str, spans: list[tuple[int, int]] | None = None) -> list[
     with_strings = strip_comments(source)
     found = [(m.start(), "neumorphic shadow inside a pane") for m in NEUMORPHIC.finditer(code)]
     found += [(m.start(), "color outside the palette roles") for m in RAW_COLOR.finditer(code)]
+    found += [
+        (m.start(), "color outside the palette roles") for m in IMPLICIT_COLOR.finditer(code)
+    ]
     found += [(m.start(), "window chrome font inside a pane") for m in CHROME_FONT.finditer(code)]
     found += [
         (m.start(), "literal hex color") for m in HEX_LITERAL.finditer(with_strings)

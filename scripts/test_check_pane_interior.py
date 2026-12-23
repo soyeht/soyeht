@@ -64,6 +64,37 @@ class PaneInteriorGateTests(unittest.TestCase):
         )
         self.assertEqual([line for line, _ in violations(source)], [1, 2, 3, 4, 5, 7])
 
+    def test_rejects_implicit_appkit_colors(self) -> None:
+        refused = [
+            "textView.textColor = .labelColor",
+            "layer.backgroundColor = .white",
+            "let a = NSColor(MacTheme.ink).blended(withFraction: 0.5, of: .white)",
+            "layer.borderColor = CGColor(red: 1, green: 1, blue: 1, alpha: 1)",
+            "layer.borderColor = flagged ? .black : .white",
+            "draw(color: .red)",
+            "let tint: NSColor = .controlAccentColor",
+            "let attributes = [NSAttributedString.Key.foregroundColor: .white]",
+            "path.fill = .systemRed",
+            "layer.shadowColor = .black.withAlphaComponent(0.2)",
+        ]
+        for line in refused:
+            self.assertEqual([number for number, _ in violations(line)], [1], line)
+
+    def test_accepts_roles_clear_and_enum_cases_named_like_colors(self) -> None:
+        accepted = [
+            "textView.textColor = NSColor(MacTheme.ink)",
+            "layer.backgroundColor = .clear",
+            "[.foregroundColor: NSColor(MacTheme.ink), .backgroundColor: NSColor(MacTheme.well)]",
+            "case .blue: MacTheme.agentBlue",
+            "if owner.color == .red { mark() }",
+            "let font = NSFont.systemFont(ofSize: 12)",
+            "label.font = .systemFont(ofSize: 11)",
+            "label.textColor = selected ? accentInk : NSColor(MacTheme.ink)",
+            "func color(_ role: Role) -> CGColor { layer.color(role) }",
+        ]
+        for line in accepted:
+            self.assertEqual(violations(line), [], line)
+
     def test_rejects_the_window_chrome_font(self) -> None:
         source = "\n".join(
             [
