@@ -124,6 +124,7 @@ pub(super) fn start(
         connection,
         (method::AVATAR_ASSIGN, params),
         &create,
+        None,
         Some(extras),
     )
 }

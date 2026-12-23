@@ -45,6 +45,11 @@ pub trait Hooks: Send + Sync {
         None
     }
 
+    /// Runs where a request does its disk work, just before it: on a thread that does not hold the
+    /// Core lock (ADR 0079). `method` is the request's. A test holds one request there and sees
+    /// that the others, and terminal output, go on.
+    fn before_disk_work(&self, _method: &str) {}
+
     /// The file that says an administrator manages the servers of Claude Code (ADR 0165), in place
     /// of the system's. A test points it into its own folder, so the machine it runs on does not
     /// decide the result.
@@ -244,6 +249,18 @@ pub trait Hooks: Send + Sync {
     /// A recognizer that replaces the system's for `ink.recognize`.
     fn ink_recognizer(&self) -> Option<Box<dyn Recognizer>> {
         None
+    }
+
+    /// Run off the Core lock just before `pane.view.say` writes its paste: a test has the harness
+    /// say something between the engine's check and the write.
+    fn view_say_before_paste(&self) -> Box<dyn FnOnce() + Send> {
+        Box::new(|| {})
+    }
+
+    /// Run off the Core lock once the paste of `pane.view.say` is written, before the engine
+    /// checks again for its Enter.
+    fn view_say_after_paste(&self) -> Box<dyn FnOnce() + Send> {
+        Box::new(|| {})
     }
 
     /// Whether [`Hooks::lock_held`] wants to hear of every hold of the Core lock. Asked as the lock

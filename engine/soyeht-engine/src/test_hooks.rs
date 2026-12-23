@@ -70,6 +70,10 @@ const CLONE_LOCAL_ORIGINS: &str = "test-clone-local-origins";
 const MOVE_CLONE_DELAY: &str = "test-move-clone-delay-ms";
 /// Written when that wait starts: git has exited, so a test can stop the engine.
 const MOVE_CLONE_REACHED: &str = "test-move-clone-reached";
+/// While it exists, `pane.view.say` waits before its paste.
+const SAY_HOLD_BEFORE_PASTE: &str = "test-say-hold-before-paste";
+/// While it exists, `pane.view.say` waits after its paste, before it checks for its Enter.
+const SAY_HOLD_AFTER_PASTE: &str = "test-say-hold-after-paste";
 const MOVE_PUSH_DELAY: &str = "test-move-push-delay-ms";
 /// Where the test agent keeps its sessions: the declaration `session_layout::of` reads.
 const SESSION_LAYOUT: &str = "test-session-layout";
@@ -77,6 +81,20 @@ const SESSION_LAYOUT: &str = "test-session-layout";
 const RECORD_HOME: &str = "test-record-home";
 /// An administrator manages the servers of Claude Code while this file exists.
 const CLAUDE_MANAGED_SERVERS: &str = "test-claude-managed-servers";
+/// Holds the request whose method this file names at its disk work, until the file is gone.
+const HOLD_DISK_WORK: &str = "test-hold-disk-work";
+/// Has a line for each request held there until one goes on, so a test knows they got there and
+/// are there still.
+const DISK_WORK_HELD: &str = "test-disk-work-held";
+/// The line of a request whose thread holds the Core lock while it does its disk work: it is not held
+/// there, for nobody could be served meanwhile, and the file stays.
+const HELD_UNDER_THE_LOCK: &[u8] = b"under the lock\n";
+/// The line a request adds there when it went on because it was held for too long, not because the
+/// test let it go. The file then stays.
+const HOLD_GIVEN_UP: &[u8] = b"given up\n";
+/// How long a held request waits for the marker to go: a test that fails does not hold the engine
+/// for ever. It stays under the deadline of the request's `Offload`.
+const HOLD_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
 /// Recording what an arrival's step made fails when this file holds the step's name (`branch` or
 /// `worktree`).
 const FAIL_MOVE_RECORD: &str = "test-fail-move-record";
@@ -224,6 +242,24 @@ impl FileHooks {
         // A marker that holds no number is the same as no marker: the hook then does nothing.
         text.trim().parse().ok()
     }
+
+    /// Waits while the marker `name` exists, at most as long as a request may take, and writes
+    /// `<name>-reached` when it starts to.
+    fn held(&self, name: &str) -> Box<dyn FnOnce() + Send> {
+        let held = self.marker(name);
+        let reached = self.marker(&format!("{name}-reached"));
+        Box::new(move || {
+            if !held.exists() {
+                return;
+            }
+            // A marker that cannot be written leaves the test waiting for it, which it reports.
+            std::fs::write(reached, "").unwrap_or_default();
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while held.exists() && std::time::Instant::now() < until {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        })
+    }
 }
 
 impl Hooks for FileHooks {
@@ -348,6 +384,38 @@ impl Hooks for FileHooks {
         Some(PathBuf::from(text.trim())).filter(|home| home.is_absolute())
     }
 
+    fn before_disk_work(&self, method: &str) {
+        let holds = || {
+            std::fs::read_to_string(self.marker(HOLD_DISK_WORK))
+                .is_ok_and(|text| text.trim() == method)
+        };
+        if !holds() {
+            return;
+        }
+        let held = self.marker(DISK_WORK_HELD);
+        let note = |line: &[u8]| {
+            // A marker that cannot be written leaves the test waiting for it, which it reports.
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&held)
+                .and_then(|mut file| std::io::Write::write_all(&mut file, line))
+                .unwrap_or_default();
+        };
+        if soyeht_process::forbidden().is_some() {
+            return note(HELD_UNDER_THE_LOCK);
+        }
+        note(b"held\n");
+        let limit = std::time::Instant::now() + HOLD_LIMIT;
+        while holds() && std::time::Instant::now() < limit {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        if holds() {
+            return note(HOLD_GIVEN_UP);
+        }
+        std::fs::remove_file(&held).unwrap_or_default();
+    }
+
     fn claude_managed_servers(&self) -> Option<PathBuf> {
         Some(self.marker(CLAUDE_MANAGED_SERVERS))
     }
@@ -364,6 +432,14 @@ impl Hooks for FileHooks {
     fn move_push_delay(&self) -> std::time::Duration {
         self.number(MOVE_PUSH_DELAY)
             .map_or(std::time::Duration::ZERO, std::time::Duration::from_millis)
+    }
+
+    fn view_say_before_paste(&self) -> Box<dyn FnOnce() + Send> {
+        self.held(SAY_HOLD_BEFORE_PASTE)
+    }
+
+    fn view_say_after_paste(&self) -> Box<dyn FnOnce() + Send> {
+        self.held(SAY_HOLD_AFTER_PASTE)
     }
 
     fn move_clone_whole(&self) -> Box<dyn FnOnce() + Send> {

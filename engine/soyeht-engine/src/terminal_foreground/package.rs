@@ -201,7 +201,7 @@ impl Versions {
     }
 
     /// The process in front of the pane, when its manifest is still to be read.
-    fn unread(&self, pane_id: &str) -> Option<&Process> {
+    pub(super) fn unread(&self, pane_id: &str) -> Option<&Process> {
         let latest = self.0.get(pane_id)?;
         (latest.in_front && !latest.was_read).then_some(&latest.process)
     }

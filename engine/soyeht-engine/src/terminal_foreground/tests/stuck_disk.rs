@@ -233,9 +233,12 @@ fn a_pane_that_closed_while_its_manifest_was_read_is_left_alone() {
     stuck.scan();
     let pane = stuck.pane.clone();
     stuck.scan_again(&pane);
+    let remembered = |core: &Core| core.foreground().versions.unread(&pane).is_some();
+    assert!(remembered(&stuck.rig.core));
     let running = stuck.rig.core.panes.get_mut(&pane).unwrap();
     running.stored.closed = true;
-    stuck.rig.core.foreground_mut().forget(&pane);
+    stuck.rig.core.release_closed_pane(&pane).unwrap();
+    assert!(!remembered(&stuck.rig.core));
     stuck.let_go();
     assert_eq!(stuck.version(), None);
     assert!(stuck.rig.core.foreground().printed.is_empty());

@@ -151,7 +151,9 @@ while the Mac's “Pair iPhone or iPad” window is open:
    reconnects with the normal handshake. Refusal reasons: `expired`,
    `consumed`, `bad_proof`, `denied`, `revoked`.
 `device.revoke {deviceId}` invalidates the token, closes open connections and
-removes that device's push tokens.
+removes that device's push tokens. From then on its open connections ask for nothing more: a request
+the engine had not begun is refused with `unauthorized`. A device that revokes itself still reads the
+answer to that call, after which its connection closes.
 **The person's code (ADR 0164).** On a system that cannot attest the app, the engine asks for
 an action no program of the same user can fake. The rule is chosen by platform alone, never by a
 failed attestation: `SignedApp` on macOS (everything in this section as written), `PersonsCode`
@@ -713,7 +715,7 @@ not start says so, and a start may pass when another pane closes, ADR 0169),
 pane the command runs in; the message says how to start the harness so that it can send, and nothing is stored,
 contract 29 H6, ADR 0223),
 `push_unavailable` (`push.register` while the engine cannot send alerts, §2.3; nothing is stored),
-`pairing_code_invalid` (`device.pair.decide` with a missing or wrong `approvalCode` on an engine that offers `pairing-code`, §2.2; nothing is approved, the third wrong code denies the request, and the message says how many tries are left),
+`terminal_only` (`pane.view.say` for a pane whose screen the engine cannot know: the person types in the terminal, contract 28 §5), `harness_busy` (`pane.view.say` while the engine is not told the harness waits at its prompt: the client keeps the message and sends it when the page says `idle`, contract 28 §5), `pairing_code_invalid` (`device.pair.decide` with a missing or wrong `approvalCode` on an engine that offers `pairing-code`, §2.2; nothing is approved, the third wrong code denies the request, and the message says how many tries are left),
 `adapter_not_acknowledged` (a built-in agent that its package runner downloads unchecked,
 `HarnessInfo.package` with `packageLocked` false, was asked to start without a person's
 acknowledgement of that exact `name@version`: `pane.create` and `pane.harness.switch` carry it as

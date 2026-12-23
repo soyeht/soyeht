@@ -140,6 +140,9 @@ pub fn to_value(value: &impl Serialize) -> Result<Value> {
     serde_json::to_value(value).map_err(|_| errors::internal("Serialization failed"))
 }
 
+/// The generation of a pane's first process.
+pub(crate) const FIRST_GENERATION: u32 = 1;
+
 /// A pane the engine creates: idle and in the protocol's own words, with a fresh id, a first
 /// generation, no size, no recording, the experiment capture off and no optional field set. A
 /// site sets what differs with `..new_pane(..)` or the setters of `PaneSetup`.
@@ -159,7 +162,7 @@ pub(crate) fn new_pane(
         source: StateSource::Protocol,
         confidence: 1.0,
         phrase: "Ready".into(),
-        generation: 1,
+        generation: FIRST_GENERATION,
         cols: 0,
         rows: 0,
         record: false,
