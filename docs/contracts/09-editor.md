@@ -52,12 +52,14 @@ watches the disk, keeps history); the app renders and edits.
 9b. In-file find and replace (`Cmd+F`, `Cmd+Option+F`, `Cmd+G`,
     `Cmd+Shift+G`, Escape) over the whole file with case, whole-word and
     regex toggles, a match count, and Replace All as one undo step (ADR 0073).
-9c. The caret is on screen. Without soft wrap (the default, ADR 0074) a long line scrolls
-    sideways; with View > Soft Wrap (`Cmd+Option+Z`) it wraps at the width of the text area.
-    Either way the Mac view follows the caret after typing, deleting, pasting and Vim motions,
-    within what the project panel and the Markdown preview leave of the pane. Go to Line and
-    Go to Symbol count lines in the whole file: the page that holds the line is read when the
-    loaded one does not, and the view scrolls to it.
+9c. The view follows the caret after typing, deleting, pasting and Vim motions (in a visual
+    selection, the end being moved; with several carets, the first). Without soft wrap (the
+    default, ADR 0074) a long line scrolls sideways; with View > Soft Wrap (`Cmd+Option+Z`) it
+    wraps at the width of the text area; either way within what the project panel and the
+    Markdown preview leave of the pane. Go to Line and Go to Symbol count lines in the whole
+    file: the page that holds the line is read when the loaded one does not, and the view
+    scrolls to it. A page read that a later key, change or page request overtook is asked
+    again rather than shown.
     The caret lands at the line's start; a number past the end names the last line; an entry
     that is not a line number, or a page that cannot be read, leaves the caret where it was.
 9d. Start and end of the file. `Cmd+Up` and `Cmd+Down`, their `Shift` forms and Vim's `gg` and

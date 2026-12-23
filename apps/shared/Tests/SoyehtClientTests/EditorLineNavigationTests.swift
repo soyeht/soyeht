@@ -24,6 +24,15 @@
     #expect(landed.text.substring(from: landed.range.location).hasPrefix("line 19998\n"))
   }
 
+  /// Go to Symbol names a line and a column.
+  @MainActor @Test func aSymbolPastTheLoadedPageIsReachedAtItsColumn() async throws {
+    let file = try await LargeEditorFile(total: 20_000)
+    defer { file.stop() }
+    try await file.client.goToEditorLine("file-1", line: 5_000, column: 5)
+    let landed = try file.landing()
+    #expect(landed.text.substring(from: landed.range.location).hasPrefix("5000\n"))
+  }
+
   @MainActor @Test func goToALinePastTheEndIsTheLastLine() async throws {
     let file = try await LargeEditorFile(total: 20_000)
     defer { file.stop() }

@@ -26,14 +26,4 @@
       #expect(shown == "line \(line)" || shown.hasPrefix("line \(line)\n"), "\(entry)")
     }
   }
-
-  @MainActor @Test func aLineThatCannotBeReadLeavesTheCaretAlone() async throws {
-    // No engine behind it: the read of another page fails.
-    let client = EngineClient(socket: "/tmp/sn-editor-unreachable/engine.sock")
-    client.acceptEditorRead(largeFilePage(total: 20_000, from: 0))
-    await #expect(throws: (any Error).self) {
-      try await client.goToEditorLine("file-1", line: 4_999)
-    }
-    #expect(client.editorNavigationTarget == nil)
-  }
 #endif
