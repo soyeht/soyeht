@@ -25,6 +25,24 @@ import SoyehtClient
     }
   #endif
 
+  /// A code editor wants none of the system's typing aids. The text belongs to the engine, and an
+  /// aid that completes, corrects or rewrites it would put in the file what the person did not type.
+  func turnOffSystemTypingAids() {
+    isAutomaticQuoteSubstitutionEnabled = false
+    isAutomaticDashSubstitutionEnabled = false
+    isAutomaticTextReplacementEnabled = false
+    isAutomaticSpellingCorrectionEnabled = false
+    isContinuousSpellCheckingEnabled = false
+    isGrammarCheckingEnabled = false
+    isAutomaticTextCompletionEnabled = false
+    isAutomaticLinkDetectionEnabled = false
+    isAutomaticDataDetectionEnabled = false
+    smartInsertDeleteEnabled = false
+    inlinePredictionType = .no
+    mathExpressionCompletionType = .no
+    writingToolsBehavior = .none
+  }
+
   override func insertText(_ insertString: Any, replacementRange: NSRange) {
     #if SOYEHT_PERFORMANCE_METER
       onPerformanceInsertText?()
