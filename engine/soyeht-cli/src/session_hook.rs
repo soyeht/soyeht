@@ -15,11 +15,12 @@ use soyeht_cli::{Client, Error, Result};
 use soyeht_platform::log;
 use soyeht_protocol::{
     PaneViewAskEvent, PaneViewAskParams, PaneViewAskResult, PaneViewBindParams, PaneViewBindResult,
-    method,
+    handshake::HOOK_DEADLINE, method,
 };
 use std::{
     io::{self, Read},
     path::Path,
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 /// The log file of the hook command, rotated by the platform's log.
@@ -49,11 +50,14 @@ struct Dialog {
     /// Set when the event that says the dialog is a notification, which holds the dialog's
     /// details in place of the tool's name and input.
     notice: Option<Notice>,
+    /// The events of a tool or a subagent that starts: the harness is at work, and no question is
+    /// over.
+    working: &'static [&'static str],
 }
 
 impl Dialog {
     fn has(&self, event: &str) -> bool {
-        [self.asked, self.ran, self.ended]
+        [self.asked, self.ran, self.ended, self.working]
             .iter()
             .any(|events| events.contains(&event))
     }
@@ -76,7 +80,11 @@ const NO_DIALOG: Dialog = Dialog {
     ran: &[],
     ended: &[],
     notice: None,
+    working: &[],
 };
+
+/// The event a harness runs as a turn ends and it goes back to its input prompt.
+const TURN_END: &str = "Stop";
 
 /// The hooks of Claude Code and Codex name the same events for the dialog: `PermissionRequest`
 /// when it is shown, and the tool that ran, the turn that ended or the prompt the person sent
@@ -86,6 +94,8 @@ const HOOKED_DIALOG: Dialog = Dialog {
     ran: &["PostToolUse", "PostToolUseFailure"],
     ended: &["Stop", "UserPromptSubmit"],
     notice: None,
+    // Codex has no hook for these installed (`CODEX_HOOK_EVENTS` of the engine), so none reaches it.
+    working: &["PreToolUse", "SubagentStart"],
 };
 
 /// The fields of the payload that say what a tool is asked to do, the first present first.
@@ -105,12 +115,15 @@ const GEMINI_DIALOG: Dialog = Dialog {
         tools: &[("exec", "run_shell_command")],
         summary: &["command", "filePath", "toolName", "prompt", "title"],
     }),
+    working: &[],
 };
 
 /// The most characters of a summary and of a tool's name the command tells (the wire's bounds of
 /// 1024 and 128); the view keeps a line of the summary, and a longer one is told as `truncated`.
 const SUMMARY_CHARS: usize = 1024;
 const TOOL_CHARS: usize = 32;
+/// The most of a session start's `source` (the wire's bound); a longer word is none.
+const SOURCE_CHARS: usize = 32;
 
 /// A harness that is not listed (one the person wired by hand, for instance) names its session
 /// in one of the ways the listed ones do.
@@ -213,9 +226,31 @@ pub fn session_hook(client: &mut Client, harness: &str, argument: Option<&str>) 
     let Some(told) = told(harness, &payload) else {
         return Ok(json!({}));
     };
+    client.retry_the_bind();
     rpc::<PaneViewBindResult>(client, method::PANE_VIEW_BIND, serde_json::to_value(told)?)?;
     // Command hooks read an empty JSON object as "no change to the turn".
     Ok(json!({}))
+}
+
+/// Set by whoever answers the harness first: the hook as it ends, or its deadline.
+static ANSWERED: AtomicBool = AtomicBool::new(false);
+
+/// Whether the caller is the one that answers the harness.
+pub fn answers() -> bool {
+    !ANSWERED.swap(true, Ordering::SeqCst)
+}
+
+/// Ends the process before its harness would, whatever the hook waits for: the harness sees a hook
+/// that did nothing, and the log says why.
+pub fn end_by_the_deadline() {
+    std::thread::spawn(|| {
+        std::thread::sleep(HOOK_DEADLINE);
+        if answers() {
+            log::event("cli.session_hook_ended", &[("kind", "deadline")]);
+            println!("{{}}");
+            std::process::exit(0);
+        }
+    });
 }
 
 fn tell_question(client: &mut Client, asked: PaneViewAskParams) -> Result<()> {
@@ -233,7 +268,7 @@ fn parse(payload: &[u8]) -> Result<Value> {
 /// What a hook whose payload cannot be read whole tells the engine, for a harness with a dialog,
 /// from the members that came whole (the harnesses write the event's name and the call before what
 /// the tool returned). A turn's event, and a tool's whose call is whole, end their question as
-/// ever. What may have been a question is told as one with no line, which has no answers and
+/// ever, and the start of a tool still says the harness is at work. What may have been a question is told as one with no line, which has no answers and
 /// leaves none to the ones told around it (contract 28, section 7). Another event says nothing.
 fn unread(harness: &str, payload: &[u8]) -> Option<PaneViewAskParams> {
     let dialog = &fields(harness).dialog;
@@ -246,11 +281,13 @@ fn unread(harness: &str, payload: &[u8]) -> Option<PaneViewAskParams> {
     let call = ["tool_name", "tool_input"]
         .iter()
         .all(|name| members.contains_key(*name));
-    let ends = event.is_some_and(|event| {
-        dialog.ended.contains(&event) || (dialog.ran.contains(&event) && call)
+    let tells = event.is_some_and(|event| {
+        dialog.ended.contains(&event)
+            || dialog.working.contains(&event)
+            || (dialog.ran.contains(&event) && call)
     });
     let other = event.is_some_and(|event| !dialog.asked.contains(&event));
-    if ends {
+    if tells {
         return question(harness, &Value::Object(members));
     }
     if other {
@@ -262,6 +299,7 @@ fn unread(harness: &str, payload: &[u8]) -> Option<PaneViewAskParams> {
         tool: None,
         summary: None,
         truncated: Some(true),
+        turn_ended: None,
     })
 }
 
@@ -343,15 +381,19 @@ pub fn ended_quietly(error: &Error) {
 /// event after the tool ran does), which tells the engine which question is over; the others
 /// (a turn ended, a prompt was sent) end whatever is held.
 fn question(harness: &str, payload: &Value) -> Option<PaneViewAskParams> {
-    let event = payload["hook_event_name"].as_str()?;
+    let name = payload["hook_event_name"].as_str()?;
     let dialog = &fields(harness).dialog;
-    let event = if dialog.asked.contains(&event) {
+    let event = if dialog.asked.contains(&name) {
         PaneViewAskEvent::Asked
-    } else if dialog.ran.contains(&event) || dialog.ended.contains(&event) {
+    } else if dialog.ran.contains(&name) || dialog.ended.contains(&name) {
         PaneViewAskEvent::Settled
+    } else if dialog.working.contains(&name) {
+        PaneViewAskEvent::Working
     } else {
         return None;
     };
+    // A start says only that the harness is at work: it names no question.
+    let named = event != PaneViewAskEvent::Working;
     let notice = dialog
         .notice
         .as_ref()
@@ -377,16 +419,22 @@ fn question(harness: &str, payload: &Value) -> Option<PaneViewAskParams> {
             SUMMARY_FIELDS,
         ),
     };
-    let summary = keys.iter().find_map(|key| input[*key].as_str());
+    let summary = keys
+        .iter()
+        .find_map(|key| input[*key].as_str())
+        .filter(|_| named);
     Some(PaneViewAskParams {
         harness: harness.to_owned(),
         event,
-        tool: tool.map(|name| name.chars().take(TOOL_CHARS).collect()),
+        tool: tool
+            .filter(|_| named)
+            .map(|name| name.chars().take(TOOL_CHARS).collect()),
         summary: summary.map(|text| text.chars().take(SUMMARY_CHARS).collect()),
         // A summary the command cut is one the person is not shown whole.
         truncated: summary
             .is_some_and(|text| text.chars().count() > SUMMARY_CHARS)
             .then_some(true),
+        turn_ended: (name == TURN_END).then_some(true),
     })
 }
 
@@ -404,6 +452,9 @@ fn told(harness: &str, payload: &Value) -> Option<PaneViewBindParams> {
         harness: harness.to_owned(),
         session_id: session.to_owned(),
         transcript_path: text(fields.path).map(str::to_owned),
+        source: text(&["source"])
+            .filter(|source| source.len() <= SOURCE_CHARS)
+            .map(str::to_owned),
     })
 }
 
@@ -451,6 +502,7 @@ mod tests {
             assert_eq!(told.harness, harness);
             assert_eq!(told.session_id, session);
             assert_eq!(told.transcript_path.as_deref(), path);
+            assert_eq!(told.source.as_deref(), payload["source"].as_str());
         }
     }
 
@@ -500,6 +552,17 @@ mod tests {
                 let settled = question(harness, &payload).unwrap();
                 assert_eq!(settled.event, PaneViewAskEvent::Settled, "{event}");
                 assert!(settled.tool.is_none() && settled.summary.is_none());
+                // Only the end of a turn says the harness is back at its prompt.
+                assert_eq!(settled.turn_ended, (event == "Stop").then_some(true));
+            }
+            // A tool or a subagent that starts says the harness is at work, and ends nothing.
+            for event in ["PreToolUse", "SubagentStart"] {
+                let payload = json!({"session_id":"s1","hook_event_name":event,
+                    "tool_name":"Bash","tool_input":{"command":"ls"}});
+                let working = question(harness, &payload).unwrap();
+                assert_eq!(working.event, PaneViewAskEvent::Working, "{event}");
+                assert!(working.tool.is_none() && working.summary.is_none());
+                assert_eq!(working.turn_ended, None);
             }
             // The event after the tool ran says which tool and line it was.
             let ran = json!({"hook_event_name":"PostToolUse","tool_name":"Bash",
@@ -628,6 +691,11 @@ mod tests {
             assert_eq!(settled.event, PaneViewAskEvent::Settled, "{event}");
             assert!(settled.tool.is_none() && settled.summary.is_none());
         }
+        // The start of a tool with a long input, a file to write for one.
+        let starts =
+            br#"{"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"content":"xx"#;
+        let working = unread("registry.claude-acp", starts).unwrap();
+        assert_eq!(working.event, PaneViewAskEvent::Working);
         assert_eq!(leading(b"{\"a\":1,\"b\":23").len(), 1);
     }
 

@@ -99,6 +99,9 @@ mod rendered_view;
 // Its stand-in dialog is `stty` and `dd`, and it drives `terminal_sender`, below.
 #[cfg(unix)]
 mod rendered_view_questions;
+// Its stand-in harness is a `#!/bin/sh` script, which Windows does not run.
+#[cfg(unix)]
+mod rendered_view_say;
 // Its stand-in for the harness is a `#!/bin/sh` script, which Windows does not run.
 #[cfg(unix)]
 mod rendered_view_served;

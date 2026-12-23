@@ -95,6 +95,7 @@ fn run(hook: &mut bool) -> Result<Output> {
     )?;
     if *hook {
         session_hook::keep_log(&directory);
+        session_hook::end_by_the_deadline();
     }
     // These commands talk to the system's service manager and the files of the profile, not to
     // the engine, which may not be running (yet, or any more). `avatar` reads its catalogue and
@@ -142,7 +143,12 @@ fn run(hook: &mut bool) -> Result<Output> {
             Ok(binding) if !binding.is_empty() => binding,
             _ => return Err(Error::MissingPaneBinding),
         };
-        Client::connect_bound(&directory, &binding).map_err(Error::for_pane_binding)
+        let connected = if args.first().is_some_and(|arg| arg == "__session-hook") {
+            Client::connect_session_hook(&directory, &binding)
+        } else {
+            Client::connect_bound(&directory, &binding)
+        };
+        connected.map_err(Error::for_pane_binding)
     } else {
         Client::connect(&directory)
     };
@@ -169,6 +175,10 @@ fn main() {
             std::process::exit(1)
         }
     });
+    // The deadline of the hook answered, and is ending the process.
+    while hook && !session_hook::answers() {
+        std::thread::park();
+    }
     match printed {
         Ok(output) => println!("{output}"),
         Err(error) if hook => {
