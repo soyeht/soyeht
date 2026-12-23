@@ -1,6 +1,8 @@
 # ADR 0205: An input names the program it is for, and the supervisor checks before it writes
 
-- Status: accepted (the supervisor's part; the engine sends no guarded input yet)
+- Status: accepted. The engine sends one guarded input: the answer to a harness that asks whether its
+  status reports are read (ADR 0211, `engine/soyeht-engine/src/terminal_status/answer.rs`). Typing a
+  message with it is not built.
 - Date: 2026-12-22
 - Builds on ADR 0165 (a message is typed into a terminal harness, and the "guard checked at the
   instant of the write"), ADR 0122 (a feature of the supervisor's welcome), ADR 0007 (an input is
