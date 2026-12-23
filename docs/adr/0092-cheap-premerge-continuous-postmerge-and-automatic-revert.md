@@ -171,22 +171,33 @@ are `pr_text_steps` in `check_all.sh`, the only steps that receive the `--event-
 `--pr-text only` runs them, `--pr-text skip` runs the rest of the tier, and a test proves that the two are
 the whole tier. The workflow has three jobs:
 
-- `merge-gate` (macOS; in parts since the next amendment) runs `--pr-text skip`, on `opened`, `synchronize`, `reopened` and a push to main. It
-  reads no text and gets no vocabulary. Its name carries the base commit it compared with.
+- `merge-gate` (macOS; in parts since the next amendment) runs `--pr-text skip`, on `opened`, `synchronize` and `reopened`
+  of a pull request into main, on a change of base to main, and on a push to main. It reads no text and gets no vocabulary. Its name carries the base commit it compared with, or zeros when the
+  plan failed and there is none, so that a later run still finds a gate that failed.
 - `pr-text` (Linux) runs `--pr-text only` on every event, so a missing line is red in minutes.
 - `check-all` (Linux) is the verdict. It reads the title, the body and the base from the API when it starts
   (an event file holds the text of the moment the run was created, also in a rerun), runs the three steps
   on them, reads them once more, and is red when they changed meanwhile. It passes when they and the gate
-  passed. After a push the gate is the `merge-gate` of the run; after an edit it is the newest
+  passed. In a run that has a gate it is the `merge-gate` of the run; in another it is the newest
   `merge-gate` check of the head commit. The job also runs when its run is cancelled, and is red then: an
   earlier green verdict must not stay the newest.
 
-The steps compare with the first parent of the merge commit, not with the base commit that the API
-gives, which stays old while the base branch moves: against it, a gate step that another pull request
-removed would count as removed by this one. A checkout that is not the merge with the present base
+The steps of both halves compare with the first parent of the merge commit (main, or the branch below a
+stacked pull request), not with the base commit that the event or the API gives, which stays old while the
+base branch moves: against it, a gate step that another pull request removed would count as removed by this
+one, a function that two others made longer as made longer by this one, and their files as files of this one. A checkout that is not the merge with the present base
 branch (GitHub makes it again after a retarget) is refused.
 
-An edit runs in a concurrency group of its own, so it cancels only an older edit. An edit before
+**A gate starts only when the base is main.** Of 54 open pull requests, 21 were stacked on another branch, and
+each push to one took every runner, a Mac too, for a combination that never lands. A pull request into another
+branch runs only `pr-text` and `check-all`, which reads `check-all (waiting for merge-gate)`. Its gate starts when
+its base becomes main, against main: an `edited` event that carries a change of base to main counts as a push.
+GitHub sends it also when it changes the base itself, after the branch below was merged and deleted, but starts
+no run at all for a pull request that conflicts with its base. Of 50 such changes, the 4 without a conflict
+each started a run and the 46 with one started none, as is usual after a squash. The push that resolves the
+conflict then starts the gate. Running an earlier run again starts none, because a rerun keeps its event.
+
+An edit that starts no gate runs in a concurrency group of its own, so it cancels only an older run without a gate. An edit before
 `merge-gate` ends is read by the `check-all` that follows it: the run of the edit reports
 `check-all (waiting for merge-gate)` when the text passed, and a red `check-all` when it did not. An edit
 after it makes a new `check-all`, red when a line it needs is gone.
@@ -206,7 +217,7 @@ What remains is the time GitHub takes to create the run of an edit, some seconds
 of the body** cannot happen any more: the gate stays green, and correcting the body gives a green
 `check-all` in minutes, with no commit and no rerun.
 
-A change of base keeps the gate while the pull request changes no file that the gate did not compare, as
+Where a change of base starts no gate, it keeps an earlier one while the pull request changes no file that the gate did not compare, as
 when the branch below it has landed. When it does (a retarget to a branch without the commits below),
 the steps were selected without those files: `check-all` is red and says to push, or to close and reopen
 the pull request (`scripts/hosted_gate.py`). It compares the set of files, not their content: the

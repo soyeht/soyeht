@@ -221,9 +221,5 @@ fn footer(choice: &FolderChoice, palette: &'static Palette, cx: &mut Context<Wor
         folder_flow::choose,
     )
     .child(FOLDER_PICKER_CHOOSE);
-    row()
-        .justify_end()
-        .gap(px(space::X8))
-        .child(cancel)
-        .child(choose)
+    sheet::footer(cancel, choose)
 }

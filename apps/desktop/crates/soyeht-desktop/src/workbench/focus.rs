@@ -215,11 +215,16 @@ impl Workbench {
     }
 
     /// A sheet that is modal for the window's actions is shown: the trust question, the pairing
-    /// sheet, the avatar screen or the folder picker. No action that changes a pane or a
-    /// workspace runs under it, whichever way it arrives (its key, or the menu item, which no key
-    /// handler sees); a copy may.
+    /// sheet, the avatar screen, the folder picker or the Add a machine sheet. No action that
+    /// changes a pane or a workspace runs under it, whichever way it arrives (its key, or the
+    /// menu item, which no key handler sees); a copy may.
     pub(crate) fn sheet_is_modal(&self) -> bool {
-        modal_sheet_shown(&self.state) || self.folder_choice.is_some()
+        modal_sheet_shown(&self.state) || self.window_sheet_open()
+    }
+
+    /// A sheet the window keeps itself is open: the folder picker or Add a machine.
+    pub(crate) fn window_sheet_open(&self) -> bool {
+        self.folder_choice.is_some() || self.machines.adding().is_some()
     }
 
     /// A sheet or form is on the stage and owns the keyboard: the new-task sheet, the
@@ -230,7 +235,7 @@ impl Workbench {
         self.state.trust_prompt().is_some()
             || self.state.pairing.shown()
             || self.state.avatar_settings().is_some()
-            || self.folder_choice.is_some()
+            || self.window_sheet_open()
             || self.start.as_ref().is_some_and(|start| start.shown)
             || (self.destination == Destination::Tasks && self.tasks_ui.form.is_some())
             || self.places.form_open_in(self.destination)

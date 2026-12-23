@@ -66,6 +66,15 @@ pub(super) fn header(
         .into_any_element()
 }
 
+/// The buttons at the foot of a sheet, at its right: the way out, then the answer.
+pub(super) fn footer(cancel: impl IntoElement, answer: impl IntoElement) -> Div {
+    row()
+        .justify_end()
+        .gap(px(space::X8))
+        .child(cancel)
+        .child(answer)
+}
+
 /// A button of a sheet or a page: 32 high, rounded 8, one weight. The primary one is the answer
 /// the surface exists for (ink with a `face` label) and there is one per surface; a secondary one
 /// is a hairline with an ink label, and a destructive one the same with the danger red.

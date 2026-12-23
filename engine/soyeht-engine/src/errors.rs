@@ -48,6 +48,8 @@ pub enum Error {
     WorkspaceFolderMissing(String),
     PushUnavailable(String),
     PairingCodeInvalid(String),
+    TerminalOnly(String),
+    HarnessBusy(String),
     FolderUnanswered(String),
     Internal(String),
     SnapshotTooLarge(String),
@@ -105,6 +107,8 @@ constructor!(task_has_owner, TaskHasOwner);
 constructor!(transition_refused, TransitionRefused);
 constructor!(stale_attempt, StaleAttempt);
 constructor!(stale_reference, StaleReference);
+constructor!(terminal_only, TerminalOnly);
+constructor!(harness_busy, HarnessBusy);
 constructor!(stale_version, StaleVersion);
 constructor!(dependency_cycle, DependencyCycle);
 constructor!(dependency_open, DependencyOpen);
@@ -324,6 +328,8 @@ pub fn kind(error: &Error) -> ErrorKind {
         Error::WorkspaceFolderMissing(_) => ErrorKind::WorkspaceFolderMissing,
         Error::PushUnavailable(_) => ErrorKind::PushUnavailable,
         Error::PairingCodeInvalid(_) => ErrorKind::PairingCodeInvalid,
+        Error::TerminalOnly(_) => ErrorKind::TerminalOnly,
+        Error::HarnessBusy(_) => ErrorKind::HarnessBusy,
         Error::FolderUnanswered(_) => ErrorKind::FolderUnanswered,
         Error::Internal(_)
         | Error::Protocol(_)
@@ -443,6 +449,8 @@ fn message(error: &Error) -> String {
         | Error::WorkspaceFolderMissing(message)
         | Error::PushUnavailable(message)
         | Error::PairingCodeInvalid(message)
+        | Error::TerminalOnly(message)
+        | Error::HarnessBusy(message)
         | Error::FolderUnanswered(message)
         | Error::Internal(message)
         | Error::SnapshotTooLarge(message) => message.clone(),

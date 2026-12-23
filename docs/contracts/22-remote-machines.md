@@ -120,7 +120,16 @@ Which route a machine takes:
   engine, which lets the local human open a pairing window and approve with the person's code. The
   code of ADR 0164 is meant to be typed at the machine, so in this version the client shows no pairing
   sheet for a machine it reached by `ssh`; whether a window on another computer may stand for the
-  machine's own is a later decision (section 9).
+  machine's own is a later decision (section 9). The same goes for the devices the machine has: the
+  Windows and Linux app lists them, with when and from which node each was added, and over `ssh` it
+  offers to revoke none. The notice of the devices added is not shown there at all: the engine keeps
+  it, undismissed, for the machine's own window. Who pairs and who is revoked is decided at the
+  machine, whether its engine would refuse the request (a Mac) or accept it (Linux).
+- **Known limit: a machine with no window of its own**, such as a Linux server reached by `ssh` only.
+  Nobody at it can revoke a paired device or is shown the notice: `soyeht device list` names the
+  devices, and no command of `soyeht` revokes one. It pairs no new device either, since no window
+  there can approve one, but a device that was paired before stays paired until it revokes itself.
+  The command that revokes one at the machine comes after this version (section 9).
 
 ### The identity of a remote engine
 
@@ -220,9 +229,8 @@ a character that hides text, or anything else outside the grammar is not a targe
 The client starts the `ssh` program of its system, never a library, so the person's SSH
 configuration, keys, agent, jump hosts and host keys are the ones they already use.
 
-- **Which `ssh`.** On macOS `/usr/bin/ssh`. On Windows `OpenSSH\ssh.exe` in the system directory the
-  system reports (slice F4 starts it there: until then the client finds none on Windows, and the
-  route ends as `ssh_unusable`). On Linux the first `ssh` that is an executable file in a directory of the search
+- **Which `ssh`.** On macOS `/usr/bin/ssh`. On Windows `System32\OpenSSH\ssh.exe` in the system directory (`SystemRoot`, an absolute path; a
+  machine without that program ends the route as `ssh_unusable`). On Linux the first `ssh` that is an executable file in a directory of the search
   path, taking only directories with an absolute path, so never the current directory. The program
   is started directly, with an argument list, and no shell on the client reads the target.
 - **The arguments**, in this order, with nothing else:
@@ -265,8 +273,8 @@ configuration, keys, agent, jump hosts and host keys are the ones they already u
   `ProxyJump` and `ProxyCommand`, `HostKeyAlias`, `StrictHostKeyChecking` and the known hosts files,
   `Compression`: they are how the person reaches and trusts the machine, which is the reason to use
   their `ssh`. The route needs OpenSSH 7.6 or later on the client, for `RemoteCommand`. The
-  arguments are checked on the `ssh` of macOS and of Linux; the `ssh` of Windows is checked by the
-  slice that starts it there (F4).
+  arguments are checked on the `ssh` of macOS and of Linux; the `ssh` of Windows is checked on a Windows machine
+  by hand until the client has a test there.
 - **The remote command** is the one text `bridgeCommand`:
 
   ```
@@ -368,7 +376,9 @@ route), and a credential refused then has its device revoked like one that could
 the local id is still unknown at that moment, the paired route is closed once the local engine
 connects (section 3) and the device stays in the other list until the machine is removed. A machine
 that revoked this computer is removed before it is paired again. `Set::add` says
-whether the machine was written to the file (`NotAdded::Unsaved` when it was not). A machine a pairing made
+whether the machine was written to the file (`NotAdded::Unsaved` when it was not). No client keeps a
+machine for one session only: one added by its `ssh` target that cannot be written is removed again, and
+the sheet that added it says so (`machineNotSaved`). A machine a pairing made
 that cannot be written is of no use and leaves a device in the other machine's list that the person
 cannot see, so `keep_paired` removes it again, which revokes the device, and tells the person
 (`machineNotSaved`, with `machineRemoveStillListed` when the device could not be revoked). A request
@@ -677,7 +687,8 @@ class of service `ssh` gives a session without a terminal (`IPQoS`) costs latenc
 network.
 
 After these: approving a pairing on a Linux server without a screen, at the terminal or through a
-client on the `ssh` route (a decision under ADR 0164); copying the server package from the client;
+client on the `ssh` route (a decision under ADR 0164); a command of `soyeht` that lists and revokes the
+paired devices of a machine with no window (section 3); copying the server package from the client;
 the phones and tablets with several machines; `agent.message` and helper agents across engines; an
 id of the installation, apart from the engine's, if a machine must be known across a reset of its
 data.
