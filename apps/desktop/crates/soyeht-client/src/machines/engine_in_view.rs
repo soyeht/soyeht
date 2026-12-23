@@ -76,7 +76,7 @@ mod tests {
     fn every_shared_case_speaks_of_the_computer_in_view() {
         let vectors: Value = serde_json::from_str(VECTORS).unwrap();
         let cases = vectors["cases"].as_array().unwrap();
-        assert!(cases.len() >= 13);
+        assert!(cases.len() >= 18);
         for case in cases {
             let presence = case["machine"].as_str().map(machine);
             let shown = EngineInView::of(

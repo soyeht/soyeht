@@ -321,7 +321,7 @@
 
     @Test func everySharedCaseOfAPressShowsAsItSays() throws {
       let cases = ContractVector.cases(try ContractVector.load("machine-try-again"), "cases")
-      #expect(cases.count >= 6)
+      #expect(cases.count >= 7)
       for item in cases {
         let since = item["sinceMinimumMs"].int.map {
           MachineStatus.tryingMinimum + .milliseconds($0)

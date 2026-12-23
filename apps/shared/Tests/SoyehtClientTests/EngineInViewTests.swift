@@ -17,7 +17,7 @@ import Testing
 
   @Test func everySharedCaseSpeaksOfTheComputerInView() throws {
     let cases = ContractVector.cases(try ContractVector.load("engine-in-view"), "cases")
-    #expect(cases.count >= 13)
+    #expect(cases.count >= 18)
     for item in cases {
       let machine = try item["machine"].string.map {
         (

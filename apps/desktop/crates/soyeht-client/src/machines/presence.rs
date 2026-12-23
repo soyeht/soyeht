@@ -52,12 +52,14 @@ pub struct Presence {
     pressed: Option<Instant>,
 }
 
+/// The least time a press of "Try again" shows as taken.
+pub const PRESS_SHOWN: Duration = Duration::from_millis(policy::COPIED_FEEDBACK_MS);
+
 /// Whether a press of "Try again" shows as taken: while a dial runs, and for at least
 /// `copiedFeedbackMs` after the press, since a machine that refuses ends the dial at once. The
 /// cases of `contracts/vectors/machine-try-again.json` check it here and on the Mac.
-pub fn shows_trying(dialling: bool, since_press: Option<Duration>) -> bool {
-    let minimum = Duration::from_millis(policy::COPIED_FEEDBACK_MS);
-    dialling || since_press.is_some_and(|since| since < minimum)
+fn shows_trying(dialling: bool, since_press: Option<Duration>) -> bool {
+    dialling || since_press.is_some_and(|since| since < PRESS_SHOWN)
 }
 
 /// The longest kind of a bridge's log line the window shows.
@@ -131,13 +133,16 @@ impl Presence {
         self.pressed = Some(now);
     }
 
-    /// The least time a press shows as taken may have passed: from then on what became of the dial
-    /// is shown. A later press keeps its own time.
-    pub fn settle_press(&mut self, now: Instant) {
-        let since = self.pressed.map(|at| now.saturating_duration_since(at));
-        if !shows_trying(false, since) {
-            self.pressed = None;
+    /// Shows what became of the dial once the least time of the press has passed. Until then the
+    /// answer is how long is left, and the caller asks again: a timer may wake early, and a later
+    /// press has its own time.
+    pub fn settle_press(&mut self, now: Instant) -> Option<Duration> {
+        let since = now.saturating_duration_since(self.pressed?);
+        if shows_trying(false, Some(since)) {
+            return Some(PRESS_SHOWN.saturating_sub(since));
         }
+        self.pressed = None;
+        None
     }
 
     /// Where the machine stands, as the window shows it: a refusal that comes sooner than a press
@@ -276,7 +281,7 @@ mod tests {
         let vectors = include_str!("../../../../../../contracts/vectors/machine-try-again.json");
         let vectors: serde_json::Value = serde_json::from_str(vectors).unwrap();
         let cases = vectors["cases"].as_array().unwrap();
-        assert!(cases.len() >= 6);
+        assert!(cases.len() >= 7);
         for case in cases {
             let since = case["sinceMinimumMs"].as_i64().map(|past| {
                 Duration::from_millis(policy::COPIED_FEEDBACK_MS.checked_add_signed(past).unwrap())
@@ -292,7 +297,6 @@ mod tests {
 
     #[test]
     fn a_refusal_that_comes_at_once_waits_until_the_press_has_shown() {
-        let minimum = Duration::from_millis(policy::COPIED_FEEDBACK_MS);
         let mut presence = Presence::default();
         lost(&mut presence, Reason::NeedsLogin);
         let first = Instant::now();
@@ -301,12 +305,13 @@ mod tests {
         assert_eq!(presence.status(), &Status::Connecting);
         assert!(presence.words().is_none() && !presence.offers_try_again());
         // A later press has its own time, which the end of the first does not cut short.
-        let second = first + minimum / 2;
+        let second = first + PRESS_SHOWN / 2;
         presence.trying_again(second);
         lost(&mut presence, Reason::Refused);
-        presence.settle_press(first + minimum);
+        let left = presence.settle_press(first + PRESS_SHOWN);
+        assert_eq!(left, Some(PRESS_SHOWN / 2));
         assert_eq!(presence.status(), &Status::Connecting);
-        presence.settle_press(second + minimum);
+        assert_eq!(presence.settle_press(second + PRESS_SHOWN), None);
         assert_eq!(presence.words(), Some(Reason::Refused.text()));
         // An engine that answers is shown at once.
         presence.trying_again(second);

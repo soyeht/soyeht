@@ -24,7 +24,8 @@ use gpui::{
 };
 use soyeht_client::machines::{MachineId, Presence};
 use soyeht_protocol::client_policy::{
-    MACHINE_AWAY, MACHINE_ENGINE_CHANGED_CONFIRM, MACHINE_LINGER_WARNING, TRY_AGAIN,
+    MACHINE_AWAY, MACHINE_CONNECTING, MACHINE_ENGINE_CHANGED_CONFIRM, MACHINE_LINGER_WARNING,
+    MACHINE_SHOW_LOCAL, TRY_AGAIN,
 };
 
 /// The dot that marks something not as it should be: a connection that is not up.
@@ -214,7 +215,7 @@ fn machine_notes(row: &Row<'_>, wb: &Workbench, cx: &mut Context<Workbench>) -> 
 
 /// What a machine that is not connected says of itself: why, or that it is being dialled.
 fn state_words(presence: &Presence) -> Option<&'static str> {
-    let dialling = (!presence.is_connected()).then_some("Connecting\u{2026}");
+    let dialling = (!presence.is_connected()).then_some(MACHINE_CONNECTING);
     presence.words().or(dialling)
 }
 
@@ -252,7 +253,7 @@ pub(super) fn away_stage(
                 .on_click(cx.listener(move |this, _, _, cx| machines::try_again(this, &id, cx))),
         );
     }
-    let back = button("back", Role::Secondary, "Show this computer")
+    let back = button("back", Role::Secondary, MACHINE_SHOW_LOCAL)
         .debug_selector(|| "machine-away-back".to_owned())
         .on_click(cx.listener(|this, _, _, cx| machines::switch(this, &MachineId::local(), cx)));
     empty_state(palette, None, window.machines.in_view_name(), None)
@@ -315,16 +316,14 @@ mod tests {
         prefs::Section,
         workbench::{
             Workbench,
-            machines::{switch, testing, try_again},
+            machines::{switch, testing},
         },
     };
     use gpui::{Entity, TestAppContext};
     use soyeht_client::{
         Event, Snapshot,
-        machines::{MachineId, Presence, Reason, RouteEnd},
+        machines::{MachineId, Reason, RouteEnd},
     };
-    use soyeht_protocol::client_policy::COPIED_FEEDBACK_MS;
-    use std::time::Duration;
 
     /// The machine in view loses its connection, or never had one, after `last` was its state.
     fn lost(cx: &mut TestAppContext, remote: bool, last: Snapshot) -> Entity<Workbench> {
@@ -370,37 +369,6 @@ mod tests {
                 assert_eq!(drawn(cx, &workbench), [remote, !remote], "{place:?}");
             }
         }
-    }
-
-    #[gpui::test]
-    fn a_press_of_try_again_shows_until_its_time_has_passed_when_the_machine_refuses_at_once(
-        cx: &mut TestAppContext,
-    ) {
-        let workbench = lost(cx, true, Snapshot::default());
-        let words = |cx: &mut TestAppContext| {
-            workbench.read_with(cx, |this, _| {
-                this.machines.presence().and_then(Presence::words)
-            })
-        };
-        assert_eq!(words(cx), Some(Reason::Unreachable.text()));
-        workbench.update(cx, |this, cx| {
-            let machine = this.machines.in_view().clone();
-            try_again(this, &machine, cx);
-            let end = RouteEnd {
-                reason: Reason::Refused,
-                kind: None,
-            };
-            let refused = Event::Disconnected("refused".into());
-            testing::tell(this, vec![Event::RouteEnded(end), refused], cx);
-        });
-        let minimum = Duration::from_millis(COPIED_FEEDBACK_MS);
-        cx.executor()
-            .advance_clock(minimum - Duration::from_millis(1));
-        cx.run_until_parked();
-        assert_eq!(words(cx), None);
-        cx.executor().advance_clock(Duration::from_millis(1));
-        cx.run_until_parked();
-        assert_eq!(words(cx), Some(Reason::Refused.text()));
     }
 
     #[gpui::test]

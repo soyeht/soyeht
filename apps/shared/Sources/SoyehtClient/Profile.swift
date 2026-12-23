@@ -64,7 +64,7 @@ extension ProfileValues {
 
   /// The connection text of a client that is still connecting.
   public var connectingText: String {
-    note.map { "Connecting to the \($0)…" } ?? "Connecting to the engine…"
+    note.map { "Connecting to the \($0)…" } ?? ClientPolicy.machineConnecting
   }
 
   /// The connection text of a client that is connected.

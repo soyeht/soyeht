@@ -1,5 +1,5 @@
 {
-  "description": "Whether a press of \"Try again\" on a machine shows as taken (contract 22, section 4): the Mac's MachineStatus.showsTrying and the desktop client's soyeht_client::machines::shows_trying. `dialling` is whether a dial runs; `sinceMinimumMs` is how long ago the press reached the shared `copiedFeedbackMs`, below zero while that time has not passed, or null when nothing was pressed. Both clients pass every case.",
+  "description": "Whether a press of \"Try again\" on a machine shows as taken (contract 22, section 4): the Mac's MachineStatus.showsTrying and the desktop client's `shows_trying` of soyeht_client's `machines::presence`. `dialling` is whether a dial runs; `sinceMinimumMs` is how long ago the press reached the shared `copiedFeedbackMs`, below zero while that time has not passed, or null when nothing was pressed. Both clients pass every case.",
   "cases": [
     {
       "name": "nothing pressed and nothing dialled",
@@ -11,6 +11,12 @@
       "name": "a dial of the timer's own",
       "dialling": true,
       "sinceMinimumMs": null,
+      "showsTrying": true
+    },
+    {
+      "name": "a dial that runs while the minimum has not passed",
+      "dialling": true,
+      "sinceMinimumMs": -1,
       "showsTrying": true
     },
     {

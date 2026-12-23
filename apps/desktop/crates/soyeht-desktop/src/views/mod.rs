@@ -101,6 +101,7 @@ use gpui::{
     prelude::FluentBuilder, px, relative, rgb,
 };
 use soyeht_client::Connection;
+use soyeht_protocol::client_policy::MACHINE_CONNECTING;
 
 impl Render for Workbench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -268,11 +269,12 @@ impl Workbench {
 /// live connection with no workspace shows the welcome instead.
 pub(crate) fn connection_hint(connection: &Connection) -> Option<&'static str> {
     match connection {
-        Connection::Connecting => Some("Connecting to the engine\u{2026}"),
+        Connection::Connecting => Some(MACHINE_CONNECTING),
         Connection::Starting => Some("Starting the engine\u{2026}"),
         Connection::Connected => None,
-        Connection::Disconnected(_) => {
-            Some("The engine is not running. Start it and this window reconnects.")
-        }
+        Connection::Disconnected(_) => Some(ENGINE_NOT_RUNNING),
     }
 }
+
+/// This computer's engine does not answer, for no reason that is known.
+const ENGINE_NOT_RUNNING: &str = "The engine is not running. Start it and this window reconnects.";

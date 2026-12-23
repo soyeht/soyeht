@@ -94,6 +94,51 @@
       }
     },
     {
+      "name": "a machine being reached while a line to it is still ending",
+      "machine": "connecting",
+      "connected": true,
+      "setupComplete": true,
+      "expected": {
+        "shows": "machineAway"
+      }
+    },
+    {
+      "name": "a machine that cannot be reached while its line is still ending",
+      "machine": "notReachable",
+      "connected": true,
+      "setupComplete": true,
+      "expected": {
+        "shows": "machineAway"
+      }
+    },
+    {
+      "name": "a machine where another engine answered while its line is still ending",
+      "machine": "changed",
+      "connected": true,
+      "setupComplete": true,
+      "expected": {
+        "shows": "machineAway"
+      }
+    },
+    {
+      "name": "another route to an engine of the window while its line is still ending",
+      "machine": "sameEngine",
+      "connected": true,
+      "setupComplete": true,
+      "expected": {
+        "shows": "machineAway"
+      }
+    },
+    {
+      "name": "a machine that revoked this computer while its line is still ending",
+      "machine": "revoked",
+      "connected": true,
+      "setupComplete": true,
+      "expected": {
+        "shows": "machineAway"
+      }
+    },
+    {
       "name": "a machine whose line has dropped while its state still says connected",
       "machine": "connected",
       "connected": false,

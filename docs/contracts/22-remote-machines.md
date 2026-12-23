@@ -343,8 +343,12 @@ them against the `ssh` of each system, and a text that differs there is added to
   (`reconnectDelayMs` doubling to `reconnectCeilingMs`). Every other reason waits for the person:
   the machine shows the reason and a "Try again" action, and nothing dials until they use it. So a
   machine whose services are not registered is asked to start them once, not at every wait. A press
-  shows as taken for at least `copiedFeedbackMs`, since a machine that refuses ends the dial at once
-  (the Mac's button says "Trying…").
+  shows as taken for at least `copiedFeedbackMs`, since a machine that refuses ends the dial at once;
+  an engine that answers is shown at once. The Mac's button says "Trying…" beside the reason. In the
+  Windows and Linux window `machineConnecting` takes the place of the reason, its command and the
+  button until that time has passed, and the button that accepts another engine
+  (`machineEngineChangedConfirm`) shows for the same least time. The cases are
+  `contracts/vectors/machine-try-again.json`, which both pass.
 - A target that needs a password, a code or an answer about a host key is not connected in this
   version: the reason says so, and the command the person runs once in a terminal is beside it.
 - The programs the client starts are ended with the route: closing a machine, or the app, ends its

@@ -252,8 +252,8 @@ struct MachineAwayStage: View {
       Text(ClientPolicy.machineAway)
         .font(MacTheme.chrome(MacTheme.TypeScale.control)).foregroundStyle(MacTheme.secondary)
         .multilineTextAlignment(.center)
-      Button("Show \(thisMac)") { machines.select(.local) }.buttonStyle(NeoPillButtonStyle())
-        .accessibilityIdentifier("machine-show-local")
+      Button(ClientPolicy.machineShowLocal) { machines.select(.local) }
+        .buttonStyle(NeoPillButtonStyle()).accessibilityIdentifier("machine-show-local")
     }
     .frame(maxWidth: DesignTokens.Layout.readinessWidth)
     .accessibilityElement(children: .contain)

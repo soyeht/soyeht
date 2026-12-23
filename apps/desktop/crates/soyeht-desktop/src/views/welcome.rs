@@ -24,7 +24,8 @@ impl Workbench {
         match self.machines.engine_in_view(&self.state) {
             EngineInView::MachineAway => super::machines::away_stage(self, palette, cx),
             EngineInView::ThisComputerDown => {
-                let hint = super::connection_hint(&self.state.connection).unwrap_or_default();
+                let hint = super::connection_hint(&self.state.connection)
+                    .unwrap_or(super::ENGINE_NOT_RUNNING);
                 empty_state(palette, None, hint, None)
                     // Without an engine the report still has the logs, and this is when it is needed.
                     .when(self.state.engine_down(), |stage| {

@@ -6,6 +6,7 @@
 //! machine in view and on no other.
 
 pub(crate) mod form;
+mod press;
 
 use super::Workbench;
 use crate::{
@@ -19,6 +20,7 @@ use crate::{
     writing_ui::Places,
 };
 use gpui::{Context, Task};
+use press::show_dialling;
 use soyeht_client::{
     Command, Connection, Effect, Engine, Error, Event, State,
     attention::Cursor,
@@ -27,10 +29,10 @@ use soyeht_client::{
         self, Clock, EngineInView, Linger, MachineId, NotAdded, Presence, Route, Set, Target,
     },
 };
-use soyeht_protocol::client_policy::{COPIED_FEEDBACK_MS, MACHINE_NOT_SAVED, MACHINE_SAME_ENGINE};
+use soyeht_protocol::client_policy::{MACHINE_NOT_SAVED, MACHINE_SAME_ENGINE};
 use std::{
     collections::{HashMap, HashSet},
-    time::{Duration, SystemTime},
+    time::SystemTime,
 };
 
 /// What a machine that is not in view keeps of the window: its replica, and each part of the
@@ -398,28 +400,6 @@ pub(crate) fn try_again(window: &mut Workbench, id: &MachineId, cx: &mut Context
     }
     show_dialling(window, id, cx);
     cx.notify();
-}
-
-/// The person had the machine dialled: that shows for at least `copiedFeedbackMs`, however soon
-/// the machine refuses.
-fn show_dialling(window: &mut Workbench, id: &MachineId, cx: &mut Context<Workbench>) {
-    let Some(presence) = window.machines.presences.get_mut(id) else {
-        return;
-    };
-    presence.trying_again(cx.background_executor().now());
-    let id = id.clone();
-    cx.spawn(async move |this, cx| {
-        let minimum = Duration::from_millis(COPIED_FEEDBACK_MS);
-        cx.background_executor().timer(minimum).await;
-        // Once the window is gone nobody waits for the machine's state.
-        this.update(cx, |this, cx| {
-            if let Some(presence) = this.machines.presences.get_mut(&id) {
-                presence.settle_press(cx.background_executor().now());
-                cx.notify();
-            }
-        })
-    })
-    .detach();
 }
 
 /// "Check again" beside the notice that the machine's programs stop at logout: asks the machine's
