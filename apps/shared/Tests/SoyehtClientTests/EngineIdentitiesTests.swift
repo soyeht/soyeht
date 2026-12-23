@@ -49,6 +49,17 @@ import Testing
     #expect(identities.admit("e1", holder: .machine("q")).admission == .sameEngine)
   }
 
+  @Test func anEngineTwoHoldersNameIsGivenOnceByTheOneThatStaysAndOneNeverMetByNone() {
+    let identities = identities([
+      ("route", .ssh, "x"), ("pair", .paired, "x"), ("unmet", .ssh, nil), ("one", .ssh, "y"),
+      ("two", .ssh, "y"),
+    ])
+    let given = identities.engines(
+      in: [.local] + ["route", "pair", "unmet", "one", "two"].map { .machine($0) })
+    #expect(given.map(\.holder) == [.machine("pair"), .machine("one")])
+    #expect(given.map(\.engineId) == ["x", "y"])
+  }
+
   @Test func theLocalEngineIsNeverTheOneClosed() {
     // A paired machine saved with the id the local engine then answers with: the machine yields.
     var identities = identities([("p", .paired, "e1"), ("a", .ssh, "e1")])

@@ -151,7 +151,9 @@ while the Mac's “Pair iPhone or iPad” window is open:
    reconnects with the normal handshake. Refusal reasons: `expired`,
    `consumed`, `bad_proof`, `denied`, `revoked`.
 `device.revoke {deviceId}` invalidates the token, closes open connections and
-removes that device's push tokens.
+removes that device's push tokens. From then on its open connections ask for nothing more: a request
+the engine had not begun is refused with `unauthorized`. A device that revokes itself still reads the
+answer to that call, after which its connection closes.
 **The person's code (ADR 0164).** On a system that cannot attest the app, the engine asks for
 an action no program of the same user can fake. The rule is chosen by platform alone, never by a
 failed attestation: `SignedApp` on macOS (everything in this section as written), `PersonsCode`
@@ -523,7 +525,7 @@ started with hooks that tell its turns, with a `reason` (`behind`, `question`, e
 whose message is the person's to paste, with a `reason`: `by_hand` for a harness the person started and
 whose state nothing tells now (every one, since what a harness reports is not used for this yet), `unverified` for
 one Soyeht started that nothing tells the turns of, which on Windows is every one. `agent.list` gives the reason of a
-held one too. No part of the engine types a message yet, none offers the paste, so none is answered `typing_now`,
+held one too. No part of the engine types an agent's message yet, none offers the paste, so none is answered `typing_now`,
 and a client learns nothing of a message from the snapshot or an event: it expires unread, so the texts of the MCP
 server tell a sender to tell the person itself. A reply (`inReplyTo`) of a harness in a
 terminal pane finds the pane that wrote the message by the same rows. The same rate holds
@@ -735,7 +737,7 @@ and a later request succeeds once Git is installed),
 person's panes need more open files than the limit of the supervisor allows; the pane that could
 not start says so, and a start may pass when another pane closes, ADR 0169),
 `push_unavailable` (`push.register` while the engine cannot send alerts, §2.3; nothing is stored),
-`pairing_code_invalid` (`device.pair.decide` with a missing or wrong `approvalCode` on an engine that offers `pairing-code`, §2.2; nothing is approved, the third wrong code denies the request, and the message says how many tries are left),
+`terminal_only` (`pane.view.say` for a pane whose screen the engine cannot know: the person types in the terminal, contract 28 §5), `harness_busy` (`pane.view.say` while the engine is not told the harness waits at its prompt: the client keeps the message and sends it when the page says `idle`, contract 28 §5), `pairing_code_invalid` (`device.pair.decide` with a missing or wrong `approvalCode` on an engine that offers `pairing-code`, §2.2; nothing is approved, the third wrong code denies the request, and the message says how many tries are left),
 `adapter_not_acknowledged` (a built-in agent that its package runner downloads unchecked,
 `HarnessInfo.package` with `packageLocked` false, was asked to start without a person's
 acknowledgement of that exact `name@version`: `pane.create` and `pane.harness.switch` carry it as

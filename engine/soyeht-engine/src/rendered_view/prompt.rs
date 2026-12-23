@@ -32,7 +32,7 @@
 //! tell a question that is not there; the answers it could type are the ones listed for the
 //! harness's own dialog, into the pane it already runs in.
 
-use super::{Entry, look::Looks, tell};
+use super::{Entry, look::Looks, say, tell};
 use crate::{
     core::Core,
     errors::{self, Result},
@@ -150,9 +150,15 @@ pub(crate) fn ask(core: &mut Core, connection: &str, params: &Value) -> Result<V
         return Err(errors::invalid("The pane does not run this harness"));
     }
     match told.event {
-        PaneViewAskEvent::Settled => settle_told(core, &pane_id, &told)?,
+        PaneViewAskEvent::Settled => {
+            say::settled(core, &terminal, told.turn_ended == Some(true));
+            settle_told(core, &pane_id, &told)?;
+        }
+        // It ends no question: the one held may be of a call before the one that starts.
+        PaneViewAskEvent::Working => say::settled(core, &terminal, false),
         PaneViewAskEvent::Asked => {
             let mut prompt = new_prompt(harness, terminal, &told);
+            say::asked(core, &prompt.terminal);
             hold_back(core, &pane_id, &mut prompt, told.summary.is_none());
             if !prompt.choices.is_empty() {
                 prompt.looks = Looks::from(core.now_ms());
@@ -301,37 +307,64 @@ pub(crate) fn holds_question(core: &Core, pane_id: &str) -> bool {
 /// person: a window that gains focus or a screen that answers a query of the harness must not end
 /// a question that is still on the screen.
 pub(crate) fn input_sent(core: &mut Core, pane_id: &str, bytes: &str) {
-    let reports = STANDARD
-        .decode(bytes)
-        .is_ok_and(|raw| only_terminal_reports(&raw));
-    if reports {
-        return;
+    let raw = STANDARD.decode(bytes);
+    let reports = raw.as_ref().is_ok_and(|raw| made_of(raw, report_length));
+    if !reports {
+        // Input ends a question without saying which of the dialogs it answered, and one whose
+        // line was not seen may still be the dialog on the screen.
+        let service = core.rendered_views_mut();
+        if let Some(prompt) = service.prompts.get(pane_id)
+            && (prompt.at_once || prompt.unseen())
+        {
+            wait_for(&mut service.unsure, pane_id, prompt);
+        }
+        errors::log_if_failed("engine.view_prompt_settle_failed", settle(core, pane_id));
     }
-    // Input ends a question without saying which of the dialogs it answered, and one whose line
-    // was not seen may still be the dialog on the screen.
-    let service = core.rendered_views_mut();
-    if let Some(prompt) = service.prompts.get(pane_id)
-        && (prompt.at_once || prompt.unseen())
-    {
-        wait_for(&mut service.unsure, pane_id, prompt);
+    // A pointer that only moves over the pane, or its wheel, leaves the harness at its prompt.
+    let passive = raw.is_ok_and(|raw| {
+        made_of(&raw, |rest| {
+            report_length(rest).or_else(|| pointer_length(rest))
+        })
+    });
+    if !passive {
+        say::typed(core, pane_id);
     }
-    errors::log_if_failed("engine.view_prompt_settle_failed", settle(core, pane_id));
 }
 
-/// Whether `raw` is made only of what a terminal answers on its own: the focus reports
+/// Whether `raw` is made only of pieces `length_of` knows. With [`report_length`] that is only
+/// what a terminal answers on its own: the focus reports
 /// (`ESC [ I`, `ESC [ O`), the position of the cursor (`ESC [ row ; column R`), the device and
 /// status reports (`ESC [ ? ... c`, `ESC [ > ... c`, `ESC [ 0 n`, `ESC [ ? ... $ y`) and the
 /// answers to a colour query (`ESC ] 1 0 ; ... BEL`, with `ESC \` as the terminator too). A key
 /// of a person (Esc alone, an arrow, a letter) is never one, so it ends the question.
-fn only_terminal_reports(raw: &[u8]) -> bool {
+fn made_of(raw: &[u8], length_of: impl Fn(&[u8]) -> Option<usize>) -> bool {
     let mut rest = raw;
     while !rest.is_empty() {
-        let Some(length) = report_length(rest) else {
+        let Some(length) = length_of(rest) else {
             return false;
         };
         rest = &rest[length..];
     }
     !raw.is_empty()
+}
+
+/// The length of the report `raw` starts with of a pointer that moves with no button held, or of
+/// its wheel (the SGR form, `ESC [ < button ; column ; row M`), when it starts with one.
+fn pointer_length(raw: &[u8]) -> Option<usize> {
+    const WHEEL: u16 = 64;
+    const MOVING_WITH_NO_BUTTON: u16 = 35;
+    let [0x1b, b'[', b'<', rest @ ..] = raw else {
+        return None;
+    };
+    let end = rest
+        .iter()
+        .position(|byte| !matches!(byte, b'0'..=b'9' | b';'))?;
+    let button = rest[..end].split(|byte| *byte == b';').next()?;
+    let button: u16 = std::str::from_utf8(button)
+        .ok()
+        .and_then(|digits| digits.parse().ok())?;
+    let passive = button & WHEEL != 0 || button & MOVING_WITH_NO_BUTTON == MOVING_WITH_NO_BUTTON;
+    (rest[end] == b'M' && passive).then_some(3 + end + 1)
 }
 
 /// The length of the report `raw` starts with, when it starts with one.
