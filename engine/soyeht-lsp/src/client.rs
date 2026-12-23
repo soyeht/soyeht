@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 const PENDING_LIMIT: usize = 128;
 const RESULT_LIMIT: usize = 500;
+const DID_CHANGE: &str = "textDocument/didChange";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RequestKind {
@@ -191,8 +192,15 @@ pub fn did_open(uri: &str, language_id: &str, version: i64, text: &str) -> Value
 }
 
 pub fn did_change(uri: &str, version: i64, text: &str) -> Value {
-    json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{
+    json!({"jsonrpc":"2.0","method":DID_CHANGE,"params":{"textDocument":{
         "uri":uri,"version":version},"contentChanges":[{"text":text}]}})
+}
+
+/// The document `message` changes, when it is one [`did_change`] made.
+pub fn changed_document(message: &Value) -> Option<&str> {
+    message["params"]["textDocument"]["uri"]
+        .as_str()
+        .filter(|_| message["method"] == DID_CHANGE)
 }
 
 pub fn symbols(value: &Value) -> Result<Vec<Symbol>> {

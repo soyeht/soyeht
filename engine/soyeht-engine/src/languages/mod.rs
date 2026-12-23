@@ -9,5 +9,6 @@ mod state;
 mod trust;
 mod uri;
 pub(crate) mod watching;
+mod writes;
 
 pub use state::{Completed, DiagnosticUpdate, Server, Service};

@@ -11,6 +11,8 @@ use uuid::Uuid;
 
 const COMPLETED_LIMIT: usize = 128;
 const REQUEST_LIMIT: usize = 128;
+/// Pending writes of one server with no supervisor: half of what the store takes for its checkpoint.
+pub(super) const PENDING_WRITE_BYTES: usize = soyeht_protocol::limits::JSON_BYTES / 2;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpenDocument {
@@ -46,6 +48,9 @@ pub struct Server {
     pub documents: BTreeMap<String, OpenDocument>,
     pub diagnostics: BTreeMap<String, Vec<FileDiagnostic>>,
     pub pending_writes: BTreeMap<String, String>,
+    /// The pending writes that change a document, by operation key, with the document's URI.
+    #[serde(default)]
+    pub pending_changes: BTreeMap<String, String>,
     #[serde(default)]
     pub requests: BTreeMap<String, Query>,
     pub completed: BTreeMap<String, Completed>,
@@ -125,6 +130,7 @@ impl Server {
             documents: BTreeMap::new(),
             diagnostics: BTreeMap::new(),
             pending_writes: BTreeMap::new(),
+            pending_changes: BTreeMap::new(),
             requests: BTreeMap::new(),
             completed: BTreeMap::new(),
             completed_order: VecDeque::new(),
@@ -145,14 +151,6 @@ impl Server {
         Ok(())
     }
 
-    /// The operation key of the next write to the server. Keys sort in the order they were made,
-    /// so the writes that are pending (`initialized`, `didOpen`, `didChange`) go out again in
-    /// that order after a new link; the identifier after the count keeps the key unique.
-    pub fn next_write_key(&mut self) -> String {
-        self.writes_made = self.writes_made.saturating_add(1);
-        format!("{:020}-{}", self.writes_made, Uuid::new_v4())
-    }
-
     pub fn restart(&mut self, detail: &str) -> Result<()> {
         self.generation = self
             .generation
@@ -168,6 +166,7 @@ impl Server {
         self.client = Client::default();
         self.decoder = Decoder::default();
         self.pending_writes.clear();
+        self.pending_changes.clear();
         if let Some(reason) = self.refusal() {
             self.state = LspState::Restricted;
             self.detail = Some(reason.into());

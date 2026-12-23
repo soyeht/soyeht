@@ -700,4 +700,5 @@ fn a_new_process_is_not_told_of_a_file_closed_since() {
     );
 }
 
+mod pending;
 mod retry;

@@ -1,4 +1,4 @@
-use super::{DiagnosticUpdate, Server, Service, parking, retry};
+use super::{DiagnosticUpdate, Server, Service, parking, retry, state::PENDING_WRITE_BYTES};
 use crate::{
     core::Core,
     errors::{self, Result},
@@ -111,13 +111,19 @@ impl Core {
         document: Option<(&str, super::state::OpenDocument)>,
     ) -> Result<()> {
         let encoded = STANDARD.encode(soyeht_lsp::encode(value).map_err(errors::lsp)?);
+        let linked = self.ptyd.is_some();
         let server = language_mut(&mut self.languages, key)?;
-        let operation_key = server.next_write_key();
-        server
-            .pending_writes
-            .insert(operation_key.clone(), encoded.clone());
+        let operation_key = server.add_pending_write(encoded.clone(), value, linked);
         if let Some((uri, document)) = document {
             server.documents.insert(uri.into(), document);
+        }
+        if !linked && server.pending_write_bytes() > PENDING_WRITE_BYTES {
+            // The next link starts a server and tells it of the documents as they are then.
+            log::event("engine.lsp_pending_writes_dropped", &[]);
+            return self.restart_language_server(
+                key,
+                "Language server input outgrew its limit with no process supervisor",
+            );
         }
         self.persist_language_server(key, Vec::new())?;
         self.deliver_language_write(key, operation_key, encoded)
