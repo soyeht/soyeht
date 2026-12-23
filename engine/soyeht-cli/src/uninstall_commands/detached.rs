@@ -3,14 +3,16 @@
 //! nothing writes the data back while it is deleted. Nobody reads that program's output, so a
 //! failure is shown in a message of the system.
 
-use super::{Failure, LEFT_BEHIND, Options, SKIPPED, app, complete, notice, open_windows, plan};
+use super::{
+    Failure, LEFT_BEHIND, Options, SKIPPED, STILL_LISTED, app, complete, notice, open_windows, plan,
+};
 use crate::args::invalid;
 use serde_json::{Value, json};
 use soyeht_cli::Result;
 use soyeht_protocol::client_policy::{
     UNINSTALL_APP_LEFT, UNINSTALL_FAILED, UNINSTALL_LEFT_BEHIND, UNINSTALL_LOG,
     UNINSTALL_OTHER_WINDOW, UNINSTALL_PARTLY, UNINSTALL_PARTLY_DATA, UNINSTALL_SKIPPED,
-    UNINSTALL_STILL_OPEN,
+    UNINSTALL_STILL_LISTED, UNINSTALL_STILL_OPEN,
 };
 use soyeht_service::{Commands, Layout};
 use std::{
@@ -169,6 +171,10 @@ pub(super) fn run(
             }
             if let Some(skipped) = value[SKIPPED].as_str() {
                 stayed.push(format!("{UNINSTALL_SKIPPED} {skipped}"));
+            }
+            if let Some(listed) = value[STILL_LISTED].as_array() {
+                let listed: Vec<&str> = listed.iter().filter_map(Value::as_str).collect();
+                stayed.push(format!("{UNINSTALL_STILL_LISTED} {}", listed.join(", ")));
             }
             if !stayed.is_empty() {
                 tell(&stayed.join("\n\n"));

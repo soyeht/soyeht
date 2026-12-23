@@ -126,6 +126,29 @@
     #expect(AppUninstall.openSessions(panes) == 2)
   }
 
+  @MainActor @Test func onlyADeletionThatStartedTakesThisComputerOffItsMachines() async {
+    let (runner, quits) = (ScriptedUninstall(failing: .timedOut), Quits())
+    let uninstall = flow(runner, quits)
+    // How many times the app had quit, each time it was asked to leave its machines.
+    let left = OSAllocatedUnfairLock<[Int]>(initialState: [])
+    let leaving: @MainActor @Sendable () async -> Void = {
+      let quitted = quits.count
+      left.withLock { $0.append(quitted) }
+    }
+    uninstall.ask()
+    // The command line did not start: nothing was changed, here or on another machine.
+    await uninstall.uninstall(deletingData: true, leaving: leaving)
+    #expect(left.withLock { $0 }.isEmpty)
+    runner.succeedFromNowOn()
+    await uninstall.uninstall(deletingData: true, leaving: leaving)
+    // Once, and before the app quits.
+    #expect(left.withLock { $0 } == [0] && quits.count == 1)
+    let kept = flow(ScriptedUninstall(), quits)
+    kept.ask()
+    await kept.uninstall(deletingData: false, leaving: leaving)
+    #expect(left.withLock { $0 } == [0])
+  }
+
   @MainActor @Test func nothingRunsWithoutAQuestionOrAfterItWasClosed() async {
     let (runner, quits) = (ScriptedUninstall(), Quits())
     let uninstall = flow(runner, quits)

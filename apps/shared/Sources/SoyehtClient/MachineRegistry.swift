@@ -192,7 +192,13 @@ public final class MachineRegistry {
     if handles[index].machine.route == .paired {
       removal = await revokeOwnDevice(of: handles[index])
     }
-    guard let index = handles.firstIndex(where: { $0.id == id }) else { return removal }
+    try forget(id)
+    return removal
+  }
+
+  /// Drops the machine from the file and from the list, with everything kept for it.
+  func forget(_ id: String) throws {
+    guard let index = handles.firstIndex(where: { $0.id == id }) else { return }
     // The file is written first, so a write that fails leaves the machine where it was.
     try persist(without: id)
     handles[index].client.stop()
@@ -200,7 +206,6 @@ public final class MachineRegistry {
     identities.remove(.machine(id))
     if selection == .machine(id) { selection = .local }
     try vault?.forget(machineId: id)
-    return removal
   }
 
   /// The person confirms that the engine which answered is the machine (`machineEngineChanged`):

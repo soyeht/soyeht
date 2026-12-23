@@ -1,7 +1,8 @@
 //! What the Mac app keeps outside the data directory, which `soyeht uninstall --delete-data`
 //! removes too (ADR 0118): its preferences (the settings), the storage of its web panes (cookies,
-//! local storage, caches), its saved window state, and the voice provider keys it put in the
-//! Keychain. On Linux and Windows all of this is inside the data directory, which goes with it.
+//! local storage, caches), its saved window state, and the voice provider keys and the access to
+//! paired machines it put in the Keychain. On Linux and Windows all of this is inside the data
+//! directory, which goes with it.
 //!
 //! Every path is named after the profile's bundle identifier, below the person's `Library`, and
 //! carries "next" ([`guard`]). The dictation models need nothing here: the app keeps them in the
@@ -18,7 +19,9 @@ use crate::{
 use soyeht_platform::fs::canonicalize;
 use soyeht_protocol::{
     data_directory::{PROJECTS_DIRECTORY, data_directory},
-    profile::{MAC_VOICE_KEY_SERVICE, PROFILES},
+    profile::{
+        MAC_VOICE_KEY_SERVICE, PAIRED_CREDENTIAL_SERVICE, PAIRED_MACHINE_ACCOUNT_PREFIX, PROFILES,
+    },
 };
 use std::{
     fs, io,
@@ -28,8 +31,9 @@ use std::{
 /// The system's tools, by their full path: the person's `PATH` must not choose them.
 const DEFAULTS: &str = "/usr/bin/defaults";
 const SECURITY: &str = "/usr/bin/security";
-/// More keys than the app can have saved; past it the Keychain answers something unexpected.
-const MOST_KEYS: usize = 64;
+/// More items than the apps can have saved in one service; past it the Keychain answers
+/// something unexpected.
+const MOST_ITEMS: usize = 64;
 /// The exit status of `security` when no item matches (`errSecItemNotFound`). Its message is in
 /// the person's language, so the status alone says it.
 const NO_ITEM: i32 = 44;
@@ -57,12 +61,19 @@ impl MacAppData {
 /// nothing on another system, or when the data directory of `layout` is not the profile's own
 /// below `base` (a test or a script with a folder of its own must not reach the real app's
 /// settings). `defaults` and `security` run only when the home folder of `layout` is the
-/// account's own. The voice provider keys are shared by both profiles, so they go only when no
-/// other profile has data left.
+/// account's own. The voice provider keys and the access to paired machines are each one Keychain
+/// service for both profiles, so a service is emptied only when no other profile has data left.
+/// While one has, the voice keys stay, and of the paired access only the items of `machines`, the
+/// ids of the machines this profile paired with, go.
 ///
 /// Every item is tried whatever happens to the one before it; what stayed is in the answer.
 #[must_use]
-pub fn remove_mac_app_data(layout: &Layout, base: &Path, commands: &impl Commands) -> MacAppData {
+pub fn remove_mac_app_data(
+    layout: &Layout,
+    base: &Path,
+    commands: &impl Commands,
+    machines: &[String],
+) -> MacAppData {
     let mut outcome = MacAppData::default();
     if layout.system != System::Macos {
         return outcome;
@@ -80,14 +91,26 @@ pub fn remove_mac_app_data(layout: &Layout, base: &Path, commands: &impl Command
         outcome.keep(&place.display().to_string(), remove(&place));
     }
     let keys = "the voice provider keys in the Keychain";
-    match other_profile_has_data(layout, base) {
-        Ok(false) => {
-            if let Ok(home) = &account {
-                outcome.keep(keys, remove_keys(home, commands));
+    let paired = "the access to paired machines in the Keychain";
+    let other = other_profile_has_data(layout, base);
+    if let Ok(home) = &account {
+        if matches!(other, Ok(false)) {
+            outcome.keep(
+                keys,
+                remove_items(home, commands, MAC_VOICE_KEY_SERVICE, None),
+            );
+            let all = remove_items(home, commands, PAIRED_CREDENTIAL_SERVICE, None);
+            outcome.keep(paired, all);
+        } else {
+            for machine in machines {
+                let item = format!("{PAIRED_MACHINE_ACCOUNT_PREFIX}{machine}");
+                let gone = remove_items(home, commands, PAIRED_CREDENTIAL_SERVICE, Some(&item));
+                outcome.keep(&format!("{paired} ({item})"), gone);
             }
         }
-        Ok(true) => {}
-        Err(error) => outcome.keep(keys, Err(error)),
+    }
+    if let Err(error) = other {
+        outcome.keep(keys, Err(error));
     }
     outcome.skipped = account.err();
     outcome
@@ -108,7 +131,8 @@ fn own_home(layout: &Layout, commands: &impl Commands) -> std::result::Result<Pa
         Err(error) => format!("the user database could not be read ({})", error.kind()),
     };
     Err(format!(
-        "The settings the system holds and the saved voice provider keys were left alone: {why}."
+        "The settings the system holds, the saved voice provider keys and the access to paired \
+         machines were left alone: {why}."
     ))
 }
 
@@ -194,10 +218,15 @@ fn remove(path: &Path) -> Result<()> {
     }
 }
 
-/// Deletes the provider keys from the login keychain below `home`, one item a call, until it has
-/// none. It never reads one.
-fn remove_keys(home: &Path, commands: &impl Commands) -> Result<()> {
-    guard::require_name("Keychain service", MAC_VOICE_KEY_SERVICE)?;
+/// Deletes the items of `service` (the one of `account`, when one is named) from the login
+/// keychain below `home`, one item a call, until it has none. It never reads one.
+fn remove_items(
+    home: &Path,
+    commands: &impl Commands,
+    service: &str,
+    account: Option<&str>,
+) -> Result<()> {
+    guard::require_name("Keychain service", service)?;
     let keychain = home.join(LOGIN_KEYCHAIN);
     let keychain = keychain
         .to_str()
@@ -206,16 +235,13 @@ fn remove_keys(home: &Path, commands: &impl Commands) -> Result<()> {
         step: "security delete-generic-password",
         detail,
     };
-    for _ in 0..MOST_KEYS {
-        let output = commands.run(
-            SECURITY,
-            &[
-                "delete-generic-password",
-                "-s",
-                MAC_VOICE_KEY_SERVICE,
-                keychain,
-            ],
-        )?;
+    let mut arguments = vec!["delete-generic-password", "-s", service];
+    if let Some(account) = account {
+        arguments.extend(["-a", account]);
+    }
+    arguments.push(keychain);
+    for _ in 0..MOST_ITEMS {
+        let output = commands.run(SECURITY, &arguments)?;
         if output.code == Some(NO_ITEM) {
             return Ok(());
         }
@@ -238,6 +264,19 @@ mod tests {
         testing::Scratch,
     };
     use soyeht_protocol::profile::{DEV, PROD};
+
+    /// The machine this profile paired with.
+    fn ids() -> Vec<String> {
+        vec!["studio-id".to_owned()]
+    }
+
+    /// The call that deletes an item of `service` from the keychain of `layout`'s home.
+    fn delete(layout: &Layout, service: &str) -> String {
+        format!(
+            "{SECURITY} delete-generic-password -s {service} {}",
+            layout.home.join(LOGIN_KEYCHAIN).display()
+        )
+    }
 
     fn base(scratch: &Scratch) -> PathBuf {
         scratch.0.join("base")
@@ -299,24 +338,20 @@ mod tests {
         let scratch = Scratch::short("appdata");
         let layout = rig(&scratch, &PROD);
         let commands = keychain(&layout, 2);
-        let outcome = remove_mac_app_data(&layout, &base(&scratch), &commands);
+        let outcome = remove_mac_app_data(&layout, &base(&scratch), &commands, &ids());
         assert_eq!(outcome, MacAppData::default());
         assert_eq!(left(&layout, PROD.macos_app_id), 0);
         assert_eq!(left(&layout, DEV.macos_app_id), 7);
-        let delete_key = format!(
-            "{SECURITY} delete-generic-password -s {MAC_VOICE_KEY_SERVICE} {}",
-            layout.home.join(LOGIN_KEYCHAIN).display()
-        );
+        let voice = delete(&layout, MAC_VOICE_KEY_SERVICE);
+        let paired = delete(&layout, PAIRED_CREDENTIAL_SERVICE);
         let lines = commands.lines();
         assert_eq!(lines[0], format!("{DEFAULTS} delete {}", PROD.macos_app_id));
-        assert_eq!(
-            &lines[1..],
-            [delete_key.clone(), delete_key.clone(), delete_key]
-        );
+        // Each service is emptied, the paired access whole: no item is named.
+        assert_eq!(&lines[1..], [voice.clone(), voice.clone(), voice, paired]);
     }
 
     #[test]
-    fn the_shared_keys_stay_while_the_other_profile_has_data() {
+    fn while_the_other_profile_has_data_only_the_access_to_this_ones_machines_goes() {
         let scratch = Scratch::short("appkeys");
         for (profile, other) in [(&PROD, &DEV), (&DEV, &PROD)] {
             let layout = rig(&scratch, profile);
@@ -324,9 +359,20 @@ mod tests {
             fs::create_dir_all(&kept).unwrap();
             fs::write(kept.join("soyeht.db"), "rows").unwrap();
             let commands = keychain(&layout, 1);
-            let outcome = remove_mac_app_data(&layout, &base(&scratch), &commands);
+            let outcome = remove_mac_app_data(&layout, &base(&scratch), &commands, &ids());
             assert_eq!(outcome, MacAppData::default());
-            assert_eq!(commands.lines().len(), 1, "{}", profile.name);
+            // One item is deleted, and the next call finds it gone. No service is emptied.
+            let item = format!(
+                "{SECURITY} delete-generic-password -s {PAIRED_CREDENTIAL_SERVICE} \
+                 -a paired-machine-studio-id {}",
+                layout.home.join(LOGIN_KEYCHAIN).display()
+            );
+            assert_eq!(
+                commands.lines()[1..],
+                [item.clone(), item],
+                "{}",
+                profile.name
+            );
             assert_eq!(left(&layout, profile.macos_app_id), 0);
             fs::remove_dir_all(base(&scratch)).unwrap();
         }
@@ -340,10 +386,10 @@ mod tests {
             let kept = data_directory(other, Some(base(&scratch))).unwrap();
             fs::create_dir_all(kept.join(PROJECTS_DIRECTORY).join("site")).unwrap();
             let commands = keychain(&layout, 0);
-            let outcome = remove_mac_app_data(&layout, &base(&scratch), &commands);
+            let outcome = remove_mac_app_data(&layout, &base(&scratch), &commands, &ids());
             assert_eq!(outcome, MacAppData::default());
-            // The settings, then the one lookup that finds no key.
-            assert_eq!(commands.lines().len(), 2, "{}", profile.name);
+            // The settings, then in each service the one lookup that finds nothing.
+            assert_eq!(commands.lines().len(), 3, "{}", profile.name);
             fs::remove_dir_all(base(&scratch)).unwrap();
         }
     }
@@ -354,11 +400,21 @@ mod tests {
         let mut layout = rig(&scratch, &PROD);
         layout.data = scratch.0.join("next-elsewhere");
         let commands = keychain(&layout, 1);
-        let mut outcomes = vec![remove_mac_app_data(&layout, &base(&scratch), &commands)];
+        let mut outcomes = vec![remove_mac_app_data(
+            &layout,
+            &base(&scratch),
+            &commands,
+            &ids(),
+        )];
         for system in [System::Linux, System::Windows] {
             let mut layout = rig(&scratch, &PROD);
             layout.system = system;
-            outcomes.push(remove_mac_app_data(&layout, &base(&scratch), &commands));
+            outcomes.push(remove_mac_app_data(
+                &layout,
+                &base(&scratch),
+                &commands,
+                &ids(),
+            ));
         }
         assert_eq!(outcomes, vec![MacAppData::default(); 3]);
         assert!(commands.lines().is_empty());
@@ -375,7 +431,7 @@ mod tests {
             Recorder::default().with_account(&elsewhere),
             Recorder::default(),
         ] {
-            let outcome = remove_mac_app_data(&layout, &base(&scratch), &commands);
+            let outcome = remove_mac_app_data(&layout, &base(&scratch), &commands, &ids());
             assert!(commands.lines().is_empty(), "{:?}", commands.lines());
             assert!(outcome.left.is_empty(), "{:?}", outcome.left);
             let skipped = outcome.skipped.unwrap_or_default();
@@ -401,9 +457,10 @@ mod tests {
             }
         })
         .with_account(&layout.home);
-        let outcome = remove_mac_app_data(&layout, &base(&scratch), &commands);
+        let outcome = remove_mac_app_data(&layout, &base(&scratch), &commands, &ids());
         let left_behind = outcome.left.join("\n");
-        assert!(left_behind.contains("Keychain"), "{left_behind}");
+        assert!(left_behind.contains("voice provider keys"), "{left_behind}");
+        assert!(left_behind.contains("paired machines"), "{left_behind}");
         assert!(left_behind.contains("not allowed"), "{left_behind}");
         assert_eq!(left(&layout, PROD.macos_app_id), 0);
     }
@@ -419,7 +476,7 @@ mod tests {
         let caches = layout.home.join("Library/Caches").join(PROD.macos_app_id);
         fs::remove_dir_all(&caches).unwrap();
         std::os::unix::fs::symlink(&outside, &caches).unwrap();
-        let outcome = remove_mac_app_data(&layout, &base(&scratch), &keychain(&layout, 0));
+        let outcome = remove_mac_app_data(&layout, &base(&scratch), &keychain(&layout, 0), &ids());
         assert_eq!(outcome, MacAppData::default());
         assert!(fs::symlink_metadata(&caches).is_err());
         assert!(outside.join("precious").is_file());

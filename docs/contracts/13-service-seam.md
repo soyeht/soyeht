@@ -367,6 +367,32 @@ folders", unticked. The prompt says whether they stay, and the report names the 
 (`"projectsKept"`). The Windows uninstaller keeps them and its question says where they are. Folders
 kept this way are not the app's data: they do not keep the Mac's voice provider keys.
 
+**The machines this computer paired with** (contract 22) go with the data too. Two things are kept:
+here, the access to each (its device key and token), and there, this computer's entry in that
+machine's list of devices. `machines.json` in the data directory lists the machines
+(`x-clientPolicy.savedMachines.file`); Linux and Windows keep each access inside that file, so it goes
+with the directory, and a Mac keeps it in the Keychain, service `pairedCredentialService` of
+`contracts/profiles.json`, account `pairedMachineAccountPrefix` and the machine's id. That one
+service holds both profiles' items, so it follows the voice keys' rule: when no other profile has
+data left, all of its items are deleted; while one has, only the items of the machines this
+profile's file lists.
+
+The entry on the other machine is removed by the window, because only it can speak to that machine
+as this device. Once `soyeht` has accepted the deletion (a refused one changes nothing anywhere),
+the window asks every paired machine, all at once, to revoke this computer, as removing a machine
+does (contract 22, section 5), and waits no longer than `x-clientPolicy.savedMachines.leaveMs` for
+all of them together. A machine that revoked it is taken off `machines.json`. One that did not answer
+stays on it, keeps this computer in its list until it is revoked there, and is never waited for
+further. `soyeht uninstall --delete-data` reads the file before it deletes it and names those
+machines in `"stillListedOn"`; the run a window started says them in its message, and keeps its log.
+From the command line, with no window, no machine is asked: every paired machine saved is named.
+The Windows uninstaller runs the command line, so on an installed Windows copy every paired machine
+keeps the entry. An engine that asks for the person's code refuses the computer's node for 24 hours
+after a revocation (contract 22), a new install included. A machine reached by `ssh` keeps no device
+entry and nothing of an access. If `machines.json` cannot be read, the report says in
+`"leftBehind"` that a paired machine may still list this computer. Keeping the data keeps all of
+this.
+
 **The Mac app keeps some of its data outside the data directory**, and `--delete-data` removes it too
 when the data directory is the profile's own (`soyeht_service::remove_mac_app_data`): under the
 person's `Library`, the preferences (`Preferences/<bundle id>.plist`, told to the system with
@@ -379,12 +405,14 @@ when it quits, so quit it first. On Linux and Windows the same things are inside
 `defaults` and `security` work on the account's own settings and Keychain whatever `HOME` says, so
 they run only when the home folder of the run is the one the user database names for the account. A
 run with another `HOME` (a test, a script) leaves them alone and the report says so in `"skipped"`.
-The keys are deleted from the account's login keychain only, one item a call, until `security` exits
+The keys and the paired access are deleted from the account's login keychain only, one item a call,
+until `security` exits
 with 44 (no item); its message is in the person's language and is never read. What could not be
 removed does not stop the rest: the report is printed with `"leftBehind"`, which names each thing and
 why, and the command exits with status 1. Running it again tries them again.
 
-**What `--delete-data` leaves on purpose:** the project folders, unless `--delete-projects`; the
+**What `--delete-data` leaves on purpose:** this computer's entry on a paired machine that was not
+asked or did not answer (above); the project folders, unless `--delete-projects`; the
 programs (the installer's); the models an earlier build of the Mac app downloaded into
 `Library/Caches/qwen3-speech`, a folder that is not named after the app and that it no longer loads
 from (ADR 0083; the models it downloads now are in the data directory, and a model's row offers to
@@ -459,7 +487,8 @@ deletes) and returns. That program waits for `PID` to end, at most 60 seconds, s
 data back while it is deleted, and then runs the steps above. It has no terminal, so it asks nothing
 and shows what did not work in a message of the system: a window that stayed open (nothing changed),
 an uninstall that did not finish (and, once it had begun, that part of it was done), data that stayed behind (`leftBehind`), what was left alone
-(`skipped`), or app files that could not be removed. The message stays until the person closes it. On
+(`skipped`), the computers that still list this one (`stillListedOn`), or app files that could not be
+removed. The message stays until the person closes it. On
 macOS and Linux the command that shows it is given a day, and a tool that reaches that deadline is not
 followed by another; the box of Windows has no deadline. On Linux `notify-send`, the last resort,
 returns once the notification is queued, so nothing says it was read.

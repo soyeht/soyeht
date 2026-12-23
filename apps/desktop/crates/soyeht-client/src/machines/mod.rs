@@ -4,6 +4,7 @@
 mod gate;
 mod greeting;
 mod host_files;
+mod leave;
 mod names;
 mod own_address;
 mod paired;
@@ -21,6 +22,7 @@ mod wake;
 pub use gate::{Admission, Gate, Held};
 pub use greeting::{Greeting, Preamble};
 pub use host_files::{folder_dialog_refusal, paths_dialect, stage_file, web_pane_refusal};
+pub use leave::leave_paired;
 pub use names::scrub;
 pub use own_address::remote_own_address;
 pub(crate) use paired::{dial_failed, reason as paired_reason};

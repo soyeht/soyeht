@@ -724,6 +724,7 @@ class ProfileTests(unittest.TestCase):
                 "engine": "Soyeht.Engine", "ptyd": "Soyeht.Ptyd"}),
             ("macVoiceKeyService", "com.soyeht.voice-provider-keys"),
             ("macVoiceKeyService", "com.soyeht.mac"),
+            ("pairedCredentialService", "com.soyeht.mac.identity"),
         )
         for change in changes:
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, "next"):

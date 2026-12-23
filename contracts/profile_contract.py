@@ -122,16 +122,30 @@ def _validate_service_names(names, what, noun, pattern):
         _next_marked(value, f"{what} {component}")
 
 
+# The fields that name a Keychain service.
+KEYCHAIN_SERVICES = ("macVoiceKeyService", "pairedCredentialService")
+
+
 def validate_profiles(document):
-    expected = {"version", "macVoiceKeyService", "selection", "sockets", "logs", "profiles"}
+    expected = {
+        "version",
+        *KEYCHAIN_SERVICES,
+        "pairedMachineAccountPrefix",
+        "selection",
+        "sockets",
+        "logs",
+        "profiles",
+    }
     if set(document) != expected or document["version"] != 2:
-        raise ValueError(
-            "Profiles document must have version 2, macVoiceKeyService, selection, sockets, logs and profiles"
-        )
-    service = _text(document["macVoiceKeyService"], "macVoiceKeyService")
-    if not re.fullmatch(r"[a-z0-9]+(?:[.-][a-z0-9]+)+", service):
-        raise ValueError("macVoiceKeyService must be a reverse-DNS name")
-    _next_marked(service, "macVoiceKeyService")
+        raise ValueError(f"Profiles document must have exactly {sorted(expected)}, version 2")
+    for field in KEYCHAIN_SERVICES:
+        service = _text(document[field], field)
+        if not re.fullmatch(r"[a-z0-9]+(?:[.-][a-z0-9]+)+", service):
+            raise ValueError(f"{field} must be a reverse-DNS name")
+        _next_marked(service, field)
+    prefix = _text(document["pairedMachineAccountPrefix"], "pairedMachineAccountPrefix")
+    if not re.fullmatch(r"[a-z][a-z-]*-", prefix):
+        raise ValueError("pairedMachineAccountPrefix must be lowercase words ending in a hyphen")
     selection = _keys(document["selection"], ("environment", "buildEnvironment"), "selection")
     for field, value in selection.items():
         if not re.fullmatch(r"SOYEHT_[A-Z0-9_]+", _text(value, f"selection {field}")):
@@ -195,6 +209,8 @@ def profile_values(document):
         "environment": document["selection"]["environment"],
         "build_environment": document["selection"]["buildEnvironment"],
         "mac_voice_key_service": document["macVoiceKeyService"],
+        "paired_credential_service": document["pairedCredentialService"],
+        "paired_machine_account_prefix": document["pairedMachineAccountPrefix"],
     }
 
 
@@ -296,6 +312,11 @@ pub const ENGINE_SOCKET: &str = {json.dumps(value["engine_socket"])};
 pub const PTYD_SOCKET: &str = {json.dumps(value["ptyd_socket"])};
 /// The Keychain service of the voice provider keys the Apple apps save, one for both profiles.
 pub const MAC_VOICE_KEY_SERVICE: &str = {json.dumps(value["mac_voice_key_service"])};
+/// The Keychain service of the access a device keeps for an engine it paired with, one for both
+/// profiles: the phone's one, and a computer's for each saved machine (contract 22, section 5).
+pub const PAIRED_CREDENTIAL_SERVICE: &str = {json.dumps(value["paired_credential_service"])};
+/// Before a saved machine's id, the account of its item in that service.
+pub const PAIRED_MACHINE_ACCOUNT_PREFIX: &str = {json.dumps(value["paired_machine_account_prefix"])};
 /// The file the engine's output is appended to, in the `logs` folder of the data directory.
 pub const ENGINE_LOG: &str = {json.dumps(value["engine_log"])};
 /// The file the supervisor's output is appended to, beside [`ENGINE_LOG`].
@@ -321,6 +342,10 @@ public struct ProfileValues: Sendable {{
     public static let ptydSocketName = {json.dumps(value["ptyd_socket"])}
     /// The Keychain service of the voice provider keys, one for both profiles.
     public static let voiceKeyService = {json.dumps(value["mac_voice_key_service"])}
+    /// The Keychain service of the access a device keeps for an engine it paired with.
+    public static let pairedCredentialService = {json.dumps(value["paired_credential_service"])}
+    /// Before a saved machine's id, the account of its item in that service.
+    public static let pairedMachineAccountPrefix = {json.dumps(value["paired_machine_account_prefix"])}
 }}
 '''
     python_profiles = {

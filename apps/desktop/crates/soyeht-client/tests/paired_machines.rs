@@ -316,6 +316,46 @@ fn pairing_with_a_second_machine_keeps_the_first_and_each_keeps_its_own_credenti
     std::fs::remove_dir_all(&directory).unwrap();
 }
 
+/// An uninstall that deletes the data takes this computer off every paired machine that answers,
+/// all at once and in no more than the deadline: one that does not answer stays saved, which the
+/// command line names.
+#[test]
+fn leaving_revokes_on_the_machines_that_answer_and_keeps_the_others() {
+    let mut session = session("paired-leave", &["a-box"]);
+    let ssh = session.add("a-box");
+    let answers = session.add_paired("studio", paired_engine("studio").credential);
+    connected(&session, &answers);
+    // Nothing listens at one address, and something that says nothing is at the other.
+    let gone = session.add_paired("nas", dead_credential("nas"));
+    let silent = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let mut said_nothing: serde_json::Value =
+        serde_json::from_str(&dead_credential("mini").to_json().unwrap()).unwrap();
+    said_nothing["address"] = silent.local_addr().unwrap().to_string().into();
+    let said_nothing = soyeht_client::device::Credential::from_json(&said_nothing.to_string());
+    let silent_one = session.add_paired("mini", said_nothing.unwrap());
+    let Session {
+        set,
+        directory,
+        ssh: program,
+        ..
+    } = session;
+    drop(set);
+
+    let within = Duration::from_secs(2);
+    let started = Instant::now();
+    soyeht_client::machines::leave_paired(&directory, within);
+    // Its own deadline, not the sum of the ones of each request.
+    assert!(started.elapsed() < within * 2, "{:?}", started.elapsed());
+    let kept: Vec<MachineId> = soyeht_client::machines::Saved::load(&directory)
+        .machines
+        .into_iter()
+        .map(|record| record.id)
+        .collect();
+    assert_eq!(kept, [ssh, gone, silent_one]);
+    std::fs::remove_dir_all(&program.directory).unwrap();
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
 /// Makes the file the machines are written to unwritable: a folder with something in it is in its
 /// place, so the write that replaces it fails.
 fn make_saving_fail(session: &Session) {

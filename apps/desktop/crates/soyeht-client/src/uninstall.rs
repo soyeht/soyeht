@@ -9,14 +9,16 @@
 use crate::{
     autostart::program_file,
     diagnostics::{Failure, ask_within},
-    login_start, profile,
+    login_start,
+    machines::leave_paired,
+    profile,
 };
 use serde_json::Value;
 use soyeht_platform::{fs as platform_fs, log};
 use soyeht_protocol::{
     Pane, PaneMode, PaneState,
     client_policy::{
-        UNINSTALL_APP_IMAGE_NOTE, UNINSTALL_NOT_STARTED, UNINSTALL_OTHER_WINDOW,
+        SAVED_MACHINES_LEAVE_MS, UNINSTALL_APP_IMAGE_NOTE, UNINSTALL_NOT_STARTED, UNINSTALL_OTHER_WINDOW,
         UNINSTALL_PACKAGE_NOTE, UNINSTALL_PROGRAMS_NOTE, UNINSTALL_WORKING, WINDOW_MARKS_FOLDER,
         WINDOW_MARKS_PROGRAM,
     },
@@ -28,6 +30,7 @@ use std::{
     fs::File,
     io,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 /// The uninstaller the Windows installer leaves beside the programs.
@@ -147,9 +150,12 @@ pub fn start(delete_data: bool, delete_projects: bool) -> Result<(), Refusal> {
     }
     let arguments = arguments(delete_data, delete_projects, std::process::id());
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
-    ask_within(&arguments, login_start::LIMITS)
-        .map(drop)
-        .map_err(Refusal::Failed)
+    ask_within(&arguments, login_start::LIMITS).map_err(Refusal::Failed)?;
+    // Only once the uninstall is under way, so a refused one changes nothing on another machine.
+    if delete_data {
+        leave_paired(&directory, Duration::from_millis(SAVED_MACHINES_LEAVE_MS));
+    }
+    Ok(())
 }
 
 /// How many terminals and agents are running, which the uninstall ends.

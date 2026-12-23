@@ -85,6 +85,16 @@ folders, which are inside the data directory (and which the next but one amendme
 verified on a Mac: `defaults delete` and `security
 delete-generic-password` ran only against the recording stand-in.
 
+### Amendment (2026-12-23): the paired machines
+
+Remote machines (ADR 0178) made two more things an uninstall with its data has to remove: the access
+this computer keeps to each paired machine, in the Keychain on a Mac and in `machines.json`
+elsewhere, and this computer's entry in that machine's list of devices. The first goes with the
+data. The second needs a connection as that device, which only a window makes: the window revokes on
+every paired machine under one short deadline, after the command line has accepted the deletion, and
+the command line, which has no such client, names the machines that still list this computer. A
+machine that does not answer never holds the uninstall up. Contract 13, section 7, has the cases.
+
 ### Amendment (2026-12-21): a person uninstalls from the app
 
 A person who is not at a terminal could remove Soyeht only on Windows. The Mac app and the Windows

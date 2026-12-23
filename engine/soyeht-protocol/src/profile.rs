@@ -93,6 +93,11 @@ pub const ENGINE_SOCKET: &str = "engine.sock";
 pub const PTYD_SOCKET: &str = "ptyd.sock";
 /// The Keychain service of the voice provider keys the Apple apps save, one for both profiles.
 pub const MAC_VOICE_KEY_SERVICE: &str = "com.soyeht.next.voice-provider-keys";
+/// The Keychain service of the access a device keeps for an engine it paired with, one for both
+/// profiles: the phone's one, and a computer's for each saved machine (contract 22, section 5).
+pub const PAIRED_CREDENTIAL_SERVICE: &str = "com.soyeht.next.dev.ios.identity";
+/// Before a saved machine's id, the account of its item in that service.
+pub const PAIRED_MACHINE_ACCOUNT_PREFIX: &str = "paired-machine-";
 /// The file the engine's output is appended to, in the `logs` folder of the data directory.
 pub const ENGINE_LOG: &str = "engine.log";
 /// The file the supervisor's output is appended to, beside [`ENGINE_LOG`].

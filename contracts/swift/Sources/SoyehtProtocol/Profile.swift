@@ -36,4 +36,8 @@ public struct ProfileValues: Sendable {
     public static let ptydSocketName = "ptyd.sock"
     /// The Keychain service of the voice provider keys, one for both profiles.
     public static let voiceKeyService = "com.soyeht.next.voice-provider-keys"
+    /// The Keychain service of the access a device keeps for an engine it paired with.
+    public static let pairedCredentialService = "com.soyeht.next.dev.ios.identity"
+    /// Before a saved machine's id, the account of its item in that service.
+    public static let pairedMachineAccountPrefix = "paired-machine-"
 }

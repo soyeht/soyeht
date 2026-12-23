@@ -67,6 +67,36 @@ extension MachineRegistry {
     }
   }
 
+  /// Before the app is uninstalled with its data: every paired machine is asked, all at once and
+  /// for no longer than `limit` in all, to revoke this computer's device, as removing a machine
+  /// asks. One that did is forgotten here; one that did not answer stays saved, and the command
+  /// line names it as still listing this computer (contract 13, section 7).
+  public func leavePairedMachines(
+    within limit: Duration = .milliseconds(ClientPolicy.savedMachinesLeaveMs)
+  ) async {
+    let answers = Answers()
+    let asking = handles.filter { $0.machine.route == .paired }.map { handle in
+      Task {
+        if await revokeOwnDevice(of: handle) == .removed { answers.revoked.append(handle.id) }
+        answers.count += 1
+      }
+    }
+    let deadline = ContinuousClock.now + limit
+    while answers.count < asking.count, ContinuousClock.now < deadline {
+      do { try await Task.sleep(for: .milliseconds(20)) } catch { break }
+    }
+    for task in asking { task.cancel() }
+    for id in answers.revoked {
+      do { try forget(id) } catch { clientLogger.error("machine_not_forgotten") }
+    }
+  }
+
+  /// What the machines asked at once have answered so far.
+  private final class Answers {
+    var count = 0
+    var revoked: [String] = []
+  }
+
   /// Asks the paired machine to revoke this computer's own device. A reply is `removed`. The real
   /// engine closes the connection of a device inside `device.revoke`, so the client may see a
   /// disconnect instead of a reply: it dials again (twice at most), and a refusal of the signed `hello`

@@ -114,8 +114,12 @@
       }
     }
 
-    /// The person answered: the command line is started, and the app quits once it has.
-    public func uninstall(deletingData: Bool) async {
+    /// The person answered: the command line is started, and the app quits once it has. A deletion
+    /// of the data first runs `leaving`, which takes this computer off the paired machines: only
+    /// once the uninstall is under way, so a refused one changes nothing.
+    public func uninstall(
+      deletingData: Bool, leaving: @MainActor () async -> Void = {}
+    ) async {
       guard let command, phase != .idle, phase != .working else { return }
       if let process = otherCopy() {
         clientLogger.notice("mac.uninstall_other_copy")
@@ -126,6 +130,7 @@
       do {
         try await command.uninstall(
           after: window, deletingData: deletingData, deletingProjects: deletesProjects)
+        if deletingData { await leaving() }
         quit()
       } catch {
         clientLogger.notice(

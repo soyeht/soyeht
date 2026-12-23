@@ -9,10 +9,15 @@
   public struct UninstallSheetView: View {
     let uninstall: AppUninstall
     let openSessions: Int
+    let leaving: @MainActor () async -> Void
 
-    public init(uninstall: AppUninstall, openSessions: Int = 0) {
+    public init(
+      uninstall: AppUninstall, openSessions: Int = 0,
+      leaving: @escaping @MainActor () async -> Void = {}
+    ) {
       self.uninstall = uninstall
       self.openSessions = openSessions
+      self.leaving = leaving
     }
 
     public var body: some View {
@@ -95,7 +100,7 @@
     }
 
     private func answer(deletingData: Bool) {
-      Task { await uninstall.uninstall(deletingData: deletingData) }
+      Task { await uninstall.uninstall(deletingData: deletingData, leaving: leaving) }
     }
   }
 #endif

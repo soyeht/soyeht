@@ -1,5 +1,5 @@
 use super::super::{
-    tests::{Rig, Yes, linux_with_no_manager},
+    tests::{Rig, Yes, linux_with_no_manager, save_machines},
     window_marks,
 };
 use super::*;
@@ -92,6 +92,18 @@ fn a_run_that_warns_keeps_its_log() {
     let executable = rig.root.join("soyeht");
     let result = ran_with(&rig, &commands, &executable, &options, Ok(true), true).unwrap();
     assert!(result["warning"].is_string(), "{result}");
+    assert!(log_of(&rig).exists());
+}
+
+/// A machine that did not answer the window keeps this computer listed, which only an alert tells
+/// a person who is not at a terminal.
+#[test]
+fn a_run_of_a_window_says_which_computers_still_list_this_one() {
+    let (rig, commands, executable) = mac("listed");
+    save_machines(&rig, "mac");
+    ran(&rig, &commands, &executable, Ok(true)).unwrap();
+    assert!(told(&commands, UNINSTALL_STILL_LISTED));
+    assert!(told(&commands, "studio, nas"));
     assert!(log_of(&rig).exists());
 }
 

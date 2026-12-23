@@ -7,6 +7,7 @@ import SwiftUI
 private struct UninstallSheetHost: ViewModifier {
   let uninstall: AppUninstall
   let client: EngineClient
+  let machines: MachineRegistry
 
   func body(content: Content) -> some View {
     content.sheet(
@@ -14,7 +15,8 @@ private struct UninstallSheetHost: ViewModifier {
         get: { uninstall.isPresented }, set: { if !$0 { uninstall.cancel() } })
     ) {
       UninstallSheetView(
-        uninstall: uninstall, openSessions: AppUninstall.openSessions(client.panes)
+        uninstall: uninstall, openSessions: AppUninstall.openSessions(client.panes),
+        leaving: { await machines.leavePairedMachines() }
       )
       .padding(MacTheme.Space.x18)
       .macSheetSurface(.uninstall)
@@ -26,8 +28,10 @@ private struct UninstallSheetHost: ViewModifier {
 
 extension View {
   /// The sheet of "Uninstall Soyeht…", which the app menu opens.
-  func uninstallSheet(_ uninstall: AppUninstall, client: EngineClient) -> some View {
-    modifier(UninstallSheetHost(uninstall: uninstall, client: client))
+  func uninstallSheet(
+    _ uninstall: AppUninstall, client: EngineClient, machines: MachineRegistry
+  ) -> some View {
+    modifier(UninstallSheetHost(uninstall: uninstall, client: client, machines: machines))
   }
 }
 

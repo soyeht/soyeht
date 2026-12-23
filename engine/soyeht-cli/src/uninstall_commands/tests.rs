@@ -1,5 +1,8 @@
 use super::*;
-use soyeht_protocol::data_directory::data_directory;
+use soyeht_protocol::{
+    client_policy::SAVED_MACHINES_FILE, data_directory::data_directory,
+    profile::PAIRED_CREDENTIAL_SERVICE,
+};
 use soyeht_service::{CommandOutput, System};
 use std::{cell::RefCell, fs};
 
@@ -311,6 +314,81 @@ fn delete_data_with_the_profile_name_removes_the_data_after_the_services() {
     confirmed_delete(&rig, &commands);
     assert!(!rig.layout.data.exists());
     assert!(!commands.asked.borrow().is_empty());
+}
+
+/// Saves the machines of the shared vector in the rig's data, as the window of `form` writes them.
+pub(super) fn save_machines(rig: &Rig, form: &str) {
+    let vectors: Value = serde_json::from_str(include_str!(
+        "../../../../contracts/vectors/saved-machines.json"
+    ))
+    .unwrap();
+    fs::create_dir_all(&rig.layout.data).unwrap();
+    let file = rig.layout.data.join(SAVED_MACHINES_FILE);
+    fs::write(file, serde_json::to_vec(&vectors[form]).unwrap()).unwrap();
+}
+
+/// The paired access this computer keeps goes with its data: on a Mac from the Keychain, the
+/// whole service when no other profile has data and only its own items while one has; elsewhere
+/// with the file it is in. The report names the machines that still list this computer.
+#[test]
+fn delete_data_forgets_the_paired_machines_and_names_the_ones_that_still_list_this_computer() {
+    let mut rig = Rig::new("paired");
+    for (system, form) in [(System::Linux, "desktop"), (System::Windows, "desktop")] {
+        rig.layout.system = system;
+        save_machines(&rig, form);
+        let commands = Yes::default();
+        let result = rig.run(&commands, &DELETE_YES, no_question).unwrap();
+        assert_eq!(result[STILL_LISTED], json!(["studio", "nas"]));
+        assert!(!rig.layout.data.join(SAVED_MACHINES_FILE).exists());
+        assert!(!commands.asked.borrow().join("\n").contains("security"));
+    }
+
+    rig.layout.system = System::Macos;
+    let mac = || Yes {
+        account: Some(rig.layout.home.clone()),
+        ..Yes::default()
+    };
+    let service = format!("delete-generic-password -s {PAIRED_CREDENTIAL_SERVICE}");
+    let items = |commands: &Yes| -> Vec<String> {
+        let asked = commands.asked.borrow();
+        let of_the_service = asked.iter().filter(|call| call.contains(&service));
+        of_the_service
+            .map(|call| {
+                let after = call.split(&service).nth(1).unwrap_or_default();
+                let named = after.trim().strip_prefix("-a ").unwrap_or_default();
+                named.split(' ').next().unwrap_or_default().to_owned()
+            })
+            .collect()
+    };
+    // Kept data keeps the access with it, and nothing is said.
+    save_machines(&rig, "mac");
+    let commands = mac();
+    let result = rig
+        .run(&commands, &Options::default(), no_question)
+        .unwrap();
+    assert!(result.get(STILL_LISTED).is_none() && items(&commands).is_empty());
+    // The last profile with data: the service is emptied, so no item is named.
+    let commands = mac();
+    let result = rig.run(&commands, &DELETE_YES, no_question).unwrap();
+    assert_eq!(result[STILL_LISTED], json!(["studio", "nas"]));
+    assert_eq!(items(&commands), [""]);
+    // Dev has data: only this profile's two items go.
+    let dev = data_directory(&soyeht_protocol::profile::DEV, Some(rig.root.join("base")));
+    fs::create_dir_all(dev.unwrap().join("logs")).unwrap();
+    save_machines(&rig, "mac");
+    let commands = mac();
+    rig.run(&commands, &DELETE_YES, no_question).unwrap();
+    assert_eq!(items(&commands), ["paired-machine-A1", "paired-machine-C3"]);
+
+    // A file that cannot be read is said, after everything else went.
+    fs::create_dir_all(&rig.layout.data).unwrap();
+    fs::write(rig.layout.data.join(SAVED_MACHINES_FILE), "{not json").unwrap();
+    let result = rig.run(&mac(), &DELETE_YES, no_question).unwrap();
+    assert!(
+        result[LEFT_BEHIND].to_string().contains("saved machines"),
+        "{result}"
+    );
+    assert!(!rig.layout.data.join(SAVED_MACHINES_FILE).exists());
 }
 
 #[test]

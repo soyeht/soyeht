@@ -167,7 +167,7 @@ pub const UNINSTALL_SESSIONS_COUNT: &str = "Terminals and agents open now:";
 pub const UNINSTALL_DELETE_PROJECTS: &str = "Delete my data also removes my project folders";
 pub const UNINSTALL_DELETE_PROJECTS_NOTE: &str =
     "Those folders and every file in them are removed. It cannot be undone.";
-pub const UNINSTALL_DELETE_MAC_NOTE: &str = "On this Mac it also removes the app's settings, the logins of its web panes, the saved voice provider keys and the downloaded dictation models.";
+pub const UNINSTALL_DELETE_MAC_NOTE: &str = "On this Mac it also removes the app's settings, the logins of its web panes, the saved voice provider keys, the access to your paired machines and the downloaded dictation models.";
 pub const UNINSTALL_MAC_OLD_MODELS_NOTE: &str =
     "Dictation models an earlier build saved in ~/Library/Caches/qwen3-speech stay there.";
 pub const UNINSTALL_MAC_APP_NOTE: &str = "The app then moves to the Trash.";
@@ -196,6 +196,7 @@ pub const UNINSTALL_APP_LEFT: &str =
     "Soyeht was uninstalled, but its app could not be removed. Remove it yourself.";
 pub const UNINSTALL_SKIPPED: &str =
     "Soyeht was uninstalled, but some of what the Mac app kept was not removed.";
+pub const UNINSTALL_STILL_LISTED: &str = "Soyeht was uninstalled. These computers did not answer and still list this one, until you revoke it there:";
 pub const UNINSTALL_LOG: &str = "Details are in this file:";
 pub const PUSH_NEEDS_YOU_TITLE: &str = "An agent needs you";
 pub const PUSH_NEEDS_YOU_BODY: &str = "Open Soyeht to see what it asks.";
@@ -431,6 +432,8 @@ pub const USAGE_RING_UNAVAILABLE_OPACITY: f64 = 0.46;
 pub const USAGE_WINDOW_WEEKLY_KEYWORD: &str = "week";
 pub const WINDOW_MARKS_FOLDER: &str = "windows";
 pub const WINDOW_MARKS_PROGRAM: &str = "soyeht-desktop";
+pub const SAVED_MACHINES_FILE: &str = "machines.json";
+pub const SAVED_MACHINES_LEAVE_MS: u64 = 5000;
 pub const CRASH_REPORTS_FOLDER: &str = "crashes";
 pub const CRASH_REPORTS_INCOMING_PREFIX: &str = "incoming-";
 pub const RESPONSE_ATTACHMENTS_TRANSFERS: u64 = 4;

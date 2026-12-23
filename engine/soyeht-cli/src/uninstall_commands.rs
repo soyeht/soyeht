@@ -11,6 +11,7 @@
 mod app;
 mod detached;
 mod handover;
+mod machines;
 mod notice;
 
 use crate::{args::invalid, service_commands::report_uninstalled};
@@ -38,6 +39,9 @@ const STOP_WAIT: Duration = Duration::from_secs(15);
 /// The field of the report that names what could not be removed. A report that has it ends the
 /// command with a failure.
 pub const LEFT_BEHIND: &str = "leftBehind";
+
+/// The field with the names of the paired machines that still list this computer.
+const STILL_LISTED: &str = "stillListedOn";
 
 /// The field that says why what a Mac keeps outside the data folder was left alone.
 const SKIPPED: &str = "skipped";
@@ -273,6 +277,8 @@ fn uninstall(
     let unseen = manager
         .uninstall(&Component::START_ORDER)
         .map_err(Failure::partly)?;
+    // Read before the data goes: the file is in it.
+    let paired = options.delete_data.then(|| machines::paired(&layout.data));
     let (mut deleted, mut projects_kept) = (false, None);
     if let Some(removal) = removal {
         let kept = removal.execute(wait).map_err(Failure::partly)?;
@@ -281,16 +287,31 @@ fn uninstall(
     }
     // The Mac app keeps its settings and its web panes' storage outside the data directory. What
     // stays of it goes in the report: the data is gone by now.
-    let app = if options.delete_data {
-        remove_mac_app_data(layout, base, commands)
-    } else {
-        MacAppData::default()
-    };
+    let mut app = MacAppData::default();
+    let mut listed = Vec::new();
+    if let Some(found) = paired {
+        let found = found.unwrap_or_else(|error| {
+            app.left.push(format!(
+                "the saved machines could not be read ({}), so a paired machine may still list \
+                 this computer",
+                error.kind()
+            ));
+            Vec::new()
+        });
+        let ids: Vec<String> = found.iter().map(|machine| machine.id.clone()).collect();
+        listed = found.into_iter().map(|machine| machine.name).collect();
+        let mac = remove_mac_app_data(layout, base, commands, &ids);
+        app.left.extend(mac.left);
+        app.skipped = mac.skipped;
+    }
     let mut result =
         report_uninstalled(&manager, &Component::START_ORDER, unseen).map_err(Failure::partly)?;
     result["dataDeleted"] = json!(deleted);
     if let Some(kept) = projects_kept {
         result["projectsKept"] = json!(kept);
+    }
+    if !listed.is_empty() {
+        result[STILL_LISTED] = json!(listed);
     }
     if let Some(skipped) = app.skipped {
         result[SKIPPED] = json!(skipped);
@@ -394,8 +415,8 @@ fn projects_sentence(projects: Option<&ProjectFolders>, delete: bool) -> String 
 fn warning(layout: &Layout, profile: &str, projects: &str) -> String {
     let outside = if layout.system == System::Macos {
         " On this Mac it also deletes the app's settings and the logins of its web panes, and \
-         the saved voice provider keys, which stay while the other profile has data (quit the \
-         app first)."
+         the saved voice provider keys, which stay while the other profile has data, and the access \
+         to its paired machines (quit the app first)."
     } else {
         ""
     };
