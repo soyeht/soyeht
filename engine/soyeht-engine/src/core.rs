@@ -569,7 +569,10 @@ impl Core {
             return Ok(());
         }
         if let Some(instance) = existing.filter(|instance| !instance.closed) {
-            return self.adopt(id, instance);
+            self.adopt(id, instance)?;
+            // What it printed meanwhile is old.
+            self.terminal_status_mut().found_again(id);
+            return Ok(());
         }
         if self.agents.has(id) {
             if self.agents.require(id)?.state.phase == crate::agents::state::Phase::Faulted {
@@ -629,6 +632,8 @@ impl Core {
         // A harness that is already running, and idle, prints nothing to be noticed by: read the
         // pane once now that it has a process.
         self.foreground_mut().note_output(id);
+        self.terminal_status_mut()
+            .adopted(id, &instance.instance_id);
         let mut saved = self.pane(id)?.stored.clone();
         saved.instance_id = Some(instance.instance_id.clone());
         saved.supervisor_id = Some(instance.supervisor_id.clone());
@@ -644,7 +649,7 @@ impl Core {
         saved.pane.phrase = if instance.exit_code.is_some() {
             "Shell exited"
         } else {
-            "Shell active"
+            crate::terminal_status::SHELL_ACTIVE
         }
         .into();
         // The size is durable: nobody waits for the supervisor to take it.
@@ -656,7 +661,8 @@ impl Core {
         self.save_runtime(id, saved)
     }
 
-    pub fn save_runtime(&mut self, id: &str, saved: StoredPane) -> Result<()> {
+    pub fn save_runtime(&mut self, id: &str, mut saved: StoredPane) -> Result<()> {
+        crate::terminal_status::end_with_the_process(&mut saved.pane);
         let state_changed = state_event(&saved)?;
         self.save_pane(id, saved, "runtime", vec![state_changed])
     }
@@ -668,6 +674,14 @@ impl Core {
 
     pub(crate) fn foreground_mut(&mut self) -> &mut crate::terminal_foreground::Service {
         &mut self.tick.foreground
+    }
+
+    pub(crate) fn terminal_status(&self) -> &crate::terminal_status::Service {
+        &self.tick.terminal_status
+    }
+
+    pub(crate) fn terminal_status_mut(&mut self) -> &mut crate::terminal_status::Service {
+        &mut self.tick.terminal_status
     }
 
     /// The records of the harnesses in terminal panes that clients read (contract 28).
@@ -702,6 +716,7 @@ impl Core {
         self.isolated("experiment_captures", Self::reconcile_experiment_captures);
         let drained = self.drain_panes();
         self.isolated("foreground", Self::advance_foreground);
+        self.isolated("terminal_status", crate::terminal_status::advance);
         self.isolated("rendered_views", crate::rendered_view::advance);
         self.advance_language_servers();
         self.isolated("task_reviews", Self::advance_task_reviews);

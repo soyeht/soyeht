@@ -67,7 +67,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// Why a machine was not added as asked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NotAdded {
-    /// It runs for this session and is not written to the file: it is gone at the next start.
+    /// It is in the set and not written to the file, so it would be gone at the next start: the
+    /// caller takes it out again ([`Set::remove`]).
     Unsaved(MachineId),
     /// A paired route to an engine this client holds already (its own, or a paired machine's):
     /// nothing was added, and this is what revoking the new device there left.
@@ -266,8 +267,9 @@ impl Set {
     }
 
     /// Keeps a machine the person adds and starts its route. When the machine could not be written
-    /// to the file it still runs for this session, and the answer says so
-    /// ([`NotAdded::Unsaved`]): it would be gone at the next start.
+    /// to the file the answer says so ([`NotAdded::Unsaved`]) and the machine is in the set until
+    /// the caller takes it out again with [`remove`](Self::remove), which every caller does: it
+    /// would be gone at the next start.
     ///
     /// A paired route is checked again for the engine it names, as [`Pairing::pair`] checked
     /// before it began: a pairing waits for a person, and the id of the local engine is unknown

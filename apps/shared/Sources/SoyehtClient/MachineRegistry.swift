@@ -70,7 +70,8 @@ public final class MachineRegistry {
   public let local: EngineClient
   public internal(set) var handles: [MachineHandle] = []
   public private(set) var selection = MachineSelection.local
-  @ObservationIgnored var identities = EngineIdentities()
+  /// Observed: the first answer of an engine gives a move one more computer (`moveRoute(from:)`).
+  var identities = EngineIdentities()
   @ObservationIgnored private let store: any MachineStore
   /// The file of saved machines could not be read: the window starts with none, and nothing is
   /// written over the file.
@@ -104,6 +105,7 @@ public final class MachineRegistry {
     // (`closes`), so the verdict does not depend on which of the two connects first.
     identities.add(.local, route: .local, recorded: nil)
     local.identityGate = { [weak self] id in self?.admit(id, holder: .local) ?? .admitted }
+    local.moveRoute = { [weak self] in self?.moveRoute(from: .local) }
     let saved: [SavedMachine]
     do { saved = try store.load() } catch {
       clientLogger.error("machines_load_failed")
@@ -249,8 +251,9 @@ public final class MachineRegistry {
     client.remote = RemoteMachineState(scope: machine.id)
     keepApart(client)
     client.drafts = AgentPromptDrafts()
+    let holder = EngineIdentities.Holder.machine(machine.id)
+    client.moveRoute = { [weak self] in self?.moveRoute(from: holder) }
     if machine.route != .paired {
-      let holder = EngineIdentities.Holder.machine(machine.id)
       client.identityGate = { [weak self] id in self?.admit(id, holder: holder) ?? .admitted }
     }
     return client
