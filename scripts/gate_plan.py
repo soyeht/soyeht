@@ -163,6 +163,7 @@ MACOS_ENGINE = (
     "engine/soyeht-engine/tests/runtime/attack_pairing_code.rs",
     "engine/soyeht-engine/tests/runtime/attack_pairing_peers.rs",
     "engine/soyeht-engine/tests/runtime/ink_recognition.rs",
+    "engine/soyeht-engine/tests/runtime/rendered_view_served.rs",
     "engine/soyeht-engine/tests/runtime/terminal_launch.rs",
 )
 
