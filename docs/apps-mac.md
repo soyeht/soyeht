@@ -54,7 +54,8 @@ In a narrow window the top bar keeps room for one tab whose title is readable, a
 this order, only as far as needed: the gaps tighten, the trust chip becomes its glyph,
 "Reconnecting" becomes its dot, the machine's name is cut with an ellipsis down to a minimum, and
 the tab's title truncates to the strip. A strip too narrow to show a tab between its edge fades
-draws none; "+N" says there are more. The window is never narrower than the bar with all of that
+and their chevrons draws a narrower fade alone on each side that hides tabs, so it never ends on a
+tab cut hard; "+N" says there are more. The window is never narrower than the bar with all of that
 given way (`TopBarLayoutPolicy`).
 
 What the window draws over itself (the command palette and searches, Needs You, a request to

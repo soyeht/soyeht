@@ -90,20 +90,22 @@ func nothingInTheTopBarGivesWayAtTheDefaultAndHalfScreenWidths(window: Double) {
   #expect(policy.tabMaximumWidth(stripWidth: 0, sideRoom: 16) == 216)
 }
 
-/// The strip's edge fades are drawn only where a tab with a readable title fits between them, at
-/// every width: also where no part of the bar has given way yet.
-@Test func theStripsEdgesAreDrawnOnlyWhereATabFitsBetweenThem() {
+/// The strip's edges carry their chevrons only where a tab with a readable title fits between them,
+/// at every width, also where no part of the bar has given way yet. Elsewhere a fade alone, half as
+/// wide, stays: the strip never ends on a tab cut hard.
+@Test func theStripsChevronsAreDrawnOnlyWhereATabFitsBetweenThem() {
   let few = content()
   for bar in stride(from: 1000.0, through: policy.minimumBarWidth(leadingSpace: 52), by: -1) {
     let plan = policy.plan(barWidth: bar, content: few)
     let holdsATabBetweenTheEdges =
       stripWidth(plan, few, bar: bar) >= 72 + 2 * plan.stripSideRoom + 150
-    #expect(plan.showsStripEdges == holdsATabBetweenTheEdges, "\(bar)")
+    #expect(plan.showsStripChevrons == holdsATabBetweenTheEdges, "\(bar)")
+    #expect(plan.stripEdgeWidth == (holdsATabBetweenTheEdges ? 36 : 18), "\(bar)")
   }
   let margins = 2 * PaneLayoutSpacing.outerMargin
-  #expect(policy.plan(barWidth: 767 - margins, content: few).showsStripEdges)
+  #expect(policy.plan(barWidth: 767 - margins, content: few).showsStripChevrons)
   let below = policy.plan(barWidth: 766 - margins, content: few)
-  #expect(!below.showsStripEdges && partsAreAsDesigned(below))
+  #expect(!below.showsStripChevrons && below.stripEdgeWidth == 18 && partsAreAsDesigned(below))
 }
 
 @Test func theWindowIsNeverNarrowerThanTheTopBar() {

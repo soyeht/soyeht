@@ -254,7 +254,7 @@ struct WorkspaceTopBar: View {
     }
     .onPreferenceChange(WorkspaceTabMeasurementPreferenceKey.self) { updatePlan(from: $0) }
     .onMoveCommand { direction in moveWorkspaceFocus(direction, using: proxy) }
-    .overlay { if layout.showsStripEdges { workspaceTabEdges } }
+    .overlay { workspaceTabEdges(layout) }
     .overlay(alignment: plan.sticky?.edge == .leading ? .leading : .trailing) {
       if let sticky = plan.sticky,
         let workspace = client.workspaces.first(where: { $0.workspaceId == sticky.workspaceId })
@@ -285,21 +285,22 @@ struct WorkspaceTopBar: View {
     .animation(.easeInOut(duration: 0.16), value: overflow)
   }
 
-  /// A fade and a chevron on each edge that hides tabs, unless the sticky proxy covers it.
-  private var workspaceTabEdges: some View {
+  /// A fade on each edge that hides tabs, with its chevron where the plan has room for it, unless
+  /// the sticky proxy covers that edge.
+  private func workspaceTabEdges(_ layout: TopBarPlan) -> some View {
     HStack(spacing: 0) {
       if overflow.hiddenLeading, plan.sticky?.edge != .leading {
-        edge(.leading)
+        edge(.leading, layout)
       }
       Spacer(minLength: 0)
       if overflow.hiddenTrailing, plan.sticky?.edge != .trailing {
-        edge(.trailing)
+        edge(.trailing, layout)
       }
     }
     .frame(height: MacPaneLayoutMetrics.workspaceTabViewportHeight)
   }
 
-  private func edge(_ edge: WorkspaceTabStickyEdge) -> some View {
+  private func edge(_ edge: WorkspaceTabStickyEdge, _ layout: TopBarPlan) -> some View {
     let leading = edge == .leading
     return ZStack {
       LinearGradient(
@@ -309,26 +310,28 @@ struct WorkspaceTopBar: View {
         startPoint: .leading, endPoint: .trailing
       )
       .allowsHitTesting(false)
-      Button {
-        page(toward: edge)
-      } label: {
-        Image(systemName: leading ? "chevron.left" : "chevron.right")
-          .font(.system(size: WorkspaceTabBarGlyph.chevron, weight: .bold))
-          .foregroundStyle(MacTheme.secondary)
-          .frame(
-            width: MacPaneLayoutMetrics.workspaceTabFadeWidth,
-            height: MacPaneLayoutMetrics.workspaceTabHeight
-          )
-          .contentShape(Rectangle())
+      if layout.showsStripChevrons {
+        Button {
+          page(toward: edge)
+        } label: {
+          Image(systemName: leading ? "chevron.left" : "chevron.right")
+            .font(.system(size: WorkspaceTabBarGlyph.chevron, weight: .bold))
+            .foregroundStyle(MacTheme.secondary)
+            .frame(
+              width: MacPaneLayoutMetrics.workspaceTabFadeWidth,
+              height: MacPaneLayoutMetrics.workspaceTabHeight
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity, alignment: leading ? .leading : .trailing)
+        .help(leading ? "Scroll to earlier workspaces" : "Scroll to later workspaces")
+        .accessibilityLabel(leading ? "Scroll to earlier workspaces" : "Scroll to later workspaces")
+        .accessibilityIdentifier(
+          leading ? "workspace-tabs-scroll-leading" : "workspace-tabs-scroll-trailing")
       }
-      .buttonStyle(.plain)
-      .frame(maxWidth: .infinity, alignment: leading ? .leading : .trailing)
-      .help(leading ? "Scroll to earlier workspaces" : "Scroll to later workspaces")
-      .accessibilityLabel(leading ? "Scroll to earlier workspaces" : "Scroll to later workspaces")
-      .accessibilityIdentifier(
-        leading ? "workspace-tabs-scroll-leading" : "workspace-tabs-scroll-trailing")
     }
-    .frame(width: 2 * MacPaneLayoutMetrics.workspaceTabFadeWidth)
+    .frame(width: CGFloat(layout.stripEdgeWidth))
     .transition(.opacity)
   }
 

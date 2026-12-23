@@ -14,8 +14,9 @@ public struct TopBarLayoutMetrics: Equatable, Sendable {
   /// The room the tab strip keeps on each side of its tabs, as designed and tightened.
   public var stripSideRoom: Double
   public var tightStripSideRoom: Double
-  /// The width of one of the strip's edge fades with its chevron.
+  /// The width of one of the strip's edge fades with its chevron, and of the fade alone.
   public var stripEdgeWidth: Double
+  public var softStripEdgeWidth: Double
   /// The machine switcher without its name, and the least its name keeps before the ellipsis.
   public var machineChromeWidth: Double
   public var machineNameMinimumWidth: Double
@@ -58,7 +59,7 @@ public struct TopBarLayoutMetrics: Equatable, Sendable {
       overflowWidth: Double(Layout.workspaceOverflowButtonWidth),
       spacing: Double(Space.x10), tightSpacing: Double(Space.x6),
       stripSideRoom: tabShadowReach, tightStripSideRoom: Double(Space.x4),
-      stripEdgeWidth: 2 * stripFadeWidth,
+      stripEdgeWidth: 2 * stripFadeWidth, softStripEdgeWidth: stripFadeWidth,
       machineChromeWidth: Double(machineChrome),
       machineNameMinimumWidth: Double(Layout.topBarMachineNameMinimumWidth),
       tabChromeWidth: Double(tabChrome) + badgeDigitWidth,
@@ -100,9 +101,13 @@ public struct TopBarPlan: Equatable, Sendable {
   public var showsReconnectingWord: Bool
   /// The width the machine's name is cut to with an ellipsis; nil when the whole name shows.
   public var machineNameWidth: Double?
-  /// The strip's edge fades and chevrons are drawn over its tabs: off in a strip that cannot hold
-  /// a tab with its title at the minimum between them, where "+N" says there are more.
-  public var showsStripEdges: Bool
+  /// The width of the fade on each side of the strip that hides tabs, so the strip never ends on a
+  /// tab cut hard.
+  public var stripEdgeWidth: Double
+  /// The fade carries the chevron that pages to the hidden tabs. A strip that cannot hold a tab
+  /// with its title at the minimum between two such edges draws the fade alone, one fade width
+  /// wide, and leaves "+N" to reach the rest.
+  public var showsStripChevrons: Bool
 }
 
 /// The top bar in a window too narrow for all of it (`MacPaneLayoutMetrics.minimumWindow`). The
@@ -126,7 +131,8 @@ public struct TopBarLayoutPolicy: Equatable, Sendable {
   public func plan(barWidth: Double, content: TopBarContent) -> TopBarPlan {
     var plan = TopBarPlan(
       spacing: metrics.spacing, stripSideRoom: metrics.stripSideRoom, showsTrustLabel: true,
-      showsReconnectingWord: true, machineNameWidth: nil, showsStripEdges: true)
+      showsReconnectingWord: true, machineNameWidth: nil,
+      stripEdgeWidth: metrics.stripEdgeWidth, showsStripChevrons: true)
     func excess() -> Double { requiredWidth(plan, content) - barWidth }
     if excess() > 0 {
       plan.spacing = metrics.tightSpacing
@@ -140,7 +146,10 @@ public struct TopBarLayoutPolicy: Equatable, Sendable {
         metrics.machineNameMinimumWidth, content.machineNameWidth - over)
     }
     let strip = barWidth - requiredWidth(plan, content) + stripRoom(plan, content)
-    plan.showsStripEdges = strip >= 2 * metrics.stripEdgeWidth + stripRoom(plan, content)
+    if strip < 2 * metrics.stripEdgeWidth + stripRoom(plan, content) {
+      plan.stripEdgeWidth = metrics.softStripEdgeWidth
+      plan.showsStripChevrons = false
+    }
     return plan
   }
 
@@ -155,7 +164,7 @@ public struct TopBarLayoutPolicy: Equatable, Sendable {
       TopBarPlan(
         spacing: metrics.tightSpacing, stripSideRoom: metrics.tightStripSideRoom,
         showsTrustLabel: false, showsReconnectingWord: false, machineNameWidth: nil,
-        showsStripEdges: false),
+        stripEdgeWidth: metrics.softStripEdgeWidth, showsStripChevrons: false),
       longest)
   }
 
