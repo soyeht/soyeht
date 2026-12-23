@@ -66,8 +66,9 @@ const OF_THE_SCREEN: &[&str] = &["XAUTHORITY", "XDG_SESSION_TYPE"];
 #[cfg(any(target_os = "macos", windows))]
 const OF_THE_SCREEN: &[&str] = &[];
 
-/// The session's variables for the terminals of one engine connection, or for the programs one
-/// engine runs ([`terminal_environment`]).
+/// The session's variables, as their owner last read them. The supervisor has one for each engine
+/// connection, for its terminals; the engine has one, for the programs it runs
+/// ([`terminal_environment`]).
 #[derive(Default)]
 pub(crate) struct Session {
     manager: Manager,

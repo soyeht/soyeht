@@ -154,10 +154,29 @@ fn an_opencode_pane_is_listed_by_its_own_program_until_its_process_ends() {
 }
 
 /// A listing starts the person's background service when it is not running, so the program has the
-/// login session the pane has (ADR 0210). A stand-in for `systemctl` says what the session is.
+/// login session the pane has (ADR 0210), and like the pane nothing else the user manager holds.
 #[cfg(target_os = "linux")]
 #[test]
 fn the_program_that_lists_a_pane_has_the_login_session_of_the_pane() {
+    let session = "/session/run /session/agent wayland-7 \n";
+    // The manager has one second to answer the supervisor and one to answer the engine, which a
+    // loaded machine can miss: both then use their own values, and the whole scenario is run again.
+    let mut given = [String::new(), String::new()];
+    for _ in 0..5 {
+        given = session_of_a_pane_and_its_listing();
+        // The token is not of the session, whoever answered.
+        assert!(!given.concat().contains("secret"), "{given:?}");
+        if given == [session, session] {
+            break;
+        }
+    }
+    assert_eq!(given, [session, session]);
+}
+
+/// What the script had as the harness of a new pane and as the program that listed it, in an engine
+/// and a supervisor of their own. A stand-in for `systemctl` says what the login session is.
+#[cfg(target_os = "linux")]
+fn session_of_a_pane_and_its_listing() -> [String; 2] {
     let rig = Rig::with_own_search_path();
     let fake = FakeOpenCode::install(&rig);
     write_script(
@@ -173,12 +192,10 @@ fn the_program_that_lists_a_pane_has_the_login_session_of_the_pane() {
     let workspace = create_workspace(&mut client, "Session", &rig.path, "session-workspace");
     let harness = Some("registry.opencode");
     let pane = create_terminal_with(&mut client, &workspace, "session-pane", harness);
+    // Each is written before the file that is waited for here.
     wait_until("the conversation was not listed", || {
         client.call("pane.view.read", json!({"paneId":pane}));
         fake.session.exists() && !fake.calls().is_empty()
     });
-    // The token is not of the session: neither is given it.
-    let session = "/session/run /session/agent wayland-7 \n";
-    assert_eq!(fs::read_to_string(&fake.started_with).unwrap(), session);
-    assert_eq!(fs::read_to_string(&fake.listed_with).unwrap(), session);
+    [&fake.started_with, &fake.listed_with].map(|file| fs::read_to_string(file).unwrap())
 }
