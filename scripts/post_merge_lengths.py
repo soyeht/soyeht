@@ -17,7 +17,7 @@ import subprocess
 from pathlib import Path
 
 from gate_worktree import git
-from hardening_gate import LONG_FUNCTION_LINES, CommitTree, Function, metrics, source_functions
+from hardening_gate import LONG_FUNCTION_LINES, CommitTree, Function, is_generated, metrics, source_functions
 from post_merge_records import commit_info, write_json
 
 LIST_FILE = "long_functions.json"
@@ -36,7 +36,8 @@ def landings(root: Path, head: str, path: str, name: str, place: int) -> list[di
     def length(commit: str) -> int:
         shown = subprocess.run(["git", "show", f"{commit}:{path}"], cwd=root, capture_output=True)
         source = "" if shown.returncode else shown.stdout.decode(errors="replace")
-        found = same_name(source_functions(path, source), path, name)
+        # As `metrics` reads a file. The place can be another function's where the file had others of the name.
+        found = same_name([] if is_generated(path, source) else source_functions(path, source), path, name)
         return found[place].lines if place < len(found) else 0
 
     commits = git(root, "log", "--first-parent", "--format=%H", head, "--", path).split()

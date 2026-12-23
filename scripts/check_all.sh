@@ -32,7 +32,8 @@
 # the pull request (`pr_text_steps`) and `--pr-text skip` every other step of the tier, so that the
 # hosted check judges an edited title or body without a build (ADR 0092, amendment). `--merged` says that the
 # commit has landed: `hardening:function-length` reports and does not fail (scripts/post_merge_lengths.py). The
-# post-merge run passes it, and a fast run refuses it. Exit codes: 64 bad usage, 70 unknown tier in a step,
+# post-merge run passes it, and a fast run refuses it. Never give it by hand before a merge: a full run would
+# pass with a function that the gate must refuse. Exit codes: 64 bad usage, 70 unknown tier in a step,
 # 71 unknown area in a step, 78 --only names no step.
 set -euo pipefail
 

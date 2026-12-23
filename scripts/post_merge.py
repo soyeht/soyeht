@@ -100,7 +100,6 @@ import fcntl
 import json
 import os
 import signal
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -179,10 +178,10 @@ def run(root: Path, sha: str, health: Path, command: list[str], since: str | Non
         try:
             record["long_functions"] = long_functions(root, sha)
             keep_list(root, health, sha, record["long_functions"])
-        except (RuntimeError, OSError, ValueError, subprocess.CalledProcessError) as error:
+        except Exception as error:  # noqa: BLE001 - whatever the parser raises, the gate has run: keep its record
             # Said here and in the record; the list of the run before stays, and names its commit.
             record["long_functions_unknown"] = f"{type(error).__name__}: {error}"
-            print(f"post_merge: the function lengths could not be read: {error}", file=sys.stderr)
+            print(f"post_merge: the function lengths could not be read ({type(error).__name__}: {error})", file=sys.stderr)
         write_json(health / f"{sha}.json", record)
         write_json(health / "latest.json", record)
         if record["result"] in GREEN_RESULTS:

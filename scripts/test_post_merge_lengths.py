@@ -98,11 +98,12 @@ class LongFunctionTests(SyntheticRepositoryCase):
         self.assertEqual(self.record(broken)["culprit"]["sha"], broken)
 
     def test_lengths_that_cannot_be_read_are_said_and_do_not_cost_the_run_its_record(self):
-        with mock.patch("post_merge.long_functions", side_effect=ValueError("bad source")), \
+        with mock.patch.object(hardening_gate, "source_functions", side_effect=KeyError("bad source")), \
                 contextlib.redirect_stdout(io.StringIO()) as printed, contextlib.redirect_stderr(io.StringIO()) as errors:
             self.assertEqual(self.run_main(self.shas[0]), 0)
-        self.assertEqual(self.record(self.shas[0])["long_functions_unknown"], "ValueError: bad source")
-        self.assertIn("could not be read: bad source", errors.getvalue())
+        self.assertEqual((self.record(self.shas[0])["result"], self.record(self.shas[0])["long_functions_unknown"]),
+                         ("pass", "KeyError: 'bad source'"))
+        self.assertIn("could not be read (KeyError: 'bad source')", errors.getvalue())
         self.assertIn("are unknown", printed.getvalue())
 
     def test_a_pass_of_the_watch_prints_them_also_when_nothing_is_new(self):
