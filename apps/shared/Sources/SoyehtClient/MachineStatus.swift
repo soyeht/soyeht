@@ -66,7 +66,7 @@ extension MachineHandle {
     }
     if !client.remote.hasEnded {
       return MachineStatus(
-        state: .connecting, text: ClientPolicy.machineConnecting, command: nil)
+        state: .connecting, text: ClientPolicy.engineConnecting, command: nil)
     }
     // What the last end of the route said: not reachable, no tailnet, or another engine answered.
     let text = client.remote.lastEnd?.text ?? ClientPolicy.machineUnreachable

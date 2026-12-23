@@ -211,7 +211,7 @@ pub const MACHINE_VERSION: &str =
     "This machine runs a version of Soyeht that this app cannot speak to. Update Soyeht on both.";
 pub const MACHINE_UNREACHABLE: &str = "This machine cannot be reached. Soyeht keeps trying.";
 pub const MACHINE_AWAY: &str = "Its workspaces and panes open here once it is connected.";
-pub const MACHINE_CONNECTING: &str = "Connecting to the engine…";
+pub const ENGINE_CONNECTING: &str = "Connecting to the engine…";
 pub const MACHINE_NOT_SOYEHT: &str = "This machine answered with something that is not Soyeht.";
 pub const MACHINE_ENGINE_CHANGED: &str = "The Soyeht on this machine is not the one this app knew: it was set up again, or another machine answered. Nothing kept for the old one is used until you confirm.";
 pub const MACHINE_ENGINE_CHANGED_CONFIRM: &str = "Use this machine";

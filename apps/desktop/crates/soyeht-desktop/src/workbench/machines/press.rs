@@ -22,7 +22,7 @@ fn settle_press_in(mut wait: Duration, id: MachineId, cx: &mut Context<Workbench
     cx.spawn(async move |this, cx| {
         loop {
             cx.background_executor().timer(wait).await;
-            // Once the window is gone, or the machine, nobody waits for its state.
+            // Once the machine is gone nobody waits for its state.
             let left = this.update(cx, |this, cx| {
                 let presence = this.machines.presences.get_mut(&id)?;
                 let left = presence.settle_press(cx.background_executor().now());
@@ -31,7 +31,9 @@ fn settle_press_in(mut wait: Duration, id: MachineId, cx: &mut Context<Workbench
             });
             match left {
                 Ok(Some(left)) => wait = left,
-                Ok(None) | Err(_) => return,
+                Ok(None) => return,
+                // ignored: the window is gone, and nobody waits for the machine's state
+                Err(_) => return,
             }
         }
     })

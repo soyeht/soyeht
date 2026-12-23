@@ -345,9 +345,9 @@ them against the `ssh` of each system, and a text that differs there is added to
   machine whose services are not registered is asked to start them once, not at every wait. A press
   shows as taken for at least `copiedFeedbackMs`, since a machine that refuses ends the dial at once;
   an engine that answers is shown at once. The Mac's button says "Trying…" beside the reason. In the
-  Windows and Linux window `machineConnecting` takes the place of the reason, its command and the
-  button until that time has passed, and the button that accepts another engine
-  (`machineEngineChangedConfirm`) shows for the same least time. The cases are
+  Windows and Linux window `engineConnecting` takes the place of the reason, its command and the
+  button until that time has passed, and a press of `machineEngineChangedConfirm`, which accepts
+  another engine, shows in the same way and for the same least time. The cases are
   `contracts/vectors/machine-try-again.json`, which both pass.
 - A target that needs a password, a code or an answer about a host key is not connected in this
   version: the reason says so, and the command the person runs once in a terminal is beside it.

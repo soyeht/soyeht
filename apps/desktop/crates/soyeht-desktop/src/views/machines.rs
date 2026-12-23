@@ -24,7 +24,7 @@ use gpui::{
 };
 use soyeht_client::machines::{MachineId, Presence};
 use soyeht_protocol::client_policy::{
-    MACHINE_AWAY, MACHINE_CONNECTING, MACHINE_ENGINE_CHANGED_CONFIRM, MACHINE_LINGER_WARNING,
+    ENGINE_CONNECTING, MACHINE_AWAY, MACHINE_ENGINE_CHANGED_CONFIRM, MACHINE_LINGER_WARNING,
     TRY_AGAIN,
 };
 
@@ -215,7 +215,7 @@ fn machine_notes(row: &Row<'_>, wb: &Workbench, cx: &mut Context<Workbench>) -> 
 
 /// What a machine that is not connected says of itself: why, or that it is being dialled.
 fn state_words(presence: &Presence) -> Option<&'static str> {
-    let dialling = (!presence.is_connected()).then_some(MACHINE_CONNECTING);
+    let dialling = (!presence.is_connected()).then_some(ENGINE_CONNECTING);
     presence.words().or(dialling)
 }
 
