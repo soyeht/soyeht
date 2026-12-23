@@ -5,7 +5,7 @@
 
 use super::language_and_project_search::decide_folder;
 use super::move_check::{agent_over_with, git};
-use super::move_source::{dirty_clone, part_bytes, prepare, updated};
+use super::move_source::{assert_harness_ready, dirty_clone, part_bytes, prepare, updated};
 use super::move_target::{names_in, put_params, send_part};
 use super::*;
 
@@ -21,7 +21,7 @@ pub(super) struct Pair {
     pub(super) to: Client,
     pub(super) app: Client,
     pub(super) workspace: String,
-    clone: PathBuf,
+    pub(super) clone: PathBuf,
     /// The origin of the repository, a bare repository of the source's rig.
     pub(super) origin: PathBuf,
 }
@@ -35,7 +35,7 @@ pub(super) struct Side<'a> {
     pub(super) layout: Option<&'a str>,
 }
 
-const PLAIN: Side<'static> = Side {
+pub(super) const PLAIN: Side<'static> = Side {
     arguments: &["--modes", "config"],
     layout: None,
 };
@@ -63,6 +63,17 @@ impl Pair {
 }
 
 pub(super) fn pair_with(name: &str, from_side: &Side<'_>, to_side: &Side<'_>) -> Pair {
+    pair_in(name, from_side, to_side, |_| Vec::new())
+}
+
+/// [`pair_with`] with variables set for the target's engine, made from the source's rig (which
+/// exists first, so a file they name can live in it).
+pub(super) fn pair_in(
+    name: &str,
+    from_side: &Side<'_>,
+    to_side: &Side<'_>,
+    target_environment: impl FnOnce(&Rig) -> Vec<(String, String)>,
+) -> Pair {
     let source = Rig::new();
     from_side
         .layout
@@ -81,7 +92,12 @@ pub(super) fn pair_with(name: &str, from_side: &Side<'_>, to_side: &Side<'_>) ->
     wait_until("the conversation", || {
         transcript_items(&mut from, &pane).len() >= 2
     });
-    let target = source.alongside();
+    let environment = target_environment(&source);
+    let environment: Vec<(&str, &str)> = environment
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    let target = source.alongside_with(&environment);
     to_side
         .layout
         .iter()
@@ -352,6 +368,7 @@ fn a_cancelled_arrival_takes_its_pane_and_worktree_away_and_a_changed_one_stays(
         params["moveId"] == "arrive-two" && params["reason"] == "worktree_kept"
     });
     assert_eq!(kept["state"], "cancelled");
+    assert_harness_ready(&mut pair.to, "on the target, after a cancelled arrival");
     assert!(worktree.join("mine.txt").exists());
     let closed = pair.to.notifications("pane.closed");
     assert!(closed.iter().any(|event| event["paneId"] == pane));
@@ -378,6 +395,7 @@ fn a_folder_that_is_not_trusted_refuses_the_arrival_and_the_move_can_still_be_ca
     );
     assert_eq!(refused["error"]["data"]["moveReason"], "folder_not_trusted");
     assert_eq!(refused["error"]["data"]["side"], "target");
+    assert_harness_ready(&mut pair.to, "on the target, after a refused arrival");
     // Nothing was made: no worktree, and the move is as it was, still to be carried on or ended.
     assert!(!pair.clone.join(".test-worktrees").exists());
     let held = pair
@@ -401,6 +419,7 @@ fn a_transcript_that_is_not_one_ends_the_move_and_leaves_no_worktree() {
     );
     let ended = updated(&mut pair.to, "arrive-four", "cancelled");
     assert_eq!(ended["reason"], "failed");
+    assert_harness_ready(&mut pair.to, "on the target, after an arrival that failed");
     assert!(!pair.clone.join(".test-worktrees").exists());
     // A step asked of a move that is over answers what it is, and starts nothing.
     let late = pair.to.request(

@@ -49,13 +49,14 @@ fn run_once(core: &mut Core, due_prune: bool) -> Run {
     let changes = core.store.change_counter();
     let output = core.poll_output();
     let streams = core.pump_streams();
+    let kept = crate::keep_awake::observe(core);
     let pruned = if due_prune {
         core.store.prune().map_err(crate::errors::storage)
     } else {
         Ok(())
     };
     Run {
-        result: pruned.and(output.and(streams)),
+        result: pruned.and(output.and(streams)).and(kept),
         wait: wait_after(core, changes),
     }
 }

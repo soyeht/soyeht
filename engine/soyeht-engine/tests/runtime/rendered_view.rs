@@ -25,7 +25,6 @@ pub(super) fn line(id: &str, role: &str, text: &str) -> String {
     )
 }
 
-#[cfg(unix)]
 #[test]
 fn a_terminal_harness_is_read_from_the_record_its_session_id_names() {
     let mut rig = Rig::new();
@@ -92,7 +91,6 @@ fn a_terminal_harness_is_read_from_the_record_its_session_id_names() {
     });
 }
 
-#[cfg(unix)]
 #[test]
 fn a_harness_the_person_started_tells_its_session_through_the_command_in_its_pane() {
     use super::terminal_sender::{create_terminal, pane_binding, stderr};
@@ -139,7 +137,6 @@ fn a_harness_the_person_started_tells_its_session_through_the_command_in_its_pan
 }
 
 /// Runs `soyeht __session-hook` with `payload` on its standard input (a file the command reads).
-#[cfg(unix)]
 fn hook(rig: &Rig, binding: Option<&str>, payload: &Value) -> std::process::Output {
     use super::terminal_sender::soyeht_command;
     let input = rig.path.join("hook-payload.json");
@@ -150,7 +147,6 @@ fn hook(rig: &Rig, binding: Option<&str>, payload: &Value) -> std::process::Outp
         .unwrap()
 }
 
-#[cfg(unix)]
 fn stdout_json(output: &std::process::Output) -> Value {
     serde_json::from_slice(&output.stdout).unwrap()
 }
