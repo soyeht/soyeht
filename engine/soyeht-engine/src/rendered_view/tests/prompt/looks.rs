@@ -19,19 +19,8 @@ fn answer_while(rig: &mut Rig, item: &str, mut meanwhile: impl FnMut(&mut Rig)) 
     let request = json!({"jsonrpc":"2.0","id":3,"method":"pane.view.answer","params":{
         "paneId": rig.pane, "itemId": item, "optionId": "1", "idempotencyKey": "a-1"}});
     let connection = rig.connection.clone();
-    let mut outcome = rig.core.dispatch(&connection, request)?;
-    loop {
-        match outcome {
-            Outcome::Reply(value) => return Ok(value),
-            Outcome::Offload(offload) => {
-                let (_, work, _) = offload.into_parts();
-                let apply = work();
-                meanwhile(rig);
-                outcome = apply(&mut rig.core)?;
-            }
-            _ => panic!("pane.view.answer gave neither a reply nor work"),
-        }
-    }
+    let outcome = rig.core.dispatch(&connection, request)?;
+    drive(rig, outcome, &mut meanwhile)
 }
 
 /// A question whose answers are offered, on a screen written again since.

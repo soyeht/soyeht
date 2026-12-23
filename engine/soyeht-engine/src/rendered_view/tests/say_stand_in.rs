@@ -181,19 +181,8 @@ pub(super) fn say_at(rig: &mut Rig, at: &(String, String), text: &str, key: &str
 }
 
 /// Runs what `outcome` still waits for, the terminal drawing what it is given, to its answer.
-pub(super) fn finish(rig: &mut Rig, mut outcome: Outcome) -> Result<Value> {
-    loop {
-        match outcome {
-            Outcome::Reply(value) => return Ok(value),
-            Outcome::Offload(offload) => {
-                let (_, work, _) = offload.into_parts();
-                let apply = work();
-                draw(rig);
-                outcome = apply(&mut rig.core)?;
-            }
-            _ => panic!("the message was not answered"),
-        }
-    }
+pub(super) fn finish(rig: &mut Rig, outcome: Outcome) -> Result<Value> {
+    drive(rig, outcome, draw)
 }
 
 fn draw(rig: &mut Rig) {
@@ -273,12 +262,34 @@ pub(super) fn begin_paste(rig: &mut Rig, params: Value) -> Offload {
     entering(look(rig))
 }
 
+/// The message `text` begun and its paste made: what the caller does next happens before the
+/// second check.
+pub(super) fn pasting(
+    rig: &mut Rig,
+    at: &(String, String),
+    text: &str,
+) -> Box<dyn FnOnce(&mut Rig) -> Outcome> {
+    let params = say_params(rig, at, text, "m-1");
+    let offload = begin_paste(rig, params);
+    work(rig, offload)
+}
+
+/// "yes" as [`pasting`], at the view as it is.
+pub(super) fn pasting_yes(rig: &mut Rig) -> Box<dyn FnOnce(&mut Rig) -> Outcome> {
+    let at = cursor(rig);
+    pasting(rig, &at, "yes")
+}
+
+/// Runs `outcome` to its answer: "yes", typed whole.
+pub(super) fn typed_yes(rig: &mut Rig, outcome: Outcome, terminal: &Terminal) {
+    assert_eq!(finish(rig, outcome).unwrap()["complete"], true);
+    assert_eq!(terminal.typed(), entered("yes"));
+}
+
 /// The message `text` with its paste in the terminal and its Enter still to be written.
 pub(super) fn between_the_writes(rig: &mut Rig, at: &(String, String), text: &str) -> Offload {
-    let params = say_params(rig, at, text, "m-1");
-    let pasting = begin_paste(rig, params);
-    let pasting = work(rig, pasting);
-    let look = entering(pasting(rig));
+    let pasted = pasting(rig, at, text);
+    let look = entering(pasted(rig));
     let look = work(rig, look);
     entering(look(rig))
 }
