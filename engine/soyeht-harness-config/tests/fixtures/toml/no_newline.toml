@@ -1,0 +1,18 @@
+# My settings. Keep this comment.
+model = "person-model"   # trailing comment
+
+[mcp_servers.files]
+command = "files-server"
+args = [
+    "--root",
+    "~/notes",   # my notes
+]
+
+[[hooks.Stop]]
+
+[[hooks.Stop.hooks]]
+type = "command"
+command = "/usr/local/bin/notify-me done"
+
+[profiles.quiet]
+model = "other-model"

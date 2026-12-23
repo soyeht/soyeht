@@ -1,0 +1,15 @@
+{
+	"env": { "EDITOR": "vi" },
+	"hooks": {
+		"Stop": [
+			{
+				"hooks": [
+					{ "type": "command", "command": "/usr/local/bin/notify-me done" }
+				]
+			}
+		],
+		"PreToolUse": [
+			{ "matcher": "Bash", "hooks": [{ "type": "command", "command": "guard" }] }
+		]
+	}
+}
