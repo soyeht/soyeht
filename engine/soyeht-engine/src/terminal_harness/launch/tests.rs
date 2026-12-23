@@ -228,14 +228,21 @@ fn gemini_gets_a_defaults_file_by_the_environment_and_writes_it_once() {
     );
     let written = std::fs::metadata(path).unwrap().modified().unwrap();
     let settings: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-    let hook = &settings["hooks"]["SessionStart"][0]["hooks"][0];
-    assert_eq!(hook["type"], "command");
-    assert!(
-        hook["command"]
-            .as_str()
-            .unwrap()
-            .ends_with(" 'registry.gemini'")
+    assert_eq!(
+        settings["hooks"].as_object().unwrap().len(),
+        GEMINI_HOOK_EVENTS.len()
     );
+    for event in ["SessionStart", "Notification", "AfterTool", "AfterAgent"] {
+        let hook = &settings["hooks"][event][0]["hooks"][0];
+        assert_eq!(hook["type"], "command", "{event}");
+        assert!(
+            hook["command"]
+                .as_str()
+                .unwrap()
+                .ends_with(" 'registry.gemini'"),
+            "{event}"
+        );
+    }
     // A second pane's launch finds the file as it is.
     started(GEMINI, &directory);
     assert_eq!(

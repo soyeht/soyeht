@@ -3,6 +3,8 @@
 use super::*;
 use soyeht_protocol::{ErrorKind, Role};
 
+mod at_once;
+
 const CODEX: &str = "registry.codex-acp";
 
 fn asked(harness: &str, tool: &str) -> Value {

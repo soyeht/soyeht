@@ -9,6 +9,10 @@ type LiveRecord = Record<Arc<Vec<u8>>>;
 /// The records a screen keeps in memory at most, so a terminal of tiny records holds bounded memory.
 const LIVE_RECORDS: usize = 1024;
 
+/// The most output `shown_rows` parses: many times what a harness writes to draw a screen, and
+/// little enough to parse under the Core lock.
+const SHOWN_BYTES: usize = 256 * 1024;
+
 /// The most a record in memory of a pane that does not record grows to by taking in the short
 /// records that follow it. Two neighbours that are not merged hold more than this together, so
 /// `LIVE_RECORDS` records hold more than `TAIL_BYTES` whatever size the pty hands its output over
@@ -104,6 +108,25 @@ impl Screen {
 
     pub fn next_offset(&self) -> u64 {
         self.next
+    }
+    /// The rows a terminal of this size shows after the newest output held in memory, up to the
+    /// last gap: what is older than that is left blank, never guessed.
+    pub fn shown_rows(&self, rows: u16, cols: u16) -> Vec<String> {
+        let mut bytes = 0;
+        let mut newest: Vec<&[u8]> = Vec::new();
+        for record in self.live.iter().rev() {
+            let LiveRecord::Data { bytes: data, .. } = record else {
+                break;
+            };
+            newest.push(data);
+            bytes += data.len();
+            if bytes >= SHOWN_BYTES {
+                break;
+            }
+        }
+        let mut terminal = vt100::Parser::new(rows.max(1), cols.max(1), 0);
+        newest.iter().rev().for_each(|data| terminal.process(data));
+        terminal.screen().rows(0, cols.max(1)).collect()
     }
     pub fn first_offset(&self) -> u64 {
         let on_disk = self.disk.as_ref().map_or(self.next, Log::first_offset);

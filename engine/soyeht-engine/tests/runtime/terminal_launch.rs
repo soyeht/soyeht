@@ -46,6 +46,7 @@ fn start_installed(
              {{ for a in \"$@\"; do printf '%s\\n' \"$a\"; done; }} > '{0}.args'\n\
              printf '%s' \"$SOYEHT_PANE_BINDING\" > '{0}.binding'\n\
              printf '%s' \"$GEMINI_CLI_SYSTEM_DEFAULTS_PATH\" > '{0}.env'\n\
+             [ -f '{0}.screen' ] && cat '{0}.screen'\n\
              : > '{0}.done'\nwhile IFS= read -r line; do :; done\n",
             record.display()
         ),
@@ -224,8 +225,16 @@ fn codex_line(started: &Started, event: &str) -> String {
         .replace("\\\\", "\\")
 }
 
-/// The question a hook told, as the phone reads it: the newest `permission_request`, which shows
-/// `title` in the state `status` and has nothing to tap.
+/// The question a hook told, as the phone reads it: the keys of the newest `permission_request`.
+fn question_options(client: &mut Client, pane: &str) -> Vec<String> {
+    let item = question_of(client, pane).expect("no question was shown");
+    let item: soyeht_protocol::RenderedItem = serde_json::from_value(item).unwrap();
+    let options = item.options.unwrap_or_default();
+    options.into_iter().map(|option| option.option_id).collect()
+}
+
+/// Asserts that the newest `permission_request` shows `title` in the state `status` and has nothing
+/// to tap.
 fn assert_unanswerable(client: &mut Client, pane: &str, title: &str, status: &str) {
     let item = question_of(client, pane).expect("no question was shown");
     assert_eq!(item["tool"]["title"], title);
@@ -310,6 +319,12 @@ fn install_gemini(rig: &Rig, release: &str) -> PathBuf {
 fn gemini_before_0_60_reads_its_hook_from_the_system_defaults_file_the_environment_names() {
     let rig = Rig::with_own_search_path();
     let mut client = rig.client();
+    // The program draws the dialog of the command it asks about, as the real one does.
+    fs::write(
+        rig.path.join("gemini-launch.screen"),
+        include_str!("../../../soyeht-transcript/tests/fixtures/gemini/screens/one-60-columns.txt"),
+    )
+    .unwrap();
     let file = install_gemini(&rig, "0.46.0");
     let (pane, started) = start_installed(&rig, &mut client, "registry.gemini", "gemini", &file);
     // A machine that has Gemini defaults of its own is left alone: no hook, nothing replaced.
@@ -334,6 +349,31 @@ fn gemini_before_0_60_reads_its_hook_from_the_system_defaults_file_the_environme
         "hook_event_name":"SessionStart","timestamp":"2026-12-21T00:09:41.217Z","source":"startup"});
     let said = run_hook(&rig, &started, hook["command"].as_str().unwrap(), &payload);
     assert_told(&rig, &mut client, &pane, "registry.gemini", said);
+    // What it sends when its dialog is shown (ADR 0194): the phone gets the keys of that dialog,
+    // and the hook that says the tool ran settles it.
+    let run = |event: &str, payload: Value| {
+        let line = settings["hooks"][event][0]["hooks"][0]["command"]
+            .as_str()
+            .unwrap();
+        let said = run_hook(&rig, &started, line, &payload);
+        assert!(said.status.success(), "{}", stderr(&said));
+    };
+    run(
+        "Notification",
+        json!({"session_id":SESSION,"hook_event_name":"Notification",
+        "notification_type":"ToolPermission","message":"m","details":{"type":"exec",
+        "title":"Confirm Shell Command","command":"touch ./probe-file","rootCommand":"touch"}}),
+    );
+    // The answers come once no other question has followed and the screen shows this one.
+    wait_until("the answers were not offered", || {
+        question_options(&mut client, &pane) == ["1", "\u{1b}"]
+    });
+    run(
+        "AfterTool",
+        json!({"session_id":SESSION,"hook_event_name":"AfterTool",
+        "tool_name":"run_shell_command","tool_input":{"command":"touch ./probe-file"}}),
+    );
+    assert!(question_options(&mut client, &pane).is_empty());
 }
 
 #[cfg(unix)]

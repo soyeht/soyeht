@@ -71,6 +71,8 @@ pub(crate) struct Service {
     refused: BTreeMap<String, String>,
     /// The question each pane's harness waits on (`pane.view.ask`).
     prompts: BTreeMap<String, prompt::Prompt>,
+    /// The panes whose harness's hooks no longer say which of its dialogs the screen shows.
+    unsure: BTreeMap<String, prompt::Unsure>,
     /// How many questions the engine has held, which names the next.
     asked: u64,
 }
@@ -472,6 +474,7 @@ fn tell(core: &mut Core, pane_id: &str, before: Option<(RenderedViewState, u64)>
 pub(crate) fn advance(core: &mut Core) -> Result<()> {
     bind::forget_stale(core);
     prompt::forget_stale(core);
+    prompt::offer(core)?;
     let now = core.now_ms();
     let live: Vec<String> = core.rendered_views().entries.keys().cloned().collect();
     for id in live {
@@ -578,6 +581,7 @@ fn followed(core: &Core, id: &str, entry: &Entry, now: i64) -> bool {
 
 /// When the tick must run for the records: the soonest step of a record a client reads.
 pub(crate) fn dues(core: &Core, next: &mut Next, now: i64) {
+    prompt::dues(core, next, now);
     for (id, entry) in &core.rendered_views().entries {
         if followed(core, id, entry, now) {
             next.at_ms(now, due_ms(core, id, entry));
@@ -590,6 +594,7 @@ pub(crate) fn forget_pane(core: &mut Core, pane_id: &str) {
     let service = core.rendered_views_mut();
     service.refused.remove(pane_id);
     service.prompts.remove(pane_id);
+    service.unsure.remove(pane_id);
 }
 
 /// `pane.view.read`.

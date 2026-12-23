@@ -127,7 +127,7 @@ engine looks for nothing.
 | --- | --- | --- | --- | --- |
 | Claude Code | `registry.claude-acp` | `~/.claude/projects/<folder>/<session>.jsonl` | the session id | done; binding: `--session-id` and a `SessionStart` hook given as `--settings` |
 | Codex | `registry.codex-acp` | `~/.codex/sessions/<year>/<month>/<day>/rollout-<time>-<thread>.jsonl` | the thread id | done; binding: a `SessionStart` hook given as `-c hooks.SessionStart=...` for the launch (Codex asks the person once to trust it) |
-| Antigravity | `registry.antigravity-acp` | `~/.gemini/antigravity-cli/brain/<conversation>/.system_generated/logs/transcript.jsonl` | the conversation id | done; binding: the log of the process (3) |
+| Antigravity | `registry.antigravity-acp` | `~/.gemini/antigravity/brain/<conversation>/.system_generated/logs/transcript.jsonl`, else the same under `~/.gemini/antigravity-cli/` | the conversation id | done; binding: the log of the process (3) |
 | Cursor Agent | `registry.cursor` | a line file per chat in the harness's own folder of the working directory | the chat id | done; binding: a `sessionStart` hook of a plugin given as `--plugin-dir` for the launch |
 | Gemini CLI | `registry.gemini` | `~/.gemini/tmp/<project>/chats/session-*.jsonl` | the session id | done; binding by release (below): from 0.60.0 Soyeht chooses the id (`--session-id`); before it, a `SessionStart` hook in a system-defaults file named by `GEMINI_CLI_SYSTEM_DEFAULTS_PATH` (the lowest-precedence scope; a machine with its own is left unbound) |
 | OpenCode | `registry.opencode` | the server's API and its database, not a line file | the server's session id | done; binding: `--session ses_...`, listed by the program of the pane |
@@ -207,7 +207,7 @@ client sends them with `pane.input`, as it does for the raw terminal.
   `ESC [ 2 0 1 ~`, then `CR`. The paste keeps a newline inside the text from sending it early.
 - **An answer to a question** (`permission_request`): `pane.view.answer` (section 7). The
   `optionId` of the option the person chose is the text typed into the pane: the hotkey the
-  harness's own dialog names or a digit of its list, with no terminator (the keys of both dialogs
+  harness's own dialog names or a digit of its list, with no terminator (the keys of the dialogs
   that have answers take effect as they are typed, see ADR 0194). The client sends `optionId` and
   nothing else it made up, and it does not send it with `pane.input`, which would not know whether
   the question is still the one shown.
@@ -223,10 +223,13 @@ client sends them with `pane.input`, as it does for the raw terminal.
   terminal: the view is shown, `live` and its last read did not fail; nothing the engine told of it
   is still unread; no question waits; and the harness is one whose dialogs the engine reports
   (`renderedDialogHarnesses` of `x-clientPolicy`, which a test of `soyeht-transcript` holds to the
-  harnesses with a dialog) and is what runs in the pane's foreground (`Pane.terminalHarness`). A
-  view that is `pending` in particular takes no message: before its first record a harness may be
-  asking to trust a folder or to sign in. A message longer than one piece of terminal input
-  (`inputChunkBytes`) is refused whole, so no failure part way leaves a paste open.
+  harnesses with a dialog that every release the view shows tells) and is what runs in the pane's
+  foreground (`Pane.terminalHarness`). Gemini CLI is left out although its questions are shown
+  before 0.60.0: from that release its view is `live` and no question is ever told (section 3),
+  and a client does not know the release. A view that is `pending` in particular takes no
+  message: before its first record a harness may be asking to trust a folder or to sign in. A
+  message longer than one piece of terminal input (`inputChunkBytes`) is refused whole, so no
+  failure part way leaves a paste open.
 - **What this does not close.** A question is known only once its hook told the engine and the
   client read it, and it ends at any input even when the dialog stays on the screen. An engine that
   refused a view's message while it holds a question, or a flag on the page that says no dialog is
@@ -286,8 +289,9 @@ a `permission_request` item, and the phone answers it.
 
 - **Telling.** The hooks of the harness's dialog run the same command as its session hook,
   `soyeht __session-hook <registry id>`: for the event that shows the dialog it calls
-  `pane.view.ask` with `event` `asked`, the harness's name of the tool and one line that says what
-  the tool is asked to do (a command, a path); for an event after which the dialog is over (the
+  `pane.view.ask` with `event` `asked`, the harness's name of the tool (a harness whose hook names
+  the kind of dialog and not the tool has it named from the kind, ADR 0194) and one line that says
+  what the tool is asked to do (a command, a path); for an event after which the dialog is over (the
   tool ran, the turn ended, the person sent a prompt) it calls it with `settled`. The method is the
   pane's own process's, as `pane.view.bind` is: the connection presents the pane's binding, and
   every other connection is refused.
@@ -325,9 +329,10 @@ a `permission_request` item, and the phone answers it.
   too, whatever its key, the very key of the answer included (the client reads the view, which
   already says it is answered): the key of the answer is kept per question, so it is not a key of
   `pane.input` and is not found as one.
-- **What the engine does not know.** It does not see the screen, so it cannot tell that a dialog
-  was dismissed in a way that sends no input and no hook. The checks above are all it has, and
-  they fail toward typing nothing. A process of the pane that is not the harness holds the same
+- **What the engine does not know.** For Claude Code and Codex it does not look at the screen, so
+  it cannot tell that a dialog was dismissed in a way that sends no input and no hook, or that a
+  hook which should have replaced the question was lost. Gemini CLI's is held to its screen
+  (below). A process of the pane that is not the harness holds the same
   binding and **can replace the question held with its own summary** (the phone then shows a line
   that is not the one on the screen); the answers it could cause are the listed keys of the
   harness's dialog, typed into the pane it already runs in. Such a process can also bind as another
@@ -336,12 +341,36 @@ a `permission_request` item, and the phone answers it.
   engine's socket unless the harness sandboxes it (checked: Claude Code's sandbox, when the person
   turns it on, and Codex's default one refuse the connection; ADR 0194). The hook must be the
   harness the pane runs: `pane.view.ask` with another harness's id is refused.
-- **Which harnesses.** Claude Code and Codex, the ones with a view and a dialog hook. The others
-  (ADR 0194, "How each harness tells its question") show no question until their decoder lands.
-  **Their questions are shown with no answers** until the dialog is bound to the screen: both
-  tell a question ahead of its dialog (Codex for two calls of one reply, Claude Code for the
-  requests of two subagents), so the question held can be another one than the dialog shown, and
-  its key would approve that one.
+- **Questions told together.** Gemini CLI tells the questions of all the calls of one reply at
+  once, in no order, and shows them one at a time; a hook of one of them may also be late, or fail
+  (a notification that holds a whole file is past what the command reads). What a hook told last is
+  therefore not what the screen asks, and such a question is held to both:
+  - **Nothing to tap at first.** Its options appear 750 ms after it is told, when no other question
+    followed and the pane's screen shows its dialog for its line. The engine looks up to three
+    times, that far apart, and then leaves the question to the terminal.
+  - **The screen at the answer.** `pane.view.answer` types only while the screen still shows that
+    dialog for that line, else `stale_reference`.
+  - **What "shows" means**, read from the program: the header of the dialog is the tool and the line
+    with nothing after it (a dialog that is one of several says `1 of 2` there), the box holds the
+    line as one row, and the question and "1. Allow once" follow. A command that wraps, is cut or
+    hidden, or is drawn otherwise than it is (a control character, a tab) has no options.
+  - **Held back.** When two questions were told together, one could not be read whole, or input
+    ended one, which dialog is on the screen is not known from the hooks any more: no question of
+    the pane has options until the turn ends, or the tool of the last one told ran. A decline at
+    the harness sends neither, so the next turn's questions are answered in the terminal until one
+    of its tools ran or it ends. A hook whose payload cannot be read whole tells a question with no
+    line, which holds back the same way.
+  - **What is left.** The dialog does not show the folder of a command (`dir_path`), so neither does
+    the phone. The screen is the output the engine has read of the pane: a program writing to that
+    terminal can draw the rows of a dialog, the same limit as the hooks' binding above.
+- **Which harnesses.** Claude Code, Codex and Gemini CLI before 0.60.0 with a readable release, the
+  ones with a view and a dialog hook (from 0.60.0 Gemini CLI is given no hook, section 3).
+  Cursor Agent and Antigravity have their view and no hook that says a dialog is shown, and OpenCode
+  has no dialog hook for a launch: they show no question, and the person opens the terminal (ADR
+  0194, "How each harness tells its question"). **The questions of Claude Code and Codex are shown
+  with no answers** until their dialogs are bound to the screen: both tell a question ahead of its
+  dialog (Codex for two calls of one reply, Claude Code for the requests of two subagents), so the
+  question held can be another one than the dialog shown, and its key would approve that one.
 
 ## 8. What is out of scope
 
@@ -373,10 +402,13 @@ a `permission_request` item, and the phone answers it.
   `429`, backs off from a failing program (`rendered_view/tests/served.rs`), and through a running
   engine with a script in the harness's place follows the session until the process ends
   (`tests/runtime/rendered_view_served.rs`).
-- The question: the hook's events become the item (Claude Code and Codex, from payloads the
-  programs sent), a harness that lists no tool and an unknown tool get no answers, with a test hook
-  standing in for the list an answer
-  types its keys once and only while the question is held, any input or a settling hook ends it,
+- The question: the hook's events become the item with the answers of that harness's dialog
+  (Claude Code, Codex and Gemini CLI, from payloads the programs sent), a harness that lists no tool
+  and an unknown tool get none (a test hook stands in for the list of the two that list none), as
+  does a question of Gemini CLI that waits, was told with or after another, could not be read
+  or whose line the screen does not show (screens of the real program,
+  `soyeht-transcript/tests/screens.rs`), an answer types its keys once and only while the question
+  is held, any input or a settling hook ends it,
   the keys of an answer are bounded and never cut, and the real `soyeht` command from a harness's
   own hook line does it through a running engine (`tests/runtime/rendered_view_questions.rs`,
   `terminal_launch.rs`).

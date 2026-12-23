@@ -24,6 +24,7 @@ pub(super) const HARNESS: Harness = Harness {
     locate: find,
     decoder: || Box::new(Codex),
     dialog: Dialog {
+        told_by_every_release: true,
         // Seen in the program's own dialog (ADR 0194): `y` proceeds and Esc declines, in the
         // dialog of a command. Its hotkeys need no Enter. A patch, a tool of a server and a
         // permission request are other dialogs. No tool is listed: two calls of one reply are
@@ -42,6 +43,7 @@ pub(super) const HARNESS: Harness = Harness {
                 kind: PermissionOptionKind::RejectOnce,
             },
         ],
+        at_once: None,
     },
 };
 

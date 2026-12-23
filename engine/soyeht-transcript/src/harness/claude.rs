@@ -23,6 +23,7 @@ pub(super) const HARNESS: Harness = Harness {
     locate: find,
     decoder: || Box::new(Claude),
     dialog: Dialog {
+        told_by_every_release: true,
         // Seen in the program's own dialog (ADR 0194): `1` is "Yes" and Esc declines, in the
         // dialog of a command. The dialog of a file written has the same keys, but its hook says
         // only the path and never what is written, so the phone could not show what it allows:
@@ -44,6 +45,7 @@ pub(super) const HARNESS: Harness = Harness {
                 kind: PermissionOptionKind::RejectOnce,
             },
         ],
+        at_once: None,
     },
 };
 

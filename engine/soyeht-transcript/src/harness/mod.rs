@@ -20,6 +20,7 @@ use crate::{
     draft::{Decoder, PermissionChoice},
     listing::Listing,
     locate::is_session_id,
+    shown::ShownDialog,
 };
 use soyeht_protocol::PermissionOptionKind;
 use std::{
@@ -60,17 +61,30 @@ pub struct Answer {
 /// typed into another would choose something else (a digit that is "Yes" in one is a different
 /// option of another).
 pub struct Dialog {
+    /// Whether every release of the harness that the view shows tells this dialog to the engine.
+    /// A client types into a pane from its conversation only then: it does not know the release,
+    /// and a message typed while a dialog nobody told is up takes the choice the dialog
+    /// highlights. Gemini CLI is given no hook from 0.60.0, and the runs of ADR 0194 ("Gemini CLI
+    /// from 0.60.0") showed its view `live` on 0.60.0 and 0.74.1 with no question to be told.
+    pub told_by_every_release: bool,
     /// The names the harness gives these tools in its hooks.
     pub tools: &'static [&'static str],
     pub answers: &'static [Answer],
+    /// Set for a harness whose hook tells every question of one reply at once, in no order, while
+    /// its screen shows them one at a time, so what a hook told last may not be what the screen
+    /// asks: the engine holds its answers back, and types one only while the screen shows the
+    /// dialog of the line told, as this draws it.
+    pub at_once: Option<&'static ShownDialog>,
 }
 
 impl Dialog {
     /// A harness whose dialog the engine has not seen: every question it asks is shown with no
     /// answers.
     pub const UNSEEN: Dialog = Dialog {
+        told_by_every_release: false,
         tools: &[],
         answers: &[],
+        at_once: None,
     };
 }
 
@@ -162,17 +176,35 @@ mod tests {
 
     /// The clients type into a pane from its conversation only for the harnesses whose dialogs the
     /// engine reports, so their list is the harnesses whose dialog was seen here, whether or not
-    /// answers are offered for a tool of it.
+    /// answers are offered for a tool of it, and is told by every release the view shows.
     #[test]
     fn the_clients_list_the_harnesses_whose_dialogs_are_known() {
         let known: Vec<&str> = HARNESSES
             .iter()
-            .filter(|harness| !harness.dialog.answers.is_empty())
+            .filter(|harness| {
+                !harness.dialog.answers.is_empty() && harness.dialog.told_by_every_release
+            })
             .map(|harness| harness.id)
             .collect();
         assert_eq!(
             known,
             soyeht_protocol::client_policy::RENDERED_DIALOG_HARNESSES
         );
+    }
+
+    /// A message a client types ends in Enter, which a dialog takes as the choice it shows: a
+    /// harness that can show a dialog the engine was not told about is never typed into.
+    #[test]
+    fn a_harness_that_does_not_tell_every_dialog_is_not_in_the_clients_list() {
+        for harness in HARNESSES
+            .iter()
+            .filter(|harness| !harness.dialog.told_by_every_release)
+        {
+            assert!(
+                !soyeht_protocol::client_policy::RENDERED_DIALOG_HARNESSES.contains(&harness.id),
+                "{}",
+                harness.id
+            );
+        }
     }
 }

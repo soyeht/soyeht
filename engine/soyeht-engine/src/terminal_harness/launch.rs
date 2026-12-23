@@ -228,6 +228,10 @@ fn codex(data_directory: &Path, tools: &Tools) -> Result<Start> {
     })
 }
 
+/// The events of Gemini CLI's hooks that tell Soyeht the session and the state of its question
+/// dialog.
+const GEMINI_HOOK_EVENTS: [&str; 4] = ["SessionStart", "Notification", "AfterTool", "AfterAgent"];
+
 /// Gemini CLI before 0.60.0 reads its lowest-precedence settings, "system defaults", from the file
 /// the environment names, and the hooks of every scope are put together, so these are added to the
 /// person's and an administrator's. The enforced system settings are another file and scope and
@@ -263,7 +267,11 @@ fn gemini(data_directory: &Path, program: &Path) -> Result<Start> {
         "command":session_hook_line(data_directory, GEMINI)?,
         "timeout":HOOK_TIMEOUT_MS
     });
-    let settings = json!({"hooks":{"SessionStart":[{"hooks":[handler]}]}});
+    let hooks: serde_json::Map<String, Value> = GEMINI_HOOK_EVENTS
+        .iter()
+        .map(|event| ((*event).to_owned(), json!([{"hooks":[handler.clone()]}])))
+        .collect();
+    let settings = json!({ "hooks": hooks });
     let path = hook_file(data_directory, "gemini-system-defaults.json", &settings)?;
     Ok(Start {
         env: BTreeMap::from([(GEMINI_SYSTEM_DEFAULTS_ENV.to_owned(), path)]),
