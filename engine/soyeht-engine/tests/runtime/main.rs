@@ -639,10 +639,18 @@ fn assert_open_processes(rig: &Rig, count: usize) {
     assert_eq!(process_instances(rig).len(), count);
 }
 
+/// The supervisor's registry file. The rig does not wait for the supervisor to have written it, so a
+/// test that reads it early waits here.
+fn process_registry(rig: &Rig) -> Value {
+    eventually("the supervisor's registry", || {
+        let bytes =
+            fs::read(rig.path.join("ptyd-registry.json")).map_err(|error| error.to_string())?;
+        serde_json::from_slice(&bytes).map_err(|error| error.to_string())
+    })
+}
+
 fn process_registry_instances(rig: &Rig) -> Vec<soyeht_ptyd::wire::Instance> {
-    let bytes = fs::read(rig.path.join("ptyd-registry.json")).unwrap();
-    let registry: Value = serde_json::from_slice(&bytes).unwrap();
-    registry["instances"]
+    process_registry(rig)["instances"]
         .as_object()
         .unwrap()
         .values()

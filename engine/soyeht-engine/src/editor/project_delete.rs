@@ -11,7 +11,7 @@ use crate::{
     dispatch::Outcome,
     errors::{self, Error, Result},
     offload::Offload,
-    streak::Streak,
+    streak::KeyedStreaks,
 };
 use serde_json::Value;
 use soyeht_platform::log::{self, Failure as _};
@@ -60,18 +60,11 @@ fn place_of(root: &Path, path: &str) -> PathBuf {
 }
 
 /// The deletes under way.
+#[derive(Default)]
 pub(crate) struct ProjectDeletes {
     running: Vec<ProjectDelete>,
-    failures: Streak,
-}
-
-impl Default for ProjectDeletes {
-    fn default() -> Self {
-        Self {
-            running: Vec::new(),
-            failures: Streak::once(),
-        }
-    }
+    /// The entries whose last delete failed, by their job.
+    failures: KeyedStreaks,
 }
 
 impl ProjectDeletes {
@@ -180,15 +173,14 @@ fn finish(core: &mut Core, job: &str, outcome: Result<ProjectDeleteOutcome>) {
         return;
     };
     let result = outcome.and_then(|outcome| core.record_delete(&deletion, outcome));
-    let failures = &mut core.project_deletes().failures;
+    let failures = &core.project_deletes().failures;
     match &result {
-        Ok(_) => {
-            failures.succeed();
-        }
-        // Nobody may be waiting for the answer any more. An entry that is gone already is no failure
-        // of the engine's.
+        Ok(_) => failures.succeed(job),
+        // An entry that is gone already is no failure of the engine's.
+        Err(error) if errors::kind(error) == ErrorKind::NotFound => failures.succeed(job),
+        // Nobody may be waiting for the answer any more.
         Err(error) => {
-            if errors::kind(error) != ErrorKind::NotFound && failures.fail(&error.failure_kind()) {
+            if failures.fail(job, &error.failure_kind()) {
                 log::failure("engine.project_delete_failed", error);
             }
         }
