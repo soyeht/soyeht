@@ -148,10 +148,24 @@ public struct AgentACPTickerSource: AgentTickerSource {
     }
   }
 
-  /// What the call works on: the file name of its first location when its kind works on files (or
-  /// it has no title), else the title, with the workspace folder taken off its paths as its row
-  /// does, and cut to its file name when it is a path (no space, a separator in it).
+  private static func said(_ parts: String...) -> String {
+    parts.filter { !$0.isEmpty }.joined(separator: " ")
+  }
+
+  /// What the call works on, as the header says it: the first line of `named`, its runs of
+  /// whitespace as one space, cut at `capsTickerSubjectChars`.
   static func subject(_ tool: ToolCall, root: String? = nil) -> String {
+    let line =
+      named(tool, root: root).trimmingCharacters(in: .whitespacesAndNewlines)
+      .split(whereSeparator: \.isNewline).first ?? ""
+    let words = line.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    return NeedsYouInbox.clipped(words, to: ClientPolicy.capsTickerSubjectChars)
+  }
+
+  /// The file name of the call's first location when its kind works on files (or it has no
+  /// title), else the title, with the workspace folder taken off its paths as its row does, and
+  /// cut to its file name when it is a path (no space, a separator in it).
+  private static func named(_ tool: ToolCall, root: String?) -> String {
     let title = tool.title.trimmingCharacters(in: .whitespacesAndNewlines)
     if let location = tool.locations.first, namesItsFile(tool.kind) || title.isEmpty {
       return WorkspaceFolderPolicy.name(of: location.path)
@@ -170,21 +184,23 @@ public struct AgentACPTickerSource: AgentTickerSource {
     let subject = subject(tool, root: root)
     if let words = words(tool.kind) {
       switch tool.status {
-      case .completed: return "\u{2713} \(words.done) \(subject)"
-      case .failed: return "\u{2715} \(words.now) \(subject) failed"
-      case .pending: return "Waiting: \(words.now) \(subject)"
-      case .in_progress: return "\(words.now) \(subject)"
-      case .cancelled: return "Cancelled: \(words.now) \(subject)"
+      case .completed: return said("\u{2713}", words.done, subject)
+      case .failed: return said("\u{2715}", words.now, subject, "failed")
+      case .pending: return said("Waiting:", words.now, subject)
+      case .in_progress: return said(words.now, subject)
+      case .cancelled: return said("Cancelled:", words.now, subject)
       case .unknown: return subject
       }
     }
+    // Nothing names the call: its kind does.
+    let named = subject.isEmpty ? tool.kind ?? "tool" : subject
     switch tool.status {
-    case .pending: return "Waiting: \(subject)"
-    case .in_progress: return "Running \(subject)"
-    case .completed: return "Done: \(subject)"
-    case .failed: return "Failed: \(subject)"
-    case .cancelled: return "Cancelled: \(subject)"
-    case .unknown: return subject
+    case .pending: return "Waiting: \(named)"
+    case .in_progress: return "Running \(named)"
+    case .completed: return "Done: \(named)"
+    case .failed: return "Failed: \(named)"
+    case .cancelled: return "Cancelled: \(named)"
+    case .unknown: return named
     }
   }
 }

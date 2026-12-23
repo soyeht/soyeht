@@ -105,7 +105,7 @@ pub fn line(state: State, source: &LineSource) -> String {
         .flatten()
         .find(|text| !text.is_empty())
         .unwrap_or(state.label());
-    clipped(chosen)
+    clipped(chosen, CAPS_INBOX_SUMMARY_CHARS)
 }
 
 /// The last line of the newest reply of the agent that says something, as plain text: a reply is
@@ -127,11 +127,12 @@ fn last_reply_line(messages: &[TranscriptMessage]) -> Option<String> {
         })
 }
 
-fn clipped(text: &str) -> String {
-    if text.chars().count() <= CAPS_INBOX_SUMMARY_CHARS {
+/// `text` cut to `cap` characters, the last an ellipsis.
+pub(crate) fn clipped(text: &str, cap: usize) -> String {
+    if text.chars().count() <= cap {
         return text.to_owned();
     }
-    let mut cut: String = text.chars().take(CAPS_INBOX_SUMMARY_CHARS - 1).collect();
+    let mut cut: String = text.chars().take(cap - 1).collect();
     cut.push('\u{2026}');
     cut
 }
