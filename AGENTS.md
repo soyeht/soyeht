@@ -477,6 +477,10 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
 - Use only the approved fonts (`check_mac_text_fonts.py`).
 - A Mac `Text` literal that interpolates an identifier (a port, a pid, a line number) does so
   explicitly (`check_mac_identifier_text.py`).
+- A `TextField`, `TextEditor` or `SecureField` of `apps/mac` or `apps/shared` takes a dropped or
+  pasted path of this computer back out on a window of another machine: it carries
+  `.keepsHostPathsOut(of:for:)` with its own binding, or an entry with a reason in
+  `scripts/mac_path_fields_allowlist.json` (`check_mac_path_fields.py`).
 - A representable's `updateNSView`/`updateUIView` (and `make...`) writes no stored property of an
   `@Observable` class that SwiftUI observes, directly or through a method it calls: the update
   invalidates itself and the window never opens. Bookkeeping no view draws is
@@ -487,7 +491,9 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
 - Python: always `uv run python ...`, never a bare `python3`.
 - Before every push an agent runs `uv run python scripts/agent_precheck.py` (`--quick` leaves out
   the minutes-long quality scan). It needs no build and no vocabulary and reports every failure
-  at once: the cheap `always` checks of `check_all.sh --list`, the commit messages (and, with
+  at once: the cheap `always` checks of `check_all.sh --list` (their unit tests included, whatever
+  changed: some read the sources of the engine and the apps; only the slow unit tests of the gate
+  scripts wait for their script to change), the commit messages (and, with
   `--pr-text FILE`, the PR title and body you are about to give `gh pr create`) for AI
   attribution, `swift format lint --strict` (100 columns, `.swift-format`) on the changed Swift
   files, `contracts/generate.py --check` with the contracts tests, then `check_quality.py`.
@@ -528,7 +534,10 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   breaks the Swift client's integration test fails before the merge, not after it. The unit tests
   of the gate scripts (`post_merge*`, `main_watch*`, `check_quality`, `gate_list`,
   `gate_timings`, `hosted_gate`) are the `gate_scripts` area: a change under
-  `scripts/`, `contracts/*.py` or `.githooks/` selects it. The fast tier leaves out the other engine
+  `scripts/`, `contracts/*.py` or `.githooks/` selects it. The tests of `check_quality` and
+  `gate_list` read sources of the engine and the apps too, but they take about 20 s each, so a source
+  change alone does not select them before the merge: the full tier after it catches what it breaks.
+  The fast tier leaves out the other engine
   integration tests (`tests/` directories; a new rule test that only reads the sources goes in
   `engine:source-rules`), the rest of the Swift tests and the dictation tests,
   the Mac and iOS app builds, the editor measurement on the VM and the ignored timing tests: they
@@ -589,7 +598,17 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   host's or the environment's (a network failure during an install, a full disk, a toolchain
   update, stale programs): the run is recorded as `host`, no commit is blamed and nothing is
   reverted. A control that cannot run blames nobody either, and the note keeps the commits since. Only
-  a step that passes on the last green main and fails at the head can have a culprit.
+  a step that passes on the last green main and fails at the head can have a culprit. The search can
+  still end at a commit that cannot reach the failing step, because a busy host failed a probe: for
+  a step of the `engine` or `timing` area, a commit whose changed paths do not select the engine by the
+  rules of `gate_plan.py` (`can_break`, `CROSS_READS` and the vector readers included) is not a culprit.
+  Two lists adjust those rules for the search alone: `NOT_READ_BY_THE_ENGINE` (three files the plan selects
+  everything for, and no engine step reads) and `READ_BY_ENGINE_TESTS` (`apps/desktop/crates/`, which an
+  engine test walks: it can break the `engine` steps, never a `timing` one).
+  The run is recorded as `host`, with that commit under `cleared` and the host's load after the search.
+  Any other commit is named only when the step, run once more, passes on the commit before it and then
+  fails on it again. A failure before it is `host` and a pass on it is `flaky` (both count toward
+  `chronic`); a run that says nothing leaves the commit a candidate, which is never reverted.
   `main_watch.py --apply` then reverts a
   single confirmed culprit: a branch `main-watch/revert-<sha>`, a pull request "Revert <subject>" naming the failing step, the
   two commits and the log file (no text of the log, which is local and unscanned), merged with
@@ -613,10 +632,12 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
 - Review: `gate_plan.py` prints `review: required` when a change touches the engine core
   (`soyeht-engine` `core*`, `dispatch*`, `server*`, `agents/`, and `soyeht-store`), the
   protocol and `contracts/profiles.json`, an editor, security-sensitive code (all of
-  `soyeht-platform/src`, `soyeht-ptyd`, `auth`, `pairing`, `push`, `network`,
-  `ui_attestation`, web permissions), dependencies (`Cargo.toml`, `Cargo.lock`,
-  `Package.swift`), a ratchet exception (`quality_baseline_justifications.json`,
-  `dead_pub_allowlist.json`) or the gate scripts and their tests. A required review is done by a second
+  `soyeht-platform/src`, `soyeht-ptyd`, `soyeht-vcs/src/carry` (git on a repository another machine
+  chose) with the tests of what it refuses (`carry_hooks`, `carry_refusals`, `hostile_repository`),
+  `moves` (who may start such a clone), `auth`, `pairing`, `push`, `network`, `ui_attestation`,
+  web permissions), dependencies (`Cargo.toml`, `Cargo.lock`, `Package.swift`), a ratchet exception
+  (`quality_baseline_justifications.json`, `dead_pub_allowlist.json`,
+  `mac_path_fields_allowlist.json`) or the gate scripts and their tests. A required review is done by a second
   agent before the merge. An `optional` change merges on a green fast tier with no separate
   reviewer.
 - Security tests (`docs/security-testing.md`): `security:fuzz` and `security:attacks` (fast and full

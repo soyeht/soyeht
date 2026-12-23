@@ -116,13 +116,21 @@ fn a_question_told_after_input_ended_one_has_no_answers_until_that_call_ran() {
 }
 
 #[test]
-fn the_end_of_the_last_call_told_is_not_enough_beside_one_not_shown_as_drawn() {
-    let (mut rig, hook) = gemini();
-    ask(&mut rig, &hook, "touch\t./probe-else");
-    ask(&mut rig, &hook, "touch ./probe-file");
-    ran(&mut rig, &hook, "touch ./probe-file");
-    assert!(offered_once_shown(&mut rig, &hook, "touch ./probe-file").is_empty());
-    answered_after_the_turn(&mut rig, &hook);
+fn the_end_of_the_last_call_told_is_enough_only_when_both_lines_were_shown_as_drawn() {
+    let (hidden, seen) = ("touch\t./probe-else", "touch ./probe-file");
+    for (first, second, enough) in [
+        (hidden, seen, false),
+        (seen, hidden, false),
+        ("touch ./probe-else", seen, true),
+    ] {
+        let (mut rig, hook) = gemini();
+        ask(&mut rig, &hook, first);
+        ask(&mut rig, &hook, second);
+        ran(&mut rig, &hook, second);
+        let options = offered_once_shown(&mut rig, &hook, seen);
+        assert_eq!(!options.is_empty(), enough, "{first:?} then {second:?}");
+        answered_after_the_turn(&mut rig, &hook);
+    }
 }
 
 #[test]

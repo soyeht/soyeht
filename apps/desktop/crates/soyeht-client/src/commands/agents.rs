@@ -5,7 +5,7 @@ use super::{Command, key};
 use soyeht_protocol::{
     LoopSetParams, PaneAuthCancelParams, PaneAuthStartParams, PaneDraftParams,
     PaneElicitationAnswerParams, PaneQueueRemoveParams, PaneQueueResumeParams, PaneRoleSetParams,
-    Request,
+    PaneSessionResetParams, Request,
 };
 
 /// The request a command of an agent needs, or `None` when it is not one of these.
@@ -48,6 +48,12 @@ pub(super) fn request(command: &Command) -> Option<Request> {
             pane_id: pane_id.clone(),
             idempotency_key: key(),
         }),
+        Command::ResetConversation { pane_id } => {
+            Request::PaneSessionReset(PaneSessionResetParams {
+                pane_id: pane_id.clone(),
+                idempotency_key: key(),
+            })
+        }
         Command::AnswerElicitation {
             pane_id,
             request_id,
