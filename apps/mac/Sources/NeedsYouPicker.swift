@@ -36,6 +36,7 @@ struct NeedsYouPicker: View {
         .onKeyPress(.tab) { cycleFilter() }
         .onSubmit { if let row = chosen(in: rows) { onOpen(row) } }
         .accessibilityIdentifier("needs-you-search")
+        .keepsHostPathsOut(of: $query, for: client)
       list(rows)
     }
     .padding(MacTheme.Space.x14)
@@ -182,11 +183,14 @@ struct NeedsYouHost: ViewModifier {
   @Bindable var client: EngineClient
   let onOpen: (NeedsYouRow) -> Void
   @State private var shown = false
+  @State private var owner = UUID()
   @Environment(PaneMenuAvailability.self) private var menu
 
   func body(content: Content) -> some View {
     content
-      .onChange(of: shown) { _, shown in menu.reportNeedsYou(shown: shown) }
+      .onAppear { menu.reportNeedsYou(shown: shown, by: owner) }
+      .onChange(of: shown) { _, shown in menu.reportNeedsYou(shown: shown, by: owner) }
+      .onDisappear { menu.reportNeedsYou(shown: false, by: owner) }
       .onReceive(NotificationCenter.default.publisher(for: .showSoyehtNeedsYou)) { _ in
         shown.toggle()
       }
