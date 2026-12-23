@@ -254,7 +254,11 @@ impl Core {
             web_waiters: BTreeMap::new(),
             clients: BTreeMap::new(),
             pairing: crate::pairing_approval::Pairing::at(loopback_address(&DEV)),
-            host: crate::machine::Host::new(hooks.keep_awake_port(), directory),
+            host: crate::machine::Host::new(
+                hooks.keep_awake_port(),
+                hooks.keep_awake_grace(),
+                directory,
+            ),
             push: crate::push::Notifier::disabled(),
             task_notices: Default::default(),
             move_progress: Default::default(),

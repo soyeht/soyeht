@@ -31,7 +31,6 @@ fn type_on_phone(phone: &mut Phone, pane: &str, text: &str, key: &str) {
     assert!(typed.get("error").is_none(), "{typed}");
 }
 
-#[cfg(unix)]
 #[test]
 fn a_phone_sizes_a_pane_to_itself_and_the_pane_goes_back_when_it_lets_go_or_is_gone() {
     let rig = Rig::new();

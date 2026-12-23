@@ -527,19 +527,28 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   this Mac; about one to two minutes), so an engine change that
   breaks the Swift client's integration test fails before the merge, not after it. The unit tests
   of the gate scripts (`post_merge*`, `main_watch*`, `check_quality`, `gate_list`,
-  `gate_timings`) are the `gate_scripts` area: a change under
+  `gate_timings`, `hosted_gate`) are the `gate_scripts` area: a change under
   `scripts/`, `contracts/*.py` or `.githooks/` selects it. The tests of `check_quality` and
-  `gate_list` read sources of the engine and the apps too, but a source change alone does not
-  select them before the merge, because they take about 20 s each. The fast tier leaves out the other engine
+  `gate_list` read sources of the engine and the apps too, but they take about 20 s each, so a source
+  change alone does not select them before the merge: the full tier after it catches what it breaks.
+  The fast tier leaves out the other engine
   integration tests (`tests/` directories; a new rule test that only reads the sources goes in
   `engine:source-rules`), the rest of the Swift tests and the dictation tests,
   the Mac and iOS app builds, the editor measurement on the VM and the ignored timing tests: they
   are `full` steps. A change to the gate scripts (`check_all.sh`,
-  `gate_*`, `post_merge*`, `main_watch*`, `remote_gate*`, `e2e*`, the app build scripts) runs
+  `gate_*`, `hosted_gate`, `post_merge*`, `main_watch*`, `remote_gate*`, `e2e*`, the app build scripts) runs
   the full tier instead, and the log says why; a change to their unit tests alone
   (`scripts/test_*.py`) does not. A file that another directory reads (an `include_str!`, a
   font) goes in `CROSS_READS` of `gate_plan.py`; a test fails when a read is missing. A CI
-  workflow calls the script and never lists steps of its own (`test_gate_list.py`).
+  workflow calls the script and never lists steps of its own (`test_gate_workflows.py`).
+  The hosted check runs the tier in two halves: `--pr-text skip` once per push, in parallel parts that
+  `hosted_gate.py plan` makes from the step list (`LINUX_PARTS`; every other area takes the one Mac, which
+  also repeats the engine's clippy and unit tests for a path of `MACOS_ENGINE` in `gate_plan.py`: new engine
+  code with a macOS `cfg` goes there) and that the job `merge-gate` sums up, and
+  `--pr-text only` (the three `pr_text_steps`, the only ones that get the `--event-file`) again on every edit of
+  the title, body or base, in minutes and without cancelling the gate. The newest `check-all` of the head
+  commit is the verdict, once it is newer than the newest `pr-text` (ADR 0092, amendment of 2026-12-22, has
+  the query for a script that lands).
   `check_all.sh --list --tier fast` shows the steps without running them. Moving a step from
   `both` to `full`, or out of the `always` area, is a weakening the verification ratchet
   watches by step id and needs `Verification change: removes step <id> because <reason>` in the PR body.
