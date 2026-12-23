@@ -88,7 +88,8 @@ const DIGEST_CACHE_ENTRIES: usize = 256;
 const RACY_WINDOW_SECONDS: i64 = 2;
 
 pub(super) fn executable_digest(path: &Path) -> Result<String> {
-    crate::disk_walk::refuse_under_lock("the digest of a program").map_err(errors::io)?;
+    crate::disk_walk::refuse_under_lock("the digest of a program")
+        .map_err(|refused| errors::internal(refused.to_string()))?;
     static DIGESTS: OnceLock<DigestCache> = OnceLock::new();
     // A clock before the epoch counts as time zero, which settles nothing: no caching.
     let now = SystemTime::now()

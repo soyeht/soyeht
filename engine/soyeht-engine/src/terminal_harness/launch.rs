@@ -78,7 +78,8 @@ pub(super) fn start(
     hook_binding: &Binding,
     tools: &Tools,
 ) -> Result<Start> {
-    crate::disk_walk::refuse_under_lock("the preparation of a harness").map_err(errors::io)?;
+    crate::disk_walk::refuse_under_lock("the preparation of a harness")
+        .map_err(|refused| errors::internal(refused.to_string()))?;
     match harness {
         CLAUDE_HARNESS_ID => claude(data_directory, hook_binding, tools),
         CODEX => codex(data_directory, tools),
