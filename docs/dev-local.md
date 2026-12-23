@@ -26,11 +26,13 @@ end-to-end suites run on Linux only, so the TCC guard around them checks nothing
 to the full gate on main, and that gate runs it on macOS only without `--remote`: a remote run sends the
 engine and the suites to the Linux host too, where the guard says that it skipped its sources. `merge-gate` is green when
 all of them are, `pr-text` runs the steps that read the title and body (`--pr-text only`), and `check-all` is the verdict on both. An
-edit of the title, body or base runs only the cheap ones and never restarts or cancels `merge-gate`, so a
+edit of the title or body runs only the cheap ones and never restarts or cancels `merge-gate`, so a
 missing `Verification change:` or `Test growth allowance:` line is fixed by editing the body: no commit and no
 rerun. The newest `check-all` of the head commit decides, once it is newer than the newest `pr-text`; an
 earlier green one stays listed beside a later red one (ADR 0092, amendment of 2026-12-22, has the query).
-`check-all (waiting for merge-gate)` means that the text passed and the gate has not ended. A head that
+`check-all (waiting for merge-gate)` means that the text passed and the gate has not ended. A pull request
+into another branch than main stays there: its gate starts when its base becomes main, by hand or because the
+branch below was merged and deleted. If it conflicts with main then, the push that resolves it starts the gate. A head that
 never had a `merge-gate`, because it was pushed before the hosted check had this job (2026-12-22) or while
 it conflicted with its base, would wait for ever: push, or close and reopen the pull request.
 
@@ -306,22 +308,29 @@ per run, `latest.json`, `last_green.json`, `watch.json`, `flakes.json`. It is `-
 `scripts/gate_base.py` is the only place that resolves it, and `gate_plan.py` uses it too, so the fast
 plan reads the directory the operator writes. Set `SOYEHT_MAIN_HEALTH_DIR` for the operator scripts
 and for any gate run that should print the warning. The plan prints `WARNING: main is RED ...` when
-`latest.json` says `fail`, `NOTE: main is FLAKY ...` when it says `flaky`, and `NOTE: the post-merge gate failed ... the host or its
-environment` when it says `host`.
+`latest.json` says `fail`, `NOTE: main is FLAKY ...` when it says `flaky`, and `NOTE: the post-merge gate failed ... the host, its
+environment or a flaky step` when it says `host`.
 
 A red step is also run on the last green main (the control run, with the steps it reads from earlier in the
 run; once more when it fails). A step that fails there both times is the host's or the environment's: the
 record's result is `host`, `control` in it names the commit, no culprit is searched and nothing is
 reverted. `main_watch.py` exits 1 and leaves the pass open, so `post_merge.py` runs that head again
 after `HOST_RETRY_SECONDS` (30 minutes), or at once with `--force`; fix the environment first. A control
-that cannot run blames nobody either, and the note lists the commits since.
+that cannot run blames nobody either, and the note lists the commits since. The result is `host` too when
+the control passes and the search ends at a commit that cannot reach the failing step (ADR 0092): the
+record keeps that commit under `cleared`, and the host's load in `load_after_search` (a
+timing-sensitive step also has `load`, from before its rerun). Before a commit is named, the step runs
+once more on the commit before it and then on it (`recheck` in the record): a failure before it is `host`
+too, a pass on it is `flaky` (both keep the commit under `suspect`), and a run that says nothing leaves
+the commit under `candidates`. `main_watch.py` treats a recorded `culprit` without that `recheck` as a
+candidate: it reverts nothing and names the command that runs the gate again.
 
 A step that fails and passes when run again on the same commit is `flaky` and blames nobody. The gate
 stops at its first failure, so `post_merge.py` then runs the steps the failed run never reached and
 records that they passed (`the steps after it ran and passed`), or that they could not run and are
 unverified. A later step that fails is judged in its turn: rerun once, then the culprit search.
 Every flake (`flaky_steps` of the record) is added to `flakes.json` (`step`, `sha`, `load`, `date`,
-`kind`: `passed-on-rerun` or `inconclusive`, with the runs in order). `watch.json` lists as `chronic`
+`kind`: `passed-on-rerun`, `inconclusive` or `failed-on-green`, with the runs in order). `watch.json` lists as `chronic`
 every step with 2 or more flakes in the last 10 runs. A chronic step is fixed (a deterministic wait,
 a retry loop like the capture cadence test's), never skipped.
 

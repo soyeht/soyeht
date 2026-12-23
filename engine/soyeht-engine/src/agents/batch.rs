@@ -56,6 +56,7 @@ fn carries_nothing_else(changes: &Changes) -> bool {
         completed_user,
         replay_messages: _,
         clear_replay,
+        clear_transcript,
         publish_replay,
         retire_instance,
         messages: _,
@@ -88,6 +89,7 @@ fn carries_nothing_else(changes: &Changes) -> bool {
         && !clear_failed_probes
         && completed_user.is_none()
         && !clear_replay
+        && !clear_transcript
         && !publish_replay
         && retire_instance.is_none()
         && received.is_empty()

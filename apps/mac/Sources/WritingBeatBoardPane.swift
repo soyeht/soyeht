@@ -17,7 +17,7 @@ struct WritingBeatBoardPane: View {
 
   private var fileId: String { document.file.fileId }
   private var title: String {
-    URL(fileURLWithPath: document.file.path).deletingPathExtension().lastPathComponent
+    (WorkspaceFolderPolicy.name(of: document.file.path) as NSString).deletingPathExtension
   }
 
   var body: some View {
@@ -278,11 +278,11 @@ private struct BeatEditorSheet: View {
         .font(MacTheme.ui(MacTheme.TypeScale.heading, weight: .semibold))
       TextField("Idea title", text: $title)
         .textFieldStyle(.plain).font(MacTheme.ui(MacTheme.TypeScale.body, weight: .semibold))
-        .floatingField()
+        .floatingField().keepsHostPathsOut(of: $title, for: client)
       TextEditor(text: $bodyText)
         .font(MacTheme.ui(MacTheme.TypeScale.caption))
         .scrollContentBackground(.hidden).floatingField(textArea: true)
-        .frame(height: 112)
+        .frame(height: 112).keepsHostPathsOut(of: $bodyText, for: client)
       ViewThatFits(in: .horizontal) {
         HStack(spacing: MacTheme.Space.x10) {
           categoryPicker

@@ -4,9 +4,13 @@ name: check-all
 # runs after the merge (scripts/main_watch.py). Add gate steps to scripts/check_all.sh,
 # never here (scripts/test_gate_workflows.py enforces it).
 #
-# A push runs the build and the tests (`merge-gate`), which read no text of the pull request.
+# A push to a pull request into main runs the build and the tests (`merge-gate`), which read no text of the
+# pull request. So does a change of its base to main. A pull request into another branch runs only the cheap
+# jobs: its gate starts when its base becomes main, against main. The condition is written three times,
+# because GitHub gives a workflow no place to name it: in the concurrency group, `plan` and `pr-text`
+# (scripts/test_gate_workflows.py keeps the three equal).
 # `check-all` is the verdict: `merge-gate` and the steps that read the text passed, on the text
-# read after the gate ended. An edit of the title, the body or the base runs only the cheap jobs,
+# read after the gate ended. A run without a gate, as after an edit of the title or the body, is
 # in a concurrency group of its own, so that it never cancels a gate; it takes the state of
 # `merge-gate` from the checks of the head commit. The newest `check-all` of a head decides, when it
 # is newer than the newest `pr-text`: between the two, an edit is not judged yet (ADR 0092,
@@ -19,7 +23,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: check-all-${{ github.ref }}${{ github.event.action == 'edited' && '-text' || '' }}
+  group: check-all-${{ github.ref }}${{ !(github.event_name == 'push' || github.event.pull_request.base.ref == 'main' && (github.event.action != 'edited' || github.event.changes.base)) && '-text' || '' }}
   # A push to main may be filling the build caches: it ends, and only the newest push waits for it.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
@@ -32,14 +36,17 @@ jobs:
   # which looks for a macOS privacy request, checks nothing before a merge. It belongs to the full gate on
   # main, and checks something there only when that gate runs the suites on a Mac.
   plan:
-    if: github.event.action != 'edited'
+    if: github.event_name == 'push' || github.event.pull_request.base.ref == 'main' && (github.event.action != 'edited' || github.event.changes.base)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
       parts: ${{ steps.plan.outputs.parts }}
       engine-tests: ${{ steps.plan.outputs.engine-tests }}
       day: ${{ steps.plan.outputs.day }}
+      base: ${{ steps.plan.outputs.base }}
     steps:
+      # Without a `ref`, here and in the parts: that is the merge commit of the event, one and the same for the
+      # whole run and for a rerun, wherever main is by then.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
@@ -47,14 +54,9 @@ jobs:
       - id: plan
         shell: bash
         env:
-          BASE_OID: ${{ github.event.pull_request.base.sha }}
+          CHECKOUT: ${{ github.event.pull_request && '--merge' || '--fill-caches' }}
           GH_TOKEN: ${{ github.token }}
-        run: |
-          if [ -n "$BASE_OID" ]; then
-            uv run python scripts/hosted_gate.py plan --base "$BASE_OID" | tee -a "$GITHUB_OUTPUT"
-          else
-            uv run python scripts/hosted_gate.py plan --fill-caches | tee -a "$GITHUB_OUTPUT"
-          fi
+        run: uv run python scripts/hosted_gate.py plan "$CHECKOUT" | tee -a "$GITHUB_OUTPUT"
   part:
     name: gate ${{ matrix.part }}
     needs: plan
@@ -136,7 +138,8 @@ jobs:
             libfreetype-dev libssl-dev libasound2-dev
       - name: Gate
         env:
-          BASE_OID: ${{ github.event.pull_request.base.sha }}
+          # What this merge commit merges into, not the event's base commit, which can be older.
+          BASE_OID: ${{ needs.plan.outputs.base }}
           STEPS: ${{ matrix.steps }}
           SOYEHT_GATE_ENGINE_TEST_ARGS: ${{ needs.plan.outputs.engine-tests }}
         run: |
@@ -152,10 +155,11 @@ jobs:
           path: *cached
           key: ${{ steps.cache.outputs.cache-primary-key }}
   merge-gate:
-    # A later run reads from the name which base this gate compared with (scripts/hosted_gate.py).
-    name: merge-gate${{ github.event.pull_request && format(' (base {0})', github.event.pull_request.base.sha) || '' }}
+    # A later run reads from the name which base this gate compared with (scripts/hosted_gate.py). A plan that
+    # failed gives none: the zeros keep the name one that is read, so that the gate counts as failed.
+    name: merge-gate${{ github.event.pull_request && format(' (base {0})', needs.plan.outputs.base || '0000000000000000000000000000000000000000') || '' }}
     needs: [plan, part]
-    if: always() && github.event.action != 'edited'
+    if: always() && needs.plan.result != 'skipped'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -182,13 +186,13 @@ jobs:
         uses: ./.github/actions/pr-text
         with:
           vocabulary: ${{ secrets.FORBIDDEN_TERMS }}
-          gate: ${{ github.event.action == 'edited' && 'lookup' || '' }}
+          gate: ${{ !(github.event_name == 'push' || github.event.pull_request.base.ref == 'main' && (github.event.action != 'edited' || github.event.changes.base)) && 'lookup' || '' }}
   check-all:
-    # While the gate of this head still runs, an edit cannot give the verdict: its job has another
-    # name, and the run of the gate reads the new text when it ends. A text that failed is a
+    # Without a gate that has ended for this head, a run that starts none cannot give the verdict: its job
+    # has another name, and the run of the gate reads the new text when it ends. A text that failed is a
     # verdict: it is red under the name that a landing reads.
     name: check-all${{ needs.pr-text.result == 'success' && needs.pr-text.outputs.gate == 'waiting' && ' (waiting for merge-gate)' || '' }}
-    needs: [merge-gate, pr-text]
+    needs: [plan, merge-gate, pr-text]
     # Also when the run is cancelled: without a verdict of its own, an earlier green `check-all` of
     # the same head would stay the newest.
     if: always() && github.event.pull_request.state != 'closed'
@@ -206,7 +210,8 @@ jobs:
         uses: ./.github/actions/pr-text
         with:
           vocabulary: ${{ secrets.FORBIDDEN_TERMS }}
-          gate: ${{ github.event.action == 'edited' && 'lookup' || needs.merge-gate.result }}
+          gate: ${{ needs.plan.result == 'skipped' && 'lookup' || needs.merge-gate.result }}
+          gate-base: ${{ needs.plan.outputs.base }}
       - name: Verdict
         if: always()
         env:
