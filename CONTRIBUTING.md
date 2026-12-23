@@ -256,9 +256,8 @@ every failure at once. The steps below are the whole list.
    Xcode (the Swift packages, the Mac and iOS builds) run only where you touched them and
    only on macOS; if you changed `apps/mac` or `apps/ios`, also run `bash scripts/check_mac.sh`
    or `bash scripts/check_ios.sh`.
-5. If a number in `scripts/quality_baseline.json` improved (fewer clones, smaller files,
-   fewer swallowed errors), lower it in the same pull request:
-   `uv run python scripts/check_quality.py --print-baseline > scripts/quality_baseline.json`.
+5. A number in `scripts/quality_baseline.json` that improved (fewer clones, smaller files,
+   fewer swallowed errors) needs no edit: it is lowered after the merge (ADR 0221).
    Raising a baseline needs a written reason for the exact value in
    `scripts/quality_baseline_justifications.json`.
 6. Commit messages, the pull request title and body are in English and carry no AI
