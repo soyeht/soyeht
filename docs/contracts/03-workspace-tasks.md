@@ -235,6 +235,14 @@ different workspace even when the caller supplies its identifier directly.
 {n}`, `loop.tick`, `loop.stopped {reason}`. The client board is a view of
 these events; it does not calculate state.
 
+**The board's controls (Mac).** Filter (one state), Priority (one priority) and, in the list,
+Group (by state, priority or owner) are a view over the tasks the client already holds: they send
+nothing to the engine and are not remembered. While a filter is on, the surface says how many
+tasks it shows and offers to clear it.
+
+**One "New task" (Mac, Linux/Windows).** The surface draws it once: in the toolbar while the
+workspace has tasks, in the empty state while it has none.
+
 ## 13. Outside v1
 Cross-workspace board; automatic priority; event-driven recurring tasks;
 sub-subitems; PR contract (if Q4 = later); agent review (if Q3 = later).

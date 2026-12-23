@@ -14,12 +14,16 @@ use crate::{
     tasks_ui::TaskView,
     theme::{Palette, control, desktop, layout, pane_layout, radius, space, type_scale},
     views::{
+        agent::pill,
         controls::flat_block,
         prelude::*,
         ui::{empty_state, mono_label, select_box},
     },
 };
-use soyeht_client::{Connection, tasks};
+use soyeht_client::{
+    Connection,
+    tasks::{self, NewTaskPlace},
+};
 use soyeht_protocol::Task;
 
 /// The raised panel of the lists the header's summary and the Dispatch button open, `top` from
@@ -61,7 +65,8 @@ impl Workbench {
         let summary = tasks::summary(&held.iter().collect::<Vec<_>>(), attention);
         let connected = self.state.connection == Connection::Connected;
         let view = self.tasks_ui.view;
-        let content = if held.is_empty() {
+        let new_task = tasks::new_task_place(!held.is_empty());
+        let content = if new_task == NewTaskPlace::EmptyState {
             self.tasks_empty(palette, connected, cx)
         } else if view == TaskView::Board {
             self.board(&held, palette, cx)
@@ -69,7 +74,7 @@ impl Workbench {
             self.list(cx, &held, palette)
         };
         let header = self.tasks_header(&name, &summary, view, palette, cx);
-        let toolbar = self.tasks_toolbar(view, connected, palette, cx);
+        let toolbar = self.tasks_toolbar(view, new_task, connected, palette, cx);
         let popovers = [
             self.attention_popover(workspace_id, palette, cx),
             self.dispatch_popover(&held, palette, cx),
@@ -174,10 +179,11 @@ impl Workbench {
             .child(button("close", Icon::Close, false, None, cx))
     }
 
-    /// The Board and List toggle, Dispatch and New task.
+    /// The Board and List toggle, Dispatch and, while there are tasks, New task.
     fn tasks_toolbar(
         &mut self,
         view: TaskView,
+        new_task: NewTaskPlace,
         connected: bool,
         palette: &'static Palette,
         cx: &mut Context<Self>,
@@ -251,39 +257,35 @@ impl Workbench {
                     }
                 })),
             )
-            .child(self.new_task_button(connected, palette, cx))
+            .children(
+                (new_task == NewTaskPlace::Toolbar)
+                    .then(|| self.new_task_button(connected, palette, cx)),
+            )
     }
 
-    /// The accent pill that opens the new-task form.
+    /// The ink primary that opens the new-task form.
     fn new_task_button(
         &mut self,
         connected: bool,
         palette: &'static Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        div()
-            .id("task-new")
+        pill("task-new".into(), palette.ink, palette.face)
             .flex()
             .flex_row()
             .items_center()
             .gap(px(space::X5))
-            .px(px(space::X10))
-            .py(px(space::X6))
-            .rounded_full()
-            .bg(rgb(palette.accent))
-            .chrome_bold(type_scale::CONTROL)
-            .text_color(rgb(palette.on_accent))
             .when(!connected, |pill| {
                 pill.opacity(crate::theme::pane_interior::DISABLED_OPACITY)
+                    .cursor_default()
             })
-            .when(connected, |pill| pill.cursor_pointer())
             .own_press()
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 if connected {
                     this.open_new_task(cx)
                 }
             }))
-            .child(icon(Icon::Plus, desktop::INLINE_GLYPH, palette.on_accent))
+            .child(icon(Icon::Plus, desktop::INLINE_GLYPH, palette.face))
             .child("New task")
             .into_any_element()
     }
