@@ -11,7 +11,7 @@
 //! call, and no hook says one is shown, so none is shown here (ADR 0194, "How each harness tells
 //! its question").
 
-use super::{Dialog, Harness};
+use super::{Dialog, Harness, Prompt};
 use crate::{
     draft::{Decoder, Draft},
     locate::in_session_folder,
@@ -30,6 +30,7 @@ pub(super) const HARNESS: Harness = Harness {
     locate: find,
     decoder: || Box::<Agy>::default(),
     dialog: Dialog::UNSEEN,
+    prompt: Prompt::UNSEEN,
 };
 
 /// The folders of `~/.gemini` that hold the conversations of the command line, newest product

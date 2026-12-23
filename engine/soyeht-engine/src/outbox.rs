@@ -14,6 +14,8 @@ struct Budget {
     /// is there so that the answer of another request, one that runs at the same time, does not
     /// take it.
     close_after_answer: Mutex<Option<(CloseReason, &'static str)>>,
+    /// Such a close was asked for; it stays set once the answer has gone out.
+    close_asked: AtomicBool,
     wake: Notify,
     /// What a replay waits for: the level the queue must fall to, `NOT_WAITING` when none does.
     /// See [`Outbox::has_room_or_wake`].
@@ -163,6 +165,7 @@ pub fn channel() -> (Outbox, Receiver) {
         used: AtomicUsize::new(0),
         close_reason: AtomicU8::new(0),
         close_after_answer: Mutex::new(None),
+        close_asked: AtomicBool::new(false),
         wake: Notify::new(),
         room: AtomicUsize::new(NOT_WAITING),
         room_waker: OnceLock::new(),
@@ -202,6 +205,7 @@ impl Outbox {
     /// method: another request's answer, written first, leaves it armed. A close that cannot wait
     /// for an answer is [`Outbox::close`].
     pub fn close_after_answer(&self, reason: CloseReason, method: &'static str) {
+        self.budget.close_asked.store(true, Ordering::Release);
         *self
             .budget
             .close_after_answer
@@ -232,6 +236,11 @@ impl Outbox {
     }
     pub fn is_closed(&self) -> bool {
         self.close_reason().is_some()
+    }
+    /// Whether the connection is closed, or closes after an answer it still waits for: from then
+    /// on it asks for nothing more, however long its writer takes to end.
+    pub fn is_closing(&self) -> bool {
+        self.is_closed() || self.budget.close_asked.load(Ordering::Acquire)
     }
     pub fn close_reason(&self) -> Option<CloseReason> {
         CloseReason::from_byte(self.budget.close_reason.load(Ordering::Acquire))
@@ -440,8 +449,9 @@ mod tests {
     #[tokio::test]
     async fn the_answer_a_close_waits_for_is_the_last_frame_written_and_only_that_one() {
         let (outbox, mut receiver) = channel();
+        assert!(!outbox.is_closing());
         outbox.close_after_answer(CloseReason::DeviceRevoked, method::DEVICE_REVOKE);
-        assert!(!outbox.is_closed());
+        assert!(!outbox.is_closed() && outbox.is_closing());
         // The answer of a request that ran at the same time and finished first is not the one the
         // close waits for.
         assert!(outbox.send_answer(Frame::Json(b"{}".to_vec()), method::STATE_SNAPSHOT));
@@ -453,6 +463,8 @@ mod tests {
         assert_eq!(first.closes_connection(), Some(CloseReason::DeviceRevoked));
         let second = receiver.next().await.unwrap().unwrap();
         assert_eq!(second.closes_connection(), None);
+        // The answer has gone out, and its close is still the writer's to make.
+        assert!(!outbox.is_closed() && outbox.is_closing());
     }
 
     #[tokio::test]
