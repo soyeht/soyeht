@@ -276,6 +276,17 @@ private let aCall = "The conversation was interrupted by another app or a call."
   #expect(bench.session.notice == nil)
 }
 
+@MainActor @Test func aCallAfterAnotherPanePutTheSpeakerButtonOutLeavesNoNotice() async throws {
+  let bench = try await Bench.reading()
+  // Another avatar pane of the workspace shares the preference; this one still reads.
+  bench.defaults.set(false, forKey: "soyeht.avatar.speak.w")
+  bench.audio.onFailure?(aCall)
+  bench.say("Said after the call.", id: "m2")
+  try await bench.eventually { bench.replies.last?.id == "m2" }
+  #expect(bench.session.notice == nil && !bench.session.speakReplies)
+  #expect(bench.audio.playbackOnlyCount == 1 && bench.audio.played.isEmpty)
+}
+
 @MainActor @Test(arguments: [false, true])
 func aCallAfterWhichNothingCanBeReadPutsTheSpeakerButtonOutAndSaysWhyOnce(atASentence: Bool)
   async throws

@@ -384,7 +384,8 @@ phone draw a stage (`MacAvatarStage`, `PhoneAvatarStage`) and `AvatarPaneControl
   button is lit, replies are spoken: reading aloud begins again by itself, with no press of it. When the
   microphone never opened (a refusal, no device), a reply that began while the person was being asked is read
   too, whole; when a conversation ran and its audio stopped, reading aloud begins as any voice does, with what
-  the pane holds as history.
+  the pane holds as history. When the conversation does start, a reply that began while the person was being
+  asked is read whole as well.
 - **Speak replies** (the speaker button), voice off: the replies are read aloud and nothing is heard
   (`VoiceLoopController.startSpeaking`: the speaker alone, no microphone, no permission, no voice processing; on the Apple clients the speech plays through an `AVAudioPlayer` and never starts the audio engine, which is the microphone's too; section 4 says what happens when the system holds it). It
   is a preference of the workspace on this device, not a wire value. A stage that is not shown (the pane's tab is

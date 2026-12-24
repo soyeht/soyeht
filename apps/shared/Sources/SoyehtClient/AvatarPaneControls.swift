@@ -67,7 +67,11 @@ struct AvatarCaptionText: View {
         .accessibilityIdentifier("avatar-caption")
       if line.isNotice {
         Button(action: dismiss) {
-          Image(systemName: "xmark").foregroundStyle(style.secondary).contentShape(Rectangle())
+          Image(systemName: "xmark").foregroundStyle(style.secondary)
+            #if os(iOS)
+              .frame(width: PaneInteriorMetrics.touchTarget, height: PaneInteriorMetrics.touchTarget)
+            #endif
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Close the notice")

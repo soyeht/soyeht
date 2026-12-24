@@ -166,7 +166,7 @@ extension AvatarPaneHost {
   }
 
   /// The person closed the notice.
-  public func dismissNotice() {
+  func dismissNotice() {
     closedFailure = loop?.failure
     (voiceNotice, conversationNotice) = (nil, nil)
   }
