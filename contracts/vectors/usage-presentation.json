@@ -142,6 +142,51 @@
       "staleHint": null
     },
     {
+      "name": "a full window paid by credits keeps the full ring",
+      "reading": {
+        "provider": "codex",
+        "state": "ok",
+        "source": "codex_account_endpoint",
+        "fetchedAt": "2026-10-11T09:00:00Z",
+        "primary": {
+          "used": 1,
+          "resetsAt": "2026-10-30T00:00:00Z",
+          "label": "Monthly, on credits"
+        }
+      },
+      "window": "Monthly, on credits",
+      "percentage": "100%",
+      "band": "danger",
+      "emphasis": "current",
+      "unavailableMessage": "Usage is unavailable.",
+      "staleHint": null
+    },
+    {
+      "name": "a weekly window on credits is still the weekly one",
+      "reading": {
+        "provider": "codex",
+        "state": "ok",
+        "source": "codex_account_endpoint",
+        "fetchedAt": "2026-10-11T09:00:00Z",
+        "primary": {
+          "used": 1,
+          "resetsAt": "2026-10-12T00:00:00Z",
+          "label": "Weekly, on credits"
+        },
+        "secondary": {
+          "used": 0.1,
+          "resetsAt": "2026-10-11T12:00:00Z",
+          "label": "5-hour window"
+        }
+      },
+      "window": "Weekly, on credits",
+      "percentage": "100%",
+      "band": "danger",
+      "emphasis": "current",
+      "unavailableMessage": "Usage is unavailable.",
+      "staleHint": null
+    },
+    {
       "name": "cursor follows its primary window",
       "reading": {
         "provider": "cursor",

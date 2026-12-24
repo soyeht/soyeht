@@ -83,6 +83,8 @@ struct Shape {
     reset: &'static str,
     /// The window length in minutes.
     minutes: fn(&Value) -> Option<u64>,
+    /// Whether the reply says credits pay for work beyond a full window.
+    on_credits: fn(&Value) -> bool,
 }
 
 /// The ChatGPT usage response: `rate_limit.primary_window` and `secondary_window`, each
@@ -97,6 +99,14 @@ const USAGE_SHAPE: Shape = Shape {
             .as_u64()
             .map(|seconds| seconds / 60)
     },
+    on_credits: |document| {
+        let limits = &document["rate_limit"];
+        let stopped = limits["limit_reached"] == true
+            || limits["allowed"] == false
+            || document["spend_control"]["reached"] == true
+            || !document["rate_limit_reached_type"].is_null();
+        has_credits(&document["credits"], "has_credits") && !stopped
+    },
 };
 
 /// The app server's `account/rateLimits/read` result: `rateLimits.primary` and `secondary`,
@@ -107,13 +117,25 @@ const APP_SERVER_SHAPE: Shape = Shape {
     percent: "usedPercent",
     reset: "resetsAt",
     minutes: |value| value["windowDurationMins"].as_u64(),
+    on_credits: |result| {
+        let limits = &result["rateLimits"];
+        let stopped =
+            limits["spendControlReached"] == true || !limits["rateLimitReachedType"].is_null();
+        has_credits(&limits["credits"], "hasCredits") && !stopped
+    },
 };
+
+/// The reply's own word that the account holds credits, under `has` or as unlimited.
+fn has_credits(credits: &Value, has: &str) -> bool {
+    credits[has] == true || credits["unlimited"] == true
+}
 
 fn parse_shape(document: &Value, shape: &Shape) -> Result<ParsedReading, Failure> {
     let limits = document
         .get(shape.container)
         .filter(|value| value.is_object())
         .ok_or(Failure::InvalidResponse)?;
+    let on_credits = (shape.on_credits)(document);
     let lane = |key: &str, fallback: &'static str| -> Result<Option<Lane>, Failure> {
         let Some(value) = limits.get(key).filter(|value| value.is_object()) else {
             return Ok(None);
@@ -121,10 +143,13 @@ fn parse_shape(document: &Value, shape: &Shape) -> Result<ParsedReading, Failure
         let percent = number(&value[shape.percent]).ok_or(Failure::InvalidResponse)?;
         let minutes = (shape.minutes)(value).filter(|minutes| *minutes > 0);
         let resets_at = epoch_value(&value[shape.reset]);
-        Ok(Some(Lane {
-            minutes,
-            window: percent_window(percent, resets_at, &label(minutes, fallback))?,
-        }))
+        let mut window = percent_window(percent, resets_at, &label(minutes, fallback))?;
+        // A window drawn as 100 % that did not stop the work says why, in its name. The full
+        // ring stays: the included window is used up.
+        if on_credits && (window.used * 100.0).round() >= 100.0 {
+            window.label.push_str(", on credits");
+        }
+        Ok(Some(Lane { minutes, window }))
     };
     place(
         lane(shape.windows[0], "Current window")?,
@@ -219,6 +244,35 @@ mod tests {
             json!(1.5),
         ] {
             assert_eq!(window(missing.clone()), "", "{missing}");
+        }
+    }
+
+    #[test]
+    fn the_app_server_says_on_credits_only_for_a_full_window_that_nothing_stopped() {
+        let named = |used: u64, extra: Value| {
+            let mut limits = json!({"primary": {"usedPercent": used, "windowDurationMins": 43200}});
+            for (key, value) in extra.as_object().unwrap() {
+                limits[key.as_str()] = value.clone();
+            }
+            let reading = parse_rate_limits(&json!({"rateLimits": limits})).unwrap();
+            reading.primary.unwrap().label
+        };
+        let pays = json!({"hasCredits": true, "unlimited": false});
+        assert_eq!(
+            named(100, json!({"credits": pays, "rateLimitReachedType": null})),
+            "Monthly, on credits"
+        );
+        for (used, extra) in [
+            (99, json!({"credits": pays})),
+            (100, json!({})),
+            (100, json!({"credits": null})),
+            (100, json!({"credits": pays, "spendControlReached": true})),
+            (
+                100,
+                json!({"credits": pays, "rateLimitReachedType": "rate_limit_reached"}),
+            ),
+        ] {
+            assert_eq!(named(used, extra.clone()), "Monthly", "{used} {extra}");
         }
     }
 

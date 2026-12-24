@@ -89,7 +89,9 @@ source answers. The ring's detail names the source that answered.
   the 5 % slack the provider's own client allows), any other length is named by
   itself ("18-day window", "36-hour window"), and only a window that states no
   length is "Current window" ("Secondary window" for the second). The shorter
-  window is the primary one.
+  window is the primary one. A full window says ", on credits" after its name ("Monthly,
+  on credits") only when the reply says the account has credits or is unlimited and says no
+  limit is reached; the ring stays full.
 - **Cursor**: (1) the Cursor app's own login in its `state.vscdb`; (2) the
   login of Cursor's command line (`cursor-agent`): its `auth.json` first
   (`~/.cursor` on macOS, `$XDG_CONFIG_HOME/cursor`, else `~/.config/cursor`, on

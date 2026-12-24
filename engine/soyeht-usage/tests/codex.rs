@@ -115,6 +115,91 @@ fn a_thirty_day_window_alone_is_the_monthly_one() {
     assert!(reading.secondary.is_none());
 }
 
+/// The primary window's name after the monthly fixture, changed by `edit`.
+fn monthly_name(edit: impl FnOnce(&mut serde_json::Value)) -> String {
+    let mut body: serde_json::Value =
+        serde_json::from_slice(include_bytes!("fixtures/codex-wham-usage-monthly.json")).unwrap();
+    edit(&mut body);
+    let host = Arc::new(
+        FakeHost::new(Platform::Linux)
+            .file(".codex/auth.json", &login(NOW + 86_400))
+            .respond(USAGE, 200, body.to_string().as_bytes()),
+    );
+    let reading =
+        support::read_once(&host, UsageProvider::Codex, Trigger::Automatic, NOW, "now").reading;
+    let primary = reading.primary.unwrap();
+    primary.label
+}
+
+/// The reply as it is when the window is used up and credits pay for what follows.
+fn credits_pay(body: &mut serde_json::Value) {
+    body["rate_limit"]["allowed"] = json!(true);
+    body["rate_limit"]["limit_reached"] = json!(false);
+    body["credits"] = json!({"has_credits": true, "unlimited": false, "balance": "7"});
+}
+
+#[test]
+fn a_full_window_that_credits_pay_for_says_so() {
+    assert_eq!(monthly_name(credits_pay), "Monthly, on credits");
+    let unlimited = monthly_name(|body| {
+        credits_pay(body);
+        body["credits"] = json!({"has_credits": false, "unlimited": true});
+    });
+    assert_eq!(unlimited, "Monthly, on credits");
+}
+
+#[test]
+fn a_full_window_keeps_its_plain_name_without_the_reply_saying_credits_pay() {
+    for credits in [
+        json!(null),
+        json!({}),
+        json!({"has_credits": false, "unlimited": false}),
+    ] {
+        let name = monthly_name(|body| {
+            credits_pay(body);
+            body["credits"] = credits.clone();
+        });
+        assert_eq!(name, "Monthly", "{credits}");
+    }
+    let name = monthly_name(|body| {
+        credits_pay(body);
+        body.as_object_mut().unwrap().remove("credits");
+    });
+    assert_eq!(name, "Monthly");
+}
+
+/// A reply that says a limit is reached means the person is stopped, credits or not.
+#[test]
+fn a_full_window_keeps_its_plain_name_when_a_limit_is_reached() {
+    for (pointer, value) in [
+        ("/rate_limit/limit_reached", json!(true)),
+        ("/rate_limit/allowed", json!(false)),
+        ("/spend_control", json!({"reached": true})),
+        (
+            "/rate_limit_reached_type",
+            json!({"kind": "rate_limit_reached"}),
+        ),
+    ] {
+        let name = monthly_name(|body| {
+            credits_pay(body);
+            match body.pointer_mut(pointer) {
+                Some(field) => *field = value.clone(),
+                None => body[&pointer[1..]] = value.clone(),
+            }
+        });
+        assert_eq!(name, "Monthly", "{pointer}");
+    }
+}
+
+#[test]
+fn a_window_with_room_left_keeps_its_plain_name_beside_credits() {
+    let name = monthly_name(|body| {
+        credits_pay(body);
+        body["rate_limit"]["primary_window"]["used_percent"] = json!(99);
+    });
+    assert_eq!(name, "Monthly");
+}
+
 #[test]
 fn personal_access_token_asks_whoami_first() {
     let host = Arc::new(
