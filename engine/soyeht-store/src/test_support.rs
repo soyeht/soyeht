@@ -69,6 +69,11 @@ impl DatabaseProbe {
         Ok(Self { connection })
     }
 
+    /// How many pages the write-ahead log has.
+    pub fn log_pages(&self) -> Result<i64> {
+        Ok(crate::checkpoint::log_pages(&self.connection)?.0)
+    }
+
     pub fn age_agent(&self, pane_id: &str, cancel: bool) -> Result<()> {
         let raw: String = self.connection.query_row(
             "SELECT payload FROM agent_runtime WHERE pane_id=?1",

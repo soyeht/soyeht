@@ -6,7 +6,7 @@
 //! ...): the first slow hold of a run is logged at once (`engine.core_lock_slow`), so is a hold
 //! at least twice as long as the longest one logged so far in the run, and every
 //! [`SUMMARY_EVERY_MS`] the holds written off since the last line are summed up in one line
-//! (`engine.core_lock_slow_summary`: how many, the worst, and the window). A run ends after a whole
+//! (`engine.core_lock_slow_summary`: how many, the longest with where its time went, and the window). A run ends after a whole
 //! window with no slow hold, and the next one logs its first hold again.
 //!
 //! A hold is slow when it was held, or its caller waited for the lock, for [`SLOW`] or more, and the
@@ -14,7 +14,7 @@
 //! Every hold, slow or not, also goes to the per-minute aggregate of [`crate::lock_usage`].
 
 use crate::lock_usage::{Observation, Usage, millis};
-use soyeht_platform::log::Line;
+use soyeht_platform::{hold_cost::Costs, log::Line};
 use std::{
     collections::BTreeMap,
     sync::{Mutex, OnceLock, PoisonError},
@@ -33,6 +33,9 @@ struct Run {
     /// Holds counted since the last line of the run, and the longest of them.
     counted: u32,
     counted_worst_ms: u64,
+    /// The request of that longest hold, when it is one, and where its time went.
+    counted_worst_method: &'static str,
+    counted_worst_costs: Costs,
     counted_worst_wait_ms: u64,
     /// When the window of the next summary opened, and when the last slow hold ended.
     window_start_ms: u64,
@@ -61,6 +64,8 @@ impl SlowHolds {
                     logged_worst_ms: length_ms,
                     counted: 0,
                     counted_worst_ms: 0,
+                    counted_worst_method: "",
+                    counted_worst_costs: Costs::default(),
                     counted_worst_wait_ms: 0,
                     window_start_ms: now_ms,
                     last_hold_ms: now_ms,
@@ -74,7 +79,11 @@ impl SlowHolds {
             return Some(hold_line(observation));
         }
         run.counted = run.counted.saturating_add(1);
-        run.counted_worst_ms = run.counted_worst_ms.max(held_ms);
+        if held_ms > run.counted_worst_ms {
+            run.counted_worst_ms = held_ms;
+            run.counted_worst_method = observation.method;
+            run.counted_worst_costs = observation.costs;
+        }
         run.counted_worst_wait_ms = run.counted_worst_wait_ms.max(waited_ms);
         None
     }
@@ -97,17 +106,20 @@ impl SlowHolds {
                 return true;
             }
             if run.counted > 0 {
-                lines.push(
-                    Line::new("engine.core_lock_slow_summary")
-                        .field("purpose", purpose)
-                        .field("count", run.counted)
-                        .field("worstMs", run.counted_worst_ms)
-                        .field("worstWaitMs", run.counted_worst_wait_ms)
-                        .field("windowMs", window_ms),
-                );
+                let method = run.counted_worst_method;
+                let line = Line::new("engine.core_lock_slow_summary")
+                    .field("purpose", purpose)
+                    .field_opt("method", (!method.is_empty()).then_some(method))
+                    .field("count", run.counted)
+                    .field("worstMs", run.counted_worst_ms)
+                    .field("worstWaitMs", run.counted_worst_wait_ms);
+                lines
+                    .push(cost_fields(line, &run.counted_worst_costs).field("windowMs", window_ms));
             }
             run.counted = 0;
             run.counted_worst_ms = 0;
+            run.counted_worst_method = "";
+            run.counted_worst_costs = Costs::default();
             run.counted_worst_wait_ms = 0;
             run.window_start_ms = now_ms;
             now_ms.saturating_sub(run.last_hold_ms) < SUMMARY_EVERY_MS
@@ -117,18 +129,28 @@ impl SlowHolds {
 }
 
 fn hold_line(observation: &Observation) -> Line {
-    Line::new("engine.core_lock_slow")
+    let line = Line::new("engine.core_lock_slow")
         .field("purpose", observation.purpose)
         .field_opt(
             "method",
             (!observation.method.is_empty()).then_some(observation.method),
         )
         .field("heldMs", millis(observation.held))
-        .field("waitedMs", millis(observation.waited))
-        .field("sqlMs", millis(observation.costs.sql))
-        .field("commitMs", millis(observation.costs.commit))
-        .field("segmentMs", millis(observation.costs.segment))
-        .field("fileMs", millis(observation.costs.file))
+        .field("waitedMs", millis(observation.waited));
+    cost_fields(line, &observation.costs)
+}
+
+/// Where the time of a hold, or of several, went. One hold also names its longest step.
+pub(crate) fn cost_fields(line: Line, costs: &Costs) -> Line {
+    let step = costs.longest_step;
+    let line = line
+        .field_opt("step", step.map(|(name, _)| name))
+        .field_opt("stepMs", step.map(|(_, took)| millis(took)));
+    line.field("sqlMs", millis(costs.sql))
+        .field("commitMs", millis(costs.commit))
+        .field("checkpointMs", millis(costs.checkpoint))
+        .field("segmentMs", millis(costs.segment))
+        .field("fileMs", millis(costs.file))
 }
 
 #[derive(Default)]
@@ -162,7 +184,7 @@ pub(crate) fn note(observation: &Observation) {
 
 /// What the holds of `purpose` spent so far in the window, for tests.
 #[cfg(test)]
-pub(crate) fn costs_of(purpose: &str) -> Option<soyeht_platform::hold_cost::Costs> {
+pub(crate) fn costs_of(purpose: &str) -> Option<Costs> {
     HOLDS
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -254,7 +276,7 @@ mod tests {
         let mut holds = SlowHolds::default();
         assert_eq!(
             json(holds.record(&held("tick", 120), 0)),
-            r#"{"event":"engine.core_lock_slow","purpose":"tick","heldMs":"120","waitedMs":"0","sqlMs":"0","commitMs":"0","segmentMs":"0","fileMs":"0"}"#
+            r#"{"event":"engine.core_lock_slow","purpose":"tick","heldMs":"120","waitedMs":"0","sqlMs":"0","commitMs":"0","checkpointMs":"0","segmentMs":"0","fileMs":"0"}"#
         );
         // Not the first and not twice as long as the 120 ms already logged.
         let logged = (1..=2_000)
@@ -324,6 +346,45 @@ mod tests {
         assert!(line.contains(r#""worstMs":"190""#), "{line}");
         assert!(line.contains(r#""windowMs":"60000""#), "{line}");
         assert!(line.contains(r#""purpose":"tick""#), "{line}");
+    }
+
+    #[test]
+    fn a_summary_says_where_the_time_of_its_longest_hold_went() {
+        let mut holds = SlowHolds::default();
+        let hold = |held_ms, commit_ms, sql_ms| {
+            let mut observation = held("dispatch", held_ms);
+            observation.method = if sql_ms > commit_ms {
+                soyeht_protocol::method::FILE_WRITE
+            } else {
+                soyeht_protocol::method::FILE_READ
+            };
+            observation.costs.commit = Duration::from_millis(commit_ms);
+            observation.costs.sql = Duration::from_millis(sql_ms);
+            observation.costs.checkpoint = Duration::from_millis(3);
+            observation.costs.longest_step = Some(("editor", Duration::from_millis(sql_ms)));
+            observation
+        };
+        assert!(holds.record(&hold(1_000, 1, 1), 0).is_some());
+        for (n, slow) in [hold(110, 90, 5), hold(900, 20, 870), hold(300, 280, 7)]
+            .iter()
+            .enumerate()
+        {
+            assert!(holds.record(slow, n as u64 + 1).is_none());
+        }
+        let line = holds.due(SUMMARY_EVERY_MS)[0].json();
+        assert!(line.contains(r#""worstMs":"900""#), "{line}");
+        assert!(line.contains(r#""method":"file.write""#), "{line}");
+        assert!(
+            line.contains(r#""sqlMs":"870","commitMs":"20","checkpointMs":"3""#),
+            "{line}"
+        );
+        assert!(line.contains(r#""step":"editor","stepMs":"870""#), "{line}");
+        // The next window starts with no cost of this one.
+        let waited = waiting("dispatch", 0, 150);
+        assert!(holds.record(&waited, SUMMARY_EVERY_MS + 1).is_none());
+        let line = holds.due(2 * SUMMARY_EVERY_MS)[0].json();
+        assert!(!line.contains("method") && !line.contains("step"), "{line}");
+        assert!(line.contains(r#""sqlMs":"0","commitMs":"0""#), "{line}");
     }
 
     #[test]

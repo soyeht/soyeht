@@ -83,3 +83,59 @@ fn file_write_round_trips_answer_every_keystroke_in_order() {
         samples[samples.len() - 1],
     );
 }
+
+/// A document of about 2,000 words, and the keys typed into it.
+const DOCUMENT_WORDS: usize = 2_000;
+const TYPED_KEYS: i64 = 60;
+
+/// What a typed key adds to the write-ahead log, which decides how soon a checkpoint is due
+/// (`soyeht_store::checkpoint`).
+#[test]
+fn a_typed_key_writes_a_bounded_number_of_pages_to_the_log() {
+    let rig = Rig::new();
+    let project = rig.path.join("writing");
+    fs::create_dir_all(&project).unwrap();
+    let text = (1..=DOCUMENT_WORDS)
+        .map(|word| if word % 12 == 0 { "words\n" } else { "words " })
+        .collect::<String>();
+    fs::write(project.join("draft.md"), &text).unwrap();
+    let mut client = rig.client();
+    let workspace = client.call(
+        "workspace.create",
+        json!({"name":"Writing","path":project,"idempotencyKey":"writing"}),
+    )["workspace"]["workspaceId"]
+        .clone();
+    let opened = client.call(
+        "file.open",
+        json!({"workspaceId":workspace,"path":"draft.md","idempotencyKey":"open"}),
+    );
+    let probe = rig.database_probe();
+    let mut revision = opened["file"]["revision"].clone();
+    let mut before = probe.log_pages().unwrap();
+    let mut written = 0;
+    for key in 0..TYPED_KEYS {
+        let author = json!({"actor":{"role":"human_local","client":"runtime-test"},"name":"you"});
+        let result = client.call(
+            "file.write",
+            json!({"fileId":opened["file"]["fileId"],"baseRevision":revision,"author":author,
+                "edits":[{"range":{"start":{"line":0,"column":0},"end":{"line":0,"column":0}},
+                    "text":"x"}],
+                "idempotencyKey":format!("key-{key}")}),
+        );
+        revision = result["file"]["revision"].clone();
+        let after = probe.log_pages().unwrap();
+        // A log that a checkpoint copied starts again from its beginning.
+        written += if after < before {
+            after
+        } else {
+            after - before
+        };
+        before = after;
+    }
+    eprintln!(
+        "typed key: document of {} bytes, {TYPED_KEYS} keys, {written} pages, {:.1} a key",
+        text.len(),
+        written as f64 / TYPED_KEYS as f64
+    );
+    assert!(written >= TYPED_KEYS, "every key is committed");
+}

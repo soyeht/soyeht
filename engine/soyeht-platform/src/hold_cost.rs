@@ -25,6 +25,9 @@ pub enum Cost {
     /// A SQLite `COMMIT` statement, the write of an explicit transaction that waits for the disk.
     /// It is the whole of the disk wait only for transactions; see [`Cost::Sql`].
     Commit,
+    /// The checkpoint that SQLite runs inside a commit once the log is long. SQLite has ended the
+    /// statement by then, so it is in neither [`Cost::Commit`] nor [`Cost::Sql`].
+    Checkpoint,
     /// A read or an append of a terminal's segment file.
     Segment,
     /// A call of the editor's file port.
@@ -36,8 +39,12 @@ pub enum Cost {
 pub struct Costs {
     pub sql: Duration,
     pub commit: Duration,
+    pub checkpoint: Duration,
     pub segment: Duration,
     pub file: Duration,
+    /// The longest [`step`] of the hold and its name, if it had one. Its time holds what the other
+    /// costs say of it, and what none of them sees.
+    pub longest_step: Option<(&'static str, Duration)>,
 }
 
 impl Costs {
@@ -45,6 +52,7 @@ impl Costs {
         let total = match cost {
             Cost::Sql => &mut self.sql,
             Cost::Commit => &mut self.commit,
+            Cost::Checkpoint => &mut self.checkpoint,
             Cost::Segment => &mut self.segment,
             Cost::File => &mut self.file,
         };
@@ -116,6 +124,23 @@ pub fn timed<T>(cost: Cost, work: impl FnOnce() -> T) -> T {
         account.timing = account.timing.saturating_sub(1);
         if outermost {
             account.costs.add(cost, took);
+        }
+    });
+    value
+}
+
+/// Runs `work`, one named part of a hold that does many things, and remembers the longest.
+pub fn step<T>(name: &'static str, work: impl FnOnce() -> T) -> T {
+    if !charging() {
+        return work();
+    }
+    let started = Instant::now();
+    let value = work();
+    let took = started.elapsed();
+    with_account(|account| {
+        let longest = &mut account.costs.longest_step;
+        if longest.is_none_or(|(_, before)| took > before) {
+            *longest = Some((name, took));
         }
     });
     value
@@ -207,5 +232,19 @@ mod tests {
         let open = ACCOUNT.with(|account| account.borrow().as_ref().map(|a| a.statements.len()));
         assert_eq!(open, Some(OPEN_STATEMENTS));
         finish();
+    }
+
+    #[test]
+    fn a_hold_names_its_longest_step() {
+        assert_eq!(step("unmeasured", || 7), 7);
+        start();
+        step("short", || ());
+        step("long", || thread::sleep(PAUSE));
+        step("short", || ());
+        let (name, took) = finish().longest_step.unwrap();
+        assert_eq!(name, "long");
+        assert!(took >= PAUSE, "{took:?}");
+        start();
+        assert_eq!(finish().longest_step, None);
     }
 }
