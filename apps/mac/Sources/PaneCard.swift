@@ -64,6 +64,7 @@ struct PaneCard: View {
         .paneShell()
       }
     }
+    .paneKeyboard(of: pane.paneId, in: client)
     .contentShape(RoundedRectangle(cornerRadius: MacTheme.Radius.card))
     .overlay {
       if pane.mode == .agent {

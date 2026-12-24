@@ -35,10 +35,8 @@ struct EditorNativeViewport: NSViewRepresentable {
   @Binding var vimCommandLine: String?
   let onDefinition: (TextPosition) -> Void
   let onReferences: (TextPosition) -> Void
-  var isSelected = false
   var find: EditorFindController? = nil
   var softWrap = false
-  @Environment(\.terminalKeyboardInputEnabled) private var panesTakeKeys
   @Environment(\.askToClosePane) private var askToClosePane
   var onToggleSoftWrap: (() -> Void)? = nil
   var onDiscardRefusedEdits: (() -> Void)? = nil
@@ -58,7 +56,7 @@ struct EditorNativeViewport: NSViewRepresentable {
   func updateNSView(_ hostView: EditorViewportHostView, context: Context) {
     context.coordinator.parent = self
     let textView = context.coordinator.textView
-    textView.keyboard.update(textView, selected: isSelected, allowed: panesTakeKeys)
+    textView.keyboard.update(textView, context.environment.paneKeyboard)
     hostView.layoutSubtreeIfNeeded()
     context.coordinator.update(view)
   }

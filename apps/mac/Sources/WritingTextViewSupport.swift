@@ -26,6 +26,7 @@ extension WritingScrollViewport {
   func updateNSView(_ scrollView: NSScrollView, context: Context) {
     context.coordinator.parent = self
     context.coordinator.update(scrollView)
+    scrollView.textTakesKeyboard(context.environment.paneKeyboard)
   }
 
   static func dismantleNSView(_ scrollView: NSScrollView, coordinator: Coordinator) {
@@ -46,6 +47,12 @@ extension NSScrollView {
     scroll.borderType = .noBorder
     scroll.documentView = textView
     return scroll
+  }
+
+  /// What every update of a writing viewport tells its text.
+  func textTakesKeyboard(_ state: PaneKeyboard.State) {
+    guard let text = documentView as? HostFileTextView else { return }
+    text.keyboard.update(text, state)
   }
 }
 

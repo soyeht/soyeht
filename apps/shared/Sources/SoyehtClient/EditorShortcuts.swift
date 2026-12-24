@@ -58,14 +58,6 @@ public struct EditorShortcut: Equatable, Sendable {
     public var onToggleSoftWrap: (() -> Void)?
     /// Runs for `EditorShortcut.discardRefusedEdits`, only while the text cannot be edited.
     public var onDiscardRefusedEdits: (() -> Void)?
-    /// When the text takes the window's keyboard.
-    public let keyboard = PaneKeyboard()
-
-    open override func viewDidMoveToWindow() {
-      super.viewDidMoveToWindow()
-      keyboard.moved(self)
-    }
-
     public final override func performKeyEquivalent(with event: NSEvent) -> Bool {
       if window?.firstResponder === self, EditorShortcut.softWrap.matches(event),
         let onToggleSoftWrap

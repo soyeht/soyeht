@@ -41,6 +41,13 @@ enum HostPathText {
     /// Runs after every click, also one that leaves the selection as it was, of which the text
     /// view tells nothing else.
     public var onClick: (() -> Void)?
+    /// When the text takes the window's keyboard.
+    public let keyboard = PaneKeyboard()
+
+    open override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      keyboard.moved(self)
+    }
 
     open override func mouseDown(with event: NSEvent) {
       super.mouseDown(with: event)

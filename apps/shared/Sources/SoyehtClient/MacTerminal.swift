@@ -24,7 +24,7 @@ public enum PaneInteriorFont {
   }
 
   extension EnvironmentValues {
-    /// Whether the window lets its panes have the keyboard, the code editor too; inside a terminal
+    /// Whether the window lets its panes have the keyboard, those of text too; inside a terminal
     /// pane also whether that pane is the selected one.
     public var terminalKeyboardInputEnabled: Bool {
       get { self[TerminalKeyboardInputEnabledKey.self] }
@@ -47,7 +47,7 @@ public enum PaneInteriorFont {
 
   @MainActor
   final class TerminalSurface: TerminalView {
-    private let keyboard = PaneKeyboard(selected: true)
+    private let keyboard = PaneKeyboard(PaneKeyboard.State(selected: true))
     private(set) var isReceivingOutput = false
     private var appliedTheme: [SwiftUI.Color] = []
 
@@ -103,7 +103,7 @@ public enum PaneInteriorFont {
     }
 
     func updateKeyboardInputEnabled(_ enabled: Bool) {
-      keyboard.update(self, selected: enabled)
+      keyboard.update(self, PaneKeyboard.State(selected: enabled))
     }
 
     override func mouseDown(with event: NSEvent) {
