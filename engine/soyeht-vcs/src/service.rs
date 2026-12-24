@@ -237,7 +237,10 @@ mod tests {
         fs::write(root.join("a.txt"), "one\n").unwrap();
         commit_baseline(&root);
         let service = Service::new(Box::new(SystemGit(counted)));
-        let result = service.inspect(&root, Path::new("a.txt"), "two\n").unwrap();
+        // A line is added: the line that stays is blamed, so all three commands run.
+        let result = service
+            .inspect(&root, Path::new("a.txt"), "one\ntwo\n")
+            .unwrap();
         assert_eq!(result.blame.len(), 1);
         assert_eq!(ASKED.load(Ordering::SeqCst), 1);
         fs::remove_dir_all(root).unwrap();
