@@ -11,8 +11,6 @@ use super::*;
 use crate::agents::{held_updates, updates};
 use soyeht_acp::{rpc::Record, session::Update};
 
-pub(super) const SESSION_UPDATE: &str = "session/update";
-
 /// Whether one of `records`, read since the package was written, shows that the candidate took it.
 /// An error response before any that does is the refusal of the package.
 pub(super) fn took_the_package(state: &State, records: Vec<Record>) -> Result<bool> {
@@ -30,7 +28,7 @@ pub(super) fn took_the_package(state: &State, records: Vec<Record>) -> Result<bo
                 return Ok(true);
             }
             Message::Notification { method, params } => {
-                if method == SESSION_UPDATE
+                if method == session::UPDATE
                     && session::update(|id| state.owns_session(Some(id)), &params)
                         .map_err(native_error)?
                         .is_some_and(|update| update.is_turn_output())
@@ -247,7 +245,11 @@ mod tests {
             "another-session",
             json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Hi"}}),
         );
-        assert!(failure(&mut step(&[other], false, false)).is_some());
+        assert!(
+            failure(&mut step(&[other], false, false))
+                .unwrap()
+                .contains("belongs to another ACP session")
+        );
     }
 
     #[test]

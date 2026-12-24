@@ -41,6 +41,8 @@ THROUGH_THE_PROTOCOL = re.compile(
 OWN_MODULE = re.compile(r"\bmod\s+limits\b")
 CONSTANT = re.compile(r"\b[A-Z][A-Z0-9_]*\b")
 
+# A change that adds a Rust reader of a limit listed here removes the entry in that same change.
+#
 # Enforced by the `maxLength` of the request fields named, which repeats the number: the engine
 # validates the parameters of every request against the schema.
 ENFORCED_BY_THE_SCHEMA = {
@@ -51,8 +53,6 @@ ENFORCED_BY_THE_SCHEMA = {
     "AVATAR_KIND_CHARS": ("AvatarCreateParams.kind",),
 }
 NO_READER_YET = {
-    "DIAGNOSTIC_MESSAGE_CHARS": "no reader yet: engine/soyeht-lsp/src/model.rs types 4096, and "
-    "counts bytes where the contract says characters",
     "MOVE_KEEP_DAYS": "no reader yet: no production code calls soyeht_vcs::carry::expire, so the "
     "references of a move are never removed",
 }
