@@ -24,6 +24,9 @@ pub enum PersonInput {
     PaneControl,
     /// The address is pressed or sent.
     Address,
+    /// The page is a window of its own (Windows) and says the person is in it: it took the
+    /// keyboard by itself, or heard a key held with Ctrl or Alt or one that types no character.
+    PageWindow,
 }
 
 impl PersonInput {
@@ -46,16 +49,10 @@ impl Handoff {
         self.used.store(true, Ordering::Release);
     }
 
-    /// The person's `input`, which takes the pane when it is one that does.
+    /// The person's `input`, which takes the pane when it is one that does and an agent has used
+    /// the pane.
     pub fn note(&self, input: PersonInput) {
-        if input.takes_the_pane() {
-            self.note_person();
-        }
-    }
-
-    /// The person pressed, scrolled or typed in the page.
-    pub fn note_person(&self) {
-        if self.used.load(Ordering::Acquire) {
+        if input.takes_the_pane() && self.used.load(Ordering::Acquire) {
             self.person.store(true, Ordering::Release);
         }
     }
@@ -91,42 +88,70 @@ mod tests {
     use serde_json::json;
     use soyeht_protocol::WebCommandKind;
 
+    /// The rows of the vector a kind of input answers for, and the kind after it: a new kind does
+    /// not compile until it has both.
+    fn rows_of(input: PersonInput) -> (&'static [&'static str], Option<PersonInput>) {
+        use PersonInput as Kind;
+        match input {
+            Kind::Press => (&["press"], Some(Kind::Scroll)),
+            Kind::Scroll => (&["scroll"], Some(Kind::Key)),
+            Kind::Key => (&["key"], Some(Kind::InsertedText)),
+            Kind::InsertedText => (&["insertedText"], Some(Kind::PointerMove)),
+            Kind::PointerMove => (&["pointerMove"], Some(Kind::PaneControl)),
+            Kind::PaneControl => (&["paneControl"], Some(Kind::Address)),
+            Kind::Address => (&["address"], Some(Kind::PageWindow)),
+            // What the Windows page's own window hears of the person.
+            Kind::PageWindow => (&["press", "key"], None),
+        }
+    }
+
+    fn takes(input: PersonInput) -> bool {
+        let handoff = Handoff::default();
+        handoff.note_agent_driving();
+        handoff.note(input);
+        handoff.person_has_control()
+    }
+
     #[test]
     fn what_a_person_does_takes_the_pane_as_the_vector_says() {
         let all = cases("person-input", "inputs");
-        assert!(!all.is_empty());
-        for case in all {
-            let name = case["input"].as_str().unwrap();
-            let heard = match name {
-                "press" => Some(PersonInput::Press),
-                "scroll" => Some(PersonInput::Scroll),
-                "key" => Some(PersonInput::Key),
-                "insertedText" => Some(PersonInput::InsertedText),
-                "pointerMove" => Some(PersonInput::PointerMove),
-                "paneControl" => Some(PersonInput::PaneControl),
-                "address" => Some(PersonInput::Address),
-                // The page gets none of these on Linux, and the program hears none on Windows.
-                "gesture" | "drop" | "menuBarEdit" | "menuBarUndo" => None,
-                other => panic!("unknown input {other}"),
-            };
-            let taken = heard.is_some_and(|input| {
-                let handoff = Handoff::default();
-                handoff.note_agent_driving();
-                handoff.note(input);
-                handoff.person_has_control()
-            });
-            assert_eq!(case["linux"], json!(taken), "{name} on Linux");
-            // The program's own controls are the same code on Windows; what the page's window
-            // takes is heard there only in part.
-            match heard {
-                Some(PersonInput::PaneControl | PersonInput::Address) => {
-                    assert_eq!(case["windows"], json!(taken), "{name} on Windows");
-                }
-                _ => assert!(
-                    case["windows"] == json!("gap") || case["windows"] == json!(false),
-                    "{name} on Windows"
-                ),
+        let kinds: Vec<PersonInput> =
+            std::iter::successors(Some(PersonInput::Press), |kind| rows_of(*kind).1).collect();
+        for kind in &kinds {
+            for row in rows_of(*kind).0 {
+                assert!(all.iter().any(|case| case["input"] == *row), "{kind:?}");
             }
+        }
+        for case in &all {
+            let name = case["input"].as_str().unwrap();
+            let heard: Vec<PersonInput> = kinds
+                .iter()
+                .copied()
+                .filter(|kind| rows_of(*kind).0.contains(&name))
+                .collect();
+            // The page gets none of the other rows on Linux, and the program hears none of them
+            // on Windows.
+            assert!(
+                !heard.is_empty()
+                    || ["gesture", "drop", "menuBarEdit", "menuBarUndo"].contains(&name),
+                "unknown input {name}"
+            );
+            let linux = heard
+                .iter()
+                .any(|kind| *kind != PersonInput::PageWindow && takes(*kind));
+            assert_eq!(case["linux"], json!(linux), "{name} on Linux");
+            let windows = if heard.contains(&PersonInput::PageWindow) {
+                // Only what the page's window reports is heard there.
+                json!("partial")
+            } else {
+                match name {
+                    // The program's own controls are the same code on Windows.
+                    "paneControl" | "address" => json!(linux),
+                    "pointerMove" | "menuBarEdit" | "menuBarUndo" => json!(false),
+                    _ => json!("gap"),
+                }
+            };
+            assert_eq!(case["windows"], windows, "{name} on Windows");
         }
     }
 
@@ -159,7 +184,7 @@ mod tests {
                         let admitted = !access.is_agents() || handoff.agent_may_drive().is_ok();
                         assert_eq!(admitted, step["admitted"].as_bool().unwrap(), "{what}");
                     }
-                    "person" => handoff.note_person(),
+                    "person" => handoff.note(PersonInput::Press),
                     "handBack" => handoff.hand_back(),
                     other => panic!("{what}: unknown step {other}"),
                 }

@@ -160,6 +160,7 @@ impl WebSurface {
     }
 
     fn mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, _: &mut Context<Self>) {
+        // Takes nothing: said so that every path to the page names what the person did.
         self.page.control().note(PersonInput::PointerMove);
         let (x, y) = self.on_page(event.position);
         self.page

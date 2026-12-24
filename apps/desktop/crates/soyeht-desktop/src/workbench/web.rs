@@ -164,6 +164,8 @@ impl Workbench {
 
     /// The person used the pane's own controls: the pane is theirs, as after input in its page.
     pub(crate) fn note_web(&self, pane_id: &str, input: PersonInput) {
+        #[cfg(test)]
+        noted::add(pane_id, input);
         if let Some(page) = self.web.as_ref().and_then(|web| web.get(pane_id)) {
             page.control().note(input);
         }
@@ -242,5 +244,56 @@ impl Workbench {
             return Some(field.focus_handle(cx));
         }
         surface.map(|surface| surface.focus_handle(cx))
+    }
+}
+
+/// What `note_web` was told on this thread, for the tests: they cannot make a page to ask.
+#[cfg(test)]
+pub(crate) mod noted {
+    use super::PersonInput;
+    use std::cell::RefCell;
+
+    thread_local!(static SAID: RefCell<Vec<(String, PersonInput)>> = const { RefCell::new(Vec::new()) });
+
+    pub(super) fn add(pane_id: &str, input: PersonInput) {
+        SAID.with_borrow_mut(|said| said.push((pane_id.to_owned(), input)));
+    }
+
+    /// What was said since the last call.
+    pub(crate) fn take() -> Vec<(String, PersonInput)> {
+        SAID.take()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::noted;
+    use crate::workbench::machines::testing;
+    use gpui::TestAppContext;
+    use soyeht_client::web_host::PersonInput;
+    use soyeht_protocol::WebNavigationAction;
+
+    #[gpui::test]
+    fn an_address_sent_is_the_persons_use_of_the_pane(cx: &mut TestAppContext) {
+        let workbench = testing::window(cx, false);
+        noted::take();
+        workbench.update(cx, |this, cx| this.web_go("t", "example.com", cx));
+        assert_eq!(noted::take(), [("t".to_owned(), PersonInput::Address)]);
+        workbench.update(cx, |this, cx| this.web_go("t", "  ", cx));
+        assert!(noted::take().is_empty(), "nothing was sent");
+    }
+
+    #[gpui::test]
+    fn a_step_of_the_pane_is_the_persons_use_of_it(cx: &mut TestAppContext) {
+        let workbench = testing::window(cx, false);
+        noted::take();
+        for action in [
+            WebNavigationAction::Back,
+            WebNavigationAction::Forward,
+            WebNavigationAction::Reload,
+        ] {
+            workbench.update(cx, |this, cx| this.web_step("t", action.clone(), cx));
+            assert_eq!(noted::take(), [("t".to_owned(), PersonInput::PaneControl)]);
+        }
     }
 }

@@ -44,6 +44,8 @@ pub(crate) use pane_keys::{
     SplitDown, SplitRight, ZoomPane, bindings as pane_key_bindings, handlers as pane_key_handlers,
 };
 pub(crate) use text_input::input_surface;
+#[cfg(test)]
+pub(crate) use web::noted;
 
 actions!(
     soyeht,
