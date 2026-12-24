@@ -135,7 +135,8 @@ impl Hold {
     }
 }
 
-/// The call's end: `wait` returns when the test releases it, or lets go of its `Hold`.
+/// The call's end: `wait` returns when the test releases it or lets go of its `Hold`, and after a
+/// long while at most, so that a test that would wait on it for ever fails instead.
 pub(crate) struct Held {
     entered: Sender<()>,
     release: Receiver<()>,
@@ -144,7 +145,7 @@ pub(crate) struct Held {
 impl Held {
     pub(crate) fn wait(self) {
         self.entered.send(()).ok();
-        self.release.recv().ok();
+        self.release.recv_timeout(patience() * 6).ok();
     }
 }
 

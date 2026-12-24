@@ -30,8 +30,20 @@ fn error_of(answered: &Opened) -> Option<AudioError> {
         .err()
 }
 
-/// Opens a stream whose close the system holds, and closes it: on a thread of its own, so that
-/// a close that waits fails the test and does not hang it.
+/// Lets `stream` go on a thread of its own, so that a close that waits fails the test and does
+/// not hang it.
+fn let_go(stream: OpenStream) {
+    let (closed, close_returned) = mpsc::channel();
+    std::thread::spawn(move || {
+        drop(stream);
+        closed.send(()).ok();
+    });
+    close_returned
+        .recv_timeout(patience())
+        .expect("closing returns while the system holds the close");
+}
+
+/// Opens a stream whose close the system holds, and lets it go.
 fn close_that_is_held(line: &Arc<AudioLine>, missing: AudioError, calls: &Calls, held: Held) {
     let made = calls.clone();
     let stream = line
@@ -42,14 +54,7 @@ fn close_that_is_held(line: &Arc<AudioLine>, missing: AudioError, calls: &Calls,
             |_| Ok(()),
         )
         .unwrap();
-    let (closed, close_returned) = mpsc::channel();
-    std::thread::spawn(move || {
-        drop(stream);
-        closed.send(()).ok();
-    });
-    close_returned
-        .recv_timeout(patience())
-        .expect("closing returns while the system holds the close");
+    let_go(stream);
 }
 
 #[test]
@@ -303,7 +308,7 @@ fn a_stream_is_closed_before_the_next_one_of_its_device_is_made() {
         )
         .unwrap();
     clock.next();
-    drop(first);
+    let_go(first);
     closing.entered();
     let second = open_elsewhere(&line, AudioError::NoInput, "b", &calls, None);
     // It waits its turn behind the close: the test lets no deadline pass.
