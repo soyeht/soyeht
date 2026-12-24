@@ -85,17 +85,6 @@ fn an_update_before_the_session_identity_does_not_stop_the_pane() {
     });
 }
 
-/// Whether the wake lock is held, why it is not, and whether its release has a time.
-fn wake_lock(client: &mut Client) -> (Value, Value, bool) {
-    let status = client.call("power.status", json!({}));
-    let release = status["releaseAt"].is_string();
-    (
-        status["state"].clone(),
-        status["pausedReason"].clone(),
-        release,
-    )
-}
-
 /// A person presses Stop before the turn of the message has begun. The gate holds the read of the
 /// message's file, so the message is still the next one of the queue when the cancel comes.
 #[test]
