@@ -6,26 +6,16 @@
 
   @testable import SoyehtClient
 
-  @MainActor private func key(
-    _ characters: String, _ flags: NSEvent.ModifierFlags = []
-  ) throws -> NSEvent {
-    try #require(
-      NSEvent.keyEvent(
-        with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0,
-        context: nil, characters: characters, charactersIgnoringModifiers: characters,
-        isARepeat: false, keyCode: 0))
-  }
-
   @MainActor @Test func escapeAndCommandPeriodGiveTheAnswerAndNoOtherKeyDoes() throws {
     var given = 0
     let view = EscapeKeyView { given += 1 }
-    #expect(view.performKeyEquivalent(with: try key("\u{1B}")))
-    #expect(view.performKeyEquivalent(with: try key(".", .command)))
+    #expect(view.performKeyEquivalent(with: try chord("\u{1B}", [])))
+    #expect(view.performKeyEquivalent(with: try chord(".", .command)))
     #expect(given == 2)
 
-    for other in [
-      try key("\r"), try key(" "), try key("\t"), try key("."), try key("\u{1B}", .command),
-      try key("\u{1B}", .option),
+    for other in try [
+      chord("\r", []), chord(" ", []), chord("\t", []), chord(".", []),
+      chord("\u{1B}", .command), chord("\u{1B}", .option),
     ] {
       #expect(!view.performKeyEquivalent(with: other))
     }
