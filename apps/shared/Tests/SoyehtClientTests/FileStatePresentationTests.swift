@@ -125,9 +125,11 @@
     }
 
     /// Another pane takes the selection, so that no connection reads this one for being selected.
+    /// Set, not chosen: choosing also asks the engine to focus the pane and follow its terminal,
+    /// which this fake does not answer.
     func selectAnotherPane() {
       addShell()
-      client.select("pane-2")
+      client.selectedPaneId = "pane-2"
     }
 
     var state: FileState { FileState(client.editorFiles[fileId]) }
@@ -336,11 +338,13 @@
     try await until { pane.server.requests.contains { $0.method == subscribe } }
 
     if askedFirst { try await client.loadWritingPaneForItsView(paneId) }
-    client.select("pane-2")
+    client.selectedPaneId = "pane-2"
     if !askedFirst { try await client.loadWritingPaneForItsView(paneId) }
     let held = pane.server.requests.first { $0.method == subscribe }
+    // Refused, as for a terminal that closed meanwhile: the connection goes on.
+    let refusal = JsonValue.object(["code": .integer(-32000), "message": .string("Closed")])
     try pane.server.push(json: [
-      .object(["jsonrpc": .string("2.0"), "id": .string(held?.id ?? ""), "result": .object([:])])
+      .object(["jsonrpc": .string("2.0"), "id": .string(held?.id ?? ""), "error": refusal])
     ])
     try await settle.value
     #expect(pane.server.requests.filter { $0.method == RequestMethod.fileRead.rawValue }.count == 1)
