@@ -71,8 +71,10 @@ struct ScreenplayViewport: WritingScrollViewport {
       if let landing { textView.showLanding(landing) }
       if let request = parent.editRequest, request.id != appliedRequest {
         appliedRequest = request.id
-        // Consume before applying so a remounted viewport can never replay this request.
-        parent.editRequest = nil
+        // Taken from the pane so a remounted viewport cannot replay it, once this update of
+        // the view is over: a write made inside it can be lost.
+        let held = parent.$editRequest
+        Task { if held.wrappedValue?.id == request.id { held.wrappedValue = nil } }
         if ScreenplayInteraction.editRequestMatchesViewport(
           requestFileId: request.fileId, requestRevision: request.revision,
           viewportFileId: parent.view.file.fileId,

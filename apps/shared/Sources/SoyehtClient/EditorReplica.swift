@@ -106,6 +106,8 @@ extension EngineClient {
       dropEditorWrites(fileId, path: editorFiles[fileId]?.file.path)
     }
     editorFiles = replacement
+    writingHistoryHolds = writingHistoryHolds.filter { replacement[$0.key] != nil }
+    writingHistoryAsks = writingHistoryAsks.filter { replacement[$0.key] != nil }
     if let target = editorNavigationTarget, replacement[target.fileId] == nil {
       editorNavigationTarget = nil
     }
@@ -173,6 +175,7 @@ extension EngineClient {
       editorPageTurns[fileId] = nil
       editorCommandReads[fileId] = nil
       editorDroppedScrolls[fileId] = nil
+      (writingHistoryHolds[fileId], writingHistoryAsks[fileId]) = (nil, nil)
       dropEditorWrites(fileId, path: editorFiles[fileId]?.file.path)
     }
     backgroundLoads[.editorPane(paneId: paneId)] = nil

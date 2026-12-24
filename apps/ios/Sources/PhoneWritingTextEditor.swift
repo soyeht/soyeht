@@ -220,7 +220,8 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
   /// Undo or Redo was asked for, by any of the ways UIKit has.
   var onHistory: ((EditorHistoryDirection) -> Void)?
   private lazy var history: WritingHistoryUndoManager = .init { [weak self] in
-    self?.onHistory?($0)
+    // An Undo would move where the text being composed goes.
+    if self?.markedTextRange == nil { self?.onHistory?($0) }
   }
 
   override var undoManager: UndoManager? { history }

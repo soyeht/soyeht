@@ -122,6 +122,24 @@
     #expect(!pane.undo.canUndo)
   }
 
+  /// Composed over the hold of an Undo, the text would end as a key that is not taken: it does
+  /// not begin.
+  @MainActor @Test func nothingIsComposedUntilThePaneShowsWhatAnUndoLeft() async throws {
+    let pane = try ComposedPane("abc", caretAt: 3)
+    pane.press("d")
+    try await pane.settle()
+
+    let undo = pane.client.replayWritingHistory("file-1", .undo)
+    pane.textView.compose("´")
+    #expect(!pane.textView.hasMarkedText())
+    await undo?.value
+    try await pane.settle()
+    pane.textView.compose("´")
+
+    #expect(pane.textView.hasMarkedText())
+    #expect(pane.textView.string == "abc´")
+  }
+
   /// An input method goes through many texts, and ends by inserting the last one or by keeping it.
   @MainActor @Test(arguments: [true, false], WritingSurfaceKind.allCases)
   func anInputMethodWritesWhatItComposedOnce(

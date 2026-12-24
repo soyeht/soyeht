@@ -276,6 +276,83 @@
     }
   }
 
+  /// Text being composed is not in the document yet: an Undo would move where it goes.
+  @MainActor @Test func noUndoIsAskedWhileTextIsComposed() throws {
+    let engine = try TextEngine("one")
+    let (textView, window) = try focusedTextView(engine)
+    textView.setMarkedText(
+      "´", selectedRange: NSRange(location: 1, length: 0),
+      replacementRange: NSRange(location: NSNotFound, length: 0))
+    #expect(textView.hasMarkedText())
+
+    _ = window.performKeyEquivalent(with: try commandZ(shift: false, in: window))
+    textView.undo(nil)
+    textView.redo(nil)
+
+    #expect(engine.client.writingHistoryHolds.isEmpty)
+    #expect(textView.hasMarkedText())
+  }
+
+  /// A format and a change of take name a place in the text on screen, which an Undo changes.
+  @MainActor @Test func noFormatAndNoChangeOfTakeIsMadeAroundAnUndo() async throws {
+    let pane = try WritingSurface("abc", .screenplay)
+    let client = pane.engine.client
+    let file = try #require(pane.engine.view?.file)
+    client.writingDocuments["file-1"] = WritingDocumentView(
+      document: WritingDocument(
+        file: file, kind: .screenplay, section: .screenplays, sidecarRevision: "1",
+        font: .reading_serif, focusMode: false, fullWidth: false))
+    let answer = try #require(client.requestStub)
+    var formats = 0
+    var overtaken = false
+    client.requestStub = { method, params in
+      guard method == .writingFormat else { return try await answer(method, params) }
+      formats += 1
+      guard overtaken else {
+        return try .encoded(WritingFormatResult(file: try #require(pane.engine.view?.file)))
+      }
+      // An Undo comes while the format is on its way, and the engine calls the format stale.
+      await client.replayWritingHistory("file-1", .undo)?.value
+      throw ClientFailure.remote(ErrorKind.stale_version.rawValue, "stale")
+    }
+    let range = SoyehtProtocol.TextRange(
+      start: TextPosition(line: 0, column: 0), end: TextPosition(line: 0, column: 1))
+    func refusal(_ command: () async throws -> Void) async -> String? {
+      do {
+        try await command()
+        return nil
+      } catch { return error.localizedDescription }
+    }
+    func format() async -> String? {
+      await refusal {
+        _ = try await client.formatWritingDocument(fileId: "file-1", range: range, kind: .bold)
+      }
+    }
+    try pane.type("d")
+    try await pane.settle()
+
+    let undo = client.replayWritingHistory("file-1", .undo)
+    let select = await refusal {
+      _ = try await client.selectWritingVariant(fileId: "file-1", lineId: "l", variantId: "v")
+    }
+    let remove = await refusal {
+      _ = try await client.removeWritingVariant(fileId: "file-1", lineId: "l", variantId: "v")
+    }
+    for told in [await format(), select, remove] {
+      #expect(told == WritingDisplayText.historyOnItsWay)
+    }
+    await undo?.value
+    #expect(await format() == WritingDisplayText.historyOnItsWay, "not drawn yet")
+    #expect(formats == 0)
+    try pane.draw()
+    _ = await format()
+    #expect(formats == 1)
+
+    overtaken = true
+    #expect(await format() == WritingDisplayText.historyOnItsWay)
+    #expect(formats == 2, "no second try on lines the Undo may have moved")
+  }
+
   /// What UIKit's text view records and asks of the undo manager it is given on iPhone and iPad.
   @MainActor @Test func theUndoManagerOfAWritingTextViewRecordsNothingAndAsksTheEngine() {
     var asked: [EditorHistoryDirection] = []

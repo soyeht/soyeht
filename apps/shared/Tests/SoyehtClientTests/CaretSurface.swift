@@ -110,6 +110,21 @@
         history.write(write.edits, to: &lines)
         revision += 1
         return try .encoded(FileWriteResult(file: file, changedLines: []))
+      case .fileReplace:
+        // One match, the last line that holds it, which is what the tests replace.
+        let asked = try params.decoded(FileReplaceParams.self)
+        let line = try #require(lines.lastIndex { $0.contains(asked.query.text) })
+        let found = (lines[line] as NSString).range(of: asked.query.text)
+        let range = SoyehtProtocol.TextRange(
+          start: TextPosition(line: UInt32(line), column: UInt32(found.location)),
+          end: TextPosition(line: UInt32(line), column: UInt32(NSMaxRange(found))))
+        history.write([TextEdit(range: range, text: asked.replacement)], to: &lines)
+        revision += 1
+        let added = UInt32(asked.replacement.filter { $0 == "\n" }.count)
+        return try .encoded(
+          FileReplaceResult(
+            file: file, replaced: 1, changedLines: [],
+            cursor: TextPosition(line: range.start.line + added, column: 0)))
       case .fileUndo, .fileRedo:
         replays.append(method)
         let asked = try params.decoded(FileUndoParams.self)

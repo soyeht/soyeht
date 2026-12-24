@@ -59,7 +59,7 @@ public final class WritingHistoryUndoManager: UndoManager {
 
     open override func performKeyEquivalent(with event: NSEvent) -> Bool {
       let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-      guard window?.firstResponder === self,
+      guard window?.firstResponder === self, !hasMarkedText(),
         flags.intersection([.command, .control, .option]) == .command,
         event.charactersIgnoringModifiers?.lowercased() == "z"
       else { return super.performKeyEquivalent(with: event) }
@@ -75,7 +75,8 @@ public final class WritingHistoryUndoManager: UndoManager {
       _ direction: EditorHistoryDirection,
       nothingToReplay: (@MainActor () -> Void)? = nil
     ) {
-      guard let documentFileId else { return }
+      // What is composed is not in the document yet, and an Undo would move where it goes.
+      guard !hasMarkedText(), let documentFileId else { return }
       documentEngine?.replayWritingHistory(
         documentFileId, direction, nothingToReplay: nothingToReplay)
     }

@@ -34,6 +34,8 @@ public struct WritingViewportText: Sendable {
   ) -> NSRange? {
     guard let page = view.viewport else { return nil }
     caret.follow(view.file.fileId, in: client)
+    // Also of a page drawn before: it may be what an Undo left, read again since.
+    defer { client.drewWritingPage(view.file.fileId, revision: revision) }
     // A new view has no caret yet: it is where its first page starts.
     if shown == nil { (landed, firstLine) = (target?.id, page.fromLine) }
     let jump = target.flatMap { $0.id != landed && $0.fileId == view.file.fileId ? $0 : nil }
