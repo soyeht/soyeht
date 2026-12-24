@@ -48,18 +48,22 @@ fn a_message_update_becomes_a_transcript_message() {
     assert!(!message.complete);
 }
 
+fn configuration_update(pane: &str, text: Option<&str>) -> Value {
+    let mut event = json!({
+        "eventId": "9", "at": "now", "paneId": pane, "kind": "config_option_update",
+        "generation": 1, "seq": "3", "localId": "m", "options": []
+    });
+    if let Some(text) = text {
+        event["text"] = json!(text);
+    }
+    event
+}
+
 /// The line of a configuration change is the engine's, live and read back: one row, its words.
 #[test]
 fn a_configuration_change_is_one_line_in_the_engines_words() {
     let event = |text: Option<&str>| -> PaneUpdateEvent {
-        let mut event = json!({
-            "eventId": "9", "at": "now", "paneId": "p", "kind": "config_option_update",
-            "generation": 1, "seq": "3", "localId": "m", "options": []
-        });
-        if let Some(text) = text {
-            event["text"] = json!(text);
-        }
-        serde_json::from_value(event).unwrap()
+        serde_json::from_value(configuration_update("p", text)).unwrap()
     };
     let line = "Agent updated its configuration";
     let (pane_id, live) = message_of(event(Some(line))).unwrap();
@@ -357,6 +361,24 @@ fn only_the_panes_of_the_selected_workspace_hold_the_large_window() {
         held(&state, "p"),
         soyeht_protocol::client_policy::CAPS_OFFSCREEN_MESSAGES
     );
+}
+
+/// It is no growing text, so a pane that is not shown is not left to read it again.
+#[test]
+fn a_configuration_change_reaches_a_pane_that_is_not_shown() {
+    let mut state = two_workspaces(&[("p", "a"), ("q", "b")]);
+    let line = "Agent updated its mode";
+    for pane in ["p", "q"] {
+        state
+            .agent_notification(
+                EventName::PaneUpdate,
+                configuration_update(pane, Some(line)),
+            )
+            .unwrap();
+        let rows: Vec<_> = state.agent(pane).unwrap().messages().iter().collect();
+        assert_eq!(rows.len(), 1, "{pane}");
+        assert_eq!(rows[0].text, line, "{pane}");
+    }
 }
 
 #[test]
