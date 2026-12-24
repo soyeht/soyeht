@@ -138,7 +138,7 @@
     /// With no stop control in the composer the notice holds the only one, at any height.
     @Test func theNoticeStaysWhereTheComposerCannotStopTheTurn() throws {
       for height in Self.heights {
-        let form = try notice(in: conversation(state: .waiting_for_you), height: height)
+        let form = try notice(in: conversation(state: .idle), height: height)
         #expect(form == .row || form == .whole, "\(form) at \(height)")
       }
     }
