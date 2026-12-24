@@ -168,8 +168,9 @@
     #expect(pane.sent.filter { !$0.isEmpty } == ["é"])
   }
 
-  /// All of the page is selected and the document has more: nothing leaves the document, so
-  /// nothing leaves the screen.
+  /// All of the page is selected and the document has more: the selection cannot be deleted, so
+  /// the composition does not start, and its letter is refused like any typed there. No text is
+  /// lost, on screen or in the document.
   @MainActor @Test func nothingIsComposedOverASelectionThatStays() throws {
     let pane = try ComposedPane(numberedLines(3_000), opened: 2_000)
     let shown = pane.textView.string
@@ -180,6 +181,11 @@
     #expect(!pane.textView.hasMarkedText())
     #expect(pane.textView.string == shown)
     #expect(pane.client.problem != nil)
+
+    pane.press("é")
+    #expect(pane.textView.string == shown)
+    #expect(pane.textView.selectedRange().length == shown.utf16.count, "it is still selected")
+    #expect(pane.engine.isSettled && pane.sent.isEmpty)
   }
 
   /// At the end of a line the marked text reaches past it, into the next one of the document.
@@ -206,6 +212,8 @@
   /// The code pane makes the edit itself, with every caret.
   @MainActor private final class CodeText: HostFileTextView {
     var typed: [(text: String, ranges: [NSRange])] = []
+    /// The code pane says that the deletion is done with, also when it made none.
+    override func deleteBackward(_ sender: Any?) {}
     override func types(_ text: String, over ranges: [NSRange]) -> Bool {
       typed.append((text, ranges))
       return true
@@ -223,6 +231,22 @@
 
     #expect(textView.typed.map(\.text) == ["é"])
     #expect(textView.typed.map(\.ranges) == [[NSRange(location: 1, length: 0)]])
+    #expect(textView.string == "abc")
+  }
+
+  /// A selection the code pane could not delete stays, with its text, and nothing is composed.
+  @MainActor @Test func aViewThatTypesByItselfComposesNothingOverASelectionThatStays() {
+    let textView = CodeText(usingTextLayoutManager: false)
+    textView.string = "abc"
+    textView.setSelectedRange(NSRange(location: 0, length: 2))
+
+    textView.compose("´")
+    #expect(!textView.hasMarkedText())
+    #expect(textView.string == "abc")
+    textView.insertText("é", replacementRange: atSelection)
+
+    #expect(textView.typed.map(\.text) == ["é"], "the pane decides about the letter")
+    #expect(textView.typed.map(\.ranges) == [[NSRange(location: 0, length: 2)]])
     #expect(textView.string == "abc")
   }
 #endif
