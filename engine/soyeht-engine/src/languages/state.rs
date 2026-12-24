@@ -18,6 +18,7 @@ pub(super) const PENDING_WRITE_BYTES: usize = soyeht_protocol::limits::JSON_BYTE
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpenDocument {
     pub file_id: String,
+    /// What the server was told; for one that is not ready, the revision the file was noted at.
     pub revision: u64,
     pub generation: u32,
 }

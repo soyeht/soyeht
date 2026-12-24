@@ -17,9 +17,10 @@ watches the disk, keeps history); the app renders and edits.
   in a 100k-line file; project search over 1 GB in < 1 s.
 - Large files are handled in pieces (rope or piece table); highlighting is
   incremental (tree-sitter); never reparse the whole file per keystroke.
-- While no language server runs for a file, a key makes one durable write: the
-  draft. The engine stores once that the file is open for the server, not each
-  revision of it, and tells the server the text it has when the server is ready.
+- While no language server runs for a file, a key makes one durable write, once
+  the file is noted: the draft. The engine stores once that the file is open for
+  the server, not each revision of it, and tells the server the text it has when
+  the server is ready.
   `lsp.status` stores nothing when it finds nothing new.
 
 ## 3. v1 features (closed list)

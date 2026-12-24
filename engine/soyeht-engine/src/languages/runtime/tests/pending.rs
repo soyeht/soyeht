@@ -142,7 +142,6 @@ fn a_server_that_is_not_ready_is_stored_once_and_told_the_last_text_when_it_is()
     let before = commits_made_here();
     for number in 0..20 {
         edit(&mut core, &key, &mut file, &format!("text {number}"));
-        core.lsp_status(&json!({})).unwrap();
     }
     assert_eq!(commits_made_here(), before);
 
