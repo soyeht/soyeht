@@ -7,6 +7,7 @@
 //! plain unit test with a page of its own: the access modes of the engine, the byte budgets of
 //! the contract, the errors the engine accepts from a host.
 
+mod badge;
 mod handoff;
 mod picture;
 mod read;
@@ -26,6 +27,7 @@ use std::{
 };
 use uuid::Uuid;
 
+pub use badge::Badge;
 pub use handoff::Handoff;
 pub use picture::Picture;
 
@@ -163,6 +165,13 @@ struct Access {
     background: bool,
 }
 
+impl Access {
+    /// Whether an agent asks. The engine's own command is no agent's and no person's.
+    fn is_agents(&self) -> bool {
+        self.session != Session::Human && !self.background
+    }
+}
+
 /// Who may do what in the session, from the engine's own note in the arguments.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Session {
@@ -214,13 +223,10 @@ impl Host {
 
     fn run(&self, params: &WebCommandParams) -> Result<Outcome, HostError> {
         let page = self.page_of(&params.pane_id)?;
-        let Access {
-            session,
-            background,
-        } = access(&params.command, &params.args, page.incognito())?;
-        // An agent drives only a pane the person has not taken; the engine's own command is no
-        // agent's and no person's, so it is not asked.
-        if session != Session::Human && !background {
+        let access @ Access { session, .. } =
+            access(&params.command, &params.args, page.incognito())?;
+        // An agent drives only a pane the person has not taken.
+        if access.is_agents() {
             page.handoff().agent_may_drive()?;
         }
         if session == Session::Probe {

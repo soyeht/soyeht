@@ -75,6 +75,13 @@ ADDED_AFTER_GENERATION = {
     ("typeScale", "label"),
 }
 ADDED_AFTER_GENERATION |= {("space", "x24")}
+# The Mac's window at its minimum size: the crash notice came after the generation, and the two
+# least widths of the top bar's names are new.
+ADDED_AFTER_GENERATION |= {
+    ("layout", "crashNoticeWidth"),
+    ("layout", "topBarMachineNameMinimumWidth"),
+    ("layout", "workspaceTabTitleMinimumCharacters"),
+}
 # Floating surfaces (proposal C, ADR 0191): the menu, popover, tooltip, sheet and Preferences share one
 # flat look. Their shadows, sizes and rows are new, so the contract is their only source.
 ADDED_AFTER_GENERATION |= {
@@ -335,6 +342,9 @@ NUMERIC_SOURCES = [
 
 # Metrics the views spelled inline: the old text with the token's number in place.
 INLINE_LITERALS = [
+    (SHARED + "MacPresentationPolicy.swift", "windowInset: {},", "layout", "coverWindowInset"),
+    (MAC + "EditorNavigationPalette.swift", ".frame(width: {})", "layout", "editorPaletteWidth"),
+    (MAC + "WorkspaceWindow.swift", ".frame(width: {}).neoRaised", "layout", "pairRequestWidth"),
     (MAC + "WorkspaceTabBar.swift", "Color.clear.frame(width: {}, height:", "layout", "topBarLeadingInset"),
     (MAC + "AppRail.swift", ".frame(width: {}, height: 1)", "layout", "railDividerWidth"),
     (MAC + "AppRail.swift", ".font(.system(size: {}, weight: .medium))", "glyph", "rail"),
@@ -454,7 +464,6 @@ INLINE_LITERALS = [
         "layout",
         "taskSheetHeight",
     ),
-    (MAC + "TaskWorkspaceViews.swift", ".padding(.top, {})", "layout", "newTaskSheetTopInset"),
     (
         MAC + "TaskWorkspaceViews.swift",
         "Circle().fill(indicatorColor).frame(width: {0}, height: {0})",

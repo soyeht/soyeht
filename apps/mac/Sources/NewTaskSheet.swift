@@ -20,6 +20,7 @@ struct NewTaskSheet: View {
   @State private var dependencies: Set<String> = []
   @State private var showHowToVerify = false
   @State private var submitting = false
+  @State private var failure: String?
 
   private var valid: Bool {
     missingRequiredFields.isEmpty && (workspaceDefault || !harness.isEmpty)
@@ -42,39 +43,25 @@ struct NewTaskSheet: View {
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: MacTheme.Space.x14) {
-      HStack(alignment: .top, spacing: MacTheme.Space.x8) {
-        VStack(alignment: .leading, spacing: 3) {
-          Text("New task").font(MacTheme.ui(MacTheme.TypeScale.body, weight: .semibold))
-          Text("It enters this workspace list. An agent can claim it, or you can dispatch it.")
-            .font(MacTheme.ui(MacTheme.TypeScale.caption)).foregroundStyle(MacTheme.secondary)
+    MacSheetSurface(kind: .newTask) { plan in
+      ScrollingSheet(
+        heightLimit: plan.heightLimit, spacing: MacTheme.Space.x14,
+        insets: EdgeInsets(top: 18, leading: 22, bottom: 18, trailing: 22)
+      ) {
+        header
+      } fields: {
+        fields
+      } footer: {
+        if let failure {
+          Text(failure).font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
+            .foregroundStyle(MacTheme.danger)
         }
-        Spacer()
-        Button {
-          isPresented = false
-        } label: {
-          Image(systemName: "xmark").font(.system(size: MacTheme.TypeScale.label, weight: .medium))
-            .foregroundStyle(MacTheme.muted)
-        }.buttonStyle(.plain)
+        actions
       }
-      TaskField(client: client, title: "Title · required", text: $title)
-      TaskEditor(
-        client: client, title: "Description · required", text: $description, showsAccessories: true,
-        accessoryAction: { showHowToVerify = true }
-      )
-      .popover(isPresented: $showHowToVerify, arrowEdge: .bottom) { verificationEditor }
-      TaskEditor(
-        client: client, title: "Must not change · required", text: $mustNotChange,
-        showsAccessories: true)
-      runnerOptions
-      taskOptions
-      actions
     }
-    .padding(EdgeInsets(top: 18, leading: 22, bottom: 18, trailing: 22))
-    .frame(width: DesignTokens.Layout.newTaskSheetWidth).foregroundStyle(MacTheme.ink)
-    .floatingSurface(.sheet)
+    .background(MacTheme.face).foregroundStyle(MacTheme.ink)
+    .closesOnEscape { isPresented = false }
     .onAppear { client.refreshHarnesses() }
-    .onExitCommand { isPresented = false }
     .onChange(of: harness) { _, value in
       model = ""
       effort = ""
@@ -83,60 +70,121 @@ struct NewTaskSheet: View {
     }
   }
 
+  private var header: some View {
+    HStack(alignment: .top, spacing: MacTheme.Space.x8) {
+      VStack(alignment: .leading, spacing: 3) {
+        Text("New task").font(MacTheme.ui(MacTheme.TypeScale.body, weight: .semibold))
+        Text("It enters this workspace list. An agent can claim it, or you can dispatch it.")
+          .font(MacTheme.ui(MacTheme.TypeScale.caption)).foregroundStyle(MacTheme.secondary)
+      }
+      Spacer()
+      Button {
+        isPresented = false
+      } label: {
+        Image(systemName: "xmark").font(.system(size: MacTheme.TypeScale.label, weight: .medium))
+          .foregroundStyle(MacTheme.muted)
+      }.buttonStyle(.plain)
+    }
+  }
+
+  @ViewBuilder private var fields: some View {
+    TaskField(client: client, title: "Title · required", text: $title)
+    TaskEditor(
+      client: client, title: "Description · required", text: $description, showsAccessories: true,
+      accessoryAction: { showHowToVerify = true }
+    )
+    .popover(isPresented: $showHowToVerify, arrowEdge: .bottom) { verificationEditor }
+    TaskEditor(
+      client: client, title: "Must not change · required", text: $mustNotChange,
+      showsAccessories: true)
+    runnerOptions
+    taskOptions
+  }
+
   private var runnerOptions: some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x14) {
       DialogFieldLabel(title: "Who will run")
       HStack(spacing: MacTheme.Space.x10) {
         runnerMenu
         Spacer()
-        WorkspaceDefaultToggle(isOn: $workspaceDefault)
+        WorkspaceDefaultToggle(isOn: $workspaceDefault).fixedSize()
       }.padding(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
     }
   }
 
+  /// The four choices share a line while they fit whole, else two lines of two; a label is cut
+  /// only when even that does not hold it, and a control never is.
   private var taskOptions: some View {
-    HStack(spacing: MacTheme.Space.x8) {
-      Menu {
-        ForEach(TaskPriority.all, id: \.rawValue) { value in
-          Button(value.title) { priority = value }
-        }
-      } label: {
-        DialogOptionLabel(title: priority.title.lowercased(), icon: "flag")
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: MacTheme.Space.x8) {
+        priorityMenu
+        worktreeMenu
+        permissionMenu
+        dependencyMenu
       }
-      Menu {
-        Button(createWorktree ? "Use the workspace directly" : "Create a task worktree") {
-          createWorktree.toggle()
+      VStack(alignment: .leading, spacing: MacTheme.Space.x8) {
+        HStack(spacing: MacTheme.Space.x8) {
+          priorityMenu
+          worktreeMenu
         }
-      } label: {
-        DialogOptionLabel(
-          title: createWorktree ? "worktree" : "workspace", icon: "arrow.triangle.branch")
-      }
-      Menu {
-        PermissionModeChoices(modes: permissionModes, selection: $permissionMode)
-      } label: {
-        DialogOptionLabel(
-          title: PermissionModeChoices.title(
-            modes: permissionModes, selection: permissionMode,
-            preferred: workspaceDefault ? nil : client.defaultPermissionMode(harness: harness)
-          ).lowercased(),
-          icon: "checkmark.shield")
-      }
-      .disabled(workspaceDefault)
-      Menu {
-        ForEach(client.tasks(in: workspaceId), id: \.taskId) { task in
-          Button {
-            toggleDependency(task.taskId)
-          } label: {
-            Label(
-              "\(task.taskId) · \(task.title)",
-              systemImage: dependencies.contains(task.taskId) ? "checkmark" : "circle")
-          }
+        HStack(spacing: MacTheme.Space.x8) {
+          permissionMenu
+          dependencyMenu
         }
-      } label: {
-        DialogOptionLabel(title: dependencyTitle, icon: "link")
       }
     }
     .menuIndicator(.hidden).buttonStyle(.plain).fixedSize(horizontal: false, vertical: true)
+  }
+
+  private var priorityMenu: some View {
+    Menu {
+      ForEach(TaskPriority.all, id: \.rawValue) { value in
+        Button(value.title) { priority = value }
+      }
+    } label: {
+      DialogOptionLabel(title: priority.title.lowercased(), icon: "flag")
+    }
+  }
+
+  private var worktreeMenu: some View {
+    Menu {
+      Button(createWorktree ? "Use the workspace directly" : "Create a task worktree") {
+        createWorktree.toggle()
+      }
+    } label: {
+      DialogOptionLabel(
+        title: createWorktree ? "worktree" : "workspace", icon: "arrow.triangle.branch")
+    }
+  }
+
+  private var permissionMenu: some View {
+    Menu {
+      PermissionModeChoices(modes: permissionModes, selection: $permissionMode)
+    } label: {
+      DialogOptionLabel(
+        title: PermissionModeChoices.title(
+          modes: permissionModes, selection: permissionMode,
+          preferred: workspaceDefault ? nil : client.defaultPermissionMode(harness: harness)
+        ).lowercased(),
+        icon: "checkmark.shield")
+    }
+    .disabled(workspaceDefault)
+  }
+
+  private var dependencyMenu: some View {
+    Menu {
+      ForEach(client.tasks(in: workspaceId), id: \.taskId) { task in
+        Button {
+          toggleDependency(task.taskId)
+        } label: {
+          Label(
+            "\(task.taskId) · \(task.title)",
+            systemImage: dependencies.contains(task.taskId) ? "checkmark" : "circle")
+        }
+      }
+    } label: {
+      DialogOptionLabel(title: dependencyTitle, icon: "link")
+    }
   }
 
   private var runnerMenu: some View {
@@ -212,6 +260,7 @@ struct NewTaskSheet: View {
         .buttonStyle(.floatingSecondary).disabled(!valid || submitting)
         .accessibilityHint(valid ? "Create this task" : actionHint)
         .keyboardShortcut(.return, modifiers: [.command])
+        .fixedSize()
       Button {
         create(dispatch: true)
       } label: {
@@ -220,6 +269,7 @@ struct NewTaskSheet: View {
       .buttonStyle(.floatingPrimary).disabled(!valid || submitting)
       .accessibilityHint(valid ? "Create and dispatch this task" : actionHint)
       .keyboardShortcut(.return, modifiers: [.command, .shift])
+      .fixedSize()
     }.padding(.top, MacTheme.Space.x6)
   }
 
@@ -234,6 +284,7 @@ struct NewTaskSheet: View {
   private func create(dispatch: Bool) {
     guard valid, !submitting else { return }
     submitting = true
+    failure = nil
     let executor = TaskExecutor(
       workspaceDefault: workspaceDefault,
       harness: workspaceDefault ? nil : harness,
@@ -249,7 +300,8 @@ struct NewTaskSheet: View {
         isPresented = false
       } catch {
         submitting = false
-        client.problem = error.localizedDescription
+        // The window's own alert would wait behind this sheet.
+        failure = error.localizedDescription
       }
     }
   }

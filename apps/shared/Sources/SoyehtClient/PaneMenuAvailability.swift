@@ -88,7 +88,7 @@ public final class PaneMenuAvailability {
     /// The views under and over the content of each overlay that is up.
     @ObservationIgnored let overlayEdges = NSMapTable<NSString, NSView>.strongToWeakObjects()
   #endif
-  private var movable: Set<UUID> = []
+  private var moves: [UUID: MoveMenuEntry] = [:]
   // Read when a click falls, drawn by no view.
   @ObservationIgnored private var workingSince: [UUID: TimeInterval] = [:]
   @ObservationIgnored private var covers: [UUID: (name: String, frame: CGRect)] = [:]
@@ -200,7 +200,16 @@ public final class PaneMenuAvailability {
 
   /// "Move to…" acts where the pane commands do, while the engine in view answers, and only on a
   /// pane that can move (contract 26).
-  public var offersMove: Bool { isEnabled && engineAnswers && !movable.isEmpty }
+  public var offersMove: Bool { isEnabled && engineAnswers && moves.values.contains(.enabled) }
+
+  /// Why "Move to…" is dimmed where the pane commands act; none when it is not, or nothing says why.
+  public var moveReason: String? {
+    guard isEnabled, !offersMove else { return nil }
+    return moves.values.lazy.compactMap {
+      if case .disabled(let reason) = $0 { reason } else { nil }
+    }
+    .first
+  }
 
   /// A click inside a pane selects it, so that a command acts on the pane the person is working
   /// in, whatever drew what is under the pointer: a text view, a terminal and a web view keep
@@ -233,10 +242,8 @@ public final class PaneMenuAvailability {
 
   private func closeAll() { for overlay in WindowOverlay.allCases { close(overlay) } }
 
-  /// Whether the selected pane can be moved to another computer (`MoveSheetEntry.offered`).
-  public func reportMove(offered: Bool, by owner: UUID) {
-    if offered { movable.insert(owner) } else { movable.remove(owner) }
-  }
+  /// The item "Move to…" for the selected pane (`MoveSheetEntry.menu`); none when no pane is.
+  public func reportMove(_ entry: MoveMenuEntry?, by owner: UUID) { moves[owner] = entry }
 
   /// Any sheet, alert or dialog attached to the window, whoever asked for it.
   public func reportSheet(attached: Bool, by owner: UUID) {

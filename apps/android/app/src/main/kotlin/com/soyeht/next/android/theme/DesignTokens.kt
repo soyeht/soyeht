@@ -458,6 +458,8 @@ object Layout {
     const val workspaceTabHeight: Float = 36.0f
     const val workspaceTabFace: Float = 28.0f
     const val workspaceTabMaximumWidth: Float = 216.0f
+    const val workspaceTabTitleMinimumCharacters: Float = 6.0f
+    const val topBarMachineNameMinimumWidth: Float = 40.0f
     const val workspaceOverflowButtonWidth: Float = 44.0f
     const val workspaceOverflowPopoverWidth: Float = 340.0f
     const val machineListMinWidth: Float = 280.0f
@@ -471,6 +473,10 @@ object Layout {
     const val taskSheetWidth: Float = 460.0f
     const val taskSheetHeight: Float = 826.0f
     const val attentionPopoverWidth: Float = 340.0f
+    const val coverWindowInset: Float = 12.0f
+    const val editorPaletteWidth: Float = 620.0f
+    const val pairRequestWidth: Float = 420.0f
+    const val crashNoticeWidth: Float = 380.0f
     const val needsYouPickerWidth: Float = 560.0f
     const val needsYouRowHeight: Float = 48.0f
     const val needsYouListMaximumHeight: Float = 336.0f
@@ -479,7 +485,6 @@ object Layout {
     const val harnessListHeight: Float = 260.0f
     const val searchFieldHeight: Float = 32.0f
     const val modelFieldHeight: Float = 30.0f
-    const val newTaskSheetTopInset: Float = 47.0f
     const val taskDot: Float = 6.0f
     const val newTaskSheetWidth: Float = 560.0f
     const val taskListMinimumWidth: Float = 960.0f

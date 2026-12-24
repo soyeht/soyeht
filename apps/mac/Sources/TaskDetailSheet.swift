@@ -23,8 +23,7 @@ struct TaskDetailSheet: View {
       }
     }
     .padding(EdgeInsets(top: 18, leading: 20, bottom: 18, trailing: 20))
-    .taskSheetFrame()
-    .foregroundStyle(MacTheme.ink).floatingSurface(.sheet)
+    .macSheetSurface(.taskDetail).foregroundStyle(MacTheme.ink).closesOnEscape(close)
   }
 
   private var detailHeader: some View {

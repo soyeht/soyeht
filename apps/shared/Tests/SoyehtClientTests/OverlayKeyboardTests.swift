@@ -21,6 +21,7 @@
   @MainActor private final class Desk {
     let window: NSWindow
     let menu = PaneMenuAvailability()
+    let view = UUID()
     let model = Model()
 
     @Observable final class Model {
@@ -130,7 +131,7 @@
         contentRect: NSRect(x: 0, y: 0, width: 800, height: 400),
         styleMask: [.titled, .resizable], backing: .buffered, defer: false)
       window.isReleasedWhenClosed = false
-      menu.report(PaneWindowFacts(destination: .agents), by: UUID())
+      menu.report(PaneWindowFacts(destination: .agents), by: view)
       let client = EngineClient(socket: "/tmp/sn-render-only/engine.sock")
       window.contentView = NSHostingView(
         rootView: Room(model: model, menu: menu, client: client).environment(menu))
@@ -338,6 +339,27 @@
       #expect(!desk.has(try #require(desk.composer)), "Tab does not walk into a pane")
       try desk.press("q")
       #expect(desk.model.query == "q", "it goes to the overlay's field")
+    }
+
+    /// A question of the app is a sheet, over a pane or over an overlay.
+    @Test func aQuestionLeavesTheKeyboardWithWhatItCameOver() async throws {
+      let desk = try await Desk()
+      defer { desk.close() }
+      let composer = try desk.editComposer()
+      desk.menu.reportSheet(attached: true, by: desk.view)
+      #expect(!desk.menu.open(.preferences) && desk.has(composer), "no overlay opens under it")
+      desk.menu.reportSheet(attached: false, by: desk.view)
+      #expect(desk.menu.panesTakeKeys)
+
+      await desk.open(.preferences)
+      desk.menu.reportSheet(attached: true, by: desk.view)
+      desk.window.makeFirstResponder(composer)
+      #expect(await desk.until { desk.window.firstResponder === desk.keyboard }, "nor a pane")
+      desk.menu.reportSheet(attached: false, by: desk.view)
+      try desk.press("z")
+      #expect(desk.model.composer == "draft" && desk.menu.overlay == .preferences)
+      try desk.press("\u{1b}", code: escape)
+      #expect(desk.menu.overlay == nil && desk.has(composer))
     }
 
     @Test func aCommandKeyGoesToTheOverlayAndNotToAButtonBehindIt() async throws {

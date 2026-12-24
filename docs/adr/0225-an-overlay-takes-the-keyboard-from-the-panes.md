@@ -55,7 +55,9 @@ opened and closed there (`WindowOverlay`), and the window draws the one that is 
   window's history are read before and after, and a step taken from it is put back, so a system whose field
   manager behaves otherwise changes no pane either. A text of many lines shares the window's manager and
   could have no undo in an overlay, so it belongs in a sheet, whose window has a history of its own: the
-  draft of a skill is one, as the editor of a custom agent is.
+  draft of a skill, the new task and the editor of a custom agent are sheets.
+- **A sheet taller than the window** scrolls between its header and its footer (`ScrollingSheet`), so its
+  buttons stay in reach. `MacSheetLayoutPolicy` says how tall it may be.
 - **The actions menu of a pane** is drawn in the window, so it closes when something comes over the panes,
   and its monitors ask `panesTakeKeys`. Opening it is going to that pane, as a click in it is: beside the
   form of a new pane it has the keys until it closes, and the form, which stays, has them again unless a
@@ -67,7 +69,8 @@ opened and closed there (`WindowOverlay`), and the window draws the one that is 
   "Move to…" are off while the engine in view does not answer; before, only New Pane was. The focus and the
   zoom are the window's own and work over the panes that stay drawn through a lost connection; the next and
   the previous pane need no selected pane, so the keyboard still reaches one after the selected pane closes.
-  The top bar's "+" and the empty grid's button read the same fact and give the same reason.
+  The top bar's "+" reads the same fact (`EngineInView`) and gives the reason; the empty grid
+  draws its button only then.
 - **The slide show** is opened and closed by the same rule but drawn by its own host: it takes the window to
   full screen, a click turns the page instead of closing it, and it has no scrim.
 - **The new-pane form** has the keyboard from the moment it opens. The panes beside it are in view and
