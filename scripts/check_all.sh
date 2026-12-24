@@ -315,6 +315,7 @@ step always both growth-gate:unit uv run python -m unittest discover -s scripts 
 step gate_scripts both gate-list:unit uv run python -m unittest discover -s scripts -p 'test_gate_list.py'
 step gate_scripts both gate-workflows:unit uv run python -m unittest discover -s scripts -p 'test_gate_workflows.py'
 step always both gate-plan:unit uv run python -m unittest discover -s scripts -p 'test_gate_plan.py'
+step always both gate-plan-macos:unit uv run python -m unittest discover -s scripts -p 'test_gate_plan_macos.py'
 # Reads the sources of every client for the shared vector files, so any change can break it.
 step always both gate-vectors:unit uv run python -m unittest discover -s scripts -p 'test_gate_vectors.py'
 step gate_scripts both hosted-gate:unit uv run python -m unittest discover -s scripts -p 'test_hosted_gate.py'
@@ -328,6 +329,7 @@ step gate_scripts both post-merge-load:unit uv run python -m unittest discover -
 step gate_scripts both post-merge-waiver:unit uv run python -m unittest discover -s scripts -p 'test_post_merge_waiver.py'
 step gate_scripts both post-merge-prerequisites:unit uv run python -m unittest discover -s scripts -p 'test_post_merge_prerequisites.py'
 step gate_scripts both post-merge-control:unit uv run python -m unittest discover -s scripts -p 'test_post_merge_control.py'
+step gate_scripts both post-merge-mac:unit uv run python -m unittest discover -s scripts -p 'test_post_merge_mac.py'
 step gate_scripts both e2e-swift-client:unit uv run python -m unittest discover -s scripts -p 'test_e2e_swift_client.py'
 # Reads every Rust and Swift test for one that starts the engine programs without an empty home.
 step always both e2e-package-fetch:unit uv run python -m unittest discover -s scripts -p 'test_e2e_package_fetch.py'

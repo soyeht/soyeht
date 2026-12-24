@@ -205,7 +205,7 @@ class AreaTests(unittest.TestCase):
         for path in ("scripts/main_watch.py", "scripts/remote_gate.sh", "scripts/post_merge_hosts.py",
                      "scripts/post_merge_gate.py", "scripts/post_merge_investigate.py",
                      "scripts/post_merge_culprit.py", "scripts/post_merge_editor.py",
-                     "scripts/post_merge_records.py"):
+                     "scripts/post_merge_records.py", "scripts/post_merge_mac.py"):
             with self.subTest(path=path):
                 self.assertEqual(plan(path).upgrade, (path,))
                 self.assertEqual(plan(path).areas, EVERYTHING_AND_SCRIPTS)
@@ -230,28 +230,6 @@ class AreaTests(unittest.TestCase):
         self.assertFalse(gate_plan.gate_test("scripts/test_data.json"))
         self.assertFalse(gate_plan.gate_test("scripts/quality/test_x.py"))
         self.assertEqual(plan("scripts/quality/test_x.py").areas, EVERYTHING_AND_SCRIPTS)
-
-
-class MacosEngineTests(unittest.TestCase):
-    """`MACOS_ENGINE`: the engine code that the hosted check lints and tests on its Mac too."""
-
-    def test_every_place_of_the_engine_that_names_macos_in_a_cfg_is_in_the_rule(self):
-        sources = [path for path in tracked_files("engine") if path.endswith((".rs", "Cargo.toml"))]
-        found = [path for path in sources
-                 if re.search(r'target_os\s*=\s*"macos"', (gate_plan.ROOT / path).read_text())]
-        self.assertTrue(found)
-        self.assertEqual([path for path in found if not gate_plan.differs_on_macos(path)], [],
-                         "add the path to MACOS_ENGINE of gate_plan.py")
-
-    def test_the_rule_names_only_what_exists(self):
-        files = tracked_files()
-        self.assertEqual([entry for entry in gate_plan.MACOS_ENGINE
-                          if not any(path.startswith(entry) for path in files)], [])
-
-    def test_other_engine_code_and_documents_are_not_in_it(self):
-        for path in ("engine/soyeht-store/src/lib.rs", "engine/soyeht-engine/src/core.rs", "apps/mac/Sources/A.swift",
-                     "engine/soyeht-platform/README.md"):
-            self.assertFalse(gate_plan.differs_on_macos(path), path)
 
 
 class DesktopTestSelectionTests(unittest.TestCase):
