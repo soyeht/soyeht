@@ -4,7 +4,7 @@
 //! forward the person's choices, so every rule here runs in a test without a window.
 
 use super::{
-    Action, Choice, Ended, Machine, Mover, Outcome, Pause, Readiness, Sheet, Side, Stage, Update,
+    Action, Choice, Ended, Machine, Mover, Outcome, Pause, Sheet, Side, Stage, Update,
     alone::{Unreachable, offers, releases_in},
     machine::offers_session_move,
     menu::{self, Entry, Facts},
@@ -112,7 +112,7 @@ impl Computers {
             peer: peer.clone(),
             name: peer.name.clone(),
             listed: peer.name.clone(),
-            machine: Arc::new(Unreachable(None)),
+            machine: Arc::new(Unreachable),
         });
         (computers, self.others.len())
     }
@@ -127,6 +127,16 @@ impl Computers {
             .as_ref()
             .filter(|_| open.side == MoveSide::Source)?;
         self.position(&peer.engine_id)
+    }
+
+    /// Whether a move that starts on the source, as its engine last told `state`, waits and could
+    /// be finished or cancelled from this window while the source answers.
+    pub fn hold_an_open_move(&self, state: &State) -> bool {
+        let open = state.unfinished_moves(&[], self.source_name());
+        open.iter().any(|open| {
+            let reaches = self.holds_other_end(open).is_some();
+            !offers(&open.side, &open.state, reaches, true).is_empty()
+        })
     }
 }
 
@@ -471,11 +481,7 @@ impl Held {
                 }
             }
             Act::CheckAgain => {
-                for candidate in &mut sheet.candidates {
-                    if candidate.readiness == Readiness::Failed {
-                        candidate.readiness = Readiness::Checking;
-                    }
-                }
+                sheet.check_again();
                 self.check();
             }
             Act::SameRepository => sheet.confirm_same_repository = !sheet.confirm_same_repository,

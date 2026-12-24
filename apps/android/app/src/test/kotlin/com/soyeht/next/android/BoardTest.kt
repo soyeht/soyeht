@@ -5,6 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import uniffi.soyeht_android.Link
 
 class BoardTest {
     @Test
@@ -41,5 +42,13 @@ class BoardTest {
     fun a_tab_beyond_the_grid_is_a_tab_not_a_smaller_pane() {
         // Three panes on a landscape screen with room for two columns and one row.
         assertTrue(Board.plan(count = 3, width = 800f, screenHeight = 520f, portrait = false).tabs)
+    }
+
+    @Test
+    fun only_a_connected_computer_invites_to_open_a_pane() {
+        assertTrue(Board.invitesToOpenAPane(Link.Connected))
+        for (link in listOf(null, Link.Connecting, Link.Disconnected("lost"), Link.AccessRefused("refused"))) {
+            assertFalse(Board.invitesToOpenAPane(link))
+        }
     }
 }

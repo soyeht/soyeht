@@ -43,12 +43,15 @@ private func snapshot(_ infos: [MoveInfo]) throws -> [String: [JsonValue]] {
 private func route(_ rig: MoveRig) -> @MainActor () -> MoveRoute? {
   {
     MoveRoute(
-      source: MoveParty(machine: rig.source, peer: MovePeer(engineId: "e1", name: "Mac")),
+      source: MoveComputer(
+        engineId: "e1", name: "Mac",
+        party: MoveParty(machine: rig.source, peer: MovePeer(engineId: "e1", name: "Mac")),
+        offersMove: true),
       targets: [
         MoveComputer(
           engineId: "e2", name: "Linux box",
           party: MoveParty(machine: rig.target, peer: linuxBox), offersMove: true)
-      ], here: "Mac")
+      ])
   }
 }
 
@@ -110,17 +113,6 @@ struct MoveOpenMovesTests {
     var moves = held([info("a", .source, .prepared)])
     try moves.load(snapshot([info("b", .source, .preparing)]))
     #expect(moves.unfinished().map(\.moveId) == ["b"])
-  }
-
-  @Test("a window finishes only a source's move whose other end it reaches")
-  func otherEnd() {
-    let source = held([info("m", .source, .prepared)]).unfinished()[0]
-    #expect(source.otherEnd(among: ["e1", "e2", "e3"]) == 1)
-    #expect(source.otherEnd(among: ["e1", "e3"]) == nil)
-    let target = held([info("t", .target, .arrived)]).unfinished()[0]
-    #expect(target.otherEnd(among: ["e2"]) == nil, "the carrier starts from the source's end")
-    let nameless = held([info("n", .source, .prepared, peer: nil)]).unfinished()[0]
-    #expect(nameless.otherEnd(among: ["e2"]) == nil)
   }
 
   @Test("the banner of a pane prefers the move it can finish, and tells another without buttons")

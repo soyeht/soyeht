@@ -358,8 +358,22 @@ public struct MoveSheet: Sendable {
     }
     candidates[index].readiness = readiness
     candidates[index].tooLarge = tooLarge
-    // The first computer that is ready is the choice, until the person picks another.
-    if chosen == nil, case .ready = readiness { choose(index) }
+    preselect()
+  }
+
+  /// Until the person picks a computer, the choice is the first of the list that is ready, once every
+  /// one before it has answered: never the one that answers first, and it does not move from one
+  /// computer to another under the person's hand (the `preselected` section of
+  /// `contracts/vectors/move.json`).
+  private mutating func preselect() {
+    guard chosen == nil else { return }
+    for (index, candidate) in candidates.enumerated() {
+      switch candidate.readiness {
+      case .checking: return
+      case .ready: return choose(index)
+      case .refused, .failed: continue
+      }
+    }
   }
 
   private mutating func reported(_ report: MoveReport) {
