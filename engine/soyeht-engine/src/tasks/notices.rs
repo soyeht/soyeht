@@ -9,7 +9,6 @@ use crate::{
     agents::Changes,
     core::Core,
     errors::{self, Result},
-    model,
     ports::StorePort,
 };
 use serde_json::json;

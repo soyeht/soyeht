@@ -2,7 +2,7 @@
 
 use super::clip::TRUNCATED;
 use crate::{
-    agents::Changes,
+    agents::{Changes, state::State},
     core::Core,
     errors::{self, Result},
     ports::StorePort,
