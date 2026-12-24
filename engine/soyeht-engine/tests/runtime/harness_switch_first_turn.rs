@@ -8,6 +8,8 @@ const HELD: &str = "quiet-then-resume";
 const HELD_REPLY: &str = "Resumed after the quiet interval";
 /// The agent works on the package without a sign of it: usage and a command list, no output.
 const NO_SIGN: &str = "silent-no-output";
+const DONE: &str = "pane.harness_switch_done";
+const FAILED: &str = "pane.harness_switch_failed";
 const TIME_IS_OVER: &str = "test-harness-switch-time-is-over";
 
 /// A pane of the test agent with one turn behind it, so that a switch hands a package over, which
@@ -71,8 +73,20 @@ fn ended(rig: &Rig, reason: &str) -> u64 {
         .unwrap()
 }
 
+/// The one switch that started ended with one event, `end`: the clients show it as starting until
+/// then and have no time limit of their own.
+fn assert_ended_once(rig: &Rig, end: &str) {
+    let probe = rig.database_probe();
+    let count = |event: &str| probe.event_count(event).unwrap();
+    assert_eq!(count("pane.harness_switch_started"), 1);
+    for event in [DONE, FAILED] {
+        assert_eq!(count(event), u64::from(event == end), "{event}");
+    }
+}
+
 /// The pane is back on its original agent, in the same session, and that agent serves a prompt.
 fn assert_restored(rig: &Rig, client: &mut Client, pane: &str, before: &Value) {
+    assert_ended_once(rig, FAILED);
     let restored = client.pane(pane);
     assert_eq!(restored["agent"]["harness"], "test-agent");
     assert_eq!(restored["agent"]["sessionId"], before["agent"]["sessionId"]);
@@ -110,7 +124,8 @@ fn the_switch_is_done_when_the_new_agent_starts_on_the_package_not_when_it_ends(
     // The turn does not end before the release below, so an answer to this call is the proof that
     // the switch did not wait for it.
     let session = switch(&mut client, &pane);
-    client.wait_for_notification("pane.harness_switch_done", |done| done["paneId"] == *pane);
+    // The event and the answer leave together, the event first: it was read on the way to the answer.
+    assert_eq!(client.notifications(DONE).len(), 1);
     let working = client.pane(&pane);
     assert_eq!(working["agent"]["harness"], "next-agent");
     assert_eq!(working["state"], "working");
@@ -251,8 +266,7 @@ fn a_first_turn_that_outlives_the_time_of_the_switch_goes_on() {
         client.wait_state(&pane, "idle")["agent"]["harness"],
         "next-agent"
     );
-    let probe = rig.database_probe();
-    assert_eq!(probe.event_count("pane.harness_switch_failed").unwrap(), 0);
+    assert_ended_once(&rig, DONE);
 }
 
 #[test]
@@ -354,6 +368,8 @@ fn the_prompts_in_the_package_come_back_when_the_first_turn_fails() {
     let said = transcript_items(&mut client, &pane);
     assert!(said.iter().any(|item| item["text"] == "Started on it."));
     assert_eq!(ended(&rig, "error"), 1);
+    // The switch was over before the turn failed, so its failure is the turn's alone.
+    assert_ended_once(&rig, DONE);
     resume_and_wait_for_both(&mut client, &pane);
 }
 
@@ -369,6 +385,7 @@ fn the_prompts_in_the_package_come_back_when_the_agent_is_lost_in_the_first_turn
     let mut client = rig.client();
     wait_for_the_prompts_back(&mut client, &pane);
     assert_eq!(client.pane(&pane)["agent"]["harness"], "next-agent");
+    assert_ended_once(&rig, DONE);
     wait_until("the agent to start again", || client.agent_started(&pane));
     resume_and_wait_for_both(&mut client, &pane);
 }
@@ -385,6 +402,7 @@ fn stopping_the_first_turn_ends_it_and_the_pane_stays_on_the_new_agent() {
     assert_eq!(stopped["agent"]["harness"], "next-agent");
     assert_eq!(stopped["agent"]["queuePaused"], false, "nothing waited");
     assert_eq!(ended(&rig, "cancelled"), 1);
+    assert_ended_once(&rig, DONE);
     client.call(
         "pane.prompt",
         json!({"paneId":pane,"text":"after-the-stop","idempotencyKey":"after-the-stop"}),
@@ -415,8 +433,7 @@ fn an_engine_restart_during_the_first_turn_keeps_the_new_agent_and_its_turn() {
         item["text"] == HELD_REPLY
     });
     client.wait_state(&pane, "idle");
-    let probe = rig.database_probe();
-    assert_eq!(probe.event_count("pane.harness_switch_failed").unwrap(), 0);
+    assert_ended_once(&rig, DONE);
     wait_for_open_processes(&rig, 1);
 }
 
@@ -432,10 +449,4 @@ fn an_engine_restart_before_the_first_sign_restores_the_original_agent() {
     let mut client = rig.client();
     client.wait_state(&pane, "idle");
     assert_restored(&rig, &mut client, &pane, &before);
-    assert_eq!(
-        rig.database_probe()
-            .event_count("pane.harness_switch_failed")
-            .unwrap(),
-        1
-    );
 }
