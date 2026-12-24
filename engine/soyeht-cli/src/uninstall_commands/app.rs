@@ -25,7 +25,19 @@ const EXTRACTED_VARIABLE: &str = "APPDIR";
 /// of the whole control group (a logout, a shutdown) prevents. A folder that a process of this
 /// person still uses is left, to its runtime: the window of another profile may be such a
 /// process, and so may this run. Returns what could not be removed.
+// Known limit: an AppImage starting or still unpacking during an uninstall can lose its folder.
 pub(super) fn forget_extracted(temporary: &[PathBuf]) -> Vec<String> {
+    forget_unused(temporary, || {
+        soyeht_platform::process::places_of_own_processes(EXTRACTED_VARIABLE)
+    })
+}
+
+/// [`forget_extracted`], with what says where the processes of this person are from. When that
+/// cannot be said, nothing is removed.
+fn forget_unused(
+    temporary: &[PathBuf],
+    places: impl FnOnce() -> io::Result<Vec<PathBuf>>,
+) -> Vec<String> {
     let mut found = Vec::new();
     for folder in temporary {
         match fs::read_dir(folder) {
@@ -47,7 +59,7 @@ pub(super) fn forget_extracted(temporary: &[PathBuf]) -> Vec<String> {
     }
     // The programs run from the copy of them, not from the unpacked folder: what names it is the
     // environment they were started with. A program run from inside it is caught by its file.
-    let used = match soyeht_platform::process::places_of_own_processes(EXTRACTED_VARIABLE) {
+    let used = match places() {
         Ok(places) => places
             .iter()
             .map(|place| resolved(place))

@@ -134,9 +134,8 @@ pub fn run(directory: &Path) -> Result<()> {
         Err(BindError::Io(error)) => return Err(error.into()),
     };
     let gone_endpoint = endpoint.clone();
-    // A supervisor the system asks to stop takes its socket with it too. Windows ends a task with
-    // a status that restarts it, which leaving here would change.
-    #[cfg(unix)]
+    // A supervisor the system asks to stop takes its socket with it too (not on Windows,
+    // `stop_request::on_asked`).
     end_when_asked(endpoint.clone());
     let _endpoint = EndpointFile(endpoint);
     // The app or package that holds this program was deleted: end, with the terminals, as the
@@ -201,7 +200,6 @@ fn end_when_program_is_gone(
 
 /// When the person or the system asks the supervisor to stop, removes the endpoint and ends. A
 /// supervisor that cannot listen for that is ended by the signal, as before.
-#[cfg(unix)]
 fn end_when_asked(endpoint: PathBuf) {
     let action = move || {
         drop(EndpointFile(endpoint));

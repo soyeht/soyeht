@@ -151,6 +151,23 @@ fn a_folder_this_appimage_unpacked_and_left_is_removed_and_no_other() {
     assert!(EXTRACTED_MARKER.starts_with("usr/lib/soyeht/"));
 }
 
+#[cfg(unix)]
+#[test]
+fn no_folder_is_removed_when_the_processes_cannot_all_be_read() {
+    let rig = Rig::new("unread");
+    let temporary = rig.root.join("tmp");
+    let folder = unpacked(&temporary, "appimage_extracted_unread");
+    let folders = [temporary];
+    let unread = || Err(io::Error::other("past a bound"));
+    assert_eq!(forget_unused(&folders, unread), Vec::<String>::new());
+    assert!(folder.is_dir());
+    assert_eq!(
+        forget_unused(&folders, || Ok(Vec::new())),
+        Vec::<String>::new()
+    );
+    assert!(!folder.exists());
+}
+
 /// A folder a process of this person uses stays while it runs: one that runs a file inside it,
 /// and one that only names it, as the programs of another profile's window do.
 #[cfg(target_os = "linux")]

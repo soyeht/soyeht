@@ -64,7 +64,6 @@ pub mod session;
 #[cfg(feature = "tokio")]
 pub mod shutdown;
 pub mod stdio;
-#[cfg(unix)]
 pub mod stop_request;
 pub mod tailscale;
 pub mod terminal;
