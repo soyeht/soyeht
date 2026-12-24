@@ -139,11 +139,14 @@ import Testing
     /// `placed` holds: the place the test asserts next. A scroll made before the restoration
     /// ends is swallowed and then undone by it, so this never returns earlier.
     static func mount(
-      client: EngineClient, placed: @MainActor (MountedTranscript) -> Bool = { _ in true }
+      client: EngineClient, sourceLocation: SourceLocation = #_sourceLocation,
+      placed: @MainActor (MountedTranscript) -> Bool = { _ in true }
     ) async throws -> MountedTranscript {
       let mounted = MountedTranscript(client: client)
       let scroll = client.agentPanes[PaneInteriorFixture.paneId]?.scroll
-      try await mounted.settle { scroll?.isRestoring != true && placed(mounted) }
+      try await mounted.settle(sourceLocation: sourceLocation) {
+        scroll?.isRestoring != true && placed(mounted)
+      }
       return mounted
     }
 
@@ -179,7 +182,11 @@ import Testing
     /// the whole suite running, the 3 sleeps of one restoration took 12 seconds instead of 0.3.
     /// A wait on what those turns produce therefore ends when it has happened, not at a time; the
     /// deadline only turns a wait that can never end into a failure, which ends the test there.
-    func settle(until done: @MainActor () -> Bool = { true }) async throws {
+    /// The failure names the caller's line and all the wait looked at.
+    func settle(
+      sourceLocation: SourceLocation = #_sourceLocation,
+      until done: @MainActor () -> Bool = { true }
+    ) async throws {
       let deadline = ContinuousClock.now + TestDeadline.loadScaled(TestDeadline.quiet)
       var turns = 0
       var steady = 0
@@ -195,7 +202,10 @@ import Testing
         turns += 1
       } while (turns < 12 || steady < 4 || !done())
         && (turns < TestDeadline.leastPolls || ContinuousClock.now < deadline)
-      try #require(done(), "the transcript never settled: \(String(describing: last))")
+      try #require(
+        done(),
+        "the transcript never settled: \(String(describing: last)), restoring \(isRestoring)",
+        sourceLocation: sourceLocation)
     }
 
     func unmount() async throws {
