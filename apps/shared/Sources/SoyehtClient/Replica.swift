@@ -53,7 +53,9 @@ struct StreamPosition {
   }
   /// The size of the output changed. It matters to a replay only: live output is drawn at the size
   /// the pane has, which is the one it is written at.
-  mutating func resized(_ event: StreamResizedEvent) { sizes?.append(event.size) }
+  mutating func resized(_ event: StreamResizedEvent) {
+    if event.generation == generation { sizes?.append(event.size) }
+  }
   mutating func finish() { sizes = nil }
   /// Where the size changes in the `count` bytes that end at the position now.
   mutating func sizeChanges(inLast count: Int) throws -> [TerminalSizeChange] {

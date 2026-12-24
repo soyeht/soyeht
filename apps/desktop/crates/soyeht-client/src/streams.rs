@@ -228,6 +228,7 @@ impl TerminalStreams {
     pub fn resized(&mut self, event: &StreamResizedEvent) -> Result<()> {
         let owner = self.pane_by_stream.get(&event.stream_id).cloned();
         if let Some((_, position)) = self.tracked(owner)
+            && event.generation == position.generation
             && let Some(sizes) = &mut position.sizes
         {
             sizes.push_back(size_of(&event.size)?);
@@ -379,6 +380,7 @@ mod tests {
         // The size changes while the replay is on its way, and the end of it says so.
         let changed = |from, cols| StreamResizedEvent {
             stream_id: "s1".into(),
+            generation: 3,
             size: size(from, cols, 40),
         };
         streams.resized(&changed(17, 90)).unwrap();
