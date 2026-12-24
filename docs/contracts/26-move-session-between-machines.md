@@ -589,7 +589,7 @@ Source: `preparing` → `prepared` → `committing` → `committed`, or `release
 |---|---|---|
 | `preparing` | fenced, packing | `prepared`, or `released` on a failure (a size over the limits found while packing is one: reason `too_large`) |
 | `prepared` | the artifacts are ready and are being read; the agent is stopped | `move.commit` → `committing`; `move.cancel` → `released` |
-| `committing` | the folder is being read again, off the Core lock; `move.cancel` and a second `move.commit` wait for it | `committed`, or back to `prepared` with `changed_since_prepare` or `commit_failed` (the read failed); always by the engine itself (below) |
+| `committing` | the folder is being read again, off the Core lock. The engine refuses a `move.cancel` with `pane_busy`, and the carrier waits and asks again; a second `move.commit` answers `committing` | `committed`, or back to `prepared` with `changed_since_prepare` or `commit_failed` (the read failed); by the engine itself, with no carrier (below) |
 | `committed` | the point of no return for the source: the pane is the record, and `commitSeq` and the time of the commit are in its row. The old copy is intact | `move.cancel` after the target answered `cancelled` → `released` (Bring it back); `move.cancel` with `force` → `released` (forced) |
 | `released` | the fence is lifted; the agent resumes as after a restart (contract 04, section 6), also when it had no process at the fence. A start that fails is tried again as any start is, and one that is given up says so on the pane and in the attention list | final |
 
@@ -598,9 +598,11 @@ by itself could start the agent here while the target has the session.
 
 `committing` needs no carrier to end. The engine reads the folder in its own work, every git command of
 that read has a deadline, and a read that fails gives `prepared` again. An engine that stopped during
-the read puts the move back to `prepared` when it starts. One case is left: when the store refuses the
-result of the read and then also the return to `prepared`, the row stays `committing` until the engine
-starts again.
+the read puts the move back to `prepared` when it starts.
+
+Today a failure of the engine's store, or of the commit before its read began, can leave a move
+`committing` with no read running: "Cancel the move" then ends at `movePausedCommitting` every time, and
+the way out is to restart the source's engine.
 
 Target: `receiving` → `received` → `arrived` → `started`, or `cancelled`.
 

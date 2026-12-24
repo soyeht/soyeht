@@ -162,6 +162,14 @@ class MoveRulesTests(unittest.TestCase):
                 end, method, *_ = fault["on"].split(" ")
                 self.assertIn(end, ("source", "target"), name)
                 self.assertIn(method, methods, name)
+        for offer in VECTOR["alone"]["offers"]:
+            self.assertIn(offer["state"], states, offer)
+            self.assertIn(offer["side"], SCHEMA["$defs"]["MoveSide"]["enum"], offer)
+        pauses = {outcome.get("at") for case, _ in cases for outcome in case["outcomes"]}
+        for offer in VECTOR["alone"]["pauses"]:
+            self.assertIn(offer["at"], pauses, offer)
+        for offer in (*VECTOR["alone"]["offers"], *VECTOR["alone"]["pauses"]):
+            self.assertLessEqual(set(offer["offers"]), {"finish", "cancel", "force"}, offer)
         # Every method the carrier sends is in a case, so the vector is the whole of its order.
         sent = {call.split(" ")[1] for case in carrier["cases"] for call in case["calls"] if call != "parts"}
         carried = {"move.check", "move.target.check", "move.prepare", "move.receive", "move.materialize",
