@@ -330,7 +330,15 @@ extension AgentConversationView where HarnessControl == EmptyView {
   private var transcript: some View {
     ScrollViewReader { proxy in
       ScrollView {
-        LazyVStack(spacing: PaneInteriorMetrics.stackSpacing) {
+        let entries = groupedEntries
+        let older = entries.dropLast(AgentTranscriptTail.newestRows)
+        // Read here, once, and handed to the rows: a read inside the row closure makes every
+        // row follow the pane, so each streamed chunk would invalidate each row of the transcript.
+        let snapshot = TranscriptSnapshot(
+          view: view, workspaceId: pane?.workspaceId ?? "", workspaceRoot: workspaceRoot)
+        AgentTranscriptStack(
+          hasOlder: view.hasOlderMessages || view.notice != nil || !older.isEmpty
+        ) {
           if view.hasOlderMessages {
             Button(AgentTranscriptLabels.loadEarlier) { client.loadOlderAgentMessages(paneId) }
               .buttonStyle(PanePillButtonStyle(.secondary, style: style))
@@ -340,22 +348,14 @@ extension AgentConversationView where HarnessControl == EmptyView {
               .font(style.captionFont).foregroundStyle(style.warning)
               .frame(maxWidth: .infinity, alignment: .leading)
           }
-          let entries = groupedEntries
-          // Read here, once, and handed to the rows: a read inside the row closure makes every
-          // row follow the pane, so each streamed chunk would invalidate each row of the transcript.
-          let snapshot = TranscriptSnapshot(
-            view: view, workspaceId: pane?.workspaceId ?? "", workspaceRoot: workspaceRoot)
-          // The rows before the newest are drawn by a view that is the same while none of them
-          // changed, so a streamed chunk evaluates the newest row and not the whole transcript.
-          AgentSettledRows(
-            entries: Array(entries.dropLast()), snapshot: snapshot, style: style,
-            open: [subagents, thoughts], row: { transcriptEntry($0, in: snapshot) })
+          settledRows(older, in: snapshot)
+        } newest: {
+          settledRows(entries[older.endIndex...].dropLast(), in: snapshot)
           ForEach(entries.suffix(1)) { transcriptEntry($0, in: snapshot) }
           AgentSubagentWaitingStatus(entries: entries, style: style)
-          AgentTranscriptEnd()
-        }.scrollTargetLayout()
-          .padding(.horizontal, inset)
-          .padding(.top, PaneInteriorMetrics.cardVerticalPadding)
+        }
+        .padding(.horizontal, inset)
+        .padding(.top, PaneInteriorMetrics.cardVerticalPadding)
       }
       .liesAtBottom(opensAtEnd: view.scroll.place == .bottom)
       .scrollPosition(id: $bottomVisibleId, anchor: .bottom)
@@ -401,6 +401,16 @@ extension AgentConversationView where HarnessControl == EmptyView {
         follow.revealed()
       }
     }
+  }
+
+  /// Rows before the newest, drawn by a view that is the same while none of them changed, so a
+  /// streamed chunk evaluates the newest row and not the whole transcript.
+  private func settledRows(
+    _ entries: ArraySlice<AgentTranscriptEntry>, in snapshot: TranscriptSnapshot
+  ) -> AgentSettledRows {
+    AgentSettledRows(
+      entries: Array(entries), snapshot: snapshot, style: style, open: [subagents, thoughts],
+      row: { transcriptEntry($0, in: snapshot) })
   }
 
   private func page(toward edge: Edge, _ proxy: ScrollViewProxy) {

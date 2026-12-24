@@ -241,7 +241,8 @@ private struct TranscriptBottomKeeper: ViewModifier {
   let content: TranscriptContent
   @State private var byPhase = false
   @State private var memory = TranscriptKeeperMemory()
-  /// Counts the reports a person's input kept from being followed, to look again once it is over.
+  /// Counts the reports that were not followed and may be the last, to look again a moment later:
+  /// one under a person's input, and the first one, which only says where the view opened.
   @State private var deferred = 0
 
   func body(content: Content) -> some View {
@@ -261,10 +262,11 @@ private struct TranscriptBottomKeeper: ViewModifier {
       let follow = next.observe(from: old, to: new, byPerson: byPerson)
       if next != pin { pin = next }
       if follow { scrollToEnd(new) }
-      if byPerson && next.isPinned { deferred += 1 }
+      if (byPerson || old == new) && next.isPinned { deferred += 1 }
     }.task(id: deferred) {
       // A pinned transcript that grew under a person's input, without being moved off its end,
-      // is taken there once the input is over: no other report may come.
+      // is taken there once the input is over: no other report may come. Nor may one come for a
+      // transcript that opened short of its end, when all its rows have their heights already.
       do {
         try await Task.sleep(for: .seconds(TranscriptPersonInput.lingering))
       } catch { return }
