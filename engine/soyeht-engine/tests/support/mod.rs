@@ -122,6 +122,7 @@ impl Rig {
                 .collect(),
         };
         rig.start();
+        rig.wait_for_ptyd();
         rig
     }
     fn engine_log(&self) -> fs::File {
@@ -362,9 +363,19 @@ impl Rig {
             .stdout(Stdio::null())
             .spawn()
             .unwrap();
+        self.wait_for_ptyd();
+    }
+
+    /// Waits until the supervisor takes connections. The engine answers before that, so its
+    /// socket says nothing about the supervisor, which a test may talk to itself.
+    fn wait_for_ptyd(&mut self) {
         let deadline = Instant::now() + assertion_timeout();
         while connect(&self.path.join("ptyd.sock")).is_err() {
-            assert!(Instant::now() < deadline, "ptyd ready timeout");
+            assert!(
+                Instant::now() < deadline,
+                "ptyd ready timeout: ptyd {:?}",
+                self.ptyd.try_wait()
+            );
             thread::sleep(Duration::from_millis(10));
         }
     }

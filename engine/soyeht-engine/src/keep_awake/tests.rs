@@ -7,7 +7,7 @@ use crate::core_lock::Shared;
 use crate::{hooks::Hooks, outbox, test_panes};
 use serde_json::json;
 use soyeht_protocol::{PowerPauseReason, Role};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use uuid::Uuid;
 
 /// What the fake system has been asked and what it says.
@@ -17,8 +17,8 @@ struct System {
     source: Option<Source>,
     refuse: Option<power::Error>,
     asked: Vec<bool>,
-    /// How long letting go takes.
-    slow_release: Option<std::time::Duration>,
+    /// Letting go ends when the test drops the other end.
+    slow_release: Option<mpsc::Receiver<()>>,
 }
 
 struct Port(Arc<Mutex<System>>);
@@ -28,10 +28,15 @@ impl AwakePort for Port {
         let slow = {
             let mut system = self.0.lock().unwrap();
             system.asked.push(hold);
-            system.slow_release.filter(|_| !hold)
+            if hold {
+                None
+            } else {
+                system.slow_release.take()
+            }
         };
-        if let Some(wait) = slow {
-            std::thread::sleep(wait);
+        if let Some(end) = slow {
+            // Without the limit, a caller that waits for the system would hang and not fail.
+            let _ = end.recv_timeout(std::time::Duration::from_secs(20));
         }
         let mut system = self.0.lock().unwrap();
         if hold && let Some(error) = system.refuse {
@@ -672,16 +677,20 @@ fn the_lock_is_let_go_when_the_engine_ends_and_nothing_holds_it_again_after() {
 fn the_end_of_the_engine_does_not_wait_for_a_system_that_is_slow_to_let_go() {
     let mut rig = Rig::new();
     rig.set(setting::POWER_KEEP_AWAKE, json!(true)).unwrap();
-    rig.system.lock().unwrap().slow_release = Some(std::time::Duration::from_millis(600));
+    let (letting_go, end) = mpsc::channel();
+    rig.system.lock().unwrap().slow_release = Some(end);
     let shared: Shared = Arc::new(Mutex::new(rig.core));
     let runtime = runtime();
-    let started = std::time::Instant::now();
     runtime.block_on(release_within(
         &shared,
         std::time::Duration::from_millis(50),
     ));
-    // Measured before the runtime is dropped: dropping it waits for the blocked thread.
-    assert!(started.elapsed() < std::time::Duration::from_millis(400));
+    assert!(
+        rig.system.lock().unwrap().held,
+        "the end of the engine waited for the system to let go"
+    );
+    // Dropping the runtime waits for the blocked thread.
+    drop(letting_go);
 }
 
 #[test]
