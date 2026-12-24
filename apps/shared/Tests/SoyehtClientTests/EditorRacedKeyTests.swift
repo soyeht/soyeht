@@ -232,10 +232,13 @@ func threeRefusalsInARowPauseThePane(changes: Int) async throws {
   @MainActor @Test(arguments: [true, false])
   func theCaretMovesWithTheKey(wraps: Bool) async throws {
     let lines = numberedLines(30).components(separatedBy: "\n")
-    for (new, line) in [
-      (["a", "b"] + lines, 22), (Array(lines.dropFirst(3)), 17),
-      (Array(lines[..<25] + ["a", "b"] + lines[25...]), 20),
-    ] {
+    let added = ["a", "b"]
+    var below = lines
+    below.insert(contentsOf: added, at: 25)
+    let changes: [([String], Int)] = [
+      (added + lines, 22), (Array(lines.dropFirst(3)), 17), (below, 20),
+    ]
+    for (new, line) in changes {
       let surface = try await CaretSurface(lines.joined(separator: "\n"), wraps: wraps)
       try surface.click(line: 20, column: 4)
       surface.engine.change(to: new.joined(separator: "\n"))
@@ -244,7 +247,7 @@ func threeRefusalsInARowPauseThePane(changes: Int) async throws {
       #expect(surface.position == [UInt32(line), 6])
       surface.type("C")
       try await surface.settle(revision: 5)
-      var expected = Array(new)
+      var expected = new
       expected[line] = "lineABC 21"
       #expect(surface.engine.lines == expected)
       #expect(surface.position == [UInt32(line), 7])
