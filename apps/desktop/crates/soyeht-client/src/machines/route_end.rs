@@ -56,6 +56,9 @@ pub enum Reason {
     /// The engine that answered is not the one the pairing named: dialled again, and only the
     /// paired engine's own refusal stops the route.
     NotPairedEngine,
+    /// This computer holds as many connections to the paired machine as it may: dialled again,
+    /// because the limit passes when one of them ends.
+    ConnectionLimit,
     /// The paired engine refuses this computer's access, or this computer's saved access cannot
     /// check it: the person pairs again.
     Revoked,
@@ -83,7 +86,11 @@ impl Reason {
     pub fn retried_by_timer(self) -> bool {
         matches!(
             self,
-            Self::Ended | Self::Unreachable | Self::NoTailnet | Self::NotPairedEngine
+            Self::Ended
+                | Self::Unreachable
+                | Self::NoTailnet
+                | Self::NotPairedEngine
+                | Self::ConnectionLimit
         )
     }
 
@@ -104,6 +111,7 @@ impl Reason {
             Self::NotSoyeht => policy::MACHINE_NOT_SOYEHT,
             Self::NoTailnet => policy::MACHINE_NO_TAILNET,
             Self::NotPairedEngine => policy::MACHINE_NOT_PAIRED_ENGINE,
+            Self::ConnectionLimit => policy::DEVICE_CONNECTION_LIMIT,
             Self::Revoked => policy::MACHINE_REVOKED,
         }
     }

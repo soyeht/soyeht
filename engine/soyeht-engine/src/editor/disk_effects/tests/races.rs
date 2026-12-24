@@ -21,7 +21,7 @@ fn key() -> String {
 }
 
 /// Closes the tab of the rig's file, as the person does.
-fn close_tab(rig: &mut Rig) {
+pub(super) fn close_tab(rig: &mut Rig) {
     let pane_id = rig.file().pane_id.unwrap();
     rig.fixture.call(
         "pane.close",
@@ -59,7 +59,7 @@ fn rename_that_waits(rig: &mut Rig) -> Offload {
 }
 
 /// Applies finished jobs the way the tick does, until `done` holds.
-fn tick_until(rig: &mut Rig, what: &str, done: impl Fn(&mut Rig) -> bool) {
+pub(super) fn tick_until(rig: &mut Rig, what: &str, done: impl Fn(&mut Rig) -> bool) {
     let deadline = Instant::now() + load_scaled(Duration::from_secs(10));
     while !done(rig) {
         assert!(Instant::now() < deadline, "{what}");
