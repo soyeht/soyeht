@@ -197,15 +197,24 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
   private(set) var isComposing = false
 
   override func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
-    let starts = markedTextRange == nil && markedText?.isEmpty == false
-    if starts, onCompose?() == false { return }
-    compose(starts) { super.setMarkedText(markedText, selectedRange: selectedRange) }
+    mark(markedText) { super.setMarkedText(markedText, selectedRange: selectedRange) }
   }
 
   override func setAttributedMarkedText(_ markedText: NSAttributedString?, selectedRange: NSRange) {
-    let starts = markedTextRange == nil && markedText?.string.isEmpty == false
-    if starts, onCompose?() == false { return }
-    compose(starts) { super.setAttributedMarkedText(markedText, selectedRange: selectedRange) }
+    // UIKit sees this one and calls it, whether or not its own text view has it: a text input
+    // need not.
+    let method = #selector(UITextInput.setAttributedMarkedText(_:selectedRange:))
+    guard UITextView.instancesRespond(to: method) else {
+      return setMarkedText(markedText?.string, selectedRange: selectedRange)
+    }
+    mark(markedText?.string) {
+      super.setAttributedMarkedText(markedText, selectedRange: selectedRange)
+    }
+  }
+
+  private func mark(_ text: String?, _ change: () -> Void) {
+    let starts = markedTextRange == nil && text?.isEmpty == false
+    if !starts || onCompose?() != false { compose(starts, change) }
   }
 
   override func unmarkText() { compose { super.unmarkText() } }

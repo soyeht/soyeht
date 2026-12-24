@@ -127,11 +127,15 @@ extension WritingChangeCoordinator {
       let change = text.change(to: shown, caret: NSMaxRange(selection))
     else { return }
     if let place = takeWaitingPage(for: change.range) {
-      // Off that page: the text is typed at the caret once its page came.
       if caret.away == nil {
         edit(place, change.text)
       } else if !change.text.isEmpty {
+        // Off that page: the text is typed at the caret once its page came.
         _ = keeps(change.text)
+      } else {
+        // What was deleted is not selected when that page comes, so the person is told instead.
+        caret.bringBack()
+        client.tell(ClientFailure.editorCommand(ClientPolicy.editorKeysNotTyped))
       }
       return
     }

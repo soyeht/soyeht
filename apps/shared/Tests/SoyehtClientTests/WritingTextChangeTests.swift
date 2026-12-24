@@ -267,6 +267,28 @@ import Testing
     #expect(pane.engine.sent == ["é"])
   }
 
+  /// Text composed over a selection and given up takes the selection away. When that left the page
+  /// nothing is deleted, which the person is told, and the caret's page comes back.
+  @MainActor @Test func aDeletionForALineThatLeftThePageIsToldAndNotMade() async throws {
+    let pane = try PhonePane(numberedLines(3_000), opened: 2_000)
+    let line = try #require(pane.text.range(fromLine: 10, throughLine: 10))
+    pane.textView.shownSelection = line
+
+    pane.textView.compose("´")
+    pane.client.acceptEditorRead(try pane.engine.page(from: 1_000))
+    pane.redraw()
+    pane.textView.compose("")
+
+    #expect(pane.client.problem == ClientPolicy.editorKeysNotTyped)
+    try await until {
+      pane.redraw()
+      return pane.caret.away == nil
+    }
+    #expect(pane.engine.sent.isEmpty)
+    #expect(pane.textView.shownText.hasPrefix("line 1\n"))
+    #expect(pane.textView.shownSelection.location == line.location)
+  }
+
   /// A word that was corrected, a candidate that was chosen, dictated text: nobody asked.
   @MainActor @Test(arguments: [WritingSurfaceKind.text, .screenplay])
   func aChangeNobodyAskedAboutIsNotLost(kind: WritingSurfaceKind) async throws {
