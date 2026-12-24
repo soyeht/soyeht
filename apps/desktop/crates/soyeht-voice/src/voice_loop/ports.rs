@@ -6,8 +6,8 @@
 use crate::guidance::Help;
 use crate::heard::WordTiming;
 use std::fmt;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// Why the audio could not start or went away. The texts are fixed: they carry no path and no
 /// message of the system.
@@ -68,9 +68,53 @@ impl fmt::Display for AudioError {
 
 impl std::error::Error for AudioError {}
 
+/// Takes a microphone back from any thread. A Stop reaches it without the loop, which may be
+/// waiting on another device.
+#[derive(Clone, Default)]
+pub struct Cutoff(Arc<Cut>);
+
+/// How a microphone is closed, as it registered it.
+type Close = Box<dyn FnOnce() + Send>;
+
+#[derive(Default)]
+struct Cut {
+    done: AtomicBool,
+    close: Mutex<Option<Close>>,
+}
+
+impl Cutoff {
+    /// The microphone is not wanted from now on. Returns at once.
+    pub fn cut(&self) {
+        let close = {
+            let mut close = self.0.close.lock().unwrap_or_else(PoisonError::into_inner);
+            self.0.done.store(true, Ordering::Release);
+            close.take()
+        };
+        if let Some(close) = close {
+            close();
+        }
+    }
+
+    pub fn is_cut(&self) -> bool {
+        self.0.done.load(Ordering::Acquire)
+    }
+
+    /// `close` runs when the microphone is cut, and at once when it already was. It must not wait.
+    pub fn on_cut(&self, close: impl FnOnce() + Send + 'static) {
+        let mut held = self.0.close.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.is_cut() {
+            drop(held);
+            close();
+        } else {
+            *held = Some(Box::new(close));
+        }
+    }
+}
+
 /// Where the microphone puts what it hears, from its own thread.
 #[derive(Clone)]
 pub struct MicSink {
+    cutoff: Cutoff,
     samples: Arc<dyn Fn(Vec<f32>) + Send + Sync>,
     failed: Arc<dyn Fn(AudioError) + Send + Sync>,
 }
@@ -81,14 +125,22 @@ impl MicSink {
         failed: impl Fn(AudioError) + Send + Sync + 'static,
     ) -> Self {
         Self {
+            cutoff: Cutoff::default(),
             samples: Arc::new(samples),
             failed: Arc::new(failed),
         }
     }
 
-    /// Mono samples at 16 kHz, in order.
+    /// What takes the microphone of this sink back.
+    pub fn cutoff(&self) -> &Cutoff {
+        &self.cutoff
+    }
+
+    /// Mono samples at 16 kHz, in order. A microphone that was cut delivers nothing.
     pub fn samples(&self, samples: Vec<f32>) {
-        (self.samples)(samples);
+        if !self.cutoff.is_cut() {
+            (self.samples)(samples);
+        }
     }
 
     /// The device went away (unplugged, reset by the system): the loop ends with the reason.
@@ -289,4 +341,39 @@ pub struct VoiceTurn {
     /// The words of the reply that were played before the person interrupted, or none when they did
     /// not interrupt a reply. The pane decides how the agent is told.
     pub heard_of_interrupted_reply: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn a_microphone_that_was_cut_delivers_nothing_and_is_closed_once_however_late_it_registers() {
+        let (heard, closed) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let count = Arc::clone(&heard);
+        let sink = MicSink::new(
+            move |_| {
+                count.fetch_add(1, Ordering::Relaxed);
+            },
+            |_| {},
+        );
+        sink.samples(vec![0.0]);
+        let count = Arc::clone(&closed);
+        sink.cutoff().on_cut(move || {
+            count.fetch_add(1, Ordering::Relaxed);
+        });
+        assert_eq!(closed.load(Ordering::Relaxed), 0);
+        sink.cutoff().cut();
+        sink.cutoff().cut();
+        sink.samples(vec![0.0]);
+        assert_eq!(heard.load(Ordering::Relaxed), 1);
+        assert_eq!(closed.load(Ordering::Relaxed), 1);
+        // A microphone that opened after the cut is closed as it registers.
+        let count = Arc::clone(&closed);
+        sink.cutoff().on_cut(move || {
+            count.fetch_add(1, Ordering::Relaxed);
+        });
+        assert_eq!(closed.load(Ordering::Relaxed), 2);
+    }
 }

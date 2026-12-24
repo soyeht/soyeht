@@ -7,12 +7,16 @@
 //! Half duplex: nothing here cancels the echo of the loudspeaker, so the loop does not listen while
 //! the avatar speaks (`VoiceLoopOptions::half_duplex`), and headphones are recommended.
 //!
-//! What cpal asks to stay on one thread (a stream) stays on a thread of this crate's own, so the
-//! two types are `Send` and the loop may own them.
+//! Every call that opens or closes a stream runs on a thread of this crate's own (`line`), with a
+//! deadline for a start, so whoever wants a stream, or lets one go, is never held by the system. The
+//! streams stay on those threads, so the two types are `Send` and the loop may own them.
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
 mod capture;
 mod device;
+#[cfg(test)]
+mod held_tests;
+mod line;
 mod microphone;
 mod playback;
 mod resample;
