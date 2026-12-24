@@ -295,7 +295,9 @@ def part_outcome(job: dict, another_failed: bool = False) -> str:
                 "asks for a runner again")
     failed = [step["name"] for step in job["steps"] if step["conclusion"] == FAILURE]
     if failed == [GATE_STEP]:
-        return f"FAILED in a step of the gate: `gh run view --job {job['id']} --log-failed` names it"
+        # Not `gh run view --log-failed`, which refuses while another job of the run goes on.
+        return (f"FAILED in a step of the gate: `gh api repos/{{owner}}/{{repo}}/actions/jobs/{job['id']}/logs | "
+                "grep -E 'FAILED|✘| error: '` names it")
     if failed:
         return f"FAILED outside the gate's steps, at {', '.join(failed)}: the runner's fault or the workflow's"
     return f"was stopped ({conclusion}) before it ended, by the failure of another part, a newer push or a time limit"

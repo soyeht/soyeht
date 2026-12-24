@@ -463,8 +463,9 @@ code changed, and a second run when the base becomes main.
 
 A red gate prints one line for each part. A part that a runner never took has no runner and no step, and its
 conclusion is `cancelled`; a test that failed gives `failure`, in the step `Gate`. The first asks for
-`gh run rerun RUN --failed`, the second for a fix. What GitHub concludes when it gives up on a queued job by
-itself has not been seen yet.
+`gh run rerun RUN --failed`, the second for a fix. GitHub gives up on a queued job by itself: it was seen once,
+on 2026-12-24, after 15 minutes, with that conclusion and the annotation "The job was not acquired by Runner
+of type hosted even after multiple attempts".
 
 The first part that fails still stops the others, so a red Linux part can hide the result of a Mac one. That
 is a choice to look at again with a week of numbers.

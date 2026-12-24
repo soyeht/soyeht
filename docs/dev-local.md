@@ -49,11 +49,12 @@ edit of the title or body never starts or stops them; a new push, a change of ba
 ```sh
 gh pr checks NUMBER --watch                                   # waits; `gate mac` and `gate mac-apps` are the two
 uv run python scripts/hosted_gate.py parts --run RUN          # one line per part: failed, stopped, or never ran
-gh run view --job JOB --log-failed | grep -E 'FAILED step|✘|error:'   # what failed
+gh api repos/{owner}/{repo}/actions/jobs/JOB/logs | grep -E 'FAILED|✘| error: '   # what failed
 gh run rerun RUN --failed                                     # when no runner took a part
 ```
 
-RUN and JOB are the two numbers of the link that `gh pr checks` prints. A Mac part that never ran tested nothing: it
+RUN and JOB are the two numbers of the link that `gh pr checks` prints; the braces are for `gh` to fill in.
+`gh run view --log-failed` gives the same only when the whole run has ended. A Mac part that never ran tested nothing: it
 has no runner and no step. The log of the job `plan` names every step left to the full tier, with the reason.
 
 The compiled crates come from a cache that a push to main fills once a day and after a change of a lockfile
