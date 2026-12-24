@@ -12,6 +12,7 @@ import SwiftUI
   private let style: AgentConversationStyle
   private let openTerminal: () -> Void
   @State private var pin = AgentTranscriptPin()
+  @State private var thoughts = AgentRowDisclosure()
   @State private var caret = AgentComposerCaret()
   @State private var dictation = DictationController(makeSession: {
     DictationEngineStore.shared.session()
@@ -67,14 +68,17 @@ import SwiftUI
               .buttonStyle(PanePillButtonStyle(.secondary, style: style))
           }
           ForEach(rows) { row($0) }
-          Color.clear.frame(height: PaneInteriorMetrics.cardVerticalPadding)
-            .id(AgentConversationFollow.bottomAnchor)
+          AgentTranscriptEnd()
         }
         .padding(.horizontal, inset)
         .padding(.top, PaneInteriorMetrics.cardVerticalPadding)
       }
-      .defaultScrollAnchor(.bottom)
-      .keepsAtBottom(proxy, pin: $pin)
+      .liesAtBottom(opensAtEnd: true)
+      .keepsAtBottom(
+        proxy, pin: $pin,
+        content: TranscriptContent(
+          revision: view.latestRevision, rows: rows.count, open: [thoughts])
+      )
       .onChange(of: AgentTranscriptNewest(count: rows.count, id: rows.last?.id)) { _, _ in
         guard pin.isPinned else { return }
         proxy.scrollTo(AgentConversationFollow.bottomAnchor, anchor: .bottom)
@@ -88,7 +92,7 @@ import SwiftUI
       VStack(alignment: .leading, spacing: PaneInteriorMetrics.tightSpacing) {
         AgentTranscriptRow(
           message: message, revision: revision, workspaceId: pane?.workspaceId ?? "",
-          workspaceRoot: workspaceRoot, style: style
+          workspaceRoot: workspaceRoot, style: style, thoughts: $thoughts
         ).equatable()
         if truncated { note("Cut short here. The terminal has all of it.") }
       }

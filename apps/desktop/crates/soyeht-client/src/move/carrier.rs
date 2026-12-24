@@ -1,17 +1,17 @@
 //! The carrier: who it talks to, what the person chose, and the calls that do not move anything.
 
 use super::{
-    machine::{Machine, Time},
+    machine::{Machine, Time, offers_session_move},
     outcome::{Cause, Outcome, Refused, Report},
     start::Decision,
 };
-use crate::{Error, Result, snapshot::offers};
+use crate::{Error, Result};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use soyeht_protocol::{
-    EngineCapability, MoveCheckParams, MoveCheckResult, MoveFinding, MovePeer, MovePushParams,
-    MovePushResult, MoveRefusal, MoveSide, MoveSummary, MoveTargetCheckParams,
-    MoveTargetCheckResult, MoveWarning, Request,
+    MoveCheckParams, MoveCheckResult, MoveFinding, MovePeer, MovePushParams, MovePushResult,
+    MoveRefusal, MoveSide, MoveSummary, MoveTargetCheckParams, MoveTargetCheckResult, MoveWarning,
+    Request,
 };
 use std::sync::{
     Mutex, PoisonError,
@@ -220,8 +220,8 @@ impl<'a> Carrier<'a> {
     /// target can receive it. A refusal ends it; nothing has been changed anywhere.
     pub fn check(&self, pane_id: &str) -> std::result::Result<Checked, Box<Outcome>> {
         for end in [End::Source, End::Target] {
-            let capabilities = self.party(end).machine.capabilities();
-            if !offers(&capabilities, EngineCapability::SessionMove) {
+            // One that has not answered yet is asked, and does not answer.
+            if offers_session_move(self.party(end).machine) == Some(false) {
                 return Err(Box::new(refused(end.side(), MoveRefusal::EngineTooOld)));
             }
         }
