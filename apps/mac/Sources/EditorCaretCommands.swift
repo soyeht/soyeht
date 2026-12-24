@@ -10,7 +10,7 @@ extension EditorNativeViewport.Coordinator {
   /// Where the text view has its caret, which is the person's unless that one is away.
   func caretPosition() -> TextPosition? { position(at: textView.selectedRange().location) }
 
-  /// The person or a jump put the caret in the text on screen.
+  /// The person put the caret in the text on screen.
   func caretWasPlaced() { caret.placed(on: caretPosition()?.line) }
 
   /// Keeps a key for the caret when that is not on screen, and brings the caret there. `ranges`

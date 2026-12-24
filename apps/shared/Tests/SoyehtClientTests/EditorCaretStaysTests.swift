@@ -238,6 +238,9 @@
     client.acceptEditorRead(try surface.engine.page(from: 5_000), requested: 2_000)
     surface.look += 1
     surface.draw()
+    // Not while the view is drawn, whose update must not change what it observes.
+    #expect(client.problem == nil)
+    try await until { client.problem != nil }
     #expect(client.problem == ClientPolicy.editorKeysNotTyped)
     #expect(surface.engine.revision == 1)
   }
@@ -316,6 +319,7 @@
     for _ in 0..<EditorCaretKeeper.keyLimit { _ = surface.caret.holds { done += 1 } }
     #expect(surface.engine.client.problem == nil)
     _ = surface.caret.holds { done += 1 }
+    try await until { surface.engine.client.problem != nil }
     #expect(surface.engine.client.problem == ClientPolicy.editorKeysNotTyped)
     try await until { read.isAsked }
     surface.engine.beforeRead = nil
@@ -450,9 +454,11 @@
   }
 
   /// What the engine refused stays, whatever page arrives, until the person discards it; the
-  /// caret is then on a line the file has.
-  @MainActor @Test(arguments: [14, 2])
-  func whatTheEngineRefusedStaysUntilItIsDiscarded(left count: Int) async throws {
+  /// caret is then on a line the file has. Another program leaves `cut` lines, or nothing changed
+  /// and the file has the revision that is on screen.
+  @MainActor @Test(arguments: [nil, 14, 2])
+  func whatTheEngineRefusedStaysUntilItIsDiscarded(cut: Int?) async throws {
+    let count = cut ?? 14
     let surface = try await CaretSurface(numberedLines(14))
     let client = surface.engine.client
     try surface.click(line: 5, column: 0)
@@ -462,7 +468,7 @@
     surface.draw()
     let held = surface.text
     #expect(held.contains("xline 6"))
-    try surface.engine.truncate(to: count)
+    if let cut { try surface.engine.truncate(to: cut) }
     try await client.refreshEditorFile("file-1")
     surface.type("y")
     // The page with the refused text is no old one: a change of the theme draws it.
@@ -479,7 +485,7 @@
     #expect(surface.position == (count == 14 ? [5, 1] : [1, 6]))
     #expect(surface.engine.view?.viewportRequestedLines == EditorViewportPaging.pageLines)
     surface.type("z")
-    try await surface.settle(revision: 3)
+    try await surface.settle(revision: cut == nil ? 2 : 3)
     #expect(surface.engine.lines[count == 14 ? 5 : 1] == (count == 14 ? "lzine 6" : "line 2z"))
   }
 

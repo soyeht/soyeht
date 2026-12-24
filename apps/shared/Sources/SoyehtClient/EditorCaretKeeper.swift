@@ -115,16 +115,28 @@ import SoyehtProtocol
     return [NSRange(location: offset, length: 0)]
   }
 
-  /// The person, or a jump, put the caret on `line` of the text on screen. Keys that waited to
-  /// be done elsewhere are dropped: this is not the place they were typed for.
+  /// The person put the caret on `line` of the text on screen.
   public func placed(on line: @autoclosure () -> UInt32?) {
-    guard let caret = away else { return }
-    (away, told) = (nil, false)
-    if caret.line == line() { return releaseSoon() }
-    waiting = []
     // The page on its way would bring the caret back to where it was.
-    if asking != nil { client?.forgetEditorTarget(fileId, at: caret) }
-    asking = nil
+    if let left = leave(for: line()) { client?.forgetEditorTarget(fileId, at: left) }
+  }
+
+  /// A jump put the caret on `line`, while the view was drawn. Its target took the place of the
+  /// one that would bring the caret back.
+  public func landed(on line: @autoclosure () -> UInt32?) { _ = leave(for: line()) }
+
+  /// The caret is on `line` now. Keys that waited to be done elsewhere are dropped: this is not
+  /// the place they were typed for. Returns where the caret was when its page is on its way.
+  private func leave(for line: @autoclosure () -> UInt32?) -> TextPosition? {
+    guard let caret = away else { return nil }
+    (away, told) = (nil, false)
+    if caret.line == line() {
+      releaseSoon()
+      return nil
+    }
+    waiting = []
+    defer { asking = nil }
+    return asking == nil ? nil : caret
   }
 
   /// Takes a key whose place is the caret when the text on screen does not hold the caret, or
@@ -166,8 +178,9 @@ import SoyehtProtocol
     tell()
   }
 
+  /// Said after the render that may have found the keys without a page.
   private func tell() {
-    if !told { client?.tellEditorKeysNotTyped() }
+    if !told { Task { client?.tellEditorKeysNotTyped() } }
     told = true
   }
 

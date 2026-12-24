@@ -175,7 +175,8 @@
       if drawing == .draws, let target, let range = EditorViewportPaging.landing(target, in: shown)
       {
         landed = target.id
-        select(range)
+        ranges = [range]
+        caret.landed(on: position(range.location)?.line)
         visibleFrom = target.position.line > 10 ? target.position.line - 10 : 0
       }
       readAhead(view, page)

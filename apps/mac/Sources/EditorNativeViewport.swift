@@ -697,7 +697,7 @@ struct EditorNativeViewport: NSViewRepresentable {
       else { return }
       appliedNavigationId = target.id
       textView.setSelectedRange(range)
-      caretWasPlaced()
+      caret.landed(on: caretPosition()?.line)
       textView.scrollRangeToVisible(range)
       selectionChanged()
     }
