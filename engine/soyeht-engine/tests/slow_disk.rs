@@ -3,69 +3,37 @@
 //! seconds (a full flush of the drive on macOS), and the tick used to wait for it with the Core
 //! lock held, so output of every pane and every request on every connection waited too.
 //! The editor's autosave writes, flushes and renames a file the same way, and used to do it
-//! with the lock held too. The test engine pauses before each flush and each save
-//! (`SOYEHT_TEST_SLOW_DISK_MS`).
+//! with the lock held too. In these tests the disk of the test engine does not answer until the
+//! test lets it (`test-hold-disk`), which is the slowest a disk can be: whatever the engine still
+//! does meanwhile, it does without waiting for the disk.
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod support;
 
 use serde_json::{Value, json};
-use soyeht_platform::testing::load_scaled;
+use soyeht_platform::testing::Held;
 use std::{
     fs, thread,
     time::{Duration, Instant},
 };
-use support::{Client, Rig, Ticker, longest_gap};
+use support::{Client, Rig, Ticker, wait_until};
 
-/// How long each flush takes. The old tick waited this long for every chunk of output.
-const FLUSH: &str = "1500";
-/// How long the engine is watched.
-const WINDOW: Duration = Duration::from_secs(5);
-/// The longest stretch a watcher may get no terminal frame, or a request no reply. With the
-/// flush in the tick both are as long as a flush; without it, a scheduling delay.
-const STALL_CEILING: Duration = Duration::from_millis(700);
-/// The autosave starts this long after an edit (500 ms) and then waits for the disk; a request
-/// sent this long after the edit meets the save in flight.
-const DURING_THE_SAVE: Duration = Duration::from_millis(900);
-
-/// Watches the engine for `WINDOW` while `work` runs, and returns the longest stretch a watcher
-/// of a terminal got no frame, the slowest reply to a request, and what `work` returned.
-fn stalls<T>(rig: &Rig, work: impl FnOnce() -> T) -> (Duration, Duration, T) {
-    let mut client = rig.client();
-    let (_, pane) = client.create(rig);
-    let ticker = Ticker::start(rig, &mut client, &pane);
-
-    let started = Instant::now();
-    let work = work();
-    let mut slowest_request = Duration::ZERO;
-    let mut prober = rig.client();
-    while started.elapsed() < WINDOW {
-        let asked = Instant::now();
-        prober.call("engine.status", json!({}));
-        slowest_request = slowest_request.max(asked.elapsed());
-        thread::sleep(Duration::from_millis(100));
-    }
-    let ended = Instant::now();
-    let arrivals = ticker.finish();
-    let silence = longest_gap(&arrivals, started, ended);
-    eprintln!(
-        "{} terminal frames in {WINDOW:?}; longest silence {silence:?}; \
-         slowest engine.status {slowest_request:?}",
-        arrivals.len()
-    );
-    (silence, slowest_request, work)
+/// An engine whose disk a test can hold.
+fn rig() -> Rig {
+    Rig::with_environment(&[("SOYEHT_TEST_HELD_DISK", "1")])
 }
 
-fn assert_flowing(silence: Duration, slowest_request: Duration, what: &str) {
-    assert!(
-        silence < STALL_CEILING,
-        "no terminal frame for {silence:?}: the engine waited for {what}"
-    );
-    assert!(
-        slowest_request < STALL_CEILING,
-        "a request waited {slowest_request:?}: the Core lock was held across {what}"
-    );
+/// From now on the disk does not answer, until this is dropped.
+fn hold_disk(rig: &Rig) -> Held {
+    Held::at(rig.path.join("test-hold-disk")).unwrap()
+}
+
+/// A loop that prints in a pane of its own.
+fn ticker(rig: &Rig) -> Ticker {
+    let mut client = rig.client();
+    let (_, pane) = client.create(rig);
+    Ticker::start(rig, &mut client, &pane)
 }
 
 /// A folder with `note.txt` holding "one\n", opened as a workspace by `editor`.
@@ -77,47 +45,57 @@ fn open_note(rig: &Rig, editor: &mut Client, name: &str) -> (std::path::PathBuf,
     (folder, editor.open_file(&workspace, "note.txt"))
 }
 
-#[test]
-fn a_slow_disk_does_not_stall_terminal_output_or_requests() {
-    let rig = Rig::with_environment(&[("SOYEHT_TEST_SLOW_DISK_MS", FLUSH)]);
-    let (silence, slowest_request, ()) = stalls(&rig, || {});
-    assert_flowing(silence, slowest_request, "the disk");
+fn wait_for_text(path: &std::path::Path, text: &str) {
+    wait_until("the save reaches the disk", || {
+        fs::read_to_string(path).unwrap() == text
+    });
 }
 
-/// The autosave of an edited file takes `FLUSH` to reach the disk. The tick used to wait for it
-/// with the Core lock held (ADR 0097).
+#[test]
+fn a_slow_disk_does_not_stall_terminal_output_or_requests() {
+    let rig = rig();
+    let ticker = ticker(&rig);
+    let mut prober = rig.client();
+
+    let disk = hold_disk(&rig);
+    wait_until("a flush of the output", || disk.reached("flush"));
+    ticker.assert_flowing(&mut prober);
+    drop(disk);
+    ticker.finish();
+}
+
+/// The tick used to wait for the save of an edited file with the Core lock held (ADR 0097).
 #[test]
 fn a_slow_autosave_does_not_stall_terminal_output_or_requests() {
-    let rig = Rig::with_environment(&[("SOYEHT_TEST_SLOW_DISK_MS", FLUSH)]);
+    let rig = rig();
     let mut editor = rig.client();
     let (folder, opened) = open_note(&rig, &mut editor, "autosave-folder");
+    let ticker = ticker(&rig);
 
-    let (silence, slowest_request, ()) = stalls(&rig, || {
-        editor.type_text(&opened, 3, " two");
-    });
+    let disk = hold_disk(&rig);
+    editor.type_text(&opened, 3, " two");
+    wait_until("the autosave", || disk.reached("save"));
+    ticker.assert_flowing(&mut editor);
+    drop(disk);
+    ticker.finish();
 
-    assert_eq!(
-        fs::read_to_string(folder.join("note.txt")).unwrap(),
-        "one two\n",
-        "the autosave still reached the disk"
-    );
-    assert_flowing(silence, slowest_request, "the save");
+    wait_for_text(&folder.join("note.txt"), "one two\n");
 }
 
 /// The delete of a folder whose text is still being saved, and a file made in it right behind, on one
 /// connection. The file is refused or made after the delete: it never goes with the folder.
 #[test]
 fn a_file_made_behind_a_delete_that_waits_for_a_save_is_not_lost() {
-    // Shorter than the wait of a delete for a save, so that the delete goes on after it.
-    let rig = Rig::with_environment(&[("SOYEHT_TEST_SLOW_DISK_MS", "500")]);
+    let rig = rig();
     let mut editor = rig.client();
     let project = rig.path.join("project");
     fs::create_dir_all(project.join("big")).unwrap();
     fs::write(project.join("big/note.txt"), "one\n").unwrap();
     let workspace = editor.add_workspace(&project, "delete-then-create");
     let opened = editor.open_file(&workspace, "big/note.txt");
-    editor.type_text(&opened, 3, " two");
 
+    let disk = hold_disk(&rig);
+    editor.type_text(&opened, 3, " two");
     let delete = editor.send(
         "project.entry.delete",
         json!({"workspaceId":workspace,"path":"big","permanent":true,"idempotencyKey":"delete"}),
@@ -127,6 +105,9 @@ fn a_file_made_behind_a_delete_that_waits_for_a_save_is_not_lost() {
         json!({"workspaceId":workspace,"path":"big/new.txt","kind":"file",
             "idempotencyKey":"create"}),
     );
+    // The delete starts the save of what was typed and waits for it; then the disk answers.
+    wait_until("the save", || disk.reached("save"));
+    drop(disk);
     let (deleted, created) = (editor.wait(delete), editor.wait(create));
 
     let refused = created["error"]["data"]["kind"] == "stale_version";
@@ -136,67 +117,78 @@ fn a_file_made_behind_a_delete_that_waits_for_a_save_is_not_lost() {
     );
 }
 
+/// How long a rename waits for a save in flight before it is refused, as in `editor/disk_effects.rs`.
+const SETTLE_WAIT: Duration = Duration::from_millis(1500);
+
 /// A rename that meets a save in flight waits for it, but off the lock: the person who renamed
-/// waits, nobody else does (ADR 0097). It used to sleep under the Core lock.
+/// waits, nobody else does (ADR 0097). It used to sleep under the Core lock. The disk is held for
+/// longer than the rename waits, so the last `SETTLE_WAIT` before its answer are all wait, and a
+/// request sent in them is answered in them only when the lock is free.
 #[test]
 fn a_rename_during_a_slow_save_waits_without_stalling_the_engine() {
-    let rig = Rig::with_environment(&[("SOYEHT_TEST_SLOW_DISK_MS", FLUSH)]);
+    let rig = rig();
     let mut editor = rig.client();
+    let mut prober = rig.client();
     let (folder, opened) = open_note(&rig, &mut editor, "rename-folder");
-    let workspace = opened["file"]["workspaceId"].clone();
+    let rename = |key: &str| {
+        json!({"workspaceId":opened["file"]["workspaceId"],"from":"note.txt","to":"moved.txt",
+            "idempotencyKey":key})
+    };
 
-    let (silence, slowest_request, renamed) = stalls(&rig, || {
-        editor.type_text(&opened, 3, " two");
-        thread::sleep(DURING_THE_SAVE);
-        let id = editor.send(
-            "project.entry.rename",
-            json!({"workspaceId":workspace,"from":"note.txt","to":"moved.txt","idempotencyKey":"rename"}),
-        );
-        (id, Instant::now())
+    let disk = hold_disk(&rig);
+    editor.type_text(&opened, 3, " two");
+    wait_until("the autosave", || disk.reached("save"));
+    let first = rename("during the save");
+    let renaming = thread::spawn(move || {
+        let reply = editor.request("project.entry.rename", first);
+        (reply, Instant::now(), editor)
     });
-    let (id, sent) = renamed;
-    let reply = editor.wait(id);
+    let mut answered = Vec::new();
+    while !renaming.is_finished() {
+        let sent = Instant::now();
+        prober.call("engine.status", json!({}));
+        answered.push((sent, Instant::now()));
+        thread::sleep(Duration::from_millis(10));
+    }
+    let (refused, ended, mut editor) = renaming.join().unwrap();
+    let meanwhile = answered
+        .iter()
+        .filter(|(sent, received)| ended - *sent < SETTLE_WAIT && *received < ended)
+        .count();
+    assert!(meanwhile >= 3, "the rename waited with the Core lock held");
+    assert_eq!(refused["error"]["data"]["kind"], "stale_version");
+    assert!(!folder.join("moved.txt").exists(), "nothing moved");
 
-    assert!(reply.get("error").is_none(), "{reply}");
-    assert!(
-        sent.elapsed() < Duration::from_secs(30),
-        "the rename was answered"
-    );
+    drop(disk);
+    wait_for_text(&folder.join("note.txt"), "one two\n");
+    editor.call("project.entry.rename", rename("after the save"));
     assert!(!folder.join("note.txt").exists(), "nothing was recreated");
-    assert_eq!(
-        fs::read_to_string(folder.join("moved.txt")).unwrap(),
-        "one two\n",
-        "the save landed before the file moved"
-    );
-    assert_flowing(silence, slowest_request, "a rename");
+    wait_for_text(&folder.join("moved.txt"), "one two\n");
 }
 
-/// A tab closed while its save is in flight is finished by a second save, which also takes
-/// `FLUSH`. That save used to run under the lock too.
+/// A tab closed while its save is in flight is finished by a second save, which waits for the
+/// disk too. That save used to run under the lock.
 #[test]
 fn closing_a_tab_during_a_slow_save_finishes_it_without_stalling_the_engine() {
-    let rig = Rig::with_environment(&[("SOYEHT_TEST_SLOW_DISK_MS", FLUSH)]);
+    let rig = rig();
     let mut editor = rig.client();
+    let mut prober = rig.client();
     let (folder, opened) = open_note(&rig, &mut editor, "close-folder");
     let pane = opened["file"]["paneId"].clone();
+    let ticker = ticker(&rig);
 
-    let (silence, slowest_request, ()) = stalls(&rig, || {
-        let first = editor.type_text(&opened, 3, " two");
-        thread::sleep(DURING_THE_SAVE);
-        // Typed after the save began, then the tab is closed.
-        editor.type_text(&first, 7, " three");
-        editor.call(
-            "pane.close",
-            json!({"paneId":pane,"idempotencyKey":"close-during-save"}),
-        );
-    });
+    let disk = hold_disk(&rig);
+    let first = editor.type_text(&opened, 3, " two");
+    wait_until("the autosave", || disk.reached("save"));
+    // Typed after the save began, then the tab is closed.
+    editor.type_text(&first, 7, " three");
+    editor.call(
+        "pane.close",
+        json!({"paneId":pane,"idempotencyKey":"close-during-save"}),
+    );
+    ticker.assert_flowing(&mut prober);
+    drop(disk);
+    ticker.finish();
 
-    // Both saves are slow and the second starts when the first ends: give it time to land.
-    let note = folder.join("note.txt");
-    let deadline = Instant::now() + load_scaled(Duration::from_secs(10));
-    while fs::read_to_string(&note).unwrap() != "one two three\n" {
-        assert!(Instant::now() < deadline, "the closed file was never saved");
-        thread::sleep(Duration::from_millis(100));
-    }
-    assert_flowing(silence, slowest_request, "the save of a closed tab");
+    wait_for_text(&folder.join("note.txt"), "one two three\n");
 }
