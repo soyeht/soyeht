@@ -187,7 +187,8 @@
     /// What had the keyboard in a pane that is closing.
     private var closing: Holder?
     private var watch: NSKeyValueObservation?
-    private var monitor: Any?
+    /// Sees every key of the application, so there is one only while something waits or is up.
+    private(set) var monitor: Any?
 
     init(rule: PaneMenuAvailability) {
       self.rule = rule

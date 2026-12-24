@@ -73,10 +73,14 @@
       let text = try #require(desk.editor("a"))
       desk.window.makeFirstResponder(text)
       desk.select("a")
+      let keyboard = try #require(desk.keyboard)
+      #expect(keyboard.monitor == nil, "nothing is asked for")
       desk.menu.asks(for: \.closingPane)
-      for key in ["4", "\r"] { NSApp.sendEvent(try keyPress(key, code: 0, in: desk.window)) }
+      #expect(keyboard.monitor != nil, "in the same turn")
+      for key in ["4", "\r"] { try desk.press(key) }
       #expect(text.keys == 0 && desk.has(text), "the keyboard stays, for when it is answered")
       desk.select("a")
+      #expect(keyboard.monitor == nil)
       try desk.press("X")
       #expect(text.keys == 1 && text.string.contains("X"))
     }
