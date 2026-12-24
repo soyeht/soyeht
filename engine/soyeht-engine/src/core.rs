@@ -8,7 +8,10 @@ use crate::{
     tasks::{revision::GitRevision, worktree::CommandWorktree},
 };
 use serde_json::{Value, json};
-use soyeht_platform::log::{self, Line};
+use soyeht_platform::{
+    hold_cost::step,
+    log::{self, Line},
+};
 use soyeht_protocol::{
     PaneState, PaneStateChangedDraft, StateSource, event,
     profile::{DEV, PTYD_SOCKET, Profile},
@@ -162,13 +165,13 @@ fn engine_signing_key(store: &Store) -> Result<ed25519_dalek::SigningKey> {
 }
 
 impl Core {
-    /// Whether the last pump left a subscriber behind (see `tick_due`).
-    pub(crate) fn streams_behind(&self) -> bool {
-        self.tick.streams_behind
+    /// What the tick remembers between its runs (see `tick_due`).
+    pub(crate) fn tick_state(&self) -> &crate::tick_due::State {
+        &self.tick
     }
 
-    pub(crate) fn note_streams_behind(&mut self, behind: bool) {
-        self.tick.streams_behind = behind;
+    pub(crate) fn tick_state_mut(&mut self) -> &mut crate::tick_due::State {
+        &mut self.tick
     }
 
     /// Makes the address this engine shows for pairing follow the port of `profile`.
@@ -294,6 +297,7 @@ impl Core {
         crate::avatars::interrupt_builds(&mut core);
         // A commit that was reading the folder when the engine stopped is asked for again.
         crate::moves::reconcile(&mut core);
+        crate::store_backups::remove_old(&mut core);
         Ok(core)
     }
 
@@ -548,6 +552,9 @@ impl Core {
             return Ok(());
         }
         if let Some(instance) = existing.filter(|instance| !instance.closed) {
+            if self.agent_leaves(id, instance) {
+                return self.replace_agent_process(id, instance);
+            }
             self.adopt(id, instance)?;
             // What it printed meanwhile is old.
             self.terminal_status_mut().found_again(id);
@@ -675,6 +682,8 @@ impl Core {
     /// never stops the terminal drain or the subsystems after it.
     pub fn poll_output(&mut self) -> Result<()> {
         self.apply_background();
+        // The disk takes what the panes have shown whether or not there is a supervisor.
+        self.isolated("terminal_writes", crate::terminal_writes::advance);
         self.isolated("editor", Self::advance_editor);
         self.isolated("project_tree", Self::advance_project_tree);
         self.isolated("skills", Self::advance_skills);
@@ -691,11 +700,11 @@ impl Core {
         self.isolated("harness_switches", Self::advance_harness_switches);
         self.isolated("retired_agents", Self::cleanup_retired_agent_processes);
         self.isolated("experiment_captures", Self::reconcile_experiment_captures);
-        let drained = self.drain_panes();
+        let drained = step("panes", || self.drain_panes());
         self.isolated("foreground", Self::advance_foreground);
         self.isolated("terminal_status", crate::terminal_status::advance);
         self.isolated("rendered_views", crate::rendered_view::advance);
-        self.advance_language_servers();
+        step("languages", || self.advance_language_servers());
         self.isolated("task_reviews", Self::advance_task_reviews);
         self.isolated("task_feedback", Self::advance_task_feedback);
         self.isolated("task_blocking", Self::advance_task_blocking);
@@ -706,38 +715,9 @@ impl Core {
         drained
     }
 
-    fn isolated(&mut self, subsystem: &'static str, step: fn(&mut Self) -> Result<()>) {
-        let result = step(self);
+    fn isolated(&mut self, subsystem: &'static str, work: fn(&mut Self) -> Result<()>) {
+        let result = step(subsystem, || work(self));
         self.background.report(subsystem, &result);
-    }
-
-    /// Moves new terminal and agent output from the supervisor into each
-    /// pane's screen. This is the terminal path.
-    pub(crate) fn drain_panes(&mut self) -> Result<()> {
-        self.sweep_watch();
-        let ids: Vec<_> = self
-            .panes
-            .iter()
-            .filter(|(_, p)| !p.stored.closed && p.stored.instance_id.is_some())
-            .map(|(id, _)| id.clone())
-            .collect();
-        for id in ids {
-            // Its output waits in the supervisor until the capture it belongs to is restored.
-            if self.capture_restore_pending(&id) {
-                continue;
-            }
-            // A tick woken by a read polls the agents and the panes a notice marked.
-            if self.polling_woken() && !self.agents.has(&id) && !self.pane_marked(&id) {
-                continue;
-            }
-            if self.agents.has(&id) {
-                let polled = self.poll_agent(&id);
-                self.settle_agent_poll(&id, polled)?;
-                continue;
-            }
-            self.drain_terminal(&id)?;
-        }
-        Ok(())
     }
 
     /// The pane `id` runs, for a caller that needs it to exist: an internal error when it does

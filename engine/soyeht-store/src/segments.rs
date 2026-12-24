@@ -6,9 +6,36 @@ use soyeht_platform::{
 use soyeht_protocol::limits;
 use std::collections::{BTreeSet, VecDeque};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
+use std::io::{self, ErrorKind, Read, Seek, SeekFrom};
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+mod append;
+pub use append::Append;
+
+/// Makes the writes of this thread fail as on a disk that fills up, part way through a file.
+/// Compiled only with `test-support`.
+#[cfg(feature = "test-support")]
+pub mod full_disk {
+    use std::cell::Cell;
+
+    thread_local! {
+        static ROOM: Cell<Option<usize>> = const { Cell::new(None) };
+    }
+
+    /// The bytes the disk still takes, or `None` for a disk that takes them all.
+    pub fn leave(room: Option<usize>) {
+        ROOM.set(room);
+    }
+
+    /// How much of a write of `size` bytes fits, when not all of it does.
+    pub(super) fn room_for(size: usize) -> Option<usize> {
+        let room = ROOM.get()?;
+        ROOM.set(Some(room.saturating_sub(size)));
+        (room < size).then_some(room)
+    }
+}
 
 mod sizes;
 pub use sizes::Size;
@@ -86,6 +113,22 @@ pub enum Record<B = Vec<u8>> {
     Data { offset: u64, bytes: B },
     Gap { from: u64, to: u64 },
 }
+
+/// A record whose bytes the screen's memory, the log and a capture share.
+pub type SharedRecord = Record<Arc<Vec<u8>>>;
+
+impl From<Record> for SharedRecord {
+    fn from(record: Record) -> Self {
+        match record {
+            Record::Data { offset, bytes } => Self::Data {
+                offset,
+                bytes: Arc::new(bytes),
+            },
+            Record::Gap { from, to } => Self::Gap { from, to },
+        }
+    }
+}
+
 impl<B: Deref> Record<B>
 where
     B::Target: AsRef<[u8]>,
@@ -121,10 +164,15 @@ pub struct Log {
     segments: VecDeque<Segment>,
     index: VecDeque<Entry>,
     next: u64,
-    /// Segments that hold records written but not yet flushed (see `append_unsynced`).
+    /// Segments that hold records written but not yet flushed (see `prepare`).
     unsynced: BTreeSet<u64>,
     /// A segment was created or removed since the directory was last flushed.
     directory_unsynced: bool,
+    /// Segments retention let go of whose files the next write removes.
+    expired: Vec<u64>,
+    /// The newest segment a write was prepared for. Past the last one of the log, its file is what a
+    /// write that was never taken in may have left.
+    attempted: u64,
     /// The sizes the output was written at (ADR 0224).
     sizes: Sizes,
     pub recovered_truncated_tail: bool,
@@ -184,6 +232,8 @@ impl Log {
             next: 0,
             unsynced: BTreeSet::new(),
             directory_unsynced: false,
+            expired: Vec::new(),
+            attempted: 0,
             sizes: Sizes::default(),
             recovered_truncated_tail: false,
         };
@@ -252,9 +302,9 @@ impl Log {
     /// A record read at start may have been written and never flushed, if the engine ended before
     /// its flush. A log written only by flushed appends can hold such a record only in its newest
     /// file, which is flushed now, before anything is acknowledged: that is one flush per pane,
-    /// not one per retained file. The older files stay owed: a log written by `append_unsynced`
-    /// (the terminal) can hold one in any of them, and `take_unsynced` flushes them off the lock
-    /// before the pane's output is acknowledged.
+    /// not one per retained file. The older files stay owed: a log written off the lock (the
+    /// terminal, by `prepare` and `commit`) can hold one in any of them, and `take_unsynced`
+    /// flushes them before the pane's output is acknowledged.
     fn settle_unsynced_at_start(&mut self) -> Result<()> {
         let Some(newest) = self.segments.back().map(|segment| segment.number) else {
             return Ok(());
@@ -288,17 +338,22 @@ impl Log {
     }
 
     /// Writes the record and flushes it to the disk before returning.
-    pub fn append(&mut self, record: Record) -> Result<()> {
-        self.write(record, true)
+    pub fn append(&mut self, record: SharedRecord) -> Result<()> {
+        hold_cost::timed(Cost::Segment, || {
+            let append = self.prepare(vec![record])?;
+            append.write_files(true)?;
+            let directory_was_owed = self.directory_unsynced && !append.changes_directory();
+            self.commit(&append)?;
+            // One flush covers every earlier write to these files.
+            for part in &append.parts {
+                self.unsynced.remove(&part.number);
+            }
+            self.directory_unsynced = directory_was_owed;
+            Ok(())
+        })
     }
 
-    /// Writes the record and returns without flushing it. The record is readable at once;
-    /// `take_unsynced` hands out the flush that makes it survive a power loss.
-    pub fn append_unsynced(&mut self, record: Record) -> Result<()> {
-        self.write(record, false)
-    }
-
-    /// The flush owed for the records `append_unsynced` wrote, once.
+    /// The flush owed for the records `commit` took in, once.
     pub fn take_unsynced(&mut self) -> Option<Unsynced> {
         if self.unsynced.is_empty() && !self.directory_unsynced {
             return None;
@@ -327,9 +382,16 @@ impl Log {
     }
 
     /// Notes that the output from `size.from` on is written at this size. False when the log
-    /// already said so. It is written to the disk with the first output of that size.
+    /// already said so. It touches no file: the write of the first output of that size takes it
+    /// along (see [`Log::prepare`]).
     pub fn note_size(&mut self, size: Size) -> bool {
-        hold_cost::timed(Cost::Segment, || self.sizes.note(size, self.next))
+        self.sizes.note(size)
+    }
+
+    /// Whether the log holds output of a size its files do not say: it was told of the size after
+    /// it took the output in. The next write says it, and one with no records does.
+    pub fn owes_size(&self) -> bool {
+        self.sizes.owes(self.next)
     }
 
     /// The sizes the output from `from` on was written at, oldest first: the one in force there,
@@ -337,95 +399,6 @@ impl Log {
     pub fn sizes_since(&self, from: u64) -> Vec<Size> {
         self.sizes.since(from)
     }
-
-    fn write(&mut self, record: Record, flush: bool) -> Result<()> {
-        hold_cost::timed(Cost::Segment, || self.write_record(record, flush))
-    }
-
-    fn write_record(&mut self, record: Record, flush: bool) -> Result<()> {
-        if record.from() != self.next || record.end() <= record.from() {
-            return Err(Error::InvalidTerminalRecord);
-        }
-        let encoded = encode(&record)?;
-        let need_new = self.segments.back().is_none_or(|segment| {
-            segment.size + encoded.len() as u64 > limits::SEGMENT_BYTES as u64
-        });
-        if need_new {
-            let number = self.segments.back().map(|s| s.number + 1).unwrap_or(0);
-            let path = self.directory.join(filename(number));
-            let mut file = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .owner_only()
-                .open(&path)?;
-            file.write_all(MAGIC)?;
-            if flush {
-                flush_to_disk(&file, &path)?;
-                flush_directory(&self.directory)?;
-                self.directory_unsynced = false;
-            } else {
-                // The flush of the segment and of the directory is owed with the records.
-                self.directory_unsynced = true;
-            }
-            self.segments.push_back(Segment {
-                number,
-                size: MAGIC.len() as u64,
-            });
-        }
-        let segment = self.segments.back_mut().ok_or(Error::SegmentIndexMissing)?;
-        let path = self.directory.join(filename(segment.number));
-        let mut file = OpenOptions::new().write(true).open_no_follow(&path)?;
-        file.set_len(segment.size)?;
-        file.seek(SeekFrom::Start(segment.size))?;
-        file.write_all(&encoded)?;
-        if flush {
-            // One flush covers every earlier write to this file.
-            flush_to_disk(&file, &path)?;
-            self.unsynced.remove(&segment.number);
-        } else {
-            self.unsynced.insert(segment.number);
-        }
-        self.index.push_back(Entry {
-            file: segment.number,
-            position: segment.size,
-            from: record.from(),
-            end: record.end(),
-        });
-        segment.size += encoded.len() as u64;
-        self.next = record.end();
-        self.sizes.reached(self.next);
-        let mut total: u64 = self.segments.iter().map(|s| s.size).sum();
-        while total > limits::PANE_RETENTION_BYTES as u64 && self.segments.len() > 1 {
-            let oldest_number = self
-                .segments
-                .front()
-                .ok_or(Error::SegmentIndexMissing)?
-                .number;
-            fs::remove_file(self.directory.join(filename(oldest_number)))?;
-            self.unsynced.remove(&oldest_number);
-            if flush {
-                flush_directory(&self.directory)?;
-                self.directory_unsynced = false;
-            } else {
-                self.directory_unsynced = true;
-            }
-            let oldest = self
-                .segments
-                .pop_front()
-                .ok_or(Error::SegmentRetentionLost)?;
-            total -= oldest.size;
-            while self
-                .index
-                .front()
-                .is_some_and(|entry| entry.file == oldest.number)
-            {
-                self.index.pop_front();
-            }
-            self.sizes.trim(self.first_offset());
-        }
-        Ok(())
-    }
-
     pub fn read(&self, from: u64, to: u64, maximum: usize) -> Result<Vec<Record>> {
         hold_cost::timed(Cost::Segment, || self.reader(from, to, maximum)?.read())
     }
@@ -498,26 +471,6 @@ impl Reader {
         }
         Ok(output)
     }
-}
-
-fn encode(record: &Record) -> Result<Vec<u8>> {
-    let (kind, payload) = match record {
-        Record::Data { offset, bytes }
-            if bytes.len() <= limits::TERMINAL_PAYLOAD_BYTES
-                && offset.checked_add(bytes.len() as u64).is_some() =>
-        {
-            (0, bytes.clone())
-        }
-        Record::Gap { to, .. } => (1, to.to_be_bytes().to_vec()),
-        _ => return Err(Error::TerminalRecordTooLarge),
-    };
-    let mut bytes = Vec::with_capacity(HEADER + payload.len() + CHECKSUM);
-    bytes.push(kind);
-    bytes.extend_from_slice(&record.from().to_be_bytes());
-    bytes.extend_from_slice(&(payload.len() as u32).to_be_bytes());
-    bytes.extend_from_slice(&payload);
-    bytes.extend_from_slice(&crc32fast::hash(&bytes).to_be_bytes());
-    Ok(bytes)
 }
 
 fn read_record(reader: &mut File) -> Result<Record> {

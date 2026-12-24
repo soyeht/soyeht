@@ -26,6 +26,7 @@ use crate::{
     offload::Done,
     ports::{SupervisorPort, call_supervisor},
     terminal_sizes::{TerminalSizes, resize_request},
+    terminal_writes,
 };
 use soyeht_ptyd::{
     client::{Client, IO_TIMEOUT},
@@ -410,7 +411,10 @@ impl Core {
     /// `engine.supervisor_follow_up_failed`, once per change of kind.
     pub(crate) fn settle_follow_ups(&mut self, used: &Supervisor, sent: Result<FollowUps>) {
         let result = sent.and_then(|sent| {
-            self.terminal_sizes().note_taken(sent.sizes);
+            // The output of a new size may be written already, and no more of it may come.
+            for id in self.terminal_sizes().note_taken(sent.sizes) {
+                terminal_writes::owe(self, &id);
+            }
             sent.result
         });
         let settled = self.settle_supervisor(used, result);
@@ -596,7 +600,8 @@ impl Core {
             .collect();
         // A confirmation says the supervisor may forget an operation, so it follows every input
         // on its way: one for that operation that the supervisor has not yet seen would find it
-        // forgotten and write again.
+        // forgotten and write again. One key is used again after its confirmation, on purpose: the
+        // part of a language server's write that the process took nothing of (`part_taken`).
         if batch
             .iter()
             .any(|request| matches!(request, Request::ConfirmInput { .. }))

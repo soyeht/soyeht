@@ -3,12 +3,15 @@
 //! the size it wrote for.
 //!
 //! The log writes one line for each size, `offset cols rows`, into the file `sizes` beside its
-//! segments, in the step that writes the first byte of that size, and drops the lines of a segment
-//! in the step that drops the segment. Only this module knows the file. Nothing it says is worth
-//! failing for: a file that is missing, empty or not readable is history of no known size.
+//! segments, in the write that has the first byte of that size, and drops the lines of a segment in
+//! the write that removes the segment. So it has the three steps of that write: [`Sizes::prepare`]
+//! and [`Sizes::commit`] touch only memory, and [`Change::write`] does the work on the file. Only
+//! this module knows the file. Nothing it says is worth failing for: a file that is missing, empty or
+//! not readable is history of no known size.
 
 use soyeht_platform::{fs::OpenOptionsPrivateExt, log};
 use soyeht_protocol::limits;
+use std::cell::Cell;
 use std::fs::OpenOptions;
 use std::io::{self, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
@@ -31,9 +34,9 @@ pub struct Size {
 /// before the first one was written at a size nobody noted.
 #[derive(Default)]
 pub(super) struct Sizes {
-    /// The sizes the log holds output of. They are in the file.
+    /// The sizes the file says, of output the log holds.
     written: Vec<Size>,
-    /// The sizes no output of the log was written at yet.
+    /// The sizes no write took along yet.
     waiting: Vec<Size>,
     file: PathBuf,
     /// The lines of the file, when the next one can be added to it. None when the file has to be
@@ -81,37 +84,54 @@ impl Sizes {
         }
     }
 
-    /// Notes that the output from `size.from` on is written at this size, in a log that ends at
-    /// `next`. False when the sizes already said so.
-    pub(super) fn note(&mut self, size: Size, next: u64) -> bool {
+    /// Notes that the output from `size.from` on is written at this size. False when the sizes
+    /// already said so.
+    pub(super) fn note(&mut self, size: Size) -> bool {
         let before = self.all();
         keep(&mut self.waiting, size);
-        let changed = self.all() != before;
-        self.reached(next);
-        changed
+        self.all() != before
     }
 
-    /// The log holds output up to `next`: the sizes of that output are written.
-    pub(super) fn reached(&mut self, next: u64) {
-        while self.waiting.first().is_some_and(|size| size.from < next) {
-            let size = self.waiting.remove(0);
-            if keep(&mut self.written, size) {
-                match self.lines {
-                    Some(lines) if lines < MOST_LINES => self.write(&[size], Some(lines)),
-                    _ => self.write(&self.written.clone(), None),
-                }
-            }
-        }
+    /// Whether output before `next` is of a size that is not written.
+    pub(super) fn owes(&self, next: u64) -> bool {
+        self.waiting.first().is_some_and(|size| size.from < next)
     }
 
-    /// The log holds nothing before `first` any more: neither do the sizes.
-    pub(super) fn trim(&mut self, first: u64) {
-        let ended = self.written.iter().skip(1).take_while(|s| s.from <= first);
-        let ended = ended.count();
-        self.written.drain(..ended);
-        if self.lines.is_some_and(|lines| lines > self.written.len()) {
-            self.write(&self.written.clone(), None);
+    /// What a write changes that leaves the log with output from `first` up to `next`: the sizes of
+    /// that output are written, and the ones of what is before it go. None when that is nothing.
+    pub(super) fn prepare(&self, first: u64, next: u64) -> Option<Change> {
+        let ended = |sizes: &[Size]| sizes.iter().skip(1).take_while(|s| s.from <= first).count();
+        if !self.owes(next) && ended(&self.written) == 0 {
+            return None;
         }
+        let reached = self.waiting.iter().take_while(|size| size.from < next);
+        let taken: Vec<Size> = reached.copied().collect();
+        let mut sizes = self.written.clone();
+        let mut added = taken.clone();
+        added.retain(|size| keep(&mut sizes, *size));
+        let ended = ended(&sizes);
+        sizes.drain(..ended);
+        let present = self
+            .lines
+            .filter(|lines| ended == 0 && lines + added.len() <= MOST_LINES);
+        let lines = if present.is_some() { &added } else { &sizes };
+        Some(Change {
+            text: lines.iter().map(line).collect(),
+            lines: present.unwrap_or(0) + lines.len(),
+            anew: present.is_none(),
+            file: self.file.clone(),
+            refused: Cell::new(self.refused),
+            taken,
+            sizes,
+        })
+    }
+
+    /// Takes in a change that was written. A size noted since then waits for the next write.
+    pub(super) fn commit(&mut self, change: &Change) {
+        self.waiting.retain(|size| !change.taken.contains(size));
+        self.written.clone_from(&change.sizes);
+        self.lines = Some(change.lines);
+        self.refused = change.refused.get();
     }
 
     /// The sizes of the output from `from` on, the one in force there first. The last can be of
@@ -133,34 +153,49 @@ impl Sizes {
         }
         all
     }
+}
 
-    /// Writes the lines of `sizes`: after the `present` ones, or as the whole file. As a record of
-    /// a terminal's output it is not flushed here, which would wait for the disk: after a power loss
-    /// a line can be missing, and its output is then taken to have the size before it (ADR 0224).
-    fn write(&mut self, sizes: &[Size], present: Option<usize>) {
-        if self.refused {
+/// What one write of the log changes in the file.
+pub(super) struct Change {
+    file: PathBuf,
+    /// The lines to write, after the ones the file has or, `anew`, in their place.
+    text: String,
+    anew: bool,
+    /// The lines the file has then.
+    lines: usize,
+    /// The sizes the file says then.
+    sizes: Vec<Size>,
+    /// The ones of them that waited.
+    taken: Vec<Size>,
+    /// The file refused this write or one before it.
+    refused: Cell<bool>,
+}
+
+impl Change {
+    /// Writes the lines. As a record of a terminal's output they are not flushed here: after a power
+    /// loss a line can be missing, and its output is then taken to have the size before it (ADR
+    /// 0224). A file that refuses them fails nothing.
+    pub(super) fn write(&self) {
+        if self.refused.get() || self.text.is_empty() {
             return;
         }
-        let text: String = sizes
-            .iter()
-            .map(|size| format!("{} {} {}\n", size.from, size.cols, size.rows))
-            .collect();
         let written = OpenOptions::new()
             .write(true)
             .create(true)
-            .append(present.is_some())
-            .truncate(present.is_none())
+            .append(!self.anew)
+            .truncate(self.anew)
             .owner_only()
             .open_no_follow(&self.file)
-            .and_then(|mut file| file.write_all(text.as_bytes()));
-        match written {
-            Ok(()) => self.lines = Some(present.unwrap_or(0) + sizes.len()),
-            Err(error) => {
-                self.refused = true;
-                log::failure("store.terminal_sizes_not_written", &error);
-            }
+            .and_then(|mut file| file.write_all(self.text.as_bytes()));
+        if let Err(error) = written {
+            self.refused.set(true);
+            log::failure("store.terminal_sizes_not_written", &error);
         }
     }
+}
+
+fn line(size: &Size) -> String {
+    format!("{} {} {}\n", size.from, size.cols, size.rows)
 }
 
 /// Adds `size` to `sizes`, in place of the ones from its offset on: a size nothing was written at

@@ -50,8 +50,9 @@ impl TerminalSizes<'_> {
         }
     }
 
-    /// Notes the sizes the supervisor gave to terminals.
-    pub(crate) fn note_taken(&mut self, sizes: Vec<Resized>) {
+    /// Notes the sizes the supervisor gave to terminals. Returns the panes that have a new one.
+    pub(crate) fn note_taken(&mut self, sizes: Vec<Resized>) -> Vec<String> {
+        let mut changed = Vec::new();
         for resized in sizes {
             let taken = self.panes.iter().find(|(_, running)| {
                 running.stored.instance_id.as_ref() == Some(&resized.instance_id)
@@ -69,17 +70,20 @@ impl TerminalSizes<'_> {
                 cols: resized.cols,
                 rows: resized.rows,
             };
-            self.note(&id, size);
+            if self.note(&id, size) {
+                changed.push(id);
+            }
         }
+        changed
     }
 
-    fn note(&mut self, id: &str, size: Size) {
-        let Some(running) = self.panes.get_mut(id) else {
-            return;
-        };
-        if running.screen.note_size(size) {
+    fn note(&mut self, id: &str, size: Size) -> bool {
+        let running = self.panes.get_mut(id);
+        let changed = running.is_some_and(|running| running.screen.note_size(size));
+        if changed {
             errors::log_if_failed("engine.terminal_size_not_told", self.tell(id, size));
         }
+        changed
     }
 
     fn tell(&self, id: &str, size: Size) -> Result<()> {

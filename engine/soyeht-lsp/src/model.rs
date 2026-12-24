@@ -1,6 +1,9 @@
 use crate::{Error, Result};
 use serde_json::Value;
-use soyeht_protocol::{DiagnosticSeverity, FileSymbolKind};
+use soyeht_protocol::{DiagnosticSeverity, FileSymbolKind, limits};
+
+/// The longest `source` of a diagnostic, in characters: its `maxLength` in the contract.
+const DIAGNOSTIC_SOURCE_CHARS: usize = 128;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Position {
@@ -86,8 +89,14 @@ pub(crate) fn diagnostic(value: &Value) -> Result<Diagnostic> {
                 .ok_or(Error::InvalidPayload("diagnostic range"))?,
         )?,
         severity,
-        message: text(value, "message", 4096)?,
-        source: optional_text(value, "source", 128)?.unwrap_or_default(),
+        message: cut(
+            string(value, "message")?.ok_or(Error::InvalidPayload("message"))?,
+            limits::DIAGNOSTIC_MESSAGE_CHARS,
+        ),
+        source: cut(
+            string(value, "source")?.unwrap_or_default(),
+            DIAGNOSTIC_SOURCE_CHARS,
+        ),
     })
 }
 
@@ -137,16 +146,24 @@ fn number(value: &Value, key: &'static str) -> Result<u32> {
 }
 
 fn text(value: &Value, key: &'static str, max: usize) -> Result<String> {
-    optional_text(value, key, max)?.ok_or(Error::InvalidPayload(key))
+    string(value, key)?
+        .filter(|value| value.len() <= max)
+        .map(str::to_owned)
+        .ok_or(Error::InvalidPayload(key))
 }
 
-fn optional_text(value: &Value, key: &'static str, max: usize) -> Result<Option<String>> {
-    let Some(value) = value.get(key) else {
-        return Ok(None);
-    };
-    let value = value.as_str().ok_or(Error::InvalidPayload(key))?;
-    if value.len() > max {
-        return Err(Error::InvalidPayload(key));
+fn string<'a>(value: &'a Value, key: &'static str) -> Result<Option<&'a str>> {
+    value
+        .get(key)
+        .map(|value| value.as_str().ok_or(Error::InvalidPayload(key)))
+        .transpose()
+}
+
+/// `text` with at most `limit` characters: a longer one keeps its start and ends in `…`.
+fn cut(text: &str, limit: usize) -> String {
+    if text.chars().nth(limit).is_none() {
+        return text.to_owned();
     }
-    Ok(Some(value.to_owned()))
+    let kept = text.chars().take(limit.saturating_sub(1));
+    kept.chain(std::iter::once('…')).collect()
 }

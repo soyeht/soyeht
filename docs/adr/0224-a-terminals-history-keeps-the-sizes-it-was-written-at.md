@@ -48,10 +48,17 @@ byte stream every client reads.
      nothing of.
 3. **The record is part of the pane's output log.** It is keyed by an offset of that log, so
    `soyeht_store::segments` writes and reads it, in the file `sizes` beside the segments, and no other
-   code knows the file. Whoever appends the bytes writes it, so the order of "the size changed" and
+   code knows the file. The write that has the bytes writes it, so the order of "the size changed" and
    "these bytes arrived" is exact, and the retention that drops a segment drops its sizes in the same
-   step. A second store would need a second trim, and the two could disagree.
-   - One line for each size, owner-only, added in the step that writes the first byte of that size. A
+   write. A second store would need a second trim, and the two could disagree.
+   - It has the three steps of that write (ADR 0095): what changes in the file is made up under the
+     Core lock with the place of the records, written off the lock after them, and taken in with them.
+     A write that fails takes no size along, and the one made again does. A size told while a write is
+     on its way is of the next one.
+   - The supervisor's answer can come when the output of the new size is written already, and the
+     program may write no more. The pane then has a write to make with no output in it, so the size is
+     there for the next engine.
+   - One line for each size, owner-only, added in the write that has the first byte of that size. A
      size at which nothing was written leaves no line: a window edge dragged across five hundred sizes
      with no output between them leaves one, when the next byte comes.
    - It is not flushed where it is written, and nothing waits for it. A size past the end of the log
@@ -120,8 +127,9 @@ byte stream every client reads.
 
 ## Consequences
 
-- A size costs one short write, with the first output written at it. Typing costs nothing.
+- A size costs one short write, off the Core lock, with the first output written at it. Typing costs
+  nothing.
 - A rollback leaves a file that the older engine ignores. If it then runs for a while and this engine
   comes back, the output written meanwhile counts as of the last size noted: at the next adoption the
-  size is noted again. An older engine that dropped segments left their lines, and the next segment
-  this one drops takes them away.
+  size is noted again. An older engine that dropped segments left their lines, and the next write of
+  this one takes them away.

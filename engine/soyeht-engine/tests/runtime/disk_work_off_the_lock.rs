@@ -4,102 +4,45 @@
 
 use super::*;
 
-/// What the engine reads before each piece of disk work, and what it writes while it waits there.
-const GATE: &str = "test-hold-disk-work";
-const HELD: &str = "test-disk-work-held";
-/// The line it writes there for a request that does its disk work while it holds the lock.
-const UNDER_THE_LOCK: &str = "under the lock";
-/// The line it writes there when it let a request go by itself.
-const GIVEN_UP: &str = "given up";
+#[path = "../support/disk_gate.rs"]
+mod disk_gate;
+use disk_gate::assert_prints;
+pub(super) use disk_gate::{Gate, others_served_during, reply_after_the_others};
+
 /// A harness whose terminal program is the stub `codex`.
 const HARNESS: &str = "registry.codex-acp";
 
-/// Holds back the disk work of `method`'s requests until it is dropped.
-pub(super) struct Gate<'a>(&'a Rig);
-
-impl<'a> Gate<'a> {
-    pub(super) fn close(rig: &'a Rig, method: &str) -> Self {
-        fs::write(rig.path.join(GATE), method).unwrap();
-        Self(rig)
-    }
-
-    /// How many requests wait at the gate. A request that holds the lock there is what these tests
-    /// are against. The engine also lets a request go after a while, whatever the test does: a host
-    /// too slow for that says nothing about the lock, and fails under its own name.
-    fn holding(&self) -> usize {
-        let held = fs::read_to_string(self.0.path.join(HELD)).unwrap_or_default();
-        let says = |note: &str| held.lines().any(|line| line == note);
-        assert!(
-            !says(UNDER_THE_LOCK),
-            "the request does its disk work under the Core lock"
-        );
-        assert!(
-            !says(GIVEN_UP),
-            "the hold limit passed on a slow host before the test was done with the gate"
-        );
-        held.lines().count()
-    }
-
-    pub(super) fn wait_for(&self, requests: usize) {
-        wait_until("the disk work of the request", || {
-            self.holding() == requests
-        });
-    }
-}
-
-impl Drop for Gate<'_> {
-    fn drop(&mut self) {
-        fs::remove_file(self.0.path.join(GATE)).unwrap();
-    }
-}
-
-/// Asks `client`'s shell pane to print something new and reads until `watcher` gets it.
-fn assert_prints(client: &mut Client, pane: &str, watcher: &mut Client) {
-    // The sum is in what the shell prints and not in the echo of what is typed.
-    client.call(
-        "pane.input",
-        json!({"paneId":pane,"bytes":STANDARD.encode("echo printed-$((40+2))\n"),
-            "idempotencyKey":Uuid::new_v4().to_string()}),
-    );
-    let deadline = Instant::now() + assertion_timeout();
-    let mut shown = Vec::new();
-    while !String::from_utf8_lossy(&shown).contains("printed-42") {
-        assert!(Instant::now() < deadline, "the shell never printed");
-        let frame = Frame::read_from(&mut watcher.socket).unwrap();
-        if let Frame::Terminal { bytes, .. } = frame.expect("the engine closed the watcher") {
-            shown.extend(bytes);
-        }
-    }
-}
-
-/// Sends a request that reads the disk, holds it there, and checks that the others are served
-/// meanwhile. Returns the reply it gets once the gate opens.
-pub(super) fn reply_after_the_others(
-    rig: &Rig,
-    asker: &mut Client,
-    method: &str,
-    params: Value,
-) -> Value {
-    let request = others_served_during(rig, method, || asker.send(method, params));
-    asker.wait(request)
-}
-
-/// Holds the disk work of the request of `method` that `ask` makes, checks that the others are
-/// served meanwhile, and lets it go.
-pub(super) fn others_served_during<T>(rig: &Rig, method: &str, ask: impl FnOnce() -> T) -> T {
-    let mut other = rig.client();
-    let (_, shell) = other.create(rig);
-    let mut watcher = rig.client();
+/// The write of a terminal's output to its history waits for the disk (ADR 0095): meanwhile the
+/// others are served, the terminal itself goes on, and who opens it reads what is not written yet.
+#[test]
+fn a_terminal_whose_history_waits_for_the_disk_holds_back_nobody() {
+    let rig = Rig::new();
+    let (mut asker, mut other) = (rig.client(), rig.client());
+    let folder = rig.path.join("slow");
+    fs::create_dir(&folder).unwrap();
+    let (_, slow) = asker.create_in(&folder, "slow-pane");
+    let (_, shell) = other.create(&rig);
+    let (mut slow_watcher, mut watcher) = (rig.client(), rig.client());
+    slow_watcher.tail(&slow);
     watcher.tail(&shell);
 
-    let gate = Gate::close(rig, method);
-    let asked = ask();
+    let gate = Gate::close(&rig, &format!("pane.write:{slow}"));
+    assert_prints(&mut asker, &slow, &mut slow_watcher);
     gate.wait_for(1);
     other.call("engine.status", json!({}));
     assert_prints(&mut other, &shell, &mut watcher);
-    assert_eq!(gate.holding(), 1, "{method} left the gate by itself");
-    drop(gate);
-    asked
+    assert_prints(&mut asker, &slow, &mut slow_watcher);
+    let (_, replay) = rig.client().tail(&slow);
+    let shown = replay.iter().flat_map(|frame| match frame {
+        Frame::Terminal { bytes, .. } => bytes.as_slice(),
+        _ => &[],
+    });
+    let shown = shown.copied().collect::<Vec<_>>();
+    let printed = String::from_utf8_lossy(&shown)
+        .matches("printed-42")
+        .count();
+    assert_eq!(printed, 2, "the replay lacks what is not written yet");
+    assert_eq!(gate.holding(), 1, "the write left the gate by itself");
 }
 
 fn harness_terminal(workspace: &str, key: &str) -> Value {
