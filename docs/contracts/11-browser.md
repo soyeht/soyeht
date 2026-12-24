@@ -46,13 +46,13 @@ A click or scroll is a person's input in a pane only when it reaches that pane's
 page is on screen: a page behind another tab or covered takes none. On Linux and the Mac a key is
 the pane's whenever its page holds the keyboard, drawn or not, and a page that leaves the screen
 gives the keyboard up, so what is typed next does not reach it; a paste or a cut is the person's
-input, and so is the text an input method commits, and on the Mac so are the trackpad's gestures and
-Paste, Cut, Delete, the emoji picker and dictation chosen in the menu bar. On Windows the page's
-window takes the input itself and the program hears only when the page takes the keyboard by itself
-and of keys held with Ctrl or Alt or that type no character: in a page that already holds the
-keyboard, plain typing, a click, a scroll, a paste from its menu and committed text are not counted
-yet. The pane's own back, forward, reload and address are the person's input too. What each client
-counts is `contracts/vectors/person-input.json`.
+input, and on Linux so is the text an input method commits; on the Mac only its keys are counted. On
+the Mac the trackpad's gestures and Paste, Cut, Delete, the emoji picker and dictation chosen in the
+menu bar are a person's input too. On Windows the page's window takes the input itself and the
+program hears only when the page takes the keyboard by itself and of keys held with Ctrl or Alt or
+that type no character: in a page that already holds the keyboard, plain typing, a click, a scroll, a
+paste from its menu and committed text are not counted yet. The pane's own back, forward, reload and
+address are the person's input too. What each client counts is `contracts/vectors/person-input.json`.
 
 In the Web place, which shows web panes alone, the header's split opens another web pane beside the
 one it is on, private if that one is and at its address (blank for a project's file, §5b). A split
