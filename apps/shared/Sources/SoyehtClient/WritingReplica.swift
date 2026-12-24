@@ -30,7 +30,12 @@ extension EngineClient {
         pane.writingSection == document.section,
         editorFiles[document.file.fileId]?.file.paneId == pane.paneId
       else { throw ClientFailure.invalidSnapshot }
-      replacement[document.file.fileId] = WritingDocumentView(document: document)
+      let fileId = document.file.fileId
+      // The page stays while it has edits the engine does not, and a screenplay is not drawn
+      // without the structure of its page.
+      replacement[fileId] = WritingDocumentView(
+        document: document,
+        structure: hasUnacknowledgedEdits(fileId) ? writingDocuments[fileId]?.structure : nil)
     }
     writingDocuments = replacement
   }
@@ -132,6 +137,10 @@ extension EngineClient {
   /// its text went on changing, for which it is asked again once it is still. Neither is a failure.
   @discardableResult
   public func loadWritingStructure(fileId: String) async throws -> WritingStructureResult? {
+    // The page on screen is not the engine's text: the structure stays that of the page.
+    if holdsRefusedEdits(fileId), let structure = writingDocuments[fileId]?.structure {
+      return structure
+    }
     do {
       let result: WritingStructureResult = try await withWritingRevision(fileId) { revision in
         let value = try await self.request(

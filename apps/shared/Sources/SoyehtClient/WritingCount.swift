@@ -85,7 +85,8 @@ struct WritingCountClock: Equatable {
   }
 
   private func ask(_ fileId: String, _ count: Count) {
-    guard let client, client.connected,
+    // The text of a page with refused edits is counted when the engine's text takes its place.
+    guard let client, client.connected, !client.holdsRefusedEdits(fileId),
       let revision = client.writingDocuments[fileId]?.document.file.revision
     else { return }
     count.clock.asked(at: Self.now)
@@ -111,6 +112,7 @@ struct WritingCountClock: Equatable {
   private func take(_ result: WritingStructureResult, of count: Count, revision: String) {
     let fileId = result.document.file.fileId
     guard let client, result.document.file.revision == revision, counts[fileId] === count,
+      !client.holdsRefusedEdits(fileId),
       client.writingDocuments[fileId]?.document.file.revision == revision
     else { return }
     client.writingDocuments[fileId] = WritingDocumentView(

@@ -52,14 +52,18 @@
 
     /// The next connection after `client.disconnect()`: its snapshot, then what waited is sent.
     func connect() async throws {
-      client.panes = [
+      var pane =
         Pane(
           paneId: "pane-1", workspaceId: "workspace-1", name: "wide.md", cwd: "/repo",
           mode: mode, state: .idle, source: .protocol, confidence: 1, phrase: "", generation: 1,
           cols: 80, rows: 24, record: false)
-      ]
+      if mode == .writing { (pane.writingKind, pane.writingSection) = (.text, .texts) }
+      client.panes = [pane]
       client.connectionActor = Actor(role: .human_local, client: "test")
       try client.applyEditorSnapshot(["files": [.encoded(file)]], panes: client.panes)
+      if mode == .writing {
+        try client.applyWritingSnapshot(["writing": [.encoded(document)]], panes: client.panes)
+      }
       try await client.settleConnection(followsEveryTerminal: false)
     }
 
@@ -93,6 +97,12 @@
         conflicted: conflicted, watching: true)
     }
 
+    private var document: WritingDocument {
+      WritingDocument(
+        file: file, kind: .text, section: .texts, sidecarRevision: "1", font: .reading_serif,
+        focusMode: false, fullWidth: false)
+    }
+
     func page(from: UInt32, count: UInt32 = 2_000) throws -> FileReadResult {
       guard from < lines.count else {
         throw ClientFailure.remote(ErrorKind.invalid_params.rawValue, "outside the document")
@@ -118,6 +128,11 @@
         for edit in write.edits.reversed() { apply(edit) }
         revision += 1
         return try .encoded(FileWriteResult(file: file, changedLines: []))
+      case .writingStructure:
+        return try .encoded(
+          WritingStructureResult(
+            document: document, slides: [], scenes: [], elements: [], variants: [], beats: [],
+            wordCount: 0, truncated: false))
       default: throw ClientFailure.disconnected
       }
     }

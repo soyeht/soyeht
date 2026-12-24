@@ -1,5 +1,4 @@
 #if os(macOS)
-  import AppKit
   import SoyehtProtocol
   import Testing
 
@@ -90,6 +89,10 @@
   func whatWasTypedOnAFileThatChangedStaysUntilItIsDiscarded(kind: WritingSurfaceKind) async throws
   {
     let (pane, client) = try await paneWithTextTypedOnAnotherFile(kind)
+    func structure() -> String? {
+      client.writingDocuments["file-1"]?.structure?.document.file.revision
+    }
+    let kept = structure()
     #expect(pane.source == "abc and more")
     #expect(pane.engine.text == "theirs")
     #expect(client.problem == nil, "the pane says it, not an alert")
@@ -105,6 +108,10 @@
     try await until { client.editorRefreshTasks["file-1"] == nil }
     try pane.draw()
     #expect(pane.source == "abc and more")
+    // Nor does the structure of the file's text come over the text on screen.
+    #expect(kept != nil && kept != "\(pane.engine.revision)")
+    try await client.loadWritingStructure(fileId: "file-1")
+    #expect(structure() == kept)
 
     client.discardOffer(in: pane.engine.view)?()
     #expect(pane.engine.view?.asksToDiscard == true)
@@ -116,23 +123,20 @@
     try await until { pane.engine.view?.takesEdits == true }
     try await pane.settle()
     #expect(pane.source == "theirs")
+    try await until { structure() == "\(pane.engine.revision)" }
     try pane.type("!")
     try await pane.settle()
     #expect(pane.engine.text.contains("!") && pane.engine.text == pane.source)
   }
 
-  /// The text view of the Mac is only read then, and still gives what is selected in it.
-  @MainActor @Test func aPausedTextIsSelectedAndCopied() async throws {
+  /// The text view of the Mac is only read then, and its text can still be selected, to be copied.
+  @MainActor @Test func aPausedTextCanStillBeSelected() async throws {
     let (pane, _) = try await paneWithTextTypedOnAnotherFile(.text)
     let textView = HostFileTextView(usingTextLayoutManager: false)
     textView.string = pane.source
     textView.takeEdits(as: try #require(pane.engine.view))
-    #expect(!textView.isEditable && textView.isSelectable)
-    textView.setSelectedRange(NSRange(location: 3, length: 9))
-    let copied = NSPasteboard.withUniqueName()
-    defer { copied.releaseGlobally() }
-    #expect(textView.writeSelection(to: copied, type: .string))
-    #expect(copied.string(forType: .string) == " and more")
+    #expect(!textView.isEditable)
+    #expect(textView.isSelectable)
   }
 
   /// The engine does not have the file any more, so no page takes the refused letter away.

@@ -347,12 +347,18 @@ extension EngineClient {
       $0.textDiscards += 1
     }
     acceptEditorRead(page, requested: EditorViewportPaging.pageLines)
+    writingCounts.textChanged(fileId)
   }
 
   /// The button and the key ask to give up what the engine refused: the pane asks once first.
   public func askToDiscardRefusedEdits(in fileId: String) {
-    guard editorFiles[fileId]?.refusal?.offersDiscard == true else { return }
+    guard holdsRefusedEdits(fileId) else { return }
     updateEditor(fileId) { $0.asksToDiscard = true }
+  }
+
+  /// Whether the text on screen has edits that the engine refused.
+  func holdsRefusedEdits(_ fileId: String) -> Bool {
+    editorFiles[fileId]?.refusal?.offersDiscard == true
   }
 
   /// What a pane offers while the engine refuses what was typed in `view`: to ask that question.

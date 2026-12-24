@@ -298,8 +298,7 @@ struct PhoneWritingLeaf: View {
               .foregroundStyle(PhonePalette.secondary)
             if let discard = client.discardOffer(in: file) {
               Button(ClientPolicy.editorEditsDiscard, action: discard)
-                .font(.caption.weight(.semibold))
-                .buttonStyle(.bordered)
+                .buttonStyle(PanePillButtonStyle(.secondary, style: .standard))
             }
           }
           .writingFootnote(height: $footnoteHeight)
