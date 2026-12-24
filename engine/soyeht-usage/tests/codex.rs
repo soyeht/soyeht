@@ -68,15 +68,22 @@ fn chain_order_is_access_token_then_login_then_app_server() {
     );
 }
 
-#[test]
-fn login_file_reads_the_chatgpt_usage_endpoint_with_the_account_header() {
+/// The Codex reading a login file gets when the usage endpoint answers `body`, and the host,
+/// to see what was asked.
+fn endpoint_reading(body: &[u8]) -> (Arc<FakeHost>, soyeht_usage::Reading) {
     let host = Arc::new(
         FakeHost::new(Platform::Linux)
             .file(".codex/auth.json", &login(NOW + 86_400))
-            .respond(USAGE, 200, include_bytes!("fixtures/codex-wham-usage.json")),
+            .respond(USAGE, 200, body),
     );
     let reading =
         support::read_once(&host, UsageProvider::Codex, Trigger::Automatic, NOW, "now").reading;
+    (host, reading)
+}
+
+#[test]
+fn login_file_reads_the_chatgpt_usage_endpoint_with_the_account_header() {
+    let (host, reading) = endpoint_reading(include_bytes!("fixtures/codex-wham-usage.json"));
     assert_eq!(reading.source, UsageSource::CodexAccountEndpoint);
     let primary = reading.primary.unwrap();
     assert_eq!(
@@ -98,17 +105,7 @@ fn login_file_reads_the_chatgpt_usage_endpoint_with_the_account_header() {
 /// it is, not left as the unnamed "current" one.
 #[test]
 fn a_thirty_day_window_alone_is_the_monthly_one() {
-    let host = Arc::new(
-        FakeHost::new(Platform::Linux)
-            .file(".codex/auth.json", &login(NOW + 86_400))
-            .respond(
-                USAGE,
-                200,
-                include_bytes!("fixtures/codex-wham-usage-monthly.json"),
-            ),
-    );
-    let reading =
-        support::read_once(&host, UsageProvider::Codex, Trigger::Automatic, NOW, "now").reading;
+    let (_, reading) = endpoint_reading(include_bytes!("fixtures/codex-wham-usage-monthly.json"));
     let primary = reading.primary.unwrap();
     assert_eq!((primary.used, primary.label.as_str()), (1.0, "Monthly"));
     assert_eq!(primary.resets_at, "2026-10-10T06:13:20Z");
@@ -120,15 +117,8 @@ fn monthly_name(edit: impl FnOnce(&mut serde_json::Value)) -> String {
     let mut body: serde_json::Value =
         serde_json::from_slice(include_bytes!("fixtures/codex-wham-usage-monthly.json")).unwrap();
     edit(&mut body);
-    let host = Arc::new(
-        FakeHost::new(Platform::Linux)
-            .file(".codex/auth.json", &login(NOW + 86_400))
-            .respond(USAGE, 200, body.to_string().as_bytes()),
-    );
-    let reading =
-        support::read_once(&host, UsageProvider::Codex, Trigger::Automatic, NOW, "now").reading;
-    let primary = reading.primary.unwrap();
-    primary.label
+    let (_, reading) = endpoint_reading(body.to_string().as_bytes());
+    reading.primary.unwrap().label
 }
 
 /// The reply as it is when the window is used up and credits pay for what follows.

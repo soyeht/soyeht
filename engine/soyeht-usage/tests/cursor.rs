@@ -71,9 +71,7 @@ fn a_summary_with_no_usage_figure_is_no_reading_and_not_zero() {
         br#"{"billingCycleEnd":"2026-10-20T00:00:00.000Z","individualUsage":{"plan":{"enabled":true}}}"#,
     );
     host.state_db = SecretRead::Found(Secret::new(app_token()));
-    let host = Arc::new(host);
-    let reading =
-        support::read_once(&host, UsageProvider::Cursor, Trigger::Automatic, NOW, "now").reading;
+    let (_, reading) = reading_from(host);
     assert_eq!(reading.state, UsageState::Unavailable);
     assert_eq!(
         reading.unavailable_reason,
@@ -149,7 +147,7 @@ fn sent_the_fixture_login(host: &FakeHost) -> bool {
         )]
 }
 
-fn cli_reading(host: FakeHost) -> (Arc<FakeHost>, soyeht_usage::Reading) {
+fn reading_from(host: FakeHost) -> (Arc<FakeHost>, soyeht_usage::Reading) {
     let host = Arc::new(host);
     let reading =
         support::read_once(&host, UsageProvider::Cursor, Trigger::Automatic, NOW, "now").reading;
@@ -160,7 +158,7 @@ fn cli_reading(host: FakeHost) -> (Arc<FakeHost>, soyeht_usage::Reading) {
 fn the_command_line_login_in_the_macos_keychain_is_sent_as_the_session_cookie() {
     let mut host = FakeHost::new(Platform::MacOs).respond(SUMMARY, 200, summary());
     host.keychain = SecretRead::Found(Secret::new(app_token()));
-    let (host, reading) = cli_reading(host);
+    let (host, reading) = reading_from(host);
     assert_eq!(reading.source, UsageSource::CursorCliLogin);
     assert_eq!(reading.primary.unwrap().used, 0.62);
     assert!(host.calls().contains(&Call::Keychain(
@@ -182,7 +180,7 @@ fn linux_reads_the_command_line_login_from_its_xdg_auth_file() {
     let config = std::env::temp_dir().join("xdg");
     let mut host = with_auth_file(Platform::Linux, config.join("cursor/auth.json"));
     host.env = vec![("XDG_CONFIG_HOME".into(), config.to_str().unwrap().into())];
-    let (host, reading) = cli_reading(host);
+    let (host, reading) = reading_from(host);
     assert_eq!(reading.source, UsageSource::CursorCliLogin);
     assert!(sent_the_fixture_login(&host));
 }
@@ -193,7 +191,7 @@ fn linux_without_xdg_reads_the_auth_file_under_dot_config() {
         Platform::Linux,
         Path::new(HOME).join(".config/cursor/auth.json"),
     );
-    assert_eq!(cli_reading(host).1.source, UsageSource::CursorCliLogin);
+    assert_eq!(reading_from(host).1.source, UsageSource::CursorCliLogin);
 }
 
 #[test]
@@ -201,7 +199,7 @@ fn windows_reads_the_command_line_login_from_appdata() {
     let appdata = std::env::temp_dir().join("roaming");
     let mut host = with_auth_file(Platform::Windows, appdata.join("Cursor/auth.json"));
     host.env = vec![("APPDATA".into(), appdata.to_str().unwrap().into())];
-    assert_eq!(cli_reading(host).1.source, UsageSource::CursorCliLogin);
+    assert_eq!(reading_from(host).1.source, UsageSource::CursorCliLogin);
 }
 
 #[test]
@@ -209,7 +207,7 @@ fn an_expired_command_line_login_falls_back_and_never_reaches_the_endpoint() {
     let claims = URL_SAFE_NO_PAD.encode(br#"{"sub":"auth0|user_fixture","exp":1700000000}"#);
     let mut host = FakeHost::new(Platform::MacOs);
     host.keychain = SecretRead::Found(Secret::new(format!("h.{claims}.s")));
-    let (host, reading) = cli_reading(host);
+    let (host, reading) = reading_from(host);
     assert_eq!(reading.state, UsageState::LoginNeeded);
     assert!(secret_header(&host).is_empty());
 }
@@ -218,7 +216,7 @@ fn an_expired_command_line_login_falls_back_and_never_reaches_the_endpoint() {
 fn browsers_the_system_refuses_read_as_no_access_and_not_as_sign_in() {
     let mut host = FakeHost::new(Platform::MacOs);
     host.cookies_denied = true;
-    let (_, reading) = cli_reading(host);
+    let (_, reading) = reading_from(host);
     assert_eq!(reading.state, UsageState::NoAccess);
     assert_eq!(
         reading.unavailable_reason,
@@ -230,7 +228,7 @@ fn browsers_the_system_refuses_read_as_no_access_and_not_as_sign_in() {
 fn a_refused_keychain_item_with_no_file_is_no_access() {
     let mut host = FakeHost::new(Platform::MacOs);
     host.keychain = SecretRead::Denied;
-    let (host, reading) = cli_reading(host);
+    let (host, reading) = reading_from(host);
     assert_eq!(reading.state, UsageState::NoAccess);
     assert_eq!(reading.source, UsageSource::CursorCliLogin);
     assert!(secret_header(&host).is_empty());
@@ -243,7 +241,7 @@ fn the_macos_file_store_is_read_first_and_never_asks_the_keychain() {
     for keychain in [SecretRead::Missing, SecretRead::Denied] {
         let mut host = with_auth_file(Platform::MacOs, Path::new(HOME).join(".cursor/auth.json"));
         host.keychain = keychain;
-        let (host, reading) = cli_reading(host);
+        let (host, reading) = reading_from(host);
         assert_eq!(reading.source, UsageSource::CursorCliLogin);
         assert!(sent_the_fixture_login(&host));
         assert!(
@@ -262,7 +260,7 @@ fn an_auth_file_without_an_access_token_is_signed_out() {
         Path::new(HOME).join(".config/cursor/auth.json"),
         FileRead::Bytes(br#"{"refreshToken":"fixture-refresh-token"}"#.to_vec()),
     )];
-    let (host, reading) = cli_reading(host);
+    let (host, reading) = reading_from(host);
     assert_eq!(reading.state, UsageState::LoginNeeded);
     assert!(secret_header(&host).is_empty());
 }
