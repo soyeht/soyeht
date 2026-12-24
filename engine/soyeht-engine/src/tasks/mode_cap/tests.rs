@@ -658,7 +658,7 @@ fn cancelled_turn(rig: &Rig) -> (Vec<String>, crate::agents::state::State) {
         &prompt_id,
         &mut changes,
         Ok(json!({"stopReason":"cancelled"})),
-        "t",
+        (1_000_000, "t"),
     )
     .unwrap();
     let lines = changes.messages.into_iter().map(|m| m.text).collect();

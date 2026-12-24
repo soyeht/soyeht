@@ -7,7 +7,7 @@
 //! Every field is private: it is read and changed through the methods below, so that no code
 //! outside this module reaches into a map.
 
-use super::{Running, state::State, switching::HarnessSwitchRuntime};
+use super::{Running, staging::Staging, state::State, switching::HarnessSwitchRuntime};
 use crate::{
     errors::{self, Result},
     model::Waiter,
@@ -30,9 +30,15 @@ pub struct Agents {
     /// The clients that wait for a native operation to complete, by the scope and the
     /// idempotency key of the operation.
     native_waiters: BTreeMap<(String, String), Vec<Waiter>>,
+    /// The files sent with prompts that are on their way to the disk.
+    staging: Staging,
 }
 
 impl Agents {
+    pub(super) fn staging(&self) -> &Staging {
+        &self.staging
+    }
+
     /// Starts to keep the agent of `pane`, whose state is `state`.
     pub(crate) fn track(&mut self, pane: String, state: State) {
         self.running.insert(pane, Running::new(state));
