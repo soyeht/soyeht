@@ -39,6 +39,11 @@ pub fn same_origin(page: &str, target: &str) -> bool {
     matches!((origin_of(page), origin_of(target)), (Some(page), Some(target)) if page == target)
 }
 
+/// The host of an `http` or `https` address, as [`same_origin`] reads it.
+pub fn host_of(address: &str) -> Option<String> {
+    origin_of(address).map(|(_, host, _)| host)
+}
+
 fn origin_of(address: &str) -> Option<(String, String, u16)> {
     if address
         .chars()

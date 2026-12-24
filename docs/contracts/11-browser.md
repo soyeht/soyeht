@@ -126,7 +126,10 @@ browser. It is the same engine and claims no other browser (ADR 0109).
 Refs expire at every navigation; a stale ref returns `STALE_REFERENCE` and
 the agent must snapshot again. Every agent action is performed in the
 visible pane, so the user watches it happen; the pane shows an "agent
-driving" badge while a tool runs. Once an agent has used a pane, human input
+driving" badge while a tool runs (on Windows and Linux it stands in the control
+band beside the address, as the page there may be a window of its own over the
+pane). A client that connects while an agent drives a pane shows nothing there until
+the next command starts. Once an agent has used a pane, human input
 in it (click, typing, address bar) pauses agent driving and the next tool call
 returns `HUMAN_TOOK_OVER` until the user hands control back from the badge
 (contract 05, "your turn"). In a pane no agent has used there is nothing to

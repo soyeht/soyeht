@@ -237,6 +237,8 @@
     public static let declinedKey = "soyeht.engineService.declined"
 
     public private(set) var phase: Phase
+    /// The person said no to the question. Observed, so the answer takes the question away.
+    private var declined: Bool
     @ObservationIgnored private let service: BundledEngineService?
     @ObservationIgnored private let preferences: any ClientPreferenceStore
 
@@ -247,12 +249,22 @@
     public init(service: BundledEngineService?, preferences: any ClientPreferenceStore) {
       self.service = service
       self.preferences = preferences
+      declined = preferences.bool(forKey: Self.declinedKey)
       phase = service == nil ? .unavailable : .checking
     }
 
     /// Whether the app should put its question to the person now.
-    public var shouldAsk: Bool {
-      phase == .offered && !preferences.bool(forKey: Self.declinedKey)
+    public var shouldAsk: Bool { phase == .offered && !declined }
+
+    /// The question on screen: asked only while no engine answers.
+    public func question(engineConnected: Bool) -> QuestionPresentation? {
+      shouldAsk && !engineConnected ? .loginStart : nil
+    }
+
+    /// The person answered it.
+    public func answer(_ answer: QuestionPresentation.Answer) async {
+      guard shouldAsk else { return }
+      if answer == .confirm { await enable() } else { decline() }
     }
 
     /// Whether the setup list should offer to start Soyeht. The caller shows it only while the
@@ -298,6 +310,7 @@
     /// The person agreed: register and start the services.
     public func enable() async {
       guard let service, service.runsFromStablePlace else { return }
+      declined = false
       preferences.set(false, forKey: Self.declinedKey)
       phase = .working
       do {
@@ -309,6 +322,7 @@
     }
 
     public func decline() {
+      declined = true
       preferences.set(true, forKey: Self.declinedKey)
     }
 
