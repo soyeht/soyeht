@@ -169,12 +169,11 @@
           menuAction: action, page: stage.pages[$0], keyWindow: keyWindow)
       }
     }
-    for action in [
-      #selector(NSText.paste(_:)), #selector(NSTextView.pasteAsPlainText(_:)),
-      #selector(NSText.cut(_:)), #selector(NSText.delete(_:)),
-      #selector(NSApplication.orderFrontCharacterPalette(_:)), Selector(("startDictation:")),
-    ] {
-      #expect(takers(action, keyWindow: stage.window) == [1], "\(action)")
+    // By name, as a menu item sends them.
+    for name in ["paste:", "pasteAsPlainText:", "cut:", "delete:"]
+      + ["orderFrontCharacterPalette:", "startDictation:"]
+    {
+      #expect(takers(NSSelectorFromString(name), keyWindow: stage.window) == [1], "\(name)")
     }
     #expect(takers(#selector(NSText.copy(_:)), keyWindow: stage.window) == [])
     #expect(takers(nil, keyWindow: stage.window) == [])
