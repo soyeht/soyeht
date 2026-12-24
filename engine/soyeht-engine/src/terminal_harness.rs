@@ -1,7 +1,9 @@
 mod launch;
 
+pub(crate) use launch::GEMINI as GEMINI_HARNESS_ID;
+
 use crate::{
-    agents::{registry, state::Binding},
+    agents::{naming, registry, state::Binding},
     core::Core,
     errors::{self, Result},
 };
@@ -16,6 +18,14 @@ const LAUNCH_TYPE: &str = "terminal_harness";
 
 /// The log event of a harness log that could not be removed when its pane closed.
 const LOG_REMOVE_FAILED: &str = "engine.harness_log_remove_failed";
+
+/// Whether a terminal pane started with `entry` would start bound now: there is a way to make it
+/// tell its session on this system, and its own program is on this machine. `harness.list` says it
+/// (`startsInTerminal`), so a client offers no harness that `pane.create` would refuse or that
+/// would run untold. It reads the disk: call it off the Core lock.
+pub(crate) fn can_start(entry: &registry::RegistryEntry) -> bool {
+    launch::starts_bound(&entry.launch.id, || registry::terminal_program(entry))
+}
 
 /// Removes the logs in `directory` of harness processes no pane holds any more: a pane that closed
 /// while the engine was down, or whose removal failed. Run once, when the engine opens, before
@@ -174,6 +184,8 @@ impl TerminalHarnessSession {
             .to_str()
             .ok_or_else(|| errors::internal("Terminal harness path must be UTF-8"))?
             .to_owned();
+        // The label the pickers show ("Claude"), which the pane is named after.
+        let name = naming::harness_label(&launch).to_owned();
         let harness = HarnessIdentity::known(launch.id, None)?;
         let mut argv = vec![command];
         argv.extend(started.args);
@@ -195,7 +207,7 @@ impl TerminalHarnessSession {
                 session_id: started.session_id,
                 log: started.log,
             },
-            launch.name,
+            name,
         ))
     }
 
@@ -318,7 +330,7 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(name, "Claude Agent");
+        assert_eq!(name, "Claude");
         assert_eq!(session.spawn.argv[0], "/test/bin/claude");
         assert_eq!(session.spawn.argv[1], "--mcp-config");
         assert_eq!(session.spawn.argv[3], "--settings");

@@ -319,6 +319,32 @@
       registry.stop()
     }
 
+    @Test func aPressOfTryAgainShowsAsTakenEvenWhenTheMachineRefusesAtOnce() async throws {
+      let (registry, launcher) = try registry([
+        "a": { _ in ScriptedPipe(status: 255) },
+        "b": { _ in ScriptedPipe(standardError: "Permission denied (publickey).", status: 255) },
+      ])
+      for (target, state) in [("a", MachineStatus.State.notReachable), ("b", .needsPerson)] {
+        let handle = try registry.add(name: target, target: target)
+        #expect(await settles(within: 3000) { handle.status.state == state })
+        handle.tryAgain(shownFor: .seconds(60))
+        #expect(await settles(within: 3000) { launcher.launches(target) >= 2 })
+        // The dial has ended, and the press still shows.
+        #expect(
+          await settles(within: 3000) {
+            !handle.client.remote.dialling && handle.status.state == state
+          })
+        #expect(handle.status.isDialling && handle.status.retryTitle == "Trying…")
+        // A later press takes over the time of the one before it.
+        handle.tryAgain(shownFor: .zero)
+        #expect(
+          await settles(within: 3000) {
+            handle.status.state == state && handle.status.retryTitle == "Try again"
+          })
+      }
+      registry.stop()
+    }
+
     @Test func theWindowShowsOneEngineAndAMachineThatGoesLeavesItOnTheLocalOne() async throws {
       let (registry, _) = try registry(["a": claiming("e1")])
       #expect(registry.active === registry.local)
@@ -331,6 +357,27 @@
         handle.client.remote.scope == handle.id && handle.client.drafts !== registry.local.drafts)
       try await registry.remove(handle.id)
       #expect(registry.selection == .local && registry.active === registry.local)
+    }
+
+    /// The words of an empty window are about the computer in view: with this computer's engine
+    /// running or not, a machine that refuses the connection says only what is so of that machine.
+    @Test func aMachineOutOfReachIsNeverShownAsThisComputersEngine() async throws {
+      let (registry, _) = try registry(["b": { _ in ScriptedPipe(status: 255) }])
+      #expect(registry.engineInView == .thisComputerDown)
+      let handle = try registry.add(name: "B", target: "b")
+      registry.select(.machine(handle.id))
+      #expect(await settles(within: 3000) { handle.status.state == .notReachable })
+      registry.stop()
+      for running in [false, true] {
+        registry.local.connected = running
+        #expect(registry.engineInView == .machineAway(name: "B", status: handle.status))
+      }
+      handle.client.connected = true
+      #expect(registry.engineInView == .answers(needsSetup: true))
+      handle.client.connected = false
+      #expect(registry.engineInView == .machineAway(name: "B", status: handle.status))
+      registry.select(.local)
+      #expect(registry.engineInView == .answers(needsSetup: true))
     }
   }
 #endif

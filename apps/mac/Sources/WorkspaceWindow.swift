@@ -89,9 +89,11 @@ struct WorkspaceWindow: View {
         ZStack {
           Color.clear.floatingScrim().contentShape(Rectangle())
             .onTapGesture { showPreferences = false }
-          PreferencesPanel(client: client, initialUsageProvider: selectedUsageProvider)
-            .onTapGesture {}
-            .transition(.scale(scale: 0.98).combined(with: .opacity))
+          PreferencesPanel(
+            client: client, machines: machines, initialUsageProvider: selectedUsageProvider
+          )
+          .onTapGesture {}
+          .transition(.scale(scale: 0.98).combined(with: .opacity))
         }
         .zIndex(40)
       }
@@ -237,27 +239,30 @@ struct WorkspaceWindow: View {
       }
     case .agents:
       PaneGrid(
-        client: client, webHost: webHost, workspaceId: selectedTaskWorkspaceId, mode: nil,
-        viewportSize: viewportSize, layoutPersistenceEnabled: !slideShow.isPresenting,
+        client: client, machines: machines, webHost: webHost,
+        workspaceId: selectedTaskWorkspaceId, mode: nil, viewportSize: viewportSize,
+        layoutPersistenceEnabled: !slideShow.isPresenting,
         newPane: newPanePresentation, zoomedPaneId: zoom.shown(focused: client.selectedPaneId),
         onClose: askToClosePane, onNewPane: presentNewPane,
         onSplit: presentSplit, onTasks: showTasks)
     case .terminal:
       PaneGrid(
-        client: client, webHost: webHost, workspaceId: selectedTaskWorkspaceId, mode: .terminal,
-        viewportSize: viewportSize, layoutPersistenceEnabled: !slideShow.isPresenting,
+        client: client, machines: machines, webHost: webHost,
+        workspaceId: selectedTaskWorkspaceId, mode: .terminal, viewportSize: viewportSize,
+        layoutPersistenceEnabled: !slideShow.isPresenting,
         onClose: askToClosePane, onNewPane: presentNewPane,
         onSplit: presentSplit, onTasks: showTasks)
     case .editor:
       PaneGrid(
-        client: client, webHost: webHost, workspaceId: selectedTaskWorkspaceId, mode: .editor,
-        viewportSize: viewportSize, layoutPersistenceEnabled: !slideShow.isPresenting,
+        client: client, machines: machines, webHost: webHost,
+        workspaceId: selectedTaskWorkspaceId, mode: .editor, viewportSize: viewportSize,
+        layoutPersistenceEnabled: !slideShow.isPresenting,
         onClose: askToClosePane, onNewPane: presentNewPane,
         onSplit: presentSplit, onTasks: showTasks)
     case .web:
       WebWorkspace(
-        client: client, webHost: webHost, workspaceId: selectedTaskWorkspaceId,
-        viewportSize: viewportSize,
+        client: client, machines: machines, webHost: webHost,
+        workspaceId: selectedTaskWorkspaceId, viewportSize: viewportSize,
         onClose: askToClosePane, onNewPane: presentNewPane, onSplit: presentSplit,
         onTasks: showTasks)
     case .phone:
