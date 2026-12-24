@@ -555,7 +555,7 @@ impl Core {
             retire_instance: instance.clone().zip(saved.supervisor_id.clone()),
             clear_replay: true,
             task_owner_loss,
-            // Closing a pane is the person's choice, not a fault of its harness.
+            // Whoever closes the pane, it says nothing about how its harness starts.
             setup_unaffected: true,
             ..Changes::default()
         };
