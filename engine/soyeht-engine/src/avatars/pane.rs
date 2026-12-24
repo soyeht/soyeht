@@ -160,8 +160,8 @@ fn binding_event(binding: &AvatarBinding) -> Result<(String, Value)> {
 
 /// Whether the pane's harness cannot be switched and will not become switchable by itself: it asks for
 /// a sign-in or failed. `pane.harness.switch` refuses such a pane, so the assignment replaces it. A pane
-/// that is coming back (`Recovering`, for seconds after a process was lost) is not replaced: the
-/// switch answers `pane_busy` and the caller tries again.
+/// that is coming back (`Recovering`) is not replaced: the switch answers `pane_busy` and the caller
+/// tries again. That can last: until the supervisor is back, or the tries of its start are used up.
 fn refuses_switch(state: &State) -> bool {
     matches!(state.phase, Phase::NeedsLogin | Phase::Faulted)
 }
