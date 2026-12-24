@@ -14,6 +14,9 @@ public enum WindowOverlay: String, CaseIterable, Sendable {
   /// It covers the whole window.
   var coversWindow: Bool { self != .newPane }
 
+  /// It opens with the keyboard in its search field, which is drawn a moment after the keys are its own.
+  var startsInField: Bool { self == .editorPalette || self == .needsYou }
+
   /// The slide show turns its pages with plain keys, Escape among them, which it reads itself.
   var readsPlainKeys: Bool { self == .slideShow }
 }

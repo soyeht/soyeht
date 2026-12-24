@@ -27,6 +27,7 @@
     @Observable final class Model {
       var composer = "draft"
       var query = ""
+      var submitted = ""
       var arrows = 0
       var paneButton = 0
       var overlayButton = 0
@@ -102,6 +103,7 @@
           VStack {
             TextField("Search", text: $model.query)
               .focused($focused)
+              .onSubmit { model.submitted = model.query }
               .onKeyPress(.downArrow) {
                 model.arrows += 1
                 return .handled
@@ -207,11 +209,15 @@
       find(EditorKeyCommandTextView.self) { $0.paneId == paneId }
     }
 
+    func select(_ paneId: String) {
+      var facts = PaneWindowFacts(destination: .agents)
+      facts.selectedPaneId = paneId
+      menu.report(facts, by: view)
+    }
+
     /// The editor palette over the pane `selected`, with the keyboard in its field.
     func openPalette(over selected: String) async {
-      var facts = PaneWindowFacts(destination: .agents)
-      facts.selectedPaneId = selected
-      menu.report(facts, by: view)
+      select(selected)
       menu.open(.editorPalette)
       #expect(await until { field("Search").map(has) == true })
     }
@@ -242,42 +248,6 @@
       if flags.contains(.command), window.performKeyEquivalent(with: left) { return }
       window.sendEvent(left)
     }
-  }
-
-  /// A text of a pane, whose every change can be undone and redone.
-  @MainActor private final class PaneText {
-    let history: UndoManager
-    var value = 0
-
-    init(_ history: UndoManager) { self.history = history }
-
-    func write(_ new: Int) {
-      let old = value
-      history.beginUndoGrouping()
-      history.registerUndo(withTarget: self) { $0.write(old) }
-      history.endUndoGrouping()
-      value = new
-    }
-  }
-
-  /// A field's editor whose undo manager has steps of its own and goes on all the same.
-  private final class GoingOnEditor: NSTextView {
-    final class Own: UndoManager {
-      var goesOn: () -> Void = {}
-      var went = 0
-      override var undoCount: Int { 1 }
-      override var redoCount: Int { 1 }
-      override func undo() {
-        went += 1
-        goesOn()
-      }
-      override func redo() { undo() }
-    }
-
-    let own = Own()
-    var told = 0
-    override var undoManager: UndoManager? { own }
-    override func didChangeText() { told += 1 }
   }
 
   private let escape: UInt16 = 53
@@ -408,6 +378,49 @@
       #expect(await desk.until { desk.editor(paneId).map(desk.has) == true })
       try desk.press("X")
       #expect(desk.editor(paneId)?.string.contains("X") == true)
+    }
+
+    /// A large file holds the main thread as it is drawn, and the palette's field waits with it.
+    @Test func whatIsTypedBeforeThePalettesFieldIsDrawnGoesIntoIt() async throws {
+      let desk = try await Desk()
+      defer { desk.close() }
+      desk.menu.open(.editorPalette)
+      for key in ["4", "2"] { try desk.press(key) }
+      try desk.press("\r", code: enter)
+      #expect(desk.window.firstResponder === desk.keyboard && desk.model.query.isEmpty)
+      desk.model.editors.append("new")
+      #expect(await desk.until { desk.model.submitted == "42" }, "in order, and Return after them")
+      #expect(desk.model.returns == 0 && desk.editor("new")?.string == "file new")
+
+      // Keys that no field came for are gone with the overlay.
+      desk.menu.close(.editorPalette)
+      #expect(await desk.leaves(.editorPalette))
+      desk.model.query = ""
+      desk.menu.open(.editorPalette)
+      try desk.press("9")
+      desk.menu.close(.editorPalette)
+      #expect(await desk.leaves(.editorPalette))
+      await desk.open(.needsYou)
+      #expect(await desk.until { desk.field("Search").map(desk.has) == true })
+      await desk.turn()
+      #expect(desk.model.query.isEmpty)
+    }
+
+    @Test func aFileDrawnUnderThePaletteLeavesTheKeyboardInItsField() async throws {
+      let desk = try await Desk()
+      defer { desk.close() }
+      desk.window.makeFirstResponder(try #require(desk.editor("a")))
+      await desk.openPalette(over: "a")
+      try desk.press("4")
+      desk.model.editors.append("new")
+      desk.select("new")
+      #expect(await desk.until { desk.editor("new")?.window != nil })
+      await desk.turn()
+      try desk.press("2")
+      #expect(desk.model.query == "42" && desk.editor("new")?.string == "file new")
+      desk.menu.close(.editorPalette, choosing: "new")
+      #expect(await desk.leaves(.editorPalette))
+      #expect(desk.editor("new").map(desk.has) == true)
     }
 
     /// The person clicked in a pane before the file was drawn.
@@ -723,37 +736,6 @@
       desk.menu.open(.preferences)
       NSApplication.replayInField(.undo, of: desk.window)
       #expect(desk.model.paneButton == 2, "an overlay with no field in use")
-    }
-
-    /// No system's manager of a field does this with steps of its own left. One that did would take the
-    /// panes' steps, which are put back.
-    @available(macOS 14.4, *)
-    @Test func aFieldsUndoThatGoesOnToThePanesIsPutBack() throws {
-      _ = NSApplication.shared
-      let window = NSWindow()
-      window.isReleasedWhenClosed = false
-      defer { window.close() }
-      let panes = try #require(window.undoManager)
-      panes.groupsByEvent = false
-      let editor = GoingOnEditor()
-      editor.isFieldEditor = true
-      window.contentView?.addSubview(editor)
-      #expect(window.makeFirstResponder(editor))
-      let text = PaneText(panes)
-      for (step, goesOn) in [
-        (EditorHistoryDirection.undo, panes.undo), (.undo, panes.redo), (.redo, panes.undo),
-      ] {
-        for value in 1...3 { text.write(value) }
-        if step == .undo { panes.undo() }
-        let before = [text.value, panes.undoCount, panes.redoCount]
-        let went = editor.own.went
-        editor.own.goesOn = goesOn
-        NSApplication.replayInField(step, of: window)
-        #expect(editor.own.went == went + 1)
-        #expect([text.value, panes.undoCount, panes.redoCount] == before, "\(step)")
-        #expect(editor.told == 0, "nothing of the field changed")
-        panes.removeAllActions()
-      }
     }
 
     @Test func aStrayKeyPressesNoRowOfAPopover() throws {

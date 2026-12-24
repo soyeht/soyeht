@@ -20,7 +20,8 @@ opened and closed there (`WindowOverlay`), and the window draws the one that is 
 
 - **Keys.** While an overlay is up, or a sheet, an alert or a dialog, nothing typed, pasted or dictated
   reaches a pane. It does not depend on what the overlay contains: with no field focused, a key does
-  nothing.
+  nothing. The palette and Needs You start in a field, which is drawn a moment later, and much later while
+  a large file is being drawn: the keys pressed until then are kept and typed into it, in order.
 - **One place in AppKit.** `OverlayKeyboardView` moves the window's first responder out of the panes when an
   overlay opens, brings it back if a pane takes it, and hands Command and Control keys only to the overlay and
   the menu bar, because AppKit offers those to every view of the window. No pane kind has code for this. An

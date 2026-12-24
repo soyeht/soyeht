@@ -174,6 +174,8 @@
     /// The pane chosen in an overlay, until its text has the keyboard: a file just opened is drawn a
     /// moment after the overlay closed.
     private var chosen: (from: WindowOverlay, pane: String)?
+    /// The keys pressed before the field of an overlay that starts in one had the keyboard.
+    private var typedAhead: [NSEvent] = []
     private var watch: NSKeyValueObservation?
     private var monitor: Any?
 
@@ -218,6 +220,7 @@
 
     func overlayClosed(_ overlay: WindowOverlay, returning: Bool, choosing paneId: String?) {
       let last = holders.removeValue(forKey: overlay)
+      typedAhead = []
       if rule.overlay == nil, !rule.newPaneForm { stopWatching() }
       // The form went from under an overlay, which has the keyboard.
       if !overlay.coversWindow, rule.overlay != nil { return }
@@ -326,10 +329,13 @@
     }
 
     private func keepFromPanes() {
-      guard let overlay = rule.keyboardOverlay, let window, !isHeld(window, by: overlay) else {
-        return
-      }
-      window.makeFirstResponder(self)
+      guard let overlay = rule.keyboardOverlay, let window else { return }
+      if !isHeld(window, by: overlay) { window.makeFirstResponder(self) }
+      guard !typedAhead.isEmpty, window.firstResponder is any NSTextInputClient else { return }
+      let keys = typedAhead
+      typedAhead = []
+      // One of them may close the overlay; the rest are not the pane's.
+      for key in keys where rule.keyboardOverlay == overlay { window.sendEvent(key) }
     }
 
     /// The views of `overlay`, in the order they are drawn; none until it is.
@@ -397,11 +403,13 @@
     static func isReturn(_ event: NSEvent) -> Bool { [36, 76].contains(event.keyCode) }
 
     /// Nothing in the overlay has the keyboard. Tab gives it to the overlay's first field, and
-    /// Return is the overlay's (`overlayReturn`).
+    /// Return is the overlay's (`overlayReturn`). A field that is about to have it gets the rest.
     override func keyDown(with event: NSEvent) {
       guard let overlay = rule.keyboardOverlay else { return }
       if event.keyCode == 48 {
         window?.makeFirstResponder(views(of: overlay).first(where: \.canBecomeKeyView) ?? self)
+      } else if overlay.startsInField {
+        typedAhead.append(event)
       } else if Self.isReturn(event) {
         _ = answers(overlay, event)
       }
