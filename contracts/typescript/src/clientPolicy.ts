@@ -236,6 +236,8 @@ export const clientPolicy = {
     "commitWaitMs": 30000
   },
   "texts": {
+    "webAgentDriving": "Agent driving \u00b7 {host}",
+    "webAgentDrivingNoHost": "web pane",
     "terminalNotTakingInput": "The terminal is not taking input. What was typed or pasted after that point was not sent.",
     "harnessSwitchTitle": "Switch agent",
     "harnessSwitchHandover": "This starts a new agent session. Recent messages and pending prompts are handed over as historical data.",
@@ -379,6 +381,8 @@ export const clientPolicy = {
     "pairingCodeInstruction": "Open Soyeht on your computer, choose Pair a phone and type the code there. The computer shows the same code beside the request:",
     "pairingCodeMismatch": "If it shows another one, or none, tap Cancel.",
     "pairingCodeRefused": "The code was not accepted. Start again on the computer.",
+    "deviceRevoked": "The computer no longer accepts this device.",
+    "deviceConnectionLimit": "This device has too many connections open to the computer. Soyeht keeps trying.",
     "machineNeedsLogin": "SSH could not sign in to this machine without asking you something. Sign in once in a terminal with the command below, then try again.",
     "machineHostKey": "SSH does not know this machine's key, or the key has changed. Connect once in a terminal with the command below and check it, then try again.",
     "machineNotInstalled": "Soyeht is not installed on this machine.",
@@ -391,6 +395,7 @@ export const clientPolicy = {
     "machineVersion": "This machine runs a version of Soyeht that this app cannot speak to. Update Soyeht on both.",
     "machineUnreachable": "This machine cannot be reached. Soyeht keeps trying.",
     "machineAway": "Its workspaces and panes open here once it is connected.",
+    "engineConnecting": "Connecting to the engine\u2026",
     "machineNotSoyeht": "This machine answered with something that is not Soyeht.",
     "machineEngineChanged": "The Soyeht on this machine is not the one this app knew: it was set up again, or another machine answered. Nothing kept for the old one is used until you confirm.",
     "machineEngineChangedConfirm": "Use this machine",
@@ -411,6 +416,7 @@ export const clientPolicy = {
     "machineNotSaved": "This computer could not save the machine, so it was not added.",
     "machineRemoveWaitsADay": "After you remove it, this computer cannot pair with that machine again for 24 hours.",
     "machineRemoveMoveOpen": "A move from this machine is not over. Finish it or cancel it first, then remove the machine.",
+    "machineRemoveMoveAway": "A move that began on this machine is still open. After you remove the machine, the move can only be finished or cancelled at that computer.",
     "deviceKindPhone": "phone",
     "deviceKindTablet": "tablet",
     "deviceKindComputer": "computer",
