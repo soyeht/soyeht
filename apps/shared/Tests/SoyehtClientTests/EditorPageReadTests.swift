@@ -124,6 +124,17 @@
       return (jump, try await next(.fileRead))
     }
 
+    /// Answers a read that a write overtook and checks that it was not taken: the screen and the
+    /// newer revision stay until it is asked again. A revision gone back would have the next
+    /// key's write refused and its queue dropped.
+    func answerOvertaken(_ read: Call, from: UInt32) async throws {
+      try answer(read, from: from)
+      await settle()
+      #expect(shownFrom == 0)
+      #expect(revision == "4")
+      try await answerRead(from: from, revision: "4")
+    }
+
     /// What the view asks for as it scrolls.
     func scroll(to line: UInt32) -> Task<Void, any Error> {
       Task { try await client.loadEditorViewport(fileId: "file-1", fromLine: line) }
@@ -217,14 +228,8 @@
     engine.type()
     try await engine.answerWrite()
     try await until { engine.revision == "4" }
-    try engine.answer(first, from: 1_500)
-    await engine.settle()
-    // A revision gone back would have the next key's write refused and its queue dropped.
-    #expect(engine.shownFrom == 0)
-    #expect(engine.revision == "4")
-    try await engine.answerRead(from: 1_500, revision: "4")
+    try await engine.answerOvertaken(first, from: 1_500)
     try await load.value
-    #expect(engine.revision == "4")
     #expect(engine.shownFrom == 1_500)
   }
 
@@ -237,13 +242,8 @@
     }
     try await engine.answerWrite()
     _ = try await kept.value
-    try engine.answer(first, from: 1_500)
-    await engine.settle()
-    #expect(engine.shownFrom == 0)
-    #expect(engine.revision == "4")
-    try await engine.answerRead(from: 1_500, revision: "4")
+    try await engine.answerOvertaken(first, from: 1_500)
     try await load.value
-    #expect(engine.revision == "4")
   }
 
   @MainActor @Test func theLaterOfTwoScrollReadsWinsAndTheEarlierGivesUp() async throws {
