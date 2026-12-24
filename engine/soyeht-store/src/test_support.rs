@@ -234,6 +234,17 @@ impl DatabaseProbe {
         ))
     }
 
+    /// Makes the database refuse every new version of a file, or take them again.
+    pub fn refuse_file_versions(&self, refuse: bool) -> Result<()> {
+        self.connection.execute_batch(if refuse {
+            "CREATE TRIGGER refuse_file_versions BEFORE INSERT ON editor_file_versions \
+             BEGIN SELECT RAISE(ABORT, 'refused by a test'); END;"
+        } else {
+            "DROP TRIGGER refuse_file_versions;"
+        })?;
+        Ok(())
+    }
+
     pub fn editor_draft(&self, file_id: &str) -> Result<Option<String>> {
         Ok(self
             .connection

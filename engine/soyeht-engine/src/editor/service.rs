@@ -451,14 +451,6 @@ impl Service {
         item.file = prepared.file;
     }
 
-    /// Keeps the undo history of a file whose revision moved from `from` to `to` with its text
-    /// unchanged.
-    pub(super) fn carry_edit_history(&mut self, file_id: &str, from: u64, to: u64) {
-        if let Some(item) = self.open.get_mut(file_id) {
-            item.history.carry(from, to);
-        }
-    }
-
     pub fn replace(&mut self, file: EditorFile, now_ms: i64) {
         self.replace_with_syntax(file, now_ms, false);
     }

@@ -245,13 +245,8 @@ impl Core {
     pub fn file_save(&mut self, connection: &str, params: &Value) -> Result<Value> {
         let request: FileSaveParams = serde_json::from_value(params.clone())
             .map_err(|_| errors::invalid("Invalid file save parameters"))?;
-        if self
-            .editor
-            .stored(&request.file_id)?
-            .conflict_text
-            .is_some()
-        {
-            self.resolve_editor_conflict(connection, &request)?;
+        if let Some(keep) = &request.keep {
+            self.resolve_editor_conflict(connection, keep, &request)?;
         }
         self.editor.save_requested(&request.file_id, self.now_ms());
         serde_json::to_value(FileSaveResult {
