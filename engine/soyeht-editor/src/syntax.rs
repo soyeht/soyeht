@@ -11,6 +11,10 @@ use soyeht_protocol::{EditorLanguage, HighlightKind, HighlightSpan, shared_text:
 use std::ops::ControlFlow;
 use tree_sitter::{InputEdit, ParseOptions, ParseState, Parser, Point, Tree};
 
+/// The longest text that is parsed; a longer one is shown without colors. A tree of dense code takes
+/// some 60 times the memory of its text, so this is about 120 MB for one tree.
+pub const PARSED_TEXT_BYTES: usize = 2_000_000;
+
 pub struct SyntaxDocument {
     buffer: TextBuffer,
     language: EditorLanguage,
@@ -68,6 +72,12 @@ impl SyntaxParse {
     }
 }
 
+impl SyntaxParse {
+    pub fn text(&self) -> &SharedText {
+        &self.text
+    }
+}
+
 impl SyntaxTree {
     /// The tree alone, for a caller that only lets go of it.
     pub fn into_tree(self) -> Tree {
@@ -97,21 +107,30 @@ impl SyntaxDocument {
     }
 
     /// Takes `buffer`, which is this document's with `steps` made in it, one set of edits after the
-    /// other. The tree moves with them.
-    pub fn edited(&mut self, buffer: TextBuffer, steps: &[Vec<AppliedEdit>]) {
+    /// other. The tree moves with them; it is given back when the text is now too long for one.
+    pub fn edited(&mut self, buffer: TextBuffer, steps: &[Vec<AppliedEdit>]) -> Option<Tree> {
+        self.buffer = buffer;
+        self.current = false;
+        if !self.can_have_tree() {
+            return self.tree.take();
+        }
         if let Some(tree) = &mut self.tree {
             // The edits of one set are in the order of the text and were made from the last one.
             for edit in steps.iter().flat_map(|edits| edits.iter().rev()) {
                 tree.edit(&input_edit(edit));
             }
         }
-        self.buffer = buffer;
-        self.current = false;
+        None
     }
 
-    /// Whether the text has a language with a parser and no tree of its own yet.
+    /// Whether the text has no tree of its own yet and can have one: its language has a parser and it
+    /// is not longer than [`PARSED_TEXT_BYTES`].
     pub fn wants_tree(&self) -> bool {
-        !self.current && grammar(&self.language).is_some()
+        !self.current && self.can_have_tree()
+    }
+
+    fn can_have_tree(&self) -> bool {
+        self.buffer.byte_len() <= PARSED_TEXT_BYTES && grammar(&self.language).is_some()
     }
 
     /// Whether there are colors, of this text or of an older one.

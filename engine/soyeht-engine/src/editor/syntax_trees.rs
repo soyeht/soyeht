@@ -10,15 +10,18 @@
 //! page of it is asked for or somebody types in it, never because its tab exists. At most
 //! `MOST_PARSES` run at once, and only the `KEPT_TREES` files last used keep a tree.
 //!
-//! A parse has a time to end in. One that does not is given up and the file has no colors until
-//! nobody has typed for a while. Then it gets more time, and if that is not enough either, the next
-//! try waits for the text to change.
+//! A parse has a time to end in. One that does not is given up, and the file has no colors (or, typed
+//! in meanwhile, the older ones) until nobody has typed for a while. Then it gets more time, and if
+//! that is not enough either, the next try waits for the text to change. A text longer than
+//! `PARSED_TEXT_BYTES` is not parsed at all.
 
 use super::service::{OpenDocument, Service, text_of};
 use crate::{
     core::Core, disk_walk, errors, errors::Result, offload::Done, streak::Streak, tick_due::Next,
 };
-use soyeht_editor::{AppliedEdit, SyntaxDocument, SyntaxParse, SyntaxTree, TextBuffer, Tree};
+use soyeht_editor::{
+    AppliedEdit, PARSED_TEXT_BYTES, SyntaxDocument, SyntaxParse, SyntaxTree, TextBuffer, Tree,
+};
 use soyeht_platform::log::{Failure, Line};
 use soyeht_protocol::{EditorLanguage, EditorLine, shared_text::SharedText};
 use std::{
@@ -39,11 +42,10 @@ const LONGEST_IDLE_MS: i64 = 60_000;
 
 /// How many parses run at once, whatever the number of files. More wait for one to end.
 const MOST_PARSES: usize = 4;
-/// How many files keep their tree, and how many bytes their texts have together: a tree of dense code
-/// takes some 60 times the memory of its text. The file last used keeps its tree whatever its size,
-/// and another one is parsed again when it is read again.
+/// How many files keep their tree. Their texts together are no longer than the longest text that is
+/// parsed (`PARSED_TEXT_BYTES`), which bounds the memory. Another file is parsed again when it is
+/// read again.
 const KEPT_TREES: usize = 8;
-const KEPT_TEXT_BYTES: usize = 2_000_000;
 
 /// What the hook of the disk work calls a parse (`Hooks::before_disk_work`).
 const PARSE: &str = "editor.syntax";
@@ -80,13 +82,19 @@ impl Syntax {
         }
     }
 
-    /// Takes the text a key made. The colors move with it.
-    pub(super) fn edited(&mut self, buffer: TextBuffer, applied: &[Vec<AppliedEdit>], now_ms: i64) {
-        if let Some(document) = &mut self.document {
-            document.edited(buffer, applied);
-        }
+    /// Takes the text a key made. The colors move with it. Gives back the tree of a text that is
+    /// now too long to have one.
+    pub(super) fn edited(
+        &mut self,
+        buffer: TextBuffer,
+        applied: &[Vec<AppliedEdit>],
+        now_ms: i64,
+    ) -> Option<Tree> {
+        let document = self.document.as_mut();
+        let unused = document.and_then(|document| document.edited(buffer, applied));
         self.hopeless = false;
         self.want_tree(now_ms);
+        unused
     }
 
     /// Asks for the tree of the text as it is: at once, or for a text whose last parse was given up
@@ -159,10 +167,9 @@ fn trees_to_keep(texts: impl Iterator<Item = usize>) -> usize {
     let mut bytes = 0;
     texts
         .take(KEPT_TREES)
-        .enumerate()
-        .take_while(|(place, text)| {
+        .take_while(|text| {
             bytes += text;
-            *place == 0 || bytes <= KEPT_TEXT_BYTES
+            bytes <= PARSED_TEXT_BYTES
         })
         .count()
 }
@@ -214,11 +221,11 @@ impl Service {
         Some((syntax.document.as_mut()?.parse()?, budget))
     }
 
-    /// Takes what a parse that had `budget` made.
+    /// Takes what a parse of `text` that had `budget` made.
     fn finish_parse(
         &mut self,
         file_id: &str,
-        budget: Duration,
+        (text, budget): (&SharedText, Duration),
         parsed: Result<Option<Parsed>>,
         now_ms: i64,
     ) {
@@ -245,12 +252,17 @@ impl Service {
             Ok(None) => "out_of_time".to_owned(),
             Err(error) => error.failure_kind(),
         };
-        self.retired_trees.extend(syntax.forget());
         let report = syntax.given_up.fail(&kind);
-        if budget < IDLE_BUDGET || syntax.due_ms.is_some() {
+        if !text_of(&item.file).is_same(text) {
+            // It says nothing about the text there is now, whose colors were moved with the keys.
             syntax.want_tree(now_ms);
         } else {
-            syntax.hopeless = true;
+            self.retired_trees.extend(syntax.forget());
+            if budget < IDLE_BUDGET {
+                syntax.want_tree(now_ms);
+            } else {
+                syntax.hopeless = true;
+            }
         }
         if report {
             self.records.push(
@@ -321,92 +333,93 @@ impl Service {
     }
 }
 
-impl Core {
-    /// Starts the parses that are due, and lets go of the trees nothing shows any more.
-    pub(super) fn advance_syntax_trees(&mut self) {
-        for file_id in self.editor.due_trees(self.now_ms()) {
-            self.start_parse(&file_id);
-        }
-        if self.editor.retired_trees.is_empty() || !self.background.accepts(RETIRED_KEY) {
-            return;
-        }
-        // To free the nodes of a large tree takes milliseconds.
-        let retired = std::mem::take(&mut self.editor.retired_trees);
-        let started = self.spawn_background(
-            RETIRED_KEY.into(),
-            move || {
-                drop(retired);
-                Ok(())
-            },
-            |_, freed| freed,
-        );
-        errors::log_if_failed("engine.editor_syntax_not_started", started);
+/// Starts the parses that are due, and lets go of the trees nothing shows any more.
+pub(super) fn advance(core: &mut Core) {
+    for file_id in core.editor.due_trees(core.now_ms()) {
+        start_parse(core, &file_id);
     }
-
-    /// The signals of the parses that run.
-    fn parses(&self) -> impl Iterator<Item = &Arc<Done>> {
-        let jobs = self.background.alone_jobs();
-        jobs.filter(|(key, _)| crate::offload::subsystem(key) == PARSE)
-            .map(|(_, done)| done)
+    if core.editor.retired_trees.is_empty() || !core.background.accepts(RETIRED_KEY) {
+        return;
     }
+    // To free the nodes of a large tree takes milliseconds, so it is not for the workers that flush
+    // what the terminals print.
+    let retired = std::mem::take(&mut core.editor.retired_trees);
+    core.background.run_alone(RETIRED_KEY);
+    let started = core.spawn_background(
+        RETIRED_KEY.into(),
+        move || {
+            drop(retired);
+            Ok(())
+        },
+        |_, freed| freed,
+    );
+    errors::log_if_failed("engine.editor_syntax_not_started", started);
+}
 
-    /// When the tick must look at the parses again. The end of a job kicks the tick, so a file
-    /// whose parse runs, or has no room beside the others, waits for that.
-    pub(super) fn syntax_trees_due(&self, next: &mut Next, now_ms: i64) {
-        if self.parses().count() < MOST_PARSES {
-            for (file_id, due) in self.editor.tree_times() {
-                if !self.background.is_active(&job_key(file_id)) {
-                    next.at_ms(now_ms, due);
-                }
+/// The signals of the parses that run.
+fn parses(core: &Core) -> impl Iterator<Item = &Arc<Done>> {
+    let jobs = core.background.alone_jobs();
+    jobs.filter(|(key, _)| crate::offload::subsystem(key) == PARSE)
+        .map(|(_, done)| done)
+}
+
+/// When the tick must look at the parses again. The end of a job kicks the tick, so a file
+/// whose parse runs, or has no room beside the others, waits for that.
+pub(super) fn next_due(core: &Core, next: &mut Next, now_ms: i64) {
+    if parses(core).count() < MOST_PARSES {
+        for (file_id, due) in core.editor.tree_times() {
+            if !core.background.is_active(&job_key(file_id)) {
+                next.at_ms(now_ms, due);
             }
         }
-        let retired = !self.editor.retired_trees.is_empty();
-        if retired && !self.background.is_active(RETIRED_KEY) {
-            next.now();
-        }
     }
+    let retired = !core.editor.retired_trees.is_empty();
+    if retired && !core.background.is_active(RETIRED_KEY) {
+        next.now();
+    }
+}
 
-    fn start_parse(&mut self, file_id: &str) {
-        let key = job_key(file_id);
-        if self.parses().count() >= MOST_PARSES || !self.background.accepts(&key) {
-            return;
-        }
-        let Some((parse, budget)) = self.editor.take_parse(file_id) else {
-            return;
-        };
-        let allowed = self.hooks.syntax_budget(budget);
-        let hooks = Arc::clone(&self.hooks);
-        let applied = file_id.to_owned();
-        // A thread of its own: the shared workers also flush what the terminals print.
-        self.background.run_alone(&key);
-        let started = self.spawn_background(
-            key,
-            move || {
-                hooks.before_disk_work(PARSE);
-                parse_off_the_lock(parse, allowed)
-            },
-            move |core, parsed| {
-                let now = core.now_ms();
-                core.editor.finish_parse(&applied, budget, parsed, now);
-                Ok(())
-            },
-        );
-        errors::log_if_failed("engine.editor_syntax_not_started", started);
+fn start_parse(core: &mut Core, file_id: &str) {
+    let key = job_key(file_id);
+    if parses(core).count() >= MOST_PARSES || !core.background.accepts(&key) {
+        return;
     }
+    let Some((parse, budget)) = core.editor.take_parse(file_id) else {
+        return;
+    };
+    let allowed = core.hooks.syntax_budget(budget);
+    let hooks = Arc::clone(&core.hooks);
+    let (applied, text) = (file_id.to_owned(), parse.text().clone());
+    // A thread of its own: the shared workers also flush what the terminals print.
+    core.background.run_alone(&key);
+    let started = core.spawn_background(
+        key,
+        move || {
+            hooks.before_disk_work(PARSE);
+            parse_off_the_lock(parse, allowed)
+        },
+        move |core, parsed| {
+            let now = core.now_ms();
+            core.editor
+                .finish_parse(&applied, (&text, budget), parsed, now);
+            Ok(())
+        },
+    );
+    errors::log_if_failed("engine.editor_syntax_not_started", started);
+}
 
-    /// The job to wait for before the colors of the file's text are looked for again: the one that
-    /// makes its tree, started if it has to be, or one that makes room for it. `None` when the
-    /// colors are those of the text, or will not come soon.
-    pub(super) fn tree_on_its_way(&mut self, file_id: &str) -> Option<Arc<Done>> {
-        let key = job_key(file_id);
-        let (running, now) = (self.background.is_active(&key), self.now_ms());
-        if !self.editor.read_tree(file_id, running, now) {
-            return None;
-        }
-        self.start_parse(file_id);
-        let own = self.background.done_of(&key);
-        own.or_else(|| self.parses().next().cloned())
+/// The job to wait for before the colors of the file's text are looked for again: the one that
+/// makes its tree, started if it has to be, or one that makes room for it. `None` when the
+/// colors are those of the text, or will not come soon.
+pub(super) fn tree_on_its_way(core: &mut Core, file_id: &str) -> Option<Arc<Done>> {
+    let key = job_key(file_id);
+    let (running, now) = (core.background.is_active(&key), core.now_ms());
+    if !core.editor.read_tree(file_id, running, now) {
+        return None;
     }
+    start_parse(core, file_id);
+    let own = core.background.done_of(&key);
+    own.or_else(|| parses(core).next().cloned())
 }
 
 #[cfg(test)]

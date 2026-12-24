@@ -2,8 +2,8 @@
 //! for each file, and its tree is taken only for the text it was made of.
 
 use super::{
-    KEPT_TEXT_BYTES, KEPT_TREES, MOST_PARSES, PARSE, READ_WAIT, job_key, page_of,
-    parse_off_the_lock, trees_to_keep,
+    KEPT_TREES, MOST_PARSES, PARSE, READ_WAIT, job_key, next_due, page_of, parse_off_the_lock,
+    trees_to_keep,
 };
 use crate::{
     dispatch::Outcome,
@@ -15,7 +15,7 @@ use crate::{
     offload::Background,
 };
 use serde_json::{Value, json};
-use soyeht_editor::SyntaxDocument;
+use soyeht_editor::{PARSED_TEXT_BYTES, SyntaxDocument};
 use soyeht_platform::testing::load_scaled;
 use soyeht_protocol::EditorLanguage;
 use std::{
@@ -188,8 +188,8 @@ async fn keys_typed_during_a_parse_answer_at_once_and_cause_one_more() {
 
     // A page asked for now waits a moment for the colors, off the lock, and is given the older
     // ones, moved with the text.
-    let asked = rig.ask_page();
     let started = Instant::now();
+    let asked = rig.ask_page();
     let page = rig.answer(asked);
     assert!(started.elapsed() >= READ_WAIT);
     assert_eq!(page["lines"][0]["text"], "*/ dcba/* 😀");
@@ -307,6 +307,49 @@ async fn a_parse_out_of_time_is_given_up_until_the_file_is_left_alone() {
     assert_eq!(due_in(&rig), Some(Duration::ZERO));
 }
 
+/// A parse that found no end says nothing about the text that took the place of its own.
+#[tokio::test]
+async fn a_parse_out_of_time_for_a_text_that_is_gone_takes_nothing_from_the_new_one() {
+    let mut rig = Rig::open(&long_text()).await;
+    rig.parses.allow(Some(Duration::ZERO));
+    rig.parses.gate.arm();
+    let end_parse = |rig: &mut Rig| {
+        let running = rig
+            .fixture
+            .core
+            .background
+            .done_of(&job_key(&rig.fixture.file_id));
+        rig.parses.gate.release();
+        assert!(running.unwrap().wait(load_scaled(Duration::from_secs(5))));
+        rig.parses.gate.hold_again();
+        rig.fixture.core.apply_background();
+    };
+    rig.key("x");
+    rig.tick();
+    rig.parses.gate.wait_for_visitors(1);
+    rig.key("y");
+    end_parse(&mut rig);
+    // The key typed meanwhile keeps the colors that moved with it.
+    let Outcome::Reply(page) = rig.ask_page() else {
+        panic!("a page waits for a parse that is not coming")
+    };
+    assert!(Rig::colors(&page).contains(&"end:string".to_owned()));
+    assert_eq!(due_in(&rig), Some(Duration::from_secs(2)));
+
+    // The longer time is not enough either, but the file was replaced and read meanwhile.
+    let later = rig.fixture.core.now_ms() + 2_000;
+    rig.fixture.at(later);
+    rig.tick();
+    rig.parses.gate.wait_for_visitors(2);
+    let mut file = rig.fixture.core.editor.open_files().next().unwrap().clone();
+    file.draft_text = Some(TEXT.to_owned().into());
+    rig.fixture.core.editor.replace(file, later);
+    let asked = rig.ask_page();
+    drop(asked);
+    end_parse(&mut rig);
+    assert!(due_in(&rig).is_some(), "the new text is never parsed");
+}
+
 #[tokio::test]
 async fn a_read_after_a_revert_does_not_parse_under_the_lock() {
     let mut fixture = Fixture::open(TEXT).await;
@@ -378,9 +421,9 @@ async fn only_the_files_last_used_keep_their_trees() {
     (kept[0], kept[2]) = (true, false);
     assert_eq!(with_trees(&fixture, &files), kept);
 
-    let half = KEPT_TEXT_BYTES / 2;
+    let half = PARSED_TEXT_BYTES / 2;
     assert_eq!(trees_to_keep([half, half, 1].into_iter()), 2);
-    assert_eq!(trees_to_keep([half * 9, 1].into_iter()), 1);
+    assert_eq!(trees_to_keep([PARSED_TEXT_BYTES, 1].into_iter()), 1);
 }
 
 #[tokio::test]
@@ -412,7 +455,7 @@ async fn a_few_parses_run_at_once_and_the_others_follow() {
     fixture.core.advance_editor().unwrap();
     assert_eq!(parses.seen(), MOST_PARSES);
     let mut next = crate::tick_due::Next::default();
-    fixture.core.syntax_trees_due(&mut next, 1_000);
+    next_due(&fixture.core, &mut next, 1_000);
     assert_eq!(next.soonest(), None, "the end of a job kicks the tick");
 
     parses.gate.release();

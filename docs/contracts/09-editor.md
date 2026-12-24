@@ -32,12 +32,19 @@ watches the disk, keeps history); the app renders and edits.
     meanwhile.
   - A parse that takes longer than 500 ms after a key, or 5 s when nobody is typing
     or the file has no colors yet, is given up, with one line in the log
-    (`engine.editor_syntax_given_up`). The file has no colors then until it has been
-    left alone for 2 s (longer each time it fails again) and is parsed in time.
+    (`engine.editor_syntax_given_up`). The file has no colors then, or the older ones
+    if somebody typed meanwhile, until it has been left alone for 2 s (longer each
+    time it fails again) and is parsed in time.
+  - A text longer than 2 MB (`PARSED_TEXT_BYTES`) is never parsed: it is shown
+    without colors.
+  - A page of a version or of a text in a conflict is parsed for its request alone,
+    and has no colors when that takes more than 500 ms.
+  - A `file.read` that names a `revision` and waited for colors answers
+    `stale_version` when a key landed meanwhile, as it does for any older revision.
   - A text is parsed when a page of it is asked for, and from then on when somebody
     types in it, never because its tab is open. The engine keeps the colors of the
-    files last used: at most eight, with 2 MB of text together or the one last used
-    alone. The next page of another file has its text parsed again.
+    files last used, at most eight with 2 MB of text together. The next page of another
+    file has its text parsed again.
 - While no language server runs for a file, a key makes one durable write: the
   draft. The engine stores once that the file is open for the server, not each
   revision of it, and tells the server the text it has when the server is ready.

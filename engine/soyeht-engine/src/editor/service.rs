@@ -562,8 +562,10 @@ impl Service {
         }
         if !prepared.applied.is_empty() {
             let now_ms = prepared.file.updated_ms;
-            item.syntax
+            let unused = item
+                .syntax
                 .edited(prepared.buffer, &prepared.applied, now_ms);
+            self.retired_trees.extend(unused);
             item.save_due_ms = Some(now_ms.saturating_add(autosave_ms()));
         }
         item.file = prepared.file;

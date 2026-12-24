@@ -267,8 +267,9 @@ under the lock, and each is bounded:
   the lock, and so do `project.entry.delete`, permanent or to the trash (ADR 0097), and
   `skills.delete`.
 - The copies of an editor's text: a key makes one of the whole text and moves the starts of the lines
-  after it, and the draft it stores is the whole text too. That is a few milliseconds for a text of
-  1 MB and grows with it, up to the 50 MB limit.
+  after it, and the draft it stores is the whole text too. The first page asked for finds the starts of
+  the lines, after a start of the engine and after something else than an edit changed the text. Each is
+  a few milliseconds for a text of 1 MB and grows with it, up to the 50 MB limit.
 - `file.search` with a replacement still plans and writes under the lock, so
   the editor buffers, the disk and the replacement journal stay consistent.
   A plain search runs off the lock.

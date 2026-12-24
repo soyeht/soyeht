@@ -47,7 +47,7 @@ mod trash;
 mod undo;
 mod write_lock;
 
-pub(crate) use pages::shows_a_page;
+pub(crate) use pages::{file_page, shows_a_page};
 pub(crate) use project_delete::ProjectDeletes;
 pub(crate) use project_files::{ProjectFile, checked_wire_path, enumerate_project_files, language};
 pub use project_watch::Watches as ProjectWatches;

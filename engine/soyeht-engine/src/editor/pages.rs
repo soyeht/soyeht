@@ -8,7 +8,7 @@
 use super::{
     persistence::parameters,
     service::text_of,
-    syntax_trees::{KEY_BUDGET, READ_WAIT, page_of},
+    syntax_trees::{KEY_BUDGET, READ_WAIT, page_of, tree_on_its_way},
 };
 use crate::{core::Core, dispatch::Outcome, errors, errors::Result, offload::Offload};
 use serde_json::Value;
@@ -20,7 +20,9 @@ use soyeht_protocol::{
 use soyeht_store::editor::{EditorFile, document_of_lines};
 use std::time::{Duration, Instant};
 
-/// How much longer than its work such a request may take before it is answered as failed.
+/// How much longer than its work such a request may take before it is answered as failed. More than
+/// the `OFFLOAD_SLACK` of the disk work: it holds no lock, and on a busy machine a late page is worth
+/// more than a refusal.
 const SLACK: Duration = Duration::from_secs(10);
 const LATE: &str = "The page of the file took too long";
 
@@ -29,193 +31,191 @@ pub(crate) fn shows_a_page(method: &str) -> bool {
     matches!(method, FILE_OPEN | FILE_READ)
 }
 
-impl Core {
-    pub(crate) fn file_page(
-        &mut self,
-        connection: &str,
-        method: &str,
-        params: &Value,
-    ) -> Result<Outcome> {
-        if method == FILE_OPEN {
-            self.file_open_with_colors(connection, params)
-        } else {
-            self.file_read(params)
-        }
+pub(crate) fn file_page(
+    core: &mut Core,
+    connection: &str,
+    method: &str,
+    params: &Value,
+) -> Result<Outcome> {
+    if method == FILE_OPEN {
+        file_open_with_colors(core, connection, params)
+    } else {
+        file_read(core, params)
     }
+}
 
-    fn file_read(&mut self, params: &Value) -> Result<Outcome> {
-        let request: FileReadParams = parameters(params, "read")?;
-        self.read_page(request, Instant::now() + READ_WAIT)
+fn file_read(core: &mut Core, params: &Value) -> Result<Outcome> {
+    let request: FileReadParams = parameters(params, "read")?;
+    read_page(core, request, Instant::now() + READ_WAIT)
+}
+
+/// The page of `request`. One of the text the editor holds waits for its colors until `until`.
+fn read_page(core: &mut Core, request: FileReadParams, until: Instant) -> Result<Outcome> {
+    let file = core.editor.stored(&request.file_id)?;
+    if request
+        .revision
+        .as_deref()
+        .is_some_and(|revision| revision.parse::<u64>().ok() != Some(file.revision))
+    {
+        return Err(errors::stale_version("File revision changed"));
     }
-
-    /// The page of `request`. One of the text the editor holds waits for its colors until `until`.
-    fn read_page(&mut self, request: FileReadParams, until: Instant) -> Result<Outcome> {
-        let file = self.editor.stored(&request.file_id)?;
-        if request
-            .revision
-            .as_deref()
-            .is_some_and(|revision| revision.parse::<u64>().ok() != Some(file.revision))
-        {
-            return Err(errors::stale_version("File revision changed"));
-        }
-        let (source, text) = self.read_source(file, &request)?;
-        let (from, count) = (request.from_line as usize, request.line_count as usize);
-        if self.editor.holds(&request.file_id, &text) {
-            let file_id = request.file_id.clone();
-            return self.after_colors(&file_id, until, true, move |core, waited| {
-                if waited {
-                    // The person may have typed meanwhile: the page is of the text there is now.
-                    return core.read_page(request, until);
-                }
-                let lines = core.editor.page(&request.file_id, from, count)?;
-                core.read_result(&request, source, lines)
-            });
-        }
-        let language = file.language.clone();
-        Ok(Outcome::Offload(
-            Offload::new(
-                LATE,
-                KEY_BUDGET + SLACK,
-                move || page_of(text, language, from, count),
-                move |core, lines| core.read_result(&request, source, lines?),
-            )
-            .concurrent(),
-        ))
-    }
-
-    /// Runs `answer` when the tree of the file's text is there or is not worth waiting for: at once,
-    /// with `false`, or with `true` after a wait off the lock.
-    fn after_colors(
-        &mut self,
-        file_id: &str,
-        until: Instant,
-        concurrent: bool,
-        answer: impl FnOnce(&mut Self, bool) -> Result<Outcome> + Send + 'static,
-    ) -> Result<Outcome> {
-        let left = until.saturating_duration_since(Instant::now());
-        let coming = self.tree_on_its_way(file_id);
-        let Some(done) = coming.filter(|_| !left.is_zero()) else {
-            return answer(self, false);
-        };
-        let offload = Offload::new(
-            LATE,
-            left + SLACK,
-            move || Ok(done.wait(left)),
-            move |core, ended| {
-                // Whether it ended or not, the page is of what there is now.
-                ended?;
-                core.apply_background();
-                answer(core, true)
-            },
-        );
-        Ok(Outcome::Offload(if concurrent {
-            offload.concurrent()
-        } else {
-            offload
-        }))
-    }
-
-    fn read_result(
-        &self,
-        request: &FileReadParams,
-        source: EditorContentSource,
-        lines: Vec<EditorLine>,
-    ) -> Result<Outcome> {
-        let result = FileReadResult {
-            file: self.editor.wire_document(&request.file_id)?,
-            save_failure: self.editor.save_failure(&request.file_id),
-            source,
-            from_line: request.from_line,
-            to_line: request.from_line.saturating_add(lines.len() as u32),
-            lines,
-        };
-        serde_json::to_value(result)
-            .map(Outcome::Reply)
-            .map_err(|_| errors::internal("File read result serialization failed"))
-    }
-
-    fn read_source(
-        &self,
-        file: &EditorFile,
-        request: &FileReadParams,
-    ) -> Result<(EditorContentSource, SharedText)> {
-        let source = request
-            .source
-            .clone()
-            .unwrap_or(EditorContentSource::Buffer);
-        if source != EditorContentSource::History && request.version_id.is_some() {
-            return Err(errors::invalid("versionId is only valid for history reads"));
-        }
-        let text = match source {
-            EditorContentSource::Buffer => text_of(file).clone(),
-            EditorContentSource::Disk => file
-                .conflict_text
-                .clone()
-                .unwrap_or_else(|| file.disk_text.clone()),
-            EditorContentSource::Draft => file
-                .draft_text
-                .clone()
-                .ok_or_else(|| errors::not_found("File has no draft"))?,
-            EditorContentSource::History => {
-                let version = request
-                    .version_id
-                    .as_deref()
-                    .ok_or_else(|| errors::invalid("History reads require versionId"))?;
-                self.store
-                    .file_version(&file.file_id, version)
-                    .map_err(errors::storage)?
-                    .ok_or_else(|| errors::not_found("File version not found"))?
-                    .content
-            }
-        };
-        Ok((source, text))
-    }
-
-    /// `file.open`, whose first page has its colors when they are ready soon.
-    fn file_open_with_colors(&mut self, connection: &str, params: &Value) -> Result<Outcome> {
-        let reply = self.file_open(connection, params)?;
-        self.color_first_page(reply, Instant::now() + READ_WAIT)
-    }
-
-    fn color_first_page(&mut self, mut reply: Value, until: Instant) -> Result<Outcome> {
-        let file_id = reply["file"]["fileId"].as_str().unwrap_or_default();
-        let file_id = file_id.to_owned();
-        // In its place among the requests of the connection: the client shows this file next.
-        self.after_colors(&file_id, until, false, move |core, waited| {
+    let (source, text) = read_source(core, file, &request)?;
+    let (from, count) = (request.from_line as usize, request.line_count as usize);
+    if core.editor.holds(&request.file_id, &text) {
+        let file_id = request.file_id.clone();
+        return after_colors(core, &file_id, until, true, move |core, waited| {
             if waited {
-                return core.color_first_page(reply, until);
+                // The person may have typed meanwhile: the page is of the text there is now.
+                return read_page(core, request, until);
             }
-            let Some(page) = core.colored_page(&reply) else {
-                return Ok(Outcome::Reply(reply));
-            };
-            reply["viewport"]["lines"] = serde_json::to_value(page)
-                .map_err(|_| errors::internal("File open result serialization failed"))?;
-            Ok(Outcome::Reply(reply))
-        })
+            let lines = core.editor.page(&request.file_id, from, count)?;
+            read_result(core, &request, source, lines)
+        });
     }
+    let language = file.language.clone();
+    Ok(Outcome::Offload(
+        Offload::new(
+            LATE,
+            KEY_BUDGET + SLACK,
+            move || page_of(text, language, from, count),
+            move |core, lines| read_result(core, &request, source, lines?),
+        )
+        .concurrent(),
+    ))
+}
 
-    /// The lines of the page in `reply` with their colors, when the file still has the text the
-    /// reply is of and there are any.
-    fn colored_page(&self, reply: &Value) -> Option<Vec<EditorLine>> {
-        let file_id = reply["file"]["fileId"].as_str()?;
-        let revision = self.editor.colored_revision(file_id)?;
-        let viewport = &reply["viewport"];
-        if viewport["file"]["revision"].as_str() != Some(revision.to_string().as_str()) {
-            return None;
-        }
-        let line = |name: &str| {
-            viewport[name]
-                .as_u64()
-                .and_then(|line| line.try_into().ok())
-        };
-        let (from, to): (usize, usize) = (line("fromLine")?, line("toLine")?);
-        let page = self
-            .editor
-            .page(file_id, from, to.checked_sub(from)?)
-            .ok()?; // ignored: the reply has this page without colors
-        // Colors can make a page too long for one message: the lines count more than they do.
-        (page.len() == to - from).then_some(page)
+/// Runs `answer` when the tree of the file's text is there or is not worth waiting for: at once,
+/// with `false`, or with `true` after a wait off the lock.
+fn after_colors(
+    core: &mut Core,
+    file_id: &str,
+    until: Instant,
+    concurrent: bool,
+    answer: impl FnOnce(&mut Core, bool) -> Result<Outcome> + Send + 'static,
+) -> Result<Outcome> {
+    let left = until.saturating_duration_since(Instant::now());
+    let coming = tree_on_its_way(core, file_id);
+    let Some(done) = coming.filter(|_| !left.is_zero()) else {
+        return answer(core, false);
+    };
+    let offload = Offload::new(
+        LATE,
+        left + SLACK,
+        move || Ok(done.wait(left)),
+        move |core, ended| {
+            // Whether it ended or not, the page is of what there is now.
+            ended?;
+            core.apply_background();
+            answer(core, true)
+        },
+    );
+    Ok(Outcome::Offload(if concurrent {
+        offload.concurrent()
+    } else {
+        offload
+    }))
+}
+
+fn read_result(
+    core: &Core,
+    request: &FileReadParams,
+    source: EditorContentSource,
+    lines: Vec<EditorLine>,
+) -> Result<Outcome> {
+    let result = FileReadResult {
+        file: core.editor.wire_document(&request.file_id)?,
+        save_failure: core.editor.save_failure(&request.file_id),
+        source,
+        from_line: request.from_line,
+        to_line: request.from_line.saturating_add(lines.len() as u32),
+        lines,
+    };
+    serde_json::to_value(result)
+        .map(Outcome::Reply)
+        .map_err(|_| errors::internal("File read result serialization failed"))
+}
+
+fn read_source(
+    core: &Core,
+    file: &EditorFile,
+    request: &FileReadParams,
+) -> Result<(EditorContentSource, SharedText)> {
+    let source = request
+        .source
+        .clone()
+        .unwrap_or(EditorContentSource::Buffer);
+    if source != EditorContentSource::History && request.version_id.is_some() {
+        return Err(errors::invalid("versionId is only valid for history reads"));
     }
+    let text = match source {
+        EditorContentSource::Buffer => text_of(file).clone(),
+        EditorContentSource::Disk => file
+            .conflict_text
+            .clone()
+            .unwrap_or_else(|| file.disk_text.clone()),
+        EditorContentSource::Draft => file
+            .draft_text
+            .clone()
+            .ok_or_else(|| errors::not_found("File has no draft"))?,
+        EditorContentSource::History => {
+            let version = request
+                .version_id
+                .as_deref()
+                .ok_or_else(|| errors::invalid("History reads require versionId"))?;
+            core.store
+                .file_version(&file.file_id, version)
+                .map_err(errors::storage)?
+                .ok_or_else(|| errors::not_found("File version not found"))?
+                .content
+        }
+    };
+    Ok((source, text))
+}
+
+/// `file.open`, whose first page has its colors when they are ready soon.
+fn file_open_with_colors(core: &mut Core, connection: &str, params: &Value) -> Result<Outcome> {
+    let reply = core.file_open(connection, params)?;
+    color_first_page(core, reply, Instant::now() + READ_WAIT)
+}
+
+fn color_first_page(core: &mut Core, mut reply: Value, until: Instant) -> Result<Outcome> {
+    let file_id = reply["file"]["fileId"].as_str().unwrap_or_default();
+    let file_id = file_id.to_owned();
+    // In its place among the requests of the connection: the client shows this file next.
+    after_colors(core, &file_id, until, false, move |core, waited| {
+        if waited {
+            return color_first_page(core, reply, until);
+        }
+        let Some(page) = colored_page(core, &reply) else {
+            return Ok(Outcome::Reply(reply));
+        };
+        reply["viewport"]["lines"] = serde_json::to_value(page)
+            .map_err(|_| errors::internal("File open result serialization failed"))?;
+        Ok(Outcome::Reply(reply))
+    })
+}
+
+/// The lines of the page in `reply` with their colors, when the file still has the text the
+/// reply is of and there are any.
+fn colored_page(core: &Core, reply: &Value) -> Option<Vec<EditorLine>> {
+    let file_id = reply["file"]["fileId"].as_str()?;
+    let revision = core.editor.colored_revision(file_id)?;
+    let viewport = &reply["viewport"];
+    if viewport["file"]["revision"].as_str() != Some(revision.to_string().as_str()) {
+        return None;
+    }
+    let line = |name: &str| {
+        viewport[name]
+            .as_u64()
+            .and_then(|line| line.try_into().ok())
+    };
+    let (from, to): (usize, usize) = (line("fromLine")?, line("toLine")?);
+    let page = core
+        .editor
+        .page(file_id, from, to.checked_sub(from)?)
+        .ok()?; // ignored: the reply has this page without colors
+    // Colors can make a page too long for one message: the lines count more than they do.
+    (page.len() == to - from).then_some(page)
 }
 
 impl super::Service {

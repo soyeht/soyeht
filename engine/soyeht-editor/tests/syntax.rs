@@ -2,8 +2,8 @@
 
 mod support;
 
-use soyeht_editor::{Error, SyntaxDocument, project, project_bounded};
-use soyeht_protocol::{EditorLanguage, HighlightKind, TextEdit};
+use soyeht_editor::{Error, PARSED_TEXT_BYTES, SyntaxDocument, project, project_bounded};
+use soyeht_protocol::{EditorLanguage, HighlightKind, TextEdit, limits};
 use support::edit;
 
 /// The document of `source` with the tree of its text.
@@ -190,6 +190,29 @@ fn a_parse_that_is_out_of_time_is_given_up() {
         Error::ParserStopped
     );
     assert!(document.wants_tree() && !document.has_tree());
+}
+
+#[test]
+fn a_text_longer_than_the_longest_parsed_has_no_tree() {
+    let source = "fn main() {}\n";
+    let mut rest = PARSED_TEXT_BYTES - source.len();
+    let mut document = parsed(source, EditorLanguage::Rust);
+    let mut grow = |bytes: usize| {
+        let text = " ".repeat(bytes);
+        let mut buffer = document.buffer().clone();
+        let applied = buffer.apply_all(&[edit((1, 0), (1, 0), &text)]).unwrap();
+        buffer.settle();
+        let unused = document.edited(buffer, &[applied]);
+        (unused.is_some(), document.has_tree(), document.wants_tree())
+    };
+    while rest > 0 {
+        let bytes = rest.min(limits::EDITOR_EDIT_BYTES);
+        assert_eq!(grow(bytes), (false, true, true));
+        rest -= bytes;
+    }
+    assert_eq!(grow(1), (true, false, false), "its tree is let go of");
+    assert!(document.parse().is_none());
+    assert!(colored(&document).is_empty());
 }
 
 #[test]
