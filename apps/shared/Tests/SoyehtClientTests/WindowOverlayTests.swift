@@ -11,6 +11,7 @@ private let view = UUID()
 
   func overlayOpened(_ overlay: WindowOverlay) { said.append("take \(overlay)") }
   func overlayLeft(_ overlay: WindowOverlay) {}
+  func paneMenuClosed() {}
   func overlayClosed(_ overlay: WindowOverlay, returning: Bool) {
     said.append("\(returning ? "return" : "release") \(overlay)")
   }
@@ -153,6 +154,23 @@ func anOverlayTakesTheKeyboardFromThePanesUntilItCloses(overlay: WindowOverlay) 
   menu.formGivesKeyboard(true)
   menu.open(.newPane)
   #expect(menu.keyboardOverlay == .newPane, "a new form starts with the keyboard")
+}
+
+/// Opening a pane's menu is going to that pane, as a click in it is.
+@MainActor @Test func aPanesMenuTakesTheKeysFromTheNewPaneFormAndFromNoCover() {
+  let (menu, _) = window()
+  #expect(menu.paneMenuOpened(), "over the panes alone")
+  menu.open(.newPane)
+  for cover in covering {
+    menu.open(cover)
+    #expect(!menu.paneMenuOpened(), "\(cover)")
+    menu.close(cover)
+  }
+  menu.reportSheet(attached: true, by: view)
+  #expect(!menu.paneMenuOpened(), "a sheet")
+  menu.reportSheet(attached: false, by: view)
+  #expect(menu.keyboardOverlay == .newPane, "the covers changed nothing for the form")
+  #expect(menu.paneMenuOpened() && menu.panesTakeKeys && menu.newPaneForm)
 }
 
 @MainActor @Test func anOverlayOverTheNewPaneFormIsTheOneWithTheKeyboard() {

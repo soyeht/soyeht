@@ -118,7 +118,7 @@ private struct SkillDraftSheet: View {
         prompt: "What it does and when an agent should load it")
       PreferenceSheetField(
         client, "Instructions", text: $instructions, prompt: "What the agent should do",
-        lines: true)
+        lines: true, fills: true)
       if let failure {
         Text(failure).font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
           .foregroundStyle(MacTheme.danger)

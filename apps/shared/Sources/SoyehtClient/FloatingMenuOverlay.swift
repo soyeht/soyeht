@@ -17,7 +17,7 @@ public enum FloatingMenuDismissal {
   /// window of its own that can run past the window's edge and be cut off. The parent places it
   /// (an `overlay` with its alignment and offset), so it stays inside the parent. A click outside
   /// it, Escape, or something that comes over the panes closes it; a click on the control that opened
-  /// it reaches that control first.
+  /// it reaches that control first. Opened beside the form of a new pane, it has the keys until it goes.
   public struct FloatingMenuOverlay: View {
     let choices: [FloatingMenuChoice]
     let close: () -> Void
@@ -47,6 +47,7 @@ public enum FloatingMenuDismissal {
     }
 
     private func start() {
+      if menu?.paneMenuOpened() == false { return close() }
       let window = window
       monitor = NSEvent.addLocalMonitorForEvents(matching: [
         .leftMouseUp, .rightMouseDown, .keyDown,
@@ -78,6 +79,7 @@ public enum FloatingMenuDismissal {
     private func stop() {
       if let monitor { NSEvent.removeMonitor(monitor) }
       monitor = nil
+      menu?.keyboard?.paneMenuClosed()
     }
   }
 #endif

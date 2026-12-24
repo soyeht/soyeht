@@ -47,24 +47,27 @@ opened and closed there (`WindowOverlay`), and the window draws the one that is 
   window is the key one and the panes take keys. Being the first responder does not say that, because it
   stays one under a sheet. A local monitor hears every window's keys, so a pane's monitor asks
   `panesTakeKeys`.
-- **Undo and Redo** go where AppKit sends them, except while an overlay has the keyboard
-  (`undoIsTheWindows`): the panes' text views keep their history in the undo manager of the window the
-  overlay is in. A text field's editor has a manager of its own that goes on to the window's, so under an
-  overlay Undo calls that one only while its own count is above zero. Redo there also needs the window to
-  have nothing to redo, because the field's manager takes the window's first: after an undone edit of a
-  pane, Redo in an overlay's field does nothing. A text of many lines shares the window's manager and could
-  have no undo in an overlay, so it belongs in a sheet, whose window has a history of its own: the draft of
-  a skill is one, as the editor of a custom agent is.
+- **Undo and Redo** go where AppKit sends them, except while an overlay has the keyboard (`undoIsTheWindows`):
+  the panes' text views keep their history in the undo manager of the window the overlay is in. A text
+  field's editor has a manager of its own that goes on to the window's, so under an overlay Undo calls that
+  one only while its own count is above zero. Redo in an overlay's one-line field does nothing while the
+  window has something to redo, because the field's manager would take that first. The counts of the
+  window's history are read before and after, and a step taken from it is put back, so a system whose field
+  manager behaves otherwise changes no pane either. A text of many lines shares the window's manager and
+  could have no undo in an overlay, so it belongs in a sheet, whose window has a history of its own: the
+  draft of a skill is one, as the editor of a custom agent is.
 - **The actions menu of a pane** is drawn in the window, so it closes when something comes over the panes,
-  and its monitors ask `panesTakeKeys`.
+  and its monitors ask `panesTakeKeys`. Opening it is going to that pane, as a click in it is: beside the
+  form of a new pane it has the keys until it closes, and the form, which stays, has them again unless a
+  pane took them.
 - **One at a time.** With an overlay up only its own command acts; under a sheet none does. The menu items
   are disabled, and the same rule (`allows`) answers a command asked for in another way. A sheet the
   engine or an overlay raises comes on top. The order is sheet, overlay, new-pane form, panes.
-- **A pane command that can do nothing is off** (`allows`), its key with it. New Pane, Split, Close Pane
-  and "Move to…" need the engine in view to answer. The focus and the zoom are the window's own and work
-  over the panes that stay drawn through a lost connection; the next and the previous pane need no selected
-  pane, so the keyboard still reaches one after the selected pane closes. The top bar's "+" and the empty
-  grid's button read the same fact and give the same reason.
+- **A pane command that can do nothing is off** (`allows`), its key with it. New Pane, Split, Close Pane and
+  "Move to…" are off while the engine in view does not answer; before, only New Pane was. The focus and the
+  zoom are the window's own and work over the panes that stay drawn through a lost connection; the next and
+  the previous pane need no selected pane, so the keyboard still reaches one after the selected pane closes.
+  The top bar's "+" and the empty grid's button read the same fact and give the same reason.
 - **The slide show** is opened and closed by the same rule but drawn by its own host: it takes the window to
   full screen, a click turns the page instead of closing it, and it has no scrim.
 - **The new-pane form** has the keyboard from the moment it opens. The panes beside it are in view and

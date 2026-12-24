@@ -229,8 +229,10 @@
       } else {
         window.makeFirstResponder(nil)
       }
-      keepFromPanes()
+      keyboardMoved(byClick: false)
     }
+
+    func paneMenuClosed() { keyboardMoved(byClick: false) }
 
     /// The content of a closed overlay is out of the window. A field of it that was asking for the
     /// keyboard as it closed got it after the pane did, and left it with nobody.

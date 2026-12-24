@@ -35,6 +35,10 @@
       var formLeft = false
       /// The overlay's field has asked for the keyboard; SwiftUI gives it a moment later.
       var fieldAsked = false
+      /// The actions of the pane are up, over its card.
+      var actions = false
+      var actionsLeft = false
+      var chosen = ""
     }
 
     struct Panes: View {
@@ -55,6 +59,16 @@
           }
         }
         .clipShape(Capsule()).shadow(radius: 4)
+        .overlay {
+          if model.actions {
+            FloatingMenuOverlay(
+              choices: ["One", "Two"].map { name in
+                FloatingMenuChoice(name) { model.chosen = name }
+              }
+            ) { model.actions = false }
+            .onDisappear { model.actionsLeft = true }
+          }
+        }
       }
     }
 
@@ -195,6 +209,42 @@
       if flags.contains(.command), window.performKeyEquivalent(with: left) { return }
       window.sendEvent(left)
     }
+  }
+
+  /// A text of a pane, whose every change can be undone and redone.
+  @MainActor private final class PaneText {
+    let history: UndoManager
+    var value = 0
+
+    init(_ history: UndoManager) { self.history = history }
+
+    func write(_ new: Int) {
+      let old = value
+      history.beginUndoGrouping()
+      history.registerUndo(withTarget: self) { $0.write(old) }
+      history.endUndoGrouping()
+      value = new
+    }
+  }
+
+  /// A field's editor whose undo manager has steps of its own and goes on all the same.
+  private final class GoingOnEditor: NSTextView {
+    final class Own: UndoManager {
+      var goesOn: () -> Void = {}
+      var went = 0
+      override var undoCount: Int { 1 }
+      override var redoCount: Int { 1 }
+      override func undo() {
+        went += 1
+        goesOn()
+      }
+      override func redo() { undo() }
+    }
+
+    let own = Own()
+    var told = 0
+    override var undoManager: UndoManager? { own }
+    override func didChangeText() { told += 1 }
   }
 
   private let escape: UInt16 = 53
@@ -450,6 +500,58 @@
       #expect(menu.overlay == nil && closed == 1, "Escape is the overlay's")
     }
 
+    /// The form keeps its place and gets the keys back, whether a field of it had them or none did.
+    @Test func aPanesMenuOpenedBesideTheNewPaneFormHasTheKeysUntilItCloses() async throws {
+      let desk = try await Desk()
+      defer { desk.close() }
+      let composer = try desk.editComposer()
+      func send(_ characters: String, _ code: UInt16) throws {
+        NSApp.sendEvent(try keyPress(characters, code: code, in: desk.window))
+      }
+      for field in [true, false] {
+        await desk.open(.newPane)
+        if field { desk.window.makeFirstResponder(desk.field("Prompt")) }
+        desk.model.chosen = ""
+        desk.model.actions = true
+        #expect(await desk.until { desk.menu.panesTakeKeys }, "field: \(field)")
+        try send("\u{F701}", 125)
+        #expect(
+          await desk.until {
+            try? send("\r", enter)
+            return desk.model.chosen == "Two"
+          }, "the arrow, then Return")
+        try send("\u{1b}", escape)
+        #expect(!desk.model.actions && desk.menu.newPaneForm, "Escape is the menu's")
+        #expect(await desk.until { desk.menu.keyboardOverlay == .newPane })
+
+        // Something comes over both: the menu goes, and what had the keys has them after.
+        desk.model.actions = true
+        #expect(await desk.until { desk.menu.panesTakeKeys })
+        await desk.open(.preferences)
+        #expect(await desk.until { !desk.model.actions })
+        desk.model.actions = true
+        #expect(await desk.until { !desk.model.actions }, "none opens under it")
+        desk.menu.close(.preferences)
+        #expect(await desk.leaves(.preferences))
+        #expect(desk.menu.keyboardOverlay == .newPane, "field: \(field)")
+        try send("\u{1b}", escape)
+        #expect(!desk.menu.newPaneForm, "Escape is the form's again")
+        #expect(await desk.leaves(.newPane))
+        #expect(desk.has(composer))
+      }
+
+      await desk.open(.newPane)
+      desk.model.actions = true
+      #expect(await desk.until { desk.menu.panesTakeKeys })
+      desk.window.makeFirstResponder(composer)
+      try #require(desk.keyboard).keyboardMoved(byClick: true)
+      desk.model.actionsLeft = false
+      desk.model.actions = false
+      #expect(await desk.until { desk.model.actionsLeft })
+      await desk.turn()
+      #expect(desk.menu.panesTakeKeys && desk.has(composer), "a click in a pane keeps them there")
+    }
+
     /// The window has an edit of a pane to undo and one to redo behind the overlay's field.
     @Test func theFieldOfAnOverlayUndoesOnlyWhatWasTypedInIt() async throws {
       let desk = try await Desk()
@@ -488,6 +590,37 @@
       desk.menu.open(.preferences)
       NSApplication.replayInField(.undo, of: desk.window)
       #expect(desk.model.paneButton == 2, "an overlay with no field in use")
+    }
+
+    /// No system's manager of a field does this with steps of its own left. One that did would take the
+    /// panes' steps, which are put back.
+    @available(macOS 14.4, *)
+    @Test func aFieldsUndoThatGoesOnToThePanesIsPutBack() throws {
+      _ = NSApplication.shared
+      let window = NSWindow()
+      window.isReleasedWhenClosed = false
+      defer { window.close() }
+      let panes = try #require(window.undoManager)
+      panes.groupsByEvent = false
+      let editor = GoingOnEditor()
+      editor.isFieldEditor = true
+      window.contentView?.addSubview(editor)
+      #expect(window.makeFirstResponder(editor))
+      let text = PaneText(panes)
+      for (step, goesOn) in [
+        (EditorHistoryDirection.undo, panes.undo), (.undo, panes.redo), (.redo, panes.undo),
+      ] {
+        for value in 1...3 { text.write(value) }
+        if step == .undo { panes.undo() }
+        let before = [text.value, panes.undoCount, panes.redoCount]
+        let went = editor.own.went
+        editor.own.goesOn = goesOn
+        NSApplication.replayInField(step, of: window)
+        #expect(editor.own.went == went + 1)
+        #expect([text.value, panes.undoCount, panes.redoCount] == before, "\(step)")
+        #expect(editor.told == 0, "nothing of the field changed")
+        panes.removeAllActions()
+      }
     }
 
     @Test func aStrayKeyPressesNoRowOfAPopover() throws {

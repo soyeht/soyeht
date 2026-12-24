@@ -98,8 +98,8 @@ public struct MacSheetLayoutPolicy: Equatable, Sendable {
     case .projectTrust: (420, nil)
     case .moveSession: (DesignTokens.Layout.taskSheetWidth, nil)
     case .addMachine: (460, nil)
-    case .harnessEditor, .skillDraft: (560, nil)
-    case .avatarSettings: (560, 720)
+    case .harnessEditor: (560, nil)
+    case .avatarSettings, .skillDraft: (560, 720)
     case .preferences:
       (Double(DesignTokens.Preferences.width), Double(DesignTokens.Preferences.height))
     }

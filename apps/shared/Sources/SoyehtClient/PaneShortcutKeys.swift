@@ -99,14 +99,28 @@ extension PaneShortcut {
       else { return }
       switch step {
       case .undo:
-        guard own.undoCount > 0 else { return }
-        own.undo()
+        guard own.undoCount > 0, sparing(panes, own.undo) else { return }
       case .redo:
-        guard own.redoCount > 0, panes.redoCount == 0 else { return }
-        own.redo()
+        guard own.redoCount > 0, panes.redoCount == 0, sparing(panes, own.redo) else { return }
       }
       // The undo manager does not say so itself, and SwiftUI would keep the text of before.
       editor.didChangeText()
+    }
+
+    /// Does `replay`, and puts back a step it took of `panes`, whatever this system's manager of a field
+    /// goes on to. False when it took one: the field then has nothing new to tell.
+    @available(macOS 14.4, *)
+    @MainActor private static func sparing(_ panes: UndoManager, _ replay: () -> Void) -> Bool {
+      let (undos, redos) = (panes.undoCount, panes.redoCount)
+      replay()
+      if panes.redoCount > redos {
+        panes.redo()
+      } else if panes.undoCount > undos {
+        panes.undo()
+      } else {
+        return true
+      }
+      return false
     }
 
     /// A responder of the chain that has a `redo:` of its own (the code editor, which keeps the

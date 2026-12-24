@@ -190,6 +190,14 @@ public final class PaneMenuAvailability {
     if newPaneForm, formGaveKeyboard != given { formGaveKeyboard = given }
   }
 
+  /// The person opened a menu a pane draws over itself. That is going to the pane, as a click in it is:
+  /// the form of a new pane beside it gives the menu the keys. Whether the menu may stay: under a cover it
+  /// may not.
+  func paneMenuOpened() -> Bool {
+    if keyboardOverlay == .newPane, !underSheet { formGivesKeyboard(true) }
+    return panesTakeKeys
+  }
+
   /// "Move to…" acts where the pane commands do, while the engine in view answers, and only on a
   /// pane that can move (contract 26).
   public var offersMove: Bool { isEnabled && engineAnswers && !movable.isEmpty }

@@ -38,6 +38,8 @@ public enum WindowCommand: Equatable, Sendable {
   func overlayClosed(_ overlay: WindowOverlay, returning: Bool)
   /// What drew it is out of the window, a moment later.
   func overlayLeft(_ overlay: WindowOverlay)
+  /// The menu of a pane is gone. The form of a new one has the keys again, unless a pane has them.
+  func paneMenuClosed()
 }
 
 extension View {
