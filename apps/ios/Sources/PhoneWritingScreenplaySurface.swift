@@ -12,6 +12,8 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
   let writing: WritingDocumentView
   let file: EditorFileView
   let structure: WritingStructureResult
+  /// Where the pane was last asked to go: a scene of the list, or an end of the document.
+  let target: EditorNavigationTarget?
   let viewportSize: PaneLayoutSize
   let pageSize: PaneLayoutSize
   let fitScale: Double
@@ -146,7 +148,7 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
       guard parent.file.viewport != nil else { return }
       let taken = text.take(
         parent.file, selection: textView.selectedRange,
-        target: parent.client.editorNavigationTarget, caret: caret, in: parent.client)
+        target: parent.target, caret: caret, in: parent.client)
       // This pane does not page as it is scrolled, so it shows the page of the caret.
       if taken != nil { caret.bringBack() }
       let style = [

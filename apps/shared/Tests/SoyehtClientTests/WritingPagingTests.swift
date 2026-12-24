@@ -87,6 +87,25 @@
     #expect(pane.engine.text.contains("line 11\nline 12\n"))
   }
 
+  /// A scene of the list, on another page and then on the one on screen, in a pane that pages as
+  /// it is scrolled and in one that shows the page of the caret.
+  @MainActor @Test(arguments: [true, false])
+  func aJumpToALineTakesTheCaretThere(isScrolled: Bool) async throws {
+    let pane =
+      isScrolled
+      ? try await scrolledAway(.text)
+      : try WritingSurface(numberedLines(6_000), .text, opened: 2_000)
+    for line: UInt32 in [2_500, 2_510] {
+      try await pane.engine.client.goToEditorLine("file-1", line: line)
+      try await pane.settle()
+      #expect(!pane.caretIsAway && pane.caret == [line, 0])
+    }
+    pane.press("x")
+    try await pane.settle()
+    #expect(pane.caret == [2_510, 1])
+    #expect(pane.engine.text.contains("line 2510\nxline 2511\n"))
+  }
+
   /// The page is full, and Return pushes the caret's line past its end.
   @MainActor @Test(arguments: WritingSurfaceKind.allCases)
   func typingPastTheEndOfAFullPageGoesOn(kind: WritingSurfaceKind) async throws {
