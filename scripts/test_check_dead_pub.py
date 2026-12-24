@@ -64,6 +64,38 @@ class DeadPubTests(unittest.TestCase):
         (root / "apps/desktop/src/main.rs").write_text("fn main() { called_from_desktop(); }\n")
         return root
 
+    def test_a_module_file_only_tests_compile_neither_defines_nor_references_a_name(self):
+        root = self.fixture()
+        source = root / "engine/crate/src"
+        (source / "hooks").mkdir()
+        (source / "lib.rs").write_text(
+            "#[cfg(test)]\nmod store_tests;\n"
+            "#[cfg(feature = \"test-hooks\")]\npub mod hooks;\n"
+            "#[cfg(any(test, feature = \"test-support\"))]\npub(crate) mod interfered;\n"
+            "#[cfg(feature = \"tokio\")]\npub mod waiting;\n"
+            "pub fn only_tests_call_me() {}\npub fn only_hooks_call_me() {}\n"
+        )
+        (source / "store_tests.rs").write_text("pub fn a() { only_tests_call_me(); }\n")
+        (source / "hooks.rs").write_text("mod peers;\npub fn b() { only_hooks_call_me(); }\n")
+        (source / "hooks/peers.rs").write_text("pub fn c() {}\n")
+        (source / "interfered.rs").write_text("pub fn d() {}\n")
+        # Another feature is part of a product build.
+        (source / "waiting.rs").write_text("pub fn wait_for_it() {}\n")
+        self.assertEqual(
+            [name for _, _, name in candidates(root)],
+            ["only_tests_call_me", "only_hooks_call_me", "wait_for_it"],
+        )
+
+    def test_an_item_behind_a_test_feature_is_test_code_and_what_follows_it_is_not(self):
+        root = self.fixture()
+        (root / "engine/crate/src/lib.rs").write_text(
+            "#[cfg(feature = \"test-support\")]\npub mod slow_disk {\n    pub fn hold() {}\n}\n"
+            "#[cfg(test)]\nmod tests {\n    #[cfg(feature = \"test-hooks\")]\n    fn t() {}\n}\n"
+            "pub fn dead() {}\n"
+            "// #[cfg(feature = \"test-hooks\")]\npub fn dead_too() {}\n"
+        )
+        self.assertEqual([name for _, _, name in candidates(root)], ["dead", "dead_too"])
+
     def test_lists_only_pub_fns_no_production_code_references(self):
         names = [name for _, _, name in candidates(self.fixture())]
         self.assertEqual(

@@ -138,6 +138,22 @@ class ManifestTests(unittest.TestCase):
         tests_only = {"dev-dependencies": {"soyeht-engine": {"features": ["test-hooks"]}}}
         self.assertEqual(manifest_problems("engine/x/Cargo.toml", tests_only), [])
 
+    def test_the_test_support_feature_is_held_to_the_same_rule(self):
+        self.assertEqual(
+            manifest_problems(
+                "engine/x/Cargo.toml",
+                {
+                    "features": {"default": ["test-support"]},
+                    "dependencies": {"soyeht-store": {"features": ["test-support"]}},
+                    "dev-dependencies": {"soyeht-platform": {"features": ["test-support"]}},
+                },
+            ),
+            [
+                "engine/x/Cargo.toml: `test-support` is a default feature",
+                "engine/x/Cargo.toml: dependency `soyeht-store` enables `test-support`",
+            ],
+        )
+
 
 class AllowlistTests(unittest.TestCase):
     def tree(self, directory: str, parent: str | None) -> Path:

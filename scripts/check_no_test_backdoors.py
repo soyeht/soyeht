@@ -17,7 +17,8 @@ The script reports, outside `ALLOWED`:
 
 A cargo feature name (`feature = "test-support"`) is not a marker. Test code is exempt:
 `#[cfg(test)]` items and the files compiled only for tests. It also fails when a crate makes
-`test-hooks` a default feature or a normal or build dependency enables it, when an allowlist
+`test-hooks` or `test-support` a default feature or a normal or build dependency enables one of them,
+which is what lets `check_dead_pub.py` treat the code behind them as test code, when an allowlist
 entry no longer matches anything, and when an allowlisted module is not declared under
 `#[cfg(feature = "test-hooks")]` in its parent module.
 """
@@ -39,6 +40,8 @@ from hardening_gate import (
 ROOT = Path(__file__).resolve().parents[1]
 ENGINE = "engine"
 FEATURE = "test-hooks"
+# The features only a test build may have.
+TEST_FEATURES = (FEATURE, "test-support")
 # Modules that hold test hooks. Each is declared under `#[cfg(feature = "test-hooks")]` in its
 # parent module, which the check enforces, so none of them exists in a product build.
 ALLOWED = {
@@ -75,7 +78,7 @@ MARKER = re.compile(
 FEATURE_NAME = re.compile(r'feature\s*=\s*$')
 ENV_READ = re.compile(r"\benv::(var_os|vars_os|var|vars)\s*\(")
 PLAIN_ARGUMENT = re.compile(r'"[^"\n]*"|(?:\w+::)*[A-Z][A-Z0-9_]*')
-DEPENDENCY_TABLES = ("dependencies", "build-dependencies")
+DEPENDENCY_TABLES = {"dependencies": "dependency", "build-dependencies": "build dependency"}
 
 
 def call_argument(text: str, start: int) -> str:
@@ -151,16 +154,21 @@ def engine_sources(root: Path) -> dict[str, str]:
 
 
 def manifest_problems(path: str, manifest: dict) -> list[str]:
-    """The ways a crate could ship `test-hooks`: as a default feature or a normal dependency's."""
+    """The ways a crate could ship a test feature: as a default feature or a normal dependency's."""
     problems = []
-    if FEATURE in manifest.get("features", {}).get("default", []):
-        problems.append(f"{path}: `{FEATURE}` is a default feature")
+    for feature in TEST_FEATURES:
+        if feature in manifest.get("features", {}).get("default", []):
+            problems.append(f"{path}: `{feature}` is a default feature")
     tables = [manifest] + list(manifest.get("target", {}).values())
     for table in tables:
-        for kind in DEPENDENCY_TABLES:
-            for name, spec in table.get(kind, {}).items():
-                if isinstance(spec, dict) and FEATURE in spec.get("features", []):
-                    problems.append(f"{path}: {kind[:-1].replace('-', ' ')} `{name}` enables `{FEATURE}`")
+        for key, kind in DEPENDENCY_TABLES.items():
+            for name, spec in table.get(key, {}).items():
+                enabled = spec.get("features", []) if isinstance(spec, dict) else []
+                problems.extend(
+                    f"{path}: {kind} `{name}` enables `{feature}`"
+                    for feature in TEST_FEATURES
+                    if feature in enabled
+                )
     return problems
 
 

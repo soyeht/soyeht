@@ -344,7 +344,9 @@ ADR when you change a boundary.
 - Dead code: `scripts/check_dead_pub.py` fails on a `pub fn` of an engine, `apps/desktop` or
   `apps/android/core` crate that no production code references (`pub` hides it from the compiler's
   unused-code lint). A method the Android core exports is referenced by the Kotlin app, which calls it
-  in lower camel case; that excuse covers only functions defined under `apps/android/core`. Delete
+  in lower camel case; that excuse covers only functions defined under `apps/android/core`. Test code
+  counts neither way, and the code behind the `test-hooks` and `test-support` features is test code:
+  `check_no_test_backdoors.py` fails when a product build could have one of them. Delete
   it and the tests that only exercise it. An entry of `scripts/dead_pub_allowlist.json`
   needs a reason, and fails once it is no longer needed.
   `scripts/check_dead_public_swift.py` does the same for a `public` declaration of `apps/shared`
