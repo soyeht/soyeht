@@ -592,6 +592,73 @@ fn a_paused_move_does_not_keep_a_source_that_never_answers() -> Result<(), Strin
     Ok(())
 }
 
+/// The person closes the sheet of a paused move, opened from the record of a pane or from a banner. What
+/// its carrier says after that brings no sheet back, and the pane still shows the move.
+fn a_closed_pause_stays_closed_and_its_pane_shows_the_move() -> Result<(), String> {
+    use soyeht_client::r#move::{Action, Outcome, Pause, Update};
+    use soyeht_protocol::client_policy::{MOVE_BRING_BACK, MOVE_FINISH};
+    for (from_record, offered) in [(true, MOVE_BRING_BACK), (false, MOVE_FINISH)] {
+        let (mut window, mut states) = (settled_moves_window()?, Vec::new());
+        window.update(|wb, _, cx| {
+            let open = wb.state.unfinished_moves(&[], "");
+            if from_record {
+                move_ui::bring_back(wb, "codex", cx);
+            } else if let Some(open) = open
+                .iter()
+                .find(|m| wb.computers.holds_other_end(m).is_some())
+            {
+                move_ui::decide_unfinished(wb, &open.move_id, Action::Finish, cx);
+            }
+            states.push(wb.moving.is_some());
+            pause(wb);
+            move_ui::act(wb, move_ui::Act::Close, cx);
+            let (machine, outcome) = (MachineId::local(), Outcome::Paused(Pause::Nowhere));
+            move_ui::hear(wb, &machine, Update::Ended { index: 0, outcome }, cx);
+            states.push(wb.moving.is_some());
+        })?;
+        let panes = shown(&mut window)?;
+        if states != [true, false] || !shows(&panes, offered) {
+            return Err(format!(
+                "a closed pause: {states:?}, {offered:?} in {panes:?}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Escape does what the close button of the sheet does, also when the composer under it has the
+/// keyboard: it closes a sheet that has begun nothing and a paused one, and hides a running one. A
+/// menu that is open closes first.
+fn escape_closes_the_move_sheet_over_a_composer() -> Result<(), String> {
+    for (begun, paused, menu, left) in [
+        (false, false, false, None),
+        (true, false, false, Some(false)),
+        (true, true, false, None),
+        (true, true, true, Some(true)),
+    ] {
+        let (mut window, mut sheet) = (settled_moves_window()?, Some(true));
+        window.update(|wb, window, cx| {
+            open_over(wb, "aria", begun, cx);
+            if paused {
+                pause(wb);
+            }
+            if menu {
+                wb.toggle_menu(Menu::Machines, cx);
+            }
+            wb.focus_input("aria", window, cx);
+        })?;
+        window.settled()?;
+        window.press("escape")?;
+        window.update(|wb, _, _| sheet = wb.moving.as_ref().map(|held| held.shown))?;
+        if sheet != left {
+            return Err(format!(
+                "Escape (begun {begun}, paused {paused}, menu {menu}) left {sheet:?}"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Every view at every size. One test and not one per size: the platform of a headless window is
 /// one per process, and tests that run side by side abort it.
 #[test]
@@ -608,6 +675,8 @@ fn no_view_collides_at_any_size() {
     report.extend(a_machine_a_move_starts_from_is_not_removed().err());
     report.extend(a_pause_over_a_computer_that_left_says_what_stays_open_and_closes().err());
     report.extend(a_paused_move_does_not_keep_a_source_that_never_answers().err());
+    report.extend(a_closed_pause_stays_closed_and_its_pane_shows_the_move().err());
+    report.extend(escape_closes_the_move_sheet_over_a_composer().err());
     for size in SIZES {
         report.extend(
             audit(size)

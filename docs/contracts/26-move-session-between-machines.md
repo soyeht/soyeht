@@ -1023,11 +1023,17 @@ and can finish it from the engines' states alone.
   old engine when that changed. **The source of a move that has begun cannot be removed** until the
   move is finished or cancelled, or its paused sheet is closed: its engine holds the session and is
   the one that cancels, and nobody could ask it from this window once the machine is forgotten.
-  "Remove this machine" then says `machineRemoveMoveOpen` and changes nothing. When another engine
+  "Remove this machine" then says `machineRemoveMoveOpen` and changes nothing. **After its paused sheet
+  is closed the source can be removed with the move still open**, and then nothing in this window shows
+  the move: a session the source holds `prepared` stays fenced on that machine, with no expiry (section
+  8.2), and one it `committed` stays a record there. Adding the machine again is the way back: its pane
+  has the banner or the record of section 10.5 again. The removal does not say this yet, because
+  `machineRemoveMoveOpen` is said only while the move is open in the window. When another engine
   answers on the machine it says `machineRemoveMoveOpenChanged`: the person confirms the new engine,
   which ends the move there.
 - **The sheet of a paused move can always be closed**, whichever computer does not answer or has left
-  the window. Closing it cancels nothing on either end: the source's engine keeps the move (section
+  the window, with its close button or with Escape. Escape does what the button does on every page of
+  the sheet: a running move goes on behind its chip. Closing a paused one cancels nothing on either end: the source's engine keeps the move (section
   8.2), and what the target holds waits for the person's answer or ends with the target's own cleanup
   (section 8.3). When nothing outside the sheet would show the move, the sheet says what stays open
   and where:

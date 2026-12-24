@@ -5,7 +5,7 @@
 //! move stays with the machine it started from when another comes into view.
 
 use crate::workbench::{Workbench, machines};
-use gpui::Context;
+use gpui::{Context, KeyDownEvent};
 pub(crate) use soyeht_client::r#move::{Act, Computers};
 use soyeht_client::r#move::{Action, Held, Update, begin};
 use soyeht_client::{State, machines::MachineId};
@@ -46,6 +46,21 @@ pub(crate) fn act(window: &mut Workbench, act: Act, cx: &mut Context<Workbench>)
     });
     if let Some(pane) = again {
         open(window, &pane, cx);
+    }
+}
+
+/// Escape does what the close button of the sheet does. The sheet hears it before the pane under it,
+/// whose composer or page can still have the keyboard and has its own use for the key. A menu, or a
+/// sheet drawn over this one, closes first.
+pub(crate) fn sheet_key(window: &mut Workbench, event: &KeyDownEvent, cx: &mut Context<Workbench>) {
+    let covered = window.menus.any_open()
+        || window.state.pairing.shown()
+        || window.machines.adding().is_some()
+        || crate::avatar_settings_ui::shown(window);
+    let shown = window.moving.as_ref().is_some_and(|held| held.shown);
+    if event.keystroke.key == "escape" && shown && !covered {
+        act(window, Act::Close, cx);
+        cx.stop_propagation();
     }
 }
 
@@ -102,6 +117,17 @@ pub(crate) fn bring_back(window: &mut Workbench, pane_id: &str, cx: &mut Context
     });
 }
 
+/// What the carrier of the move of `machine` tells. A move the person closed the sheet of is not there
+/// any more, and nothing brings its sheet back: its pane shows the move from what the engines say.
+pub(crate) fn hear(
+    window: &mut Workbench,
+    machine: &MachineId,
+    update: Update,
+    cx: &mut Context<Workbench>,
+) {
+    with_held(window, machine, cx, |held| held.told(update));
+}
+
 /// Holds the move `made` makes in the window, unless one is open (which is shown), and hears its
 /// carrier. `true` when a move began.
 fn begin_held(
@@ -126,9 +152,7 @@ fn begin_held(
         window.move_updates = Some(cx.spawn(async move |window, cx| {
             while let Ok(update) = updates.recv().await {
                 if window
-                    .update(cx, |window, cx| {
-                        with_held(window, &machine, cx, |held| held.told(update));
-                    })
+                    .update(cx, |window, cx| hear(window, &machine, update, cx))
                     .is_err()
                 {
                     break;

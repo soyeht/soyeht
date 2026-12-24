@@ -314,9 +314,9 @@ impl Held {
     pub fn stays_open(&self, state: &State, computers: &Computers) -> Option<String> {
         let other = self.sheet.candidate().filter(|_| self.is_paused())?;
         let text = if computers.position(&other.engine_id).is_none() {
-            match self.end_gone() {
-                Some(Gone::Removed) => MOVE_PAUSED_COMPUTER_REMOVED,
-                _ => MOVE_PAUSED_COMPUTER_REPLACED,
+            match self.end_gone()? {
+                Gone::Removed => MOVE_PAUSED_COMPUTER_REMOVED,
+                Gone::Replaced => MOVE_PAUSED_COMPUTER_REPLACED,
             }
         } else if state.connection != Connection::Connected {
             MOVE_PAUSED_SOURCE_AWAY
