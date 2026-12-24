@@ -321,11 +321,7 @@ impl Core {
     }
 
     fn authenticated_scope(&self, connection: &str, method: &str) -> Result<String> {
-        let client = self
-            .clients
-            .get(connection)
-            .filter(|c| !c.outbox.is_closing())
-            .ok_or_else(|| errors::unauthorized("Connection closed"))?;
+        let client = self.open_client(connection)?;
         let actor = client
             .actor
             .as_ref()
@@ -575,6 +571,7 @@ impl Core {
         let mut params = request.get("params").cloned().unwrap_or(json!({}));
         soyeht_protocol::validate::parameters(method, &params)
             .map_err(|error| errors::invalid(error.to_string()))?;
+        self.open_client(connection)?;
         if method == method::HELLO {
             return crate::pairing_gate::hello_request(self, connection, &request["id"], params);
         }
