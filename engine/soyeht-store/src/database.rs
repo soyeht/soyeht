@@ -70,7 +70,7 @@ pub enum Error {
     SegmentHole,
     InvalidTerminalRecord,
     SegmentIndexMissing,
-    SegmentRetentionLost,
+    SegmentWriteUnderLock,
     CursorOutOfRange,
     TerminalRecordTooLarge,
     MalformedRecordOffset,
@@ -176,8 +176,8 @@ impl fmt::Display for Error {
             Self::SegmentHole => f.write_str("unmarked hole in terminal segments"),
             Self::InvalidTerminalRecord => f.write_str("noncontiguous or empty terminal record"),
             Self::SegmentIndexMissing => f.write_str("terminal segment was not created"),
-            Self::SegmentRetentionLost => {
-                f.write_str("terminal segment disappeared during retention")
+            Self::SegmentWriteUnderLock => {
+                f.write_str("terminal segment written while a lock is held")
             }
             Self::CursorOutOfRange => f.write_str("terminal cursor outside retained range"),
             Self::TerminalRecordTooLarge => f.write_str("terminal record too large"),
@@ -367,10 +367,10 @@ impl Change<'_> {
 }
 
 fn backup_before_migration(connection: &Connection, directory: &Path) -> Result<()> {
-    let backups = directory.join("backups");
+    let backups = crate::backups::folder(directory);
     fs::create_dir_all(&backups)?;
     set_private_dir(&backups)?;
-    let backup = backups.join(format!("before-v{SCHEMA_VERSION}-{}.db", Uuid::new_v4()));
+    let backup = backups.join(crate::backups::file_name(SCHEMA_VERSION, Uuid::new_v4()));
     connection.backup("main", &backup, None)?;
     set_private_file(&backup)?;
     // Flushing needs a handle that can write; Windows refuses a read-only one.
@@ -729,8 +729,8 @@ impl Store {
         tx.execute(
             "DELETE FROM events WHERE id<=?1 OR created_unix<?2",
             params![
-                current.saturating_sub(10_000) as i64,
-                Utc::now().timestamp() - 7 * 86400
+                current.saturating_sub(soyeht_protocol::limits::EVENT_COUNT as u64) as i64,
+                Utc::now().timestamp() - soyeht_protocol::limits::EVENT_DAYS as i64 * 86400
             ],
         )?;
         let day_ago = Utc::now().timestamp() - 86400;
