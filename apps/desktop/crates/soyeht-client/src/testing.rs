@@ -147,6 +147,27 @@ pub fn agent_pane(id: &str, workspace: &str, fields: Value) -> Pane {
     serde_json::from_value(value).unwrap()
 }
 
+/// A state that lists workspace `w` with the agent pane `a`, whose session carries `session`.
+pub fn state_with_agent(session: Value) -> crate::State {
+    let mut state = crate::State::default();
+    state.apply(crate::Event::Connected(crate::Snapshot {
+        workspaces: vec![workspace("w")],
+        panes: vec![agent_pane("a", "w", session)],
+        ..crate::Snapshot::default()
+    }));
+    state
+}
+
+/// The phase of a switch that a shared vector names.
+pub fn switch_phase(name: &str) -> crate::switch::Phase {
+    match name {
+        "switching" => crate::switch::Phase::Switching,
+        "restarted" => crate::switch::Phase::Restarted,
+        "failed" => crate::switch::Phase::Failed,
+        other => panic!("unknown switch {other}"),
+    }
+}
+
 /// An avatar of the library.
 pub fn avatar(id: &str, name: &str) -> soyeht_protocol::Avatar {
     serde_json::from_value(json!({"avatarId": id, "name": name, "kind": "uploaded",
