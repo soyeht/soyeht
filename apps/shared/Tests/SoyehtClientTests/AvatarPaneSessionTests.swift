@@ -262,8 +262,7 @@ private let aCall = "The conversation was interrupted by another app or a call."
 
 @MainActor @Test func aCallEndsTheReplyBeingReadAndTheNextOneIsReadWithNoPress() async throws {
   let bench = try await Bench.reading()
-  bench.say("The first words are these. And a", complete: false)
-  try await bench.eventually { bench.audio.played.count == 1 }
+  try await bench.beginAReply()
   bench.audio.onFailure?(aCall)
   try await bench.eventually { bench.audio.playbackOnlyCount == 2 }
   #expect(bench.session.speakReplies && bench.defaults.bool(forKey: "soyeht.avatar.speak.w"))
@@ -465,9 +464,14 @@ extension Bench {
     bench.session.toggleVoice()
     try await bench.eventually { bench.audio.startCount == 1 }
     bench.host.active = "p1"
-    bench.say("The first words are these. And a", complete: false)
-    try await bench.eventually { bench.audio.played.count == 1 }
+    try await bench.beginAReply()
     return bench
+  }
+
+  /// A reply that is not whole yet, with its first sentence being spoken.
+  fileprivate func beginAReply() async throws {
+    say("The first words are these. And a", complete: false)
+    try await eventually { audio.played.count == 1 }
   }
 
   /// Lets every sentence that plays end, until nothing more starts for a while.
@@ -483,8 +487,7 @@ extension Bench {
   async throws
 {
   let bench = try await Bench.reading()
-  bench.say("The first words are these. And a", complete: false)
-  try await bench.eventually { bench.audio.played.count == 1 }
+  try await bench.beginAReply()
   // The connection drops and begins again while the voice is in the reply: the read brings the
   // rest of it, and another reply that began and ended while nobody was connected.
   bench.say("The first words are these. And a late sentence. Then the end.", complete: true)
