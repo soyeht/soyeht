@@ -45,9 +45,9 @@ pub trait Hooks: Send + Sync {
         None
     }
 
-    /// Runs where a request does its disk work, just before it: on a thread that does not hold the
-    /// Core lock (ADR 0079). `method` is the request's. A test holds one request there and sees
-    /// that the others, and terminal output, go on.
+    /// Runs where a request does its disk work, or counts a whole document, just before it: on a
+    /// thread that does not hold the Core lock (ADR 0079). `method` is the request's. A test holds
+    /// one request there and sees that the others, and terminal output, go on.
     fn before_disk_work(&self, _method: &str) {}
 
     /// The file that says an administrator manages the servers of Claude Code (ADR 0165), in place
@@ -72,6 +72,13 @@ pub trait Hooks: Send + Sync {
     /// Runs on the thread that reads the manifest of a harness's package, just before it does
     /// (contract 05, "The version"). A test holds it there, as a disk that does not answer would.
     fn before_manifest_read(&self) {}
+
+    /// Whether the time a harness switch has for its new agent is over before the clock says so,
+    /// which is how a test sees both sides of the deadline without waiting for it. `false` is the
+    /// shipped engine's.
+    fn switch_time_is_over(&self) -> bool {
+        false
+    }
 
     /// Whether closing the process a harness switch retired fails.
     fn fail_old_close(&self) -> bool {
@@ -117,6 +124,12 @@ pub trait Hooks: Send + Sync {
         std::time::Duration::ZERO
     }
 
+    /// Whether starting the second read of a move's commit fails, as a worker pool that takes no
+    /// more work does. `false` is the shipped engine's.
+    fn fail_move_commit_start(&self) -> bool {
+        false
+    }
+
     /// How long the packing of a move waits before it reads the folder, so a test can act while a
     /// move is `preparing` (contract 26, section 8.2). `Duration::ZERO` is the shipped engine's.
     fn move_pack_delay(&self) -> std::time::Duration {
@@ -138,7 +151,7 @@ pub trait Hooks: Send + Sync {
 
     /// How long a harness may take to load a session a move placed before the pane gives it up
     /// and opens a new one from the package (contract 26, section 6.2), in milliseconds. A test
-    /// shortens it. The harness switch's own timeout is the shipped engine's.
+    /// shortens it.
     fn placed_session_load_ms(&self) -> u64 {
         soyeht_protocol::limits::HARNESS_SWITCH_TIMEOUT_SEC as u64 * 1000
     }

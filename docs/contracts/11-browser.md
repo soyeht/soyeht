@@ -275,9 +275,13 @@ record and routes agent calls to that client.
   again after a restart, §5b) loads the pane's `url`. When no connected client hosts the pane (the Mac app is closed)
   tools fail with `WEB_HOST_UNAVAILABLE`.
 - `servers.local.list` → `[{port, pid, command, cwd, title?}]`; event
-  `servers.local.changed`. The list leaves out the engine itself and any
-  other program whose command starts with `soyeht`: they listen on ports but
-  are not a project to open.
+  `servers.local.changed`. The list leaves out the engine itself, any
+  other program whose command starts with `soyeht`, and the process the engine
+  runs as an agent's program: that of each open agent pane whose process has not
+  ended (an ended agent filters nothing) and the candidate of a harness switch
+  in flight. Only that process: a port held by a child of an agent's program is
+  still listed, the harness's own included. None of these is a project to open,
+  and the address bar still opens any address.
 - Events `web.navigated {paneId, url, title}`, `web.console_counts {paneId,
   warnings, errors}`, `web.agent_driving {paneId, on}`.
 - Errors: `STALE_REFERENCE`, `HUMAN_TOOK_OVER`, `WEB_HOST_UNAVAILABLE`,
