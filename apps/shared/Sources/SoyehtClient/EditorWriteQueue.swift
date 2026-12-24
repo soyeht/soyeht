@@ -44,6 +44,8 @@ struct EditorWriteQueue {
   var halt: Halt?
   /// The person was asked, and closes the pane without these edits.
   var closeConfirmed = false
+  /// A close sent these edits, got no answer on a connection that was up, and left the pane.
+  var closeStopped = false
   /// A failure of these edits that nothing else shows was told: the next keystroke does not tell
   /// it again.
   var failureTold = false
@@ -79,7 +81,7 @@ struct EditorWriteQueue {
   mutating func append(_ edits: [TextEdit], base: String, seenDiskRevision: String) {
     if !hasUnacknowledged { self.base = base }
     self.seenDiskRevision = seenDiskRevision
-    closeConfirmed = false
+    (closeConfirmed, closeStopped) = (false, false)
     if halt != nil, hasUnacknowledged, let last = batches.last, !last.attempted,
       let joined = Self.joined(last.edits, edits)
     {
@@ -106,7 +108,7 @@ struct EditorWriteQueue {
   mutating func acknowledge(revision: String) {
     batches[acknowledged].revision = revision
     unsentBytes -= Batch.bytes(batches[acknowledged].edits)
-    failureTold = false
+    (failureTold, closeStopped) = (false, false)
     backoff.reset()
     acknowledged += 1
     placings = 0
@@ -130,9 +132,11 @@ struct EditorWriteQueue {
   /// The person saw the disk's version of `file` and keeps their own.
   mutating func chooseDraft(over file: FileDocument) { seenDiskRevision = file.diskRevision }
 
-  /// The next connection will not send these edits by itself: a pane that closes loses them, so
-  /// the person is asked.
-  var needsWordToClose: Bool { hasUnacknowledged && (halt == .conflict || halt == .refused) }
+  /// The next connection will not send these edits by itself, or a close could not on this one: a
+  /// pane that closes loses them, so the person is asked.
+  var needsWordToClose: Bool {
+    hasUnacknowledged && (halt == .conflict || halt == .refused || closeStopped)
+  }
 
   /// A conflict that came after the last keystroke: what was typed before it is no answer to it.
   func meetsUnseenConflict(_ file: FileDocument) -> Bool {

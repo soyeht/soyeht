@@ -129,7 +129,7 @@ public enum ClientPolicy {
     public static let editorEditsFullConflict = "Too much text is waiting for your choice. Typing comes back once you choose which version to keep."
     public static let editorEditsCloseOffline = "The last changes are not in the file yet, so it stays open. Close it again when Soyeht is connected and has sent them."
     public static let editorEditsCloseHeld = "The last changes are not in the file yet, so it stays open. Close it again once they are sent, or discard them first."
-    public static let editorEditsCloseAgain = "The last changes are not in the file yet, so it stays open. Close it again to try once more."
+    public static let editorEditsCloseAgain = "The last changes are not in the file yet, so it stays open. Close it again to close it without them."
     public static let editorEditsCloseConflict = "The last changes are not in the file yet, so it stays open. Choose which version to keep first."
     public static let editorDiscardQuestion = "Discard your last changes?"
     public static let editorDiscardNote = "They are not in the file and cannot be brought back. Copy what you need first."

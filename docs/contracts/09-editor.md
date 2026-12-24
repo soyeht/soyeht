@@ -39,9 +39,6 @@ watches the disk, keeps history); the app renders and edits.
     disk changes. Closable, reorderable tabs with one preview tab (ADR 0072): a
     single click on a file previews it in an italic tab that the next preview
     replaces; a double click, Return, `Cmd+P`, a link or the first edit keeps it.
-    While a file of the workspace has typed text the engine has not acknowledged, or refuses
-    (item 14a), a single click opens a tab that stays: the engine closes the last preview when
-    it knows of no edit of it, and that text would go with it.
     The italic face is bundled (`JetBrainsMono-Italic.ttf`), since a Mac
     without the family installed has none.
     A file that is not UTF-8 text, or is over the size limit, opens no tab: the
@@ -212,9 +209,13 @@ watches the disk, keeps history); the app renders and edits.
       and has sent them. With a connection the close sends them first, and what stops it is
       said, naming the discard only where the pane offers one. When its edits wait for a choice
       or were refused the client asks first, and only an answer to a question that named the
-      file closes it without them.
+      file closes it without them. When they still get no answer the client can use on a
+      connection that is up, the pane stays the first time, and the next close asks the same
+      question. A keystroke, an edit the engine takes, or a new connection starts that over.
     - A pane that the engine or another client closes takes its unsent edits with it, and the
       client says so, with the file.
+    - While the engine lacks text typed in a document of a workspace, a file opened there as a
+      preview opens as a permanent tab, so that no preview takes the place of that text.
     - The pane of a writing document shows neither a conflict nor a refusal: its draft goes on
       over a conflict, and an edit the engine refuses and that has no sure place is told and
       dropped.

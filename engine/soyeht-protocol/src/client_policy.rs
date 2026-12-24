@@ -117,8 +117,7 @@ pub const EDITOR_EDITS_FULL_SENDING: &str = "Too much text is waiting to be sent
 pub const EDITOR_EDITS_FULL_CONFLICT: &str = "Too much text is waiting for your choice. Typing comes back once you choose which version to keep.";
 pub const EDITOR_EDITS_CLOSE_OFFLINE: &str = "The last changes are not in the file yet, so it stays open. Close it again when Soyeht is connected and has sent them.";
 pub const EDITOR_EDITS_CLOSE_HELD: &str = "The last changes are not in the file yet, so it stays open. Close it again once they are sent, or discard them first.";
-pub const EDITOR_EDITS_CLOSE_AGAIN: &str =
-    "The last changes are not in the file yet, so it stays open. Close it again to try once more.";
+pub const EDITOR_EDITS_CLOSE_AGAIN: &str = "The last changes are not in the file yet, so it stays open. Close it again to close it without them.";
 pub const EDITOR_EDITS_CLOSE_CONFLICT: &str = "The last changes are not in the file yet, so it stays open. Choose which version to keep first.";
 pub const EDITOR_DISCARD_QUESTION: &str = "Discard your last changes?";
 pub const EDITOR_DISCARD_NOTE: &str =

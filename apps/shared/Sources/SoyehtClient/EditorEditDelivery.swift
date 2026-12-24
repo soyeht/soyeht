@@ -437,6 +437,7 @@ extension EngineClient {
   func holdEditorWrites() {
     for (fileId, queue) in editorWriteQueues {
       halt(fileId, queue.halt ?? .unanswered)
+      editorWriteQueues[fileId]?.closeStopped = false
       if queue.hasUnacknowledged { editorWriteQueues[fileId]?.waitedForConnection = true }
     }
   }
@@ -472,9 +473,9 @@ extension EngineClient {
   }
 
   /// Sends what was typed before its pane closes. Without the engine the pane stays, because the
-  /// edits are only here; what the engine refuses, or a conflict holds, goes only when `question`,
-  /// the one the person answered, said that this file loses them. The error says why it stays and
-  /// what ends that.
+  /// edits are only here; what the engine refuses, a conflict holds, or a close already sent with
+  /// no answer goes only when `question`, the one the person answered, said that this file loses
+  /// them. The error says why it stays and what ends that.
   func settleEditorWritesBeforeClosing(
     _ fileId: String, answered question: CloseConfirmation?
   ) async throws {
@@ -495,6 +496,9 @@ extension EngineClient {
       } else {
         ClientPolicy.editorEditsCloseAgain
       }
+    if connected, editorWriteQueues[fileId]?.halt == .unanswered {
+      editorWriteQueues[fileId]?.closeStopped = true
+    }
     throw ClientFailure.editorCommand("\(WorkspaceFolderPolicy.name(of: view.file.path)): \(why)")
   }
 

@@ -550,6 +550,78 @@ import Testing
   #expect(!client.hasUnacknowledgedEdits("file-1"))
 }
 
+/// Two edits whose answer cannot be read, on a connection that is up, and a close that sent them
+/// once more.
+@MainActor private func engineWithAStoppedClose() async throws -> FakeFileEngine {
+  let engine = FakeFileEngine(lines: ["one"])
+  try await engine.open()
+  engine.unreadableAnswer = ClientFailure.invalidFrame
+  let keys: [(String, UInt32)] = [("!", 3), ("?", 4)]
+  for (key, column) in keys {
+    engine.type(key, line: 0, column: column)
+    await engine.client.settleEditorWrites("file-1")
+  }
+  try await expectAFirstCloseToStop(engine)
+  return engine
+}
+
+/// The close asks nothing, keeps the pane and says why; the next one asks.
+@MainActor private func expectAFirstCloseToStop(_ engine: FakeFileEngine) async throws {
+  let client = engine.client
+  #expect(client.closeConfirmation(forPane: "pane-1") == nil)
+  await client.closePaneSavingEdits("pane-1")
+  #expect(client.problem == "a.txt: \(ClientPolicy.editorEditsCloseAgain)")
+  client.problem = nil
+  #expect(engine.closes == 0)
+  let question = try #require(client.closeConfirmation(forPane: "pane-1"))
+  #expect(question.title == "Close a.txt?")
+  #expect(question.message == ClientPolicy.editorEditsLostOnClose)
+}
+
+@MainActor @Test func theCloseAfterOneThatGotNoAnswerAsksAndLosesTheTextOnlyOnYes() async throws {
+  let engine = try await engineWithAStoppedClose()
+  let client = engine.client
+  let question = client.closeConfirmation(forPane: "pane-1")
+
+  // The person said no, which does nothing: the text is there, and the next close asks again.
+  await client.closePaneSavingEdits("pane-1")
+  #expect(engine.closes == 0)
+  #expect(engine.shown == ["one!?"])
+  #expect(client.hasUnacknowledgedEdits("file-1"))
+  #expect(client.closeConfirmation(forPane: "pane-1") == question)
+  client.problem = nil
+
+  await client.closePaneSavingEdits("pane-1", answered: question)
+  #expect(engine.closes == 1)
+  client.discardEditorPane("pane-1")
+  #expect(client.problem == nil)
+  #expect(!client.hasUnacknowledgedEdits("file-1"))
+}
+
+enum NewsForAClose: CaseIterable, Sendable { case keystroke, editTaken, connection }
+
+@MainActor @Test(arguments: NewsForAClose.allCases)
+func aCloseStartsOverAfter(_ news: NewsForAClose) async throws {
+  let engine = try await engineWithAStoppedClose()
+  let client = engine.client
+  switch news {
+  case .keystroke: engine.type(".", line: 0, column: 5)
+  case .editTaken:
+    // The first edit is taken, and the second has no answer again.
+    engine.unreadableAnswer = nil
+    engine.beforeAnswer = (.fileWrite, { engine.unreadableAnswer = ClientFailure.invalidFrame })
+    client.sendAgainWhatWasUnanswered("file-1")
+  case .connection:
+    client.disconnect()
+    #expect(client.closeConfirmation(forPane: "pane-1") == nil)
+    try await engine.connect()
+  }
+  await client.settleEditorWrites("file-1")
+  #expect(client.hasUnacknowledgedEdits("file-1"))
+  #expect(engine.lines == [news == .editTaken ? "one!" : "one"])
+  try await expectAFirstCloseToStop(engine)
+}
+
 @MainActor @Test func aPaneThatClosedMeanwhileTellsThePersonWhatWasLost() async throws {
   let engine = FakeFileEngine(lines: ["one"])
   try await engine.open()
