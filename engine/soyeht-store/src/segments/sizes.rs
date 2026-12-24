@@ -14,6 +14,10 @@ use std::io::{self, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 
 const FILE: &str = "sizes";
+/// The lines the file has before it is written anew with the sizes that are kept.
+const MOST_LINES: usize = 4 * limits::TERMINAL_SIZES;
+/// The longest line: an offset, two sizes, what is between them and the line feed.
+const LINE_BYTES: usize = "18446744073709551615 65535 65535\n".len();
 
 /// The output from `from` on was written for a terminal of `cols` by `rows`, up to the next one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,8 +97,8 @@ impl Sizes {
             let size = self.waiting.remove(0);
             if keep(&mut self.written, size) {
                 match self.lines {
-                    Some(lines) => self.write(&[size], Some(lines)),
-                    None => self.write(&self.written.clone(), None),
+                    Some(lines) if lines < MOST_LINES => self.write(&[size], Some(lines)),
+                    _ => self.write(&self.written.clone(), None),
                 }
             }
         }
@@ -131,7 +135,8 @@ impl Sizes {
     }
 
     /// Writes the lines of `sizes`: after the `present` ones, or as the whole file. As a record of
-    /// a terminal's output it is not flushed here, which would wait for the disk.
+    /// a terminal's output it is not flushed here, which would wait for the disk: after a power loss
+    /// a line can be missing, and its output is then taken to have the size before it (ADR 0224).
     fn write(&mut self, sizes: &[Size], present: Option<usize>) {
         if self.refused {
             return;
@@ -179,25 +184,33 @@ fn keep(sizes: &mut Vec<Size>, size: Size) -> bool {
     true
 }
 
+/// The text of `file`. A file that is longer than any this module writes is not read.
 fn read(file: &Path) -> io::Result<String> {
+    let most = MOST_LINES * LINE_BYTES;
     let mut text = String::new();
     OpenOptions::new()
         .read(true)
         .open_no_follow(file)?
+        .take(most as u64 + 1)
         .read_to_string(&mut text)?;
+    if text.len() > most {
+        return Err(ErrorKind::FileTooLarge.into());
+    }
     Ok(text)
 }
 
-/// The size a whole line holds; a line cut short holds none.
+/// The size a whole line holds. A line cut short holds none, and neither does one that says a size
+/// no terminal is given.
 fn parse(line: &str) -> Option<Size> {
     let fields: Vec<&str> = line.strip_suffix('\n')?.split(' ').collect();
     let [from, cols, rows] = fields[..] else {
         return None;
     };
-    match (from.parse(), cols.parse(), rows.parse()) {
-        (Ok(from), Ok(cols), Ok(rows)) => Some(Size { from, cols, rows }),
-        _ => None,
-    }
+    let (Ok(from), Ok(cols), Ok(rows)) = (from.parse(), cols.parse(), rows.parse()) else {
+        return None;
+    };
+    let given = |cells: u16| (1..=limits::PANE_MAX_CELLS).contains(&usize::from(cells));
+    (given(cols) && given(rows)).then_some(Size { from, cols, rows })
 }
 
 #[cfg(test)]

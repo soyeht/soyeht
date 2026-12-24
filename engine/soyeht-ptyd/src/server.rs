@@ -465,7 +465,12 @@ fn execute_resize(
             "terminal PTY required",
         ));
     };
-    // No output is taken in while the size changes: what is in is of the old size.
+    // No output is taken in while the size changes: what is in is of the old size. The thread that
+    // reads the terminal holds nothing while it reads, and at most waits here to put in what it read.
+    // Meanwhile a program or, on Windows, the console host can be stopped by a full output pipe, and
+    // this call waits for neither: on Unix it is one ioctl, and `ResizePseudoConsole` writes a few
+    // bytes to the host's signal pipe and returns. The host takes the size a moment later, so there
+    // some output after this position can still be of the old size.
     let output = lock(&live.output, "output")?;
     resizer.resize(cols, rows)?;
     Ok(if tell_position {

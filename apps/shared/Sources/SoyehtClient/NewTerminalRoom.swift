@@ -62,6 +62,9 @@ public struct NewTerminalRoom: Sendable {
 
 /// A pane that is not open yet, for the layout to place among the live ones.
 private struct PlacedPane: PaneLayoutSource {
+  /// Stands for the new pane; the engine has not named it yet.
+  static let new = "new-terminal"
+
   var paneId: String
   var workspaceId: String
   var mode: PaneMode
@@ -74,7 +77,7 @@ extension NewTerminalRoom {
   @MainActor func gridOfNewTerminal(
     in workspaceId: String, of client: EngineClient, slot: PaneLayoutProvisionalInsertion?
   ) -> TerminalGrid? {
-    let new = PlacedPane(paneId: "new-terminal", workspaceId: workspaceId, mode: .terminal)
+    let new = PlacedPane(paneId: PlacedPane.new, workspaceId: workspaceId, mode: .terminal)
     return ClientDiagnostics.attempt("new_terminal_grid_failed", key: workspaceId) {
       let tree: PaneLayoutTree?
       if let slot, slot.fillsSlot {

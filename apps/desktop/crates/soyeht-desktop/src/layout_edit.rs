@@ -2,10 +2,15 @@
 //! divider as the Mac does (`PaneDividerEditing`). The rules that decide the new weights are
 //! `soyeht_client::layout`'s; this keeps the gesture and carries out what the replica asks for.
 
-use crate::{destination::Destination, terminal_view, workbench::Workbench};
+use crate::{
+    destination::Destination,
+    stage::{Room, Stage},
+    terminal_view,
+    workbench::Workbench,
+};
 use gpui::{Context, Pixels, Point};
 use soyeht_client::state::problem::kind;
-use soyeht_client::{Command, layout};
+use soyeht_client::{Command, State, layout};
 use soyeht_protocol::{WorkspacePaneLayoutAxis as Axis, WorkspacePaneLayoutNode as Node};
 
 const NOT_RESIZED: &str = "Couldn't resize the panes. The layout was not changed.";
@@ -161,26 +166,49 @@ impl Workbench {
         self.stage.room.map_or((0.0, 0.0), |room| room.size)
     }
 
-    /// The size `(rows, columns)` the terminal that request `ticket` opens will have, once the
-    /// stage has been drawn.
-    fn new_terminal_size(&self, ticket: u64) -> Option<(u16, u16)> {
-        let room = self.stage.room?;
+    /// `command`, with the size of its view when it opens a terminal.
+    pub(crate) fn sized(&self, command: Command) -> Command {
+        let room = self.stage.room;
+        TerminalPlace::new(room, &self.stage, self.destination).sized(&self.state, command)
+    }
+}
+
+/// Where a machine's new terminals are drawn: the room the window measured, which it has whichever
+/// machine is in view, and how that machine's panes are shown in it.
+#[derive(Clone, Copy)]
+pub(crate) struct TerminalPlace {
+    room: Option<Room>,
+    zoomed: bool,
+    terminals_only: bool,
+}
+
+impl TerminalPlace {
+    /// `stage` and `destination` are the machine's own; `room` is None until a frame was drawn.
+    pub(crate) fn new(room: Option<Room>, stage: &Stage, destination: Destination) -> Self {
+        Self {
+            room,
+            zoomed: stage.zoom.is_zoomed(),
+            terminals_only: destination == Destination::Terminal,
+        }
+    }
+
+    /// The size `(rows, columns)` the terminal that request `ticket` opens will have.
+    fn size(self, state: &State, ticket: u64) -> Option<(u16, u16)> {
+        let room = self.room?;
         // The new pane takes the focus, and the zoom follows it.
-        let card = if self.stage.zoom.is_zoomed() {
+        let card = if self.zoomed {
             room.size
         } else {
-            let terminals_only = self.destination == Destination::Terminal;
-            self.state
-                .new_terminal_room(ticket, room.size, terminals_only)?
+            state.new_terminal_room(ticket, room.size, self.terminals_only)?
         };
         Some(terminal_view::grid_in_card(room.cell, card))
     }
 
     /// `command`, with the size of its view when it opens a terminal: the shell writes its first
     /// prompt for the size it starts at.
-    pub(crate) fn sized(&self, mut command: Command) -> Command {
+    pub(crate) fn sized(self, state: &State, mut command: Command) -> Command {
         if let Command::CreateTerminal { ticket, size, .. } = &mut command {
-            *size = self.new_terminal_size(*ticket);
+            *size = self.size(state, *ticket);
         }
         command
     }
@@ -192,8 +220,13 @@ mod tests {
     use crate::workbench::machines::testing::{draw, tell, window};
     use gpui::{Entity, TestAppContext};
     use serde_json::json;
-    use soyeht_client::{Event, State};
+    use soyeht_client::Event;
     use soyeht_protocol::EventName;
+
+    fn size_of(window: &Workbench, ticket: u64) -> Option<(u16, u16)> {
+        TerminalPlace::new(window.stage.room, &window.stage, window.destination)
+            .size(&window.state, ticket)
+    }
 
     /// Opens pane `id` for the request `expect` makes. Answers the size it is asked for at, which
     /// is the size its screen has once the window has drawn it.
@@ -206,7 +239,7 @@ mod tests {
         let asked = workbench.update(cx, |this, cx| {
             let ticket = this.next_ticket();
             expect(&mut this.state, ticket);
-            let asked = this.new_terminal_size(ticket);
+            let asked = size_of(this, ticket);
             let anchor = this.state.pane("t").unwrap();
             let mut pane = serde_json::to_value(anchor).unwrap();
             pane["paneId"] = json!(id);
@@ -235,7 +268,7 @@ mod tests {
     #[gpui::test]
     fn a_new_terminal_is_asked_for_at_the_size_it_is_then_drawn_at(cx: &mut TestAppContext) {
         let workbench = window(cx, false);
-        let before = workbench.update(cx, |this, _| this.new_terminal_size(1));
+        let before = workbench.update(cx, |this, _| size_of(this, 1));
         assert_eq!(before, None, "no frame has measured the stage yet");
         draw(cx, &workbench);
         let split = |axis: Axis| {

@@ -43,7 +43,9 @@ public enum PaneInteriorFont {
     }
 
     /// The cell the terminal view draws with this font: as wide as a "W", as tall as a line, and
-    /// snapped to the pixels of the main display, where a view that has no window yet snaps it.
+    /// snapped to the pixels of a display. It is the main display, the one with the window the
+    /// person works in, whatever display that window's own is: the terminal view measures its cell
+    /// once, when it is made, and has no window then (`computeFontDimensions` of SwiftTerm).
     @MainActor public static func cell() -> PaneLayoutFontMetric {
       let font = active()
       let scale = NSScreen.main?.backingScaleFactor ?? 1

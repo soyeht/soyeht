@@ -35,8 +35,14 @@ byte stream every client reads.
    - A supervisor that does not know `read_through` ignores it and answers `ok`. The supervisor stays
      running across an engine update (ADR 0122), so this is the ordinary case after one: the engine
      then notes the position it sent, which is exact unless the program was writing at that moment. An
-     older engine sends no `read_through` and gets the `ok` it knows. The protocol version does not
-     change, and no feature is listed: the answer says it.
+     older engine sends no `read_through` and gets the `ok` it knows. The supervisor reads only that
+     the field is there; the position in it is what the engine falls back on.
+   - The protocol version does not change, and the welcome lists no feature for it, as it does for
+     `close-many` and `guarded-input`. Those two are requests an older supervisor ends the connection
+     for, so the engine must know before it asks. This one it can send to either, it does nothing else
+     when the supervisor is an older one, and the answer says which of the two it was.
+   - On Windows the console host takes the size a moment after the supervisor asks it to, so some
+     output after `end_seq` can still be of the old size. The host then draws its screen again.
    - A terminal starts at the size of its spawn, noted when the engine adopts a process it has read
      nothing of.
 3. **The record is part of the pane's output log.** It is keyed by an offset of that log, so
@@ -48,10 +54,15 @@ byte stream every client reads.
      size at which nothing was written leaves no line: a window edge dragged across five hundred sizes
      with no output between them leaves one, when the next byte comes.
    - It is not flushed where it is written, and nothing waits for it. A size past the end of the log
-     (a power loss took the output) is dropped when the pane opens, and so is a last line cut short.
-     A file that is missing, empty or not readable is history of no known size, drawn as today. It
-     never stops a pane from opening or from taking output: a refused write is logged once, and the
-     sizes are then kept in memory only.
+     (a power loss took the output) is dropped when the pane opens, and so is a last line that is cut
+     short or says a size no pane has. A file that is missing, empty, not readable or longer than the
+     log ever writes is history of no known size, drawn as today. It never stops a pane from opening
+     or from taking output: a refused write is logged once, and the sizes are then kept in memory only.
+   - **So a line can be lost while its output is kept**: after a power loss, and after a refused write
+     followed by a new start of the engine. That output is then taken to have the size before it, and
+     is drawn as it is today, or as it would be at that size.
+   - The file is written anew, with the sizes that are kept, when it has four lines for each of them.
+     Without that it would grow until a segment is dropped, which a quiet pane may never do.
    - It has the life of the segments. Closing a pane leaves both where they are, and
      `soyeht uninstall --delete-data` removes the data directory they are in.
    - It follows that a rollback works. An engine from before this decision reads the `.pty` files of

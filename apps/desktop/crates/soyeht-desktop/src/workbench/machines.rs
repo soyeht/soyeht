@@ -10,6 +10,7 @@ pub(crate) mod form;
 use super::Workbench;
 use crate::{
     destination::Destination,
+    layout_edit::TerminalPlace,
     pairing_ui::PairingUi,
     pane_ui::{PaneUis, ProjectPanels},
     stage::Stage,
@@ -332,14 +333,16 @@ fn apply_from(
         window.apply(events, cx);
         return;
     }
+    let room = window.stage.room;
     let Roster { set, parked, .. } = &mut window.machines;
     if let (Some(parked), Some(machine)) = (parked.get_mut(id), set.machine(id)) {
+        let place = TerminalPlace::new(room, &parked.stage, parked.destination);
         let shown = events
             .iter()
             .any(|event| !matches!(event, Event::Terminal(_)));
         for event in events {
             let effects = parked.state.apply(event);
-            carry_out(&machine.engine, &mut parked.state, effects);
+            carry_out(&machine.engine, &mut parked.state, place, effects);
         }
         // Only the list of machines and its marks can have changed on screen.
         if shown {
@@ -461,7 +464,7 @@ fn machine_task(
 
 /// Does what the replica of a machine that is not in view asks of its engine. What only the window
 /// in front can do (taking the keyboard) waits until the machine is in view.
-fn carry_out(engine: &Engine, state: &mut State, effects: Vec<Effect>) {
+fn carry_out(engine: &Engine, state: &mut State, place: TerminalPlace, effects: Vec<Effect>) {
     let mut pending = effects;
     while !pending.is_empty() {
         let mut next = Vec::new();
@@ -480,6 +483,7 @@ fn carry_out(engine: &Engine, state: &mut State, effects: Vec<Effect>) {
                 _ => {}
             }
             for command in commands {
+                let command = place.sized(state, command);
                 let failure = command.failure(&Error::Busy);
                 if engine.send(command).is_err()
                     && let Some(event) = failure
@@ -679,6 +683,36 @@ mod tests {
         let target = Target::parse("ana@box").unwrap();
         assert_eq!(roster.keep("box", target), Err(MACHINE_NOT_SAVED));
         assert!(!roster.has_remote());
+    }
+
+    #[gpui::test]
+    fn a_terminal_opened_on_a_machine_that_is_not_in_view_has_the_room_of_the_window(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let workbench = testing::window(cx, true);
+        testing::draw(cx, &workbench);
+        workbench.update(cx, |this, _| {
+            let room = this.stage.room;
+            let local = MachineId::local();
+            let parked = this.machines.parked.get_mut(&local).unwrap();
+            assert!(parked.stage.room.is_none(), "it was never drawn");
+            let connected = Event::Connected(testing::snapshot("terminal"));
+            parked.state.apply(connected);
+            let workspace = parked.state.selected_workspace().unwrap();
+            let workspace_id = workspace.workspace_id.clone();
+            parked.state.expect_open(7, &workspace_id);
+            let place = TerminalPlace::new(room, &parked.stage, parked.destination);
+            let opens = Command::CreateTerminal {
+                workspace_id,
+                cwd: None,
+                size: None,
+                ticket: 7,
+            };
+            let Command::CreateTerminal { size, .. } = place.sized(&parked.state, opens) else {
+                panic!("it still opens a terminal");
+            };
+            assert!(size.is_some_and(|(rows, cols)| rows > 10 && cols > 20));
+        });
     }
 
     #[test]

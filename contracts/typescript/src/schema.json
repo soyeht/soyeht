@@ -1005,13 +1005,15 @@
         },
         "cols": {
           "type": "integer",
-          "minimum": 0,
-          "maximum": 4294967295
+          "minimum": 1,
+          "maximum": 1000,
+          "description": "The columns the pane's terminal starts with, at most `limits.paneMaxCells`. Absent, it starts at the `terminal.defaultCols` setting."
         },
         "rows": {
           "type": "integer",
-          "minimum": 0,
-          "maximum": 4294967295
+          "minimum": 1,
+          "maximum": 1000,
+          "description": "The rows the pane's terminal starts with, at most `limits.paneMaxCells`. Absent, it starts at the `terminal.defaultRows` setting."
         },
         "idempotencyKey": {
           "$ref": "#/$defs/Id"
@@ -18763,7 +18765,7 @@
     "renderedViewChoiceKeysBytes": "The most bytes (UTF-8) of the text one answer types into the pane (its `optionId`). An answer with more is dropped whole, never cut, because cut keys would type something else.",
     "renderedViewSummaryChars": "The most characters of the one line that says what a tool call or a `permission_request` of the rendered view does (a command, a path). A longer line is cut, and a `permission_request` whose line was cut, or is not one plain line, is shown with no answers and `truncated` set: a person never answers a question about a command they were not shown as it runs.",
     "renderedViewChoiceLabelChars": "The most characters of the name of one answer of a `permission_request`; a longer name is cut.",
-    "paneMaxCells": "The most columns, and the most rows, a terminal pane is sized to (`pane.resize` and `pane.size.claim`).",
+    "paneMaxCells": "The most columns, and the most rows, a terminal pane is sized to (`pane.create`, `pane.resize` and `pane.size.claim`).",
     "paneSizedByNameChars": "The most characters of a device's name that `sizedBy` of a pane carries.",
     "lspIdleGraceMs": "How long the engine keeps a language server that nothing needs (no editor of its language open, no work unfinished) before it stops it, in milliseconds. Three minutes: enough to look at another file and come back without the server indexing the project again, short enough that an abandoned one gives its memory back.",
     "statusSequenceBytes": "The longest status sequence (`OSC 7501`) of a terminal's output that the engine reads, its two ends included; a longer one is dropped.",
