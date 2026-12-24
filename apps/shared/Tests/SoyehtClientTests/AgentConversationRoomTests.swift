@@ -57,14 +57,15 @@
         client: client, paneId: paneId, showsConfiguration: false, style: Self.style)
     }
 
-    /// A drawing of the conversation. Each is made once: a drawing holds the main actor, which
-    /// every other test shares.
+    /// A drawing of the conversation. Each is made once, and the main actor, which every other test
+    /// shares, is given back before each: a drawing holds it.
     private func picture(
       sent: String = Self.sent, height: CGFloat, silent: Bool = true, queued: String? = nil,
       state: PaneState = .working, again: Bool = false
-    ) throws -> NSBitmapImageRep {
+    ) async throws -> NSBitmapImageRep {
       let key = "\(sent) \(height) \(silent) \(queued ?? "") \(state)"
       if let known = Self.drawn[key], !again { return known }
+      await Task.yield()
       let drawn = try #require(
         PaneInteriorRendering.bitmap(
           conversation(sent: sent, silent: silent, queued: queued, state: state),
@@ -101,12 +102,12 @@
 
     /// How much of the sent message's text shows in `drawn`: 1 is all of it, 0 none. It is what
     /// changes in the drawing when the text does, against the same where there is room.
-    private func shown(in drawn: NSBitmapImageRep, queued: String? = nil) throws -> Double {
+    private func shown(in drawn: NSBitmapImageRep, queued: String? = nil) async throws -> Double {
       let whole = try difference(
-        picture(height: Self.roomy), picture(sent: Self.other, height: Self.roomy))
+        await picture(height: Self.roomy), await picture(sent: Self.other, height: Self.roomy))
       try #require(whole > 100, "the text is drawn where there is room")
       let here = try difference(
-        drawn, picture(sent: Self.other, height: drawn.size.height, queued: queued))
+        drawn, await picture(sent: Self.other, height: drawn.size.height, queued: queued))
       return Double(here) / Double(whole)
     }
 
@@ -119,8 +120,8 @@
 
     /// The form the notice has in `drawn`. The card is known by the button inside it, and compared
     /// with itself where there is room.
-    private func notice(in drawn: NSBitmapImageRep) throws -> Notice {
-      let roomy = try picture(height: Self.roomy)
+    private func notice(in drawn: NSBitmapImageRep) async throws -> Notice {
+      let roomy = try await picture(height: Self.roomy)
       let wholeButton = try #require(blocks(Self.button, in: roomy).first)
       let wholeCard = try #require(
         blocks(Self.card, in: roomy).first { $0.contains(wholeButton) })
@@ -132,8 +133,10 @@
       return abs(card.height - wholeCard.height) < 1 ? .whole : .cut
     }
 
-    @Test func twoDrawingsOfTheSamePaneAreTheSame() throws {
-      #expect(try difference(picture(height: 264), picture(height: 264, again: true)) == 0)
+    @Test func twoDrawingsOfTheSamePaneAreTheSame() async throws {
+      let first = try await picture(height: 264)
+      let second = try await picture(height: 264, again: true)
+      #expect(try difference(first, second) == 0)
     }
 
     /// Six heights; 264 is the pane where it was seen, an avatar's in half the height of a window.
@@ -143,26 +146,32 @@
       arguments: zip(
         [217, 240, 264, 290, 330, 400] as [CGFloat],
         [Notice.gone, .row, .row, .row, .whole, .whole]))
-    func theSentMessageShowsAndTheNoticeIsNeverCut(height: CGFloat, form: Notice) throws {
-      let drawn = try picture(height: height)
-      let shown = try shown(in: drawn)
+    func theSentMessageShowsAndTheNoticeIsNeverCut(
+      height: CGFloat, form: Notice
+    ) async throws {
+      let drawn = try await picture(height: height)
+      let shown = try await shown(in: drawn)
       #expect(shown > 0.9, "\(shown) of the message shows in a conversation of \(height)")
-      #expect(try notice(in: drawn) == form)
+      let found = try await notice(in: drawn)
+      #expect(found == form)
       if form == .gone {
-        #expect(try difference(drawn, picture(height: height, silent: false)) == 0)
+        let bare = try await picture(height: height, silent: false)
+        #expect(try difference(drawn, bare) == 0)
       }
     }
 
     /// With no stop control in the composer the notice holds the only one: it is not dropped.
-    @Test func theNoticeStaysWhereTheComposerCannotStopTheTurn() throws {
-      #expect(try notice(in: picture(height: 217, state: .idle)) == .row)
+    @Test func theNoticeStaysWhereTheComposerCannotStopTheTurn() async throws {
+      let found = try await notice(in: picture(height: 217, state: .idle))
+      #expect(found == .row)
     }
 
-    @Test func theSentMessageAndTheWaitingOneBothShowWhileTheAgentIsSilent() throws {
-      let drawn = try picture(height: 290, queued: "then run the tests")
-      let shown = try shown(in: drawn, queued: "then run the tests")
+    @Test func theSentMessageAndTheWaitingOneBothShowWhileTheAgentIsSilent() async throws {
+      let drawn = try await picture(height: 290, queued: "then run the tests")
+      let shown = try await shown(in: drawn, queued: "then run the tests")
       #expect(shown > 0.9, "\(shown) of the message shows")
-      let waiting = try difference(drawn, picture(height: 290, queued: "and open a new file"))
+      let other = try await picture(height: 290, queued: "and open a new file")
+      let waiting = try difference(drawn, other)
       #expect(waiting > 100, "the message that waits shows")
     }
 
