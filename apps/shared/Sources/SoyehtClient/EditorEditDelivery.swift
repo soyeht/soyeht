@@ -53,6 +53,12 @@ extension EditorFileView {
   /// it as the client keeps, another one would have nowhere to go: the text stays, to be selected
   /// and copied.
   public var takesEdits: Bool { refusal == nil }
+
+  /// Which text the page has: a view that shows another one draws the page again. Text the person
+  /// gave up leaves a page of the revision the view shows already, so the discards count too.
+  public var pageIdentity: String {
+    "\(file.fileId):\(viewport?.file.revision ?? ""):\(textDiscards)"
+  }
 }
 
 // How what is typed reaches the engine (contract 09, item 14a). `EditorWriteQueue` is what waits.

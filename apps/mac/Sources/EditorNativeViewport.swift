@@ -153,7 +153,7 @@ struct EditorNativeViewport: NSViewRepresentable {
       updating = true
       defer { updating = false }
       let content =
-        "\(page.file.fileId):\(page.file.revision):\(view.textDiscards):\(diagnosticIdentity(view.diagnostics)):\(SoyehtThemeStore.shared.activeTheme.rawValue)"
+        "\(view.pageIdentity):\(diagnosticIdentity(view.diagnostics)):\(SoyehtThemeStore.shared.activeTheme.rawValue)"
       let viewport = placeWindow(page, content: content, diagnostics: view.diagnostics)
       viewportStart = viewport.fromLine
       if requestedViewportStart == page.fromLine { requestedViewportStart = nil }
