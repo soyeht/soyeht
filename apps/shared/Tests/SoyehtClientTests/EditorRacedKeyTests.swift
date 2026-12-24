@@ -118,7 +118,7 @@ extension RacedKey {
     .fileSaved,
     .encoded(
       FileSavedEvent(
-        eventId: 1, at: "", file: engine.document,
+        eventId: "1", at: "", file: engine.document,
         by: FileAuthor(actor: Actor(role: .human_local, client: "other"), name: "other"))))
   engine.type("!", line: 1, column: 3)
   await engine.client.settleEditorWrites("file-1")

@@ -1,6 +1,7 @@
 #if os(macOS)
   import AppKit
   import SoyehtTheme
+  import SwiftUI
   import Testing
 
   @testable import SoyehtClient
