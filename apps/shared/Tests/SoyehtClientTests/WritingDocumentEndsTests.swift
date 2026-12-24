@@ -265,11 +265,11 @@
 
   /// A screenplay whose structure was read.
   private func opened(_ file: FileDocument) -> WritingDocumentView {
-    let document = document(file)
+    let open = document(file)
     return WritingDocumentView(
-      document: document,
+      document: open,
       structure: WritingStructureResult(
-        document: document, slides: [], scenes: [], elements: [], variants: [], beats: [],
+        document: open, slides: [], scenes: [], elements: [], variants: [], beats: [],
         wordCount: 2, truncated: false))
   }
 
