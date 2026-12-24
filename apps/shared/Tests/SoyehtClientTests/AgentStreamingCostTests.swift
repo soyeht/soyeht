@@ -210,12 +210,17 @@ private func counting(to count: Int) -> String {
   let style = AgentConversationStyle.pane(
     SoyehtThemeColorSet(palette: TerminalColorTheme.neoMilk.palette))
   let message = reply("text")
-  func row(_ revision: UInt64, _ workspace: String = "w") -> AgentTranscriptRow {
-    AgentTranscriptRow(
-      message: message, revision: revision, workspaceId: workspace, workspaceRoot: nil, style: style
-    )
+  func row(_ revision: UInt64, _ workspace: String = "w", open: Bool = false)
+    -> AgentTranscriptRow
+  {
+    var thoughts = AgentRowDisclosure()
+    if open { thoughts.toggle(message.localId) }
+    return AgentTranscriptRow(
+      message: message, revision: revision, workspaceId: workspace, workspaceRoot: nil,
+      style: style, thoughts: .constant(thoughts))
   }
   #expect(row(1) == row(1))
+  #expect(row(1) != row(1, open: true))
   #expect(row(1) != row(2))
   #expect(row(1) != row(1, "other"))
 }

@@ -231,6 +231,7 @@ public enum ClientPolicy {
     public static let machineSshUnusable = "SSH on this computer could not start: its configuration has an error, or the program is missing."
     public static let machineVersion = "This machine runs a version of Soyeht that this app cannot speak to. Update Soyeht on both."
     public static let machineUnreachable = "This machine cannot be reached. Soyeht keeps trying."
+    public static let machineAway = "Its workspaces and panes open here once it is connected."
     public static let machineNotSoyeht = "This machine answered with something that is not Soyeht."
     public static let machineEngineChanged = "The Soyeht on this machine is not the one this app knew: it was set up again, or another machine answered. Nothing kept for the old one is used until you confirm."
     public static let machineEngineChangedConfirm = "Use this machine"
