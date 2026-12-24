@@ -267,7 +267,11 @@ fn open_window(cx: &mut App, setup: Setup, notice: Notice) {
         }),
         ..WindowOptions::default()
     };
-    let opened = cx.open_window(options, |window, cx| build_workbench(setup, window, cx));
+    let opened = cx.open_window(options, |window, cx| {
+        let workbench = build_workbench(setup, window, cx);
+        workbench.update(cx, |_, cx| crate::motion::follow(window, cx));
+        workbench
+    });
     if let Err(error) = opened {
         logging::announce_fatal(
             notice,

@@ -294,8 +294,9 @@ the host passes in: the target has no log of its own). There is one loop however
 the model. A package that did not load leaves a failure the views show by its kind (`failureText`,
 no path) and the log records.
 
-**When a face moves** (`AvatarPace` and `AvatarSight` on the Apple clients; the cases of the rule are
-`contracts/vectors/avatar-pace.json` and its numbers are `x-clientPolicy.avatar`). A view only
+**When a face moves** (`AvatarPace` and `AvatarSight` on the Apple clients, `Tempo` and `Stepper` of `soyeht-avatar-raster`
+on Windows and Linux; the cases of the rule are `contracts/vectors/avatar-pace.json`, which both
+pass, and its numbers are `x-clientPolicy.avatar`). A view only
 reports what it knows: whether the stage is on screen (its window neither covered nor minimised, the
 app not hidden, its pane in the tree that is shown and given some room, its scene not in the
 background), whether the app is the active one (on iPhone and iPad also not when its scene is
@@ -320,8 +321,12 @@ again draws first the face of that moment: the runtime goes through the last sec
 before the picture is drawn, so nothing on screen moves towards where it should already be. A change
 of state ends the wait between two steps, so a face at the idle rate starts to speak at once. At 10
 steps a second a blink is a step of closed lids and a step of half-closed ones, 0.2 s as at 30,
-without the half-closed drawing that comes first at 30. The Windows and Linux app does not follow
-this table yet.
+without the half-closed drawing that comes first at 30. 
+On Windows and Linux the app is active when the stage's window is the one that receives the keys,
+and a window that is minimised or hidden is one the window system stops asking for frames, so its
+stage is not painted and its timer ends. The reduced motion setting is Windows' "Animation effects"
+and, on Linux, the desktop portal's `reduced-motion` (on a portal without it, GNOME's animations
+switch); it is read when the window opens and when it becomes active.
 
 **Which frames are drawn** (`AvatarRedraw` on the Apple clients, `Redraw` of `soyeht-avatar-raster`
 on Windows and Linux; the cases are `contracts/vectors/avatar-redraw.json`, which both pass). The
