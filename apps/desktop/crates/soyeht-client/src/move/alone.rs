@@ -15,7 +15,8 @@ use std::time::Duration;
 /// machine of the window, and `answers` that the end in view, which holds the pane, does.
 ///
 /// With no computer to ask, a move that did not commit is cancelled on the source alone, and one that
-/// did is released by force. A source that is committing is one of the two in a moment.
+/// did is released by force. A source that is committing is read again by the cancel, which sends
+/// nothing while it still is: its engine ends that state by itself.
 pub fn offers(
     side: &MoveSide,
     state: &MoveState,
@@ -30,7 +31,9 @@ pub fn offers(
         (_, true) => &[Action::Finish, Action::CancelMove],
         _ if !answers => &[],
         (MoveState::Committed, false) => &[Action::Force],
-        (MoveState::Preparing | MoveState::Prepared, false) => &[Action::CancelMove],
+        (MoveState::Preparing | MoveState::Prepared | MoveState::Committing, false) => {
+            &[Action::CancelMove]
+        }
         _ => &[],
     }
 }
@@ -50,8 +53,9 @@ pub(super) fn releases_in(at: Option<f64>, now: f64, source: &str) -> String {
     )
 }
 
-/// The other end of a move, when the window has no way to it.
-pub(super) struct Unreachable;
+/// The other end of a move, when the window has no way to it: no request reaches it. It holds the
+/// `capabilities` the engine offered, none when it never said.
+pub(super) struct Unreachable(pub(super) Option<Vec<Value>>);
 
 impl Machine for Unreachable {
     fn call(&self, _: &Request) -> Result<Value> {
@@ -64,7 +68,7 @@ impl Machine for Unreachable {
         Err(Error::Disconnected)
     }
     fn capabilities(&self) -> Option<Vec<Value>> {
-        None
+        self.0.clone()
     }
     fn next_update(&self, _: &str, _: Duration) -> Option<MoveUpdatedEvent> {
         None

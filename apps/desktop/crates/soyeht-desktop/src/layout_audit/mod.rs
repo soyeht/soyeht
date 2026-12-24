@@ -42,7 +42,10 @@ impl Render {
             Arc::new(Assets),
             move || Some(Box::new(for_window.another())),
         );
-        cx.update(|app| fonts::register(app));
+        cx.update(|app| {
+            fonts::register(app);
+            crate::app::bind_keys(app);
+        });
         let extent: Size<Pixels> = size(px(width), px(height));
         let handle = cx
             .open_window(extent, |window, app| {

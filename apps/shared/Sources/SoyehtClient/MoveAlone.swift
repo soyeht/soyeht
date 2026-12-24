@@ -34,15 +34,16 @@ public struct MoveEnds: Sendable, Equatable {
 
 extension MoveAction {
   /// What the pane of a move that waits for the person offers. With no computer to ask, a move that
-  /// did not commit is cancelled on the source alone, and one that did is released by force. A source
-  /// that is committing is one of the two in a moment.
+  /// did not commit is cancelled on the source alone, and one that did is released by force. On a
+  /// source that is committing the cancel is no promise: the button reads the source again first, and
+  /// sends nothing while the commit runs.
   static func offered(side: MoveSide, state: MoveState, ends: MoveEnds) -> [MoveAction] {
     guard side == .source else { return [] }
     if ends.reaches { return state == .committed ? [.cancelMove] : [.finish, .cancelMove] }
     guard ends.answers else { return [] }
     switch state {
     case .committed: return [.force]
-    case .preparing, .prepared: return [.cancelMove]
+    case .preparing, .prepared, .committing: return [.cancelMove]
     default: return []
     }
   }

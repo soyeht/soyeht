@@ -77,7 +77,7 @@ struct MoveAloneVectorTests {
   func everyCase() async throws {
     let scenario = try ContractVector.load("move")["carrier"]["scenario"]
     let cases = ContractVector.cases(try alone(), "cases")
-    #expect(cases.count >= 8)
+    #expect(cases.count >= 9)
     for testCase in cases { await expectCase(testCase, over: scenario) }
   }
 
@@ -208,7 +208,8 @@ private struct MovingWindow {
     #expect((window.record != nil) == (state == .committed))
     let note = window.banner?.note ?? window.record?.note ?? ""
     #expect(note.hasPrefix("Mac is not answering.") == (missing == .silentSource))
-    #expect(window.offered.isEmpty == (gone && state == .committing))
+    if gone { #expect(window.offered == [state == .committed ? .force : .cancelMove]) }
+    #expect(!window.offered.isEmpty)
     for action in window.offered {
       let again = try #require(window.press(action))
       #expect(again.sheet.moveId == "move-1" && again.sheet.candidate?.name == "server")

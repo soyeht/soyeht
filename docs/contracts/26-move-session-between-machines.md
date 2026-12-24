@@ -589,12 +589,20 @@ Source: `preparing` → `prepared` → `committing` → `committed`, or `release
 |---|---|---|
 | `preparing` | fenced, packing | `prepared`, or `released` on a failure (a size over the limits found while packing is one: reason `too_large`) |
 | `prepared` | the artifacts are ready and are being read; the agent is stopped | `move.commit` → `committing`; `move.cancel` → `released` |
-| `committing` | the folder is being read again, off the Core lock; `move.cancel` and a second `move.commit` wait for it | `committed`, or back to `prepared` with `changed_since_prepare` |
+| `committing` | the folder is being read again, off the Core lock. The engine refuses a `move.cancel` with `pane_busy`, and the carrier waits and asks again; a second `move.commit` answers `committing` | `committed`, or back to `prepared` with `changed_since_prepare` or `commit_failed` (the read failed); by the engine itself, with no carrier (below) |
 | `committed` | the point of no return for the source: the pane is the record, and `commitSeq` and the time of the commit are in its row. The old copy is intact | `move.cancel` after the target answered `cancelled` → `released` (Bring it back); `move.cancel` with `force` → `released` (forced) |
 | `released` | the fence is lifted; the agent resumes as after a restart (contract 04, section 6), also when it had no process at the fence. A start that fails is tried again as any start is, and one that is given up says so on the pane and in the attention list | final |
 
 A source that is `prepared` stays so until a person decides: it has no expiry, because releasing it
 by itself could start the agent here while the target has the session.
+
+`committing` needs no carrier to end. The engine reads the folder in its own work, every git command of
+that read has a deadline, and a read that fails gives `prepared` again. An engine that stopped during
+the read puts the move back to `prepared` when it starts.
+
+Today a failure of the engine's store, or of the commit before its read began, can leave a move
+`committing` with no read running: "Cancel the move" then ends at `movePausedCommitting` every time, and
+the way out is to restart the source's engine.
 
 Target: `receiving` → `received` → `arrived` → `started`, or `cancelled`.
 
@@ -655,6 +663,10 @@ with "Try again", which would begin another move of the same session:
 - One that answers its own cancel with `pane_busy`, because the commit began after it was read, leaves
   the pause that says it is still finishing the move (`movePausedCommitting`).
 
+The Mac does this for every cancel. The Windows and Linux app does it only when there is no computer to
+ask (below). With one, it still waits for the source's status until the person gives up, and a source
+that did not commit and does not take its own cancel ends the move there as a failure.
+
 The source cannot check `targetCancelled`, because it does not know the target; it records it with
 the client in the move's events. It is a rule for the carrier and a record for the review, not a
 lock. A target that answers `not_found` (its data was removed) leaves only the forced release.
@@ -671,8 +683,10 @@ was removed, its engine was replaced, or another client made the move. The sourc
 without it:
 
 - **Before the commit** "Cancel the move" is `move.cancel` on the source alone, with no try at the other
-  end. A source that is `committing` leaves the pause `movePausedCommitting`, and one that is
-  `committed` is not cancelled: the person is offered the release.
+  end. The offer on a `committing` source is no promise that a cancel is sent: the button reads
+  `move.status` first, and sends nothing while the source is still `committing` (the pause is
+  `movePausedCommitting`), cancels when it is back at `prepared`, and cancels nothing when it is
+  `committed` (the person is offered the release).
 - **After the commit** "Release it here anyway" is the forced release above, and the client asks first
   (section 10.5). The carrier's own wait, `forceReleaseAfterMs`, applies only when there is a computer
   to try: here it would guard nothing, so it is skipped, and the source's lease is the only guard.
@@ -681,7 +695,8 @@ without it:
   source's `at` of the commit (`Pane.move`) and `moveLeaseSec`; when there is no `at`, or its clock and
   the source's disagree so that the result is outside the lease, it says the whole lease.
 - **When the source does not answer**, the pause is `movePausedCancellingHere`, and "Cancel the move"
-  asks it again.
+  asks it again. The `move.status` before the cancel is asked again for `requestTimeoutMs`, counted
+  from the first try, and then nothing more is sent.
 
 What the other computer still holds ends with its own cleanup. Nobody tells it, and the source never
 learns whether it started the session.
@@ -1071,7 +1086,8 @@ and can finish it from the engines' states alone.
   the window, with its close button or with Escape. Escape does what the button does on every page of
   the sheet: on the Windows and Linux app a running move goes on behind its chip, and on the Mac, where
   that button is dimmed while a move runs, it does nothing then. No other key reaches a pane under the
-  sheet. On the Mac Return closes a paused sheet too: it is the key of its Close button.
+  sheet, and no shortcut or menu item (paste, close the pane, split it) acts on one. On the Mac Return
+  closes a paused sheet too: it is the key of its Close button.
   Closing a paused one cancels nothing on either end: the source's engine keeps the move (section
   8.2), and what the target holds waits for the person's answer or ends with the target's own cleanup
   (section 8.3). The banner or the record of section 10.5 shows the move after that and offers to end
@@ -1205,7 +1221,7 @@ so nothing is offered while the source, which is the machine in view, does not a
 | The source holds the move | The other computer is a machine of the window | It is not |
 |---|---|---|
 | `preparing`, `prepared` | Finish, Cancel the move | Cancel the move |
-| `committing` | Finish, Cancel the move | nothing: it is `committed` or `prepared` in a moment |
+| `committing` | Finish, Cancel the move | Cancel the move, which reads the source again and sends nothing while it is `committing` |
 | `committed` (the record) | Bring it back; the release by force is offered on the sheet, after that computer was asked | Release it here anyway |
 
 The banner on the target's side only says that the move did not finish. A record that offers the

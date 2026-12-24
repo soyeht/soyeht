@@ -551,6 +551,15 @@ pub(crate) fn prepare_local_terminal(
     id: &str,
 ) -> Result<(HarnessLaunch, PathBuf)> {
     let entry = configured_entry(directory, id)?;
+    let command = terminal_program(&entry).ok_or_else(|| {
+        errors::harness_unavailable("Harness has no local terminal command available")
+    })?;
+    Ok((entry.launch, command))
+}
+
+/// The program a terminal pane runs for `entry`, when this machine has it. A package runner is
+/// not one: a terminal runs the harness's own program, never a package it downloads.
+pub(crate) fn terminal_program(entry: &RegistryEntry) -> Option<PathBuf> {
     let directories = super::environment::candidate_directories(&entry.recipe_directories);
     // An entry that is the program itself (`opencode acp`) runs as that program in a terminal.
     let own_program = [entry.launch.command.clone()];
@@ -562,13 +571,9 @@ pub(crate) fn prepare_local_terminal(
     } else {
         &entry.local_commands[..]
     };
-    let command = programs
+    programs
         .iter()
         .find_map(|command| resolve_executable(command, directories.clone()))
-        .ok_or_else(|| {
-            errors::harness_unavailable("Harness has no local terminal command available")
-        })?;
-    Ok((entry.launch, command))
 }
 
 #[cfg(test)]
