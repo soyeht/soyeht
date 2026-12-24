@@ -118,7 +118,9 @@ impl TerminalScreen {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{cases, rows, texts};
+    use crate::streams::StreamOutput;
+    use crate::testing::{cases, connected, rows, texts};
+    use crate::{Event, State};
     use serde_json::Value;
 
     fn cells(value: &Value) -> Option<u16> {
@@ -305,5 +307,57 @@ mod tests {
         screen.reset();
         screen.feed(b"new");
         assert!(screen.contents().starts_with("new"));
+    }
+
+    /// Programs that draw the whole screen, left running in two panes nobody looks at after a
+    /// connection: past what may wait each is drawn in its turn, and nothing they said once is lost.
+    #[test]
+    fn a_full_screen_program_that_writes_unseen_is_still_on_its_screen_when_it_is_shown() {
+        let panes = ["t1", "t2"];
+        let mut state = connected(&panes.map(|id| (id, "terminal")));
+        let written = |pane_id: &str, size| StreamOutput::WrittenAt {
+            pane_id: pane_id.into(),
+            size,
+        };
+        let bytes = |pane_id: &str, bytes: &[u8]| StreamOutput::Bytes {
+            pane_id: pane_id.into(),
+            bytes: bytes.to_vec(),
+        };
+        let frame = "\x1b[Hload 0.5\x1b[K\r\n\x1b[J".repeat(1000);
+        let mut sent = 0;
+        for pane_id in panes {
+            for output in [
+                written(pane_id, Some((24, 120))),
+                bytes(pane_id, b"$ top\r\n\x1b[?1049h\x1b[?2004h\x1b[?1h"),
+                written(pane_id, None),
+            ] {
+                state.apply(Event::Terminal(output));
+            }
+        }
+        while sent <= soyeht_protocol::limits::TAIL_BYTES * 3 / 2 {
+            for pane_id in panes {
+                state.apply(Event::Terminal(bytes(pane_id, frame.as_bytes())));
+            }
+            sent += frame.len();
+        }
+        let drawn = |state: &State| {
+            let on_screen = |id: &&str| state.screen(id).unwrap().contents().contains("load");
+            panes.iter().filter(|id| on_screen(id)).count()
+        };
+        assert_eq!(drawn(&state), 0);
+        state.draw_one_overdue_history();
+        assert_eq!(drawn(&state), 1);
+        state.draw_one_overdue_history();
+        assert_eq!(drawn(&state), 2);
+        for pane_id in panes {
+            state.apply(Event::Terminal(bytes(pane_id, b"\x1b[Hload 0.7")));
+            let screen = state.shown_screen(pane_id).unwrap();
+            assert_eq!(screen.contents().trim_end(), "load 0.7");
+            assert!(screen.bracketed_paste());
+            // The program ends: what was there before it comes back.
+            state.apply(Event::Terminal(bytes(pane_id, b"\x1b[?1049l$ ")));
+            let screen = state.screen(pane_id).unwrap();
+            assert_eq!(screen.contents().trim_end(), "$ top\n$");
+        }
     }
 }
