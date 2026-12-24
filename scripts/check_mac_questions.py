@@ -6,8 +6,12 @@ both AppKit and SwiftUI make one hold it unless told otherwise. The app tells th
 `SheetQuit.swift`: `appSheet` presents every sheet, `questionsNeverHoldQuit` at the root of every
 scene covers each SwiftUI `.alert` and `.confirmationDialog` under it, and a file panel run
 app-modally goes through `runModalLettingQuit`. This check fails on a question presented any other
-way, on a scene without the root rule, on a view tree hosted apart (it inherits no rule), and on
-the quit setting written anywhere else.
+way, on a scene without the root rule, on a view tree hosted apart (it inherits no rule), on the
+quit setting written anywhere else, and on a SwiftUI file panel (`.fileImporter`, `.fileExporter`,
+`.fileMover`, which take no rule from the app) beyond the ones listed in `FILE_PANELS`.
+
+Known limits: scenes and root rules are compared by count, not matched one to one, and a question
+chained after another modifier that follows the root rule is not seen.
 """
 
 from __future__ import annotations
@@ -37,6 +41,13 @@ RULES = (
         "the quit rule is written in SheetQuit.swift only",
     ),
 )
+FILE_PANEL = re.compile(r"\.(?:fileImporter|fileExporter|fileMover)\b")
+# Each file named here may hold one SwiftUI file panel. Both open a file, and AppKit's open panel
+# never holds Quit; a saving or moving panel would need its own proof.
+FILE_PANELS = {
+    "apps/shared/Sources/SoyehtClient/AgentComposerAttachmentViews.swift": "attaches a file",
+    "apps/shared/Sources/SoyehtClient/AvatarSettingsSections.swift": "chooses an avatar image",
+}
 SCENE = re.compile(
     r"\b(?:Window|WindowGroup|Settings|MenuBarExtra|DocumentGroup|UtilityWindow)\s*[({]"
 )
@@ -60,6 +71,11 @@ def violations(files: dict[str, str], home: str = HOME) -> list[str]:
         for pattern, reason in RULES:
             for match in pattern.finditer(code):
                 found.append(f"{path}:{line_of(code, match.start())}: {reason}")
+        for match in list(FILE_PANEL.finditer(code))[1 if path in FILE_PANELS else 0 :]:
+            found.append(
+                f"{path}:{line_of(code, match.start())}: a SwiftUI file panel takes no quit rule: "
+                "prove it lets Quit through and list the file in FILE_PANELS"
+            )
         for match in OUTSIDE.finditer(code):
             found.append(
                 f"{path}:{line_of(code, match.start())}: a question after questionsNeverHoldQuit "

@@ -1,6 +1,6 @@
 import unittest
 
-from check_mac_questions import HOME, repository_files, violations
+from check_mac_questions import FILE_PANELS, HOME, repository_files, violations
 
 ROOT = """
 struct App: SwiftUI.App {
@@ -50,6 +50,20 @@ class MacQuestionsTests(unittest.TestCase):
             found = violations(files)
             self.assertTrue(found, line)
             self.assertIn("View.swift:1", found[0], line)
+
+    def test_accepts_only_the_listed_file_panels(self) -> None:
+        listed = next(iter(FILE_PANELS))
+        panel = "body.fileImporter(isPresented: $choosing) { _ in }\n"
+        self.assertEqual(violations({ROOT_PATH: ROOT, listed: panel}), [])
+        for path, source, line in (
+            ("apps/mac/Sources/Panel.swift", panel, 1),
+            ("apps/mac/Sources/Panel.swift", "body.fileExporter(isPresented: $saving) {}", 1),
+            ("apps/mac/Sources/Panel.swift", "body.fileMover(isPresented: $moving) {}", 1),
+            (listed, panel + panel, 2),
+        ):
+            found = violations({ROOT_PATH: ROOT, path: source})
+            self.assertEqual(len(found), 1, source)
+            self.assertIn(f"{path}:{line}:", found[0], source)
 
     def test_rejects_a_scene_without_the_root_rule(self) -> None:
         files = {ROOT_PATH: ROOT, "apps/mac/Sources/Extra.swift": "Settings { Preferences() }"}
