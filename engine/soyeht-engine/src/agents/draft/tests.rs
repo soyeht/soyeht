@@ -143,6 +143,17 @@ impl Rig {
         told.unwrap().params["pane"]["agent"]["draft"] == true
     }
 
+    /// The store refuses a checkpoint as large as the one this makes, so no change is stored.
+    fn refuses_checkpoints(&mut self, refuses: bool) {
+        let state = &mut self.core.agents.get_mut(PANE).unwrap().state;
+        let size = if refuses {
+            16 * limits::JSON_BYTES + 1
+        } else {
+            0
+        };
+        state.fingerprint = "x".repeat(size);
+    }
+
     fn shows_draft(&self) -> bool {
         let pane = &self.core.panes[PANE].stored.pane;
         pane.agent.as_ref().unwrap().draft
@@ -327,9 +338,7 @@ fn the_end_of_a_hold_checks_the_mode_ceiling_before_the_prompt_it_held_starts() 
 fn an_end_that_fails_is_tried_again_at_a_growing_pace() {
     let mut rig = Rig::new();
     rig.draft(true);
-    // The store refuses a checkpoint this large, so the end cannot be stored.
-    let state = &mut rig.core.agents.get_mut(PANE).unwrap().state;
-    state.fingerprint = "x".repeat(16 * limits::JSON_BYTES + 1);
+    rig.refuses_checkpoints(true);
     rig.pass(10_000);
     assert!(rig.try_tick().is_err(), "the first try");
     let (mut waits, mut waited) = (Vec::new(), 0);
@@ -342,16 +351,24 @@ fn an_end_that_fails_is_tried_again_at_a_growing_pace() {
         }
     }
     assert_eq!(waits, [500, 1_000, 2_000]);
-    rig.core
-        .agents
-        .get_mut(PANE)
-        .unwrap()
-        .state
-        .fingerprint
-        .clear();
+    // The person ends the hold; the next one does not inherit the pace of this one.
+    rig.refuses_checkpoints(false);
+    rig.draft(false);
+    rig.draft(true);
+    rig.refuses_checkpoints(true);
+    rig.pass(10_000);
+    assert!(rig.try_tick().is_err(), "the first try of the next hold");
+    rig.pass(250);
+    assert!(rig.try_tick().is_ok());
+    rig.pass(250);
+    assert!(
+        rig.try_tick().is_err(),
+        "the second, as soon as after a first"
+    );
+    rig.refuses_checkpoints(false);
     rig.pass(4_000);
     rig.tick();
-    assert_eq!(rig.queued_events(), [true, false]);
+    assert_eq!(rig.queued_events(), [true, false, true, false]);
     rig.end();
 }
 
@@ -368,9 +385,12 @@ fn held_work_lets_the_agent_rest_until_the_hold_ends() {
         let mut next = Next::default();
         rig.core.agent_poll_due(PANE, &mut next, rig.clock.now_ms());
         assert_eq!(next.soonest(), Some(Duration::from_millis(10_000)));
-        // A renewal moves the end of the hold, and the rest with it.
+        // A renewal moves the end of the hold; the next runs rest the agent until the new one.
         rig.pass(BEAT_MS);
         rig.draft(true);
+        for _ in 0..3 {
+            rig.tick();
+        }
     }
     rig.end();
 }
