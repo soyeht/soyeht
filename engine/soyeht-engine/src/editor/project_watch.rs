@@ -16,6 +16,7 @@ use super::{
 };
 use crate::{
     core::Core,
+    disk_walk::{Accepted, accept},
     errors::{self, Result},
     file_events::{Burst, EventStream},
     model,
@@ -23,6 +24,7 @@ use crate::{
 use soyeht_protocol::{ProjectTreeChangedEvent, event};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    io,
     path::{Path, PathBuf},
     sync::{Arc, mpsc::TryRecvError},
     thread,
@@ -308,7 +310,9 @@ impl Core {
                     Some(current) => *current,
                     None => {
                         self.project_watches.record_read();
-                        let current = project.fingerprint(&path);
+                        let current =
+                            accept(Accepted::WatchedFolder, || project.fingerprint(&path))
+                                .map_err(project_error)?;
                         fingerprints.insert((workspace_id.clone(), path.clone()), current);
                         current
                     }
@@ -416,8 +420,9 @@ pub(super) fn prepare_watch(root: &Path, paths: &[String], plan: Plan) -> Result
     let source = plan.starter.map(|start| start(project.root(), plan.kick));
     let fingerprints = paths
         .iter()
-        .map(|path| (path.clone(), project.fingerprint(path)))
-        .collect();
+        .map(|path| Ok((path.clone(), project.fingerprint(path)?)))
+        .collect::<io::Result<_>>()
+        .map_err(project_error)?;
     Ok(Prepared {
         source,
         fingerprints,
