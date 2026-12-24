@@ -12,6 +12,12 @@ import Testing
       try vector["catalogue"][$0].decoded(HarnessInfo.self)
     }
   }
+  let texts = vector["texts"]
+  #expect(
+    NewPaneBlocker.terminalHarnessUnavailable.explanation
+      == texts["terminalHarnessUnavailable"].string)
+  let gone = TerminalHarnessModel.choices([], chosen: "registry.gone-acp").last?.title
+  #expect(gone == "Gone" + (texts["unavailableSuffix"].string ?? ""))
   let cases = ContractVector.cases(vector, "cases")
   #expect(cases.count > 6)
   for item in cases {

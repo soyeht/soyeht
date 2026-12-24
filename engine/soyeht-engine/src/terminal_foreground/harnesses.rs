@@ -502,7 +502,8 @@ mod tests {
     #[test]
     fn an_npm_install_hint_names_the_package_the_table_knows_the_harness_by() {
         let mut checked = Vec::new();
-        for (known, harness) in KNOWN.iter().zip(HARNESSES) {
+        for harness in HARNESSES {
+            let known = KNOWN.iter().find(|known| known.id == harness.id).unwrap();
             let packages = SYSTEMS
                 .iter()
                 .filter_map(|system| harness.hints.for_system(system))

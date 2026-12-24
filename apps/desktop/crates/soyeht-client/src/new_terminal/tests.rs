@@ -63,6 +63,21 @@ fn a_terminal_is_not_created_while_the_vector_says_something_blocks_it() {
     }
 }
 
+#[test]
+fn a_harness_that_cannot_start_is_told_in_the_vectors_words() {
+    let texts = &testing::vector("new-pane-terminal")["texts"];
+    assert_eq!(
+        json!(Blocker::TerminalHarnessUnavailable.explanation()),
+        texts["terminalHarnessUnavailable"]
+    );
+    let gone = [Listed {
+        id: "registry.gone".into(),
+        name: "Gone".into(),
+    }];
+    let suffix = texts["unavailableSuffix"].as_str().unwrap();
+    assert_eq!(choices(&[], &gone)[0].title, format!("Gone{suffix}"));
+}
+
 /// The title of each row and the sentence under it.
 fn rows(state: &State, listed: &[Listed]) -> Vec<(String, Option<&'static str>)> {
     choices(state.harnesses(), listed)

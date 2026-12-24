@@ -177,6 +177,7 @@ struct PhoneNewPaneSheet: View {
       // While the chosen harness blocks, the section below already says why.
       if blocker != .terminalHarnessUnavailable {
         Text(form.terminalNote(harnesses: client.harnesses))
+          .foregroundStyle(PhonePalette.secondary)
       }
     }
     .listRowBackground(PhonePalette.face)

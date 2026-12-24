@@ -412,6 +412,19 @@ fn the_release_of_gemini_says_how_it_is_told_its_session() {
     assert_eq!(gemini_way(None, true, || false), GeminiWay::Untold);
 }
 
+#[test]
+fn a_gemini_pane_starts_bound_by_the_release_of_the_program_it_is_given() {
+    let directory = folder();
+    let bound = |release| {
+        let program = gemini_program(&directory, release);
+        starts_bound(GEMINI, || Some(program))
+    };
+    assert!(bound("0.60.0"));
+    assert!(!bound("soon"));
+    #[cfg(unix)]
+    assert_eq!(bound("0.46.0"), !gemini_defaults_taken());
+}
+
 /// The pane's header and `agent.list` name a harness only when the scan of the foreground
 /// knows it: one that can be started and is not known there would run unnamed.
 #[test]
