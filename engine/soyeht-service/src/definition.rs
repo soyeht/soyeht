@@ -31,6 +31,10 @@ pub struct Definition {
     pub after: Option<String>,
     /// The account a Windows task belongs to, as a security identifier.
     pub user: Option<String>,
+    /// The bundle identifier of the app a launch agent belongs to
+    /// (`AssociatedBundleIdentifiers`), which macOS lists it under in Login Items. Only a Mac
+    /// definition names one.
+    pub app: Option<String>,
 }
 
 impl Definition {
@@ -39,6 +43,9 @@ impl Definition {
         guard::require_name("service name", &self.name)?;
         if let Some(after) = &self.after {
             guard::require_name("service this one follows", after)?;
+        }
+        if let Some(app) = &self.app {
+            guard::require_name("app identifier", app)?;
         }
         let texts = [
             ("service name", &self.name),
@@ -58,7 +65,10 @@ impl Definition {
                 return Err(Error::Unrepresentable("variable name"));
             }
         }
-        for text in [&self.log, &self.after, &self.user].into_iter().flatten() {
+        for text in [&self.log, &self.after, &self.user, &self.app]
+            .into_iter()
+            .flatten()
+        {
             plain("service setting", text)?;
         }
         for file in &self.files {
@@ -90,6 +100,7 @@ pub(crate) fn sample(name: &str) -> Definition {
         files: vec!["/opt/next/soyeht-engine".into()],
         after: None,
         user: None,
+        app: None,
     }
 }
 
@@ -109,13 +120,16 @@ mod tests {
         let mut definition = sample("com.soyeht.next.test.engine");
         definition.after = Some(guard::legacy_values::name());
         assert!(definition.check().is_err());
+        let mut definition = sample("com.soyeht.next.test.engine");
+        definition.app = Some(soyeht_protocol::legacy::BUNDLE_IDS[0].to_owned());
+        assert!(definition.check().is_err());
     }
 
     #[test]
     fn a_value_with_a_control_character_is_refused() {
         let name = "com.soyeht.next.test.engine";
         type Spoil = fn(&mut Definition);
-        let spoils: [Spoil; 6] = [
+        let spoils: [Spoil; 7] = [
             |d| d.description = "two\nlines".into(),
             |d| d.program = "/a\tb".into(),
             |d| d.arguments.push("--x\r".into()),
@@ -126,6 +140,7 @@ mod tests {
                 d.environment.insert("A=B".into(), "v".into());
             },
             |d| d.log = Some("/log\n".into()),
+            |d| d.app = Some("com.soyeht.next.test\n".into()),
         ];
         for spoil in spoils {
             let mut definition = sample(name);

@@ -125,11 +125,11 @@ Which route a machine takes:
   offers to revoke none. The notice of the devices added is not shown there at all: the engine keeps
   it, undismissed, for the machine's own window. Who pairs and who is revoked is decided at the
   machine, whether its engine would refuse the request (a Mac) or accept it (Linux).
-- **Known limit: a machine with no window of its own**, such as a Linux server reached by `ssh` only.
-  Nobody at it can revoke a paired device or is shown the notice: `soyeht device list` names the
-  devices, and no command of `soyeht` revokes one. It pairs no new device either, since no window
-  there can approve one, but a device that was paired before stays paired until it revokes itself.
-  The command that revokes one at the machine comes after this version (section 9).
+- **A machine with no window of its own**, such as a Linux server reached by `ssh` only. `soyeht device
+  list` names its paired devices, with when and from which node each was added, and `soyeht device
+  revoke ID` revokes one (contract 08, section 2.2), typed on the machine itself or in a shell over
+  `ssh`, which is the machine's own account. The notice of the devices added still has no place there,
+  and the machine pairs no new device, since no window there can approve one.
 
 ### The identity of a remote engine
 
@@ -422,12 +422,13 @@ person's code on Linux, ADR 0164).
 | connected | `welcome`, with the engine's proof | the machine and its workspaces | |
 | not reachable | no answer at the address the pairing named | `machineUnreachable` | by the timer |
 | no tailnet | this computer has no tailnet address | `machineNoTailnet` | when the address comes back |
-| another engine answered | the proof is absent or does not verify (`not_your_mac` on a phone), or the greeting names another engine than the paired one (`engine_identity_changed`) | `machineNotPairedEngine` | by the timer: only the paired engine's own refusal stops the route |
+| another engine answered | the proof is absent or does not verify (`not_your_mac` on a phone), or the greeting names another engine than the paired one (`engine_identity_changed`) | `machineNotPairedEngine` | by the timer: only the paired engine's own refusal of the access stops the route |
+| connection limit | the paired engine knows this computer, which already holds 8 connections to it (`connection_limit_reached`) | `deviceConnectionLimit` | by the timer |
 | revoked | the paired engine refuses the signed `hello` (`unauthorized`) | `machineRevoked` | no: the person pairs again |
 | version | `protocol_version_unsupported` | `machineVersion` | no |
 
 The client reports each of these as the end of the route, with the reasons of `ssh-route.json` and
-these: `no_tailnet`, `not_paired_engine` and `revoked`. What ends a connection, and the reason it
+these: `no_tailnet`, `not_paired_engine`, `connection_limit` and `revoked`. What ends a connection, and the reason it
 gets, are the cases of `contracts/vectors/paired-route.json`; the no-tailnet case is a failed dial
 to a tailnet address (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`) when the way to it from this computer
 starts from none (a datagram socket connected to the address says which address that is, and sends
@@ -681,8 +682,7 @@ class of service `ssh` gives a session without a terminal (`IPQoS`) costs latenc
 network.
 
 After these: approving a pairing on a Linux server without a screen, at the terminal or through a
-client on the `ssh` route (a decision under ADR 0164); a command of `soyeht` that lists and revokes the
-paired devices of a machine with no window (section 3); copying the server package from the client;
+client on the `ssh` route (a decision under ADR 0164); copying the server package from the client;
 the phones and tablets with several machines; `agent.message` and helper agents across engines; an
 id of the installation, apart from the engine's, if a machine must be known across a reset of its
 data.

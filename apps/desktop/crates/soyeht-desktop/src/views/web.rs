@@ -10,7 +10,7 @@ use crate::{
     theme::{Palette, desktop, layout, radius, space, type_scale},
     web_surface::new_surface,
 };
-use soyeht_client::machines;
+use soyeht_client::{machines, web_host::Badge};
 use soyeht_protocol::WebNavigationAction;
 use soyeht_webview::Error;
 
@@ -21,6 +21,21 @@ fn unavailable_message(error: &Error) -> String {
         Error::Unavailable(why) => format!("Web panes are not available here: {why}."),
         other => format!("Web panes are not available here. {other}."),
     }
+}
+
+/// The words that say an agent drives the page: flat, in the control band, since the page may be
+/// a window of its own that nothing of this one can be drawn over.
+fn agent_driving(words: String, palette: &Palette) -> AnyElement {
+    row()
+        .flex_none()
+        .h(px(layout::SEARCH_FIELD_HEIGHT))
+        .gap(px(space::X6))
+        .text_size(px(type_scale::SMALL))
+        .font_weight(FontWeight::BOLD)
+        .text_color(rgb(palette.accent))
+        .child(icon(Icon::Compass, desktop::INLINE_GLYPH, palette.accent))
+        .child(words)
+        .into_any_element()
 }
 
 /// What a web pane shows before it has a page: the one thing to do.
@@ -65,7 +80,10 @@ impl Workbench {
         self.web_shown.insert(pane_id.clone());
         let state = page.state();
         let (surface, field) = self.web_widgets(&pane_id, &page, palette, cx);
-        let band = Self::web_controls(&pane_id, &page, &state, field, palette, cx);
+        let badge = self
+            .state
+            .web_badge(&pane_id, page.control().person_has_control(), &state.url);
+        let band = Self::web_controls(&pane_id, &page, &state, badge, field, palette, cx);
         // What an agent asks about the signed-in session of this site waits above the page.
         let question = self
             .state
@@ -143,12 +161,13 @@ impl Workbench {
         (surface, field)
     }
 
-    /// Back, forward and reload, the address line, and the hand-back button while a person has
-    /// the pane.
+    /// Back, forward and reload, the address line, and who drives the pane: the hand-back button
+    /// while a person has it, the words while an agent does.
     fn web_controls(
         pane_id: &str,
         page: &std::sync::Arc<crate::web_page::WebPage>,
         state: &soyeht_webview::PageState,
+        badge: Badge,
         field: Option<gpui::Entity<crate::composer_field::ComposerField>>,
         colors: &'static Palette,
         context: &mut Context<Self>,
@@ -191,9 +210,8 @@ impl Workbench {
                 move |this, cx| this.web_step(&owner, action.clone(), cx),
             )
         });
-        let person_has_it = page.control().person_has_control();
-        // The address keeps a width it can be read in; the hand-back button goes under it when a
-        // narrow pane has no room for both.
+        // The address keeps a width it can be read in; the badge goes under it when a narrow
+        // pane has no room for both.
         control_band(palette)
             .flex_wrap()
             .children(steps)
@@ -211,24 +229,31 @@ impl Workbench {
                     // One line, cut at the field's edge: an address that wrapped was drawn in pieces.
                     .child(grow().overflow_hidden().whitespace_nowrap().children(field)),
             )
-            .children(person_has_it.then(|| {
-                let owner = pane_id.clone();
-                let page = page.clone();
-                pressable(
-                    super::cards::button(
-                        super::ui::id("web-hand-back", &pane_id),
-                        super::cards::Role::Secondary,
-                        "Hand back to the agent",
-                        palette,
-                    ),
-                    true,
-                    cx,
-                    move |this, cx| {
-                        page.control().hand_back();
-                        this.web_state(&owner, cx);
-                    },
-                )
-            }))
+            .children(match badge {
+                Badge::Nothing => None,
+                Badge::YourTurn => {
+                    let owner = pane_id.clone();
+                    let page = page.clone();
+                    Some(
+                        pressable(
+                            super::cards::button(
+                                super::ui::id("web-hand-back", &pane_id),
+                                super::cards::Role::Secondary,
+                                "Hand back to the agent",
+                                palette,
+                            ),
+                            true,
+                            cx,
+                            move |this, cx| {
+                                page.control().hand_back();
+                                this.web_state(&owner, cx);
+                            },
+                        )
+                        .into_any_element(),
+                    )
+                }
+                Badge::AgentDriving(words) => Some(agent_driving(words, palette)),
+            })
             .into_any_element()
     }
 }

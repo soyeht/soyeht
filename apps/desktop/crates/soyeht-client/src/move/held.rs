@@ -4,7 +4,7 @@
 //! forward the person's choices, so every rule here runs in a test without a window.
 
 use super::{
-    Action, Choice, Ended, Machine, Mover, Readiness, Sheet, Side, Stage, Update,
+    Action, Choice, Ended, Machine, Mover, Sheet, Side, Stage, Update,
     machine::offers_session_move,
     menu::{self, Entry, Facts},
     words::fill,
@@ -403,11 +403,7 @@ impl Held {
                 }
             }
             Act::CheckAgain => {
-                for candidate in &mut sheet.candidates {
-                    if candidate.readiness == Readiness::Failed {
-                        candidate.readiness = Readiness::Checking;
-                    }
-                }
+                sheet.check_again();
                 self.check();
             }
             Act::SameRepository => sheet.confirm_same_repository = !sheet.confirm_same_repository,

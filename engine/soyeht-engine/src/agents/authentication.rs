@@ -2,6 +2,7 @@ use super::{
     Changes,
     harness_sign_in::SignInChange,
     package_runner::{self, PackageRunner},
+    preparation::prepare_harness,
     purpose::Purpose,
     registry, responses,
     state::{Phase, State},
@@ -77,16 +78,27 @@ struct TerminalAuth {
     in_engine_folder: bool,
 }
 
+/// The catalogue's entry of a harness as written, and the harness as it would start now.
+type SignInHarness = (registry::RegistryEntry, registry::PreparedHarness);
+
+/// Reads the harness `id` for a sign-in terminal, off the lock.
+fn prepare_sign_in(directory: &Path, id: &str) -> Result<SignInHarness> {
+    let entry = registry::catalogue_entries(directory)?
+        .into_iter()
+        .find(|entry| entry.launch.id == id)
+        .ok_or_else(|| errors::invalid("Harness changed; restart the agent pane"))?;
+    let prepared = registry::prepare_entry(entry.clone())?;
+    Ok((entry, prepared))
+}
+
+/// The sign-in of the pane whose state is `state`, when the harness is still the one it started
+/// with: the launch and the digest of the program are the pane's as they are at this moment.
 fn verified_terminal_auth(
-    directory: &Path,
+    (entry, prepared): SignInHarness,
     state: &State,
     auth_args: Vec<String>,
 ) -> Result<TerminalAuth> {
-    let entry = registry::catalogue_entries(directory)?
-        .into_iter()
-        .find(|entry| entry.launch.id == state.launch.id)
-        .ok_or_else(|| errors::invalid("Harness changed; restart the agent pane"))?;
-    let (current, digest) = registry::prepare_entry(entry.clone())?;
+    let (current, digest) = prepared.into_parts();
     if current != state.launch || digest != state.binary_digest {
         return Err(errors::invalid("Harness changed; restart the agent pane"));
     }
@@ -193,14 +205,34 @@ impl Core {
         match method {
             method::PANE_AUTH_CANCEL => self.agent_auth_cancel(connection, params),
             method::PANE_AUTH_LOGOUT => self.agent_auth_logout(connection, params),
-            _ => return self.agent_auth_start(connection, params),
+            _ => return self.agent_auth_start(connection, params, None),
         }
         .map(Outcome::Reply)
     }
 
+    /// Reads the harness `id` off the lock, then goes on with the sign-in `params` asks for.
+    fn read_sign_in_harness(&self, connection: &str, params: &Value, id: String) -> Outcome {
+        prepare_harness(
+            self,
+            connection,
+            method::PANE_AUTH_START,
+            params,
+            move |directory| prepare_sign_in(directory, &id),
+            |core, connection, params, harness| {
+                core.agent_auth_start(connection, params, Some(harness))
+            },
+        )
+    }
+
     /// Starts a sign-in. The terminal it opens answers the request once its process has
-    /// started, as `pane.create` does (ADR 0126).
-    pub fn agent_auth_start(&mut self, connection: &str, params: &Value) -> Result<Outcome> {
+    /// started, as `pane.create` does (ADR 0126). The harness is read again off the lock for it
+    /// (`prepare_harness`), and the request then runs again with what was read.
+    fn agent_auth_start(
+        &mut self,
+        connection: &str,
+        params: &Value,
+        harness: Option<SignInHarness>,
+    ) -> Result<Outcome> {
         let id = errors::param_str(params, "paneId")?;
         let mut state = self.agent_state(id)?;
         let relogin = state.is_signed_in();
@@ -270,7 +302,10 @@ impl Core {
         // The adapter supplied auth args, but only the catalogue supplies the
         // runner and pinned package. Refuse a stale or replaced launch before
         // creating a terminal pane or spawning any process.
-        let auth = verified_terminal_auth(&self.directory, &state, method.args.clone())?;
+        let Some(harness) = harness else {
+            return Ok(self.read_sign_in_harness(connection, params, state.launch.id));
+        };
+        let auth = verified_terminal_auth(harness, &state, method.args.clone())?;
         let (child, launch) = login_terminal(
             &self.directory,
             &self.pane(id)?.stored.pane,
