@@ -187,6 +187,7 @@
         { "id": "b1", "workspace": "b", "mode": "terminal" }
       ],
       "steps": [
+        { "show": "b", "selected": "b1" },
         { "focus": "a2" },
         { "move": "a2", "to": "b", "shown": "a", "selected": "a1" },
         { "show": "b", "selected": "b1" }

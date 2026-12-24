@@ -208,6 +208,14 @@ private func said(_ step: JsonValue, _ key: String) -> JsonValue? {
   for _ in 0..<1000 where !done() { await Task.yield() }
 }
 
+/// A late answer left the window on `b` and kept `paneId` for the return to `a`.
+@MainActor private func expectKeptForTheReturn(_ paneId: String, on client: EngineClient) {
+  #expect(client.shownWorkspaceId == "b")
+  #expect(client.selectedPaneId == "b1")
+  client.selectWorkspace("a")
+  #expect(client.selectedPaneId == paneId)
+}
+
 @MainActor @Test func aDispatchedPaneThatArrivesLateDoesNotPullTheWindow() async {
   let client = twoWorkspaces()
   client.select("a1")
@@ -224,10 +232,7 @@ private func said(_ step: JsonValue, _ key: String) -> JsonValue? {
   client.dispatchTask(task)
   await answered { client.workspaceReturns.entries["a"]?.paneId == "a2" }
 
-  #expect(client.shownWorkspaceId == "b")
-  #expect(client.selectedPaneId == "b1")
-  client.selectWorkspace("a")
-  #expect(client.selectedPaneId == "a2")
+  expectKeptForTheReturn("a2", on: client)
 }
 
 @MainActor @Test func aSignInTerminalThatArrivesLateDoesNotPullTheWindow() async {
@@ -243,10 +248,7 @@ private func said(_ step: JsonValue, _ key: String) -> JsonValue? {
   await answered { client.workspaceReturns.entries["a"]?.paneId == "a9" }
   client.acceptPane(PaneLayoutFixture.pane("a9", workspace: "a", mode: .terminal))
 
-  #expect(client.shownWorkspaceId == "b")
-  #expect(client.selectedPaneId == "b1")
-  client.selectWorkspace("a")
-  #expect(client.selectedPaneId == "a9")
+  expectKeptForTheReturn("a9", on: client)
 }
 
 @MainActor @Test func aNewPaneThatArrivesLateDoesNotPullTheWindow() async throws {
@@ -261,8 +263,5 @@ private func said(_ step: JsonValue, _ key: String) -> JsonValue? {
   _ = try await client.createTerminalPane(directory: "/repo", workspaceId: "a")
   client.acceptPane(PaneLayoutFixture.pane("a9", workspace: "a", mode: .terminal))
 
-  #expect(client.shownWorkspaceId == "b")
-  #expect(client.selectedPaneId == "b1")
-  client.selectWorkspace("a")
-  #expect(client.selectedPaneId == "a9")
+  expectKeptForTheReturn("a9", on: client)
 }
