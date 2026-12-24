@@ -82,13 +82,6 @@ impl Idle {
         self.quiet_until_ms = None;
     }
 
-    /// Moves a rest that was to end with a draft hold to the hold's new end.
-    pub(super) fn move_rest(&mut self, from_ms: i64, to_ms: i64) {
-        if self.quiet_until_ms == Some(from_ms) {
-            self.quiet_until_ms = Some(to_ms);
-        }
-    }
-
     /// True once per distinct position of one process. Acknowledging again
     /// changes nothing for the supervisor.
     pub(crate) fn needs_acknowledgement(&mut self, instance_id: &str, seq: u64) -> bool {

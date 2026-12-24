@@ -77,6 +77,17 @@ impl DatabaseProbe {
         Ok(Self { connection })
     }
 
+    /// How many pages the write-ahead log has.
+    pub fn log_pages(&self) -> Result<i64> {
+        Ok(crate::checkpoint::log_pages(&self.connection)?.0)
+    }
+
+    /// Keeps the log from starting again while this probe lives, so that it only grows.
+    pub fn keep_log(&self) -> Result<()> {
+        let read = "BEGIN; SELECT count(*) FROM events";
+        Ok(self.connection.execute_batch(read)?)
+    }
+
     /// Makes the store refuse to write a move, or lets it again.
     pub fn refuse_move_writes(&self, refuse: bool) -> Result<()> {
         self.refuse_inserts("refuse_moves", "moves", "1", refuse)
