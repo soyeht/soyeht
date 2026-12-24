@@ -27,3 +27,15 @@ import Testing
       "\(name)")
   }
 }
+
+/// The `statuses` of `contracts/vectors/tool-rows.json`: the word at the end of a row.
+@Test func aToolRowEndsWithTheSharedWordForItsStatus() throws {
+  let statuses = ContractVector.cases(try ContractVector.load("tool-rows"), "statuses")
+  #expect(statuses.count == 5)
+  for item in statuses {
+    let wire = try #require(item["status"].string)
+    let status = try #require(ToolStatus(rawValue: wire))
+    #expect(status.rowWord == item["word"].string)
+  }
+  #expect(ToolStatus.unknown("later").rowWord.isEmpty)
+}

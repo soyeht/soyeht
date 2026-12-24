@@ -2486,9 +2486,10 @@ public enum ToolStatus: RawRepresentable, Codable, Hashable, Sendable, CaseItera
     case `in_progress`
     case `completed`
     case `failed`
+    case `cancelled`
     /// A value a later engine sends: shown as it comes, never an error.
     case unknown(String)
-    public static let allCases: [ToolStatus] = [.`pending`, .`in_progress`, .`completed`, .`failed`]
+    public static let allCases: [ToolStatus] = [.`pending`, .`in_progress`, .`completed`, .`failed`, .`cancelled`]
     /// Never fails: a value this build does not know is `unknown`.
     public init?(rawValue: String) {
         switch rawValue {
@@ -2496,6 +2497,7 @@ public enum ToolStatus: RawRepresentable, Codable, Hashable, Sendable, CaseItera
         case "in_progress": self = .`in_progress`
         case "completed": self = .`completed`
         case "failed": self = .`failed`
+        case "cancelled": self = .`cancelled`
         default: self = .unknown(rawValue)
         }
     }
@@ -2505,6 +2507,7 @@ public enum ToolStatus: RawRepresentable, Codable, Hashable, Sendable, CaseItera
         case .`in_progress`: "in_progress"
         case .`completed`: "completed"
         case .`failed`: "failed"
+        case .`cancelled`: "cancelled"
         case .unknown(let value): value
         }
     }

@@ -59,6 +59,17 @@ pub fn wait_for_user_message(client: &mut Client, pane: &str, text: &str) -> Vec
     }
 }
 
+/// The state of the wake lock, why it is paused, and whether a time of release is told.
+pub fn wake_lock(client: &mut Client) -> (Value, Value, bool) {
+    let status = client.call("power.status", json!({}));
+    let release = status["releaseAt"].is_string();
+    (
+        status["state"].clone(),
+        status["pausedReason"].clone(),
+        release,
+    )
+}
+
 /// The lines of a shell script that wait at `marker` as `testing::wait_while_held` does, and say
 /// `what` got there (`testing::Held::reached`).
 pub fn waits_while_held(marker: &Path, what: &str) -> String {

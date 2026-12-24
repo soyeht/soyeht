@@ -55,7 +55,10 @@ ADDED_AFTER_GENERATION = {
     ("paneLayout", "terminalFontSizeMinimum"),
     ("paneLayout", "terminalFontSizeMaximum"),
     ("paneLayout", "terminalFontSizeStep"),
-    ("composer", "chipsMinimumWidth"),
+    # The narrowest the composer's model and harness chips are cut to.
+    ("composer", "chipMinimumWidth"),
+    # The least the new-pane prompt's text keeps beside its shortcut hint, on the Mac.
+    ("paneLayout", "newPaneHintTextWidth"),
     ("composer", "contextPercentageWidth"),
     ("glyph", "taskToolbarIcon"),
     ("glyph", "taskToolbarChevron"),
