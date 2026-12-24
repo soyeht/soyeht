@@ -57,13 +57,25 @@ public struct RenderedView: Sendable {
   public internal(set) var started = false
   public internal(set) var idle = false
 
-  /// The ids of the person's messages that read what `text` is typed as.
-  func said(_ text: String) -> Set<String> {
-    guard let typed = RenderedInput.text(text) else { return [] }
-    let said = items.filter {
+  /// Where the view ends now; `nil` for a view with no item of a record that has earlier ones.
+  var end: RenderedEnd? {
+    if let newest = items.last { return .item(newest.localId) }
+    return earlier ? nil : .empty
+  }
+
+  /// Whether the view shows, after `end`, the person saying what `text` is typed as. It goes by
+  /// the item's id, which a record read again keeps: its `order` it does not. A view that no
+  /// longer holds that item cannot tell.
+  func says(_ text: String, after end: RenderedEnd) -> Bool {
+    var later = items[...]
+    if case .item(let localId) = end {
+      guard let at = items.lastIndex(where: { $0.localId == localId }) else { return false }
+      later = items[(at + 1)...]
+    }
+    guard let typed = RenderedInput.text(text) else { return false }
+    return later.contains {
       $0.kind == .user_message && $0.text.flatMap(RenderedInput.text) == typed
     }
-    return Set(said.map(\.localId))
   }
 
   /// Whether a message that waited for the harness may go now.
@@ -204,7 +216,7 @@ public final class RenderedViewReplica: ClientReplica {
     guard isShown(paneId), messages[paneId]?.state != .sending else { return false }
     let view = view(of: paneId)
     messages[paneId] = RenderedMessage(
-      text: text, state: .sending, epoch: view.cursor?.epoch, heard: view.said(text))
+      text: text, state: .sending, epoch: view.cursor?.epoch, after: view.end)
     changedUnderWay.remove(paneId)
     return true
   }
@@ -236,15 +248,19 @@ public final class RenderedViewReplica: ClientReplica {
       view(of: paneId).takesMessage
     else { return nil }
     messages[paneId]?.state = .sending
+    // It is typed now: what the view took in while it waited is not it.
+    messages[paneId]?.after = view(of: paneId).end
     changedUnderWay.remove(paneId)
     return message.text
   }
 
   /// The text of a message that was not said to have arrived and that the view shows the person
   /// said since: it was submitted, at the computer for one. What was said of it goes with it.
+  /// Another conversation, which has another `epoch`, may hold the same words said long ago.
   func takeArrivedMessage(_ paneId: String) -> String? {
-    guard let message = messages[paneId], message.state.mayHaveArrived,
-      !view(of: paneId).said(message.text).isSubset(of: message.heard)
+    guard let message = messages[paneId], message.state.mayHaveArrived, let end = message.after,
+      view(of: paneId).cursor?.epoch == message.epoch,
+      view(of: paneId).says(message.text, after: end)
     else { return nil }
     messages.removeValue(forKey: paneId)
     return message.text
