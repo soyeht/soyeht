@@ -449,6 +449,13 @@ What an event does to the Mac parts:
 | open, push, reopen | the parts of the change, as part of the gate | the Mac parts alone, and only for Swift code |
 | change of base | the gate runs, against the new base | the Mac parts alone, against the new base |
 | edit of the title or body | starts and cancels nothing | starts and cancels nothing |
+| merge or close | cancels what is running, starts nothing | the same |
+
+The runs of the code of one pull request are one concurrency group, so a change of base also cancels the run
+against the old base. Before this, nothing stopped a run when its pull request was merged. The landing of a
+stack changes the base of each upper pull request to main seconds before it merges it: the gate that this
+starts is now cancelled by the merge. The group is named by the number of the pull request and not by the ref,
+because the ref of a merged pull request is main, whose run would be cancelled.
 
 A pull request into another branch still has no gate: its Mac parts are a job that neither `merge-gate` nor
 `check-all` waits for or reads. They cost one short Linux job for each push, one or two Mac jobs when Swift

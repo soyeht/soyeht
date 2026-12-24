@@ -9,23 +9,26 @@ name: check-all
 # base becomes main, against main; a push to it, or a change of its base, runs the cheap jobs and, when it
 # changes Swift code, the Mac parts alone (`stacked-part`), which no verdict reads. An edit of the title or the
 # body never starts or cancels a part, on any base. GitHub gives a workflow no place to name a condition, so
-# "a gate starts" is written in the concurrency group and `pr-text`, and divided between `plan` (the event is
-# about code) and `part` and `merge-gate` (the base is main): scripts/test_gate_workflows.py keeps them together.
+# "a gate starts" is written in `pr-text`, and divided between `plan` (the event is about code) and `part` and
+# `merge-gate` (the base is main): scripts/test_gate_workflows.py keeps them together.
 # `check-all` is the verdict: `merge-gate` and the steps that read the text passed, on the text
-# read after the gate ended. The runs with a gate, those with Mac parts alone and those of an edited text
-# are three concurrency groups, so that none cancels another. A run without a gate takes the state of
+# read after the gate ended. The runs of the code of one pull request, with a gate or with Mac parts alone,
+# are one concurrency group: the newest cancels the one before it, also when the base became main. The event
+# `closed` is in it for that alone, and runs no job, so that nothing goes on after a merge. The runs of an
+# edited text are a group of their own, which cancels no part. A run without a gate takes the state of
 # `merge-gate` from the checks of the head commit. The newest `check-all` of a head decides, when it
 # is newer than the newest `pr-text`: between the two, an edit is not judged yet (ADR 0092,
 # amendment of 2026-12-22, has the query).
 on:
   pull_request:
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened, edited, closed]
   push:
     branches: [main]
 permissions:
   contents: read
 concurrency:
-  group: check-all-${{ github.ref }}${{ !(github.event_name == 'push' || github.event.pull_request.base.ref == 'main' && (github.event.action != 'edited' || github.event.changes.base)) && ((github.event.action != 'edited' || github.event.changes.base) && '-mac' || '-text') || '' }}
+  # By number: the ref of a pull request that was merged is main, whose run this must not cancel.
+  group: check-all-${{ github.event.pull_request.number || github.ref }}${{ !(github.event.action != 'edited' || github.event.changes.base) && '-text' || '' }}
   # A push to main may be filling the build caches: it ends, and only the newest push waits for it.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
@@ -40,7 +43,7 @@ jobs:
   # A change of Swift code also runs the whole Swift and dictation tests and the app builds, on two Macs: steps
   # that the local gate leaves to the run after the merge. The log of `plan` names what is left to that run.
   plan:
-    if: github.event.action != 'edited' || github.event.changes.base
+    if: github.event.action != 'closed' && (github.event.action != 'edited' || github.event.changes.base)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:

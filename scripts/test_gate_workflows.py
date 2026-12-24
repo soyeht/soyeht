@@ -99,16 +99,18 @@ def evaluate(expression: str, contexts: dict[str, object]):
 class GateWorkflowTests(unittest.TestCase):
     def test_a_gate_starts_only_for_main_and_when_the_base_becomes_main(self):
         """A gate only for main and when the base becomes main; into another branch the Mac parts alone; an edited
-        text neither. The three are in three groups, so that none cancels another."""
+        text neither, in a group of its own, so that it cancels none. A pull request that closes cancels its parts."""
         workflow = (WORKFLOWS / "check-all.yml").read_text()
         starts = {job: re.search(rf"\n  {job}:\n(?:    (?:#|name:|needs:).*\n)*    if: \"?(.*?)\"?\n", workflow)[1]
                   for job in ("plan", "part", "stacked-part", "merge-gate")}
-        group = re.search(r"\n  group: check-all-\$\{\{ github\.ref \}\}\$\{\{ (.*) \}\}\n", workflow)[1]
+        group = re.search(r"\n  group: check-all-\$\{\{ github\.event\.pull_request\.number \|\| github\.ref \}\}\$\{\{ (.*) \}\}\n", workflow)[1]
+        self.assertIn("\n  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n", workflow)
+        events = re.search(r"\n    types: \[(.*)\]\n", workflow)[1].split(", ")
         scope = re.search(r"\n          SCOPE: \$\{\{ (.*?) \}\}\n", workflow)[1]
         lookup = re.search(r"\n  pr-text:\n.*?\n          gate: \$\{\{ (.*?) \}\}\n", workflow, re.DOTALL)[1]
         verdict = re.search(r"\n  check-all:\n.*?\n          gate: \$\{\{ (.*?) \}\}\n", workflow, re.DOTALL)[1]
         below = {"ref": {"from": "below"}}
-        gate, macs, text = ["part", "merge-gate"], ["stacked-part"], []
+        gate, macs, text, closed = ["part", "merge-gate"], ["stacked-part"], [], ()
         for event, base, action, changed_base, expected in (
             ("push", None, None, None, gate),
             ("pull_request", "main", "opened", None, gate), ("pull_request", "below", "opened", None, macs),
@@ -117,21 +119,25 @@ class GateWorkflowTests(unittest.TestCase):
             # An edit of the text, and one of the base: to main, and away from it or between two others.
             ("pull_request", "main", "edited", None, text), ("pull_request", "below", "edited", None, text),
             ("pull_request", "main", "edited", below, gate), ("pull_request", "below", "edited", below, macs),
+            ("pull_request", "main", "closed", None, closed), ("pull_request", "below", "closed", None, closed),
         ):
+            self.assertIn(action or events[0], events)
             for parts in ("[]", "[{}]") if expected is macs else ("[{}]",):
                 with self.subTest(event=event, base=base, action=action, changed_base=changed_base, parts=parts):
                     contexts = {"github.event_name": event, "github.event.pull_request.base.ref": base,
                                 "github.event.action": action, "github.event.changes.base": changed_base}
                     planned = bool(evaluate(starts["plan"], contexts))
-                    self.assertEqual(planned, expected is not text)
+                    self.assertEqual(planned, expected in (gate, macs))
                     needs = {**contexts, "always()": True, "needs.plan.outputs.parts": parts,
                              "needs.plan.result": "success" if planned else "skipped"}
                     # A job whose `needs` was skipped is skipped, unless its condition says `always()`.
                     ran = [job for job in ("part", "stacked-part", "merge-gate")
                            if (planned or job == "merge-gate") and evaluate(starts[job], needs)]
-                    self.assertEqual(ran, expected if parts != "[]" else [])
-                    self.assertEqual(evaluate(group, contexts), "" if expected is gate else "-mac" if expected is macs else "-text")
+                    self.assertEqual(ran, list(expected) if parts != "[]" else [])
+                    self.assertEqual(evaluate(group, contexts), "-text" if expected is text else "")
                     self.assertEqual(evaluate(scope, contexts), "--mac-only" if base == "below" else "")
+                    if expected is closed:  # `pr-text` and `check-all` do not run for it
+                        continue
                     # Without a gate of its own, a run looks for the one of an earlier run.
                     self.assertEqual(evaluate(lookup, contexts), "" if expected is gate else "lookup")
                     merged = {"needs.merge-gate.result": "failure" if "merge-gate" in ran else "skipped"}

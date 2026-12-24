@@ -130,6 +130,11 @@ CROSS_READS = (
     ("apps/mac/Resources/Fonts/", ("swift", "desktop", "ios_app"), ()),
     # A test of the shared package reads the sources of the iPhone app (`NoProgramStartTests`).
     ("apps/ios/Sources/", ("swift",), ()),
+    # The iPhone app and its watch app carry them, and the project of both resolves the dictation package.
+    ("LICENSE", ("ios_app",), ()),
+    ("NOTICE", ("ios_app", "watch_app"), ()),
+    ("THIRD-PARTY-NOTICES.txt", ("ios_app", "watch_app"), ()),
+    ("apps/dictation/Package.swift", ("watch_app",), ()),
     ("apps/shared/Sources/SoyehtClient/Resources/", ("swift", "desktop"), ()),
     # The entitlements the Mac package signs with, which `test_package_mac.py` reads and checks
     # against ADR 0120.

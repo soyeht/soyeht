@@ -26,6 +26,27 @@ def package_targets() -> dict[str, str]:
     return {re.search(r'name: "(\w+)"', block)[1]: block for block in blocks}
 
 
+def project_objects() -> dict[str, str]:
+    """{id: its text} of the objects of the iPhone project."""
+    return dict(re.findall(r'(?m)^\t\t"(\w+)" = \{\n(.*?)^\t\t\};', (ROOT / PHONE_PROJECT).read_text(), re.DOTALL | re.MULTILINE))
+
+
+def carried(target: str) -> set[str]:
+    """The files of the repository that the build phases of a target of the iPhone project name."""
+    objects = project_objects()
+    build = next(text for text in objects.values() if '"PBXNativeTarget"' in text and f'"name" = "{target}"' in text)
+    phases = re.findall(r'"(\w+)"', re.search(r'"buildPhases" = \((.*?)\)', build, re.DOTALL)[1])
+    entries = [one for phase in phases for one in re.findall(r'"(\w+)"', re.search(r'"files" = \((.*?)\)', objects[phase], re.DOTALL)[1])]
+    references = [objects[found[1]] for one in entries if (found := re.search(r'"fileRef" = "(\w+)"', objects[one]))]
+    paths = [re.search(r'"path" = "([^"]*)"', text)[1] for text in references if '"BUILT_PRODUCTS_DIR"' not in text]
+    found = set()
+    for path in paths:  # relative to a group of the project; StopIteration: a group that is not named here
+        place = next(place for folder in ("apps/ios", "apps/ios/Sources", "apps/mac/Resources/Fonts")
+                     if (place := (ROOT / folder / path).resolve()).exists())
+        found.add(str(place.relative_to(ROOT.resolve())))
+    return found
+
+
 def watch_targets() -> set[str]:
     """The targets check_watchos.sh builds, and those of the package that they depend on."""
     targets = package_targets()
@@ -56,14 +77,26 @@ class AppleAreaTests(unittest.TestCase):
         self.assertLessEqual({"SoyehtTheme", "SoyehtAvatarRaster"}, targets)  # one named, one a dependency
         self.assertNotIn("SoyehtClient", targets)
         inputs = [f"{SHARED}Sources/{target}/A.swift" for target in targets]
-        inputs += [f"apps/ios/{path}" if path.startswith(("Watch", "Resources/")) and not path.startswith("Watch/")
-                   else f"apps/ios/Sources/{path}"
-                   for path in re.findall(r'"path" = "((?:Watch|Resources/)[^"]*)"', (ROOT / PHONE_PROJECT).read_text())]
-        inputs += [PHONE_PROJECT, f"{SHARED}Package.swift", f"{SHARED}Package.resolved", "contracts/swift/Package.swift"]
+        files = carried("SoyehtWatch")
+        self.assertLessEqual({"apps/ios/Sources/Watch/SoyehtWatchApp.swift", "apps/ios/Resources/Assets.xcassets", "NOTICE"}, files)
+        inputs += [f"{path}/a" if (ROOT / path).is_dir() else path for path in files]
+        inputs += re.findall(r'"INFOPLIST_FILE" = "(Watch[^"]*)"', (ROOT / PHONE_PROJECT).read_text()) and ["apps/ios/WatchInfo.plist"]
+        # Xcode resolves every package of the project before it builds a target of it.
+        packages = re.findall(r'"relativePath" = "\.\./(\w+)"', (ROOT / PHONE_PROJECT).read_text())
+        self.assertEqual(sorted(packages), ["dictation", "shared"])
+        inputs += [f"apps/{package}/Package.swift" for package in packages]
+        inputs += [PHONE_PROJECT, f"{SHARED}Package.resolved", "contracts/swift/Package.swift"]
         self.assertGreater(len(inputs), 12)
         for path in inputs:
             with self.subTest(path=path):
                 self.assertIn("watch_app", areas(path))
+
+    def test_every_file_the_iphone_app_carries_selects_its_build(self):
+        files = carried("SoyehtPhone")
+        self.assertLessEqual({"LICENSE", "NOTICE", "apps/mac/Resources/Fonts/Newsreader.ttf"}, files)
+        for path in files:
+            with self.subTest(path=path):
+                self.assertIn("ios_app", areas(f"{path}/a" if (ROOT / path).is_dir() else path))
 
     def test_what_the_swift_tests_read_of_the_apps_selects_them(self):
         literals = subprocess.run(["git", "grep", "-hoE", r'"(apps/(mac|ios|dictation)|mac|ios)/[A-Za-z/]+"', "--", SHARED + "Tests"],

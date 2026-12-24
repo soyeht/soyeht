@@ -44,7 +44,7 @@ A change of Swift code gets there what the local gate leaves to the run after th
 runs the whole `swift test` of `apps/shared`, `gate mac-apps` the format check, the dictation tests and the Mac and
 iPhone app builds, unsigned. A pull request into another branch than main gets these two and no other part,
 compared with that branch; nothing reads them as a verdict, and they run again when its base becomes main. An
-edit of the title or body never starts or stops them.
+edit of the title or body never starts or stops them; a new push, a change of base, a merge or a close stops them.
 
 ```sh
 gh pr checks NUMBER --watch                                   # waits; `gate mac` and `gate mac-apps` are the two
