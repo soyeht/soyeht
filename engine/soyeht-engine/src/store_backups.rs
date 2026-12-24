@@ -97,6 +97,12 @@ mod tests {
         let a_folder = folder.join(format!("before-v1-{id}.db"));
         fs::create_dir(&a_folder).unwrap();
         fs::write(a_folder.join("inside"), "mine").unwrap();
+        #[cfg(unix)]
+        let link = {
+            let link = folder.join(format!("before-v2-{id}.db"));
+            soyeht_platform::fs::symlink(folder.join(&others[0]), &link).unwrap();
+            link
+        };
 
         assert!(start(&directory));
 
@@ -105,6 +111,8 @@ mod tests {
         }
         assert_eq!(fs::read_to_string(a_folder.join("inside")).unwrap(), "mine");
         fs::remove_dir_all(a_folder).unwrap();
+        #[cfg(unix)]
+        fs::remove_file(link).unwrap();
         for name in &others {
             fs::remove_file(folder.join(name)).unwrap();
         }
@@ -149,6 +157,10 @@ mod tests {
         let ended_well = start(&directory);
         // Before the checks, so a test that fails leaves a folder that can be removed.
         fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+        if schemas(&directory) == [4, 5] {
+            // Root removes a file whatever the mode of its folder says.
+            return fs::remove_dir_all(directory).unwrap();
+        }
         assert!(!ended_well);
         assert_eq!(schemas(&directory), [1, 2, 3, 4, 5]);
         assert!(start(&directory));

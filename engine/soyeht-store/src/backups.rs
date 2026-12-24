@@ -1,7 +1,7 @@
 //! The copies of the database a migration leaves in `backups/`: how one is named, and how many are
 //! kept. Each is as large as the database was, so only the newest stay.
 
-use crate::database::Store;
+use crate::database::{SCHEMA_VERSION, Store};
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -10,7 +10,7 @@ use std::{
 use uuid::Uuid;
 
 /// The backups that stay: the one of the last migration, and the one before it.
-pub const KEPT: usize = 2;
+const KEPT: usize = 2;
 /// The most one pass removes. A folder that holds more loses the rest at the next starts.
 const REMOVED_AT_ONCE: usize = 100;
 
@@ -40,10 +40,13 @@ pub struct Backups {
 }
 
 impl Store {
-    /// `None` for a profile that never migrated: it has no backup.
+    /// `None` for a profile that never migrated: it has no backup. Also when `backups` is a link:
+    /// what it points at may hold the backups of another profile.
     pub fn backups(&self) -> Option<Backups> {
         let folder = self.path.parent().map(folder)?;
-        folder.is_dir().then_some(Backups { folder })
+        fs::symlink_metadata(&folder)
+            .is_ok_and(|metadata| metadata.is_dir())
+            .then_some(Backups { folder })
     }
 }
 
@@ -65,7 +68,8 @@ impl Backups {
         result
     }
 
-    /// Every backup, by schema and then by the time of its file. When one of them cannot be looked
+    /// Every backup, by schema and then by the time of its file, but not one of a schema this engine
+    /// does not know: a newer engine made it, and here it would push out the copy just made. When one of them cannot be looked
     /// at, nobody can say which are the newest, and that is a failure.
     fn newest_first(&self) -> io::Result<Vec<(u32, SystemTime, PathBuf)>> {
         let mut found = Vec::new();
@@ -74,6 +78,9 @@ impl Backups {
             let Some(schema) = entry.file_name().to_str().and_then(schema_of) else {
                 continue;
             };
+            if schema > SCHEMA_VERSION {
+                continue;
+            }
             // Of the entry itself: a link, or a folder, with such a name is not a backup.
             let metadata = entry.metadata()?;
             if metadata.is_file() {
@@ -125,6 +132,41 @@ mod tests {
     }
 
     #[test]
+    fn a_backup_of_a_newer_schema_is_left_alone_and_pushes_out_none() {
+        let now = SCHEMA_VERSION;
+        // The folder of a profile that went back to an older engine, which has just migrated it.
+        let backups = backups(&[
+            (now + 2, 50),
+            (now + 1, 40),
+            (now, 0),
+            (now - 1, 60),
+            (now - 2, 70),
+        ]);
+        backups.remove_old().unwrap();
+        let mut kept = [(now + 2, 50), (now + 1, 40), (now, 0), (now - 1, 60)]
+            .map(|(schema, age)| format!("v{schema} {age}"));
+        kept.sort();
+        assert_eq!(left(&backups), kept);
+        fs::remove_dir_all(backups.folder).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_of_backups_that_is_a_link_is_left_alone() {
+        let shared = backups(&[(1, 0), (2, 0), (3, 0)]);
+        let profile = std::env::temp_dir().join(format!("soyeht-linked-{}", Uuid::new_v4()));
+        fs::create_dir(&profile).unwrap();
+        let store = Store::open(&profile).unwrap();
+        soyeht_platform::fs::symlink(&shared.folder, folder(&profile)).unwrap();
+        assert!(store.backups().is_none());
+        fs::remove_file(folder(&profile)).unwrap();
+        fs::create_dir(folder(&profile)).unwrap();
+        assert!(store.backups().is_some());
+        fs::remove_dir_all(profile).unwrap();
+        fs::remove_dir_all(shared.folder).unwrap();
+    }
+
+    #[test]
     fn a_name_is_a_backup_only_in_the_exact_form() {
         let id = "3f2504e0-4f89-41d3-9a0c-0305e82c3301";
         assert_eq!(schema_of(&format!("before-v42-{id}.db")), Some(42));
@@ -168,14 +210,13 @@ mod tests {
 
     #[test]
     fn one_pass_is_bounded_and_takes_the_oldest() {
-        let many = (0..REMOVED_AT_ONCE as u32 + 4)
-            .map(|schema| (schema, 0))
-            .collect::<Vec<_>>();
+        let count = REMOVED_AT_ONCE as u64 + 4;
+        let many = (0..count).map(|age| (7, age)).collect::<Vec<_>>();
         let backups = backups(&many);
         backups.remove_old().unwrap();
-        assert_eq!(left(&backups), ["v100 0", "v101 0", "v102 0", "v103 0"]);
+        assert_eq!(left(&backups), ["v7 0", "v7 1", "v7 2", "v7 3"]);
         backups.remove_old().unwrap();
-        assert_eq!(left(&backups), ["v102 0", "v103 0"]);
+        assert_eq!(left(&backups), ["v7 0", "v7 1"]);
         fs::remove_dir_all(backups.folder).unwrap();
     }
 }
