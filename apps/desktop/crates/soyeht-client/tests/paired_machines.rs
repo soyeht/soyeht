@@ -10,7 +10,8 @@ use soyeht_client::{
     machines::{Cause, Held, MachineId, NotAdded, NotKept, Reason, Removal, Route},
 };
 use soyeht_protocol::{
-    DeviceRevokeParams, Request, client_policy, frame::read_json, limits, method, pairing_link,
+    DeviceRevokeParams, ErrorKind, Request, client_policy, frame::read_json, limits, method,
+    pairing_link,
 };
 use std::{
     net::TcpListener,
@@ -30,7 +31,7 @@ mod support;
 use fake_engine::{FakeEngine, wait_for};
 use paired_engine::{
     DEVICE_ID, Revoke, dead_credential, greeting_as, impostor, paired_engine,
-    paired_engine_asking_for_a_code, paired_engine_that,
+    paired_engine_asking_for_a_code, paired_engine_refusing, paired_engine_that,
 };
 use session_support::{Session, local_answers_as, session};
 
@@ -224,6 +225,35 @@ fn a_machine_that_revoked_this_computer_says_so_and_is_not_dialled_again() {
     let events = session.events(&paired);
     assert!(
         !std::iter::from_fn(|| events.try_recv().ok()).any(|e| matches!(e, Event::RouteEnded(_)))
+    );
+    session.finish();
+}
+
+#[test]
+fn a_machine_at_its_connection_limit_is_dialled_again_with_waits_that_grow() {
+    let mut session = session("paired-limit", &[]);
+    let engine = paired_engine_refusing("mac", ErrorKind::ConnectionLimitReached);
+    let paired = session.add_paired("mac", engine.credential);
+    let events = session.events(&paired);
+    let mut ends = Vec::new();
+    for _ in 0..3 {
+        let end = wait_for(&events, |event| matches!(event, Event::RouteEnded(_)));
+        let Event::RouteEnded(end) = end else {
+            unreachable!("waited for a route that ended");
+        };
+        assert_eq!(end.reason, Reason::ConnectionLimit);
+        ends.push(Instant::now());
+        // The person reads the shared words, not the engine's, and is not told to pair again.
+        let told = wait_for(&events, |event| matches!(event, Event::Disconnected(_)));
+        assert!(
+            matches!(told, Event::Disconnected(words) if words == client_policy::DEVICE_CONNECTION_LIMIT)
+        );
+    }
+    // A refusal is no connection: the second wait is the doubled one, not the first over again.
+    let first = Duration::from_millis(client_policy::RECONNECT_DELAY_MS);
+    assert!(
+        ends[2] - ends[1] >= first * 2 - Duration::from_millis(100),
+        "{ends:?}"
     );
     session.finish();
 }

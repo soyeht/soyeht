@@ -21,6 +21,8 @@ extension EngineClient {
     connectionActor = Actor(role: welcome.role, client: client, deviceId: deviceId)
     engineCapabilities = Set(welcome.capabilities)
     lastOffered = engineCapabilities
+    // An access that is accepted is no longer a refused one: a later lost line is only that.
+    credentialRejection = nil
     machineName = welcome.machine.flatMap { Self.shown($0.name) }
     if remote.isRemote {
       remote.user = welcome.machine?.user.flatMap(Self.shown)
