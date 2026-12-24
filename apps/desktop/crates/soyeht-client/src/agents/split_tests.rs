@@ -26,6 +26,7 @@ fn a_split_is_made_like_the_pane_it_splits() {
     let shell = Command::CreateTerminal {
         workspace_id: "w".into(),
         cwd: Some("/work".into()),
+        harness: None,
         ticket: 7,
     };
     assert_eq!(split("t"), shell);
