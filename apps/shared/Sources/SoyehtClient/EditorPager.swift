@@ -45,11 +45,11 @@ import SoyehtProtocol
 
   /// Starts anew for another file.
   public func follow(_ fileId: String, in client: EngineClient) {
+    if self.fileId != fileId {
+      (self.fileId, asking, failed) = (fileId, nil, nil)
+      asked &+= 1
+    }
     self.client = client
-    guard self.fileId != fileId else { return }
-    self.fileId = fileId
-    (asking, failed) = (nil, nil)
-    asked &+= 1
   }
 
   /// `page` is on screen. The view may ask for the next one.

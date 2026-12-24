@@ -21,7 +21,8 @@ struct ScreenplayViewport: WritingScrollViewport {
   @Binding var smartTypeSuggestions: [String]
   let onEditingActivity: () -> Void
 
-  @MainActor final class Coordinator: NSObject, WritingTextCoordinator, WritingViewportCoordinator {
+  @MainActor
+  final class Coordinator: WritingTextDelegate, WritingTextCoordinator, WritingViewportCoordinator {
     var parent: ScreenplayViewport
     var client: EngineClient { parent.client }
     var file: EditorFileView { parent.view }
@@ -40,11 +41,10 @@ struct ScreenplayViewport: WritingScrollViewport {
     func makeScrollView() -> NSScrollView {
       let scroll = NSScrollView.writingScrollView()
       configure(scroll)
-      pageView = WritingPageView(holding: textView, in: scroll, followsWidth: false)
+      let pageView = WritingPageView(holding: textView, in: scroll, followsWidth: false)
+      self.pageView = pageView
       listen()
-      pager.shown = { [weak self] in
-        self.flatMap { $0.pageView?.shown(of: $0.parent.view, as: $0.text) }
-      }
+      turnPages(with: pager, on: pageView)
       NotificationCenter.default.addObserver(
         self, selector: #selector(viewportDidScroll(_:)),
         name: NSView.boundsDidChangeNotification, object: scroll.contentView)
@@ -130,14 +130,7 @@ struct ScreenplayViewport: WritingScrollViewport {
       publishElementMenuAnchor()
     }
 
-    func textView(
-      _ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString: String?
-    ) -> Bool {
-      edit(range, replacementString ?? "")
-      return false
-    }
-
-    func edit(_ range: NSRange, _ replacement: String) {
+    override func edit(_ range: NSRange, _ replacement: String) {
       if waits(range, replacement) { return }
       make(parent.view.screenplayTyping(in: text, range: range, replacement: replacement))
     }
