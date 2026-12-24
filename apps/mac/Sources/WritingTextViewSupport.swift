@@ -1,5 +1,6 @@
 import AppKit
 import SoyehtClient
+import SoyehtProtocol
 import SwiftUI
 
 /// What a writing text viewport's coordinator does for its scroll view.
@@ -107,6 +108,37 @@ extension EngineClient {
     WritingEndCommand(selector: NSStringFromSelector(selector)).map {
       does($0, in: file.file.fileId)
     } ?? false
+  }
+}
+
+/// The coordinator of a writing text view. What it does the same way whatever the text looks like
+/// is here.
+@MainActor protocol WritingTextCoordinator: NSObject, NSTextViewDelegate {
+  associatedtype TextView: HostFileTextView
+  var textView: TextView { get }
+  var text: WritingViewportText { get set }
+  var client: EngineClient { get }
+  var file: EditorFileView { get }
+}
+
+extension WritingTextCoordinator {
+  /// Hears from the text view what its delegate is not told.
+  func listen() {
+    textView.onClick = { [weak self] in self?.text.placed() }
+    textView.onCopy = { [weak self] in
+      guard let self else { return }
+      client.didCopy(textView.selectedRange(), of: text, in: file.file.fileId)
+    }
+  }
+
+  /// Takes the page the client holds (`WritingViewportText.take`), before it is drawn, with the
+  /// selection to draw it with, or nil when the text on screen stays. Nil without a page.
+  func takePage() -> (page: FileReadResult, selection: NSRange?)? {
+    guard let page = file.viewport else { return nil }
+    textView.follow(file)
+    let taken = text.take(
+      file, selection: textView.selectedRange(), target: client.editorNavigationTarget)
+    return (page, taken)
   }
 }
 
