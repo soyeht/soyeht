@@ -702,16 +702,22 @@ mod tests {
             let workspace_id = workspace.workspace_id.clone();
             parked.state.expect_open(7, &workspace_id);
             let place = TerminalPlace::new(room, &parked.stage, parked.destination);
-            let opens = Command::CreateTerminal {
-                workspace_id,
+            let opens = || Command::CreateTerminal {
+                workspace_id: workspace_id.clone(),
                 cwd: None,
                 size: None,
                 ticket: 7,
             };
-            let Command::CreateTerminal { size, .. } = place.sized(&parked.state, opens) else {
-                panic!("it still opens a terminal");
+            let asked = |command| match command {
+                Command::CreateTerminal { size, .. } => size,
+                _ => None,
             };
-            assert!(size.is_some_and(|(rows, cols)| rows > 10 && cols > 20));
+            let there = asked(place.sized(&parked.state, opens()));
+            // The machine in view has the same panes, and asks for the size they are drawn at.
+            this.state.expect_open(7, &workspace_id);
+            let here = asked(this.sized(opens()));
+            assert!(here.is_some());
+            assert_eq!(there, here);
         });
     }
 
