@@ -326,13 +326,13 @@ remote host, a host's load and the wait budget; `post_merge_investigate.py` reru
 decides a flake and runs the steps a failed run never reached; `post_merge_culprit.py` is the
 search for the culprit commit; `post_merge_editor.py` is the editor measurement from VM1;
 `post_merge_records.py` writes the records, the history of a `--force` rerun and the final
-report; `post_merge_mac.py` is the Mac-only run. Their unit tests are the `test_post_merge*.py` files (`test_post_merge_fixtures.py`
+report; `post_merge_mac.py` is the Mac-only run; `post_merge_lengths.py` lists the functions over the length limit. Their unit tests are the `test_post_merge*.py` files (`test_post_merge_fixtures.py`
 holds the stand-in gate and repository they share).
 
 ### The health directory, flaky steps and the flake ledger
 
 Everything the post-merge scripts write lives in one health directory: `<sha>.json` and `<sha>.log`
-per run, `latest.json`, `last_green.json`, `watch.json`, `flakes.json`. It is `--health-dir`, else
+per run, `latest.json`, `last_green.json`, `watch.json`, `flakes.json`, `long_functions.json`. It is `--health-dir`, else
 `$SOYEHT_MAIN_HEALTH_DIR`, else `.cache/main-health` of the main checkout. `main_health_dir` in
 `scripts/gate_base.py` is the only place that resolves it, and `gate_plan.py` uses it too, so the fast
 plan reads the directory the operator writes. Set `SOYEHT_MAIN_HEALTH_DIR` for the operator scripts

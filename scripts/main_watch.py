@@ -73,6 +73,7 @@ import main_watch_baseline
 import post_merge
 import post_merge_culprit
 import post_merge_editor
+import post_merge_lengths
 import post_merge_records
 from gate_base import main_checkout, main_health_dir
 from growth_gate import ALLOWANCE_LABEL, LIMIT, tree_test_lines
@@ -329,6 +330,8 @@ def run_pass(root: Path, health: Path, arguments: argparse.Namespace) -> int:
     if not commits:
         write_json(status_path, {**base, "result": "idle"})
         print(f"main_watch: nothing new on origin/main since {head[:12]}")
+        for line in post_merge_lengths.list_lines(health):  # a pass that runs the gate prints them there
+            print(line)
         return GREEN_EXIT
     argv = ["--repo", str(root), "--sha", head, "--health-dir", str(health),
             "--check-all", arguments.check_all]

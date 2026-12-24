@@ -21,6 +21,8 @@ from verification_gate import check_verification, waivers
 
 ROOT = Path(__file__).resolve().parents[1]
 GENERATED_PARTS = {"generated.rs", "Generated.swift", "generated.ts", "schema.json"}
+# A longer function may not be added, and one that is longer already may not grow.
+LONG_FUNCTION_LINES = 120
 SOURCE_SUFFIXES = {".rs", ".swift", ".py", ".kt", ".ts"}
 # The one SQLite use outside soyeht-store: reading other applications' databases read-only, never
 # Soyeht's own data (ADR 0077, ADR 0133): the Cursor app's state, browser cookie stores, OpenCode's
@@ -660,8 +662,8 @@ def check_panic(base: Metrics, head: Metrics) -> bool:
 
 
 def check_lengths(base: Metrics, head: Metrics) -> bool:
-    base_long = [function for function in base.functions if function.lines > 120]
-    head_long = [function for function in head.functions if function.lines > 120]
+    base_long = [function for function in base.functions if function.lines > LONG_FUNCTION_LINES]
+    head_long = [function for function in head.functions if function.lines > LONG_FUNCTION_LINES]
     base_critical = [function for function in base_long if function.lines > 200]
     head_critical = [function for function in head_long if function.lines > 200]
     for function in sorted(head_long, key=lambda item: (-item.lines, item.path, item.first_line)):
@@ -676,7 +678,7 @@ def check_lengths(base: Metrics, head: Metrics) -> bool:
         (function.path, function.name): function.lines for function in base.functions
     }
     for function in head_long:
-        before = base_by_identity.get((function.path, function.name), 120)
+        before = base_by_identity.get((function.path, function.name), LONG_FUNCTION_LINES)
         if function.lines > before:
             print(
                 f"check-function-length: {function.path}:{function.first_line} "
@@ -709,6 +711,11 @@ def parse_args() -> argparse.Namespace:
         help=f"full base commit OID (default: merge-base of {BASE_BRANCH} and HEAD)",
     )
     parser.add_argument("--event-file", type=Path)
+    parser.add_argument(
+        "--report",
+        action="store_true",
+        help="for a commit that has landed: print what check-function-length finds, and pass",
+    )
     return parser.parse_args()
 
 
@@ -728,6 +735,9 @@ def main() -> int:
         "check-function-length": lambda: check_lengths(base, head),
     }
     failed = checks[arguments.check]()
+    if failed and arguments.report and arguments.check == "check-function-length":
+        print(f"{arguments.check}: reported, not failed (scripts/post_merge_lengths.py)")
+        return 0
     if failed:
         return 1
     print(f"{arguments.check}: passed")

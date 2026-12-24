@@ -90,6 +90,10 @@ as title, the rest as body), because a squash merge keeps the pull request's tex
 `Verification change:` waiver (`verification_gate.py`), the `Test growth allowance:` line (`growth_gate.py`) and the forbidden-terms scan read it as
 they read the pull request before the merge. The culprit search checks each commit with its own.
 
+The gate runs with `--merged`, so its function length step reports and never fails. The run lists every
+function of the commit over the limit (`post_merge_lengths.py`) in its record, as `long_functions`, and in
+`<health-dir>/long_functions.json` for the newest main that was checked; it prints that list each time.
+
 The coordinator session runs this after each merge or every few merges; the editor
 measurement on the VM is collected separately, when the editor hash changes.
 """
@@ -115,6 +119,7 @@ from post_merge_editor import (EDITOR_METER_ENV, EDITOR_STEP, GREEN_RESULTS, NEE
 from post_merge_gate import INFRASTRUCTURE_EXITS, failing_step, fuzz_seed_of, run_gate
 from post_merge_hosts import Remote
 from post_merge_investigate import UnjudgedFailure, investigate, settle_missing_measurement
+from post_merge_lengths import keep_list, list_lines, long_functions
 from post_merge_records import (archive_previous_run, commit_info, host_retry_due, parent_of, read_record, report,
                                 write_json)
 from quality_core import read_measured
@@ -179,6 +184,13 @@ def run(root: Path, sha: str, health: Path, command: list[str], since: str | Non
         measured = read_measured(worktree, sha) if record["result"] in GREEN_RESULTS else None
         if measured:  # what the watch lowers the baseline to (ADR 0221)
             record["quality_baseline"] = measured
+        try:
+            record["long_functions"] = long_functions(root, sha)
+            keep_list(root, health, sha, record["long_functions"])
+        except Exception as error:  # noqa: BLE001 - whatever the parser raises, the gate has run: keep its record
+            # Said here and in the record; the list of the run before stays, and names its commit.
+            record["long_functions_unknown"] = f"{type(error).__name__}: {error}"
+            print(f"post_merge: the function lengths could not be read ({type(error).__name__}: {error})", file=sys.stderr)
         write_json(health / f"{sha}.json", record)
         write_json(health / "latest.json", record)
         if record["result"] in GREEN_RESULTS:
@@ -263,7 +275,7 @@ def main(argv: list[str] | None = None) -> int:
         recorded = read_record(health / f"{sha}.json")
         if (health / f"{sha}.json").exists() and not arguments.force and not host_retry_due(
                 recorded) and not measured_since(recorded, arguments.editor_meter):
-            print(f"post_merge: {sha[:12]} is already recorded in {health}")
+            print(*[f"post_merge: {sha[:12]} is already recorded in {health}", *list_lines(health)], sep="\n")
             return NEEDS_MEASUREMENT_EXIT if recorded.get("result") == NEEDS_MEASUREMENT else 0
         try:
             record = run(root, sha, health, arguments.check_all.split(), arguments.since, arguments.keep,
@@ -271,7 +283,7 @@ def main(argv: list[str] | None = None) -> int:
         except InfrastructureError as error:
             print(f"post_merge: {error}; nothing was recorded", file=sys.stderr)
             return 2
-    print(report(record))
+    print(*[report(record), *list_lines(health)], sep="\n")
     if record["result"] == NEEDS_MEASUREMENT:
         return NEEDS_MEASUREMENT_EXIT
     return 0 if record["result"] == "pass" else 1
