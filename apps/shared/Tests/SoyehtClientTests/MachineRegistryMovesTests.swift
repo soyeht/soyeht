@@ -254,6 +254,46 @@
       #expect(registry.handles.map(\.id) == ["m2"])
     }
 
+    @Test func aMachineThatComesBackBetweenTheQuestionAndThePressIsKept() async throws {
+      let (registry, handle) = try await moving()
+      defer { registry.stop() }
+      greet(handle.client, name: "box")
+      tell(handle.client, .source, .prepared, peer: "e0")
+      handle.client.disconnect()
+      #expect(registry.removal(of: handle.id) == .asksAboutTheMove, "what the question said")
+      greet(handle.client, name: "box")
+      await #expect(throws: MachineError.moveOpen) {
+        try await registry.remove(handle.id, leavingMoveOpen: true)
+      }
+      #expect(registry.handles.map(\.id) == ["m2", handle.id])
+    }
+
+    /// The machine is asked to revoke this computer, and a move opens there before it answers.
+    @Test func aMoveThatOpensWhileAPairedMachineIsAskedKeepsItUnlessItRevokedThisComputer()
+      async throws
+    {
+      for revokes in [false, true] {
+        let registry = try registry([("m1", "Linux box", "e1")])
+        defer { registry.stop() }
+        let box = try #require(registry.handles.first).client
+        greet(box, name: "box")
+        var asked: [RequestMethod] = []
+        box.requestStub = { method, _ in
+          asked.append(method)
+          self.tell(box, .source, .preparing, peer: "e0")
+          guard revokes else { throw ClientFailure.requestTimeout }
+          return .object([:])
+        }
+        if revokes {
+          #expect(try await registry.remove("m1") == .removed)
+        } else {
+          await #expect(throws: MachineError.moveOpen) { try await registry.remove("m1") }
+        }
+        #expect(asked == [.deviceRevoke])
+        #expect(registry.handles.map(\.id) == (revokes ? [] : ["m1"]))
+      }
+    }
+
     @Test func aMachineThatCanDecideNothingAnyMoreIsRemovedAsAnyOther() async throws {
       for problem in [
         ClientFailure.route(.revoked), .engine(.changed(engineId: "e8")),

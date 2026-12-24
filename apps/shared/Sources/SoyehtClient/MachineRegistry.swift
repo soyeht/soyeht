@@ -195,14 +195,13 @@ public final class MachineRegistry {
   @discardableResult
   public func remove(_ id: String, leavingMoveOpen: Bool = false) async throws -> Removal {
     guard let index = handles.firstIndex(where: { $0.id == id }) else { return .removed }
-    switch removal(of: id) {
-    case .asks: break
-    case .asksAboutTheMove where leavingMoveOpen: break
-    case .asksAboutTheMove, .refuses: throw MachineError.moveOpen
-    }
+    try keepForAMove(id, leavingMoveOpen: leavingMoveOpen)
     var removal = Removal.removed
     if handles[index].machine.route == .paired {
       removal = await revokeOwnDevice(of: handles[index])
+      // A move may have opened, or the machine come back, while it was asked. Once it has revoked
+      // this computer's device nothing can be decided there any more, and the machine goes.
+      if removal == .stillListed { try keepForAMove(id, leavingMoveOpen: leavingMoveOpen) }
     }
     guard let index = handles.firstIndex(where: { $0.id == id }) else { return removal }
     // The file is written first, so a write that fails leaves the machine where it was.

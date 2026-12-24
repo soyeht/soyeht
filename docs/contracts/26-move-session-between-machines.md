@@ -1022,9 +1022,9 @@ and can finish it from the engines' states alone.
   "Try again" opens the sheet afresh, over the engines as they are, or closes it when no other machine
   is left. A move that starts on the machine ends with its old engine when that changed. The machine a
   move starts from has a rule of its own, which is the next point.
-- **The machine a move starts from**, in both clients. Its engine holds the session and is the one
-  that finishes or cancels, and nobody could ask it from here once the machine is forgotten. So while
-  a move that starts on it is open, and this window could finish or cancel it:
+- **The machine a move starts from.** Its engine holds the session and is the one that finishes or
+  cancels, and nobody could ask it from here once the machine is forgotten. So on the Mac, while a
+  move that starts on it is open, and this window could finish or cancel it:
   - the machine **answers**: "Remove" says `machineRemoveMoveOpen` and changes nothing;
   - the machine is **away**: "Remove" asks its question with `machineRemoveMoveAway` added, Return
     keeps the machine, and removing it is a press of its own. A machine that never comes back is not
@@ -1032,9 +1032,10 @@ and can finish it from the engines' states alone.
   - the machine revoked this computer, or answers as another engine: the ordinary question, because
     nothing could be decided there any more.
 
-  The cases are `contracts/vectors/machine-remove.json`. The Windows and Linux window goes by the
-  move it holds itself, and does not ask yet while the machine is away: it refuses until that move
-  ends or the app is started again.
+  A paired machine is asked to revoke this computer first, and the rule is read again if it did not:
+  a move may have opened meanwhile. The cases are `contracts/vectors/machine-remove.json`. The
+  Windows and Linux window goes by the move it holds itself and does not ask yet while the machine is
+  away: it refuses until that move ends or the app is started again.
 - **Which computers the Mac gives a move.** `MachineRegistry.moveRoute` (`apps/shared`) is the one
   source of "Move to…", of the banner of section 10.5 and its Finish, of "Bring it back" and of the
   name of the computer in view. The machine in view, whose pane it is, is the source, and every

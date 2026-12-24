@@ -54,6 +54,16 @@ extension MachineRegistry {
     return .of(handle.status.state, moveOpen: moveOpen)
   }
 
+  /// Refuses to forget the machine `id` while an open move keeps it. `leavingMoveOpen` is what the
+  /// person confirmed for a machine that was away, and it does not hold once the machine answers.
+  func keepForAMove(_ id: String, leavingMoveOpen: Bool) throws {
+    switch removal(of: id) {
+    case .asks: return
+    case .asksAboutTheMove where leavingMoveOpen: return
+    case .asksAboutTheMove, .refuses: throw MachineError.moveOpen
+    }
+  }
+
   /// A machine as an end of a move. The other engine keeps the name and shows it on its own
   /// machine, where "this computer" would be another one: this computer goes by the name its own
   /// engine gives it, and a saved machine by the name the person gave it.
