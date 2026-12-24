@@ -172,49 +172,30 @@ fn runs_process_directly(source: &str) -> bool {
 
 #[test]
 fn every_engine_command_runs_through_the_bounded_runner() {
-    let root = engine_root();
     let mut violations = Vec::new();
     let mut allowed_seen = Vec::new();
-    for krate in ENGINE_CRATES {
-        let mut files = Vec::new();
-        rust_files(&root.join(krate).join("src"), &mut files);
-        let test_modules = test_modules(&files);
-        for file in files {
-            if is_test_module(&file, &test_modules) {
-                continue;
-            }
-            // Forward slashes on every system, as the allowlist spells them.
-            let relative = file
-                .strip_prefix(&root)
-                .unwrap()
-                .to_string_lossy()
-                .replace('\\', "/");
-            let source = fs::read_to_string(&file).unwrap();
-            let shipped = shipped(&source);
-            if DIRECT_PROCESS_FILES
-                .iter()
-                .any(|(allowed, _)| *allowed == relative)
-            {
-                allowed_seen.push(relative);
-                continue;
-            }
-            if runs_process_directly(shipped) {
-                violations.push(format!("{relative}: runs a process directly"));
-            }
-            // `run_git` and `run_git_with` are `run` behind the check that git can start without a
-            // system prompt (ADR 0093).
-            let bounded = [
-                "soyeht_process::run(",
-                "soyeht_process::run_git(",
-                "soyeht_process::run_git_with(",
-            ];
-            if shipped.contains("Command::new(")
-                && !bounded.iter().any(|call| shipped.contains(call))
-            {
-                violations.push(format!(
-                    "{relative}: builds a Command but never runs it through soyeht_process::run"
-                ));
-            }
+    for (relative, shipped) in shipped_sources() {
+        if DIRECT_PROCESS_FILES
+            .iter()
+            .any(|(allowed, _)| *allowed == relative)
+        {
+            allowed_seen.push(relative);
+            continue;
+        }
+        if runs_process_directly(&shipped) {
+            violations.push(format!("{relative}: runs a process directly"));
+        }
+        // `run_git` and `run_git_with` are `run` behind the check that git can start without a
+        // system prompt (ADR 0093).
+        let bounded = [
+            "soyeht_process::run(",
+            "soyeht_process::run_git(",
+            "soyeht_process::run_git_with(",
+        ];
+        if shipped.contains("Command::new(") && !bounded.iter().any(|call| shipped.contains(call)) {
+            violations.push(format!(
+                "{relative}: builds a Command but never runs it through soyeht_process::run"
+            ));
         }
     }
     assert!(
@@ -417,6 +398,32 @@ fn the_supervisor_rule_recognises_a_waiting_call() {
     );
 }
 
+/// The checkpoint of the database flushes its file. Only the job of `store_checkpoint.rs` runs it.
+#[test]
+fn the_database_is_checkpointed_only_by_its_job() {
+    let root = engine_root();
+    let mut files = Vec::new();
+    for name in ENGINE_CRATES {
+        rust_files(&root.join(name).join("src"), &mut files);
+    }
+    let places = |call: &str| {
+        let mut found = Vec::new();
+        for file in &files {
+            let source = fs::read_to_string(file).unwrap();
+            if calls_to(shipped(&source), call) > 0 {
+                let relative = file.strip_prefix(&root).unwrap().to_string_lossy();
+                found.push(relative.replace('\\', "/"));
+            }
+        }
+        found
+    };
+    assert_eq!(places("wal_checkpoint"), ["soyeht-store/src/checkpoint.rs"]);
+    assert_eq!(
+        places("store.checkpoint"),
+        ["soyeht-engine/src/store_checkpoint.rs"]
+    );
+}
+
 #[test]
 fn the_supervisor_wait_rule_counts_every_way_to_wait() {
     assert_eq!(
@@ -547,4 +554,197 @@ fn the_usage_readers_open_only_the_known_third_party_data() {
             "{name} is listed but no reader opens it"
         );
     }
+}
+
+/// Where the code that runs inside the engine reads or removes a folder with all it holds
+/// (`read_dir`, `remove_dir_all`, `WalkBuilder`), by file, and what runs it. Such work takes as long
+/// as the folder is big, so it runs off the Core lock, except what ADR 0079 accepts under it ("What
+/// still runs under the lock"). The table may not grow by a walk that holds the lock: a new one is
+/// the work of an `Outcome::Offload` or of a `Core::spawn_background` job, and its file and count are
+/// added here with that reason. A walk of a crate below the engine says so of its caller, whose calls
+/// are counted in `CALLS_THAT_WALK`.
+const FOLDER_WALKS: &[(&str, usize, &str)] = &[
+    (
+        "soyeht-engine/src/agents/adapter_install/place.rs",
+        2,
+        "job: the install of an adapter",
+    ),
+    (
+        "soyeht-engine/src/avatars.rs",
+        3,
+        "job: the folder of a removed avatar; the sweep of Core::open, before the Core is shared",
+    ),
+    (
+        "soyeht-engine/src/avatars/build.rs",
+        2,
+        "job: the build of an avatar's package",
+    ),
+    (
+        "soyeht-engine/src/editor/project_files.rs",
+        1,
+        "offload: file.search; accepted under the lock with a replacement",
+    ),
+    (
+        "soyeht-engine/src/editor/project_paths.rs",
+        4,
+        "offload: project.tree.list; job: project.entry.delete; accepted under the lock: one level \
+         of a watched folder",
+    ),
+    (
+        "soyeht-engine/src/experiment_export.rs",
+        1,
+        "accepted under the lock: pane.experiment.export",
+    ),
+    (
+        "soyeht-engine/src/immutable_file.rs",
+        1,
+        "one level each: under the lock today for the folder of a document's image (ADR 0147, \
+         step 5), and in the job of a message for the folder of its file",
+    ),
+    (
+        "soyeht-engine/src/moves/arrival.rs",
+        1,
+        "job: the session folder of an arrival that was cancelled",
+    ),
+    (
+        "soyeht-engine/src/moves/artifacts.rs",
+        2,
+        "jobs: the packing, the cleaning and the sweep of moves",
+    ),
+    (
+        "soyeht-engine/src/moves/clone.rs",
+        2,
+        "jobs: the sweep and the removal of clones no move owns",
+    ),
+    (
+        "soyeht-engine/src/moves/native/archive.rs",
+        1,
+        "offload and jobs: a harness's session of a move, unpacked and taken away",
+    ),
+    (
+        "soyeht-engine/src/pane_observations/store.rs",
+        1,
+        "accepted under the lock: one level of an experiment capture's own folder",
+    ),
+    (
+        "soyeht-engine/src/terminal_harness.rs",
+        1,
+        "Core::open, before the Core is shared",
+    ),
+    (
+        "soyeht-engine/src/usage/browser.rs",
+        1,
+        "offload and schedule: the usage sources",
+    ),
+    (
+        "soyeht-engine/src/usage/terminal.rs",
+        1,
+        "offload and schedule: the usage sources",
+    ),
+    (
+        "soyeht-skills/src/store.rs",
+        2,
+        "Store::list and Store::delete: see CALLS_THAT_WALK",
+    ),
+    (
+        "soyeht-store/src/segments.rs",
+        1,
+        "one level of a pane's own output folder: empty for a pane being made under the lock, and read \
+         in Core::open, before the Core is shared, for one that is restored",
+    ),
+];
+
+/// The calls of the engine to the functions of `soyeht-skills` that walk, by file: the crate below
+/// cannot say whether its caller holds the lock.
+const CALLS_THAT_WALK: &[(&str, &str, usize, &str)] = &[
+    (
+        ".store.delete",
+        "soyeht-engine/src/skills/deletion.rs",
+        1,
+        "offload: skills.delete",
+    ),
+    (
+        ".store.list",
+        "soyeht-engine/src/skills/mod.rs",
+        1,
+        "under the lock today, at most `skillEntries` manifests: skills.list and the listing after a \
+         file event (ADR 0147, step 5)",
+    ),
+];
+
+/// The shipped source of every file of the crates that run inside the engine, by its path from the
+/// engine's root, with forward slashes, in order.
+fn shipped_sources() -> Vec<(String, String)> {
+    let root = engine_root();
+    let mut sources = Vec::new();
+    for krate in ENGINE_CRATES {
+        let mut files = Vec::new();
+        rust_files(&root.join(krate).join("src"), &mut files);
+        let test_modules = test_modules(&files);
+        files.retain(|file| !is_test_module(file, &test_modules));
+        sources.extend(files.iter().map(|file| {
+            let relative = file.strip_prefix(&root).unwrap().to_string_lossy();
+            let source = fs::read_to_string(file).unwrap();
+            (relative.replace('\\', "/"), shipped(&source).to_owned())
+        }));
+    }
+    sources.sort();
+    sources
+}
+
+fn folder_walks(shipped: &str) -> usize {
+    ["read_dir", "remove_dir_all", "WalkBuilder::new"]
+        .iter()
+        .map(|name| calls_to(shipped, name))
+        .sum()
+}
+
+#[test]
+fn a_folder_is_walked_only_where_the_core_lock_is_known_not_to_be_held() {
+    let sources = shipped_sources();
+    let walks = sources
+        .iter()
+        .map(|(file, source)| (file.as_str(), folder_walks(source)))
+        .filter(|(_, count)| *count > 0)
+        .collect::<Vec<_>>();
+    let known = FOLDER_WALKS
+        .iter()
+        .map(|(file, count, _)| (*file, *count))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        walks, known,
+        "a folder is walked somewhere that is not known to run off the Core lock (ADR 0079): walk it \
+         in an Outcome::Offload or a Core::spawn_background job, and add the site to FOLDER_WALKS \
+         with its reason; one in a crate below the engine also adds the calls that reach it to \
+         CALLS_THAT_WALK"
+    );
+    let calls = CALLS_THAT_WALK
+        .iter()
+        .map(|(call, ..)| *call)
+        .flat_map(|call| {
+            sources
+                .iter()
+                .map(move |(file, source)| (call, file.as_str(), calls_to(source, call)))
+        })
+        .filter(|(_, _, count)| *count > 0)
+        .collect::<Vec<_>>();
+    let known = CALLS_THAT_WALK
+        .iter()
+        .map(|(call, file, count, _)| (*call, *file, *count))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        calls, known,
+        "a call that walks a folder in another crate is not known to run off the Core lock"
+    );
+}
+
+#[test]
+fn the_folder_rule_recognises_a_walk() {
+    assert_eq!(folder_walks("for entry in std::fs::read_dir(&root)? {"), 1);
+    assert_eq!(folder_walks("fs::remove_dir_all(path)?;"), 1);
+    assert_eq!(folder_walks("ignore::WalkBuilder::new(&root)"), 1);
+    assert_eq!(
+        folder_walks("// fs::read_dir(root)\nfs::remove_file(path)?;"),
+        0
+    );
 }

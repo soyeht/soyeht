@@ -340,7 +340,7 @@ impl Core {
         record: Record,
         batch: &mut Option<Batch>,
     ) -> Result<()> {
-        if !matches!(&record.message, Message::Notification { method, .. } if method == "session/update")
+        if !matches!(&record.message, Message::Notification { method, .. } if method == soyeht_acp::session::UPDATE)
         {
             self.commit_batch(pane, batch)?;
             return self.native_record(pane, record, true);
