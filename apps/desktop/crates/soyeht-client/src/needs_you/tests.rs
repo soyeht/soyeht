@@ -166,11 +166,14 @@ fn a_line_is_made_as_the_shared_vector_says() {
 #[test]
 fn a_long_line_is_cut_with_an_ellipsis() {
     let extra = vector("needs-you")["clip"]["extra"].as_u64().unwrap() as usize;
-    let cut = clipped(&"x".repeat(CAPS_INBOX_SUMMARY_CHARS + extra));
+    let cut = clipped(
+        &"x".repeat(CAPS_INBOX_SUMMARY_CHARS + extra),
+        CAPS_INBOX_SUMMARY_CHARS,
+    );
     assert_eq!(cut.chars().count(), CAPS_INBOX_SUMMARY_CHARS);
     assert!(cut.ends_with('\u{2026}'));
     let whole = "x".repeat(CAPS_INBOX_SUMMARY_CHARS);
-    assert_eq!(clipped(&whole), whole);
+    assert_eq!(clipped(&whole, CAPS_INBOX_SUMMARY_CHARS), whole);
 }
 
 #[test]

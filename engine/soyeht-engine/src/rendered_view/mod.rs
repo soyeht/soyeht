@@ -28,7 +28,7 @@ mod prompt;
 mod say;
 mod source;
 
-pub(crate) use prompt::input_sent;
+pub(crate) use prompt::{holds_question, input_sent};
 
 use crate::{
     core::Core,

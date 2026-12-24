@@ -10,12 +10,12 @@ mod restricted;
 mod transport;
 
 pub use client::{
-    Call, Client, Incoming, PositionValue, RequestKind, changed_document, did_change, did_open,
-    edits, initialized, locations, symbols,
+    Call, Client, Incoming, PositionValue, Publication, RequestKind, changed_document, did_change,
+    did_open, edits, initialized, locations, symbols,
 };
 pub use config::{LanguageConfig, config, refusal};
 pub use error::{Error, Result};
-pub use frame::{Decoder, encode};
+pub use frame::{DOCUMENT_BYTES, Decoder, encode};
 pub use model::{Diagnostic, Location, Position, Range, Symbol, TextEdit};
 pub use restricted::{LaunchError, Restricted, restricted_launch};
 pub use transport::{MemoryTransport, TransportPort, drive_once};

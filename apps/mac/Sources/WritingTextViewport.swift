@@ -33,6 +33,7 @@ struct WritingTextViewport: WritingScrollViewport {
         name: NSView.boundsDidChangeNotification, object: scroll.contentView)
       scrollView = scroll
       configureTextView()
+      textView.onClick = { [weak self] in self?.text.placed() }
       textView.writingFormatShortcutHandler = { [weak self] kind in
         self?.applyFormatShortcut(kind)
       }
@@ -41,17 +42,16 @@ struct WritingTextViewport: WritingScrollViewport {
 
     func update(_ scrollView: NSScrollView) {
       guard let viewport = parent.view.viewport else { return }
-      textView.applyWritingPalette()
-      let next = WritingViewportText(lines: viewport.lines, firstLine: viewport.fromLine)
+      textView.follow(parent.view)
       let revision = "\(viewport.file.revision):\(viewport.fromLine):\(viewport.toLine)"
       if revision != renderedRevision || renderedFont != parent.document.font
         || renderedTheme != SoyehtThemeStore.shared.activeTheme
       {
-        text = next
+        let selection = text.show(viewport, selection: textView.selectedRange())
         renderedRevision = revision
         renderedFont = parent.document.font
         renderedTheme = SoyehtThemeStore.shared.activeTheme
-        render(selection: text.clamped(textView.selectedRange()))
+        render(selection: selection)
       } else if parent.activeLine != currentLine() || parent.document.focusMode != focusApplied {
         render(selection: text.clamped(textView.selectedRange()))
       }
@@ -61,7 +61,7 @@ struct WritingTextViewport: WritingScrollViewport {
     func textViewDidChangeSelection(_ notification: Notification) {
       guard !rendering else { return }
       let range = textView.selectedRange()
-      guard let start = text.position(utf16Offset: range.location),
+      guard let start = text.selected(range),
         let end = text.position(utf16Offset: NSMaxRange(range))
       else { return }
       parent.selection = SoyehtProtocol.TextRange(start: start, end: end)
