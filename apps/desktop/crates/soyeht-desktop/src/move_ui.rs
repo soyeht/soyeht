@@ -5,7 +5,7 @@
 //! move stays with the machine it started from when another comes into view.
 
 use crate::workbench::{Workbench, machines};
-use gpui::Context;
+use gpui::{Context, KeyDownEvent};
 pub(crate) use soyeht_client::r#move::{Act, Computers};
 use soyeht_client::r#move::{Action, Held, Update, begin};
 use soyeht_client::{State, machines::MachineId};
@@ -46,6 +46,28 @@ pub(crate) fn act(window: &mut Workbench, act: Act, cx: &mut Context<Workbench>)
     });
     if let Some(pane) = again {
         open(window, &pane, cx);
+    }
+}
+
+/// Escape does what the close button of the sheet does. The sheet hears it before the pane under it,
+/// whose composer or page can still have the keyboard and has its own use for the key. A menu, or a
+/// sheet drawn over this one, closes first. While the sheet asks before a release, Return leaves the move
+/// as it is too, since a release cannot be undone and takes a press on its own button, and no key goes on.
+pub(crate) fn sheet_key(window: &mut Workbench, event: &KeyDownEvent, cx: &mut Context<Workbench>) {
+    let covered = window.menus.any_open()
+        || window.state.pairing.shown()
+        || window.machines.adding().is_some()
+        || crate::avatar_settings_ui::shown(window);
+    if covered || !window.moving.as_ref().is_some_and(|held| held.shown) {
+        return;
+    }
+    let (key, asks) = (&event.keystroke.key, release_question(window).is_some());
+    let closes = key == "escape" || (asks && key == "enter");
+    if closes {
+        act(window, Act::Close, cx);
+    }
+    if closes || asks {
+        cx.stop_propagation();
     }
 }
 
@@ -116,20 +138,6 @@ pub(crate) fn release_question(window: &Workbench) -> Option<String> {
     held.release_question(&window.computers)
 }
 
-/// Whether `key` answers that question, and no pane is to have it. Return and Escape leave the move
-/// as it is: a release cannot be undone, so it takes a press on its own button.
-pub(crate) fn answers_release(
-    window: &mut Workbench,
-    key: &str,
-    cx: &mut Context<Workbench>,
-) -> bool {
-    let asks = release_question(window).is_some();
-    if asks && matches!(key, "enter" | "escape") {
-        act(window, Act::Close, cx);
-    }
-    asks
-}
-
 /// Holds the move `made` makes in the window, unless one is open (which is shown), and hears its
 /// carrier. `true` when a move began.
 fn begin_held(
@@ -154,9 +162,7 @@ fn begin_held(
         window.move_updates = Some(cx.spawn(async move |window, cx| {
             while let Ok(update) = updates.recv().await {
                 if window
-                    .update(cx, |window, cx| {
-                        with_held(window, &machine, cx, |held| held.told(update));
-                    })
+                    .update(cx, |window, cx| hear(window, &machine, update, cx))
                     .is_err()
                 {
                     break;

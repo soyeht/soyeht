@@ -6,11 +6,13 @@ use crate::{
 };
 use serde_json::{Value, json};
 use soyeht_protocol::{MoveManifest, MoveState, MoveUpdatedEvent, Request};
-use std::time::Duration;
+use std::{sync::mpsc::RecvTimeoutError, time::Duration};
 
 use super::super::{
     carrier::Checked,
+    mover::tests::mover_in,
     outcome::{Arrival, Cause, Outcome, Refused},
+    tests::script::locked,
 };
 
 /// An engine no request reaches, which offered what it holds; none when it has not said.
@@ -391,7 +393,17 @@ fn waiting() -> Held {
 #[test]
 fn a_paused_sheet_always_closes_and_cancels_nothing() {
     for act in [Act::Close, Act::Cancel] {
-        assert!(waiting().press(act));
+        let (mover, told, engines) = mover_in(json!({}));
+        let mut held = waiting();
+        held.mover = Some(mover);
+        assert!(held.press(act));
+        // Its thread ends when every call it was asked for is over, and only then the channel closes.
+        drop(held);
+        let last = told.recv_timeout(Duration::from_secs(20));
+        assert_eq!(last, Err(RecvTimeoutError::Disconnected), "{act:?}");
+        let asked = locked(&engines.log);
+        let asked: Vec<&str> = asked.iter().map(|entry| entry.call.as_str()).collect();
+        assert!(asked.is_empty(), "{act:?} sent {asked:?}");
     }
 }
 

@@ -1047,11 +1047,17 @@ and can finish it from the engines' states alone.
   old engine when that changed. **The source of a move that has begun cannot be removed** until the
   move is finished or cancelled, or its paused sheet is closed: its engine holds the session and is
   the one that cancels, and nobody could ask it from this window once the machine is forgotten.
-  "Remove this machine" then says `machineRemoveMoveOpen` and changes nothing. When another engine
+  "Remove this machine" then says `machineRemoveMoveOpen` and changes nothing. **After its paused sheet
+  is closed the source can be removed with the move still open**, and then nothing in this window shows
+  the move: a session the source holds `prepared` stays fenced on that machine, with no expiry (section
+  8.2), and one it `committed` stays a record there. Adding the machine again is the way back: its pane
+  has the banner or the record of section 10.5 again. The removal does not say this yet, because
+  `machineRemoveMoveOpen` is said only while the move is open in the window. When another engine
   answers on the machine it says `machineRemoveMoveOpenChanged`: the person confirms the new engine,
   which ends the move there.
 - **The sheet of a paused move can always be closed**, whichever computer does not answer or has left
-  the window. Closing it cancels nothing on either end: the source's engine keeps the move (section
+  the window, with its close button or with Escape. Escape does what the button does on every page of
+  the sheet: a running move goes on behind its chip. Closing a paused one cancels nothing on either end: the source's engine keeps the move (section
   8.2), and what the target holds waits for the person's answer or ends with the target's own cleanup
   (section 8.3). The banner or the record of section 10.5 shows the move after that and offers to end
   it. The sheet says what stays open and where in two cases:
@@ -1188,7 +1194,8 @@ release says why in one line, `moveNotInWindow`, because the move may be an old 
 be a surprise. The first press sends nothing. It asks `moveReleaseQuestion`, which says what may be true
 and promises nothing, since the window cannot know whether the other computer started the session. The
 answers are `moveReleaseKeep` ("Keep it as it is") and `moveForce`. The first is the one Return and
-Escape give; the release cannot be undone, so it takes a press on its own button. The same question
+Escape give; the release cannot be undone, so it takes a press on its own button. No key goes past the
+question to a pane under it: with the keyboard still in a composer, Return would send its message. The same question
 comes before every such release, also from a paused sheet and also after the lease refused one.
 
 The rules of this part are the `alone` section of `contracts/vectors/move.json`: what each state

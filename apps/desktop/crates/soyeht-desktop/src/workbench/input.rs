@@ -74,10 +74,6 @@ impl Workbench {
             cx.stop_propagation();
             return;
         }
-        if crate::move_ui::answers_release(self, &keystroke.key, cx) {
-            cx.stop_propagation();
-            return;
-        }
         // The avatar screen closes with Escape, as its Cancel button does, whether or not one of
         // its fields has the keyboard. The other keys are left to the field.
         if crate::avatar_settings_ui::shown(self)

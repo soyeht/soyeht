@@ -128,6 +128,9 @@ impl Render for Workbench {
             .track_focus(&self.focus)
             // Escape cancels the drag of a pane before the pane in front takes the key.
             .capture_key_down(cx.listener(Self::pane_drag_key))
+            .capture_key_down(cx.listener(|this, event, _, cx| {
+                crate::move_ui::sheet_key(this, event, cx);
+            }))
             .on_key_down(cx.listener(Self::key_down))
             .on_mouse_up(MouseButton::Left, pane_drag::ended(cx))
             .on_mouse_up_out(MouseButton::Left, pane_drag::ended(cx))
