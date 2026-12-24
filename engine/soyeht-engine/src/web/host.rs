@@ -76,6 +76,7 @@ impl Core {
         header: [u8; 16],
         bytes: &[u8],
     ) -> Result<()> {
+        self.open_client(connection)?;
         let client = self
             .clients
             .get_mut(connection)
@@ -183,6 +184,7 @@ impl Core {
     }
 
     pub(crate) fn web_host_response(&mut self, host: &str, response: Value) -> Result<()> {
+        self.open_client(host)?;
         let id = valid_response_id(&response)?;
         // A host answers a command the engine has stopped waiting for (it timed out, or its caller
         // went away) after it was dropped: that answer is late, not a violation of the protocol,

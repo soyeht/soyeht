@@ -4,7 +4,7 @@
 use crate::{
     Command,
     agent::{self, AgentView},
-    layout,
+    layout, new_terminal,
     state::{Connection, Effect, Expected, State, same_panes},
     switch::{HarnessSwitchView, Phase},
 };
@@ -243,24 +243,48 @@ impl State {
         cwd: Option<String>,
         ticket: u64,
     ) -> Command {
-        let cwd = cwd.or_else(|| {
-            self.workspace(&workspace_id)
-                .map(|workspace| workspace.path.clone())
-        });
         match harness {
             Some(harness) => Command::CreateAgent {
+                cwd: self.pane_folder(&workspace_id, cwd),
                 workspace_id,
                 acknowledged: self.acknowledged_package(&harness),
                 harness,
-                cwd,
                 ticket,
             },
             None => Command::CreateTerminal {
+                cwd: self.pane_folder(&workspace_id, cwd),
                 workspace_id,
-                cwd,
+                harness: None,
                 ticket,
             },
         }
+    }
+
+    /// The request that opens a terminal running `harness` in the folder of `workspace_id`, for
+    /// `ticket`; `None`, and nothing is to be created, while [`new_terminal::blocker`] stops it.
+    pub fn open_harness_terminal_request(
+        &self,
+        workspace_id: String,
+        harness: String,
+        ticket: u64,
+    ) -> Option<Command> {
+        let cwd = self.pane_folder(&workspace_id, None);
+        let directory = cwd.as_deref().unwrap_or_default();
+        new_terminal::blocker(self.harnesses(), directory, &harness)
+            .is_none()
+            .then_some(Command::CreateTerminal {
+                workspace_id,
+                harness: Some(harness),
+                cwd,
+                ticket,
+            })
+    }
+
+    fn pane_folder(&self, workspace_id: &str, cwd: Option<String>) -> Option<String> {
+        cwd.or_else(|| {
+            self.workspace(workspace_id)
+                .map(|workspace| workspace.path.clone())
+        })
     }
 
     /// The engine answered request `ticket` with the pane it opened.
