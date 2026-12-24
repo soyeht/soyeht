@@ -2,8 +2,62 @@
 //! applying the requested configuration.
 
 use super::*;
+use soyeht_acp::rpc::Record;
 
 impl Core {
+    /// Takes the records of one read of the candidate's output, and the next step. `true` when the
+    /// switch has committed.
+    pub(super) fn apply_candidate_records(
+        &mut self,
+        pane: &str,
+        next_name: &str,
+        params: &PaneHarnessSwitchParams,
+        candidate: &mut Candidate,
+        records: Vec<Record>,
+    ) -> Result<bool> {
+        if let CandidatePhase::Continuing(turn) = &candidate.phase {
+            if !acceptance::took_the_package(&candidate.state, records)? {
+                return Ok(false);
+            }
+            let turn = turn.clone();
+            self.commit_switch_candidate(pane, next_name, candidate, Some(turn))?;
+            return Ok(true);
+        }
+        let mut answered = false;
+        let mut requested = None;
+        for record in records {
+            match record.message {
+                message @ Message::Response { .. } if !answered => {
+                    answered = true;
+                    let (call, response) = candidate
+                        .state
+                        .client
+                        .response(message)
+                        .map_err(native_error)?;
+                    requested =
+                        self.advance_candidate_response(params, candidate, call, response)?;
+                }
+                Message::Notification { method, params } => {
+                    if method == acceptance::SESSION_UPDATE {
+                        candidate.take_update(params)?;
+                    }
+                }
+                Message::Request { .. } | Message::Response { .. } => {
+                    return Err(errors::harness_unavailable(
+                        "The selected harness sent unexpected startup traffic",
+                    ));
+                }
+            }
+            candidate.consumed = record.to_seq;
+        }
+        // Only now: an update that came with the answer may have moved the mode, which the
+        // ceiling of the pane is checked against before the package is sent.
+        match requested {
+            Some(requested) => self.configure_or_continue(pane, next_name, candidate, requested),
+            None => Ok(false),
+        }
+    }
+
     /// Takes the answer to a request of the handshake. `None` when it led to the next request;
     /// else the session is open and these options are left to ask for before the continuation
     /// package, once the rest of what was read has been taken in ([`Core::configure_or_continue`]).
@@ -274,7 +328,7 @@ impl Candidate {
 pub(super) fn decode_candidate_output(
     candidate: &mut Candidate,
     output: soyeht_ptyd::wire::Output,
-) -> Result<Vec<soyeht_acp::rpc::Record>> {
+) -> Result<Vec<Record>> {
     let bytes = STANDARD
         .decode(output.bytes)
         .map_err(|_| errors::ptyd_unavailable("Invalid candidate output encoding"))?;

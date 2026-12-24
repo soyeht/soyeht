@@ -11,66 +11,11 @@ use super::*;
 use crate::agents::{held_updates, updates};
 use soyeht_acp::{rpc::Record, session::Update};
 
-const SESSION_UPDATE: &str = "session/update";
-
-impl Core {
-    /// Takes the records of one read of the candidate's output, and the next step. `true` when the
-    /// switch has committed.
-    pub(super) fn apply_candidate_records(
-        &mut self,
-        pane: &str,
-        next_name: &str,
-        params: &PaneHarnessSwitchParams,
-        candidate: &mut Candidate,
-        records: Vec<Record>,
-    ) -> Result<bool> {
-        if let CandidatePhase::Continuing(turn) = &candidate.phase {
-            if !took_the_package(&candidate.state, records)? {
-                return Ok(false);
-            }
-            let turn = turn.clone();
-            self.commit_switch_candidate(pane, next_name, candidate, Some(turn))?;
-            return Ok(true);
-        }
-        let mut answered = false;
-        let mut requested = None;
-        for record in records {
-            match record.message {
-                message @ Message::Response { .. } if !answered => {
-                    answered = true;
-                    let (call, response) = candidate
-                        .state
-                        .client
-                        .response(message)
-                        .map_err(native_error)?;
-                    requested =
-                        self.advance_candidate_response(params, candidate, call, response)?;
-                }
-                Message::Notification { method, params } => {
-                    if method == SESSION_UPDATE {
-                        candidate.take_update(params)?;
-                    }
-                }
-                Message::Request { .. } | Message::Response { .. } => {
-                    return Err(errors::harness_unavailable(
-                        "The selected harness sent unexpected startup traffic",
-                    ));
-                }
-            }
-            candidate.consumed = record.to_seq;
-        }
-        // Only now: an update that came with the answer may have moved the mode, which the
-        // ceiling of the pane is checked against before the package is sent.
-        match requested {
-            Some(requested) => self.configure_or_continue(pane, next_name, candidate, requested),
-            None => Ok(false),
-        }
-    }
-}
+pub(super) const SESSION_UPDATE: &str = "session/update";
 
 /// Whether one of `records`, read since the package was written, shows that the candidate took it.
 /// An error response before any that does is the refusal of the package.
-fn took_the_package(state: &State, records: Vec<Record>) -> Result<bool> {
+pub(super) fn took_the_package(state: &State, records: Vec<Record>) -> Result<bool> {
     for record in records {
         match record.message {
             Message::Request { .. } => return Ok(true),
@@ -105,19 +50,18 @@ impl Candidate {
     /// in the pane, which is still the original agent's: it is held for the commit, as an update
     /// that comes before `session/new` has named its session is held until it has.
     pub(super) fn take_update(&mut self, params: Value) -> Result<()> {
-        let session = self.state.session_id.as_deref();
-        if session.is_some() && params["sessionId"].as_str() != session {
-            return Ok(());
-        }
-        if session.is_some() {
-            let update = session::update(|_| true, &params).map_err(native_error)?;
+        if let Some(session) = self.state.session_id.as_deref() {
+            let update = session::update(|id| id == session, &params);
             match update {
-                Some(Update::Configuration(options)) => {
+                Err(soyeht_acp::Error::WrongSession) | Ok(None) => return Ok(()),
+                Err(error) => return Err(native_error(error)),
+                Ok(Some(Update::Configuration(options))) => {
                     return crate::agents::configuration::agent_changed(&mut self.state, options);
                 }
-                Some(Update::Mode(mode)) => return updates::mode_changed(&mut self.state, mode),
-                None => return Ok(()),
-                Some(_) => {}
+                Ok(Some(Update::Mode(mode))) => {
+                    return updates::mode_changed(&mut self.state, mode);
+                }
+                Ok(Some(_)) => {}
             }
         }
         held_updates::hold(&mut self.state, &params);
