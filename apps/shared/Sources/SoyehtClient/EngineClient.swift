@@ -669,7 +669,7 @@ public final class EngineClient {
       workspaceId: workspace.workspaceId, confirmed: paneLayoutState(for: workspace))
   }
   public func closePane(_ id: String) {
-    perform {
+    perform(onPane: id) {
       _ = try await self.mutation(
         .paneClose, PaneCloseParams(paneId: id, idempotencyKey: UUID().uuidString))
     }
