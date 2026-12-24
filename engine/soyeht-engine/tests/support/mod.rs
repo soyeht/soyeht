@@ -144,6 +144,8 @@ impl Rig {
         if let Some(shell) = &self.login_shell {
             engine.env("SHELL", shell);
         }
+        without_developer_git_config(&mut engine);
+        // A test's own variables come after, so it can give the engine a configuration.
         engine.envs(self.environment.iter().map(|(name, value)| (name, value)));
         self.engine = Some(
             engine
