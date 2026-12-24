@@ -121,9 +121,7 @@ public struct WritingViewportText: Sendable {
     {
       (head, tail) = (head - 1, tail + 1)
     }
-    // A character of two units is not cut in two.
-    if head > 0, UTF16.isLeadSurrogate(old[head - 1]) { head -= 1 }
-    if tail > 0, UTF16.isTrailSurrogate(old[old.count - tail]) { tail -= 1 }
+    (head, tail) = TextDifference.wholeCharacters((head, tail), source, shown)
     return (
       NSRange(location: head, length: old.count - tail - head),
       String(decoding: new[head..<(new.count - tail)], as: UTF16.self)

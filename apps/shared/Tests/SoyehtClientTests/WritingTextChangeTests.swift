@@ -343,6 +343,8 @@ import Testing
   ("😀", "\u{1FA00}", 2, NSRange(location: 0, length: 2), "\u{1FA00}"),
   // An accent on its letter is stored otherwise than the letter with it.
   ("e\u{301}", "\u{e9}", 1, NSRange(location: 0, length: 2), "\u{e9}"),
+  // An accent put on a letter that is there: the letter goes with it.
+  ("cafe", "cafe\u{301}", 5, NSRange(location: 3, length: 1), "e\u{301}"),
 ])
 func theChangeOfATextIsWhatLiesBetweenWhatItKeeps(
   old: String, new: String, caret: Int, range: NSRange, replacement: String
