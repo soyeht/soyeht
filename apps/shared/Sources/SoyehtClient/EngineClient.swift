@@ -601,12 +601,7 @@ public final class EngineClient {
     applyWebSnapshot(panes: panes)
     pairRequests = requests
     cursor = UInt64(result.cursor)!
-    if !panes.contains(where: { $0.paneId == selectedPaneId }) {
-      selectedPaneId =
-        result.focus?.paneId
-        ?? panes.first.flatMap { paneToReturnTo(in: $0.workspaceId)?.paneId }
-    }
-    settleWindowWorkspace(previousOrder: previousOrder)
+    settleWindowWorkspace(previousOrder: previousOrder, engineFocus: result.focus?.paneId)
     snapshot = SnapshotAssembly()
   }
   /// The person goes to a pane: the window shows its workspace.

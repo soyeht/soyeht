@@ -273,8 +273,8 @@ struct WorkspaceWindow: View {
         WritingSectionView(
           client: client, workspaceId: workspaceId, section: section,
           onOpen: { paneId in
-            client.select(paneId)
-            navigation.select(.agents)
+            // The answer selected it, unless the person went elsewhere while it was on its way.
+            if client.selectedPaneId == paneId { navigation.select(.agents) }
           })
       } else {
         EmptyWorkspaceView(icon: "text.book.closed", title: "No workspace selected")
@@ -488,7 +488,6 @@ struct WorkspaceWindow: View {
   }
 
   private func openNeedsYouRow(_ row: NeedsYouRow) {
-    client.showWorkspace(row.workspaceId)
     navigation.select(.agents)
     client.select(row.paneId)
   }
@@ -505,7 +504,6 @@ struct WorkspaceWindow: View {
       attentionNotifications.clearPendingRoute()
       return
     }
-    client.showWorkspace(route.workspaceId)
     navigation.select(.agents)
     client.select(route.paneId)
     NSApp.activate(ignoringOtherApps: true)
@@ -518,12 +516,13 @@ struct WorkspaceWindow: View {
         _ = try await client.openEditorFile(
           workspaceId: workspaceId, path: reference.path, line: reference.line,
           column: reference.column)
-        client.showWorkspace(workspaceId)
-        navigation.select(.editor)
+        // Not when the person went elsewhere while the engine opened it.
+        if client.shownWorkspaceId == workspaceId { navigation.select(.editor) }
       } catch {
         client.reportEditorOpenFailure(error, workspaceId: workspaceId, path: reference.path)
-        if client.editorOpenRefusal(in: workspaceId) != nil {
-          client.showWorkspace(workspaceId)
+        if client.editorOpenRefusal(in: workspaceId) != nil,
+          client.shownWorkspaceId == workspaceId
+        {
           navigation.select(.editor)
         }
       }
@@ -535,8 +534,7 @@ struct WorkspaceWindow: View {
       Task { @MainActor in
         do {
           _ = try await client.openWeb(workspaceId: workspaceId, url: target.absoluteString)
-          client.showWorkspace(workspaceId)
-          navigation.select(.web)
+          if client.shownWorkspaceId == workspaceId { navigation.select(.web) }
         } catch { client.problem = error.localizedDescription }
       }
     case .system(let target):

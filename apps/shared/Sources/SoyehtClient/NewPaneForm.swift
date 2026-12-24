@@ -174,10 +174,11 @@ extension EngineClient {
     directory: String, workspaceId pinned: String?, selecting: Bool,
     params: (_ workspaceId: String, _ cwd: String) -> PaneCreateParams
   ) async throws -> String {
+    let asked = shownWorkspaceId
     let workspaceId = try await paneWorkspaceId(pinned: pinned, directory: directory)
     let result = try await mutation(.paneCreate, params(workspaceId, directory))
     let paneId = try result.decoded(PaneCreateResult.self).paneId
-    if selecting { select(paneId) }
+    if selecting { selectAnswered(paneId, in: workspaceId, askedFrom: asked) }
     return paneId
   }
 }

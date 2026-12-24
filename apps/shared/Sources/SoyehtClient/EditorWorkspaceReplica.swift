@@ -58,12 +58,17 @@ extension EngineClient {
   }
 
   public func activateEditorTab(_ paneId: String) {
+    rememberEditorTab(paneId)
+    select(paneId)
+  }
+
+  /// Keeps the tab as its workspace's latest, and drops what the last refused open said.
+  func rememberEditorTab(_ paneId: String) {
     if let workspaceId = panes.first(where: { $0.paneId == paneId })?.workspaceId {
       editorWorkspace.history[workspaceId] = EditorTabPolicy.recorded(
         paneId, in: editorWorkspace.history[workspaceId] ?? [])
       editorWorkspace.refusals[workspaceId] = nil
     }
-    select(paneId)
   }
 
   public func cycleEditorTab(in workspaceId: String, forward: Bool) {

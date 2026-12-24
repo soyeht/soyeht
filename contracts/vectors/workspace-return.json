@@ -1,5 +1,5 @@
 {
-  "description": "Coming back to a workspace selects the pane the person left there, shared by the Mac and iOS client (EngineClient.selectWorkspace, WorkspaceReturns) and the Windows and Linux client (soyeht_client::State::select_workspace). Each client keeps one entry per workspace, in memory only, and an entry goes when its workspace or pane goes. When the pane left is gone (closed, or moved to another workspace), or the workspace was not visited, the client's own default applies; the cases are built so that both defaults agree (the first pane of a workspace is its first terminal). `panes` are listed in the order the client holds them and the window opens on the first workspace. Each step is one of: `focus` (the person selects that pane), `show` (the person selects that workspace), `close` (the engine closes that pane), `move` with `to` (the engine moves that pane to that workspace), `closeWorkspace` (the engine closes each pane of the workspace, then the workspace, as it does for a close asked by any client), `reconnectWithout` (the client connects again and the snapshot no longer lists that workspace or its panes). After the step, `selected` is the pane selected (null: none), `shown` is the workspace the window is on (null: none) and `remembered` is the workspaces that hold an entry. When the workspace the window is on goes, the window moves to the one after it, else the one before it, at the pane left there.",
+  "description": "Coming back to a workspace selects the pane the person left there, shared by the Mac and iOS client (EngineClient.selectWorkspace, WorkspaceReturns) and the Windows and Linux client (soyeht_client::State::select_workspace). Each client keeps one entry per workspace, in memory only, and an entry goes when its workspace or pane goes. When the pane left is gone (closed, or moved to another workspace), or the workspace was not visited, the client's own default applies; the cases are built so that both defaults agree (the first pane of a workspace is its first terminal). `panes` are listed in the order the client holds them and the window opens on the first workspace. Each step is one of: `focus` (the person selects that pane), `show` (the person selects that workspace), `close` (the engine closes that pane), `move` with `to` (the engine moves that pane to that workspace), `closeWorkspace` (the engine closes each pane of the workspace, then the workspace, as it does for a close asked by any client), `reconnectWithout` (the client connects again and the snapshot no longer lists that workspace or its panes), `reconnect` (the client connects again and the snapshot no longer lists those panes; `engineFocus`, when given, is the pane the snapshot says the engine has in focus), `ask` (the person asks the engine to open a pane, from the workspace on screen), `answer` (the engine's answer to that request names this pane). After the step, `selected` is the pane selected (null: none), `shown` is the workspace the window is on (null: none) and `remembered` is the workspaces that hold an entry. When the workspace the window is on goes, the window moves to the one after it, else the one before it, at the pane left there. That is the only thing the engine moves the window for: after a close, a move or a reconnect the window stays on its workspace and the selection stays inside it (the pane selected before if it is still there, else the pane to return to there, else none). An answer selects its pane only while the window is still on the workspace the request was made from; otherwise the pane is only kept as the one to return to in its workspace.",
   "cases": [
     {
       "name": "coming back selects the pane that was left",
@@ -174,7 +174,102 @@
       "steps": [
         { "focus": "a2" },
         { "show": "b", "selected": "b1" },
-        { "close": "b1", "shown": "b", "remembered": ["a"] },
+        { "close": "b1", "shown": "b", "selected": null, "remembered": ["a"] },
+        { "show": "a", "selected": "a2" }
+      ]
+    },
+    {
+      "name": "the selected pane is moved away by the engine and the window stays",
+      "workspaces": ["a", "b"],
+      "panes": [
+        { "id": "a1", "workspace": "a", "mode": "terminal" },
+        { "id": "a2", "workspace": "a", "mode": "agent" },
+        { "id": "b1", "workspace": "b", "mode": "terminal" }
+      ],
+      "steps": [
+        { "focus": "a2" },
+        { "move": "a2", "to": "b", "shown": "a", "selected": "a1" },
+        { "show": "b", "selected": "b1" }
+      ]
+    },
+    {
+      "name": "the only pane of the shown workspace is moved away and nothing is selected",
+      "workspaces": ["a", "b"],
+      "panes": [
+        { "id": "a1", "workspace": "a", "mode": "terminal" },
+        { "id": "b1", "workspace": "b", "mode": "terminal" }
+      ],
+      "steps": [
+        { "focus": "a1" },
+        { "move": "a1", "to": "b", "shown": "a", "selected": null }
+      ]
+    },
+    {
+      "name": "a reconnect without the selected pane stays on its workspace",
+      "workspaces": ["a", "b"],
+      "panes": [
+        { "id": "a1", "workspace": "a", "mode": "terminal" },
+        { "id": "a2", "workspace": "a", "mode": "agent" },
+        { "id": "b1", "workspace": "b", "mode": "terminal" }
+      ],
+      "steps": [
+        { "focus": "a2" },
+        { "reconnect": ["a2"], "engineFocus": "b1", "shown": "a", "selected": "a1" }
+      ]
+    },
+    {
+      "name": "a reconnect does not follow the engine's focus off a workspace with no pane",
+      "workspaces": ["a", "b"],
+      "panes": [
+        { "id": "a1", "workspace": "a", "mode": "terminal" },
+        { "id": "b1", "workspace": "b", "mode": "terminal" }
+      ],
+      "steps": [
+        { "show": "b", "selected": "b1" },
+        { "close": "b1", "shown": "b", "selected": null },
+        { "reconnect": [], "engineFocus": "a1", "shown": "b", "selected": null }
+      ]
+    },
+    {
+      "name": "a workspace with no pane is shown with nothing selected",
+      "workspaces": ["a", "c"],
+      "panes": [
+        { "id": "a1", "workspace": "a", "mode": "terminal" },
+        { "id": "a2", "workspace": "a", "mode": "agent" }
+      ],
+      "steps": [
+        { "focus": "a2" },
+        { "show": "c", "shown": "c", "selected": null },
+        { "show": "a", "shown": "a", "selected": "a2" }
+      ]
+    },
+    {
+      "name": "an answer selects its pane while the window is where it was asked from",
+      "workspaces": ["a", "b"],
+      "panes": [
+        { "id": "a1", "workspace": "a", "mode": "terminal" },
+        { "id": "a2", "workspace": "a", "mode": "agent" },
+        { "id": "b1", "workspace": "b", "mode": "terminal" }
+      ],
+      "steps": [
+        { "focus": "a1" },
+        { "ask": true },
+        { "answer": "a2", "shown": "a", "selected": "a2" }
+      ]
+    },
+    {
+      "name": "an answer that comes after the person went elsewhere only keeps its pane for the return",
+      "workspaces": ["a", "b"],
+      "panes": [
+        { "id": "a1", "workspace": "a", "mode": "terminal" },
+        { "id": "a2", "workspace": "a", "mode": "agent" },
+        { "id": "b1", "workspace": "b", "mode": "terminal" }
+      ],
+      "steps": [
+        { "focus": "a1" },
+        { "ask": true },
+        { "show": "b", "selected": "b1" },
+        { "answer": "a2", "shown": "b", "selected": "b1" },
         { "show": "a", "selected": "a2" }
       ]
     }

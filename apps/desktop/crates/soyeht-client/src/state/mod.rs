@@ -49,6 +49,8 @@ pub(crate) struct Expected {
     pub(crate) arrivals: Vec<String>,
     /// The agent started from the first-run form, whose first message goes once its pane is here.
     pub(crate) start: Option<NewAgent>,
+    /// The workspace on screen when the request was made.
+    pub(crate) asked_from: Option<String>,
 }
 
 pub struct State {
@@ -509,23 +511,30 @@ impl State {
             |id: &Option<String>, exists: &dyn Fn(&str) -> bool| id.clone().filter(|id| exists(id));
         let workspace_exists = |id: &str| self.workspaces.iter().any(|w| w.workspace_id == id);
         let pane_exists = |id: &str| self.panes.iter().any(|p| p.pane_id == id);
-        self.selected_workspace = keep(&self.selected_workspace, &workspace_exists)
-            .or_else(|| {
-                keep(
-                    &focus.as_ref().and_then(|f| f.workspace_id.clone()),
-                    &workspace_exists,
-                )
-            })
-            .or_else(|| self.workspaces.first().map(|w| w.workspace_id.clone()));
-        self.focused_pane = keep(&self.focused_pane, &pane_exists).or_else(|| {
-            keep(
-                &focus.as_ref().and_then(|f| f.pane_id.clone()),
-                &pane_exists,
-            )
-        });
+        // A window on a workspace keeps it, whatever the engine has in focus.
         if let Some(workspace_id) = neighbour {
             self.selected_workspace = Some(workspace_id);
             self.focused_pane = None;
+        } else if let Some(workspace_id) = keep(&self.selected_workspace, &workspace_exists) {
+            self.selected_workspace = Some(workspace_id);
+            self.focused_pane = keep(&self.focused_pane, &pane_exists);
+        } else {
+            // The window is being placed (a first connection, or nothing it was on survives):
+            // the engine's focus chooses.
+            self.focused_pane = keep(
+                &focus.as_ref().and_then(|f| f.pane_id.clone()),
+                &pane_exists,
+            );
+            self.selected_workspace = self
+                .focused_pane()
+                .map(|pane| pane.workspace_id.clone())
+                .or_else(|| {
+                    keep(
+                        &focus.as_ref().and_then(|f| f.workspace_id.clone()),
+                        &workspace_exists,
+                    )
+                })
+                .or_else(|| self.workspaces.first().map(|w| w.workspace_id.clone()));
         }
         self.repair_selection();
         effects
@@ -538,17 +547,16 @@ impl State {
             .map(|pane| pane.pane_id.clone())
     }
 
-    /// Keeps the selection pointing at things that exist and at each other.
+    /// Keeps the focus inside the workspace on screen, after something the engine did: it never
+    /// moves the window. A pane that is gone, or was moved away, gives way to the one to return
+    /// to there.
     fn repair_selection(&mut self) {
-        if let Some(pane) = self.focused_pane()
-            && self.selected_workspace.as_deref() != Some(pane.workspace_id.as_str())
-        {
-            self.selected_workspace = Some(pane.workspace_id.clone());
-        }
-        if self.focused_pane.is_none()
-            && let Some(workspace_id) = self.selected_workspace.clone()
-        {
-            self.focused_pane = self.pane_to_return_to(&workspace_id);
+        let shown = self.selected_workspace.clone();
+        let in_view = self
+            .focused_pane()
+            .is_some_and(|pane| Some(&pane.workspace_id) == shown.as_ref());
+        if !in_view {
+            self.focused_pane = shown.and_then(|id| self.pane_to_return_to(&id));
         }
         self.remember_focus();
         self.settle_agent_windows();

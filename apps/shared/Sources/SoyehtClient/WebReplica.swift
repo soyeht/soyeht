@@ -151,13 +151,14 @@ extension EngineClient {
     select showsPane: Bool = true
   ) async throws -> WebOpenResult {
     try refuseOnRemote()
+    let asked = shownWorkspaceId
     let result = try await mutation(
       .webOpen,
       WebOpenParams(
         url: url, workspaceId: workspaceId, newPane: newPane, incognito: incognito,
         idempotencyKey: UUID().uuidString))
     let opened = try result.decoded(WebOpenResult.self)
-    if showsPane { select(opened.paneId) }
+    if showsPane { selectAnswered(opened.paneId, in: workspaceId, askedFrom: asked) }
     return opened
   }
 

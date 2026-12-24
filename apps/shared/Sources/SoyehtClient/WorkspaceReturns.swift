@@ -15,10 +15,13 @@ struct WorkspaceReturns {
   private(set) var entries: [String: Entry] = [:]
 
   mutating func selected(_ pane: Pane) {
-    var entry = entries[pane.workspaceId] ?? Entry()
-    entry.paneId = pane.paneId
-    if pane.mode == .agent { entry.agentPaneId = pane.paneId }
-    entries[pane.workspaceId] = entry
+    left(pane.paneId, in: pane.workspaceId)
+    if pane.mode == .agent { entries[pane.workspaceId]?.agentPaneId = pane.paneId }
+  }
+
+  /// Keeps `paneId` as the one to return to, whether or not the person has seen it.
+  mutating func left(_ paneId: String, in workspaceId: String) {
+    entries[workspaceId, default: Entry()].paneId = paneId
   }
 
   mutating func forget(workspaceId: String) {

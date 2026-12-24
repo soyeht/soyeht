@@ -3,7 +3,7 @@
 //! workspace or pane. The Mac and iOS keep the same rule
 //! (`contracts/vectors/workspace-return.json`).
 
-use super::{State, workspaces};
+use super::{Effect, State, workspaces};
 use soyeht_protocol::Workspace;
 
 impl State {
@@ -15,6 +15,23 @@ impl State {
         {
             self.left_panes.insert(workspace_id, pane_id);
         }
+    }
+
+    /// The focus an engine answer asks for: the pane it names, while the window is still on the
+    /// workspace the request was made from. A person who has gone elsewhere is not pulled back:
+    /// the pane is only kept as the one to return to in its workspace.
+    pub(crate) fn focus_answered(
+        &mut self,
+        pane_id: &str,
+        asked_from: Option<&str>,
+    ) -> Option<Effect> {
+        if asked_from.is_none() || self.selected_workspace.as_deref() == asked_from {
+            return Some(Effect::FocusPane(pane_id.to_owned()));
+        }
+        if let Some(workspace_id) = self.pane(pane_id).map(|pane| pane.workspace_id.clone()) {
+            self.left_panes.insert(workspace_id, pane_id.to_owned());
+        }
+        None
     }
 
     /// The pane that going to `workspace_id` focuses: the one left there while that workspace

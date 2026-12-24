@@ -1,9 +1,27 @@
 use crate::{
-    Event, Snapshot, State,
+    Effect, Event, Snapshot, State,
     testing::{cases, event, pane, strings, text, workspace},
 };
 use serde_json::{Value, json};
-use soyeht_protocol::EventName;
+use soyeht_protocol::{ClientFocus, EventName};
+
+/// Everything a step of the vector may say.
+const STEP_KEYS: [&str; 14] = [
+    "focus",
+    "show",
+    "close",
+    "move",
+    "to",
+    "closeWorkspace",
+    "reconnectWithout",
+    "reconnect",
+    "engineFocus",
+    "ask",
+    "answer",
+    "selected",
+    "shown",
+    "remembered",
+];
 
 /// A client that has the workspaces and panes of the case and shows its first workspace.
 fn connected(case: &Value) -> State {
@@ -39,7 +57,43 @@ fn close(state: &mut State, pane_id: &str) {
 }
 
 fn carry_out(state: &mut State, step: &Value, name: &str) {
-    if let Some(pane_id) = step["focus"].as_str() {
+    let unknown: Vec<&String> = step
+        .as_object()
+        .unwrap()
+        .keys()
+        .filter(|key| !STEP_KEYS.contains(&key.as_str()))
+        .collect();
+    assert!(unknown.is_empty(), "{name}: unknown step keys {unknown:?}");
+    if step["ask"] == true {
+        let workspace_id = state.selected_workspace_id().unwrap();
+        state.expect_open(1, &workspace_id);
+    } else if let Some(pane_id) = step["answer"].as_str() {
+        for effect in state.apply(Event::Opened {
+            ticket: 1,
+            pane_id: pane_id.to_owned(),
+        }) {
+            if let Effect::FocusPane(pane_id) = effect {
+                state.focus_pane(&pane_id);
+            }
+        }
+    } else if let Some(gone) = step["reconnect"].as_array() {
+        let gone: Vec<&str> = gone.iter().map(text).collect();
+        let snapshot = Snapshot {
+            workspaces: state.workspaces().to_vec(),
+            panes: state
+                .panes()
+                .iter()
+                .filter(|held| !gone.contains(&held.pane_id.as_str()))
+                .cloned()
+                .collect(),
+            focus: step["engineFocus"].as_str().map(|pane_id| ClientFocus {
+                workspace_id: None,
+                pane_id: Some(pane_id.to_owned()),
+            }),
+            ..Snapshot::default()
+        };
+        state.apply(Event::Connected(snapshot));
+    } else if let Some(pane_id) = step["focus"].as_str() {
         state.focus_pane(pane_id);
     } else if let Some(workspace_id) = step["show"].as_str() {
         state.select_workspace(workspace_id);

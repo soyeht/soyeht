@@ -42,11 +42,30 @@ extension EngineClient {
     return panes.first { $0.workspaceId == workspaceId }
   }
 
-  /// Goes to a workspace: the window shows it, with the pane to return to selected. A workspace
-  /// with no pane leaves the selection where it is.
+  /// Goes to a workspace: the window shows it, with the pane to return to selected, or none when
+  /// it has no pane. One that is not listed is ignored.
   public func selectWorkspace(_ workspaceId: String) {
+    guard workspaces.contains(where: { $0.workspaceId == workspaceId }) else { return }
     showWorkspace(workspaceId)
-    if let pane = paneToReturnTo(in: workspaceId) { select(pane.paneId) }
+    select(paneToReturnTo(in: workspaceId)?.paneId)
+  }
+
+  /// Selects the pane an engine answer names, while the window is still on the workspace the
+  /// request was made from (`askedFrom`). A person who has gone elsewhere is not pulled back: the
+  /// pane is only kept as the one to return to in its workspace.
+  func selectAnswered(_ paneId: String, in workspaceId: String?, askedFrom: String?) {
+    guard let askedFrom, shownWorkspaceId != askedFrom else { return select(paneId) }
+    if let workspaceId = pane(paneId)?.workspaceId ?? workspaceId {
+      workspaceReturns.left(paneId, in: workspaceId)
+    }
+  }
+
+  /// The selection after something the engine did, which never moves the window: `kept` while
+  /// `workspaceId` still holds it, else the pane to return to there, else none.
+  func selection(in workspaceId: String?, keeping kept: String?) -> String? {
+    guard let workspaceId else { return panes.first?.paneId }
+    if panes.contains(where: { $0.paneId == kept && $0.workspaceId == workspaceId }) { return kept }
+    return paneToReturnTo(in: workspaceId)?.paneId
   }
 
   /// The workspace the window is on: the one it was put on, else the selected pane's, else the
@@ -86,17 +105,26 @@ extension EngineClient {
   }
 
   /// After a snapshot: a window on a workspace that is gone moves to its nearest survivor in the
-  /// order it was in before, by the rule of a close.
-  func settleWindowWorkspace(previousOrder: [String]) {
+  /// order it was in before, by the rule of a close. A window on a workspace then keeps it,
+  /// whatever the engine has in focus. One being placed (a first connection, or nothing it was on
+  /// survives) opens on that focus.
+  func settleWindowWorkspace(previousOrder: [String], engineFocus: String?) {
     let listed = Set(workspaces.map(\.workspaceId))
     if let shown = windowWorkspaceId, !listed.contains(shown) {
       let next = WorkspaceTabStripPolicy.selectionAfterClosing(
         workspaceId: shown,
         orderedWorkspaceIds: previousOrder.filter { $0 == shown || listed.contains($0) })
-      // With no survivor the snapshot's own selection stands.
       windowWorkspaceId = nil
       if let next { selectWorkspace(next) }
     }
+    var selected = selectedPaneId
+    if let shown = windowWorkspaceId {
+      selected = selection(in: shown, keeping: selected)
+    } else if !panes.contains(where: { $0.paneId == selected }) {
+      let focused = panes.first { $0.paneId == engineFocus }?.paneId
+      selected = focused ?? panes.first.flatMap { paneToReturnTo(in: $0.workspaceId)?.paneId }
+    }
+    if selected != selectedPaneId { selectedPaneId = selected }
     pinWindowWorkspace()
   }
 

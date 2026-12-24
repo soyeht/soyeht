@@ -89,6 +89,7 @@ extension EngineClient {
     workspaceId: String, section: WritingSection, title: String, relativeFolder: String? = nil,
     selectPane: Bool = true
   ) async throws -> WritingDocumentCreateResult {
+    let asked = shownWorkspaceId
     let result = try await mutation(
       .writingDocumentCreate,
       WritingDocumentCreateParams(
@@ -98,7 +99,7 @@ extension EngineClient {
     .decoded(WritingDocumentCreateResult.self)
     acceptWritingOpen(
       document: result.document, pane: result.pane, viewport: result.viewport,
-      selectPane: selectPane)
+      selectPane: selectPane, askedFrom: asked)
     return result
   }
 
@@ -106,6 +107,7 @@ extension EngineClient {
   public func openWritingDocument(
     workspaceId: String, path: String, kind: WritingKind, selectPane: Bool = true
   ) async throws -> WritingDocumentOpenResult {
+    let asked = shownWorkspaceId
     let result = try await mutation(
       .writingDocumentOpen,
       WritingDocumentOpenParams(
@@ -115,7 +117,7 @@ extension EngineClient {
     .decoded(WritingDocumentOpenResult.self)
     acceptWritingOpen(
       document: result.document, pane: result.pane, viewport: result.viewport,
-      selectPane: selectPane)
+      selectPane: selectPane, askedFrom: asked)
     return result
   }
 
@@ -329,12 +331,13 @@ extension EngineClient {
   }
 
   private func acceptWritingOpen(
-    document: WritingDocument, pane: Pane, viewport: FileReadResult, selectPane: Bool
+    document: WritingDocument, pane: Pane, viewport: FileReadResult, selectPane: Bool,
+    askedFrom: String?
   ) {
     guard upsertPane(pane) else { return }
     acceptEditorRead(viewport)
     writingDocuments[document.file.fileId] = WritingDocumentView(document: document)
-    if selectPane { select(pane.paneId) }
+    if selectPane { selectAnswered(pane.paneId, in: pane.workspaceId, askedFrom: askedFrom) }
   }
 
   private func acceptWritingFile(_ file: FileDocument) {

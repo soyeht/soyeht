@@ -21,14 +21,27 @@ import Testing
   return client
 }
 
-@MainActor private func carryOut(_ step: JsonValue, on client: EngineClient) throws {
+/// `asked` is the workspace on screen when the last request for a pane was made.
+@MainActor private func carryOut(
+  _ step: JsonValue, on client: EngineClient, asked: inout String?
+) throws {
   try ContractVector.expectKeys(
     step,
     [
-      "focus", "show", "close", "move", "to", "closeWorkspace", "reconnectWithout", "selected",
-      "shown", "remembered",
+      "focus", "show", "close", "move", "to", "closeWorkspace", "reconnectWithout", "reconnect",
+      "engineFocus", "ask", "answer", "selected", "shown", "remembered",
     ], "a step")
-  if let paneId = step["focus"].string {
+  if step["ask"].bool == true {
+    asked = client.shownWorkspaceId
+  } else if let paneId = step["answer"].string {
+    let pane = try need(client.pane(paneId), "the pane the answer names")
+    client.selectAnswered(paneId, in: pane.workspaceId, askedFrom: asked)
+  } else if let gone = step["reconnect"].array {
+    let ids = Set(gone.compactMap(\.string))
+    try reconnect(
+      client, panes: client.panes.filter { !ids.contains($0.paneId) },
+      engineFocus: step["engineFocus"].string)
+  } else if let paneId = step["focus"].string {
     client.select(paneId)
   } else if let workspaceId = step["show"].string {
     client.selectWorkspace(workspaceId)
@@ -42,16 +55,20 @@ import Testing
     for pane in client.panes(in: workspaceId) { client.removePane(pane.paneId) }
     client.applyWorkspaceClosed(.object(["workspaceId": .string(workspaceId)]))
   } else if let workspaceId = step["reconnectWithout"].string {
-    try reconnect(client, without: workspaceId)
+    try reconnect(
+      client, workspaces: client.workspaces.filter { $0.workspaceId != workspaceId },
+      panes: client.panes.filter { $0.workspaceId != workspaceId })
   } else {
     throw ContractVectorError(description: "a step that does nothing: \(step)")
   }
 }
 
-/// The engine's answer to a new connection, which no longer lists `workspaceId`.
-@MainActor private func reconnect(_ client: EngineClient, without workspaceId: String) throws {
-  let workspaces = client.workspaces.filter { $0.workspaceId != workspaceId }
-  let panes = client.panes.filter { $0.workspaceId != workspaceId }
+/// The engine's answer to a new connection, which lists these.
+@MainActor private func reconnect(
+  _ client: EngineClient, workspaces: [Workspace]? = nil, panes: [Pane],
+  engineFocus: String? = nil
+) throws {
+  let workspaces = workspaces ?? client.workspaces
   let sections: [(SnapshotSection, JsonValue)] = [
     (.workspaces, .array(try workspaces.map { try .encoded($0) })),
     (.panes, .array(try panes.map { try .encoded($0) })),
@@ -68,7 +85,9 @@ import Testing
   }
   try client.applySnapshot(
     .encoded(
-      StateSnapshotResult(snapshotId: "s", cursor: "1", parts: UInt32(sections.count))))
+      StateSnapshotResult(
+        snapshotId: "s", cursor: "1", parts: UInt32(sections.count),
+        focus: engineFocus.map { ClientFocus(paneId: $0) })))
 }
 
 /// The value under `key`, or `nil` when the step does not say. A `null` says there is none.
@@ -83,8 +102,9 @@ private func said(_ step: JsonValue, _ key: String) -> JsonValue? {
   for item in ContractVector.cases(vector, "cases") {
     let name = try need(item["name"].string, "a case name")
     let client = try opened(item)
+    var asked: String?
     for (index, step) in ContractVector.cases(item, "steps").enumerated() {
-      try carryOut(step, on: client)
+      try carryOut(step, on: client, asked: &asked)
       if let selected = said(step, "selected") {
         #expect(client.selectedPaneId == selected.string, "\(name), step \(index)")
       }
@@ -93,8 +113,8 @@ private func said(_ step: JsonValue, _ key: String) -> JsonValue? {
       }
       if step["remembered"].array != nil {
         let remembered = try ContractVector.strings(step["remembered"], "remembered")
-        #expect(
-          client.workspaceReturns.entries.keys.sorted() == remembered, "\(name), step \(index)")
+        let held = client.workspaceReturns.entries.filter { $0.value.paneId != nil }
+        #expect(held.keys.sorted() == remembered, "\(name), step \(index)")
       }
     }
   }
@@ -102,6 +122,10 @@ private func said(_ step: JsonValue, _ key: String) -> JsonValue? {
 
 @MainActor private func twoWorkspaces() -> EngineClient {
   let client = EngineClient(socket: "/tmp/workspace-return.sock")
+  for id in ["a", "b", "empty"] {
+    client.upsertWorkspace(
+      Workspace(workspaceId: id, name: id, path: "/repo", layout: .object([:])))
+  }
   for (id, workspace, mode) in [
     ("a1", "a", PaneMode.terminal), ("a2", "a", .agent), ("b1", "b", .terminal),
   ] {
@@ -141,10 +165,6 @@ private func said(_ step: JsonValue, _ key: String) -> JsonValue? {
 /// The Mac's close of the workspace on screen moves at once; the engine's answer changes nothing.
 @MainActor @Test func leavingAWorkspaceOnlyMovesAWindowThatIsOnIt() {
   let client = twoWorkspaces()
-  for id in ["a", "b"] {
-    client.upsertWorkspace(
-      Workspace(workspaceId: id, name: id, path: "/repo", layout: .object([:])))
-  }
   client.select("a2")
 
   client.leaveWorkspace("b")
@@ -158,11 +178,78 @@ private func said(_ step: JsonValue, _ key: String) -> JsonValue? {
   #expect(client.shownWorkspaceId == "b")
 }
 
-@MainActor @Test func aWorkspaceWithNoPaneLeavesTheSelection() {
+/// The Mac leaves a workspace before the engine has removed its panes.
+@MainActor @Test func leavingForAWorkspaceWithNoPaneSelectsNoneAtOnce() {
+  let client = twoWorkspaces()
+  client.removePane("b1")
+  client.select("a2")
+
+  client.leaveWorkspace("a")
+
+  #expect(client.shownWorkspaceId == "b")
+  #expect(client.selectedPaneId == nil)
+}
+
+/// Waits for what `perform` runs after the engine's answer.
+@MainActor private func answered(_ done: () -> Bool) async {
+  for _ in 0..<1000 where !done() { await Task.yield() }
+}
+
+@MainActor @Test func aDispatchedPaneThatArrivesLateDoesNotPullTheWindow() async {
+  let client = twoWorkspaces()
+  client.select("a1")
+  let task = TaskRecord(
+    workspaceId: "a", taskId: "WS-1", title: "Title", description: "", mustNotChange: "",
+    state: .todo, priority: .high, dependencies: [], currentAttempt: 0, prContract: false,
+    createdAt: "2026-09-12T00:00:00Z", createdBy: "you", version: 1, phrase: "")
+  client.requestStub = { method, _ in
+    guard method == .taskDispatch else { return .object([:]) }
+    client.selectWorkspace("b")
+    return try .encoded(TaskDispatchResult(task: task, paneId: "a2", attempt: 1, resumed: false))
+  }
+
+  client.dispatchTask(task)
+  await answered { client.workspaceReturns.entries["a"]?.paneId == "a2" }
+
+  #expect(client.shownWorkspaceId == "b")
+  #expect(client.selectedPaneId == "b1")
+  client.selectWorkspace("a")
+  #expect(client.selectedPaneId == "a2")
+}
+
+@MainActor @Test func aSignInTerminalThatArrivesLateDoesNotPullTheWindow() async {
   let client = twoWorkspaces()
   client.select("a2")
-  client.selectWorkspace("empty")
+  client.requestStub = { method, _ in
+    guard method == .paneAuthStart else { return .object([:]) }
+    client.selectWorkspace("b")
+    return try .encoded(PaneAuthStartResult(paneId: "a2", terminalPaneId: "a9"))
+  }
 
-  #expect(client.selectedPaneId == "a2")
-  #expect(client.paneToReturnTo(in: "empty") == nil)
+  client.startAgentAuthentication("a2", methodId: nil)
+  await answered { client.workspaceReturns.entries["a"]?.paneId == "a9" }
+  client.acceptPane(PaneLayoutFixture.pane("a9", workspace: "a", mode: .terminal))
+
+  #expect(client.shownWorkspaceId == "b")
+  #expect(client.selectedPaneId == "b1")
+  client.selectWorkspace("a")
+  #expect(client.selectedPaneId == "a9")
+}
+
+@MainActor @Test func aNewPaneThatArrivesLateDoesNotPullTheWindow() async throws {
+  let client = twoWorkspaces()
+  client.select("a1")
+  client.requestStub = { method, _ in
+    guard method == .paneCreate else { return .object([:]) }
+    client.selectWorkspace("b")
+    return try .encoded(PaneCreateResult(paneId: "a9"))
+  }
+
+  _ = try await client.createTerminalPane(directory: "/repo", workspaceId: "a")
+  client.acceptPane(PaneLayoutFixture.pane("a9", workspace: "a", mode: .terminal))
+
+  #expect(client.shownWorkspaceId == "b")
+  #expect(client.selectedPaneId == "b1")
+  client.selectWorkspace("a")
+  #expect(client.selectedPaneId == "a9")
 }
