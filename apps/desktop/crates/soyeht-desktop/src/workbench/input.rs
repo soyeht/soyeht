@@ -5,7 +5,7 @@ use crate::{
     composer_field::{chord_with_text, edit_of},
     destination::Destination,
 };
-use gpui::{App, Context, KeyDownEvent, ScrollWheelEvent, Window};
+use gpui::{App, Context, KeyDownEvent, Keystroke, ScrollWheelEvent, Window};
 use soyeht_client::{
     editor::keys::types_text,
     keys::{self, Modifiers},
@@ -45,6 +45,22 @@ impl Workbench {
         self.paste_terminal(&pane_id, cx);
     }
 
+    /// Gives the key to the sheet the window keeps that takes all of them, "Move to..." or the
+    /// folder picker, and says whether one did. "Move to..." is drawn over the picker, so it is
+    /// asked first; its close button hides a running move.
+    fn window_sheet_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
+        if crate::move_ui::has_keys(self) {
+            if crate::move_ui::closes(self, &keystroke.key) {
+                crate::move_ui::act(self, crate::move_ui::Act::Close, cx);
+            }
+        } else if self.folder_choice.is_some() {
+            crate::folder_flow::key(self, keystroke, cx);
+        } else {
+            return false;
+        }
+        true
+    }
+
     pub(crate) fn key_down(
         &mut self,
         event: &KeyDownEvent,
@@ -74,9 +90,7 @@ impl Workbench {
             cx.stop_propagation();
             return;
         }
-        // The keys are the folder picker's while it is open.
-        if self.folder_choice.is_some() {
-            crate::folder_flow::key(self, keystroke, cx);
+        if self.window_sheet_key(keystroke, cx) {
             cx.stop_propagation();
             return;
         }

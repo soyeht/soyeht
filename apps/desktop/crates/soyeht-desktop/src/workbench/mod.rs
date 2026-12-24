@@ -102,7 +102,7 @@ pub struct Workbench {
     /// The first field of a form that just opened, which takes the keyboard on the next frame
     /// before any pane does.
     pub(crate) field_request: Option<FocusHandle>,
-    /// Whether a sheet that takes every key holds the keyboard (`hold_sheet_keys`).
+    /// Whether a sheet that owns the keys holds the keyboard (`hold_sheet_keys`).
     pub(crate) sheet_holds_keys: bool,
     /// The picker of another machine's folders while it is open.
     pub(crate) folder_choice: Option<crate::folder_flow::FolderChoice>,
@@ -307,6 +307,7 @@ impl Workbench {
         }
         crate::pairing_ui::settle(self, cx);
         if self.switch.is_some() {
+            self.settle_switch();
             self.choose_first_harness(cx);
         }
         if repaint {

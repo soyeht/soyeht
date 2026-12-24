@@ -27,7 +27,7 @@ extension EngineClient {
   public func findInEditorFile(
     _ fileId: String, query: FileFindQuery, from: TextPosition, direction: FileFindDirection
   ) async throws -> FileFindResult {
-    await settleEditorWrites(fileId)
+    try await settleEditorWritesFully(fileId)
     guard let view = editorFiles[fileId], let loaded = view.viewport else {
       throw ClientFailure.invalidSnapshot
     }
@@ -35,27 +35,16 @@ extension EngineClient {
       fileId, revision: view.file.revision, query: query, from: from, direction: direction,
       page: loaded)
     guard let current = result.current else { return result }
-    let line = current.range.start.line
-    let landing = EditorViewportPaging.landingStart(
-      line: line, loadedFrom: loaded.fromLine, loadedTo: loaded.toLine,
-      askedLines: view.viewportRequestedLines)
-    if landing != loaded.fromLine {
-      var page = try await readEditorFile(
-        fileId: fileId, revision: result.revision, fromLine: landing,
-        lineCount: EditorViewportPaging.pageLines)
-      if page.toLine <= line {
-        // A page the engine cut short ended before the match: read it again from the match.
-        page = try await readEditorFile(
-          fileId: fileId, revision: result.revision, fromLine: line,
-          lineCount: EditorViewportPaging.pageLines)
-      }
+    let shown = editorFiles[fileId]?.viewport?.fromLine
+    try await showEditorTarget(
+      EditorNavigationTarget(
+        id: UUID().uuidString, fileId: fileId, position: current.range.start,
+        selectionEnd: current.range.end))
+    if let page = editorFiles[fileId]?.viewport, page.fromLine != shown {
       result = try await requestEditorFind(
-        fileId, revision: result.revision, query: query, from: current.range.start,
+        fileId, revision: page.file.revision, query: query, from: current.range.start,
         direction: .next, page: page)
     }
-    editorNavigationTarget = EditorNavigationTarget(
-      id: UUID().uuidString, fileId: fileId, position: current.range.start,
-      selectionEnd: current.range.end)
     return result
   }
 
@@ -65,7 +54,7 @@ extension EngineClient {
   public func replaceInEditorFile(
     _ fileId: String, query: FileFindQuery, replacement: String, range: SoyehtProtocol.TextRange?
   ) async throws -> FileReplaceResult {
-    await settleEditorWrites(fileId)
+    try await settleEditorWritesFully(fileId)
     invalidateEditorRefresh(fileId)
     guard let revision = editorFiles[fileId]?.file.revision else {
       throw ClientFailure.invalidSnapshot

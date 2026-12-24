@@ -20,8 +20,8 @@ use soyeht_client::r#move::{
 use soyeht_protocol::client_policy::{
     MOVE_BUTTON, MOVE_CANCEL_MOVE, MOVE_CHECK_FAILED, MOVE_CHECKING, MOVE_CLONE_IT, MOVE_CONTINUE,
     MOVE_CONTINUE_AFTER, MOVE_DATA_NOTICE, MOVE_DIFFERENT_ORIGIN, MOVE_DONE, MOVE_FINISH,
-    MOVE_FORCE, MOVE_PUSH_IT, MOVE_PUSHING, MOVE_READY, MOVE_SAME_PROJECT, MOVE_SHEET_MACHINE,
-    MOVE_SHEET_PROJECT, MOVE_STOP_TURN, MOVE_TITLE, MOVE_TRY_AGAIN, MOVE_WAIT,
+    MOVE_FORCE, MOVE_PUSH_IT, MOVE_PUSHING, MOVE_READY, MOVE_RELEASE_KEEP, MOVE_SAME_PROJECT,
+    MOVE_SHEET_MACHINE, MOVE_SHEET_PROJECT, MOVE_STOP_TURN, MOVE_TITLE, MOVE_TRY_AGAIN, MOVE_WAIT,
 };
 
 /// The sheet over the whole window while the person has it open.
@@ -32,24 +32,22 @@ pub(super) fn move_sheet(
 ) -> Option<AnyElement> {
     let ui = wb.moving.as_ref().filter(|ui| ui.shown)?;
     let card = &ui.sheet;
-    let close = close_button("move-close", palette);
-    // The X is dimmed and does nothing while the sheet refuses it: a pause the person could not
-    // find again stays open.
-    let close = if crate::move_ui::refuses(wb, Act::Close) {
-        close.opacity(pane_interior::DISABLED_OPACITY)
-    } else {
-        close.on_click(pressed(Act::Close, cx))
-    };
+    let close = close_button("move-close", palette).on_click(pressed(Act::Close, cx));
     let subtitle = match &card.stage {
         // The branch is pushed from the pane's computer: its pane is what the page names.
         Stage::Choosing | Stage::Pushing => SharedString::from(ui.pane_name.clone()),
         _ => alone(card.candidate().map_or("", |chosen| &chosen.name)),
     };
+    let question = move_ui::release_question(wb);
     let body = match &card.stage {
+        _ if question.is_some() => release_page(question.unwrap_or_default(), palette, cx),
         Stage::Choosing => choosing_page(cx, palette, card),
         Stage::Pushing => pushing_page(palette),
         Stage::Moving { .. } => moving_page(card, cx, palette),
-        Stage::Ended(ended) => ended_page(ended, card, palette, cx),
+        Stage::Ended(ended) => {
+            let paused = ui.paused_lines(&wb.state, &wb.computers);
+            ended_page(ended, card, paused, palette, cx)
+        }
     };
     Some(sheet::over_window(
         wb,
@@ -471,6 +469,7 @@ fn moving_page(
 fn ended_page(
     ended: &Ended,
     card: &Sheet,
+    paused: Vec<String>,
     palette: &'static Palette,
     cx: &mut Context<Workbench>,
 ) -> Vec<AnyElement> {
@@ -527,8 +526,8 @@ fn ended_page(
                 vec![done_button(palette, true, cx, false)]
             },
         ),
-        Ended::Paused { lines, actions, .. } => (
-            lines.clone(),
+        Ended::Paused { actions, .. } => (
+            paused,
             actions
                 .iter()
                 .enumerate()
@@ -536,7 +535,31 @@ fn ended_page(
                 .collect(),
         ),
     };
-    let mut page: Vec<AnyElement> = lines
+    let mut page = said_lines(palette, &lines);
+    page.push(footer(palette, String::new(), buttons));
+    page
+}
+
+/// The question before a release: the answer that leaves the session as it is comes first and is the
+/// one Return gives.
+fn release_page(
+    question: String,
+    palette: &'static Palette,
+    cx: &mut Context<Workbench>,
+) -> Vec<AnyElement> {
+    let keep = ("move-keep".into(), MOVE_RELEASE_KEEP);
+    let buttons = vec![
+        button(palette, keep, true, Act::Close, cx),
+        action_button(palette, Action::Force, false, cx),
+    ];
+    let mut page = said_lines(palette, &[question]);
+    page.push(footer(palette, String::new(), buttons));
+    page
+}
+
+/// The lines of a last page: what happened, and under it what follows from it.
+fn said_lines(palette: &'static Palette, lines: &[String]) -> Vec<AnyElement> {
+    lines
         .iter()
         .enumerate()
         .map(|(order, line)| {
@@ -548,9 +571,7 @@ fn ended_page(
             text.child(SharedString::from(line.clone()))
                 .into_any_element()
         })
-        .collect();
-    page.push(footer(palette, String::new(), buttons));
-    page
+        .collect()
 }
 
 /// A button of the sheet: its words, and what pressing it does.

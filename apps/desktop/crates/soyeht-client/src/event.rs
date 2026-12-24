@@ -86,6 +86,12 @@ pub enum Event {
     TranscriptFailed { pane_id: String },
     /// The request to open a pane that `ticket` names failed.
     OpenFailed { ticket: u64 },
+    /// The engine did not take a request to switch a pane's agent, so no switch started.
+    SwitchRefused {
+        pane_id: String,
+        cause: String,
+        reason: String,
+    },
     /// The engine did not store the arrangement of a workspace (`Command::SetLayout`).
     LayoutRejected { workspace_id: String },
     /// The usage of every provider.
