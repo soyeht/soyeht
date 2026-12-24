@@ -1,4 +1,5 @@
 use super::*;
+use crate::testing::vector;
 use soyeht_protocol::{MoveSummary, MoveTargetCheckResult};
 
 fn summary(turn_running: bool, native_likely: bool) -> MoveSummary {
@@ -122,6 +123,40 @@ fn a_turn_that_runs_moves_only_when_the_person_stops_it() {
         !idle.continue_work,
         "an agent that waits continues only when asked"
     );
+}
+
+/// The `preselected` section of `contracts/vectors/move.json`, which the Mac passes too.
+#[test]
+fn the_sheet_chooses_the_computer_the_vector_says() {
+    for case in vector("move")["preselected"]["cases"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let computers: Vec<_> = (0..case["computers"].as_u64().unwrap())
+            .map(|index| (format!("e{index}"), format!("Computer {index}")))
+            .collect();
+        let mut sheet = Sheet::new("pane-1", "Claude Code", &computers);
+        for step in case["steps"].as_array().unwrap() {
+            let index = step["computer"].as_u64().map(|index| index as usize);
+            match (step["does"].as_str().unwrap(), index) {
+                ("asksAgain", None) => sheet.check_again(),
+                ("ready", Some(index)) => ready(&mut sheet, index, false),
+                ("picked", Some(index)) => sheet.choose(index),
+                ("refused", Some(index)) => sheet.apply(Update::Checked {
+                    index,
+                    answer: Err(refusal("repository_not_found")),
+                }),
+                ("failed", Some(index)) => sheet.apply(Update::Checked {
+                    index,
+                    answer: Err(Box::new(Outcome::Stopped {
+                        cause: Cause::Failed("timeout".into()),
+                        try_again: true,
+                    })),
+                }),
+                step => panic!("{name}: unknown step {step:?}"),
+            }
+            let chosen = step["chosen"].as_u64().map(|index| index as usize);
+            assert_eq!(sheet.chosen, chosen, "{name}: after {step}");
+        }
+    }
 }
 
 #[test]

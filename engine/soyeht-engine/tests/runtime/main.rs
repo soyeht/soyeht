@@ -58,6 +58,7 @@ mod beat_board_and_messages;
 mod cancel_and_agent_auth;
 mod chief_notices;
 mod chief_opens_panes;
+mod device_revoke_command;
 // Its harness is a `#!/bin/sh` stub, and it reads what a shell prints.
 #[cfg(unix)]
 mod disk_work_off_the_lock;
@@ -67,6 +68,7 @@ mod harness_catalogue_and_mcp;
 // Both of its tests are for Unix only.
 #[cfg(unix)]
 mod harness_race;
+mod harness_read_off_the_lock;
 mod harness_switch;
 mod harness_switch_names_and_failures;
 mod ink_recognition;
@@ -608,8 +610,8 @@ fn wait_for_editor_file(
 /// engine can close nothing afterwards. Count a process that the engine closes only after
 /// `wait_for_open_processes`, which reads the registry file and takes nothing over.
 fn process_instances(rig: &Rig) -> Vec<soyeht_ptyd::wire::Instance> {
-    let generation = rig.supervisor_takeover_generation().unwrap();
-    process_instances_at(rig, generation)
+    let linked = process_registry(rig)["engine_generation"].as_u64().unwrap();
+    process_instances_at(rig, linked + 1)
 }
 
 /// Waits until `count` processes of the rig are open. A harness switch retires the old process
@@ -638,10 +640,22 @@ fn assert_open_processes(rig: &Rig, count: usize) {
     assert_eq!(process_instances(rig).len(), count);
 }
 
+/// The supervisor's registry file, once the engine is in it. The rig waits for the engine only, so a
+/// test that reads the file early, before the supervisor has started, waits here.
+fn process_registry(rig: &Rig) -> Value {
+    eventually("the supervisor's registry", || {
+        let bytes =
+            fs::read(rig.path.join("ptyd-registry.json")).map_err(|error| error.to_string())?;
+        let registry: Value = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+        match registry["engine_generation"].as_u64() {
+            Some(1..) => Ok(registry),
+            _ => Err("no engine has linked".to_owned()),
+        }
+    })
+}
+
 fn process_registry_instances(rig: &Rig) -> Vec<soyeht_ptyd::wire::Instance> {
-    let bytes = fs::read(rig.path.join("ptyd-registry.json")).unwrap();
-    let registry: Value = serde_json::from_slice(&bytes).unwrap();
-    registry["instances"]
+    process_registry(rig)["instances"]
         .as_object()
         .unwrap()
         .values()

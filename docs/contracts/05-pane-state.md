@@ -173,7 +173,7 @@ the labels; decide per harness. Learn from issues: “notification with two mean
 “sticky state”, “background shell”, “permission prompt that looks idle”.
 
 ## Review applied (2026-09-10, finding R12)
-One enum for both pane types: `starting`, `working`, `idle`, `waiting_for_you`, `cancelling`, `no_signal`, `recovering` (engine reconnecting to ptyd), `dead`, `unknown`. Each state carries `source` (`protocol | hook | osc | screen | none`) and `confidence` (0–1). A pane comes to `waiting_for_you` in one of two ways: by an open request, or, in a terminal pane, by its harness, which says so itself with a `blocked` report or through a hook (section 3.1), with no request behind it; `no_signal` neither clears a request nor releases the loop/`task_next`; `starting` never becomes `idle` without a real signal; for an agent pane that signal is the open session (`pane.session_started`).
+One enum for both pane types: `starting`, `working`, `idle`, `waiting_for_you`, `cancelling`, `no_signal`, `recovering` (the pane's process was lost or stopped and the engine is starting it again; this lasts as long as the supervisor is away or the start is being tried again, and while the agent itself is recovering `pane.harness.switch` answers `pane_busy`), `dead`, `unknown`. Each state carries `source` (`protocol | hook | osc | screen | none`) and `confidence` (0–1). A pane comes to `waiting_for_you` in one of two ways: by an open request, or, in a terminal pane, by its harness, which says so itself with a `blocked` report or through a hook (section 3.1), with no request behind it; `no_signal` neither clears a request nor releases the loop/`task_next`; `starting` never becomes `idle` without a real signal; for an agent pane that signal is the open session (`pane.session_started`).
 
 ## Exit status of a dead terminal
 A terminal pane in the `dead` state carries `exitCode` when the supervisor recorded the process's
@@ -190,6 +190,13 @@ Codex, OpenCode or Cursor Agent (not any other program, and not a harness in WSL
 processes are not the pane's). The pane then carries `terminalHarness` with `id` (the registry id the apps know it by),
 `name` and, when its install path carries one, `version`. It is absent while the foreground is a shell or anything else,
 and `pane.updated` carries every change of it.
+
+**Starting one.** A person starts a terminal that runs a harness with `pane.create {mode: "terminal", harness}`,
+which gives it its hooks (contract 28, section 3); without `harness` the pane is a plain shell, which is the default
+everywhere. The apps offer the harnesses of `contracts/vectors/new-pane-terminal.json`: exactly the ones `harness.list`
+marks with `startsInTerminal`. A chosen one that stops being offered creates nothing. `soyeht pane create --shell
+--harness ID` passes the id as it is, and the engine refuses one it does not know, has no terminal hooks for or finds
+no program of.
 
 **What the supervisor reports.** `Foreground` (the `foreground` feature of the supervisor's welcome; an engine sends it only to a supervisor that lists it, and a supervisor that does not leaves every terminal without a harness) lists, for terminals the engine names, the programs
 in their foreground, each with its pid, executable path and `argv`. On macOS and Linux it is the leader of the terminal's

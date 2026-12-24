@@ -67,13 +67,17 @@ struct PaneCommands: Commands {
   }
 }
 
-/// "Move to…" (contract 26): enabled where the pane commands act and the selected pane can move.
+/// "Move to…" (contract 26): enabled where the pane commands act and the selected pane can move. When it
+/// cannot, a line under the item says why.
 private struct PaneMoveItem: View {
   let menu: PaneMenuAvailability
 
   var body: some View {
-    Button("Move to…") { NotificationCenter.default.post(name: .moveSoyehtPane, object: nil) }
-      .disabled(!menu.offersMove)
+    Button(ClientPolicy.moveMenu) {
+      NotificationCenter.default.post(name: .moveSoyehtPane, object: nil)
+    }
+    .disabled(!menu.offersMove)
+    if let reason = menu.moveReason { Text(verbatim: reason) }
   }
 }
 
