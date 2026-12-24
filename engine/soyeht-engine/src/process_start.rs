@@ -471,7 +471,7 @@ mod tests {
 
     #[test]
     fn a_pane_is_started_off_the_lock_and_adopts_its_process_when_the_tick_applies_it() {
-        let gate = Gate::default();
+        let gate = Gate::new("the supervisor's start");
         let held = gate.clone();
         let (mut core, directory, requests) = held_core(move || held.wait());
 
@@ -546,7 +546,7 @@ mod tests {
 
     #[test]
     fn a_process_that_replaces_another_starts_after_the_close_of_the_one_it_replaces() {
-        let gate = Gate::default();
+        let gate = Gate::new("the supervisor's close");
         let held = gate.clone();
         let (mut core, directory, requests) = held_core(move || held.wait());
         // Both calls return while the supervisor cannot answer the close: the restart waits for

@@ -230,8 +230,8 @@ mod tests {
     }
 
     #[test]
-    fn only_a_few_lookups_run_at_once_and_the_rest_are_refused_at_once() {
-        let gate = Gate::default();
+    fn only_a_few_lookups_run_at_once_and_the_rest_are_refused_without_waiting_for_a_place() {
+        let gate = Gate::new("the tailnet daemon");
         let held = gate.clone();
         let (peers, asked, _) = peers(
             move |_| {

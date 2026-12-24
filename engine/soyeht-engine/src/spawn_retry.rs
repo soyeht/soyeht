@@ -689,7 +689,7 @@ mod tests {
         core.background = crate::offload::Background::default();
         let closed = Arc::new(AtomicUsize::new(0));
         let count = Arc::clone(&closed);
-        let gate = crate::test_panes::Gate::default();
+        let gate = crate::test_panes::Gate::new("the supervisor's close");
         let held = gate.clone();
         // A supervisor that does not close a process until the test lets it.
         core.link_supervisor(Box::new(crate::test_panes::Answering(move |request| {

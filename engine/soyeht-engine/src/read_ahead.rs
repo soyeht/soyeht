@@ -288,7 +288,7 @@ mod tests {
 
     #[test]
     fn a_read_waits_off_the_lock_and_the_poll_takes_it_after_the_tick_applied_it() {
-        let gate = Gate::default();
+        let gate = Gate::new("the supervisor's read");
         let held = gate.clone();
         let (mut core, directory, asked) = core_holding(move || held.wait());
 
