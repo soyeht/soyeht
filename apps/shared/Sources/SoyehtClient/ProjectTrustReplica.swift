@@ -13,8 +13,9 @@ public final class ProjectTrustReplica: ClientReplica {
   public private(set) var entries: [String: ProjectTrust] = [:]
   /// The workspace whose sheet the person asked to see again (the editor's restricted marker).
   public private(set) var requested: String?
-  /// The answer the engine did not record, which the sheet says until the person closes it. A
-  /// disconnect keeps it: it is often what the sheet has to say.
+  /// The answer the engine did not record, which the sheet says until the person closes it or the
+  /// engine reports a trust change for that workspace. A disconnect keeps it: it is often what
+  /// the sheet has to say.
   public private(set) var notice: ProjectTrustNotice?
   /// Workspaces whose prompt was dismissed in this app session. A disconnect keeps them: the
   /// answer is owed to the person, not to the connection. Observed, because putting a question
@@ -29,8 +30,11 @@ public final class ProjectTrustReplica: ClientReplica {
     entries = Dictionary(items.map { ($0.workspaceId, $0.trust) }) { _, last in last }
   }
 
+  /// A change for the workspace a notice is about ends the notice: after a timeout the engine may
+  /// have taken the answer after all.
   func apply(_ event: ProjectTrustChangedEvent) {
     apply(workspaceIds: event.workspaceIds, trust: event.trust)
+    if let notice, event.workspaceIds.contains(notice.workspaceId) { self.notice = nil }
   }
 
   func apply(_ result: ProjectTrustSetResult) {

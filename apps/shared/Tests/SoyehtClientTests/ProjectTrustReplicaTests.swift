@@ -338,7 +338,7 @@ private func notice(
     ClientFailure.remote(ErrorKind.internal_error.rawValue, "database is locked"),
     ClientFailure.requestTimeout("project.trust.set"),
     ClientFailure.requestLineFull("project.trust.set"),
-    ClientFailure.disconnected, CancellationError(), URLError(.timedOut),
+    ClientFailure.disconnected, URLError(.timedOut),
   ] as [any Error & Sendable])
 func everyFailedAnswerFreesTheQuestionAndSaysWhy(_ failure: any Error & Sendable) async {
   let client = undecidedClient(failing: refusal)
@@ -364,6 +364,30 @@ func everyFailedAnswerFreesTheQuestionAndSaysWhy(_ failure: any Error & Sendable
 
   let next = undecidedClient(failing: refusal)
   #expect(next.projectTrustSheet(selected: "a") == .question(workspaceId: "a"))
+}
+
+@MainActor @Test func aCancelledAnswerFreesTheQuestionAndSaysNothing() async {
+  let client = undecidedClient(failing: refusal)
+  client.requestStub = { _, _ in throw CancellationError() }
+
+  #expect(await !client.setProjectTrust(workspaceId: "a", to: .trusted))
+
+  #expect(client.projectTrustSheet(selected: "a") == nil)
+  #expect(client.projectTrust.notice == nil)
+  #expect(client.problem == nil)
+}
+
+/// After a timeout the engine may have taken the answer, and says so with the change event.
+@MainActor @Test func aTrustChangeForTheWorkspaceEndsWhatTheSheetHadToSay() async {
+  let client = undecidedClient(failing: .requestTimeout("project.trust.set"))
+  await client.setProjectTrust(workspaceId: "a", to: .trusted)
+
+  client.projectTrust.apply(changed(["elsewhere"], .trusted))
+  #expect(client.projectTrust.notice != nil)
+
+  client.projectTrust.apply(changed(["a"], .trusted))
+  #expect(client.projectTrust.notice == nil)
+  #expect(client.projectTrustSheet(selected: "a") == nil)
 }
 
 @MainActor @Test func closingAWorkspaceDropsWhatItsSheetHadToSay() async {

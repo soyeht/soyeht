@@ -71,7 +71,10 @@ transaction, then every language server of that folder follows the new answer (s
     restricted), or `projectTrustRefusedTrusted` when a review of a trusted folder was refused; under it
     the engine's sentence (`machineSignedAppOnly` for a Mac reached by `ssh`, contract 22);
   - any other failure (the connection lost in the middle of the request, say): `projectTrustFailed`, which
-    says nothing of the folder's state, because the engine may have taken the answer.
+    says nothing of the folder's state, because the engine may have taken the answer; under it, what the
+    failure says. A `project.trust_changed` for that workspace closes the sheet.
+
+  A cancelled request is not a failed answer: the question is put off and the sheet says nothing.
 
   Closing that sheet (the button, Escape, a swipe) is not an answer. Neither that workspace nor another
   one with the same path is asked about by itself again in that run of the app. The question is offered
@@ -84,7 +87,10 @@ transaction, then every language server of that folder follows the new answer (s
   `.alert` and `.confirmationDialog`, and a file panel run app-modally uses `runModalLettingQuit`.
   `scripts/check_mac_questions.py` fails on any other way. Both tell SwiftUI through its own
   modifiers (macOS 15.4). On 15.0 to 15.3 the window holds the rule (`SheetsNeverPreventQuit`).
-  A question left unanswered at Quit is not answered, and is asked again at the next launch.
+  A question left unanswered at Quit is not answered. Those asked at launch (this one, moving to
+  Applications, starting at login) are asked again at the next launch. The keep-or-delete question of
+  captured experiment data (`PaneExperimentCapture`) is not: Quit leaves the data on disk, records no
+  choice, and the app does not ask again by itself.
 - `lsp.status` says what a server is doing: `state: "restricted"` with a `detail` naming the reason when it
   did not start, and `safeMode: true` when it runs with the code-running features off. The editor shows both.
 

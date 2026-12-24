@@ -30,7 +30,8 @@ extension EngineClient {
   /// Answers the trust question of `workspaceId`'s folder and returns whether the engine took the
   /// answer. When it did not, the sheet says so in place of the question
   /// (`ProjectTrustNotice`) and the folder is not asked about by itself again in this session, so
-  /// a refusal can neither trap the person nor loop.
+  /// a refusal can neither trap the person nor loop. A cancelled request is not a failed answer:
+  /// the question is put off and nothing is said.
   @discardableResult
   public func setProjectTrust(workspaceId: String, to choice: ProjectTrustChoice) async -> Bool {
     let folder = workspaceFolder(workspaceId)
@@ -43,6 +44,9 @@ extension EngineClient {
       projectTrust.apply(result)
       projectTrust.recorded(folder: folder)
       return true
+    } catch is CancellationError {
+      projectTrust.putOff(workspaceId)
+      return false
     } catch {
       projectTrust.notRecorded(
         ProjectTrustPresentation.notice(
