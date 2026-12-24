@@ -214,8 +214,8 @@ watches the disk, keeps history); the app renders and edits.
       `countEveryMs` while it never is, never more often. It goes between two writes, which do not
       wait for its answer, so a count that is late or fails stops no key. The engine counts beside
       its writes and refuses (`stale_version`) the count of a text that changed meanwhile. So while
-      keys wait to be written none succeeds: the count comes when the last of them is, within
-      `countEveryMs`. The cases are `counting` of `contracts/vectors/writing.json`.
+      keys wait to be written a count may not succeed: the one that does comes when the last of
+      them is written, within `countEveryMs`. The cases are `counting` of `contracts/vectors/writing.json`.
 15. Reload when the file changes on disk (engine watcher): the view follows
     and marks the changed lines; if you changed the file too, show a conflict
     with both versions, never overwrite silently.
