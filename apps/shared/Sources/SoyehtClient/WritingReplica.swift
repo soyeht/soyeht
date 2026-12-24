@@ -72,9 +72,10 @@ extension EngineClient {
   /// connection reads the selected pane as it settles, so that pane does not ask again: a key
   /// pressed between a read and its answer can be redrawn away, and two reads double that time.
   public func loadWritingPaneForItsView(_ paneId: String) async throws {
-    if writingPaneReadByConnection == paneId {
+    // Only a load that is skipped takes the promise, so the settle knows which pane waits.
+    if writingPaneReadByConnection == paneId, selectedPaneId == paneId {
       writingPaneReadByConnection = nil
-      if selectedPaneId == paneId { return }
+      return
     }
     try await loadWritingPane(paneId)
   }
