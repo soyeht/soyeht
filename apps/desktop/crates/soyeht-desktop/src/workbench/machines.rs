@@ -7,6 +7,7 @@
 
 pub(crate) mod form;
 mod press;
+mod unseen;
 
 use super::Workbench;
 use crate::{
@@ -23,7 +24,7 @@ use crate::{
 use gpui::{Context, Task};
 use press::show_dialling;
 use soyeht_client::{
-    Command, Connection, Effect, Engine, Error, Event, InView, State,
+    Command, Connection, Engine, Event, InView, State,
     attention::Cursor,
     file_links::Dialect,
     machines::{
@@ -398,7 +399,7 @@ fn apply_from(
             .any(|event| !matches!(event, Event::Terminal(_)));
         for event in events {
             let effects = parked.state.apply(event);
-            carry_out(&machine.engine, &mut parked.state, place, effects);
+            unseen::carry_out(&machine.engine, &mut parked.state, place, effects);
         }
         parked.state.draw_one_overdue_history();
         // Only the list of machines and its marks can have changed on screen.
@@ -539,40 +540,6 @@ fn machine_task(
             }
         }
     })
-}
-
-/// Does what the replica of a machine that is not in view asks of its engine. What only the window
-/// in front can do (taking the keyboard) waits until the machine is in view.
-fn carry_out(engine: &Engine, state: &mut State, place: TerminalPlace, effects: Vec<Effect>) {
-    let mut pending = effects;
-    while !pending.is_empty() {
-        let mut next = Vec::new();
-        for effect in pending {
-            let mut commands = effect.commands();
-            match effect {
-                Effect::Resync => engine.resync(),
-                Effect::StoreLayout {
-                    workspace_id,
-                    layout,
-                } => commands.push(Command::SetLayout {
-                    workspace_id,
-                    layout,
-                }),
-                Effect::Send(command) => commands.push(command),
-                _ => {}
-            }
-            for command in commands {
-                let command = place.sized(state, command);
-                let failure = command.failure(&Error::Busy);
-                if engine.send(command).is_err()
-                    && let Some(event) = failure
-                {
-                    next.extend(state.apply(event));
-                }
-            }
-        }
-        pending = next;
-    }
 }
 
 /// Sets of machines, and a window with a second one, for the tests here and of the places a
@@ -762,39 +729,6 @@ mod tests {
         let target = Target::parse("ana@box").unwrap();
         assert_eq!(roster.keep("box", target), Err(MACHINE_NOT_SAVED));
         assert!(!roster.has_remote());
-    }
-
-    #[gpui::test]
-    fn a_terminal_opened_on_a_machine_that_is_not_in_view_has_the_room_of_the_window(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        let workbench = testing::window(cx, true);
-        testing::draw(cx, &workbench);
-        workbench.update(cx, |this, _| {
-            let room = this.stage.room;
-            let local = MachineId::local();
-            let parked = this.machines.parked.get_mut(&local).unwrap();
-            assert!(parked.stage.room.is_none(), "it was never drawn");
-            let connected = Event::Connected(testing::snapshot("terminal"));
-            parked.state.apply(connected);
-            let workspace = parked.state.selected_workspace().unwrap();
-            let workspace_id = workspace.workspace_id.clone();
-            parked.state.expect_open(7, &workspace_id);
-            let place = TerminalPlace::new(room, &parked.stage, parked.destination);
-            let shell = parked
-                .state
-                .open_pane_request(workspace_id.clone(), None, None, 7);
-            let asked = |command| match command {
-                Command::CreateTerminal { size, .. } => size,
-                _ => None,
-            };
-            let there = asked(place.sized(&parked.state, shell.clone()));
-            // The machine in view has the same panes, and asks for the size they are drawn at.
-            this.state.expect_open(7, &workspace_id);
-            let here = asked(this.sized(shell));
-            assert!(here.is_some());
-            assert_eq!(there, here);
-        });
     }
 
     #[test]
