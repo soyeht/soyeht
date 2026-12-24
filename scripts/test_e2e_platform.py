@@ -2,6 +2,7 @@ import hmac
 import io
 import json
 import os
+import signal
 import socket
 import sqlite3
 import subprocess
@@ -363,6 +364,49 @@ class ProcessLauncherTest(unittest.TestCase):
             launcher.stop("engine")
             launcher.wait_gone("engine")
             self.assertFalse(launcher.exists("engine"))
+
+
+@unittest.skipIf(platform.WINDOWS, "Windows has no process groups of this kind")
+class SignalGroupTest(unittest.TestCase):
+    """Only processes these tests start are signalled."""
+
+    def leader(self):
+        process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+                                   start_new_session=True)
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        return process
+
+    def test_a_group_whose_only_process_is_dead_and_not_collected_is_done(self):
+        process = self.leader()
+        self.assertEqual(len(platform.living_members(process.pid)), 1)
+        process.kill()  # and not waited for, so it stays in its group
+        while platform.living_members(process.pid):
+            pass  # each look starts `ps`, which is pause enough
+        platform.signal_group(process.pid, signal.SIGKILL)
+        self.assertIsNone(process.returncode)
+        process.wait()
+        platform.signal_group(process.pid, signal.SIGKILL)  # and so is one that is gone
+
+    def test_a_refusal_for_a_group_with_a_living_process_stands_and_names_it(self):
+        process = self.leader()
+        with mock.patch.object(os, "killpg", side_effect=PermissionError(1, "not permitted")), \
+                self.assertRaises(PermissionError) as refused:
+            platform.signal_group(process.pid, signal.SIGKILL)
+        self.assertIn(f"still has {process.pid} (", str(refused.exception))
+
+    def test_a_refusal_stands_when_the_group_cannot_be_looked_at(self):
+        with mock.patch.object(os, "killpg", side_effect=PermissionError(1, "not permitted")), \
+                mock.patch.object(subprocess, "run", side_effect=FileNotFoundError("ps")), \
+                self.assertRaisesRegex(PermissionError, "not permitted"):
+            platform.signal_group(os.getpid(), signal.SIGKILL)
+
+    def test_a_refusal_for_a_group_with_nobody_left_is_not_an_error(self):
+        process = self.leader()
+        process.kill()
+        process.wait()
+        with mock.patch.object(os, "killpg", side_effect=PermissionError(1, "not permitted")):
+            platform.signal_group(process.pid, signal.SIGKILL)
 
 
 class DatabaseHelper(unittest.TestCase):
