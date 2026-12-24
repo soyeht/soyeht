@@ -149,7 +149,10 @@ Each layer depends only on the layers listed above it.
    pane) and the loop that drives them, which reaches the microphone, the
    speaker, the recognizer and the voice only through its own traits, with no audio, no model
    and no device of its own. `soyeht-voice-audio` implements the microphone and the speaker with
-   cpal (the one crate that talks to the system's audio); `soyeht-voice-models` implements the
+   cpal (the one crate that talks to the system's audio; besides `soyeht-voice` it may depend only on
+   `soyeht-protocol`, for the deadline of a device's start from the shared policy, and on
+   `soyeht-platform`, for the log line through `soyeht_platform::log` and its panic guard, ADR 0229);
+   `soyeht-voice-models` implements the
    voice-activity and end-of-turn models, Whisper and Kokoro on the ONNX Runtime, which is
    `soyeht-onnx-runtime`'s (loaded at run time from a file the person installs with the models; its
    folder is the one the avatar build reads), and the pinned, checked, opt-in download of those
@@ -242,7 +245,8 @@ ADR when you change a boundary.
   (`remote`, contract 22; `contracts/vectors/ssh-route.json` holds its cases), the Mac client's apply
   slice, the web read's settle poll
   and deadline share, the terminal input chunk, the `caps` (waiting messages read, links found in one
-  text, pages of a model catalogue, tool calls the ticker lists, the bytes the client's backlog of
+  text, pages of a model catalogue, tool calls the ticker lists, characters of a subject the pane
+  header shows, the bytes the client's backlog of
   unapplied frames may hold, the requests it lets wait for the engine at once and the deadline windows
   a request waits while the engine answers others), the usage and context band thresholds and ring opacities,
   the weekly-window rule, provider names, which configuration selector is the model, effort or
@@ -429,8 +433,10 @@ ceiling at a minute to show that none relies on the safety net.
 The helpers that walk a project folder, hash a program or prepare a harness, listed in ADR 0079
 ("Enforcement"), refuse a thread that holds the lock (`disk_walk::refuse_under_lock`); a new helper of
 that kind does too. `disk_walk::Accepted` lists the walks the ADR accepts there.
+A write to a file waits as well, for as long as the disk does. A terminal's output is queued with
+`Screen::append_deferred` and written off the lock by `terminal_writes` (ADR 0095).
 `tests/blocking_io_rule.rs` and `tests/core_lock.rs` enforce this; the first counts the callers
-of `pty_request` that have not moved yet, and the count may not grow.
+of `pty_request` and the segment writes that have not moved yet, and the counts may not grow.
 
 ## Test hooks
 

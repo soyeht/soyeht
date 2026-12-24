@@ -16,6 +16,7 @@ struct NewPaneSheet: View {
   @State private var submitting = false
   /// The person asked for the pane while it could not be made.
   @State private var refused = false
+  @State private var promptWidth = Double.infinity
   @FocusState private var promptFocused: Bool
   /// The prompt takes the keyboard when it first appears, and after the person asks for an agent here:
   /// not when it is drawn again while they type in a pane beside the form.
@@ -37,6 +38,7 @@ struct NewPaneSheet: View {
   private var canCreate: Bool { !submitting && refusal == nil }
   private var catalogue: AgentCatalogue? { client.agentCatalogues[form.harness] }
   private var effortOption: ConfigOption? { client.effortOption(harness: form.harness) }
+  private var hintRoom: Double? { NewPanePromptLayout.shortcutHintRoom(fieldWidth: promptWidth) }
 
   var body: some View {
     VStack(spacing: MacTheme.Space.x8) {
@@ -77,7 +79,7 @@ struct NewPaneSheet: View {
                   }
                   // Return creates the pane, as it sends in the agent's own composer.
                   .onSubmit(create)
-                  .padding(.trailing, PaneLayoutContentMetrics.newPanePromptTrailingInset)
+                  .padding(.trailing, hintRoom ?? 0)
                   .keepsHostPathsOut(of: $form.prompt, for: client)
                   .accessibilityLabel("Ask anything")
                   .accessibilityHint("Type the first message for the new agent")
@@ -85,6 +87,7 @@ struct NewPaneSheet: View {
                   Text("Ask anything. Choose a directory and an agent below.")
                     .font(MacTheme.ui(MacTheme.TypeScale.body))
                     .foregroundStyle(MacTheme.muted)
+                    .padding(.trailing, hintRoom ?? 0)
                     .allowsHitTesting(false)
                 }
                 HStack {
@@ -95,7 +98,15 @@ struct NewPaneSheet: View {
                     .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
                     .foregroundStyle(MacTheme.muted)
                     .accessibilityLabel("Focus new agent message")
+                    // Not drawn where it does not fit; its shortcut still works.
+                    .opacity(hintRoom == nil ? 0 : 1)
+                    .allowsHitTesting(hintRoom != nil)
                 }
+              }
+              .onGeometryChange(for: Double.self) {
+                Double($0.size.width)
+              } action: {
+                promptWidth = $0
               }
               .contentShape(Rectangle())
               .onTapGesture { promptFocused = true }

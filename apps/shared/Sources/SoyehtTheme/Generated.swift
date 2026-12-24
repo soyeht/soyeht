@@ -270,6 +270,7 @@ public enum DesignTokens {
     public static let newPaneFormHeight: CGFloat = 150
     public static let newPaneMetadataHeight: CGFloat = 32
     public static let newPaneCompactFooterHeight: CGFloat = 64
+    public static let newPaneHintTextWidth: CGFloat = 180
   }
 
   public enum Layout {
@@ -398,7 +399,7 @@ public enum DesignTokens {
     public static let ringLineWidth: CGFloat = 3
     public static let contextSpacing: CGFloat = 6
     public static let contextHorizontalPadding: CGFloat = 4
-    public static let chipsMinimumWidth: CGFloat = 112
+    public static let chipMinimumWidth: CGFloat = 72
     public static let contextPercentageWidth: CGFloat = 30
   }
 
