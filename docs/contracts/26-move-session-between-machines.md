@@ -982,8 +982,48 @@ and can finish it from the engines' states alone.
 - **Where.** "Move to..." in the pane's menu and in the command palette, on an agent pane that
   belongs to a machine whose engine offers `session-move`. It is disabled with the reason when it
   cannot work: on a terminal ("In a terminal, the conversation belongs to the program that runs
-  there"), on a record ("Already moved to {machine}"), when there is no other machine with the
-  capability ("Add another computer to move a session to it", with the action of contract 22).
+  there"), on a record ("Already moved to {machine}"), when there is no other machine
+  ("Add another computer to move a session to it", with the action of contract 22), or when none of
+  them can take it (below).
+- **Which computers the Windows and Linux app gives a move.** A move starts from **the machine in
+  view**, whose pane it is, and that is not always the computer the window runs on: "Move to...", the
+  banner of section 10.5 and "Bring it back" all take the machine in view as the source and every other
+  machine of the window, this computer included, as a possible other end. Of each the window gives a
+  move its engine handle, the engine id it recorded, its name (for this computer the name its engine
+  gives in `welcome`, or `moveAnotherComputer` when it gives none, because the other end shows it on its
+  own machine, while in this window the words say `moveThisComputer`; for any other the saved name;
+  `peer` carries it), and the `capabilities` of its last snapshot. The machines given are those **whose
+  engine the client has recorded** (contract 22, section 3): a paired one from its pairing link, one
+  over `ssh` from the first time it answered, in this run or an earlier one. One it has no engine id for
+  is not given, and of two machines that reach one engine only the one that holds it is. **A machine
+  that dropped stays**: it is listed and cannot be chosen (section 7.1), it is asked again on "Check
+  again", and a move with its other end there can still be brought back or released by force, which
+  exists for a computer that does not answer. This and the next three points are of the Windows and
+  Linux app; the Mac's are below them.
+- **When a computer cannot take or give a session.** In the sheet, one that does not answer says
+  `moveCheckFailed`, and one whose engine does not list `session-move` says
+  `moveRefusalEngineTooOld`. The row of the menu is dimmed when no other machine is known to list
+  it, with the reason: `moveNoComputers` when there is no other machine, `moveUnreachable` for one
+  that has not answered since the window opened, else `moveRefusalEngineTooOld`. When it is the
+  machine in view that does not list it, the row says `moveRefusalEngineTooOld` with its name.
+- **Another machine comes into view.** An open move stays with the machine it starts from, like
+  everything the window keeps for a machine's panes: its sheet leaves the screen, its carrier goes on, what
+  the carrier says reaches it, and the sheet is there again, on the page it is on by then, when that machine
+  is back in view. The sheet is not closed instead, because a pause is a decision the person still owes.
+  The banner of section 10.5 leaves out a move this window carries, on both its ends, until the move is
+  paused on a machine that is not in view: the person does not see its sheet, so the banner of the
+  other end says that the move did not finish.
+- **A computer changes its engine or is removed.** When the person confirms another engine on a
+  machine (contract 22, section 3) or removes the machine, a sheet that lists it and has begun nothing
+  closes, and a move to that machine is cancelled: carried on, it would go to an engine it was not
+  begun with. If the cancel pauses, "Finish" is not offered, and the sheet cannot be closed, because
+  neither the record nor the banner has a computer to ask any more: the person cancels again or
+  releases by force. A move between two other machines goes on with all its choices. In both cases
+  "Try again" opens the sheet afresh, over the engines as they are, or closes it when no other machine
+  is left. A move that starts on the machine ends with its old engine when that changed. **The source
+  of a move that has begun cannot be removed** until the move is finished or cancelled: its engine
+  holds the session and is the one that cancels, and nobody could ask it once the machine is
+  forgotten. "Remove this machine" then says `machineRemoveMoveOpen` and changes nothing.
 - **Which computers the Mac gives a move.** `MachineRegistry.moveRoute` (`apps/shared`) is the one
   source of "Move to…", of the banner of section 10.5 and its Finish, of "Bring it back" and of the
   name of the computer in view. The machine in view, whose pane it is, is the source, and every
@@ -1007,17 +1047,19 @@ and can finish it from the engines' states alone.
     the computer does not answer.
   - "Open there" is still dimmed on the Mac, with `moveOpenThereNotYet`: the person chooses the
     machine in the list of machines.
-- **The sheet.** A list of the person's other machines, each with its state (ready, or the refusal
-  of section 7.1 in words with its action), and under the chosen one the project there (the
-  workspace list `move.target.check` gave, the first match preselected, and the folder shown as
-  the target's engine says it). Below, what goes: the branch, "{n} changed files, {m} new files,
-  {size}"; the conversation ("The conversation continues with its own memory" or "The last {n}
-  messages are handed over", with `n` from `harnessContinuationMessages`; `native` or `package` as far
-  as `move.check` can tell); what stays
-  behind (ignored files counted, large and secret-looking files named); on a move back, the line of
-  section 5.3 about the old copy; which branch the work will arrive on when the target already has it; the choice of section 6.4;
-  and `moveDataNotice`. One primary button, **Move**; a secondary, **Cancel**. When the turn is
-  running the sheet adds "Stop the turn and move".
+- **The sheet.** A list of the person's other machines, each with its state (ready, or the refusal of
+  section 7.1 in words with its action). The one preselected is the first of the list that is ready,
+  once those before it have answered, never the one that answers first (the Mac still takes the first
+  that answers ready, until it is given this rule). Under the chosen one the project there (the
+  workspace list `move.target.check` gave, the first match preselected, and the folder shown as the
+  target's engine says it). Below, what goes: the branch, "{n} changed files, {m} new files, {size}";
+  the conversation ("The conversation continues with its own memory" or "The last {n} messages are
+  handed over", with `n` from `harnessContinuationMessages`; `native` or `package` as far as
+  `move.check` can tell); what stays behind (ignored files counted, large and secret-looking files
+  named); on a move back, the line of section 5.3 about the old copy; which branch the work will arrive
+  on when the target already has it; the choice of section 6.4; and `moveDataNotice`. One primary
+  button, **Move**; a secondary, **Cancel**. When the turn is running the sheet adds "Stop the turn and
+  move".
 - **Clone it there, Push the branch.** A target that has no project of the repository and answers
   `cloneable` is not a refusal: the project list there ends with **Clone it there** (`moveCloneIt`),
   chosen by itself when nothing else is there, and the move is sent with `clone` and no project
@@ -1045,11 +1087,11 @@ and can finish it from the engines' states alone.
   (a sheet both clients draw is a token of a shared section); the interior of the pane is flat.
 - **Left for later.** The Windows and Linux app does not yet have the command palette's
   "Move to..." entry, nor the action beside "Add another computer" (contract 22), and "Open there" on
-  the record is drawn dimmed with its reason. The window shows the panes of other machines (contract
-  22, slice F4) but does not hand those machines to a move yet; until it does it offers no move and
-  "Open there" has nowhere to go. "Bring it back" works as soon as a move can use the computer the
-  session went to: it opens the sheet on the record and cancels the move (section 8.3), and a pause
-  over it can be closed, because the record is where the person finds the move again.
+  the record is drawn dimmed: its reason says to open the machine from the list of machines, or that
+  the machine is not in this window. "Bring it back" works when the computer the session went to is a
+  machine of the window: it opens the sheet on the record and cancels the move (section 8.3), and a
+  pause over it can be closed, because the record is where the person finds the move again. When that
+  computer is not in the window it is dimmed with the same reason.
 
 ### 10.3 The phone
 

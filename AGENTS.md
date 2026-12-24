@@ -289,11 +289,13 @@ ADR when you change a boundary.
   desktop (and its views at a smaller window), the Android core and the Kotlin of the Android app
   (`android_core`, `android`; the generated `DesignTokens.kt` is not scanned), each Swift package,
   and the Python of `scripts/` and `contracts/`.
-- A new Rust, Swift or Python file may not exceed 800 lines, tests included. A file already
-  above 800 lines may not grow past its recorded cap. Split it instead. The Python measured
-  is that of `scripts/` and `contracts/` (a generated output, whose first line starts with
-  `# Generated from contracts/`, is exempt). The check does not measure TypeScript yet: the
-  rule still applies to it, but nothing enforces it.
+- A new Rust, Swift or Python file may not exceed 800 lines, tests included. A file already above
+  800 lines may not grow past its recorded cap. Split it instead. A generated output is not counted
+  by this rule in any language: its first line is the header, or its name is `generated.rs`,
+  `Generated.swift` or `generated.ts`. `contracts/generate.py --check` fails on a file that has the
+  header or one of these names and that the generator does not write. The Python measured is that of
+  `scripts/` and `contracts/`. The check does not measure TypeScript yet: the rule still applies to
+  it, but nothing enforces it.
 - Loose Swift padding, corner-radius, system font-size and font-name literals, and the
   numbers `4096` and `512` anywhere in a Rust line of the engine, `apps/desktop` or `apps/android/core` (code, test
   or comment; `limits.rs` and generated files are exempt), may not grow per file. Use a

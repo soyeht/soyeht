@@ -33,5 +33,8 @@ pub use ssh::{RouteEnd, Ssh, connect, program};
 pub use target::Target;
 pub use wake::Clock;
 
+/// What the window calls the computer it runs on, in its list of machines.
+pub const THIS_COMPUTER: &str = "This computer";
+
 #[cfg(test)]
 mod tests;

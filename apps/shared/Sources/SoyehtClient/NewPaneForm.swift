@@ -24,6 +24,7 @@ public enum NewPaneBlocker: Equatable, Sendable {
   case noFolder
   case noAgent
   case agentUnavailable
+  case terminalHarnessUnavailable
   case promptTooLong
   case noTitle
 
@@ -32,15 +33,17 @@ public enum NewPaneBlocker: Equatable, Sendable {
     case .noFolder: "Choose a folder on the computer."
     case .noAgent: "Choose an agent."
     case .agentUnavailable: "This agent is not ready. Choose another or check it again."
+    case .terminalHarnessUnavailable:
+      "This harness cannot start in a terminal on that computer. Choose another or a plain shell."
     case .promptTooLong: "The first message is too long."
     case .noTitle: "Give the document a title."
     }
   }
 }
 
-/// The choices behind the new-pane sheet: where it runs, what it runs, and for an agent which
-/// harness, model, effort and permission mode. The sheet edits it; the shared client creates
-/// the pane from it.
+/// The choices behind the new-pane sheet: where it runs, what it runs, for a terminal which
+/// harness if any, and for an agent which harness, model, effort and permission mode. The sheet
+/// edits it; the shared client creates the pane from it.
 public struct NewPaneForm: Equatable, Sendable {
   public var kind: NewPaneKind
   /// Absolute path of the folder on the Mac. The pane's workspace is the one at this path,
@@ -50,6 +53,9 @@ public struct NewPaneForm: Equatable, Sendable {
   /// split). The folder is then only the pane's working directory, so another folder, or another
   /// spelling of the workspace's own, never makes a new workspace.
   public var workspaceId: String?
+  /// The harness a terminal pane starts with its hooks; empty, the default, is a plain shell.
+  /// It is not the agent's `harness`, so changing the kind of pane carries neither choice over.
+  public var terminalHarness = ""
   public var harness = ""
   /// Empty means the harness default.
   public var model = ""
@@ -94,7 +100,10 @@ public struct NewPaneForm: Equatable, Sendable {
     if directory.isEmpty { return .noFolder }
     switch kind {
     case .terminal:
-      return nil
+      // A chosen harness that went away blocks: the person asked for it, not for a shell.
+      return terminalHarness.isEmpty
+        || TerminalHarnessModel.offered(harnesses).contains { $0.id == terminalHarness }
+        ? nil : .terminalHarnessUnavailable
     case .agent:
       guard !harness.isEmpty else { return .noAgent }
       guard harnesses.first(where: { $0.id == harness })?.available == true else {
@@ -109,6 +118,13 @@ public struct NewPaneForm: Equatable, Sendable {
 
   public func canCreate(harnesses: [HarnessInfo], submitting: Bool = false) -> Bool {
     !submitting && blocker(harnesses: harnesses) == nil
+  }
+
+  /// The line a terminal form shows: what it opens, or why the chosen harness cannot.
+  public func terminalNote(harnesses: [HarnessInfo]) -> String {
+    let blocked = blocker(harnesses: harnesses)
+    if let blocked, blocked == .terminalHarnessUnavailable { return blocked.explanation }
+    return TerminalHarnessModel.summary(harnesses, chosen: terminalHarness)
   }
 
   /// The agent chip's text: the chosen model, else the harness, else a prompt to choose.
@@ -134,7 +150,8 @@ extension EngineClient {
     switch form.kind {
     case .terminal:
       return try await createTerminalPane(
-        directory: directory, workspaceId: form.workspaceId, room: room, slot: slot)
+        directory: directory, workspaceId: form.workspaceId,
+        harness: form.terminalHarness.isEmpty ? nil : form.terminalHarness, room: room, slot: slot)
     case .agent:
       return try await createAgentPaneNow(
         directory: directory, harness: form.harness,
@@ -154,21 +171,24 @@ extension EngineClient {
 }
 
 extension EngineClient {
-  /// Starts a shell in `directory`. The pane joins `workspaceId` when one is given (a split's
-  /// placeholder is a slot of that workspace's layout), else the workspace at the folder. The
-  /// shell starts at the size of the view it will have in `room`: a shell started at another size
-  /// writes its first prompt for that one, and the history keeps it.
+  /// Starts a terminal in `directory`: a shell, or `harness` with its hooks (contract 28). The
+  /// pane joins `workspaceId` when one is given (a split's placeholder is a slot of that
+  /// workspace's layout), else the workspace at the folder. The program starts at the size of the
+  /// view it will have in `room`: one started at another size writes its first lines for that one,
+  /// and the history keeps them.
   public func createTerminalPane(
-    directory: String, workspaceId pinned: String? = nil, room: NewTerminalRoom? = nil,
-    slot: PaneLayoutProvisionalInsertion? = nil
+    directory: String, workspaceId pinned: String? = nil, harness: String? = nil,
+    room: NewTerminalRoom? = nil, slot: PaneLayoutProvisionalInsertion? = nil
   ) async throws -> String {
     try await createPaneNow(directory: directory, workspaceId: pinned, selecting: true) {
       workspaceId, path in
       let grid = room?.gridOfNewTerminal(in: workspaceId, of: self, slot: slot)
+      // The engine names a harness's pane after the harness.
       return PaneCreateParams(
-        workspaceId: workspaceId, mode: .terminal, cwd: path, name: "Terminal",
+        workspaceId: workspaceId, mode: .terminal, cwd: path,
+        name: harness == nil ? "Terminal" : nil,
         cols: grid.map { UInt32($0.cols) }, rows: grid.map { UInt32($0.rows) },
-        idempotencyKey: UUID().uuidString)
+        idempotencyKey: UUID().uuidString, harness: harness)
     }
   }
 
