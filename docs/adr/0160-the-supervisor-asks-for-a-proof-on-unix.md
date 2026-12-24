@@ -39,8 +39,45 @@ byte), then binds the socket; `accept` yields only connections that proved. The 
 a `ProvedListener`; `Client::connect` and `Watcher::connect` use `connect_proved`. The proof is
 the first thing on the connection: the supervisor reads no frame of its own protocol, so no `hello`
 reaches `connection`, the registry or the live connection from a peer that did not prove. A wrong
-proof is dropped with one `local.proof_refused` log line (a peer that hangs up, as the probes that
+proof is dropped and logged as `local.proof_refused` (a peer that hangs up, as the probes that
 ask whether a supervisor runs do, is not logged).
+
+**What a peer that proves nothing can cost (added 2026-12-23).** Three bounds, all in
+`soyeht-platform`'s `local` module and the same for the loopback endpoint of Windows:
+
+- *Time.* The exchange has one deadline of 2 s, `HANDSHAKE_TIMEOUT`, however its bytes arrive. What
+  is left of it is set again before each read. It was set once for each 32 bytes, so a peer that
+  sent one byte just before each limit ran out held its connection and its thread for a minute.
+- *Number.* At most 256 connections, `MAX_PENDING`, are in the exchange; at the limit the oldest is
+  dropped. Each has a thread of its own, so none of them is in front of the engine. One that fails,
+  or runs out of time, counts until it is closed. One that is dropped to make room stops counting
+  when it is shut down, and its thread and descriptor last until its read returns: at once on
+  Unix; on Windows, where this was not verified, at the 2 s at the latest. The threads and
+  descriptors are therefore at most 256 and, on Windows, one more for each connection dropped in
+  the last 2 s. The dropped one can be a client that would have proved the secret: 256 newer
+  connections during its own exchange push it out, and it must connect again.
+- *The log.* A refused connection is closed before its refusal is logged. The line was written
+  first, after the connection had left the 256, so a reader of standard error that was slow kept the
+  refused peer connected past the 2 s, with a descriptor and a thread each and no limit to
+  their number: enough of them would have left the supervisor unable to accept the engine.
+
+A failure that a peer can cause at will is not logged once per connection.
+`soyeht_platform::log::repeats::Repeats` tells the first of each kind at once, and those after it in
+one line at the end of each minute that had any, with their `count` and the `seconds` since the line
+before. A burst that silence follows is told too: a thread waits for the minute to end, one at
+most for each kind, and it is the one that writes, never the thread that failed. It holds nothing of
+a connection, and the process does not wait for it when it ends, so what was not told by then is
+lost. The supervisor uses it for `local.proof_refused`, for `ptyd.connection_failed` (the
+connections that proved and then failed) and for `local.accept_out_of_descriptors`, which had a rule
+of its own and a line for each recovery, two lines each time a process at its limit went in
+and out of it. A `Streak` does not fit: only a success ends it, and it logs each change of kind, which
+a peer that alternates two kinds turns into a line per connection.
+
+So a peer cannot fill the disk with these lines, and a log that takes nothing holds one thread for
+each kind of these three failures and keeps no refused peer connected. It is not a cure for a
+stalled standard error: every other place of the supervisor that logs (the end of a child, the
+reading of a terminal's output, the writer of a watch) still stops at its own write until the log
+takes the line.
 
 I put the proof under `hello`, in front of it, and not inside it. A proof in `hello` needs a
 challenge before the answer, which is three messages in a protocol whose first message is the
