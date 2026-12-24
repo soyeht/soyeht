@@ -65,6 +65,7 @@ impl Core {
             )
             .map_err(errors::storage)?;
         }
+        state.restart_draft_hold(self.now_ms());
         state.restore_queue(self.store.agent_queue(pane).map_err(errors::storage)?);
         Ok(state)
     }

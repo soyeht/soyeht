@@ -12,6 +12,10 @@ public enum ProjectPageOrigin {
     return page == target
   }
 
+  /// The host of an `http` or `https` address, as [`sameOrigin`] reads it:
+  /// `soyeht_protocol::web::host_of`.
+  public static func host(of address: String) -> String? { origin(of: address)?.host }
+
   /// Whether a frame of the page may load `target`: its origin, or an address the page makes
   /// itself (`about:blank`, `about:srcdoc`, `data:` and `blob:`).
   public static func allowsFrame(page: String, target: String) -> Bool {

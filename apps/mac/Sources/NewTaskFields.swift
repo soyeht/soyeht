@@ -91,7 +91,7 @@ struct DialogOptionLabel: View {
   var body: some View {
     HStack(spacing: MacTheme.Space.x5) {
       Image(systemName: icon).font(.system(size: MacTheme.TypeScale.control, weight: .medium))
-      Text(title).font(MacTheme.ui(MacTheme.TypeScale.control, weight: .semibold))
+      Text(title).font(MacTheme.ui(MacTheme.TypeScale.control, weight: .semibold)).lineLimit(1)
       Image(systemName: "chevron.down").font(
         .system(size: MacTheme.TypeScale.small, weight: .medium)
       )
