@@ -74,7 +74,8 @@ impl Rig {
                 .map(|(key, value)| (key.clone(), value.clone())),
         );
         if name == method::PANE_CLOSE {
-            self.core.close_agent(&self.connection, &params)
+            let user = Some((self.connection.as_str(), name, &params));
+            self.core.close_agent(PANE, "closed", user)
         } else {
             self.core
                 .agent_method(&self.connection, name, &params, Vec::new())

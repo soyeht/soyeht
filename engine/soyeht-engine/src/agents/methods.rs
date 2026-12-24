@@ -532,12 +532,16 @@ impl Core {
             listed.join("; ")
         )
     }
-    pub fn close_agent(&mut self, connection: &str, params: &Value) -> Result<Value> {
-        let pane = errors::param_str(params, "paneId")?;
+    pub fn close_agent(
+        &mut self,
+        pane: &str,
+        reason: &str,
+        user: Option<(&str, &str, &Value)>,
+    ) -> Result<Value> {
         if self.agent_state(pane)?.harness_switch.is_some() {
             return Err(errors::pane_busy("Harness switch is still pending"));
         }
-        let task_owner_loss = self.task_owner_loss(pane, "returned: the pane closed")?;
+        let task_owner_loss = self.task_owner_loss(pane, reason)?;
         let mut state = self.agent_state(pane)?;
         let mut saved = self.pane(pane)?.stored.clone();
         let instance = saved.instance_id.clone();
@@ -580,13 +584,7 @@ impl Core {
         saved.pane.phrase = "Agent pane closed".into();
         changes.workspace_layout = self.prepare_pane_close(&mut saved, &mut changes.events)?;
         let result = self
-            .commit_agent(
-                saved,
-                state,
-                changes,
-                Some((connection, method::PANE_CLOSE, params)),
-                json!({"paneId":pane}),
-            )?
+            .commit_agent(saved, state, changes, user, json!({"paneId":pane}))?
             .result;
         if let Some(instance_id) = instance {
             // Closure intent is durable; reconciliation completes it if this

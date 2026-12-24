@@ -5,6 +5,9 @@ use super::*;
 use crate::{ports::testing::FixedClock, spawn_retry::MAX_ATTEMPTS};
 use soyeht_protocol::{AttemptResult, ErrorKind, LoopConfig, LoopStopWhen};
 
+const FIRST: &str = "The pane of this task could not start: Harness is not configured";
+const LAST: &str = "returned: its pane could not start: Harness is not configured";
+
 /// The harness of the panes of `core_with_claimed_tasks`, with a program that is there.
 fn install_harness(directory: &Path) {
     let program = std::env::current_exe().unwrap();
@@ -24,13 +27,13 @@ fn core_with_a_pane_to_start_again() -> (Core, std::path::PathBuf, Arc<Mutex<Vec
 }
 
 /// The tick, long enough after the one before for any wait to be over.
-fn try_again(core: &mut Core) {
+pub(super) fn try_again(core: &mut Core) {
     core.clock = Arc::new(FixedClock(core.now_ms() + 60_000));
     core.advance_task_dispatches().unwrap();
 }
 
 /// What was said on the task, the oldest first.
-fn comments(core: &Core) -> Vec<String> {
+pub(super) fn comments(core: &Core) -> Vec<String> {
     let comments = core.store.task_comments(WORKSPACE, "A-1", None, 10);
     comments
         .unwrap()
@@ -40,11 +43,15 @@ fn comments(core: &Core) -> Vec<String> {
         .collect()
 }
 
-fn assert_failed_reads_end_the_claim(core: &mut Core) {
+/// The tries of `A-1`, which `pane-1` holds, all fail with `first` said on the task, and it goes back
+/// to the list with `last`.
+pub(super) fn assert_failed_tries_end_the_claim(core: &mut Core, first: &str, last: &str) {
+    let expected = (first, last);
+
     try_again(core);
     let first = comments(core);
     assert_eq!(first.len(), 1, "{first:?}");
-    assert!(first[0].contains("could not start: Harness is not configured"));
+    assert!(first[0].starts_with(expected.0), "{first:?}");
 
     for _ in 2..MAX_ATTEMPTS {
         try_again(core);
@@ -58,7 +65,7 @@ fn assert_failed_reads_end_the_claim(core: &mut Core) {
     assert_eq!((task.state, task.owner_pane_id), (TaskState::Todo, None));
     let told = comments(core);
     assert_eq!(told.len(), 2, "{told:?}");
-    assert!(told[1].starts_with("returned: its pane could not start: Harness is not configured"));
+    assert!(told[1].starts_with(expected.1), "{told:?}");
     let attempts = core.store.task_attempts(WORKSPACE, "A-1").unwrap();
     assert_eq!(attempts[0].result, Some(AttemptResult::Returned));
     assert_eq!(attempts[0].summary.as_ref(), Some(&told[1]));
@@ -71,7 +78,7 @@ fn assert_failed_reads_end_the_claim(core: &mut Core) {
 #[test]
 fn a_pane_that_cannot_start_again_loses_its_task_and_the_task_says_why() {
     let (mut core, directory, started) = core_with_a_pane_to_start_again();
-    assert_failed_reads_end_the_claim(&mut core);
+    assert_failed_tries_end_the_claim(&mut core, FIRST, LAST);
     assert_eq!(*started.lock().unwrap(), Vec::<String>::new());
     crate::test_paths::remove_after(core, directory);
 }
@@ -96,7 +103,7 @@ fn a_task_whose_pane_is_gone_and_cannot_be_made_again_goes_back_to_the_list() {
         Ok((json!({}), Vec::new()))
     })
     .unwrap();
-    assert_failed_reads_end_the_claim(&mut core);
+    assert_failed_tries_end_the_claim(&mut core, FIRST, LAST);
     crate::test_paths::remove_after(core, directory);
 }
 
