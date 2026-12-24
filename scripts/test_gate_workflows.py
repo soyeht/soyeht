@@ -129,6 +129,7 @@ class GateWorkflowTests(unittest.TestCase):
                     planned = bool(evaluate(starts["plan"], contexts))
                     self.assertEqual(planned, expected in (gate, macs))
                     needs = {**contexts, "always()": True, "needs.plan.outputs.parts": parts,
+                             "needs.parts-outcome.outputs.untested": "",
                              "needs.plan.result": "success" if planned else "skipped"}
                     # A job whose `needs` was skipped is skipped, unless its condition says `always()`.
                     ran = [job for job in ("part", "stacked-part", "merge-gate")
@@ -149,7 +150,8 @@ class GateWorkflowTests(unittest.TestCase):
         for base, plan, runs in (("main", "success", True), ("main", "failure", True), ("main", "cancelled", True),
                                  ("main", "skipped", False), ("below", "failure", False), ("below", "success", False)):
             with self.subTest(base=base, plan=plan):
-                contexts = {"always()": True, "needs.plan.result": plan, "github.event_name": "pull_request",
+                contexts = {"always()": True, "needs.parts-outcome.outputs.untested": "", "needs.plan.result": plan,
+                            "github.event_name": "pull_request",
                             "github.event.pull_request.base.ref": base}
                 self.assertEqual(evaluate(gate, contexts), runs)
 

@@ -54,8 +54,8 @@ gh run rerun RUN --failed                                     # when no runner t
 ```
 
 RUN and JOB are the two numbers of the link that `gh pr checks` prints; the braces are for `gh` to fill in.
-`gh run view --log-failed` gives the same only when the whole run has ended. A Mac part that never ran tested nothing: it
-has no runner and no step. The log of the job `plan` names every step left to the full tier, with the reason.
+`gh run view --log-failed` gives the same only when the whole run has ended. A part that never ran tested nothing, so the
+run gives no verdict: `merge-gate` and `check-all` are skipped, and `parts-outcome` prints the command to rerun. The log of the job `plan` names every step left to the full tier, with the reason.
 
 The compiled crates come from a cache that a push to main fills once a day and after a change of a lockfile
 or of the toolchain; a pull request only restores it (ADR 0092, second amendment of 2026-12-22). A job that

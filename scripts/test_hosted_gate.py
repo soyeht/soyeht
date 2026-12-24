@@ -464,19 +464,36 @@ class PartOutcomeTests(unittest.TestCase):
 
     def test_a_part_that_waited_for_a_runner_when_another_failed_is_not_to_be_run_again(self):
         waiting, failed = {**self.job("cancelled", runner=0), "name": "gate mac-apps"}, self.job("failure", Gate="failure")
-        self.assertIn("gh run rerun 3 --failed", hosted_gate.report_parts([waiting])[0])
-        self.assertIn("when another part failed", hosted_gate.report_parts([failed, waiting])[1])
+        self.assertIn("gh run rerun 3 --failed", hosted_gate.report_parts([waiting])[0][0])
+        self.assertIn("when another part failed", hosted_gate.report_parts([failed, waiting])[0][1])
+
+    def test_a_run_says_nothing_only_when_a_part_never_ran_and_none_failed(self):
+        passed, dropped = self.job("success", Gate="success"), self.job("cancelled", runner=0)
+        failed, late, stopped = (self.job(end, Gate=end) for end in ("failure", "timed_out", "cancelled"))
+        for jobs, untested in (
+            ([passed, dropped], True), ([dropped, dropped], True), ([passed, stopped, dropped], True),
+            ([failed, dropped], False), ([late, dropped], False), ([passed, stopped], False), ([passed, failed], False),
+            ([passed], False), ([], False), ([passed, {**dropped, "name": "plan"}], False),
+        ):
+            with self.subTest(jobs=[(job["name"], job["conclusion"], job["runner_id"]) for job in jobs]):
+                self.assertEqual(hosted_gate.report_parts(jobs)[1], untested)
 
     def test_the_command_reports_the_parts_of_the_run_and_no_other_job(self):
         jobs = [self.job("success", Gate="success"), {**self.job("cancelled", runner=0), "name": "gate mac-apps"},
                 {**self.job("failure"), "name": "merge-gate (base x)"}, {**self.job("success"), "name": "plan"}]
         output = io.StringIO()
         environment = {"GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "3"}
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        out = Path(folder.name) / "out"
         with mock.patch.dict(os.environ, environment), contextlib.redirect_stdout(output), \
                 mock.patch.object(hosted_gate, "api", return_value=[{"jobs": jobs}]) as api:
-            self.assertEqual(hosted_gate.main(["parts"]), 0)
+            self.assertEqual(hosted_gate.main(["parts", "--out", str(out)]), 0)
+        self.assertEqual(out.read_text(), "untested=true\n")
         api.assert_called_once_with("repos/o/r/actions/runs/3/jobs?per_page=100")
-        self.assertEqual([line.split(":")[0] for line in output.getvalue().splitlines()], ["gate mac", "gate mac-apps"])
+        lines = output.getvalue().splitlines()
+        self.assertEqual([line.split(":")[0] for line in lines], ["gate mac", "gate mac-apps", "No verdict"])
+        self.assertTrue(lines[-1].endswith("gh run rerun 3 --failed"))
 
     def test_the_names_are_those_of_the_workflow(self):
         self.assertEqual(WORKFLOW.count("\n    name: gate ${{ matrix.part }}\n"), 2)
@@ -513,7 +530,7 @@ class CacheTests(unittest.TestCase):
             everything, lines = self.plan_command("--merge", cached=[])
         self.assertEqual((self.planned_base, everything, lines["base"]), (NEW, False, NEW))
         self.assertIn("BASE_OID: ${{ needs.plan.outputs.base }}\n", WORKFLOW)
-        self.assertIn("    needs: [plan, merge-gate, pr-text]\n", WORKFLOW)
+        self.assertIn("    needs: [plan, parts-outcome, merge-gate, pr-text]\n", WORKFLOW)
         self.assertIn("          gate-base: ${{ needs.plan.outputs.base }}\n", WORKFLOW)
         self.assertIn('gate --result "$GATE" --base "$GATE_BASE"', ACTION)
         self.assertIn("GATE_BASE: ${{ inputs.gate-base }}\n", ACTION)
@@ -587,12 +604,28 @@ class WorkflowTests(unittest.TestCase):
 
     def test_the_gate_is_green_only_when_the_plan_and_every_part_are(self):
         script = re.search(r"- name: Every part passed\n.*?run: \|\n(.*?)\n  #", WORKFLOW, re.DOTALL)[1]
-        self.assertIn("needs: [plan, part]", WORKFLOW)
+        self.assertIn("needs: [plan, part, parts-outcome]", WORKFLOW)
         for plan in ("success", "failure", "cancelled", "skipped", ""):
             for parts in ("success", "failure", "cancelled", "skipped", ""):
                 with self.subTest(plan=plan, parts=parts):
                     code = self.shell(script, PLAN=plan, PARTS=parts)
                     self.assertEqual(code == 0, plan == parts == "success")
+
+    def test_a_part_that_never_ran_gives_no_verdict_and_anything_else_does(self):
+        conditions = {job: re.search(rf"\n  {job}:\n.*?\n    if: (.*?)\n", WORKFLOW, re.DOTALL)[1]
+                      for job in ("parts-outcome", "merge-gate", "check-all")}
+        base = {"always()": True, "github.event_name": "pull_request", "github.event.pull_request.base.ref": "main",
+                "github.event.pull_request.state": "open", "needs.plan.result": "success"}
+        for part, untested, asks, judges in (
+            ("success", "", False, True), ("failure", "false", True, True), ("cancelled", "false", True, True),
+            ("cancelled", "true", True, False),
+            ("cancelled", "", True, True),  # what became of it could not be read: red
+        ):
+            with self.subTest(part=part, untested=untested):
+                contexts = {**base, "needs.part.result": part, "needs.parts-outcome.outputs.untested": untested}
+                self.assertEqual({job: bool(evaluate(text, contexts)) for job, text in conditions.items()},
+                                 {"parts-outcome": asks, "merge-gate": judges, "check-all": judges})
+        self.assertIn('hosted_gate.py parts --out "$GITHUB_OUTPUT"', WORKFLOW)
 
     def test_the_name_of_the_gate_job_carries_its_base(self):
         name = re.search(r"name: merge-gate\$\{\{ github\.event\.pull_request && format\('(.*?)', (\S+) \|\| '(\S+)'\)", WORKFLOW)
@@ -601,7 +634,7 @@ class WorkflowTests(unittest.TestCase):
             self.assertTrue(hosted_gate.GATE_CHECK.fullmatch("merge-gate" + name[1].format(base)))
 
     def test_the_plan_and_the_parts_check_out_the_one_merge_commit_of_the_run(self):
-        jobs = WORKFLOW.split("\n  plan:\n")[1].split("\n  merge-gate:\n")[0]
+        jobs = WORKFLOW.split("\n  plan:\n")[1].split("\n  parts-outcome:\n")[0]
         self.assertEqual(len(re.findall(r"uses: actions/checkout@", jobs)), 2)
         self.assertIsNone(re.search(r"^\s+ref:", jobs, re.MULTILINE), "a ref can move between two jobs")
 

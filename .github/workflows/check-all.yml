@@ -19,6 +19,9 @@ name: check-all
 # `merge-gate` from the checks of the head commit. The newest `check-all` of a head decides, when it
 # is newer than the newest `pr-text`: between the two, an edit is not judged yet (ADR 0092,
 # amendment of 2026-12-22, has the query).
+# GitHub drops a job that waited too long for a runner. When that is all that kept a gate from passing, there
+# is no verdict: `merge-gate` and `check-all` are skipped, neither red nor green, and `parts-outcome` says how
+# to run the part again.
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited, closed]
@@ -175,23 +178,31 @@ jobs:
     timeout-minutes: 120
     env: *part-env
     steps: *part-steps
+  # Only when a part did not pass: which one, and whether it failed or was never tested. Those need a
+  # different answer, a fix or a rerun. A job that fails here gives no output, and the gate is red.
+  parts-outcome:
+    needs: [plan, part]
+    if: always() && needs.plan.result == 'success' && needs.part.result != 'success' && needs.part.result != 'skipped'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      untested: ${{ steps.parts.outputs.untested }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - id: parts
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: pipx install uv==0.14.0 && uv run python scripts/hosted_gate.py parts --out "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY"
   merge-gate:
     # A later run reads from the name which base this gate compared with (scripts/hosted_gate.py). A plan that
     # failed gives none: the zeros keep the name one that is read, so that the gate counts as failed.
     name: merge-gate${{ github.event.pull_request && format(' (base {0})', needs.plan.outputs.base || '0000000000000000000000000000000000000000') || '' }}
-    needs: [plan, part]
-    if: always() && needs.plan.result != 'skipped' && (github.event_name == 'push' || github.event.pull_request.base.ref == 'main')
+    needs: [plan, part, parts-outcome]
+    if: always() && needs.plan.result != 'skipped' && (github.event_name == 'push' || github.event.pull_request.base.ref == 'main') && needs.parts-outcome.outputs.untested != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      # A test that failed needs a fix, and a part that no runner took needs only to run again.
-      - if: needs.plan.result == 'success' && needs.part.result != 'success'
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - name: What became of each part
-        if: needs.plan.result == 'success' && needs.part.result != 'success'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: pipx install uv==0.14.0 && uv run python scripts/hosted_gate.py parts | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Every part passed
         env:
           PLAN: ${{ needs.plan.result }}
@@ -221,10 +232,11 @@ jobs:
     # has another name, and the run of the gate reads the new text when it ends. A text that failed is a
     # verdict: it is red under the name that a landing reads.
     name: check-all${{ needs.pr-text.result == 'success' && needs.pr-text.outputs.gate == 'waiting' && ' (waiting for merge-gate)' || '' }}
-    needs: [plan, merge-gate, pr-text]
+    needs: [plan, parts-outcome, merge-gate, pr-text]
     # Also when the run is cancelled: without a verdict of its own, an earlier green `check-all` of
-    # the same head would stay the newest.
-    if: always() && github.event.pull_request.state != 'closed'
+    # the same head would stay the newest. Without one because a part was never tested, the newer `pr-text`
+    # of this run keeps that earlier one from counting.
+    if: always() && github.event.pull_request.state != 'closed' && needs.parts-outcome.outputs.untested != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:

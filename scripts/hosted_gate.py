@@ -21,9 +21,10 @@ script gives those jobs what an event cannot tell them:
         compare with (`merges_into`), and is empty otherwise. `--fill-caches`, for a
         push to main, plans every area when main has no cache of the day for one of the parts: only
         main saves caches, and the pull requests restore them.
-    hosted_gate.py parts [--run ID]
+    hosted_gate.py parts [--run ID] [--out FILE]
         prints what became of each part of this run (or of run ID, for a person): it passed, a step failed,
-        it was stopped, or no runner ever took it. The last three need a different answer.
+        it was stopped, or no runner ever took it. The last three need a different answer. FILE gets
+        `untested=true` when no part failed and one never ran: such a run is no verdict on the change.
     hosted_gate.py event --out FILE
         writes the event with the title, body and base the pull request has now: an event file
         holds the text of the moment the run was created, also in a rerun. Prints `base=SHA`, the
@@ -303,10 +304,12 @@ def part_outcome(job: dict, another_failed: bool = False) -> str:
     return f"was stopped ({conclusion}) before it ended, by the failure of another part, a newer push or a time limit"
 
 
-def report_parts(jobs: list[dict]) -> list[str]:
+def report_parts(jobs: list[dict]) -> tuple[list[str], bool]:
+    """A line for each part, and whether the run says nothing about the change: no part failed and one never ran."""
     parts = [job for job in jobs if PART_JOB.fullmatch(job["name"])]
-    failed = any(job["conclusion"] == FAILURE and job["runner_id"] for job in parts)
-    return [f"{job['name']}: {part_outcome(job, failed)}" for job in parts]
+    failed = any(job["conclusion"] in (FAILURE, "timed_out") and job["runner_id"] for job in parts)
+    never_ran = any(job["conclusion"] not in (None, SUCCESS, "skipped") and not job["runner_id"] for job in parts)
+    return [f"{job['name']}: {part_outcome(job, failed)}" for job in parts], never_ran and not failed
 
 
 def gate_state(event: dict, result: str | None, repository: str, root: Path = ROOT,
@@ -331,7 +334,8 @@ def gate_state(event: dict, result: str | None, repository: str, root: Path = RO
             return state
         print("hosted_gate: no merge-gate has started for this head commit. If none is about to (the head was "
               "pushed before the hosted check had this job, or while it conflicted with its base), nothing will end "
-              f"this wait: {RUN_AGAIN}", file=sys.stderr)
+              f"this wait: {RUN_AGAIN}. If no runner took a part of its gate, run that one again: "
+              "`parts-outcome` of that run has the command", file=sys.stderr)
     if state != SUCCESS:
         return state
     missing = uncovered(base, head, root)
@@ -350,7 +354,9 @@ def main(argv: list[str] | None = None) -> int:
     checkout.add_argument("--merge", action="store_true", help="the checkout is the merge commit of a pull request")
     checkout.add_argument("--fill-caches", action="store_true")
     planner.add_argument("--mac-only", action="store_true", help="only the Mac parts, and only for Swift code")
-    commands.add_parser("parts").add_argument("--run", default=os.environ.get("GITHUB_RUN_ID"), help="the run (default: this one)")
+    reporter = commands.add_parser("parts")
+    reporter.add_argument("--run", default=os.environ.get("GITHUB_RUN_ID"), help="the run (default: this one)")
+    reporter.add_argument("--out", type=Path, help="the file that gets `untested`")
     commands.add_parser("event").add_argument("--out", type=Path, required=True)
     commands.add_parser("unchanged").add_argument("--digest", required=True)
     gate = commands.add_parser("gate")
@@ -369,7 +375,13 @@ def main(argv: list[str] | None = None) -> int:
         # `gh` fills in the repository of the checkout for a person; the newest attempt is the default.
         repository = os.environ.get("GITHUB_REPOSITORY", "{owner}/{repo}")
         pages = api(f"repos/{repository}/actions/runs/{arguments.run}/jobs?per_page=100")
-        print("\n".join(report_parts([job for page in pages for job in page["jobs"]])))
+        lines, untested = report_parts([job for page in pages for job in page["jobs"]])
+        if untested:
+            lines.append(f"No verdict: a part never ran and none failed. Run it again: gh run rerun {arguments.run} --failed")
+        print("\n".join(lines))
+        if arguments.out:
+            with arguments.out.open("a") as out:
+                out.write(f"untested={str(untested).lower()}\n")
         return 0
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     repository = os.environ["GITHUB_REPOSITORY"]

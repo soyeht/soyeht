@@ -461,7 +461,11 @@ A pull request into another branch still has no gate: its Mac parts are a job th
 `check-all` waits for or reads. They cost one short Linux job for each push, one or two Mac jobs when Swift
 code changed, and a second run when the base becomes main.
 
-A red gate prints one line for each part. A part that a runner never took has no runner and no step, and its
+**A part that never ran is no verdict.** When a part does not pass, the job `parts-outcome` prints one line for
+each. If one failed, the gate is red. If none failed and one never got a runner, `merge-gate` and `check-all`
+are skipped, neither red nor green, and the job prints the command that runs the part again; nothing
+reruns by itself. A landing that asks for a green `check-all` finds none newer than `pr-text` and waits. After
+the rerun both jobs run and judge. If the outcome cannot be read, the gate is red. A part that a runner never took has no runner and no step, and its
 conclusion is `cancelled`; a test that failed gives `failure`, in the step `Gate`. The first asks for
 `gh run rerun RUN --failed`, the second for a fix. GitHub gives up on a queued job by itself: it was seen once,
 on 2026-12-24, after 15 minutes, with that conclusion and the annotation "The job was not acquired by Runner
