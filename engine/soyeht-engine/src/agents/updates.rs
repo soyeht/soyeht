@@ -367,7 +367,7 @@ fn configuration_event(
     )?;
     changes.messages.push(item.clone());
     if !changes.replay_messages {
-        changes.events.push((event::PANE_UPDATE.into(),json!({"paneId":pane,"kind":"config_option_update","generation":generation,"seq":item.seq,"localId":item.local_id,"options":state.options.values})));
+        changes.events.push((event::PANE_UPDATE.into(),json!({"paneId":pane,"kind":"config_option_update","generation":generation,"seq":item.seq,"localId":item.local_id,"options":state.options.values,"text":item.text})));
     }
     Ok(())
 }
@@ -715,6 +715,34 @@ fn update_in_parent(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A client shows the line as the event brings it, so the event and the transcript must
+    /// say the same for each way an agent changes its own configuration.
+    #[test]
+    fn a_configuration_change_sends_the_line_it_writes_in_the_transcript() {
+        let change = |apply: fn(&mut State, &mut Changes) -> Result<()>| {
+            let mut state = crate::test_panes::ready_agent_state();
+            let mut changes = Changes::default();
+            apply(&mut state, &mut changes).unwrap();
+            let [item] = changes.messages.as_slice() else {
+                panic!("one transcript line")
+            };
+            let [(name, event)] = changes.events.as_slice() else {
+                panic!("one event")
+            };
+            assert_eq!(name, event::PANE_UPDATE);
+            assert_eq!(event["localId"], json!(item.local_id));
+            assert_eq!(event["text"], json!(item.text));
+            item.text.clone()
+        };
+        let configuration = change(|state, changes| {
+            let options = state.options.clone();
+            update_configuration("p", 1, state, options, changes)
+        });
+        assert_eq!(configuration, "Agent updated its configuration");
+        let mode = change(|state, changes| update_mode("p", 1, state, "plan".into(), changes));
+        assert_eq!(mode, "Agent updated its mode");
+    }
 
     #[test]
     fn a_tool_status_the_engine_does_not_know_is_refused_not_stored() {

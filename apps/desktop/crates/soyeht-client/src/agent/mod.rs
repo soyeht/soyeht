@@ -375,8 +375,6 @@ macro_rules! tool_event {
     }};
 }
 
-/// The pane an update belongs to and the message it leaves behind. Terminal output,
-/// configuration changes and subagent runs arrive with the transcript instead.
 /// Whether an update still on the wire is the growing text of a reply or a thought: it carries
 /// the whole text so far, so a client that does not show the pane can leave it for the reload.
 /// A finished message, a tool call, a subagent, a plan and usage are not.
@@ -392,6 +390,8 @@ pub fn is_growing_text(params: &serde_json::Value) -> bool {
         ))
 }
 
+/// The pane an update belongs to and the message it leaves behind. Terminal output and subagent
+/// runs arrive with the transcript instead.
 pub fn message_of(update: PaneUpdateEvent) -> Option<(String, TranscriptMessage)> {
     Some(match update {
         PaneUpdateEvent::V0(value) => {
@@ -450,7 +450,19 @@ pub fn message_of(update: PaneUpdateEvent) -> Option<(String, TranscriptMessage)
             built.usage = Some(value.usage);
             (value.pane_id, built)
         }
-        PaneUpdateEvent::V6(_) | PaneUpdateEvent::V7(_) | PaneUpdateEvent::V8(_) => return None,
+        PaneUpdateEvent::V7(value) => {
+            // The line is the engine's. Without it (an older engine) the transcript brings it.
+            let built = base(
+                value.local_id,
+                value.generation,
+                value.seq,
+                (TranscriptRole::System, TranscriptKind::System),
+                value.text?,
+                true,
+            );
+            (value.pane_id, built)
+        }
+        PaneUpdateEvent::V6(_) | PaneUpdateEvent::V8(_) => return None,
     })
 }
 

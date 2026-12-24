@@ -48,6 +48,42 @@ fn a_message_update_becomes_a_transcript_message() {
     assert!(!message.complete);
 }
 
+/// The line of a configuration change is the engine's, live and read back: one row, its words.
+#[test]
+fn a_configuration_change_is_one_line_in_the_engines_words() {
+    let event = |text: Option<&str>| -> PaneUpdateEvent {
+        let mut event = json!({
+            "eventId": "9", "at": "now", "paneId": "p", "kind": "config_option_update",
+            "generation": 1, "seq": "3", "localId": "m", "options": []
+        });
+        if let Some(text) = text {
+            event["text"] = json!(text);
+        }
+        serde_json::from_value(event).unwrap()
+    };
+    let line = "Agent updated its configuration";
+    let (pane_id, live) = message_of(event(Some(line))).unwrap();
+    assert_eq!(pane_id, "p");
+    let read: TranscriptMessage = serde_json::from_value(json!({
+        "localId": "m", "generation": 1, "seq": "3", "role": "system", "kind": "system",
+        "text": line, "complete": true
+    }))
+    .unwrap();
+    let mut view = AgentView::default();
+    let lines = |view: &AgentView| -> Vec<(TranscriptRole, String)> {
+        view.messages()
+            .iter()
+            .map(|message| (message.role.clone(), message.text.clone()))
+            .collect()
+    };
+    view.merge(live).unwrap();
+    assert_eq!(lines(&view), [(TranscriptRole::System, line.to_owned())]);
+    view.merge_page(vec![read]).unwrap();
+    assert_eq!(lines(&view), [(TranscriptRole::System, line.to_owned())]);
+    // An engine that sends no line leaves the row to the transcript: no words of this client's.
+    assert!(message_of(event(None)).is_none());
+}
+
 #[test]
 fn a_tool_update_carries_the_call_and_completes_with_it() {
     let update: PaneUpdateEvent = serde_json::from_value(json!({

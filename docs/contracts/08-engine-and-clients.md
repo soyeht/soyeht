@@ -601,7 +601,9 @@ sends against them (ADR 0090).
   `agent_thought_chunk`, `tool_call`, `tool_call_update`, `plan`,
   `usage`, `terminal_output {terminalId, bytes}`, `config_option_update`,
   `subagent {subagent}`); message, thought, tool, plan and subagent updates
-  carry `subagentId` when a harness subagent owns them (contract 04 §2.7)
+  carry `subagentId` when a harness subagent owns them (contract 04 §2.7).
+  `config_option_update` carries `text`, the line the engine put in the transcript for the
+  change: a client shows that line and words none of its own
   The engine commits the agent records it reads together, so a `pane.update` of a kind
   that carries the whole message so far (message, thought, tool, plan, usage, subagent) is
   coalesced per commit: a client must not rely on seeing the intermediate states of a message,

@@ -312,7 +312,7 @@ extension EngineClient {
         return
       }
       let update = try params.decoded(PaneUpdateEvent.self)
-      let (paneId, message) = transcriptMessage(update)
+      guard let (paneId, message) = transcriptMessage(update) else { return }
       if AgentPartialUpdates.isPartial(message) {
         partials.offer(paneId: paneId, message)
       } else {
@@ -430,7 +430,7 @@ extension EngineClient {
     )
   }
 
-  private func transcriptMessage(_ update: PaneUpdateEvent) -> (String, TranscriptMessage) {
+  private func transcriptMessage(_ update: PaneUpdateEvent) -> (String, TranscriptMessage)? {
     switch update {
     case .v0(let value):
       return (
@@ -481,11 +481,13 @@ extension EngineClient {
             truncated: value.truncated))
       )
     case .v7(let value):
+      // The line is the engine's. Without it (an older engine) the transcript brings it.
+      guard let text = value.text else { return nil }
       return (
         value.paneId,
         TranscriptMessage(
           localId: value.localId, generation: value.generation, seq: value.seq,
-          role: .system, kind: .system, text: "Agent configuration changed", complete: true)
+          role: .system, kind: .system, text: text, complete: true)
       )
     case .v8(let value):
       return (
