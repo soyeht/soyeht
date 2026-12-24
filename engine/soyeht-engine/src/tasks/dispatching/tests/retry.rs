@@ -5,6 +5,9 @@ use super::*;
 use crate::{ports::testing::FixedClock, spawn_retry::MAX_ATTEMPTS};
 use soyeht_protocol::{AttemptResult, ErrorKind, LoopConfig, LoopStopWhen};
 
+const FIRST: &str = "The pane of this task could not start: Harness is not configured";
+const LAST: &str = "returned: its pane could not start: Harness is not configured";
+
 /// The harness of the panes of `core_with_claimed_tasks`, with a program that is there.
 fn install_harness(directory: &Path) {
     let program = std::env::current_exe().unwrap();
@@ -24,13 +27,13 @@ fn core_with_a_pane_to_start_again() -> (Core, std::path::PathBuf, Arc<Mutex<Vec
 }
 
 /// The tick, long enough after the one before for any wait to be over.
-fn try_again(core: &mut Core) {
+pub(super) fn try_again(core: &mut Core) {
     core.clock = Arc::new(FixedClock(core.now_ms() + 60_000));
     core.advance_task_dispatches().unwrap();
 }
 
 /// What was said on the task, the oldest first.
-fn comments(core: &Core) -> Vec<String> {
+pub(super) fn comments(core: &Core) -> Vec<String> {
     let comments = core.store.task_comments(WORKSPACE, "A-1", None, 10);
     comments
         .unwrap()
@@ -40,11 +43,15 @@ fn comments(core: &Core) -> Vec<String> {
         .collect()
 }
 
-fn assert_failed_reads_end_the_claim(core: &mut Core) {
+/// The tries of `A-1`, which `pane-1` holds, all fail with `first` said on the task, and it goes back
+/// to the list with `last`.
+pub(super) fn assert_failed_tries_end_the_claim(core: &mut Core, first: &str, last: &str) {
+    let expected = (first, last);
+
     try_again(core);
     let first = comments(core);
     assert_eq!(first.len(), 1, "{first:?}");
-    assert!(first[0].contains("could not start: Harness is not configured"));
+    assert!(first[0].starts_with(expected.0), "{first:?}");
 
     for _ in 2..MAX_ATTEMPTS {
         try_again(core);
@@ -58,7 +65,7 @@ fn assert_failed_reads_end_the_claim(core: &mut Core) {
     assert_eq!((task.state, task.owner_pane_id), (TaskState::Todo, None));
     let told = comments(core);
     assert_eq!(told.len(), 2, "{told:?}");
-    assert!(told[1].starts_with("returned: its pane could not start: Harness is not configured"));
+    assert!(told[1].starts_with(expected.1), "{told:?}");
     let attempts = core.store.task_attempts(WORKSPACE, "A-1").unwrap();
     assert_eq!(attempts[0].result, Some(AttemptResult::Returned));
     assert_eq!(attempts[0].summary.as_ref(), Some(&told[1]));
@@ -68,10 +75,19 @@ fn assert_failed_reads_end_the_claim(core: &mut Core) {
     assert_eq!(comments(core), told, "nothing goes on after the end");
 }
 
+/// `A-1` reached `pane-1`, which started once, after one failure that was told.
+pub(super) fn assert_dispatched_once(core: &Core, started: &Mutex<Vec<String>>) {
+    assert_eq!(stage(core, "A-1"), "prompt_accepted");
+    assert_eq!(*started.lock().unwrap(), ["/work/task"]);
+    assert_eq!(claimed(core).owner_pane_id.as_deref(), Some("pane-1"));
+    assert_eq!(core.agents.agent("pane-1").state.queue.len(), 1);
+    assert_eq!(comments(core).len(), 1, "only the first failure");
+}
+
 #[test]
 fn a_pane_that_cannot_start_again_loses_its_task_and_the_task_says_why() {
     let (mut core, directory, started) = core_with_a_pane_to_start_again();
-    assert_failed_reads_end_the_claim(&mut core);
+    assert_failed_tries_end_the_claim(&mut core, FIRST, LAST);
     assert_eq!(*started.lock().unwrap(), Vec::<String>::new());
     crate::test_paths::remove_after(core, directory);
 }
@@ -96,7 +112,7 @@ fn a_task_whose_pane_is_gone_and_cannot_be_made_again_goes_back_to_the_list() {
         Ok((json!({}), Vec::new()))
     })
     .unwrap();
-    assert_failed_reads_end_the_claim(&mut core);
+    assert_failed_tries_end_the_claim(&mut core, FIRST, LAST);
     crate::test_paths::remove_after(core, directory);
 }
 
@@ -111,11 +127,7 @@ fn a_harness_that_is_back_at_the_second_try_starts_the_pane_once() {
         try_again(&mut core);
     }
 
-    assert_eq!(stage(&core, "A-1"), "prompt_accepted");
-    assert_eq!(*started.lock().unwrap(), ["/work/task"]);
-    assert_eq!(claimed(&core).owner_pane_id.as_deref(), Some("pane-1"));
-    assert_eq!(core.agents.agent("pane-1").state.queue.len(), 1);
-    assert_eq!(comments(&core).len(), 1, "only the first failure");
+    assert_dispatched_once(&core, &started);
     crate::test_paths::remove_after(core, directory);
 }
 
@@ -210,5 +222,44 @@ fn a_loop_without_a_limit_ends_after_three_tasks_its_pane_could_not_start_for() 
     assert!(!core.supervisor_retry.dispatch_retries.lost.is_empty());
     core.pane_edit(&person, method::PANE_CLOSE, &close).unwrap();
     assert!(core.supervisor_retry.dispatch_retries.lost.is_empty());
+    crate::test_paths::remove_after(core, directory);
+}
+
+#[test]
+fn a_pane_that_started_leaves_no_failure_behind_when_its_prompt_fails() {
+    let (mut core, directory, started) = core_with_a_pane_to_start_again();
+    // The prompt names the branch, which this row does not have.
+    let row = DispatchCheckpoint {
+        stage: "worktree_created".into(),
+        branch: None,
+        ..opened(Some("pane-1"))
+    };
+    let store = &mut core.store;
+    store
+        .record_dispatch_checkpoint(WORKSPACE, "A-1", &row)
+        .unwrap();
+    try_again(&mut core);
+    assert!(super::super::retry::failure(&core, WORKSPACE, "A-1").is_err());
+
+    install_harness(&directory);
+    try_again(&mut core);
+
+    assert_eq!(stage(&core, "A-1"), "pane_opened", "the prompt failed");
+    assert_eq!(*started.lock().unwrap(), ["/work/task"]);
+    super::super::retry::failure(&core, WORKSPACE, "A-1").unwrap();
+    crate::test_paths::remove_after(core, directory);
+}
+
+#[test]
+fn a_task_taken_back_between_two_tries_leaves_nothing_waiting() {
+    let (mut core, directory, _) = core_with_a_pane_to_start_again();
+    try_again(&mut core);
+    assert_eq!(core.supervisor_retry.dispatch_retries.waiting.len(), 1);
+
+    let to_do = json!({"workspaceId":WORKSPACE,"taskId":"A-1","state":"todo","reason":"not now"});
+    take_back(&mut core, method::TASK_MOVE, to_do);
+    try_again(&mut core);
+
+    assert!(core.supervisor_retry.dispatch_retries.waiting.is_empty());
     crate::test_paths::remove_after(core, directory);
 }

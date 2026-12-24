@@ -392,8 +392,10 @@ impl Core {
             Path::new(&language(&self.languages, key)?.root),
             &file.relative_path,
         )?;
-        let stale = language_mut(&mut self.languages, key)?
-            .retain_current_revision(&file.file_id, file.revision);
+        let server = language_mut(&mut self.languages, key)?;
+        let diagnosed = server.diagnostics.len();
+        let stale = server.retain_current_revision(&file.file_id, file.revision);
+        let forgot = !stale.is_empty() || server.diagnostics.len() != diagnosed;
         self.fail_language_contexts(
             &stale,
             errors::stale_version("File revision changed during language request"),
@@ -403,16 +405,10 @@ impl Core {
         let text = file.draft_text.as_ref().unwrap_or(&file.disk_text);
         let generation = language(&self.languages, key)?.generation;
         if !ready {
-            let opened_generation = current.as_ref().map_or(0, |item| item.generation);
-            language_mut(&mut self.languages, key)?.documents.insert(
-                uri,
-                super::state::OpenDocument {
-                    file_id: file.file_id.clone(),
-                    revision: file.revision,
-                    generation: opened_generation,
-                },
-            );
-            self.persist_language_server(key, Vec::new())?;
+            let added = language_mut(&mut self.languages, key)?.keep_for_ready(uri, file);
+            if added || forgot {
+                self.persist_language_server(key, Vec::new())?;
+            }
             return Ok(());
         }
         if current

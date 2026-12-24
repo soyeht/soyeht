@@ -17,6 +17,7 @@ private let questions: [QuestionPresentation] = [
   .problem("The engine refused."),
   .recordingConsent(for: .agent, about: "p"),
   .capturedData(exportsPath: "/exports", about: "p"),
+  .removingMachine("studio", notes: [], about: "m1"), .revokingDevice,
 ]
 
 @Test(arguments: questions)
@@ -198,4 +199,16 @@ func theKeyboardNeverStartsOnAnAnswerThatLosesSomething(question: QuestionPresen
 
   asking = nil
   #expect(turns.turn(of: failure) == failure)
+}
+
+@Test func removingAMachineSaysWhatStaysThereAndReturnKeepsIt() {
+  let notes = [ClientPolicy.machineRemoveMoveAway, ClientPolicy.machineRemoveWaitsADay]
+  let question = QuestionPresentation.removingMachine("studio", notes: notes, about: "m1")
+  #expect(question.title == "Remove studio?")
+  #expect(question.message.hasSuffix(notes.joined(separator: " ")))
+  #expect(question.label(of: question.primary) == ClientPolicy.cancel)
+  #expect(QuestionPresentation.revokingDevice.title == PairingCopy.revokeQuestion)
+  #expect(QuestionPresentation.revokingDevice.primary == .dismiss)
+  let namesake = QuestionPresentation.removingMachine("studio", notes: notes, about: "m2")
+  #expect(namesake.title == question.title && namesake.id != question.id, "two machines")
 }

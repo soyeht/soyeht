@@ -85,12 +85,6 @@ public struct QuestionPresentation: Equatable, Identifiable, Sendable {
     Self(id: "close:" + subject, confirmation: confirmation)
   }
 
-  /// The question of a close that waits for its answer, or `nil` when none stands.
-  public static func closing(_ pending: PendingClose?, about subject: String?) -> Self? {
-    guard let confirmation = pending?.question, let subject else { return nil }
-    return closing(confirmation, about: subject)
-  }
-
   /// Before an avatar pane's conversation starts over (`PaneResetPolicy`).
   public static func startingOver(about paneId: String) -> Self {
     Self(id: "start-over:" + paneId, confirmation: PaneResetPolicy.confirmation)
@@ -145,6 +139,21 @@ public struct QuestionPresentation: Equatable, Identifiable, Sendable {
   public static func problem(_ report: String) -> Self {
     Self(id: "problem", title: "Could not complete", message: report, dismissTitle: ClientPolicy.ok)
   }
+
+  /// Before a saved machine is forgotten: `notes` say what stays behind there.
+  public static func removingMachine(_ name: String, notes: [String], about id: String) -> Self {
+    Self(
+      id: "remove-machine:" + id, title: "Remove \(name)?",
+      message: (["Its workspaces keep running on that machine. This window forgets it."] + notes)
+        .joined(separator: " "),
+      confirmTitle: "Remove", dismissTitle: ClientPolicy.cancel, isDestructive: true)
+  }
+
+  /// Before a paired device loses its access to this computer.
+  public static let revokingDevice = Self(
+    id: "revoke-device", title: PairingCopy.revokeQuestion,
+    message: "Connections will close. Access will require pairing again.",
+    confirmTitle: "Revoke", dismissTitle: ClientPolicy.cancel, isDestructive: true)
 
   /// The one question before the engine is set up to start at login.
   public static let loginStart = Self(

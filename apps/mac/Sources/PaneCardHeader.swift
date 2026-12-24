@@ -261,7 +261,8 @@ struct PaneCardHeader: View {
     }
     return AgentPaneStatusPresentation.title(
       state: pane.state, needsAuthentication: pane.agent?.authMethods.isEmpty == false,
-      hasSession: pane.agent?.sessionId != nil)
+      hasSession: pane.agent?.sessionId != nil,
+      switching: HarnessSwitchModel.isSwitching(client.agentPanes[pane.paneId]?.harnessSwitch))
   }
 
   private var recordsExperiments: Bool { [.terminal, .agent].contains(pane.mode) }
