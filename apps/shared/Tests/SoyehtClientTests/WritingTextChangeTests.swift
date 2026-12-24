@@ -248,14 +248,21 @@ import Testing
     }
   }
 
-  /// The caret's line went off the page: the letter waits for the page that has it.
-  @MainActor @Test func aLetterComposedForALineThatLeftThePageIsNotLost() async throws {
+  /// A pane that composes at line 10, which then leaves the page: at its start, or over all of it.
+  @MainActor private func composesOffThePage(selects: Bool) throws -> PhonePane {
     let pane = try PhonePane(numberedLines(3_000), opened: 2_000)
-    pane.textView.shownSelection.location = try #require(pane.text.utf16Location(ofLine: 10))
-
+    var place = try #require(pane.text.range(fromLine: 10, throughLine: 10))
+    if !selects { place.length = 0 }
+    pane.textView.shownSelection = place
     pane.textView.compose("´")
     pane.client.acceptEditorRead(try pane.engine.page(from: 1_000))
     pane.redraw()
+    return pane
+  }
+
+  /// The caret's line went off the page: the letter waits for the page that has it.
+  @MainActor @Test func aLetterComposedForALineThatLeftThePageIsNotLost() async throws {
+    let pane = try composesOffThePage(selects: false)
     pane.textView.insert("é")
     #expect(!pane.textView.shownText.contains("é"))
 
@@ -270,13 +277,7 @@ import Testing
   /// Text composed over a selection and given up takes the selection away. When that left the page
   /// nothing is deleted, which the person is told, and the caret's page comes back.
   @MainActor @Test func aDeletionForALineThatLeftThePageIsToldAndNotMade() async throws {
-    let pane = try PhonePane(numberedLines(3_000), opened: 2_000)
-    let line = try #require(pane.text.range(fromLine: 10, throughLine: 10))
-    pane.textView.shownSelection = line
-
-    pane.textView.compose("´")
-    pane.client.acceptEditorRead(try pane.engine.page(from: 1_000))
-    pane.redraw()
+    let pane = try composesOffThePage(selects: true)
     pane.textView.compose("")
 
     #expect(pane.client.problem == ClientPolicy.editorKeysNotTyped)
@@ -286,7 +287,7 @@ import Testing
     }
     #expect(pane.engine.sent.isEmpty)
     #expect(pane.textView.shownText.hasPrefix("line 1\n"))
-    #expect(pane.textView.shownSelection.location == line.location)
+    #expect(pane.textView.shownSelection.location == pane.text.utf16Location(ofLine: 10))
   }
 
   /// A word that was corrected, a candidate that was chosen, dictated text: nobody asked.
