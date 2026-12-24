@@ -53,6 +53,13 @@ import SoyehtProtocol
 }
 
 extension QuestionPresentation {
+  /// Before a machine's changed engine is accepted while files hold changes only this app has.
+  public static func changingEngine(_ title: String, note: String) -> Self {
+    Self(
+      title: title, message: note, confirmTitle: title, dismissTitle: ClientPolicy.cancel,
+      isDestructive: true)
+  }
+
   /// Asked at a quit that would lose what was typed. Keeping the app open is the primary answer.
   static func quitLosingEdits(in names: [String]) -> Self {
     Self(

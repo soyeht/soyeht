@@ -207,12 +207,9 @@ struct MachineStrip: View {
       if let title = status.confirmTitle {
         Button(title) { askConfirmation() }.buttonStyle(.panePrimary)
           .accessibilityIdentifier("machine-confirm")
-          .confirmationDialog(title, isPresented: $asksToConfirm) {
-            Button(title, role: .destructive) { confirm() }
-            // Return keeps what was typed.
-            Button(ClientPolicy.cancel, role: .cancel) {}.keyboardShortcut(.defaultAction)
-          } message: {
-            Text(changeNote ?? "")
+          .questionSheet(asksToConfirm ? changeQuestion : nil) { answer in
+            if answer == .confirm { confirm() }
+            asksToConfirm = false
           }
       }
       if status.canTryAgain {
@@ -242,13 +239,16 @@ struct MachineStrip: View {
     }
   }
 
-  /// What going on with another engine loses of what was typed here; nil when nothing.
-  private var changeNote: String? {
-    handle.client.unsentEditsNote(ClientPolicy.machineChangeUnsentLoss)
+  /// Asked only while going on with another engine would lose something typed here.
+  private var changeQuestion: QuestionPresentation? {
+    guard let title = handle.status.confirmTitle,
+      let note = handle.client.unsentEditsNote(ClientPolicy.machineChangeUnsentLoss)
+    else { return nil }
+    return .changingEngine(title, note: note)
   }
 
   private func askConfirmation() {
-    if changeNote == nil { confirm() } else { asksToConfirm = true }
+    if changeQuestion == nil { confirm() } else { asksToConfirm = true }
   }
 
   private func confirm() {
