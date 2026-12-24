@@ -66,8 +66,8 @@ import SwiftUI
 /// close waits for the person's answer.
 @MainActor @Observable final class WritingChromeModel {
   private(set) var activity = WritingChromeActivityState()
-  private(set) var closePrompt: CloseConfirmation?
-  var isConfirmingClose = false
+  /// The question before the pane closes, while it waits for its answer.
+  var closeQuestion: CloseConfirmation?
 
   var opacity: Double { WritingChromeMetrics.standard.opacity(for: activity.visibility) }
 
@@ -82,8 +82,7 @@ import SwiftUI
   /// (`PaneClosePolicy`, shared with the iPhone).
   func requestClose(_ context: WritingPaneContext) {
     if let question = context.client.closeConfirmation(forPane: context.pane.paneId) {
-      closePrompt = question
-      isConfirmingClose = true
+      closeQuestion = question
     } else {
       context.close()
     }
@@ -100,13 +99,10 @@ private struct WritingPaneLifecycle: ViewModifier {
       .task(id: context.loadKey) {
         await context.loadIfNeeded(onlyWithoutViewport: loadsOnlyWithoutViewport)
       }
-      .alert(chrome.closePrompt?.title ?? "", isPresented: $chrome.isConfirmingClose) {
-        Button("Cancel", role: .cancel) {}
-        Button("Close", role: .destructive) {
-          context.close(answered: chrome.closePrompt)
-        }
-      } message: {
-        Text(chrome.closePrompt?.message ?? "")
+      .questionSheet(chrome.closeQuestion.map(QuestionPresentation.closing)) { answer in
+        let asked = chrome.closeQuestion
+        chrome.closeQuestion = nil
+        if answer == .confirm { context.close(answered: asked) }
       }
   }
 }
@@ -221,15 +217,6 @@ extension View {
       self
     }
   }
-
-  /// Takes the view out of the keyboard focus order.
-  @ViewBuilder fileprivate func skippingKeyboardFocus(_ skips: Bool) -> some View {
-    if skips {
-      focusable(false)
-    } else {
-      self
-    }
-  }
 }
 
 /// The accepted P5/P2 writing header: the file name, its count, and the pane's trailing control.
@@ -248,7 +235,7 @@ struct WritingChromeHeader<Trailing: View>: View {
       HStack(spacing: MacTheme.Space.x6) {
         Text(title)
           .font(
-            MacTheme.chrome(
+            MacTheme.ui(
               WritingChromeMetrics.standard.headerFontPointSize, weight: .semibold)
           )
           .foregroundStyle(MacTheme.secondary)
@@ -267,7 +254,7 @@ struct WritingChromeHeader<Trailing: View>: View {
       .frame(maxWidth: .infinity, alignment: .leading)
       if let metadata {
         Text(metadata)
-          .font(MacTheme.chrome(WritingChromeMetrics.standard.headerFontPointSize))
+          .font(MacTheme.ui(WritingChromeMetrics.standard.headerFontPointSize))
           .foregroundStyle(MacTheme.muted)
           .lineLimit(1)
       }
@@ -318,7 +305,7 @@ struct WritingOptionLabel: View {
 
   var body: some View {
     Label(title, systemImage: icon)
-      .font(MacTheme.chrome(MacTheme.TypeScale.control, weight: .semibold))
+      .font(MacTheme.ui(MacTheme.TypeScale.control, weight: .semibold))
       .foregroundStyle(active ? MacTheme.accent : MacTheme.ink)
       .frame(
         maxWidth: .infinity,
@@ -445,7 +432,7 @@ struct WritingRail<Content: View>: View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x10) {
       HStack {
         Text(title)
-          .font(MacTheme.chrome(titleSize, weight: .bold))
+          .font(MacTheme.ui(titleSize, weight: .bold))
           .tracking(titleTracking).foregroundStyle(MacTheme.secondary)
         Spacer()
         Text("\(count)")

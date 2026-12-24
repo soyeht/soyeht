@@ -85,6 +85,64 @@ private let backgroundReload = WebCommandParams(
   }
 }
 
+@Test func thePaneSaysWhoDrivesItAsTheVectorSays() throws {
+  let cases = try ContractVector.load("web-control")["badges"].array ?? []
+  #expect(!cases.isEmpty)
+  for item in cases {
+    let badge = WebControlBadge(
+      personHasControl: item["personHasControl"] == .bool(true),
+      agentActive: item["agentActive"] == .bool(true),
+      domain: item["domain"].string, address: item["address"].string)
+    let expected: WebControlBadge? =
+      switch item["badge"].string {
+      case "none": .nothing
+      case "yourTurn": .yourTurn
+      case "agentDriving": item["text"].string.map(WebControlBadge.agentDriving)
+      default: nil
+      }
+    #expect(badge == expected, "\(item["name"].string ?? "")")
+  }
+}
+
+@MainActor @Test func thePanesShownAsDrivenFollowTheVector() throws {
+  let cases = try ContractVector.load("web-control")["driving"].array ?? []
+  #expect(!cases.isEmpty)
+  let pane = { (id: String) in
+    var pane = webPane()
+    pane.paneId = id
+    return pane
+  }
+  for item in cases {
+    let client = EngineClient(socket: "/tmp/web-driving.sock")
+    let first = [pane("web-1"), pane("web-2")]
+    let enter = { (pane: Pane) in
+      client.upsertPane(pane)
+      client.upsertWebPane(pane)
+    }
+    first.forEach(enter)
+    for (index, step) in (item["steps"].array ?? []).enumerated() {
+      let what = "\(item["name"].string ?? "") at step \(index)"
+      let id = step["pane"].string ?? ""
+      switch step["step"].string {
+      case "on", "off":
+        let on = step["step"].string == "on"
+        try client.applyWebEvent(
+          .webAgentDriving, .encoded(WebAgentDrivingEvent(paneId: id, on: on)))
+      case "snapshot": client.applyWebSnapshot(panes: first)
+      case "close": client.removePane(id)
+      case "open": enter(pane(id))
+      default: Issue.record("unknown step: \(what)")
+      }
+      let shown = ["web-1", "web-2", "web-3"].filter {
+        WebControlBadge(
+          personHasControl: false, agentActive: client.webPanes[$0]?.agentDriving == true,
+          domain: client.webPanes[$0]?.drivingDomain, address: "about:blank") != .nothing
+      }
+      #expect(shown == (step["shown"].array ?? []).compactMap(\.string), "\(what)")
+    }
+  }
+}
+
 @MainActor @Test func localServerEventReplacesTheBoundedEngineList() throws {
   let client = EngineClient(socket: "/tmp/web-servers.sock")
   let server = LocalServer(
