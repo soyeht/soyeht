@@ -107,6 +107,8 @@ The query uses only local system interfaces, without calling another program.
 
 `pane create --shell --cwd PATH` opens the shell in that directory and creates
 the corresponding workspace when needed. The current directory is the default.
+With `--harness ID` (an id of `harness list`) the terminal runs that harness
+instead of a plain shell.
 To repeat creation with the same identity, use `--idempotency-key KEY`.
 Responses are JSON; errors go to stderr with a nonzero exit code.
 
@@ -468,7 +470,8 @@ moved, never merge it: the watch closes it when it makes the next one. A measure
 that is not there, and a central count that falls to 0 without the change writing
 it, still fail.
 Existing files above 800 lines have individual caps equal to their measured
-lines; new files above 800 lines fail.
+lines; new files above 800 lines fail. A generated output (`Generated from contracts/`
+on its first line) is not counted.
 
 Raising any other baseline entry above its value at the merge-base with `origin/main`
 is a relaxation. Each one needs a written reason in
