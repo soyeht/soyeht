@@ -21,6 +21,7 @@ impl State {
         self.trust.forget(workspace_id);
         self.avatars.forget(workspace_id);
         self.editors.workspace_closed(workspace_id);
+        self.left_panes.remove(workspace_id);
         if self.selected_workspace.as_deref() == Some(workspace_id) {
             self.selected_workspace = workspaces::selection_after_closing(&order, workspace_id);
             self.focused_pane = None;
@@ -148,6 +149,7 @@ impl State {
             .filter(|pane| pane.mode == PaneMode::Editor)
             .map(|pane| pane.workspace_id.clone());
         self.panes.retain(|pane| pane.pane_id != pane_id);
+        self.forget_left_pane(pane_id);
         self.screens.remove(pane_id);
         self.agents.remove(pane_id);
         self.unseen.remove(pane_id);

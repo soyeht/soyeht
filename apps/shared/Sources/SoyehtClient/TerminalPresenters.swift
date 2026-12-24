@@ -147,7 +147,9 @@ extension EngineClient: TerminalStreamControl {
     resumeEditorWrites()
     resumeRenderedViews()
     paneSizes.resume()
-    if selectedPaneId == nil { selectedPaneId = panes.first?.paneId }
+    if selectedPaneId == nil, let paneId = selection(in: shownWorkspaceId, keeping: nil) {
+      selectedPaneId = paneId
+    }
     guard followsEveryTerminal else {
       // A paired device follows its selected terminal and the terminals its views show.
       try await subscribeShownTerminals()

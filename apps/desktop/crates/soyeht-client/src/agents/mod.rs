@@ -198,6 +198,7 @@ impl State {
             pane_id: None,
             arrivals: Vec::new(),
             start: None,
+            asked_from: self.selected_workspace_id(),
         });
     }
 
@@ -316,7 +317,8 @@ impl State {
             return Vec::new();
         };
         let expected = self.expected.remove(at);
-        let mut effects = vec![Effect::FocusPane(pane_id.to_owned())];
+        let mut effects = Vec::new();
+        effects.extend(self.focus_answered(pane_id, expected.asked_from.as_deref()));
         if let Some(start) = &expected.start
             && !start.first_prompt().is_empty()
         {

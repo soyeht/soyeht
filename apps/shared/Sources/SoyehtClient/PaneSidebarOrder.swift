@@ -68,12 +68,14 @@ public struct PaneSidebarOrder: Equatable, Sendable {
     return ids[((index + offset) % count + count) % count]
   }
 
-  /// The pane to show for the workspace at `index`: the current selection when it is
-  /// already there, otherwise that workspace's first pane.
-  public func pane(inWorkspaceAt index: Int, selection: String?) -> String? {
+  /// The pane to show for the workspace at `index`: the current selection when it is already
+  /// there, otherwise the pane to return to (`EngineClient.paneToReturnTo`), given as `left`,
+  /// else that workspace's first pane.
+  public func pane(inWorkspaceAt index: Int, selection: String?, left: String? = nil) -> String? {
     guard workspaces.indices.contains(index) else { return nil }
     let panes = workspaces[index]
     if let selection, panes.contains(selection) { return selection }
+    if let left, panes.contains(left) { return left }
     return panes.first
   }
 

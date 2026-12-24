@@ -82,7 +82,9 @@ impl State {
             WritingEvent::Opened(opened) => {
                 let opened = *opened;
                 let mut effects = self.upsert_pane(opened.pane.clone());
-                effects.push(Effect::FocusPane(opened.pane.pane_id.clone()));
+                effects.extend(
+                    self.focus_answered(&opened.pane.pane_id, Some(&opened.pane.workspace_id)),
+                );
                 let file = FileOpenResult {
                     file: opened.document.file.clone(),
                     pane: opened.pane,

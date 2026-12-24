@@ -198,6 +198,7 @@ extension EngineClient {
     workspaceId: String, path: String, line: UInt32? = nil, column: UInt32? = nil,
     preview: Bool = false
   ) async throws -> FileOpenResult {
+    let asked = shownWorkspaceId
     let result = try await mutation(
       .fileOpen,
       FileOpenParams(
@@ -213,7 +214,8 @@ extension EngineClient {
     } else {
       editorNavigationTarget = nil
     }
-    activateEditorTab(result.pane.paneId)
+    rememberEditorTab(result.pane.paneId)
+    selectAnswered(result.pane.paneId, in: result.pane.workspaceId, askedFrom: asked)
     return result
   }
 
