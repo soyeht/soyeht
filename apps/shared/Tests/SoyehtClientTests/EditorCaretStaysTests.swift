@@ -71,6 +71,21 @@
     }
   }
 
+  /// `:%s` right after a Return at the end: the page read after it holds the new line too.
+  @MainActor @Test func aSubstitutionLeavesTheCaretOnTheNewLine() async throws {
+    let surface = try await CaretSurface(lastOfFourteen)
+    try surface.click(line: 14)
+    surface.type("\n")
+    _ = try await surface.engine.client.substituteEditorFile(
+      fileId: "file-1", pattern: "line", replacement: "row", everyMatch: true)
+    try await surface.settle(revision: 3)
+    #expect(surface.text == lastOfFourteen.replacingOccurrences(of: "line", with: "row") + "\n")
+    #expect(surface.position == [15, 0])
+    surface.type("z")
+    try await surface.settle(revision: 4)
+    #expect(surface.engine.lines.last == "z")
+  }
+
   @MainActor @Test func severalLinesPastedAtTheEndKeepTheCaretAfterThem() async throws {
     let surface = try await CaretSurface(lastOfFourteen)
     try surface.click(line: 14)
@@ -513,6 +528,27 @@
     surface.type("z")
     try await surface.settle(revision: 3)
     #expect(surface.engine.lines[count == 14 ? 5 : 1] == (count == 14 ? "lzine 6" : "line 2z"))
+  }
+
+  /// A full disk leaves the file at the revision on screen: the discard alone says that the page
+  /// is another text.
+  @MainActor @Test func aDiscardAfterAFullDiskPutsTheEnginesTextOnScreen() async throws {
+    let surface = try await CaretSurface(numberedLines(14))
+    try surface.click(line: 5, column: 0)
+    surface.engine.refusal = .remote(ErrorKind.disk_full.rawValue, "The disk is full")
+    surface.type("x")
+    try await until { surface.engine.view?.takesEdits == false }
+    surface.draw()
+    #expect(surface.text.contains("xline 6"))
+
+    surface.engine.refusal = nil
+    try await surface.engine.client.discardRefusedEditorEdits("file-1")
+    surface.draw()
+    #expect(surface.engine.revision == 1)
+    #expect(surface.text == numberedLines(14))
+    surface.type("z")
+    try await surface.settle(revision: 2)
+    #expect(surface.engine.lines[5] == "lzine 6")
   }
 
   /// The page starts past the end of a file that got shorter: the engine refuses that read.

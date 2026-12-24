@@ -36,20 +36,10 @@ private func queue(typed: String...) -> EditorWriteQueue {
 }
 
 /// The person presses Save while a try waits: each press sends, and none makes the wait longer.
-@MainActor @Test func aSaveWhileATryWaitsDoesNotMakeTheNextWaitsLonger() async throws {
-  let engine = FakeFileEngine(lines: ["one"])
-  try await engine.open()
-  engine.unreadableAnswer = ClientFailure.invalidFrame
-  engine.type(engine.fullPaste, line: 0, column: 0)
-  await engine.client.settleEditorWrites("file-1")
-  for _ in 0..<3 {
-    // As if the first try still waited, however slow this machine is.
-    engine.client.editorWriteQueues["file-1"]?.retryWaits = true
-    await #expect(throws: ClientFailure.self) {
-      try await engine.client.saveEditorFile("file-1")
-    }
-  }
-  var queue = try #require(engine.client.editorWriteQueues["file-1"])
+@Test func aSaveWhileATryWaitsDoesNotMakeTheNextWaitsLonger() {
+  var queue = queue(typed: "a")
+  #expect(queue.takeRetry(afterNoAnswer: false) == .seconds(1))
+  for _ in 0..<3 { #expect(queue.takeRetry(afterNoAnswer: false) == nil) }
   queue.retryWaits = false
   #expect(queue.takeRetry(afterNoAnswer: false) == .seconds(2))
 }
@@ -76,54 +66,135 @@ private func queue(typed: String...) -> EditorWriteQueue {
   #expect(queue.retryWaits)
 }
 
+/// Every request that changes the text of a file the client holds, other than a keystroke:
+/// `.fileWrite` is the substitution of the Vim mode.
+let commandsThatChangeTheText: [RequestMethod] = [
+  .fileWrite, .fileFormat, .fileRevert, .fileUndo, .fileRedo, .fileReplace, .fileSearch,
+  .editorReviewAccept, .editorReviewReject, .writingFormat, .writingVariantSelect,
+  .writingVariantRemove,
+]
+
 /// A command that changes the whole text in the engine makes what is still held here an edit of a
 /// text that is gone: the held edits go first, and the command names the text they made.
 @MainActor
-@Test(
-  arguments: [
-    .fileFormat, .fileRevert, .editorReviewReject, .writingFormat, .writingVariantSelect,
-  ] as [RequestMethod])
+@Test(arguments: commandsThatChangeTheText)
 func aCommandThatChangesTheTextSendsWhatIsHeldFirst(method: RequestMethod) async throws {
   let engine = FakeFileEngine(lines: ["one"])
   let client = engine.client
   try await engine.open()
+  if method.rawValue.hasPrefix("writing") {
+    client.writingDocuments["file-1"] = WritingDocumentView(
+      document: WritingDocument(
+        file: engine.document, kind: .text, section: .texts, sidecarRevision: "0",
+        font: .sans, focusMode: false, fullWidth: false))
+  }
   engine.unreadableAnswer = ClientFailure.invalidFrame
   engine.type("!", line: 0, column: 3)
   await client.settleEditorWrites("file-1")
   let shown = engine.document.revision
-  // The stand-in gives none of these an answer to read, which is after what is asked here.
-  func run() async {
-    do {
-      let start = TextPosition(line: 0, column: 0)
-      switch method {
-      case .fileFormat: _ = try await client.formatEditorFile("file-1")
-      case .fileRevert:
-        _ = try await client.revertEditorFile("file-1", versionId: "v", baseRevision: shown)
-      case .editorReviewReject:
-        _ = try await client.rejectEditorReview(
-          fileId: "file-1", hunkId: "h", baseRevision: shown)
-      case .writingFormat:
-        _ = try await client.formatWritingDocument(
-          fileId: "file-1", range: TextRange(start: start, end: start), kind: .bold)
-      default:
-        _ = try await client.selectWritingVariant(
-          fileId: "file-1", lineId: "l", variantId: "v")
-      }
-    } catch {}
-  }
   // Held edits that cannot be sent stop the command.
-  await run()
+  await run(method, on: client, shown: shown)
   #expect(engine.commands.isEmpty)
+  #expect(engine.lines == ["one"])
 
   engine.unreadableAnswer = nil
-  await run()
+  await run(method, on: client, shown: shown)
+  #expect(!client.hasUnacknowledgedEdits("file-1"))
+  guard method != .fileWrite else {
+    #expect(engine.lines == ["two"])
+    return
+  }
   let command = try #require(engine.commands.first)
   #expect(command.method == method)
   #expect(command.lines == ["one!"])
+  // One made on a version or a hunk the person saw keeps the revision they saw it on, and a
+  // replacement in the project names none.
+  let named: [RequestMethod: String] = [
+    .fileRevert: shown, .editorReviewAccept: shown, .editorReviewReject: shown, .fileSearch: "",
+  ]
+  #expect(command.base == named[method] ?? engine.document.revision)
+}
+
+/// The engine writes no file with unsaved text in it: a person whose edits were held hears that in
+/// its words, as one whose edits were not, and the edits are in the file's draft.
+@MainActor @Test func aReplacementInTheProjectSaysThatTheFileHasUnsavedText() async throws {
+  let engine = FakeFileEngine(lines: ["one"])
+  let client = engine.client
+  try await engine.open()
+  client.disconnect()
+  engine.type("!", line: 0, column: 3)
+  let replace = {
+    @MainActor in
+    _ = try await client.searchEditorFiles(
+      workspaceId: "workspace-1", query: "one", replacement: "two")
+  }
+  // Without a connection nothing is asked, and the edits stay.
+  await #expect { try await replace() } throws: {
+    $0.localizedDescription == ClientFailure.disconnected.localizedDescription
+  }
+  #expect(engine.commands.isEmpty)
+  #expect(engine.shown == ["one!"])
+  #expect(client.hasUnacknowledgedEdits("file-1"))
+
+  try await engine.connect()
+  engine.type("?", line: 0, column: 4)
+  await #expect { try await replace() } throws: {
+    $0.localizedDescription == "Project replacement includes a dirty file"
+  }
+  #expect(engine.lines == ["one!?"])
   #expect(!client.hasUnacknowledgedEdits("file-1"))
-  // One made on a version or a hunk the person saw keeps the revision they saw it on.
-  let namesWhatWasSeen = method == .fileRevert || method == .editorReviewReject
-  #expect(command.base == (namesWhatWasSeen ? shown : engine.document.revision))
+  #expect(engine.view?.takesEdits == true)
+  #expect(client.problem == nil)
+}
+
+/// The key is on its way when the command comes: the substitution reads the text with it.
+@MainActor @Test func aSubstitutionWaitsForTheKeyThatIsOnItsWay() async throws {
+  let engine = FakeFileEngine(lines: ["one"])
+  try await engine.open()
+  engine.type("!", line: 0, column: 3)
+  #expect(engine.writes.isEmpty)
+  _ = try await engine.client.substituteEditorFile(
+    fileId: "file-1", pattern: "one!", replacement: "two", everyMatch: true)
+  #expect(engine.lines == ["two"])
+  #expect(engine.writes.map(\.base) == ["1", "2"])
+}
+
+/// The stand-in gives most of these an answer that cannot be read, which is after what is asked.
+@MainActor private func run(
+  _ method: RequestMethod, on client: EngineClient, shown: String
+) async {
+  let start = TextPosition(line: 0, column: 0)
+  let query = FileFindQuery(text: "one!", caseSensitive: true, wholeWord: false, regex: false)
+  do {
+    switch method {
+    case .fileWrite:
+      _ = try await client.substituteEditorFile(
+        fileId: "file-1", pattern: "one!", replacement: "two", everyMatch: true)
+    case .fileFormat: _ = try await client.formatEditorFile("file-1")
+    case .fileRevert:
+      _ = try await client.revertEditorFile("file-1", versionId: "v", baseRevision: shown)
+    case .fileUndo: _ = try await client.replayEditorHistory("file-1", direction: .undo)
+    case .fileRedo: _ = try await client.replayEditorHistory("file-1", direction: .redo)
+    case .fileReplace:
+      _ = try await client.replaceInEditorFile(
+        "file-1", query: query, replacement: "two", range: nil)
+    case .fileSearch:
+      _ = try await client.searchEditorFiles(
+        workspaceId: "workspace-1", query: "one!", replacement: "two")
+    case .editorReviewAccept:
+      _ = try await client.acceptEditorReview(fileId: "file-1", hunkId: "h", baseRevision: shown)
+    case .editorReviewReject:
+      _ = try await client.rejectEditorReview(fileId: "file-1", hunkId: "h", baseRevision: shown)
+    case .writingFormat:
+      _ = try await client.formatWritingDocument(
+        fileId: "file-1", range: TextRange(start: start, end: start), kind: .bold)
+    case .writingVariantSelect:
+      _ = try await client.selectWritingVariant(fileId: "file-1", lineId: "l", variantId: "v")
+    case .writingVariantRemove:
+      _ = try await client.removeWritingVariant(fileId: "file-1", lineId: "l", variantId: "v")
+    default: Issue.record("no command for \(method.rawValue)")
+    }
+  } catch {}
 }
 
 /// The engine refused the edits and the file is the one they were typed on: only the discard says
