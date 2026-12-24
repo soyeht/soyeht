@@ -125,3 +125,23 @@ func aCommandThatChangesTheTextSendsWhatIsHeldFirst(method: RequestMethod) async
   let namesWhatWasSeen = method == .fileRevert || method == .editorReviewReject
   #expect(command.base == (namesWhatWasSeen ? shown : engine.document.revision))
 }
+
+/// The engine refused the edits and the file is the one they were typed on: only the discard says
+/// that the page is another text.
+@MainActor @Test func aDiscardDrawsThePageAgainWhenTheFileDidNotChange() async throws {
+  let engine = FakeFileEngine(lines: ["one"])
+  try await engine.open()
+  let before = try #require(engine.view).pageIdentity
+  engine.refusal = .remote(ErrorKind.disk_full.rawValue, "The disk is full")
+  engine.type("!", line: 0, column: 3)
+  await engine.client.settleEditorWrites("file-1")
+  // The view has the typed text already.
+  #expect(engine.shown == ["one!"])
+  #expect(engine.view?.pageIdentity == before)
+
+  try await engine.client.discardRefusedEditorEdits("file-1")
+
+  #expect(engine.shown == ["one"])
+  #expect(engine.view?.viewport?.file.revision == "1")
+  #expect(engine.view?.pageIdentity != before)
+}

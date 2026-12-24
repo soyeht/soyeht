@@ -29,7 +29,7 @@ public struct EditorFileView: Sendable {
   var textRevision: String?
   /// How many times the person gave up typed text: the page that follows is another text, also
   /// when its revision is the one that was on screen.
-  public internal(set) var textDiscards = 0
+  var textDiscards = 0
 
   public init(file: FileDocument, viewport: FileReadResult? = nil) {
     self.file = file

@@ -154,7 +154,7 @@ struct EditorNativeViewport: NSViewRepresentable {
       updating = true
       defer { updating = false }
       let content =
-        "\(page.file.fileId):\(page.file.revision):\(view.textDiscards):\(diagnosticIdentity(view.diagnostics)):\(SoyehtThemeStore.shared.activeTheme.rawValue)"
+        "\(view.pageIdentity):\(diagnosticIdentity(view.diagnostics)):\(SoyehtThemeStore.shared.activeTheme.rawValue)"
       caret.follow(page.file.fileId, in: parent.client)
       let drawing = caret.drawing(
         of: view.pageRead, isOnScreen: renderedContent == content && renderedTo == page.toLine)

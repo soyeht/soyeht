@@ -153,7 +153,7 @@
     func draw() {
       guard let view = engine.view, let page = view.viewport else { return }
       caret.follow("file-1", in: client)
-      let content = "\(page.file.revision):\(view.textDiscards):\(look)"
+      let content = "\(view.pageIdentity):\(look)"
       let drawing = caret.drawing(
         of: view.pageRead, isOnScreen: drawnContent == content && drawnTo == page.toLine)
       if drawing == .keepsText { return }
