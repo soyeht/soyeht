@@ -178,7 +178,7 @@
       !pane.textView.shouldChangeText(in: NSRange(location: 2, length: 1), replacementString: "x"))
 
     #expect(pane.textView.string == "a´bc")
-    #expect(pane.engine.isSettled && pane.sent.isEmpty)
+    #expect(pane.engine.isSettled && pane.engine.sent.isEmpty)
   }
 
   /// The page that came meanwhile is drawn when the composition ends, however it does.
