@@ -61,6 +61,8 @@ private func clock(_ text: String) throws -> Date {
   }
 
   /// Ends the oldest `count` holds, and returns once the store has acted on them.
+  /// This relies on the store's step after its wait running with no suspension after `ended += 1`:
+  /// with a hop there, what a test expects right after `end` would race.
   func end(_ count: Int) async throws {
     let target = ended + count
     for _ in 0..<count { waiting.removeFirst().resume() }
