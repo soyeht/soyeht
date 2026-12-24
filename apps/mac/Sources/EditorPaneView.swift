@@ -37,6 +37,15 @@ struct EditorPaneView: View {
 
   private var currentDiff: FileDiffResult? { view?.readyDiff }
 
+  private func fileNotices(_ notices: [FileNotice], of view: EditorFileView) -> some View {
+    FileNoticeBanners(notices, paneId: pane.paneId, style: .mac) {
+      switch $0 {
+      case .compareVersions: showConflict = true
+      case .saveAgain: client.saveEditorFileAgain(view.file.fileId)
+      }
+    }
+  }
+
   var body: some View {
     VStack(spacing: PaneLayoutContentMetrics.paneStackSpacing) {
       EditorPaneHeader(
@@ -47,12 +56,9 @@ struct EditorPaneView: View {
         diffReady: currentDiff != nil, diffProblem: view?.diffProblem,
         state: FileState(view), headerDrag: headerDrag)
       if let view {
-        FileNoticeBanners(view.notices(canCompare: true), paneId: pane.paneId, style: .mac) {
-          switch $0 {
-          case .compareVersions: showConflict = true
-          case .saveAgain: client.saveEditorFileAgain(view.file.fileId)
-          }
-        }
+        // The order: a conflict, what paused typing, then a save that failed.
+        let notices = view.notices(canCompare: true)
+        fileNotices(notices.filter { $0.kind == .conflict }, of: view)
         if let refusal = view.refusal, let text = client.editorPauseText(view) {
           EditorBanner(
             text: text,
@@ -62,6 +68,7 @@ struct EditorPaneView: View {
               ? { client.retryRefusedEditorEdits(view.file.fileId) } : nil,
             action: { client.askToDiscardRefusedEdits(in: view.file.fileId) })
         }
+        fileNotices(notices.filter { $0.kind != .conflict }, of: view)
         EditorPaneBody(
           client: client, view: view, showsProjectPanel: showsProjectPanel,
           selectedPosition: $selectedPosition, navigationTarget: client.editorNavigationTarget,
