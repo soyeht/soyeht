@@ -146,6 +146,8 @@ extension EngineClient: TerminalStreamControl {
     resumeRenderedViews()
     paneSizes.resume()
     if selectedPaneId == nil { selectedPaneId = panes.first?.paneId }
+    // Set with the revision, before any suspension, so that the pane's own load finds it.
+    writingPaneReadByConnection = selectedPane?.mode == .writing ? selectedPaneId : nil
     guard followsEveryTerminal else {
       // A paired device follows its selected terminal and the terminals its views show.
       try await subscribeShownTerminals()

@@ -91,7 +91,7 @@ struct PhoneWritingLeaf: View {
     }
     .task(id: leaf.expanded ? client.writingLoadKey(leaf.identity.paneId) : nil) {
       guard leaf.expanded else { return }
-      do { try await client.loadWritingPane(leaf.identity.paneId) } catch {
+      do { try await client.loadWritingPaneForItsView(leaf.identity.paneId) } catch {
         client.problem = "Could not load the writing document."
       }
     }

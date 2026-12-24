@@ -37,7 +37,7 @@ import SwiftUI
   /// `onlyWithoutViewport`.
   func loadIfNeeded(onlyWithoutViewport: Bool = false) async {
     guard let writing, !onlyWithoutViewport || file?.viewport == nil else { return }
-    do { try await client.loadWritingPane(writing.document.file.paneId) } catch {
+    do { try await client.loadWritingPaneForItsView(writing.document.file.paneId) } catch {
       client.problem = error.localizedDescription
     }
   }

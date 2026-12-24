@@ -285,12 +285,31 @@
     // A writing pane reads again because its key changed, an editor pane because its own does.
     #expect(pane.client.writingLoadKey(paneId) != loadKey)
     if mode == .writing {
-      try await pane.client.loadWritingPane(paneId)
+      try await pane.client.loadWritingPaneForItsView(paneId)
     } else {
       await pane.client.loadEditorPane(paneId, refreshing: false)
     }
     #expect(pane.state == .notSaved)
     #expect(pane.notices() == [saveFailed(.denied)])
+  }
+
+  @MainActor @Test(arguments: [true, false])
+  func aReconnectReadsAWritingPaneOnce(selected: Bool) async throws {
+    let pane = try await FilePane(.writing)
+    defer { pane.stop() }
+    if !selected { pane.selectAnotherPane() }
+    func reads() -> Int {
+      pane.server.requests.filter { $0.method == RequestMethod.fileRead.rawValue }.count
+    }
+
+    // Settling the connection, then what the pane's task does once its load key changed.
+    try await pane.client.settleConnection()
+    try await pane.client.loadWritingPaneForItsView(paneId)
+    #expect(reads() == 1)
+
+    // Only that one load is skipped.
+    try await pane.client.loadWritingPaneForItsView(paneId)
+    #expect(reads() == 2)
   }
 
   @MainActor @Test func theHeaderNeverLooksSavedWhileTheTextIsNotOnTheDisk() throws {
