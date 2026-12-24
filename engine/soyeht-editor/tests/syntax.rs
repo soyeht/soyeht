@@ -18,14 +18,13 @@ fn edit(line: u32, start: u32, end: u32, text: &str) -> TextEdit {
 
 #[test]
 fn every_closed_language_uses_its_parser_and_plain_text_is_explicit() {
-    // The Markdown and shell grammars ship no highlight query; they must still parse.
+    // The shell grammar ships no highlight query; it must still parse.
     let fixtures = [
         (EditorLanguage::Rust, "fn main() {}", true),
         (EditorLanguage::Swift, "func main() {}", true),
         (EditorLanguage::Typescript, "function main() {}", true),
         (EditorLanguage::Python, "def main():\n    pass", true),
         (EditorLanguage::Json, "{\"ok\": true}", true),
-        (EditorLanguage::Markdown, "# Title\n", false),
         (EditorLanguage::Shell, "echo ok", false),
     ];
     for (language, source, highlighted) in fixtures {
@@ -35,6 +34,21 @@ fn every_closed_language_uses_its_parser_and_plain_text_is_explicit() {
     }
     let plain = SyntaxDocument::new("any bytes", EditorLanguage::PlainText).unwrap();
     assert!(plain.highlights(0, 1).unwrap().is_empty());
+}
+
+#[test]
+fn markdown_is_never_parsed_nor_colored() {
+    // What the Markdown grammar gave a color: punctuation, a table's rule, a character reference.
+    let source = "Title\n\n**bold** a-b https://x.y &#123;\n\n| a | b |\n|---|---|\n| 1 | 2 |\n";
+    let mut document = SyntaxDocument::new(source, EditorLanguage::Markdown).unwrap();
+    assert!(document.highlights(0, 7).unwrap().is_empty());
+
+    // This key makes a heading of a paragraph: a syntax tree would have changed.
+    document.apply(&edit(0, 0, 0, "# ")).unwrap();
+    assert!(document.buffer().text().starts_with("# Title\n"));
+    assert_eq!(document.parsed_revision(), 1);
+    assert!(document.last_changed_ranges().is_empty());
+    assert!(document.highlights(0, 7).unwrap().is_empty());
 }
 
 #[test]

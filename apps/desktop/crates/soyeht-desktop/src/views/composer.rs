@@ -52,7 +52,9 @@ impl Workbench {
             .and_then(|agent| self.state.harness_name(&agent.harness))
             .map(str::to_owned);
         let has_draft = !field.read(cx).draft().is_blank();
-        let controls = Controls::new(pane, context, harness_name.as_deref(), has_draft, connected);
+        let switching = self.state.switch_status(&pane_id);
+        let controls = Controls::new(pane, context, harness_name.as_deref(), has_draft, connected)
+            .map(|controls| controls.during_switch(switching.as_ref()));
         let placeholder = controls.as_ref().map_or_else(
             || "Starting the agent\u{2026}".to_owned(),
             |c| c.placeholder.clone(),
@@ -126,11 +128,13 @@ impl Workbench {
     }
 
     /// Whether the model, effort and permission menus of the pane take a click: the engine is
-    /// connected and no change of configuration is waiting for the harness. The composer's chips
+    /// connected, is not switching the pane's agent, and no change of configuration is waiting
+    /// for the harness. The composer's chips
     /// and the header's mode chip share this rule, so a second request is never sent while one
     /// is pending.
     pub(super) fn config_enabled(&self, pane: &Pane) -> bool {
         self.state.connection == soyeht_client::Connection::Connected
+            && !self.state.is_switching(&pane.pane_id)
             && !pane
                 .agent
                 .as_ref()

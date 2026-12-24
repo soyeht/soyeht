@@ -72,6 +72,8 @@ import SoyehtClient
     _ string: Any, selectedRange: NSRange, replacementRange: NSRange
   ) {
     if !hasMarkedText() {
+      // Drawn at a caret that is not on screen, it would be committed there.
+      if inputDelegate?.bringsCaretBack() == true { return }
       // A composition that starts over a selection first removes it in the engine.
       let selected = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
       if !selected.isEmpty { _ = inputDelegate?.delete(selected, backward: true) }
@@ -127,6 +129,31 @@ import SoyehtClient
   override func selectAll(_ sender: Any?) {
     inputDelegate?.holdWholePage()
     super.selectAll(sender)
+  }
+
+  /// Cmd+Up, Cmd+Down and their Shift forms: AppKit stops at the ends of the text held.
+  override func moveToBeginningOfDocument(_ sender: Any?) {
+    move(to: .start) { super.moveToBeginningOfDocument(sender) }
+  }
+
+  override func moveToEndOfDocument(_ sender: Any?) {
+    move(to: .end) { super.moveToEndOfDocument(sender) }
+  }
+
+  override func moveToBeginningOfDocumentAndModifySelection(_ sender: Any?) {
+    move(to: .start, extending: true) {
+      super.moveToBeginningOfDocumentAndModifySelection(sender)
+    }
+  }
+
+  override func moveToEndOfDocumentAndModifySelection(_ sender: Any?) {
+    move(to: .end, extending: true) { super.moveToEndOfDocumentAndModifySelection(sender) }
+  }
+
+  private func move(
+    to boundary: EditorDocumentBoundary, extending: Bool = false, by appKit: () -> Void
+  ) {
+    if inputDelegate?.reach(boundary, extending: extending, by: appKit) == nil { appKit() }
   }
 
   @objc func undo(_ sender: Any?) {
@@ -196,9 +223,9 @@ import SoyehtClient
     #endif
     if event.keyCode == 53, inputDelegate?.closeFind() == true { return }
     let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-    guard vimEnabled, !flags.contains(.command), !flags.contains(.control),
+    guard vimEnabled, isEditable, !flags.contains(.command), !flags.contains(.control),
       !flags.contains(.option), let key = vimKey(event),
-      inputDelegate?.handleVim(key, ranges: selectedRanges.map(\.rangeValue)) == true
+      inputDelegate?.handleVim(key, ranges: selectedRanges.map(\.rangeValue), event: event) == true
     else {
       super.keyDown(with: event)
       return
@@ -210,8 +237,11 @@ import SoyehtClient
       inputDelegate?.goToDefinition(at: characterOffset(for: event))
       return
     }
-    guard event.modifierFlags.contains(.option) else {
+    // Shift would select from a caret that is not on screen.
+    let extends = event.modifierFlags.contains(.shift) && inputDelegate?.caret.away != nil
+    guard event.modifierFlags.contains(.option) || extends else {
       super.mouseDown(with: event)
+      inputDelegate?.caretWasPlaced()
       return
     }
     inputDelegate?.addCursor(at: characterOffset(for: event))
