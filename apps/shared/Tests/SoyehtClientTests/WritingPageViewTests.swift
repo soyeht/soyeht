@@ -285,13 +285,13 @@
   @MainActor @Test func aChangeAtTheEdgesOfATextIsDrawnInFull() throws {
     let second = NSRange(location: 1, length: 1)
     let third = NSRange(location: 2, length: 1)
-    let changes: [(old: NSAttributedString, new: NSAttributedString)] =
-      differences.map { (look($0.old), look($0.new)) } + [
-        // A letter put between equal ones, which look otherwise.
-        (look("aaa", bold: second), look("aaaa", bold: third)),
-        (look("aaa", bold: second), look("aaaa", bold: second)),
-        (look("aaa", bold: second), look("aaa", bold: third)),
-      ]
+    var changes: [(old: NSAttributedString, new: NSAttributedString)] = [
+      // A letter put between equal ones, which look otherwise.
+      (look("aaa", bold: second), look("aaaa", bold: third)),
+      (look("aaa", bold: second), look("aaaa", bold: second)),
+      (look("aaa", bold: second), look("aaa", bold: third)),
+    ]
+    for texts in differences { changes.append((look(texts.old), look(texts.new))) }
     for change in changes {
       let (kept, whole) = (Sheet([]), Sheet([]))
       kept.page.replaceText { kept.page.show(change.old) }
