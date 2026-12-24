@@ -132,6 +132,18 @@ wrong view is worse than none.
 A pane whose harness the engine does not know, or with no id of the first kind, is `unbound` and the
 engine looks for nothing.
 
+**Which harnesses a person can start in a terminal.** `harness.list` marks with `startsInTerminal`
+the ones whose pane would start bound: the engine has one of the ways below for it on this system
+and finds the harness's own program (a package runner is not one). The hooks of one command line
+are not given on Windows, so Codex and Cursor Agent are not marked there. `harness.list` does not
+list Gemini CLI (ADR 0192). Once it is listed, its mark goes by its release (below): from 0.60.0 on
+every system; before it, not on Windows nor on a machine with system defaults of its own; with a
+release that cannot be read, never. The new-pane form offers every marked harness, in the agent
+picker's order, whatever the state of its agent adapter (a terminal is where the person signs in),
+and a plain shell, which is the default. An engine that does not say so is offered no harness. The
+pane then says which harness runs in it (`Pane.terminalHarness`, ADR 0165), under the label the
+pickers show, and the pane header names it.
+
 | Harness | Registry id | Where the record is | Found by | Decoder |
 | --- | --- | --- | --- | --- |
 | Claude Code | `registry.claude-acp` | `~/.claude/projects/<folder>/<session>.jsonl` | the session id | done; binding: `--session-id` and a `SessionStart` hook given as `--settings` |

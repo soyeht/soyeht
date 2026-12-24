@@ -2451,6 +2451,8 @@ pub struct HarnessInfo {
     pub package: Option<String>,
     #[serde(rename = "packageLocked", skip_serializing_if = "Option::is_none")]
     pub package_locked: Option<bool>,
+    #[serde(rename = "startsInTerminal", skip_serializing_if = "Option::is_none")]
+    pub starts_in_terminal: Option<bool>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ModelRefusal {
@@ -11489,7 +11491,7 @@ pub fn error_code(kind: &ErrorKind) -> i64 {
         ErrorKind::MoveRefused => -32050,
         ErrorKind::TerminalOnly => -32051,
         ErrorKind::HarnessBusy => -32052,
-        ErrorKind::InputLeft => -32053,
+        ErrorKind::InputLeft => -32056,
         #[cfg(feature = "open-enums")]
         ErrorKind::Unknown => -32018,
     }
