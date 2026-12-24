@@ -66,7 +66,7 @@ mod tests {
     #[test]
     fn a_slow_disk_is_said_once_until_a_checkpoint_is_fast_again() {
         let slow_ones = Mutex::new(Streak::once());
-        let mut line = |ms| slow_line(&slow_ones, Duration::from_millis(ms)).map(|l| l.json());
+        let line = |ms| slow_line(&slow_ones, Duration::from_millis(ms)).map(|l| l.json());
         assert_eq!(line(999), None);
         let said = line(1_500).unwrap();
         assert!(said.contains(r#""tookMs":"1500""#), "{said}");
