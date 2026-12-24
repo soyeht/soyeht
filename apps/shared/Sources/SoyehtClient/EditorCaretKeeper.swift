@@ -86,16 +86,21 @@ import SoyehtProtocol
   /// The selections of the text view once `viewport` replaced `text`, which began at line
   /// `start` and had `previous`: each where its lines now are. When the viewport does not hold
   /// them the caret is `away`, and the text view gets the start of its text, where nothing is
-  /// typed. `published` is the caret last shown for this file, for a view that is new. A caret on
-  /// lines that `lineMove` moved goes with them, on screen or not.
+  /// typed. A view that is new, whose `text` is empty, has them where the last one of the file had
+  /// them (`EditorPlaces`). A caret on lines that `lineMove` moved goes with them, on screen or
+  /// not.
   public func selections(
     in viewport: FileReadResult, previous: [NSRange], text: String, from start: UInt32,
-    published: TextPosition?, lineMove: EditorLineMove? = nil
+    lineMove: EditorLineMove? = nil
   ) -> [NSRange] {
     let made = moves.take(lineMove)
     // A view that is new has no text whose lines moved.
     let move = text.isEmpty ? nil : made
     away = away.map { move?.moved($0) ?? $0 }
+    if away == nil, text.isEmpty, let kept = client?.editorPlaces[viewport.file] {
+      if let ranges = kept.ranges(in: viewport) { return ranges }
+      away = kept.selections.first?.start
+    }
     if away == nil {
       if !text.isEmpty || start == viewport.fromLine,
         let carried = EditorDisplayWindow.carried(
@@ -106,7 +111,7 @@ import SoyehtProtocol
       let caret = EditorEditing.textPosition(
         text: text, viewportStartLine: start, utf16Offset: previous.first?.location ?? 0
       ).map { move?.moved($0) ?? $0 }
-      away = (text.isEmpty ? published : nil) ?? caret ?? TextPosition(line: start, column: 0)
+      away = caret ?? TextPosition(line: start, column: 0)
     }
     // The file got shorter than that: its end is the caret's place.
     if let caret = away, viewport.file.lineCount > 0, caret.line >= viewport.file.lineCount {

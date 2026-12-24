@@ -216,7 +216,7 @@ func threeRefusalsInARowPauseThePane(changes: Int) async throws {
     func draw(_ move: EditorLineMove?) {
       _ = caret.selections(
         in: far, previous: [NSRange(location: 0, length: 0)], text: "a\nb", from: 10,
-        published: nil, lineMove: move)
+        lineMove: move)
     }
     draw(nil)
     #expect(caret.away?.line == 10)

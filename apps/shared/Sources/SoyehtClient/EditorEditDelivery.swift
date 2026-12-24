@@ -272,7 +272,9 @@ extension EngineClient {
     editorWriteQueues[fileId] = placed.queue
     acceptEditorRead(read, requested: EditorViewportPaging.pageLines)
     updateEditor(fileId) {
-      $0.lineMove = EditorLineMove(page: $0.pageRead, from: placed.from, by: placed.by)
+      let move = EditorLineMove(page: $0.pageRead, from: placed.from, by: placed.by)
+      $0.lineMove = move
+      editorPlaces.move($0.file, by: move)
     }
     return true
   }

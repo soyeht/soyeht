@@ -115,6 +115,7 @@ extension EngineClient {
       dropEditorWrites(fileId, path: editorFiles[fileId]?.file.path)
     }
     editorFiles = replacement
+    editorPlaces.keep(only: livePanes)
     if let target = editorNavigationTarget, replacement[target.fileId] == nil {
       editorNavigationTarget = nil
     }
@@ -186,6 +187,7 @@ extension EngineClient {
     }
     backgroundLoads[.editorPane(paneId: paneId)] = nil
     editorFiles = editorFiles.filter { $0.value.file.paneId != paneId }
+    editorPlaces.forget(paneId)
     if let target = editorNavigationTarget, discardedFileIds.contains(target.fileId) {
       editorNavigationTarget = nil
     }

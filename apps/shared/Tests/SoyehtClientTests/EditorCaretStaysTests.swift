@@ -371,8 +371,7 @@
     keeper.follow("file-2", in: engine.client)
     let caretIsAway = { page in
       _ = keeper.selections(
-        in: page, previous: [NSRange(location: 0, length: 0)], text: "line 3", from: 3,
-        published: nil)
+        in: page, previous: [NSRange(location: 0, length: 0)], text: "line 3", from: 3)
     }
     caretIsAway(page)
     var done = 0

@@ -66,6 +66,9 @@ public final class EngineClient {
   public internal(set) var slashSources = SlashSources()
   public internal(set) var editorFiles: [String: EditorFileView] = [:]
   public internal(set) var editorNavigationTarget: EditorNavigationTarget?
+  @ObservationIgnored public private(set) lazy var editorPlaces = EditorPlaces { [weak self] in
+    self?.editorFiles[$0] != nil
+  }
   public internal(set) var editorWorkspace = EditorWorkspaceReplica()
   public internal(set) var writingDocuments: [String: WritingDocumentView] = [:]
   public internal(set) var webPanes: [String: WebPaneView] = [:]

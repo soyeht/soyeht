@@ -93,6 +93,13 @@ watches the disk, keeps history); the app renders and edits.
     read and is done there. When that page does not come, or more than 1,000 keys wait for it,
     the client says once that not everything typed was added. In a writing pane, which has one
     page, nothing is typed until the person places the caret.
+9f. A pane that is drawn again, after another tab, another workspace or a zoom, has its text where
+    the person left it: the selection or the caret, and the line at the top of the view. One place
+    is kept for each open pane, by the client and not by the engine: like the focus (contract 08)
+    it is of one device. It is kept until the pane closes or the app quits. When the file changed
+    meanwhile the place stays inside it: a line that is gone is the end of the file, and a column
+    past the end of its line is that end. A jump asked for since then goes first, and a jump that
+    landed is not done again. The panes of a writing document do not keep their place yet.
 10. VS Code keybindings by default.
 11. Vim mode (optional, off by default): normal/insert/visual, common motions
     and operators; ex commands limited to `:w`, `:q`, `:e`, `:%s`.
