@@ -6,7 +6,8 @@ import Testing
 /// Plays the engine for a file whose draft conflicts with the disk (ADR 0047): a choice made on
 /// another draft or disk version than the engine's, or after the conflict ended, is refused as
 /// stale, and a page past the end of the text is refused too. A write is answered as by the
-/// engine in which a key typed still ends a conflict, by keeping the draft.
+/// engine in which a key typed still ends a conflict, by keeping the draft, or, with
+/// `editKeepsConflict`, as by the engine in which only a choice ends it.
 @MainActor private final class ConflictEngine {
   var file = document()
   var draftText = "draft"
@@ -18,6 +19,8 @@ import Testing
   var refusedReads = 0
   /// The answer a write got the first time, given again when the client sends it again.
   var replayedWrite: FileDocument?
+  var editKeepsConflict = false
+  private(set) var taken: [FileConflictChoice] = []
   private(set) var requests: [(method: RequestMethod, params: JsonValue)] = []
 
   var methods: [RequestMethod] { requests.map(\.method) }
@@ -41,8 +44,9 @@ import Testing
         request.diskRevision == file.diskRevision
       else { throw ClientFailure.remote(ErrorKind.stale_version.rawValue, "Stale choice") }
       file.conflicted = false
+      taken.append(keep)
       if keep == .disk {
-        file.revision = "3"
+        file.revision = nextRevision()
         file.dirty = false
         file.lineCount = diskLines
       }
@@ -57,11 +61,13 @@ import Testing
     guard request.baseRevision == file.revision else {
       throw ClientFailure.remote(ErrorKind.stale_version.rawValue, "Stale write")
     }
-    file.revision = String((UInt64(file.revision) ?? 0) + 1)
-    (file.conflicted, file.dirty) = (false, true)
+    file.revision = nextRevision()
+    (file.conflicted, file.dirty) = (file.conflicted && editKeepsConflict, true)
     draftText = request.edits.map(\.text).joined() + draftText
     return try .encoded(FileWriteResult(file: file, changedLines: [0]))
   }
+
+  private func nextRevision() -> String { String((UInt64(file.revision) ?? 0) + 1) }
 
   private func read(_ request: FileReadParams) throws -> JsonValue {
     if refusedReads > 0 {
@@ -121,11 +127,24 @@ private func conflict(draftRevision: String = "2", diskRevision: String) throws 
   #expect(client.editorFiles["file-1"]?.viewport?.lines.first?.text == engine.diskText)
 }
 
+/// The choice is refused, and `sentence` says why.
+@MainActor private func expectRefused(
+  _ keep: FileConflictChoice, of shown: FileDocument, by client: EngineClient,
+  saying sentence: String
+) async {
+  do {
+    try await client.resolveEditorConflict(keeping: keep, of: shown)
+    Issue.record("a choice that had to be refused was accepted")
+  } catch {
+    #expect(error.localizedDescription == sentence)
+  }
+}
+
 @MainActor @Test func keepingTheDraftIsASaveThatNamesIt() async throws {
   let engine = ConflictEngine()
   let client = try client(of: engine)
 
-  try await client.keepEditorDraft(of: engine.file)
+  try await client.resolveEditorConflict(keeping: .draft, of: engine.file)
 
   #expect(engine.methods == [.fileSave, .fileRead])
   let sent = try #require(engine.requests.first).params.decoded(FileSaveParams.self)
@@ -162,12 +181,8 @@ func aRefusedChoiceReadsTheFileAgainAndKeepsTheQuestionOpen(changed: String) asy
     let shown = engine.file
     if changed == "draft" { engine.file.revision = "5" } else { engine.file.diskRevision = "4" }
 
-    do {
-      try await client.resolveEditorConflict(keeping: keep, of: shown)
-      Issue.record("a choice made on older texts was accepted")
-    } catch {
-      #expect(error.localizedDescription == ClientPolicy.editorConflictChanged)
-    }
+    await expectRefused(
+      keep, of: shown, by: client, saying: ClientPolicy.editorConflictChanged)
 
     #expect(engine.methods == [.fileSave, .fileRead])
     #expect(asks(client))
@@ -197,7 +212,8 @@ func aRefusedChoiceReadsTheFileAgainAndKeepsTheQuestionOpen(changed: String) asy
         == [[.keepDraft, .useDisk]])
   }
 
-  try await client.keepEditorDraft(of: try #require(client.editorFiles["file-1"]).file)
+  try await client.resolveEditorConflict(
+    keeping: .draft, of: try #require(client.editorFiles["file-1"]).file)
   #expect(!asks(client))
   #expect(engine.methods.filter { $0 == .fileSave }.count == 4)
 }
@@ -237,12 +253,8 @@ func aRefusedChoiceReadsTheFileAgainAndKeepsTheQuestionOpen(changed: String) asy
     let client = try client(of: engine)
     client.lastOffered = [EngineCapability.terminal.rawValue]
 
-    do {
-      try await client.resolveEditorConflict(keeping: keep, of: engine.file)
-      Issue.record("a choice the engine cannot take looked done")
-    } catch {
-      #expect(error.localizedDescription == ClientPolicy.editorConflictNotTaken)
-    }
+    await expectRefused(
+      keep, of: engine.file, by: client, saying: ClientPolicy.editorConflictNotTaken)
 
     #expect(engine.requests.isEmpty)
     #expect(asks(client))
@@ -255,12 +267,8 @@ func aRefusedChoiceReadsTheFileAgainAndKeepsTheQuestionOpen(changed: String) asy
     engine.ignoresKeep = true
     let client = try client(of: engine)
 
-    do {
-      try await client.resolveEditorConflict(keeping: keep, of: engine.file)
-      Issue.record("a choice the engine did not take looked done")
-    } catch {
-      #expect(error.localizedDescription == ClientPolicy.editorConflictNotTaken)
-    }
+    await expectRefused(
+      keep, of: engine.file, by: client, saying: ClientPolicy.editorConflictNotTaken)
 
     #expect(engine.methods == [.fileSave])
     #expect(asks(client))
@@ -415,9 +423,9 @@ func theChoiceMadeByOneClientEndsTheQuestionOfBoth(
   client.connected = true
   engine.refusedReads = 1
 
-  await #expect(throws: ClientFailure.self) {
-    try await client.resolveEditorConflict(keeping: .disk, of: engine.file)
-  }
+  try await client.resolveEditorConflict(keeping: .disk, of: engine.file)
+  // Whoever asked may be gone with the question, so the client says what was not read.
+  #expect(client.problem?.isEmpty == false)
   #expect(!asks(client))
   #expect(client.editorFiles["file-1"]?.viewport?.lines.first?.text == engine.draftText)
 
@@ -450,6 +458,71 @@ func theChoiceMadeByOneClientEndsTheQuestionOfBoth(
   #expect(asks(client))
 }
 
+/// In the engine in which only a choice ends a conflict, a key changes the draft and nothing
+/// else: the question is still asked, with both answers, and no choice is sent for the person.
+@MainActor @Test func aKeyTypedInAConflictThatStandsLeavesTheQuestionOnScreen() async throws {
+  let engine = ConflictEngine()
+  engine.editKeepsConflict = true
+  let client = try client(of: engine)
+
+  await type("z", into: client)
+
+  let view = try #require(client.editorFiles["file-1"])
+  #expect(asks(client))
+  #expect(view.conflict != nil)
+  #expect(
+    view.notices(offering: FileNoticeAction.writingPane, canChoose: true).map(\.actions)
+      == [[.keepDraft, .useDisk]])
+  #expect(engine.methods == [.fileWrite])
+}
+
+@MainActor @Test func aChoiceMadeAfterAKeyNamesTheDraftAsItIsThen() async throws {
+  for keep in FileConflictChoice.allCases {
+    let engine = ConflictEngine()
+    engine.editKeepsConflict = true
+    let client = try client(of: engine)
+
+    await type("z", into: client)
+    try await client.resolveEditorConflict(
+      keeping: keep, of: try #require(client.editorFiles["file-1"]).file)
+
+    let sent = try #require(engine.requests.first { $0.method == .fileSave })
+    #expect(try sent.params.decoded(FileSaveParams.self).baseRevision == "3")
+    #expect(engine.taken == [keep])
+    #expect(!asks(client))
+  }
+}
+
+@MainActor @Test func aChoiceMadeOnTheDraftFromBeforeAKeyIsAskedAgain() async throws {
+  for keep in FileConflictChoice.allCases {
+    let engine = ConflictEngine()
+    engine.editKeepsConflict = true
+    let client = try client(of: engine)
+    let shown = try #require(client.editorFiles["file-1"]).file
+
+    await type("z", into: client)
+    await expectRefused(keep, of: shown, by: client, saying: ClientPolicy.editorConflictChanged)
+
+    #expect(engine.taken.isEmpty)
+    #expect(asks(client))
+  }
+}
+
+@Test func aComparisonNamesTheDraftAndTheDiskTextItShows() {
+  var draft = document()
+  (draft.revision, draft.diskRevision) = ("5", "3")
+  var disk = document()
+  (disk.revision, disk.diskRevision) = ("6", "4")
+  let pages = (page(of: draft, from: 0, text: "draft"), page(of: disk, from: 0, text: "outside"))
+
+  let shown = FileDocument.comparing(draft: pages.0, disk: pages.1)
+
+  #expect(shown?.revision == "5")
+  #expect(shown?.diskRevision == "4")
+  #expect(FileDocument.comparing(draft: pages.0, disk: nil) == nil)
+  #expect(FileDocument.comparing(draft: nil, disk: pages.1) == nil)
+}
+
 /// An empty edit would be a change of the draft that nobody made, and a choice nobody took
 /// would end the conflict. This pins that the client sends neither.
 @MainActor @Test func typingUndoAndRedoSendNoChoiceAndNoEmptyEdit() async throws {
@@ -475,12 +548,8 @@ func theChoiceMadeByOneClientEndsTheQuestionOfBoth(
     let client = try client(of: engine)
     engine.away = true
 
-    do {
-      try await client.resolveEditorConflict(keeping: keep, of: engine.file)
-      Issue.record("a choice nobody received was taken as made")
-    } catch {
-      #expect(error.localizedDescription == ClientFailure.disconnected.errorDescription)
-    }
+    await expectRefused(
+      keep, of: engine.file, by: client, saying: ClientFailure.disconnected.localizedDescription)
 
     #expect(engine.methods == [.fileSave])
     #expect(asks(client))

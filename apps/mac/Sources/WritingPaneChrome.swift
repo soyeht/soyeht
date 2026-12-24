@@ -131,10 +131,7 @@ struct WritingFileNotices: View {
       if !notices.isEmpty {
         VStack(spacing: PaneLayoutContentMetrics.paneStackSpacing) {
           FileNoticeBanners(notices, paneId: context.pane.paneId, style: .mac) { action in
-            switch action {
-            case .compareVersions, .keepDraft, .useDisk, .saveAgain:
-              context.client.performFileNotice(action, of: file.file)
-            }
+            context.client.performFileNotice(action, of: file.file)
           }
         }
         .padding([.horizontal, .top], PaneLayoutContentMetrics.paneCardInset)

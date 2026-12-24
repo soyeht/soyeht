@@ -218,7 +218,7 @@ struct EditorConflictSheet: View {
 
   private func choiceButton(_ title: String, keep: FileConflictChoice) -> some View {
     Button(title) { Task { await choose(keep) } }
-      .buttonStyle(.floatingSecondary).disabled(draft == nil || disk == nil || choosing)
+      .buttonStyle(.floatingSecondary).disabled(shown == nil || choosing)
   }
 
   private func load() async {
@@ -228,10 +228,13 @@ struct EditorConflictSheet: View {
     } catch { problem = error.localizedDescription }
   }
 
-  /// The choice is about the two texts the sheet shows, whatever arrived since.
+  /// What a choice made now names: the two texts the sheet shows.
+  private var shown: SoyehtProtocol.FileDocument? {
+    SoyehtProtocol.FileDocument.comparing(draft: draft, disk: disk)
+  }
+
   private func choose(_ keep: FileConflictChoice) async {
-    guard let draft, var shown = disk?.file else { return }
-    shown.revision = draft.file.revision
+    guard let shown else { return }
     choosing = true
     problem = nil
     do {

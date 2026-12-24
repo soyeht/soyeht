@@ -206,7 +206,7 @@
     let disk = try await client.previewEditorFile(fileId: opened.file.fileId, source: .disk)
     #expect(draft.lines.first?.text == "let value = 6")
     #expect(disk.lines.first?.text == "let value = 7")
-    try await client.keepEditorDraft(of: disk.file)
+    try await client.resolveEditorConflict(keeping: .draft, of: disk.file)
     #expect(client.editorFiles[opened.file.fileId]?.file.conflicted == false)
     try await until { client.editorFiles[opened.file.fileId]?.file.dirty == false }
     #expect(try String(contentsOf: source, encoding: .utf8) == "let value = 6\n")

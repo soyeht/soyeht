@@ -105,10 +105,7 @@ struct PhoneWritingLeaf: View {
       if !notices.isEmpty {
         VStack(spacing: DesignTokens.Space.x8) {
           FileNoticeBanners(notices, paneId: leaf.identity.paneId, style: .phoneWriting) { action in
-            switch action {
-            case .compareVersions, .keepDraft, .useDisk, .saveAgain:
-              client.performFileNotice(action, of: file.file)
-            }
+            client.performFileNotice(action, of: file.file)
           }
         }
         .padding(.horizontal, DesignTokens.Space.x10).padding(.bottom, DesignTokens.Space.x6)

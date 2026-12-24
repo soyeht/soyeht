@@ -101,6 +101,8 @@ extension EngineClient {
   /// A choice the engine refuses as stale reads the file again: a conflict that is over by then
   /// leaves nothing to say, and one that is still open throws, to be chosen again. It also
   /// throws, with the question open, when the engine cannot be asked or does not take choices.
+  /// A choice that was taken does not throw when the read after it fails: whoever asked may be
+  /// gone with the question, so the failure is the client's `problem`.
   public func resolveEditorConflict(
     keeping keep: FileConflictChoice, of shown: FileDocument
   ) async throws {
@@ -130,7 +132,7 @@ extension EngineClient {
         throw ClientFailure.editorCommand(ClientPolicy.editorConflictNotTaken)
       }
       // The text of the file may be another one than the page on screen shows.
-      try await readAfterConflict(fileId)
+      do { try await readAfterConflict(fileId) } catch { problem = error.localizedDescription }
     } catch {
       guard case ClientFailure.remote(ErrorKind.stale_version.rawValue, _, _) = error else {
         throw error

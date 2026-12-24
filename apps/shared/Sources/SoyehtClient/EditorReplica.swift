@@ -364,10 +364,6 @@ extension EngineClient {
     }
   }
 
-  public func keepEditorDraft(of shown: FileDocument) async throws {
-    try await resolveEditorConflict(keeping: .draft, of: shown)
-  }
-
   @discardableResult
   public func revertEditorFile(
     _ fileId: String, versionId: String, baseRevision: String
