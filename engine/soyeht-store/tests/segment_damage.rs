@@ -150,16 +150,18 @@ fn an_oldest_file_that_cannot_be_read_leaves_the_log_to_begin_after_it() {
     assert_eq!(set_aside(&directory).len(), 1);
 }
 
-/// The newest file has nothing after it: what it held is lost, and its number is used again.
+/// The newest file has nothing after it: what it held is lost, and its number is used again. A file
+/// with nothing in it is what an engine that was killed leaves, and is not kept.
 #[test]
 fn a_newest_file_that_cannot_be_read_is_followed_by_a_clean_one() {
-    let damages: [fn(&mut Vec<u8>); 2] = [Vec::clear, |bytes| bytes[0] ^= 1];
-    for damage in damages {
+    let damages: [(fn(&mut Vec<u8>), usize); 2] = [(Vec::clear, 0), (|bytes| bytes[0] ^= 1, 1)];
+    for (damage, kept) in damages {
         let (directory, log) = log_of(20);
         drop(log);
         change(&segment(&directory, 2), damage);
         let mut log = Log::open(&directory.0).unwrap();
         assert_holds(&log, 2 * IN_A_FILE);
+        assert_eq!(set_aside(&directory).len(), kept);
         for n in 2 * IN_A_FILE..17 {
             log.append(chunk(n)).unwrap();
         }
