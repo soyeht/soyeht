@@ -43,6 +43,11 @@ enum HostPathText {
     public var onClick: (() -> Void)?
     /// When the text takes the window's keyboard.
     public let keyboard = PaneKeyboard()
+    /// False behind another tab: a text nobody sees takes no key, even one that still has the
+    /// keyboard, for it would go into a file.
+    public var takesKeys: Bool { keyboard.state.shown }
+
+    open override var acceptsFirstResponder: Bool { takesKeys && super.acceptsFirstResponder }
 
     open override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
@@ -63,6 +68,7 @@ enum HostPathText {
     /// AppKit's text view gives the keyboard away at Return and Tab while it is read-only: a copy
     /// would then reach nothing. Here they do nothing.
     open override func keyDown(with event: NSEvent) {
+      guard takesKeys else { return }
       if !isEditable, !event.modifierFlags.contains(.control),
         let key = event.charactersIgnoringModifiers, Self.keysThatLeave.contains(key)
       {

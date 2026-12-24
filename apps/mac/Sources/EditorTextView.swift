@@ -221,6 +221,7 @@ import SoyehtClient
       onPerformanceKeyDownStart?()
       defer { onPerformanceKeyDownEnd?() }
     #endif
+    guard takesKeys else { return }
     if event.keyCode == 53, inputDelegate?.closeFind() == true { return }
     let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
     guard vimEnabled, isEditable, !flags.contains(.command), !flags.contains(.control),

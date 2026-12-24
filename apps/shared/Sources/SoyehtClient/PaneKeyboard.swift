@@ -4,18 +4,28 @@
 
   /// When the view a pane is typed into takes its window's keyboard: once each time its pane is
   /// selected and each time it is drawn while its pane is, so a key needs no click first. It gives
-  /// the keyboard up with the selection. After that it is wherever the person puts it.
+  /// the keyboard up with the selection, and a view behind another tab never has it. After that it
+  /// is wherever the person puts it.
   ///
   /// Each such view has one: the terminal, the text of the code editor and of a writing pane.
   @MainActor public final class PaneKeyboard {
     public struct State: Equatable, Sendable {
       var selected = false
+      /// False behind another tab, where the view stays in the window.
+      var shown = true
       /// False while something over the panes has the keyboard (an overlay of the window). A sheet
       /// is a window of its own and needs none of this.
       var allowed = true
+      /// The pane, and the keyboards of the client it is of.
+      var paneId: String?
+      var keyboards: PaneKeyboards?
+
+      /// Whether what is typed is for this view.
+      public var takes: Bool { selected && shown && allowed }
     }
 
     private(set) var state: State
+    private weak var view: NSView?
     /// The view has not had the keyboard since its pane was selected or it was drawn.
     private var owed = true
     /// What the person did last, which a test has none of.
@@ -26,12 +36,14 @@
     public func update(_ view: NSView, _ state: State) {
       let old = self.state
       self.state = state
+      self.view = view
+      state.keyboards?.join(self)
       let opens = state.allowed && !old.allowed
-      if state.selected, !old.selected { owed = true }
+      if state.selected, state.shown, !(old.selected && old.shown) { owed = true }
       if !state.allowed, old.allowed, view.window?.firstResponder === view { owed = true }
       guard let window = view.window else { return }
-      if !state.selected || !state.allowed {
-        if old.selected, old.allowed, window.firstResponder === view {
+      if !state.takes {
+        if old.takes || !state.shown, window.firstResponder === view {
           window.makeFirstResponder(nil)
         }
       } else if owed || (opens && !(window.firstResponder is any NSTextInputClient)) {
@@ -41,11 +53,29 @@
 
     /// For `viewDidMoveToWindow`.
     func moved(_ view: NSView) {
+      self.view = view
       guard let window = view.window else {
         owed = true
         return
       }
-      if owed, state.selected, state.allowed { take(view, in: window) }
+      if owed, state.takes { take(view, in: window) }
+    }
+
+    /// Another pane is selected. A view with the keyboard gives it up; any other waits to be drawn.
+    fileprivate func leave() {
+      guard let view, state.selected, view.window?.firstResponder === view else { return }
+      var left = state
+      left.selected = false
+      update(view, left)
+    }
+
+    /// The pane is selected, and so shown. Its view takes the keyboard no other view has: a field,
+    /// or the composer of an agent, notes that it had it as it goes away (`AgentPromptDrafts`).
+    fileprivate func enter() {
+      guard let view, let window = view.window, window.firstResponder === window else { return }
+      var entered = state
+      (entered.selected, entered.shown) = (true, true)
+      update(view, entered)
     }
 
     /// A view that is kept is drawn at another place, which need not take it out of its window.
@@ -67,27 +97,51 @@
     }
   }
 
+  /// The keyboards of the panes of one client. A selection moves the keyboard here, at once: the
+  /// panes are drawn anew only later, and a key that already waits would go to the pane left.
+  @MainActor final class PaneKeyboards: Equatable {
+    private let all = NSHashTable<PaneKeyboard>.weakObjects()
+
+    fileprivate func join(_ keyboard: PaneKeyboard) { all.add(keyboard) }
+
+    func select(_ paneId: String?) {
+      let all = self.all.allObjects
+      for keyboard in all where keyboard.state.paneId != paneId { keyboard.leave() }
+      for keyboard in all where keyboard.state.paneId == paneId { keyboard.enter() }
+    }
+
+    nonisolated static func == (one: PaneKeyboards, other: PaneKeyboards) -> Bool {
+      one === other
+    }
+  }
+
   extension EnvironmentValues {
     /// For the text of the pane this is in.
     @Entry public var paneKeyboard = PaneKeyboard.State()
   }
 
   extension View {
-    /// Tells the text of the pane `paneId`, in this view, whether it takes the keyboard.
-    public func paneKeyboard(of paneId: String, in client: EngineClient) -> some View {
-      modifier(PaneKeyboardModifier(paneId: paneId, client: client))
+    /// Tells the text of the pane `paneId`, in this view, whether it takes the keyboard. `shown` is
+    /// false for a pane that stays mounted behind another tab.
+    public func paneKeyboard(
+      of paneId: String, in client: EngineClient, shown: Bool = true
+    ) -> some View {
+      modifier(PaneKeyboardModifier(paneId: paneId, client: client, shown: shown))
     }
   }
 
   private struct PaneKeyboardModifier: ViewModifier {
     let paneId: String
     let client: EngineClient
+    let shown: Bool
     @Environment(\.terminalKeyboardInputEnabled) private var allowed
 
     func body(content: Content) -> some View {
       content.environment(
         \.paneKeyboard,
-        PaneKeyboard.State(selected: client.selectedPaneId == paneId, allowed: allowed))
+        PaneKeyboard.State(
+          selected: client.selectedPaneId == paneId, shown: shown, allowed: allowed,
+          paneId: paneId, keyboards: client.paneKeyboards))
     }
   }
 #endif

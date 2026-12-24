@@ -24,8 +24,8 @@ public enum PaneInteriorFont {
   }
 
   extension EnvironmentValues {
-    /// Whether the window lets its panes have the keyboard, those of text too; inside a terminal
-    /// pane also whether that pane is the selected one.
+    /// Whether the window lets its panes have the keyboard. Which of them has it is
+    /// `paneKeyboard`.
     public var terminalKeyboardInputEnabled: Bool {
       get { self[TerminalKeyboardInputEnabledKey.self] }
       set { self[TerminalKeyboardInputEnabledKey.self] = newValue }
@@ -47,7 +47,7 @@ public enum PaneInteriorFont {
 
   @MainActor
   final class TerminalSurface: TerminalView {
-    private let keyboard = PaneKeyboard(PaneKeyboard.State(selected: true))
+    let keyboard = PaneKeyboard(PaneKeyboard.State(selected: true))
     private(set) var isReceivingOutput = false
     private var appliedTheme: [SwiftUI.Color] = []
 
@@ -102,9 +102,10 @@ public enum PaneInteriorFont {
       feed(byteArray: batch.bytes[...])
     }
 
-    func updateKeyboardInputEnabled(_ enabled: Bool) {
-      keyboard.update(self, PaneKeyboard.State(selected: enabled))
-    }
+    func updateKeyboard(_ state: PaneKeyboard.State) { keyboard.update(self, state) }
+
+    /// Whether what is typed goes to the shell.
+    var takesKeys: Bool { keyboard.state.takes }
 
     override func mouseDown(with event: NSEvent) {
       window?.makeFirstResponder(self)
@@ -145,7 +146,7 @@ public enum PaneInteriorFont {
   public struct MacTerminal: NSViewRepresentable {
     private let client: EngineClient
     private let paneId: String
-    @Environment(\.terminalKeyboardInputEnabled) private var keyboardInputEnabled
+    @Environment(\.paneKeyboard) private var keyboard
     @Environment(\.filePathOpenAction) private var openFile
     @Environment(\.webLinkOpenAction) private var openWeb
     public init(client: EngineClient, paneId: String) {
@@ -154,7 +155,7 @@ public enum PaneInteriorFont {
     }
     public func makeCoordinator() -> TerminalHost {
       TerminalHost(
-        client: client, paneId: paneId, acceptsInput: keyboardInputEnabled,
+        client: client, paneId: paneId, acceptsInput: keyboard.takes,
         ringBell: { NSSound.beep() },
         openFile: { workspaceId, reference in
           openFile(workspaceId: workspaceId, reference: reference)
@@ -172,7 +173,7 @@ public enum PaneInteriorFont {
       view.linkReporting = .implicit
       view.linkHighlightMode = .hover
       view.setAccessibilityLabel("Terminal pane")
-      view.updateKeyboardInputEnabled(keyboardInputEnabled)
+      view.updateKeyboard(keyboard)
       client.claimTerminalOutput(paneId: paneId, owner: view) { [weak view] bytes, reset in
         view?.receive(bytes, reset: reset)
       }
@@ -181,10 +182,8 @@ public enum PaneInteriorFont {
     }
     public func updateNSView(_ view: TerminalView, context: Context) {
       applyTheme(to: view)
-      context.coordinator.updateAcceptsInput(keyboardInputEnabled)
-      if let surface = view as? TerminalSurface {
-        surface.updateKeyboardInputEnabled(keyboardInputEnabled)
-      }
+      context.coordinator.updateAcceptsInput(keyboard.takes)
+      (view as? TerminalSurface)?.updateKeyboard(keyboard)
       context.coordinator.updateOpenFile { workspaceId, reference in
         openFile(workspaceId: workspaceId, reference: reference)
       }

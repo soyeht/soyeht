@@ -69,6 +69,9 @@ public final class EngineClient {
   @ObservationIgnored public private(set) lazy var editorPlaces = EditorPlaces { [weak self] in
     self?.editorFiles[$0] != nil
   }
+  #if os(macOS)
+    @ObservationIgnored let paneKeyboards = PaneKeyboards()
+  #endif
   public internal(set) var editorWorkspace = EditorWorkspaceReplica()
   public internal(set) var writingDocuments: [String: WritingDocumentView] = [:]
   public internal(set) var webPanes: [String: WebPaneView] = [:]
@@ -613,6 +616,9 @@ public final class EngineClient {
     guard selectedPaneId != paneId else { return }
     let old = selectedPaneId
     selectedPaneId = paneId
+    #if os(macOS)
+      paneKeyboards.select(paneId)
+    #endif
     if let pane = panes.first(where: { $0.paneId == paneId }), pane.mode == .agent {
       lastAgentPaneByWorkspace[pane.workspaceId] = pane.paneId
     }

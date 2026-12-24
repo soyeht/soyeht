@@ -43,9 +43,11 @@ watches the disk, keeps history); the app renders and edits.
 6b. On the Mac the text of the selected pane, a writing pane too, has the keyboard with no
     click: from when its pane is selected (the pane keys, a tab, a workspace the person returns
     to) and from when it is drawn, by the same rule as a terminal. It gives the keyboard up with
-    the selection. While an overlay of the window has the keyboard it takes none, and has it back
-    once the overlay closes if it had it. A click in a field of the pane (find, the name of a
-    file) leaves it there.
+    the selection. The keyboard is always of what a pane shows: a change of tab, by key or by
+    click, moves it in the same step, so the next key goes to the tab that is shown, and a text
+    behind another tab refuses every key. While an overlay of the window has the keyboard it
+    takes none, and has it back once the overlay closes if it had it. A click in a field of the
+    pane (find, the name of a file) leaves it there.
 
 **Editing**
 7. Syntax highlighting (tree-sitter) for Rust, Swift, TypeScript, Python,

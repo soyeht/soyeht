@@ -230,6 +230,9 @@ private struct WritingSelectionToolbar: View {
   @Binding var destinationKind: WritingFormatKind?
   @Binding var destination: String
   let apply: (WritingFormatKind, String?) -> Void
+  /// Its keys work only in the pane that has the keyboard: a button behind another tab, or beside
+  /// the pane typed in, would take them too.
+  @Environment(\.paneKeyboard) private var keyboard
 
   var body: some View {
     HStack(spacing: WritingChromeMetrics.standard.toolbarGap) {
@@ -295,7 +298,7 @@ private struct WritingSelectionToolbar: View {
     .help(action.title())
     .accessibilityLabel(action.title())
     .accessibilityIdentifier(action.accessibilityIdentifier(paneId: paneId))
-    .commandShortcut(action.shortcutKey)
+    .commandShortcut(keyboard.takes ? action.shortcutKey : nil)
   }
 
   private func icon(_ action: WritingChromeAction) -> some View {

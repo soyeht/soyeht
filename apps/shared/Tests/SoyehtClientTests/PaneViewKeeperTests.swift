@@ -7,7 +7,7 @@
 
   /// What the Mac's code view does with the keeper and the keyboard (`EditorNativeViewport`), and
   /// its writing panes with the keyboard alone (`textTakesKeyboard`), on a plain text.
-  private struct PaneText: NSViewRepresentable {
+  struct PaneText: NSViewRepresentable {
     @MainActor final class Coordinator {
       let text: HostFileTextView
       let paneId: String
@@ -136,24 +136,29 @@
       try await waitUntil {
         guard drawing != .nowhere else { return self.text() == nil }
         return (drawing == .tabs ? ["pane-1", "pane-2"] : ["pane-1"]).allSatisfy {
-          self.text($0)?.keyboard.state
-            == PaneKeyboard.State(selected: $0 == selected, allowed: !covered)
+          guard let state = self.text($0)?.keyboard.state else { return false }
+          return state.selected == ($0 == selected) && state.allowed == !covered
         }
       }
       // What waits for the end of the update, as the letting go of a view no place draws.
       for _ in 0..<5 { await Task.yield() }
     }
 
+    func type(_ keys: String) throws { try window.type(keys) }
+  }
+
+  extension NSWindow {
+    func press(_ key: Character) throws -> NSEvent {
+      try #require(
+        NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+          windowNumber: windowNumber, context: nil, characters: String(key),
+          charactersIgnoringModifiers: String(key), isARepeat: false, keyCode: 0))
+    }
+
     /// With the keyboard nowhere a key would only make AppKit beep.
     func type(_ keys: String) throws {
-      for key in keys where window.firstResponder !== window {
-        window.sendEvent(
-          try #require(
-            NSEvent.keyEvent(
-              with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-              windowNumber: window.windowNumber, context: nil, characters: String(key),
-              charactersIgnoringModifiers: String(key), isARepeat: false, keyCode: 0)))
-      }
+      for key in keys where firstResponder !== self { sendEvent(try press(key)) }
     }
   }
 
