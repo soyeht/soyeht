@@ -518,6 +518,18 @@ struct EditorNativeViewport: NSViewRepresentable {
       selectionChanged()
     }
 
+    func reach(_ boundary: EditorDocumentBoundary, extending: Bool, by own: () -> Void) -> Bool {
+      if boundary.move(
+        parent.client, from: shownViewport, shift: extending, own, selectedTextRange)
+      {
+        return true
+      }
+      // The text view moved the caret itself. Where it already showed it there, as at the start of
+      // a text that does not hold the caret, its selection is the same and nothing else says so.
+      caretWasPlaced()
+      return false
+    }
+
     func addCursor(at offset: Int) {
       var selections = caret.away == nil ? selectedRanges : []
       let added = NSRange(location: offset, length: 0)
@@ -550,7 +562,9 @@ struct EditorNativeViewport: NSViewRepresentable {
         key, text: textView.string, viewportStartLine: viewportStart,
         selections: ranges, language: language)
       if let plan = result.plan { apply(plan) }
-      if let selections = result.selections {
+      if let selections = result.selections,
+        result.boundary.map({ reach($0, extending: false) {} }) != true
+      {
         EditorTextLayout.select(selections, in: textView)
         selectionChanged()
       }
@@ -672,7 +686,7 @@ struct EditorNativeViewport: NSViewRepresentable {
       appliedNavigationId = target.id
       textView.setSelectedRange(range)
       caret.landed(on: caretPosition()?.line)
-      textView.scrollRangeToVisible(range)
+      textView.scrollRangeToVisible(target.revealed(in: range))
       selectionChanged()
     }
 
@@ -688,6 +702,7 @@ struct EditorNativeViewport: NSViewRepresentable {
         let position = self.caret.away ?? self.caretPosition()
         self.selectionFloorLine = self.floorLine(of: self.textView.selectedRanges, first: position)
         self.parent.selectedPosition = position
+        EditorSelectionNotice.follow(in: parent.client, parent.view.file.fileId, selectedTextRange)
         self.gutter?.selectedLine = position?.line
         self.gutter?.needsDisplay = true
       }

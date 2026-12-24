@@ -77,7 +77,8 @@ import SoyehtProtocol
       }
       guard asked == request else { return }
       asking = nil
-      // A page drawn while this request waited its turn could not ask for the next one.
+      // A page drawn while this request waited its turn could not ask for the next one. The
+      // client asks again only for a command that drew nothing, on the page it was dropped on.
       if let now = self.shown?(), now.pageRead != shown.pageRead { needsPage() }
     }
   }
