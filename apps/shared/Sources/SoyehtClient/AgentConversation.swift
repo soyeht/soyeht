@@ -440,6 +440,7 @@ extension AgentConversationView where HarnessControl == EmptyView {
   /// next ones, once rows have been laid out, land closer.
   private func restoreScroll(_ proxy: ScrollViewProxy) async {
     view.scroll.isRestoring = true
+    view.scroll.forgetRowThatIsGone(rowIds: groupedEntries.map(\.id))
     pin = .opened(on: view.scroll, rowIds: groupedEntries.map(\.id))
     for _ in 0..<AgentTranscriptScroll.restorePasses {
       // Sleep throws only when the view goes away, which ends the restore.
@@ -447,6 +448,7 @@ extension AgentConversationView where HarnessControl == EmptyView {
         return
       }
       let rows = groupedEntries.map(\.id)
+      view.scroll.forgetRowThatIsGone(rowIds: rows)
       switch view.scroll.restoration(rowIds: rows) {
       case .bottom:
         pin.repin()

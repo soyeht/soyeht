@@ -88,4 +88,11 @@ public final class AgentTranscriptScroll: @unchecked Sendable {
   func opening(rowIds: [String]) -> Place {
     rowIds.isEmpty ? place : restoration(rowIds: rowIds)
   }
+
+  /// A restoration that goes to the end because the row is gone leaves the pane there: nothing
+  /// reports it afterwards, and a row kept here would be gone back to once its message is loaded
+  /// again, from a pane that has followed the agent since.
+  func forgetRowThatIsGone(rowIds: [String]) {
+    place = opening(rowIds: rowIds)
+  }
 }

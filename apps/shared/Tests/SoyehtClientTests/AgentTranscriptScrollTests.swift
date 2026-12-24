@@ -25,6 +25,17 @@ import Testing
   #expect(scroll.restoration(rowIds: []) == .bottom)
 }
 
+@Test func aRestorationThatFindsItsRowGoneDoesNotGoBackToItLater() {
+  let scroll = AgentTranscriptScroll()
+  scroll.record(bottomVisibleId: "7")
+  // No row to judge by yet, and then the row itself: it is kept.
+  scroll.forgetRowThatIsGone(rowIds: [])
+  scroll.forgetRowThatIsGone(rowIds: ["6", "7"])
+  #expect(scroll.place == .row("7"))
+  scroll.forgetRowThatIsGone(rowIds: ["8", "9"])
+  #expect(scroll.opening(rowIds: ["7", "8", "9"]) == .bottom, "its message was loaded again")
+}
+
 @Test func aPageIsWholeRowsOfAboutTenLinesAndAUsageReportCountsForNone() {
   func row(_ id: String, _ kind: TranscriptKind = .message, lines: Int) -> AgentTranscriptEntry {
     .message(
@@ -116,6 +127,7 @@ import Testing
     }
 
     let again = try await MountedTranscript.mount(client: client) { $0.isAtBottom }
+    #expect(again.bottomRow(client) == nil, "at its end, and still said to be at a row")
     try await again.receiveAReplyAndFollowIt(client)
     try await again.unmount()
   }
