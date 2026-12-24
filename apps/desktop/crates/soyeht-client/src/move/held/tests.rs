@@ -1,13 +1,14 @@
 use super::*;
 use crate::{
     Event,
-    testing::{pane_json, workspace_json},
+    testing::{pane_json, vector, workspace_json},
 };
 use serde_json::{Value, json};
 use soyeht_protocol::MoveState;
 use std::{sync::mpsc::RecvTimeoutError, time::Duration};
 
 use super::super::{
+    Readiness,
     alone::tests::assert_offers,
     carrier::Checked,
     mover::tests::mover_in,
@@ -103,32 +104,47 @@ fn ready(held: &mut Held) {
     });
 }
 
+/// The `menu` section of `contracts/vectors/move.json`, which the Mac passes too.
 #[test]
-fn the_row_says_why_no_session_of_this_machine_can_move() {
-    let state = state_with("agent", Value::Null, json!([]));
-    let row = |source, others: &[(&str, Option<bool>)]| {
-        let others = others.iter().map(|(id, offers)| computer(id, *offers));
-        let computers = Computers {
-            source: Some(computer("e0", source)),
-            others: others.collect(),
+fn the_row_works_or_says_why_not_as_the_vector_says() {
+    for case in vector("move")["menu"]["cases"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let engine = |found: &Value| Computer {
+            name: found["name"].as_str().unwrap().to_owned(),
+            ..computer("e", found["offers"].as_bool())
         };
-        match pane_entry(&state, &computers, None, state.pane("p").unwrap()) {
-            menu::Entry::Disabled(Some(why)) => why,
-            entry => format!("{entry:?}"),
+        let computers = Computers {
+            source: Some(engine(&case["source"])),
+            others: case["others"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(engine)
+                .collect(),
+        };
+        let pane = &case["pane"];
+        let held = match (pane["movedTo"].as_str(), pane["moving"].as_bool().unwrap()) {
+            (Some(machine), _) => json!({"moveId": "m", "state": "committed",
+                "peer": {"engineId": "e", "name": machine}}),
+            (None, true) => json!({"moveId": "m", "state": "prepared", "peer": peer("e")}),
+            (None, false) => Value::Null,
+        };
+        let mut state = state_with(pane["mode"].as_str().unwrap(), held, json!([]));
+        if !case["connected"].as_bool().unwrap() {
+            state.connection = Connection::Disconnected(String::new());
         }
-    };
-    let (takes, old, silent) = (Some(true), Some(false), None);
-    assert_eq!(row(takes, &[("e1", old), ("e2", takes)]), "Enabled");
-    let too_old = |id| {
-        format!(
-            "Computer {id} runs a version of Soyeht that can't receive a session. Update it there."
-        )
-    };
-    assert_eq!(row(takes, &[("e1", old)]), too_old("e1"));
-    assert_eq!(row(old, &[("e1", takes)]), too_old("e0"));
-    let waits = "Computer e2 is not answering. Soyeht keeps trying.";
-    assert_eq!(row(takes, &[("e1", old), ("e2", silent)]), waits);
-    assert_eq!(row(takes, &[]), MOVE_NO_COMPUTERS);
+        let reason = case["reason"].as_str().map(str::to_owned);
+        let said = if case["offered"].as_bool().unwrap() {
+            menu::Entry::Enabled
+        } else {
+            menu::Entry::Disabled(reason)
+        };
+        assert_eq!(
+            pane_entry(&state, &computers, None, state.pane("p").unwrap()),
+            said,
+            "{name}"
+        );
+    }
 }
 
 fn unfinished(side: MoveSide, peer_id: &str) -> Unfinished {

@@ -3,9 +3,11 @@
 //! state says is `soyeht_client::machines::Presence`.
 
 use super::{
+    cards::Role,
     menus,
+    sheet::role_button,
     top_bar::with_list,
-    ui::{ChromeBold, Typeface, hint, icon, id, top_bar_button},
+    ui::{ChromeBold, Typeface, caption, column, empty_state, hint, icon, id, row, top_bar_button},
 };
 use crate::{
     assets::Icon,
@@ -20,8 +22,10 @@ use gpui::{
     Anchor, AnyElement, ClickEvent, Context, Div, InteractiveElement, IntoElement, ParentElement,
     SharedString, StatefulInteractiveElement, Styled, div, px, rgb,
 };
+use soyeht_client::machines::{MachineId, Presence, RemovalRule};
 use soyeht_protocol::client_policy::{
-    MACHINE_ENGINE_CHANGED_CONFIRM, MACHINE_LINGER_WARNING, TRY_AGAIN,
+    ENGINE_CONNECTING, MACHINE_AWAY, MACHINE_ENGINE_CHANGED_CONFIRM, MACHINE_LINGER_WARNING,
+    TRY_AGAIN,
 };
 
 /// The dot that marks something not as it should be: a connection that is not up.
@@ -161,7 +165,7 @@ fn workspaces_of(window: &Workbench, row: &Row<'_>) -> Vec<(String, String)> {
 fn machine_notes(row: &Row<'_>, wb: &Workbench, cx: &mut Context<Workbench>) -> Vec<AnyElement> {
     let palette = wb.theme.palette();
     let mut notes = Vec::new();
-    if let Some(words) = row.presence.words() {
+    if let Some(words) = state_words(row.presence) {
         notes.push(menus::note(palette, words).into_any_element());
         if let Some(kind) = row.presence.kind() {
             notes.push(menus::note(palette, kind).into_any_element());
@@ -188,19 +192,22 @@ fn machine_notes(row: &Row<'_>, wb: &Workbench, cx: &mut Context<Workbench>) -> 
     }
     if row.target.is_some() {
         let machine = row.id.clone();
-        let remove = move |this: &mut Workbench, cx: &mut Context<Workbench>| {
-            machines::form::remove(this, &machine, cx)
-        };
-        let pressed = wb.menus.is_armed(row.id.as_str());
-        let refused = pressed && machines::form::is_moving_from(wb, &row.id);
-        let text = if pressed && !refused {
+        let rule = machines::form::removal(wb, &row.id);
+        let pressed = wb
+            .menus
+            .is_armed(&machines::form::removal_key(&row.id, rule));
+        let text = if pressed && rule != RemovalRule::Refuse {
             "Press again to remove"
         } else {
             "Remove this machine"
         };
-        notes.push(pick(palette, "remove", row, text, None, cx, remove));
-        if refused {
-            notes.push(menus::note(palette, row.presence.move_open()).into_any_element());
+        let frame = menus::item(palette, &id("machine-remove", row.id.as_str()), text)
+            .debug_selector(|| format!("machine-remove-{}", row.id.as_str()));
+        notes.push(menus::on_click(frame, cx, move |this, click, cx| {
+            machines::form::remove(this, &machine, click.click_count(), cx)
+        }));
+        if let Some(words) = rule.note().filter(|_| pressed) {
+            notes.push(menus::note(palette, words).into_any_element());
         }
     }
     if row.presence.changed_to().is_some() {
@@ -212,6 +219,73 @@ fn machine_notes(row: &Row<'_>, wb: &Workbench, cx: &mut Context<Workbench>) -> 
         notes.push(pick(palette, "confirm", row, text, None, cx, confirm));
     }
     notes
+}
+
+/// What a machine that is not connected says of itself: why, or that it is being dialled.
+fn state_words(presence: &Presence) -> Option<&'static str> {
+    let dialling = (!presence.is_connected()).then_some(ENGINE_CONNECTING);
+    presence.words().or(dialling)
+}
+
+/// Where the panes of a machine that is not connected would be: whose place it is, why nothing is
+/// here, what the person can do about it, and the way back to this computer. Nothing here is about
+/// this computer's own engine (`EngineInView`).
+pub(super) fn away_stage(
+    window: &Workbench,
+    palette: &'static Palette,
+    cx: &mut Context<Workbench>,
+) -> AnyElement {
+    let machine = window.machines.in_view().clone();
+    let presence = window.machines.presence();
+    let button = |kind: &str, role, text: &'static str| {
+        role_button(
+            palette,
+            id(&format!("machine-away-{kind}"), machine.as_str()),
+            role,
+        )
+        .child(text)
+    };
+    let mut buttons = row().flex_wrap().justify_center().gap(px(space::X8));
+    if presence.is_some_and(|presence| presence.changed_to().is_some()) {
+        let id = machine.clone();
+        buttons = buttons.child(
+            button("confirm", Role::Primary, MACHINE_ENGINE_CHANGED_CONFIRM)
+                .on_click(cx.listener(move |this, _, _, cx| machines::confirm(this, &id, cx))),
+        );
+    }
+    // Offered while a timer dials too: the person need not wait for it.
+    if presence.is_some_and(|presence| presence.words().is_some()) {
+        let id = machine.clone();
+        buttons = buttons.child(
+            button("again", Role::Secondary, TRY_AGAIN)
+                .on_click(cx.listener(move |this, _, _, cx| machines::try_again(this, &id, cx))),
+        );
+    }
+    let back = button("back", Role::Secondary, "Show this computer")
+        .debug_selector(|| "machine-away-back".to_owned())
+        .on_click(cx.listener(|this, _, _, cx| machines::switch(this, &MachineId::local(), cx)));
+    empty_state(palette, None, window.machines.in_view_name(), None)
+        .child(away_lines(window, palette).items_center().text_center())
+        .child(caption(palette).child(MACHINE_AWAY))
+        .child(buttons.child(back))
+        .into_any_element()
+}
+
+/// The state of the machine in view, which is not connected, with the command the person runs.
+pub(super) fn away_lines(window: &Workbench, palette: &Palette) -> Div {
+    let rows = window.machines.rows(None);
+    let row = rows.iter().find(|row| row.in_view);
+    let presence = row.map(|row| row.presence);
+    let words = presence.and_then(state_words);
+    let kind = presence.and_then(Presence::kind).map(str::to_owned);
+    let command = row.and_then(|row| row.presence.command(row.target.as_ref()));
+    column()
+        .debug_selector(|| "machine-away".to_owned())
+        .max_w(px(layout::READINESS_WIDTH))
+        .gap(px(space::X8))
+        .children(words.map(|words| caption(palette).child(words)))
+        .children(kind.map(|kind| caption(palette).child(kind)))
+        .children(command.map(|command| command_line(palette, &command)))
 }
 
 /// A row of a machine's list that runs `run` when it is picked: a choice of the list, checked or
@@ -240,4 +314,87 @@ fn command_line(palette: &Palette, command: &str) -> Div {
         .rounded(px(radius::COMPACT))
         .bg(rgb(palette.well))
         .text_color(rgb(palette.ink))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        destination::Destination,
+        open_menu::Menu,
+        prefs::Section,
+        workbench::{
+            Workbench,
+            machines::{switch, testing},
+        },
+    };
+    use gpui::{Entity, TestAppContext};
+    use soyeht_client::{
+        Event, Snapshot,
+        machines::{MachineId, Reason, RouteEnd},
+    };
+
+    /// The machine in view loses its connection, or never had one, after `last` was its state.
+    fn lost(cx: &mut TestAppContext, remote: bool, last: Snapshot) -> Entity<Workbench> {
+        let workbench = testing::window(cx, remote);
+        let end = RouteEnd {
+            reason: Reason::Unreachable,
+            kind: None,
+        };
+        let mut events = vec![Event::Connected(last)];
+        if remote {
+            events.push(Event::RouteEnded(end));
+        }
+        events.push(Event::Disconnected("lost".into()));
+        workbench.update(cx, |this, cx| testing::tell(this, events, cx));
+        workbench
+    }
+
+    fn drawn(cx: &mut TestAppContext, workbench: &Entity<Workbench>) -> [bool; 2] {
+        ["machine-away", "this-computer-down"].map(|name| testing::draws(cx, workbench, name))
+    }
+
+    #[gpui::test]
+    fn a_machine_out_of_reach_speaks_of_itself_and_this_computer_of_its_own_engine(
+        cx: &mut TestAppContext,
+    ) {
+        for remote in [true, false] {
+            let workbench = lost(cx, remote, Snapshot::default());
+            assert_eq!(drawn(cx, &workbench), [remote, !remote]);
+            assert_eq!(testing::draws(cx, &workbench, "machine-away-back"), remote);
+        }
+    }
+
+    #[gpui::test]
+    fn a_place_with_no_pane_to_draw_follows_the_rule_and_a_pane_that_is_drawn_stays(
+        cx: &mut TestAppContext,
+    ) {
+        for remote in [true, false] {
+            // The workspace it last told of holds one terminal.
+            let workbench = lost(cx, remote, testing::snapshot("terminal"));
+            assert_eq!(drawn(cx, &workbench), [false, false]);
+            for place in [Destination::Editor, Destination::Web] {
+                workbench.update(cx, |this, _| this.destination = place);
+                assert_eq!(drawn(cx, &workbench), [remote, !remote], "{place:?}");
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn the_way_back_from_a_machine_out_of_reach_leaves_nothing_of_it(cx: &mut TestAppContext) {
+        let workbench = lost(cx, true, Snapshot::default());
+        workbench.update(cx, |this, cx| switch(this, &MachineId::local(), cx));
+        assert_eq!(drawn(cx, &workbench), [false, true]);
+    }
+
+    #[gpui::test]
+    fn the_setup_page_of_a_machine_out_of_reach_shows_its_state(cx: &mut TestAppContext) {
+        for remote in [true, false] {
+            let workbench = lost(cx, remote, testing::snapshot("terminal"));
+            workbench.update(cx, |this, cx| {
+                this.toggle_menu(Menu::Settings, cx);
+                this.select_section(Section::Setup, cx);
+            });
+            assert_eq!(testing::draws(cx, &workbench, "machine-away"), remote);
+        }
+    }
 }

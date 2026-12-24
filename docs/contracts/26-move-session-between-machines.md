@@ -1018,7 +1018,10 @@ and can finish it from the engines' states alone.
   cannot work: on a terminal ("In a terminal, the conversation belongs to the program that runs
   there"), on a record ("Already moved to {machine}"), when there is no other machine
   ("Add another computer to move a session to it", with the action of contract 22), or when none of
-  them can take it (below).
+  them can take it (below). The Windows and Linux app says the reason under the pointer, the Mac on a
+  line under the item of the Pane menu. The rule and its sentences are the `menu` section of
+  `contracts/vectors/move.json`, which both clients pass. While the machine in view is not connected the
+  item is dimmed with no reason, which the window already shows.
 - **Which computers the Windows and Linux app gives a move.** A move starts from **the machine in
   view**, whose pane it is, and that is not always the computer the window runs on: "Move to...", the
   banner of section 10.5 and "Bring it back" all take the machine in view as the source and every other
@@ -1033,7 +1036,7 @@ and can finish it from the engines' states alone.
   that dropped stays**: it is listed and cannot be chosen (section 7.1), it is asked again on "Check
   again", and a move with its other end there can still be brought back or released by force, which
   exists for a computer that does not answer. This and the next three points are of the Windows and
-  Linux app; the Mac's are below them.
+  Linux app, except the next one, which is of the Mac too; the Mac's are below them.
 - **When a computer cannot take or give a session.** In the sheet, one that does not answer says
   `moveCheckFailed`, and one whose engine does not list `session-move` says
   `moveRefusalEngineTooOld`. The row of the menu is dimmed when no other machine is known to list
@@ -1048,24 +1051,36 @@ and can finish it from the engines' states alone.
   paused on a machine that is not in view: the person does not see its sheet, so the banner of the
   other end says that the move did not finish.
 - **A computer changes its engine or is removed.** When the person confirms another engine on a
-  machine (contract 22, section 3) or removes the machine, a sheet that lists it and has begun
-  nothing closes, and a move to that machine is cancelled: carried on, it would go to an engine it
-  was not begun with. If the cancel pauses, "Finish" is not offered: the person ends the move by
-  cancelling again or releasing by force, neither of which needs that computer (section 8.3, "With no
-  computer to ask"), or closes the sheet. A move between two other machines goes on with all its
-  choices. In both cases "Try again" opens the sheet afresh, over the engines as they are, or closes it
-  when no other machine is left. A move that starts on the machine ends with its
-  old engine when that changed. **The source of a move that has begun cannot be removed** until the
-  move is finished or cancelled, or its paused sheet is closed: its engine holds the session and is
-  the one that cancels, and nobody could ask it from this window once the machine is forgotten.
-  "Remove this machine" then says `machineRemoveMoveOpen` and changes nothing. **After its paused sheet
-  is closed the source can be removed with the move still open**, and then nothing in this window shows
-  the move: a session the source holds `prepared` stays fenced on that machine, with no expiry (section
-  8.2), and one it `committed` stays a record there. Adding the machine again is the way back: its pane
-  has the banner or the record of section 10.5 again. The removal does not say this yet, because
-  `machineRemoveMoveOpen` is said only while the move is open in the window. When another engine
-  answers on the machine it says `machineRemoveMoveOpenChanged`: the person confirms the new engine,
-  which ends the move there.
+  machine (contract 22, section 3) or removes the machine, a sheet that lists it and has begun nothing
+  closes, and a move to that machine is cancelled: carried on, it would go to an engine it was not
+  begun with. If the cancel pauses, "Finish" is not offered: the person ends the move by cancelling
+  again or releasing by force, neither of which needs that computer (section 8.3, "With no computer to
+  ask"), or closes the sheet. A move between two other machines goes on with all its choices. In both
+  cases "Try again" opens the sheet afresh, over the engines as they are, or closes it when no other
+  machine is left. A move that starts on the machine ends with its old engine when that changed. The
+  machine a move starts from has a rule of its own, which is the next point.
+- **The machine a move starts from.** Its engine holds the session and is the one that finishes or
+  cancels, and nobody could ask it from here once the machine is forgotten. So on the Mac, and in
+  the Windows and Linux window, while a move that starts on it is open, and this window could finish
+  or cancel it:
+  - the machine **answers**: "Remove" says `machineRemoveMoveOpen` and changes nothing;
+  - the machine is **away**: "Remove" asks its question with `machineRemoveMoveAway` added, Return
+    never removes the machine, and removing it is a press of its own. A machine that never comes back
+    is not kept in the list for ever;
+  - the machine revoked this computer, or answers as another engine: the ordinary question, because
+    nothing could be decided there any more.
+
+  The Mac asks a paired machine to revoke this computer first, and reads the rule again if it did
+  not: a move may have opened meanwhile. The Windows and Linux window removes only the machines
+  reached by `ssh`, which have nothing to revoke. The cases are
+  `contracts/vectors/machine-remove.json`, which both clients pass. An open move is one the machine's
+  engine last told of; the Windows and Linux window adds the one it carries itself, which that engine
+  may not have told of yet. That window can cancel every open move that starts on the machine (section
+  8.3, "With no computer to ask"), so every one counts there; the Mac counts those whose other end is a
+  machine of its window, until it can end the others too. Its question is the second press of the same button, and it answers what
+  the first one showed: when the machine comes back or goes away in between, the press asks, or
+  refuses, afresh. The second click of a double click, by the system's own interval, never removes a
+  machine, with an open move or without.
 - **The sheet of a paused move can always be closed**, whichever computer does not answer or has left
   the window, with its close button or with Escape. Escape does what the button does on every page of
   the sheet: a running move goes on behind its chip. No other key reaches a pane under the sheet,
@@ -1087,7 +1102,8 @@ and can finish it from the engines' states alone.
   views observe it, so a machine added while the window is open is offered as soon as it answers.
   - "Move to…" is enabled when the machine in view is connected and offers `session-move`, the pane
     is an agent's that is no record and has no open move, and at least one other machine has
-    offered `session-move` since the window opened. The Pane menu dims the item without the reason.
+    offered `session-move` since the window opened. When it is not, the Pane menu says why. The menu
+    acts on the selected pane of any kind: one that is neither an agent's nor a terminal has no reason.
   - **A machine that dropped stays**, with what it last offered: the sheet says that it did not
     answer (`moveCheckFailed`) and asks it again, and a move with its other end there can still be
     finished, brought back or released by force. A machine that has not answered since the window
@@ -1096,6 +1112,9 @@ and can finish it from the engines' states alone.
   - `peer` carries the name the person gave a saved machine, and for this computer the name its
     engine gives in `welcome`. When there is none it is `moveAnotherComputer`, because the other end
     shows it on its own machine; in this window the words still say `moveThisComputer`.
+  - The Mac goes by the moves the machine's engine last told it (see "The machine a move starts
+    from" above), so the rule holds after the sheet was closed, and after the app started again once
+    the machine has answered.
   - A machine that is removed, or whose changed engine the person confirms, takes its handle with
     it: a move that is open on the old one is not carried to the new engine, and its sheet says that
     the computer does not answer.
@@ -1103,8 +1122,8 @@ and can finish it from the engines' states alone.
     machine in the list of machines.
 - **The sheet.** A list of the person's other machines, each with its state (ready, or the refusal of
   section 7.1 in words with its action). The one preselected is the first of the list that is ready,
-  once those before it have answered, never the one that answers first (the Mac still takes the first
-  that answers ready, until it is given this rule). Under the chosen one the project there (the
+  once those before it have answered, never the one that answers first (the `preselected` section of
+  `contracts/vectors/move.json`, which both clients pass). Under the chosen one the project there (the
   workspace list `move.target.check` gave, the first match preselected, and the folder shown as the
   target's engine says it). Below, what goes: the branch, "{n} changed files, {m} new files, {size}";
   the conversation ("The conversation continues with its own memory" or "The last {n} messages are
