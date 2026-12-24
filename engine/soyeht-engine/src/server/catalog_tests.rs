@@ -1,7 +1,7 @@
 //! The catalogue worker does not hold the other requests of a connection.
 
 use super::*;
-use std::future::Future;
+use std::{future::Future, time::Duration};
 use tokio::{io::AsyncWriteExt, sync::oneshot};
 
 /// Only ends a test that would hang. Nothing is asserted about how long `work` takes.

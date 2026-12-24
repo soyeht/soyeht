@@ -16,7 +16,7 @@ use crate::{
 
 pub const USAGE: &str = "soyeht [--profile dev|prod] [--data-dir PATH] [--bound] COMMAND | soyeht --version | soyeht --help\n\
 status | version\n\
-pane create --shell|--agent HARNESS|--editor FILE [--cwd PATH] [--model MODEL] [--effort EFFORT] [--permission-mode MODE]\n\
+pane create --shell [--harness HARNESS]|--agent HARNESS|--editor FILE [--cwd PATH] [--model MODEL] [--effort EFFORT] [--permission-mode MODE]\n\
 pane list | pane close ID | pane prompt ID TEXT | pane cancel ID\n\
 pane permission ID allow|deny [--request REQUEST_ID]\n\
 pane config ID KEY VALUE | pane mode ID MODE | pane auth ID METHOD\n\
@@ -293,24 +293,36 @@ fn set_mode(client: &mut Client, pane: &str, mode: &str, key: &str) -> Result<Va
     )
 }
 
-fn create(client: &mut Client, args: &[&str], key: &str) -> Result<Value> {
-    let (mode, harness, editor, rest) = match args {
-        ["--shell", rest @ ..] => ("terminal", None, None, rest),
-        ["--agent", harness, rest @ ..] => ("agent", Some(*harness), None, rest),
-        ["--editor", path, rest @ ..] => ("editor", None, Some(*path), rest),
+/// What the arguments after `pane create` ask of `pane.create`, before the folder's workspace is
+/// known. The engine says whether it knows a harness and can start it.
+fn pane_request(args: &[&str]) -> Result<Value> {
+    let (mode, subject, rest) = match args {
+        ["--shell", rest @ ..] => ("terminal", None, rest),
+        ["--agent", harness, rest @ ..] => ("agent", Some(("harness", *harness)), rest),
+        ["--editor", path, rest @ ..] => ("editor", Some(("path", *path)), rest),
         _ => return Err(invalid("Choose --shell, --agent HARNESS or --editor FILE")),
     };
-    let allowed = if harness.is_some() {
-        &[
+    let allowed = match mode {
+        "agent" => &[
             ("--cwd", "cwd"),
             ("--model", "model"),
             ("--effort", "effort"),
             ("--permission-mode", "permissionMode"),
-        ][..]
-    } else {
-        &[("--cwd", "cwd")][..]
+        ][..],
+        // The harness that runs in the terminal; without it the pane is a plain shell.
+        "terminal" => &[("--cwd", "cwd"), ("--harness", "harness")][..],
+        _ => &[("--cwd", "cwd")][..],
     };
     let mut params = options(rest, allowed)?;
+    params["mode"] = json!(mode);
+    if let Some((key, value)) = subject {
+        params[key] = json!(value);
+    }
+    Ok(params)
+}
+
+fn create(client: &mut Client, args: &[&str], key: &str) -> Result<Value> {
+    let mut params = pane_request(args)?;
     let cwd = soyeht_platform::fs::canonicalize(
         &params["cwd"]
             .as_str()
@@ -328,15 +340,8 @@ fn create(client: &mut Client, args: &[&str], key: &str) -> Result<Value> {
         created.workspace
     };
     params["workspaceId"] = json!(workspace.workspace_id);
-    params["mode"] = json!(mode);
     params["cwd"] = json!(path);
     params["idempotencyKey"] = json!(key);
-    if let Some(harness) = harness {
-        params["harness"] = json!(harness);
-    }
-    if let Some(path) = editor {
-        params["path"] = json!(path);
-    }
     rpc::<PaneCreateResult>(client, method::PANE_CREATE, params)
 }
 
@@ -380,4 +385,43 @@ fn permission(
         method::PANE_PERMISSION_ANSWER,
         json!({"paneId":pane,"requestId":request["requestId"],"optionId":option["optionId"],"idempotencyKey":key}),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_shell_takes_a_harness_and_no_setting_of_an_agent() {
+        assert_eq!(
+            pane_request(&["--shell"]).unwrap(),
+            json!({"mode":"terminal"})
+        );
+        assert_eq!(
+            pane_request(&["--shell", "--harness", "registry.some", "--cwd", "/w"]).unwrap(),
+            json!({"mode":"terminal","harness":"registry.some","cwd":"/w"})
+        );
+        for refused in [
+            &["--shell", "--harness"][..],
+            &["--shell", "--harness", "a", "--harness", "b"],
+            &["--shell", "--model", "m"],
+            &["--agent", "a", "--harness", "b"],
+            &["--editor", "f", "--harness", "a"],
+        ] {
+            assert!(pane_request(refused).is_err(), "{refused:?}");
+        }
+    }
+
+    #[test]
+    fn an_agent_and_an_editor_name_what_they_open() {
+        assert_eq!(
+            pane_request(&["--agent", "registry.some", "--model", "m"]).unwrap(),
+            json!({"mode":"agent","harness":"registry.some","model":"m"})
+        );
+        assert_eq!(
+            pane_request(&["--editor", "src/main.rs"]).unwrap(),
+            json!({"mode":"editor","path":"src/main.rs"})
+        );
+        assert!(pane_request(&[]).is_err());
+    }
 }
