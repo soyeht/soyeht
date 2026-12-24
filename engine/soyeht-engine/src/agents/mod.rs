@@ -6,6 +6,7 @@ pub mod attachments;
 pub mod authentication;
 pub(crate) mod auto_mode;
 pub mod batch;
+mod carried;
 pub mod catalog;
 pub(crate) mod chief_panes;
 pub mod commands;
@@ -14,6 +15,7 @@ pub mod continuation;
 pub mod custom;
 pub mod delivery;
 mod digest;
+pub(crate) mod draft;
 pub mod driver;
 pub mod effects;
 pub mod environment;
@@ -41,8 +43,11 @@ pub mod peer;
 pub mod pending;
 pub(crate) mod persona;
 mod pinned_adapter;
+pub(crate) mod preparation;
 mod problem;
 mod prompt_errors;
+mod prompt_files;
+mod prompt_request;
 pub mod purpose;
 pub mod questions;
 pub mod recovery;
@@ -51,6 +56,7 @@ mod reset;
 pub mod responses;
 pub mod roster;
 mod sign_in;
+mod staging;
 pub mod state;
 pub mod subagents;
 pub mod switching;
@@ -59,7 +65,10 @@ pub mod transcript;
 pub mod updates;
 pub(crate) mod user_cli;
 
+pub(crate) use prompt_request::prompt;
+
 use crate::{
+    caller::Caller,
     core::{Core, persist_pane},
     errors::{self, Result},
     model::StoredPane,
@@ -68,8 +77,8 @@ use crate::{
 use serde_json::Value;
 use soyeht_acp::Message;
 use soyeht_protocol::{
-    HarnessSetupReason, HarnessSetupState, ProbeCapability, PromptItem, TranscriptMessage,
-    Workspace, event, ndjson::Decoder,
+    HarnessSetupReason, HarnessSetupState, Pane, PaneState, ProbeCapability, PromptItem,
+    TranscriptMessage, Workspace, event, ndjson::Decoder,
 };
 use soyeht_store::{
     agents::{self, AgentModelRefusal, NativeRequest, Outgoing},
@@ -83,6 +92,9 @@ pub struct Running {
     pub state: State,
     pub decoder: Decoder,
     pub(crate) idle: idle::Idle,
+    /// The disk work of its file requests runs, off the lock (see `effects`).
+    files_under_way: bool,
+    prompt_files: Option<prompt_files::Read>,
 }
 impl Running {
     pub fn new(state: State) -> Self {
@@ -90,6 +102,8 @@ impl Running {
             decoder: Decoder::new(state.acknowledged_offset),
             state,
             idle: Default::default(),
+            files_under_way: false,
+            prompt_files: None,
         }
     }
 }
@@ -142,6 +156,12 @@ pub struct Changes {
 
 pub fn native_error(error: soyeht_acp::Error) -> errors::Error {
     errors::invalid(error.to_string())
+}
+
+/// The pane runs a turn that waits for nobody.
+fn show_working(pane: &mut Pane) {
+    pane.state = PaneState::Working;
+    pane.phrase = "Agent is working".into();
 }
 
 fn outgoing_messages(
@@ -454,6 +474,7 @@ impl Core {
         pane.stored = saved;
         if pane.stored.closed {
             pane.screen.release();
+            self.supervisor_retry.dispatch_retries.forget_lost_tasks(id);
         }
         let model_before = self
             .agents
@@ -463,6 +484,10 @@ impl Core {
         // A pane moved to another provider changes what the OpenCode meter follows.
         let model_changed = model_before.as_deref() != crate::usage::opencode_model(&state);
         if let Some(running) = self.agents.get_mut(id) {
+            // A hold that is over takes with it what ending it failed: the next starts afresh.
+            if state.draft_until_ms == 0 {
+                running.idle.draft_end.succeeded();
+            }
             running.state = state;
             running.idle.touch();
         } else {
@@ -478,10 +503,25 @@ impl Core {
     /// commits. `user` retains the existing client idempotency and actor scope.
     pub fn commit_agent(
         &mut self,
-        mut saved: StoredPane,
+        saved: StoredPane,
         state: State,
         changes: Changes,
         user: Option<(&str, &str, &Value)>,
+        result: Value,
+    ) -> Result<Mutation> {
+        let caller = user
+            .map(|(connection, method, params)| Caller::of(self, connection, method, params))
+            .transpose()?;
+        self.commit_agent_as(saved, state, changes, caller, result)
+    }
+
+    /// The same, for a request whose connection may be gone.
+    pub(crate) fn commit_agent_as(
+        &mut self,
+        mut saved: StoredPane,
+        state: State,
+        changes: Changes,
+        caller: Option<Caller>,
         result: Value,
     ) -> Result<Mutation> {
         let id = saved.pane.pane_id.clone();
@@ -535,8 +575,8 @@ impl Core {
             outgoing: &outgoing,
         };
         let change = |tx: &Change<'_>| persistence.apply(tx, events, result);
-        let mutation = if let Some((connection, method, params)) = user {
-            self.mutate(connection, method, params, change)?
+        let mutation = if let Some(caller) = caller {
+            caller.mutate(self, change)?
         } else {
             let mutation = StorePort::mutate(
                 &mut self.store,

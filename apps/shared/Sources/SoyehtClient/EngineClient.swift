@@ -80,8 +80,8 @@ public final class EngineClient {
   func agentReadEpoch(of paneId: String) -> AvatarReadEpoch {
     AvatarReadEpoch(connection: connectionRevision, replays: agentSessionStarts[paneId] ?? 0)
   }
-  /// The kind of the refusal that made the saved access no good, when it did (`credentialRejected`).
-  public internal(set) var credentialRejection: String?
+  /// The refusal that made the saved access no good, when one did (`credentialRejected`).
+  public internal(set) var credentialRejection: CredentialRefusal?
   /// Why the route stopped and waits for the person ("Try again", or confirming a changed engine);
   /// `nil` while it is connected, connecting, or dialled again by a timer.
   public internal(set) var routeProblem: ClientFailure?
@@ -165,6 +165,14 @@ public final class EngineClient {
   @ObservationIgnored var editorWriteTasks: [String: Task<Void, Never>] = [:]
   @ObservationIgnored var editorRefreshTasks: [String: Task<Void, Never>] = [:]
   @ObservationIgnored var editorRefreshGeneration: [String: UInt64] = [:]
+  /// Moves when a page of a file is asked for and when it is taken.
+  @ObservationIgnored var editorPageTurns: [String: UInt64] = [:]
+  /// What the turns and generations above are numbered from: a number is never given out twice.
+  @ObservationIgnored var editorReadClock: UInt64 = 0
+  /// How many pages a command of the person is waiting for, by file.
+  @ObservationIgnored var editorCommandReads: [String: Int] = [:]
+  /// The line a scroll asked for while a command was reading, by file.
+  @ObservationIgnored var editorDroppedScrolls: [String: UInt32] = [:]
   @ObservationIgnored var writingRefreshTasks: [String: Task<Void, Never>] = [:]
   @ObservationIgnored var writingRefreshGeneration: [String: UInt64] = [:]
   @ObservationIgnored let socket: String
@@ -224,7 +232,8 @@ public final class EngineClient {
             // Another Mac app already hosts the browser: connect without claiming it.
             if kind == ErrorKind.web_host_unavailable.rawValue { self.webHostRefused = true }
             if self.pairedDevice && ClientFailure.refusesCredential(kind: kind) {
-              self.credentialRejection = kind
+              self.credentialRejection = CredentialRefusal(
+                kind: kind, said: error.localizedDescription)
               self.disconnect()
               return
             }
@@ -255,6 +264,9 @@ public final class EngineClient {
     for task in editorRefreshTasks.values { task.cancel() }
     editorRefreshTasks.removeAll()
     editorRefreshGeneration.removeAll()
+    editorPageTurns.removeAll()
+    editorCommandReads.removeAll()
+    editorDroppedScrolls.removeAll()
     for task in writingRefreshTasks.values { task.cancel() }
     writingRefreshTasks.removeAll()
     writingRefreshGeneration.removeAll()
@@ -662,7 +674,7 @@ public final class EngineClient {
       workspaceId: workspace.workspaceId, confirmed: paneLayoutState(for: workspace))
   }
   public func closePane(_ id: String) {
-    perform {
+    perform(onPane: id) {
       _ = try await self.mutation(
         .paneClose, PaneCloseParams(paneId: id, idempotencyKey: UUID().uuidString))
     }

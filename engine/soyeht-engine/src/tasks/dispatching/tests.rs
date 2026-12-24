@@ -7,6 +7,9 @@ use soyeht_protocol::{Attempt, Comment, TaskMove, TaskState, limits};
 use soyeht_ptyd::wire::{Instance, Request, Response};
 use std::sync::{Arc, Mutex};
 
+mod retry;
+mod worktree_step;
+
 const WORKSPACE: &str = "workspace-1";
 
 fn comment(task: &str, n: usize, text: String) -> Comment {
