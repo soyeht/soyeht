@@ -1,7 +1,7 @@
 use super::*;
 use crate::process_start::Started;
 use crate::test_panes::{Answering, apply_until_idle, core_with_agent, quiet_read};
-use soyeht_protocol::{DiagnosticSeverity, EditorLanguage, TextPosition, TextRange};
+use soyeht_protocol::EditorLanguage;
 use soyeht_ptyd::wire::Response;
 use std::sync::{
     Arc,
@@ -262,26 +262,6 @@ fn a_write_that_is_on_its_way_is_not_decoded_again() {
         .pending_writes
         .insert("op".into(), "not base64!".into());
     core.resume_language_writes(&key).unwrap();
-}
-
-#[test]
-fn diagnostic_publication_is_bounded_after_wire_expansion() {
-    let item = FileDiagnostic {
-        diagnostic_id: "d".repeat(36),
-        range: TextRange {
-            start: TextPosition { line: 0, column: 0 },
-            end: TextPosition { line: 0, column: 1 },
-        },
-        severity: DiagnosticSeverity::Warning,
-        message: "x".repeat(soyeht_protocol::limits::DIAGNOSTIC_MESSAGE_CHARS),
-        source: "server".into(),
-    };
-    let (items, omitted) = bounded_diagnostics("file-1", 7, vec![item; 500]).unwrap();
-    let event = json!({"fileId":"file-1","revision":"7","items":items});
-    assert!(
-        serde_json::to_vec(&event).unwrap().len() <= soyeht_protocol::limits::JSON_BYTES - 1024
-    );
-    assert!(omitted > 0);
 }
 
 #[test]

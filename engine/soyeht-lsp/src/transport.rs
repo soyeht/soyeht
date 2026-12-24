@@ -38,11 +38,8 @@ pub fn drive_once(
     let Some(bytes) = transport.receive()? else {
         return Ok(Vec::new());
     };
-    decoder
-        .push(&bytes)?
-        .into_iter()
-        .map(|value| client.accept(value))
-        .collect()
+    let messages = decoder.push(&bytes)?.into_iter();
+    Ok(messages.map(|message| client.read(message)).collect())
 }
 
 #[cfg(test)]

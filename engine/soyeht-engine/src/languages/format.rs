@@ -199,7 +199,7 @@ fn format_edits(value: &Value) -> Result<Vec<TextEdit>> {
         .into_iter()
         .map(|edit| {
             Ok(TextEdit {
-                range: super::runtime::wire_range(edit.range),
+                range: super::incoming::wire_range(edit.range),
                 text: edit.text,
             })
         })
