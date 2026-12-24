@@ -10,26 +10,15 @@ const MOVE: &str = "move";
 /// A core with a move of its agent pane in `state`, holding what a packing leaves on the row.
 fn moving(state: MoveState) -> (Core, PathBuf, MoveRow) {
     let (mut core, directory) = core_with_agent(&[]);
+    let peer = MovePeer {
+        engine_id: "other".into(),
+        name: "Studio".into(),
+    };
     let row = MoveRow {
-        move_id: MOVE.into(),
-        side: MoveSide::Source,
         state,
-        pane_id: Some("agent".into()),
-        workspace_id: Some("workspace".into()),
-        peer: MovePeer {
-            engine_id: "other".into(),
-            name: "Studio".into(),
-        },
-        reason: None,
         branch: Some("main".into()),
-        repository: None,
-        worktree: None,
         head: Some("0".repeat(40)),
-        manifest: None,
-        commit_seq: None,
-        committed_unix: None,
-        created_unix: 0,
-        updated_unix: 0,
+        ..prepare::source_row(&core, MOVE, "agent", peer).unwrap()
     };
     write(&mut core, &row);
     (core, directory, row)

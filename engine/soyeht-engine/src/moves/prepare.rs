@@ -128,7 +128,7 @@ pub(super) fn prepare(core: &mut Core, connection: &str, params: &Value) -> Resu
 }
 
 /// The row of a move of the pane `pane` to `peer` that begins now.
-fn source_row(core: &Core, move_id: &str, pane: &str, peer: MovePeer) -> Result<MoveRow> {
+pub(super) fn source_row(core: &Core, move_id: &str, pane: &str, peer: MovePeer) -> Result<MoveRow> {
     let now = core.now_unix();
     Ok(MoveRow {
         move_id: move_id.to_owned(),
