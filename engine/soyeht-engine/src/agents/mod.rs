@@ -477,6 +477,10 @@ impl Core {
         // A pane moved to another provider changes what the OpenCode meter follows.
         let model_changed = model_before.as_deref() != crate::usage::opencode_model(&state);
         if let Some(running) = self.agents.get_mut(id) {
+            // A hold that is over takes with it what ending it failed: the next starts afresh.
+            if state.draft_until_ms == 0 {
+                running.idle.draft_end.succeeded();
+            }
             running.state = state;
             running.idle.touch();
         } else {
