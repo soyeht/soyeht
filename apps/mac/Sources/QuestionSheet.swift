@@ -8,8 +8,7 @@ private struct QuestionSheet: View {
   /// False while the sheet goes away: it still draws its last question and answers nothing.
   let asking: Bool
   let answer: @MainActor (QuestionPresentation.Answer) async -> Void
-  /// An answer is being applied: another press waits for it.
-  @State private var answering = false
+  @State private var answering = QuestionAnswering()
   @FocusState private var focused: QuestionPresentation.Answer?
   @State private var keyboard = QuestionKeyboard()
 
@@ -38,7 +37,7 @@ private struct QuestionSheet: View {
         choice in
         Button(question.label(of: choice)) { give(choice) }
           .keyboardShortcut(.cancelAction)
-          .disabled(answering || !asking)
+          .disabled(answering.isGiving || !asking)
           .frame(width: 0, height: 0)
           .opacity(0)
           .focusable(false)
@@ -59,7 +58,7 @@ private struct QuestionSheet: View {
       question.label(of: choice),
       role: choice == .dismiss ? .cancel : question.isDestructive ? .destructive : nil
     ) { give(choice) }
-    .disabled(answering || !asking)
+    .disabled(answering.isGiving || !asking)
     .focused($focused, equals: choice)
     .keyboardShortcut(shortcut(of: choice))
     // macOS starts the keyboard on the first button that can take it, and neither
@@ -87,10 +86,10 @@ private struct QuestionSheet: View {
   }
 
   private func give(_ choice: QuestionPresentation.Answer) {
-    answering = true
+    guard answering.begin() else { return }
     Task {
       await answer(choice)
-      answering = false
+      answering.end()
     }
   }
 }

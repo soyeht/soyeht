@@ -165,3 +165,11 @@ func theKeyboardNeverStartsOnAnAnswerThatLosesSomething(question: QuestionPresen
   #expect(report.keys(of: .dismiss) == [.returnKey, .escape])
   #expect(report.id == QuestionPresentation.problem("Another report.").id, "one sheet")
 }
+
+@Test func aSecondPressWhileAnAnswerIsAppliedGivesNothing() {
+  var answering = QuestionAnswering()
+  #expect(answering.begin())
+  #expect(!answering.begin() && answering.isGiving)
+  answering.end()
+  #expect(answering.begin(), "and the next question, or a retry, answers")
+}

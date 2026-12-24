@@ -187,6 +187,23 @@ public struct QuestionPresentation: Equatable, Identifiable, Sendable {
   }
 }
 
+/// One answer at a time. A second press while one is being applied gives nothing, whether or not
+/// the buttons have been drawn as disabled again: not every answer is safe to give twice.
+public struct QuestionAnswering: Equatable, Sendable {
+  public private(set) var isGiving = false
+
+  public init() {}
+
+  /// Whether this press answers. Until `end`, no other does.
+  public mutating func begin() -> Bool {
+    if isGiving { return false }
+    isGiving = true
+    return true
+  }
+
+  public mutating func end() { isGiving = false }
+}
+
 /// Whether macOS, with keyboard navigation on, has given the keyboard to a button of the
 /// question on screen. Another question, also one shown in place of the first, starts over.
 public struct QuestionKeyboard: Equatable, Sendable {
