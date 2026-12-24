@@ -72,7 +72,7 @@ func aShortcutWithShiftNeverOpensIt(step: TimeInterval) {
   #expect(opens(Input.tap(0.05) + [.wait(0.05)] + Input.tap(1)).isEmpty)
   // One Shift key held while the other is pressed.
   let both: [Input] = [.shift(true), .wait(0.05), .otherShift, .wait(0.05), .otherShift]
-  #expect(opens(both + [.wait(0.05), .shift(false)]).isEmpty)
+  #expect(opens((both + [.wait(0.05), .shift(false), .wait(0.05)]) * 2).isEmpty)
 }
 
 @Test func twoTapsInsideTheWindowOpenItOnce() {
