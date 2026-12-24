@@ -48,11 +48,19 @@
       window.contentView = host
     }
 
-    /// Leaves the screen and comes back.
+    /// Leaves the screen and comes back. Returns once the new view is laid out, before anything it
+    /// does later has had a turn: what a person sees first.
     func comeBack() async throws {
       stage.shows = false
-      try await Task.sleep(for: .milliseconds(150))
+      await settle { self.transcript == nil }
       stage.shows = true
+      host.layoutSubtreeIfNeeded()
+    }
+
+    /// Whether the viewport is at the end of the content.
+    var isAtItsEnd: Bool {
+      guard let transcript, let document = transcript.documentView else { return false }
+      return abs(document.frame.height - transcript.contentView.bounds.maxY) <= 1
     }
 
     /// Waits until the last line is drawn above the composer, and stays there.
@@ -61,7 +69,7 @@
       var steady = 0
       repeat {
         try await Task.sleep(for: .milliseconds(100))
-        steady = drawsItsEnd ? steady + 1 : 0
+        steady = isAtItsEnd && drawsItsEnd ? steady + 1 : 0
       } while steady < 8 && ContinuousClock.now < deadline
       return steady >= 8
     }
@@ -144,6 +152,17 @@
     for visit in 1...3 {
       try await pane.comeBack()
       try #require(await pane.showsItsLastLine(), "blank on visit \(visit)")
+    }
+  }
+
+  /// It opens there: the start of the conversation is not shown first.
+  @MainActor @Test func aTranscriptThatComesBackIsAtItsEndInItsFirstLayout() async throws {
+    let pane = ReturningPane(tallThenShort(lines: 40, steps: 4))
+    defer { pane.close() }
+    try #require(await pane.showsItsLastLine())
+    for visit in 1...3 {
+      try await pane.comeBack()
+      #expect(pane.isAtItsEnd, "not at the end on visit \(visit)")
     }
   }
 

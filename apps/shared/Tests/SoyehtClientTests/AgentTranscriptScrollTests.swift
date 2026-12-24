@@ -220,11 +220,14 @@ import Testing
       try await settle { self.height > before && self.isAtBottom }
     }
 
+    /// As near the end as the transcript takes for its end: a scroll that stops shorter than that
+    /// leaves the person at a row, and is not one to the bottom.
     var isAtBottom: Bool {
       guard let scrollView = transcript, let document = scrollView.documentView else {
         return false
       }
-      return scrollView.contentView.bounds.maxY >= document.frame.height - 24
+      return scrollView.contentView.bounds.maxY
+        >= document.frame.height - AgentTranscriptPin.reachedDistance
     }
 
     var isRestoring: Bool {
