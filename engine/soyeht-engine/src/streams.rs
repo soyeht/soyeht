@@ -2,7 +2,7 @@ use crate::{
     core::Core,
     dispatch::Outcome,
     errors::{self, Result},
-    model::{self, Subscription},
+    model::{self, Connected, Subscription},
     outbox::{CloseReason, Outbox},
     replay::{ROOM_LEVEL, SLICE_BYTES, Slice, settle},
     screen::ReplayRead,
@@ -15,6 +15,15 @@ use soyeht_store::segments::{Reader, Record};
 use std::sync::{Arc, atomic::AtomicBool};
 
 impl Core {
+    /// The client of a connection that is still open, which everything a connection sends is asked
+    /// for: a request, an attachment frame, a web host's response.
+    pub(crate) fn open_client(&self, connection: &str) -> Result<&Connected> {
+        self.clients
+            .get(connection)
+            .filter(|client| !client.outbox.is_closed())
+            .ok_or_else(|| errors::unauthorized("Connection closed"))
+    }
+
     /// Routes `pane.stream.subscribe` and `pane.stream.unsubscribe`.
     pub fn stream_request(
         &mut self,
