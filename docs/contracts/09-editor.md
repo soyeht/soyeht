@@ -17,6 +17,10 @@ watches the disk, keeps history); the app renders and edits.
   in a 100k-line file; project search over 1 GB in < 1 s.
 - Large files are handled in pieces (rope or piece table); highlighting is
   incremental (tree-sitter); never reparse the whole file per keystroke.
+- While no language server runs for a file, a key makes one durable write: the
+  draft. The engine stores once that the file is open for the server, not each
+  revision of it, and tells the server the text it has when the server is ready.
+  `lsp.status` stores nothing when it finds nothing new.
 
 ## 3. v1 features (closed list)
 **Navigation**
@@ -43,7 +47,9 @@ watches the disk, keeps history); the app renders and edits.
 
 **Editing**
 7. Syntax highlighting (tree-sitter) for Rust, Swift, TypeScript, Python,
-   JSON, Markdown and shell; plain text for everything else.
+   JSON and shell; plain text for everything else. Markdown is plain text here,
+   in the code pane and in a writing document: the engine never parses it, so a
+   key costs the same however long the prose is.
 8. Multi-cursor: `Cmd+D` selects the next occurrence, `Opt+click` adds a cursor.
 9. Auto-close brackets and quotes, auto-indent, toggle line comment (`Cmd+/`).
 9a. Undo and redo (`Cmd+Z`, `Cmd+Shift+Z`, Vim `u`) over an engine-owned,
@@ -100,6 +106,9 @@ watches the disk, keeps history); the app renders and edits.
     restarted engine starts none that nothing needs. A server that keeps failing is started
     again with a growing wait, and a language request answers `harness_unavailable` while it
     waits. With no process supervisor a language request answers `ptyd_unavailable`.
+    One long message never costs the file its other errors: a message over
+    `limits.diagnosticMessageChars` characters is cut to that many, the last one a `…`, and a
+    list too long to send loses items from its end, with the number lost in the engine's log.
 13. The same LSP provides go to definition, references and the symbol list.
 
 **File and disk**
@@ -165,8 +174,9 @@ watches the disk, keeps history); the app renders and edits.
       typed on the refused one would go to the wrong place. When that text cannot be
       read, as after `not_found` or when no answer comes within `requestTimeoutMs`, the pane keeps
       what it shows, to be selected and copied, and typing is paused: the person is told so, with
-      the reason, then and again at each key that is not taken. A read that got no answer is made
-      again by itself, and a key, the choice of the pane or the next connection asks again too.
+      the reason, then and again at each key after the read failed. While the page is still being
+      read a key is not taken either, and nothing is said. A read that got no answer is made again
+      by itself, and a key, the choice of the pane or the next connection asks again too.
       The pause and its message end when the text is read.
 14b. The pane of a writing document holds one page of at most `editorViewportLines` lines, and
     says which lines those are when the document has more. "The end", "the start" and "all" mean
