@@ -406,9 +406,12 @@ binds the socket) and removes when it stops. A client connects first, reads the 
 refuses a file that is not owner-only. The engine's own socket (`engine.sock`) does not ask: the
 apps and the command line reach it with the kernel's word for who the peer is. A connection that
 fails the proof is dropped without a reply, and only then does the supervisor log
-`local.proof_refused`: the first at once, then at most one line a minute with the `count` since
-the last. The 2 s are for the whole exchange, however its bytes arrive. A socket with no secret
-file beside it is a supervisor from before the proof, not an absent one.
+`local.proof_refused`: the first at once, then one line at the end of each minute that had any, with
+their `count` and the `seconds` since the line before. The 2 s are for the whole exchange, however
+its bytes arrive. The limit of 256 is that of section 2.5: a client that would have proved the
+secret is dropped when 256 newer connections arrive during its own exchange, and must connect
+again. A socket with no secret file beside it is a supervisor from before the proof, not an absent
+one.
 
 ## 3. State snapshot and events without loss (R05)
 - **State change and event originate in the same database transaction.** Every

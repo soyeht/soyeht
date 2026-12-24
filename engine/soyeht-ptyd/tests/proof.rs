@@ -240,7 +240,7 @@ fn peers_are_ended_and_the_engine_is_served_while_the_log_takes_nothing() {
         }
     }
     if let Some([threads, descriptors]) = before {
-        // One thread waits for the log with each of the two events, whatever the number of peers.
+        // One thread tells of each of the two events, whatever the number of peers.
         eventually("the supervisor holds on to peers it has ended", || {
             held(&daemon).is_some_and(|now| now[0] <= threads + 2 && now[1] <= descriptors)
         });

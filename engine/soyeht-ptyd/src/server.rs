@@ -157,7 +157,7 @@ pub fn run(directory: &Path) -> Result<()> {
         let state = Arc::clone(&state);
         thread::spawn(move || {
             if let Err(error) = linger::after(stream, |stream| connection(stream, state)) {
-                CONNECTION_FAILURES.failure("ptyd.connection_failed", &error);
+                CONNECTION_FAILURES.failure(&error);
             }
         });
     }
@@ -165,7 +165,7 @@ pub fn run(directory: &Path) -> Result<()> {
 
 /// The connections that ended with an error. A client can open one after another, so they are
 /// counted and not logged one by one.
-static CONNECTION_FAILURES: Repeats = Repeats::new();
+static CONNECTION_FAILURES: Repeats = Repeats::new("ptyd.connection_failed");
 
 /// The `reason` of `ptyd.connection_refused` for a peer that runs as another user. These are log
 /// reasons, not wire kinds (`wire_kind` is what `Response::Error` carries).

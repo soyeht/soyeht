@@ -50,8 +50,13 @@ pub(super) const PROOF_BYTES: usize = 32;
 /// bytes arrive.
 pub(super) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(2);
 /// Connections that may be mid-exchange at once. At the limit the oldest one is dropped to make
-/// room, so a connection that never answers cannot keep a good client out. A connection that does
-/// not prove the secret counts until it is closed, whatever ended it.
+/// room, so a connection that never answers cannot keep a good client out.
+///
+/// A connection that fails, or runs out of time, counts until it is closed. One that is dropped to
+/// make room stops counting at once, when it is shut down; its thread and its descriptor last
+/// until its read returns. That is at once on Unix. On Windows it was not verified, and the read
+/// ends at [`HANDSHAKE_TIMEOUT`] at the latest: the threads and descriptors are then at most these
+/// and one for each connection dropped in the last two seconds.
 pub(super) const MAX_PENDING: usize = 256;
 const MAGIC: &str = "soyeht-local-2";
 /// The second word of the secret file of a Unix socket (an endpoint file has a port there).
