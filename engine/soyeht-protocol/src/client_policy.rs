@@ -528,6 +528,7 @@ pub const MOVE_PROGRESS_MS: u64 = 250;
 pub const MOVE_FORCE_RELEASE_AFTER_MS: u64 = 120000;
 pub const MOVE_COMMIT_WAIT_MS: u64 = 30000;
 pub const MOVE_RETRY_PAUSE_MS: u64 = 1000;
+pub const MOVE_UPDATE_WAIT_MS: u64 = 1000;
 /// The harnesses whose question dialogs the engine reports (contract 28, section 7).
 pub const RENDERED_DIALOG_HARNESSES: &[&str] = &["registry.claude-acp", "registry.codex-acp"];
 /// Image types that claude-agent-acp and codex-acp forward as model input and that both

@@ -230,7 +230,8 @@ export const clientPolicy = {
     "progressMs": 250,
     "forceReleaseAfterMs": 120000,
     "commitWaitMs": 30000,
-    "retryPauseMs": 1000
+    "retryPauseMs": 1000,
+    "updateWaitMs": 1000
   },
   "texts": {
     "webAgentDriving": "Agent driving \u00b7 {host}",

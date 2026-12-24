@@ -931,8 +931,9 @@ the usage detail's span: "5m", "1h 30m"), `moveUnfinished`, `moveFinish`, `moveC
 `moveReleaseIn`), and `x-clientPolicy.move` holds the rules both carriers share:
 `partsInFlight` (2), `partRetries` (3), `progressMs` (250), `forceReleaseAfterMs` (120000: the
 wait before the person may force a release, when there is a computer to try), `commitWaitMs` (30000: how long a cancel waits for a
-source that is still `committing`) and `retryPauseMs` (1000: how long the carrier waits before it asks an
-engine again that did not answer or was busy), with the state of the carrier's steps in
+source that is still `committing`), `retryPauseMs` (1000: how long the carrier waits before it asks an
+engine again that did not answer or was busy) and `updateWaitMs` (1000: how long it waits for an event of
+the move before it reads the engine's `move.status`), with the state of the carrier's steps in
 `contracts/vectors/move.json`. The texts with `{machine}`, `{source}`, `{harness}`, `{size}` and `{limit}` are
 filled by one shared function, tested by the vector, so the Mac, the Windows and Linux app and the
 phone say the same sentence. `moveThisComputer` takes a capital where it opens the sentence ("This

@@ -504,6 +504,8 @@ public enum ClientPolicy {
     public static let moveCommitWaitSeconds: Double = 30.0
     public static let moveRetryPauseMs = 1000
     public static let moveRetryPauseSeconds: Double = 1.0
+    public static let moveUpdateWaitMs = 1000
+    public static let moveUpdateWaitSeconds: Double = 1.0
 
     /// The harnesses whose question dialogs the engine reports (contract 28, section 7).
     public static let renderedDialogHarnesses = ["registry.claude-acp", "registry.codex-acp"]
