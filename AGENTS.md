@@ -216,7 +216,9 @@ ADR when you change a boundary.
   form of the codes; the supervisor's own kinds live in `soyeht_ptyd::wire_kind`).
   `scripts/check_doc_names.py` fails when a document in `docs/` or `contracts/` (dated
   `docs/reports/` and `docs/archive/` excepted) names a method, event, setting or field
-  that does not exist.
+  that does not exist. A limit the contract names has a reader: `contracts/test_limit_readers.py`
+  fails on a constant of `limits.rs` that no production Rust reads through `limits::`, unless it
+  lists the constant with the reason.
 - The engine builds an event from the generated type of its schema: the `...Draft` types
   (without the `eventId`, `at` and `actor` the store assigns) and `model::pending`, never a new
   `json!` literal with a `"paneId"` key. `scripts/check_event_literals.py` holds the count of
