@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import os
 
 @testable import SoyehtClient
 @testable import SoyehtVoice
@@ -295,21 +296,44 @@ func aHeldStartLeavesTheMainActorFreeIsGivenUpAndPlaysNothingWhenItComesBack(_ c
   #expect(speaking.started == 0 && held.stops == 1)
 }
 
+extension Bench {
+  /// A use of the line, with no session over it.
+  fileprivate func use(_ player: FakeSpeechPlayer) -> SystemAudioUse<FakeSpeechPlayer> {
+    SystemAudioUse(
+      on: line, orThrow: VoiceAudioError.noOutput, make: { player },
+      start: { player, _ in _ = player.play { _ in } }, stop: { $0.stop() })
+  }
+}
+
+@MainActor @Test(arguments: [false, true])
+func whatWasStartedIsStoppedOnceWhenItsUseIsDropped(closedFirst: Bool) async throws {
+  let bench = Bench()
+  let player = FakeSpeechPlayer()
+  let last = OSAllocatedUnfairLock<SystemAudioUse<FakeSpeechPlayer>?>(
+    initialState: bench.use(player))
+  weak var dropped = last.withLock { $0 }
+  try await dropped?.opened()
+  try await bench.idle()
+  #expect(player.isPlaying && player.stops == 0)
+  if closedFirst { dropped?.close() }
+  // The last reference goes on a thread that is not the main one.
+  await Task.detached { last.withLock { $0 = nil } }.value
+  try await waitUntil { dropped == nil }
+  try await waitUntil { player.stops > 0 }
+  try await bench.idle()
+  #expect(player.stops == 1 && !player.isPlaying)
+}
+
 @MainActor @Test func aStartThatIsRefusedAsksTheSystemForNothing() async throws {
   let gate = AudioGate()
   let bench = Bench()
-  func use(_ player: FakeSpeechPlayer) -> SystemAudioUse<FakeSpeechPlayer> {
-    SystemAudioUse(
-      on: bench.line, orThrow: VoiceAudioError.noOutput, make: { player },
-      start: { player, _ in _ = player.play { _ in } }, stop: { $0.stop() })
-  }
-  let first = use(FakeSpeechPlayer(starting: gate))
+  let first = bench.use(FakeSpeechPlayer(starting: gate))
   #expect(first.wasAsked)
   try await bench.isHeld(at: gate)
   bench.deadline.pass()
   await first.settled()
   // What an iPhone's dictation reads before it gives the audio session back.
-  #expect(first.wasAsked && !use(FakeSpeechPlayer()).wasAsked)
+  #expect(first.wasAsked && !bench.use(FakeSpeechPlayer()).wasAsked)
   gate.letGo()
   try await bench.idle()
 }
