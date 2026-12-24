@@ -33,6 +33,9 @@ public struct WritingViewportText: Sendable {
     return NSRange(location: offset ?? source.utf16.count, length: 0)
   }
 
+  /// The person clicked: wherever the caret is drawn now, they put it there.
+  public mutating func placed() { away = nil }
+
   /// The text view has its selection at `range`. Off the end, the person put it there.
   public mutating func selected(_ range: NSRange) {
     if away != nil, range.location != source.utf16.count { away = nil }

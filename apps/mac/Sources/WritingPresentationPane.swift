@@ -295,6 +295,7 @@ private struct WritingPresentationViewport: NSViewRepresentable {
     func makeScrollView() -> NSScrollView {
       let scroll = NSScrollView.writingScrollView(holding: textView)
       configure()
+      textView.onClick = { [weak self] in self?.text.placed() }
       return scroll
     }
 

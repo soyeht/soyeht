@@ -144,6 +144,9 @@ import SoyehtProtocol
   public func holds(_ key: @escaping Key) -> Bool {
     guard away != nil || !waiting.isEmpty else { return false }
     if away != nil, !readsPages { return true }
+    // No page has room for edits that are held here, and the person was told: asked for every
+    // key, it would send them again each time.
+    if told, client?.holdsEditorEdits(fileId) == true { return true }
     if waiting.count < Self.keyLimit { waiting.append(key) } else { tell() }
     if let caret = away, asking == nil { ask(for: caret) }
     return true
@@ -224,6 +227,11 @@ extension EngineClient {
       return false
     }
     return editorPage(fileId, holds: caret)
+  }
+
+  /// Whether typed text waits here with nothing sending it.
+  func holdsEditorEdits(_ fileId: String) -> Bool {
+    hasUnacknowledgedEdits(fileId) && editorWriteTasks[fileId] == nil
   }
 
   /// Whether the page the client holds has the line of `caret`, or the last one of a file that got

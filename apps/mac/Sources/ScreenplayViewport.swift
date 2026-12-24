@@ -36,6 +36,7 @@ struct ScreenplayViewport: WritingScrollViewport {
     func makeScrollView() -> NSScrollView {
       let scroll = NSScrollView.writingScrollView(holding: textView)
       configure(scroll)
+      textView.onClick = { [weak self] in self?.text.placed() }
       NotificationCenter.default.addObserver(
         self, selector: #selector(viewportDidScroll(_:)),
         name: NSView.boundsDidChangeNotification, object: scroll.contentView)
