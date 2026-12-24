@@ -125,34 +125,6 @@ fn typing_in_a_large_document_with_no_link_stays_within_what_the_store_takes() {
     );
 }
 
-#[test]
-fn writes_past_the_limit_with_no_link_are_dropped_and_the_next_link_starts_the_server_again() {
-    let (mut core, directory, key) = core_with_a_ready_server_and_no_link();
-    // A folder nobody trusts starts no Rust server at all.
-    trust(&mut core, &directory);
-    language_mut(&mut core.languages, &key)
-        .unwrap()
-        .pending_writes
-        .insert("bulk".into(), "A".repeat(PENDING_WRITE_BYTES));
-    let mut file = open_rust_file(&mut core, "open");
-
-    core.sync_language_document(&key, &file).unwrap();
-
-    let server = language(&core.languages, &key).unwrap();
-    assert!(server.pending_writes.is_empty());
-    assert_eq!(
-        (server.state.clone(), server.generation),
-        (LspState::Restarting, 2)
-    );
-    // A server that is not ready is told nothing until it is.
-    edit(&mut core, &key, &mut file, "later");
-    assert!(waiting(&core, &key).is_empty());
-
-    let spawns = link_counting_spawns(&mut core, Vec::new(), false);
-    core.reconcile_language_servers(&[]).unwrap();
-    assert_eq!(spawns.load(Ordering::SeqCst), 1);
-}
-
 /// The servers as the store has them, which is what an engine that starts again reads.
 fn stored(core: &Core) -> crate::languages::Service {
     crate::languages::Service::restore(core.store.language_server_checkpoints().unwrap()).unwrap()
@@ -202,4 +174,32 @@ fn what_an_edit_makes_a_stopped_server_forget_is_stored_and_once() {
     }
     assert_eq!(commits_made_here() - before, 1);
     assert!(stored(&core).get(&key).unwrap().diagnostics.is_empty());
+}
+
+#[test]
+fn writes_past_the_limit_with_no_link_are_dropped_and_the_next_link_starts_the_server_again() {
+    let (mut core, directory, key) = core_with_a_ready_server_and_no_link();
+    // A folder nobody trusts starts no Rust server at all.
+    trust(&mut core, &directory);
+    language_mut(&mut core.languages, &key)
+        .unwrap()
+        .pending_writes
+        .insert("bulk".into(), "A".repeat(PENDING_WRITE_BYTES));
+    let mut file = open_rust_file(&mut core, "open");
+
+    core.sync_language_document(&key, &file).unwrap();
+
+    let server = language(&core.languages, &key).unwrap();
+    assert!(server.pending_writes.is_empty());
+    assert_eq!(
+        (server.state.clone(), server.generation),
+        (LspState::Restarting, 2)
+    );
+    // A server that is not ready is told nothing until it is.
+    edit(&mut core, &key, &mut file, "later");
+    assert!(waiting(&core, &key).is_empty());
+
+    let spawns = link_counting_spawns(&mut core, Vec::new(), false);
+    core.reconcile_language_servers(&[]).unwrap();
+    assert_eq!(spawns.load(Ordering::SeqCst), 1);
 }
