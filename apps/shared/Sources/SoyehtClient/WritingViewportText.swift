@@ -5,21 +5,42 @@ import SoyehtProtocol
 /// writing surface edits one of these, so the Mac and iOS panes resolve a position, clamp a
 /// selection and find a line the same way.
 public struct WritingViewportText: Sendable {
-  public var source: String
-  public var firstLine: UInt32
+  public internal(set) var source: String
+  public internal(set) var firstLine: UInt32
   /// The caret's place in the document while `source` does not hold its line: the page is full,
   /// and an edit pushed the line past it. Nothing is typed until the person puts the caret
   /// somewhere, since the end of the text, where it is drawn, is not where they left it.
   public private(set) var away: TextPosition?
+  private var edits = EditorPageEdits()
+  /// The page last taken, and the file it is of.
+  private var shown: String?
+  private var fileId: String?
 
   public init(source: String = "", firstLine: UInt32 = 0) {
     self.source = source
     self.firstLine = firstLine
   }
 
+  /// Shows the page of `view` in place of the text, and returns `selection` where its lines now
+  /// are. Nil when the text stays: it is that page already, or the page was read before the last
+  /// key and does not have it. A new font or theme is no reason to take the page again.
+  public mutating func take(_ view: EditorFileView, selection: NSRange) -> NSRange? {
+    guard let page = view.viewport else { return nil }
+    if fileId != view.file.fileId { (fileId, edits) = (view.file.fileId, EditorPageEdits()) }
+    let identity = "\(view.pageIdentity):\(page.fromLine):\(page.toLine)"
+    guard identity != shown, edits.drawing(of: view.pageRead, isOnScreen: false) == .draws else {
+      return nil
+    }
+    shown = identity
+    return show(page, selection: selection)
+  }
+
+  /// The text was edited over `page`, the one the client holds (`EditorFileView.pageRead`).
+  mutating func edited(over page: UInt64?) { edits.edited(over: page) }
+
   /// Shows `viewport` in place of the text, and returns `selection` where its lines now are, or
   /// the end of the text when the viewport does not hold them (`away`).
-  public mutating func show(_ viewport: FileReadResult, selection: NSRange) -> NSRange {
+  mutating func show(_ viewport: FileReadResult, selection: NSRange) -> NSRange {
     let caret = away ?? position(utf16Offset: selection.location)
     let carried =
       away == nil
@@ -41,7 +62,7 @@ public struct WritingViewportText: Sendable {
   /// Replaces `range` of `source` with `replacement`. Returns the edit to send to the engine and
   /// the offset just after the replacement, or nil, leaving the text as it was, when `range`
   /// does not lie in it or the caret is `away`.
-  public mutating func replace(
+  mutating func replace(
     _ range: NSRange, with replacement: String
   ) -> (edit: TextEdit, cursor: Int)? {
     let raw = source as NSString

@@ -25,7 +25,6 @@ struct ScreenplayViewport: WritingScrollViewport {
     var parent: ScreenplayViewport
     private let textView = ScreenplayTextView()
     private var text = WritingViewportText()
-    private var renderedRevision: String?
     private var renderedTheme: TerminalColorTheme?
     private var applying = false
     private var appliedRequest: UUID?
@@ -48,12 +47,10 @@ struct ScreenplayViewport: WritingScrollViewport {
       guard let viewport = parent.view.viewport else { return }
       textView.follow(parent.view)
       applyPageGeometry(scrollView)
-      let revision = "\(viewport.file.revision):\(viewport.fromLine):\(viewport.toLine)"
-      if revision != renderedRevision || renderedTheme != SoyehtThemeStore.shared.activeTheme {
-        let selection = text.show(viewport, selection: textView.selectedRange())
-        renderedRevision = revision
+      let taken = text.take(parent.view, selection: textView.selectedRange())
+      if taken != nil || renderedTheme != SoyehtThemeStore.shared.activeTheme {
         renderedTheme = SoyehtThemeStore.shared.activeTheme
-        render(selection: selection)
+        render(selection: taken ?? textView.selectedRange())
       } else if parent.activeLine != currentLine() || focusApplied != parent.document.focusMode {
         restyle(selection: text.clamped(textView.selectedRange()))
       }
@@ -168,10 +165,8 @@ struct ScreenplayViewport: WritingScrollViewport {
     private func make(_ edit: ScreenplayTypingEdit?) {
       guard let edit else { return }
       parent.onEditingActivity()
-      text.source = edit.source
+      parent.client.type(edit, in: &text, of: parent.view.file.fileId)
       applyLocalReplacement(edit.range, with: edit.wireEdit.text)
-      parent.client.enqueueEditorEdits(
-        fileId: parent.view.file.fileId, edits: [edit.wireEdit])
       parent.activeLine = edit.activeLine
       restyle(selection: NSRange(location: edit.cursor, length: 0))
     }

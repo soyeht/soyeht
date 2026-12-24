@@ -286,7 +286,6 @@ private struct WritingPresentationViewport: NSViewRepresentable {
     var parent: WritingPresentationViewport
     private let textView = WritingImagePasteTextView()
     private var text = WritingViewportText()
-    private var revision: String?
     private var renderedTheme: TerminalColorTheme?
     private var applying = false
 
@@ -301,12 +300,10 @@ private struct WritingPresentationViewport: NSViewRepresentable {
     func update() {
       guard let viewport = parent.view.viewport else { return }
       textView.follow(parent.view)
-      let nextRevision = "\(viewport.file.revision):\(viewport.fromLine):\(viewport.toLine)"
-      if nextRevision != revision || renderedTheme != SoyehtThemeStore.shared.activeTheme {
-        let selection = text.show(viewport, selection: textView.selectedRange())
-        revision = nextRevision
+      let taken = text.take(parent.view, selection: textView.selectedRange())
+      if taken != nil || renderedTheme != SoyehtThemeStore.shared.activeTheme {
         renderedTheme = SoyehtThemeStore.shared.activeTheme
-        render(selection: selection)
+        render(selection: taken ?? textView.selectedRange())
       }
       if let line = parent.targetLine, line >= viewport.fromLine, line < viewport.toLine {
         scroll(to: line)
@@ -325,9 +322,10 @@ private struct WritingPresentationViewport: NSViewRepresentable {
       _ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString: String?
     ) -> Bool {
       let replacement = replacementString ?? ""
-      guard let change = text.replace(range, with: replacement) else { return false }
+      let fileId = parent.view.file.fileId
+      guard let change = parent.client.type(replacement, over: range, in: &text, of: fileId)
+      else { return false }
       parent.onEditingActivity()
-      parent.client.enqueueEditorEdits(fileId: parent.view.file.fileId, edits: [change.edit])
       parent.activeLine =
         change.edit.range.start.line &+ UInt32(clamping: replacement.filter { $0 == "\n" }.count)
       render(selection: NSRange(location: change.cursor, length: 0))
