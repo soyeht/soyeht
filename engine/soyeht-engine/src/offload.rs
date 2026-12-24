@@ -15,15 +15,22 @@ use crate::{
     core::Core,
     dispatch::Outcome,
     errors::{self, Result},
+    slow_holds::job_step,
     streak::Streak,
 };
-use soyeht_platform::log::{self, Failure as _};
+use soyeht_platform::{
+    hold_cost::step_named,
+    log::{self, Failure as _},
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, Condvar, Mutex, PoisonError, mpsc},
     thread,
     time::{Duration, Instant},
 };
+
+#[cfg(test)]
+mod inline;
 
 /// Background jobs run concurrently on this many threads; more wait in line.
 const BACKGROUND_WORKERS: usize = 4;
@@ -96,7 +103,8 @@ impl Offload {
 
     /// Lets the connection go on with the requests behind this one while the work runs, so
     /// a slow read does not hold back the ones that follow it (ADR 0095). Only for a request
-    /// that no later request on the connection depends on: a read whose reply carries its id.
+    /// that no later request on the connection depends on: a read whose reply carries its id, or a
+    /// change that refuses the requests it would clash with.
     pub(crate) fn concurrent(mut self) -> Self {
         self.concurrent = true;
         self
@@ -104,17 +112,6 @@ impl Offload {
 
     pub(crate) fn is_concurrent(&self) -> bool {
         self.concurrent
-    }
-
-    /// Runs both steps on this thread, for callers that hold no lock.
-    #[cfg(test)]
-    pub(crate) fn run_inline(self, core: &mut Core) -> Result<Outcome> {
-        let mut outcome = (self.work)()(core);
-        // A request may ask to wait again (see `resolve_offload`).
-        while let Ok(Outcome::Offload(next)) = outcome {
-            outcome = (next.work)()(core);
-        }
-        outcome
     }
 
     /// The deadline, the work, and the answer used when the work is late.
@@ -499,7 +496,7 @@ fn start_pool() -> Result<mpsc::Sender<Task>> {
 }
 
 /// The subsystem of a key, without task or workspace identifiers.
-fn subsystem(key: &str) -> &str {
+pub(crate) fn subsystem(key: &str) -> &str {
     key.split(':').next().unwrap_or(key)
 }
 
@@ -540,8 +537,8 @@ impl Core {
         self.background.activate(&key);
         #[cfg(test)]
         if self.background.inline {
-            let result = run_caught(work);
-            let applied = apply(self, result);
+            let result = inline::off_the_lock(|| run_caught(work));
+            let applied = inline::under_the_lock(|| apply(self, result));
             self.background.deactivate(&key);
             return applied;
         }
@@ -604,7 +601,7 @@ impl Core {
                 .unwrap_or_else(PoisonError::into_inner),
         );
         for (key, apply) in finished {
-            let result = apply(self);
+            let result = step_named(|| job_step(&key), || apply(self));
             self.background.settle(&key, &result, Instant::now());
         }
     }

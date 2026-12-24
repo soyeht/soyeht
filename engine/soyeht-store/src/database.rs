@@ -4,7 +4,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use soyeht_platform::fs::{set_private_dir, set_private_file, sync_directory};
 use soyeht_protocol::ErrorKind;
-use std::{fmt, fs, io, path::Path, time::Duration};
+use std::{
+    cell::Cell,
+    fmt, fs, io,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 use uuid::Uuid;
 
 mod migrations;
@@ -326,6 +331,10 @@ pub struct Snapshot {
 pub struct Store {
     pub(crate) connection: Connection,
     pub db_id: String,
+    /// The database file, for the checkpoint's own connection.
+    pub(crate) path: PathBuf,
+    /// The change counter when the length of the log was last looked at (`checkpoint_due`).
+    pub(crate) log_seen: Cell<u64>,
     pub(crate) resting: crate::resting::Resting,
 }
 
@@ -387,7 +396,10 @@ impl Store {
         if version > SCHEMA_VERSION {
             return Err(Error::FutureVersion(version));
         }
-        connection.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA wal_autocheckpoint=1000;")?;
+        connection.execute_batch(
+            "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;",
+        )?;
+        crate::checkpoint::checkpoint_long_logs(&connection);
         if version < SCHEMA_VERSION {
             if existed {
                 backup_before_migration(&connection, directory)?;
@@ -483,6 +495,8 @@ impl Store {
         Ok(Self {
             connection,
             db_id,
+            path,
+            log_seen: Cell::new(0),
             resting: Default::default(),
         })
     }
@@ -704,6 +718,7 @@ impl Store {
         Ok((through, events))
     }
 
+    /// Deletes the rows that are too old to be asked for.
     pub fn prune(&mut self) -> Result<()> {
         let tx = self
             .connection
@@ -733,8 +748,6 @@ impl Store {
             [Utc::now().timestamp()],
         )?;
         tx.commit()?;
-        self.connection
-            .execute_batch("PRAGMA wal_checkpoint(PASSIVE)")?;
         Ok(())
     }
 }

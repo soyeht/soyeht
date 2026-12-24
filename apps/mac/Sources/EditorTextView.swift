@@ -25,6 +25,30 @@ import SoyehtClient
     }
   #endif
 
+  /// A code editor wants none of the system's typing aids. The text belongs to the engine, and an
+  /// aid that completes, corrects or rewrites it would put in the file what the person did not
+  /// type.
+  func turnOffSystemTypingAids() {
+    isAutomaticQuoteSubstitutionEnabled = false
+    isAutomaticDashSubstitutionEnabled = false
+    isAutomaticTextReplacementEnabled = false
+    isAutomaticSpellingCorrectionEnabled = false
+    isContinuousSpellCheckingEnabled = false
+    isGrammarCheckingEnabled = false
+    isAutomaticTextCompletionEnabled = false
+    isAutomaticLinkDetectionEnabled = false
+    isAutomaticDataDetectionEnabled = false
+    smartInsertDeleteEnabled = false
+    inlinePredictionType = .no
+    mathExpressionCompletionType = .no
+    writingToolsBehavior = .none
+  }
+
+  /// No word to complete, so AppKit shows no completion list on F5, Option-Escape or Escape.
+  override var rangeForUserCompletion: NSRange {
+    NSRange(location: NSNotFound, length: 0)
+  }
+
   override func insertText(_ insertString: Any, replacementRange: NSRange) {
     #if SOYEHT_PERFORMANCE_METER
       onPerformanceInsertText?()
@@ -103,6 +127,31 @@ import SoyehtClient
   override func selectAll(_ sender: Any?) {
     inputDelegate?.holdWholePage()
     super.selectAll(sender)
+  }
+
+  /// Cmd+Up, Cmd+Down and their Shift forms: AppKit stops at the ends of the text held.
+  override func moveToBeginningOfDocument(_ sender: Any?) {
+    move(to: .start) { super.moveToBeginningOfDocument(sender) }
+  }
+
+  override func moveToEndOfDocument(_ sender: Any?) {
+    move(to: .end) { super.moveToEndOfDocument(sender) }
+  }
+
+  override func moveToBeginningOfDocumentAndModifySelection(_ sender: Any?) {
+    move(to: .start, extending: true) {
+      super.moveToBeginningOfDocumentAndModifySelection(sender)
+    }
+  }
+
+  override func moveToEndOfDocumentAndModifySelection(_ sender: Any?) {
+    move(to: .end, extending: true) { super.moveToEndOfDocumentAndModifySelection(sender) }
+  }
+
+  private func move(
+    to boundary: EditorDocumentBoundary, extending: Bool = false, by appKit: () -> Void
+  ) {
+    if inputDelegate?.reach(boundary, extending: extending, by: appKit) == nil { appKit() }
   }
 
   @objc func undo(_ sender: Any?) {

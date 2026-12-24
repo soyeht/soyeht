@@ -265,6 +265,8 @@ struct EditorNativeViewport: NSViewRepresentable {
     }
 
     @objc private func visibleBoundsChanged(_ notification: Notification) {
+      // A render has not scrolled to where it goes until it ends; it asks for its page then.
+      guard !updating else { return }
       moveWindowIfNeeded()
       requestViewportIfNeeded()
     }
@@ -528,6 +530,10 @@ struct EditorNativeViewport: NSViewRepresentable {
       selectionChanged()
     }
 
+    func reach(_ boundary: EditorDocumentBoundary, extending: Bool, by own: () -> Void) -> Bool {
+      boundary.move(parent.client, from: shownViewport, shift: extending, own, selectedTextRange)
+    }
+
     func addCursor(at offset: Int) {
       var selections = textView.selectedRanges.map(\.rangeValue)
       let added = NSRange(location: offset, length: 0)
@@ -554,8 +560,10 @@ struct EditorNativeViewport: NSViewRepresentable {
         key, text: textView.string, viewportStartLine: viewportStart,
         selections: ranges, language: language)
       if let plan = result.plan { apply(plan) }
-      if let selections = result.selections {
-        textView.selectedRanges = selections.map(NSValue.init(range:))
+      if let selections = result.selections,
+        result.boundary.map({ reach($0, extending: false) {} }) != true
+      {
+        EditorTextLayout.select(selections, in: textView)
         selectionChanged()
       }
       if let effect = result.effect { perform(effect) }
@@ -578,11 +586,7 @@ struct EditorNativeViewport: NSViewRepresentable {
       // AppKit's find panel only sees the loaded page; Cmd+F opens the engine-backed bar.
       textView.usesFindPanel = false
       textView.usesFindBar = false
-      textView.isAutomaticQuoteSubstitutionEnabled = false
-      textView.isAutomaticDashSubstitutionEnabled = false
-      textView.isAutomaticTextReplacementEnabled = false
-      textView.isAutomaticSpellingCorrectionEnabled = false
-      textView.isContinuousSpellCheckingEnabled = false
+      textView.turnOffSystemTypingAids()
       textView.drawsBackground = true
       textView.backgroundColor = NSColor(MacTheme.face)
       textView.insertionPointColor = NSColor(MacTheme.accent)
@@ -593,22 +597,13 @@ struct EditorNativeViewport: NSViewRepresentable {
     }
 
     private func apply(_ plan: EditorInputPlan) {
-      let changes = plan.replacements.filter { $0.range.length > 0 || !$0.text.isEmpty }
-      if !changes.isEmpty {
-        let storage = textView.textStorage
-        storage?.beginEditing()
-        for replacement in changes.sorted(by: { $0.range.location > $1.range.location }) {
-          storage?.replaceCharacters(in: replacement.range, with: replacement.text)
-        }
-        storage?.endEditing()
-        textView.didChangeText()
-      }
-      textView.selectedRanges = plan.selections.map(NSValue.init(range:))
-      selectionChanged()
-      measureWrap()
+      // Queued first: following the caret may ask for a page, and that read waits for the edits.
       if !plan.edits.isEmpty {
         parent.client.enqueueEditorEdits(fileId: parent.view.file.fileId, edits: plan.edits)
       }
+      EditorTextLayout.apply(plan, to: textView)
+      selectionChanged()
+      measureWrap()
     }
 
     private func attributed(
@@ -698,7 +693,7 @@ struct EditorNativeViewport: NSViewRepresentable {
       else { return }
       appliedNavigationId = target.id
       textView.setSelectedRange(range)
-      textView.scrollRangeToVisible(range)
+      textView.scrollRangeToVisible(target.revealed(in: range))
       selectionChanged()
     }
 
@@ -714,6 +709,7 @@ struct EditorNativeViewport: NSViewRepresentable {
         let position = self.position(at: self.textView.selectedRange().location)
         self.selectionFloorLine = self.floorLine(of: self.textView.selectedRanges, first: position)
         self.parent.selectedPosition = position
+        EditorSelectionNotice.follow(in: parent.client, parent.view.file.fileId, selectedTextRange)
         self.gutter?.selectedLine = position?.line
         self.gutter?.needsDisplay = true
       }
