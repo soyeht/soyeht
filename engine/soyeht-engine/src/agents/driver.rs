@@ -1,7 +1,7 @@
 use super::{
     Changes,
     batch::Earlier,
-    native_error,
+    prompt_files,
     purpose::Purpose,
     questions, responses, sign_in,
     state::{Phase, State},
@@ -11,20 +11,15 @@ use crate::{
     core::Core,
     errors::{self, Result},
     ports::{Clock, StorePort},
-    streak::{Streak, first_failure, recovered},
 };
 use serde_json::{Value, json};
-use soyeht_acp::{
-    Message, RpcError,
-    prompt::{self, PromptFile},
-    rpc::Record as NativeRecord,
-};
+use soyeht_acp::{Message, RpcError, rpc::Record as NativeRecord};
 use soyeht_protocol::{
     PaneState, ProbeCapability, ProbeResult, PromptItem, TranscriptKind, TranscriptRole,
     ndjson::Decoder,
 };
 use soyeht_ptyd::wire::Request;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 /// How long a probe may stay silent before the agent restarts without its answers.
 const PROBE_DEADLINE_MS: i64 = 10_000;
@@ -39,69 +34,6 @@ fn next_prompt<S: StorePort, C: Clock + ?Sized>(
     let open = store.agent_open_requests(pane).map_err(errors::storage)?;
     let next = state.take_next(generation, clock.now_ms(), !open.is_empty())?;
     Ok((open, next))
-}
-
-/// The `session/prompt` parameters for a queued prompt of the pane named `pane_name`. Only files
-/// this agent could take inline are read; a file that is gone or too large is linked.
-fn prompt_payload(
-    state: &super::state::State,
-    session: &str,
-    prompt: &PromptItem,
-    pane_name: &str,
-) -> Result<Value> {
-    let capabilities = state
-        .initialized
-        .as_ref()
-        .map(|initialized| initialized.prompt_capabilities)
-        .unwrap_or_default();
-    let files = prompt
-        .attachments
-        .iter()
-        .flatten()
-        .map(PromptFile::from_attachment)
-        .collect::<std::result::Result<Vec<_>, _>>()
-        .map_err(native_error)?;
-    let contents: Vec<_> = files
-        .iter()
-        .map(|file| {
-            file.needs_contents(capabilities)
-                .then(|| read_inline_candidate(file.path))
-                .flatten()
-        })
-        .collect();
-    let files: Vec<_> = files
-        .into_iter()
-        .zip(contents.iter().map(Option::as_deref))
-        .collect();
-    prompt::prompt_with_files(
-        session,
-        &super::peer::native_text(prompt, pane_name),
-        &files,
-        capabilities,
-    )
-    .map_err(native_error)
-}
-
-/// The bytes of an attachment to send inline, when it is small enough and readable. One that
-/// cannot be read goes by reference instead; the first such failure, and each change of kind, is
-/// logged.
-fn read_inline_candidate(path: &str) -> Option<Vec<u8>> {
-    use soyeht_platform::log::{self, Failure as _};
-    use std::io::Read;
-    static UNREADABLE: Mutex<Streak> = Mutex::new(Streak::once());
-    let mut bytes = Vec::new();
-    let read = std::fs::File::open(path).and_then(|file| {
-        file.take(soyeht_protocol::limits::ACP_MESSAGE_BYTES as u64 + 1)
-            .read_to_end(&mut bytes)
-    });
-    if let Err(error) = read {
-        if first_failure(&UNREADABLE, &error.failure_kind()) {
-            log::failure("engine.attachment_read_failed", &error);
-        }
-        return None;
-    }
-    recovered(&UNREADABLE);
-    (bytes.len() <= soyeht_protocol::limits::ACP_MESSAGE_BYTES).then_some(bytes)
 }
 
 #[derive(Clone, Copy)]
@@ -632,6 +564,17 @@ impl Core {
             saved.pane.generation,
             &mut state,
         )?;
+        let contents = match &next {
+            None => Vec::new(),
+            Some(prompt) => {
+                let generation = saved.pane.generation;
+                match prompt_files::contents(self, (pane, generation), &state, prompt)? {
+                    Some(contents) => contents,
+                    // Nothing changed yet: the prompt is still the next one of the queue.
+                    None => return Ok(()),
+                }
+            }
+        };
         if open.is_empty() && saved.pane.state == PaneState::WaitingForYou && state.active.is_some()
         {
             saved.pane.state = PaneState::Working;
@@ -660,7 +603,8 @@ impl Core {
             .events
             .push(super::methods::queued(pane, &state, self.now_ms(), None)?);
         sign_in::record_started(&mut state, saved.pane.generation, &prompt, &mut changes)?;
-        let payload = prompt_payload(&state, &session, &prompt, &saved.pane.name)?;
+        let payload =
+            prompt_files::payload(&state, &session, &prompt, &saved.pane.name, &contents)?;
         let payload = super::persona::ahead_of(
             &self.store,
             &mut state,

@@ -6,6 +6,7 @@ pub mod attachments;
 pub mod authentication;
 pub(crate) mod auto_mode;
 pub mod batch;
+mod carried;
 pub mod catalog;
 pub(crate) mod chief_panes;
 pub mod commands;
@@ -44,6 +45,8 @@ mod pinned_adapter;
 pub(crate) mod preparation;
 mod problem;
 mod prompt_errors;
+mod prompt_files;
+mod prompt_request;
 pub mod purpose;
 pub mod questions;
 pub mod recovery;
@@ -52,6 +55,7 @@ mod reset;
 pub mod responses;
 pub mod roster;
 mod sign_in;
+mod staging;
 pub mod state;
 pub mod subagents;
 pub mod switching;
@@ -60,7 +64,10 @@ pub mod transcript;
 pub mod updates;
 pub(crate) mod user_cli;
 
+pub(crate) use prompt_request::prompt;
+
 use crate::{
+    caller::Caller,
     core::{Core, persist_pane},
     errors::{self, Result},
     model::StoredPane,
@@ -86,6 +93,7 @@ pub struct Running {
     pub(crate) idle: idle::Idle,
     /// The disk work of its file requests runs, off the lock (see `effects`).
     files_under_way: bool,
+    prompt_files: Option<prompt_files::Read>,
 }
 impl Running {
     pub fn new(state: State) -> Self {
@@ -94,6 +102,7 @@ impl Running {
             state,
             idle: Default::default(),
             files_under_way: false,
+            prompt_files: None,
         }
     }
 }
@@ -483,10 +492,25 @@ impl Core {
     /// commits. `user` retains the existing client idempotency and actor scope.
     pub fn commit_agent(
         &mut self,
-        mut saved: StoredPane,
+        saved: StoredPane,
         state: State,
         changes: Changes,
         user: Option<(&str, &str, &Value)>,
+        result: Value,
+    ) -> Result<Mutation> {
+        let caller = user
+            .map(|(connection, method, params)| Caller::of(self, connection, method, params))
+            .transpose()?;
+        self.commit_agent_as(saved, state, changes, caller, result)
+    }
+
+    /// The same, for a request whose connection may be gone.
+    pub(crate) fn commit_agent_as(
+        &mut self,
+        mut saved: StoredPane,
+        state: State,
+        changes: Changes,
+        caller: Option<Caller>,
         result: Value,
     ) -> Result<Mutation> {
         let id = saved.pane.pane_id.clone();
@@ -540,8 +564,8 @@ impl Core {
             outgoing: &outgoing,
         };
         let change = |tx: &Change<'_>| persistence.apply(tx, events, result);
-        let mutation = if let Some((connection, method, params)) = user {
-            self.mutate(connection, method, params, change)?
+        let mutation = if let Some(caller) = caller {
+            caller.mutate(self, change)?
         } else {
             let mutation = StorePort::mutate(
                 &mut self.store,
