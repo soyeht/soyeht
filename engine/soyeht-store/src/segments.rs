@@ -10,6 +10,10 @@ use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 
+mod sizes;
+pub use sizes::Size;
+use sizes::Sizes;
+
 /// Makes the disk flush of a segment slow, as it is on a busy machine, so a test can show
 /// what waits for it. Compiled only with `test-support`.
 #[cfg(feature = "test-support")]
@@ -122,6 +126,8 @@ pub struct Log {
     unsynced: BTreeSet<u64>,
     /// A segment was created or removed since the directory was last flushed.
     directory_unsynced: bool,
+    /// The sizes the output was written at (ADR 0224).
+    sizes: Sizes,
     pub recovered_truncated_tail: bool,
 }
 
@@ -179,6 +185,7 @@ impl Log {
             next: 0,
             unsynced: BTreeSet::new(),
             directory_unsynced: false,
+            sizes: Sizes::default(),
             recovered_truncated_tail: false,
         };
         for (index, number) in numbers.iter().enumerate() {
@@ -239,6 +246,7 @@ impl Log {
             }
         }
         log.settle_unsynced_at_start()?;
+        log.sizes = Sizes::open(directory, log.next);
         Ok(log)
     }
 
@@ -319,6 +327,18 @@ impl Log {
         }
     }
 
+    /// Notes that the output from `size.from` on is written at this size. False when the log
+    /// already said so. It is written to the disk with the first output of that size.
+    pub fn note_size(&mut self, size: Size) -> bool {
+        hold_cost::timed(Cost::Segment, || self.sizes.note(size, self.next))
+    }
+
+    /// The sizes the output from `from` on was written at, oldest first: the one in force there,
+    /// and the ones after it. Output before the first is of a size nobody noted.
+    pub fn sizes_since(&self, from: u64) -> Vec<Size> {
+        self.sizes.since(from)
+    }
+
     fn write(&mut self, record: Record, flush: bool) -> Result<()> {
         hold_cost::timed(Cost::Segment, || self.write_record(record, flush))
     }
@@ -374,6 +394,7 @@ impl Log {
         });
         segment.size += encoded.len() as u64;
         self.next = record.end();
+        self.sizes.reached(self.next);
         let mut total: u64 = self.segments.iter().map(|s| s.size).sum();
         while total > limits::PANE_RETENTION_BYTES as u64 && self.segments.len() > 1 {
             let oldest_number = self
@@ -401,6 +422,7 @@ impl Log {
             {
                 self.index.pop_front();
             }
+            self.sizes.trim(self.first_offset());
         }
         Ok(())
     }

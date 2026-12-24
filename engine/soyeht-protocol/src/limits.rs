@@ -11,6 +11,8 @@ pub const PTY_RETENTION_BYTES: usize = 8388608;
 pub const SEGMENT_BYTES: usize = 524288;
 pub const PANE_RETENTION_BYTES: usize = 33554432;
 pub const TAIL_BYTES: usize = 2097152;
+/// The most sizes the engine keeps for the output of one terminal pane, and a replay carries (ADR 0224): each one makes the client lay out again all it has drawn so far. Older output has the oldest size kept.
+pub const TERMINAL_SIZES: usize = 3;
 pub const EVENT_COUNT: usize = 10000;
 pub const EVENT_DAYS: usize = 7;
 pub const DEVICE_CONNECTIONS: usize = 8;

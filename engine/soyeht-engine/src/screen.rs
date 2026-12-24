@@ -1,6 +1,6 @@
 use crate::errors::{self, Result};
 use soyeht_protocol::limits;
-use soyeht_store::segments::{Log, Reader, Record, Unsynced};
+use soyeht_store::segments::{Log, Reader, Record, Size, Unsynced};
 use std::{collections::VecDeque, path::Path, sync::Arc};
 
 mod shown;
@@ -97,6 +97,19 @@ impl Screen {
         self.live = VecDeque::new();
         self.live_bytes = 0;
         self.unacknowledged = None;
+    }
+
+    /// Notes the size the output from `size.from` on is written at. False when nothing changed, as
+    /// for a closed pane.
+    pub(crate) fn note_size(&mut self, size: Size) -> bool {
+        self.disk.as_mut().is_some_and(|disk| disk.note_size(size))
+    }
+
+    /// The sizes the output from `from` on was written at, oldest first.
+    pub(crate) fn sizes_since(&self, from: u64) -> Vec<Size> {
+        self.disk
+            .as_ref()
+            .map_or_else(Vec::new, |disk| disk.sizes_since(from))
     }
 
     /// The bytes of output held in memory.

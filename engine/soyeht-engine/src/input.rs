@@ -5,7 +5,7 @@ use crate::{
     input_receipts::{Waiting, operation_keys},
     offload::Offload,
     ports::StorePort,
-    supervisor_handle::{self, Carried, Supervisor, Turn},
+    supervisor_handle::{self, Carried, FollowUps, Supervisor, Turn},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
@@ -239,7 +239,7 @@ impl Core {
 
 /// What a write off the lock brings back: the follow-up sends it carried and the supervisor's
 /// answer, or nothing when it came too late for its turn.
-type Sent = Option<(Result<()>, Result<Response>)>;
+type Sent = Option<(FollowUps, Result<Response>)>;
 
 /// An input whose intent is recorded, ready to be written off the lock.
 struct Input {
@@ -445,7 +445,7 @@ fn submit_message(
         move |core, done| {
             // The turn ends with this step, after the Enter.
             let (sent, _turn) = done?;
-            let taken = settle(core, &used, &carried, Ok(Some((Ok(()), sent))))?;
+            let taken = settle(core, &used, &carried, Ok(Some((FollowUps::none(), sent))))?;
             let result = said(pasted + taken, taken == submit.len(), None)?;
             Ok(receipt.reply(core, result))
         },

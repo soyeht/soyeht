@@ -92,7 +92,7 @@ All of contract 22, section 2, still holds. In particular:
 | A draft the person typed and did not send | yes | in the transcript artifact |
 | The place of the pane in a window | no | the arrival is placed by the target as any new pane of that workspace is. The source's window is not copied |
 | Other panes of the workspace (terminals, editors, web panes) | no | one move is one agent pane. Moving a whole workspace is several moves, a later slice |
-| A raw terminal pane | no | the process is the state. The button is disabled with the words of contract 01, "In a terminal, the conversation belongs to the program that runs there" |
+| A raw terminal pane | no | the process is the state. The sizes its output was written at (ADR 0224) are part of its output log and stay with it, and the arrival is an agent pane, whose output has none. The button is disabled with the words of contract 01, "In a terminal, the conversation belongs to the program that runs there" |
 | Ignored files (build output, dependency folders, caches) and any file of a folder outside the repository | no | the person's own setup rebuilds them. The sheet shows the count that stayed |
 | Files that look like secrets | **never** | section 5.4 |
 | **Credentials, harness logins and secrets** | **never** | the harness on the target is signed in by the person on the target (section 7). The move carries no token, key, cookie, `.env` file or login file of the harness, and no environment variable of the pane |

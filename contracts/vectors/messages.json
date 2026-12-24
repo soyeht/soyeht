@@ -3312,6 +3312,50 @@
     }
   },
   {
+    "name": "event:stream.replay_start:with sizes",
+    "type": "NotificationEnvelope",
+    "value": {
+      "jsonrpc": "2.0",
+      "method": "stream.replay_start",
+      "params": {
+        "streamId": "00000000-0000-4000-8000-000000000001",
+        "generation": 1,
+        "fromOffset": "0",
+        "toOffset": "18446744073709551615",
+        "reset": true,
+        "sizes": [
+          {
+            "fromOffset": "0",
+            "cols": 80,
+            "rows": 24
+          },
+          {
+            "fromOffset": "120",
+            "cols": 56,
+            "rows": 30
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "event:stream.resized",
+    "type": "NotificationEnvelope",
+    "value": {
+      "jsonrpc": "2.0",
+      "method": "stream.resized",
+      "params": {
+        "streamId": "00000000-0000-4000-8000-000000000001",
+        "generation": 1,
+        "size": {
+          "fromOffset": "120",
+          "cols": 56,
+          "rows": 30
+        }
+      }
+    }
+  },
+  {
     "name": "event:stream.replay_done",
     "type": "NotificationEnvelope",
     "value": {

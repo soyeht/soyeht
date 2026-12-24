@@ -244,7 +244,8 @@ pub fn resize(client: &mut Client, instance: &Instance, cols: u16, rows: u16) {
             .request(Request::Resize {
                 instance_id: instance.instance_id.clone(),
                 cols,
-                rows
+                rows,
+                read_through: None
             })
             .unwrap(),
         Response::Ok

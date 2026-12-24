@@ -82,6 +82,7 @@ mod terminal_drain;
 mod terminal_foreground;
 mod terminal_harness;
 pub mod terminal_projection;
+mod terminal_sizes;
 mod terminal_status;
 #[cfg(feature = "test-hooks")]
 pub mod test_hooks;

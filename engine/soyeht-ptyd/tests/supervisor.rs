@@ -336,7 +336,7 @@ fn pipes_recover_native_requests_after_ack_and_reconnect_without_echoing_stdin()
     assert!(items.is_empty());
     assert!(!recovery_gap);
     assert!(
-        matches!(client.request(Request::Resize { instance_id: instance.instance_id.clone(), cols: 80, rows: 24 }).unwrap(), Response::Error { kind, .. } if kind == "wrong_process_kind")
+        matches!(client.request(Request::Resize { instance_id: instance.instance_id.clone(), cols: 80, rows: 24, read_through: None }).unwrap(), Response::Error { kind, .. } if kind == "wrong_process_kind")
     );
     assert_private_diagnostic(&daemon, &instance.instance_id);
     close(&mut client, &instance);
@@ -377,11 +377,43 @@ fn lsp_pipes_preserve_framed_bytes_and_do_not_apply_acp_request_tracking() {
             .request(Request::Resize {
                 instance_id: instance.instance_id,
                 cols: 80,
-                rows: 24
-            })
+                rows: 24, read_through: None })
             .unwrap(),
         Response::Error { kind, .. } if kind == "wrong_process_kind"
     ));
+}
+
+#[test]
+fn a_size_is_answered_with_the_output_written_before_it() {
+    let (daemon, mut client) = Daemon::start();
+    let mut config = daemon.shell();
+    // The size is changed while the program waits for a line, and it writes again after that.
+    config.argv = vec![
+        "/bin/sh".into(),
+        "-c".into(),
+        "stty -echo; printf before; read line; printf after; sleep 60".into(),
+    ];
+    let instance = spawn(&mut client, config);
+    let mut cursor = 0;
+    wait_text(&mut client, &instance.instance_id, &mut cursor, "before");
+    let mut resize = |read_through| {
+        client
+            .request(Request::Resize {
+                instance_id: instance.instance_id.clone(),
+                cols: 56,
+                rows: 24,
+                read_through,
+            })
+            .unwrap()
+    };
+    // An engine from before this answer asks as it always did, and gets the answer it knows.
+    assert!(matches!(resize(None), Response::Ok));
+    assert!(matches!(resize(Some(0)), Response::Resized { end_seq: 6 }));
+    input(&mut client, &instance.instance_id, "\n");
+    let after = wait_text(&mut client, &instance.instance_id, &mut cursor, "after");
+    assert!(after.ends_with("after"));
+    assert!(cursor > 6);
+    close(&mut client, &instance);
 }
 
 #[test]

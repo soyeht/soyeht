@@ -11,7 +11,6 @@ use serde_json::{Value, json};
 use soyeht_protocol::{
     Pane, PaneCreateParams, PaneExperimentCapture, PaneMode, StateSource, event, method, setting,
 };
-use soyeht_ptyd::wire::Request;
 use soyeht_store::database::{Change, Result as StoreResult};
 use std::path::Path;
 use uuid::Uuid;
@@ -605,15 +604,9 @@ impl Core {
             return Ok(());
         }
         self.resize_terminal_capture(id)?;
-        if let Some(instance_id) = saved.instance_id.clone() {
-            // Best effort: the size is already durable, and a lost supervisor is
-            // recorded when the request is sent.
-            self.send_later(Request::Resize {
-                instance_id,
-                cols: saved.pane.cols as u16,
-                rows: saved.pane.rows as u16,
-            });
-        }
+        // Best effort: the size is already durable, and a lost supervisor is
+        // recorded when the request is sent.
+        self.send_size(id, saved);
         Ok(())
     }
 

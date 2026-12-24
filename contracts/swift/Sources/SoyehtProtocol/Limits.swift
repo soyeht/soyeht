@@ -10,6 +10,8 @@ public enum ProtocolLimits {
     public static let segmentBytes = 524288
     public static let paneRetentionBytes = 33554432
     public static let tailBytes = 2097152
+    /// The most sizes the engine keeps for the output of one terminal pane, and a replay carries (ADR 0224): each one makes the client lay out again all it has drawn so far. Older output has the oldest size kept.
+    public static let terminalSizes = 3
     public static let eventCount = 10000
     public static let eventDays = 7
     public static let deviceConnections = 8

@@ -146,6 +146,7 @@ fn resize_of(instance: &str, cols: u16) -> Request {
         instance_id: instance.into(),
         cols,
         rows: 24,
+        read_through: None,
     }
 }
 
@@ -274,6 +275,7 @@ fn follow_ups_go_in_order_and_a_size_not_yet_sent_is_replaced() {
         instance_id: instance.into(),
         cols,
         rows: 24,
+        read_through: None,
     };
 
     core.send_later(resize("a", 80));
@@ -573,6 +575,7 @@ fn typing_does_not_wait_for_a_free_worker() {
         instance_id: INSTANCE.into(),
         cols: 80,
         rows: 24,
+        read_through: None,
     });
     let (_, work, _) = type_into(&mut core, &ids, "typed", "bHMK").into_parts();
 

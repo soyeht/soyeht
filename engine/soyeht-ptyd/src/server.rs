@@ -349,7 +349,8 @@ fn execute(
             instance_id,
             cols,
             rows,
-        } => execute_resize(state, &instance_id, cols, rows),
+            read_through,
+        } => execute_resize(state, &instance_id, (cols, rows), read_through.is_some()),
         Request::Drain {
             instance_id,
             from_seq,
@@ -449,7 +450,12 @@ fn execute_confirm_input(state: &mut State, operation_key: &str) -> Result<Respo
     Ok(Response::Ok)
 }
 
-fn execute_resize(state: &State, instance_id: &str, cols: u16, rows: u16) -> Result<Response> {
+fn execute_resize(
+    state: &State,
+    instance_id: &str,
+    (cols, rows): (u16, u16),
+    tell_position: bool,
+) -> Result<Response> {
     let Some(live) = state.live.get(instance_id) else {
         return Ok(error(wire_kind::NOT_FOUND, "process not found"));
     };
@@ -459,8 +465,16 @@ fn execute_resize(state: &State, instance_id: &str, cols: u16, rows: u16) -> Res
             "terminal PTY required",
         ));
     };
+    // No output is taken in while the size changes: what is in is of the old size.
+    let output = lock(&live.output, "output")?;
     resizer.resize(cols, rows)?;
-    Ok(Response::Ok)
+    Ok(if tell_position {
+        Response::Resized {
+            end_seq: output.retention.end_seq(),
+        }
+    } else {
+        Response::Ok
+    })
 }
 
 fn execute_drain(state: &State, instance_id: &str, from_seq: u64) -> Result<Response> {

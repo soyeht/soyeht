@@ -1,0 +1,116 @@
+# ADR 0224: A terminal's history keeps the sizes it was written at
+
+- Status: accepted. The engine keeps the sizes and tells them; the clients draw with them in the next
+  pull request.
+- Date: 2026-12-23
+- Builds on ADR 0095 (the terminal tick writes without waiting for the disk), ADR 0117 (requests to
+  the supervisor go off the Core lock), ADR 0122 (an update keeps the running supervisor), ADR 0168
+  (a replay is sent in slices) and contract 28 (a terminal is never sized for a reader).
+
+## Context
+
+The engine keeps the raw bytes a terminal pane's program wrote and replays them to a client that opens
+the pane. A program writes for the size its terminal has at that moment. A shell shows it most: to mark
+a last line with no line feed it writes an inverted `%`, then as many blanks as the terminal is wide
+less one, then a carriage return and a space over the mark. At the width it was written for, the mark
+is gone. In a narrower view the blanks wrap, and a line with only the mark stays in the history, one
+for each prompt. In a wider view they do not reach the next line, and the prompt that follows erases
+the last line of a command's output. Everything a program places by column has the same fault.
+
+Nothing says what width a stretch of the history had, so the clients draw all of it at the width their
+view has now. A filter for the mark would repair one shell and none of the rest. Laying the history out
+in the engine and sending rows would cost the length of the session on each open, and would replace the
+byte stream every client reads.
+
+## Decision
+
+1. **The engine keeps, for each terminal pane, the sizes its output was written at**: `(offset, cols,
+   rows)`, where the offset is a position of the pane's output. A size with no output before the next
+   one is replaced by it, and a change to the size already in force adds nothing.
+2. **The offset is the supervisor's.** Only the process that holds the terminal knows what was written
+   before the size changed. `resize` carries `read_through`, the position the engine has read to, and
+   the supervisor answers it with `resized {end_seq}`, its output position when the size took effect:
+   it changes the size with the pane's output held, so no output is taken in between. What the program
+   had already written and the supervisor had not yet read (at most what the system's own terminal
+   buffer holds) counts as after the change.
+   - A supervisor that does not know `read_through` ignores it and answers `ok`. The supervisor stays
+     running across an engine update (ADR 0122), so this is the ordinary case after one: the engine
+     then notes the position it sent, which is exact unless the program was writing at that moment. An
+     older engine sends no `read_through` and gets the `ok` it knows. The protocol version does not
+     change, and no feature is listed: the answer says it.
+   - A terminal starts at the size of its spawn, noted when the engine adopts a process it has read
+     nothing of.
+3. **The record is part of the pane's output log.** It is keyed by an offset of that log, so
+   `soyeht_store::segments` writes and reads it, in the file `sizes` beside the segments, and no other
+   code knows the file. Whoever appends the bytes writes it, so the order of "the size changed" and
+   "these bytes arrived" is exact, and the retention that drops a segment drops its sizes in the same
+   step. A second store would need a second trim, and the two could disagree.
+   - One line for each size, owner-only, added in the step that writes the first byte of that size. A
+     size at which nothing was written leaves no line: a window edge dragged across five hundred sizes
+     with no output between them leaves one, when the next byte comes.
+   - It is not flushed where it is written, and nothing waits for it. A size past the end of the log
+     (a power loss took the output) is dropped when the pane opens, and so is a last line cut short.
+     A file that is missing, empty or not readable is history of no known size, drawn as today. It
+     never stops a pane from opening or from taking output: a refused write is logged once, and the
+     sizes are then kept in memory only.
+   - It has the life of the segments. Closing a pane leaves both where they are, and
+     `soyeht uninstall --delete-data` removes the data directory they are in.
+   - It follows that a rollback works. An engine from before this decision reads the `.pty` files of
+     the directory and no other (`segments.rs`, `Log::open`), so it opens the pane and replays it as
+     it always did. The two other places would have cost the rollback: an engine refuses a database
+     whose schema is newer than its own (`database.rs`, `Store::open`, `Error::FutureVersion`), and a
+     segment with a record of a kind it does not know (`segments.rs`, `read_record`,
+     `Error::InvalidRecordLayout`).
+4. **A replay carries at most `limits.terminalSizes` sizes, 3.** Each one costs the reader a new
+   layout of everything it has drawn so far, so the limit comes from what the person waits for. The
+   budget is the time a person feels: the replay of a whole tail (2 MiB) with the most sizes stays
+   under 250 ms in both apps, and one limit serves both.
+   Measured in release builds, the least of five runs or more, words of 22 to 117 columns in a view
+   of 51 by 40, on the Mac and on the Linux build host (there the mean of two such series):
+
+   | Sizes in the tail | Mac | Windows and Linux app |
+   |---|---|---|
+   | none (today) | 168 ms | 45 ms |
+   | 1 | 162 ms | 84 ms |
+   | 2 | 206 ms | 109 ms |
+   | **3** | **238 ms** | **136 ms** |
+   | 4 | 262 ms | 161 ms |
+   | 6 | 311 ms | 214 ms |
+   | 12 | 482 ms | 395 ms |
+
+   Three is the most that meets it. On the Mac that is 1.4 times today's replay. In the Windows and
+   Linux app it is 3.0 times, and this was accepted: 136 ms is well inside the budget, and the ratio
+   is high only because the replay with no size is so short there. A limit held to twice that one
+   would leave a single size, which is a pane that was never split or reopened.
+
+   Past the limit the oldest output is taken to have the size of the output after it. So a person who
+   changed a pane's size many times sees the newest changes exactly, and in what is older may see what
+   they see today: a line with only a mark, or a last line erased.
+5. **`stream.replay_start` carries `sizes`, and `stream.resized` tells a change to the clients that
+   follow the stream.** Both are additions: a client that does not know them draws as today.
+   - Output before the first size of the list is of a size nobody noted: the history from before this
+     decision. A client draws it at the size of its view, as today. A list that is absent says that of
+     all of the replay.
+6. **The shell is never resized for a reader.** A list is what was, not a request.
+
+## What this does not do
+
+- **A session moved to another computer** (contract 26) carries no sizes, because it carries no
+  terminal: what moves is an agent pane, whose output has none, and the arrival is a new agent pane.
+- **The engine's own look at a screen** (`Screen::look`: what a message is typed after) replays the
+  newest output at one size too, and it must use the list: right after a split the mark is in what it
+  reads. It is the next change of this decision and not part of the first, because the parser it uses
+  cuts the rows on a change of width and does not lay them out again, and because its file is being
+  changed by the work on typed messages.
+- The history written before this decision stays as it is.
+- An engine that ends between a change of size and the note of it (the time of one answer of the
+  supervisor) loses that change. It asks for the size again when it adopts the process, so what is
+  written from then on has it.
+
+## Consequences
+
+- A size costs one short write, with the first output written at it. Typing costs nothing.
+- A rollback leaves a file that the older engine ignores. If it then runs for a while and this engine
+  comes back, the output written meanwhile counts as of the last size noted: at the next adoption the
+  size is noted again. An older engine that dropped segments left their lines, and the next segment
+  this one drops takes them away.

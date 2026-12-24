@@ -154,6 +154,10 @@ pub enum Request {
         instance_id: String,
         cols: u16,
         rows: u16,
+        /// The output the engine has read to. An engine that says it is answered with `Resized`,
+        /// and by an older supervisor, which ignores it, with `Ok` (ADR 0224).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        read_through: Option<u64>,
     },
     Drain {
         instance_id: String,
@@ -195,6 +199,10 @@ pub enum Response {
         recovery_gap: bool,
     },
     PendingRequestChunk(PendingRequestChunk),
+    /// The terminal has the size asked for. What it wrote before `end_seq` it wrote at the old one.
+    Resized {
+        end_seq: u64,
+    },
     Ok,
     Error {
         kind: String,
