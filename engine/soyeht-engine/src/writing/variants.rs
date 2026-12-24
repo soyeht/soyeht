@@ -34,7 +34,7 @@ impl Core {
         validate_canonical(&request.line_id, line.number, &line.text, author)?;
         let prompt = variant_prompt(&request, &line.text)?;
         let mut state = self.agent_state(&request.agent_pane_id)?;
-        let queued = state.enqueue_feedback(
+        state.enqueue_feedback(
             format!("task-feedback:writing-variant:{request_id}"),
             prompt,
             self.timestamp(),
@@ -46,11 +46,11 @@ impl Core {
             .ok_or_else(|| errors::not_found("Variant agent pane is unavailable"))?
             .stored
             .clone();
-        let events = vec![crate::model::pane_queued(
+        let events = vec![crate::agents::methods::queued(
             &request.agent_pane_id,
-            state.queue.len(),
-            vec![queued.prompt_id.clone()],
-            false,
+            &state,
+            self.now_ms(),
+            None,
         )?];
         Ok(self
             .commit_agent(
