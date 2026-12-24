@@ -70,6 +70,21 @@
     #expect(whole.engine.text == "x")
   }
 
+  @MainActor @Test func copyingAllOfThePageSaysWhichLinesItWas() throws {
+    let pane = try longPane()
+    // The caret alone, then all of the page.
+    pane.copy()
+    #expect(pane.engine.client.problem == nil)
+    pane.selectAll()
+    pane.copy()
+    #expect(pane.engine.client.problem == "Copied lines 1 to 2,000 of 3,000.")
+
+    let whole = try WritingSurface("one\ntwo", .text)
+    whole.selectAll()
+    whole.copy()
+    #expect(whole.engine.client.problem == nil)
+  }
+
   @MainActor @Test func aSelectionDoesNotStopShortOfTheEndInSilence() throws {
     let client = try longPane().engine.client
     let command = try #require(

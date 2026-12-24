@@ -58,10 +58,25 @@ extension EngineClient {
   /// Whether an edit of `range` would take the text of the page for the text of the document, as
   /// after Select All, and leave the lines that are not loaded. The person is told.
   func refusesPart(_ range: NSRange, of text: WritingViewportText, in fileId: String) -> Bool {
-    guard range.length > 0, range.length == text.source.utf16.count,
-      let page = editorFiles[fileId]?.viewport, page.isPart
-    else { return false }
+    guard let page = part(covering: range, of: text, in: fileId) else { return false }
     tell(ClientFailure.editorCommand(WritingDisplayText.editOfPart(page)))
     return true
+  }
+
+  /// The person copied `range`. Says which lines that was when it is all of the page and the
+  /// document has more, as after Select All.
+  public func didCopy(_ range: NSRange, of text: WritingViewportText, in fileId: String) {
+    guard let page = part(covering: range, of: text, in: fileId) else { return }
+    tell(ClientFailure.editorCommand(WritingDisplayText.copyOfPart(page)))
+  }
+
+  /// The page on screen, when `range` is all its text and the document has more.
+  private func part(
+    covering range: NSRange, of text: WritingViewportText, in fileId: String
+  ) -> FileReadResult? {
+    guard range.length > 0, range.length == text.source.utf16.count,
+      let page = editorFiles[fileId]?.viewport, page.isPart
+    else { return nil }
+    return page
   }
 }

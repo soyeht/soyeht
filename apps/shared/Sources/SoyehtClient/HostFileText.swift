@@ -41,6 +41,8 @@ enum HostPathText {
     /// Runs after every click, also one that leaves the selection as it was, of which the text
     /// view tells nothing else.
     public var onClick: (() -> Void)?
+    /// Runs after the selection was copied, on its way to a cut too.
+    public var onCopy: (() -> Void)?
 
     open override func mouseDown(with event: NSEvent) {
       super.mouseDown(with: event)
@@ -69,6 +71,11 @@ enum HostPathText {
 
     private func refuses(_ pasteboard: NSPasteboard) -> Bool {
       documentEngine?.refuseHostFiles(pasteboard) == true
+    }
+
+    open override func copy(_ sender: Any?) {
+      super.copy(sender)
+      onCopy?()
     }
 
     open override func paste(_ sender: Any?) {

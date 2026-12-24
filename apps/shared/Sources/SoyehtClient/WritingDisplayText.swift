@@ -64,6 +64,10 @@ public enum WritingDisplayText {
     "Nothing was changed: only lines \(lines(of: page)) are loaded, not the whole text."
   }
 
+  static func copyOfPart(_ page: FileReadResult) -> String {
+    "Copied lines \(lines(of: page))."
+  }
+
   static func selectionPastPart(_ page: FileReadResult) -> String {
     "The selection stays as it was: only lines \(lines(of: page)) are loaded."
   }

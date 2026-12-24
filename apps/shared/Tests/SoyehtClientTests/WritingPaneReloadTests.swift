@@ -37,6 +37,9 @@
     /// Command-A.
     func selectAll() { selection = NSRange(location: 0, length: text.source.utf16.count) }
 
+    /// Command-C, without a clipboard.
+    func copy() { engine.client.didCopy(selection, of: text, in: "file-1") }
+
     /// Presses a key; false when the pane does not take it.
     func takes(_ key: Character) throws -> Bool {
       guard let cursor = try press(key) else { return false }

@@ -295,6 +295,11 @@ private struct WritingPresentationViewport: NSViewRepresentable {
       let scroll = NSScrollView.writingScrollView(holding: textView)
       configure()
       textView.onClick = { [weak self] in self?.text.placed() }
+      textView.onCopy = { [weak self] in
+        guard let self else { return }
+        parent.client.didCopy(
+          textView.selectedRange(), of: text, in: parent.view.file.fileId)
+      }
       return scroll
     }
 

@@ -36,6 +36,11 @@ struct ScreenplayViewport: WritingScrollViewport {
       let scroll = NSScrollView.writingScrollView(holding: textView)
       configure(scroll)
       textView.onClick = { [weak self] in self?.text.placed() }
+      textView.onCopy = { [weak self] in
+        guard let self else { return }
+        parent.client.didCopy(
+          textView.selectedRange(), of: text, in: parent.view.file.fileId)
+      }
       NotificationCenter.default.addObserver(
         self, selector: #selector(viewportDidScroll(_:)),
         name: NSView.boundsDidChangeNotification, object: scroll.contentView)

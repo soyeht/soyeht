@@ -71,6 +71,10 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
         guard let self else { return false }
         return parent.client.does($0, in: parent.file.file.fileId)
       }
+      textView.onCopy = { [weak self] in
+        guard let self else { return }
+        parent.client.didCopy(textView.selectedRange, of: text, in: parent.file.file.fileId)
+      }
       textView.backgroundColor = UIColor(PhonePalette.face)
       textView.isEditable = true
       textView.isSelectable = true

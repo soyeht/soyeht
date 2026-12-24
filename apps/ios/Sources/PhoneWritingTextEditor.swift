@@ -43,6 +43,10 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
         guard let self else { return false }
         return parent.client.does($0, in: parent.view.file.fileId)
       }
+      textView.onCopy = { [weak self, weak textView] in
+        guard let self, let textView else { return }
+        parent.client.didCopy(textView.selectedRange, of: text, in: parent.view.file.fileId)
+      }
       textView.isEditable = true
       textView.isSelectable = true
       textView.isScrollEnabled = true
@@ -177,6 +181,13 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
 @MainActor final class PhoneWritingTextView: UITextView {
   /// Does the command when the page does not reach that end, and says whether it did.
   var onEndCommand: ((WritingEndCommand) -> Bool)?
+  /// Runs after the selection was copied.
+  var onCopy: (() -> Void)?
+
+  override func copy(_ sender: Any?) {
+    super.copy(sender)
+    onCopy?()
+  }
 
   override var keyCommands: [UIKeyCommand]? {
     let commands = [UIKeyCommand.inputUpArrow, UIKeyCommand.inputDownArrow].flatMap { input in
