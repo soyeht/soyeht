@@ -70,8 +70,12 @@ private struct NeverHoldsQuit: ViewModifier {
         contentViewController: NSHostingController(rootView: content.modifier(NeverHoldsQuit())))
       question.preventsApplicationTerminationWhenModal = false
       if let window {
+        // A window of its own follows the system's look, not the theme of the one it goes over.
+        question.appearance = window.effectiveAppearance
         window.beginCriticalSheet(question, completionHandler: nil)
       } else {
+        // Closed, it would never be answered, and the quit that waits for it never end.
+        question.styleMask.remove(.closable)
         question.center()
         question.makeKeyAndOrderFront(nil)
       }

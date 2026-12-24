@@ -42,7 +42,7 @@ struct EditorWriteQueue {
   /// The disk revision the person had on screen at the last keystroke.
   private(set) var seenDiskRevision: String
   var halt: Halt?
-  /// The engine's reason, while its last answer to these edits was a refusal.
+  /// The engine's reason, while the last send of these edits ended in a refusal.
   var refusalReason: String?
   /// The person was asked, and closes the pane without these edits.
   var closeConfirmed = false
@@ -94,13 +94,15 @@ struct EditorWriteQueue {
     return afterNoAnswer ? .milliseconds(ClientPolicy.editorSaveRetryMs) : backoff.next()
   }
 
-  mutating func sending() { batches[acknowledged].attempted = true }
+  mutating func sending() {
+    batches[acknowledged].attempted = true
+    refusalReason = nil
+  }
 
   mutating func acknowledge(revision: String) {
     batches[acknowledged].revision = revision
     unsentBytes -= Batch.bytes(batches[acknowledged].edits)
     failureTold = false
-    refusalReason = nil
     backoff.reset()
     acknowledged += 1
     base = revision

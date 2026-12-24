@@ -1,5 +1,5 @@
 {
-  "description": "Quitting while typed text is not in its file (contract 09, item 14b), for every client: QuitRule in Swift. `quitFilesNamed` is the cap of the same name in `x-clientPolicy`. A file is given by `file`, its name, and `path`, its path in its folder, left out when it is at the top of it; its path is what tells it from another. It is shown by its name, and, when another of the files said has that name, behind the folder it is in (`lib/a.txt`); what is shown is sorted. `sentences`: what is said about the files whose last changes only the app has; `sentence` is null when nothing is said. `quits`: requests to quit, one after another in the same run of the app. `held` lists every file that holds changes only the app has when the request comes, each with what the send made at the quit does: `sent` (the file is in the engine within the time), `notSent` (it is not: the time ran out or the engine could not be reached) or `refused` (the engine refuses it, with `words`). `asked` is the whole message of the question, null when nothing is asked: the sentence for the files that are not in the engine, then each distinct wording of a refusal, sorted, then `quitUnsentLoss`, joined by one space. `answer` is the person's, when asked: `keep` leaves the app open, `quit` quits anyway. `quits` is whether the app quits, and `stillHeld` the paths of the files whose changes the app still holds after the request, sorted: nothing is ever dropped to let a quit go. Which answer is the default and which keys give each one belong to each toolkit and are not here.",
+  "description": "Quitting while typed text is not in its file (contract 09, item 14b), for every client that asks at a quit; today only QuitRule in Swift passes these cases. `quitFilesNamed` is the cap of the same name in `x-clientPolicy`. A file is given by `file`, its name, and `path`, its path in its folder, left out when it is at the top of it; its path is what tells it from another. It is shown by its name, and, when another of the files said has that name, behind the folder it is in (`lib/a.txt`); what is shown is sorted. `sentences`: what is said about the files whose last changes only the app has; `sentence` is null when nothing is said. `quits`: requests to quit, one after another in the same run of the app. `held` lists every file that holds changes only the app has when the request comes, each with what the send made at the quit does: `sent` (the file is in the engine within the time), `notSent` (it is not: the time ran out or the engine could not be reached), `refused` (the engine refuses it, with `words`) or `refusedBefore` (the engine had refused it, with `words`, before the request, and it is not sent again). With `requestedAgain`, a second request comes while this one is decided: it asks nothing of its own and is answered with it. `asked` is the whole message of the question, null when nothing is asked: the sentence for the files that are not in the engine, then each distinct wording of a refusal, sorted, then `quitUnsentLoss`, joined by one space. `answer` is the person's, when asked: `keep` leaves the app open, `quit` quits anyway. `quits` is whether the app quits, and `stillHeld` the paths of the files whose changes the app still holds after the request, sorted: nothing is ever dropped to let a quit go. Which answer is the default and which keys give each one belong to each toolkit and are not here.",
   "quitFilesNamed": 3,
   "sentences": [
     { "name": "no file", "files": [], "sentence": null },
@@ -41,6 +41,19 @@
       "name": "of two files that share a name, one at the top of its folder stays its name",
       "files": [{ "file": "a.txt", "path": "app/lib/a.txt" }, { "file": "a.txt" }],
       "sentence": "The last changes to a.txt, lib/a.txt are not in the file yet."
+    },
+    {
+      "name": "names are sorted by their characters, capitals first",
+      "files": [{ "file": "b.txt" }, { "file": "C.txt" }, { "file": "a.txt" }],
+      "sentence": "The last changes to C.txt, a.txt, b.txt are not in the file yet."
+    },
+    {
+      "name": "a path of an engine that separates with a backslash",
+      "files": [
+        { "file": "a.txt", "path": "src\\a.txt" },
+        { "file": "a.txt", "path": "lib\\a.txt" }
+      ],
+      "sentence": "The last changes to lib/a.txt, src/a.txt are not in the file yet."
     }
   ],
   "quits": [
@@ -96,6 +109,31 @@
           "asked": null,
           "quits": true,
           "stillHeld": []
+        }
+      ]
+    },
+    {
+      "name": "a second request while one is decided asks nothing of its own",
+      "requests": [
+        {
+          "held": [{ "file": "a.txt", "send": "notSent" }],
+          "requestedAgain": true,
+          "asked": "The last changes to a.txt are not in the file yet. Only Soyeht has them: quitting loses them, and they cannot be brought back.",
+          "answer": "keep",
+          "quits": false,
+          "stillHeld": ["a.txt"]
+        }
+      ]
+    },
+    {
+      "name": "a file the engine refused before the quit is asked about, with its words",
+      "requests": [
+        {
+          "held": [{ "file": "a.txt", "send": "refusedBefore", "words": "The disk is full." }],
+          "asked": "The last changes to a.txt are not in the file yet. The disk is full. Only Soyeht has them: quitting loses them, and they cannot be brought back.",
+          "answer": "keep",
+          "quits": false,
+          "stillHeld": ["a.txt"]
         }
       ]
     },

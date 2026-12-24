@@ -30,7 +30,8 @@ import SwiftUI
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
     guard rule?.holdsEdits == true else { return true }
     reopen?()
-    sender.terminateFromRunLoop()
+    // A quit being decided answers for this close too: a second request would ask again.
+    if rule?.isDeciding == false { sender.terminateFromRunLoop() }
     return false
   }
 
@@ -38,8 +39,10 @@ import SwiftUI
   static func ask(_ question: QuestionPresentation) async -> QuestionPresentation.Answer {
     NSApp.unhide(nil)
     NSApp.activate()
+    // Under an app-modal panel only that panel takes clicks.
     let window =
-      NSApp.mainWindow
+      NSApp.modalWindow
+      ?? NSApp.mainWindow
       ?? NSApp.windows.first {
         $0.canBecomeMain && $0.sheetParent == nil && ($0.isVisible || $0.isMiniaturized)
       }

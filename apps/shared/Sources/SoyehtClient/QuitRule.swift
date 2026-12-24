@@ -16,7 +16,8 @@ import SoyehtProtocol
   public var clients: @MainActor () -> [EngineClient]
   private let ask: @MainActor (QuestionPresentation) async -> QuestionPresentation.Answer
   private let bound: Duration
-  private var deciding = false
+  /// A quit was asked for and is not answered yet.
+  public private(set) var isDeciding = false
   private var successor: (@MainActor () async -> Bool)?
 
   public init(
@@ -40,11 +41,11 @@ import SoyehtProtocol
   public func quitRequested(reply: @escaping @MainActor (Bool) -> Void) -> Reply {
     guard holdsEdits || successor != nil else { return .now }
     // A request that comes while one is decided is answered by that decision.
-    if !deciding {
-      deciding = true
+    if !isDeciding {
+      isDeciding = true
       Task {
         let quits = await decide()
-        deciding = false
+        isDeciding = false
         reply(quits)
       }
     }

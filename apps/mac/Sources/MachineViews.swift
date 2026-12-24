@@ -152,7 +152,8 @@ struct MachineStrip: View {
   @Bindable var machines: MachineRegistry
   let handle: MachineHandle
   @State private var confirmsRemoval = false
-  @State private var asksToConfirm = false
+  /// The question before a changed engine is accepted, while it is on screen.
+  @State private var changeAsked: QuestionPresentation?
   /// What the question of the removal said about a move of the machine.
   @State private var removal = MachineRemoval.asks
 
@@ -212,10 +213,6 @@ struct MachineStrip: View {
       if let title = status.confirmTitle {
         Button(title) { askConfirmation() }.buttonStyle(.panePrimary)
           .accessibilityIdentifier("machine-confirm")
-          .questionSheet(asksToConfirm ? changeQuestion : nil) { answer in
-            if answer == .confirm { confirm() }
-            asksToConfirm = false
-          }
       }
       if status.canTryAgain {
         Button(status.retryTitle) { handle.tryAgain() }.buttonStyle(.panePrimary)
@@ -228,6 +225,10 @@ struct MachineStrip: View {
       }
       Button("Remove") { askRemoval() }.buttonStyle(.paneSecondary)
         .accessibilityIdentifier("machine-remove")
+    }
+    .questionSheet(changeAsked) { answer in
+      if answer == .confirm { confirm() }
+      changeAsked = nil
     }
   }
 
@@ -253,7 +254,8 @@ struct MachineStrip: View {
   }
 
   private func askConfirmation() {
-    if changeQuestion == nil { confirm() } else { asksToConfirm = true }
+    changeAsked = changeQuestion
+    if changeAsked == nil { confirm() }
   }
 
   private func confirm() {

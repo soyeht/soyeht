@@ -9,18 +9,22 @@ import Testing
   var asked: [QuestionPresentation] = []
   var replies: [Bool] = []
   var answer = QuestionPresentation.Answer.dismiss
-  private(set) var rule: QuitRule!
+  /// What the copy that takes over recorded when it was started.
+  var started: [String] = []
+  var rule: QuitRule!
 
   init(_ clients: [EngineClient], within bound: Duration = TestDeadline.quiet) {
     rule = QuitRule(
       clients: { clients }, bound: bound,
       ask: { [unowned self] question in
-        asked.append(question)
-        return answer
+        self.asked.append(question)
+        return self.answer
       })
   }
 
-  func request() -> QuitRule.Reply { rule.quitRequested { [unowned self] in replies.append($0) } }
+  func request() -> QuitRule.Reply {
+    rule.quitRequested { [unowned self] in self.replies.append($0) }
+  }
 }
 
 @MainActor private func heldEdits() async throws -> FakeFileEngine {
@@ -55,21 +59,31 @@ private func path(of file: JsonValue) throws -> String {
       engine = FakeFileEngine(lines: ["one"], path: at)
       engines[at] = engine
       try await engine.open()
-      // An answer that cannot be read leaves the edit here with no try of its own.
-      engine.unreadableAnswer = ClientFailure.invalidFrame
+      if file["send"].string == "refusedBefore" {
+        engine.refusal = try refusal(of: file)
+      } else {
+        // An answer that cannot be read leaves the edit here with no try of its own.
+        engine.unreadableAnswer = ClientFailure.invalidFrame
+      }
       engine.type("!", line: 0, column: 3)
       await engine.client.settleEditorWrites("file-1")
     }
     engine.client.problem = nil
+    engine.refusal = nil
     switch try need(file["send"].string, "send") {
     case "sent": engine.unreadableAnswer = nil
     case "notSent": engine.unreadableAnswer = ClientFailure.invalidFrame
     case "refused":
       engine.unreadableAnswer = nil
-      let words = try need(file["words"].string, "words")
-      engine.refusal = .remote(ErrorKind.disk_full.rawValue, words)
+      engine.refusal = try refusal(of: file)
+    // Refused already: the engine would take it now, so a send of it would show.
+    case "refusedBefore": engine.unreadableAnswer = nil
     default: Issue.record("the vector has a send this test does not know: \(file["send"])")
     }
+  }
+
+  private func refusal(of file: JsonValue) throws -> ClientFailure {
+    .remote(ErrorKind.disk_full.rawValue, try need(file["words"].string, "words"))
   }
 
   var clients: [EngineClient] { engines.values.map(\.client) }
@@ -90,7 +104,7 @@ private func path(of file: JsonValue) throws -> String {
     quit.rule.clients = { files.clients }
     for request in ContractVector.cases(scenario, "requests") {
       try ContractVector.expectKeys(
-        request, ["held", "asked", "answer", "quits", "stillHeld"], name)
+        request, ["held", "requestedAgain", "asked", "answer", "quits", "stillHeld"], name)
       let held = try need(request["held"].array, "held")
       for file in held { try await files.hold(file) }
       let paths = try held.map { try path(of: $0) }
@@ -108,8 +122,11 @@ private func path(of file: JsonValue) throws -> String {
 
       var quits = true
       if quit.request() == .later {
+        // A request that comes while this one is decided is answered with it.
+        if request["requestedAgain"].bool == true { #expect(quit.request() == .later) }
         try await waitUntil { quit.replies.count > replies }
         quits = quit.replies.last == true
+        #expect(quit.replies.count == replies + 1, "\(name)")
       }
 
       #expect(quits == request["quits"].bool, "\(name)")
@@ -207,21 +224,20 @@ private func path(of file: JsonValue) throws -> String {
 @MainActor @Test func theCopyThatTakesOverStartsOnlyWhenTheQuitIsCertain() async throws {
   let engine = try await heldEdits()
   let quit = Quit([engine.client])
-  var order: [String] = []
   quit.rule.startAtQuit {
-    order.append("start after \(quit.asked.count) questions")
+    quit.started.append("start after \(quit.asked.count) questions")
     return true
   }
 
   #expect(quit.request() == .later)
   try await waitUntil { quit.replies == [false] }
   // The app stays open, the only copy running.
-  #expect(order.isEmpty)
+  #expect(quit.started.isEmpty)
 
   quit.answer = .confirm
   #expect(quit.request() == .later)
   try await waitUntil { quit.replies == [false, true] }
-  #expect(order == ["start after 2 questions"])
+  #expect(quit.started == ["start after 2 questions"])
 
   // Started once: with nothing held the next request is answered at once.
   let next = Quit([])
