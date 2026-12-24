@@ -1,7 +1,7 @@
 # Contract 29 · Messages to a terminal harness
 
-Status: PROPOSED. A terminal harness can already send (`agent.message` with the pane's binding, contract 08)
-and is listed by name (contract 05). No terminal pane receives. Revised on 2026-12-22: Soyeht writes nothing
+Status: PROPOSED. A terminal harness can already send (`agent.message` with the pane's binding, contract 08),
+is listed by name (contract 05) and is taken as a recipient. Revised on 2026-12-22: Soyeht writes nothing
 into the person's harness configuration, and a harness started by hand tells its state by itself (section 6).
 Decision: ADR 0165, its sections "What replaced slices 3 and 4" and "Nothing is written into the person's
 files", ADR 0205 and ADR 0211. Systems: macOS, Windows, Linux. Built on contract 04 R17 (the attributed
@@ -17,14 +17,18 @@ and answers the harness that reports only after an answer (ADR 0211; not on Wind
 harness installed with npm (contract 05, "The version") and the rows a pane's screen shows (contract 28, section 7),
 and it follows the record of a harness that keeps it in a server (contract 28, section 3). The supervisor has the
 guarded write (ADR 0205), and a harness that Soyeht starts has the message tools (R9). The needs-you list of the Mac,
-and of the Windows and Linux app, lists a terminal harness by the state it reports (contract 24, section 1.1).
+and of the Windows and Linux app, lists a terminal harness by the state it reports (contract 24, section 1.1). The
+engine stores a message for a terminal pane before it answers the sender (R19), in the order of acceptance, with a
+bound for the pane and one for each sender (contract 08), and keeps it across a restart. Nothing types a stored
+message yet: it stays `queued` until it expires.
 
-**Not built:** storing the messages (section 8), the gate (R11 to R13), the engine typing a message in two
-checked writes (R12, and a person's message for contract 28, section 5), and the rest of this contract.
+**Not built:** the other states of a stored message (R21, R22), the gate (R11 to R13), the engine typing an
+agent's message in two checked writes (R12; a person's message is typed so by `pane.view.say`, contract 28,
+section 5, not on Windows), and the rest of this contract.
 
 The new methods, fields, event, limits, error codes and reason values are written in words or as field lists.
 Each lands in `contracts/protocol.json` with the code that implements it, additively (ADR 0161;
-`harness_busy` and `terminal_only` come with the gate), and from then on the schema decides when this
+`harness_busy` and `terminal_only` came with `pane.view.say`), and from then on the schema decides when this
 file and it differ. The limits are `x-limits`, and an engine that receives offers the capability
 `terminal-messages`.
 
@@ -529,8 +533,8 @@ is `forbidden_role`. Paste is `{paneId, messageId, idempotencyKey}` and answers
 `terminal_only` when the foreground is not a harness, `stale_reference` for a state that does not
 take it.
 
-**W5. Listing.** `AgentMessageSource` gets `canReceive` (boolean) and `reason` (open string, the
-values of W1).
+**W5. Listing.** `AgentListItem`, the item of `agent.list`, gets `canReceive` (boolean) and `reason` (open
+string, the values of W1).
 
 ## 10. What the sender sees
 

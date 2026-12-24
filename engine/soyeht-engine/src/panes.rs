@@ -511,7 +511,8 @@ impl Core {
         let id = errors::param_str(params, "paneId")?;
         if method == method::PANE_CLOSE && self.agents.has(id) {
             crate::moves::refuse_close(&self.pane(id)?.stored.pane)?;
-            return self.close_agent(connection, params);
+            let user = Some((connection, method, params));
+            return self.close_agent(id, "returned: the pane closed", user);
         }
         if method == method::PANE_CLOSE {
             self.settle_editor_pane_before_close(id);

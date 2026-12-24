@@ -14,7 +14,7 @@ use crate::{
 };
 use gpui::{Context, Entity, ScrollHandle};
 use soyeht_client::{
-    State,
+    State, account,
     agent::{disclosure::Disclosures, window::TranscriptWindow},
     attachments::Staged,
     composer::DraftBeat,
@@ -63,6 +63,8 @@ pub(crate) struct PaneUi {
     pub closing: Option<Closing>,
     /// Starting the pane's conversation over waits for the person's answer.
     pub starting_over: bool,
+    /// Signing the pane's agent out waits for the person's answer.
+    pub signing_out: bool,
     /// What a web pane keeps: the page on screen and the address line.
     pub web: WebUi,
     /// The conversation and the face of the pane when it is its workspace's avatar.
@@ -70,6 +72,14 @@ pub(crate) struct PaneUi {
     /// The size of the pane's body as the last frame laid it out, which decides the side the
     /// avatar is on.
     pub body: Option<(f32, f32)>,
+}
+
+/// What a question under a pane's header asks about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Asked {
+    Close,
+    StartOver,
+    SignOut,
 }
 
 /// What the window keeps of a web pane besides the page itself.
@@ -98,15 +108,17 @@ impl PaneUi {
 }
 
 impl PaneUi {
-    /// The question the pane waits on, and whether it is the one starting over asks. Closing
-    /// comes first: it takes the pane with it.
-    pub fn question(&self) -> Option<(Closing, bool)> {
-        match &self.closing {
-            Some(closing) => Some((closing.clone(), false)),
-            None => self
-                .starting_over
-                .then(|| (pane_reset::confirmation(), true)),
+    /// The question the pane waits on, and what asked it. Closing comes first: it takes the pane
+    /// with it.
+    pub fn question(&self) -> Option<(Closing, Asked)> {
+        if let Some(closing) = &self.closing {
+            return Some((closing.clone(), Asked::Close));
         }
+        if self.starting_over {
+            return Some((pane_reset::confirmation(), Asked::StartOver));
+        }
+        self.signing_out
+            .then(|| (account::sign_out_question(), Asked::SignOut))
     }
 }
 
@@ -359,6 +371,7 @@ mod tests {
             writing: WritingUi::default(),
             closing: Some(Closing::Immediately),
             starting_over: true,
+            signing_out: true,
             web: WebUi::default(),
             avatar: Some(crate::avatar::pane::AvatarUi::new(
                 "avatar",
