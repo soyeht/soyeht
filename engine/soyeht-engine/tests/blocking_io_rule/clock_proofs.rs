@@ -79,6 +79,13 @@ const KEPT: &[Listed] = &[
         "it only ends a wait for work that never comes",
     ),
     (
+        "terminal_writes/tests.rs",
+        "an_engine_that_stops_gives_up_on_time_while_other_jobs_keep_ending",
+        1,
+        "the clock is tokio's and paused: the bound on a stop is the property, and a stalled host \
+         does not move it",
+    ),
+    (
         "usage/terminal.rs",
         "a_lock_left_by_a_session_that_ended_blocks_nobody",
         1,
