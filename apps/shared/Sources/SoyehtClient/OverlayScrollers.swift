@@ -39,6 +39,16 @@ extension View {
     }
   }
 
+  /// A view that draws nothing and takes no click: it marks a frame for code that looks at what
+  /// lies in it.
+  class MarkerNSView: NSView {
+    init() { super.init(frame: .zero) }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { nil }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  }
+
   private struct OverlayScrollerScope: NSViewRepresentable {
     let hidden: Axis.Set
 
@@ -50,7 +60,7 @@ extension View {
     }
   }
 
-  final class OverlayScrollerScopeView: NSView {
+  final class OverlayScrollerScopeView: MarkerNSView {
     /// A content update looks again at most this often, so a pane that redraws on every
     /// keystroke or streamed token does not walk the view tree each time. An update inside the
     /// interval is not lost: one look follows when the interval ends.
@@ -73,12 +83,10 @@ extension View {
 
     init(hidden: Axis.Set = []) {
       self.hiddenAxes = hidden
-      super.init(frame: .zero)
+      super.init()
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { nil }
-
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()

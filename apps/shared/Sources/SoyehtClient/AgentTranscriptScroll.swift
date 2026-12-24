@@ -38,6 +38,44 @@ public final class AgentTranscriptScroll: @unchecked Sendable {
       ? .bottom : .row(bottomVisibleId)
   }
 
+  /// How many lines a page of an assistive technology's scroll passes, at least.
+  static let pageLines = 10
+
+  /// Where a scroll by a page goes from `bottomId`, the row at the viewport's bottom edge (the
+  /// newest one when no row is reported there). A page is whole rows: at least one.
+  static func page(_ rows: [AgentTranscriptEntry], from bottomId: String?, up: Bool) -> Place {
+    guard !rows.isEmpty else { return .bottom }
+    var index = rows.firstIndex { $0.id == bottomId } ?? rows.count - 1
+    var passed = 0
+    while passed < pageLines && (up ? index > 0 : index < rows.count - 1) {
+      if up {
+        passed += lines(rows[index])
+        index -= 1
+      } else {
+        index += 1
+        passed += lines(rows[index])
+      }
+    }
+    return !up && index == rows.count - 1 ? .bottom : .row(rows[index].id)
+  }
+
+  /// The characters a line of a row holds in a wide pane: a narrower pane draws more lines than
+  /// are counted here, so a page is at most as long as it says.
+  private static let charactersPerLine = 100
+
+  /// The least lines a row draws: a thought is folded, a tool call is one line, a usage report
+  /// is not drawn.
+  static func lines(_ entry: AgentTranscriptEntry) -> Int {
+    guard case .message(let message) = entry else { return 1 }
+    switch message.kind {
+    case .usage: return 0
+    case .message:
+      let breaks = message.text.utf8.count { $0 == UInt8(ascii: "\n") } + 1
+      return max(breaks, message.text.utf8.count / charactersPerLine + 1)
+    default: return 1
+    }
+  }
+
   /// Where to scroll when the pane returns. A row that is no longer in the transcript
   /// (older messages not loaded) falls back to the bottom.
   public func restoration(rowIds: [String]) -> Place {

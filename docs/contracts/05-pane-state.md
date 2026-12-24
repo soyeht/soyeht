@@ -43,8 +43,8 @@ Rules already in effect, drawn from others' mistakes (issues):
 
 **Built:** the engine reads the reports, ties them to the harness in front and shows the state, on every system;
 it has run on Linux only, and with a stand-in for the harness. The answer Claude Code waits for before it reports is
-ADR 0211, which says where that stands. **Not built:** a terminal pane in the needs-you list (contract 24, section
-1.1), and what a message does with the state (contract 29).
+ADR 0211, which says where that stands. The needs-you list of the Mac, and of the Windows and Linux app, lists the
+pane by this state (contract 24, section 1.1). **Not built:** what a message does with the state (contract 29).
 
 Some harness programs write their own state into the terminal's output, as an operating-system
 command numbered 7501: `ESC ] 7501 ; key=value:key=value... ` ended by BEL or `ESC \`. It needs no hook,
