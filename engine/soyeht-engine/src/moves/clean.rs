@@ -14,7 +14,7 @@ use crate::{
     tasks::worktree::{CleanOutcome, WorktreePort},
 };
 use serde_json::Value;
-use soyeht_protocol::{MoveWorktreeCleanParams, MoveWorktreeCleanResult, method};
+use soyeht_protocol::{MoveSide, MoveWorktreeCleanParams, MoveWorktreeCleanResult, method};
 use soyeht_store::moves::{self, MoveRow};
 use std::{
     path::{Path, PathBuf},
