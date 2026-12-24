@@ -35,8 +35,10 @@ struct EditorNativeViewport: NSViewRepresentable {
   @Binding var vimCommandLine: String?
   let onDefinition: (TextPosition) -> Void
   let onReferences: (TextPosition) -> Void
+  var isSelected = false
   var find: EditorFindController? = nil
   var softWrap = false
+  @Environment(\.terminalKeyboardInputEnabled) private var panesTakeKeys
   @Environment(\.askToClosePane) private var askToClosePane
   var onToggleSoftWrap: (() -> Void)? = nil
   var onDiscardRefusedEdits: (() -> Void)? = nil
@@ -55,6 +57,8 @@ struct EditorNativeViewport: NSViewRepresentable {
 
   func updateNSView(_ hostView: EditorViewportHostView, context: Context) {
     context.coordinator.parent = self
+    let textView = context.coordinator.textView
+    textView.keyboard.update(textView, selected: isSelected, allowed: panesTakeKeys)
     hostView.layoutSubtreeIfNeeded()
     context.coordinator.update(view)
   }
@@ -114,6 +118,7 @@ struct EditorNativeViewport: NSViewRepresentable {
       if let hostView {
         // The pane is drawn at another place: its new status bar and find bar know nothing yet.
         editorFocusRequest = 0
+        textView.keyboard.drawnAnew()
         selectionChanged()
         return hostView
       }

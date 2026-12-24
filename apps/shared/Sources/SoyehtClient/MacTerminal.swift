@@ -24,6 +24,8 @@ public enum PaneInteriorFont {
   }
 
   extension EnvironmentValues {
+    /// Whether the window lets its panes have the keyboard, the code editor too; inside a terminal
+    /// pane also whether that pane is the selected one.
     public var terminalKeyboardInputEnabled: Bool {
       get { self[TerminalKeyboardInputEnabledKey.self] }
       set { self[TerminalKeyboardInputEnabledKey.self] = newValue }
@@ -45,8 +47,7 @@ public enum PaneInteriorFont {
 
   @MainActor
   final class TerminalSurface: TerminalView {
-    private var keyboardInputEnabled = true
-    private var claimedInitialFocus = false
+    private let keyboard = PaneKeyboard(selected: true)
     private(set) var isReceivingOutput = false
     private var appliedTheme: [SwiftUI.Color] = []
 
@@ -72,7 +73,7 @@ public enum PaneInteriorFont {
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
       scrollerFade.attach()
-      claimInitialFocusIfNeeded()
+      keyboard.moved(self)
     }
 
     /// The display moved: show the scroller while the view is away from the live bottom.
@@ -102,24 +103,9 @@ public enum PaneInteriorFont {
     }
 
     func updateKeyboardInputEnabled(_ enabled: Bool) {
-      guard keyboardInputEnabled != enabled else { return }
-      keyboardInputEnabled = enabled
-      guard let window else { return }
-      if enabled {
-        claimedInitialFocus = window.makeFirstResponder(self)
-      } else if window.firstResponder === self {
-        window.makeFirstResponder(nil)
-      }
+      keyboard.update(self, selected: enabled)
     }
 
-    private func claimInitialFocusIfNeeded() {
-      guard let window else {
-        claimedInitialFocus = false
-        return
-      }
-      guard keyboardInputEnabled, !claimedInitialFocus else { return }
-      claimedInitialFocus = window.makeFirstResponder(self)
-    }
     override func mouseDown(with event: NSEvent) {
       window?.makeFirstResponder(self)
       super.mouseDown(with: event)

@@ -5,28 +5,42 @@
 
   @testable import SoyehtClient
 
-  /// What the Mac's code view does with the keeper (`EditorNativeViewport`), on a plain text.
-  private struct KeptText: NSViewRepresentable {
+  /// What the Mac's code view does with the keeper and the keyboard (`EditorNativeViewport`), on a
+  /// plain text.
+  private struct PaneText: NSViewRepresentable {
     @MainActor final class Coordinator {
       let text = EditorKeyCommandTextView()
+      let paneId: String
       let keeper: PaneViewKeeper?
 
-      init(_ keeper: PaneViewKeeper?) {
+      init(_ paneId: String, _ keeper: PaneViewKeeper?) {
+        self.paneId = paneId
         self.keeper = keeper
         text.string = "one\ntwo\nthree"
+        text.identifier = NSUserInterfaceItemIdentifier(paneId)
       }
     }
 
+    let paneId: String
     /// Without one the text is made anew at every new place of the tree.
     let keeper: PaneViewKeeper?
+    let selected: Bool
+    let covered: Bool
 
     func makeCoordinator() -> Coordinator {
-      keeper?.view(for: "pane-1") { Coordinator(keeper) } ?? Coordinator(nil)
+      guard let keeper else { return Coordinator(paneId, nil) }
+      return keeper.view(for: paneId) { Coordinator(paneId, keeper) }
     }
-    func makeNSView(context: Context) -> EditorKeyCommandTextView { context.coordinator.text }
-    func updateNSView(_ view: EditorKeyCommandTextView, context: Context) {}
+    func makeNSView(context: Context) -> EditorKeyCommandTextView {
+      let text = context.coordinator.text
+      text.keyboard.drawnAnew()
+      return text
+    }
+    func updateNSView(_ view: EditorKeyCommandTextView, context: Context) {
+      view.keyboard.update(view, selected: selected, allowed: !covered)
+    }
     static func dismantleNSView(_ view: EditorKeyCommandTextView, coordinator: Coordinator) {
-      coordinator.keeper?.left("pane-1")
+      coordinator.keeper?.left(coordinator.paneId)
     }
   }
 
@@ -36,25 +50,34 @@
 
   /// A pane as `PaneGrid` draws it: beside another one or the only one, where it takes the drop of
   /// another pane, and zoomed, where it takes none. The place of the only one is the same zoomed.
+  /// In tabs the panes that are not selected stay in the window.
   private struct Stage: View {
-    enum Drawing { case beside, only, zoomed, nowhere }
+    enum Drawing { case beside, only, zoomed, tabs, nowhere }
     let keeper: PaneViewKeeper?
     let drawing: Drawing
+    let selected: String?
+    let covered: Bool
 
     var body: some View {
       switch drawing {
       case .beside:
         HStack {
-          card
+          card("pane-1")
           Color.clear
         }
-      case .only, .zoomed: card
+      case .only, .zoomed: card("pane-1")
+      case .tabs:
+        ZStack {
+          ForEach(["pane-1", "pane-2"], id: \.self) { paneId in
+            card(paneId).opacity(paneId == selected ? 1 : 0)
+          }
+        }
       case .nowhere: Color.clear
       }
     }
 
-    private var card: some View {
-      KeptText(keeper: keeper)
+    private func card(_ paneId: String) -> some View {
+      PaneText(paneId: paneId, keeper: keeper, selected: paneId == selected, covered: covered)
         .dropTarget(of: [.data], delegate: drawing == .zoomed ? nil : AnyDrop())
     }
   }
@@ -62,31 +85,46 @@
   @MainActor private final class StageWindow {
     let keeper: PaneViewKeeper?
     let window: NSWindow
+    /// Stands for the field of an overlay, or of the find bar.
+    let field = NSTextField(frame: NSRect(x: 20, y: 20, width: 200, height: 30))
     private let host: NSHostingView<Stage>
 
-    init(_ drawing: Stage.Drawing, keeper: PaneViewKeeper? = PaneViewKeeper()) {
+    init(
+      _ drawing: Stage.Drawing, selected: String? = "pane-1",
+      keeper: PaneViewKeeper? = PaneViewKeeper()
+    ) {
       self.keeper = keeper
       _ = NSApplication.shared
       window = NSWindow(
         contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled],
         backing: .buffered, defer: false)
       window.isReleasedWhenClosed = false
-      host = NSHostingView(rootView: Stage(keeper: keeper, drawing: drawing))
+      host = NSHostingView(
+        rootView: Stage(keeper: keeper, drawing: drawing, selected: selected, covered: false))
       window.contentView = host
+      host.addSubview(field)
       host.layoutSubtreeIfNeeded()
     }
 
-    var text: EditorKeyCommandTextView? { Self.text(in: host) }
-
-    private static func text(in view: NSView) -> EditorKeyCommandTextView? {
-      if let text = view as? EditorKeyCommandTextView { return text }
-      return view.subviews.lazy.compactMap { Self.text(in: $0) }.first
+    func text(_ paneId: String = "pane-1") -> EditorKeyCommandTextView? {
+      Self.text(paneId, in: host)
     }
 
-    func draw(_ drawing: Stage.Drawing) async throws {
-      host.rootView = Stage(keeper: keeper, drawing: drawing)
+    private static func text(_ paneId: String, in view: NSView) -> EditorKeyCommandTextView? {
+      if let text = view as? EditorKeyCommandTextView, text.identifier?.rawValue == paneId {
+        return text
+      }
+      return view.subviews.lazy.compactMap { Self.text(paneId, in: $0) }.first
+    }
+
+    /// Draws the stage as after a click or a key somewhere else than in the text.
+    func draw(
+      _ drawing: Stage.Drawing, selected: String? = "pane-1", covered: Bool = false
+    ) async throws {
+      host.rootView = Stage(
+        keeper: keeper, drawing: drawing, selected: selected, covered: covered)
       host.layoutSubtreeIfNeeded()
-      try await waitUntil { (self.text != nil) == (drawing != .nowhere) }
+      try await waitUntil { (self.text() != nil) == (drawing != .nowhere) }
       // What waits for the end of the update, as the letting go of a view no place draws.
       for _ in 0..<5 { await Task.yield() }
     }
@@ -110,32 +148,115 @@
   func aPaneThatZoomsAndZoomsBackKeepsItsCaretAndTheKeyboard(only: Bool) async throws {
     let stage = StageWindow(only ? .only : .beside, keeper: only ? nil : PaneViewKeeper())
     defer { stage.window.close() }
-    let text = try #require(stage.text)
-    #expect(stage.window.makeFirstResponder(text))
+    let text = try #require(stage.text())
     text.setSelectedRange(NSRange(location: 5, length: 0))
 
     try await stage.draw(.zoomed)
-    #expect(stage.text === text)
+    #expect(stage.text() === text)
     #expect(stage.window.firstResponder === text)
     #expect(text.selectedRange() == NSRange(location: 5, length: 0))
     try stage.type("k")
 
     try await stage.draw(only ? .only : .beside)
-    #expect(stage.text === text)
+    #expect(stage.text() === text)
     #expect(stage.window.firstResponder === text)
     try stage.type("kkkk")
     #expect(text.string == "one\ntkkkkkwo\nthree")
   }
 
-  /// A pane that is drawn again takes no keyboard it did not have.
-  @MainActor @Test func aPaneWithoutTheKeyboardTakesNoneWhenItZooms() async throws {
+  /// The person comes back to a workspace whose selected pane is an editor, and types.
+  @MainActor @Test func theTextOfTheSelectedPaneTakesTheKeysWhenItIsDrawn() async throws {
     let stage = StageWindow(.beside)
     defer { stage.window.close() }
-    let text = try #require(stage.text)
-    stage.window.makeFirstResponder(nil)
-    try await stage.draw(.zoomed)
-    #expect(stage.text === text)
-    #expect(stage.window.firstResponder !== text)
+    try await stage.draw(.nowhere)
+    try stage.type("a")
+
+    try await stage.draw(.beside)
+    let text = try #require(stage.text())
+    #expect(stage.window.firstResponder === text)
+    try stage.type("k")
+    #expect(text.string.contains("k") && !text.string.contains("a"))
+
+    // One that is not selected is only drawn.
+    try await stage.draw(.nowhere)
+    try await stage.draw(.beside, selected: "pane-2")
+    #expect(stage.window.firstResponder !== stage.text())
+  }
+
+  /// The key that goes to the next tab, or pane, takes the keyboard along.
+  @MainActor @Test func theTextOfAPaneTakesTheKeysWhenThePaneIsSelected() async throws {
+    let stage = StageWindow(.tabs)
+    defer { stage.window.close() }
+    let first = try #require(stage.text())
+    let second = try #require(stage.text("pane-2"))
+    #expect(stage.window.firstResponder === first)
+
+    try await stage.draw(.tabs, selected: "pane-2")
+    try stage.type("k")
+    #expect(second.string.contains("k"))
+    try await stage.draw(.tabs, selected: "pane-1")
+    try stage.type("x")
+    #expect(first.string.contains("x"))
+    #expect(!first.string.contains("k") && !second.string.contains("x"))
+
+    // A pane that is no longer selected gets no key.
+    try await stage.draw(.tabs, selected: "pane-3")
+    #expect(!(stage.window.firstResponder is NSTextView))
+  }
+
+  /// A palette or Preferences is open over the panes.
+  @MainActor @Test func aTextUnderAnOverlayTakesTheKeysOnlyOnceItCloses() async throws {
+    let stage = StageWindow(.nowhere)
+    defer { stage.window.close() }
+    try await stage.draw(.nowhere, covered: true)
+    #expect(stage.window.makeFirstResponder(stage.field))
+    // Its pane is drawn, and another one is selected.
+    try await stage.draw(.tabs, covered: true)
+    try stage.type("a")
+    try await stage.draw(.tabs, selected: "pane-2", covered: true)
+    try stage.type("b")
+    #expect(stage.field.currentEditor()?.string == "ab")
+
+    try await stage.draw(.tabs, selected: "pane-2")
+    try stage.type("k")
+    #expect(stage.text("pane-2")?.string.contains("k") == true)
+    #expect(stage.text()?.string == "one\ntwo\nthree")
+  }
+
+  /// The keyboard goes back to where it was when an overlay closes: to the text, though the field
+  /// of the overlay may still be there, and not to it when the find field had it.
+  @MainActor @Test(arguments: [true, false])
+  func anOverlayGivesTheKeyboardBackToWhatHadIt(textHadIt: Bool) async throws {
+    let stage = StageWindow(.only)
+    defer { stage.window.close() }
+    let text = try #require(stage.text())
+    if !textHadIt { #expect(stage.window.makeFirstResponder(stage.field)) }
+    try await stage.draw(.only, covered: true)
+    #expect(stage.window.makeFirstResponder(stage.field))
+    try await stage.draw(.only)
+    try stage.type("k")
+    #expect(text.string.contains("k") == textHadIt)
+    #expect((stage.field.currentEditor()?.string == "k") == !textHadIt)
+  }
+
+  /// A click in the find bar of a pane that was not selected selects it too.
+  @MainActor @Test(arguments: [true, false])
+  func aClickInAFieldOfAPaneLeavesTheKeyboardThere(inField: Bool) async throws {
+    let stage = StageWindow(.only, selected: nil)
+    defer { stage.window.close() }
+    let text = try #require(stage.text())
+    #expect(stage.window.makeFirstResponder(stage.field))
+    let place = inField ? NSPoint(x: stage.field.bounds.midX, y: stage.field.bounds.midY) : nil
+    let click = try #require(
+      NSEvent.mouseEvent(
+        with: .leftMouseDown,
+        location: place.map { stage.field.convert($0, to: nil) } ?? NSPoint(x: 390, y: 150),
+        modifierFlags: [], timestamp: 0, windowNumber: stage.window.windowNumber, context: nil,
+        eventNumber: 1, clickCount: 1, pressure: 1))
+    text.keyboard.lastEvent = { click }
+    try await stage.draw(.only)
+    try stage.type("k")
+    #expect(text.string.contains("k") == !inField)
   }
 
   /// The panes of a workspace that is not on screen are not held.
@@ -148,7 +269,7 @@
     var made = 0
     _ = keeper.view(for: "pane-1") {
       made += 1
-      return KeptText.Coordinator(keeper)
+      return PaneText.Coordinator("pane-1", keeper)
     }
     #expect(made == 1)
   }

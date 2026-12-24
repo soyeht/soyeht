@@ -352,7 +352,8 @@ private struct EditorCodeViewport: View {
           agentReviewLines: reviewPresentation?.lines ?? [],
           agentCursors: Array(view.agentCursors.values),
           vimEnabled: vimEnabled, vimMode: $vimMode, vimCommandLine: $vimCommandLine,
-          onDefinition: definition, onReferences: findReferences, find: find,
+          onDefinition: definition, onReferences: findReferences,
+          isSelected: client.selectedPaneId == view.file.paneId, find: find,
           softWrap: inputPreferences.softWrap,
           onToggleSoftWrap: { inputPreferences.setSoftWrap(!inputPreferences.softWrap) },
           onDiscardRefusedEdits: { client.askToDiscardRefusedEdits(in: view.file.fileId) }

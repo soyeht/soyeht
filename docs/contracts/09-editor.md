@@ -40,6 +40,11 @@ watches the disk, keeps history); the app renders and edits.
     A file that is not UTF-8 text, or is over the size limit, opens no tab: the
     pane says "Binary file, can't be shown." or that the file is too large, in
     place of the text, with no dialog (ADR 0094).
+6b. On the Mac the text of the selected pane has the keyboard, with no click: from when its pane
+    is selected (the pane keys, a tab, a workspace the person returns to) and from when it is
+    drawn, by the same rule as a terminal. It gives the keyboard up with the selection. While an
+    overlay of the window has the keyboard it takes none, and has it back once the overlay closes
+    if it had it. A click in a field of the pane (find, the name of a file) leaves it there.
 
 **Editing**
 7. Syntax highlighting (tree-sitter) for Rust, Swift, TypeScript, Python,
