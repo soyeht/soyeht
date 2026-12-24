@@ -54,6 +54,8 @@ const AVATAR_HOLD: &str = "test-avatar-hold";
 const AVATAR_FACE_FAIL: &str = "test-avatar-face-fail";
 /// Milliseconds the second read of a move's commit waits before it reads the folder.
 const MOVE_COMMIT_DELAY: &str = "test-move-commit-delay-ms";
+/// Starting the second read of a move's commit fails while this file exists.
+const FAIL_MOVE_COMMIT_START: &str = "test-fail-move-commit-start";
 /// Milliseconds the packing of a move waits before it reads the folder.
 const MOVE_PACK_DELAY: &str = "test-move-pack-delay-ms";
 /// Milliseconds the last step of an arrival waits before it writes the work in the worktree.
@@ -352,6 +354,10 @@ impl Hooks for FileHooks {
     fn move_commit_delay(&self) -> std::time::Duration {
         self.number(MOVE_COMMIT_DELAY)
             .map_or(std::time::Duration::ZERO, std::time::Duration::from_millis)
+    }
+
+    fn fail_move_commit_start(&self) -> bool {
+        self.marker(FAIL_MOVE_COMMIT_START).is_file()
     }
 
     fn move_pack_delay(&self) -> std::time::Duration {
