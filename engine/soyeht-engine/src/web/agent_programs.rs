@@ -145,7 +145,7 @@ mod tests {
         change(&mut core);
         core.web = Service::new(Box::new(Listening(listeners.to_vec())));
         core.advance_local_servers().unwrap();
-        let ports = core
+        let ports: Vec<u32> = core
             .web
             .servers()
             .iter()
@@ -193,7 +193,7 @@ mod tests {
     fn an_agent_that_ended_filters_nothing() {
         let agent = Program::start();
         let listeners = [(agent.pid(), 4096), (agent.helper, 4097)];
-        assert_eq!(listed(&agent, &listeners, |_| {}), []);
+        assert_eq!(listed(&agent, &listeners, |_| {}), Vec::<u32>::new());
         let ended = listed(&agent, &listeners, |core| {
             core.panes.get_mut("agent").unwrap().stored.pane.state =
                 soyeht_protocol::PaneState::Dead;
