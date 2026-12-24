@@ -69,58 +69,82 @@ pub fn paired_engine(engine_id: &str) -> Paired {
 /// As [`paired_engine`], ending a self-revocation as `revoke` says. It takes connections one after
 /// the other, up to a few.
 pub fn paired_engine_that(engine_id: &str, revoke: Revoke) -> Paired {
-    serving(engine_id, engine_id, revoke, &[0x11; 32], &[0x11; 32], &[])
+    let usual = Manner::of(engine_id);
+    serving(engine_id, Manner { revoke, ..usual })
+}
+
+/// An engine that refuses every `hello` with `refusal`.
+pub fn paired_engine_refusing(engine_id: &str, refusal: ErrorKind) -> Paired {
+    let usual = Manner::of(engine_id);
+    let refusal = Some(refusal);
+    serving(engine_id, Manner { refusal, ..usual })
 }
 
 /// An engine that asks for the person's code to pair a device (`pairing-code`), as on Linux.
 pub fn paired_engine_asking_for_a_code(engine_id: &str) -> Paired {
+    let usual = Manner::of(engine_id);
+    let capabilities = &["pairing-code"];
     serving(
         engine_id,
-        engine_id,
-        Revoke::AnswersThenCloses,
-        &[0x11; 32],
-        &[0x11; 32],
-        &["pairing-code"],
+        Manner {
+            capabilities,
+            ..usual
+        },
     )
 }
 
 /// An engine that greets as `engine_id` but signs with another key than the pairing link named: not
 /// the engine the device paired with.
 pub fn impostor(engine_id: &str) -> Paired {
-    serving(
-        engine_id,
-        engine_id,
-        Revoke::AnswersThenCloses,
-        &[0x11; 32],
-        &[0x22; 32],
-        &[],
-    )
+    let usual = Manner::of(engine_id);
+    let signing = [0x22; 32];
+    serving(engine_id, Manner { signing, ..usual })
 }
 
 /// An engine that answers at the address of the machine `engine_id` but greets as `greets_as`: the
 /// engine of another machine, which this computer has a credential for.
 pub fn greeting_as(engine_id: &str, greets_as: &str) -> Paired {
-    serving(
-        engine_id,
-        greets_as,
-        Revoke::AnswersThenCloses,
-        &[0x11; 32],
-        &[0x11; 32],
-        &[],
-    )
+    serving(engine_id, Manner::of(greets_as))
 }
 
-/// An engine that signs with the key `signing` while the credential names the key `named`.
-fn serving(
-    engine_id: &str,
-    greets_as: &str,
+/// The key the credential of a paired machine names.
+const NAMED_KEY: [u8; 32] = [0x11; 32];
+
+/// What an engine does that a paired one may do otherwise.
+struct Manner<'a> {
+    greets_as: &'a str,
     revoke: Revoke,
-    named: &[u8; 32],
-    signing: &[u8; 32],
+    /// The key it signs with: [`NAMED_KEY`] for the engine the device paired with.
+    signing: [u8; 32],
     capabilities: &'static [&'static str],
-) -> Paired {
+    /// What every `hello` is refused with, when it is.
+    refusal: Option<ErrorKind>,
+}
+
+impl<'a> Manner<'a> {
+    /// The paired engine itself, which greets as `greets_as` and accepts the device.
+    fn of(greets_as: &'a str) -> Self {
+        Self {
+            greets_as,
+            revoke: Revoke::AnswersThenCloses,
+            signing: NAMED_KEY,
+            capabilities: &[],
+            refusal: None,
+        }
+    }
+}
+
+/// The engine at the address of the machine `engine_id`, which behaves as the [`Manner`] says.
+fn serving(engine_id: &str, manner: Manner) -> Paired {
+    let Manner {
+        greets_as,
+        revoke,
+        signing,
+        capabilities,
+        refusal,
+    } = manner;
     let (engine, device) = (
-        SigningKey::from_bytes(signing),
+        SigningKey::from_bytes(&signing),
         SigningKey::from_bytes(&[7; 32]),
     );
     let (tell, asked) = channel();
@@ -128,7 +152,7 @@ fn serving(
     let (id, signer, verifier) = (greets_as.to_owned(), engine.clone(), device.verifying_key());
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let address = listener.local_addr().unwrap();
-    let revoked = Arc::new(AtomicBool::new(false));
+    let revoked = Arc::new(AtomicBool::new(refusal.is_some()));
     let engine = Engine {
         id,
         signer,
@@ -137,6 +161,7 @@ fn serving(
         hellos: tell_hello,
         revoke,
         revoked,
+        refusal: refusal.unwrap_or(ErrorKind::Unauthorized),
         capabilities,
     };
     std::thread::spawn(move || {
@@ -166,7 +191,7 @@ fn serving(
         credential: credential(
             engine_id,
             &address.to_string(),
-            &SigningKey::from_bytes(named),
+            &SigningKey::from_bytes(&NAMED_KEY),
             &device,
         ),
         asked,
@@ -181,7 +206,7 @@ pub fn dead_credential(engine_id: &str) -> Credential {
         .local_addr()
         .unwrap();
     let (engine, device) = (
-        SigningKey::from_bytes(&[0x11; 32]),
+        SigningKey::from_bytes(&NAMED_KEY),
         SigningKey::from_bytes(&[7; 32]),
     );
     credential(engine_id, &address.to_string(), &engine, &device)
@@ -197,6 +222,8 @@ struct Engine {
     hellos: Sender<Value>,
     revoke: Revoke,
     revoked: Arc<AtomicBool>,
+    /// What the `hello` of a refused device is answered.
+    refusal: ErrorKind,
     capabilities: &'static [&'static str],
 }
 
@@ -214,8 +241,8 @@ fn script(socket: &mut Socket, engine: &Engine) {
         send(
             socket,
             &json!({"jsonrpc": "2.0", "id": hello["id"], "error": {
-            "code": error_code(&ErrorKind::Unauthorized), "message": "This device was revoked",
-            "data": {"kind": ErrorKind::Unauthorized}}}),
+            "code": error_code(&engine.refusal), "message": "The engine's own words",
+            "data": {"kind": &engine.refusal}}}),
         );
         return;
     }

@@ -54,10 +54,8 @@ public enum PaneLayoutContentMetrics {
   public static let writingSelectionToolbarGap = 4.0
   public static let writingSelectionToolbarHorizontalInset = 6.0
   public static let writingSelectionToolbarSelectionGap = 8.0
-  public static let writingSelectionToolbarShadowOffset = 4.0
-  public static let writingSelectionToolbarShadowBlur = 12.0
-  public static let writingSelectionToolbarHalo =
-    writingSelectionToolbarShadowOffset + writingSelectionToolbarShadowBlur
+  /// The clearance the selection toolbar keeps from the edges of the page.
+  public static let writingSelectionToolbarHalo = 16.0
   public static let writingChromeDimmedOpacity = 0.35
   public static let writingChromeDimDuration = 0.16
   public static let writingChromeRevealDuration = 0.10

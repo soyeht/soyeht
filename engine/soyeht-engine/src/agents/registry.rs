@@ -516,11 +516,39 @@ pub(crate) fn locally_installed(entry: &RegistryEntry, previous_success: bool) -
         .any(|command| resolve_executable(command, directories.clone()).is_some())
 }
 
-pub(crate) fn prepare_entry(entry: RegistryEntry) -> Result<(HarnessLaunch, String)> {
+/// A harness whose program was found and read: what a pane starts with, and the SHA-256 of the
+/// program, which tells its builds apart. Only [`prepare_entry`] makes one, so the two are always of
+/// one reading, and code that needs both cannot be given a digest from anywhere else.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PreparedHarness {
+    launch: HarnessLaunch,
+    digest: String,
+}
+
+impl PreparedHarness {
+    /// The launch and the digest of the harness `id`. One prepared for another harness, because what
+    /// the request names changed meanwhile, starts nothing.
+    pub(crate) fn of(self, id: &str) -> Result<(HarnessLaunch, String)> {
+        if self.launch.id == id {
+            Ok(self.into_parts())
+        } else {
+            Err(errors::harness_unavailable(
+                "Harness changed while it was being started",
+            ))
+        }
+    }
+
+    pub(crate) fn into_parts(self) -> (HarnessLaunch, String) {
+        (self.launch, self.digest)
+    }
+}
+
+/// Reads the whole program, so it must run off the Core lock.
+pub(crate) fn prepare_entry(entry: RegistryEntry) -> Result<PreparedHarness> {
     let launch = resolve_entry(entry)
         .ok_or_else(|| errors::harness_unavailable("Harness executable is unavailable"))?;
     let digest = executable_digest(Path::new(&launch.command))?;
-    Ok((launch, digest))
+    Ok(PreparedHarness { launch, digest })
 }
 
 fn configured_entry(directory: &Path, id: &str) -> Result<RegistryEntry> {
@@ -542,7 +570,7 @@ pub(crate) fn resolve(directory: &Path, id: &str) -> Result<HarnessLaunch> {
         .ok_or_else(|| errors::harness_unavailable("Harness executable is unavailable"))
 }
 
-pub fn prepare(directory: &Path, id: &str) -> Result<(HarnessLaunch, String)> {
+pub fn prepare(directory: &Path, id: &str) -> Result<PreparedHarness> {
     prepare_entry(configured_entry(directory, id)?)
 }
 
@@ -551,6 +579,15 @@ pub(crate) fn prepare_local_terminal(
     id: &str,
 ) -> Result<(HarnessLaunch, PathBuf)> {
     let entry = configured_entry(directory, id)?;
+    let command = terminal_program(&entry).ok_or_else(|| {
+        errors::harness_unavailable("Harness has no local terminal command available")
+    })?;
+    Ok((entry.launch, command))
+}
+
+/// The program a terminal pane runs for `entry`, when this machine has it. A package runner is
+/// not one: a terminal runs the harness's own program, never a package it downloads.
+pub(crate) fn terminal_program(entry: &RegistryEntry) -> Option<PathBuf> {
     let directories = super::environment::candidate_directories(&entry.recipe_directories);
     // An entry that is the program itself (`opencode acp`) runs as that program in a terminal.
     let own_program = [entry.launch.command.clone()];
@@ -562,13 +599,9 @@ pub(crate) fn prepare_local_terminal(
     } else {
         &entry.local_commands[..]
     };
-    let command = programs
+    programs
         .iter()
         .find_map(|command| resolve_executable(command, directories.clone()))
-        .ok_or_else(|| {
-            errors::harness_unavailable("Harness has no local terminal command available")
-        })?;
-    Ok((entry.launch, command))
 }
 
 #[cfg(test)]

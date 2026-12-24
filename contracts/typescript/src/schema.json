@@ -142,7 +142,8 @@
         "too_many_open_files",
         "move_refused",
         "terminal_only",
-        "harness_busy"
+        "harness_busy",
+        "connection_limit_reached"
       ]
     },
     "RpcError": {
@@ -4522,6 +4523,10 @@
         "packageLocked": {
           "type": "boolean",
           "description": "True when the engine installs that package once from a lockfile it carries, with every dependency checked by integrity; false when the runner downloads it and its dependencies on the first start, unchecked."
+        },
+        "startsInTerminal": {
+          "type": "boolean",
+          "description": "True when a terminal pane started with this harness now would tell which session it is (`pane.create` with `mode` terminal and `harness`, contract 28, section 3): the engine has a way to make it on this system and finds the harness's own program. Absent from an engine that does not say, where a client offers no harness for a terminal."
         }
       },
       "required": [
@@ -19074,7 +19079,8 @@
     "too_many_open_files": -32049,
     "move_refused": -32050,
     "terminal_only": -32051,
-    "harness_busy": -32052
+    "harness_busy": -32052,
+    "connection_limit_reached": -32055
   },
   "x-clientPolicy": {
     "timeouts": {
@@ -19420,6 +19426,8 @@
       "pairingCodeInstruction": "Open Soyeht on your computer, choose Pair a phone and type the code there. The computer shows the same code beside the request:",
       "pairingCodeMismatch": "If it shows another one, or none, tap Cancel.",
       "pairingCodeRefused": "The code was not accepted. Start again on the computer.",
+      "deviceRevoked": "The computer no longer accepts this device.",
+      "deviceConnectionLimit": "This device has too many connections open to the computer. Soyeht keeps trying.",
       "machineNeedsLogin": "SSH could not sign in to this machine without asking you something. Sign in once in a terminal with the command below, then try again.",
       "machineHostKey": "SSH does not know this machine's key, or the key has changed. Connect once in a terminal with the command below and check it, then try again.",
       "machineNotInstalled": "Soyeht is not installed on this machine.",
@@ -19451,6 +19459,7 @@
       "machineListUnreadable": "The list of saved machines could not be read, so none is shown. The file was not changed.",
       "machineNotSaved": "This computer could not save the machine, so it was not added.",
       "machineRemoveWaitsADay": "After you remove it, this computer cannot pair with that machine again for 24 hours.",
+      "machineRemoveMoveOpen": "A move from this machine is not over. Finish it or cancel it first, then remove the machine.",
       "deviceKindPhone": "phone",
       "deviceKindTablet": "tablet",
       "deviceKindComputer": "computer",
