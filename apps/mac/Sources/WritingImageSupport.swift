@@ -75,8 +75,10 @@ enum WritingImageInsertion {
     at selection: @escaping @MainActor () -> SoyehtProtocol.TextRange?
   ) -> Bool {
     guard let image = NSImage(pasteboard: pasteboard) else { return false }
-    let insert = { insert(image, client: client, fileId: fileId, at: selection) }
-    if !client.keeps(insert, for: caret) { insert() }
+    let key: EditorCaretKeeper.Key = {
+      insert(image, client: client, fileId: fileId, at: selection)
+    }
+    if !client.keeps(key, for: caret) { key() }
     return true
   }
 
