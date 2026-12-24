@@ -264,12 +264,13 @@
     try await until { zooms == 1 }
 
     // The Edit menu's Undo sends `undo:`, and its Redo asks what has the keyboard (ADR 0184).
-    #expect(window.firstResponder?.tryToPerform(Selector(("undo:")), with: nil) == true)
+    let undo = #selector(WritingDocumentTextView.undo(_:))
+    #expect(window.firstResponder?.tryToPerform(undo, with: nil) == true)
     try await until { engine.text == "one" && engine.isSettled }
     _ = NSApplication.shared
     #expect(NSApplication.redo(in: window))
     try await until { engine.text == "one!" && engine.isSettled }
-    for action in [Selector(("undo:")), Selector(("redo:"))] {
+    for action in [undo, #selector(WritingDocumentTextView.redo(_:))] {
       let item = NSMenuItem(title: "", action: action, keyEquivalent: "")
       #expect(textView.validateUserInterfaceItem(item))
     }

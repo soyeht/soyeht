@@ -43,8 +43,10 @@ struct PaneCommands: Commands {
     // the key before the Pane menu saw it (ADR 0184), so this one redoes when it can and zooms
     // when it cannot.
     CommandGroup(replacing: .undoRedo) {
-      Button("Undo") { NSApp.sendAction(Selector(("undo:")), to: nil, from: nil) }
-        .keyboardShortcut("z", modifiers: .command)
+      Button("Undo") {
+        NSApp.sendAction(#selector(WritingDocumentTextView.undo(_:)), to: nil, from: nil)
+      }
+      .keyboardShortcut("z", modifiers: .command)
       Button("Redo") {
         if !NSApp.redoWhereThereIsSomething(), menu.isEnabled {
           NotificationCenter.default.post(name: .zoomSoyehtPane, object: nil)

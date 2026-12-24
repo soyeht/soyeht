@@ -17,6 +17,13 @@ struct FakeEditHistory {
   /// The next write starts a step of its own, as one that comes 300 ms after the last.
   mutating func pause() { joins = false }
 
+  /// False for an edit that reaches past the text, which the engine refuses.
+  static func fits(_ edit: TextEdit, in lines: [String]) -> Bool {
+    [edit.range.start, edit.range.end].allSatisfy {
+      Int($0.line) < lines.count && Int($0.column) <= lines[Int($0.line)].utf16.count
+    }
+  }
+
   /// Makes the edits of one write in `lines` and records them.
   mutating func write(_ edits: [TextEdit], to lines: inout [String]) {
     let changes = edits.reversed().map { edit in

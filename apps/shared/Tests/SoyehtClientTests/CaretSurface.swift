@@ -101,6 +101,9 @@
         let write = try params.decoded(FileWriteParams.self)
         if let refusal { throw refusal }
         #expect(write.baseRevision == "\(revision)")
+        guard write.edits.allSatisfy({ FakeEditHistory.fits($0, in: lines) }) else {
+          throw ClientFailure.remote(ErrorKind.invalid_params.rawValue, "outside the document")
+        }
         history.write(write.edits, to: &lines)
         revision += 1
         return try .encoded(FileWriteResult(file: file, changedLines: []))
