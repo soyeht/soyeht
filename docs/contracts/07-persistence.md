@@ -74,6 +74,7 @@ pane, and not the same pane's newer files.
   at the offset up to which the engine had decoded it, after a gap.
 - A record at the end of the newest file that was never written in full, or a newest file shorter than its header, is what an
   engine that was killed leaves, not damage: it was never acknowledged, and is cut off (ADR 0004).
+  Known limit: a damaged length in one of the last records of the newest file cannot be told from it, and is cut off too (at most 64 KiB).
 
 **What is set aside.** A damaged file is never deleted by the engine at that moment and never written to. It stays in the
 pane's folder as `<its name>.damaged-<n>`, and a clean copy of its whole records, with the gap, takes its place; new
