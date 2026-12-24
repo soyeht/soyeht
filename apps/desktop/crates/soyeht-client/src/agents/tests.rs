@@ -739,6 +739,7 @@ fn a_pane_opens_in_the_folder_it_is_asked_for_else_in_the_one_of_its_workspace()
         state.open_pane_request("w".into(), None, None, 3),
         Command::CreateTerminal {
             workspace_id: "w".into(),
+            harness: None,
             cwd: Some("/work".into()),
             size: None,
             ticket: 3,
@@ -758,6 +759,7 @@ fn a_pane_opens_in_the_folder_it_is_asked_for_else_in_the_one_of_its_workspace()
         state.open_pane_request("gone".into(), None, None, 5),
         Command::CreateTerminal {
             workspace_id: "gone".into(),
+            harness: None,
             cwd: None,
             size: None,
             ticket: 5,

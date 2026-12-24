@@ -370,6 +370,7 @@ impl State {
             }
             None => Command::CreateTerminal {
                 workspace_id,
+                harness: None,
                 cwd,
                 size: None,
                 ticket,
