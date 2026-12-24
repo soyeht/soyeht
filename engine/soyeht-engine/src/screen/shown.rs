@@ -159,31 +159,53 @@ mod tests {
     /// programs, and what a person types there.
     #[test]
     fn a_placeholder_or_a_suggestion_leaves_the_input_line_empty() {
+        // Each path is written whole, so the gate's scan of what a crate reads finds it.
         macro_rules! recorded {
-            ($slug:literal, $name:literal) => {
-                (
-                    $slug,
-                    $name,
-                    include_bytes!(concat!(
-                        "../../../soyeht-transcript/tests/fixtures/",
-                        $slug,
-                        "/prompts/",
-                        $name,
-                        ".ansi"
-                    ))
-                    .as_slice(),
-                )
+            ($slug:literal, $name:literal, $path:literal) => {
+                ($slug, $name, include_bytes!($path).as_slice())
             };
         }
         let recorded = [
-            recorded!("claude", "empty-placeholder"),
-            recorded!("claude", "empty-suggestion"),
-            recorded!("claude", "empty-cleared"),
-            recorded!("claude", "typed"),
-            recorded!("codex", "empty-placeholder"),
-            recorded!("codex", "empty-after-turn"),
-            recorded!("codex", "empty-cleared"),
-            recorded!("codex", "typed"),
+            recorded!(
+                "claude",
+                "empty-placeholder",
+                "../../../soyeht-transcript/tests/fixtures/claude/prompts/empty-placeholder.ansi"
+            ),
+            recorded!(
+                "claude",
+                "empty-suggestion",
+                "../../../soyeht-transcript/tests/fixtures/claude/prompts/empty-suggestion.ansi"
+            ),
+            recorded!(
+                "claude",
+                "empty-cleared",
+                "../../../soyeht-transcript/tests/fixtures/claude/prompts/empty-cleared.ansi"
+            ),
+            recorded!(
+                "claude",
+                "typed",
+                "../../../soyeht-transcript/tests/fixtures/claude/prompts/typed.ansi"
+            ),
+            recorded!(
+                "codex",
+                "empty-placeholder",
+                "../../../soyeht-transcript/tests/fixtures/codex/prompts/empty-placeholder.ansi"
+            ),
+            recorded!(
+                "codex",
+                "empty-after-turn",
+                "../../../soyeht-transcript/tests/fixtures/codex/prompts/empty-after-turn.ansi"
+            ),
+            recorded!(
+                "codex",
+                "empty-cleared",
+                "../../../soyeht-transcript/tests/fixtures/codex/prompts/empty-cleared.ansi"
+            ),
+            recorded!(
+                "codex",
+                "typed",
+                "../../../soyeht-transcript/tests/fixtures/codex/prompts/typed.ansi"
+            ),
         ];
         let second = Duration::from_secs(1);
         for (slug, name, output) in recorded {
