@@ -490,6 +490,16 @@ fn a_release_with_nobody_to_ask_is_done_at_the_second_press() {
 }
 
 #[test]
+fn the_sheet_calls_the_source_what_the_window_calls_it() {
+    let (free, all) = (state_with("agent", Value::Null, json!([])), computers());
+    let opened = Held::open(&free, &all, "p", |_| {}).unwrap();
+    assert_eq!(opened.sheet.source, "Computer e0");
+    let state = banner_state("source", "prepared", "e1");
+    let over = Held::over_unfinished(&state, &all, ("m1", Action::CancelMove), |_| {}).unwrap();
+    assert_eq!(over.sheet.source, "Computer e0");
+}
+
+#[test]
 fn a_move_that_did_not_commit_is_cancelled_with_nobody_to_ask() {
     let away = without_e1();
     let over = |state: &str, action| {
