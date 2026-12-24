@@ -199,7 +199,7 @@
       let identity = "\(content):\(shown.fromLine):\(shown.toLine)"
       if identity != drawn {
         ranges = caret.selections(
-          in: shown, previous: ranges, text: text, from: start)
+          in: shown, previous: ranges, text: text, from: start, lineMove: view.lineMove)
         (text, start, drawn) = (EditorEditing.viewportText(shown.lines), shown.fromLine, identity)
         (drawnContent, drawnTo, drawnLook) = (content, page.toLine, look)
       }
