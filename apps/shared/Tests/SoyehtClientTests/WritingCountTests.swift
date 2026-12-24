@@ -58,7 +58,8 @@
 
     private static func document(_ file: FileDocument) -> WritingDocument {
       WritingDocument(
-        file: file, kind: .screenplay, section: .screenplays, sidecarRevision: "0", font: .reading_serif,
+        file: file, kind: .screenplay, section: .screenplays, sidecarRevision: "0",
+        font: .reading_serif,
         focusMode: false, fullWidth: false)
     }
 
