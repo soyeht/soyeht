@@ -213,9 +213,15 @@ impl Call<'_, '_> {
 
     /// "Cancel the move" when the window has no computer to ask at the other end: only the source is
     /// asked. It is released while it has not committed; one that has can only be released by force,
-    /// which the person chooses.
+    /// which the person chooses. A source that does not answer is asked for a request's time, and
+    /// then the cancel is not done here yet.
     fn cancel_source(&self, move_id: &str, choice: &Choice) -> Result<Outcome, Outcome> {
-        let source = self.read(End::Source, move_id, Persist::Patient, None)?;
+        let source = match self.status(End::Source, move_id, Persist::Bounded) {
+            Err(Halt::Failed(error)) if is_lost(&error) => {
+                return Err(Outcome::Paused(Pause::CancellingHere));
+            }
+            status => self.heard(End::Source, status, None)?,
+        };
         match state_of(&source) {
             Some(MoveState::Committed) => return Err(Outcome::Paused(Pause::Nowhere)),
             Some(MoveState::Committing) => return Err(Outcome::Paused(Pause::Committing)),

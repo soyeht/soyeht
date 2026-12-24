@@ -667,9 +667,10 @@ was removed, its engine was replaced, or another client made the move. The sourc
 without it:
 
 - **Before the commit** "Cancel the move" is `move.cancel` on the source alone, with no try at the other
-  end. A source that is `committing` is sent nothing: it leaves the pause `movePausedCommitting`, whose
-  "Cancel the move" reads the source again. One that is `committed` is not cancelled: the person is
-  offered the release.
+  end. The offer on a `committing` source is no promise that a cancel is sent: the button reads
+  `move.status` first, and sends nothing while the source is still `committing` (the pause is
+  `movePausedCommitting`), cancels when it is back at `prepared`, and cancels nothing when it is
+  `committed` (the person is offered the release).
 - **After the commit** "Release it here anyway" is the forced release above, and the client asks first
   (section 10.5). The carrier's own wait, `forceReleaseAfterMs`, applies only when there is a computer
   to try: here it would guard nothing, so it is skipped, and the source's lease is the only guard.
@@ -677,9 +678,9 @@ without it:
   `moveReleaseIn`, with the time left in whole minutes, rounded up. The client counts it from the
   source's `at` of the commit (`Pane.move`) and `moveLeaseSec`; when there is no `at`, or its clock and
   the source's disagree so that the result is outside the lease, it says the whole lease.
-- **When the source does not answer** its `move.cancel`, the pause is `movePausedCancellingHere`, and
-  "Cancel the move" asks it again. The `move.status` read before it is waited for as any read of the
-  carrier is, with no pause, until the source answers or the person cancels the wait.
+- **When the source does not answer**, the pause is `movePausedCancellingHere`, and "Cancel the move"
+  asks it again. The `move.status` before the cancel is asked again for `requestTimeoutMs`, counted
+  from the first try, and then nothing more is sent.
 
 What the other computer still holds ends with its own cleanup. Nobody tells it, and the source never
 learns whether it started the session.

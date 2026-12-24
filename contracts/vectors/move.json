@@ -3331,6 +3331,47 @@
         ]
       },
       {
+        "name": "a source that does not answer is asked for a request's time and then left to the person",
+        "section": "8.3",
+        "start": {
+          "source": "prepared"
+        },
+        "faults": [
+          {
+            "on": "source move.status",
+            "do": "disconnect",
+            "times": 99
+          }
+        ],
+        "actions": [
+          "cancelAlone"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "cancelling_here"
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "source move.status",
+          "source move.status",
+          "source move.status",
+          "source move.status",
+          "source move.status",
+          "source move.status",
+          "source move.status",
+          "source move.status",
+          "source move.status",
+          "source move.status",
+          "source move.status",
+          "source move.status"
+        ],
+        "states": {
+          "source": "prepared"
+        }
+      },
+      {
         "name": "a source that does not answer the cancel is still to be released",
         "section": "8.3",
         "start": {
