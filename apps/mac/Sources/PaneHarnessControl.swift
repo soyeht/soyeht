@@ -10,6 +10,9 @@ struct PaneHarnessControl: View {
   let pane: Pane
   let agent: AgentSession
   @State private var presented = false
+  @State private var submission = HarnessSwitchSubmission()
+  /// The account action the popover left to be asked about.
+  @State private var asked: AgentAccountItem?
 
   private var control: HarnessSwitchControl {
     HarnessSwitchModel.control(
@@ -33,8 +36,13 @@ struct PaneHarnessControl: View {
     .accessibilityHint(HarnessSwitchControl.accessibilityHint)
     .accessibilityIdentifier("switch-harness-\(pane.paneId)")
     .disabled(!client.canSwitchAgentHarness(pane.paneId))
+    .closesWhenItsSubjectChanges(client: client, paneId: pane.paneId, isPresented: $presented)
+    .forgetsTheQuestion($asked, whenOpened: presented)
+    .asksBeforeSigningOut($asked, client: client, paneId: pane.paneId)
     .popover(isPresented: $presented, arrowEdge: .bottom) {
-      AgentHarnessSwitchPicker(client: client, pane: pane, isPresented: $presented)
+      AgentHarnessSwitchPicker(
+        client: client, pane: pane, isPresented: $presented, submission: submission,
+        asked: $asked)
         .ignoresStrayKeys()
     }
     .returnsFocusToComposer(whenClosed: presented)

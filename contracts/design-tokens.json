@@ -385,6 +385,7 @@
     "switchPopoverWidth": 380,
     "harnessPickerWidth": 420,
     "harnessListHeight": 260,
+    "switchConfigurationHeight": 132,
     "searchFieldHeight": 32,
     "modelFieldHeight": 30,
     "taskDot": 6,

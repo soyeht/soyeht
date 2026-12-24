@@ -16,8 +16,8 @@ struct WorkspaceWindow: View {
   @State private var addingMachine = false
   @State private var navigation = WorkspaceNavigation()
   @State private var zoom = PaneZoom()
-  @State private var paneToClose: String?
-  @State private var workspaceToClose: String?
+  @State private var paneToClose: AskedClose?
+  @State private var workspaceToClose: AskedClose?
   @State private var newPaneDraft: NewPaneDraft?
   @State private var showPairing = false
   @State private var deviceToRevoke: String?
@@ -41,11 +41,9 @@ struct WorkspaceWindow: View {
     }
     .projectTrustSheet(client: client, selectedWorkspaceId: selectedTaskWorkspaceId)
     .avatarSettingsSheet(client: client, selectedWorkspaceId: selectedTaskWorkspaceId)
+    .modifier(CloseQuestion(asked: $paneToClose, now: pendingPaneClose, close: closePane))
     .modifier(
-      CloseQuestions(
-        paneToClose: $paneToClose, workspaceToClose: $workspaceToClose,
-        paneClose: pendingPaneClose, workspaceClose: pendingWorkspaceClose,
-        closePane: closePane, closeWorkspace: closeWorkspace)
+      CloseQuestion(asked: $workspaceToClose, now: pendingWorkspaceClose, close: closeWorkspace)
     )
     .alert(
       "Could not complete",
@@ -287,31 +285,32 @@ struct WorkspaceWindow: View {
   /// The close of a pane that waits for its answer. What asks is `PaneClosePolicy`, shared with
   /// the iPhone: a process asks, a document only while it holds unsaved changes.
   private var pendingPaneClose: PendingClose? {
-    paneToClose.map { client.pendingClose(forPane: $0) }
+    paneToClose.map { client.pendingClose(forPane: $0.id) }
   }
   private func askToClosePane(_ paneId: String) {
-    if client.closeConfirmation(forPane: paneId) == nil {
-      closePane(paneId)
+    if let question = client.closeConfirmation(forPane: paneId) {
+      paneToClose = AskedClose(id: paneId, question: question)
     } else {
-      paneToClose = paneId
+      closePane(paneId, answered: nil)
     }
   }
-  private func closePane(_ paneId: String) {
-    Task { @MainActor in await client.closePaneSavingEdits(paneId) }
+  private func closePane(_ paneId: String, answered question: CloseConfirmation?) {
+    Task { @MainActor in await client.closePaneSavingEdits(paneId, answered: question) }
   }
-  /// The close of a workspace that waits for its answer. A workspace with no pane has nothing to
-  /// lose and closes at once (`PaneClosePolicy`, shared with the iPhone).
+  /// The close of a workspace that waits for its answer.
   private var pendingWorkspaceClose: PendingClose? {
-    workspaceToClose.map { client.pendingClose(forWorkspace: $0) }
+    workspaceToClose.map { client.pendingClose(forWorkspace: $0.id) }
   }
+  /// Asks before the workspace the person chose to close goes. A workspace with no pane has
+  /// nothing to lose and closes at once (`PaneClosePolicy`, shared with the iPhone).
   private func askToCloseWorkspace(_ workspaceId: String) {
-    if client.closeConfirmation(forWorkspace: workspaceId) == nil {
-      closeWorkspace(workspaceId)
+    if let question = client.closeConfirmation(forWorkspace: workspaceId) {
+      workspaceToClose = AskedClose(id: workspaceId, question: question)
     } else {
-      workspaceToClose = workspaceId
+      closeWorkspace(workspaceId, answered: nil)
     }
   }
-  private func closeWorkspace(_ workspaceId: String) {
+  private func closeWorkspace(_ workspaceId: String, answered question: CloseConfirmation?) {
     let order = client.workspaces.map(\.workspaceId)
     let wasSelected = selectedTaskWorkspaceId == workspaceId
     let replacement = WorkspaceTabStripPolicy.selectionAfterClosing(
@@ -325,7 +324,8 @@ struct WorkspaceWindow: View {
       }
     }
     Task { @MainActor in
-      let closed = await client.closeWorkspaceReportingFailure(workspaceId)
+      let closed = await client.closeWorkspaceReportingFailure(
+        workspaceId, answered: question)
       if !closed, wasSelected, client.workspaces.contains(where: { $0.workspaceId == workspaceId })
       {
         selectWorkspace(workspaceId)
@@ -723,29 +723,31 @@ private struct EmptyWorkspaceView: View {
   }
 }
 
-/// The questions a person answers before a pane or a workspace they chose to close goes. A
-/// question can also go by itself, and `PendingClose` says what the close becomes then.
-private struct CloseQuestions: ViewModifier {
-  @Binding var paneToClose: String?
-  @Binding var workspaceToClose: String?
-  let paneClose: PendingClose?
-  let workspaceClose: PendingClose?
-  let closePane: (String) -> Void
-  let closeWorkspace: (String) -> Void
+/// What the person chose to close, with the question they were asked: their answer is to that one,
+/// whatever became of the pane while they read it.
+private struct AskedClose {
+  let id: String
+  let question: CloseConfirmation
+}
+
+/// The question a person answers before a pane or a workspace they chose to close goes. It can
+/// also go by itself, and `PendingClose` says what the close becomes then.
+private struct CloseQuestion: ViewModifier {
+  @Binding var asked: AskedClose?
+  let now: PendingClose?
+  let close: (String, CloseConfirmation?) -> Void
 
   func body(content: Content) -> some View {
     content
-      .questionSheet(paneClose?.question.map(QuestionPresentation.closing)) { answer in
-        if answer == .confirm, let id = paneToClose { closePane(id) }
-        paneToClose = nil
+      .questionSheet(asked.map { .closing($0.question) }) { answer in
+        let answered = asked
+        asked = nil
+        if answer == .confirm, let answered { close(answered.id, answered.question) }
       }
-      .questionSheet(workspaceClose?.question.map(QuestionPresentation.closing)) { answer in
-        if answer == .confirm, let id = workspaceToClose { closeWorkspace(id) }
-        workspaceToClose = nil
-      }
-      .onChange(of: paneClose) { _, now in now?.settle(&paneToClose, close: closePane) }
-      .onChange(of: workspaceClose) { _, now in
-        now?.settle(&workspaceToClose, close: closeWorkspace)
+      .onChange(of: now) { _, now in
+        var id = asked?.id
+        now?.settle(&id) { close($0, nil) }
+        if id == nil { asked = nil }
       }
   }
 }

@@ -450,7 +450,10 @@ impl State {
                         to: running.to_harness.clone(),
                         phase: Phase::Switching,
                         reason: None,
+                        restored: false,
                     });
+                // An answer still on its way was lost with the old connection.
+                view.switch_request = None;
             }
         }
         for entry in requests {

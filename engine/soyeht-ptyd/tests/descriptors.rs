@@ -135,7 +135,7 @@ fn a_closed_terminal_that_a_detached_program_holds_is_waited_for_once() {
     });
     let quickest = again.min().unwrap();
     eprintln!("first refusal {first:?}, quickest of the next {quickest:?}");
-    assert!(is_running(escaped), "nothing held the terminal");
+    assert!(is_running(escaped), "the detached program had ended");
     let _ = Command::new("kill").arg(escaped.to_string()).status();
     assert!(
         cfg!(target_os = "macos") || first >= LIMIT_OF_THE_WAIT,
