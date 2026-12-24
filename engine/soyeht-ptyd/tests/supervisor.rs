@@ -5,7 +5,6 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use soyeht_ptyd::{client::Client, wire::*};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
 use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -460,32 +459,10 @@ fn pipe_guard_preserves_native_exit_code_and_reports_spawn_failure() {
     ));
 }
 
-/// An adapter whose child starts its own session, as a shell tool does. The
-/// child leaves the adapter's process group, so killing the group misses it.
-fn adapter_with_escaped_child(daemon: &Daemon, kind: ProcessKind) -> (Spawn, PathBuf) {
-    let marker = daemon.directory.join("escaped.pid");
-    let mut config = daemon.shell();
-    config.kind = kind;
-    config.argv = vec![
-        "/usr/bin/perl".into(),
-        "-e".into(),
-        r#"use POSIX qw(setsid);
-        if (fork() == 0) {
-            setsid();
-            open(my $file, '>', $ARGV[0]); print $file $$; close $file;
-            exec('sleep', '300');
-        }
-        sleep 300;"#
-            .into(),
-        marker.to_string_lossy().into_owned(),
-    ];
-    (config, marker)
-}
-
 #[test]
 fn closing_an_agent_adapter_ends_children_that_left_its_process_group() {
     let (daemon, mut client) = Daemon::start();
-    let (config, marker) = adapter_with_escaped_child(&daemon, ProcessKind::PipesAcp);
+    let (config, marker) = shell_with_escaped_child(&daemon, ProcessKind::PipesAcp);
     let instance = spawn(&mut client, config);
     let escaped = wait_for_pid(&marker);
     assert!(is_running(escaped) && is_running(instance.pid));
@@ -499,7 +476,7 @@ fn closing_an_agent_adapter_ends_children_that_left_its_process_group() {
 #[test]
 fn closing_a_terminal_keeps_the_group_only_rule() {
     let (daemon, mut client) = Daemon::start();
-    let (config, marker) = adapter_with_escaped_child(&daemon, ProcessKind::Pty);
+    let (config, marker) = shell_with_escaped_child(&daemon, ProcessKind::Pty);
     let instance = spawn(&mut client, config);
     let escaped = wait_for_pid(&marker);
 
