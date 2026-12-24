@@ -233,6 +233,7 @@ mod tests {
             Probe::system()
         }
         let root = temporary("once");
+        fs::create_dir_all(&root).unwrap();
         fs::write(root.join("a.txt"), "one\n").unwrap();
         commit_baseline(&root);
         let service = Service::new(Box::new(SystemGit(counted)));
