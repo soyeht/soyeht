@@ -340,8 +340,7 @@ private struct WritingPresentationViewport: NSViewRepresentable {
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
-      if !applying { placeCaret() }
-      guard !applying, let position = text.position(utf16Offset: textView.selectedRange().location)
+      guard !applying, let position = text.place(caret, at: textView.selectedRange())
       else { return }
       parent.activeLine = position.line
     }

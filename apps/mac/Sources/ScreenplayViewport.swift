@@ -141,8 +141,7 @@ struct ScreenplayViewport: WritingScrollViewport {
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
-      if !applying { placeCaret() }
-      guard !applying, let position = text.position(utf16Offset: textView.selectedRange().location)
+      guard !applying, let position = text.place(caret, at: textView.selectedRange())
       else { return }
       if parent.activeLine != position.line {
         parent.activeLine = position.line

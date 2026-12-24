@@ -217,6 +217,15 @@
     client.editorWriteQueues["file-1"] = queue
   }
 
+  /// A key asks for the caret's page, and the connection ends while that is read.
+  @MainActor private func loseTheConnectionInTheRead(of surface: CaretSurface) async throws {
+    let client = surface.engine.client
+    surface.engine.beforeRead = { _ in client.disconnect() }
+    surface.type("A")
+    try await until { !client.connected }
+    await letRun()
+  }
+
   @MainActor private func letRun() async { for _ in 0..<200 { await Task.yield() } }
 
   @MainActor @Test func aCaretPutElsewhereDropsTheKeysThatWaited() async throws {
@@ -320,10 +329,7 @@
   @MainActor @Test func aConnectionThatEndsWhileThePageIsReadRaisesNoAlert() async throws {
     let surface = try await scrolledAway()
     let client = surface.engine.client
-    surface.engine.beforeRead = { _ in client.disconnect() }
-    surface.type("A")
-    try await until { !client.connected }
-    await letRun()
+    try await loseTheConnectionInTheRead(of: surface)
     #expect(client.problem == nil)
     #expect(client.editorWriteQueues.isEmpty)
     #expect(surface.engine.revision == 1)
@@ -335,10 +341,7 @@
     let surface = try await scrolledAway()
     let client = surface.engine.client
     holdAnEdit(in: client)
-    surface.engine.beforeRead = { _ in client.disconnect() }
-    surface.type("A")
-    try await until { !client.connected }
-    await letRun()
+    try await loseTheConnectionInTheRead(of: surface)
     #expect(client.problem == nil)
 
     surface.engine.beforeRead = nil
