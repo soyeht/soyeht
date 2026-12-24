@@ -57,6 +57,7 @@ gh api repos/{owner}/{repo}/actions/jobs/JOB/logs | grep -E 'FAILED|✘| error: 
 gh run rerun RUN --failed                                     # when no runner took a part
 ```
 
+`gh pr checks` prints `fail` also for a part that was stopped or never ran: `parts` tells them apart.
 RUN and JOB are the two numbers of the link that `gh pr checks` prints; the braces are for `gh` to fill in.
 `gh run view --log-failed` gives the same only when the whole run has ended. A part that never ran tested nothing, so the
 run gives no verdict: `merge-gate` and `check-all` are skipped, and `parts-outcome` prints the command to rerun. The log of the job `plan` names every step left to the full tier, with the reason.
