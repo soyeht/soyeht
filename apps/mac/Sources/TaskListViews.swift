@@ -4,10 +4,8 @@ import SwiftUI
 
 struct TaskList: View {
   @Bindable var client: EngineClient
-  let tasks: [TaskRecord]
+  let groups: [TaskSection]
   let open: (TaskRecord) -> Void
-
-  private var visibleStates: [TaskState] { TaskPresentation.listStates(tasks) }
 
   var body: some View {
     GeometryReader { geometry in
@@ -15,12 +13,8 @@ struct TaskList: View {
         LazyVStack(alignment: .leading, spacing: 0) {
           TaskListHeader()
           Rectangle().fill(MacTheme.well).frame(height: 1)
-          ForEach(visibleStates, id: \.rawValue) { state in
-            let rows = tasks.filter { $0.state == state }.sorted(by: TaskPresentation.listPrecedes)
-            if !rows.isEmpty {
-              TaskListGroup(
-                client: client, state: state, tasks: rows, open: open)
-            }
+          ForEach(groups) { group in
+            TaskListGroup(client: client, title: group.title, tasks: group.tasks, open: open)
           }
         }.frame(
           minWidth: max(DesignTokens.Layout.taskListMinimumWidth, geometry.size.width),
@@ -60,7 +54,7 @@ struct TaskListHeader: View {
 
 struct TaskListGroup: View {
   @Bindable var client: EngineClient
-  let state: TaskState
+  let title: String
   let tasks: [TaskRecord]
   let open: (TaskRecord) -> Void
 
@@ -69,7 +63,7 @@ struct TaskListGroup: View {
       HStack(spacing: MacTheme.Space.x8) {
         Image(systemName: "chevron.down").font(
           .system(size: MacTheme.TypeScale.caption, weight: .semibold))
-        Text(state.title.uppercased())
+        Text(title.uppercased())
           .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .bold)).tracking(0.8)
         Text("\(tasks.count)").font(MacTheme.ui(MacTheme.TypeScale.micro, weight: .bold))
           .padding(.horizontal, MacTheme.Space.x7).padding(.vertical, MacTheme.Space.x1)

@@ -4,7 +4,12 @@
 //! Every update the engine pushes carries the whole message it changes, so folding an update in
 //! replaces the message with the same `localId`.
 
-use crate::{Error, Result, cards::CardState, markdown::plain_line, switch::HarnessSwitchView};
+use crate::{
+    Error, Result,
+    cards::CardState,
+    markdown::plain_line,
+    switch::{self, HarnessSwitchView},
+};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use soyeht_protocol::{
     AgentMessageUpdateKind, AgentThoughtUpdateKind, ConfigOption, ConfigValue, Pane, PaneState,
@@ -101,6 +106,10 @@ pub struct AgentView {
     pub cards: CardState,
     /// The pane's last switch to another harness.
     pub harness_switch: Option<HarnessSwitchView>,
+    /// The request of a switch this window sent and has not seen started.
+    pub switch_request: Option<switch::Request>,
+    /// How many switches of the pane were started while it was held here.
+    pub switches_started: u32,
 }
 
 impl AgentView {
@@ -370,8 +379,6 @@ macro_rules! tool_event {
     }};
 }
 
-/// The pane an update belongs to and the message it leaves behind. Terminal output,
-/// configuration changes and subagent runs arrive with the transcript instead.
 /// Whether an update still on the wire is the growing text of a reply or a thought: it carries
 /// the whole text so far, so a client that does not show the pane can leave it for the reload.
 /// A finished message, a tool call, a subagent, a plan and usage are not.
@@ -387,6 +394,8 @@ pub fn is_growing_text(params: &serde_json::Value) -> bool {
         ))
 }
 
+/// The pane an update belongs to and the message it leaves behind. Terminal output and subagent
+/// runs arrive with the transcript instead.
 pub fn message_of(update: PaneUpdateEvent) -> Option<(String, TranscriptMessage)> {
     Some(match update {
         PaneUpdateEvent::V0(value) => {
@@ -445,7 +454,19 @@ pub fn message_of(update: PaneUpdateEvent) -> Option<(String, TranscriptMessage)
             built.usage = Some(value.usage);
             (value.pane_id, built)
         }
-        PaneUpdateEvent::V6(_) | PaneUpdateEvent::V7(_) | PaneUpdateEvent::V8(_) => return None,
+        PaneUpdateEvent::V7(value) => {
+            // The line is the engine's. Without it (an older engine) the transcript brings it.
+            let built = base(
+                value.local_id,
+                value.generation,
+                value.seq,
+                (TranscriptRole::System, TranscriptKind::System),
+                value.text?,
+                true,
+            );
+            (value.pane_id, built)
+        }
+        PaneUpdateEvent::V6(_) | PaneUpdateEvent::V8(_) => return None,
     })
 }
 
@@ -600,6 +621,16 @@ impl Controls {
         })
     }
 
+    /// The controls while the engine switches the pane's agent: it takes no message until the
+    /// switch ends, so the composer keeps what is typed and says why.
+    pub fn during_switch(mut self, status: Option<&switch::Status>) -> Self {
+        if let Some(status) = status.filter(|status| status.kind == switch::StatusKind::Starting) {
+            self.placeholder.clone_from(&status.title);
+            self.action = Action::Send { enabled: false };
+        }
+        self
+    }
+
     /// The percentage the context ring's label shows.
     pub fn context_label(&self) -> String {
         self.context.map_or_else(
@@ -610,7 +641,17 @@ impl Controls {
 }
 
 /// The status word at the header's trailing edge.
-pub fn status_word(state: &PaneState, needs_authentication: bool, has_session: bool) -> String {
+pub fn status_word(
+    state: &PaneState,
+    needs_authentication: bool,
+    has_session: bool,
+    switching: bool,
+) -> String {
+    // The engine is restarting the pane on another agent: it is starting, not ready, whatever the
+    // agent it leaves says.
+    if switching {
+        return PaneState::Starting.as_str().to_owned();
+    }
     if needs_authentication {
         return "Sign in".into();
     }

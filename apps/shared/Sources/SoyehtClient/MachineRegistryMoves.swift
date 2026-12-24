@@ -44,12 +44,14 @@ extension MachineRegistry {
   }
 
   /// What "Remove" does about the machine `id` now (`MachineRemoval`). An open move is one that
-  /// starts on the machine, as its engine last told, and that this window could finish or cancel.
+  /// starts on the machine, as its engine last told, and whose pane offers something while the machine
+  /// answers: its source ends it alone when the other computer is not in the window (section 8.3).
   public func removal(of id: String) -> MachineRemoval {
     guard let handle = handles.first(where: { $0.id == id }) else { return .asks }
     let others = moveRoute(from: .machine(id))?.targets.map(\.engineId) ?? []
-    let moveOpen = handle.client.openMoves.unfinished().contains {
-      $0.otherEnd(among: others) != nil
+    let moveOpen = handle.client.openMoves.unfinished().contains { move in
+      let ends = MoveEnds(reaches: others.contains { $0 == move.peer?.engineId })
+      return !MoveAction.offered(side: move.side, state: move.state, ends: ends).isEmpty
     }
     return .of(handle.status.state, moveOpen: moveOpen)
   }
