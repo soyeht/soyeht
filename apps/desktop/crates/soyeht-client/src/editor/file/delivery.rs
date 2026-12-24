@@ -1,0 +1,210 @@
+//! How what was typed reaches the engine (contract 09, item 14a): one write at a time from the
+//! queue, which keeps a batch until the engine takes it. A connection that ends or an answer that
+//! does not come refuses nothing: the batch is sent again, on the revision it was typed on and
+//! with its key. Only an answer of the engine that refuses it drops it.
+
+use super::{Deferred, EditorFile, send};
+use crate::{
+    Effect,
+    editor::{at_least, commands::EditorCommand, commands::Unsent},
+};
+use soyeht_protocol::{
+    FileDocument, FileWriteResult,
+    client_policy::{
+        EDITOR_EDITS_FULL, EDITOR_EDITS_FULL_CONFLICT, EDITOR_EDITS_FULL_SENDING,
+        EDITOR_EDITS_HELD, EDITOR_NOT_CONNECTED, EDITOR_SAVE_RETRY_MS,
+    },
+};
+use std::time::Duration;
+
+/// The wait before a write that got no answer is sent again.
+const RETRY: Duration = Duration::from_millis(EDITOR_SAVE_RETRY_MS as u64);
+
+impl EditorFile {
+    /// The key and the number of the write on its way, for a test to answer it.
+    #[cfg(test)]
+    pub(crate) fn on_its_way(&self) -> Option<(&str, u64)> {
+        self.queue.on_its_way()
+    }
+
+    /// Sends the next write, unless one is on its way or something holds the queue.
+    pub(super) fn flush(&mut self) -> Vec<Effect> {
+        self.send_after(Duration::ZERO)
+    }
+
+    fn send_after(&mut self, after: Duration) -> Vec<Effect> {
+        if self.offline || self.waits_for_choice() {
+            return Vec::new();
+        }
+        let Some(out) = self.queue.send() else {
+            return Vec::new();
+        };
+        vec![send(EditorCommand::Write {
+            file_id: self.doc.file_id.clone(),
+            base: out.base,
+            edits: out.edits,
+            key: out.key,
+            send: out.send,
+            after,
+        })]
+    }
+
+    /// The disk changed under the draft after the last keystroke: a write would choose the draft
+    /// for a person who has not seen the other version. A text field shows no conflict, and its
+    /// draft goes on over one.
+    pub(super) fn waits_for_choice(&self) -> bool {
+        !self.writing && self.doc.conflicted && !self.queue.has_seen(&self.doc.disk_revision)
+    }
+
+    /// Whether nothing moves the queue: there is no connection, or edits wait with no write on
+    /// its way.
+    pub(super) fn is_stalled(&self) -> bool {
+        self.offline || (self.has_unsent() && !self.queue.is_sending())
+    }
+
+    /// Whether as much waits for the engine as the client keeps: no more is typed until it is
+    /// sent.
+    pub(super) fn is_full(&self) -> bool {
+        self.queue.is_full()
+    }
+
+    /// Why typing is paused while the queue is full, and what ends it.
+    pub(super) fn full_words(&self) -> &'static str {
+        if self.waits_for_choice() {
+            EDITOR_EDITS_FULL_CONFLICT
+        } else if self.offline {
+            EDITOR_EDITS_FULL
+        } else {
+            EDITOR_EDITS_FULL_SENDING
+        }
+    }
+
+    /// What the pane says of edits the engine does not have, while there is something to say.
+    pub fn notice(&self) -> Option<&'static str> {
+        if self.is_full() {
+            Some(self.full_words())
+        } else if self.offline {
+            Some(EDITOR_NOT_CONNECTED)
+        } else {
+            (self.has_unsent() && self.waits_for_choice()).then_some(EDITOR_EDITS_HELD)
+        }
+    }
+
+    /// The engine took the write of `key`.
+    pub fn written(&mut self, key: &str, result: FileWriteResult) -> Vec<Effect> {
+        if !self.queue.acknowledge(key, &result.file.revision) {
+            return Vec::new();
+        }
+        self.backoff.reset();
+        if let Some(page) = self.page.as_mut() {
+            page.revision.clone_from(&result.file.revision);
+        }
+        // An answer the engine kept for a write sent twice can be older than what is known.
+        if at_least(&result.file.revision, &self.doc.revision) {
+            self.doc = result.file;
+        }
+        self.changed_lines = result.changed_lines;
+        let mut effects = self.flush();
+        if !self.has_unsent() {
+            self.lines = self.doc.line_count;
+            effects.extend(self.settled());
+            // The matches of a search moved with the edits.
+            effects.extend(self.search_again());
+        }
+        effects
+    }
+
+    /// The write numbered `send` did not come through, for `why`.
+    pub fn write_failed(&mut self, send: u64, why: Unsent) -> Vec<Effect> {
+        if !self.queue.stopped(send) {
+            return Vec::new();
+        }
+        if why == Unsent::Refused {
+            return self.refused();
+        }
+        self.give_up_commands();
+        match why {
+            Unsent::Late => self.send_after(RETRY),
+            // It would come again at once, with everything sent each time: the next keystroke
+            // tries, and when a full queue takes none, a try after a longer wait each time.
+            Unsent::Unreadable if self.is_full() => {
+                let wait = self.backoff.next();
+                self.send_after(wait)
+            }
+            Unsent::Unreadable | Unsent::Disconnected | Unsent::Refused => Vec::new(),
+        }
+    }
+
+    /// The engine will not take the edits: what the replica made is not the file, so the page is
+    /// read again.
+    fn refused(&mut self) -> Vec<Effect> {
+        self.queue.discard();
+        self.pending = None;
+        self.replaying = false;
+        self.abandon();
+        // A format carries the range of text the discarded edits had changed: it is not made.
+        self.deferred
+            .retain(|step| !matches!(step, Deferred::Reload | Deferred::Format { .. }));
+        let mut effects = self.settled();
+        effects.extend(self.reload());
+        effects
+    }
+
+    /// An undo or redo did not come through. The engine may have made it, so the page is read
+    /// again.
+    pub fn replay_failed(&mut self) -> Vec<Effect> {
+        self.pending = None;
+        self.replaying = false;
+        self.abandon();
+        let mut effects = if self.has_unsent() {
+            Vec::new()
+        } else {
+            self.settled()
+        };
+        effects.extend(self.reload());
+        effects
+    }
+
+    /// The connection ended: what was typed waits for the next one.
+    pub fn disconnected(&mut self) {
+        self.offline = true;
+        self.queue.stop();
+        self.give_up_commands();
+    }
+
+    /// What was asked to be done after the edits, and would be done later than the person thinks,
+    /// is not done: an undo, a redo, a format. The keys that waited for the undo go with it.
+    fn give_up_commands(&mut self) {
+        let undoing = self
+            .deferred
+            .iter()
+            .any(|step| matches!(step, Deferred::Replay { .. }));
+        self.deferred
+            .retain(|step| !matches!(step, Deferred::Replay { .. } | Deferred::Format { .. }));
+        if undoing {
+            self.replaying = false;
+            self.abandon();
+        }
+    }
+
+    /// A new connection: what the engine does not have is sent to it, and the engine's file is
+    /// read again once it has.
+    pub fn reconnect(&mut self, doc: FileDocument) -> Vec<Effect> {
+        self.offline = false;
+        self.queue.stop();
+        self.reading = None;
+        self.pending = None;
+        self.replaying = false;
+        self.abandon();
+        // What waited for the edits is not done: closing the pane the person is editing, by a
+        // write that comes later, least of all.
+        self.deferred.clear();
+        if !self.has_unsent() {
+            self.lines = doc.line_count;
+        }
+        self.doc = doc;
+        let mut effects = self.reload();
+        effects.extend(self.flush());
+        effects
+    }
+}

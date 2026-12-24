@@ -319,6 +319,15 @@ impl Engine {
         } else {
             &self.commands
         };
+        if let Some(wait) = command.delay() {
+            let queue = queue.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(wait);
+                // ignored: the worker is gone only when the application quits.
+                if queue.send(command).is_err() {}
+            });
+            return Ok(());
+        }
         Ok(queue.try_send(command)?)
     }
 

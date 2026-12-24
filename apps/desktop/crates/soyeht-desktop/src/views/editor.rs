@@ -52,7 +52,8 @@ pub(super) fn file_status(
         Some(file) if file.save_status.failure().is_some() => {
             ("\u{b7} not saved", palette.danger())
         }
-        Some(file) if file.doc.dirty => ("\u{b7} unsaved", palette.warning()),
+        // "Saved" is only said of text the engine has.
+        Some(file) if file.doc.dirty || file.has_unsent() => ("\u{b7} unsaved", palette.warning()),
         Some(_) => ("\u{b7} saved", palette.muted),
     }
 }
@@ -160,10 +161,7 @@ impl Workbench {
                 format!("Ln {}, Col {}", head.line + 1, head.column + 1),
             ]
         });
-        let notice = file
-            .map(|file| file.dropped_keys)
-            .filter(|dropped| *dropped > 0)
-            .map(|dropped| format!("{dropped} keys could not be applied"));
+        let notice = file.and_then(status_notice);
         let hidden = self.state.project_panel_hidden(&workspace);
         let tabs = self.editor_tabs(cx, palette, pane);
         let finding = self.find_bar(pane, cx, palette);
@@ -407,6 +405,15 @@ pub(super) fn strip(palette: &Palette) -> Div {
         .text_color(rgb(palette.ink))
 }
 
+/// What the strip under the lines warns of: edits the engine does not have before keys that
+/// could not be applied.
+fn status_notice(file: &EditorFile) -> Option<String> {
+    let dropped = file.dropped_keys;
+    file.notice()
+        .map(str::to_owned)
+        .or_else(|| (dropped > 0).then(|| format!("{dropped} keys could not be applied")))
+}
+
 /// The strip under the lines: the language, the encoding, the line ending and the caret.
 fn status_bar(
     status: Option<[String; 3]>,
@@ -434,7 +441,7 @@ fn status_bar(
 mod tests {
     use super::*;
     use crate::theme::ThemeName;
-    use soyeht_protocol::{EditorSaveFailure, FileDocument};
+    use soyeht_protocol::{EditorSaveFailure, FileDocument, client_policy::EDITOR_NOT_CONNECTED};
 
     fn file(dirty: bool) -> EditorFile {
         let doc: FileDocument = serde_json::from_value(serde_json::json!({
@@ -461,5 +468,24 @@ mod tests {
         );
         file.save_status.saved();
         assert_eq!(file_status(Some(&file), false, palette).0, "\u{b7} unsaved");
+    }
+
+    #[test]
+    fn text_the_engine_does_not_have_is_not_said_saved_and_the_strip_says_why() {
+        let palette = ThemeName::DEFAULT.palette();
+        let mut file = file(false);
+        let page = serde_json::from_value(serde_json::json!({
+            "file": file.doc, "source": "buffer", "fromLine": 0, "toLine": 1,
+            "lines": [{"line": 0, "text": "a", "highlights": []}]
+        }))
+        .unwrap();
+        file.install(&page, 1);
+        assert!(file.retype("ax", (2, 2)).is_ok());
+        file.doc.dirty = false;
+        assert_eq!(file_status(Some(&file), false, palette).0, "\u{b7} unsaved");
+        assert_eq!(status_notice(&file), None);
+
+        file.disconnected();
+        assert_eq!(status_notice(&file).as_deref(), Some(EDITOR_NOT_CONNECTED));
     }
 }
