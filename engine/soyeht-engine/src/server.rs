@@ -302,8 +302,8 @@ async fn read_requests(
             state.dispatch(&connection, request)
         })
         .await;
-        let outcome = match outcome {
-            Ok(Outcome::Offload(offload)) if offload.is_concurrent() => {
+        let outcome = match resolve_offload(&core, outcome, true).await {
+            Ok(Outcome::Offload(offload)) => {
                 // Its reply goes out when the work is done. The requests behind it do not wait.
                 let Ok(permit) = Arc::clone(&concurrent).acquire_owned().await else {
                     return CloseReason::WorkerFailed;
@@ -321,7 +321,7 @@ async fn read_requests(
                 ));
                 continue;
             }
-            other => resolve_offload(&core, other).await,
+            other => other,
         };
         let outcome = match outcome {
             Ok(Outcome::Catalog { method, params }) => {
@@ -379,7 +379,7 @@ async fn answer_concurrent(
     request: Concurrent,
     _permit: OwnedSemaphorePermit,
 ) {
-    let outcome = resolve_offload(&core, Ok(Outcome::Offload(request.offload))).await;
+    let outcome = resolve_offload(&core, Ok(Outcome::Offload(request.offload)), false).await;
     request.operation.finish(&outcome);
     if let Err(reason) =
         send_outcome(&outbox, request.method, request.request_id, false, outcome).await
@@ -550,13 +550,17 @@ async fn catalog_result(
 /// applies its result under the Core lock (ADR 0079). Late or failed work is
 /// answered with the request's timeout error; its result is discarded. The apply
 /// step may itself ask to wait again (a delete that waits for the saves it started
-/// after the jobs that were running); the request decides how many times.
+/// after the jobs that were running); the request decides how many times. With `in_order` it
+/// gives back a wait that lets the requests behind this one go on (`Offload::concurrent`).
 async fn resolve_offload(
     core: &Shared,
-    outcome: crate::errors::Result<Outcome>,
+    mut outcome: crate::errors::Result<Outcome>,
+    in_order: bool,
 ) -> crate::errors::Result<Outcome> {
-    let mut outcome = outcome;
     while let Ok(Outcome::Offload(offload)) = outcome {
+        if in_order && offload.is_concurrent() {
+            return Ok(Outcome::Offload(offload));
+        }
         let (timeout, work, expire) = offload.into_parts();
         let apply = match tokio::time::timeout(timeout, tokio::task::spawn_blocking(work)).await {
             Ok(Ok(apply)) => apply,
@@ -694,7 +698,7 @@ mod tests {
             },
             |_, result| result.map(|()| Outcome::Queued),
         );
-        let result = resolve_offload(&core, Ok(Outcome::Offload(offload))).await;
+        let result = resolve_offload(&core, Ok(Outcome::Offload(offload)), false).await;
         assert!(matches!(
             result,
             Err(Error::Internal(message)) if message == "bounded work timed out"
