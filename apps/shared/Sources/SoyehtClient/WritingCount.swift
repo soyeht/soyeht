@@ -44,10 +44,11 @@ struct WritingCountClock: Equatable {
 
   func isAsking(_ fileId: String) -> Bool { counts[fileId]?.isAsking == true }
 
-  /// The engine has another text of the document than the one that was counted.
-  func textChanged(_ fileId: String) {
+  /// The engine has another text of the document than the one that was counted. With `isReplaced`
+  /// the pane shows that text already, under the structure of the one before, and does not wait.
+  func textChanged(_ fileId: String, isReplaced: Bool = false) {
     guard let client, client.connected, let view = client.writingDocuments[fileId],
-      view.structure != nil || counts[fileId] != nil
+      view.structure != nil || counts[fileId] != nil || isReplaced
     else { return }
     let count = counts[fileId] ?? Count()
     counts[fileId] = count
@@ -56,7 +57,7 @@ struct WritingCountClock: Equatable {
     count.wait?.cancel()
     // The answer asks again.
     guard !count.isAsking else { return }
-    guard due > now else { return ask(fileId, count) }
+    guard due > now, !isReplaced else { return ask(fileId, count) }
     count.wait = Task { [weak self, weak client] in
       do { try await Task.sleep(for: .milliseconds(due - now)) } catch { return }
       await client?.settleEditorWrites(fileId)

@@ -30,14 +30,20 @@ extension EngineClient {
         pane.writingSection == document.section,
         editorFiles[document.file.fileId]?.file.paneId == pane.paneId
       else { throw ClientFailure.invalidSnapshot }
-      let fileId = document.file.fileId
-      // The page stays while it has edits the engine does not, and a screenplay is not drawn
-      // without the structure of its page.
-      replacement[fileId] = WritingDocumentView(
-        document: document,
-        structure: hasUnacknowledgedEdits(fileId) ? writingDocuments[fileId]?.structure : nil)
+      replacement[document.file.fileId] = writingView(of: document)
     }
     writingDocuments = replacement
+  }
+
+  /// `document` as the engine gave it. The page stays while it has edits the engine does not, and
+  /// so does the structure of that page, without which no screenplay is drawn. This asks about
+  /// every such edit, as a snapshot comes before they are sent again; the load of a structure waits
+  /// until they are sent, and asks only about refused ones (`holdsRefusedEdits`).
+  private func writingView(of document: WritingDocument) -> WritingDocumentView {
+    let fileId = document.file.fileId
+    return WritingDocumentView(
+      document: document,
+      structure: hasUnacknowledgedEdits(fileId) ? writingDocuments[fileId]?.structure : nil)
   }
 
   func applyWritingEvent(_ params: JsonValue) throws {
@@ -135,12 +141,10 @@ extension EngineClient {
   /// Reads what a pane shows besides the text: the count, the elements, the scenes, the slides.
   /// Nil when the document is past what the engine reads, which the pane says in place, and when
   /// its text went on changing, for which it is asked again once it is still. Neither is a failure.
+  /// While the engine refuses what was typed it is the structure of the page on screen, if any.
   @discardableResult
   public func loadWritingStructure(fileId: String) async throws -> WritingStructureResult? {
-    // The page on screen is not the engine's text: the structure stays that of the page.
-    if holdsRefusedEdits(fileId), let structure = writingDocuments[fileId]?.structure {
-      return structure
-    }
+    if holdsRefusedEdits(fileId) { return writingDocuments[fileId]?.structure }
     do {
       let result: WritingStructureResult = try await withWritingRevision(fileId) { revision in
         let value = try await self.request(
@@ -215,7 +219,7 @@ extension EngineClient {
           fullWidth: fullWidth, idempotencyKey: key)
       ).decoded(WritingPreferencesResult.self)
     }
-    writingDocuments[fileId] = WritingDocumentView(document: result.document)
+    writingDocuments[fileId] = writingView(of: result.document)
     return result
   }
 
@@ -284,7 +288,8 @@ extension EngineClient {
   ) async throws -> WritingBeatResult {
     let key = UUID().uuidString
     let result: WritingBeatResult = try await withWritingRevision(fileId) { revision in
-      try await self.mutation(
+      try self.refuseWhilePaused(fileId)
+      return try await self.mutation(
         .writingBeatPut,
         WritingBeatPutParams(
           fileId: fileId, baseRevision: revision, beatId: beatId,
@@ -300,7 +305,8 @@ extension EngineClient {
   public func deleteWritingBeat(fileId: String, beatId: String) async throws -> WritingBeatResult {
     let key = UUID().uuidString
     let result: WritingBeatResult = try await withWritingRevision(fileId) { revision in
-      try await self.mutation(
+      try self.refuseWhilePaused(fileId)
+      return try await self.mutation(
         .writingBeatDelete,
         WritingBeatDeleteParams(
           fileId: fileId, baseRevision: revision, beatId: beatId, idempotencyKey: key)
@@ -308,6 +314,14 @@ extension EngineClient {
     }
     try await acceptWritingBeatResult(result, fileId: fileId)
     return result
+  }
+
+  /// A beat is of a text the engine has, which is not the one on screen while typing is paused.
+  private func refuseWhilePaused(_ fileId: String) throws {
+    guard holdsRefusedEdits(fileId), let text = editorFiles[fileId].flatMap(editorPauseText) else {
+      return
+    }
+    throw ClientFailure.editorCommand(text)
   }
 
   private func writingRevision(_ fileId: String) throws -> String {
@@ -321,7 +335,7 @@ extension EngineClient {
     _ result: WritingVariantResult
   ) async throws -> WritingVariantResult {
     let fileId = result.document.file.fileId
-    writingDocuments[fileId] = WritingDocumentView(document: result.document)
+    writingDocuments[fileId] = writingView(of: result.document)
     upsertEditor(result.document.file)
     try await readWritingPage(fileId)
     _ = try await loadWritingStructure(fileId: fileId)
@@ -350,7 +364,7 @@ extension EngineClient {
 
   private func acceptWritingBeatResult(_ result: WritingBeatResult, fileId: String) async throws {
     guard result.document.file.fileId == fileId else { throw ClientFailure.invalidFrame }
-    writingDocuments[fileId] = WritingDocumentView(document: result.document)
+    writingDocuments[fileId] = writingView(of: result.document)
     upsertEditor(result.document.file)
     _ = try await loadWritingStructure(fileId: fileId)
   }
@@ -360,7 +374,7 @@ extension EngineClient {
   ) {
     guard upsertPane(pane) else { return }
     acceptEditorRead(viewport)
-    writingDocuments[document.file.fileId] = WritingDocumentView(document: document)
+    writingDocuments[document.file.fileId] = writingView(of: document)
     if selectPane { select(pane.paneId) }
   }
 

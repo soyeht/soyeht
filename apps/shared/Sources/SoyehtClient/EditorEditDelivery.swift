@@ -347,7 +347,7 @@ extension EngineClient {
       $0.textDiscards += 1
     }
     acceptEditorRead(page, requested: EditorViewportPaging.pageLines)
-    writingCounts.textChanged(fileId)
+    writingCounts.textChanged(fileId, isReplaced: true)
   }
 
   /// The button and the key ask to give up what the engine refused: the pane asks once first.

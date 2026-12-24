@@ -112,6 +112,17 @@
     #expect(kept != nil && kept != "\(pane.engine.revision)")
     try await client.loadWritingStructure(fileId: "file-1")
     #expect(structure() == kept)
+    // The font can be changed. A beat, of a text that is not on screen, cannot.
+    try await client.setWritingPreferences(fileId: "file-1", font: .sans)
+    #expect(structure() == kept)
+    let put = await #expect(throws: ClientFailure.self) {
+      try await client.putWritingBeat(
+        fileId: "file-1", title: "Beat", body: "", category: .story, order: 0)
+    }
+    let deleted = await #expect(throws: ClientFailure.self) {
+      try await client.deleteWritingBeat(fileId: "file-1", beatId: "beat-1")
+    }
+    #expect([put, deleted].map { $0?.localizedDescription } == [said, said])
 
     client.discardOffer(in: pane.engine.view)?()
     #expect(pane.engine.view?.asksToDiscard == true)
@@ -121,6 +132,8 @@
     #expect(pane.engine.view?.asksToDiscard == true)
     client.answerDiscardQuestion(in: "file-1", discards: true)
     try await until { pane.engine.view?.takesEdits == true }
+    // The text is the file's now, and its structure is asked for at once.
+    #expect(client.writingCounts.isAsking("file-1") || structure() == "\(pane.engine.revision)")
     try await pane.settle()
     #expect(pane.source == "theirs")
     try await until { structure() == "\(pane.engine.revision)" }

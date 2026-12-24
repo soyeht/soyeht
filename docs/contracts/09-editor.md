@@ -173,7 +173,8 @@ watches the disk, keeps history); the app renders and edits.
       with `stale_version` pauses it as it does an editor pane: the text stays, to be selected and
       copied, and the line under the page says why and offers to load the current text, which asks
       once. What the engine reads from the text (its scenes, slides and count) stays that of the
-      text on screen until then. The same line says when as much waits as the client keeps. An
+      text on screen until then, and a beat of its board is not added, changed or deleted: the
+      client says why typing is paused. The same line says when as much waits as the client keeps. An
       edit refused for any other reason is told and dropped, with what was typed after it. The
       pane then shows the text the engine has, also when the refusal left the file at the same
       revision (`disk_full`), and takes no key until that text is on screen: a key typed on the

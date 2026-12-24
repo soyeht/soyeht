@@ -57,7 +57,10 @@
           paneId: "pane-1", workspaceId: "workspace-1", name: "wide.md", cwd: "/repo",
           mode: mode, state: .idle, source: .protocol, confidence: 1, phrase: "", generation: 1,
           cols: 80, rows: 24, record: false)
-      if mode == .writing { (pane.writingKind, pane.writingSection) = (.text, .texts) }
+      if mode == .writing {
+        pane.writingKind = .text
+        pane.writingSection = .texts
+      }
       client.panes = [pane]
       client.connectionActor = Actor(role: .human_local, client: "test")
       try client.applyEditorSnapshot(["files": [.encoded(file)]], panes: client.panes)
@@ -133,6 +136,8 @@
           WritingStructureResult(
             document: document, slides: [], scenes: [], elements: [], variants: [], beats: [],
             wordCount: 0, truncated: false))
+      case .writingPreferencesSet:
+        return try .encoded(WritingPreferencesResult(document: document))
       default: throw ClientFailure.disconnected
       }
     }
