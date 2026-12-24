@@ -227,7 +227,7 @@
           peer: MovePeer(engineId: peer, name: "other")))
     }
 
-    @Test func onlyAMoveThatStartsThereAndCanBeDecidedHereKeepsAMachine() async throws {
+    @Test func anyMoveThatStartsThereKeepsAMachineAndOneThatEndsThereDoesNot() async throws {
       let (registry, handle) = try await moving()
       defer { registry.stop() }
       greet(handle.client, name: "box")
@@ -238,7 +238,10 @@
         #expect(registry.removal(of: "m2") == .asks)
       }
       tell(handle.client, .source, .prepared, peer: "e7")
-      #expect(registry.removal(of: handle.id) == .asks, "this window cannot decide a move to e7")
+      #expect(registry.removal(of: handle.id) == .refuses, "e7 is not in the window")
+      handle.client.disconnect()
+      #expect(registry.removal(of: handle.id) == .asksAboutTheMove)
+      greet(handle.client, name: "box")
       tell(handle.client, .target, .arrived, peer: "e2")
       #expect(registry.removal(of: handle.id) == .asks, "the move ends there")
     }

@@ -12,14 +12,6 @@ public struct UnfinishedMove: Sendable {
   public let peer: MovePeer?
   /// "A move to {machine} didn't finish."
   public let text: String
-
-  /// Where the other end of the move is among `engineIds`, when this window can finish it: the
-  /// carrier starts from this computer's end of a move, so the move must be the source's here and
-  /// the computer it went to one the window reaches.
-  public func otherEnd(among engineIds: [String]) -> Int? {
-    guard side == .source, let peer else { return nil }
-    return engineIds.firstIndex(of: peer.engineId)
-  }
 }
 
 /// What the banner of a pane says and offers.

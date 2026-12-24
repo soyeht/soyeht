@@ -1091,12 +1091,12 @@ and can finish it from the engines' states alone.
   reached by `ssh`, which have nothing to revoke. The cases are
   `contracts/vectors/machine-remove.json`, which both clients pass. An open move is one the machine's
   engine last told of; the Windows and Linux window adds the one it carries itself, which that engine
-  may not have told of yet. That window can cancel every open move that starts on the machine (section
-  8.3, "With no computer to ask"), so every one counts there; the Mac counts those whose other end is a
-  machine of its window, until it can end the others too. Its question is the second press of the same button, and it answers what
-  the first one showed: when the machine comes back or goes away in between, the press asks, or
-  refuses, afresh. The second click of a double click, by the system's own interval, never removes a
-  machine, with an open move or without.
+  may not have told of yet. Either client can cancel every open move that starts on the machine (section
+  8.3, "With no computer to ask"), so every one counts, wherever its other end is. The question of the
+  Windows and Linux window is the second press of the same button, and it answers what the first one
+  showed: when the machine comes back or goes away in between, the press asks, or refuses, afresh. The
+  second click of a double click, by the system's own interval, never removes a machine, with an open
+  move or without.
 - **The sheet of a paused move can always be closed**, whichever computer does not answer or has left
   the window, with its close button or with Escape. Escape does what the button does on every page of
   the sheet: on the Windows and Linux app a running move goes on behind its chip, and on the Mac, where
