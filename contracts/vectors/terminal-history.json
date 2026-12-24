@@ -88,7 +88,7 @@
         {
           "cols": 119,
           "rows": 40,
-          "output": "\u001b[?2004l\r\r\n\u001b[1m\u001b[7m%\u001b[27m\u001b[1m\u001b[0m                                                                                                                      \r \r\r\u001b[0m\u001b[27m\u001b[24m\u001b[Juser@host project \u001b[K\u001b[?2004h"
+          "output": "\u001b[1m\u001b[7m%\u001b[27m\u001b[1m\u001b[0m                                                                                                                      \r \r\r\u001b[0m\u001b[27m\u001b[24m\u001b[Juser@host project \u001b[K\u001b[?2004h"
         },
         {
           "cols": 56,
@@ -221,12 +221,13 @@
         },
         {
           "cols": 20,
-          "output": "0m three"
+          "output": "0m three\r\n"
         }
       ],
       "screen": [
         "onetwo thr",
-        "ee"
+        "ee",
+        ""
       ]
     },
     {

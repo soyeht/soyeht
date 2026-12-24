@@ -103,9 +103,12 @@
       (0..<rows).map { text(terminal.getScrollInvariantLine(row: $0)) }
     }
 
+    /// What the view shows of `line`: a row of a full-screen program keeps the cells that a
+    /// narrower view does not have.
     private func text(_ line: BufferLine?) -> String {
       let text =
-        line?.translateToString(trimRight: true, skipNullCellsFollowingWide: true) ?? "<none>"
+        line?.translateToString(
+          trimRight: true, endCol: terminal.cols, skipNullCellsFollowingWide: true) ?? "<none>"
       return text.replacingOccurrences(of: "[ \0]+$", with: "", options: .regularExpression)
     }
   }
