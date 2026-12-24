@@ -6,10 +6,25 @@
 use super::HostError;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// What a person does at a web pane that this client hears of. Which of them take the pane, on
-/// every system, is `contracts/vectors/person-input.json`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PersonInput {
+/// Declares [`PersonInput`] and, for the test of the vector, the list of every kind: a kind
+/// cannot be left out of the walk.
+macro_rules! person_inputs {
+    ($($(#[$doc:meta])* $kind:ident,)+) => {
+        /// What a person does at a web pane that this client hears of. Which of them take the
+        /// pane, on every system, is `contracts/vectors/person-input.json`.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum PersonInput {
+            $($(#[$doc])* $kind,)+
+        }
+
+        #[cfg(test)]
+        impl PersonInput {
+            const ALL: &[Self] = &[$(Self::$kind,)+];
+        }
+    };
+}
+
+person_inputs! {
     /// A button of the pointer goes down or comes up on the page.
     Press,
     /// The wheel or two fingers scroll the page.
@@ -88,20 +103,20 @@ mod tests {
     use serde_json::json;
     use soyeht_protocol::WebCommandKind;
 
-    /// The rows of the vector a kind of input answers for, and the kind after it: a new kind does
-    /// not compile until it has both.
-    fn rows_of(input: PersonInput) -> (&'static [&'static str], Option<PersonInput>) {
+    /// The rows of the vector a kind of input answers for: a new kind does not compile until it
+    /// has them.
+    fn rows_of(input: PersonInput) -> &'static [&'static str] {
         use PersonInput as Kind;
         match input {
-            Kind::Press => (&["press"], Some(Kind::Scroll)),
-            Kind::Scroll => (&["scroll"], Some(Kind::Key)),
-            Kind::Key => (&["key"], Some(Kind::InsertedText)),
-            Kind::InsertedText => (&["insertedText"], Some(Kind::PointerMove)),
-            Kind::PointerMove => (&["pointerMove"], Some(Kind::PaneControl)),
-            Kind::PaneControl => (&["paneControl"], Some(Kind::Address)),
-            Kind::Address => (&["address"], Some(Kind::PageWindow)),
+            Kind::Press => &["press"],
+            Kind::Scroll => &["scroll"],
+            Kind::Key => &["key"],
+            Kind::InsertedText => &["insertedText"],
+            Kind::PointerMove => &["pointerMove"],
+            Kind::PaneControl => &["paneControl"],
+            Kind::Address => &["address"],
             // What the Windows page's own window hears of the person.
-            Kind::PageWindow => (&["press", "key"], None),
+            Kind::PageWindow => &["press", "key"],
         }
     }
 
@@ -115,19 +130,17 @@ mod tests {
     #[test]
     fn what_a_person_does_takes_the_pane_as_the_vector_says() {
         let all = cases("person-input", "inputs");
-        let kinds: Vec<PersonInput> =
-            std::iter::successors(Some(PersonInput::Press), |kind| rows_of(*kind).1).collect();
-        for kind in &kinds {
-            for row in rows_of(*kind).0 {
+        for kind in PersonInput::ALL {
+            for row in rows_of(*kind) {
                 assert!(all.iter().any(|case| case["input"] == *row), "{kind:?}");
             }
         }
         for case in &all {
             let name = case["input"].as_str().unwrap();
-            let heard: Vec<PersonInput> = kinds
+            let heard: Vec<PersonInput> = PersonInput::ALL
                 .iter()
                 .copied()
-                .filter(|kind| rows_of(*kind).0.contains(&name))
+                .filter(|kind| rows_of(*kind).contains(&name))
                 .collect();
             // The page gets none of the other rows on Linux, and the program hears none of them
             // on Windows.
