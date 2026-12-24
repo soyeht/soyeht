@@ -309,13 +309,17 @@ of their own (`SystemAudio`), one at a time and in order (`SystemAudioLine`), an
   on.", said once and not for each sentence, and the turn goes on; the loop or a dictation with "There is no
   microphone to listen with.". A start that comes back later is stopped where it comes back and nothing of it
   is heard.
-- `stop` and `interrupt` return at once, whatever the system is doing.
+- `stop` and `interrupt` return at once, whatever the system is doing. A press of the dictation's button while
+  its microphone opens gives the dictation up.
+- A sentence whose end the system does not tell is over when its own length and `startDeadlineMs` have passed, so
+  the sentences after it are heard.
 - While the system holds a call past a deadline, every new start is refused at once: no thread, task or call is
   added. Before that deadline only the starts that somebody still waits for are in the line. When the system lets
-  go, the next start is an ordinary one.
+  go, the next start is an ordinary one. A conversation that is refused this way does not take the microphone from
+  a dictation that has it.
 - The avatar speaks (`state`, `currentSpeech`, `currentSentence`, the mouth) from the moment the system has
   started the sentence, and never for one that did not start. A dictation shows that it listens once its
-  microphone is open.
+  microphone is open, also when that is the microphone of a conversation that is still opening.
 - On the iPhone and the iPad the speaker alone takes the audio session with each sentence and gives it back when
   the voice stops, so a session the system held is asked for again by the next sentence.
 

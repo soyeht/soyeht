@@ -21,6 +21,9 @@ import os
   var stoppedPlayback = 0
   var playbackPosition = 0.0
   private var waiting: CheckedContinuation<Void, Never>?
+  /// The system holds the start of a sentence until the test lets it go.
+  var holdsStart = false
+  private(set) var heldStart: CheckedContinuation<Void, Never>?
 
   func start(onSamples: @escaping @Sendable ([Float]) -> Void) async throws {
     if let startError { throw startError }
@@ -49,7 +52,10 @@ import os
 
   func play(_ speech: SynthesizedSpeech, started: @escaping @MainActor () -> Void) async throws {
     played.append(speech)
+    if holdsStart { await withCheckedContinuation { heldStart = $0 } }
+    let stops = stoppedPlayback
     started()
+    guard stoppedPlayback == stops else { return }
     await withCheckedContinuation { waiting = $0 }
   }
 

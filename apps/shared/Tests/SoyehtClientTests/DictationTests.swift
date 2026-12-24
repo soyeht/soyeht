@@ -141,6 +141,23 @@ import Testing
   #expect(controller.state == .failed("There is no microphone to listen with."))
 }
 
+@MainActor @Test func aPressWhileTheMicrophoneOpensGivesTheDictationUp() async throws {
+  let (controller, recognizer, timers, transcripts) = makeController()
+  recognizer.opening = true
+  controller.toggle()
+  // The person is being asked for the permission: a press says nothing.
+  controller.toggle()
+  #expect(controller.state == .authorizing && !controller.isOpeningMicrophone)
+  try await waitUntil { controller.isOpeningMicrophone }
+  let cancelled = recognizer.cancelled
+  controller.toggle()
+  #expect(controller.state == .idle && recognizer.cancelled == cancelled + 1)
+  // The microphone that opens after that is nobody's.
+  recognizer.microphone(isOpen: true)
+  for _ in 0..<20 { await Task.yield() }
+  #expect(controller.state == .idle && timers.timers.isEmpty && transcripts().isEmpty)
+}
+
 @MainActor @Test func silenceAfterSpeechEndsTheDictation() async {
   let (controller, recognizer, timers, transcripts) = makeController()
   controller.toggle()

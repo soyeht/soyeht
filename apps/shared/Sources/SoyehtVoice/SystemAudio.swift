@@ -40,8 +40,11 @@ private let audioLogger = Logger(subsystem: "com.soyeht.next", category: "audio"
     let work: @MainActor () async -> Void
   }
 
-  /// Returns when a start has had its time; throws when it is cancelled.
-  fileprivate let deadline: @Sendable () async throws -> Void
+  /// How long the system may take for a start, and for telling the end of a speech after it.
+  package static let startDeadline = Duration.milliseconds(ClientPolicy.voiceStartDeadlineMs)
+
+  /// Returns when the time has passed; throws when it is cancelled.
+  private let wait: @Sendable (Duration) async throws -> Void
   private var waiting: [Call] = []
   private var busy = false
   private var calls = 0
@@ -53,14 +56,23 @@ private let audioLogger = Logger(subsystem: "com.soyeht.next", category: "audio"
   /// The system has nothing of this line, and nothing waits for it.
   package var isIdle: Bool { !busy && waiting.isEmpty }
 
-  /// A test passes a deadline of its own. Time the computer slept is not time the system took.
+  /// A test passes a clock of its own. Time the computer slept is not time the system took.
   package init(
-    deadline: @escaping @Sendable () async throws -> Void = {
-      try await Task.sleep(
-        for: .milliseconds(ClientPolicy.voiceStartDeadlineMs), clock: .suspending)
+    wait: @escaping @Sendable (Duration) async throws -> Void = {
+      try await Task.sleep(for: $0, clock: .suspending)
     }
   ) {
-    self.deadline = deadline
+    self.wait = wait
+  }
+
+  /// Runs `work` when the time has passed, unless the task is cancelled first.
+  package func after(
+    _ time: Duration, _ work: @escaping @MainActor () -> Void
+  ) -> Task<Void, Never> {
+    Task { [wait] in
+      do { try await wait(time) } catch { return }
+      work()
+    }
   }
 
   /// Runs `work` on `SystemAudio` after what waits, and returns at once.
@@ -106,7 +118,7 @@ private let audioLogger = Logger(subsystem: "com.soyeht.next", category: "audio"
 /// A start is given up when it meets its deadline (`opened` throws the refusal) or when `close` is
 /// called (`opened` throws `CancellationError`); both return at once. A start that comes back after
 /// that is stopped where it came back, before anything else runs. The owner calls `close` when it
-/// is done.
+/// is done; one that is dropped without it is stopped too (`SystemAudioReturn`).
 @MainActor package final class SystemAudioUse<Device: Sendable> {
   package typealias Make = @SystemAudio @Sendable () throws -> Device
   /// The second argument throws when the start was given up: it is asked between two calls the
@@ -123,6 +135,7 @@ private let audioLogger = Logger(subsystem: "com.soyeht.next", category: "audio"
   private let line: SystemAudioLine
   private let refusal: any Error
   private let slot: SystemAudioSlot<Device>
+  private let giveBack = SystemAudioReturn()
   private var call: Int?
   private var timer: Task<Void, Never>?
   private var waiters: [CheckedContinuation<Void, Never>] = []
@@ -141,14 +154,16 @@ private let audioLogger = Logger(subsystem: "com.soyeht.next", category: "audio"
       return
     }
     call = line.enqueue { await self.open() }
-    timer = Task { [weak self, wait = line.deadline] in
-      do { try await wait() } catch { return }
-      self?.expire()
-    }
+    timer = line.after(SystemAudioLine.startDeadline) { [weak self] in self?.expire() }
   }
 
-  /// One that is dropped without `close` is stopped too, and not here: this runs on the main actor.
-  isolated deinit { close() }
+  /// The start was given to the line. One that was refused at once asked the system for nothing,
+  /// so there is nothing to give back.
+  package var wasAsked: Bool { call != nil }
+
+  /// The slot has the last reference to the device, and lets go of it on the thread of the audio.
+  /// Not an `isolated deinit`: the optimizer of Swift 6.3.3 crashed on the one this generic class had.
+  deinit { device = nil }
 
   /// Returns when the start is over, whatever became of it.
   package func settled() async {
@@ -170,7 +185,7 @@ private let audioLogger = Logger(subsystem: "com.soyeht.next", category: "audio"
     case .open:
       phase = .ended
       device = nil
-      release()
+      giveBack.run()
     case .ended: break
     }
   }
@@ -199,22 +214,36 @@ private let audioLogger = Logger(subsystem: "com.soyeht.next", category: "audio"
 
   private func open() async {
     do {
-      let made = try await slot.open()
-      if phase == .opening, let made {
-        device = made
-        settle(.open)
-      } else if made != nil {
+      guard let made = try await slot.open() else { return }
+      giveBack.work = { [line, slot] in line.run { slot.close() } }
+      guard phase == .opening else {
         // Given up in the moment between the start and this line.
-        release()
+        giveBack.run()
+        return
       }
+      device = made
+      settle(.open)
     } catch {
       guard phase == .opening else { return }
       failure = error
       settle(.ended)
     }
   }
+}
 
-  private func release() { line.run { [slot] in slot.close() } }
+/// What is owed to the system once a `SystemAudioUse` has started something: it is done once, when
+/// the use is closed or, when nobody closed it, when the use is dropped, from whatever thread. It is
+/// a class of its own, and not generic, so that its `deinit` can run on the main actor.
+@MainActor private final class SystemAudioReturn {
+  var work: (@MainActor () -> Void)?
+
+  isolated deinit { run() }
+
+  func run() {
+    let owed = work
+    work = nil
+    owed?()
+  }
 }
 
 /// The side of a `SystemAudioUse` that the system's calls run on. It holds what was made, so the

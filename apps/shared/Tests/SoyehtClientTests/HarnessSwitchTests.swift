@@ -60,6 +60,16 @@ import Testing
   #expect(HarnessSwitchModel.readableName(ofHarnessId: "custom.gone") == "Gone")
 }
 
+/// The phase of a switch that `contracts/vectors/harness-switch.json` names.
+func switchPhase(_ name: String?) -> AgentHarnessSwitchView.Phase? {
+  switch name {
+  case "switching": .switching
+  case "restarted": .restarted
+  case "failed": .failed
+  default: nil
+  }
+}
+
 @Test func switchIsAllowedWhereTheVectorSaysItIs() throws {
   let configuring = agentSession(
     operation: ConfigOperation(
@@ -73,13 +83,7 @@ import Testing
       default: nil
       }
     #expect(["none", "idle", "configuring"].contains(item["agent"].string ?? ""))
-    let phase: AgentHarnessSwitchView.Phase? =
-      switch item["switch"].string {
-      case "switching": .switching
-      case "restarted": .restarted
-      case "failed": .failed
-      default: nil
-      }
+    let phase = switchPhase(item["switch"].string)
     #expect(item["switch"] == .null || phase != nil, "an unknown switch phase")
     let state = phase.map {
       AgentHarnessSwitchView(fromHarness: "first", toHarness: "second", phase: $0)

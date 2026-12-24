@@ -50,6 +50,9 @@ public struct DictationSession {
   public private(set) var badge: String?
   public private(set) var note: String?
 
+  /// The microphone was asked for: the permission has been given.
+  private var askedForMicrophone = false
+
   @ObservationIgnored private let makeSession: @MainActor () -> DictationSession
   @ObservationIgnored private let schedule: DictationScheduler
   @ObservationIgnored private var recognizer: SpeechRecognizing?
@@ -86,17 +89,22 @@ public struct DictationSession {
     }
   }
 
+  /// The person has allowed the microphone and the system is opening it.
+  public var isOpeningMicrophone: Bool { state == .authorizing && askedForMicrophone }
+
   public var failure: String? {
     if case .failed(let message) = state { return message }
     return nil
   }
 
-  /// The mic button: start listening, or stop and insert what was heard.
+  /// The mic button: start listening, or stop and insert what was heard. While the microphone
+  /// opens nothing has been heard, so a press gives the dictation up.
   public func toggle() {
     switch state {
     case .idle, .failed: start()
     case .recording: finish()
-    case .authorizing, .finishing: break
+    case .authorizing: if isOpeningMicrophone { cancel() }
+    case .finishing: break
     }
   }
 
@@ -113,6 +121,7 @@ public struct DictationSession {
     session += 1
     let current = session
     state = .authorizing
+    askedForMicrophone = false
     self.recognizer?.cancel()
     let dictation = makeSession()
     let recognizer = dictation.recognizer
@@ -141,6 +150,7 @@ public struct DictationSession {
       state = .failed(error.localizedDescription)
       return
     }
+    askedForMicrophone = true
     // The mic shows that it listens once it does. One that did not open has said why (`receive`).
     guard await recognizer.opened(), current == session, state == .authorizing else { return }
     state = .recording("")
