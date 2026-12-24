@@ -54,10 +54,8 @@ public enum PaneLayoutContentMetrics {
   public static let writingSelectionToolbarGap = 4.0
   public static let writingSelectionToolbarHorizontalInset = 6.0
   public static let writingSelectionToolbarSelectionGap = 8.0
-  public static let writingSelectionToolbarShadowOffset = 4.0
-  public static let writingSelectionToolbarShadowBlur = 12.0
-  public static let writingSelectionToolbarHalo =
-    writingSelectionToolbarShadowOffset + writingSelectionToolbarShadowBlur
+  /// The clearance the selection toolbar keeps from the edges of the page.
+  public static let writingSelectionToolbarHalo = 16.0
   public static let writingChromeDimmedOpacity = 0.35
   public static let writingChromeDimDuration = 0.16
   public static let writingChromeRevealDuration = 0.10
@@ -355,12 +353,15 @@ public struct PaneLayoutWindowPolicy: Equatable, Sendable {
   public var railWidth: Double
   /// The shortest the open rail can be drawn in without its children overlapping.
   public var railMinimumHeight: Double
+  /// The narrowest the top bar can be drawn in (`TopBarLayoutPolicy.minimumBarWidth`).
+  public var topBarMinimumWidth: Double
 
   public init(
     minimumExercisedViewport: PaneLayoutSize, largestPaneFootprintWidth: Double,
     smallestPaneFootprintHeight: Double = 0,
     standardHorizontalInset: Double, topInset: Double, topBarHeight: Double,
-    paneVerticalInset: Double, railWidth: Double, railMinimumHeight: Double = 0
+    paneVerticalInset: Double, railWidth: Double, railMinimumHeight: Double = 0,
+    topBarMinimumWidth: Double = 0
   ) {
     self.minimumExercisedViewport = minimumExercisedViewport
     self.largestPaneFootprintWidth = largestPaneFootprintWidth
@@ -371,17 +372,19 @@ public struct PaneLayoutWindowPolicy: Equatable, Sendable {
     self.paneVerticalInset = paneVerticalInset
     self.railWidth = railWidth
     self.railMinimumHeight = railMinimumHeight
+    self.topBarMinimumWidth = topBarMinimumWidth
   }
 
   public var verticalOverhead: Double {
     topInset + topBarHeight + 2 * paneVerticalInset
   }
 
-  /// The narrowest window that holds the open rail beside any pane at its folded floor, with
-  /// the standard inset on both sides: below it the rail would be drawn over a pane. The window
-  /// is never narrower, so a pane card keeps its whole halo clear of the window's edge too.
+  /// The narrowest window that holds the open rail beside any pane at its folded floor, and the
+  /// top bar with everything given way, with the standard inset on both sides: below it the rail
+  /// would be drawn over a pane or a name in the bar would be crushed. The window is never
+  /// narrower, so a pane card keeps its whole halo clear of the window's edge too.
   public var minimumWindowWidth: Double {
-    largestPaneFootprintWidth + railWidth + 2 * standardHorizontalInset
+    max(largestPaneFootprintWidth + railWidth, topBarMinimumWidth) + 2 * standardHorizontalInset
   }
 
   /// The shortest window that shows the top bar and the shortest pane whole, with room beside

@@ -4,8 +4,11 @@
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+#[path = "support/disk_gate.rs"]
+mod disk_gate;
 mod support;
 
+use disk_gate::{Gate, reply_after_the_others};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -14,7 +17,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use support::{Rig, Ticker, longest_gap, wait_until};
+use support::{Client, Rig, Ticker, longest_gap, wait_until};
 
 /// How long the fake usage source blocks. Before ADR 0079 the engine held its
 /// Core lock for all of it, and no terminal output reached any client.
@@ -41,6 +44,45 @@ fn install_slow_usage_source(rig: &Rig) {
     )
     .unwrap();
     fs::set_permissions(&source, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// The agent asks for a file as `prompt` says, its `method` is held at the disk, and the others are
+/// served meanwhile. What the agent was told.
+fn answer_after_the_others(note: &str, method: &str, prompt: &str) -> String {
+    let rig = Rig::new();
+    let path = rig.path.join("agent-note.txt");
+    fs::write(&path, note).unwrap();
+    let (mut client, pane) = rig.agent();
+    let text = format!("{prompt}:{}", path.display());
+    disk_gate::others_served_during(&rig, method, || {
+        let prompt = json!({"paneId":pane,"text":text,"idempotencyKey":"file"});
+        client.call("pane.prompt", prompt)
+    });
+    client.wait_state(&pane, "idle");
+    let mut told = None;
+    wait_until("the agent says what it was told", || {
+        // The turn also leaves a thought and its usage as items of the assistant.
+        let items = support::transcript_items(&mut client, &pane);
+        let mut said = items.iter().filter(|item| item["kind"] == "message");
+        told = said.rfind(|item| item["role"] == "assistant").cloned();
+        told.is_some()
+    });
+    let told = told.unwrap()["text"].as_str().unwrap().to_owned();
+    format!("{told}\n{}", fs::read_to_string(&path).unwrap())
+}
+
+/// A write is flushed twice before it is done, which takes as long as the disk needs.
+#[test]
+fn the_write_of_an_agent_holds_back_nobody_else() {
+    let told = answer_after_the_others("before\n", "fs/write_text_file", "fs-write");
+    assert_eq!(told, "fs/write_text_file: {}\nattacker\n");
+}
+
+#[test]
+fn the_read_of_an_agent_holds_back_nobody_else() {
+    let told = answer_after_the_others("before\n", "fs/read_text_file", "fs-read");
+    let read = "fs/read_text_file: {\"content\":\"before\\n\"}\nbefore\n";
+    assert_eq!(told, read);
 }
 
 #[test]
@@ -157,6 +199,39 @@ fn worst_status_latency_while_the_supervisor_is_stopped(
     worst
 }
 
+fn prompt_with_a_file(pane: &str) -> Value {
+    json!({"paneId":pane,"text":"report-blocks","idempotencyKey":"with-a-file","attachments":[
+        {"kind":"text","name":"notes.md","mimeType":"text/markdown","bytes":"9",
+            "data":"IyBOb3RlcwoK"}]})
+}
+
+/// A message carries up to 20 MiB of files, each flushed before the message is queued.
+#[test]
+fn writing_the_files_of_a_message_holds_back_nobody_else() {
+    let rig = Rig::new();
+    let (mut client, pane) = rig.agent();
+    let params = prompt_with_a_file(&pane);
+    let reply = disk_gate::reply_after_the_others(&rig, &mut client, "pane.prompt", params);
+    assert_eq!(reply["result"]["queued"], true, "{reply}");
+}
+
+/// The agent gets the bytes of a small file, which are read again when its message is next.
+#[test]
+fn reading_the_files_of_the_next_message_holds_back_nobody_else() {
+    let rig = Rig::new();
+    let (mut client, pane) = rig.agent();
+    let queued = disk_gate::others_served_during(&rig, "session/prompt", || {
+        client.call("pane.prompt", prompt_with_a_file(&pane))
+    });
+    assert_eq!(queued["queued"], true);
+    client.wait_state(&pane, "idle");
+    wait_until("the message reached the agent", || {
+        support::transcript_items(&mut client, &pane)
+            .iter()
+            .any(|item| item["role"] == "user" && item["text"] == "report-blocks")
+    });
+}
+
 #[test]
 fn a_supervisor_that_stops_answering_does_not_stall_requests_that_do_not_need_it() {
     let rig = Rig::new();
@@ -269,4 +344,81 @@ fn a_supervisor_that_stops_answering_does_not_stall_requests_while_a_prompt_is_d
             .iter()
             .any(|message| message["role"] == "user" && message["text"] == "while stopped")
     });
+}
+
+/// The user's skill `name`, which an agent gave a folder of its own, and the folder of the skill.
+fn skill_with_a_folder(client: &mut Client, name: &str) -> std::path::PathBuf {
+    let made = client.call("skills.create", skill(name));
+    let folder = std::path::PathBuf::from(made["skill"]["path"].as_str().unwrap());
+    fs::create_dir_all(folder.join("scripts/deep")).unwrap();
+    fs::write(folder.join("scripts/deep/run.sh"), "true\n").unwrap();
+    folder
+}
+
+fn skill(name: &str) -> Value {
+    json!({"name":name,"description":"Reviews a change.","idempotencyKey":format!("create-{name}")})
+}
+
+/// A skill's folder holds whatever somebody put there, so its removal takes as long as that does.
+#[test]
+fn removing_the_folder_of_a_skill_holds_back_nobody_else() {
+    let rig = Rig::new();
+    let mut asker = rig.client();
+    let folder = skill_with_a_folder(&mut asker, "review");
+    let delete = json!({"name":"review","idempotencyKey":"delete"});
+
+    let reply = reply_after_the_others(&rig, &mut asker, "skills.delete", delete.clone());
+
+    assert_eq!(reply["result"], json!({"name":"review","removed":true}));
+    assert!(!folder.exists());
+    // The same request again has the same answer, and a skill of that name can be made again.
+    assert_eq!(asker.call("skills.delete", delete), reply["result"]);
+    let mut again = skill("review");
+    again["idempotencyKey"] = json!("create-again");
+    asker.call("skills.create", again);
+    assert!(folder.is_dir());
+}
+
+/// What anybody wrote into the folder while it is removed would go with it.
+#[test]
+fn a_skill_being_removed_is_changed_by_nobody_else() {
+    let rig = Rig::new();
+    let (mut asker, mut other) = (rig.client(), rig.client());
+    let folder = skill_with_a_folder(&mut asker, "review");
+    let read = asker.call("skills.read", json!({"name":"review"}));
+
+    let gate = Gate::close(&rig, "skills.delete");
+    let delete = asker.send(
+        "skills.delete",
+        json!({"name":"review","idempotencyKey":"delete"}),
+    );
+    gate.wait_for(1);
+    let mut make = skill("review");
+    make["idempotencyKey"] = json!("make");
+    let changes = [
+        ("skills.create", make),
+        (
+            "skills.update",
+            json!({"name":"review","content":read["content"],
+                "baseRevision":read["skill"]["revision"],"idempotencyKey":"update"}),
+        ),
+        (
+            "skills.delete",
+            json!({"name":"review","idempotencyKey":"another-delete"}),
+        ),
+    ];
+    // The connection that asked goes on as the others do.
+    for client in [&mut asker, &mut other] {
+        for (method, params) in &changes {
+            let reply = client.request(method, params.clone());
+            assert_eq!(reply["error"]["data"]["kind"], "stale_version", "{reply}");
+        }
+    }
+    other.call("skills.create", skill("another"));
+    assert!(folder.join("scripts/deep/run.sh").exists());
+    drop(gate);
+
+    let reply = asker.wait(delete);
+    assert_eq!(reply["result"]["removed"], true, "{reply}");
+    assert!(!folder.exists());
 }
