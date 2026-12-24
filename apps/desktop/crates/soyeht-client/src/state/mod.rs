@@ -289,7 +289,7 @@ impl State {
     pub fn draw_one_overdue_history(&mut self) {
         let overdue = self.screens.values_mut().find(|screen| screen.is_overdue());
         if let Some(screen) = overdue {
-            screen.draw_held();
+            screen.draw_overdue();
         }
     }
 

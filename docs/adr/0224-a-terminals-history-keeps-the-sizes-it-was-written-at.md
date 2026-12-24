@@ -121,10 +121,10 @@ byte stream every client reads.
      (`TerminalHistoryTurns`), so with many of them after a reconnect the main thread is held for one
      replay at most. In the Windows and Linux app, and on Android, which have no terminal bell, what
      it writes waits with the history, at the size its terminal has then, up to a whole tail and a
-     quarter. Past that it is drawn, one pane in each turn of the loop that applies events, and from
-     then on the pane is fed as before this decision. Tests prove it with 30 tabs, and with two full
-     screen programs. A tab that is shown draws each of its own panes that waited, one after the
-     other, before its first frame.
+     quarter. Past that it is drawn, one pane in each turn of the loop that applies events, and what
+     comes next waits again, at its size, until the pane is shown. From then on the pane is fed as
+     before this decision. Tests prove it with 30 tabs, and with two full screen programs. A tab that is
+     shown draws each of its own panes that waited, one after the other, before its first frame.
    - **A client drops none of what it was sent.** A program says once that it draws the whole screen,
      that a paste is bracketed or what the arrow keys send, and dropping the oldest output would drop
      that. The engine's own tail has that fault today, with or without this decision: when a program
@@ -133,6 +133,10 @@ byte stream every client reads.
      change that. It is a fault of the engine's replay and is for the engine to repair.
    - Drawn at another size than its view's, a program that draws the whole screen keeps what it drew,
      cut where it does not fit: it was not told of the size, so it would not draw again.
+   - A last line with no line feed (a prompt, or what is typed after it) is cut in the same way in a
+     narrower view, as each client cuts it when a view is made narrower. A client that gives the pane
+     the size of its view gets the line back when the shell draws it again; one that does not shows it
+     cut. This is open. `contracts/vectors/terminal-history.json` has the case, for both libraries.
    - What waits is at most a replay (2 MiB) for each terminal and what its program writes before its
      turn on the Mac, and a quarter more, and what comes before its turn, in the Windows and Linux app.
      With 50 tabs that all have a whole tail with output of another size, that is about 100 MiB on the

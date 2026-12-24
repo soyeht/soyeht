@@ -301,6 +301,22 @@
       ]
     },
     {
+      "name": "a last line with no line feed is cut at the width of a narrower screen, and stays cut until the program draws it again",
+      "rows": 4,
+      "cols": 10,
+      "stretches": [
+        {
+          "cols": 20,
+          "output": "one\r\ntwelve wide!"
+        }
+      ],
+      "screen": [
+        "one",
+        "twelve wid",
+        ""
+      ]
+    },
+    {
       "name": "history above the screen",
       "rows": 3,
       "cols": 10,

@@ -97,21 +97,31 @@ impl TerminalScreen {
         }
     }
 
-    /// Draws what waits. The rest of a replay that is not whole yet waits again, at its size.
-    pub(crate) fn draw_held(&mut self) {
-        let held = std::mem::take(&mut self.held);
-        let own = self.size();
-        let mut last = own;
-        for Stretch { size, bytes } in held.stretches {
-            self.resize_with(size.0, size.1, Alternate::Kept);
-            self.feed_now(&bytes);
-            last = size;
-        }
-        self.resize_with(own.0, own.1, Alternate::Kept);
-        if !held.whole && last != own {
+    /// Draws what waits on a pane nobody looks at. What comes after it, of the replay or of the
+    /// program, waits again at its size.
+    pub(crate) fn draw_overdue(&mut self) {
+        let whole = self.held.whole;
+        let last = self.draw_held();
+        if last != self.size() {
             self.held.begin(last);
         }
-        self.held.whole = held.whole;
+        self.held.whole = whole;
+    }
+
+    /// Draws what waits, and returns the size of what comes after it. A pane that is shown is fed
+    /// that at the size of its view: kept, each frame would lay the screen out twice.
+    fn draw_held(&mut self) -> (u16, u16) {
+        let own = self.size();
+        let mut last = own;
+        for Stretch { size, bytes } in std::mem::take(&mut self.held).stretches {
+            last = size;
+            if !bytes.is_empty() {
+                self.resize_with(size.0, size.1, Alternate::Kept);
+                self.feed_now(&bytes);
+            }
+        }
+        self.resize_with(own.0, own.1, Alternate::Kept);
+        last
     }
 }
 
@@ -281,6 +291,21 @@ mod tests {
         }
     }
 
+    /// The view is narrower, and its last column is the first of a wide character's two.
+    #[test]
+    fn a_whole_screen_cut_by_a_narrower_view_keeps_its_colours_and_no_half_of_a_character() {
+        let mut screen = TerminalScreen::new(3, 4);
+        screen.written_at(Some((3, 20)));
+        screen.feed("\x1b[?1049h\x1b[H\x1b[31mabc\u{6f22}\x1b[32md\x1b[m\r\nxy\r\n".as_bytes());
+        screen.feed("\x1b[32m\u{6f22}\u{5b57}\u{6f22}\x1b[H".as_bytes());
+        screen.written_at(None);
+        screen.draw_whole_replay();
+        assert_eq!(rows(&screen), ["abc", "xy", "\u{6f22}\u{5b57}"]);
+        let colour = |row| screen.row_runs(row)[0].fg;
+        assert_eq!(colour(0), super::super::CellColor::Indexed(1));
+        assert_eq!(colour(2), super::super::CellColor::Indexed(2));
+    }
+
     #[test]
     fn a_replay_past_what_may_wait_is_drawn_and_its_rest_waits_at_its_size() {
         let mut screen = TerminalScreen::new(4, 10);
@@ -289,7 +314,7 @@ mod tests {
         while !screen.is_overdue() {
             screen.feed(&line);
         }
-        screen.draw_held();
+        screen.draw_overdue();
         assert!(!screen.is_overdue());
         assert_eq!(screen.size(), (4, 10));
         screen.feed(b"twelve wide!");
@@ -297,6 +322,28 @@ mod tests {
         assert!(!screen.contents().contains("twelve"));
         screen.draw_whole_replay();
         assert!(screen.contents().contains("twelve wid"));
+    }
+
+    /// A pane this client does not size: its program goes on writing for the terminal it has.
+    #[test]
+    fn what_a_program_writes_unseen_after_an_overdue_draw_is_of_its_size_until_the_pane_is_shown() {
+        let mut screen = TerminalScreen::new(4, 10);
+        screen.written_at(Some((4, 15)));
+        screen.feed(b"old\r\n");
+        screen.written_at(None);
+        let line = b"line\r\n".repeat(1000);
+        while !screen.is_overdue() {
+            screen.feed(&line);
+        }
+        screen.draw_overdue();
+        assert_eq!(rows(&screen)[..2], ["line", "line"]);
+        // The last column is the 15th while nobody looks, and then the view's.
+        screen.feed(b"ab\x1b[99G.\r\n");
+        assert_eq!(rows(&screen)[2], "line", "it waits");
+        screen.draw_whole_replay();
+        assert_eq!(rows(&screen), ["line", "ab", "    .", ""]);
+        screen.feed(b"\x1b[99G.");
+        assert_eq!(rows(&screen)[3], "         .", "it is fed as it comes");
     }
 
     #[test]
