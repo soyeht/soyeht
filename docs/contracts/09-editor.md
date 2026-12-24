@@ -62,6 +62,18 @@ watches the disk, keeps history); the app renders and edits.
     Replace All) is never overtaken by one that only follows the scroll position, which is
     dropped until the jump has landed; between two of a kind the later wins, and a key or a
     change that overtook one asks it again, as for the reload after a save, a change or a write.
+    The caret lands at the line's start; a number past the end names the last line; an entry
+    that is not a line number, or a page that cannot be read, leaves the caret where it was.
+    Before Return the palette says which line it will be (the last one, for a number past the
+    end of a file whose length is known), or that the entry is no line number; an empty entry
+    says nothing.
+9d. Start and end of the file. `Cmd+Up` and `Cmd+Down`, their `Shift` forms and, in normal
+    mode, Vim's `gg` and `G` mean the whole file, not the part loaded: the page that holds that
+    end is read, and only that page. Vim's visual `G` and the operator forms (`dG`, `yG`, `cG`)
+    stop at the text held. A `Shift` move keeps the end of the selection that the text view's own
+    move would keep. A selection is held by one page (`limits.editorViewportLines` lines): it is
+    read with the last full page of the file (the first, going up), and when the other end lies
+    farther than that, the status line says how many lines were selected.
 9e. The caret stays where the person's last edit, click or jump put it, as a line and column of
     the file. A reload reads a full page, so it holds the lines an edit added; when the file got
     too short for the page, its last page is read, and a caret whose line is gone is at the end
@@ -116,7 +128,7 @@ watches the disk, keeps history); the app renders and edits.
       writing document too, and a key or a menu that edits by itself (the Return, Tab and element
       menu of a screenplay) makes no edit. A page the person scrolls to is taken only when it
       holds every edit the engine does not have, so what was refused is always on the page the
-      pane shows; a command that needs another page (9c) sends the edits once more when they had
+      pane shows; a command that needs another page (9c, 9d) sends the edits once more when they had
       no answer, and says that they are held when that page cannot be shown. One line in the pane
       says why and offers to load the current text (`Cmd+Shift+Delete` in the text), which is the
       only thing that discards what was typed. It asks once first, and Return and Escape keep the
