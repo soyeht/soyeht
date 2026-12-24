@@ -141,16 +141,20 @@ Behaviour unchanged. The guard of the lock measures every hold, not only the one
   explicit transaction commits inside its own `INSERT`, so that disk wait is in `sqlMs` and not in
   `commitMs`, and a `BEGIN IMMEDIATE` that waits for another writer is in `sqlMs` too. The disk
   wait of the engine is therefore `commitMs` plus the part of `sqlMs` that belongs to the writes
-  outside a transaction; `commitMs` alone understates it.
+  outside a transaction; `commitMs` alone understates it. A third column, `checkpointMs`, is the
+  checkpoint that a commit runs once the log is long: SQLite ends the statement before it, so until the
+  column existed that time was in none of the others.
   Segment-file reads and appends and the file port are charged where they are called (two functions
   of the segment log, the methods of the editor's port; a call inside another is charged once). Work
   done on a thread that holds no lock is not timed at all.
 - **What is logged, always on:** the existing `engine.core_lock_slow` line gains the wait and the
-  split (`waitedMs`, `sqlMs`, `commitMs`, `segmentMs`, `fileMs`) and a hold is also slow when the
+  split (`waitedMs`, `sqlMs`, `commitMs`, `checkpointMs`, `segmentMs`, `fileMs`), a tick names its longest
+  step (`step`, `stepMs`), which holds what no column sees (the apply of a background job is a step,
+  `job:` and the kind of the job), and a hold is also slow when the
   wait was 100 ms or more. And, once a minute, one usage line (`core_lock_usage`) for each of the ten
   busiest purposes (a request is a purpose of its own, named by its allow-listed method): the number
   of holds, the share of the minute the lock was held, the p50 and p99 of the hold and of the wait,
-  the longest wait, and the sums of the five costs. A purpose that held the lock for less than
+  the longest wait, and the sums of the costs. A purpose that held the lock for less than
   5 thousandths of the minute is not written, so an idle engine, whose tick takes the lock a hundred
   times a second, does not write the same lines every minute. With this the question "does SQLite dominate
   the 3 to 20 ms holds" is answered from the owner's own log, which is what decides step 4.

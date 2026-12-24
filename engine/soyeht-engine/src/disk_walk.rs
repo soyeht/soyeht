@@ -1,8 +1,8 @@
 //! The rule of ADR 0079 for work that takes as long as the disk does: a walk of a folder, the read
 //! of a whole program, and what a harness reads and writes before it starts in a terminal. It runs
-//! off the Core lock, and a thread that holds it is refused, as `soyeht_process::run` refuses a
-//! command. A walk the ADR accepts under the lock says which one it is, and `Accepted` lists them
-//! all.
+//! off the Core lock. The helpers that call `refuse_under_lock` (the ADR lists them) refuse a thread
+//! that holds it, as `soyeht_process::run` refuses a command. A walk of theirs that the ADR accepts
+//! under the lock says which one it is, and `Accepted` lists them all.
 
 use std::{cell::Cell, io};
 
@@ -31,7 +31,8 @@ pub(crate) fn refuse_under_lock(work: &str) -> io::Result<()> {
     }
 }
 
-/// Runs `walk`, which ADR 0079 accepts under the lock as `walk_kind`.
+/// Runs `walk`, which ADR 0079 accepts under the lock as `walk_kind`. The kind says why to the reader:
+/// it is not compared with the walk, and every helper that `walk` calls goes through.
 pub(crate) fn accept<T>(walk_kind: Accepted, walk: impl FnOnce() -> T) -> T {
     struct Restore(Option<Accepted>);
     impl Drop for Restore {

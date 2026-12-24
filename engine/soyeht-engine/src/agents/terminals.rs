@@ -343,9 +343,15 @@ impl Core {
             .store
             .agent_open_requests(pane)
             .map_err(errors::storage)?;
+        // A command the agent asks for sees the files it asked to write before it.
+        let writing = requests
+            .iter()
+            .find(|r| r.method == effects::file_work::WRITE)
+            .map_or(u64::MAX, |write| write.source_seq);
         for request in requests
             .into_iter()
             .filter(|r| r.method.starts_with("terminal/"))
+            .filter(|r| r.method != "terminal/create" || r.source_seq < writing)
             .take(8)
         {
             let mut state = self.agent_state(pane)?;
