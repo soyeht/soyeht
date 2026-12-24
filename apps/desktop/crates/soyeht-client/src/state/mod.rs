@@ -557,7 +557,11 @@ impl State {
     fn default_focus(&self, workspace_id: &str) -> Option<String> {
         self.panes_of(workspace_id)
             .find(|pane| is_terminal(pane))
-            .or_else(|| self.panes_of(workspace_id).next())
+            // An editor tab behind the one shown stays there.
+            .or_else(|| {
+                self.panes_of(workspace_id)
+                    .find(|pane| self.editors.shows(pane, None, &self.panes))
+            })
             .map(|pane| pane.pane_id.clone())
     }
 
