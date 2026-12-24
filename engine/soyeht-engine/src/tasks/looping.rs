@@ -15,6 +15,8 @@ use soyeht_store::database::Change;
 use uuid::Uuid;
 
 const LOOP_PROMPT_PREFIX: &str = "loop:";
+/// Rounds with nothing to do, one after the other, that end a loop.
+const EMPTY_ROUNDS: u32 = 3;
 
 #[derive(Clone)]
 pub(crate) struct TaskLoopChange {
@@ -26,6 +28,10 @@ pub(crate) struct TaskLoopChange {
 impl TaskLoopChange {
     pub(crate) fn persist(&self, change: &Change<'_>) -> soyeht_store::Result<()> {
         change.save_loop_config(&self.pane_id, &self.config, self.next_tick_ms)
+    }
+
+    pub(super) fn ended(&self) -> (String, Value) {
+        three_empty(&self.pane_id)
     }
 }
 
@@ -52,20 +58,43 @@ pub(crate) fn record_task_next(
     });
     let stopped = empty
         && config.stop_when == LoopStopWhen::ThreeEmpty
-        && config.empty_results.unwrap_or(0) >= 3;
+        && config.empty_results.unwrap_or(0) >= EMPTY_ROUNDS;
     if stopped {
         config.enabled = false;
     }
     change.save_loop_config(&context.pane_id, &config, context.next_tick_ms)?;
     Ok(stopped
-        .then(|| {
-            (
-                event::LOOP_STOPPED.into(),
-                json!({"paneId":context.pane_id,"reason":"three_empty"}),
-            )
-        })
+        .then(|| three_empty(&context.pane_id))
         .into_iter()
         .collect())
+}
+
+fn three_empty(pane: &str) -> (String, Value) {
+    (
+        event::LOOP_STOPPED.into(),
+        json!({"paneId":pane,"reason":"three_empty"}),
+    )
+}
+
+/// The end of the loop of `pane`, once it lost `lost` tasks one after the other because it could not
+/// start for them: rounds that did nothing. Whatever the loop stops for, one with no limit of rounds
+/// would otherwise take the task and lose it for ever.
+pub(super) fn end_after_lost_tasks(
+    core: &Core,
+    pane: &str,
+    lost: u32,
+) -> Result<Option<TaskLoopChange>> {
+    let saved = core.store.loop_config(pane).map_err(errors::storage)?;
+    Ok(saved
+        .filter(|(config, _)| config.enabled && lost >= EMPTY_ROUNDS)
+        .map(|(mut config, next_tick_ms)| {
+            config.enabled = false;
+            TaskLoopChange {
+                pane_id: pane.into(),
+                config,
+                next_tick_ms,
+            }
+        }))
 }
 
 impl Core {
@@ -81,6 +110,8 @@ impl Core {
         }
         self.agent_state(&params.pane_id)?;
         let config = new_loop_config(&params)?;
+        let retries = &mut self.supervisor_retry.dispatch_retries;
+        retries.forget_lost_tasks(&params.pane_id);
         let next_tick_ms = next_tick(self.now_ms(), config.interval)?;
         let pane_id = params.pane_id;
         let stopped = !config.enabled;

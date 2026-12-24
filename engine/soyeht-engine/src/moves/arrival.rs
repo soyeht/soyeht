@@ -8,7 +8,7 @@
 
 use super::{artifacts::TRANSCRIPT_VERSION, status};
 use crate::{
-    agents::{mode_ceiling::ModeCeiling, state::State, transcript},
+    agents::{mode_ceiling::ModeCeiling, registry::PreparedHarness, state::State, transcript},
     core::Core,
     errors::{self, Result},
     model::{self, StoredPane},
@@ -60,6 +60,8 @@ pub(super) struct Landing {
     pub(super) document: Document,
     /// The large files the worktree holds as pointers, when it does.
     pub(super) lfs: Option<LfsLeft>,
+    /// The harness of the pane, whose program was read off the lock.
+    pub(super) harness: PreparedHarness,
 }
 
 /// The messages the arrival opens with: the source's, in the order of this pane's own sequence
@@ -158,7 +160,7 @@ fn warnings(landing: &Landing, trust_kept: bool) -> Vec<MoveWarning> {
 pub(super) fn store(core: &mut Core, row: MoveRow, landing: Landing, trust: bool) -> Result<()> {
     let manifest = errors::required(row.manifest.clone(), "The move has no manifest")?;
     let create = create_params(&row, &manifest, &landing.cwd)?;
-    let (saved, agent, screen) = core.unstarted_agent_pane(&create)?;
+    let (saved, agent, screen) = core.unstarted_agent_pane(&create, landing.harness.clone())?;
     let session = core.directory.join("sessions").join(&saved.pane.pane_id);
     let stored = arrive(core, row, landing, trust, (saved, agent, screen));
     if stored.is_err() {
