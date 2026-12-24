@@ -151,6 +151,7 @@ impl EditorFile {
         // editing, by a write that comes later, least of all.
         self.deferred.clear();
         self.abandon_choice();
+        self.drop_replaced_page();
         self.lines = doc.line_count;
         self.adopt_doc(doc);
         self.reload()
@@ -267,12 +268,17 @@ impl EditorFile {
         if self.reading == Some(result.from_line) {
             self.reading = None;
         }
-        // A page read before the latest edit describes an older file.
-        if self.has_unsent() || !at_least(&result.file.revision, &self.doc.revision) {
+        // A page read before the latest edit, or before the last conflict told of, describes an
+        // older file.
+        if self.has_unsent()
+            || !at_least(&result.file.revision, &self.doc.revision)
+            || !at_least(&result.file.disk_revision, &self.doc.disk_revision)
+        {
             return self.reload();
         }
         self.adopt_doc(result.file.clone());
         self.choice.replacing = false;
+        self.tell_refusal();
         self.save_status.read(result);
         self.lines = self.doc.line_count;
         let mut page = Page::from_read(result);
@@ -467,7 +473,7 @@ impl EditorFile {
         self.pending = None;
         self.replaying = false;
         self.abandon();
-        // A format carries the range of text the discarded edits had changed: it is not made.
+        // A choice that waited for the discarded edits is not made.
         if self
             .deferred
             .iter()
@@ -475,6 +481,7 @@ impl EditorFile {
         {
             self.abandon_choice();
         }
+        // A format carries the range of text the discarded edits had changed: it is not made.
         self.deferred.retain(|step| {
             !matches!(
                 step,
@@ -494,6 +501,12 @@ impl EditorFile {
         let ours = self.reading == Some(failed);
         if ours {
             self.reading = None;
+        }
+        // The page that was to replace the draft did not come: the draft's is taken down and the
+        // head of the file is read, which every text has. What waits for the caret stays.
+        if ours && self.drop_replaced_page() {
+            self.pending = Some((0, self.selection.clone()));
+            return self.read(0);
         }
         // The caret never lands when the page it waits for fails, or when no read is left that
         // could bring it: what waited for it has no place to go.
@@ -524,6 +537,16 @@ impl EditorFile {
 
     /// What was asked while edits were on their way is done now.
     fn settled(&mut self) -> Vec<Effect> {
+        let keeps = |step: &Deferred| matches!(step, Deferred::Keep { .. });
+        // A conflict that ended while the edits were on their way leaves nothing to choose. What
+        // was typed meanwhile is done now, before anything else that waits.
+        if !self.doc.conflicted && self.deferred.iter().any(keeps) {
+            self.deferred.retain(|step| !keeps(step));
+            self.abandon_choice();
+            if !self.held.is_empty() {
+                return self.release();
+            }
+        }
         let mut effects = Vec::new();
         for step in std::mem::take(&mut self.deferred) {
             effects.extend(match step {
@@ -625,8 +648,16 @@ impl EditorFile {
     /// Reads the page again because the text behind it is another: what the person does next
     /// waits for it, and the caret stays where it is.
     fn reread(&mut self) -> Vec<Effect> {
-        let start = self.start();
-        self.pending = Some((start, self.selection.clone()));
+        // A text that became shorter than where the page was is read from its head: the engine
+        // refuses a page that starts past the end. The caret stays within the text.
+        let last = self.doc.line_count.saturating_sub(1);
+        let start = Some(self.start())
+            .filter(|start| *start <= last)
+            .unwrap_or(0);
+        let within = |at: &TextPosition| position(at.line.min(last), at.column);
+        let target =
+            Selection::selecting(within(&self.selection.anchor), within(&self.selection.head));
+        self.pending = Some((start, target));
         self.reading = None;
         self.read(start)
     }

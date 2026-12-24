@@ -24,6 +24,9 @@ pub(super) struct Choice {
     /// screen still holds the draft.
     pub(super) replacing: bool,
     trouble: Option<&'static str>,
+    /// The last choice was refused as stale and the file is being read again: whether there is
+    /// something to say of it depends on what that read finds.
+    refused: bool,
 }
 
 /// The two texts the person is looking at, which a choice names: the engine refuses a choice
@@ -81,11 +84,18 @@ impl EditorFile {
 
     /// Takes the engine's word on the file. A file that is no longer in conflict has no question
     /// left to ask and nothing to say about an earlier choice.
-    pub(crate) fn adopt_doc(&mut self, doc: FileDocument) {
+    ///
+    /// Answers and notifications arrive on different threads, so a document from before the last
+    /// conflict told of can be applied after it. Its version of the disk is the older one, and
+    /// what it says of the conflict is not taken back.
+    pub(crate) fn adopt_doc(&mut self, mut doc: FileDocument) {
+        if !at_least(&doc.disk_revision, &self.doc.disk_revision) {
+            doc.disk_revision.clone_from(&self.doc.disk_revision);
+            doc.conflicted = self.doc.conflicted;
+        }
         self.doc = doc;
         if !self.doc.conflicted {
-            self.choice.asked = None;
-            self.choice.trouble = None;
+            self.say_nothing();
         }
     }
 
@@ -94,8 +104,23 @@ impl EditorFile {
     /// still waits for its answer.
     pub(crate) fn conflict_ended(&mut self) {
         self.doc.conflicted = false;
+        self.say_nothing();
+    }
+
+    /// A conflict that is over has no question left to ask and nothing to say of a choice.
+    fn say_nothing(&mut self) {
         self.choice.asked = None;
         self.choice.trouble = None;
+        self.choice.refused = false;
+    }
+
+    /// The file was read: a choice refused before is spoken of only while the conflict is still
+    /// open.
+    pub(super) fn tell_refusal(&mut self) {
+        if std::mem::take(&mut self.choice.refused) {
+            let open = self.doc.conflicted;
+            self.choice.trouble = open.then_some(EDITOR_CONFLICT_CHANGED);
+        }
     }
 
     fn can_choose(&self) -> bool {
@@ -187,13 +212,12 @@ impl EditorFile {
     }
 
     /// The choice got no yes. When what it was made on is not what the engine has (`stale`), the
-    /// pane says so and the file is read again: what it says is drawn, a newer conflict or none.
-    /// Any other failure is told on the window's failure line, as every request's is, and the
-    /// conflict stays as it was.
+    /// file is read again: what it says is drawn, and a conflict that is still open says the
+    /// texts changed. Any other failure is told on the window's failure line, as every request's
+    /// is, and the conflict stays as it was.
     pub(crate) fn choice_failed(&mut self, stale: bool) -> Vec<Effect> {
         self.choice = Choice {
-            // A conflict that ended meanwhile has nothing left to say.
-            trouble: (stale && self.doc.conflicted).then_some(EDITOR_CONFLICT_CHANGED),
+            refused: stale,
             ..Choice::default()
         };
         // What was typed meanwhile waits for the text the engine has now: typed into the old
@@ -201,7 +225,20 @@ impl EditorFile {
         if stale { self.reread() } else { self.release() }
     }
 
-    /// The choice that waited for edits which are lost is not made: the draft lacks them.
+    /// Ends the wait for the page that was to replace the draft, when that page cannot come: a
+    /// read that failed, or a connection that was lost. The page on screen is taken down, since
+    /// its text is no longer the file's and nothing may be typed into it. Returns whether there
+    /// was such a wait.
+    pub(super) fn drop_replaced_page(&mut self) -> bool {
+        let replacing = std::mem::take(&mut self.choice.replacing);
+        if replacing {
+            self.page = None;
+        }
+        replacing
+    }
+
+    /// The choice that waited behind edits is not made: the draft lacks them, or the conflict
+    /// ended before they arrived.
     pub(super) fn abandon_choice(&mut self) {
         if self.choice.sending {
             self.choice = Choice::default();

@@ -38,6 +38,18 @@ fn page(file: Value, text: &str) -> Event {
     })))))
 }
 
+/// The answer to a write in a conflict (contract 09 item 15): the draft, two lines now, is at
+/// `revision`, the disk keeps its version and the conflict stands.
+fn written_in_conflict(revision: u64) -> Event {
+    let mut file = doc(revision, true);
+    file["lineCount"] = json!(2);
+    file["byteCount"] = json!("5");
+    Event::Editor(EditorEvent::Written {
+        file_id: "f".into(),
+        result: Box::new(typed(json!({"file": file, "changedLines": [0, 1]}))),
+    })
+}
+
 fn tell(workbench: &Entity<Workbench>, cx: &mut VisualTestContext, events: Vec<Event>) {
     cx.update(|_, cx| workbench.update(cx, |this, cx| testing::tell(this, events, cx)));
     redraw(cx);
@@ -180,8 +192,10 @@ fn both_panes_draw_the_same_banner_and_enter_in_the_text_chooses_nothing(cx: &mu
         let before = text(workbench, cx);
         enter(cx);
         assert_ne!(text(workbench, cx), before, "{mode}: Enter is the text's");
+        tell(workbench, cx, vec![written_in_conflict(2)]);
         let shown = view(workbench, cx).unwrap();
         assert!(!shown.sending && shown.asked.is_none(), "{mode}");
+        assert!(cx.debug_bounds("conflict-banner").is_some(), "{mode}");
     });
 }
 
@@ -193,11 +207,36 @@ fn the_keyboard_keeps_the_draft_and_a_choice_in_flight_cannot_be_pressed_again(
         press(cx, "f6");
         assert!(!text_has_keyboard(workbench, cx), "{mode}");
         assert!(!view(workbench, cx).unwrap().sending, "F6 chooses nothing");
+        let before = text(workbench, cx);
         enter(cx);
         assert!(view(workbench, cx).unwrap().sending, "{mode}");
+        assert_eq!(text(workbench, cx), before, "{mode}: Enter is the button's");
         assert!(text_has_keyboard(workbench, cx), "{mode}");
         click(cx, "conflict-use-disk", 1);
         assert_eq!(view(workbench, cx).unwrap().asked, None, "disabled");
+    });
+}
+
+#[gpui::test]
+fn escape_and_f6_give_the_keyboard_back_to_the_text_and_choose_nothing(cx: &mut TestAppContext) {
+    in_both_panes(cx, |mode, workbench, cx| {
+        for (ask, back) in [
+            (false, "escape"),
+            (false, "f6"),
+            (true, "escape"),
+            (true, "f6"),
+        ] {
+            press(cx, "f6");
+            if ask {
+                press(cx, "tab");
+                enter(cx);
+            }
+            assert!(!text_has_keyboard(workbench, cx), "{mode}: {back}");
+            press(cx, back);
+            assert!(text_has_keyboard(workbench, cx), "{mode}: {back}");
+            let shown = view(workbench, cx).unwrap();
+            assert!(shown.asked.is_none() && !shown.sending, "{mode}: {back}");
+        }
     });
 }
 
