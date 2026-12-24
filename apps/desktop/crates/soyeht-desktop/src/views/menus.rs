@@ -404,8 +404,17 @@ pub fn on_pick(
     cx: &mut Context<Workbench>,
     handler: impl Fn(&mut Workbench, &mut Context<Workbench>) + 'static,
 ) -> AnyElement {
+    on_click(item, cx, move |this, _, cx| handler(this, cx))
+}
+
+/// [`on_pick`] for a row that has to know which click of a double click it got.
+pub fn on_click(
+    item: Stateful<Div>,
+    cx: &mut Context<Workbench>,
+    handler: impl Fn(&mut Workbench, &ClickEvent, &mut Context<Workbench>) + 'static,
+) -> AnyElement {
     item.own_press()
-        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| handler(this, cx)))
+        .on_click(cx.listener(move |this, click: &ClickEvent, _, cx| handler(this, click, cx)))
         .into_any_element()
 }
 

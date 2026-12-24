@@ -190,6 +190,15 @@ extension EngineClient {
       }
       return ClientFailure.route(reason, kind: nil)
     }
+    if pairedDevice,
+      case ClientFailure.remote(ErrorKind.connection_limit_reached.rawValue, _, _) = error
+    {
+      // The engine checks the limit after the device's proof, so the access is good: an earlier
+      // refusal is over, the timer dials again and the person reads the shared words.
+      credentialRejection = nil
+      return ClientFailure.remote(
+        ErrorKind.connection_limit_reached.rawValue, ClientPolicy.deviceConnectionLimit)
+    }
     guard route == .ssh,
       case ClientFailure.remote(let kind, _, _) = error,
       kind == ErrorKind.protocol_version_unsupported.rawValue

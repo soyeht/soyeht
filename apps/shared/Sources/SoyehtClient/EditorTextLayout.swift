@@ -44,6 +44,35 @@
       }
     }
 
+    /// Puts a local edit on screen and follows the caret. The editor writes its edits into the
+    /// storage itself, so AppKit does not scroll to them as it does for its own typing.
+    public static func apply(_ plan: EditorInputPlan, to textView: NSTextView) {
+      let changes = plan.replacements.filter { $0.range.length > 0 || !$0.text.isEmpty }
+      if !changes.isEmpty {
+        let storage = textView.textStorage
+        storage?.beginEditing()
+        for replacement in changes.sorted(by: { $0.range.location > $1.range.location }) {
+          storage?.replaceCharacters(in: replacement.range, with: replacement.text)
+        }
+        storage?.endEditing()
+        textView.didChangeText()
+      }
+      select(plan.selections, in: textView)
+    }
+
+    /// Selects `ranges` and brings into view, down and sideways, the end of the first one that
+    /// moved: the caret, or the end a Vim visual motion drags.
+    public static func select(_ ranges: [NSRange], in textView: NSTextView) {
+      let before = textView.selectedRange()
+      textView.selectedRanges = ranges.map(NSValue.init(range:))
+      let range = textView.selectedRange()
+      let startMoved =
+        range.location < before.location
+        || (range.location > before.location && NSMaxRange(range) == NSMaxRange(before))
+      let end = startMoved ? range.location : NSMaxRange(range)
+      textView.scrollRangeToVisible(NSRange(location: end, length: 0))
+    }
+
     /// The paragraph style of code: fixed line height, tab stops every
     /// `EditorWrapLayout.tabWidth` cells and, with soft wrap, breaks between any two characters.
     public static func paragraphStyle(
