@@ -84,12 +84,20 @@ in `SECURITY.md` and is revisited after launch.
    in the message, because it could not check the engine's answer.
 3. The engine responds ONCE: `welcome {engineVersion, protocolVersion,
    connectionId, role, capabilities, dbId, engineProof?, machine?}` or an error
-   (`unauthorized`, `protocol_version_unsupported`) and closes. To a device,
+   (`unauthorized`, `protocol_version_unsupported`, and `connection_limit_reached`
+   for a device that already holds as many connections as section 8 allows) and closes. The
+   limit is checked only after the device's proof, so a device the engine does not know, or that
+   cannot prove itself, reads `unauthorized` whatever the number of connections. On
+   `unauthorized` a device stops dialling and the person pairs again (text `deviceRevoked`). On
+   `connection_limit_reached` the access is good: the device keeps it, says why (text
+   `deviceConnectionLimit`) and dials again with the reconnection backoff, which the refusal does
+   not start over. An engine from before this code answers the limit as `unauthorized` too: the
+   two cannot be told apart then, and the device shows the refused access. To a device,
    `engineProof = Ed25519(engine private key, bytes = "soyeht-engine-v1" ||
    nonce || clientNonce || engineId || 0x00 || deviceId)`. The device holds the
    engine's public key from pairing (§2.2) and closes the connection when the
    proof is absent or does not verify (`not_your_mac` on the device, which keeps
-   trying with backoff: only an engine's own refusal stops it). The vectors of
+   trying with backoff: only an engine's own `unauthorized` stops it). The vectors of
    `contracts/vectors/engine-proof.json` hold the bytes for both languages.
    `machine` names the computer the engine runs on, for a client that shows
    several engines (contract 22, section 6).
@@ -158,6 +166,9 @@ device that revokes itself is still sent one frame, the answer to that call, and
 closes. Only the frame being written at that moment, and what the system's own buffers already held,
 can arrive before the answer. The answer has 5 seconds from the revocation to be written, and the
 close at most 2 more: a device that does not read loses the connection without it.
+Called again for a device that is already revoked it answers the same and changes nothing: no second
+`device.revoked` event, and the 24 hours its node is refused (below) still run from the first
+revocation. Another device of the same node has its own time.
 **The person's code (ADR 0164).** On a system that cannot attest the app, the engine asks for
 an action no program of the same user can fake. The rule is chosen by platform alone, never by a
 failed attestation: `SignedApp` on macOS (everything in this section as written), `PersonsCode`
@@ -261,6 +272,19 @@ the device name's length). The Mac writes neither, and a device with none is not
   reviewer's), so the list cannot miss one; a pane the person or an agent made, or that the engine
   opened on its own for a queued task, is nobody's, and so is one made before this was recorded.
 
+`soyeht device revoke ID [--close-panes]` is the same at a terminal, for a machine with no window
+(contract 22, section 3). It asks nothing, so a script can run it. It calls `device.revoke`, then
+`device.panes.list`, and answers `device` (the device revoked; only its id if it was revoked before)
+and `openPanes`, which keep running; with `--close-panes` it closes them with `pane.close` and answers
+`closedPanes` too. An unknown id is an error that changes nothing. A pane that could not be closed, or
+a list that could not be read, is said in `incomplete` with a failing exit status: the device is revoked
+by then, and a second run finishes the rest: it lists the panes still open and, with `--close-panes`,
+closes them. Two edges. A request the engine had already begun before the revocation and finishes later
+(a task review that was reading the repository) may open its pane after the list was read, and a second
+run has it. A command run inside one of the panes it closes ends with that pane. It has no power of its
+own: who may revoke is the engine's rule (§2.2), and where only the signed app may (a Mac) it prints
+the engine's refusal and changes nothing.
+
 **The desktop client's pairing view (ADR 0164, slice 5).** The Windows and Linux app draws the place
 "iPhone or iPad" of the rail: the paired devices, each with Revoke (after "Revoke this device's
 access?"), the requests that wait while the sheet is closed with Deny, and the button "Pair a phone",
@@ -289,8 +313,9 @@ refusal under them, in place of a code. `contracts/vectors/pairing-approval.json
 Only the signed Soyeht app opens the window, decides a request or revokes a device, on every
 system where the engine attests it (ADR 0162, 0163): a shell, the command line, a script or a terminal a paired device opened on
 the local endpoint gets `forbidden_role` and no window opens, so it cannot put an approval prompt
-with a name of its own in front of the person. Neither the command line nor the MCP program has a
-command for any of the three. Where the engine cannot tell the app from another program and has no other rule, which today
+with a name of its own in front of the person. The MCP program has no
+command for any of the three, and the command line has one only to revoke (`soyeht device revoke`,
+above), which gets that refusal there. Where the engine cannot tell the app from another program and has no other rule, which today
 is Windows, no connection counts as the app, so a pairing is started or approved and a
 device revoked nowhere on that system until its app can prove itself (ADR 0162, which holds the open
 question). A paired device may revoke only itself (ADR 0128). Attestation does not stop a program of
@@ -721,7 +746,8 @@ and a later request succeeds once Git is installed),
 person's panes need more open files than the limit of the supervisor allows; the pane that could
 not start says so, and a start may pass when another pane closes, ADR 0169),
 `push_unavailable` (`push.register` while the engine cannot send alerts, §2.3; nothing is stored),
-`terminal_only` (`pane.view.say` for a pane whose screen the engine cannot know: the person types in the terminal, contract 28 §5), `harness_busy` (`pane.view.say` while the engine is not told the harness waits at its prompt: the client keeps the message and sends it when the page says `idle`, contract 28 §5), `pairing_code_invalid` (`device.pair.decide` with a missing or wrong `approvalCode` on an engine that offers `pairing-code`, §2.2; nothing is approved, the third wrong code denies the request, and the message says how many tries are left),
+`terminal_only` (`pane.view.say` for a pane whose screen the engine cannot know: the person types in the terminal, contract 28 §5), `harness_busy` (`pane.view.say` while the engine is not told the harness waits at its prompt: the client keeps the message and sends it when the page says `idle`, contract 28 §5), `connection_limit_reached` (the `hello` of a known device that already holds the connections of section 8, §2.1),
+`pairing_code_invalid` (`device.pair.decide` with a missing or wrong `approvalCode` on an engine that offers `pairing-code`, §2.2; nothing is approved, the third wrong code denies the request, and the message says how many tries are left),
 `adapter_not_acknowledged` (a built-in agent that its package runner downloads unchecked,
 `HarnessInfo.package` with `packageLocked` false, was asked to start without a person's
 acknowledgement of that exact `name@version`: `pane.create` and `pane.harness.switch` carry it as
@@ -742,7 +768,7 @@ that workspace with a way to close it, not as a dialog (ADR 0154).
 | comments within snapshot | 20 per task (remainder through `task.comments`) |
 | retained event log | 10,000 events or 7 days |
 | output queue per connection | 8 MiB (control before terminal); overflow = `slow_consumer` |
-| connections per device | 8 |
+| connections per device | 8; one more = `connection_limit_reached` |
 | `tail` replay | 2 MiB |
 
 **Attachment chunks.** The type 3 subheader is the 16 raw bytes of the UUID
