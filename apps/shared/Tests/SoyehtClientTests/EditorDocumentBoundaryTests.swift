@@ -38,8 +38,7 @@
       return SoyehtProtocol.TextRange(start: start, end: end)
     }
 
-    /// A caret on `line`, then three lines selected up or down from it: AppKit keeps the line
-    /// it started on.
+    /// A caret on `line`, then three lines selected up or down from it.
     func select(from line: UInt32, upward: Bool) throws {
       view.setSelectedRange(NSRange(location: try offset(of: line), length: 0))
       for _ in 0..<3 {
@@ -66,18 +65,20 @@
   }
 
   /// On a short file the text view holds everything, and AppKit's own move is the whole move.
-  @MainActor @Test func aShiftMoveKeepsTheLineTheSelectionStartedOnOnAShortFile() async throws {
+  /// To an end it keeps the far edge of the selection, not the line the selection started on:
+  /// three lines up from line 10, then to the end, starts at line 7.
+  @MainActor @Test func aShiftMoveToAnEndIsTheTextViewsOwnOnAShortFile() async throws {
     let file = try await LargeEditorFile(total: 30)
     defer { file.stop() }
     let text = HeldText(file.page)
     try text.select(from: 10, upward: true)
     #expect(!text.shift(to: .end, in: file.client))
-    #expect(text.view.selectedRange().location == (try text.offset(of: 10)))
+    #expect(text.view.selectedRange().location == (try text.offset(of: 7)))
     #expect(NSMaxRange(text.view.selectedRange()) == text.view.string.utf16.count)
 
     try text.select(from: 10, upward: false)
     #expect(!text.shift(to: .start, in: file.client))
-    #expect(text.view.selectedRange() == NSRange(location: 0, length: try text.offset(of: 10)))
+    #expect(text.view.selectedRange() == NSRange(location: 0, length: try text.offset(of: 13)))
   }
 
   /// Past the text held the client goes on, from the same end AppKit would have kept.
@@ -90,7 +91,7 @@
     try await until { file.client.editorNavigationTarget?.selectionEnd != nil }
     var landed = try file.landing()
     var selected = landed.text.substring(with: landed.range)
-    #expect(selected.hasPrefix("line 1000\n") && selected.hasSuffix("line 2399"))
+    #expect(selected.hasPrefix("line 997\n") && selected.hasSuffix("line 2399"))
 
     file.client.acceptEditorRead(largeFilePage(total: 2_400, from: 0))
     file.client.editorNavigationTarget = nil
@@ -99,7 +100,7 @@
     try await until { file.client.editorNavigationTarget?.selectionEnd != nil }
     landed = try file.landing()
     selected = landed.text.substring(with: landed.range)
-    #expect(selected.hasPrefix("line 0\n") && selected.hasSuffix("line 999\n"))
+    #expect(selected.hasPrefix("line 0\n") && selected.hasSuffix("line 1002\n"))
     #expect(file.client.editorFiles["file-1"]?.selectionNotice == nil)
   }
 
