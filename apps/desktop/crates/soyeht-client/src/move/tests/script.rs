@@ -126,7 +126,8 @@ pub struct Engine {
     /// What the engine answered to each idempotency key, and to which request (contract 08, R09).
     keys: Mutex<HashMap<String, (Value, Value)>>,
     faults: Mutex<Vec<Fault>>,
-    offers: bool,
+    /// None for an engine that has not said what it offers.
+    offers: Option<bool>,
 }
 
 /// The bytes of a part: the same for both engines, and for every run.
@@ -219,7 +220,10 @@ impl Engine {
                 left: fault["times"].as_u64().unwrap_or(1),
             })
             .collect();
-        let offers = case["capabilities"][name].as_bool().unwrap_or(true);
+        let offers = match &case["capabilities"][name] {
+            Value::String(_) => None,
+            offers => Some(offers.as_bool().unwrap_or(true)),
+        };
         let engine = Self {
             end,
             config: case[name].clone(),
@@ -524,12 +528,14 @@ impl Machine for Engine {
         Ok((part, bytes))
     }
 
-    fn capabilities(&self) -> Vec<Value> {
-        if self.offers {
-            vec![json!("session-move")]
-        } else {
-            Vec::new()
-        }
+    fn capabilities(&self) -> Option<Vec<Value>> {
+        self.offers.map(|offers| {
+            if offers {
+                vec![json!("session-move")]
+            } else {
+                Vec::new()
+            }
+        })
     }
 
     fn next_update(

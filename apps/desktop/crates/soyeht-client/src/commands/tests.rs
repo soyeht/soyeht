@@ -95,6 +95,7 @@ fn requests_use_the_generated_method_names_and_wire_shapes() {
     );
     let create = body(Command::CreateTerminal {
         workspace_id: "w".into(),
+        harness: None,
         cwd: None,
         ticket: 7,
     });
@@ -113,6 +114,7 @@ fn a_pane_is_created_in_the_folder_it_is_asked_for() {
         |command: Command| -> Value { serde_json::to_value(request(&command).unwrap()).unwrap() };
     let terminal = body(Command::CreateTerminal {
         workspace_id: "w".into(),
+        harness: None,
         cwd: Some("/home/ana/notes".into()),
         ticket: 1,
     });
@@ -139,10 +141,31 @@ fn a_pane_is_created_in_the_folder_it_is_asked_for() {
     );
     let default = body(Command::CreateTerminal {
         workspace_id: "w".into(),
+        harness: None,
         cwd: None,
         ticket: 3,
     });
     assert!(default["params"].get("cwd").is_none());
+}
+
+#[test]
+fn a_terminal_names_the_harness_it_runs_and_a_plain_shell_names_none() {
+    let params = |harness: Option<&str>| -> Value {
+        let command = Command::CreateTerminal {
+            workspace_id: "w".into(),
+            harness: harness.map(str::to_owned),
+            cwd: None,
+            ticket: 1,
+        };
+        serde_json::to_value(request(&command).unwrap()).unwrap()["params"].clone()
+    };
+    assert!(params(None).get("harness").is_none());
+    let running = params(Some("registry.claude-acp"));
+    assert_eq!(running["mode"], "terminal");
+    assert_eq!(running["harness"], "registry.claude-acp");
+    for unused in ["model", "effort", "permissionMode", "acknowledgedPackage"] {
+        assert!(running.get(unused).is_none(), "{unused}");
+    }
 }
 
 #[test]
@@ -358,6 +381,7 @@ fn only_fetches_run_in_the_background_and_only_opening_a_pane_has_a_ticket() {
     assert!(!input("p", "x").is_background());
     let open = Command::CreateTerminal {
         workspace_id: "w".into(),
+        harness: None,
         cwd: None,
         ticket: 3,
     };
@@ -369,6 +393,7 @@ fn only_fetches_run_in_the_background_and_only_opening_a_pane_has_a_ticket() {
 fn the_answer_to_opening_a_pane_carries_its_ticket() {
     let open = Command::CreateTerminal {
         workspace_id: "w".into(),
+        harness: None,
         cwd: None,
         ticket: 3,
     };
@@ -554,13 +579,8 @@ fn settings_are_written_under_the_keys_the_engine_names() {
 }
 
 #[test]
-fn a_rescan_and_a_model_page_are_ordinary_requests() {
-    let rescan =
-        serde_json::to_value(request(&Command::LoadHarnesses { rescan: true }).unwrap()).unwrap();
-    assert_eq!(rescan["params"]["rescan"], true);
-    let plain =
-        serde_json::to_value(request(&Command::LoadHarnesses { rescan: false }).unwrap()).unwrap();
-    assert!(plain["params"].get("rescan").is_none());
+fn a_model_page_is_an_ordinary_request_and_the_harness_list_is_read_in_pages() {
+    assert!(request(&Command::LoadHarnesses { rescan: true }).is_none());
     let page = serde_json::to_value(crate::preference_requests::catalogue_request(
         "codex",
         Some("c2".into()),

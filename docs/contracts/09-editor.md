@@ -17,6 +17,10 @@ watches the disk, keeps history); the app renders and edits.
   in a 100k-line file; project search over 1 GB in < 1 s.
 - Large files are handled in pieces (rope or piece table); highlighting is
   incremental (tree-sitter); never reparse the whole file per keystroke.
+- While no language server runs for a file, a key makes one durable write: the
+  draft. The engine stores once that the file is open for the server, not each
+  revision of it, and tells the server the text it has when the server is ready.
+  `lsp.status` stores nothing when it finds nothing new.
 
 ## 3. v1 features (closed list)
 **Navigation**
@@ -43,7 +47,9 @@ watches the disk, keeps history); the app renders and edits.
 
 **Editing**
 7. Syntax highlighting (tree-sitter) for Rust, Swift, TypeScript, Python,
-   JSON, Markdown and shell; plain text for everything else.
+   JSON and shell; plain text for everything else. Markdown is plain text here,
+   in the code pane and in a writing document: the engine never parses it, so a
+   key costs the same however long the prose is.
 8. Multi-cursor: `Cmd+D` selects the next occurrence, `Opt+click` adds a cursor.
 9. Auto-close brackets and quotes, auto-indent, toggle line comment (`Cmd+/`).
 9a. Undo and redo (`Cmd+Z`, `Cmd+Shift+Z`, Vim `u`) over an engine-owned,
@@ -52,6 +58,28 @@ watches the disk, keeps history); the app renders and edits.
 9b. In-file find and replace (`Cmd+F`, `Cmd+Option+F`, `Cmd+G`,
     `Cmd+Shift+G`, Escape) over the whole file with case, whole-word and
     regex toggles, a match count, and Replace All as one undo step (ADR 0073).
+9c. The view follows the caret after typing, deleting, pasting and Vim motions (in a visual
+    selection, the end being moved; with several carets, the first). Without soft wrap (the
+    default, ADR 0074) a long line scrolls sideways; with View > Soft Wrap (`Cmd+Option+Z`) it
+    wraps at the width of the text area; either way within what the project panel and the
+    Markdown preview leave of the pane. Go to Line and Go to Symbol count lines in the whole
+    file: the page that holds the line is read when the loaded one does not, and the view
+    scrolls to it. A page a command asks for (a line, a symbol, a find jump, undo, redo,
+    Replace All) is never overtaken by one that only follows the scroll position, which is
+    dropped until the jump has landed; between two of a kind the later wins, and a key or a
+    change that overtook one asks it again, as for the reload after a save, a change or a write.
+    The caret lands at the line's start; a number past the end names the last line; an entry
+    that is not a line number, or a page that cannot be read, leaves the caret where it was.
+    Before Return the palette says which line it will be (the last one, for a number past the
+    end of a file whose length is known), or that the entry is no line number; an empty entry
+    says nothing.
+9d. Start and end of the file. `Cmd+Up` and `Cmd+Down`, their `Shift` forms and, in normal
+    mode, Vim's `gg` and `G` mean the whole file, not the part loaded: the page that holds that
+    end is read, and only that page. Vim's visual `G` and the operator forms (`dG`, `yG`, `cG`)
+    stop at the text held. A `Shift` move keeps the end of the selection that the text view's own
+    move would keep. A selection is held by one page (`limits.editorViewportLines` lines): it is
+    read with the last full page of the file (the first, going up), and when the other end lies
+    farther than that, the status line says how many lines were selected.
 10. VS Code keybindings by default.
 11. Vim mode (optional, off by default): normal/insert/visual, common motions
     and operators; ex commands limited to `:w`, `:q`, `:e`, `:%s`.
@@ -70,6 +98,9 @@ watches the disk, keeps history); the app renders and edits.
     restarted engine starts none that nothing needs. A server that keeps failing is started
     again with a growing wait, and a language request answers `harness_unavailable` while it
     waits. With no process supervisor a language request answers `ptyd_unavailable`.
+    One long message never costs the file its other errors: a message over
+    `limits.diagnosticMessageChars` characters is cut to that many, the last one a `…`, and a
+    list too long to send loses items from its end, with the number lost in the engine's log.
 13. The same LSP provides go to definition, references and the symbol list.
 
 **File and disk**
@@ -120,6 +151,12 @@ collaboration, extensions.
   `editor.tabs_updated`, `project.entry_renamed`, `project.tree_changed`.
   `file.open` and `pane.create` with `mode: "editor"` (`soyeht pane create --editor`) take a
   `path` relative to the workspace or an absolute path inside it; a path outside is refused.
+  A `project.entry.delete` that takes long is answered after a few seconds with `stale_version`,
+  whose message says that the entry is still being deleted, and goes on. While it runs, a
+  watched folder inside it that loses entries is in a `project.tree_changed`, and a create, rename or other delete
+  that touches the entry is refused as `stale_version`. When it ends, the folder that held the
+  entry is in a `project.tree_changed` and the tabs of the files removed close (`pane.closed`,
+  `editor.tabs_updated`); when it fails, neither happens for the entry, which is still there (ADR 0097).
 - 07 (persistence): unsaved drafts and per-file version history in the
   database, capped per file (for example 200 versions or 50 MiB) with a
   clear button.

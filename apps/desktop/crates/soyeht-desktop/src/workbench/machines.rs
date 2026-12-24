@@ -6,6 +6,7 @@
 //! machine in view and on no other.
 
 pub(crate) mod form;
+mod press;
 
 use super::Workbench;
 use crate::{
@@ -19,11 +20,15 @@ use crate::{
     writing_ui::Places,
 };
 use gpui::{Context, Task};
+use press::show_dialling;
 use soyeht_client::{
-    Command, Effect, Engine, Error, Event, InView, State,
+    Command, Connection, Effect, Engine, Error, Event, InView, State,
     attention::Cursor,
     file_links::Dialect,
-    machines::{self, Clock, Linger, MachineId, NotAdded, Presence, Route, Set, Target},
+    machines::{
+        self, Clock, EngineInView, Linger, MachineId, NotAdded, Presence, Route, Set, Target,
+    },
+    r#move::Held,
 };
 use soyeht_protocol::client_policy::{MACHINE_NOT_SAVED, MACHINE_SAME_ENGINE};
 use std::{
@@ -50,6 +55,10 @@ pub(crate) struct Parked {
     focus_request: Option<String>,
     trust_sheet_holds_keys: bool,
     pairing_ui: PairingUi,
+    /// The move open on one of its panes, which goes on while another machine is in view, and
+    /// what hears it.
+    moving: Option<Held>,
+    move_updates: Option<Task<()>>,
     seen: Cursor,
 }
 
@@ -73,6 +82,8 @@ impl Parked {
             focus_request: None,
             trust_sheet_holds_keys: false,
             pairing_ui: PairingUi::default(),
+            moving: None,
+            move_updates: None,
             seen: Cursor::default(),
         }
     }
@@ -101,6 +112,8 @@ impl Parked {
             &mut window.trust_sheet_holds_keys,
         );
         swap(&mut self.pairing_ui, &mut window.pairing_ui);
+        swap(&mut self.moving, &mut window.moving);
+        swap(&mut self.move_updates, &mut window.move_updates);
         window.alerts.exchange_seen(&mut self.seen);
         // The sheet of the avatar is drawn by `avatar_ui`, which is closed with it: the replica that
         // leaves the view must not keep a sheet open that nothing draws.
@@ -236,7 +249,7 @@ impl Roster {
                     waiting: replica.map_or(0, |state| state.waiting_requests(None)),
                     id: machine.id.clone(),
                     name: if machine.id == MachineId::local() {
-                        "This computer".to_owned()
+                        machines::THIS_COMPUTER.to_owned()
                     } else {
                         machine.name.clone()
                     },
@@ -267,9 +280,27 @@ impl Roster {
         self.presences.get(&self.current)
     }
 
+    /// What a place with nothing to draw may say, `state` being the replica of the machine in view.
+    pub(crate) fn engine_in_view(&self, state: &State) -> EngineInView {
+        let silent = Presence::default();
+        let machine = (!self.in_view_is_local()).then(|| self.presence().unwrap_or(&silent));
+        EngineInView::of(
+            machine,
+            state.connection == Connection::Connected,
+            state.readiness().complete,
+        )
+    }
+
     /// The replica of `id` when it is not the one in view.
     pub(crate) fn parked_state(&self, id: &MachineId) -> Option<&State> {
         self.parked.get(id).map(|parked| &parked.state)
+    }
+
+    /// The open moves of the machines that are not in view.
+    pub(crate) fn parked_moves(&self) -> impl Iterator<Item = &Held> {
+        self.parked
+            .values()
+            .filter_map(|parked| parked.moving.as_ref())
     }
 
     /// Whether there is any machine but this computer.
@@ -290,6 +321,25 @@ pub(super) fn listen(window: &mut Workbench, cx: &mut Context<Workbench>) {
     for id in ids {
         attach(window, &id, cx);
     }
+}
+
+/// The open move of the machine `id` and what hears it, whether that machine is in view or not.
+pub(crate) fn moving_of<'a>(
+    window: &'a mut Workbench,
+    id: &MachineId,
+) -> Option<(&'a mut Option<Held>, &'a mut Option<Task<()>>)> {
+    if id == &window.machines.current {
+        return Some((&mut window.moving, &mut window.move_updates));
+    }
+    let parked = window.machines.parked.get_mut(id)?;
+    Some((&mut parked.moving, &mut parked.move_updates))
+}
+
+/// Gives a move the machines as they are now, the one in view being where it starts. What changes
+/// them calls this: an engine that answers (its id, its name), a machine that is removed, and
+/// another machine in view. That one dropped changes nothing, since its handle says so itself.
+fn hand_to_moves(window: &mut Workbench) {
+    window.computers = window.machines.set.computers(&window.machines.current);
 }
 
 /// Starts reading the events of the machine `id`, which the set holds, into the window.
@@ -328,6 +378,12 @@ fn apply_from(
     for event in &events {
         presence.apply(event);
     }
+    if events
+        .iter()
+        .any(|event| matches!(event, Event::Connected(_)))
+    {
+        hand_to_moves(window);
+    }
     if id == &window.machines.current {
         window.apply(events, cx);
         return;
@@ -360,6 +416,7 @@ pub(crate) fn switch(window: &mut Workbench, id: &MachineId, cx: &mut Context<Wo
     incoming.exchange(window);
     let left = std::mem::replace(&mut window.machines.current, id.clone());
     window.machines.parked.insert(left, incoming);
+    hand_to_moves(window);
     window.menus.close();
     window.sync_web();
     window.refresh_web_addresses(cx);
@@ -385,9 +442,7 @@ pub(crate) fn try_again(window: &mut Workbench, id: &MachineId, cx: &mut Context
     if let Some(machine) = window.machines.set.machine(id) {
         machine.engine.try_again();
     }
-    if let Some(presence) = window.machines.presences.get_mut(id) {
-        presence.trying_again();
-    }
+    show_dialling(window, id, cx);
     cx.notify();
 }
 
@@ -411,18 +466,41 @@ pub(crate) fn confirm(window: &mut Workbench, id: &MachineId, cx: &mut Context<W
         .get(id)
         .and_then(|presence| presence.changed_to().map(str::to_owned));
     if let Some(answered) = answered {
-        window.machines.set.confirm(id, &answered);
-        if let Some(presence) = window.machines.presences.get_mut(id) {
-            presence.trying_again();
-        }
+        let replaced = window.machines.set.confirm(id, &answered);
+        end_moves_of(window, id, replaced.as_deref());
+        show_dialling(window, id, cx);
         // What was kept for the old engine is dropped with its replica, in view or parked.
         if let Some(parked) = window.machines.parked.get_mut(id) {
             *parked = Parked::new();
         } else if id == &window.machines.current {
             Parked::new().exchange(window);
         }
+        hand_to_moves(window);
     }
     cx.notify();
+}
+
+/// Ends the open moves that have the machine `id` as an end, whose engine was `replaced`: their
+/// handle of it reaches the new engine, which knows nothing of them, or none once `id` is removed.
+fn end_moves_of(window: &mut Workbench, id: &MachineId, replaced: Option<&str>) {
+    if let Some((Some(held), _)) = moving_of(window, id) {
+        // Its panes go with the old engine; the other end is told.
+        held.abandon();
+    }
+    let Some(replaced) = replaced else {
+        return;
+    };
+    let parked = window.machines.parked.values_mut();
+    let parked = parked.map(|parked| (&mut parked.moving, &mut parked.move_updates));
+    let in_view = (&mut window.moving, &mut window.move_updates);
+    for (moving, updates) in std::iter::once(in_view).chain(parked) {
+        if moving
+            .as_mut()
+            .is_some_and(|held| held.engine_changed(replaced))
+        {
+            (*moving, *updates) = (None, None);
+        }
+    }
 }
 
 /// The system woke: every route follows the rule of contract 22, section 8.
