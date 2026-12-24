@@ -326,6 +326,18 @@ fn a_target_with_no_project_that_can_clone_is_not_the_end_of_the_check() {
 }
 
 #[test]
+fn an_engine_that_has_not_said_what_it_offers_is_asked_and_not_called_too_old() {
+    let checked = |offers: Value| {
+        let (rig, scenario) = self::rig(json!({"capabilities": {"target": offers}}));
+        let pane = scenario["paneId"].as_str().unwrap();
+        let answer = with_carrier(&rig, |carrier| carrier.check(pane));
+        (answer.is_ok(), sent(&rig, "target move.target.check").len())
+    };
+    assert_eq!(checked(json!("not said")), (true, 1));
+    assert_eq!(checked(json!(false)), (false, 0));
+}
+
+#[test]
 fn a_move_that_clones_asks_for_the_clone_and_names_no_project() {
     let (rig, scenario) = self::rig(json!({}));
     let mut choice = super::vector::choice_of(&scenario);

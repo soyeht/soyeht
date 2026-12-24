@@ -165,6 +165,10 @@ public final class EngineClient {
   @ObservationIgnored var editorWriteTasks: [String: Task<Void, Never>] = [:]
   @ObservationIgnored var editorRefreshTasks: [String: Task<Void, Never>] = [:]
   @ObservationIgnored var editorRefreshGeneration: [String: UInt64] = [:]
+  /// Moves when a page of a file is asked for and when it is taken.
+  @ObservationIgnored var editorPageTurns: [String: UInt64] = [:]
+  /// How many pages a command of the person is waiting for, by file.
+  @ObservationIgnored var editorCommandReads: [String: Int] = [:]
   @ObservationIgnored var writingRefreshTasks: [String: Task<Void, Never>] = [:]
   @ObservationIgnored var writingRefreshGeneration: [String: UInt64] = [:]
   @ObservationIgnored let socket: String
@@ -256,6 +260,8 @@ public final class EngineClient {
     for task in editorRefreshTasks.values { task.cancel() }
     editorRefreshTasks.removeAll()
     editorRefreshGeneration.removeAll()
+    editorPageTurns.removeAll()
+    editorCommandReads.removeAll()
     for task in writingRefreshTasks.values { task.cancel() }
     writingRefreshTasks.removeAll()
     writingRefreshGeneration.removeAll()
