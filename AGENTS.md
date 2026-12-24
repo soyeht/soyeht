@@ -242,7 +242,8 @@ ADR when you change a boundary.
   (`remote`, contract 22; `contracts/vectors/ssh-route.json` holds its cases), the Mac client's apply
   slice, the web read's settle poll
   and deadline share, the terminal input chunk, the `caps` (waiting messages read, links found in one
-  text, pages of a model catalogue, tool calls the ticker lists, the bytes the client's backlog of
+  text, pages of a model catalogue, tool calls the ticker lists, characters of a subject the pane
+  header shows, the bytes the client's backlog of
   unapplied frames may hold, the requests it lets wait for the engine at once and the deadline windows
   a request waits while the engine answers others), the usage and context band thresholds and ring opacities,
   the weekly-window rule, provider names, which configuration selector is the model, effort or
