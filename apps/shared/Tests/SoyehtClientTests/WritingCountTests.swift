@@ -28,8 +28,10 @@
       client.requestStub = { [weak self] method, params in
         guard let self else { throw ClientFailure.disconnected }
         if method == .writingStructure { return try await self.count(params) }
+        // The engine has the text of a write before its answer is here: a count sent after it is old.
+        let result = try await answer(method, params)
         if method == .fileWrite { try await Task.sleep(for: delay) }
-        return try await answer(method, params)
+        return result
       }
     }
 
