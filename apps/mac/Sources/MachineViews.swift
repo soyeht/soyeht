@@ -142,6 +142,8 @@ struct MachineStrip: View {
   @Bindable var machines: MachineRegistry
   let handle: MachineHandle
   @State private var confirmsRemoval = false
+  /// What the question of the removal said about a move of the machine.
+  @State private var removal = MachineRemoval.asks
 
   var body: some View {
     let status = handle.status
@@ -178,11 +180,12 @@ struct MachineStrip: View {
       "Remove \(handle.displayName)?", isPresented: $confirmsRemoval
     ) {
       Button("Remove", role: .destructive) { remove() }
-      Button("Cancel", role: .cancel) {}
+      // Return keeps the machine.
+      Button("Cancel", role: .cancel) {}.keyboardShortcut(.defaultAction)
     } message: {
       Text(
         (["Its workspaces keep running on that machine. This window forgets it."]
-          + handle.removalNotes).joined(separator: " "))
+          + [removal.note].compactMap { $0 } + handle.removalNotes).joined(separator: " "))
     }
   }
 
@@ -201,7 +204,7 @@ struct MachineStrip: View {
           .disabled(status.isDialling)
           .accessibilityIdentifier("machine-try-again")
       }
-      Button("Remove") { confirmsRemoval = true }.buttonStyle(.paneSecondary)
+      Button("Remove") { askRemoval() }.buttonStyle(.paneSecondary)
         .accessibilityIdentifier("machine-remove")
     }
   }
@@ -225,11 +228,21 @@ struct MachineStrip: View {
     }
   }
 
+  /// The question is not asked about a machine that would not be removed.
+  private func askRemoval() {
+    removal = machines.removal(of: handle.id)
+    if removal == .refuses {
+      machines.active.problem = MachineError.moveOpen.localizedDescription
+    } else {
+      confirmsRemoval = true
+    }
+  }
+
   private func remove() {
-    let id = handle.id
+    let (id, leavingMoveOpen) = (handle.id, removal == .asksAboutTheMove)
     Task { @MainActor in
       do {
-        let removal = try await machines.remove(id)
+        let removal = try await machines.remove(id, leavingMoveOpen: leavingMoveOpen)
         // The window shows the engine in view: this machine's, if it could not be removed.
         if let text = removal.text { machines.active.problem = text }
       } catch { machines.active.problem = error.localizedDescription }

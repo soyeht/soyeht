@@ -239,6 +239,9 @@ pub const MACHINE_NOT_SAVED: &str =
     "This computer could not save the machine, so it was not added.";
 pub const MACHINE_REMOVE_WAITS_A_DAY: &str =
     "After you remove it, this computer cannot pair with that machine again for 24 hours.";
+pub const MACHINE_REMOVE_MOVE_OPEN: &str =
+    "A move from this machine is not over. Finish it or cancel it first, then remove the machine.";
+pub const MACHINE_REMOVE_MOVE_AWAY: &str = "A move that began on this machine is still open. After you remove the machine, the move can only be finished or cancelled at that computer.";
 pub const DEVICE_KIND_PHONE: &str = "phone";
 pub const DEVICE_KIND_TABLET: &str = "tablet";
 pub const DEVICE_KIND_COMPUTER: &str = "computer";
