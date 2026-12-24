@@ -156,16 +156,20 @@ watches the disk, keeps history); the app renders and edits.
       does not come in time, the edits are sent again. An answer the client cannot read is told
       once, and the next keystroke, a save, a command that changes the text (format, revert,
       undo, a review, a replacement in the file or the project), or the close of the pane sends
-      the edits again. Such a command runs only once the engine has every edit.
-    - Only typing waits for a connection. A command that changes the text through the engine (undo,
-      redo, format, revert, a review, a replacement in the file or the project, a Vim
-      substitution, the choice of a draft, and making, renaming or deleting an entry of the
-      project) is asked for only after the engine answered one cheap request (`engine.status`,
-      within `machineProbeMs`), and is sent once. Without that answer it is not done and is never
-      done later, none of the undo and redo presses that waited behind it is either, and the client
-      says so: the status bar until the next key or the next connection, and the place that asked.
-      What was typed behind an undo is typed then. When the engine answered and then gives
-      no answer to the command, the client says that it may have been done.
+      the edits again. On a connection that is up such a command runs only once the engine has
+      every edit; it is never held for a connection that is not there.
+    - Only typing waits for a connection. A command on the text that is neither typing nor a move
+      of the caret is not taken while the engine does not answer: the client says so, and nothing
+      is done later. These are the commands that change text through the engine: undo, redo,
+      format, revert, a review, a replacement in the file or the project, a Vim substitution, the
+      choice of a draft, the format and the variants of a writing document, and making, renaming
+      or deleting an entry of the project. (A save changes no text: the engine saves by itself
+      once it has the edits.) The client asks for one only after the engine answered a cheap
+      request (`engine.status`, within `machineProbeMs`), and sends it once. Without that answer
+      none of the undo and redo presses that waited behind it is done either, and the status bar
+      says it until the next key or the next connection, or the place that asked does. What was
+      typed behind an undo is typed then. When the engine answered and then gives no answer to
+      the command, the client says that it may have been done.
     - The client keeps up to `x-clientPolicy.caps.editorUnsentBytes` (4 MiB) of typed text and
       edits for each file. The keystroke that reaches it is kept, and typing is paused: the
       text can be selected and copied, and typing comes back by itself once the edits are sent.
