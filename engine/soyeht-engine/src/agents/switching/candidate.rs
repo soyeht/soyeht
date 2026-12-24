@@ -2,17 +2,72 @@
 //! applying the requested configuration.
 
 use super::*;
+use soyeht_acp::rpc::Record;
 
 impl Core {
-    pub(super) fn advance_candidate_response(
+    /// Takes the records of one read of the candidate's output, and the next step. `true` when the
+    /// switch has committed.
+    pub(super) fn apply_candidate_records(
         &mut self,
         pane: &str,
         next_name: &str,
         params: &PaneHarnessSwitchParams,
         candidate: &mut Candidate,
+        records: Vec<Record>,
+    ) -> Result<bool> {
+        if let CandidatePhase::Continuing(turn) = &candidate.phase {
+            if !acceptance::took_the_package(&candidate.state, records)? {
+                return Ok(false);
+            }
+            let turn = turn.clone();
+            self.commit_switch_candidate(pane, next_name, candidate, Some(turn))?;
+            return Ok(true);
+        }
+        let mut answered = false;
+        let mut requested = None;
+        for record in records {
+            match record.message {
+                message @ Message::Response { .. } if !answered => {
+                    answered = true;
+                    let (call, response) = candidate
+                        .state
+                        .client
+                        .response(message)
+                        .map_err(native_error)?;
+                    requested =
+                        self.advance_candidate_response(params, candidate, call, response)?;
+                }
+                Message::Notification { method, params } => {
+                    if method == acceptance::SESSION_UPDATE {
+                        candidate.take_update(params)?;
+                    }
+                }
+                Message::Request { .. } | Message::Response { .. } => {
+                    return Err(errors::harness_unavailable(
+                        "The selected harness sent unexpected startup traffic",
+                    ));
+                }
+            }
+            candidate.consumed = record.to_seq;
+        }
+        // Only now: an update that came with the answer may have moved the mode, which the
+        // ceiling of the pane is checked against before the package is sent.
+        match requested {
+            Some(requested) => self.configure_or_continue(pane, next_name, candidate, requested),
+            None => Ok(false),
+        }
+    }
+
+    /// Takes the answer to a request of the handshake. `None` when it led to the next request;
+    /// else the session is open and these options are left to ask for before the continuation
+    /// package, once the rest of what was read has been taken in ([`Core::configure_or_continue`]).
+    pub(super) fn advance_candidate_response(
+        &mut self,
+        params: &PaneHarnessSwitchParams,
+        candidate: &mut Candidate,
         call: soyeht_acp::client::Call,
         response: std::result::Result<Value, soyeht_acp::RpcError>,
-    ) -> Result<bool> {
+    ) -> Result<Option<Vec<(String, String)>>> {
         match &candidate.phase {
             CandidatePhase::Initializing if call.context == "switch:initialize" => {
                 let value = response.map_err(candidate_rpc_error)?;
@@ -33,7 +88,7 @@ impl Core {
                 candidate.state.initialized = Some(initialized);
                 let Some(method) = method else {
                     self.open_candidate_session(candidate)?;
-                    return Ok(false);
+                    return Ok(None);
                 };
                 let request = candidate
                     .state
@@ -47,7 +102,7 @@ impl Core {
                     .map_err(native_error)?;
                 candidate.queue(request);
                 candidate.phase = CandidatePhase::Authenticating;
-                Ok(false)
+                Ok(None)
             }
             CandidatePhase::Authenticating if call.context == "switch:auth" => {
                 if let Err(error) = response {
@@ -55,7 +110,7 @@ impl Core {
                     return Err(candidate_rpc_error(error));
                 }
                 self.open_candidate_session(candidate)?;
-                Ok(false)
+                Ok(None)
             }
             CandidatePhase::Opening if call.context == "switch:open" => {
                 let value = response.map_err(candidate_rpc_error)?;
@@ -73,12 +128,8 @@ impl Core {
                     candidate.state.mode = Some(mode);
                 }
                 crate::agents::configuration::open_session(&mut candidate.state, options)?;
-                let requested = requested_options(params, &candidate.state);
-                if requested.is_empty() {
-                    return self.begin_continuation_or_commit(pane, next_name, candidate);
-                }
-                self.send_next_candidate_option(candidate, requested)?;
-                Ok(false)
+                candidate.sort_held_updates()?;
+                Ok(Some(requested_options(params, &candidate.state)))
             }
             CandidatePhase::Configuring {
                 option_id,
@@ -92,24 +143,27 @@ impl Core {
                     .confirmed(option_id, desired, &value)
                     .map_err(native_error)?;
                 crate::agents::configuration::confirmed(&mut candidate.state, options, option_id);
-                if remaining.is_empty() {
-                    return self.begin_continuation_or_commit(pane, next_name, candidate);
-                }
-                self.send_next_candidate_option(candidate, remaining.clone())?;
-                Ok(false)
-            }
-            CandidatePhase::Continuing {
-                incorporated_pending,
-            } if call.context == "switch:continuation" => {
-                response.map_err(candidate_rpc_error)?;
-                let incorporated_pending = incorporated_pending.clone();
-                self.commit_switch_candidate(pane, next_name, candidate, &incorporated_pending)?;
-                Ok(true)
+                Ok(Some(remaining.clone()))
             }
             _ => Err(errors::harness_unavailable(
                 "The selected harness answered out of order",
             )),
         }
+    }
+
+    /// Asks for the next of the options `requested`; with none left, gives the package.
+    pub(super) fn configure_or_continue(
+        &mut self,
+        pane: &str,
+        next_name: &str,
+        candidate: &mut Candidate,
+        requested: Vec<(String, String)>,
+    ) -> Result<bool> {
+        if requested.is_empty() {
+            return self.begin_continuation_or_commit(pane, next_name, candidate);
+        }
+        self.send_next_candidate_option(candidate, requested)?;
+        Ok(false)
     }
 
     fn open_candidate_session(&mut self, candidate: &mut Candidate) -> Result<()> {
@@ -261,59 +315,6 @@ impl Core {
         };
         Ok(())
     }
-
-    /// Decodes what a read of the candidate's output found, under the lock: the response to the
-    /// request it answers, if the output holds one.
-    pub(super) fn decode_candidate_output(
-        &mut self,
-        candidate: &mut Candidate,
-        output: soyeht_ptyd::wire::Output,
-    ) -> Result<
-        Option<(
-            soyeht_acp::client::Call,
-            std::result::Result<Value, soyeht_acp::RpcError>,
-        )>,
-    > {
-        let bytes = STANDARD
-            .decode(output.bytes)
-            .map_err(|_| errors::ptyd_unavailable("Invalid candidate output encoding"))?;
-        if output.next_seq != output.from_seq + bytes.len() as u64 {
-            return Err(errors::ptyd_unavailable(
-                "Candidate output offsets disagree",
-            ));
-        }
-        let mut response = None;
-        if !bytes.is_empty() {
-            candidate.raw_output.extend_from_slice(&bytes);
-            for record in
-                decode(&mut candidate.decoder, output.from_seq, &bytes).map_err(native_error)?
-            {
-                match record.message {
-                    message @ Message::Response { .. } if response.is_none() => {
-                        response = Some(
-                            candidate
-                                .state
-                                .client
-                                .response(message)
-                                .map_err(native_error)?,
-                        );
-                    }
-                    Message::Notification { .. } => {}
-                    Message::Request { .. } | Message::Response { .. } => {
-                        return Err(errors::harness_unavailable(
-                            "The selected harness sent unexpected startup traffic",
-                        ));
-                    }
-                }
-            }
-        }
-        if output.exited {
-            return Err(errors::harness_unavailable(
-                "The selected harness exited during startup",
-            ));
-        }
-        Ok(response)
-    }
 }
 
 impl Candidate {
@@ -321,6 +322,32 @@ impl Candidate {
     pub(super) fn queue(&mut self, message: Message) {
         self.outgoing = Some(message);
     }
+}
+
+/// Decodes what a read of the candidate's output found, under the lock.
+pub(super) fn decode_candidate_output(
+    candidate: &mut Candidate,
+    output: soyeht_ptyd::wire::Output,
+) -> Result<Vec<Record>> {
+    let bytes = STANDARD
+        .decode(output.bytes)
+        .map_err(|_| errors::ptyd_unavailable("Invalid candidate output encoding"))?;
+    if output.next_seq != output.from_seq + bytes.len() as u64 {
+        return Err(errors::ptyd_unavailable(
+            "Candidate output offsets disagree",
+        ));
+    }
+    // A process that is gone took nothing on, whatever it said before it went.
+    if output.exited {
+        return Err(errors::harness_unavailable(
+            "The selected harness exited during startup",
+        ));
+    }
+    if bytes.is_empty() {
+        return Ok(Vec::new());
+    }
+    candidate.raw_output.extend_from_slice(&bytes);
+    decode(&mut candidate.decoder, output.from_seq, &bytes).map_err(native_error)
 }
 
 /// Writes `message` to the process `instance_id`, a page at a time, and reads nothing. It waits

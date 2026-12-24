@@ -54,6 +54,7 @@ impl Core {
             &mut changes,
             id,
             "Agent process was lost before confirmation",
+            self.now_ms(),
         )?;
         saved.pane.state = PaneState::Recovering;
         saved.pane.phrase = "Recovering native agent session".into();

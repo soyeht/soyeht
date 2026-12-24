@@ -45,9 +45,9 @@ pub trait Hooks: Send + Sync {
         None
     }
 
-    /// Runs where a request does its disk work, just before it: on a thread that does not hold the
-    /// Core lock (ADR 0079). `method` is the request's. A test holds one request there and sees
-    /// that the others, and terminal output, go on.
+    /// Runs where a request does its disk work, or counts a whole document, just before it: on a
+    /// thread that does not hold the Core lock (ADR 0079). `method` is the request's. A test holds
+    /// one request there and sees that the others, and terminal output, go on.
     fn before_disk_work(&self, _method: &str) {}
 
     /// Runs in the job that writes the output of the terminal pane `pane` to its segment file, just
@@ -68,6 +68,13 @@ pub trait Hooks: Send + Sync {
     /// the platform says. A test sets it to see both on every system.
     fn answers_status_questions(&self) -> bool {
         soyeht_platform::terminal::ANSWERS_STATUS_QUESTIONS
+    }
+
+    /// Whether the time a harness switch has for its new agent is over before the clock says so,
+    /// which is how a test sees both sides of the deadline without waiting for it. `false` is the
+    /// shipped engine's.
+    fn switch_time_is_over(&self) -> bool {
+        false
     }
 
     /// Whether closing the process a harness switch retired fails.
@@ -141,7 +148,7 @@ pub trait Hooks: Send + Sync {
 
     /// How long a harness may take to load a session a move placed before the pane gives it up
     /// and opens a new one from the package (contract 26, section 6.2), in milliseconds. A test
-    /// shortens it. The harness switch's own timeout is the shipped engine's.
+    /// shortens it.
     fn placed_session_load_ms(&self) -> u64 {
         soyeht_protocol::limits::HARNESS_SWITCH_TIMEOUT_SEC as u64 * 1000
     }
