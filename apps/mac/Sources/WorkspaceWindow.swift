@@ -44,9 +44,9 @@ struct WorkspaceWindow: View {
     .projectTrustSheet(client: client, selectedWorkspaceId: selectedTaskWorkspaceId)
     .avatarSettingsSheet(client: client, selectedWorkspaceId: selectedTaskWorkspaceId)
     .modifier(
-      CloseAlerts(
+      CloseQuestions(
         paneToClose: $paneToClose, workspaceToClose: $workspaceToClose,
-        paneQuestion: paneCloseQuestion, workspaceQuestion: workspaceCloseQuestion,
+        paneClose: pendingPaneClose, workspaceClose: pendingWorkspaceClose,
         closePane: closePane, closeWorkspace: closeWorkspace)
     )
     .alert(
@@ -79,8 +79,8 @@ struct WorkspaceWindow: View {
       // The pairing sheet shows the same approval itself while it is open.
       if let request = client.pairRequests.first, !showPairing {
         PairApprovalView(request: request) { client.decidePairing(request, approve: $0) }
-          .padding(MacTheme.Space.x20).frame(width: 420)
-          .floatingSurface(.menu).coversPanes("pairing-request")
+          .padding(MacTheme.Space.x20).frame(maxWidth: .infinity)
+          .floatingSurface(.menu).coversPanes("pairing-request").macCover(.pairRequest)
           .padding(.bottom, 40)
       }
     }
@@ -89,9 +89,11 @@ struct WorkspaceWindow: View {
         ZStack {
           Color.clear.floatingScrim().contentShape(Rectangle())
             .onTapGesture { showPreferences = false }
-          PreferencesPanel(client: client, initialUsageProvider: selectedUsageProvider)
-            .onTapGesture {}
-            .transition(.scale(scale: 0.98).combined(with: .opacity))
+          PreferencesPanel(
+            client: client, machines: machines, initialUsageProvider: selectedUsageProvider
+          )
+          .onTapGesture {}
+          .transition(.scale(scale: 0.98).combined(with: .opacity))
         }
         .zIndex(40)
       }
@@ -183,7 +185,8 @@ struct WorkspaceWindow: View {
         onTasks: showTasks, onToggleAppBar: { navigation.toggleAppBar() },
         leadingSpace: policy.topBarLeading(
           windowWidth: windowSize.width,
-          leadingInset: Double(DesignTokens.Layout.topBarLeadingInset)))
+          leadingInset: Double(DesignTokens.Layout.topBarLeadingInset)),
+        width: Double(rowWidth))
       ZStack(alignment: .leading) {
         workspaceContent(viewportSize: contentSize)
           .frame(width: contentSize.width, height: contentSize.height)
@@ -237,27 +240,30 @@ struct WorkspaceWindow: View {
       }
     case .agents:
       PaneGrid(
-        client: client, webHost: webHost, workspaceId: selectedTaskWorkspaceId, mode: nil,
-        viewportSize: viewportSize, layoutPersistenceEnabled: !slideShow.isPresenting,
+        client: client, machines: machines, webHost: webHost,
+        workspaceId: selectedTaskWorkspaceId, mode: nil, viewportSize: viewportSize,
+        layoutPersistenceEnabled: !slideShow.isPresenting,
         newPane: newPanePresentation, zoomedPaneId: zoom.shown(focused: client.selectedPaneId),
         onClose: askToClosePane, onNewPane: presentNewPane,
         onSplit: presentSplit, onTasks: showTasks)
     case .terminal:
       PaneGrid(
-        client: client, webHost: webHost, workspaceId: selectedTaskWorkspaceId, mode: .terminal,
-        viewportSize: viewportSize, layoutPersistenceEnabled: !slideShow.isPresenting,
+        client: client, machines: machines, webHost: webHost,
+        workspaceId: selectedTaskWorkspaceId, mode: .terminal, viewportSize: viewportSize,
+        layoutPersistenceEnabled: !slideShow.isPresenting,
         onClose: askToClosePane, onNewPane: presentNewPane,
         onSplit: presentSplit, onTasks: showTasks)
     case .editor:
       PaneGrid(
-        client: client, webHost: webHost, workspaceId: selectedTaskWorkspaceId, mode: .editor,
-        viewportSize: viewportSize, layoutPersistenceEnabled: !slideShow.isPresenting,
+        client: client, machines: machines, webHost: webHost,
+        workspaceId: selectedTaskWorkspaceId, mode: .editor, viewportSize: viewportSize,
+        layoutPersistenceEnabled: !slideShow.isPresenting,
         onClose: askToClosePane, onNewPane: presentNewPane,
         onSplit: presentSplit, onTasks: showTasks)
     case .web:
       WebWorkspace(
-        client: client, webHost: webHost, workspaceId: selectedTaskWorkspaceId,
-        viewportSize: viewportSize,
+        client: client, machines: machines, webHost: webHost,
+        workspaceId: selectedTaskWorkspaceId, viewportSize: viewportSize,
         onClose: askToClosePane, onNewPane: presentNewPane, onSplit: presentSplit,
         onTasks: showTasks)
     case .phone:
@@ -285,10 +291,10 @@ struct WorkspaceWindow: View {
       client.select(pane.paneId)
     }
   }
-  /// What the person is asked before the pane they chose to close goes (`PaneClosePolicy`,
-  /// shared with the iPhone): a process asks, a document only while it holds unsaved changes.
-  private var paneCloseQuestion: CloseConfirmation? {
-    paneToClose.flatMap { client.closeConfirmation(forPane: $0) }
+  /// The close of a pane that waits for its answer. What asks is `PaneClosePolicy`, shared with
+  /// the iPhone: a process asks, a document only while it holds unsaved changes.
+  private var pendingPaneClose: PendingClose? {
+    paneToClose.map { client.pendingClose(forPane: $0) }
   }
   private func askToClosePane(_ paneId: String) {
     if client.closeConfirmation(forPane: paneId) == nil {
@@ -300,10 +306,10 @@ struct WorkspaceWindow: View {
   private func closePane(_ paneId: String) {
     Task { @MainActor in await client.closePaneSavingEdits(paneId) }
   }
-  /// What the person is asked before the workspace they chose to close goes. A workspace with no
-  /// pane has nothing to lose and closes at once (`PaneClosePolicy`, shared with the iPhone).
-  private var workspaceCloseQuestion: CloseConfirmation? {
-    workspaceToClose.flatMap { client.closeConfirmation(forWorkspace: $0) }
+  /// The close of a workspace that waits for its answer. A workspace with no pane has nothing to
+  /// lose and closes at once (`PaneClosePolicy`, shared with the iPhone).
+  private var pendingWorkspaceClose: PendingClose? {
+    workspaceToClose.map { client.pendingClose(forWorkspace: $0) }
   }
   private func askToCloseWorkspace(_ workspaceId: String) {
     if client.closeConfirmation(forWorkspace: workspaceId) == nil {
@@ -708,41 +714,29 @@ private struct EmptyWorkspaceView: View {
   }
 }
 
-/// The questions a person answers before a pane or a workspace they chose to close goes.
-private struct CloseAlerts: ViewModifier {
+/// The questions a person answers before a pane or a workspace they chose to close goes. A
+/// question can also go by itself, and `PendingClose` says what the close becomes then.
+private struct CloseQuestions: ViewModifier {
   @Binding var paneToClose: String?
   @Binding var workspaceToClose: String?
-  let paneQuestion: CloseConfirmation?
-  let workspaceQuestion: CloseConfirmation?
+  let paneClose: PendingClose?
+  let workspaceClose: PendingClose?
   let closePane: (String) -> Void
   let closeWorkspace: (String) -> Void
 
   func body(content: Content) -> some View {
     content
-      .alert(
-        paneQuestion?.title ?? "",
-        isPresented: Binding(get: { paneToClose != nil }, set: { if !$0 { paneToClose = nil } })
-      ) {
-        Button("Cancel", role: .cancel) { paneToClose = nil }
-        Button(paneQuestion?.confirmTitle ?? "Close", role: .destructive) {
-          if let id = paneToClose { closePane(id) }
-          paneToClose = nil
-        }
-      } message: {
-        Text(paneQuestion?.message ?? "")
+      .questionSheet(paneClose?.question.map(QuestionPresentation.closing)) { answer in
+        if answer == .confirm, let id = paneToClose { closePane(id) }
+        paneToClose = nil
       }
-      .alert(
-        workspaceQuestion?.title ?? "",
-        isPresented: Binding(
-          get: { workspaceQuestion != nil }, set: { if !$0 { workspaceToClose = nil } })
-      ) {
-        Button("Cancel", role: .cancel) { workspaceToClose = nil }
-        Button(workspaceQuestion?.confirmTitle ?? "Close", role: .destructive) {
-          if let id = workspaceToClose { closeWorkspace(id) }
-          workspaceToClose = nil
-        }
-      } message: {
-        Text(workspaceQuestion?.message ?? "")
+      .questionSheet(workspaceClose?.question.map(QuestionPresentation.closing)) { answer in
+        if answer == .confirm, let id = workspaceToClose { closeWorkspace(id) }
+        workspaceToClose = nil
+      }
+      .onChange(of: paneClose) { _, now in now?.settle(&paneToClose, close: closePane) }
+      .onChange(of: workspaceClose) { _, now in
+        now?.settle(&workspaceToClose, close: closeWorkspace)
       }
   }
 }

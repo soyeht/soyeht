@@ -1,6 +1,6 @@
 //! What the carrier needs of an engine, and of the clock.
 
-use crate::{Error, Result, attachments::Upload};
+use crate::{Result, attachments::Upload};
 use serde_json::Value;
 use soyeht_protocol::{
     EngineCapability, EventName, MoveManifest, MoveState, MoveUpdatedEvent, Request,
@@ -21,8 +21,9 @@ pub trait Machine: Sync {
     fn upload(&self, request: &Request, upload: &Upload) -> Result<Value>;
     /// As `call`, for a request whose answer carries an attachment (`move.part.get`).
     fn download(&self, request: &Request) -> Result<(Value, Vec<u8>)>;
-    /// The `capabilities` of the engine, as its snapshot lists them.
-    fn capabilities(&self) -> Vec<Value>;
+    /// The `capabilities` of the engine, as its last snapshot lists them; none while it has not
+    /// answered.
+    fn capabilities(&self) -> Option<Vec<Value>>;
     /// The next `move.updated` of `move_id` this connection has received and the carrier has not
     /// read, waiting up to `within`.
     fn next_update(&self, move_id: &str, within: Duration) -> Option<MoveUpdatedEvent>;
@@ -31,35 +32,11 @@ pub trait Machine: Sync {
     fn prepared_manifest(&self, move_id: &str) -> Option<MoveManifest>;
 }
 
-/// An engine that no request reaches: every call fails with a lost connection, and it says which
-/// capabilities it offers. A replay of the window and the tests of the rules that only ask what an
-/// engine offers use it where no engine moves anything.
-pub struct Unreached(pub Vec<Value>);
-
-impl Machine for Unreached {
-    fn call(&self, _: &Request) -> Result<Value> {
-        Err(Error::Disconnected)
-    }
-    fn upload(&self, _: &Request, _: &Upload) -> Result<Value> {
-        Err(Error::Disconnected)
-    }
-    fn download(&self, _: &Request) -> Result<(Value, Vec<u8>)> {
-        Err(Error::Disconnected)
-    }
-    fn capabilities(&self) -> Vec<Value> {
-        self.0.clone()
-    }
-    fn next_update(&self, _: &str, _: Duration) -> Option<MoveUpdatedEvent> {
-        None
-    }
-    fn prepared_manifest(&self, _: &str) -> Option<MoveManifest> {
-        None
-    }
-}
-
-/// Whether the engine offers `session-move` (contract 26, section 9.1).
-pub fn offers_session_move(machine: &dyn Machine) -> bool {
-    crate::snapshot::offers(&machine.capabilities(), EngineCapability::SessionMove)
+/// Whether the engine offers `session-move` (contract 26, section 9.1); none while it has not said.
+pub(super) fn offers_session_move(machine: &dyn Machine) -> Option<bool> {
+    machine
+        .capabilities()
+        .map(|offered| crate::snapshot::offers(&offered, EngineCapability::SessionMove))
 }
 
 /// The time the carrier tells and waits by.

@@ -9,14 +9,13 @@ use crate::{
     agents::Changes,
     core::Core,
     errors::{self, Result},
-    model,
     ports::StorePort,
 };
 use serde_json::json;
 use soyeht_platform::log;
 use soyeht_protocol::{
-    Comment, PaneMode, PaneTurnEndedEvent, PromptOrigin, Role, TaskBlockedEvent, TaskMovedEvent,
-    TaskState, TurnStopReason, event,
+    Comment, PaneMode, PaneTurnEndedEvent, PromptOrigin, Role, Task, TaskBlockedEvent,
+    TaskMovedEvent, TaskState, TurnStopReason, event,
 };
 use soyeht_store::database::Event;
 use std::sync::{Mutex, PoisonError};
@@ -223,31 +222,35 @@ fn stopped_turn(core: &mut Core, ended: &PaneTurnEndedEvent) -> Result<()> {
         "The agent's turn on this task ended because {why}. The task has not moved: it is {} and the pane is idle.",
         errors::wire_name(&task.state)
     );
+    comment(core, &task, &text)?;
+    if task.created_by != "you" {
+        let line = format!("Task {}: {text}", task.task_id);
+        tell_chiefs(core, &task.workspace_id, &line, |id, _| id == ended.pane_id)?;
+    }
+    Ok(())
+}
+
+/// Writes a comment of the engine's own on `task`.
+pub(super) fn comment(core: &mut Core, task: &Task, text: &str) -> Result<()> {
     let comment = Comment {
         comment_id: Uuid::new_v4().to_string(),
         task_id: task.task_id.clone(),
         author: SYSTEM.into(),
-        text: text.clone(),
+        text: text.into(),
         at: core.timestamp(),
     };
-    let workspace = task.workspace_id.clone();
     let mutation = StorePort::mutate(
         &mut core.store,
         "engine-task-notice",
         &Uuid::new_v4().to_string(),
-        "task-stopped-turn",
+        "task-comment",
         |change| {
-            change.insert_comment(&workspace, &task.task_id, &comment)?;
-            Ok((json!({}), vec![events::commented(&task, &comment)]))
+            change.insert_comment(&task.workspace_id, &task.task_id, &comment)?;
+            Ok((json!({}), vec![events::commented(task, &comment)]))
         },
     )
     .map_err(errors::storage)?;
-    core.publish(&mutation.events)?;
-    if task.created_by != "you" {
-        let line = format!("Task {}: {text}", task.task_id);
-        tell_chiefs(core, &workspace, &line, |id, _| id == ended.pane_id)?;
-    }
-    Ok(())
+    core.publish(&mutation.events)
 }
 
 /// One prompt, from the engine, in each open chief pane of the workspace that `skip` (given the
@@ -279,17 +282,17 @@ fn tell_chiefs(
         if state.harness_switch.is_some() {
             continue;
         }
-        let prompt = state.enqueue(
+        state.enqueue(
             format!("Update from the workspace: {text}"),
             PromptOrigin::Automatic,
             core.timestamp(),
         )?;
         let saved = core.pane(&chief)?.stored.clone();
-        let events = vec![model::pane_queued(
+        let events = vec![crate::agents::methods::queued(
             &chief,
-            state.queue.len(),
-            vec![prompt.prompt_id],
-            false,
+            &state,
+            core.now_ms(),
+            None,
         )?];
         core.commit_agent(
             saved,
@@ -366,5 +369,25 @@ mod tests {
             assert!(!noted(event::PANE_TURN_ENDED, ended(reason)), "{reason}");
         }
         assert!(!noted(event::TASK_COMMENTED, json!({})));
+    }
+
+    #[test]
+    fn a_notice_queued_behind_a_draft_says_the_draft_holds_the_queue() {
+        let (mut core, directory) = crate::test_panes::core_with_workspace("w");
+        crate::test_panes::insert_agent_pane(&mut core, &directory, "chief", "w");
+        let state = &mut core.agents.get_mut("chief").unwrap().state;
+        state.mcp_role = Role::Chief;
+        state.draft_until_ms = i64::MAX;
+
+        tell_chiefs(&mut core, "w", "a task moved", |_, _| false).unwrap();
+
+        let events = core.store.replay(0).unwrap().1;
+        let queued = events
+            .iter()
+            .find(|found| found.method == soyeht_protocol::event::PANE_QUEUED)
+            .unwrap();
+        assert_eq!(queued.params["draft"], true);
+        assert_eq!(queued.params["n"], 1);
+        crate::test_paths::remove_after(core, directory);
     }
 }

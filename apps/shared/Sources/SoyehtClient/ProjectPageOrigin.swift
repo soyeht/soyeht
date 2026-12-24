@@ -12,6 +12,10 @@ public enum ProjectPageOrigin {
     return page == target
   }
 
+  /// The host of an `http` or `https` address, as [`sameOrigin`] reads it:
+  /// `soyeht_protocol::web::host_of`.
+  public static func host(of address: String) -> String? { origin(of: address)?.host }
+
   /// Whether a frame of the page may load `target`: its origin, or an address the page makes
   /// itself (`about:blank`, `about:srcdoc`, `data:` and `blob:`).
   public static func allowsFrame(page: String, target: String) -> Bool {
@@ -121,6 +125,16 @@ public enum WebCommandAccess {
       case .string("human")? = access["session"]
     else { return false }
     return !(isBackground(access) && isReload(command, values))
+  }
+
+  /// Whether the command is an agent's, and so takes part in the hand-off (`WebControlHandoff`).
+  /// The engine's own background reload comes with the session of a person and is not.
+  public static func isAgents(_ command: WebCommandParams) -> Bool {
+    guard case .object(let values) = command.args,
+      case .object(let access)? = values["_soyehtAccess"],
+      case .string("human")? = access["session"]
+    else { return true }
+    return false
   }
 
   private static func isBackground(_ access: [String: JsonValue]) -> Bool {
