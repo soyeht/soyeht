@@ -247,6 +247,7 @@ fn parent_links() -> Vec<(u32, u32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::is_running;
     use std::{
         io::{BufRead, BufReader},
         os::unix::process::CommandExt,
@@ -255,15 +256,10 @@ mod tests {
         time::{Duration, Instant},
     };
 
-    fn alive(pid: u32) -> bool {
-        // SAFETY: signal 0 only checks that the process exists.
-        unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
-    }
-
     fn wait_gone(pid: u32) -> bool {
         let deadline = Instant::now() + Duration::from_secs(10);
         while Instant::now() < deadline {
-            if !alive(pid) {
+            if !is_running(pid).unwrap() {
                 return true;
             }
             thread::sleep(Duration::from_millis(20));
@@ -318,7 +314,7 @@ mod tests {
         let (mut leader, [in_group, escaped]) = tree_with_an_escaped_child();
         // Give perl time to leave the group before the tree is read.
         thread::sleep(Duration::from_millis(500));
-        assert!(alive(in_group) && alive(escaped));
+        assert!(is_running(in_group).unwrap() && is_running(escaped).unwrap());
 
         kill_tree(leader.id());
 
