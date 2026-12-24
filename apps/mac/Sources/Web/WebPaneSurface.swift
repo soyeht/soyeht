@@ -53,7 +53,7 @@ struct WebPaneSurface: View {
           attach: attachSelection)
       }
       .overlay(alignment: .topTrailing) {
-        WebControlBadge(
+        WebControlBadgeView(
           session: session, view: client.webPanes[pane.paneId], url: pane.url)
       }
       WebStatusBar(
@@ -114,13 +114,14 @@ struct WebPaneSurface: View {
   }
 }
 
-private struct WebControlBadge: View {
+private struct WebControlBadgeView: View {
   let session: MacWebSession
   let view: WebPaneView?
   let url: String?
 
   var body: some View {
-    if session.humanHasControl {
+    switch badge {
+    case .yourTurn:
       Button(action: session.handBack) {
         Label("Your turn · Hand control back", systemImage: "hand.raised.fill")
           .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .bold))
@@ -131,19 +132,24 @@ private struct WebControlBadge: View {
       }
       .buttonStyle(.plain)
       .padding(MacTheme.Space.x12)
-    } else if session.agentCommandRunning || view?.agentDriving == true {
-      Label("Agent driving · \(domain)", systemImage: "cursorarrow.motionlines")
+    case .agentDriving(let words):
+      Label(words, systemImage: "cursorarrow.motionlines")
         .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .bold))
         .foregroundStyle(MacTheme.accent)
         .padding(.horizontal, MacTheme.Space.x10)
         .frame(height: 28)
         .paneCard(radius: MacTheme.Radius.pill)
         .padding(MacTheme.Space.x12)
+    case .nothing:
+      EmptyView()
     }
   }
 
-  private var domain: String {
-    view?.drivingDomain ?? URL(string: url ?? "")?.host ?? "web pane"
+  private var badge: WebControlBadge {
+    WebControlBadge(
+      personHasControl: session.humanHasControl,
+      agentActive: session.agentCommandRunning || view?.agentDriving == true,
+      domain: view?.drivingDomain, address: url)
   }
 }
 
