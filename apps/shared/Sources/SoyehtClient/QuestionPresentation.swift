@@ -94,8 +94,8 @@ public struct QuestionPresentation: Equatable, Sendable {
   /// Before a paired device loses its access to this computer.
   public static let revokingDevice = Self(
     title: PairingCopy.revokeQuestion,
-    message: "Connections will close. Access will require pairing again.",
-    confirmTitle: "Revoke", dismissTitle: ClientPolicy.cancel, isDestructive: true)
+    message: PairingCopy.revokeNote,
+    confirmTitle: PairingCopy.revoke, dismissTitle: ClientPolicy.cancel, isDestructive: true)
 
   /// The one question before the engine is set up to start at login.
   public static let loginStart = Self(
