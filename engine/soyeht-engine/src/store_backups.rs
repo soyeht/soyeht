@@ -146,9 +146,11 @@ mod tests {
         let directory = profile_with_five_backups();
         let folder = directory.join("backups");
         fs::set_permissions(&folder, fs::Permissions::from_mode(0o500)).unwrap();
-        assert!(!start(&directory));
-        assert_eq!(schemas(&directory), [1, 2, 3, 4, 5]);
+        let ended_well = start(&directory);
+        // Before the checks, so a test that fails leaves a folder that can be removed.
         fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(!ended_well);
+        assert_eq!(schemas(&directory), [1, 2, 3, 4, 5]);
         assert!(start(&directory));
         assert_eq!(schemas(&directory), [4, 5]);
         fs::remove_dir_all(directory).unwrap();
