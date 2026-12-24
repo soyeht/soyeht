@@ -137,7 +137,7 @@ impl Rig {
     }
     pub fn start(&mut self) {
         warm_up_binaries();
-        let mut engine = Command::new(env!("CARGO_BIN_EXE_soyeht-engine-test"));
+        let mut engine = Command::new(sibling_binary("soyeht-engine-test"));
         if let Some(shell) = &self.login_shell {
             engine.env("SHELL", shell);
         }
@@ -387,10 +387,9 @@ impl Rig {
 /// binary is assessed by the system, which takes seconds under load (see
 /// `soyeht_platform::testing::warm_up`). The time spent shows with `--nocapture`.
 fn warm_up_binaries() {
-    for name in ["soyeht-ptyd", "soyeht-fake-acp"] {
+    for name in ["soyeht-ptyd", "soyeht-fake-acp", "soyeht-engine-test"] {
         warm_up(&sibling_binary(name));
     }
-    warm_up(Path::new(env!("CARGO_BIN_EXE_soyeht-engine-test")));
 }
 
 fn warm_up(binary: &Path) {
