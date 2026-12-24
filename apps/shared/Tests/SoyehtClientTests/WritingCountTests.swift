@@ -15,6 +15,8 @@
     /// When the engine took the last write.
     private(set) var written = 0
     var refusal: ClientFailure?
+    /// How long the engine counts.
+    var countTakes = Duration.milliseconds(5)
     /// Holds the answers of the counts.
     var isHeld = false
 
@@ -45,7 +47,8 @@
       let engine = surface.engine
       let at = WritingCounts.now
       asked.append(at)
-      repeat { try await Task.sleep(for: .milliseconds(5)) } while isHeld
+      if countTakes > .zero { try await Task.sleep(for: countTakes) }
+      while isHeld { try await Task.sleep(for: .milliseconds(5)) }
       guard params["revision"].string == "\(engine.revision)" else {
         throw ClientFailure.remote(ErrorKind.stale_version.rawValue, "changed")
       }
@@ -89,6 +92,20 @@
     for (one, next) in zip(pane.asked, pane.asked.dropFirst()) {
       #expect(next - one >= ClientPolicy.writingCountEveryMs)
     }
+  }
+
+  /// The count goes before the next write, so a text that is counted before that comes has a count
+  /// while the drain lasts.
+  @MainActor @Test func aTextThatIsCountedAtOnceIsCountedDuringADrain() async throws {
+    let pane = try CountedPane(eachWriteTakes: .milliseconds(50))
+    pane.countTakes = .zero
+
+    try pane.surface.type(String(repeating: "a ", count: 25))
+    try await until { pane.words == 25 }
+
+    #expect(pane.counts.count >= 2)
+    #expect(pane.counts.first.map { $0.words < 25 } == true)
+    #expect(pane.counts.count == pane.asked.count, "none was refused")
   }
 
   /// Every key is answered before the next one: the count follows the writing.
