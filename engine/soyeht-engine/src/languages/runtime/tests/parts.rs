@@ -59,6 +59,7 @@ fn link_taking(core: &mut Core, takes: &[usize]) -> Arc<std::sync::Mutex<Receive
 fn run_the_tick(core: &mut Core) {
     for _ in 0..5 {
         core.advance_language_servers();
+        core.flush_later();
         apply_until_idle(core);
     }
 }
