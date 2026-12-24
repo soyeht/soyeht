@@ -18,8 +18,11 @@ use soyeht_protocol::{
 use soyeht_store::{agents, terminal_messages};
 
 /// Why a message to a terminal pane with no known harness in its foreground is refused.
-pub(crate) const NO_HARNESS_REASON: &str =
+const NO_HARNESS_REASON: &str =
     "This terminal pane runs no harness Soyeht knows, so it cannot receive messages";
+
+/// Why a message to a terminal pane whose harness is known and is no recipient is refused.
+const NO_RECIPIENT_REASON: &str = "The harness in this terminal pane cannot receive messages";
 
 /// What one terminal input keeps for the engine around the sender's words: the header and the
 /// line that says how to reply, with three names of the longest length, the marks of a paste and
@@ -32,9 +35,20 @@ const TEXT_BYTES: usize = client_policy::TERMINAL_INPUT_CHUNK_BYTES - RESERVED_B
 /// How long a message waits, in milliseconds.
 const TTL_MS: i64 = limits::TERMINAL_MESSAGE_TTL_SEC as i64 * 1000;
 
-/// Whether `pane` is a terminal pane whose foreground program is a harness the engine knows.
+/// Whether `pane` is a terminal pane whose foreground program is a harness that takes messages:
+/// each one the engine knows but Gemini CLI (contract 29, section 2).
 pub(crate) fn receives(pane: &Pane) -> bool {
-    pane.mode == PaneMode::Terminal && pane.terminal_harness.is_some()
+    let harness = pane.terminal_harness.as_ref();
+    pane.mode == PaneMode::Terminal
+        && harness.is_some_and(|harness| harness.id != terminal_harness::GEMINI_HARNESS_ID)
+}
+
+/// Why the terminal pane `pane`, which does not [`receives`], takes no message.
+pub(crate) fn refusal(pane: &Pane) -> &'static str {
+    match pane.terminal_harness {
+        Some(_) => NO_RECIPIENT_REASON,
+        None => NO_HARNESS_REASON,
+    }
 }
 
 /// Why the engine cannot type into the harness of `pane` safely, so that a message is the person's

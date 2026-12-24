@@ -286,15 +286,21 @@ async fn a_malformed_request_is_told_what_it_always_was() {
 }
 
 #[tokio::test]
-async fn a_shell_and_a_web_page_are_refused_with_the_reason() {
+async fn a_shell_a_web_page_and_a_harness_that_takes_none_are_refused_with_the_reason() {
     let mut rig = Rig::new();
     rig.terminal("Scratch", false);
+    let other = rig.terminal("Other", true);
+    let running = rig.core.panes.get_mut(&other).unwrap();
+    let harness = running.stored.pane.terminal_harness.as_mut().unwrap();
+    harness.id = terminal_harness::GEMINI_HARNESS_ID.into();
     rig.agent("page");
     rig.rename("page", "Dashboard");
     rig.core.panes.get_mut("page").unwrap().stored.pane.mode = PaneMode::Web;
     for (target, reason) in [
         (json!({"targetName":"scratch"}), NO_HARNESS_REASON),
         (json!({"targetPaneId":"Scratch-pane"}), NO_HARNESS_REASON),
+        (json!({"targetName":"other"}), NO_RECIPIENT_REASON),
+        (json!({"targetPaneId":other}), NO_RECIPIENT_REASON),
         (json!({"targetName":"dashboard"}), "no recorded creator"),
         (json!({"targetPaneId":"page"}), "no recorded creator"),
     ] {
@@ -302,6 +308,13 @@ async fn a_shell_and_a_web_page_are_refused_with_the_reason() {
         assert_eq!(kind, ErrorKind::NotFound, "{target}");
         assert!(words.contains(reason), "{target}: {words}");
     }
+    // It is still a harness the list names, as one that takes no message.
+    let sender = rig.core.panes["sender"].stored.pane.clone();
+    let listed = rig.core.peer_listing(&sender).unwrap();
+    let mut items = listed["items"].as_array().unwrap().iter();
+    let item = items.find(|item| item["paneId"] == *other).unwrap();
+    assert_eq!(item["canReceive"], false);
+    assert!(item.get("reason").is_none(), "{item}");
     rig.finish();
 }
 

@@ -501,11 +501,11 @@ the pane that sent that message, whatever workspace that pane is in and whatever
 the sender's own workspace holds; otherwise a name that exactly one candidate of the sender's own
 workspace carries is that pane, and when the own workspace has none or several, the candidates of
 every workspace count and several are `invalid_params` that lists them; the candidates are the agent
-panes and the terminal panes that run a known harness, so a terminal and an agent of one name are
-ambiguous; `inReplyTo` is only a hint, so a stale or unknown one is ignored; a web page and a
-terminal pane that runs a shell or any other program are never candidates, and a name or an id
+panes and the terminal panes that run a known harness other than Gemini CLI (contract 29, section 2), so a
+terminal and an agent of one name are ambiguous; `inReplyTo` is only a hint, so a stale or unknown one is ignored; a web page and a
+terminal pane that runs that one, a shell or any other program are never candidates, and a name or an id
 that is one is `not_found` with the reason: a page has no recorded creator to receive messages, and
-the terminal runs no harness Soyeht knows) and `agent.list` (the agent panes of every workspace
+the terminal runs no harness Soyeht knows, or one that takes no message) and `agent.list` (the agent panes of every workspace
 that the caller can message and the terminal panes that run a known harness (contract 05, "The harness a terminal
 pane runs"), its own workspace first, each as `{paneId, name, harness, kind, workspaceName, canReceive?, reason?}`
 with `kind` `agent` or `terminal`; a `terminal` item says with `canReceive` whether it takes a message and in

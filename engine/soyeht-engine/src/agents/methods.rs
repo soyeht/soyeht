@@ -322,7 +322,7 @@ impl Core {
             PaneMode::Agent => crate::moves::refuse_message(&pane.pane).map(|()| pane.clone()),
             PaneMode::Web => Err(errors::not_found(WEB_PANE_REASON)),
             PaneMode::Terminal if terminal_inbox::receives(&pane.pane) => Ok(pane.clone()),
-            PaneMode::Terminal => Err(errors::not_found(terminal_inbox::NO_HARNESS_REASON)),
+            PaneMode::Terminal => Err(errors::not_found(terminal_inbox::refusal(&pane.pane))),
             PaneMode::Editor | PaneMode::Writing => {
                 Err(errors::not_found("Target pane is not an agent pane"))
             }
@@ -365,7 +365,7 @@ impl Core {
             (_, []) => Err(errors::not_found(
                 match self.unreceiving_panes(sender).find(carries) {
                     Some(pane) if pane.mode == PaneMode::Web => WEB_PANE_REASON.to_owned(),
-                    Some(_) => terminal_inbox::NO_HARNESS_REASON.to_owned(),
+                    Some(pane) => terminal_inbox::refusal(pane).to_owned(),
                     None => format!("No agent pane is named {}", text_reduction::name(name)),
                 },
             )),
@@ -403,14 +403,14 @@ impl Core {
     }
 
     /// The panes `sender` may address by name: the other open agent panes and the terminal panes
-    /// that run a known harness, of every workspace.
+    /// whose harness takes messages, of every workspace.
     fn peers_of<'a>(&'a self, sender: &'a Pane) -> impl Iterator<Item = &'a Pane> {
         self.open_panes_of(sender)
             .filter(|pane| pane.mode == PaneMode::Agent || terminal_inbox::receives(pane))
     }
 
-    /// The other open panes a name can reach but that take no message: a terminal with no known
-    /// harness and a web page.
+    /// The other open panes a name can reach but that take no message: a terminal with no
+    /// harness that does and a web page.
     fn unreceiving_panes<'a>(&'a self, sender: &'a Pane) -> impl Iterator<Item = &'a Pane> {
         self.open_panes_of(sender).filter(|pane| match pane.mode {
             PaneMode::Terminal => !terminal_inbox::receives(pane),
@@ -441,7 +441,7 @@ impl Core {
         // One read of the store per workspace, not per pane: this runs under the Core lock.
         let mut labels: BTreeMap<&str, String> = BTreeMap::new();
         let mut items: Vec<(bool, String, String, bool, AgentListItem)> = Vec::new();
-        for pane in self.peers_of(sender) {
+        for pane in self.open_panes_of(sender) {
             let terminal = pane.terminal_harness.as_ref();
             let harness = match (terminal, self.agents.get(&pane.pane_id)) {
                 (Some(harness), _) => harness.name.as_str(),
@@ -466,8 +466,10 @@ impl Core {
                         None => AgentMessageKind::Agent,
                     }),
                     workspace_name: Some(workspace),
-                    can_receive: terminal.map(|_| true),
-                    reason: terminal.and_then(|_| terminal_inbox::held(self, pane)),
+                    can_receive: terminal.map(|_| terminal_inbox::receives(pane)),
+                    reason: terminal
+                        .filter(|_| terminal_inbox::receives(pane))
+                        .and_then(|_| terminal_inbox::held(self, pane)),
                 },
             ));
         }
