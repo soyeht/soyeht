@@ -251,6 +251,28 @@ pub fn resize(client: &mut Client, instance: &Instance, cols: u16, rows: u16) {
     ));
 }
 
+/// A process whose child starts its own session, as a shell tool does. The
+/// child leaves the process group, so killing the group misses it.
+pub fn shell_with_escaped_child(daemon: &Daemon, kind: ProcessKind) -> (Spawn, PathBuf) {
+    let marker = daemon.directory.join("escaped.pid");
+    let mut config = daemon.shell();
+    config.kind = kind;
+    config.argv = vec![
+        "/usr/bin/perl".into(),
+        "-e".into(),
+        r#"use POSIX qw(setsid);
+        if (fork() == 0) {
+            setsid();
+            open(my $file, '>', $ARGV[0]); print $file $$; close $file;
+            exec('sleep', '300');
+        }
+        sleep 300;"#
+            .into(),
+        marker.to_string_lossy().into_owned(),
+    ];
+    (config, marker)
+}
+
 /// Waits for the marker file to name a process id.
 pub fn wait_for_pid(marker: &PathBuf) -> u32 {
     let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
